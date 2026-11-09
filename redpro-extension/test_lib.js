@@ -60,6 +60,32 @@ check('assignments hourly', R.due('assignments', at(2026, 10, 8, 21, 0), { assig
   && !R.due('assignments', at(2026, 10, 8, 20, 30), { assignments: { last: at(2026, 10, 8, 20, 0) } }));
 check('no assignment reads 02:00–05:00', !R.due('assignments', at(2026, 10, 8, 3, 0), {}));
 
+// ---- GPS desk job (1.8.0) ----
+const dueGps = (now, last) => R.due('gps', now, last == null ? {} : { gps: { last } });
+check('gps is a job', R.JOBS.includes('gps'));
+check('gps due at 10:00 and hourly', dueGps(at(2026, 11, 9, 10, 0), at(2026, 11, 9, 9, 5)) && dueGps(at(2026, 11, 9, 11, 0), at(2026, 11, 9, 10, 5))
+  && dueGps(at(2026, 11, 9, 7, 0), at(2026, 11, 8, 22, 5)) && dueGps(at(2026, 11, 9, 22, 5), at(2026, 11, 9, 21, 5)) && dueGps(at(2026, 11, 9, 8, 0), null));
+check('gps not due twice in a slot, nor outside 07:00-22:00', !dueGps(at(2026, 11, 9, 10, 5), at(2026, 11, 9, 10, 0))
+  && !dueGps(at(2026, 11, 9, 3, 0), at(2026, 11, 8, 22, 5)) && !dueGps(at(2026, 11, 9, 23, 0), at(2026, 11, 9, 22, 5)));
+check('gps 10:00 caught up at 13:30 after sleep, 12:00 not caught up',
+  dueGps(at(2026, 11, 9, 13, 30), at(2026, 11, 9, 9, 5)) && dueGps(at(2026, 11, 9, 19, 30), at(2026, 11, 9, 15, 5))
+  && !dueGps(at(2026, 11, 9, 12, 30), at(2026, 11, 9, 10, 5)) && !dueGps(at(2026, 11, 9, 13, 30), at(2026, 11, 9, 12, 5)));
+const VEH = { vehicleNumber: 'RJ14PC1234', gpsVendor: 'Jio', gpsDeviceId: '8690001', gpsStatus: true, lastGpsTimestamp: '2026-11-09 09:58:00',
+  lastAssigned: '2026-11-08', assignStatus: true, driver1Name: 'Bheru', driver1Mobile: '9000000005', croMobile: '9000000006' };
+const gv = R.mapGpsVehicle(VEH);
+check('mapGpsVehicle keeps only allow-listed keys', JSON.stringify(Object.keys(gv)) === '["reg","vendor","device","active","lastGps","lastAssigned"]'
+  && gv.reg === 'RJ14PC1234' && gv.vendor === 'Jio' && gv.device === '8690001' && gv.active === true && gv.lastGps === '2026-11-09 09:58:00'
+  && gv.lastAssigned === '2026-11-08' && none(gv, 'Bheru', '9000000005', '9000000006'));
+const gv2 = R.mapGpsVehicle({ vehicleNumber: 'RJ14PC1', gpsStatus: 'true' });
+check('mapGpsVehicle: only a real true is active; missing times are empty', gv2.active === false && gv2.lastGps === '' && gv2.lastAssigned === '');
+const GSV = Object.assign({}, ASSIGN, { driver1Name: 'Bheru', driver1Mobile: '9000000003', croMobile: '9000000004' });
+const gs = R.mapGpsService(GSV);
+check('mapGpsService keeps only allow-listed keys', JSON.stringify(Object.keys(gs)) === '["serviceNo","from","to","start","reg","running"]'
+  && gs.serviceNo === 'MHLKOTA-RISHIKESH-0500PM' && gs.from === 'Kota' && gs.to === 'Rishikesh' && gs.start === '17:00:00' && gs.reg === 'MP44ZF2103'
+  && gs.running === true && none(gs, 'Bheru', '9000000003', '9000000004'));
+const gs2 = R.mapGpsService({ serviceNo: 'X', originCity: 'A', destCity: 'B', startTime: '05:00:00' });
+check('mapGpsService: no bus is empty reg, running only when true', gs2.reg === '' && gs2.running === false);
+
 check('first reviews run reads 45 days', R.reviewWindow(at(2026, 10, 8, 6, 15), {}).start === 20260824);
 check('morning run reads 14 days', R.reviewWindow(at(2026, 10, 8, 6, 15), { reviews: { last: 1 } }).start === 20260924);
 check('evening run reads 3 days', R.reviewWindow(at(2026, 10, 8, 18, 15), { reviews: { last: 1 } }).start === 20261005);

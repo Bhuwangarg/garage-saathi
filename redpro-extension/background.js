@@ -9,7 +9,7 @@
  */
 importScripts('lib.js');
 
-const DEFAULTS = { gsUrl: 'https://garage-saathi-sync.vercel.app', token: '' };
+const DEFAULTS = { gsUrl: 'https://garage-saathi-sync.vercel.app', token: '', gpsUrl: 'https://mahalaxmi-agents.fly.dev' };
 const PACE_MS = 1200;          // between redPro calls: slower than a person paging the list
 const POST_CHUNK = 500;
 const REVIEW_FLUSH_PAGES = 20; // a long first read sends what it has every 200 reviews
@@ -176,7 +176,29 @@ async function checkGatePhotos(settings, state) {
   } catch (e) { /* offline: try again next tick */ }
 }
 
+// The GPS desk takes one snapshot of bus GPS status and today's services. The token is sent only as the
+// Authorization header and never logged or put in an error text.
+async function postGps(settings, snapshot) {
+  const res = await fetch((settings.gpsUrl || DEFAULTS.gpsUrl).replace(/\/$/, '') + '/gps/snapshot', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + settings.gpsToken },
+    body: JSON.stringify(snapshot),
+  });
+  let j = {};
+  try { j = await res.json(); } catch (e) { /* not JSON */ }
+  if (!res.ok || !j.ok) throw new Error(`GPS desk refused the snapshot (${res.status}${j.error ? ': ' + j.error : ''}${j.detail ? ' ' + (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)) : ''})`);
+  return j;
+}
+
 async function runJob(job, tabId, settings, state, cap) {
+  if (job === 'gps') {
+    if (!settings.gpsToken) return 'GPS desk token not set';
+    const dataOf = (j, path) => { if (!j || !Array.isArray(j.data)) throw new Error(`redPro ${path} gave no data list`); return j.data; };
+    const vPath = '/win/api/vehicleImages/getVehicles', sPath = '/win/api/vehicleAssignment/getVehicleAssignmentServiceList';
+    const vehicles = dataOf(await call(tabId, vPath), vPath).map(RP.mapGpsVehicle).filter((v) => v.reg);
+    const services = dataOf(await call(tabId, sPath), sPath).map(RP.mapGpsService).filter((x) => x.serviceNo);
+    const j = await postGps(settings, { takenAt: new Date().toISOString(), vehicles, services });
+    return `${j.inactive} inactive of ${j.total}, sent`;
+  }
   if (job === 'assignments') {
     const j = await call(tabId, '/win/api/vehicleAssignment/getVehicleAssignmentServiceList');
     const rows = (j.data || []).map(RP.mapAssignment).filter((r) => r.serviceId);
@@ -273,7 +295,7 @@ async function tick(manual) {
     const cap = Date.now();
     for (const job of jobs) {
       try {
-        step(`${({ assignments: 'Bus & driver', reviews: 'Reviews', complaints: 'Complaints', services: 'Service list' })[job]}…`);
+        step(`${({ assignments: 'Bus & driver', reviews: 'Reviews', complaints: 'Complaints', services: 'Service list', gps: 'GPS' })[job]}…`);
         const res = await runJob(job, tab.id, settings, state, cap);
         state[job] = { last: Date.now(), result: res };
         out[job] = res;

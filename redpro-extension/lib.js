@@ -73,12 +73,27 @@
   const serviceRow = (svc, via) => ({ serviceId: svc.serviceId, routeIds: [...new Set([svc.mainRouteId, ...svc.routeIds, ...(via || [])])].sort(),
     startTime: svc.startTime, origin: svc.origin, dest: svc.dest, label: svc.label });
 
+  // ---- GPS desk: bus and service fields only. Crew names and phones in the same redPro rows are never read.
+  function mapGpsVehicle(v) {
+    return { reg: s(v.vehicleNumber, 20), vendor: s(v.gpsVendor, 60), device: s(v.gpsDeviceId, 60), active: v.gpsStatus === true,
+      lastGps: s(v.lastGpsTimestamp, 40), lastAssigned: s(v.lastAssigned, 40) };
+  }
+  function mapGpsService(x) {
+    return { serviceNo: s(x.serviceNo, 80), from: s(x.originCity, 80), to: s(x.destCity, 80), start: s(x.startTime, 8),
+      reg: s(x.vehicleNo, 20), running: x.isRunning === true };
+  }
+
   // ---- timetable (IST wall clock; the office laptop runs in IST) ----
-  const SLOTS = { reviews: ['06:15', '18:15'], complaints: ['07:30', '13:30', '19:30'], services: ['05:30'] };
+  const hourly = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i).padStart(2, '0') + ':00');
+  const SLOTS = { reviews: ['06:15', '18:15'], complaints: ['07:30', '13:30', '19:30'], services: ['05:30'], gps: hourly(7, 22) };
+  // A job listed here catches up only the slots named; its other slots are run if still within SOFT_GRACE_MS
+  // (two ticks), else skipped. Jobs not listed catch up every slot.
+  const MUST_RUN = { gps: ['10:00', '16:00'] };
+  const SOFT_GRACE_MS = 20 * 60 * 1000;
   const CATCH_UP_MS = 6 * 3600 * 1000;
   const ASSIGN_EVERY_MS = 55 * 60 * 1000;
   const QUIET = [2, 5];   // no hourly assignment reads 02:00–05:00
-  const JOBS = ['services', 'assignments', 'reviews', 'complaints'];
+  const JOBS = ['services', 'assignments', 'reviews', 'complaints', 'gps'];
 
   function due(job, now, state) {
     const last = (state[job] || {}).last || null;      // epoch ms
@@ -92,7 +107,8 @@
       const [h, m] = hm.split(':').map(Number);
       let slot = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m).getTime();
       if (slot > now) slot -= 24 * 3600 * 1000;
-      return last < slot && now - slot <= CATCH_UP_MS;
+      const must = !MUST_RUN[job] || MUST_RUN[job].includes(hm);
+      return last < slot && now - slot <= (must ? CATCH_UP_MS : SOFT_GRACE_MS);
     });
   }
 
@@ -119,7 +135,7 @@
       title: `Last sync ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` };
   }
 
-  const api = { OPERATOR_ID, mapReview, mapComplaint, mapAssignment, SERVICE_PAGE_SIZE, servicePageBody, viaRouteBody, hhmmss, parseServicePage, parseViaRoutes, serviceRow, due, reviewWindow, reviewsBody, badge, JOBS, SLOTS };
+  const api = { OPERATOR_ID, mapGpsVehicle, mapGpsService, mapReview, mapComplaint, mapAssignment, SERVICE_PAGE_SIZE, servicePageBody, viaRouteBody, hhmmss, parseServicePage, parseViaRoutes, serviceRow, due, reviewWindow, reviewsBody, badge, JOBS, SLOTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RP = api;
 })(typeof self !== 'undefined' ? self : this);

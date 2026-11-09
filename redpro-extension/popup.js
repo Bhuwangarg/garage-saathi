@@ -1,7 +1,7 @@
 /* The popup: where things stand, Sync now, and the token. */
 const $ = (id) => document.getElementById(id);
-const LABELS = { assignments: 'Bus & driver', reviews: 'Reviews', complaints: 'Complaints', services: 'Service list' };
-const EVERY = { assignments: 'hourly', reviews: '06:15 · 18:15', complaints: '07:30 · 13:30 · 19:30', services: '05:30' };
+const LABELS = { assignments: 'Bus & driver', reviews: 'Reviews', complaints: 'Complaints', services: 'Service list', gps: 'GPS' };
+const EVERY = { assignments: 'hourly', reviews: '06:15 · 18:15', complaints: '07:30 · 13:30 · 19:30', services: '05:30', gps: 'hourly 07–22' };
 const hm = (t) => { const d = new Date(t); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const send = (msg) => new Promise((r) => chrome.runtime.sendMessage(msg, r));
 
@@ -20,7 +20,7 @@ async function render() {
   text(p, s.problem || (!st.hasToken ? 'Paste the Garage Saathi token under Settings.' : ''));
   const jobs = $('jobs');
   jobs.replaceChildren();
-  for (const k of ['assignments', 'reviews', 'complaints', 'services']) {
+  for (const k of ['assignments', 'reviews', 'complaints', 'services', 'gps']) {
     const j = s[k] || {};
     const row = document.createElement('div'); row.className = 'job';
     const name = document.createElement('b'); text(name, LABELS[k]);
@@ -38,6 +38,8 @@ async function render() {
   const pr = $('progress'); pr.hidden = !st.running; text(pr, st.progress || 'Starting…');
   const { settings = {} } = await chrome.storage.local.get('settings');
   if (document.activeElement !== $('gs')) $('gs').value = settings.gsUrl || st.gsUrl;
+  if (document.activeElement !== $('gpsurl')) $('gpsurl').value = settings.gpsUrl || '';
+  $('gpsstate').textContent = settings.gpsToken ? 'GPS desk token is saved.' : 'GPS desk token not set (GPS row stays idle).';
   $('settings').open = !st.hasToken;
 }
 
@@ -57,9 +59,13 @@ $('save').addEventListener('click', async () => {
   const gsUrl = $('gs').value.trim().replace(/\/$/, '');
   const next = Object.assign({}, settings, { gsUrl: gsUrl || settings.gsUrl });
   if (token) next.token = token;
+  const gpsToken = $('gpstoken').value.trim();
+  if (gpsToken) next.gpsToken = gpsToken;
+  const gpsUrl = $('gpsurl').value.trim().replace(/\/$/, '');
+  if (gpsUrl) next.gpsUrl = gpsUrl; else delete next.gpsUrl;
   await chrome.storage.local.set({ settings: next });
-  $('token').value = '';
-  $('saved').textContent = token ? 'Saved.' : 'Saved (token unchanged).';
+  $('token').value = ''; $('gpstoken').value = '';
+  $('saved').textContent = token || gpsToken ? 'Saved.' : 'Saved (tokens unchanged).';
   render();
 });
 

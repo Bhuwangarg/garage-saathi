@@ -35,8 +35,19 @@ Timetable (IST):
 - reviews: 06:15 (last 14 days) and 18:15 (last 3 days); the very first sync reads 45 days
 - complaints: 07:30, 13:30, 19:30
 - service list: 05:30
+- GPS desk: hourly 07:00–22:00 (a missed 11:00 is skipped; 10:00 and 16:00 are caught up on waking)
 
 A slot missed while the laptop slept runs once when it wakes, if it is less than 6 hours late.
+
+## GPS desk
+
+From 1.8.0 the extension also sends the GPS desk a snapshot every hour (07:00–22:00): each bus's GPS
+status and today's services (bus, GPS vendor and device, last signal, service number, route, start time,
+running). Driver and conductor names and phone numbers in the same redPro rows are never read.
+To switch it on, click the icon, open **Settings**, paste the **GPS desk token** and click **Save**.
+The token comes from Bhuwan, never by chat or e-mail. The **GPS** row then shows, for example,
+*3 inactive of 41, sent*; if the token is missing it says *GPS desk token not set*, and if the desk
+refuses a snapshot the row shows the reason in red. A GPS problem never stops the other jobs.
 
 ## For whoever maintains it
 
