@@ -7,6 +7,7 @@ const send = (msg) => new Promise((r) => chrome.runtime.sendMessage(msg, r));
 
 function text(el, s) { el.textContent = s; return el; }
 
+let settingsPlaced = false;
 async function render() {
   const st = await send({ type: 'status' });
   if (chrome.runtime.lastError || !st) {
@@ -40,7 +41,8 @@ async function render() {
   if (document.activeElement !== $('gs')) $('gs').value = settings.gsUrl || st.gsUrl;
   if (document.activeElement !== $('gpsurl')) $('gpsurl').value = settings.gpsUrl || '';
   $('gpsstate').textContent = settings.gpsToken ? 'GPS desk token is saved.' : 'GPS desk token not set (GPS row stays idle).';
-  $('settings').open = !st.hasToken;
+  // Only on the first draw: render() runs every second, and setting it each time folded Settings shut while someone typed.
+  if (!settingsPlaced) { $('settings').open = !st.hasToken; settingsPlaced = true; }
 }
 
 $('sync').addEventListener('click', async () => {
