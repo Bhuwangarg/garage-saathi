@@ -222,7 +222,20 @@
     // Said rather than left as a frozen pad: a cold container is 30-36 seconds
     // and these three roles have nothing to fall back on.
     lgWaking: { en: 'Waking the server. This can take half a minute.', hi: 'सर्वर चालू हो रहा है। इसमें आधा मिनट लग सकता है।' },  // NEW, on his sentence (line 89 serverWaking), whose "a few seconds" understates a cold start
-    lgCantReach: { en: 'No connection to the server, and this phone keeps no PIN for you', hi: 'सर्वर से संपर्क नहीं, और इस फ़ोन पर आपका पिन सेव नहीं है' }  // NEW, on his first clause (line 91 cantReach)
+    lgCantReach: { en: 'No connection to the server, and this phone keeps no PIN for you', hi: 'सर्वर से संपर्क नहीं, और इस फ़ोन पर आपका पिन सेव नहीं है' },  // NEW, on his first clause (line 91 cantReach)
+    /* Audit A2: the one line over the pad when the server has refused this
+     * person's session -- twelve hours ran out, or the PIN was changed. It was
+     * drawn as "No signal" for ever, which sent people looking for a network
+     * fault that was not there. */
+    lgSignedOut: { en: 'You were signed out. Enter your PIN to carry on.', hi: 'आप साइन आउट हो गए थे। आगे बढ़ने के लिए अपना पिन डालिए।' },  // NEW, on his lgTag and enterPin
+    /* Audit B1: the switch was only on Me, behind the sign-in, so a Hindi reader
+     * could not reach it at all. The same words as Me's row (`meLang`), which
+     * keeps the other language's own name beside it on purpose: a person who
+     * cannot read the language the screen is in has to recognise the switch.
+     * test_v2_login.js pins "Language" as the one Latin word allowed here. */
+    lgLang: { en: 'Language / भाषा', hi: 'भाषा / Language' },  // the owner's copy for meLang (screens §4.6)
+    // Audit C1: "which app am I on?" answered on screen. {0} is the build's id.
+    lgBuild: { en: 'Version {0}', hi: 'संस्करण {0}' }  // NEW
   };
 
   /* ---------- the small stuff --------------------------------------------- */
@@ -570,8 +583,33 @@
 
   /* ---------- step 1: the role tiles -------------------------------------- */
 
+  /* The Language switch, on the first step: the one screen everybody passes,
+   * so a Hindi reader can turn Hindi on before having to read anything else
+   * (audit B1). One press, one language, remembered on this device. */
+  function langSwitch() {
+    return '<div class="lg-top lg-top-lang">'
+      + '<button type="button" class="btn btn-quiet lg-lang" data-act="lang">'
+      + draw('map', MARK) + ' ' + esc(say('lgLang')) + '</button></div>';
+  }
+
+  /* Which build this device is running, from the page itself: the server writes
+   * the commit into index.html as it serves it, and the worker caches that
+   * page with the rest, so this is the build these bytes came from -- not the
+   * build the server is on now, which is what a device running yesterday's
+   * cached copy would most need to be told apart from (audit C1). Absent when
+   * the page was served by something that does not stamp it. */
+  function buildLine() {
+    var d = doc();
+    var el = d && d.documentElement;
+    var b = el && el.getAttribute ? el.getAttribute('data-build') : null;
+    if (!b || /^__/.test(b)) return '';
+    return '<p class="lg-tag lg-build" data-build-line><span translate="no">'
+      + sayf('lgBuild', b) + '</span></p>';
+  }
+
   function rolePane(m, list) {
-    var out = '<div class="lg-mark">' + draw('bus', BIG) + '</div>'
+    var out = langSwitch()
+      + '<div class="lg-mark">' + draw('bus', BIG) + '</div>'
       + '<h1 class="lg-biz">' + esc(bizName(m)) + '</h1>'
       + '<p class="lg-tag">' + esc(say('lgTag')) + '</p>';
 
@@ -738,16 +776,22 @@
 
   function pinPane() {
     var u = pickedUser;
+    /* The reason a person was SENT here -- the server refused their session --
+     * goes where "Enter your PIN" would be, because it is the first thing they
+     * need to read and it already says to enter the PIN (audit A2). */
+    var why = note && note.why;
     var out = top(roleName(u.role))
       + '<h1 class="lg-biz lg-who">' + esc(u.name || u.id) + '</h1>'
-      + '<p class="lg-tag">' + esc(say('lgEnterPin')) + '</p>'
+      + (why
+        ? '<p class="lg-tag lg-why" role="status" data-lg-reason>' + esc(noteText()) + '</p>'
+        : '<p class="lg-tag">' + esc(say('lgEnterPin')) + '</p>')
       + dots()
       + pad()
       + '<button type="button" class="btn btn-quiet lg-cancel" data-act="cancel">'
       + esc(say('lgCancel')) + '</button>';
     // The one sentence this screen says back. It sits under the pad rather than
     // in a toast: a refusal that fades is a refusal somebody missed.
-    if (note) out += '<p class="lg-tag" role="status">' + esc(noteText()) + '</p>';
+    if (note && !why) out += '<p class="lg-tag" role="status">' + esc(noteText()) + '</p>';
     return out;
   }
 
@@ -824,7 +868,7 @@
     else if (!people(m).length) askRoster();
     if (step === 'pin' && pickedUser) inner = pinPane();
     else if (step === 'who' && pickedRole) inner = whoPane(m, people(m));
-    else inner = rolePane(m, people(m));
+    else inner = rolePane(m, people(m)) + buildLine();
     return '<section data-screen="' + ID + '">' + inner + '</section>';
   }
 
@@ -1058,7 +1102,39 @@
       else toRole();
     } else if (act === 'key') {
       key(el.getAttribute('data-k'));
+    } else if (act === 'lang') {
+      toggleLang();
+      paint();
     }
+  }
+
+  /* One press, one language, decided ONCE and set ONCE -- Me's switch read the
+   * language back after changing it and flipped straight back (audit B1). The
+   * choice is kept on this device by `W.setLang` and put back before the first
+   * paint by index.html. */
+  function toggleLang() {
+    var Wr = root.W;
+    var next = (Wr && typeof Wr.lang === 'function' && Wr.lang() === 'hi') ? 'en' : 'hi';
+    if (Wr && typeof Wr.setLang === 'function') { Wr.setLang(next); return next; }
+    var d = doc();
+    if (d && d.documentElement && d.documentElement.setAttribute) d.documentElement.setAttribute('lang', next);
+    return next;
+  }
+
+  /* Straight to the PIN pad for this person, with the reason they are looking
+   * at it: Boot's answer to a session the server refused, at start-up or while
+   * the app was open (audit A2). The person is known, so they are not made to
+   * find their role and their name again; somebody else presses Cancel and is
+   * at the door. */
+  function resume(user, noteId) {
+    if (!user || !user.id) return false;
+    clear();
+    step = 'pin';
+    pickedUser = user;
+    pickedRole = user.role ? String(user.role) : null;
+    note = { id: noteId || 'lgSignedOut', why: true };
+    warm();
+    return true;
   }
 
   function key(k) {
@@ -1153,6 +1229,8 @@
   var api = {
     render: render,
     mount: mount,
+    // Boot's seam for a refused session: the PIN pad for this person, with why.
+    resume: resume,
     // Test seams only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case, and the step a screen is on is otherwise only
     // reachable through a click.

@@ -1509,6 +1509,7 @@
       density: rows.density === 'desk' ? 'desk' : 'yard',
       stale: rows.stale === true,
       offline: rows.offline === true,
+      filling: rows.filling === true,
       syncAt: isNum(rows.syncAt) ? rows.syncAt : null,
       pendingKeys: rows.pendingKeys || null,
       sig: rows.sig == null ? sigOf() : String(rows.sig),
@@ -1522,6 +1523,21 @@
       b = builders[i](q);
       if (b) blocks.push(b);
     }
+    /* WHILE THE COPY IS STILL ARRIVING, EVERY BLOCK IS LOADING, and nothing else.
+     *
+     * Audit A5. Mid-download the owner's home said "Owed to suppliers ₹0" and
+     * "Nothing needs you right now", then "Repair cost ₹15,450 ▲ 72%" and "Buses
+     * on road 98 of 100", and a second later "66 of 100" -- figures worked out
+     * from half a copy and drawn as facts, with "may be out of date" in small
+     * type under them. An empty store that has not finished arriving is not an
+     * empty yard. So until the copy is in (`filling`, from Boot.replica(): no
+     * pull has come back yet, or the cursor is behind the server), a tile draws
+     * a loading bar and a card draws its skeleton: no zero, no "nothing to do",
+     * no figure. The builders still run, so the shape of the screen -- which
+     * cards, in which order -- is the one that will fill in. */
+    if (q.filling) {
+      for (i = 0; i < blocks.length; i++) blocks[i] = asLoading(blocks[i], q);
+    }
     /* The cap, enforced and not merely documented. `BLOCKS` holds at most four
      * per role so this cannot fire today; it fires the day somebody adds a
      * fifth, which is the day it matters, and it says so out loud rather than
@@ -1530,8 +1546,22 @@
       warn('more than ' + BLOCK_CAP + ' blocks for role ' + q.role + ': this screen is a doorway (§2.1)');
       blocks.length = BLOCK_CAP;
     }
-    return { role: q.role, density: q.density, stale: q.stale, offline: q.offline,
+    return { role: q.role, density: q.density, stale: q.stale, offline: q.offline, filling: q.filling,
              now: q.now, syncAt: q.syncAt, cap: q.cap, blocks: blocks };
+  }
+
+  // A block as it is drawn while the copy is still arriving: the same block,
+  // its title and its marks, and no value in it.
+  function asLoading(b, q) {
+    if (!b) return b;
+    if (b.kind === 'kpi') {
+      var tiles = [], i;
+      for (i = 0; i < (b.tiles || []).length; i++) {
+        tiles.push({ label: b.tiles[i].label, mark: b.tiles[i].mark, loading: true });
+      }
+      return { kind: 'kpi', id: b.id, tiles: tiles };
+    }
+    return loading(b.id, b.title, q);
   }
 
   var said = {};
@@ -1580,6 +1610,7 @@
       density: m.density,
       stale: m.stale === true,
       offline: m.offline === true,
+      filling: !!(m.replica && m.replica.filling === true),
       syncAt: info && isNum(info.lastSyncAt) ? info.lastSyncAt : null,
       pendingKeys: pendingSet(info),
       sig: m.sig,
@@ -1611,6 +1642,11 @@
       return '<p class="today-fresh today-fresh-off">' + draw('offline', 16) + ' '
         + esc(t === null ? say('mayBeOld') : fill('freshOffline', t)) + '</p>';
     }
+    // "Updated just now" over a copy that is still arriving is the A5 lie in
+    // one line: it says loading, until there is something to be up to date.
+    if (mo.filling) {
+      return '<p class="today-fresh">' + draw('clock', 16) + ' ' + esc(say('loading')) + '</p>';
+    }
     var age = agoFrom(mo.now, mo.syncAt);
     var text = age === null ? say('timeUnknown') : say('updatedAgo').replace('{0}', age);
     return '<p class="today-fresh">' + draw('clock', 16) + ' ' + esc(text) + '</p>';
@@ -1634,8 +1670,9 @@
       t = b.tiles[i];
       out += '<div class="kpi"><span class="kpi-ic">' + draw(t.mark, 20) + '</span>'
         + '<div class="kpi-b"><div class="kpi-l">' + esc(t.label) + '</div>'
-        + '<div class="kpi-v">' + fig(mo, t.value, { format: t.format, unit: t.unit, at: t.at, aggregate: true })
-        + chipHtml(t.chip) + '</div></div></div>';
+        + '<div class="kpi-v">' + (t.loading ? tileLoading()
+          : fig(mo, t.value, { format: t.format, unit: t.unit, at: t.at, aggregate: true }) + chipHtml(t.chip))
+        + '</div></div></div>';
     }
     return out + '</div>';
   }
@@ -1792,6 +1829,13 @@
   }
 
   function skel(n) { return typeof root.skeleton === 'function' ? root.skeleton(n) : ''; }
+  /* One bar where a figure will be. `.skeleton` carries role="status" and the
+   * word, so the tile says it is loading in words as well as in shape. */
+  function tileLoading() {
+    return '<span class="skeleton kpi-skel" role="status" aria-busy="true">'
+      + '<span class="skeleton-label">' + esc(say('loading')) + '</span>'
+      + '<span class="skeleton-bar skeleton-bar-short" aria-hidden="true"></span></span>';
+  }
   function emptyBox(text, mark, hint) {
     return typeof root.emptyState === 'function'
       ? root.emptyState(text, { icon: mark || 'doc', hint: hint }) : '';

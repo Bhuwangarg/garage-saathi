@@ -491,9 +491,171 @@
     return dropped;
   }
 
+  /* ===== The old app, cleared off the device -- but never its unsent work =====
+   *
+   * Audit C1, 22 Nov 2026. v1 is retired (sync_server.py serves v2 at "/" and at
+   * /index.html, and a worker that retires v1's own at /sw.js). What v1 left on
+   * each device stays there until something removes it: its shell cache
+   * (garage-saathi-v149) and its database, `garage-saathi` -- on the owner's
+   * Chrome 105,655 records, 88,190 of them GPS events, that nothing reads.
+   *
+   * The cache is files and goes at once. The DATABASE may hold work the old app
+   * saved on this device and never sent, and there is no telling that from its
+   * outbox: v1 and v2 share the localStorage outbox, and v2's push drops a key
+   * whose record is not in v2's own database, so a v1 edit can be sitting in
+   * `garage-saathi` with nothing left pointing at it. So the rule is about the
+   * RECORDS, not the queue:
+   *
+   *   every record the old app could have changed is compared with this device's
+   *   copy of what the server holds (v2's database, once it is complete). One
+   *   that is newer than the server's, or that the server's copy does not have
+   *   at all, may be unsent -- and then the database is KEPT, untouched, and the
+   *   reason is written to localStorage `v2OldAppCleanup`. Only when every record
+   *   is at or behind the server's copy is it deleted.
+   *
+   * It runs only for a manager (owner, supervisor, crew manager), whose copy is
+   * not redacted or narrowed by role -- for anybody else "the server's copy does
+   * not have it" proves nothing -- and only when that copy is complete and no
+   * store is sealed. Anything it cannot read, it does not delete. */
+  const OLD_DB = 'garage-saathi';
+  const OLD_CACHE = /^garage-saathi-v\d+$/;
+  const OLD_NOTE = 'v2OldAppCleanup';
+  const FULL_ROLES = ['owner', 'supervisor', 'crewmanager'];
+  // The stores a device writes and pushes. The server-written ones (GPS events,
+  // review analysis, challans, stock moves, the digest ...) are never pushed by any
+  // device, so nothing in them can be unsent, and a store the old app kept only
+  // for itself was never going anywhere.
+  const PUSHED = ['users', 'buses', 'parts', 'jobcards', 'ledger', 'attendance', 'purchases', 'drivers',
+                  'incidents', 'driverreports', 'routes', 'triplog', 'fuel', 'audits', 'usage', 'crewnotes',
+                  'components', 'def', 'vendors', 'trips', 'breakdowns', 'gatepasses', 'meta', 'dutylog',
+                  'gatechecks', 'nightlist', 'rbalias'];
+
+  function note(state, extra) {
+    const l = ls();
+    const n = Object.assign({ state: state, at: Date.now() }, extra || {});
+    if (l && typeof l.setItem === 'function') { try { l.setItem(OLD_NOTE, JSON.stringify(n)); } catch (e) { /* full: it says so next time */ } }
+    return n;
+  }
+
+  function idb() { return (root && root.indexedDB) || null; }
+
+  async function oldDbExists() {
+    const I = idb();
+    if (!I || typeof I.databases !== 'function') return null;          // cannot tell: do nothing
+    const list = await I.databases();
+    return (list || []).some(function (d) { return d && d.name === OLD_DB; });
+  }
+
+  // Every record in the pushed stores of the old database, as { store: { key: record } }.
+  function readOld() {
+    return new Promise(function (res, rej) {
+      const q = idb().open(OLD_DB);
+      // Only fires when the database does NOT exist, and opening would create it.
+      q.onupgradeneeded = function () { try { q.transaction.abort(); } catch (e) { /* aborting */ } };
+      q.onerror = function () { rej(q.error || new Error('the old database would not open')); };
+      q.onblocked = function () { rej(new Error('the old database is open elsewhere')); };
+      q.onsuccess = function () {
+        const d = q.result;
+        const names = Array.prototype.filter.call(d.objectStoreNames, function (n) { return PUSHED.indexOf(n) >= 0; });
+        const out = {};
+        if (!names.length) { d.close(); res(out); return; }
+        const t = d.transaction(names, 'readonly');
+        names.forEach(function (n) {
+          const os = t.objectStore(n);
+          const kp = os.keyPath;
+          const r = os.getAll();
+          r.onsuccess = function () {
+            const rows = {};
+            (r.result || []).forEach(function (row) {
+              const k = row && typeof kp === 'string' ? row[kp] : null;
+              if (k != null) rows[String(k)] = row;
+            });
+            out[n] = rows;
+          };
+        });
+        t.oncomplete = function () { d.close(); res(out); };
+        t.onerror = function () { d.close(); rej(t.error); };
+        t.onabort = function () { d.close(); rej(t.error || new Error('reading the old database was aborted')); };
+      };
+    });
+  }
+
+  function dropOld() {
+    return new Promise(function (res) {
+      const q = idb().deleteDatabase(OLD_DB);
+      q.onsuccess = function () { res('deleted'); };
+      q.onerror = function () { res('failed'); };
+      // The old app is open in another tab. Nothing is lost: it is tried again
+      // at the next start.
+      q.onblocked = function () { res('blocked'); };
+    });
+  }
+
+  let retiring = null;
+  /* Returns the note it wrote: { state: 'none' | 'deleted' | 'kept' | 'waiting'
+   * | 'blocked' | 'failed', ... }. Never throws and never deletes on a doubt. */
+  function retireOldApp() {
+    if (retiring) return retiring;
+    retiring = (async function () {
+      // 1. v1's shell cache: files only, safe to drop whatever else is true.
+      try {
+        const C = root && root.caches;
+        if (C && typeof C.keys === 'function') {
+          const keys = await C.keys();
+          await Promise.all(keys.filter(function (k) { return OLD_CACHE.test(k); }).map(function (k) { return C.delete(k); }));
+        }
+      } catch (e) { /* no Cache API, or nothing to drop */ }
+      // 2. v1's database, only once nothing in it can be unsent.
+      let there;
+      try { there = await oldDbExists(); } catch (e) { there = null; }
+      if (there === null) return note('waiting', { why: 'this browser cannot list its databases' });
+      if (!there) return note('none');
+      const s = state();
+      const role = s && s.user && s.user.role ? String(s.user.role) : '';
+      if (FULL_ROLES.indexOf(role) < 0) return note('waiting', { why: 'needs a manager signed in' });
+      const B = root && root.Boot;
+      const rep = (B && typeof B.replica === 'function') ? B.replica() : { complete: false };
+      if (rep.complete !== true || unread().length) return note('waiting', { why: 'this device has not finished its copy', retry: true });
+      let old;
+      try { old = await readOld(); } catch (e) { return note('waiting', { why: String((e && e.message) || e) }); }
+      const d = db();
+      let unsent = 0, checked = 0;
+      const where = [];
+      const names = Object.keys(old);
+      for (let i = 0; i < names.length; i++) {
+        const n = names[i];
+        const keys = Object.keys(old[n]).filter(function (k) { return n !== 'meta' || k === 'garage'; });
+        if (!keys.length) continue;
+        let mine;
+        try { mine = await d.bulkRawGet(n, keys); } catch (e) { mine = null; }
+        let here = 0;
+        for (let k = 0; k < keys.length; k++) {
+          checked++;
+          const theirs = old[n][keys[k]];
+          const ours = mine ? mine[keys[k]] : null;
+          if (!ours || Number((theirs && theirs.updatedAt) || 0) > Number(ours.updatedAt || 0)) { unsent++; here++; }
+        }
+        if (here) where.push(n + ':' + here);
+      }
+      if (unsent) {
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[v2] the old app\'s database is kept: ' + unsent + ' record(s) in it are newer than the server\'s copy or not on the server at all (' + where.join(', ') + ')');
+        }
+        return note('kept', { unsent: unsent, checked: checked, stores: where });
+      }
+      const how = await dropOld();
+      return note(how, { checked: checked });
+    })().catch(function (e) {
+      return note('failed', { why: String((e && e.message) || e) });
+    }).then(function (n) { retiring = null; return n; });
+    return retiring;
+  }
+
   const api = {
     LOCAL_HISTORY_DAYS: LOCAL_HISTORY_DAYS,
     KEEP_THROUGH_REBUILD: KEEP_THROUGH_REBUILD,
+    // Audit C1: v1's cache and database off this device, never its unsent work.
+    retireOldApp: retireOldApp,
     OWNER_KEY: OWNER_KEY,
     load: load,
     prune: prune,

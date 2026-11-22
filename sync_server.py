@@ -175,6 +175,14 @@ SESSION_TTL = int(os.environ.get("SESSION_TTL_SEC", str(12 * 3600)))   # 12h
 # What it must never be is flipped on its own. Everything below that reads it
 # was written for both values; the checks enforce both.
 V2_AT_ROOT = True
+
+
+def _build_id():
+    """The deployed commit, short -- what /health reports as `commit` -- or "dev"
+    when this is not a Vercel build. Written into v2's page as it is served (see
+    _serve_static), so only the characters a commit id can have get through."""
+    raw = (os.environ.get("VERCEL_GIT_COMMIT_SHA") or "")[:7]
+    return re.sub(r"[^0-9A-Za-z._-]", "", raw) or "dev"
 # CORS allow-list. Default = the production PWA (GitHub Pages) only; any
 # localhost/127.0.0.1 port is also allowed for dev. Override with ALLOWED_ORIGIN
 # env: a comma-separated list of exact origins, or "*" to allow any (not for prod).
@@ -1085,6 +1093,44 @@ def _token_sig(uid, exp, salt):
 def _make_token(uid, salt):
     exp = int(time.time() + SESSION_TTL)
     return f"{uid}.{exp}.{_token_sig(uid, exp, salt)}"
+
+
+# A session that is being USED is renewed before it runs out (audit A2, 22 Nov
+# 2026). Every session lasted SESSION_TTL from its sign-in with no renewal at all,
+# so it died under whoever had the app open across a working day, and the app then
+# showed "No signal" for ever. Now an authenticated /pull whose token has less
+# than this left gets a fresh one back, for the same person under the same PIN --
+# so a PIN change still ends it (the signature covers the salt), and a device that
+# is not used still runs out. Below half the session, capped at two hours: with the
+# default 12 h that is the last 2 h, which every device that polls every four
+# seconds reaches and renews in. How LONG a session lasts is unchanged: that is
+# SESSION_TTL_SEC, the owner's call.
+SESSION_RENEW_BELOW = int(os.environ.get("SESSION_RENEW_BELOW_SEC", str(min(2 * 3600, SESSION_TTL // 2))))
+
+
+def renewed_token(token):
+    """A fresh token for `token`'s person when `token` is close to its end, else None.
+
+    Called only for a token user_for_token() has just accepted, so this checks the
+    time left and that the account still exists and is not turned off; the new
+    token is signed under the account's CURRENT salt, which is the one the old
+    token was accepted under."""
+    parts = (token or "").split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        left = int(parts[1]) - time.time()
+    except ValueError:
+        return None
+    if left <= 0 or left > SESSION_RENEW_BELOW:
+        return None
+    c = db()
+    row = c.execute("SELECT salt FROM users WHERE id=? AND id NOT IN "
+                    "(SELECT id FROM disabledlogins)", (parts[0],)).fetchone()
+    c.close()
+    if not row:
+        return None
+    return _make_token(parts[0], row[0])
 
 
 def user_for_token(token):
@@ -5900,6 +5946,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if V2_AT_ROOT and self._serve_static("/v2/index.html"):
                 return
+        # ONE APP (audit C1, 22 Nov 2026). While v2 is the app, /index.html is v2
+        # as well. It was still the whole of v1 -- and /index.html is where every
+        # icon installed in the September roll-out opens (the old manifest's
+        # start_url), so the same people got the old app from the icon and the new
+        # one from the browser, both writing the same records, and "the changes
+        # are not visible" depended on which one they had tapped. The way back is
+        # unchanged and still one line: V2_AT_ROOT = False makes "/" and
+        # /index.html v1 again, because v1's files are all still here.
+        if V2_AT_ROOT and u.path == "/index.html" and self._serve_static("/v2/index.html"):
+            return
         # v2 is served from the v2/ directory as plain files: /v2/app.js and the
         # rest already resolve through _serve_static, which allows the directory
         # and the extensions. Only the bare path needs saying, because
@@ -6074,6 +6130,12 @@ class Handler(BaseHTTPRequestHandler):
             # extra request for will not be read at all.
             out["flags"] = feature_flags()
             out["protocol"] = PROTOCOL_VERSION
+            # A session in use, close to its end, gets a fresh one (audit A2).
+            # The client keeps it only when it is for the person already signed in.
+            _h = self.headers.get("Authorization") or ""
+            fresh = renewed_token(_h[7:] if _h.startswith("Bearer ") else "")
+            if fresh:
+                out["token"] = fresh
             return self._send(200, out, cache="no-store")
         if u.path == "/gps":
             # Live position, speed and ignition of a named bus. Registration
@@ -6211,11 +6273,32 @@ class Handler(BaseHTTPRequestHandler):
         # rather than trying to spot it in the raw path.
         if not full.startswith(APP_ROOT + os.sep) or not os.path.isfile(full):
             return False
+        # v1's worker, RETIRED, while v2 is the app (audit C1). Every device that
+        # ever opened v1 holds a registration for "/" whose script is /sw.js, and
+        # that worker answered page loads from its cached v1 page: a device could
+        # be pulled back into the old app by it. The browser re-fetches a
+        # registered worker's script on its own, so the address v1's worker came
+        # from now hands back one that deletes v1's caches and answers nothing --
+        # every request goes to the network, which serves v2. v1's own sw.js stays
+        # in the repo untouched: it is the way back, with V2_AT_ROOT, and the gate
+        # still serves it to the v1 page it tests. Served no-cache by the rule
+        # below, because `rel` is still "sw.js".
+        if V2_AT_ROOT and rel == "sw.js":
+            full = os.path.join(APP_ROOT, "v2", "sw-retire-v1.js")
+            if not os.path.isfile(full):
+                return False
         try:
             with open(full, "rb") as f:
                 body = f.read()
         except Exception:
             return False
+        # Which build this page is (audit C1: "which app am I on?"). Written into
+        # v2's document as it is served, so the commit travels WITH the page: the
+        # worker caches it with everything else, and a device running yesterday's
+        # cached copy says yesterday's build -- which is the thing to compare
+        # with /health's `commit`. Not a header: a cached page has no headers.
+        if rel == "v2/index.html":
+            body = body.replace(b"__GS_BUILD__", _build_id().encode("ascii", "replace"))
         # The service worker must never be cached, or a device pins an old app.js
         # forever.
         #

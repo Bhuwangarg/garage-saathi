@@ -318,6 +318,8 @@
     // ---- block 9, sign out --------------------------------------------
     meSignOut: { en: 'Sign out', hi: 'लॉगआउट' },                  // FROM i18n-hi.js line 17 (logout)
     meSignOutBody: { en: 'Your records stay on this phone.', hi: 'आपके रिकॉर्ड इस फ़ोन पर ही रहेंगे।' },  // NEW
+    // Audit C1: "which app am I on?" answered on screen. {0} is the build's id.
+    meVersion: { en: 'Version {0}', hi: 'संस्करण {0}' },  // NEW, the same words as the sign-in screen's lgBuild
     meStay: { en: 'Stay', hi: 'रद्द' },                           // FROM i18n-hi.js line 17 (cancel) — §4.6 names this one
     meBlockFailed: { en: 'This part could not be drawn.', hi: 'यह हिस्सा नहीं दिख सका।' }  // NEW, on his reportArea (line 150)
   });
@@ -1037,6 +1039,20 @@
       + esc(say('meSignOut')) + '</button>';
   }
 
+  /* Which build this device is running (audit C1: "the changes are not
+   * visible", with no way to tell which app a person was on). Read from the
+   * page, which the server stamps with the commit as it serves it and the
+   * worker caches with everything else -- so it is the build these bytes came
+   * from, which is the thing to compare with /health. See login.js's
+   * buildLine(), which says the same thing on the sign-in screen. */
+  function versionLine() {
+    const d = doc();
+    const el = d && d.documentElement;
+    const b = el && el.getAttribute ? el.getAttribute('data-build') : null;
+    if (!b || /^__/.test(b)) return '';
+    return '<p class="me-build" data-build-line><span translate="no">' + esc(fill('meVersion', b)) + '</span></p>';
+  }
+
   /* ---------- §4.3 the who-opened-what readout -------------------------- */
 
   /* Aggregated ONCE PER CONTENT SIGNATURE — never per render and never per row.
@@ -1283,6 +1299,7 @@
     body += guarded(settingsBlock, m, say('meSettings'));
     if (!crew) body += guarded(ownerBlock, m, say('meOwnerOnly'));
     body += guarded(signOutBlock, m, null);
+    body += guarded(versionLine, m, null);
     return '<div class="me">' + body + '</div>';
   }
 
@@ -1405,7 +1422,9 @@
              user: S.user || null, cache: S.cache || {},
              density: dens === 'desk' ? 'desk' : 'yard',
              replica: rep, stale: rep.complete !== true,
-             offline: !!(i.lastError || i.status === 'offline'
+             // Not `lastError`: a refused session or a server error is not a
+             // missing network (audit A1/A2). Shell.isOffline() is the same rule.
+             offline: !!(i.status === 'offline'
                          || (root.navigator && root.navigator.onLine === false)) };
   }
 
@@ -1646,11 +1665,23 @@
     const d = doc();
     const el = d && d.documentElement;
     if (!el || !el.setAttribute) return;
-    // The document's own `lang` is the one source: it is what drives --font-hi
-    // and --lh: 1.7 through :lang(hi). A language kept in a second place is a
-    // language that can disagree with the font it is in.
-    el.setAttribute('lang', lang() === 'hi' ? 'en' : 'hi');
-    if (el.lang !== undefined) el.lang = lang() === 'hi' ? 'en' : 'hi';
+    /* The next language is decided ONCE, before anything changes.
+     *
+     * Audit B1: this set the attribute from `lang()` and then set `el.lang`
+     * from `lang()` again -- which by then read the language it had just
+     * switched TO, so the second line switched it straight back. Traced in a
+     * browser: "setAttribute lang=hi", then "el.lang=en", ending in English on
+     * every press. The node suite passed because its fake <html> has no `lang`
+     * property, and nothing ever pressed the row in a browser.
+     *
+     * `W.setLang` sets the document's own `lang` -- still the one source, which
+     * drives --font-hi and --lh: 1.7 through :lang(hi) -- and keeps the choice
+     * on this device, so a reload starts in it (index.html puts it back before
+     * the first paint). */
+    const next = lang() === 'hi' ? 'en' : 'hi';
+    const Wr = root.W;
+    if (Wr && typeof Wr.setLang === 'function') Wr.setLang(next);
+    else el.setAttribute('lang', next);
     redraw();
   }
 

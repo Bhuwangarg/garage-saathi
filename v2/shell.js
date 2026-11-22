@@ -194,7 +194,7 @@
   function replica() {
     const b = boot();
     const r = (b && b.replica) ? b.replica() : null;
-    return r || { behind: 0, complete: false };
+    return r || { behind: 0, complete: false, filling: true };
   }
 
   function info() {
@@ -202,12 +202,19 @@
     try { return (s && s.info) ? s.info() : {}; } catch (e) { return {}; }
   }
 
-  /* The last pull failed, OR the device says it is offline. Not
-   * `navigator.onLine` alone: it reports true on a captive portal, which is the
-   * office wifi when the bill is unpaid. */
+  /* The last sync could not reach the server, OR the device says it is offline.
+   * Not `navigator.onLine` alone: it reports true on a captive portal, which is
+   * the office wifi when the bill is unpaid -- that one reaches us as a failed
+   * sync with no answer, which `v2/sync.js` calls 'offline'.
+   *
+   * NOT "any stored error", which is what this was. A refused sign-in, a 500 and
+   * a 429 all left a message behind, so a device that had simply been signed
+   * out, or was being asked to wait, said "No signal" with the signal perfectly
+   * good -- audit A1/A2, and the owner's "this shows no signal at any point".
+   * The message is still kept, for Me's device sheet; it no longer decides
+   * this. */
   function isOffline() {
     const i = info();
-    if (i.lastError) return true;
     if (i.status === 'offline') return true;
     const nav = root && root.navigator;
     return !!(nav && nav.onLine === false);
@@ -378,6 +385,72 @@
     const app = appEl();
     if (!app || typeof app.querySelector !== 'function') return null;
     return app.querySelector('.apphead-trail');
+  }
+
+  /* ---------- a status change, which is the frame's and not the body's ---- */
+
+  /* The sync facts a screen BODY draws, as they were when it was last drawn:
+   * whether the network was there ("No signal since 18:41" is in Today's body),
+   * whether this device's copy was complete, whether it was still arriving
+   * (loading against figures), and how long ago it last synced ("Updated just
+   * now"). `null` while no body is on screen. */
+  let drawnSync = null;
+
+  /* The sync status changed. Answered HERE, in the frame's own status area --
+   * the "No signal" button and Me's count -- and the body is left alone.
+   *
+   * Audit A4: every status change re-mounted the whole screen, and a tick
+   * changes the status twice (syncing, synced), so every screen was thrown away
+   * and rebuilt every four seconds on a device nobody was touching: the cursor
+   * left the Store search after one letter, a tick on the duty board lasted a
+   * second and a half, and on a Core 2 Duo it was a stall every four seconds.
+   *
+   * Returns true when the BODY itself is now out of date -- one of the two facts
+   * above has changed since it was drawn -- so the caller can draw it again.
+   * That happens when the network goes or comes back and when the first copy
+   * completes: a few times a day, not fifteen times a minute. */
+  function status() {
+    const off = isOffline();
+    offline(off);
+    badge();
+    if (!drawnSync) return false;
+    const rep = replica();
+    return off !== drawnSync.offline || (rep.complete === true) !== drawnSync.complete
+      || (rep.filling === true) !== drawnSync.filling || syncedAge() !== drawnSync.synced;
+  }
+
+  /* How long ago this device last finished a sync, as a body says it: never, or
+   * how many minutes ago in the first hour, then how many hours. "Updated just
+   * now" and "Updated 12 minutes ago" are drawn in screen bodies, so this is one
+   * of the body's sync facts -- but by the MINUTE, so a device syncing every four
+   * seconds stays at "0" and is not redrawn for it. It moves once when the first
+   * sync of a sign-in finishes (never -> just now), and once a minute only while
+   * syncs are failing. */
+  function syncedAge() {
+    const at = info().lastSyncAt;
+    if (!(typeof at === 'number' && isFinite(at) && at > 0)) return -1;
+    const m = Math.max(0, Math.floor((Date.now() - at) / 60000));
+    return m < 60 ? m : 60 + Math.floor(m / 60);
+  }
+
+  /* Me's count of unsent records, rewritten in place. It is part of the nav's
+   * label, so without this it would only move when something else re-mounted
+   * the frame -- which is what used to happen every four seconds and must not. */
+  function badge() {
+    const app = appEl();
+    if (!app || typeof app.querySelector !== 'function') return false;
+    const el = app.querySelector('.nav [data-nav="' + ME + '"] .nav-l');
+    if (!el) return false;
+    const items = withCounts(navFor(role()).items);
+    let i;
+    for (i = 0; i < items.length; i++) {
+      if (!items[i] || items[i].id !== ME) continue;
+      // nav.js's own rule for a label: the word's translation when there is a
+      // word, the label otherwise (a counted label has already been translated).
+      const want = named(items[i].word, items[i].label == null ? '' : items[i].label);
+      if (el.textContent !== want) { el.textContent = want; return true; }
+    }
+    return false;
   }
 
   /* One forced style read, on one element, when the signal changes — not per
@@ -569,6 +642,7 @@
     if (app && html !== '' && html === lastLogin) {
       barDrawn = false;
       lastSig = null;
+      drawnSync = null;
       title(null);
       return true;
     }
@@ -577,6 +651,7 @@
     if (app && html !== '') put(app, html);
     barDrawn = false;
     lastSig = null;
+    drawnSync = null;
     title(null);
     return true;
   }
@@ -692,6 +767,9 @@
     const m = model(id, params);
     trailHtml = allowed ? trailOf(mod, m) : '';
     const off = isOffline();
+    // What this body is being drawn with, so `status()` can tell when it is stale.
+    drawnSync = { offline: m.offline === true, complete: !!(m.replica && m.replica.complete === true),
+                  filling: !!(m.replica && m.replica.filling === true), synced: syncedAge() };
 
     /* The back control is on a detail screen only, and only when the step up is
      * real: `Caps.SCREENS[id].parent` plus `Router.reachable` on it. A back
@@ -886,13 +964,16 @@
     head: head,
     body: body,
     offline: offline,
+    // A sync status change: the status area only. True when the body is stale.
+    status: status,
+    isOffline: isOffline,
     title: title,
     pad: pad,
     // Test seam only, the shape of `Router._reset`: a node suite cannot reload
     // a classic script per case.
     _reset: function () {
       lastSig = null; lastLogin = null; barDrawn = false; offShown = false; trailHtml = ''; moreItems = [];
-      mounted = null;
+      mounted = null; drawnSync = null;
       Object.keys(said).forEach(function (k) { delete said[k]; });
     },
     // Which screen's module is live, for the suite that counts listeners across

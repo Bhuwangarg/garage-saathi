@@ -13,12 +13,14 @@
  *
  * So the fallback is not silent here. Three states, and they are three different things:
  *     translated    an `hi` value exists      the Hindi is drawn
- *     pending       the `hi` key is ''        the English is drawn WITH ITS ID, "Me [meTitle]", in Hindi mode
+ *     pending       the `hi` key is ''        the plain English is drawn in Hindi mode -- and counted, by name,
+ *                                             on every run of test_v2_words.js
  *     unregistered  no id at all              w() throws, loudly, at the first call
- * The marked English is the whole point. English on its own reads as a design decision; English with
- * "[meTitle]" after it reads as what it is, and a Hindi reader can report it. There is no dev/prod split in
- * v2 - these are plain scripts with no build step - so the mark is always on. A mark only a developer can see
- * is a mark nobody acts on, which is the defect again with one more step in front of it.
+ * The mark this used to draw ("Me [meTitle]") was always on, on the argument that a mark only a developer can
+ * see is a mark nobody acts on. What happened instead is that the people the words are FOR read it: a Hindi
+ * reader got "Not started [jbBadgeNotStarted]" on every row and "[docTitle]" in the tab, on 1,150 of 1,441
+ * labels (audit B1, 22 Nov 2026). Staff now read plain English where the Hindi is missing; whoever fills the
+ * table in turns the mark back on for one device with localStorage v2WordMarks = "1".
  *
  * WHERE THE WORDS LIVE, and why it is not all in this file.
  *   - The HINDI is here, for the 21 chrome ids, and in each screen module for its own labels. One file for
@@ -99,8 +101,22 @@
     return v.toLowerCase().indexOf('hi') === 0 ? 'hi' : 'en';
   }
 
-  /* An id whose Hindi is missing renders its English WITH THE ID, in Hindi mode only. See the header: this is
-   * the difference between a translation nobody knows is missing and one a reader can report. */
+  /* Where a person's language is kept on this device, and the developer switch for the pending marks. */
+  var LANG_KEY = 'v2Lang';
+  var MARKS_KEY = 'v2WordMarks';
+
+  function marksOn() {
+    try { return window.localStorage && window.localStorage.getItem(MARKS_KEY) === '1'; } catch (e) { return false; }
+  }
+
+  /* An id whose Hindi is missing renders its plain English in Hindi mode.
+   *
+   * It rendered "English [id]", always, on the reasoning in the header -- and that is what a Hindi reader got
+   * on every screen: "Not started [jbBadgeNotStarted]  Open [jbOpenBtn]" on every row of Jobs, and
+   * "Garage Saathi [docTitle]" in the tab (audit B1, 22 Nov 2026). A mark meant for whoever fills the table
+   * was being read by the people the table is for. The count still prints on every run of test_v2_words.js,
+   * by name, and the mark is still there for the person filling the words in: set localStorage v2WordMarks
+   * to "1" on a device and every pending word on it shows its id again. */
   function w(id, n) {
     var e = table[id];
     if (!e) throw new Error('w(): no word is registered under the id ' + id);
@@ -108,7 +124,24 @@
     if (en === null) throw new Error('w(): the id ' + id + ' has no English value');
     if (lang() !== 'hi') return en;
     var hi = form(e.hi, n);
-    return hi === null || hi === '' ? en + ' [' + id + ']' : hi;
+    if (hi !== null && hi !== '') return hi;
+    return marksOn() ? en + ' [' + id + ']' : en;
+  }
+
+  /* The one place the language is CHANGED, and kept. Me's switch and the sign-in screen's both come here.
+   *
+   * Audit B1: the language lived only in the page's `lang` attribute, so it was lost on every reload, and the
+   * switch on Me set it and then read it back to set it again -- the other way. `lang()` above still reads the
+   * attribute, which is what drives the Hindi font through :lang(hi), and index.html puts the kept choice
+   * back on the attribute before anything is drawn. Kept per DEVICE: a shared office PC keeps the language
+   * whoever chose it last; following a person from device to device would mean writing their record. */
+  function setLang(next) {
+    var v = next === 'hi' ? 'hi' : 'en';
+    var d = window.document;
+    var el = d && d.documentElement;
+    if (el && el.setAttribute) el.setAttribute('lang', v);
+    try { if (window.localStorage) window.localStorage.setItem(LANG_KEY, v); } catch (e) { /* a private window: it lasts this page */ }
+    return v;
   }
 
   /* Merge, so an id's English may come from the file that draws it and its Hindi from here or from a screen's
@@ -157,7 +190,8 @@
    * NEW               written here, for his read: everything else below. All chrome, none of them a
    *                   sentence a person acts on.
    * -------------------------------------------------------------------------------------------------- */
-  window.W = { register: register, lang: lang, ids: ids, pending: pending, chrome: CHROME, entry: entry };
+  window.W = { register: register, lang: lang, setLang: setLang, LANG_KEY: LANG_KEY, ids: ids, pending: pending,
+               chrome: CHROME, entry: entry };
   window.w = w;
 
   /* Registered through window.W rather than the local name so that the check which scans every .js file under v2/ for

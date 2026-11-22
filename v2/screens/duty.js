@@ -738,9 +738,27 @@
    * control, the whole row is the label so a thumb anywhere on it ticks the box,
    * and that gives a 56px target without a pressable wrapper and without a
    * second handler. */
+  /* TONIGHT'S TICKS, KEPT BY THE SCREEN until they are saved, keyed by bus id.
+   *
+   * Audit A4: the ticks lived only in the checkboxes, and every redraw drew the
+   * boxes again from the saved record -- so a tick lasted until the next redraw,
+   * which was every four seconds, measured at about a second and a half. There
+   * is one "tonight's buses" list in the whole system, ever. A redraw still
+   * happens when another device changes something; it now draws the boxes as
+   * the person left them. `null` when no pick is in progress; cleared on save,
+   * on leaving the pick list, and when the night it was for has passed. */
+  var picks = null;
+  var picksFor = '';
+
+  function isTicked(p) {
+    var id = p && p.bus ? String(p.bus.id) : '';
+    if (picks && has(picks, id)) return picks[id] === true;
+    return p.night === 'running';
+  }
+
   function pickRow(p) {
     var st = p.night;
-    var checked = st === 'running' ? ' checked' : '';
+    var checked = isTicked(p) ? ' checked' : '';
     return '<label class="v2row dt-pick" data-night="' + st + '">'
       + '<span class="lead dt-night-' + st + '" data-night-mark="' + NIGHT_MARK[st] + '">'
       + draw(NIGHT_MARK[st], 20) + '</span>'
@@ -778,7 +796,7 @@
       }
     }
 
-    var picked = v.pick.filter(function (p) { return p.night === 'running'; }).length;
+    var picked = v.pick.filter(isTicked).length;
     out += '<div class="dt-picklist">' + v.pick.map(pickRow).join('') + '</div>';
     if (v.pickHidden) out += moreLine(v.pick.length, v.pick.length + v.pickHidden);
 
@@ -993,8 +1011,10 @@
     } else if (v.kind === 'loading') {
       pane = typeof root.skeleton === 'function' ? root.skeleton(6) : '';
     } else if (v.kind === 'entry') {
+      if (picksFor !== v.date) { picks = null; picksFor = v.date; }
       pane = entryPane(v);
     } else {
+      picks = null;
       pane = boardPane(v);
     }
 
@@ -1292,6 +1312,8 @@
      * tick, so searching for one registration cannot silently drop the
      * twenty-three already ticked off the register. */
     var ticked = list.querySelectorAll('.dt-tick:checked').length;
+    // Every box, as it stands now: the next redraw draws exactly this.
+    picks = ticks();
     btn.textContent = say('dtSave', ticked);
     btn.setAttribute('data-count', String(ticked));
     // The first entry only; see entryPane for why an existing list may be emptied.
@@ -1344,12 +1366,13 @@
   }
 
   async function commit(btn) {
-    var picks = ticks();
-    if (!picks) return;
+    var chosen = ticks();
+    if (!chosen) return;
     var N = night();
     btn.setAttribute('aria-disabled', 'true');
     btn.textContent = say('dtSaving');
-    await save(N ? N.dayKey() : '', picks);
+    await save(N ? N.dayKey() : '', chosen);
+    picks = null;                     // saved: the record is the truth again
     go({ tab: 'tonight' });
   }
 

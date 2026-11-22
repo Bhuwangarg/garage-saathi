@@ -6,10 +6,24 @@
      cannot be turned on. `data-density` ships as `yard` because yard is the safe
      failure — a 64px row on a desk is roomy, a 32px row in a yard is unusable —
      and boot.js corrects it from the machine's own answer before first paint. -->
-<html lang="en" data-v2 data-density="yard">
+<html lang="en" data-v2 data-density="yard" data-build="__GS_BUILD__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- The language this device was last set to, put back BEFORE anything is drawn
+     (audit B1). v2/ui/words.js's W.setLang keeps it under this key; everything
+     reads the language from this element's `lang`, which also switches the Hindi
+     font on through :lang(hi), so it has to be right before the first paint, not
+     corrected after it. `data-build` is the deployed commit, written in by the
+     server as it serves this page (sync_server.py _serve_static) and shown on
+     the sign-in screen and on Me (audit C1). -->
+<script>try { if (localStorage.getItem('v2Lang') === 'hi') document.documentElement.setAttribute('lang', 'hi'); } catch (e) {}</script>
+<!-- Installable as ONE app (audit C1). Absolute, because of the <base> below: the
+     manifest is the one at the site root that every icon installed in September
+     was made from, so this page and those icons are the same app to the browser
+     (its `id` keeps their identity; its start_url is now "/"). -->
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0f1720">
 <!-- Every relative URL below -- 32 of them, plus the worker registration at the
      foot -- resolves against THIS, not against wherever the document happens to
      be served. Without it, serving this file at "/" for the cutover resolves

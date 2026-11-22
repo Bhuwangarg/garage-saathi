@@ -1653,7 +1653,9 @@
              user: S.user || null, cache: S.cache || {},
              density: dens === 'desk' ? 'desk' : 'yard',
              replica: rep, stale: rep.complete !== true,
-             offline: !!(i.lastError || i.status === 'offline'
+             // Not `lastError`: a refused session or a server error is not a
+             // missing network (audit A1/A2). Shell.isOffline() is the same rule.
+             offline: !!(i.status === 'offline'
                          || (root.navigator && root.navigator.onLine === false)) };
   }
 

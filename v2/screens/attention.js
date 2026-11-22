@@ -1478,7 +1478,9 @@
 
   function offlineNow() {
     const i = info();
-    if (i.lastError || i.status === 'offline') return true;
+    // Not `lastError`: a refused session or a server error is not a missing
+    // network (audit A1/A2). Shell.isOffline() is the same rule.
+    if (i.status === 'offline') return true;
     const nav = root && root.navigator;
     return !!(nav && nav.onLine === false);
   }

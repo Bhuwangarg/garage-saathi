@@ -1656,7 +1656,7 @@
       return;                                   // no redraw: the caret stays where it is
     }
     var f = t.getAttribute('data-field');
-    if (f === 'stSearch') { query = String(t.value == null ? '' : t.value); first = 0; return redraw(); }
+    if (f === 'stSearch') { query = String(t.value == null ? '' : t.value); first = 0; return refilter(); }
     if (f === 'stIssueSearch') { if (issue) issue.search = String(t.value || ''); return repaintIssue(); }
     if (f === 'stIssueQty') { if (issue) issue.qty = String(t.value || ''); return repaintIssue(); }
     if (f === 'stIssueReused') { if (issue) issue.reused = !!t.checked; return repaintIssue(); }
@@ -1757,6 +1757,25 @@
   function redraw() {
     var sh = root.Shell;
     if (sh && typeof sh.mount === 'function') sh.mount(ID, routeParams());
+  }
+
+  /* The search box was typed into: the view UNDER it follows, and the box stays.
+   *
+   * Audit A4/D4. This re-mounted the whole screen on every letter, the box with
+   * it, so the box being typed into was thrown away after the first letter --
+   * "fil" left "f" in the box and the cursor nowhere, and on a phone that is the
+   * keyboard closing. The catalogue says "Search is the only way through" 2,445
+   * parts. Now only `.st-view` is drawn again, in one string and one insert,
+   * which is what onScroll already does for the list window. The header -- the
+   * box, its cursor, the count -- is not touched. */
+  function refilter() {
+    var d = doc();
+    var view = d && d.querySelector ? d.querySelector('[data-screen="store"] .st-view') : null;
+    if (!view) return redraw();
+    var v = model(state());
+    lastView = v;
+    view.innerHTML = body(v);
+    return view;
   }
 
   function openSheetFor(html, title) {

@@ -159,8 +159,16 @@
     const pa = pullApply();
     const s = sync();
     const i = (s && s.info) ? s.info() : {};
-    if (!pa || !pa.replicaState) return { behind: 0, complete: false };
+    if (!pa || !pa.replicaState) return { behind: 0, complete: false, filling: true };
     const r = pa.replicaState(i.lastRev, i.tableMax, i.notStored);
+    /* `filling`: the server's copy is still ARRIVING -- no pull has come back yet,
+     * or the cursor is behind the server's last revision. Narrower than
+     * `!complete` on purpose: a record that would not store, or a store sealed
+     * for the previous person, also make the replica incomplete, and neither of
+     * those ends by waiting, so a screen that drew "loading" for them would draw
+     * it for ever. Audit A5: while the copy is arriving a total is not a total,
+     * and Today draws loading instead of a zero. */
+    r.filling = !pa.replicaState(i.lastRev, i.tableMax, 0).complete;
     /* AND a store this device could not read, which is the other half of being
      * short and the one the server's cursor cannot see. `Cache.unread()` holds
      * the names: a read that failed, or a store still belonging to the previous
@@ -173,16 +181,60 @@
     let held = [];
     try { held = (c && c.unread) ? c.unread() : []; } catch (e) { held = []; }
     if (!held.length) return r;
-    return { behind: r.behind, complete: false };
+    return { behind: r.behind, complete: false, filling: r.filling };
   }
 
   /* ===== Drawing, which is Shell's ======================================= */
 
+  /* A field on the screen has the cursor. Text, a number, a date, a box being
+   * ticked: something a person is in the middle of, which a redraw would throw
+   * away with whatever they had typed or ticked. */
+  function editing() {
+    const d = root && root.document;
+    const a = d && d.activeElement;
+    if (!a || !a.tagName || typeof a.closest !== 'function') return false;
+    if (!/^(INPUT|TEXTAREA|SELECT)$/.test(String(a.tagName))) return false;
+    return !!a.closest('#screen');
+  }
+
+  /* Wait for the field to let go of the cursor, then draw. One listener at a
+   * time: a second background change while somebody is still typing joins the
+   * redraw that is already waiting. */
+  let waitingForBlur = false;
+  function redrawOnBlur() {
+    const d = root && root.document;
+    if (waitingForBlur || !d || typeof d.addEventListener !== 'function') return;
+    waitingForBlur = true;
+    d.addEventListener('focusout', function gone() {
+      // focusout fires BEFORE focus lands on the next element, so look after it
+      // has: tabbing from one field of this screen to the next is still typing.
+      setTimeout(function () {
+        if (editing()) return;
+        d.removeEventListener('focusout', gone, true);
+        waitingForBlur = false;
+        redraw();
+      }, 0);
+    }, true);
+  }
+
   let redrawTimer = null;
-  function redraw() {
+  let routeChanged = false;
+  /* Draw the screen again, coalesced to one mount per REDRAW_MS.
+   *
+   * `opts.route` says the person moved: a route change, a sign-in, a sign-out.
+   * Anything else is a BACKGROUND redraw -- data arrived, a refusal came back --
+   * and a background redraw never lands under a field that has the cursor
+   * (audit A4): it waits for the field to let go. The screen being redrawn is
+   * the one that is already showing, so nothing is late that was not already
+   * on screen. */
+  function redraw(opts) {
+    if (opts && opts.route) routeChanged = true;
     if (redrawTimer) return;
     redrawTimer = setTimeout(function () {
       redrawTimer = null;
+      const moved = routeChanged;
+      routeChanged = false;
+      if (!moved && S.user && editing()) { redrawOnBlur(); return; }
       const sh = shell();
       if (!sh || typeof sh.mount !== 'function') return;
       /* The router's own route, but only while there is a session to have one.
@@ -240,7 +292,7 @@
     const s = sync();
     if (!s || typeof s.start !== 'function') return false;
     s.start({
-      onStatus: function () { redraw(); },
+      onStatus: function () { statusChanged(); },
       onApplied: function () { refresh().catch(function () {}); },
       onRefused: function () { redraw(); },
       onStoreFail: function () { redraw(); },
@@ -248,28 +300,140 @@
     return true;
   }
 
+  /* The sync status changed -- which, on a device that is merely online, is
+   * twice every four seconds (syncing, synced).
+   *
+   * It used to answer every one with `redraw()`, which re-mounted the screen:
+   * audit A4, measured at 4,000 ms intervals on Store, People, Buses, Jobs and
+   * Today, the cursor gone from a search box after one letter and a duty-board
+   * tick wiped a second and a half after it was made. Now the frame's status
+   * area answers (`Shell.status()`: the "No signal" button and Me's count), and
+   * the body is drawn again only when it shows a sync fact that has changed --
+   * the network went or came back, or the first copy finished arriving.
+   *
+   * One status is not about display at all: the server refused this person's
+   * session (A2). That sends them to the PIN pad. */
+  function statusChanged() {
+    const s = sync();
+    let i = {};
+    try { i = (s && s.info) ? s.info() : {}; } catch (e) { i = {}; }
+    if (S.user && i.refused) { expireWhenFree(); return; }
+    const sh = shell();
+    if (sh && typeof sh.status === 'function') {
+      if (sh.status()) redraw();
+      return;
+    }
+    redraw();                         // an older frame with no status area: as before
+  }
+
   /* Re-read whatever the screens are already holding, then redraw.
    *
    * `Cache.load` with no names re-reads only the stores that already have a copy
    * and that `v2/db.js` marked dirty, so a pull that applied nothing this device
-   * cares about costs nothing here. */
+   * cares about costs nothing here -- and now that is true of the redraw too:
+   * `Cache.load` keeps a store's old array when the re-read carries the same
+   * rows, so if no array changed, nothing on any screen can have changed, and
+   * the screen is left exactly as it is (audit A4). */
   async function refresh() {
     const c = cache();
+    const before = Object.assign({}, S.cache);
     if (c) await c.load();
-    redraw();
+    const now = S.cache || {};
+    const names = Object.keys(now);
+    let moved = names.length !== Object.keys(before).length;
+    for (let k = 0; !moved && k < names.length; k++) moved = now[names[k]] !== before[names[k]];
+    if (moved) redraw();
   }
 
   /* ===== The session ====================================================== */
 
-  // The signed-in person, or null. The token carries the user id and nothing
-  // else (`Sync.tokenUser`), so the role is one get by id — never a store scan,
+  // The signed-in person, or null. The token carries the user id (`Sync.tokenUser`)
+  // and when it runs out, so the role is one get by id — never a store scan,
   // because the nav is the one thing on screen that must not wait for data.
   async function restoreSession() {
     const s = sync(), d = db();
     const id = (s && s.tokenUser) ? s.tokenUser() : '';
     if (!id || !d || !d.get) { S.user = null; return null; }
-    try { S.user = (await d.get('users', id)) || null; } catch (e) { S.user = null; }
+    let u = null;
+    try { u = (await d.get('users', id)) || null; } catch (e) { u = null; }
+    /* AND WHETHER IT IS STILL GOOD. Audit A2: this read the user id out of the
+     * token and never the expiry beside it, so a device opened the next morning
+     * went straight into yesterday's screens on a session that had died in the
+     * night, got a 401 on its first poll, and from then on said "No signal" for
+     * as long as anybody looked at it. An expired session is now what it is: the
+     * PIN pad, for the same person, with the reason on it. The data on the device
+     * is left exactly where it is.
+     *
+     * Measured against the SERVER's clock (`Sync.now()` carries the offset from
+     * the last pull): the expiry is the server's, and a phone whose clock runs a
+     * day fast must not be sent to the PIN pad on every reload. */
+    const exp = (s && s.tokenExpiry) ? s.tokenExpiry() : 0;
+    const now = (s && s.now) ? s.now() : Date.now();
+    if (exp && exp <= now) {
+      if (s && typeof s.logout === 'function') s.logout();
+      S.user = null;
+      if (u) askPin(u);
+      return null;
+    }
+    S.user = u;
     return S.user;
+  }
+
+  function login() { return (typeof Login !== 'undefined' && Login) || pick('Login') || null; }
+
+  /* The PIN pad for this person, with the reason they are looking at it. */
+  function askPin(user) {
+    const L = login();
+    if (L && typeof L.resume === 'function') L.resume(user, 'lgSignedOut');
+  }
+
+  /* ===== A session the server refused ===================================== */
+
+  /* Where the person was when their session was refused, so the PIN takes them
+   * back there rather than to the front door. Kept for that person only. */
+  let resumeAt = null;
+
+  /* Audit A2, the half that happens while the app is open: the server answered
+   * a poll with 401 (the twelve hours ran out, or the PIN was changed on another
+   * device). The app used to drop the token and then say "No signal" for ever,
+   * with nothing to press but Me -> Sign out.
+   *
+   * Now the person is sent to the PIN pad, for their own name, with one line
+   * saying why, and the screen they were on comes back after the PIN. Their
+   * unsent work stays queued under their name and goes out once they are back.
+   *
+   * Not while they are typing or have a sheet open: whatever they are entering
+   * can still be saved on the device, and taking the screen from under them
+   * would lose it. They are sent the moment they let go. */
+  let expiring = null;
+  function expireWhenFree() {
+    if (expiring) return;
+    const go = function () {
+      expiring = null;
+      if (!S.user) return;
+      const d = root && root.document;
+      const sheetOpen = !!(d && d.querySelector && d.querySelector('dialog[open]'));
+      if (editing() || sheetOpen) { expiring = setTimeout(go, 1000); return; }
+      expire();
+    };
+    go();
+  }
+
+  function expire() {
+    if (!S.user) return false;
+    const r = router();
+    const cur = (r && r.current) ? r.current() : null;
+    resumeAt = { userId: S.user.id, id: cur && cur.id ? cur.id : null, params: cur ? cur.params : null };
+    const who = S.user;
+    const s = sync();
+    // The actor signs local edits; nobody is signed in to make any until the PIN.
+    if (s && typeof s.setActor === 'function') s.setActor('');
+    S.user = null;
+    S.cache = {};
+    S.route = LOGIN;
+    askPin(who);
+    redraw({ route: true });
+    return true;
   }
 
   /* The screen this device opens on.
@@ -313,7 +477,7 @@
        * first. It stays the empty array the state shape declares. */
       r.onChange(function (cur) {
         S.route = cur && cur.id ? cur.id : null;
-        redraw();
+        redraw({ route: true });
       });
     }
 
@@ -379,12 +543,18 @@
     // First paint: the frame, the nav and a skeleton body. No store read has
     // happened yet beyond the one get above, and none is waited on.
     const r = router();
+    // Back to the screen this person was on when the server refused their
+    // session (A2) -- theirs only: somebody else signing in starts at the door.
+    const back = (resumeAt && S.user && resumeAt.userId === S.user.id) ? resumeAt : null;
+    resumeAt = null;
     const first = firstScreen();
-    if (first && first !== LOGIN && r && r.go && r.go(first)) {
+    if (back && back.id && r && r.go && r.go(back.id, back.params)) {
+      // Router.onChange redrew it, with the params the screen had.
+    } else if (first && first !== LOGIN && r && r.go && r.go(first)) {
       // Router.onChange redrew it.
     } else {
       S.route = first;
-      redraw();
+      redraw({ route: true });
     }
 
     wireSync();
@@ -428,7 +598,28 @@
      * F1, one step earlier — and it bought the login nothing. */
     if (c && pa && pa.FIRST_STORES && S.user) await c.load(pa.FIRST_STORES).catch(function () {});
     redraw();
+    if (S.user) cleanOldApp();
     return S.user;
+  }
+
+  /* v1's cache and database off this device (audit C1), after the first paint
+   * and never in front of it -- the same slot as the pruning, for the same
+   * reason. `Cache.retireOldApp` refuses to delete anything it cannot prove is
+   * sent, and says "waiting" while this device's own copy is still arriving;
+   * then it is asked again, a few times, and after that at the next sign-in. */
+  let oldAppTimer = null;
+  function cleanOldApp(tries) {
+    const c = cache();
+    if (!c || typeof c.retireOldApp !== 'function') return;
+    if (oldAppTimer) clearTimeout(oldAppTimer);
+    const left = tries == null ? 20 : tries;
+    oldAppTimer = setTimeout(function () {
+      oldAppTimer = null;
+      if (!S.user) return;
+      c.retireOldApp().then(function (n) {
+        if (n && n.retry && left > 1) cleanOldApp(left - 1);
+      }, function () { /* never rejects; nothing to do */ });
+    }, PRUNE_DELAY_MS);
   }
 
   /* The mirror of it, and NO document reload.
@@ -465,7 +656,8 @@
     S.user = null;
     S.cache = {};
     S.route = LOGIN;
-    redraw();
+    resumeAt = null;                // a sign-out is a choice: the next PIN starts at the door
+    redraw({ route: true });
     return true;
   }
 

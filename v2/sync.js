@@ -270,8 +270,23 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   const savePullSkips = () => { try { ls.setItem('pullSkips', JSON.stringify(pullSkips)); } catch (e) { /* ignore */ } };
   const PULL_STORE_TRIES = 5;
   let lastErrorAt = Number(ls.getItem('lastSyncErrorAt') || 0) || 0;
-  let status = 'init';            // init | syncing | synced | offline
+  /* WHY the last tick failed, kept beside the message: 'offline' (no network, or
+   * no answer), 'error' (the server answered with a failure), 'throttled' (it
+   * asked us to wait). Only the first is "No signal" -- audit A1/A5: a refused
+   * login and a 500 were both drawn as a missing network. Stored, like the
+   * message, so a reload in the middle of a back-off still knows what it is
+   * waiting out. A refused session is not here at all: it is `sessionRefused`. */
+  let failKind = ls.getItem('syncFailKind') || '';
+  /* The server refused the token this device was using (a 401). Not the same
+   * fact as "no token": a person who signed in on the device PIN while the
+   * server was out of reach has no token and nothing was refused. Boot sends a
+   * person back to the PIN pad on THIS, and only on this (audit A2). */
+  let sessionRefused = false;
+  let status = 'init';            // init | syncing | synced | offline | error | waiting | signedout
   let busy = false, kickTimer = null, pollTimer = null;
+  // A pull asked for while a tick was already running (a sign-in can land
+  // mid-tick): run it as soon as that tick ends rather than four seconds later.
+  let pullAfter = false;
   let cbStatus = null, cbApplied = null, cbConflict = null, cbStoreFail = null, cbRefused = null;
 
   const saveOutbox = () => {
@@ -291,9 +306,35 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (i > 0 && DB.untouch) { try { DB.untouch(key.slice(0, i), key.slice(i + 1)); } catch (e) { /* local note only */ } }
   };
   const tokenUser = () => (token ? token.split('.')[0] : '');
+  /* When the session runs out, in ms, read from the token itself (`uid.exp.sig`,
+   * exp in seconds -- sync_server.py's _make_token). 0 when there is no token or
+   * it cannot be read. Audit A2: the user id was taken out of the token and the
+   * expiry beside it never looked at, so a device opened the next morning into
+   * yesterday's screens on a session that had already died. */
+  const tokenExpiry = () => {
+    const p = token ? token.split('.') : [];
+    const exp = p.length === 3 ? Number(p[1]) : NaN;
+    return isFinite(exp) && exp > 0 ? exp * 1000 : 0;
+  };
   const savePhotoQ = () => ls.setItem('photoQueue', JSON.stringify(photoQ));
   const saveQuarantine = () => ls.setItem('quarantine', JSON.stringify(quarantine));
-  const setStatus = (s) => { status = s; if (cbStatus) cbStatus(s); };
+  /* Listeners hear a CHANGE, not every call. Audit A4: this used to notify on
+   * every call, five call sites fire it each tick, and boot.js answered each one
+   * by re-mounting the screen -- every four seconds, on a device nobody touched. */
+  const setStatus = (s) => { if (s === status) return; status = s; if (cbStatus) cbStatus(s); };
+  /* Forget every trace of a failed sync: the back-off, its wait, the message and
+   * why it failed, in memory AND in storage (the stored copy is read back at
+   * every start -- see the comment in tick()). Called on a good tick, on a
+   * sign-in and on a sign-out. Audit A1: a successful sign-in reset none of it,
+   * so the wait a signed-out device had built up was served to whoever signed in
+   * next -- 124 s of "No signal" after a correct PIN, measured. */
+  function clearFailure() {
+    lastError = ''; lastErrorAt = 0; failKind = '';
+    failStreak = 0;
+    pauseUntil = 0;
+    ls.removeItem('syncPauseUntil');
+    ls.removeItem('lastSyncError'); ls.removeItem('lastSyncErrorAt'); ls.removeItem('syncFailKind');
+  }
   const authHeaders = (extra) => Object.assign(
     {}, extra || {}, token ? { Authorization: 'Bearer ' + token } : {});
 
@@ -382,7 +423,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         if (readScopeMoved) { pullSkips = {}; ls.removeItem('pullSkips'); }
       }
       ls.setItem('pullScope', scope);
-      tick();
+      // A good sign-in owes nothing to whatever failed before it, and the data is
+      // wanted NOW: not when a wait built up on the sign-in screen runs out.
+      sessionRefused = false;
+      clearFailure();
+      pullSoon();
       return { user: j.user };
     } catch (e) {
       return { offline: true };                  // can't reach server → caller falls back
@@ -390,7 +435,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (to) clearTimeout(to);
     }
   }
-  function logout() { token = ''; ls.removeItem('token'); }
+  function logout() {
+    token = ''; ls.removeItem('token');
+    // A sign-out is not a failure, and the next person must not inherit one.
+    sessionRefused = false;
+    clearFailure();
+    setStatus('signedout');
+  }
   // The person using the app now. Local changes are recorded as theirs.
   function setActor(uid) { actor = uid || ''; ls.setItem('syncActor', actor); }
   const now = () => Date.now() + clockOffset;
@@ -437,8 +488,18 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * a sign-in instead of blaming the network. */
   function sessionDead(where) {
     token = ''; ls.removeItem('token');
+    sessionRefused = true;
     const e = new Error('session expired — sign in again (' + where + ' 401)');
     e.sessionExpired = true;
+    return e;
+  }
+
+  /* The server ANSWERED, with a failure. Marked so tick() can tell it from no
+   * answer at all: one is the server's trouble, the other is the network's, and
+   * only the second may be drawn as "No signal". */
+  function httpError(where, code) {
+    const e = new Error(where + ' ' + code);
+    e.httpStatus = code;
     return e;
   }
 
@@ -774,10 +835,22 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
   async function tick() {
     if (busy) return;
-    // Standing down because the server said so. Not an error and not offline:
-    // the device is working, it is just waiting its turn.
+    /* Nobody signed in: nothing to ask the server for, and nothing has failed.
+     *
+     * Audit A1. This ran every four seconds on the sign-in screen, the server
+     * answered 401 each time, and every 401 doubled a wait -- 4 s, 8, 16 ... five
+     * minutes -- that was stored and then served to whoever signed in next:
+     * 124 s of "No signal" after a correct PIN, measured, and longer the longer
+     * the PC had sat on the sign-in screen, which is where an office PC rests.
+     * The sign-in screen gets its names from the untokened /roster, never from
+     * /pull, so it loses nothing here. */
+    if (!token) { setStatus('signedout'); return; }
+    // Standing down: the server asked us to (429), or the last ticks failed and
+    // the back-off is running. The status keeps saying WHY, so a network that is
+    // down is still "No signal" while its back-off is waited out, and a server
+    // that asked for a pause is not.
     if (pauseUntil && Date.now() < pauseUntil) {
-      setStatus('waiting');
+      setStatus(failKind === 'offline' ? 'offline' : failKind === 'error' ? 'error' : 'waiting');
       return;
     }
     busy = true;
@@ -791,35 +864,64 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (!lastRev) { await pull(); await push(); }
       else { await push(); await pull(); }
       lastSyncAt = Date.now(); ls.setItem('lastSyncAt', String(lastSyncAt));
-      setStatus('synced');
       // Clear the STORED copy too, not just this one in memory. It was only
       // cleared in memory, and the next time the app started it read the old
       // message back out of storage — so "session expired — sign in again" sat
       // in Me → Sync for ever, through every successful sync and every fresh
       // sign-in, telling someone to fix a problem that was already fixed.
-      lastError = ''; lastErrorAt = 0;
-      failStreak = 0;                        // one good tick clears the backoff
-      pauseUntil = 0; ls.removeItem('syncPauseUntil');
-      ls.removeItem('lastSyncError'); ls.removeItem('lastSyncErrorAt');
+      // Cleared BEFORE the status is announced, so a listener reading info()
+      // on 'synced' never sees the failure that just ended.
+      clearFailure();                        // one good tick clears the backoff
+      setStatus('synced');
     } catch (e) {
       // "Offline" was shown for a refused token, a 500, a broken cursor and a
       // flat tyre alike, so a device that had been failing for days looked the
       // same as one in a tunnel. Keep the reason; Me → Sync shows it.
       lastError = (e && e.message) ? String(e.message) : 'sync failed';
       lastErrorAt = Date.now();
-      // A 429 already carries the server's own wait; anything else backs off
-      // on its own so a struggling server is not held down by its clients.
-      if (!(e && e.throttled)) {
+      if (e && e.sessionExpired) {
+        /* A refused session is not a struggling server, and backing off from it
+         * only delays the one thing that fixes it, a sign-in (audit A1). There
+         * is no token left to send, so no request follows until there is. */
+        failKind = '';
+      } else if (e && e.throttled) {
+        // A 429 already carries the server's own wait.
+        failKind = 'throttled';
+      } else {
+        // Anything else backs off on its own so a struggling server is not held
+        // down by its clients. An answer with a failure code is the server's
+        // trouble; no answer at all is the network's, and only that one is
+        // "No signal".
+        failKind = (e && e.httpStatus) ? 'error' : 'offline';
         failStreak += 1;
         const wait = backoffMs();
         if (wait > 4000) { pauseUntil = Date.now() + wait; ls.setItem('syncPauseUntil', String(pauseUntil)); }
       }
       ls.setItem('lastSyncError', lastError);
       ls.setItem('lastSyncErrorAt', String(lastErrorAt));
-      setStatus(e && e.sessionExpired ? 'signedout' : 'offline');
+      if (failKind) ls.setItem('syncFailKind', failKind); else ls.removeItem('syncFailKind');
+      setStatus(e && e.sessionExpired ? 'signedout' : failKind === 'throttled' ? 'waiting' : failKind);
     } finally {
       busy = false;
+      if (pullAfter && token) { pullAfter = false; setTimeout(tick, 0); }
     }
+  }
+
+  /* Pull now. A sign-in wants its data on the next round trip, not on the next
+   * four-second tick; if a tick is already on the wire, this one follows it the
+   * moment it ends. */
+  function pullSoon() {
+    if (busy) { pullAfter = true; return; }
+    tick();
+  }
+
+  /* The network came back. A back-off built up while it was gone is waited out
+   * no longer -- the reason for it has just ended, and five minutes of
+   * "No signal" with the signal back is the same lie as A1. A pause the SERVER
+   * asked for (429) is kept: that one is about the server, not the network. */
+  function onOnline() {
+    if (failKind !== 'throttled') { pauseUntil = 0; ls.removeItem('syncPauseUntil'); }
+    tick();
   }
 
   // Build the wire record for an outbox key. Reads tombstones too (so deletes
@@ -934,7 +1036,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
     if (res.status === 401) throw sessionDead('push');
     if (res.status === 429) throw await throttled(res, 'push');
-    if (res.status >= 500) throw new Error('push ' + res.status);
+    if (res.status >= 500) throw httpError('push', res.status);
 
     let body = {};
     try { body = await res.json(); } catch (e) { body = {}; }
@@ -1020,7 +1122,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         if (cbRefused) cbRefused(1, [why || ('server said ' + one.status)]);
         continue;
       }
-      throw new Error('push ' + one.status);    // lock/5xx → stop, retry later
+      throw httpError('push', one.status);    // lock/5xx → stop, retry later
     }
   }
 
@@ -1145,9 +1247,18 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         { headers: authHeaders(), signal: bound.signal });
       if (res.status === 401) throw sessionDead('pull');
       if (res.status === 429) throw await throttled(res, 'pull');
-      if (!res.ok) throw new Error('pull ' + res.status);
+      if (!res.ok) throw httpError('pull', res.status);
       j = await res.json();
     } finally { bound.clear(); }
+    /* A fresh session, sent when the server judged this one close to its end.
+     * Audit A2: a session lasted twelve hours with no renewal at all, so it died
+     * under everybody who used the app across a working day. Taken only when it
+     * is for the person already signed in on this device -- a token for anybody
+     * else is not this device's to keep. */
+    if (j && typeof j.token === 'string' && token && j.token.split('.').length === 3
+        && j.token.split('.')[0] === tokenUser()) {
+      token = j.token; ls.setItem('token', token);
+    }
     if (typeof j.serverTime === 'number') { clockOffset = j.serverTime - Date.now(); ls.setItem('clockOffset', String(clockOffset)); }
     if (typeof j.tableMax === 'number' && j.tableMax > tableMax) {
       tableMax = j.tableMax; ls.setItem('tableMax', String(tableMax));
@@ -1342,7 +1453,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     cbStoreFail = opts.onStoreFail || null;
     cbRefused = opts.onRefused || null;
     DB.onChange = markDirty;                 // wire the outbox to local writes
-    window.addEventListener('online', tick);
+    window.addEventListener('online', onOnline);
     clearInterval(pollTimer);
     pollTimer = setInterval(tick, 4000);     // background reconcile
     backfillOnce().then(kick);               // enqueue any stranded records, then sync
@@ -1425,6 +1536,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     reasons: quarantineReasons(),
     behind: replicaState().behind, complete: replicaState().complete, pending: outbox.size,
     heldForOthers: [...outbox].filter((k) => outboxBy[k] && outboxBy[k] !== actor).length, url: baseUrl(), status, authed: !!token, lastSyncAt, lastError, lastErrorAt, notStored: Object.keys(pullSkips).length,
+                        // Why the last tick failed ('offline' | 'error' | 'throttled' | ''), whether the
+                        // server refused this device's session, and when the session runs out (ms, 0 = none).
+                        failKind, refused: sessionRefused, expiresAt: tokenExpiry(),
                         photosPending: Object.keys(photoQ).length, quarantined: Object.keys(quarantine).length });
 
   // Sync-safe delete used by feature code: tombstone + dirty so the deletion
@@ -1457,7 +1571,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { return null; }
   }
 
-  return { start, tick, kick, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
+  return { start, tick, kick, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, remove, clearQuarantine, subscribePush, pushTest, flagOn, flagList,
            get status() { return status; } };
 })();

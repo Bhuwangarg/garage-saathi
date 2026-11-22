@@ -34,6 +34,10 @@
 [data-v2] .lg-top-back { justify-content: space-between; align-items: center; }
 [data-v2] .lg-crumb { color: var(--ink-dim); font-size: var(--t5); }
 [data-v2] .lg-back { padding-inline: var(--s2); }
+/* The Language switch sits above everything on step one, at the end of the line,
+ * where it is found before anything else has to be read (audit B1). */
+[data-v2] .lg-top-lang { justify-content: flex-end; margin-bottom: var(--s2); }
+[data-v2] .lg-lang { padding-inline: var(--s2); gap: var(--s1); }
 
 /* The mark is a shape, not a picture: one icon at one size, the garage's own name
  * immediately under it. It replaces a 44px emoji that rendered as a box. */
@@ -48,6 +52,9 @@
 [data-v2] .lg-biz { margin: 0; font-size: var(--t2); font-weight: 650; letter-spacing: -0.2px; }
 [data-v2] .lg-who { font-size: var(--t3); }
 [data-v2] .lg-tag { margin: var(--s1) 0 0; color: var(--ink-dim); font-size: var(--t5); }
+/* Why the pad is on screen when nobody pressed Sign out (audit A2): read first,
+ * so it is in the ink colour, not the dim one. */
+[data-v2] .lg-tag.lg-why { color: var(--ink); }
 /* Quiet enough to ignore, legible enough to read out over a phone call. */
 [data-v2] .lg-build { margin: var(--s5) 0 0; color: var(--ink-dim); font-size: var(--t6); opacity: .55; text-align: center; }
 [data-v2] .lg-label {
