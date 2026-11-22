@@ -334,9 +334,15 @@ function load(o) {
       replica: function () { return { behind: o.complete === false ? 5180 : 0, complete: o.complete !== false }; }
     },
     Sync: {
+      // As v2/sync.js reports it (23 Nov 2026): a pull that got NO answer leaves status 'offline' with the
+      // browser's own message; a refused session ('refused') or a server that answered with a failure
+      // ('server') leave their message too, under a status that is not 'offline'.
       info: function () {
-        return { pending: o.pending || 0, lastError: o.offline === 'error' ? 'sync failed' : '',
-                 status: 'synced', complete: o.complete !== false };
+        const kind = o.offline === 'error' ? 'offline' : o.offline === 'refused' ? 'signedout'
+          : o.offline === 'server' ? 'error' : 'synced';
+        const msg = o.offline === 'error' ? 'Failed to fetch' : o.offline === 'refused'
+          ? 'session expired \u2014 sign in again (pull 401)' : o.offline === 'server' ? 'pull 500' : '';
+        return { pending: o.pending || 0, lastError: msg, status: kind, complete: o.complete !== false };
       }
     },
     V2: { openSheet: function (title, body) { sheets.push({ title: title, body: body }); return { dialog: true }; } }
@@ -480,17 +486,45 @@ test('the indicator is shown when the last pull failed even though navigator.onL
   assert(/apphead-off/.test(l.app.html), 'onLine reports true on a captive portal, which is the office wifi unpaid');
 });
 
+/* Added 23 Nov 2026 (audit A1/A2, "this shows no signal at any point"): the indicator was drawn for ANY stored
+ * error, so a refused sign-in and a server that answered 500 both read as a missing network. */
+test('a refused session or a server error is NOT "No signal": the message is kept, the indicator is not drawn', () => {
+  for (const kind of ['refused', 'server']) {
+    const l = load({ role: 'owner', offline: kind, screens: { today: PAGE } });
+    assert(l.win.Sync.info().lastError, 'the fixture must carry the stored message for this to mean anything');
+    l.win.Shell.mount('today');
+    assert(!/apphead-off/.test(l.app.html), kind + ': "No signal" was drawn with the network up');
+  }
+});
+
 test('a signal that changes under a frame the person is looking at fades: the frame is NOT rebuilt', () => {
   let down = false;
   const l = load({ role: 'owner', screens: { today: PAGE } });
-  l.win.Sync.info = function () { return { pending: 0, lastError: down ? 'sync failed' : '', status: 'synced' }; };
+  l.win.Sync.info = function () { return { pending: 0, lastError: down ? 'Failed to fetch' : '', status: down ? 'offline' : 'synced' }; };
   l.win.Shell.mount('today');
   assert(!/apphead-off/.test(l.app.html));
   down = true;
-  l.win.Shell.mount('today');                      // what boot.js's onStatus does
+  // What boot.js's onStatus does since 23 Nov 2026 (audit A4): the status area, never a re-mount.
+  const stale = l.win.Shell.status();
   assert.strictEqual(l.app.inserts, 1, 'a frame rebuilt on a signal change makes the line appear with no transition');
   assert(/apphead-off/.test(l.trail.html), 'the button did not reach the slot that was already there');
   assert.strictEqual(l.off.getAttribute('data-on'), '', 'and it faded in rather than simply being there');
+  assert.strictEqual(stale, true, 'the body says "No signal since ..." too, so status() must say it is out of date');
+  // And a mount on the same frame still fades rather than rebuilds (a screen's own redraw).
+  down = false; l.win.Shell.status(); down = true;
+  l.win.Shell.mount('today');
+  assert.strictEqual(l.app.inserts, 1, 'a re-mount on a signal change rebuilt the frame');
+});
+
+/* Added 23 Nov 2026 (audit A4): a status change that is not a change of signal -- syncing, synced, twice every
+ * four seconds -- touches nothing in the body and says the body is not stale. */
+test('a sync status change that changes nothing the body shows leaves the body alone', () => {
+  const l = load({ role: 'owner', screens: { today: PAGE } });
+  l.win.Shell.mount('today');
+  const bodies = l.screen.inserts, frames = l.app.inserts;
+  for (let i = 0; i < 10; i++) assert.strictEqual(l.win.Shell.status(), false, 'status() asked for a body redraw with nothing changed');
+  assert.strictEqual(l.screen.inserts, bodies, 'status() redrew the body');
+  assert.strictEqual(l.app.inserts, frames, 'status() rebuilt the frame');
 });
 
 test('offline(true) fades the button in with opacity and no movement; offline(false) puts the slot back', () => {

@@ -974,14 +974,22 @@ test('every word this screen draws is registered, with an en value and an hi KEY
   }
 });
 
-test('a Hindi reader sees Hindi where there is Hindi, and the English WITH ITS ID where there is not', () => {
+/* CHANGED 23 Nov 2026, deliberately (audit B1): a pending word is drawn as plain English for the people who use the
+ * app, because "Standing in the yard [cardStanding]" is what the owner's staff were reading, and its id only on a
+ * device where whoever fills the table has turned the marks on (localStorage v2WordMarks = "1"). See ui/words.js. */
+test('a Hindi reader sees Hindi where there is Hindi, plain English where there is not, and the id only with the developer switch on', () => {
   const l = load({ role: 'supervisor', lang: 'hi' });
   const html = l.Today.render(frame('supervisor'));
   // The nine ids that already have the owner's own Hindi draw it.
   assert(html.indexOf('किसी और पर बाकी') > 0, "v1's own Hindi for the waiting card was not reused");
-  // The pending ones draw marked English, never silent English.
-  assert(/Standing in the yard \[cardStanding\]/.test(html),
-    'a pending Hindi word drew bare English: that is the defect §6.3 exists for');
+  // The pending ones draw plain English for staff: never a word id.
+  assert(/Standing in the yard/.test(html) && !/\[cardStanding\]/.test(html),
+    'a Hindi reader was shown a word id (audit B1)');
+  // ...and marked English where the developer switch is on, so the pending ones can still be found on a screen.
+  const d = load({ role: 'supervisor', lang: 'hi' });
+  d.win.localStorage = { getItem: function (k) { return k === 'v2WordMarks' ? '1' : null; } };
+  assert(/Standing in the yard \[cardStanding\]/.test(d.Today.render(frame('supervisor'))),
+    'with the developer switch on, a pending word must show its id');
 });
 
 test('no quoted capitalised English sits outside the W.register literal', () => {

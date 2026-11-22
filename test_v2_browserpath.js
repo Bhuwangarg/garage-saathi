@@ -1767,8 +1767,10 @@ test('MUTANT must fail: a failed read is written back as an empty store and noth
 });
 
 test('MUTANT must fail: unread stops reaching the replica, so nothing is marked stale', async () => {
+  // The anchor carries `filling` since 23 Nov 2026 (audit A5: Boot.replica() also says whether the copy is still
+  // arriving). The mutation is the same one: drop the unread half and hand back the cursor's answer alone.
   const src = mutate('boot.js',
-                     '    if (!held.length) return r;\n    return { behind: r.behind, complete: false };\n',
+                     '    if (!held.length) return r;\n    return { behind: r.behind, complete: false, filling: r.filling };\n',
                      '    return r;\n');
   let threw = null;
   const p = open({ src: src, token: 'u-owner',

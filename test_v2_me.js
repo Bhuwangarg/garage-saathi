@@ -236,6 +236,10 @@ function load(o) {
   const cache = o.cache || {};
 
   const sandbox = {
+    // The developer switch for the word marks (ui/words.js: localStorage v2WordMarks = "1"). Since 23 Nov 2026 a
+    // pending word is plain English for staff (audit B1); the checks here tell a pending word from one hard-coded
+    // in the source by its id, which is what a developer turning the marks on sees.
+    localStorage: { getItem: function (k) { return k === 'v2WordMarks' ? '1' : null; }, setItem: function () {}, removeItem: function () {} },
     navigator: { onLine: o.offline ? false : true, userAgent: 'node', language: 'en' },
     location: { href: 'http://localhost/v2/', pathname: '/v2/' },
     document: {

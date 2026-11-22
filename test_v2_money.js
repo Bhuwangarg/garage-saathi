@@ -262,6 +262,10 @@ function load(o) {
   const forms = {};
 
   const sandbox = {
+    // The developer switch for the word marks (ui/words.js: localStorage v2WordMarks = "1"). Since 23 Nov 2026 a
+    // pending word is plain English for staff (audit B1); the checks here tell a pending word from one hard-coded
+    // in the source by its id, which is what a developer turning the marks on sees.
+    localStorage: { getItem: function (k) { return k === 'v2WordMarks' ? '1' : null; }, setItem: function () {}, removeItem: function () {} },
     navigator: { onLine: true, userAgent: 'node', language: 'en' },
     location: { href: 'http://localhost/v2/', pathname: '/v2/' },
     document: {
@@ -1016,11 +1020,13 @@ test('every id this screen draws is registered: a render in English and in Hindi
   }
 });
 
-test('a pending Hindi label draws its English WITH ITS ID, so a Hindi reader can report it', () => {
+/* RENAMED 23 Nov 2026 (audit B1): the id is drawn for whoever fills the word table, on a device with the developer
+ * switch on -- which this suite's sandbox has (see load()) -- and no longer for the staff reading the screen. */
+test('a pending Hindi label draws its English WITH ITS ID where the developer switch is on, so the pending ones can be found', () => {
   const l = asRole('u-own', { lang: 'hi' });
   const words = spoken(l.win.Money.render(l.model));
   assert(/\[moPit\]|\[moHero\]|\[moTripCash\]/.test(words),
-    'the Hindi fallback is silent again, which is the whole defect v2/ui/words.js exists for');
+    'with the developer switch on, a pending word must still show its id');
 });
 
 test('render returns ONE string and the body is built once, not row by row', () => {

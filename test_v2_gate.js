@@ -253,6 +253,10 @@ function load(o) {
   const clicks = [], changes = [], downs = [], ups = [];
   const puts = [], toasts = [], sheets = [];
   const sandbox = {
+    // The developer switch for the word marks (ui/words.js: localStorage v2WordMarks = "1"). Since 23 Nov 2026 a
+    // pending word is plain English for staff (audit B1); the checks here tell a pending word from one hard-coded
+    // in the source by its id, which is what a developer turning the marks on sees.
+    localStorage: { getItem: function (k) { return k === 'v2WordMarks' ? '1' : null; }, setItem: function () {}, removeItem: function () {} },
     navigator: { onLine: true, userAgent: 'node', language: 'en' },
     /* The DELAY is recorded, not only the callback. A stub that threw the delay
      * away could not tell a 1500 ms hold from a 200 ms one, and the 1.5 seconds

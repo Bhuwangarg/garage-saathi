@@ -452,12 +452,20 @@ test('in English the same primitives still say exactly what they said before the
   assert.strictEqual(spoken(win.figure(42, { at: 'nope' })), '42 Updated time unknown');
 });
 
-test('a pending label draws its English WITH ITS ID in Hindi, and its plain English in English', () => {
+/* CHANGED 23 Nov 2026, deliberately, with the rule it held (audit B1). This asserted that a pending label is drawn
+ * "Me [meTitle]" in Hindi, on every device, and that is exactly what the owner's staff were reading: "Not started
+ * [jbBadgeNotStarted]  Open [jbOpenBtn]" on every row of Jobs and "[docTitle]" in the tab. The mark is for whoever
+ * fills the table, so it now shows only on a device where they have turned it on (localStorage v2WordMarks = "1").
+ * The pending COUNT still prints on every run of this file, by name. */
+test('a pending label draws its plain English in Hindi, never its id, and the id only where the developer switch is on', () => {
   const hi = load({ lang: 'hi' }).win;
   hi.W.register({ meTitle: { en: 'Me', hi: '' } });
-  assert.strictEqual(hi.w('meTitle'), 'Me [meTitle]');
+  assert.strictEqual(hi.w('meTitle'), 'Me', 'a Hindi reader was shown the word id (audit B1)');
+  hi.localStorage = { getItem: (k) => (k === 'v2WordMarks' ? '1' : null) };
+  assert.strictEqual(hi.w('meTitle'), 'Me [meTitle]', 'with the developer switch on, a pending word must show its id');
   const en = load({ lang: 'en' }).win;
   en.W.register({ meTitle: { en: 'Me', hi: '' } });
+  en.localStorage = { getItem: () => '1' };
   assert.strictEqual(en.w('meTitle'), 'Me', 'an English reader must not be shown the id');
 });
 
@@ -630,13 +638,21 @@ test('MUTANT must fail: one English literal left behind in states.js, and one in
   }
 });
 
-test('MUTANT must fail: the fallback goes silent again, rendering English in Hindi mode with nothing to show it (the whole defect)', () => {
-  const src = swap(words(), "return hi === null || hi === '' ? en + ' [' + id + ']' : hi;", "return hi === null || hi === '' ? en : hi;");
+test('MUTANT must fail: the id is drawn for staff again, on every device (audit B1, "Open [jbOpenBtn]")', () => {
+  const src = swap(words(), "return marksOn() ? en + ' [' + id + ']' : en;", "return en + ' [' + id + ']';");
   const { win } = load({ lang: 'hi', files: { words: src, states: states(), overlay: overlay() } });
   win.W.register({ meTitle: { en: 'Me', hi: '' } });
-  assert.strictEqual(win.w('meTitle'), 'Me');
-  assert.notStrictEqual(win.w('meTitle'), 'Me [meTitle]', 'the pending mark is gone and nothing noticed');
+  assert.strictEqual(win.w('meTitle'), 'Me [meTitle]');
   // and the check that must notice it:
+  assert.throws(() => assert.strictEqual(win.w('meTitle'), 'Me'), /Me/);
+});
+
+test('MUTANT must fail: the developer switch stops marking the pending words, so nobody can find them on a screen', () => {
+  const src = swap(words(), "return marksOn() ? en + ' [' + id + ']' : en;", "return en;");
+  const { win } = load({ lang: 'hi', files: { words: src, states: states(), overlay: overlay() } });
+  win.W.register({ meTitle: { en: 'Me', hi: '' } });
+  win.localStorage = { getItem: () => '1' };
+  assert.strictEqual(win.w('meTitle'), 'Me');
   assert.throws(() => assert.strictEqual(win.w('meTitle'), 'Me [meTitle]'), /Me/);
 });
 

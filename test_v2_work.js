@@ -1241,10 +1241,16 @@ test('every fixed word both screens draw is registered, and the sixteen named id
   assert.strictEqual(win.w('jobDone'), 'I am done');
 });
 
-test('a pending Hindi label is marked on screen rather than falling back silently', () => {
+/* CHANGED 23 Nov 2026, deliberately (audit B1): staff are shown plain English where the Hindi is missing -- "Not
+ * started [jbBadgeNotStarted]  Open [jbOpenBtn]" on every row of Jobs is what they were reading -- and the id only on
+ * a device where the developer switch is on (localStorage v2WordMarks = "1"). See ui/words.js. */
+test('a pending Hindi label is plain English for staff, and marked on screen only with the developer switch on', () => {
   const l = load({ lang: 'hi' });
   const s = l.win.w('jobStarted');
-  assert(/\[jobStarted\]/.test(s), 'the Hindi fallback is silent, which is the Trip cash defect: ' + s);
+  assert(!/\[jobStarted\]/.test(s), 'a Hindi reader was shown a word id (audit B1): ' + s);
+  l.win.localStorage = { getItem: function (k) { return k === 'v2WordMarks' ? '1' : null; } };
+  const m = l.win.w('jobStarted');
+  assert(/\[jobStarted\]/.test(m), 'with the developer switch on, a pending word must show its id: ' + m);
 });
 
 /* =====================================================================================================

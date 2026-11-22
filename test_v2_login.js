@@ -2116,6 +2116,17 @@ reddens('a v2 file calls seedIfEmpty', async () => {
  * body: that catches a fixed word hard-coded at the point of use, which the table cannot see.
  * =================================================================================================== */
 
+/* The ONE Latin word the login may draw in Hindi, with its reason, pinned so it cannot drift from the table -- the
+ * same exception, for the same reason, as test_v2_me.js's HI_PINNED for Me's `meLang` row. Added 23 Nov 2026 with
+ * the switch itself (audit B1: Language could not be reached before signing in). A second entry has to be added
+ * here, in a diff a reviewer sees. */
+const HI_PINNED = [{
+  id: 'lgLang',
+  text: 'Language',
+  why: 'The Language switch keeps the other language\'s own name beside the current one ("भाषा / Language"): a '
+    + 'person who cannot read the language the screen is in has to recognise the switch.'
+}];
+
 /* Tags become NEWLINES rather than spaces, so one text node cannot reach across markup to borrow the
  * next card's marker - the greedy version of this swallowed a real leak in test_v2_me.js. */
 const MARKED = /[A-Za-z][^\n[\]]*\[[A-Za-z]+\]/g;
@@ -2128,6 +2139,7 @@ function englishLeaks(html) {
   let m;
   while ((m = re.exec(text)) !== null) {
     const word = m[0].trim();
+    if (HI_PINNED.some((p) => p.text === word)) continue;
     if (word.length >= 2) bad.push(word);
   }
   return bad;
@@ -2169,7 +2181,9 @@ function latinInTable(win) {
     const e = win.W.entry(id);
     const hi = e && e.hi;
     if (hi === undefined || hi === null || hi === '') { out.push(id + ' has no Hindi'); continue; }
-    if (/[A-Za-z]/.test(String(hi))) out.push(id + ' is English in Hindi: ' + hi);
+    const pin = HI_PINNED.find((p) => p.id === id);
+    const rest = pin ? String(hi).split(pin.text).join('') : String(hi);
+    if (/[A-Za-z]/.test(rest)) out.push(id + ' is English in Hindi: ' + hi);
   }
   return out;
 }
@@ -2190,6 +2204,14 @@ test('every word the login registers has a real Hindi value, including the ones 
 test('in Hindi, every fixed word on all three login steps is Hindi - never silently English', () => {
   const leaks = englishLeaks(hindiPanes().html);
   assert.deepEqual(leaks, [], 'English reached a Hindi reader on the login: ' + leaks.join(', '));
+});
+
+test('the pinned Latin exception is still exactly one, and still says what the table says', () => {
+  assert.strictEqual(HI_PINNED.length, 1, 'a second English literal was pinned instead of registered');
+  const l = load({ lang: 'hi' });
+  const e = l.win.W.entry(HI_PINNED[0].id);
+  assert(e && String(e.hi).indexOf(HI_PINNED[0].text) >= 0, 'the pin and the table disagree');
+  assert(String(e.hi).split(HI_PINNED[0].text).join('').trim().length > 0, 'the pinned word is ALL of its Hindi');
 });
 
 test("the owner's own Hindi is used where v1 already said the same thing", () => {
