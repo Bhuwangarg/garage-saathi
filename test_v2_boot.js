@@ -299,8 +299,14 @@ async function main() {
   check('…and onStatus, onApplied, onStoreFail',
         typeof opts.onStatus === 'function' && typeof opts.onApplied === 'function'
         && typeof opts.onStoreFail === 'function');
-  check('…and exactly those four, no fifth callback',
-        Object.keys(opts).sort().join() === 'onApplied,onRefused,onStatus,onStoreFail');
+  /* FIVE since 23 Nov 2026, deliberately: onNoSession is how a person signed in on
+   * the PIN this device keeps, with no session, gets one once the server answers
+   * (review gap 1, STAGE-1-CHECK.md). The list stays exact, so a sixth -- or the
+   * forbidden one above coming back under any name -- still turns this red. */
+  check('…and onNoSession, which gets a session for a sign-in on the kept PIN',
+        typeof opts.onNoSession === 'function');
+  check('…and exactly those five, no sixth callback',
+        Object.keys(opts).sort().join() === 'onApplied,onNoSession,onRefused,onStatus,onStoreFail');
 
   /* ---- 4. density ------------------------------------------------------- */
 

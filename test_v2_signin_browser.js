@@ -876,7 +876,10 @@ const HAS_OLD_DB = 'indexedDB.databases().then(function(l){ return l.some(functi
 check('C1 the old app\'s database is deleted from a device once nothing in it is unsent', async () => {
   const d = await device('c1idb');
   await d.goto('/health');
-  await d.eval(oldDb([SEED.jobcards['j-e2e-1']]));           // exactly what the server holds: nothing unsent
+  // Exactly what the server holds: nothing unsent. Re-stamped later, and by somebody else, as the old app's copies
+  // of the server's records are -- only the stamps the server sets on every write differ, and those are not content.
+  const j1 = SEED.jobcards['j-e2e-1'];
+  await d.eval(oldDb([Object.assign({}, j1, { updatedAt: j1.updatedAt + 60000, _by: 'u-sup', _byRole: 'supervisor' })]));
   assert(await d.eval(HAS_OLD_DB), 'the test could not make the old database');
   await d.goto('/');
   await signIn(d, 'owner', 'u-owner');
@@ -884,17 +887,25 @@ check('C1 the old app\'s database is deleted from a device once nothing in it is
   await d.waitFor('Promise.resolve(' + HAS_OLD_DB + ').then(function(x){ return !x; })', 25000, 'the old database to be deleted');
 }, { group: 'olddb' });
 
-check('C1 ...and kept, with the reason written down, while it holds a change the server never got', async () => {
+/* Changed on purpose, 23 Nov 2026: it counted `unsent`, and it used the job card the next check now sends. A change the
+ * server may not have that is NOT on the old app's "to send" list is not provably anybody's unsent work: the real old
+ * app re-stamps records by itself without listing them (the real-old-app check, last), and on a device where an
+ * earlier build of this app emptied that list, an old edit cannot be told apart from such a copy. So none of it is
+ * sent, and the old database stays, with the reason written down: the clean-up counts it as `unlisted`. Work that IS
+ * on the list is sent first (the next check). */
+check('C1 ...and kept, with the reason written down, while it holds a change the server may not have that is not on the old app\'s list; none of it is sent', async () => {
   const d = await device('c1keep');
   await d.goto('/health');
-  const j2 = Object.assign({}, SEED.jobcards['j-e2e-2'], { fault: 'changed in the old app, never sent', updatedAt: SEED.jobcards['j-e2e-2'].updatedAt + 60000 });
-  await d.eval(oldDb([j2]));
+  const j1 = Object.assign({}, SEED.jobcards['j-e2e-1'], { fault: 'changed in the old app, not on its list', updatedAt: SEED.jobcards['j-e2e-1'].updatedAt + 60000 });
+  await d.eval(oldDb([j1]));
   await d.goto('/');
   await signIn(d, 'owner', 'u-owner');
   await d.waitFor(FILLED, 8000, 'the home figures');
   const note = await d.waitFor('(function(){ try { var n = JSON.parse(localStorage.getItem("v2OldAppCleanup") || "null"); return n && n.state === "kept" ? n : null; } catch (e) { return null; } })()', 25000, 'the clean-up to decide');
-  assert(note.unsent >= 1, 'the clean-up kept the old database but counted ' + note.unsent + ' unsent change(s)');
-  assert(await d.eval(HAS_OLD_DB), 'the old database was deleted while it held a change the server never got');
+  assert(note.unlisted >= 1 && !!note.why, 'the clean-up kept the old database but counted ' + note.unlisted + ' change(s) off the old app\'s list, with the reason ' + JSON.stringify(note.why));
+  assert(await d.eval(HAS_OLD_DB), 'the old database was deleted while it held a change the server may not have');
+  const j = (await serverRecords(await tokenFor(READER)))['jobcards|j-e2e-1'];
+  assert(!(j && j.data && j.data.fault === j1.fault), 'the old app\'s change that is not on its list was sent to the server');
 }, { group: 'olddb' });
 
 /* REVIEW GAP 2 (STAGE-1-CHECK.md). The old app and this one share one "to send" list but not their databases, and
