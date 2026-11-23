@@ -125,6 +125,10 @@
 
   W.register({
     noSignal: { en: 'No signal', hi: '' },
+    /* Signed in on the PIN this device keeps, with no session: what is entered
+     * stays on this device until the server answers (review gap 1, 23 Nov 2026).
+     * The tap opens the same device sheet as "No signal". */
+    onlyHere: { en: 'Only on this phone', hi: 'सिर्फ़ इस फ़ोन पर' },  // NEW, on his recentHere
     // The back control carries a mark and no word, so its accessible name is
     // the only name a screen reader gets for it.
     goBack: { en: 'Back', hi: '' },
@@ -261,9 +265,13 @@
 
   /* ---------- the header ------------------------------------------------- */
 
-  function offBtn(on) {
-    return '<button type="button" class="btn btn-quiet apphead-off" data-off'
-      + (on ? ' data-on' : '') + '>' + draw('offline', MARK) + ' ' + esc(say('noSignal')) + '</button>';
+  /* The status button. `kind` is 'offline' ("No signal") or 'nosession' ("Only
+   * on this phone"); `on` draws it already faded in, for a frame being built. */
+  function offBtn(on, kind) {
+    const k = kind === 'nosession' ? 'nosession' : 'offline';
+    return '<button type="button" class="btn btn-quiet apphead-off" data-off data-kind="' + k + '"'
+      + (on ? ' data-on' : '') + '>' + draw(k === 'nosession' ? 'warn' : 'offline', MARK) + ' '
+      + esc(say(k === 'nosession' ? 'onlyHere' : 'noSignal')) + '</button>';
   }
 
   /* Three columns, `auto minmax(0, 1fr) auto`, and all three cells are always
@@ -368,18 +376,26 @@
    * transition reads as a redraw, and on this app's history a redraw means
    * something broke. The height is never animated — the layout shift happens
    * at once. */
+  /* `on`: false for nothing, true or 'offline' for "No signal", 'nosession' for
+   * "Only on this phone". `offShown` holds which one is in the slot (false when
+   * none), so a change of kind is a change, and an unchanged one is not. */
   let offShown = false;
   let trailHtml = '';
   function offline(on) {
-    const want = !!on;
+    const want = on === 'nosession' ? 'nosession' : (on ? 'offline' : false);
     const slot = trailSlot();
     if (!slot) { offShown = want; return false; }
     if (want === offShown) return false;
     offShown = want;
-    put(slot, want ? offBtn(false) : trailHtml);
+    put(slot, want ? offBtn(false, want) : trailHtml);
     if (want) reveal(slot);
     return true;
   }
+
+  // Signed in on this device with no session (Sync.info().nosession).
+  function noSession() { return !!info().nosession; }
+  // What the status button should say now: the network first, then the session.
+  function signal() { return isOffline() ? 'offline' : (noSession() ? 'nosession' : false); }
 
   function trailSlot() {
     const app = appEl();
@@ -411,12 +427,13 @@
    * completes: a few times a day, not fifteen times a minute. */
   function status() {
     const off = isOffline();
-    offline(off);
+    offline(signal());
     badge();
     if (!drawnSync) return false;
     const rep = replica();
     return off !== drawnSync.offline || (rep.complete === true) !== drawnSync.complete
-      || (rep.filling === true) !== drawnSync.filling || syncedAge() !== drawnSync.synced;
+      || (rep.filling === true) !== drawnSync.filling || syncedAge() !== drawnSync.synced
+      || noSession() !== drawnSync.nosession;
   }
 
   /* How long ago this device last finished a sync, as a body says it: never, or
@@ -547,7 +564,9 @@
        * `[]` for a failed read, which is what every screen already handles;
        * this is the fact that was lost one layer below all thirteen of them. */
       unread: unreadNames(),
-      offline: isOffline()
+      offline: isOffline(),
+      // Signed in with no session: what is entered stays on this device (review gap 1).
+      nosession: noSession()
     };
   }
 
@@ -766,10 +785,11 @@
     const mod = (allowed && r2 && r2.moduleFor) ? r2.moduleFor(id) : null;
     const m = model(id, params);
     trailHtml = allowed ? trailOf(mod, m) : '';
-    const off = isOffline();
+    const off = signal();
     // What this body is being drawn with, so `status()` can tell when it is stale.
     drawnSync = { offline: m.offline === true, complete: !!(m.replica && m.replica.complete === true),
-                  filling: !!(m.replica && m.replica.filling === true), synced: syncedAge() };
+                  filling: !!(m.replica && m.replica.filling === true), synced: syncedAge(),
+                  nosession: m.nosession === true };
 
     /* The back control is on a detail screen only, and only when the step up is
      * real: `Caps.SCREENS[id].parent` plus `Router.reachable` on it. A back
@@ -794,7 +814,7 @@
      * about a signal that changed under a frame the person is looking at, not
      * about the first paint. */
     offShown = off;
-    put(app, head(name, { back: back, trailing: off ? offBtn(true) : trailHtml }) + '<main class="appbody" id="'
+    put(app, head(name, { back: back, trailing: off ? offBtn(true, off) : trailHtml }) + '<main class="appbody" id="'
         + SCREEN + '"></main>' + bar);
     body(bodyHtml);
     pad();

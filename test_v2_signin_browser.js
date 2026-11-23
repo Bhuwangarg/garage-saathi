@@ -40,8 +40,10 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(process.env.V2E2E_ROOT || __dirname);
-// Not 8766 (a server there breaks the gate for other sessions), not the gate's 8800-8919, not run-tests.py's 9200+.
-const PORT = Number(process.env.V2E2E_PORT || (8700 + (process.pid % 60)));
+// run-tests.py hands every port-binding suite a port of its own (V2E2E_PORT). Run on its own, the suite asks the OS
+// for a free one: a fixed default once landed on another session's server, and the page that answered was not ours.
+// Never 8766 either way -- a server there breaks the gate for other sessions.
+let PORT = Number(process.env.V2E2E_PORT || 0);
 const ONLY = process.env.V2E2E_ONLY || '';
 // What /health must report and the screens must show. Seven hex-ish characters, like a real short commit id.
 const COMMIT = ('e2e' + Math.random().toString(16).slice(2) + '00000000').slice(0, 40);
@@ -75,6 +77,12 @@ for uid in ("u-owner", "u-sup", "u-store"):
         if len(set(p)) > 1 and not S.pin_refusal(uid, r[2], p):
             break
     S.set_pin(uid, p); pins[uid] = p
+# The demo staff has no crew manager, and the old-app clean-up treats that role differently.
+while True:
+    p = "%04d" % secrets.randbelow(10000)
+    if len(set(p)) > 1 and not S.pin_refusal("", "crewmanager", p):
+        break
+crew = S.create_user("Kailash (Crew Manager)", "crewmanager", p)["id"]; pins[crew] = p
 owner = row("u-owner")
 actor = {"id": owner[0], "name": owner[1], "role": owner[2]}
 now = int(time.time() * 1000)
@@ -106,9 +114,31 @@ for r in c.execute("SELECT id, data FROM records WHERE store='jobcards'"):
 c.close()
 exp = int(time.time()) + 3600
 near = "%s.%d.%s" % (owner[0], exp, S._token_sig(owner[0], exp, row("u-owner")[3]))
-srv = ThreadingHTTPServer(("127.0.0.1", port), S.Handler)
-print(json.dumps({"ready": True, "pins": pins, "pushed": res.get("applied"), "refused": res.get("refused"),
-                  "jobcards": stored, "near": near}), flush=True)
+class Srv(ThreadingHTTPServer):
+    # Python's default listen backlog is 5. Three fresh pages at once, each fetching 51 files while the service worker
+    # precaches the same 51, overflow it, and a refused /roster leaves the sign-in screen on "no accounts" until a
+    # reload (login.js asks once). The live server is Vercel's and has no such limit; this is the test server's.
+    request_queue_size = 128
+    daemon_threads = True
+srv = Srv(("127.0.0.1", port), S.Handler)
+# Which app the server answers "/" and /index.html with: "old" serves the old app (index.html, app.js ... still in
+# the repo as the way back) as the live site did before stage 1, "new" serves this one. The one check that runs the
+# REAL old app first, then this one on the same address, flips it. Test-only: it is a line on this process's stdin.
+import threading
+def control():
+    for line in iter(sys.stdin.readline, ""):
+        cmd = line.strip()
+        if cmd in ("old", "new"):
+            S.V2_AT_ROOT = cmd == "new"
+            print(json.dumps({"served": cmd}), flush=True)
+threading.Thread(target=control, daemon=True).start()
+print(json.dumps({"ready": True, "port": srv.server_address[1], "pins": pins, "pushed": res.get("applied"), "refused": res.get("refused"),
+                  "jobcards": stored, "near": near, "crew": crew,
+                  # The server's own write rules, for the check that the app's copy of them has not drifted.
+                  "writeRoles": {k: sorted(v) for k, v in S.WRITE_ROLES.items()}, "ingestOnly": sorted(S.SERVER_INGEST_ONLY),
+                  "appendOnlyForStaff": sorted(S.APPEND_ONLY_FOR_STAFF), "managerRoles": sorted(S.MANAGER_ROLES),
+                  # What the server sets aside when it asks "is this the copy I already hold?" (_same_except).
+                  "meta": sorted(S._META), "replayStamped": {k: sorted(v) for k, v in S._REPLAY_STAMPED.items()}}), flush=True)
 srv.serve_forever()
 `;
 
@@ -126,7 +156,7 @@ function startServer() {
   ['DATABASE_URL', 'TURSO_URL', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN', 'VERCEL', 'SESSION_TTL_SEC',
    'ALLOWED_ORIGIN', 'ANTHROPIC_API_KEY'].forEach((k) => { delete env[k]; });
   const py = process.env.PYTHON || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3');
-  const proc = spawn(py, ['-c', LAUNCHER, ROOT, String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(py, ['-c', LAUNCHER, ROOT, String(PORT)], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   return new Promise((resolve, reject) => {
     let out = '';
     let err = '';
@@ -163,6 +193,42 @@ async function tokenFor(uid) {
   const r = await api('POST', '/auth/login', { userId: uid, pin: PINS[uid] });
   assert(r.status === 200 && r.json && r.json.token, 'the test could not sign ' + uid + ' in over HTTP: ' + r.status);
   return r.json.token;
+}
+
+/* The old-app checks read the server as the supervisor while the device under test signs in as the owner. The server
+ * allows each person RL_SYNC_PER_MIN (120) sync requests a minute; read with the owner's own session every half
+ * second, the checks spent the owner's allowance, and the real-old-app check's own read came back 429 (2 runs in 5,
+ * 23 Nov 2026) -- with its device throttled the same way in the runs before. */
+const READER = 'u-sup';
+
+/* Every record the server holds, as { "store|id": { data, updatedAt } }, read the way a device reads them. */
+async function serverRecords(tok) {
+  const out = {};
+  let since = 0;
+  for (let page = 0; page < 200; page++) {
+    const r = await api('GET', '/pull?since=' + since + '&deviceId=e2e-check', null, tok);
+    assert(r.status === 200 && r.json, 'the test could not read the server: ' + r.status);
+    (r.json.records || []).forEach((x) => { out[x.store + '|' + x.id] = { data: x.data, updatedAt: x.updatedAt }; });
+    const next = Number(r.json.maxRev || 0);
+    if (!r.json.more || !(next > since)) break;
+    since = next;
+  }
+  return out;
+}
+
+/* Which app the server answers "/" and /index.html with, as the deploy changes it: 'old' or 'new'. */
+function serveApp(which) {
+  return new Promise((resolve, reject) => {
+    const want = '{"served": "' + which + '"}';
+    let seen = '';
+    const on = (d) => {
+      seen = (seen + d).slice(-4000);
+      if (seen.indexOf(want) >= 0) { clearTimeout(t); SERVER.proc.stdout.off('data', on); resolve(); }
+    };
+    const t = setTimeout(() => { SERVER.proc.stdout.off('data', on); reject(new Error('the server did not switch to the ' + which + ' app')); }, 5000);
+    SERVER.proc.stdout.on('data', on);
+    SERVER.proc.stdin.write(which + '\n');
+  });
 }
 
 /* =====================================================================================================
@@ -220,6 +286,8 @@ async function closeBrowser() {
 
 let seq = 0;
 const devices = [];
+// Every 429 a device was answered with, by the device's tag: the server caps each person at RL_SYNC_PER_MIN.
+const THROTTLED = [];
 /* A device that has never been used: a new host name is new storage, a new worker, a new everything. */
 async function device(tag) {
   const b = await browser();
@@ -227,13 +295,19 @@ async function device(tag) {
   const origin = 'http://' + name + '.localhost:' + PORT;
   const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
-  const d = { origin, targetId, requests: [], responses: [] };
+  const d = { origin, targetId, requests: [], responses: [], console: [] };
   d.send = (m, p) => b.send(m, p, sessionId);
   b.listeners.add((m) => {
     if (m.sessionId !== sessionId) return;
     if (m.method === 'Network.requestWillBeSent') d.requests.push({ id: m.params.requestId, url: m.params.request.url, t: m.params.timestamp });
-    else if (m.method === 'Network.responseReceived') d.responses.push({ id: m.params.requestId, url: m.params.response.url, status: m.params.response.status, t: m.params.timestamp });
+    else if (m.method === 'Network.responseReceived') {
+      d.responses.push({ id: m.params.requestId, url: m.params.response.url, status: m.params.response.status, t: m.params.timestamp });
+      if (m.params.response.status === 429) THROTTLED.push(tag);
+    }
     else if (m.method === 'Fetch.requestPaused' && d.onPaused) d.onPaused(m.params);
+    else if (m.method === 'Runtime.consoleAPICalled') {
+      d.console.push((m.params.args || []).map((a) => (a.value !== undefined ? String(a.value) : (a.description || ''))).join(' ').slice(0, 300));
+    }
   });
   await d.send('Page.enable'); await d.send('Runtime.enable'); await d.send('Network.enable');
   d.eval = async (expr) => {
@@ -328,6 +402,23 @@ check('A1 a device left on the sign-in screen asks the server for nothing and ca
   assert(pulls === 0, pulls + ' /pull request(s) went out with nobody signed in');
   const pause = await d.eval('Number(localStorage.syncPauseUntil || 0) - Date.now()');
   assert(!(pause > 0), 'a wait of ' + pause + ' ms is waiting for whoever signs in next');
+}, { group: 'quiet' });
+
+/* The two apps keep their sign-in under the same name in the browser. On a PC that ran the old app, this app opened
+ * on the old app's sign-in, could not show its person (this app had no copy of them yet), drew the sign-in screen --
+ * and kept syncing under that sign-in behind it, nobody signed in on the screen. Seen by hand in the re-check of
+ * 23 Nov (STAGE-1-CHECK.md): that is also when the old app's "to send" list was emptied. */
+check('A1 a sign-in the old app left in this browser is not used behind the sign-in screen', async () => {
+  const d = await device('a1left');
+  await d.goto('/health');
+  const tok = await tokenFor('u-owner');
+  await d.eval('localStorage.setItem("token", ' + JSON.stringify(tok) + '); localStorage.setItem("syncActor", "u-owner"); true');
+  await d.goto('/');
+  await d.waitFor(roleRow('owner'), 20000, 'the sign-in screen');
+  await sleep(9000);                        // two of the four-second ticks, and the start-up sync
+  const sent = d.requests.filter((r) => /\/(pull|push)(\?|$)/.test(r.url)).length;
+  assert(sent === 0, sent + ' /pull or /push request(s) went out from the sign-in screen, on the sign-in the old app left behind');
+  assert(await d.eval('Sync.info().authed === false'), 'the old app\'s sign-in is still in use with nobody signed in on the screen');
 }, { group: 'quiet' });
 
 check('A4 thirteen seconds on People touching nothing rebuilds nothing', async () => {
@@ -472,6 +563,95 @@ check('A2 a session in use is renewed by the server before it runs out', async (
   await d.reload();
   const exp = await d.waitFor('(function(){ var t = localStorage.token || ""; if (!t || t === ' + JSON.stringify(near) + ') return 0; return Number(t.split(".")[1]) || 0; })()', 12000, 'a renewed session');
   assert(exp * 1000 > Date.now() + (TTL_SEC - 600) * 1000, 'the new session runs out at ' + new Date(exp * 1000).toISOString() + ', which is not a fresh one');
+});
+
+/* REVIEW GAP 1 (STAGE-1-CHECK.md, 23 Nov 2026). Everybody but the owner, the supervisor and the crew manager may
+ * sign in on the PIN this device keeps when the server cannot be reached. That sign-in has no session, so nothing
+ * it saves is sent -- and since stage 1 nothing said so, and Today read "Updated just now". The server is made
+ * unreachable for this device alone, by refusing its requests at the browser (the network itself stays up). */
+const API = ['*/auth/*', '*/pull?*', '*/push*', '*/health*', '*/roster*'];
+async function serverDown(d, on) {
+  if (!on) { d.onPaused = null; await d.send('Fetch.disable'); return; }
+  d.onPaused = (p) => { d.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionRefused' }).catch(() => {}); };
+  await d.send('Fetch.enable', { patterns: API.map((u) => ({ urlPattern: u, requestStage: 'Request' })) });
+}
+
+check('A2 a sign-in on the PIN kept on this phone while the server is down says the entries stay on this phone, and gets a session within two polls of the server coming back', async () => {
+  const d = await device('a2kept');
+  await d.goto('/');
+  await signIn(d, 'store', 'u-store');                     // online: the server checks the PIN and the phone keeps it
+  await d.waitFor('/^Today/.test(document.title) && Sync.info().complete === true', 10000, 'Today with a complete copy');
+  /* Sign out WHILE a sync is on the wire, and have it come back 401: the race found by hand on 23 Nov 2026. That
+   * answer refused nobody -- nobody is signed in by then -- and must not be taken for a refused session, which is
+   * what turned the sign-in below back into the silent one. */
+  let held = null;
+  d.onPaused = (p) => { if (!held) held = p.requestId; else d.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}); };
+  await d.send('Fetch.enable', { patterns: [{ urlPattern: '*/pull?*', requestStage: 'Request' }] });
+  const caught = Date.now() + 8000;
+  while (!held && Date.now() < caught) await sleep(100);
+  assert(held, 'no sync request was caught to hold across the sign-out, so this check would prove nothing');
+  await d.eval('Boot.signOut(); true');
+  await d.send('Fetch.fulfillRequest', { requestId: held, responseCode: 401,
+    responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+    body: Buffer.from('{"error":"unauthorized"}').toString('base64') });
+  await sleep(500);
+  await d.send('Fetch.disable');
+  d.onPaused = null;
+  await serverDown(d, true);
+  await signIn(d, 'store', 'u-store');                     // the server cannot be reached: the kept PIN lets them in
+  await d.waitFor('/^Today/.test(document.title)', 15000, 'Today, signed in on the kept PIN');
+  assert(await d.eval('Sync.info().authed === false'), 'the test meant a sign-in with no session, and got a session');
+  await d.waitFor('!!document.querySelector(\'[data-off][data-kind="nosession"]\')', 6000, 'the frame saying the entries are only on this phone');
+  await sleep(4500);
+  const shown = await d.eval(APP_TEXT);
+  assert(!/Updated just now/.test(shown), 'with no session the screen says "Updated just now"');
+  assert(await d.eval('!!document.querySelector("[data-nosession]")'), 'Today does not say that what is entered stays on this phone');
+  // The server comes back. Within two polls: a session, and data moving -- or the PIN pad.
+  const before = d.responses.length;
+  await serverDown(d, false);
+  await d.waitFor('Sync.info().authed === true || !!document.querySelector(\'[data-k="1"]\')', 9000, 'a session (or the PIN pad) within two polls of the server coming back');
+  if (await d.eval('Sync.info().authed === true')) {
+    const end = Date.now() + 9000;
+    let pulled = false;
+    while (!pulled && Date.now() < end) { pulled = d.responses.slice(before).some((r) => /\/pull\?/.test(r.url) && r.status === 200); if (!pulled) await sleep(200); }
+    assert(pulled, 'a session came back but no data moved');
+    await d.waitFor('!document.querySelector(\'[data-off][data-kind="nosession"]\')', 6000, 'the "only on this phone" mark to go');
+  }
+});
+
+/* The other way the server can answer that quiet sign-in: the PIN this phone keeps was changed while it was cut off.
+ * Then the person is asked for the new PIN -- and what they saved in the meantime must still reach the server. */
+check('A2 a PIN kept on this phone and changed on the server meanwhile: the PIN pad with the reason within two polls of the server coming back, and what was saved with no session reaches the server after the new PIN', async () => {
+  const d = await device('a2keptnew');
+  await d.goto('/');
+  await signIn(d, 'store', 'u-store');                     // online: the server checks the PIN and the phone keeps it
+  await d.waitFor('/^Today/.test(document.title) && Sync.info().complete === true', 10000, 'Today with a complete copy');
+  await d.eval('Boot.signOut(); true');
+  await serverDown(d, true);
+  await signIn(d, 'store', 'u-store');                     // the server cannot be reached: the kept PIN lets them in
+  await d.waitFor('/^Today/.test(document.title)', 15000, 'Today, signed in on the kept PIN');
+  assert(await d.eval('Sync.info().authed === false'), 'the test meant a sign-in with no session, and got a session');
+  // Saved with no session, through the app's own write path -- the call every screen's Save makes.
+  const made = { id: 'vend-e2e-nosession', name: 'Vendor saved with no session', phone: '', city: 'Jaipur' };
+  await d.eval('DB.put("vendors", ' + JSON.stringify(made) + ').then(function(){ return true; })');
+  // The PIN is changed from another device while this one is cut off: the copy this phone keeps is now the old one.
+  const pin2 = freshPin(PINS['u-store']);
+  const r = await api('POST', '/auth/setpin', { userId: 'u-store', pin: pin2 }, await tokenFor('u-store'));
+  assert(r.status === 200, 'the test could not change the PIN: ' + r.status + ' ' + r.text.slice(0, 200));
+  PINS['u-store'] = pin2;
+  await serverDown(d, false);
+  await d.waitFor(PIN_PAD + ' && ' + REASON, 9000, 'the PIN pad with the reason, within two polls of the server coming back');
+  await typePin(d, pin2);
+  await d.waitFor('Sync.info().authed === true', 8000, 'a session on the new PIN');
+  const tok = await tokenFor('u-owner');
+  const end = Date.now() + 15000;
+  let there = false;
+  while (!there && Date.now() < end) {
+    const q = await api('GET', '/pull?since=0&deviceId=e2e-check', null, tok);
+    there = ((q.json && q.json.records) || []).some((x) => x.store === 'vendors' && x.id === made.id);
+    if (!there) await sleep(500);
+  }
+  assert(there, 'what was saved with no session did not reach the server within 15 s of the new PIN');
 });
 
 /* ---- A4 --------------------------------------------------------------------------------------------- */
@@ -717,6 +897,430 @@ check('C1 ...and kept, with the reason written down, while it holds a change the
   assert(await d.eval(HAS_OLD_DB), 'the old database was deleted while it held a change the server never got');
 }, { group: 'olddb' });
 
+/* REVIEW GAP 2 (STAGE-1-CHECK.md). The old app and this one share one "to send" list but not their databases, and
+ * this app drops an entry it cannot find in its own -- so work the old app saved and never sent was left in the old
+ * database, unsent and unmentioned, and once /index.html is this app nobody can open the old one to send it. Four
+ * records stand for what such a database holds: an EDIT the server has an older copy of, an entry the server never
+ * had (both somebody's unsent work, on the old app's list: they must reach the server), a bundled-seed row written
+ * with updatedAt 1 and a login record (neither is anybody's work, neither is on the list, and neither may be pushed).
+ * What the REAL old app leaves behind is the check after the next. */
+check('C1 work the old app saved and never sent reaches the server after the first sign-in, and only then is the old database deleted; its seed and logins are not sent', async () => {
+  const d = await device('c1send');
+  await d.goto('/health');
+  const now = Date.now();
+  const edit = Object.assign({}, SEED.jobcards['j-e2e-2'], { fault: 'changed in the old app, never sent', updatedAt: SEED.jobcards['j-e2e-2'].updatedAt + 60000 });
+  const made = { id: 'vend-e2e-old', name: 'Vendor made in the old app', phone: '', city: 'Jaipur', updatedAt: now - 3600000 };
+  const seed = { id: 'p-e2e-seed', name: 'Seed part from the bundle', qty: 1, updatedAt: 1 };
+  const ghost = { id: 'u-e2e-ghost', name: 'Login only the old app knew', role: 'driver', updatedAt: now - 7200000 };
+  await d.eval('(function(){ var put = ' + JSON.stringify({ jobcards: [edit], vendors: [made], parts: [seed], users: [ghost] }) + '; return new Promise(function(res, rej){'
+    + ' var q = indexedDB.open("garage-saathi", 1);'
+    + ' q.onupgradeneeded = function(){ ["jobcards", "vendors", "parts", "users", "gpsevents"].forEach(function(n){ q.result.createObjectStore(n, { keyPath: "id" }); }); };'
+    + ' q.onsuccess = function(){ var db = q.result; var tx = db.transaction(Object.keys(put), "readwrite");'
+    + '   Object.keys(put).forEach(function(n){ put[n].forEach(function(r){ tx.objectStore(n).put(r); }); });'
+    + '   tx.oncomplete = function(){ db.close(); res(true); }; tx.onerror = function(){ rej(tx.error); }; };'
+    + ' q.onerror = function(){ rej(q.error); }; }); })()');
+  // As the old app left it: both entries on its "to send" list -- every save the old app makes puts one there --
+  // and the seed row and the login not (the old app writes those without listing them).
+  await d.eval('localStorage.setItem("outbox", JSON.stringify(["jobcards|j-e2e-2", "vendors|vend-e2e-old"])); true');
+  await d.goto('/');
+  await signIn(d, 'owner', 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the home figures');
+  const tok = await tokenFor(READER);
+  // First, nothing this device sends gets through: the old database must outlast that, untouched.
+  d.onPaused = (p) => { d.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionRefused' }).catch(() => {}); };
+  await d.send('Fetch.enable', { patterns: [{ urlPattern: '*/push*', requestStage: 'Request' }] });
+  await sleep(20000);
+  assert(await d.eval(HAS_OLD_DB), 'the old database was deleted while its unsent work could not reach the server');
+  await d.send('Fetch.disable');
+  d.onPaused = null;
+  const server = async () => {
+    const r = await api('GET', '/pull?since=0&deviceId=e2e-check', null, tok);
+    const recs = (r.json && r.json.records) || [];
+    const find = (st, id) => recs.find((x) => x.store === st && x.id === id);
+    const j = find('jobcards', 'j-e2e-2');
+    return { edit: !!(j && j.data && j.data.fault === edit.fault), made: !!find('vendors', made.id),
+             seed: !!find('parts', seed.id), ghost: !!find('users', ghost.id) };
+  };
+  let deletedFirst = false, both = false, gone = false;
+  const end = Date.now() + 40000;
+  while (Date.now() < end && !(both && gone)) {
+    const srv = await server();
+    both = srv.edit && srv.made;
+    gone = !(await d.eval(HAS_OLD_DB));
+    if (gone && !both) deletedFirst = true;
+    assert(!srv.seed, 'the old app\'s bundled seed row was pushed to the server');
+    assert(!srv.ghost, 'a login record only the old app knew was pushed to the server');
+    await sleep(500);
+  }
+  assert(!deletedFirst, 'the old database was deleted before its unsent work was on the server');
+  assert(both, 'the old app\'s unsent edit and new entry did not reach the server in 40 s');
+  assert(gone, 'the old database was still there after its unsent work reached the server');
+}, { group: 'olddb' });
+
+/* An old database holding `put` ({ store: [records] }), the way the old app keys its stores (meta by `key`). */
+function putOld(put) {
+  return '(function(){ var put = ' + JSON.stringify(put) + '; return new Promise(function(res, rej){'
+    + ' var q = indexedDB.open("garage-saathi", 1);'
+    + ' q.onupgradeneeded = function(){ Object.keys(put).concat(["gpsevents"]).forEach(function(n){ q.result.createObjectStore(n, { keyPath: n === "meta" ? "key" : "id" }); }); };'
+    + ' q.onsuccess = function(){ var db = q.result; var tx = db.transaction(Object.keys(put), "readwrite");'
+    + '   Object.keys(put).forEach(function(n){ put[n].forEach(function(r){ tx.objectStore(n).put(r); }); });'
+    + '   tx.oncomplete = function(){ db.close(); res(true); }; tx.onerror = function(){ rej(tx.error); }; };'
+    + ' q.onerror = function(){ rej(q.error); }; }); })()';
+}
+
+/* Logins and settings are never sent from the old copy, whichever side is newer (STAGE-1-CHECK.md, "Still open 2"):
+ * the server makes logins itself and holds the one settings row, this app keeps its own copies of logins stamped 1,
+ * and a stale one pushed back resurrects a login or overwrites the settings. One that is on the old app's "to send"
+ * list is somebody's change all the same, so it is named on Me and the old copy stays; one that is not on the list
+ * is nobody's. */
+check('C1 a login or a settings change in the old app is never sent, on its list or not; one on its list is named on Me and the old database stays', async () => {
+  const d = await device('c1login');
+  await d.goto('/health');
+  const own = await tokenFor('u-owner');
+  const before = await serverRecords(own);
+  // Each one NEWER than the server's copy: the case where a date rule would send it.
+  const newer = (k) => Math.max(Date.now() - 1000, Number((before[k] || {}).updatedAt || 0) + 1000);
+  const listed = Object.assign({ role: 'store' }, (before['users|u-store'] || {}).data || {},
+    { id: 'u-store', name: 'Store renamed in the old app', updatedAt: newer('users|u-store') });
+  const unlisted = Object.assign({ role: 'supervisor' }, (before['users|u-sup'] || {}).data || {},
+    { id: 'u-sup', name: 'Supervisor as the old app last had it', updatedAt: newer('users|u-sup') });
+  const garage = Object.assign({}, (before['meta|garage'] || {}).data || {}, { key: 'garage', name: 'Garage named in the old app', updatedAt: newer('meta|garage') });
+  await d.eval(putOld({ users: [listed, unlisted], meta: [garage] }));
+  await d.eval('localStorage.setItem("outbox", JSON.stringify(["users|u-store", "meta|garage"])); true');
+  await d.goto('/');
+  await signIn(d, 'owner', 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the home figures');
+  const NOTE = 'JSON.parse(localStorage.getItem("v2OldAppCleanup") || "null")';
+  let n = null;
+  const end = Date.now() + 40000;
+  while (Date.now() < end) { n = await d.eval(NOTE); if (n && n.state === 'kept') break; await sleep(500); }
+  const after = await serverRecords(own);
+  // Every sign-in stamps the person's own login record (lastLoginAt, updatedAt) -- and the checks beside this one sign
+  // in as the supervisor to read the server. That is the server's own write, not the old copy's.
+  const content = (x) => { if (!x || !x.data) return null; const o = Object.assign({}, x.data); delete o.lastLoginAt; delete o.updatedAt; return JSON.stringify(o); };
+  ['users|u-store', 'users|u-sup', 'meta|garage'].forEach((k) => {
+    assert(content(after[k]) === content(before[k]), k + ' was written to the server from the old app\'s copy: '
+      + JSON.stringify(before[k] && before[k].data) + ' -> ' + JSON.stringify(after[k] && after[k].data));
+  });
+  const named = ((n && n.notSent) || []).map((x) => x.store + '|' + x.id).sort();
+  assert(n && n.state === 'kept' && named.join() === 'meta|garage,users|u-store',
+    'the clean-up note is ' + JSON.stringify(n) + ': it should keep the old copy and name the login and the settings on the old app\'s list, and only those');
+  assert(await d.eval(HAS_OLD_DB), 'the old database was deleted while it held a login change that was never sent');
+  await nav(d, 'me', '/^Me/');
+  await d.waitFor('(function(){ var e = document.querySelector(\'[data-old-app="notsent"]\'); return !!e && /Store renamed in the old app/.test(e.textContent)'
+    + ' && /Garage named in the old app/.test(e.textContent); })()', 6000, 'Me naming the login and the settings change that were not sent');
+  /* The names are for the people the clean-up runs for. The note is the phone's, so the store person signing in on
+   * it next must not be shown them -- and their sign-in, which the clean-up does not run for, must leave what the
+   * owner's found as it was, for the next manager. */
+  await d.eval('Boot.signOut(); true');
+  await signIn(d, 'store', 'u-store');
+  await d.waitFor('!!(Boot.S.user && Boot.S.user.role === "store")', 8000, 'the store person signed in');
+  await sleep(10000);                       // past the clean-up's own delay, so it has run for the store person
+  const kept = await d.eval(NOTE);
+  assert(kept && Array.isArray(kept.notSent) && kept.notSent.length === 2,
+    'after the store person\'s sign-in the note is ' + JSON.stringify(kept) + ': what the owner\'s sign-in found was not kept');
+  await nav(d, 'me', '/^Me/');
+  await sleep(1500);
+  assert(!(await d.eval('!!document.querySelector(\'[data-old-app="notsent"]\')')), 'the store person\'s Me shows the names of the old app\'s records');
+}, { group: 'olddb' });
+
+/* Old-app work goes out under the person who made it. The old app's list names, for each entry, who was signed in
+ * when it was saved (outboxBy), and the server stamps every record with the session that sent it (_by) -- the field
+ * the stock audits read. Sent under whoever signs in first on a shared office PC, the store person's entry would read
+ * as the owner's. So it waits for its maker's own sign-in on that device, and Me says whose. */
+check('C1 old-app work goes out under the person who made it: it waits for their sign-in on that device, and Me says whose', async () => {
+  const d = await device('c1who');
+  await d.goto('/health');
+  const roster = ((await api('GET', '/roster')).json || {}).users || [];
+  const storeName = (roster.find((u) => u.id === 'u-store') || {}).name || '';
+  assert(storeName, 'the server\'s roster has no store person');
+  const made = { id: 'vend-e2e-store', name: 'Vendor the store person made in the old app', phone: '', city: 'Jaipur', updatedAt: Date.now() - 3600000 };
+  await d.eval(putOld({ vendors: [made] }));
+  await d.eval('localStorage.setItem("outbox", JSON.stringify(["vendors|vend-e2e-store"]));'
+    + ' localStorage.setItem("outboxBy", JSON.stringify({ "vendors|vend-e2e-store": "u-store" })); true');
+  await d.goto('/');
+  await signIn(d, 'owner', 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the home figures');
+  const rd = await tokenFor(READER);
+  const NOTE = 'JSON.parse(localStorage.getItem("v2OldAppCleanup") || "null")';
+  let n = null;
+  const end = Date.now() + 40000;
+  while (Date.now() < end) { n = await d.eval(NOTE); if (n && n.state === 'sending' && n.waiting > 0) break; await sleep(500); }
+  await sleep(9000);                        // two more of the owner's ticks
+  let srv = await serverRecords(rd);
+  assert(!srv['vendors|vend-e2e-store'], 'the store person\'s entry was sent under the owner\'s sign-in, as ' + JSON.stringify(srv['vendors|vend-e2e-store'] && srv['vendors|vend-e2e-store'].data._by));
+  assert(n && n.state === 'sending' && (n.waitingFor || []).indexOf(storeName) >= 0,
+    'the clean-up note is ' + JSON.stringify(n) + ': it should be waiting for ' + storeName);
+  assert(await d.eval(HAS_OLD_DB), 'the old database was deleted while its entry waited for the person who made it');
+  await nav(d, 'me', '/^Me/');
+  await d.waitFor('(function(){ var e = document.querySelector(\'[data-old-app="sending"]\'); return !!e && e.textContent.indexOf(' + JSON.stringify(storeName) + ') >= 0; })()',
+    6000, 'Me saying whose sign-in sends it');
+  // The store person signs in on this device: it goes, under their name.
+  await d.eval('Boot.signOut(); true');
+  await signIn(d, 'store', 'u-store');
+  let v = null;
+  const end2 = Date.now() + 30000;
+  while (Date.now() < end2) { srv = await serverRecords(rd); v = srv['vendors|vend-e2e-store']; if (v) break; await sleep(500); }
+  assert(v, 'the store person\'s entry did not reach the server within 30 s of their sign-in');
+  assert(v.data._by === 'u-store', 'the entry reached the server under ' + v.data._by + ', not the store person who made it');
+}, { group: 'olddb' });
+
+/* The clean-up runs for the crew manager too, but the server lets that role write only some of the stores the old
+ * app sent, and lets nobody but the owner and the supervisor change an entry in an append-only store. Old-app work
+ * the server would refuse the person signed in must not be taken: refused inside a batch it stays queued on the
+ * device for good ("not sent" on Me; on a shared PC the next person's screens sealed, audit A3), and this app's copy
+ * would show an edit the server never took. The app carries its own copy of those rules, so this holds it to the
+ * server's, both ways, for every manager role and every store the old app sent. */
+check('C1 what a manager may send of the old app\'s work is exactly what sync_server.py lets that role write', async () => {
+  const d = await device('c1rules');
+  await d.goto('/');
+  await d.waitFor('!!(window.Cache && Cache.OLD_APP_PUSHED && typeof Cache.oldAppMaySend === "function")', 10000, 'the app\'s rules for the old app\'s work');
+  const roles = ['owner', 'supervisor', 'crewmanager'];
+  const app = await d.eval('(function(){ var r = ' + JSON.stringify(roles) + ', out = {}; Cache.OLD_APP_PUSHED.forEach(function(s){'
+    + ' r.forEach(function(role){ [false, true].forEach(function(edit){ out[role + "/" + s + (edit ? "/edit" : "/new")] = Cache.oldAppMaySend(role, s, edit); }); }); });'
+    + ' return out; })()');
+  const W = SEED.writeRoles, ingest = new Set(SEED.ingestOnly), appendOnly = new Set(SEED.appendOnlyForStaff), managers = new Set(SEED.managerRoles);
+  const wrong = [];
+  Object.keys(app).forEach((k) => {
+    const [role, store, kind] = k.split('/');
+    const writes = !ingest.has(store) && (role === 'owner' || !!(W[store] && W[store].indexOf(role) >= 0));
+    const server = writes && !(kind === 'edit' && appendOnly.has(store) && !managers.has(role));
+    if (app[k] !== server) wrong.push(k + ': app ' + app[k] + ', server ' + server);
+  });
+  assert(Object.keys(app).length >= 3 * 2 * 20, 'the app named only ' + Object.keys(app).length + ' role/store pairs, so this check proved little');
+  assert(!wrong.length, 'the app and sync_server.py disagree on who may send what: ' + wrong.join('; '));
+});
+
+/* "Already on the server" is judged by content: the old app's copy of a record and this app's copy of the server's
+ * differ in the fields the server stamps on every write (who wrote it, when), and those are not anybody's change.
+ * The app carries its own list of them, so this holds it to the server's (_META, _REPLAY_STAMPED). */
+check('C1 what the clean-up counts as the copy the server already holds is what sync_server.py counts as one', async () => {
+  const d = await device('c1same');
+  await d.goto('/');
+  await d.waitFor('!!(window.Cache && Cache.OLD_APP_STAMPED && Cache.OLD_APP_STAMPED_BY_STORE)', 10000, 'the app\'s list of the fields the server stamps');
+  const app = await d.eval('({ meta: Cache.OLD_APP_STAMPED.slice().sort(), byStore: Cache.OLD_APP_STAMPED_BY_STORE })');
+  assert(JSON.stringify(app.meta) === JSON.stringify(SEED.meta), 'the app sets aside ' + app.meta.join(', ') + '; the server sets aside ' + SEED.meta.join(', '));
+  const norm = (o) => JSON.stringify(Object.keys(o || {}).sort().map((k) => [k, (o[k] || []).slice().sort()]));
+  assert(norm(app.byStore) === norm(SEED.replayStamped), 'per store, the app sets aside ' + norm(app.byStore) + '; the server ' + norm(SEED.replayStamped));
+});
+
+check('C1 old-app work the crew manager may not send stays untouched until the owner signs in on that device; what the crew manager may send goes at once', async () => {
+  const d = await device('c1crew');
+  await d.goto('/health');
+  const now = Date.now();
+  // A job-card edit (the crew manager may not write job cards) and a new fuel fill (they may).
+  const edit = Object.assign({}, SEED.jobcards['j-e2e-3'], { fault: 'changed in the old app by somebody, never sent', updatedAt: SEED.jobcards['j-e2e-3'].updatedAt + 60000 });
+  const fill = { id: 'fuel-e2e-old', busId: 'b-e2e-01', litres: 120, amount: 11400, at: now - 3600000, updatedAt: now - 3600000 };
+  await d.eval('(function(){ var put = ' + JSON.stringify({ jobcards: [edit], fuel: [fill] }) + '; return new Promise(function(res, rej){'
+    + ' var q = indexedDB.open("garage-saathi", 1);'
+    + ' q.onupgradeneeded = function(){ Object.keys(put).forEach(function(n){ q.result.createObjectStore(n, { keyPath: "id" }); }); };'
+    + ' q.onsuccess = function(){ var db = q.result; var tx = db.transaction(Object.keys(put), "readwrite");'
+    + '   Object.keys(put).forEach(function(n){ put[n].forEach(function(r){ tx.objectStore(n).put(r); }); });'
+    + '   tx.oncomplete = function(){ db.close(); res(true); }; tx.onerror = function(){ rej(tx.error); }; };'
+    + ' q.onerror = function(){ rej(q.error); }; }); })()');
+  // Both on the old app's "to send" list, as its saves put them there.
+  await d.eval('localStorage.setItem("outbox", JSON.stringify(["jobcards|j-e2e-3", "fuel|fuel-e2e-old"])); true');
+  await d.goto('/');
+  await signIn(d, 'crewmanager', SEED.crew);
+  await d.waitFor('Sync.info().authed === true && Sync.info().complete === true', 15000, 'a complete copy for the crew manager');
+  const tok = await tokenFor(READER);
+  const server = async () => {
+    const r = await api('GET', '/pull?since=0&deviceId=e2e-check', null, tok);
+    const recs = (r.json && r.json.records) || [];
+    const j = recs.find((x) => x.store === 'jobcards' && x.id === 'j-e2e-3');
+    return { edit: !!(j && j.data && j.data.fault === edit.fault), fill: recs.some((x) => x.store === 'fuel' && x.id === fill.id) };
+  };
+  const NOTE = 'JSON.parse(localStorage.getItem("v2OldAppCleanup") || "null")';
+  let srv = null, n = null;
+  const end = Date.now() + 40000;
+  while (Date.now() < end) {
+    srv = await server();
+    n = await d.eval(NOTE);
+    if (srv.fill && n && n.state === 'kept') break;
+    await sleep(500);
+  }
+  assert(srv.fill, 'the fuel fill the crew manager may send did not reach the server in 40 s');
+  assert(!srv.edit, 'the job-card edit reached the server under the crew manager, who may not write job cards');
+  assert(await d.eval('Sync.isHeld("jobcards|j-e2e-3") === false'), 'the job-card edit the crew manager may not send was queued on this device, where the server refuses it');
+  assert(await d.eval('DB.get("jobcards", "j-e2e-3").then(function(r){ return !!r && r.fault !== ' + JSON.stringify(edit.fault) + '; })'),
+    'this app\'s copy of the job card took the old app\'s edit, which the server never accepted');
+  assert(n && n.state === 'kept' && n.unsent === 1, 'the clean-up note is ' + JSON.stringify(n) + ', not "kept" for the one held-back record');
+  assert(await d.eval(HAS_OLD_DB), 'the old database was deleted while it held work nobody had sent');
+  await nav(d, 'me', '/^Me/');
+  await d.waitFor('(function(){ var e = document.querySelector(\'[data-old-app="kept"]\'); return !!e && /owner or the supervisor/i.test(e.textContent); })()', 6000, 'Me saying who can send the held-back work');
+  // The owner signs in on this device: now it goes, and only then is the old database deleted.
+  await d.eval('Boot.signOut(); true');
+  await signIn(d, 'owner', 'u-owner');
+  let sent = false, gone = false, early = false;
+  const end2 = Date.now() + 40000;
+  while (Date.now() < end2 && !(sent && gone)) {
+    sent = (await server()).edit;
+    gone = !(await d.eval(HAS_OLD_DB));
+    if (gone && !sent) early = true;
+    await sleep(500);
+  }
+  assert(!early, 'the old database was deleted before the held-back edit was on the server');
+  assert(sent, 'the held-back edit did not reach the server within 40 s of the owner signing in');
+  assert(gone, 'the old database was still there after everything in it reached the server');
+});
+
+/* THE REAL OLD APP, THEN THIS ONE, ON ONE ADDRESS. The re-check of 23 Nov (STAGE-1-CHECK.md, "Still open 1" and
+ * "Still open 2") ran the old app itself instead of a made-up old database, and the clean-up then sent 99 records
+ * where 3 were anybody's work -- the old app's 89 bundled buses, which it re-stamps with the clock on its first start
+ * without listing them, and a login -- and deleted an edit somebody had changed again since, with nothing said.
+ * Made-up databases hold only what a test put in them, which is how 24 of 24 passed while that happened.
+ *
+ * So here the repo's own old app (index.html, app.js, sync.js: still in the repo as the way back) is served at
+ * /index.html, as the live site served it before stage 1. The owner signs in on it and it syncs. Then the server is
+ * out of reach for this PC and three entries are made the way the old app's screens make them, through its own
+ * DB.put: an edit the server has not seen, an edit to a card somebody else then changes again from another device,
+ * and a new vendor. Then the same address serves this app, as it will after the deploy, and the owner signs in. */
+check('C1 the real old app\'s unsent work: what is on its list and newer reaches the server, an edit changed again since is named on Me and its copy kept, and nothing else of the old copy is sent', async () => {
+  const own = await tokenFor('u-owner');
+  const sup = await tokenFor('u-sup');
+  const rd = await tokenFor(READER);
+  const t0 = Date.now() - 3 * 3600000;
+  const card = (id, problem) => ({ store: 'jobcards', id, updatedAt: t0,
+    data: { id, busId: 'b-e2e-06', problem, status: 'open', enterAt: t0, priority: 'normal', updatedAt: t0 } });
+  let r = await api('POST', '/push', { deviceId: 'e2e-real-setup', records: [card('j-e2e-r1', 'Gear box noise'), card('j-e2e-r2', 'AC not cooling')] }, own);
+  assert(r.status === 200 && !((r.json && r.json.refused) || []).length, 'the test could not make its two job cards: ' + r.text.slice(0, 300));
+  const d = await device('c1real');
+  let cut = false;
+  // The old app's worker would answer the next page load from its own cache; how that worker retires is the check
+  // above's. Here the old app runs from the network, and which app the address serves is the server's switch.
+  d.onPaused = (p) => {
+    const u = p.request.url;
+    const fail = /\/sw\.js(\?|$)/.test(u) || (cut && /\/(pull|push)(\?|$)/.test(u));
+    d.send(fail ? 'Fetch.failRequest' : 'Fetch.continueRequest',
+      fail ? { requestId: p.requestId, errorReason: 'ConnectionRefused' } : { requestId: p.requestId }).catch(() => {});
+  };
+  await d.send('Fetch.enable', { patterns: [{ urlPattern: '*/sw.js*' }, { urlPattern: '*/pull*' }, { urlPattern: '*/push*' }] });
+  let oldAt = 0;
+  await serveApp('old');
+  try {
+    await d.goto('/index.html');
+    await d.waitFor('typeof bootDone !== "undefined" && bootDone === true && typeof attemptLogin === "function"', 90000, 'the old app to start');
+    assert(!(await d.eval('document.documentElement.hasAttribute("data-v2")')), 'the server did not serve the old app at /index.html');
+    await d.eval('(function(){ var u = (S.cache.users || []).find(function(x){ return x.id === "u-owner"; }) || { id: "u-owner", name: "Owner", role: "owner" };'
+      + ' attemptLogin(u, ' + JSON.stringify(PINS['u-owner']) + ', function(){}); return true; })()');
+    await d.waitFor('!!(S.user && S.user.id === "u-owner") && Sync.info().authed === true', 30000, 'the owner signed in on the old app');
+    await d.waitFor('(function(){ var i = Sync.info(); return i.complete === true && i.pending === 0 && i.status === "synced"; })()', 120000, 'the old app to finish its sync');
+    /* Opened again, as it is every morning. At every start the old app fills two service fields into each bus that
+     * lacks them and saves it with the clock's date, before its sync is wired up, so the bus is not on its list
+     * (app.js, the service-plan fill). On the first start that is its 89 bundled buses; on this one it reaches the
+     * fleet's own buses, pulled from the server the first time. */
+    await d.reload();
+    await d.waitFor('typeof bootDone !== "undefined" && bootDone === true', 90000, 'the old app to start again');
+    if (!(await d.eval('!!(S.user && S.user.id === "u-owner")'))) {
+      await d.eval('(function(){ var u = (S.cache.users || []).find(function(x){ return x.id === "u-owner"; }) || { id: "u-owner", name: "Owner", role: "owner" };'
+        + ' attemptLogin(u, ' + JSON.stringify(PINS['u-owner']) + ', function(){}); return true; })()');
+    }
+    await d.waitFor('!!(S.user && S.user.id === "u-owner") && Sync.info().authed === true', 30000, 'the owner signed in on the old app again');
+    await d.waitFor('(function(){ var i = Sync.info(); return i.complete === true && i.pending === 0 && i.status === "synced"; })()', 60000, 'the old app to finish its sync again');
+    const fleet = await serverRecords(rd);
+    const fleetAt = {};
+    Object.keys(fleet).filter((k) => k.indexOf('buses|b-e2e-') === 0).forEach((k) => { fleetAt[k.slice(6)] = fleet[k].updatedAt; });
+    const restamped = await d.eval('DB.all("buses").then(function(a){ var at = ' + JSON.stringify(fleetAt) + ', o = JSON.parse(localStorage.getItem("outbox") || "[]");'
+      + ' return a.filter(function(b){ return at[b.id] != null && b.updatedAt > at[b.id] && o.indexOf("buses|" + b.id) < 0; }).length; })');
+    assert(restamped > 0, 'the old app re-stamped none of the fleet\'s own buses, so this check proves nothing about them');
+    console.log('note: on its second start the old app re-stamped ' + restamped + ' of the fleet\'s ' + Object.keys(fleetAt).length + ' buses without listing them');
+    await d.waitFor('Promise.all([DB.get("jobcards", "j-e2e-r1"), DB.get("jobcards", "j-e2e-r2")]).then(function(a){ return !!(a[0] && a[1]); })', 20000, 'the two job cards on the old app');
+    // The server out of reach for this PC; three entries made through the old app's own save.
+    cut = true;
+    await d.eval('(async function(){'
+      + ' var a = await DB.get("jobcards", "j-e2e-r1"); a.problem = "Gear box noise, and oil on the floor (old app)"; await DB.put("jobcards", a);'
+      + ' var b = await DB.get("jobcards", "j-e2e-r2"); b.problem = "AC not cooling, gas refilled (old app)"; await DB.put("jobcards", b);'
+      + ' await DB.put("vendors", { id: "vend-e2e-real", name: "Ganesh Tyres (old app)", phone: "", city: "Jaipur" });'
+      + ' return true; })()');
+    await d.waitFor('(function(){ var o = JSON.parse(localStorage.getItem("outbox") || "[]"); return ["jobcards|j-e2e-r1", "jobcards|j-e2e-r2", "vendors|vend-e2e-real"]'
+      + '.every(function(k){ return o.indexOf(k) >= 0; }); })()', 10000, 'the three entries on the old app\'s "to send" list');
+    oldAt = await d.eval('DB.get("jobcards", "j-e2e-r2").then(function(x){ return x.updatedAt; })');
+    await d.goto('/health');                  // the old app's tab is closed
+  } finally {
+    await serveApp('new');
+  }
+  // Somebody changes j-e2e-r2 again from another device: the server's copy is now newer than the old app's edit.
+  let srv = await serverRecords(rd);
+  const later = Math.max(Date.now(), oldAt + 1000);
+  r = await api('POST', '/push', { deviceId: 'e2e-real-sup', records: [{ store: 'jobcards', id: 'j-e2e-r2', updatedAt: later,
+    data: Object.assign({}, srv['jobcards|j-e2e-r2'].data, { priority: 'high', startAt: later - 60000, updatedAt: later }) }] }, sup);
+  assert(r.status === 200 && !((r.json && r.json.refused) || []).length, 'the supervisor\'s later change was refused: ' + r.text.slice(0, 300));
+  const before = await serverRecords(rd);
+  // This app at the same address, the server back in reach, and the owner signs in. With no cached copy of the old
+  // page: pages are served "max-age=0, stale-while-revalidate=86400", so a browser that opened the old app within the
+  // day runs it once more from its cache, server and all -- and the old app then sends its own list itself. That is
+  // not the case this check is about; the PC whose old app never got to send is.
+  d.onPaused = null;
+  await d.send('Fetch.disable');
+  await d.send('Network.setCacheDisabled', { cacheDisabled: true });
+  await d.goto('/index.html');
+  try {
+    await d.waitFor(roleRow('owner'), 30000, 'this app\'s sign-in screen at /index.html');
+  } catch (e) {
+    const what = await d.eval('JSON.stringify({ v2: document.documentElement.hasAttribute("data-v2"), url: location.href, text: (document.body ? document.body.innerText : "").slice(0, 300) })').catch(() => '?');
+    fail(e.message + '; the page: ' + what);
+  }
+  assert(await d.eval('document.documentElement.hasAttribute("data-v2")'), '/index.html did not serve this app after the switch');
+  const STATE = '(function(){ var q = JSON.parse(localStorage.getItem("v2OldAppQueue") || "null");'
+    + ' return { queue: q && q.keys, settled: q && q.settled, outbox: JSON.parse(localStorage.getItem("outbox") || "[]"),'
+    + ' replicaFor: localStorage.getItem("v2ReplicaFor"), token: !!localStorage.getItem("token"), unread: (window.Cache && Cache.unread()) || null }; })()';
+  const atLoad = await d.eval(STATE);
+  await signIn(d, 'owner', 'u-owner');
+  const atSignIn = await d.eval(STATE);
+  const NOTE = 'JSON.parse(localStorage.getItem("v2OldAppCleanup") || "null")';
+  let after = null, n = null;
+  const why = async () => ' (note ' + JSON.stringify(n && Object.assign({}, n, { rescued: undefined })) + '; this device was answered 429 '
+    + d.responses.filter((x) => x.status === 429).length + ' time(s), 401 ' + d.responses.filter((x) => x.status === 401).length
+    + ' time(s); sync ' + JSON.stringify(await d.eval('(function(){ var i = Sync.info(); return { status: i.status, pending: i.pending,'
+    + ' complete: i.complete, failKind: i.failKind, lastError: i.lastError, unread: Cache.unread() }; })()').catch(() => null))
+    + '; at this app\'s first load ' + JSON.stringify(atLoad) + '; just after the sign-in ' + JSON.stringify(atSignIn)
+    + '; replica for ' + JSON.stringify(await d.eval('localStorage.getItem("v2ReplicaFor")').catch(() => '?'))
+    + '; console ' + JSON.stringify(d.console.filter((x) => /\[v2\]|cache:|rebuil/.test(x)).slice(-6)) + ')';
+  try { await d.waitFor(FILLED, 20000, 'the home figures'); } catch (e) { fail(e.message + await why()); }
+  const end = Date.now() + 90000;
+  while (Date.now() < end) {
+    after = await serverRecords(rd);
+    n = await d.eval(NOTE);
+    const e1 = after['jobcards|j-e2e-r1'];
+    if (after['vendors|vend-e2e-real'] && e1 && /oil on the floor/.test(e1.data.problem) && n && n.state === 'kept') break;
+    await sleep(2000);
+  }
+  // What the server took from this PC once this app ran: the two entries on the old app's list that the server had
+  // not seen, and nothing else. (The old app's own usage counter for the day may be on its list too.)
+  // A sign-in stamps the person's own login record (lastLoginAt): that is the server's own write, not the old copy's.
+  const content = (k, x) => {
+    if (!x || !x.data) return null;
+    const o = Object.assign({}, x.data);
+    if (k.indexOf('users|') === 0) { delete o.lastLoginAt; delete o.updatedAt; }
+    return JSON.stringify(o);
+  };
+  const changed = Object.keys(after).filter((k) => content(k, after[k]) !== content(k, before[k])).sort();
+  const other = changed.filter((k) => k !== 'jobcards|j-e2e-r1' && k !== 'vendors|vend-e2e-real' && k.indexOf('usage|') !== 0);
+  const fieldsOf = (k) => {
+    const a = (before[k] && before[k].data) || {}, b = (after[k] && after[k].data) || {};
+    return Object.keys(Object.assign({}, a, b)).filter((f) => JSON.stringify(a[f]) !== JSON.stringify(b[f]))
+      .map((f) => f + ': ' + JSON.stringify(a[f]) + ' -> ' + JSON.stringify(b[f])).join('; ');
+  };
+  assert(!other.length, 'the server took ' + other.length + ' record(s) from the old copy that nobody entered: ' + other.slice(0, 8).join(', ')
+    + ' (first: ' + fieldsOf(other[0] || '') + ')');
+  const busesBefore = Object.keys(before).filter((k) => k.indexOf('buses|') === 0).length;
+  const busesAfter = Object.keys(after).filter((k) => k.indexOf('buses|') === 0).length;
+  assert(busesAfter === busesBefore, 'the server\'s fleet went from ' + busesBefore + ' buses to ' + busesAfter);
+  assert(changed.indexOf('vendors|vend-e2e-real') >= 0, 'the new vendor made in the old app did not reach the server in 90 s' + await why());
+  assert(changed.indexOf('jobcards|j-e2e-r1') >= 0 && /oil on the floor/.test(after['jobcards|j-e2e-r1'].data.problem),
+    'the old app\'s edit the server had not seen did not reach it in 90 s');
+  const r2 = after['jobcards|j-e2e-r2'].data;
+  assert(r2.priority === 'high' && !/gas refilled/.test(r2.problem), 'the later change to j-e2e-r2 was overwritten by the old app\'s older edit');
+  // The older edit is not on the server, so it must be named, and the only copy of it kept.
+  const named = ((n && n.notSent) || []).map((x) => x.store + '|' + x.id);
+  assert(n && n.state === 'kept' && named.indexOf('jobcards|j-e2e-r2') >= 0,
+    'the clean-up note is ' + JSON.stringify(n && Object.assign({}, n, { rescued: undefined })) + ': it should keep the old copy and name j-e2e-r2');
+  assert(await d.eval(HAS_OLD_DB), 'the old database was deleted while it held an edit that never reached the server');
+  await nav(d, 'me', '/^Me/');
+  await d.waitFor('(function(){ var e = document.querySelector(\'[data-old-app="notsent"]\'); return !!e && /gas refilled/.test(e.textContent); })()', 6000,
+    'Me naming the job card whose old-app edit was not sent');
+});
+
 /* =====================================================================================================
  * RUN
  * ===================================================================================================== */
@@ -725,6 +1329,7 @@ async function main() {
   try { await startServer(); } catch (e) { console.log('FAIL  the server did not start: ' + e.message); process.exitCode = 1; return; }
   PINS = SERVER.info.pins;
   SEED = SERVER.info;
+  PORT = Number(SERVER.info.port) || PORT;            // the port the server actually bound
   if (SEED.refused && SEED.refused.length) console.log('note: the server refused ' + SEED.refused.length + ' seed record(s): ' + JSON.stringify(SEED.refused.slice(0, 3)));
   /* WARM-UP, not a check. Chrome and the server have both just started, and under run-tests.py this shares the
    * machine with seven other suites: the first page load of a run once took longer than a check allows. What a
@@ -757,6 +1362,11 @@ async function main() {
       console.log('FAIL  ' + r.c.name + '\n        ' + String((r.e && r.e.message) || r.e));
     }
     while (devices.length) await devices.pop().close();
+  }
+  if (THROTTLED.length) {
+    const by = {};
+    THROTTLED.forEach((t) => { by[t] = (by[t] || 0) + 1; });
+    console.log('note: the server answered 429 (too many requests) ' + THROTTLED.length + ' time(s): ' + JSON.stringify(by));
   }
   console.log('\n' + passed + ' passed, ' + failed + ' failed' + (unmeasured ? ', ' + unmeasured + ' NOT MEASURED' : '') + ' in ' + ((Date.now() - started) / 1000).toFixed(0) + ' s, against ' + ROOT);
   if (unmeasured) console.log('NOT MEASURED means no browser ran, so nothing on the page was observed: ' + downWhy);

@@ -213,6 +213,9 @@
 
     /* the freshness line, and the states */
     freshOffline: { en: 'No signal since {0}. What you see may be out of date.', hi: '' },
+    /* Signed in on the PIN this phone keeps, with no session (review gap 1): the
+     * figures are this phone's last copy and nothing entered has gone anywhere. */
+    freshNoSession: { en: 'Not connected to the server. What you enter is saved on this phone and goes when it connects.', hi: 'सर्वर से नहीं जुड़ा। जो आप डालेंगे वह इस फ़ोन पर सेव है, जुड़ते ही भेजा जाएगा।' },  // NEW
     emptyStanding: { en: 'No bus is standing in the yard', hi: '' },
     emptyTonight: { en: 'Every bus tonight is checked out', hi: '' },
     emptyYourJobs: { en: 'You have no open jobs', hi: '' },
@@ -1510,12 +1513,18 @@
       stale: rows.stale === true,
       offline: rows.offline === true,
       filling: rows.filling === true,
+      nosession: rows.nosession === true,
       syncAt: isNum(rows.syncAt) ? rows.syncAt : null,
       pendingKeys: rows.pendingKeys || null,
       sig: rows.sig == null ? sigOf() : String(rows.sig),
       rows: rows
     };
     q.cap = ROW_CAP[q.density];
+    /* No session: the figures are this phone's last copy and will not move until
+     * it connects, so no tile may say "Updated just now" -- that age stops being
+     * true a minute later and nothing would redraw it (review gap 1). Each figure
+     * says it may be out of date instead, and the freshness line says why. */
+    if (q.nosession) { q.stale = true; q.syncAt = null; }
 
     var builders = BLOCKS[q.role] || [];
     var blocks = [], i, b;
@@ -1547,6 +1556,7 @@
       blocks.length = BLOCK_CAP;
     }
     return { role: q.role, density: q.density, stale: q.stale, offline: q.offline, filling: q.filling,
+             nosession: q.nosession,
              now: q.now, syncAt: q.syncAt, cap: q.cap, blocks: blocks };
   }
 
@@ -1611,6 +1621,7 @@
       stale: m.stale === true,
       offline: m.offline === true,
       filling: !!(m.replica && m.replica.filling === true),
+      nosession: m.nosession === true || !!(info && info.nosession),
       syncAt: info && isNum(info.lastSyncAt) ? info.lastSyncAt : null,
       pendingKeys: pendingSet(info),
       sig: m.sig,
@@ -1637,6 +1648,10 @@
    * triples the row height and runs the age words once per row. One line, one
    * age call; four tiles carry `at` and no row does. */
   function freshLine(mo) {
+    if (mo.nosession) {
+      return '<p class="today-fresh today-fresh-off" data-nosession>' + draw('warn', 16) + ' '
+        + esc(say('freshNoSession')) + '</p>';
+    }
     if (mo.offline) {
       var t = hhmm(mo.syncAt);
       return '<p class="today-fresh today-fresh-off">' + draw('offline', 16) + ' '

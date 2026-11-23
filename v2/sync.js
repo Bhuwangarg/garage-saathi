@@ -155,6 +155,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   let lastRev = parseInt(ls.getItem('lastRev') || '0', 10);
+  /* Bumped every time the cursor is rewound (reset(), a widened scope at sign-in).
+   * A page requested before a rewind would carry the cursor back past it on
+   * landing, and the stores the rewind is there to refetch would stay short for
+   * good; pullPage() drops such a page (sameCopy). */
+  let rewinds = 0;
   /* Stores fetched LAST, on a cursor of their own.
    *
    * gpsevents is an order of magnitude bigger than everything else put together,
@@ -288,6 +293,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // mid-tick): run it as soon as that tick ends rather than four seconds later.
   let pullAfter = false;
   let cbStatus = null, cbApplied = null, cbConflict = null, cbStoreFail = null, cbRefused = null;
+  // Asked on every tick while somebody is signed in with no session at all (see tick()).
+  let cbNoSession = null;
 
   const saveOutbox = () => {
     ls.setItem('outbox', JSON.stringify([...outbox]));
@@ -318,6 +325,77 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   };
   const savePhotoQ = () => ls.setItem('photoQueue', JSON.stringify(photoQ));
   const saveQuarantine = () => ls.setItem('quarantine', JSON.stringify(quarantine));
+
+  /* THE OLD APP'S "TO SEND" LIST, kept before anything here can empty it.
+   *
+   * Re-check of 23 Nov 2026 (STAGE-1-CHECK.md, "Still open 1"). The old app and
+   * this one keep their lists under the same names (`outbox`, `outboxBy`,
+   * `quarantine`), and this app's push drops a key whose record is not in ITS
+   * database -- which, on a PC that only ever ran the old app, is every key the
+   * old app left. Watched by hand: the list was empty 3 s after this app first
+   * opened. That list is the one exact record of what the old app saved and never
+   * sent: by its date alone, an old-app edit that somebody changed again since
+   * looks exactly like an old copy, and Cache.retireOldApp() deleted it as one.
+   *
+   * So it is copied to a key of its own the first time this build runs on a
+   * device, here, before anything can push. Then settleOldQueue() (boot.js, before
+   * the first sign-in is looked at) takes OUT of this app's list every key whose
+   * record this app's database does not hold: that is old-app work, which pushed
+   * from here was dropped as "row vanished", and which at the first sign-in made
+   * Cache.scopeTo() hold those stores back as "the previous person's" -- loading
+   * bars until a reload. A key whose record this app DOES hold may be this app's
+   * own unsent change, and stays where it is. */
+  const OLD_QUEUE = 'v2OldAppQueue';
+  (function keepOldAppQueue() {
+    try {
+      if (ls.getItem(OLD_QUEUE) != null) return;           // once per device
+      const keys = [...outbox];
+      const refused = {};
+      for (const k of keys) if (quarantine[k]) refused[k] = quarantine[k];
+      ls.setItem(OLD_QUEUE, JSON.stringify({ at: Date.now(), keys, by: Object.assign({}, outboxBy), refused, settled: !keys.length }));
+    } catch (e) { /* storage full: nothing is moved, and the clean-up keeps what it cannot place */ }
+  })();
+  function readOldQueue() {
+    try { const q = JSON.parse(ls.getItem(OLD_QUEUE) || 'null'); return q && Array.isArray(q.keys) ? q : null; } catch (e) { return null; }
+  }
+  async function settleOldQueue() {
+    const q = readOldQueue();
+    if (!q || q.settled) return 0;
+    const byStore = {};
+    for (const k of q.keys) {
+      const i = k.indexOf('|');
+      const store = i > 0 ? k.slice(0, i) : '';
+      if (!outbox.has(k) || !STORES.includes(store)) continue;
+      (byStore[store] = byStore[store] || []).push(k.slice(i + 1));
+    }
+    // Every store decided first, then all of it applied: a read that fails part of
+    // the way leaves this app's list exactly as it was, to be sorted next start.
+    const move = [];
+    for (const store of Object.keys(byStore)) {
+      const ids = byStore[store];
+      const have = DB.bulkRawGet ? await DB.bulkRawGet(store, ids) : null;
+      if (!have) return 0;                                  // cannot tell: leave it all as it is
+      for (const id of ids) if (!have[id]) move.push(store + '|' + id);   // held here: maybe this app's own change
+    }
+    for (const key of move) {
+      outbox.delete(key); delete outboxBy[key]; delete quarantine[key];
+      if (staleRounds[key] !== undefined) delete staleRounds[key];
+    }
+    if (move.length) { saveOutbox(); saveQuarantine(); saveStaleRounds(); }
+    q.settled = true;
+    ls.setItem(OLD_QUEUE, JSON.stringify(q));
+    return move.length;
+  }
+  // The old app's list as this build first found it: { keys, by, refused }, or null.
+  function oldAppQueue() {
+    const q = readOldQueue();
+    return q ? { keys: q.keys.slice(), by: Object.assign({}, q.by || {}), refused: Object.assign({}, q.refused || {}) } : null;
+  }
+  // The old app's database is gone: its list is nobody's business any more. The key
+  // stays, empty, so this device never copies a list again.
+  function oldAppQueueDone() {
+    try { ls.setItem(OLD_QUEUE, JSON.stringify({ at: Date.now(), keys: [], by: {}, refused: {}, settled: true, done: true })); } catch (e) { /* tried again next time */ }
+  }
   /* Listeners hear a CHANGE, not every call. Audit A4: this used to notify on
    * every call, five call sites fire it each tick, and boot.js answered each one
    * by re-mounting the screen -- every four seconds, on a device nobody touched. */
@@ -413,7 +491,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       const readScopeMoved = !!rs && !!hadRs && rs !== hadRs;
       if (rs) ls.setItem('readScope', rs);
       if (widened || entitlementMoved || readScopeMoved) {
-        lastRev = 0; ls.removeItem('lastRev');
+        lastRev = 0; ls.removeItem('lastRev'); rewinds++;
         // Both, always. Rewinding one cursor and not the other is how a login that
         // just gained an entitlement would re-read everything except the stores it
         // gained -- the exact failure this rewind exists to cure.
@@ -486,11 +564,42 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    *
    * Now the dead token is dropped and the state says so, so the app can ask for
    * a sign-in instead of blaming the network. */
-  function sessionDead(where) {
-    token = ''; ls.removeItem('token');
-    sessionRefused = true;
+  function sessionDead(where, sent) {
+    /* Only the session the request CARRIED, and only if it is still this device's.
+     * A request still on the wire when the person signed out comes back 401 with
+     * nobody signed in, and one sent on an older token can come back after a new
+     * sign-in: neither refused anybody's session. Marking them as refusals is how,
+     * found by hand on 23 Nov 2026, a sign-in on the kept PIN right after a
+     * sign-out was taken for a refused one and left silent (review gap 1). */
+    const mine = !!sent && sent === token;
+    if (mine) { token = ''; ls.removeItem('token'); sessionRefused = true; }
     const e = new Error('session expired — sign in again (' + where + ' 401)');
-    e.sessionExpired = true;
+    e.sessionExpired = mine;
+    e.stale = !mine;
+    return e;
+  }
+
+  /* Nothing to send a request with: the person signed out while this tick was
+   * running. Not a failure, not a refusal: the next tick decides what to do. */
+  function noTokenNow() {
+    const e = new Error('signed out while syncing');
+    e.stale = true;
+    return e;
+  }
+
+  /* Does this device still hold the copy a request sent on `sent`, after
+   * `rewound` rewinds of the cursor, was for? No rewind since, the same person
+   * signed in -- a renewed session is the same person -- and no rebuild of the
+   * copy under way. See the page check in pullPage(). */
+  function sameCopy(sent, rewound) {
+    if (rewound !== rewinds) return false;
+    if (!token || !sent || String(sent).split('.')[0] !== tokenUser()) return false;
+    const C = (typeof window !== 'undefined' && window.Cache) || null;
+    return !(C && typeof C.rebuilding === 'function' && C.rebuilding());
+  }
+  function staleCopy() {
+    const e = new Error('a page for a copy this device no longer holds');
+    e.stale = true;
     return e;
   }
 
@@ -844,7 +953,21 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * the PC had sat on the sign-in screen, which is where an office PC rests.
      * The sign-in screen gets its names from the untokened /roster, never from
      * /pull, so it loses nothing here. */
-    if (!token) { setStatus('signedout'); return; }
+    /* SIGNED IN, AND NO SESSION. Review gap 1 (STAGE-1-CHECK.md, 23 Nov 2026):
+     * everybody but the owner, the supervisor and the crew manager may sign in on
+     * the PIN this device keeps when the server cannot be reached (login.js). That
+     * sign-in has no session, so nothing it saves can be sent -- and once the line
+     * above stopped the 401 loop, nothing said so either. It is its own status now,
+     * 'nosession' (the frame says the entries are only on this phone), and the app
+     * is asked, each tick, to get a session: boot.js tries the kept PIN quietly as
+     * soon as the server answers. A session the server REFUSED is not this: that
+     * one is the PIN pad's (boot.js), and is not retried with the same PIN here. */
+    if (!token) {
+      const nosession = !!actor && !sessionRefused;
+      setStatus(nosession ? 'nosession' : 'signedout');
+      if (nosession && cbNoSession) { try { cbNoSession(); } catch (e) { /* the app's own business */ } }
+      return;
+    }
     // Standing down: the server asked us to (429), or the last ticks failed and
     // the back-off is running. The status keeps saying WHY, so a network that is
     // down is still "No signal" while its back-off is waited out, and a server
@@ -874,6 +997,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       clearFailure();                        // one good tick clears the backoff
       setStatus('synced');
     } catch (e) {
+      // Signed out (or signed in again) while this tick was on the wire: nothing
+      // failed and nothing was refused. The next tick starts from what is true now.
+      if (e && e.stale) return;
       // "Offline" was shown for a refused token, a 500, a broken cursor and a
       // flat tyre alike, so a device that had been failing for days looked the
       // same as one in a tunnel. Keep the reason; Me → Sync shows it.
@@ -1023,6 +1149,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (!recs.length) return;
 
     let res;
+    if (!token) throw noTokenNow();
+    const sent = token;
     try {
       const bound = boundRequest(PUSH_TIMEOUT_MS);
       try {
@@ -1034,7 +1162,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } finally { bound.clear(); }
     } catch (e) { throw e; }                    // offline → retry later, keep keys
 
-    if (res.status === 401) throw sessionDead('push');
+    if (res.status === 401) throw sessionDead('push', sent);
     if (res.status === 429) throw await throttled(res, 'push');
     if (res.status >= 500) throw httpError('push', res.status);
 
@@ -1100,6 +1228,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       const rec = await recordForKey(key);
       if (!rec) { dropKey(key); saveOutbox(); continue; }
       let one;
+      if (!token) throw noTokenNow();
+      const sent1 = token;
       try {
         const bound = boundRequest(PUSH_TIMEOUT_MS);
         try {
@@ -1111,7 +1241,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         } finally { bound.clear(); }
       } catch (e) { throw e; }
       if (one.ok) { dropKey(key); saveOutbox(); continue; }
-      if (one.status === 401) throw sessionDead('push');
+      if (one.status === 401) throw sessionDead('push', sent1);
       if (one.status === 429) throw await throttled(one, 'push');
       if (one.status >= 400 && one.status < 500 && one.status !== 429) {
         let why = '';
@@ -1240,16 +1370,30 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // easily be mid-response as before the first byte, so clearing the timer the
     // moment the headers land would leave the part that carries the records
     // unguarded.
+    if (!token) throw noTokenNow();
+    const sent = token, rewound = rewinds;
     const bound = boundRequest(PULL_TIMEOUT_MS);
     let j;
     try {
       const res = await fetch(baseUrl() + '/pull?since=' + since + '&deviceId=' + encodeURIComponent(deviceId) + filter,
         { headers: authHeaders(), signal: bound.signal });
-      if (res.status === 401) throw sessionDead('pull');
+      if (res.status === 401) throw sessionDead('pull', sent);
       if (res.status === 429) throw await throttled(res, 'pull');
       if (!res.ok) throw httpError('pull', res.status);
       j = await res.json();
     } finally { bound.clear(); }
+    /* THE COPY THIS PAGE WAS FETCHED FOR. A page is written only if this device
+     * still holds it when the page lands: the same person signed in, and no
+     * rebuild of the copy under way (Cache.scopeTo, at a sign-in that finds
+     * somebody else's copy here -- or one it cannot name, as on every PC that ran
+     * the old app). Otherwise it is dropped unwritten and the cursor stays put: the
+     * rebuild ends by rewinding the cursor and fetching everything again, and a new
+     * sign-in fetches its own. Found 23 Nov 2026: stage 1 made a sign-in pull at
+     * once (audit A1), its first page landed in the stores the rebuild was
+     * emptying, the rebuild's read-back found rows and held the store back as
+     * "could not be rebuilt" -- and a page fetched for one person could be written
+     * after another had signed in (test_v2_pull_scope.js). */
+    if (!sameCopy(sent, rewound)) throw staleCopy();
     /* A fresh session, sent when the server judged this one close to its end.
      * Audit A2: a session lasted twelve hours with no renewal at all, so it died
      * under everybody who used the app across a working day. Taken only when it
@@ -1452,6 +1596,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     cbStatus = opts.onStatus; cbApplied = opts.onApplied; cbConflict = opts.onConflict;
     cbStoreFail = opts.onStoreFail || null;
     cbRefused = opts.onRefused || null;
+    cbNoSession = opts.onNoSession || null;
     DB.onChange = markDirty;                 // wire the outbox to local writes
     window.addEventListener('online', onOnline);
     clearInterval(pollTimer);
@@ -1484,9 +1629,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // is NEWER by updatedAt, and anything this device still owes the server is
   // held in the outbox and pushed first.
   function reset() {
-    ls.removeItem('lastRev'); lastRev = 0;
+    ls.removeItem('lastRev'); lastRev = 0; rewinds++;
     ls.removeItem('lastRevDeferred'); lastRevDeferred = 0;
     ls.removeItem('tableMax'); tableMax = 0;
+    // A tick already on the wire was asked for before the rewind, and its page is
+    // dropped when it lands (sameCopy): the refetch follows it at once rather than
+    // at the next four-second tick.
+    if (busy) { pullAfter = true; return Promise.resolve(); }
     return tick();
   }
 
@@ -1539,6 +1688,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
                         // Why the last tick failed ('offline' | 'error' | 'throttled' | ''), whether the
                         // server refused this device's session, and when the session runs out (ms, 0 = none).
                         failKind, refused: sessionRefused, expiresAt: tokenExpiry(),
+                        // Somebody is signed in on this device with no session: what they save stays here.
+                        nosession: !token && !!actor && !sessionRefused,
                         photosPending: Object.keys(photoQ).length, quarantined: Object.keys(quarantine).length });
 
   // Sync-safe delete used by feature code: tombstone + dirty so the deletion
@@ -1553,6 +1704,45 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
   // Drain the quarantine so retried/fixed records get another chance.
   function clearQuarantine() { quarantine = {}; saveQuarantine(); kick(); }
+
+  /* Take a record the OLD app saved on this device and never sent, as this
+   * device's own unsent work. Review gap 2 (STAGE-1-CHECK.md): the two apps share
+   * this outbox but not their databases, so push() dropped the old app's keys as
+   * "row vanished" and the work sat in the old database with nothing pointing at
+   * it. Cache.retireOldApp() decides WHICH records are unsent; this is only how one
+   * goes out:
+   *   - written raw, with its OWN updatedAt, so the server's last-write-wins
+   *     decides exactly as it would have for the old app's push -- nothing here
+   *     claims to be newer than it is; `base` is this device's copy of the
+   *     server's version, which is what a stale re-apply measures against;
+   *   - queued under the person who made it -- `by`, the author the old app's list
+   *     named (oldAppQueue().by), or the one this outbox already names -- so it
+   *     goes out in that person's session, as every queued change here does; and
+   *     only when neither names anybody, under whoever is signed in now, the
+   *     person this device is sending for;
+   *   - taken out of the quarantine, so an earlier refusal of the empty key does
+   *     not keep it from going.
+   * Returns the outbox key, or null when there is nothing to take. */
+  async function adopt(store, rec, base, by) {
+    if (!STORES.includes(store) || !rec || typeof rec !== 'object') return null;
+    const id = rec[keyField(store)];
+    if (id == null || id === '') return null;
+    const key = store + '|' + id;
+    await DB.putRaw(store, rec, base || undefined);
+    if (quarantine[key]) { delete quarantine[key]; saveQuarantine(); }
+    if (staleRounds[key] !== undefined) { delete staleRounds[key]; saveStaleRounds(); }
+    outbox.add(key);
+    if (by) outboxBy[key] = String(by);
+    else if (!outboxBy[key] && actor) outboxBy[key] = actor;
+    saveOutbox();
+    kick();
+    return key;
+  }
+  // Who a queued change waits for, when it is not the person signed in: their id, or ''.
+  function heldFor(key) { return outbox.has(key) && outboxBy[key] && outboxBy[key] !== actor ? outboxBy[key] : ''; }
+  // Still to reach the server? 'refused' (held, with a reason Me shows), 'pending'
+  // (waiting in the outbox), or false (it went).
+  function isHeld(key) { return quarantine[key] ? 'refused' : (outbox.has(key) ? 'pending' : false); }
 
   // Web-push: register this device's subscription, and fire a server test alert.
   async function subscribePush(subscription, role) {
@@ -1572,7 +1762,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   return { start, tick, kick, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
-           queuePhoto, uploadError, remove, clearQuarantine, subscribePush, pushTest, flagOn, flagList,
+           queuePhoto, uploadError, remove, clearQuarantine, adopt, isHeld, heldFor, settleOldQueue, oldAppQueue, oldAppQueueDone,
+           subscribePush, pushTest, flagOn, flagList,
            get status() { return status; } };
 })();
 

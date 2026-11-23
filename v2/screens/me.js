@@ -320,6 +320,31 @@
     meSignOutBody: { en: 'Your records stay on this phone.', hi: 'आपके रिकॉर्ड इस फ़ोन पर ही रहेंगे।' },  // NEW
     // Audit C1: "which app am I on?" answered on screen. {0} is the build's id.
     meVersion: { en: 'Version {0}', hi: 'संस्करण {0}' },  // NEW, the same words as the sign-in screen's lgBuild
+    /* Review gap 2 (23 Nov 2026): entries the old app saved on this phone and never
+     * sent are now sent by this one, and these say so while it happens, or that
+     * some of them did not get through. {0} is how many. */
+    meOldSending: { en: 'Sending {0} entries the old app had kept on this phone.', hi: 'पुराने ऐप की {0} एंट्री भेजी जा रही हैं, जो इस फ़ोन पर रह गई थीं।' },  // NEW
+    meOldKept: { en: '{0} entries the old app kept on this phone have not reached the server.', hi: 'पुराने ऐप की {0} एंट्री इस फ़ोन पर हैं और सर्वर तक नहीं पहुँचीं।' },  // NEW
+    meOldByRole: { en: 'The owner or the supervisor can send them by signing in on this phone.', hi: 'मालिक या सुपरवाइज़र इस फ़ोन पर साइन इन करके इन्हें भेज सकते हैं।' },  // NEW
+    /* Re-check of 23 Nov 2026: what the old app had not sent and this one will not
+     * send for it -- an edit somebody changed again since, or a login or settings
+     * change -- named, one row each, so it is never gone with nothing said. {0} in
+     * meOldWaitFor is how many, {1} who. */
+    meOldNotSent: { en: 'Not sent from the old app. Its copy stays on this phone:', hi: 'पुराने ऐप से नहीं भेजा गया। उसकी कॉपी इस फ़ोन पर रहेगी:' },  // NEW
+    meOldLater: { en: 'Changed again since, on another device', hi: 'बाद में किसी और डिवाइस पर फिर बदला गया' },  // NEW
+    meOldLogin: { en: 'Logins and settings are changed in this app only', hi: 'लॉगिन और सेटिंग सिर्फ़ इसी ऐप में बदली जाती हैं' },  // NEW
+    meOldMore: { en: 'And {0} more', hi: 'और {0}' },  // NEW
+    meOldWaitFor: { en: '{0} entries the old app kept on this phone go when {1} signs in here.', hi: 'पुराने ऐप की {0} एंट्री तब जाएँगी जब {1} यहाँ साइन इन करेंगे।' },  // NEW
+    meOldTjobcards: { en: 'Job card', hi: 'जॉब कार्ड' },  // NEW
+    meOldTvendors: { en: 'Vendor', hi: 'वेंडर' },  // NEW
+    meOldTparts: { en: 'Part', hi: 'पार्ट' },  // NEW
+    meOldTbuses: { en: 'Bus', hi: 'बस' },  // NEW
+    meOldTusers: { en: 'Login', hi: 'लॉगिन' },  // NEW
+    meOldTmeta: { en: 'Settings', hi: 'सेटिंग' },  // NEW
+    meOldTfuel: { en: 'Diesel fill', hi: 'डीज़ल' },  // NEW
+    meOldTpurchases: { en: 'Purchase', hi: 'खरीद' },  // NEW
+    meOldTdrivers: { en: 'Crew', hi: 'स्टाफ़' },  // NEW
+    meOldTentry: { en: 'Entry', hi: 'एंट्री' },  // NEW
     meStay: { en: 'Stay', hi: 'रद्द' },                           // FROM i18n-hi.js line 17 (cancel) — §4.6 names this one
     meBlockFailed: { en: 'This part could not be drawn.', hi: 'यह हिस्सा नहीं दिख सका।' }  // NEW, on his reportArea (line 150)
   });
@@ -966,9 +991,50 @@
 
   function phoneBlock(model) {
     const heading = say('mePhone');
-    return card(heading, phoneFacts(model) + refusals(model, false)
+    return card(heading, phoneFacts(model) + refusals(model, false) + oldAppLine(model)
       + '<button type="button" class="btn me-wide" data-act="meDevice">'
       + esc(say('deviceSheet')) + '</button>');
+  }
+
+  /* What became of the old app's unsent work on this phone (Cache.retireOldApp):
+   * being sent, waiting for the person who made it, some of it held back, and
+   * what was not sent at all, by name. Nothing when there was none.
+   *
+   * The names -- a job card's problem, a login's name -- only to the people the
+   * clean-up runs for (owner, supervisor, crew manager): the note is the phone's,
+   * not the person's, and it was written from a manager's copy of the data. */
+  const OLD_TYPES = ['jobcards', 'vendors', 'parts', 'buses', 'users', 'meta', 'fuel', 'purchases', 'drivers'];
+  const OLD_NAMES_FOR = ['owner', 'supervisor', 'crewmanager'];
+  function oldAppLine(model) {
+    const me = user(model);
+    const names = !!(me && OLD_NAMES_FOR.indexOf(String(me.role || '')) >= 0);
+    const c = cacheMod();
+    const n = (c && typeof c.oldAppNote === 'function') ? c.oldAppNote() : null;
+    if (!n) return '';
+    let out = '';
+    const who = Array.isArray(n.waitingFor) ? n.waitingFor : [];
+    if (n.state === 'sending' && n.waiting > 0 && who.length) {
+      out += '<p class="me-note" data-old-app="sending">' + esc(fill('meOldWaitFor', group(n.waiting), who.join(', '))) + '</p>';
+    } else if (n.state === 'sending' && n.count > 0) {
+      out += '<p class="me-note" data-old-app="sending">' + esc(fill('meOldSending', group(n.count))) + '</p>';
+    }
+    if (n.state === 'kept' && n.unsent > 0) {
+      out += '<p class="me-note" data-old-app="kept">' + esc(fill('meOldKept', group(n.unsent)))
+        + (n.byRole ? ' ' + esc(say('meOldByRole')) : '') + '</p>';
+    }
+    const list = Array.isArray(n.notSent) ? n.notSent : [];
+    if (list.length && names) {
+      let rows = '';
+      for (let i = 0; i < list.length && i < REFUSE_CAP; i++) {
+        const x = list[i] || {};
+        const type = say(OLD_TYPES.indexOf(x.store) >= 0 ? 'meOldT' + x.store : 'meOldTentry');
+        rows += row(null, 'warn', type + ': ' + String(x.label || x.id || ''), say(x.why === 'login' ? 'meOldLogin' : 'meOldLater'), null);
+      }
+      const total = Number(n.notSentCount) || list.length;
+      if (total > REFUSE_CAP) rows += '<p class="photos-hint">' + esc(fill('meOldMore', group(total - REFUSE_CAP))) + '</p>';
+      out += '<div data-old-app="notsent"><p class="me-note">' + esc(say('meOldNotSent')) + '</p>' + rows + '</div>';
+    }
+    return out;
   }
 
   /* ---------- block 7: settings ----------------------------------------- */

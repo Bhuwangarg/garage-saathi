@@ -16,7 +16,7 @@
  *  2. Density. The machine chooses it, not the role (`screens-shell.md §1.2`),
  *     and it is re-evaluated on the only `resize` listener in the app.
  *
- *  3. The sync wiring. Four callbacks, and the absence of a fifth — see
+ *  3. The sync wiring. Five callbacks, and the absence of a sixth — see
  *     `wireSync()`.
  *
  *  4. `replica()` — `{behind, complete}` from one place, so the frame and all
@@ -268,7 +268,8 @@
 
   /* ===== Sync ============================================================= */
 
-  /* Four callbacks, and the absence of a fifth.
+  /* Five callbacks, and the absence of a sixth. (The fifth, onNoSession, came
+   * with review gap 1 on 23 Nov 2026: see reconnect() below.)
    *
    * `v2/sync.js` also accepts a callback that counted discarded local edits.
    * It is not wired here and is not named here, because `INTEGRATION-NOTES` 4
@@ -296,8 +297,35 @@
       onApplied: function () { refresh().catch(function () {}); },
       onRefused: function () { redraw(); },
       onStoreFail: function () { redraw(); },
+      onNoSession: function () { reconnect(); },
     });
     return true;
+  }
+
+  /* SIGNED IN WITH NO SESSION -- on the PIN this device keeps, while the server
+   * could not be reached (login.js's offline fallback). Review gap 1
+   * (STAGE-1-CHECK.md, 23 Nov 2026): nothing that person saved was ever sent, and
+   * nothing said so. Sync asks on every tick; this asks the server once at a time,
+   * quietly, with that same kept PIN, so the moment it answers they have a session
+   * and what they saved goes out. The frame says "Only on this phone" meanwhile.
+   *   refused  the server holds this account and refuses the kept PIN (changed,
+   *            retired, turned off): the PIN pad, with the reason, as for any
+   *            refused session
+   *   unknown  the server does not hold this account: asking again cannot help,
+   *            so it stops; "Only on this phone" stays, which is the truth
+   *   anything else (offline, locked, nothing kept): the next tick asks again */
+  let reconnecting = false;
+  let reconnectStopped = false;
+  function reconnect() {
+    if (reconnecting || reconnectStopped || !S.user) return;
+    const L = login();
+    if (!L || typeof L.quietSignIn !== 'function') return;
+    reconnecting = true;
+    Promise.resolve(L.quietSignIn(S.user)).then(function (r) {
+      reconnecting = false;
+      if (r === 'refused') expireWhenFree();
+      else if (r === 'unknown') reconnectStopped = true;
+    }, function () { reconnecting = false; });
   }
 
   /* The sync status changed -- which, on a device that is merely online, is
@@ -353,9 +381,23 @@
   async function restoreSession() {
     const s = sync(), d = db();
     const id = (s && s.tokenUser) ? s.tokenUser() : '';
-    if (!id || !d || !d.get) { S.user = null; return null; }
+    // Nobody is signed in, so nobody signs local edits: a signer left in storage by
+    // a sign-in on the kept PIN must not make this a "signed in, no session" device.
+    if (!id || !d || !d.get) { S.user = null; if (s && typeof s.setActor === 'function') s.setActor(''); return null; }
     let u = null;
     try { u = (await d.get('users', id)) || null; } catch (e) { u = null; }
+    /* A SESSION FOR NOBODY THIS DEVICE CAN SHOW. The old app keeps its sign-in
+     * under the same name, so on a PC that ran it this app opened on that sign-in,
+     * found no such person in its own copy, drew the sign-in screen -- and synced
+     * under the old app's session behind it, with nobody signed in on the screen
+     * (re-check of 23 Nov 2026, STAGE-1-CHECK.md). A session is for the person on
+     * the screen, so one with nobody to show is ended; the PIN starts a new one. */
+    if (!u) {
+      if (s && typeof s.logout === 'function') s.logout();
+      if (s && typeof s.setActor === 'function') s.setActor('');
+      S.user = null;
+      return null;
+    }
     /* AND WHETHER IT IS STILL GOOD. Audit A2: this read the user id out of the
      * token and never the expiry beside it, so a device opened the next morning
      * went straight into yesterday's screens on a session that had died in the
@@ -371,6 +413,7 @@
     const now = (s && s.now) ? s.now() : Date.now();
     if (exp && exp <= now) {
       if (s && typeof s.logout === 'function') s.logout();
+      if (s && typeof s.setActor === 'function') s.setActor('');
       S.user = null;
       if (u) askPin(u);
       return null;
@@ -411,6 +454,9 @@
     const go = function () {
       expiring = null;
       if (!S.user) return;
+      // A session came back while this waited (the person signed in again): nothing to send them to.
+      const sy = sync();
+      try { if (sy && sy.info && sy.info().authed) return; } catch (e) { /* ask the pad */ }
       const d = root && root.document;
       const sheetOpen = !!(d && d.querySelector && d.querySelector('dialog[open]'));
       if (editing() || sheetOpen) { expiring = setTimeout(go, 1000); return; }
@@ -481,6 +527,15 @@
       });
     }
 
+    /* The old app's "to send" list, sorted from this app's own before anything
+     * reads it (v2/sync.js, settleOldQueue): Cache.scopeTo() at the sign-in counts
+     * what this device still owes the server, and the old app's keys are not that.
+     * Once per device, and nothing to do on one where the list was empty. */
+    const sy = sync();
+    if (sy && typeof sy.settleOldQueue === 'function') {
+      try { await sy.settleOldQueue(); } catch (e) { /* left as it was: tried again at the next start */ }
+    }
+
     await enter();
 
     // Housekeeping last, and on a timer: see PRUNE_DELAY_MS.
@@ -509,13 +564,14 @@
    * the token, as it always has.
    *
    * Every step below is idempotent on a second call: `Router.go` to the same id
-   * re-notifies without moving the stack, `wireSync` replaces its four
+   * re-notifies without moving the stack, `wireSync` replaces its five
    * callbacks and resets the one poll timer, and `Cache.load` skips a store
    * that cannot have changed.
    */
   async function enter(user) {
     if (user && user.id) S.user = user;
     else await restoreSession();
+    reconnectStopped = false;            // a new sign-in may well have a session to find
 
     /* WHOSE REPLICA IS THIS? Asked here because this is the one moment it can
      * change, and answered before a single store is read.

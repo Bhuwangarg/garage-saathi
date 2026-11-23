@@ -245,6 +245,11 @@
    * replica off an empty cache, which is loud, honest, and not a leak. It is
    * cleared by a scope check that reaches an answer. */
   let unscoped = false;
+  /* A rebuild is emptying this device's stores right now (scopeTo, from the seal to
+   * the end). A pull page that lands meanwhile must not be written into them: the
+   * read-back that proves a store empty would find it and hold the store back, and
+   * the rebuild fetches everything again anyway (v2/sync.js, pullPage). */
+  let rebuilding = false;
 
   /* Drop one store's rows with the API db.js already exposes. `pruneBefore`
    * deletes every row older than a cutoff in ONE transaction per store, which
@@ -335,12 +340,14 @@
 
     // THE SEAL, and it is the last synchronous statement before the first await.
     unscoped = true;
+    rebuilding = true;
     state().cache = {};
 
     let names;
     try { names = replicaStores(); } catch (e) {
       // Nothing is known about what is here, so nothing here is read, and the
       // device stays sealed. `boot.js` writes the reason down once.
+      rebuilding = false;
       return { action: 'unscoped', dropped: [], kept: [], why: String(e && e.message) };
     }
     const dropped = [], kept = [];
@@ -369,6 +376,7 @@
     catch (e) { /* offline: the 4 s tick picks it up */ }
     if (!kept.length) write(who);
     unscoped = false;
+    rebuilding = false;
     /* The stores a read SKIPPED while the device was sealed were never tried,
      * so they are not unread — they are just unloaded, and the next `load()`
      * reads them. The ones genuinely held are marked in the loop above and stay
@@ -500,18 +508,39 @@
    * Chrome 105,655 records, 88,190 of them GPS events, that nothing reads.
    *
    * The cache is files and goes at once. The DATABASE may hold work the old app
-   * saved on this device and never sent, and there is no telling that from its
-   * outbox: v1 and v2 share the localStorage outbox, and v2's push drops a key
-   * whose record is not in v2's own database, so a v1 edit can be sitting in
-   * `garage-saathi` with nothing left pointing at it. So the rule is about the
-   * RECORDS, not the queue:
+   * saved on this device and never sent. What it had not sent is on ITS "to send"
+   * list -- every save the old app made put one there, and its push took it off
+   * -- and that list is kept for this (Sync.oldAppQueue(), copied the first time
+   * this build ran, before anything here could empty it). So:
    *
-   *   every record the old app could have changed is compared with this device's
-   *   copy of what the server holds (v2's database, once it is complete). One
-   *   that is newer than the server's, or that the server's copy does not have
-   *   at all, may be unsent -- and then the database is KEPT, untouched, and the
-   *   reason is written to localStorage `v2OldAppCleanup`. Only when every record
-   *   is at or behind the server's copy is it deleted.
+   *   - ON THE LIST, and newer than this device's copy of the server's (or a new
+   *     entry the server never had): unsent work, SENT through this app's own
+   *     outbox (Sync.adopt) under the person the list names, when the person
+   *     signed in may send it (maySend). The old database goes only once it has
+   *     all reached the server; anything refused, or not this person's to send,
+   *     keeps it, and Me says so.
+   *   - ON THE LIST, and older than a different copy the server has: an edit
+   *     somebody changed again since, on another device. NOT sent -- it would
+   *     put back what they changed -- and NAMED on Me, and the old copy kept.
+   *     Re-check of 23 Nov 2026 ("Still open 1"): this was taken for "already
+   *     sent" by its date and deleted, the only copy of it, with nothing said.
+   *   - A login or a settings row is never sent from the old copy, on the list
+   *     or not: the server makes logins and holds the one settings row, and a
+   *     stale one pushed back resurrects or overwrites. On the list, it is named.
+   *   - NOT ON THE LIST: by that list, sent, or never anybody's -- the old app
+   *     re-stamps rows with the clock without listing them: at every start its
+   *     service-plan fill (app.js) saves each bus it fills in before its sync is
+   *     wired up -- the 89 bundled buses on its first start, the fleet's own
+   *     buses pulled from the server on the next. The re-check watched the 89 go
+   *     to the server as "new" ("Still open 2"); test_v2_signin_browser.js runs
+   *     the old app itself and watches both kinds. Never sent. One that is newer than the server's, or missing from it with a
+   *     real date, keeps the old database, unmentioned: on a device where an
+   *     earlier build already emptied the list, that is the only place such work
+   *     can still be, and keeping a database costs nothing.
+   *
+   * "The same" is judged by content with the server's own stamps set aside (who
+   * wrote it and when -- sync_server.py _same_except), never by date alone.
+   * Progress is written to localStorage `v2OldAppCleanup`, which Me reads.
    *
    * It runs only for a manager (owner, supervisor, crew manager), whose copy is
    * not redacted or narrowed by role -- for anybody else "the server's copy does
@@ -529,6 +558,27 @@
                   'incidents', 'driverreports', 'routes', 'triplog', 'fuel', 'audits', 'usage', 'crewnotes',
                   'components', 'def', 'vendors', 'trips', 'breakdowns', 'gatepasses', 'meta', 'dutylog',
                   'gatechecks', 'nightlist', 'rbalias'];
+
+  /* What of the old app's work the person signed in may send. The server refuses a
+   * push the role may not write (sync_server.py WRITE_ROLES), and a change to an
+   * existing entry in an append-only store from anybody but the owner and the
+   * supervisor (APPEND_ONLY_FOR_STAFF, MANAGER_ROLES). Refused inside a batch, a
+   * record stays queued on this device for good -- "not sent" on Me, and on a
+   * shared PC the next person's screens sealed (audit A3) -- and this app's copy
+   * would show an edit the server never took. So what the server would refuse this
+   * person is not taken: it stays in the old database, which is then kept, and Me
+   * says who can send it. The owner and the supervisor may send all of it; the
+   * lists are the crew manager's, and test_v2_signin_browser.js fails the moment
+   * they stop matching the server's. */
+  const SENDS_ALL = ['owner', 'supervisor'];
+  const CREWMANAGER_SENDS = ['attendance', 'components', 'crewnotes', 'def', 'drivers', 'dutylog', 'fuel',
+                             'gatepasses', 'nightlist', 'rbalias', 'usage'];
+  const CREWMANAGER_NEW_ONLY = ['def', 'fuel'];
+  function maySend(role, store, edit) {
+    if (SENDS_ALL.indexOf(role) >= 0) return true;
+    if (role !== 'crewmanager' || CREWMANAGER_SENDS.indexOf(store) < 0) return false;
+    return !(edit && CREWMANAGER_NEW_ONLY.indexOf(store) >= 0);
+  }
 
   function note(state, extra) {
     const l = ls();
@@ -591,9 +641,101 @@
     });
   }
 
+  /* The fields the server sets on every write: who wrote a record and when
+   * (sync_server.py _META), and per store the ones it stamps from the session on
+   * the first write (_REPLAY_STAMPED). Two copies that differ only in these are
+   * one record -- the server's own test for "the copy I already hold"
+   * (_same_except). test_v2_signin_browser.js holds both lists to the server's. */
+  const STAMPED = ['updatedAt', '_by', '_byRole', '_org', '_createdBy', '_createdRole'];
+  const STAMPED_BY_STORE = { dutylog: ['by'], crewnotes: ['by'], attendance: ['userId', 'receivedAt', 'atUnverified'] };
+  function stable(v) {
+    if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
+    if (v && typeof v === 'object') {
+      return '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + stable(v[k]); }).join(',') + '}';
+    }
+    return JSON.stringify(v === undefined ? null : v);
+  }
+  // Absent and null are the same at the top, as with Python's dict.get.
+  function sameRecord(store, a, b) {
+    const skip = STAMPED.concat(STAMPED_BY_STORE[store] || []);
+    const keys = Object.keys(a || {}).concat(Object.keys(b || {}));
+    for (let i = 0; i < keys.length; i++) {
+      if (skip.indexOf(keys[i]) >= 0) continue;
+      if (stable(a[keys[i]]) !== stable(b[keys[i]])) return false;
+    }
+    return true;
+  }
+
+  const REAL_WRITE_MS = 1e12;          // Sep 2001: below this, no clock stamped it
+  const NEVER_SENT = ['users', 'meta'];
+  // A person's counter for a day: the newer copy is the whole of it, an older one is
+  // nobody's lost work, and nobody is told about it.
+  const COUNTERS = ['usage'];
+  /* One record of the old copy against this device's copy of the server's, and
+   * whether the old app's list named it. See the block above retireOldApp for the
+   * rules. 'same' (nothing to do), 'send', 'later' (an edit somebody changed again
+   * since), 'login' (a login or settings change: never sent), 'unlisted' (not on
+   * the list and not provably on the server: keeps the old database, unsent). */
+  function judgeOld(store, theirs, ours, listed, now) {
+    if (!theirs || typeof theirs !== 'object' || theirs._redacted) return 'same';
+    const at = Number(theirs.updatedAt || 0);
+    // The old app's bundled seed: seedFill() writes it with updatedAt 1 "so the
+    // server always wins". Nobody's work, wherever it is.
+    if (!(at > REAL_WRITE_MS)) return 'same';
+    if (ours && sameRecord(store, theirs, ours)) return 'same';
+    // Deleting what the server never had, or has deleted already: nothing to do.
+    if (theirs._deleted && (!ours || ours._deleted)) return 'same';
+    const newer = !ours || at > Number(ours.updatedAt || 0);
+    if (!listed) {
+      if (NEVER_SENT.indexOf(store) >= 0 || COUNTERS.indexOf(store) >= 0 || !newer) return 'same';
+      // Older than the server's own send window (LOCAL_HISTORY_DAYS is that window
+      // plus 30 days): the server has it and no longer sends it.
+      const win = LOCAL_HISTORY_DAYS[store];
+      if (!ours && win && at < now - (win - 30) * DAY_MS) return 'same';
+      return 'unlisted';
+    }
+    if (NEVER_SENT.indexOf(store) >= 0) return 'login';
+    if (newer) return 'send';
+    return COUNTERS.indexOf(store) >= 0 ? 'same' : 'later';
+  }
+
+  // How a person would know the record again: its name, number or problem (a job
+  // card's text), or its id.
+  function oldLabel(store, rec) {
+    const v = rec && (rec.name || rec.regNo || rec.problem || rec.fault || rec.title || rec.billNo || rec.partNo || rec.text);
+    return String(v != null && v !== '' ? v : ((rec && (rec.id || rec.key)) || '')).slice(0, 80);
+  }
+
+  // The clean-up's own note, for Me to say what it is doing, or null.
+  function oldAppNote() {
+    const l = ls();
+    if (!l) return null;
+    try { const v = JSON.parse(l.getItem(OLD_NOTE) || 'null'); return v && typeof v === 'object' ? v : null; } catch (e) { return null; }
+  }
+
+  // The names of the people some of the old app's work waits for: it goes out in their
+  // session, so it goes when they sign in on this device (Sync.adopt).
+  async function waitingFor(sy, d, keys) {
+    if (!sy || typeof sy.heldFor !== 'function') return [];
+    const ids = [];
+    keys.forEach(function (k) { const id = sy.heldFor(k); if (id && ids.indexOf(id) < 0) ids.push(id); });
+    const out = [];
+    for (let i = 0; i < ids.length && i < 5; i++) {
+      let u = null;
+      try { u = await d.get('users', ids[i]); } catch (e) { u = null; }
+      out.push(String((u && u.name) || ids[i]));
+    }
+    return out;
+  }
+  function queueDone(sy) { if (sy && typeof sy.oldAppQueueDone === 'function') sy.oldAppQueueDone(); }
+
   let retiring = null;
-  /* Returns the note it wrote: { state: 'none' | 'deleted' | 'kept' | 'waiting'
-   * | 'blocked' | 'failed', ... }. Never throws and never deletes on a doubt. */
+  /* Returns the note it wrote: { state: 'none' | 'deleted' | 'sending' | 'kept' |
+   * 'waiting' | 'blocked' | 'failed', ... }. Never throws and never deletes on a
+   * doubt: 'sending' means the old app's unsent work is in this app's outbox and
+   * the old copy goes once it has all reached the server. A note may also carry
+   * `notSent` -- records never sent, each with why ('later' | 'login'), which Me
+   * names -- and `waitingFor`, the people whose sign-in here sends what they made. */
   function retireOldApp() {
     if (retiring) return retiring;
     retiring = (async function () {
@@ -606,21 +748,40 @@
         }
       } catch (e) { /* no Cache API, or nothing to drop */ }
       // 2. v1's database, only once nothing in it can be unsent.
+      const sy = sync();
       let there;
       try { there = await oldDbExists(); } catch (e) { there = null; }
       if (there === null) return note('waiting', { why: 'this browser cannot list its databases' });
-      if (!there) return note('none');
+      if (!there) { queueDone(sy); return note('none'); }
       const s = state();
       const role = s && s.user && s.user.role ? String(s.user.role) : '';
-      if (FULL_ROLES.indexOf(role) < 0) return note('waiting', { why: 'needs a manager signed in' });
+      // Not somebody this runs for. What a manager's sign-in found stays as it was --
+      // it is still true, and it is what Me shows the next manager -- rather than
+      // being replaced by "waiting".
+      if (FULL_ROLES.indexOf(role) < 0) {
+        const had = oldAppNote();
+        return had && had.state !== 'none' ? Object.assign({}, had, { retry: false }) : note('waiting', { why: 'needs a manager signed in' });
+      }
       const B = root && root.Boot;
       const rep = (B && typeof B.replica === 'function') ? B.replica() : { complete: false };
       if (rep.complete !== true || unread().length) return note('waiting', { why: 'this device has not finished its copy', retry: true });
+      // The old app's own list of what it had not sent. Without it nothing here can be
+      // told apart from an old copy: nothing is sent, and nothing deleted.
+      const q = (sy && typeof sy.oldAppQueue === 'function') ? sy.oldAppQueue() : null;
+      if (!q) return note('kept', { why: 'the old app\'s list was not kept on this device' });
       let old;
       try { old = await readOld(); } catch (e) { return note('waiting', { why: String((e && e.message) || e) }); }
       const d = db();
-      let unsent = 0, checked = 0;
-      const where = [];
+      const now = Date.now();
+      const listed = {};
+      q.keys.forEach(function (k) { listed[k] = true; });
+      // Taken on an earlier run: where each of those is now is Sync.isHeld()'s answer.
+      const prev = oldAppNote();
+      const was = (prev && Array.isArray(prev.rescued)) ? prev.rescued.slice() : [];
+      const takenBefore = {};
+      was.forEach(function (k) { takenBefore[k] = true; });
+      let checked = 0, skipped = 0, unreadable = 0, heldBack = 0, unlisted = 0;
+      const take = [], notSent = [];
       const names = Object.keys(old);
       for (let i = 0; i < names.length; i++) {
         const n = names[i];
@@ -628,23 +789,72 @@
         if (!keys.length) continue;
         let mine;
         try { mine = await d.bulkRawGet(n, keys); } catch (e) { mine = null; }
-        let here = 0;
+        // A store this device cannot read is a store nothing can be judged in: keep.
+        if (!mine) { unreadable += keys.length; continue; }
         for (let k = 0; k < keys.length; k++) {
           checked++;
+          const qk = n + '|' + keys[k];
+          if (takenBefore[qk]) { skipped++; continue; }
           const theirs = old[n][keys[k]];
-          const ours = mine ? mine[keys[k]] : null;
-          if (!ours || Number((theirs && theirs.updatedAt) || 0) > Number(ours.updatedAt || 0)) { unsent++; here++; }
+          const ours = mine[keys[k]] || null;
+          const v = judgeOld(n, theirs, ours, listed[qk] === true, now);
+          if (v === 'same') { skipped++; continue; }
+          if (v === 'unlisted') { unlisted++; continue; }
+          if (v === 'later' || v === 'login') { notSent.push({ store: n, id: keys[k], label: oldLabel(n, theirs), why: v }); continue; }
+          // It goes out in the session of the person the old app's list names, and
+          // only when it names nobody, or this person, in this person's -- whose role
+          // must then be one the server lets write it (maySend). Otherwise it stays
+          // in the old database.
+          const by = (q.by && q.by[qk]) || '';
+          if ((!by || by === s.user.id) && !maySend(role, n, !!ours)) { heldBack++; continue; }
+          take.push({ store: n, rec: theirs, base: ours, by: by });
         }
-        if (here) where.push(n + ':' + here);
       }
-      if (unsent) {
-        if (typeof console !== 'undefined' && console.warn) {
-          console.warn('[v2] the old app\'s database is kept: ' + unsent + ' record(s) in it are newer than the server\'s copy or not on the server at all (' + where.join(', ') + ')');
+      if (unreadable) return note('kept', { unreadable: unreadable, checked: checked, why: 'a store this device cannot read' });
+      const told = { notSent: notSent.slice(0, 50), notSentCount: notSent.length, unlisted: unlisted, checked: checked };
+
+      /* SEND IT, and only then let the old database go. Each record goes through
+       * Sync.adopt(): into this app's outbox, under its own timestamp and under the
+       * person the old app's list named, so the server decides it exactly as it
+       * would have for the old app. */
+      if (take.length) {
+        if (!sy || typeof sy.adopt !== 'function') return note('kept', Object.assign(told, { unsent: take.length, why: 'this build cannot send them' }));
+        const taken = [];
+        for (let t = 0; t < take.length; t++) {
+          try { const key = await sy.adopt(take[t].store, take[t].rec, take[t].base, take[t].by); if (key) taken.push(key); } catch (e) { /* counted below */ }
         }
-        return note('kept', { unsent: unsent, checked: checked, stores: where });
+        if (typeof console !== 'undefined' && console.info) {
+          console.info('[v2] sending ' + taken.length + ' record(s) the old app saved on this device and never sent');
+        }
+        const all = was.concat(taken);
+        if (taken.length < take.length) {
+          return note('kept', Object.assign(told, { unsent: take.length - taken.length, rescued: all, count: all.length, why: 'some could not be taken' }));
+        }
+        return note('sending', Object.assign(told, { count: all.length, rescued: all, skipped: skipped, heldBack: heldBack, retry: true }));
       }
+
+      // Nothing new to take. Whatever was taken before has to be ON THE SERVER before
+      // the old copy goes: still waiting -> ask again; refused -> keep, and Me's list of
+      // refused records already says why and offers Retry.
+      const held = function (k) { return (sy && typeof sy.isHeld === 'function') ? sy.isHeld(k) : 'pending'; };
+      const waiting = was.filter(function (k) { return held(k) === 'pending'; });
+      const refused = was.filter(function (k) { return held(k) === 'refused'; });
+      if (waiting.length) {
+        const who = await waitingFor(sy, d, waiting);
+        // Work that goes only in somebody else's session is not worth asking about
+        // again here: it goes when they sign in, and this runs again then.
+        const soon = waiting.some(function (k) { return !(sy && typeof sy.heldFor === 'function' && sy.heldFor(k)); });
+        return note('sending', Object.assign(told, { count: was.length, rescued: was, waiting: waiting.length, waitingFor: who, retry: soon }));
+      }
+      if (refused.length) return note('kept', Object.assign(told, { unsent: refused.length, rescued: was, count: was.length, why: 'the server refused some of them' }));
+      // Work this person may not send is still only in the old database: it stays
+      // there for somebody who may, and Me says who.
+      if (heldBack) return note('kept', Object.assign(told, { unsent: heldBack, byRole: true, rescued: was, count: was.length, why: 'not this person\'s to send' }));
+      if (notSent.length) return note('kept', Object.assign(told, { rescued: was, count: was.length, why: 'some of the old app\'s work could not be sent' }));
+      if (unlisted) return note('kept', Object.assign(told, { rescued: was, count: was.length, why: 'records not on the old app\'s list that the server may not have' }));
       const how = await dropOld();
-      return note(how, { checked: checked });
+      if (how === 'deleted') queueDone(sy);
+      return note(how, { checked: checked, skipped: skipped, sent: was.length });
     })().catch(function (e) {
       return note('failed', { why: String((e && e.message) || e) });
     }).then(function (n) { retiring = null; return n; });
@@ -654,8 +864,14 @@
   const api = {
     LOCAL_HISTORY_DAYS: LOCAL_HISTORY_DAYS,
     KEEP_THROUGH_REBUILD: KEEP_THROUGH_REBUILD,
-    // Audit C1: v1's cache and database off this device, never its unsent work.
+    // Audit C1: v1's cache and database off this device -- its unsent work sent first.
     retireOldApp: retireOldApp,
+    oldAppNote: oldAppNote,
+    // For test_v2_signin_browser.js, which holds them to the server's own rules.
+    OLD_APP_PUSHED: PUSHED.slice(),
+    oldAppMaySend: maySend,
+    OLD_APP_STAMPED: STAMPED.slice(),
+    OLD_APP_STAMPED_BY_STORE: JSON.parse(JSON.stringify(STAMPED_BY_STORE)),
     OWNER_KEY: OWNER_KEY,
     load: load,
     prune: prune,
@@ -668,6 +884,7 @@
     unread: unread,
     isUnread: isUnread,
     scopeTo: scopeTo,
+    rebuilding: function () { return rebuilding; },
     replicaFor: replicaFor,
     replicaStores: replicaStores,
     // Test seam only, the shape of `Router._reset`: a node suite cannot reload

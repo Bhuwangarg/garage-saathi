@@ -332,8 +332,9 @@
   // Whether this phone may keep this role's PIN at all. See NO_DEVICE_PIN.
   function mayKeep(role) { return NO_DEVICE_PIN.indexOf(String(role)) < 0; }
 
-  /* This device's copy of a PIN, or null. The only reader is the offline
-   * fallback, and only for the two answers that allow one. */
+  /* This device's copy of a PIN, or null. Read by the offline fallback, for the
+   * two answers that allow one, and by quietSignIn() below, for the person who
+   * has just been let in by it. */
   function devicePin(id) {
     var m = credMap();
     return has(m, id) ? String(m[id]) : null;
@@ -1121,6 +1122,36 @@
     return next;
   }
 
+  /* A SESSION FOR SOMEBODY SIGNED IN ON THE KEPT PIN, asked for quietly once
+   * the server answers. Review gap 1 (STAGE-1-CHECK.md, 23 Nov 2026): the offline
+   * fallback above lets a person in with the PIN this device keeps, and that
+   * sign-in has no session -- so nothing they saved was ever sent, and nothing
+   * said so. This is the same PIN, the same server check and the same person, a
+   * little later: v1 did the same thing (renewSession). Returns what happened, for
+   * Boot to act on:
+   *   'ok'       the server took it; Sync now has a session and is pulling
+   *   'offline'  the server still cannot be reached; ask again next tick
+   *   'locked'   the server is rate-limiting this account; ask again later
+   *   'refused'  the server holds this account and refuses this PIN (changed or
+   *              retired): the kept copy goes, and the person needs the PIN pad
+   *   'unknown'  the server does not hold this account at all: no session will
+   *              ever come of asking
+   *   'nopin'    this device keeps no PIN for this person */
+  async function quietSignIn(user) {
+    if (!user || !user.id) return 'nopin';
+    var cached = mayKeep(user.role) ? devicePin(user.id) : null;
+    if (!cached) return 'nopin';
+    var s = sync();
+    if (!s || typeof s.login !== 'function') return 'offline';
+    var r = null;
+    try { r = await s.login(user.id, cached, { timeoutMs: WAIT_FAST_MS }); } catch (e) { r = { offline: true }; }
+    if (r && r.user) { keepPin(r.user, cached); return 'ok'; }
+    if (r && r.locked) return 'locked';
+    if (r && r.rejected && r.known) { dropPin(user.id); return 'refused'; }
+    if (r && r.rejected) return 'unknown';
+    return 'offline';
+  }
+
   /* Straight to the PIN pad for this person, with the reason they are looking
    * at it: Boot's answer to a session the server refused, at start-up or while
    * the app was open (audit A2). The person is known, so they are not made to
@@ -1231,6 +1262,8 @@
     mount: mount,
     // Boot's seam for a refused session: the PIN pad for this person, with why.
     resume: resume,
+    // Boot's seam for a sign-in on the kept PIN: a session, as soon as the server answers.
+    quietSignIn: quietSignIn,
     // Test seams only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case, and the step a screen is on is otherwise only
     // reachable through a click.
