@@ -18,12 +18,6 @@
      server as it serves this page (sync_server.py _serve_static) and shown on
      the sign-in screen and on Me (audit C1). -->
 <script>try { if (localStorage.getItem('v2Lang') === 'hi') document.documentElement.setAttribute('lang', 'hi'); } catch (e) {}</script>
-<!-- Installable as ONE app (audit C1). Absolute, because of the <base> below: the
-     manifest is the one at the site root that every icon installed in September
-     was made from, so this page and those icons are the same app to the browser
-     (its `id` keeps their identity; its start_url is now "/"). -->
-<link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0f1720">
 <!-- Every relative URL below -- 32 of them, plus the worker registration at the
      foot -- resolves against THIS, not against wherever the document happens to
      be served. Without it, serving this file at "/" for the cutover resolves

@@ -96,6 +96,20 @@ else
     "$([ -f v2/sw-retire-v1.js ] && grep -c 'if V2_AT_ROOT and rel == "sw.js":' sync_server.py || echo 0)" "1"
   ck "the retiring worker answers no request (no fetch listener)" \
     "$(grep -c "addEventListener('fetch'" v2/sw-retire-v1.js)" "0"
+  # HELD, 24 Nov 2026 -- the owner's decision (STAGE-1-FIXES.md, decision 1):
+  # the old app stays in daily use until this one can do what it does (audit
+  # D1-D3), so it keeps its address, its worker and its installed icons. Stage 1
+  # had added the switch-over ("/index.html serves v2", "/sw.js serves the
+  # worker that retires v1's"); these hold the opposite, on purpose, until the
+  # owner says the old app goes.
+  ck "/index.html is the old app's: the server never answers it with v2" \
+    "$(grep -c 'u.path == "/index.html"' sync_server.py)" "0"
+  ck "/sw.js is the old app's own worker: the server serves no other script there" \
+    "$( { [ -f v2/sw-retire-v1.js ] && echo 1; grep -c 'rel == "sw.js"' sync_server.py; } | awk '{ n += $1 } END { print n + 0 }')" "0"
+  ck "v2's page links no manifest, so it cannot become the old app's installed icon" \
+    "$(grep -c 'rel="manifest"' v2/index.html)" "0"
+  ck "the installed icons still open the old app" \
+    "$(grep -c '"start_url": "./index.html"' manifest.webmanifest)" "1"
   ck "v2's worker passes v1's own document through rather than serving its shell" \
     "$(grep -c "function isOurs" v2/sw.js)" "1"
 fi

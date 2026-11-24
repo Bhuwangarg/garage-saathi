@@ -386,12 +386,14 @@
     if (!id || !d || !d.get) { S.user = null; if (s && typeof s.setActor === 'function') s.setActor(''); return null; }
     let u = null;
     try { u = (await d.get('users', id)) || null; } catch (e) { u = null; }
-    /* A SESSION FOR NOBODY THIS DEVICE CAN SHOW. The old app keeps its sign-in
-     * under the same name, so on a PC that ran it this app opened on that sign-in,
-     * found no such person in its own copy, drew the sign-in screen -- and synced
-     * under the old app's session behind it, with nobody signed in on the screen
-     * (re-check of 23 Nov 2026, STAGE-1-CHECK.md). A session is for the person on
-     * the screen, so one with nobody to show is ended; the PIN starts a new one. */
+    /* A SESSION FOR NOBODY THIS DEVICE CAN SHOW. The old app kept its sign-in
+     * under the same name as this one, so on a PC that ran it this app opened on
+     * that sign-in, found no such person in its own copy, drew the sign-in screen
+     * -- and synced under the old app's session behind it, with nobody signed in
+     * on the screen (re-check of 23 Nov 2026, STAGE-1-CHECK.md). This app's
+     * session now has a name of its own (v2/sync.js, takeOwnState), and a session
+     * is still for the person on the screen: one with nobody to show is ended,
+     * and the PIN starts a new one. */
     if (!u) {
       if (s && typeof s.logout === 'function') s.logout();
       if (s && typeof s.setActor === 'function') s.setActor('');
@@ -527,13 +529,14 @@
       });
     }
 
-    /* The old app's "to send" list, sorted from this app's own before anything
-     * reads it (v2/sync.js, settleOldQueue): Cache.scopeTo() at the sign-in counts
-     * what this device still owes the server, and the old app's keys are not that.
-     * Once per device, and nothing to do on one where the list was empty. */
+    /* What of the sync state this build found under the names the old app also
+     * uses is this app's own work, sorted before anything reads it (v2/sync.js,
+     * settleOwn): Cache.scopeTo() at the sign-in counts what this device still
+     * owes the server, and the old app's work is not that -- it stays on the old
+     * app's list, for the old app to send. Once per device. */
     const sy = sync();
-    if (sy && typeof sy.settleOldQueue === 'function') {
-      try { await sy.settleOldQueue(); } catch (e) { /* left as it was: tried again at the next start */ }
+    if (sy && typeof sy.settleOwn === 'function') {
+      try { await sy.settleOwn(); } catch (e) { /* left as it was: tried again at the next start */ }
     }
 
     await enter();
@@ -654,28 +657,7 @@
      * F1, one step earlier — and it bought the login nothing. */
     if (c && pa && pa.FIRST_STORES && S.user) await c.load(pa.FIRST_STORES).catch(function () {});
     redraw();
-    if (S.user) cleanOldApp();
     return S.user;
-  }
-
-  /* v1's cache and database off this device (audit C1), after the first paint
-   * and never in front of it -- the same slot as the pruning, for the same
-   * reason. `Cache.retireOldApp` refuses to delete anything it cannot prove is
-   * sent, and says "waiting" while this device's own copy is still arriving;
-   * then it is asked again, a few times, and after that at the next sign-in. */
-  let oldAppTimer = null;
-  function cleanOldApp(tries) {
-    const c = cache();
-    if (!c || typeof c.retireOldApp !== 'function') return;
-    if (oldAppTimer) clearTimeout(oldAppTimer);
-    const left = tries == null ? 20 : tries;
-    oldAppTimer = setTimeout(function () {
-      oldAppTimer = null;
-      if (!S.user) return;
-      c.retireOldApp().then(function (n) {
-        if (n && n.retry && left > 1) cleanOldApp(left - 1);
-      }, function () { /* never rejects; nothing to do */ });
-    }, PRUNE_DELAY_MS);
   }
 
   /* The mirror of it, and NO document reload.

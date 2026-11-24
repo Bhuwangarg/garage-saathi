@@ -823,6 +823,291 @@ check('B1 in Hindi a word with no Hindi yet is plain English: no "[wordId]" on a
   assert(!Object.keys(seen).length, 'word ids on screen: ' + JSON.stringify(seen));
 });
 
+/* ---- C1, HELD --------------------------------------------------------------------------------------------------
+ * The owner's decision of 23 Nov 2026 (STAGE-1-FIXES.md, decision 1): the old app is NOT retired yet. It can still do
+ * things this one cannot (receive stock, close an ordinary job card with photos, add a part, vendor, tyre or battery:
+ * audit D1-D3), so it stays at /index.html, where every icon installed in September opens, in daily use beside this
+ * one -- on the same PCs, in turn. These checks replaced the stage-1 checks that asserted the switch-over (/index.html
+ * serving this app, /sw.js retiring the old worker, this app clearing the old app's cache and database and sending its
+ * unsent work); that behaviour is held, and is in git history (769ab4c) for the round that retires the old app. */
+
+/* The old app's sync names, read out of its own engine (sync.js at the root), as test_v2_own_state.js reads them. */
+const V1_SYNC_NAMES = (() => {
+  const src = fs.readFileSync(path.join(ROOT, 'sync.js'), 'utf8');
+  const set = new Set();
+  let m;
+  const re = /\bls\.(?:getItem|setItem|removeItem)\(\s*'([^']+)'/g;
+  while ((m = re.exec(src))) set.add(m[1]);
+  const v = /const V = '([^']+)'/g;
+  while ((m = v.exec(src))) set.add(m[1]);
+  return [...set];
+})();
+/* Every name a page of THIS app writes in localStorage, kept in the page as `__writes`. Installed before any script of
+ * the page runs. The old app's own page (/index.html) is not watched: its names are its own. */
+const WATCH_WRITES = '(function(){ if (location.pathname === "/index.html") return; var w = []; var P = Storage.prototype;'
+  + ' var s = P.setItem, r = P.removeItem, c = P.clear;'
+  + ' P.setItem = function(k){ if (this === window.localStorage) w.push(String(k)); return s.apply(this, arguments); };'
+  + ' P.removeItem = function(k){ if (this === window.localStorage) w.push(String(k)); return r.apply(this, arguments); };'
+  + ' P.clear = function(){ if (this === window.localStorage) w.push("*clear*"); return c.apply(this, arguments); };'
+  + ' window.__writes = w; })();';
+
+check('C1 held: /index.html is still the old app and the icons installed from it still open it; this app\'s page claims neither, and shows its build on the sign-in screen and on Me', async () => {
+  const idx = await api('GET', '/index.html');
+  assert(idx.status === 200 && !/<html[^>]*\sdata-v2/.test(idx.text) && idx.text === fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'),
+    '/index.html is not the old app\'s own page, and every icon installed in September opens it');
+  const man = await api('GET', '/manifest.webmanifest');
+  assert(man.status === 200 && man.json, 'the manifest did not load');
+  const start = new URL(man.json.start_url, 'http://x/manifest.webmanifest').pathname;
+  assert(start === '/index.html', 'the installed icons start at ' + start + ', not at the old app');
+  const home = await api('GET', '/');
+  assert(home.status === 200 && /<html[^>]*\sdata-v2/.test(home.text), '"/" is not this app');
+  assert(!/rel=["']?manifest/.test(home.text), 'this app\'s page links a manifest: installing it from "/" would make it the old app\'s icon');
+  const health = await api('GET', '/health');
+  assert(health.json && health.json.commit === SHORT, '/health reports commit ' + (health.json && health.json.commit));
+  const d = await device('c1build');
+  await d.goto('/');
+  await d.waitFor(roleRow('owner'), 20000, 'the sign-in screen');
+  const onLogin = await d.eval('(function(){ var e = document.querySelector("[data-build-line]"); return e ? e.textContent : ""; })()');
+  assert(onLogin.indexOf(SHORT) >= 0, 'the sign-in screen does not show the build (' + SHORT + '): "' + onLogin + '"');
+  await signIn(d, 'owner', 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the home figures');
+  await nav(d, 'me', '/^Me/');
+  const onMe = await d.waitFor('(function(){ var e = document.querySelector("#screen [data-build-line]"); return e ? e.textContent : ""; })()', 5000, 'the build line on Me');
+  assert(onMe.indexOf(SHORT) >= 0, 'Me does not show the build (' + SHORT + '): "' + onMe + '"');
+}, { group: 'held' });
+
+// One record from a database, read without upgrading or creating it.
+function readDb(name, store, id) {
+  return 'new Promise(function(res){ var q = indexedDB.open(' + JSON.stringify(name) + '); q.onsuccess = function(){ var db = q.result;'
+    + ' try { var g = db.transaction(' + JSON.stringify(store) + ').objectStore(' + JSON.stringify(store) + ').get(' + JSON.stringify(id) + ');'
+    + ' g.onsuccess = function(){ db.close(); res(g.result || null); }; g.onerror = function(){ db.close(); res(null); }; }'
+    + ' catch (e) { db.close(); res(null); } }; q.onerror = function(){ res(null); }; })';
+}
+
+check('C1 held: /sw.js is the old app\'s own worker, and this app, signed in and synced, deletes neither the old app\'s cache nor its database, and sends nothing of it', async () => {
+  const sw = await api('GET', '/sw.js');
+  assert(sw.status === 200 && sw.text === fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), '/sw.js is not the old app\'s own worker');
+  const d = await device('c1keepold');
+  await d.goto('/health');
+  // A device as the old app left it: its shell cache, and its database holding a change the server does not have.
+  await d.eval('caches.open("garage-saathi-v149").then(function(c){ return c.put("/index.html", new Response("<html><body>old app</body></html>", { headers: { "Content-Type": "text/html" } })); }).then(function(){ return true; })');
+  const j1 = Object.assign({}, SEED.jobcards['j-e2e-1'], { fault: 'changed in the old app, not sent yet', updatedAt: SEED.jobcards['j-e2e-1'].updatedAt + 60000 });
+  await d.eval(oldDb([j1]));
+  await d.goto('/');
+  await signIn(d, 'owner', 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the home figures');
+  await d.waitFor('(function(){ var i = Sync.info(); return i.complete === true && i.status === "synced"; })()', 20000, 'this app\'s sync');
+  // The clean-up this replaced ran 8 s after the sign-in (PRUNE_DELAY_MS) and again until it was done.
+  await sleep(15000);
+  assert(await d.eval('caches.keys().then(function(k){ return k.indexOf("garage-saathi-v149") >= 0; })'), 'the old app\'s cache was deleted');
+  assert(await d.eval(HAS_OLD_DB), 'the old app\'s database was deleted');
+  const still = await d.eval(readDb('garage-saathi', 'jobcards', 'j-e2e-1'));
+  assert(still && still.fault === j1.fault, 'the old app\'s copy was changed: ' + JSON.stringify(still && still.fault));
+  const srv = (await serverRecords(await tokenFor(READER)))['jobcards|j-e2e-1'];
+  assert(!(srv && srv.data && srv.data.fault === j1.fault), 'this app sent the old app\'s change; that is the old app\'s to send');
+}, { group: 'held' });
+
+/* THE HOLD, end to end. The repo's own old app and this one on ONE device, each signed in as the owner, as on an office
+ * PC. Both make entries through their own save while the server is out of reach for this PC, somebody else changes
+ * the data from another device meanwhile, and then each app opens in turn. Every entry must reach the server from the
+ * app that made it, and each app must end with every record: the other's entries, and the records the other fetched
+ * first. Before the hold, this app's first sync dropped the old app's unsent entries from the one "to send" list both
+ * kept, and walked the one cursor past what it fetched, so the old app never fetched those records at all. */
+check('C1 held: the old app and this one, used in turn on one PC, lose no unsent entry and miss no record; this app writes none of the old app\'s sync names', async () => {
+  const rd = await tokenFor(READER);
+  const sup = await tokenFor('u-sup');
+  const own = await tokenFor('u-owner');
+  const t0 = Date.now() - 3 * 3600000;
+  const card = (id, problem, at) => ({ store: 'jobcards', id, updatedAt: at || t0,
+    data: { id, busId: 'b-e2e-07', problem, status: 'open', enterAt: t0, priority: 'normal', updatedAt: at || t0 } });
+  let r = await api('POST', '/push', { deviceId: 'e2e-hold-setup', records: [card('j-e2e-h1', 'Gear box noise'), card('j-e2e-h2', 'AC not cooling'), card('j-e2e-h3', 'Wiper slow')] }, own);
+  assert(r.status === 200 && !((r.json && r.json.refused) || []).length, 'the test could not make its three job cards: ' + r.text.slice(0, 300));
+  const d = await device('hold');
+  let cut = false;
+  // Both apps' workers run, as on a real PC: each registers for "/" and they take turns answering page loads from
+  // their caches (measured 24 Nov: a page cannot keep a worker out by failing its script request, so this does not
+  // try). The check above holds what this app does to the old app's worker and cache.
+  d.onPaused = (p) => {
+    const fail = cut && /\/(pull|push)(\?|$)/.test(p.request.url);
+    d.send(fail ? 'Fetch.failRequest' : 'Fetch.continueRequest',
+      fail ? { requestId: p.requestId, errorReason: 'ConnectionRefused' } : { requestId: p.requestId }).catch(() => {});
+  };
+  await d.send('Fetch.enable', { patterns: [{ urlPattern: '*/pull*' }, { urlPattern: '*/push*' }] });
+  await d.send('Page.addScriptToEvaluateOnNewDocument', { source: WATCH_WRITES });
+  const written = new Set();
+  const leave = async (to) => {
+    if (await d.eval('Array.isArray(window.__writes)').catch(() => false)) (await d.eval('window.__writes.slice()')).forEach((k) => written.add(k));
+    await d.goto(to);
+  };
+  /* The old app's page reloads itself once whenever its own worker takes "/" back from this app's (its index.html
+   * reloads on `controllerchange`), so it is used only once its worker is in charge -- and its sign-in is tried again
+   * on the page that comes back, as a person would. */
+  const V1_UP = 'typeof bootDone !== "undefined" && bootDone === true && typeof attemptLogin === "function"'
+    + ' && !!navigator.serviceWorker.controller && /\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL)'
+    + ' && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)';
+  const v1SignedIn = async (step) => {
+    const end = Date.now() + 45000;
+    let st = null;
+    for (;;) {
+      // The old app's `S` and `Sync` are script globals, not properties of window.
+      st = await d.eval('JSON.stringify({ up: ' + V1_UP + ', me: !!(typeof S !== "undefined" && S.user && S.user.id === "u-owner"),'
+        + ' authed: !!(typeof Sync !== "undefined" && Sync.info().authed), tried: !!window.__tried })').then(JSON.parse).catch(() => null);
+      if (st && st.up && st.me && st.authed) return;
+      if (st && st.up && !st.me && !st.tried) {
+        await d.eval('(function(){ window.__tried = true; var u = (S.cache.users || []).find(function(x){ return x.id === "u-owner"; })'
+          + ' || { id: "u-owner", name: "Owner", role: "owner" }; attemptLogin(u, ' + JSON.stringify(PINS['u-owner']) + ', function(){}); return true; })()').catch(() => {});
+      }
+      if (Date.now() > end) {
+        fail('waited 45000 ms for the owner signed in on the old app (step ' + step + '): ' + JSON.stringify(st)
+          + '; last answers ' + JSON.stringify(d.responses.slice(-12).map((x) => x.status + ' ' + x.url.replace(/^https?:\/\/[^/]+/, '').slice(0, 60)))
+          + '; console ' + JSON.stringify(d.console.slice(-8)));
+      }
+      await sleep(300);
+    }
+  };
+  const SYNCED = '(function(){ var i = Sync.info(); return i.complete === true && i.pending === 0 && i.status === "synced"; })()';
+  const has = (store, id, re) => 'DB.get(' + JSON.stringify(store) + ', ' + JSON.stringify(id) + ').then(function(x){ return !!x && '
+    + (re ? re + '.test(String(x.problem || x.name || ""))' : 'true') + '; })';
+  const SHARED_LIST = 'JSON.parse(localStorage.getItem("outbox") || "[]")';
+
+  // 1. The old app, as every morning: the owner signs in on it, and it syncs.
+  await d.goto('/index.html');
+  await d.waitFor(V1_UP, 90000, 'the old app to start at /index.html');
+  assert(!(await d.eval('document.documentElement.hasAttribute("data-v2")')), '/index.html did not open the old app');
+  await v1SignedIn(1);
+  await d.waitFor(SYNCED, 120000, 'the old app to finish its first sync');
+  // 2. This app on the same PC: the owner signs in on it, and it syncs.
+  await leave('/');
+  await signIn(d, 'owner', 'u-owner');
+  await d.waitFor(FILLED, 20000, 'this app\'s home figures');
+  await d.waitFor(SYNCED, 60000, 'this app to finish its first sync');
+  // 3. The server out of reach for this PC. Each app saves two entries through its own save: an edit and a new vendor.
+  cut = true;
+  await leave('/index.html');
+  await d.waitFor(V1_UP, 90000, 'the old app to start again');
+  await v1SignedIn(3);
+  await d.eval('(async function(){ var a = await DB.get("jobcards", "j-e2e-h1"); a.problem = "Gear box noise, oil on the floor (old app)"; await DB.put("jobcards", a);'
+    + ' await DB.put("vendors", { id: "vend-e2e-h-old", name: "Ganesh Tyres (old app)", phone: "", city: "Jaipur" }); return true; })()');
+  await d.waitFor('(function(){ var o = ' + SHARED_LIST + '; return o.indexOf("jobcards|j-e2e-h1") >= 0 && o.indexOf("vendors|vend-e2e-h-old") >= 0; })()', 10000,
+    'the old app\'s two entries on its "to send" list');
+  await leave('/');
+  await d.waitFor('!!window.Sync && Sync.info().authed === true && !!document.querySelector("[data-nav]")', 30000, 'this app, still signed in');
+  await d.eval('(async function(){ var a = await DB.get("jobcards", "j-e2e-h2"); a.problem = "AC not cooling, gas refilled (new app)"; await DB.put("jobcards", a);'
+    + ' await DB.put("vendors", { id: "vend-e2e-h-new", name: "Shree Batteries (new app)", phone: "", city: "Jaipur" }); return true; })()');
+  await d.waitFor('Sync.info().pending >= 2', 10000, 'this app\'s two entries on its own list');
+  let list = await d.eval(SHARED_LIST);
+  assert(list.indexOf('jobcards|j-e2e-h2') < 0 && list.indexOf('vendors|vend-e2e-h-new') < 0,
+    'this app put its entries on the old app\'s "to send" list: ' + JSON.stringify(list));
+  // 4. Meanwhile somebody changes the data from another device: a new vendor, and an edit.
+  await leave('/health');
+  const now = Date.now();
+  r = await api('POST', '/push', { deviceId: 'e2e-hold-sup', records: [
+    { store: 'vendors', id: 'vend-e2e-h-sup', updatedAt: now, data: { id: 'vend-e2e-h-sup', name: 'Jain Glass (supervisor)', phone: '', city: 'Jaipur', updatedAt: now } },
+    card('j-e2e-h3', 'Wiper slow, motor replaced (supervisor)', now)] }, sup);
+  assert(r.status === 200 && !((r.json && r.json.refused) || []).length, 'the supervisor\'s changes were refused: ' + r.text.slice(0, 300));
+  // 5. The server back. This app opens first: it sends its own entries and fetches what changed.
+  cut = false;
+  await d.goto('/');
+  await d.waitFor('!!window.Sync && Sync.info().authed === true', 30000, 'this app, signed in');
+  await d.waitFor('Promise.all([' + has('vendors', 'vend-e2e-h-sup') + ', ' + has('jobcards', 'j-e2e-h3', '/motor replaced/') + ']).then(function(a){ return a[0] && a[1] && Sync.info().pending === 0; })',
+    90000, 'this app to send its entries and fetch the supervisor\'s');
+  list = await d.eval(SHARED_LIST);
+  assert(list.indexOf('jobcards|j-e2e-h1') >= 0 && list.indexOf('vendors|vend-e2e-h-old') >= 0,
+    'this app\'s sync took the old app\'s unsent entries off the old app\'s "to send" list: ' + JSON.stringify(list));
+  // 6. The old app opens: it sends its own entries, and fetches everything since ITS last sync -- including what this
+  //    app fetched first.
+  await leave('/index.html');
+  await d.waitFor(V1_UP, 90000, 'the old app to start a third time');
+  await v1SignedIn(6);
+  await d.waitFor('Promise.all([' + [has('vendors', 'vend-e2e-h-sup'), has('jobcards', 'j-e2e-h3', '/motor replaced/'),
+    has('vendors', 'vend-e2e-h-new'), has('jobcards', 'j-e2e-h2', '/gas refilled/')].join(', ') + ']).then(function(a){ return a.every(Boolean) && Sync.info().pending === 0; })',
+  120000, 'the old app to send its entries and fetch the supervisor\'s changes and this app\'s entries').catch(async (e) => {
+    const got = await d.eval('Promise.all([' + [has('vendors', 'vend-e2e-h-sup'), has('jobcards', 'j-e2e-h3', '/motor replaced/'),
+      has('vendors', 'vend-e2e-h-new'), has('jobcards', 'j-e2e-h2', '/gas refilled/')].join(', ') + ']).then(function(a){ return JSON.stringify({ sup: a[0], h3: a[1], newVendor: a[2], h2: a[3], pending: Sync.info().pending }); })').catch(() => '?');
+    fail(e.message + ': the old app has ' + got);
+  });
+  // 7. This app once more: it fetches the old app's entries.
+  await leave('/');
+  await d.waitFor('!!window.Sync && Sync.info().authed === true', 30000, 'this app, signed in');
+  await d.waitFor('Promise.all([' + has('vendors', 'vend-e2e-h-old') + ', ' + has('jobcards', 'j-e2e-h1', '/oil on the floor/') + ']).then(function(a){ return a[0] && a[1]; })',
+    60000, 'this app to fetch the old app\'s entries');
+  await leave('/health');
+  // 8. The server has every entry, each as its app made it.
+  const srv = await serverRecords(rd);
+  const p = (k) => (srv[k] && srv[k].data) || {};
+  assert(/oil on the floor/.test(p('jobcards|j-e2e-h1').problem) && p('vendors|vend-e2e-h-old').name, 'the old app\'s entries are not on the server');
+  assert(/gas refilled/.test(p('jobcards|j-e2e-h2').problem) && p('vendors|vend-e2e-h-new').name, 'this app\'s entries are not on the server');
+  assert(/motor replaced/.test(p('jobcards|j-e2e-h3').problem) && p('vendors|vend-e2e-h-sup').name, 'the supervisor\'s changes did not survive');
+  // 9. And not once did this app write a name the old app's sync uses.
+  const bad = [...written].filter((k) => V1_SYNC_NAMES.indexOf(k) >= 0 || k === '*clear*');
+  assert(written.size > 5, 'the watch saw ' + written.size + ' write(s) by this app, so it proves nothing');
+  assert(!bad.length, 'this app wrote the old app\'s sync names: ' + bad.join(', '));
+});
+
+/* THE FIRST OPEN OF THIS BUILD on a PC where the build before it ran: that build kept its sync state under the same
+ * names as the old app. Made here the way that build left it -- this device's own state moved back under the shared
+ * names -- with one entry of its own waiting to go, one of the old app's on the same list, and a record the shared
+ * cursor walked past (taken out of this app's copy). This build must take its own session, entry and cursor, leave the
+ * old app's entry on the old app's list, and fetch the missing record again behind the screens, without the home
+ * screen ever going back to loading. What the last part can see is limited: this test server's whole table is one
+ * page, so even a rewind of this app's own cursor would refill it before any screen showed it. test_v2_own_state.js
+ * holds that rule (the cursor never goes back, one page a tick), and the hand test on the 100-bus copy measured what
+ * a person sees there. */
+check('C1 held: the first open of this build takes its own session, unsent entry and cursor from the shared names, leaves the old app\'s entry on the old app\'s list, and fetches again, behind the screens, a record the shared cursor walked past', async () => {
+  const d = await device('handover');
+  await d.goto('/');
+  await signIn(d, 'owner', 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the home figures');
+  await d.waitFor('(function(){ var i = Sync.info(); return i.complete === true && i.pending === 0 && i.status === "synced"; })()', 30000, 'the first sync');
+  await d.goto('/health');                 // the app closed; what follows is done to its storage, as the earlier build left it
+  const j2 = SEED.jobcards['j-e2e-2'];
+  const mine = Object.assign({}, j2, { fault: 'saved on the earlier build, not sent yet', updatedAt: Date.now() });
+  const oldOnly = { id: 'j-e2e-oldonly', busId: 'b-e2e-05', fault: 'saved in the old app, not sent yet', status: 'open', updatedAt: Date.now() };
+  await d.eval(oldDb([oldOnly]));
+  const before = await d.eval('(function(){'
+    + ' var map = { v2Token: "token", v2SyncActor: "syncActor", v2Outbox: "outbox", v2OutboxBy: "outboxBy", v2Quarantine: "quarantine",'
+    + '   v2PhotoQueue: "photoQueue", v2LastRev: "lastRev", v2LastRevDeferred: "lastRevDeferred", v2TableMax: "tableMax", v2PullScope: "pullScope",'
+    + '   v2ClockOffset: "clockOffset", v2FeatureFlags: "featureFlags", v2DeviceId: "deviceId", v2SyncHeal_pullPaging_v1: "syncHeal_pullPaging_v1",'
+    + '   v2SyncBackfill_compdefvendtrip_v1: "syncBackfill_compdefvendtrip_v1" };'
+    + ' Object.keys(map).forEach(function(k){ var v = localStorage.getItem(k); if (v != null) localStorage.setItem(map[k], v); localStorage.removeItem(k); });'
+    + ' ["v2OwnState", "v2Reread", "v2PullSkips", "v2LastSyncAt", "v2SyncPauseUntil", "v2LastSyncError", "v2LastSyncErrorAt"].forEach(function(k){ localStorage.removeItem(k); });'
+    + ' var o = ["jobcards|j-e2e-2", "jobcards|j-e2e-oldonly"]; localStorage.setItem("outbox", JSON.stringify(o));'
+    + ' localStorage.setItem("outboxBy", JSON.stringify({ "jobcards|j-e2e-2": "u-owner", "jobcards|j-e2e-oldonly": "u-owner" }));'
+    + ' return { lastRev: Number(localStorage.getItem("lastRev")), replicaFor: localStorage.getItem("v2ReplicaFor") }; })()');
+  assert(before.lastRev > 0 && before.replicaFor === 'u-owner', 'the test could not set the device up: ' + JSON.stringify(before));
+  // The entry the earlier build saved, and the record its shared cursor walked past, in this app's own database.
+  const write = (fn) => 'new Promise(function(res, rej){ var q = indexedDB.open("garage-saathi-v2"); q.onsuccess = function(){ var db = q.result;'
+    + ' var tx = db.transaction(["jobcards", "parts"], "readwrite"); ' + fn + ' tx.oncomplete = function(){ db.close(); res(true); };'
+    + ' tx.onerror = function(){ rej(tx.error); }; }; q.onerror = function(){ rej(q.error); }; })';
+  await d.eval(write('tx.objectStore("jobcards").put(' + JSON.stringify(mine) + '); tx.objectStore("parts").delete("p-e2e-007");'));
+  assert(!(await d.eval(readDb('garage-saathi-v2', 'parts', 'p-e2e-007'))), 'the test could not take the part out of this app\'s copy');
+  const sharedBefore = await d.eval('JSON.stringify({ outbox: localStorage.getItem("outbox"), outboxBy: localStorage.getItem("outboxBy"), lastRev: localStorage.getItem("lastRev"), token: localStorage.getItem("token") })');
+  // This build opens.
+  await d.goto('/');
+  await d.waitFor(FILLED, 15000, 'the home figures, with no sign-in asked for');
+  assert(!(await d.eval(PIN_PAD)) && (await d.eval('Sync.info().authed === true')), 'the session the earlier build kept for this person did not carry over');
+  // Sampled until the re-read is done and the entry has gone: the home screen keeps its figures the whole time.
+  const end = Date.now() + 40000;
+  let dropped = 0, samples = 0, state = null;
+  while (Date.now() < end) {
+    samples++;
+    if (!(await d.eval(FILLED))) dropped++;
+    state = await d.eval('Promise.all([' + readDb('garage-saathi-v2', 'parts', 'p-e2e-007') + ']).then(function(a){ var i = Sync.info();'
+      + ' return { part: !!a[0], reread: i.reread, pending: i.pending, status: i.status }; })');
+    if (state.part && !state.reread && state.pending === 0) break;
+    await sleep(150);
+  }
+  assert(state && state.part, 'the record the shared cursor walked past was not fetched again in 40 s: ' + JSON.stringify(state));
+  assert(dropped === 0, 'the home screen went back to loading in ' + dropped + ' of ' + samples + ' looks while the table was fetched again');
+  const srv = await serverRecords(await tokenFor(READER));
+  assert(srv['jobcards|j-e2e-2'] && srv['jobcards|j-e2e-2'].data.fault === mine.fault, 'the entry the earlier build saved did not reach the server');
+  assert(!srv['jobcards|j-e2e-oldonly'], 'this app sent the old app\'s entry; that is the old app\'s to send');
+  const sharedAfter = await d.eval('JSON.stringify({ outbox: localStorage.getItem("outbox"), outboxBy: localStorage.getItem("outboxBy"), lastRev: localStorage.getItem("lastRev"), token: localStorage.getItem("token") })');
+  assert(sharedAfter === sharedBefore, 'the shared names were changed: before ' + sharedBefore + ', after ' + sharedAfter);
+  const old = await d.eval(readDb('garage-saathi', 'jobcards', 'j-e2e-oldonly'));
+  assert(old && old.fault === oldOnly.fault, 'the old app\'s database lost its entry');
+});
+
 /* ---- C1 --------------------------------------------------------------------------------------------- */
 check('C1 one app: /index.html is the new app, its page links a manifest that starts at "/", and the build is on the sign-in screen and on Me', async () => {
   const idx = await api('GET', '/index.html');

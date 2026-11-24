@@ -5946,16 +5946,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if V2_AT_ROOT and self._serve_static("/v2/index.html"):
                 return
-        # ONE APP (audit C1, 22 Nov 2026). While v2 is the app, /index.html is v2
-        # as well. It was still the whole of v1 -- and /index.html is where every
-        # icon installed in the September roll-out opens (the old manifest's
-        # start_url), so the same people got the old app from the icon and the new
-        # one from the browser, both writing the same records, and "the changes
-        # are not visible" depended on which one they had tapped. The way back is
-        # unchanged and still one line: V2_AT_ROOT = False makes "/" and
-        # /index.html v1 again, because v1's files are all still here.
-        if V2_AT_ROOT and u.path == "/index.html" and self._serve_static("/v2/index.html"):
-            return
         # v2 is served from the v2/ directory as plain files: /v2/app.js and the
         # rest already resolve through _serve_static, which allows the directory
         # and the extensions. Only the bare path needs saying, because
@@ -6273,20 +6263,6 @@ class Handler(BaseHTTPRequestHandler):
         # rather than trying to spot it in the raw path.
         if not full.startswith(APP_ROOT + os.sep) or not os.path.isfile(full):
             return False
-        # v1's worker, RETIRED, while v2 is the app (audit C1). Every device that
-        # ever opened v1 holds a registration for "/" whose script is /sw.js, and
-        # that worker answered page loads from its cached v1 page: a device could
-        # be pulled back into the old app by it. The browser re-fetches a
-        # registered worker's script on its own, so the address v1's worker came
-        # from now hands back one that deletes v1's caches and answers nothing --
-        # every request goes to the network, which serves v2. v1's own sw.js stays
-        # in the repo untouched: it is the way back, with V2_AT_ROOT, and the gate
-        # still serves it to the v1 page it tests. Served no-cache by the rule
-        # below, because `rel` is still "sw.js".
-        if V2_AT_ROOT and rel == "sw.js":
-            full = os.path.join(APP_ROOT, "v2", "sw-retire-v1.js")
-            if not os.path.isfile(full):
-                return False
         try:
             with open(full, "rb") as f:
                 body = f.read()

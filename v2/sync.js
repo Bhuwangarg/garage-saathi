@@ -84,7 +84,102 @@ const Sync = (function () {
                   // The Monday summary (server-written by /ai/digest; owner and supervisor phones only).
                   'digest'];
 
-  const ls = window.localStorage;
+  /* THE OLD APP'S SYNC STATE IS THE OLD APP'S (the owner's hold, 23 Nov 2026).
+   *
+   * The old app stays in daily use at /index.html until this one can do what it
+   * does (audit D1-D3), and on the office PCs the two run in turn. They keep
+   * their records in separate databases, but they kept their sync state under
+   * the SAME names in this browser -- one "to send" list, one cursor, one
+   * session, one back-off -- so each dropped or sent the other's unsent work,
+   * and each walked the cursor past records the other had never fetched
+   * (STAGE-1-FIXES.md, decision 1). This app now keeps all of it under names of
+   * its own: `ls` below reads and writes `v2Token` where the code says 'token',
+   * `v2Outbox` where it says 'outbox', and so on for every name the old app's
+   * sync engine uses. Nothing here writes one of the old app's names
+   * (test_v2_own_state.js reads them out of the old app's own sync.js and holds
+   * this file to it).
+   *
+   * Names only this app uses (staleRounds, readScope, syncFailKind) were its own
+   * already and keep theirs. The PINs kept on this device and the recent names
+   * on the sign-in screen (login.js) are the device's, not either app's sync,
+   * and stay shared on purpose: one device, one set of kept PINs. */
+  const store = window.localStorage;
+  const OWN = {
+    token: 'v2Token', syncActor: 'v2SyncActor',
+    outbox: 'v2Outbox', outboxBy: 'v2OutboxBy', quarantine: 'v2Quarantine', photoQueue: 'v2PhotoQueue',
+    lastRev: 'v2LastRev', lastRevDeferred: 'v2LastRevDeferred', tableMax: 'v2TableMax',
+    pullScope: 'v2PullScope', pullSkips: 'v2PullSkips',
+    syncPauseUntil: 'v2SyncPauseUntil', lastSyncAt: 'v2LastSyncAt',
+    lastSyncError: 'v2LastSyncError', lastSyncErrorAt: 'v2LastSyncErrorAt',
+    clockOffset: 'v2ClockOffset', featureFlags: 'v2FeatureFlags', deviceId: 'v2DeviceId', syncUrl: 'v2SyncUrl',
+    syncBackfill_compdefvendtrip_v1: 'v2SyncBackfill_compdefvendtrip_v1',
+    syncHeal_pullPaging_v1: 'v2SyncHeal_pullPaging_v1',
+  };
+  const own = (k) => (Object.prototype.hasOwnProperty.call(OWN, k) ? OWN[k] : k);
+  const ls = {
+    getItem: (k) => store.getItem(own(k)),
+    setItem: (k, v) => store.setItem(own(k), v),
+    removeItem: (k) => store.removeItem(own(k)),
+  };
+  const HANDOVER = 'v2OwnState';
+  const REREAD = 'v2Reread';
+
+  /* ONCE PER DEVICE: what of the shared state is this app's.
+   *
+   * The first time this build opens on a device, before anything below reads a
+   * name. It READS the shared names and writes only this app's own -- and only
+   * where this app has not written its own yet, so it can never be run over this
+   * app's later state. Nothing of the old app's is moved, emptied or sent.
+   *   - The "to send" list, whole, with its authors and refusals. settleOwn()
+   *     then keeps only the keys whose record this app's own database holds:
+   *     exactly what this app would have sent from the shared list before. The
+   *     rest is the old app's and stays on the old app's list for the old app to
+   *     send. The photo queue likewise: only the photos this app's own copy
+   *     carries inline, which is how this app queues one (jobcard.js).
+   *   - The session, only when it is for the person this app's copy of the data
+   *     was fetched for (`v2ReplicaFor`, cache.js). The old app signs in under the
+   *     same name, and its sign-in of somebody else is not a session here: this
+   *     app opens on its own sign-in screen instead.
+   *   - The cursor where it stood, when this app has a copy of its own, so the
+   *     screens keep what they have and nothing goes back to "loading". What the
+   *     old app's sync walked that cursor past is fetched again behind it, once
+   *     (the re-read, see rereadStep()). With no copy of its own this app starts
+   *     from nothing, as on a new device.
+   *   - What means the same to both on one device: the device id, the server's
+   *     clock, the flags, the server address, the one-time jobs already done.
+   * The back-off, the last error and the last sync time are not carried: they
+   * may be the old app's, and the first tick here sets this app's own. */
+  (function takeOwnState() {
+    try {
+      if (store.getItem(HANDOVER) != null) return;
+      const shared = (k) => store.getItem(k);
+      const put = (k, v) => { if (v != null && store.getItem(own(k)) == null) store.setItem(own(k), String(v)); };
+      const json = (k, dflt) => { try { const v = JSON.parse(shared(k) || 'null'); return v == null ? dflt : v; } catch (e) { return dflt; } };
+      const list = json('outbox', []);
+      const keys = (Array.isArray(list) ? list : []).filter((k) => typeof k === 'string');
+      const by = json('outboxBy', {}) || {};
+      const keysBy = {};
+      keys.forEach((k) => { if (typeof by[k] === 'string') keysBy[k] = by[k]; });
+      const refused = json('quarantine', {});
+      put('outbox', JSON.stringify(keys));
+      put('outboxBy', JSON.stringify(keysBy));
+      put('quarantine', JSON.stringify(refused && typeof refused === 'object' && !Array.isArray(refused) ? refused : {}));
+      put('photoQueue', shared('photoQueue'));
+      const mine = store.getItem('v2ReplicaFor') || '';
+      const tok = shared('token') || '';
+      const session = !!mine && tok.split('.').length === 3 && tok.split('.')[0] === mine;
+      if (session) put('token', tok);
+      if (mine && shared('syncActor') === mine) put('syncActor', mine);
+      const rev = mine ? (parseInt(shared('lastRev') || '0', 10) || 0) : 0;
+      if (rev > 0) {
+        ['lastRev', 'lastRevDeferred', 'tableMax', 'pullScope'].forEach((k) => put(k, shared(k)));
+        if (store.getItem(REREAD) == null) store.setItem(REREAD, JSON.stringify({ rev: 0, upTo: rev, checkOld: true }));
+      }
+      ['deviceId', 'clockOffset', 'featureFlags', 'syncUrl', 'syncBackfill_compdefvendtrip_v1', 'syncHeal_pullPaging_v1']
+        .forEach((k) => put(k, shared(k)));
+      store.setItem(HANDOVER, JSON.stringify({ at: Date.now(), keys: keys.length, session, reread: rev, settled: false }));
+    } catch (e) { /* storage full or unreadable: nothing of the old app's is touched either way; tried again next start */ }
+  })();
   // Default sync backend: a device's explicit setting always wins. Otherwise, on
   // a local/LAN host use the local dev server (:8766); on a public host the API is
   // served from the SAME origin as this page, so use that.
@@ -177,6 +272,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // The first-screen pass's cursor. In memory and never written down: it is a
   // head start, not a record of what this device has.
   let scratchRev = 0;
+  /* The re-read's cursor, `{ rev, upTo, checkOld }`, or null: see rereadStep().
+   * Stored, so a reload carries on from the page it had reached. */
+  let reread = null;
+  try {
+    const v = JSON.parse(store.getItem(REREAD) || 'null');
+    if (v && typeof v.rev === 'number' && typeof v.upTo === 'number' && v.upTo > v.rev) reread = v;
+  } catch (e) { reread = null; }
+  const saveReread = () => {
+    try { if (reread) store.setItem(REREAD, JSON.stringify(reread)); else store.removeItem(REREAD); } catch (e) { /* next tick writes it again */ }
+  };
   /* How many revisions the SERVER has. Every pull has carried this since paging
    * was added and nothing has ever read it, so the app could not tell the
    * difference between "this is the total" and "this is the total SO FAR".
@@ -326,75 +431,63 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   const savePhotoQ = () => ls.setItem('photoQueue', JSON.stringify(photoQ));
   const saveQuarantine = () => ls.setItem('quarantine', JSON.stringify(quarantine));
 
-  /* THE OLD APP'S "TO SEND" LIST, kept before anything here can empty it.
-   *
-   * Re-check of 23 Nov 2026 (STAGE-1-CHECK.md, "Still open 1"). The old app and
-   * this one keep their lists under the same names (`outbox`, `outboxBy`,
-   * `quarantine`), and this app's push drops a key whose record is not in ITS
-   * database -- which, on a PC that only ever ran the old app, is every key the
-   * old app left. Watched by hand: the list was empty 3 s after this app first
-   * opened. That list is the one exact record of what the old app saved and never
-   * sent: by its date alone, an old-app edit that somebody changed again since
-   * looks exactly like an old copy, and Cache.retireOldApp() deleted it as one.
-   *
-   * So it is copied to a key of its own the first time this build runs on a
-   * device, here, before anything can push. Then settleOldQueue() (boot.js, before
-   * the first sign-in is looked at) takes OUT of this app's list every key whose
-   * record this app's database does not hold: that is old-app work, which pushed
-   * from here was dropped as "row vanished", and which at the first sign-in made
-   * Cache.scopeTo() hold those stores back as "the previous person's" -- loading
-   * bars until a reload. A key whose record this app DOES hold may be this app's
-   * own unsent change, and stays where it is. */
-  const OLD_QUEUE = 'v2OldAppQueue';
-  (function keepOldAppQueue() {
-    try {
-      if (ls.getItem(OLD_QUEUE) != null) return;           // once per device
-      const keys = [...outbox];
-      const refused = {};
-      for (const k of keys) if (quarantine[k]) refused[k] = quarantine[k];
-      ls.setItem(OLD_QUEUE, JSON.stringify({ at: Date.now(), keys, by: Object.assign({}, outboxBy), refused, settled: !keys.length }));
-    } catch (e) { /* storage full: nothing is moved, and the clean-up keeps what it cannot place */ }
-  })();
-  function readOldQueue() {
-    try { const q = JSON.parse(ls.getItem(OLD_QUEUE) || 'null'); return q && Array.isArray(q.keys) ? q : null; } catch (e) { return null; }
-  }
-  async function settleOldQueue() {
-    const q = readOldQueue();
-    if (!q || q.settled) return 0;
-    const byStore = {};
-    for (const k of q.keys) {
+  /* The other half of the hand-over (takeOwnState, at the top), awaited by
+   * Boot.start() before anything can be pushed and before a sign-in counts what
+   * this device owes (Cache.scopeTo): of what was copied from the shared list,
+   * keep only what is this app's -- a key whose record this app's own database
+   * holds, a photo its own copy carries inline. The rest is the old app's work.
+   * It comes off THIS app's list only and stays on the old app's, untouched,
+   * for the old app to send. (Before the hold, this app's push dropped such a
+   * key from the shared list as "row vanished": that is how the old app's
+   * unsent work was lost on a PC that ran both -- STAGE-1-CHECK.md, gap 2.)
+   * Every store is read first and then all of it applied: a read that fails
+   * changes nothing, and it is tried again at the next start. */
+  async function settleOwn() {
+    let mark = null;
+    try { mark = JSON.parse(store.getItem(HANDOVER) || 'null'); } catch (e) { mark = null; }
+    if (!mark || mark.settled) return 0;
+    const split = (k) => {
       const i = k.indexOf('|');
-      const store = i > 0 ? k.slice(0, i) : '';
-      if (!outbox.has(k) || !STORES.includes(store)) continue;
-      (byStore[store] = byStore[store] || []).push(k.slice(i + 1));
+      const st = i > 0 ? k.slice(0, i) : '';
+      return STORES.includes(st) ? { st, id: k.slice(i + 1) } : null;
+    };
+    const keys = [...new Set([...outbox, ...Object.keys(quarantine)])];
+    const photos = Object.keys(photoQ).map((qk) => {
+      const p = qk.split('|');
+      return { qk, st: p[0], id: p[1], field: p.slice(2).join('|') };
+    });
+    const ids = {};
+    const ask = (st, id) => { if (STORES.includes(st) && id) (ids[st] = ids[st] || new Set()).add(id); };
+    keys.forEach((k) => { const w = split(k); if (w) ask(w.st, w.id); });
+    photos.forEach((p) => ask(p.st, p.id));
+    const have = {};
+    try {
+      for (const st of Object.keys(ids)) {
+        const got = DB.bulkRawGet ? await DB.bulkRawGet(st, [...ids[st]]) : null;
+        if (!got) return 0;                                 // cannot tell: leave it all as it is
+        have[st] = got;
+      }
+    } catch (e) { return 0; }
+    const rec = (st, id) => (have[st] && have[st][id]) || null;
+    const notMine = keys.filter((k) => { const w = split(k); return !w || !rec(w.st, w.id); });
+    const notMinePhotos = photos.filter((p) => {
+      const r = rec(p.st, p.id);
+      const v = r ? r[p.field] : undefined;
+      const url = photoQ[p.qk];
+      return !(Array.isArray(v) ? v.indexOf(url) >= 0 : (typeof v === 'string' && v === url));
+    }).map((p) => p.qk);
+    for (const k of notMine) {
+      outbox.delete(k); delete outboxBy[k]; delete quarantine[k];
+      if (staleRounds[k] !== undefined) delete staleRounds[k];
     }
-    // Every store decided first, then all of it applied: a read that fails part of
-    // the way leaves this app's list exactly as it was, to be sorted next start.
-    const move = [];
-    for (const store of Object.keys(byStore)) {
-      const ids = byStore[store];
-      const have = DB.bulkRawGet ? await DB.bulkRawGet(store, ids) : null;
-      if (!have) return 0;                                  // cannot tell: leave it all as it is
-      for (const id of ids) if (!have[id]) move.push(store + '|' + id);   // held here: maybe this app's own change
-    }
-    for (const key of move) {
-      outbox.delete(key); delete outboxBy[key]; delete quarantine[key];
-      if (staleRounds[key] !== undefined) delete staleRounds[key];
-    }
-    if (move.length) { saveOutbox(); saveQuarantine(); saveStaleRounds(); }
-    q.settled = true;
-    ls.setItem(OLD_QUEUE, JSON.stringify(q));
-    return move.length;
-  }
-  // The old app's list as this build first found it: { keys, by, refused }, or null.
-  function oldAppQueue() {
-    const q = readOldQueue();
-    return q ? { keys: q.keys.slice(), by: Object.assign({}, q.by || {}), refused: Object.assign({}, q.refused || {}) } : null;
-  }
-  // The old app's database is gone: its list is nobody's business any more. The key
-  // stays, empty, so this device never copies a list again.
-  function oldAppQueueDone() {
-    try { ls.setItem(OLD_QUEUE, JSON.stringify({ at: Date.now(), keys: [], by: {}, refused: {}, settled: true, done: true })); } catch (e) { /* tried again next time */ }
+    for (const qk of notMinePhotos) delete photoQ[qk];
+    if (notMine.length) { saveOutbox(); saveQuarantine(); saveStaleRounds(); }
+    if (notMinePhotos.length) savePhotoQ();
+    mark.settled = true;
+    mark.notMine = notMine.length;
+    mark.notMinePhotos = notMinePhotos.length;
+    try { store.setItem(HANDOVER, JSON.stringify(mark)); } catch (e) { /* done again next start, to the same result */ }
+    return notMine.length;
   }
   /* Listeners hear a CHANGE, not every call. Audit A4: this used to notify on
    * every call, five call sites fire it each tick, and boot.js answered each one
@@ -499,6 +592,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // Cleared with them (03 9.4): a skip recorded against the old cursor
         // would otherwise hold back the very stores this rewind re-reads.
         if (readScopeMoved) { pullSkips = {}; ls.removeItem('pullSkips'); }
+        // Everything is fetched again from the start: a re-read has nothing left to do.
+        if (reread) { reread = null; saveReread(); }
       }
       ls.setItem('pullScope', scope);
       // A good sign-in owes nothing to whatever failed before it, and the data is
@@ -986,6 +1081,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // With no cursor yet, learn the server's state first.
       if (!lastRev) { await pull(); await push(); }
       else { await push(); await pull(); }
+      if (reread) await rereadStep();
       lastSyncAt = Date.now(); ls.setItem('lastSyncAt', String(lastSyncAt));
       // Clear the STORED copy too, not just this one in memory. It was only
       // cleared in memory, and the next time the app started it read the old
@@ -1363,7 +1459,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const only = (opts && opts.only) || null;
     const defer = (opts && opts.defer) || null;
     const scratch = !!(opts && opts.scratch);
-    const since = scratch ? scratchRev : only ? lastRevDeferred : lastRev;
+    // A page of the re-read (rereadStep): its own cursor, every store, and the
+    // job it is for -- a rewind that ends the re-read meanwhile must not have
+    // this page write its cursor back.
+    const job = (opts && opts.reread) ? reread : null;
+    if (opts && opts.reread && !job) return false;
+    const since = scratch ? scratchRev : job ? job.rev : only ? lastRevDeferred : lastRev;
     const filter = only ? '&store=' + encodeURIComponent(only.join(','))
       : defer ? '&defer=' + encodeURIComponent(defer.join(',')) : '';
     // Bounded, and the bound covers reading the body too -- a stall can just as
@@ -1404,7 +1505,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       token = j.token; ls.setItem('token', token);
     }
     if (typeof j.serverTime === 'number') { clockOffset = j.serverTime - Date.now(); ls.setItem('clockOffset', String(clockOffset)); }
-    if (typeof j.tableMax === 'number' && j.tableMax > tableMax) {
+    /* Not from a page of the re-read: it runs behind this app's own cursor, and
+     * a record saved anywhere since the tick's own pull would raise the end of
+     * the table past that cursor -- "still loading" (Boot.replica) on every
+     * screen until the next tick's pull caught up. The next pull brings it. */
+    if (!job && typeof j.tableMax === 'number' && j.tableMax > tableMax) {
       tableMax = j.tableMax; ls.setItem('tableMax', String(tableMax));
     }
     // Flags ride along on the pull rather than needing a request of their own,
@@ -1541,6 +1646,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       const next = holdRev ? Math.min(j.maxRev, holdRev - 1) : j.maxRev;
       if (next > since) {
         if (scratch) { scratchRev = next; }        // in memory only; never stored
+        else if (job) { if (reread === job) { job.rev = next; saveReread(); } }
         else if (only) {
           lastRevDeferred = next; ls.setItem('lastRevDeferred', String(lastRevDeferred));
         } else {
@@ -1570,7 +1676,45 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (merged) saveOutbox();      // the merged keys stay pending; keep storage in step
     // Only keep going while the cursor is actually moving, so a server that
     // reports `more` without advancing cannot loop us.
-    return !!j.more && (scratch ? scratchRev : only ? lastRevDeferred : lastRev) > before;
+    return !!j.more && (scratch ? scratchRev : job ? job.rev : only ? lastRevDeferred : lastRev) > before;
+  }
+
+  /* THE RE-READ: the records the old app's sync walked the shared cursor past.
+   *
+   * Until the hold, both apps kept one cursor, so whichever synced moved it for
+   * both: every record the old app fetched was a record this app's next pull
+   * started after, and never asked for again. This app's own cursor starts where
+   * the shared one stood (takeOwnState), so the screens keep what they have; and
+   * this fetches the table again behind it, once, from the start up to that
+   * point -- one page a tick, after the tick's own push and pull, so a push is
+   * never kept waiting and the server sees one extra request a tick rather than
+   * a whole table at once. A page applies exactly as any pull's does: a record
+   * this copy lacks is added, a newer one replaces an older, and nothing this
+   * device still owes the server is overwritten (PullApply.decidePage).
+   *
+   * Where the old app never ran on this device (its database is not here) the
+   * shared cursor was this app's alone and walked past nothing, so there is
+   * nothing to fetch again. A rewind of the cursor (reset(), a widened sign-in)
+   * fetches everything anyway, and ends it. */
+  async function rereadStep() {
+    const job = reread;
+    if (!job) return;
+    if (job.checkOld) {
+      let ran = true;
+      try {
+        const I = window.indexedDB;
+        if (I && typeof I.databases === 'function') {
+          const list = await I.databases();
+          ran = Array.isArray(list) ? list.some((x) => x && x.name === 'garage-saathi') : true;
+        }
+      } catch (e) { ran = true; }                // cannot tell: fetch again, which costs only time
+      if (reread !== job) return;
+      if (!ran) { reread = null; saveReread(); return; }
+      job.checkOld = false;
+      saveReread();
+    }
+    const more = await pullPage({ reread: true });
+    if (reread === job && (!more || job.rev >= job.upTo)) { reread = null; saveReread(); }
   }
 
   // One-time backfill for stores that were added to STORES after records already
@@ -1632,6 +1776,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     ls.removeItem('lastRev'); lastRev = 0; rewinds++;
     ls.removeItem('lastRevDeferred'); lastRevDeferred = 0;
     ls.removeItem('tableMax'); tableMax = 0;
+    // Everything is fetched again from the start: a re-read has nothing left to do.
+    if (reread) { reread = null; saveReread(); }
     // A tick already on the wire was asked for before the rewind, and its page is
     // dropped when it lands (sameCopy): the refetch follows it at once rather than
     // at the next four-second tick.
@@ -1690,7 +1836,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
                         failKind, refused: sessionRefused, expiresAt: tokenExpiry(),
                         // Somebody is signed in on this device with no session: what they save stays here.
                         nosession: !token && !!actor && !sessionRefused,
-                        photosPending: Object.keys(photoQ).length, quarantined: Object.keys(quarantine).length });
+                        photosPending: Object.keys(photoQ).length, quarantined: Object.keys(quarantine).length,
+                        // The one-time re-read behind the cursor (rereadStep), while it runs.
+                        reread: reread ? { rev: reread.rev, upTo: reread.upTo } : null });
 
   // Sync-safe delete used by feature code: tombstone + dirty so the deletion
   // propagates to every device (see DB.softDel).
@@ -1704,45 +1852,6 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
   // Drain the quarantine so retried/fixed records get another chance.
   function clearQuarantine() { quarantine = {}; saveQuarantine(); kick(); }
-
-  /* Take a record the OLD app saved on this device and never sent, as this
-   * device's own unsent work. Review gap 2 (STAGE-1-CHECK.md): the two apps share
-   * this outbox but not their databases, so push() dropped the old app's keys as
-   * "row vanished" and the work sat in the old database with nothing pointing at
-   * it. Cache.retireOldApp() decides WHICH records are unsent; this is only how one
-   * goes out:
-   *   - written raw, with its OWN updatedAt, so the server's last-write-wins
-   *     decides exactly as it would have for the old app's push -- nothing here
-   *     claims to be newer than it is; `base` is this device's copy of the
-   *     server's version, which is what a stale re-apply measures against;
-   *   - queued under the person who made it -- `by`, the author the old app's list
-   *     named (oldAppQueue().by), or the one this outbox already names -- so it
-   *     goes out in that person's session, as every queued change here does; and
-   *     only when neither names anybody, under whoever is signed in now, the
-   *     person this device is sending for;
-   *   - taken out of the quarantine, so an earlier refusal of the empty key does
-   *     not keep it from going.
-   * Returns the outbox key, or null when there is nothing to take. */
-  async function adopt(store, rec, base, by) {
-    if (!STORES.includes(store) || !rec || typeof rec !== 'object') return null;
-    const id = rec[keyField(store)];
-    if (id == null || id === '') return null;
-    const key = store + '|' + id;
-    await DB.putRaw(store, rec, base || undefined);
-    if (quarantine[key]) { delete quarantine[key]; saveQuarantine(); }
-    if (staleRounds[key] !== undefined) { delete staleRounds[key]; saveStaleRounds(); }
-    outbox.add(key);
-    if (by) outboxBy[key] = String(by);
-    else if (!outboxBy[key] && actor) outboxBy[key] = actor;
-    saveOutbox();
-    kick();
-    return key;
-  }
-  // Who a queued change waits for, when it is not the person signed in: their id, or ''.
-  function heldFor(key) { return outbox.has(key) && outboxBy[key] && outboxBy[key] !== actor ? outboxBy[key] : ''; }
-  // Still to reach the server? 'refused' (held, with a reason Me shows), 'pending'
-  // (waiting in the outbox), or false (it went).
-  function isHeld(key) { return quarantine[key] ? 'refused' : (outbox.has(key) ? 'pending' : false); }
 
   // Web-push: register this device's subscription, and fire a server test alert.
   async function subscribePush(subscription, role) {
@@ -1762,7 +1871,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   return { start, tick, kick, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
-           queuePhoto, uploadError, remove, clearQuarantine, adopt, isHeld, heldFor, settleOldQueue, oldAppQueue, oldAppQueueDone,
+           queuePhoto, uploadError, remove, clearQuarantine, settleOwn,
            subscribePush, pushTest, flagOn, flagList,
            get status() { return status; } };
 })();
