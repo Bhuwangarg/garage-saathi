@@ -99,14 +99,26 @@ function newIDB() {
   };
 }
 
+/* Stored as this build stores them: under this app's own names (v2/sync.js, takeOwnState -- the owner's hold of
+ * 23 Nov 2026, when the new app stopped sharing the old app's sync names). The seeds are written as the engine's code
+ * names them; the one-time hand-over is marked done, so nothing is taken from the shared names. */
+const STORED_AS = { token: 'v2Token', clockOffset: 'v2ClockOffset', lastRev: 'v2LastRev', lastRevDeferred: 'v2LastRevDeferred',
+  tableMax: 'v2TableMax', outbox: 'v2Outbox', syncHeal_pullPaging_v1: 'v2SyncHeal_pullPaging_v1',
+  syncBackfill_compdefvendtrip_v1: 'v2SyncBackfill_compdefvendtrip_v1' };
+function stored(seed) {
+  const out = { v2OwnState: JSON.stringify({ settled: true }) };
+  Object.keys(seed).forEach((k) => { out[STORED_AS[k] || k] = seed[k]; });
+  return out;
+}
+
 /* ---- the page, with a server whose /pull answers only when the case says so ----------------------------------- */
 function load(seed) {
   const idb = newIDB();
-  const store = Object.assign({
+  const store = stored(Object.assign({
     // Both cursors at 10, so a tick is ONE request on the main cursor (PullApply.drainPlan: 'plain').
     token: 'u-sup.sig', clockOffset: '0', lastRev: '10', lastRevDeferred: '10', outbox: '[]',
     syncHeal_pullPaging_v1: '1', syncBackfill_compdefvendtrip_v1: '1',
-  }, seed || {});
+  }, seed || {}));
   const ls = {
     getItem: (k) => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },
@@ -183,8 +195,8 @@ async function until(cond, what) {
     const got = await h.DB._rawGet('vendors', 'v-during');
     check('a page that lands while this device\'s copy is being rebuilt is not written into it', !got,
       'the vendor from that page is in the store being rebuilt');
-    check('...and the cursor does not move past it, so the rebuild\'s own fetch brings it back', h.store.lastRev === '10',
-      'lastRev is ' + h.store.lastRev);
+    check('...and the cursor does not move past it, so the rebuild\'s own fetch brings it back', h.store.v2LastRev === '10',
+      'lastRev is ' + h.store.v2LastRev);
     h.stopTimers();
   }
 
@@ -223,8 +235,8 @@ async function until(cond, what) {
     await settle();
     check('a page requested before the cursor was rewound is not written after it', !(await h.DB._rawGet('vendors', 'v-before-rewind')),
       'it was written, and the rewind was undone');
-    check('...and the refetch the rewind asked for follows at once, from the start', h.server.gates.length >= 1 && h.store.lastRev !== '20',
-      'gates waiting: ' + h.server.gates.length + ', lastRev ' + h.store.lastRev);
+    check('...and the refetch the rewind asked for follows at once, from the start', h.server.gates.length >= 1 && h.store.v2LastRev !== '20',
+      'gates waiting: ' + h.server.gates.length + ', lastRev ' + h.store.v2LastRev);
     h.server.gates.splice(0).forEach((open) => open());
     await settle();
     h.server.gates.splice(0).forEach((open) => open());
@@ -245,7 +257,7 @@ async function until(cond, what) {
     h.server.gates.splice(0).forEach((open) => open());
     await settle();
     check('an ordinary page is written', !!(await h.DB._rawGet('vendors', 'v-plain')), 'it was not');
-    check('...and moves the cursor', h.store.lastRev === '20', 'lastRev is ' + h.store.lastRev);
+    check('...and moves the cursor', h.store.v2LastRev === '20', 'lastRev is ' + h.store.v2LastRev);
     h.stopTimers();
   }
 

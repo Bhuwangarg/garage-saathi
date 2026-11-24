@@ -81,21 +81,12 @@ else
     "$([ "$SWA_SERVER" -ge 1 ] && echo yes || echo no)" "yes"
   ck "…and only for v2's own worker, never a blanket rule" \
     "$(grep -cE "Service-Worker-Allowed" vercel.json)" "0"
-  # CHANGED 23 Nov 2026, deliberately (audit C1, "two apps live at once"). This
-  # asserted "v1 is still reachable at /index.html", and that was the defect:
-  # /index.html is where every icon installed in September opens, so the owner's
-  # staff were on v1 from the icon and v2 from the browser, writing the same
-  # records. The way back is no longer a second app kept running beside the
-  # first; it is the same one line it always was -- V2_AT_ROOT = False -- and it
-  # only works while v1's files are all still here, which is what is now held.
+  # v1's files are all still here: index.html, app.js and sw.js. Stage 1 made
+  # this rule out of live's "v1 is still reachable at /index.html", because the
+  # way back -- V2_AT_ROOT = False -- needs all three, not the page alone. While
+  # the hold below lasts they are also the app in daily use.
   ck "v1's files are all still here, so V2_AT_ROOT = False is still the way back" \
     "$([ -f index.html ] && [ -f app.js ] && [ -f sw.js ] && echo yes || echo no)" "yes"
-  ck "/index.html serves v2 too while v2 is the app (one app, whichever door)" \
-    "$(grep -c 'if V2_AT_ROOT and u.path == "/index.html" and self._serve_static("/v2/index.html")' sync_server.py)" "1"
-  ck "/sw.js serves the worker that retires v1's, and only while v2 is the app" \
-    "$([ -f v2/sw-retire-v1.js ] && grep -c 'if V2_AT_ROOT and rel == "sw.js":' sync_server.py || echo 0)" "1"
-  ck "the retiring worker answers no request (no fetch listener)" \
-    "$(grep -c "addEventListener('fetch'" v2/sw-retire-v1.js)" "0"
   # HELD, 24 Nov 2026 -- the owner's decision (STAGE-1-FIXES.md, decision 1):
   # the old app stays in daily use until this one can do what it does (audit
   # D1-D3), so it keeps its address, its worker and its installed icons. Stage 1

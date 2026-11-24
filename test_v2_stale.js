@@ -98,18 +98,30 @@ function newIDB() {
   };
 }
 
+/* Stored as this build stores them: under this app's own names (v2/sync.js, takeOwnState -- the owner's hold of
+ * 23 Nov 2026, when the new app stopped sharing the old app's sync names). The seeds are written as the engine's code
+ * names them; the one-time hand-over is marked done, so nothing is taken from the shared names. */
+const STORED_AS = { token: 'v2Token', clockOffset: 'v2ClockOffset', lastRev: 'v2LastRev', lastRevDeferred: 'v2LastRevDeferred',
+  tableMax: 'v2TableMax', outbox: 'v2Outbox', syncHeal_pullPaging_v1: 'v2SyncHeal_pullPaging_v1',
+  syncBackfill_compdefvendtrip_v1: 'v2SyncBackfill_compdefvendtrip_v1' };
+function stored(seed) {
+  const out = { v2OwnState: JSON.stringify({ settled: true }) };
+  Object.keys(seed).forEach((k) => { out[STORED_AS[k] || k] = seed[k]; });
+  return out;
+}
+
 /* ---- the fake server -----------------------------------------------------
  * /push answers from `reply(body)`, so each case below says what the server does
  * and nothing else has to. /pull is always empty: this file is about what the
  * client does with a refusal, and the drain has its own tests. */
 function load(seed) {
   const idb = newIDB();
-  const store = Object.assign({
+  const store = stored(Object.assign({
     token: 'u-sup.sig', clockOffset: '0', lastRev: '10', outbox: '[]',
     // Both one-shot migrations already done, so start() is one tick and not a
     // full re-read of the table.
     syncHeal_pullPaging_v1: '1', syncBackfill_compdefvendtrip_v1: '1',
-  }, seed || {});
+  }, seed || {}));
   const ls = {
     getItem: (k) => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); },

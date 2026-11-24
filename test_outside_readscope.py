@@ -167,10 +167,20 @@ print("\nClient: a changed readScope rewinds both cursors; an absent one rewinds
 NODE_HARNESS = r"""
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const src = fs.readFileSync(path.join(process.argv[2], 'v2', 'sync.js'), 'utf8');
+// Stored as this build stores them: under the new app's own names (v2/sync.js, takeOwnState -- the owner's hold of
+// 23 Nov 2026), with the one-time hand-over marked done. `readScope` was the new app's alone and keeps its name.
+const OWN = { token: 'v2Token', lastRev: 'v2LastRev', lastRevDeferred: 'v2LastRevDeferred', outbox: 'v2Outbox',
+  clockOffset: 'v2ClockOffset', pullSkips: 'v2PullSkips', pullScope: 'v2PullScope',
+  syncHeal_pullPaging_v1: 'v2SyncHeal_pullPaging_v1', syncBackfill_compdefvendtrip_v1: 'v2SyncBackfill_compdefvendtrip_v1' };
+function stored(seed) {
+  const out = { v2OwnState: JSON.stringify({ settled: true }) };
+  Object.keys(seed).forEach((k) => { out[OWN[k] || k] = seed[k]; });
+  return out;
+}
 function run(seed, loginBody) {
-  const store = Object.assign({ token: 't', lastRev: '500', lastRevDeferred: '400',
+  const store = stored(Object.assign({ token: 't', lastRev: '500', lastRevDeferred: '400',
     outbox: '[]', clockOffset: '0', pullSkips: '{"parts":{"tries":2}}',
-    syncHeal_pullPaging_v1: '1', syncBackfill_compdefvendtrip_v1: '1' }, seed);
+    syncHeal_pullPaging_v1: '1', syncBackfill_compdefvendtrip_v1: '1' }, seed));
   const ls = { getItem: (k) => (k in store ? store[k] : null),
     setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
   const never = new Promise(() => {});
@@ -194,13 +204,13 @@ function run(seed, loginBody) {
   const out = {};
   const base = { pullScope: 'full:v2' };
   let x = await run(Object.assign({ readScope: 'aaaaaaaa' }, base), { token: 't', user, readScope: 'bbbbbbbb' });
-  out.changed = { rev: x.store.lastRev || null, def: x.store.lastRevDeferred || null, skips: x.store.pullSkips || null, kept: x.store.readScope };
+  out.changed = { rev: x.store.v2LastRev || null, def: x.store.v2LastRevDeferred || null, skips: x.store.v2PullSkips || null, kept: x.store.readScope };
   x = await run(Object.assign({ readScope: 'aaaaaaaa' }, base), { token: 't', user, readScope: 'aaaaaaaa' });
-  out.same = { rev: x.store.lastRev || null, def: x.store.lastRevDeferred || null, skips: x.store.pullSkips || null };
+  out.same = { rev: x.store.v2LastRev || null, def: x.store.v2LastRevDeferred || null, skips: x.store.v2PullSkips || null };
   x = await run(base, { token: 't', user });
-  out.absent = { rev: x.store.lastRev || null, def: x.store.lastRevDeferred || null, skips: x.store.pullSkips || null, kept: x.store.readScope || null };
+  out.absent = { rev: x.store.v2LastRev || null, def: x.store.v2LastRevDeferred || null, skips: x.store.v2PullSkips || null, kept: x.store.readScope || null };
   x = await run(base, { token: 't', user, readScope: 'cccccccc' });
-  out.first = { rev: x.store.lastRev || null, def: x.store.lastRevDeferred || null, kept: x.store.readScope || null };
+  out.first = { rev: x.store.v2LastRev || null, def: x.store.v2LastRevDeferred || null, kept: x.store.readScope || null };
   console.log(JSON.stringify(out)); process.exit(0);
 })().catch((e) => { console.log('ERR ' + e.stack); process.exit(1); });
 """

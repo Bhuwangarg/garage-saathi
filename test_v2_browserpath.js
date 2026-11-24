@@ -1476,7 +1476,8 @@ test('F6 a never-synced phone reports no last-sent time at all, not the epoch', 
 
 test('F6 …and a device that HAS synced still reports the time it synced', async () => {
   const when = 1762400000000;
-  const p = open({ token: 'u-drv', rows: yardRows([DRIVER]), ls: { lastSyncAt: String(when) } });
+  // Under this app's own name (v2/sync.js, takeOwnState): the shared `lastSyncAt` may be the old app's, and is not read.
+  const p = open({ token: 'u-drv', rows: yardRows([DRIVER]), ls: { v2LastSyncAt: String(when) } });
   await p.run(0);
   assert.strictEqual(p.win.Sync.info().lastSyncAt, when,
     'the honest null swallowed a real timestamp as well');
