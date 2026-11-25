@@ -45,8 +45,9 @@ def check(label, cond):
         FAILS.append(label)
 
 
-def pull(token):
-    req = urllib.request.Request("http://127.0.0.1:%d/pull?since=0&deviceId=renew-test" % PORT)
+def pull(token, renew=True):
+    # `renew=1` is how the new app asks for a fresh session (round 2); the old app never asks, and never reads one.
+    req = urllib.request.Request("http://127.0.0.1:%d/pull?since=0&deviceId=renew-test%s" % (PORT, "&renew=1" if renew else ""))
     if token:
         req.add_header("Authorization", "Bearer " + token)
     try:
@@ -114,6 +115,20 @@ def main():
     check("set_pin succeeds", S.set_pin("u-sup", new_pin))
     st, body = pull(near_sup)
     check("after the PIN change the old session is refused", st == 401 and "token" not in body)
+
+    print("6 - the old app's pull, which never asks and never reads a fresh session, costs no lookup")
+    # The hand-over's residual (24 Nov 2026): in the last 2 h of every old-app session, each /pull ran renewed_token's
+    # extra db() and SELECT salt, and the old app threw the answer away. Renewal is now only for a pull that asks.
+    calls = []
+    real = S.renewed_token
+    S.renewed_token = lambda tok: calls.append(tok) or real(tok)
+    try:
+        st, body = pull(token_with("u-owner", 3600), renew=False)
+    finally:
+        S.renewed_token = real
+    check("an old-app pull close to its end pulls", st == 200)
+    check("...is handed no fresh session", "token" not in body)
+    check("...and the server did not look the account up for one", calls == [])
 
     print("5 - a login that has been turned off gets nothing")
     near_store = token_with("u-store", 3600)

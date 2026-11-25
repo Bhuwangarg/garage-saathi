@@ -26,7 +26,7 @@
  *     git archive 7ba84a5 | tar -x -C /tmp/gs-live && V2E2E_ROOT=/tmp/gs-live node test_v2_signin_browser.js
  *
  * No PIN is written anywhere. The server runs on a temp database, the demo accounts are given random PINs as it
- * starts, and those exist only in this process. Knobs: CHROME_BIN, PYTHON, V2E2E_PORT, V2E2E_ROOT, V2E2E_ONLY
+ * starts, and those exist only in this process. Knobs: CHROME_BIN, PYTHON, V2E2E_PORT, V2E2E_ROOT, V2E2E_ONLY, V2E2E_LIVE_DB
  * (a substring of the check names to run).
  *
  * If no Chrome can be started the checks are reported NOT MEASURED and the suite exits 0 saying so, the stance
@@ -35,7 +35,7 @@
  */
 'use strict';
 process.env.TZ = process.env.TZ || 'UTC';
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -72,13 +72,20 @@ S.bootstrap()
 def row(uid):
     c = S.db(); r = c.execute("SELECT id,name,role,salt FROM users WHERE id=?", (uid,)).fetchone(); c.close(); return r
 pins = {}
-for uid in ("u-owner", "u-sup", "u-store"):
+for uid in ("u-owner", "u-sup", "u-store", "u-m1"):
     r = row(uid)
     while True:
         p = "%04d" % secrets.randbelow(10000)
         if len(set(p)) > 1 and not S.pin_refusal(uid, r[2], p):
             break
     S.set_pin(uid, p); pins[uid] = p
+# A crew manager (round 2, D17): the demo roster has none. Created with a random PIN, like the others.
+while True:
+    p = "%04d" % secrets.randbelow(10000)
+    if len(set(p)) > 1 and not S.pin_refusal("u-none", "crewmanager", p):
+        break
+cm = S.create_user("Crew Manager e2e", "crewmanager", p)
+pins[cm["id"]] = p
 owner = row("u-owner")
 actor = {"id": owner[0], "name": owner[1], "role": owner[2]}
 now = int(time.time() * 1000)
@@ -102,6 +109,11 @@ rec("purchases", "pu-e2e-2", {"vendorName": "Jain Motors", "billNo": "B-102", "a
 for i in range(1, 4):
     rec("jobcards", "j-e2e-%d" % i, {"busId": "b-e2e-%02d" % i, "fault": "Brake noise %d" % i, "status": "open",
                                      "enterAt": now - i * 3600000, "priority": "normal"})
+# Two crew for the duty board (round 2, D17): nobody on a bus yet.
+rec("drivers", "c-e2e-1", {"name": "Kailash e2e", "crewRole": "conductor", "status": "active"})
+rec("drivers", "c-e2e-2", {"name": "Mahesh e2e", "crewRole": "driver", "status": "active"})
+# A conversation note: the server sends crew notes to the managers and the office, never to the storekeeper (F1).
+rec("crewnotes", "n-e2e-1", {"crewId": "c-e2e-1", "text": "Spoke to Kailash e2e about the late gate", "at": now})
 res = S.push(recs, actor)
 c = S.db()
 stored = {}
@@ -118,7 +130,7 @@ class Srv(ThreadingHTTPServer):
     daemon_threads = True
 srv = Srv(("127.0.0.1", port), S.Handler)
 print(json.dumps({"ready": True, "port": srv.server_address[1], "pins": pins, "pushed": res.get("applied"), "refused": res.get("refused"),
-                  "jobcards": stored, "near": near}), flush=True)
+                  "jobcards": stored, "near": near, "cm": cm["id"]}), flush=True)
 srv.serve_forever()
 `;
 
@@ -538,6 +550,8 @@ check('A2 a session in use is renewed by the server before it runs out', async (
  * it saves is sent -- and since stage 1 nothing said so, and Today read "Updated just now". The server is made
  * unreachable for this device alone, by refusing its requests at the browser (the network itself stays up). */
 const API = ['*/auth/*', '*/pull?*', '*/push*', '*/health*', '*/roster*'];
+// Whether this phone keeps a PIN for this person (the `creds` map both apps share, by design).
+const KEEPS = (uid) => 'Object.prototype.hasOwnProperty.call(JSON.parse(localStorage.getItem("creds") || "{}"), ' + JSON.stringify(uid) + ')';
 async function serverDown(d, on) {
   if (!on) { d.onPaused = null; await d.send('Fetch.disable'); return; }
   d.onPaused = (p) => { d.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionRefused' }).catch(() => {}); };
@@ -559,12 +573,24 @@ check('A2 a sign-in on the PIN kept on this phone while the server is down says 
   while (!held && Date.now() < caught) await sleep(100);
   assert(held, 'no sync request was caught to hold across the sign-out, so this check would prove nothing');
   await d.eval('Boot.signOut(); true');
+  /* Since round 2 a sign-out the person chose also takes their kept PIN off the phone, as the old app's does, so his
+   * next sign-in needs the server. He signs in again, and only THEN does the held request come back 401: it was sent
+   * on the session before and refuses nobody's session now (v2/sync.js sessionDead). A new sign-in clears a refusal
+   * on its own, so a 401 landing before it would prove nothing. */
+  assert(!(await d.eval(KEEPS('u-store'))), 'the storekeeper\'s PIN is still kept on the phone after a sign-out he chose');
+  await signIn(d, 'store', 'u-store');
+  await signedInAs(d, 'u-store');
   await d.send('Fetch.fulfillRequest', { requestId: held, responseCode: 401,
     responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
     body: Buffer.from('{"error":"unauthorized"}').toString('base64') });
-  await sleep(500);
+  await sleep(1500);
   await d.send('Fetch.disable');
   d.onPaused = null;
+  assert(await d.eval('Sync.info().authed === true && !(' + PIN_PAD + ')'), 'the 401 answering the session before was taken for this one: his new session ended');
+  /* Then his session ends without him choosing to sign out -- here it is gone from the phone, as when its twelve
+   * hours ran out with the app closed -- so the PIN this phone keeps stays. And the server cannot be reached. */
+  await d.eval('localStorage.removeItem("v2Token"); true');
+  await d.reload();
   await serverDown(d, true);
   await signIn(d, 'store', 'u-store');                     // the server cannot be reached: the kept PIN lets them in
   await d.waitFor('/^Today/.test(document.title)', 15000, 'Today, signed in on the kept PIN');
@@ -594,7 +620,10 @@ check('A2 a PIN kept on this phone and changed on the server meanwhile: the PIN 
   await d.goto('/');
   await signIn(d, 'store', 'u-store');                     // online: the server checks the PIN and the phone keeps it
   await d.waitFor('/^Today/.test(document.title) && Sync.info().complete === true', 10000, 'Today with a complete copy');
-  await d.eval('Boot.signOut(); true');
+  // His session ends without him choosing to sign out (it is gone from the phone): the PIN this phone keeps stays.
+  // A sign-out he chose would take it off (round 2), and then there would be no kept PIN to sign in on.
+  await d.eval('localStorage.removeItem("v2Token"); true');
+  await d.reload();
   await serverDown(d, true);
   await signIn(d, 'store', 'u-store');                     // the server cannot be reached: the kept PIN lets them in
   await d.waitFor('/^Today/.test(document.title)', 15000, 'Today, signed in on the kept PIN');
@@ -620,6 +649,112 @@ check('A2 a PIN kept on this phone and changed on the server meanwhile: the PIN 
     if (!there) await sleep(500);
   }
   assert(there, 'what was saved with no session did not reach the server within 15 s of the new PIN');
+});
+
+/* Round 2, the audit session's addition of 24 Nov (at the owner's "you decide what is right"): a sign-out the person
+ * chose takes their kept PIN off this phone, as the old app's own sign-out does. The cost, in the old app's words
+ * too: the next sign-in on this phone needs the server. After it, the phone keeps the PIN again. */
+check('A2 after a sign-out he chose, the storekeeper cannot sign in on this phone with no server, can with it, and the phone then keeps his PIN again', async () => {
+  const d = await device('pinout');
+  await d.goto('/');
+  await signIn(d, 'store', 'u-store');
+  await signedInAs(d, 'u-store');
+  assert(await d.eval(KEEPS('u-store')), 'the phone did not keep the storekeeper\'s PIN at his sign-in with the server');
+  await signOutHere(d);
+  assert(!(await d.eval(KEEPS('u-store'))), 'the storekeeper\'s PIN is still kept on the phone after a sign-out he chose');
+  await serverDown(d, true);
+  await d.eval('document.querySelector(\'[data-act="role"][data-role="store"]\').click()');
+  await d.waitFor('!!document.querySelector(\'[data-act="who"][data-who="u-store"]\')', 8000, 'u-store on the name list');
+  await d.eval('document.querySelector(\'[data-act="who"][data-who="u-store"]\').click()');
+  await typePin(d, PINS['u-store']);
+  await d.waitFor('/keeps no PIN for you/.test(' + APP_TEXT + ')', 20000, 'the pad saying the server cannot be reached and no PIN is kept');
+  assert(await d.eval('!(window.S && S.user)'), 'he was let in with no server and no PIN kept');
+  await serverDown(d, false);
+  await typePin(d, PINS['u-store']);
+  await signedInAs(d, 'u-store');
+  assert(await d.eval(KEEPS('u-store')), 'the phone did not keep his PIN again after his sign-in with the server');
+});
+
+/* The hold: `creds` is the old app's own map, shared on purpose. A sign-out chosen in this app must leave the old app
+ * on the same PC as after its own sign-out -- that person's PIN gone -- and everybody else's way in with no server
+ * untouched. Both PINs are kept by real sign-ins with the server; the old app is the repo's own, at /index.html. */
+check('C1 held: a sign-out chosen in this app takes only that person\'s kept PIN off the PC: with no server the old app then refuses him, as after its own sign-out, and still lets the mechanic in', async () => {
+  const d = await device('holdpin');
+  await d.goto('/');
+  await signIn(d, 'mechanic', 'u-m1');
+  await signedInAs(d, 'u-m1');
+  // The mechanic's session ends without him choosing to sign out (it is gone from the PC): his kept PIN stays.
+  await d.eval('localStorage.removeItem("v2Token"); true');
+  await d.reload();
+  await signIn(d, 'store', 'u-store');
+  await signedInAs(d, 'u-store');
+  const KEPT = 'Object.keys(JSON.parse(localStorage.getItem("creds") || "{}")).sort().join(",")';
+  const before = await d.eval(KEPT);
+  assert(before === 'u-m1,u-store', 'the PC does not keep the two PINs this check starts from: ' + before);
+  await signOutHere(d);
+  const after = await d.eval(KEPT);
+  assert(after === 'u-m1', 'after the storekeeper chose to sign out, the PC keeps: ' + after);
+  await serverDown(d, true);
+  await d.goto('/index.html');
+  await d.waitFor('typeof bootDone !== "undefined" && bootDone === true && typeof attemptLogin === "function"', 90000, 'the old app to start at /index.html');
+  assert(!(await d.eval('document.documentElement.hasAttribute("data-v2")')), '/index.html did not open the old app');
+  // Its own sign-in, as its PIN pad calls it. Its `S` is a script global, not a property of window.
+  const TRY = (uid, role) => '(async function(){ if (typeof S !== "undefined" && S.user) return "already " + S.user.id;'
+    + ' var u = ((S.cache && S.cache.users) || []).find(function(x){ return x.id === ' + JSON.stringify(uid) + '; })'
+    + ' || { id: ' + JSON.stringify(uid) + ', name: ' + JSON.stringify(uid) + ', role: ' + JSON.stringify(role) + ' };'
+    + ' await attemptLogin(u, ' + JSON.stringify(PINS[uid]) + ', function(){});'
+    + ' return (typeof S !== "undefined" && S.user) ? S.user.id : null; })()';
+  const store = await d.eval(TRY('u-store', 'store'));
+  assert(store === null, 'with no server the old app let the storekeeper in after he signed out in this app: ' + store);
+  const mech = await d.eval(TRY('u-m1', 'mechanic'));
+  assert(mech === 'u-m1', 'with no server the old app no longer lets the mechanic in: ' + mech);
+});
+
+/* A deploy reaches a PC file by file: the service worker refreshes each file on its own, so for an open or two this
+ * build's sync.js can run with the live db.js (the audit session's hand check of 24 Nov: such an open recorded the
+ * move without its privacy step, and left a person signed in then with an empty copy that said it was up to date).
+ * Here db.js is served out of step for one open by answering its request with the live build's own file, out of git,
+ * and the page goes round the worker so the answer is what it runs. */
+check('C1 held, a deploy arriving file by file: an open with this build\'s sync.js and the live db.js records no move and no copy and reads nothing, saying to reload; the next whole open moves the PC and the supervisor\'s copy fills from the start', async () => {
+  // The live build's own db.js: from V2E2E_LIVE_DB (a file) when given, else out of git.
+  let live = null;
+  try { live = process.env.V2E2E_LIVE_DB ? fs.readFileSync(process.env.V2E2E_LIVE_DB, 'utf8')
+    : execFileSync('git', ['show', '0965f96:v2/db.js'], { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'] }).toString(); }
+  catch (e) { live = null; }
+  if (!live || /copyContract/.test(live)) throw unmeasurable('the live db.js (0965f96) could not be read: set V2E2E_LIVE_DB or run in the repo');
+  const d = await device('skew');
+  await d.send('Network.setBypassServiceWorker', { bypass: true });
+  d.onPaused = (p) => {
+    if (/\/v2\/db\.js(\?|$)/.test(p.request.url)) {
+      d.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+        responseHeaders: [{ name: 'Content-Type', value: 'application/javascript; charset=utf-8' }],
+        body: Buffer.from(live).toString('base64') }).catch(() => {});
+    } else d.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {});
+  };
+  await d.send('Fetch.enable', { patterns: [{ urlPattern: '*/v2/db.js*', requestStage: 'Request' }] });
+  await d.goto('/');
+  assert(await d.eval('typeof DB.copyContract === "undefined" && typeof Sync.useCopy === "function"'), 'the open did not run this build\'s sync.js with the live db.js');
+  await signIn(d, 'supervisor', 'u-sup');
+  await d.waitFor('!!(window.S && S.user && S.user.id === "u-sup")', 10000, 'the supervisor signed in');
+  await d.waitFor('!!document.querySelector("[data-unread]")', 10000, 'the notice that this device shows nothing');
+  const said = await d.eval(APP_TEXT);
+  assert(/could not tell whose records to open/.test(said) && /reload the page/i.test(said), 'the notice does not say why and to reload: ' + said.slice(0, 300));
+  const during = await d.eval('({ moved: localStorage.getItem("v2CopiesMoved"), copies: localStorage.getItem("v2Copies"),'
+    + ' his: Object.keys(localStorage).filter(function(k){ return /:u-sup$/.test(k); }), cards: S.cache.jobcards === undefined ? null : S.cache.jobcards.length })');
+  assert(!during.moved && !during.copies && !during.his.length && during.cards === null,
+    'an open out of step with db.js recorded something, or read something: ' + JSON.stringify(during));
+  // The rest of this build arrives: the page opens again with every file of it.
+  await d.send('Fetch.disable');
+  d.onPaused = null;
+  const from = d.requests.length;
+  await d.reload();
+  await d.waitFor('typeof DB.copyContract === "number" && !!localStorage.getItem("v2CopiesMoved")', 20000, 'the whole build, and the move');
+  await signedInAs(d, 'u-sup');
+  await d.waitFor('Sync.info().complete === true && Sync.info().status === "synced"', 20000, 'his copy filled');
+  const after = await d.eval('Cache.load(["jobcards"]).then(function(){ return { db: DB.name(), cards: (S.cache.jobcards || []).length, unread: Cache.unread(), copies: localStorage.getItem("v2Copies") }; })');
+  assert(after.cards >= 3 && !after.unread.length && /u-sup/.test(after.copies || ''), 'his copy did not fill: ' + JSON.stringify(after));
+  const fromZero = d.requests.slice(from).some((r) => /\/pull\?since=0(&|$)/.test(r.url.replace(/^.*\/pull/, '/pull')));
+  assert(fromZero, 'his copy was not read from the start');
 });
 
 /* ---- A4 --------------------------------------------------------------------------------------------- */
@@ -818,6 +953,146 @@ const WATCH_WRITES = '(function(){ if (location.pathname === "/index.html") retu
   + ' P.removeItem = function(k){ if (this === window.localStorage) w.push(String(k)); return r.apply(this, arguments); };'
   + ' P.clear = function(){ if (this === window.localStorage) w.push("*clear*"); return c.apply(this, arguments); };'
   + ' window.__writes = w; })();';
+
+/* ---- A3 and D17 (round 2): the next person on the same device ----------------------------------------------------
+ * REPORT.md A3: the device kept ONE copy of the data, rebuilt for whoever signed in, and a store still holding the
+ * previous person's unsent or refused work was SEALED -- "Loading" for ever -- so one refused card on the office PC hid
+ * the job cards from everybody else there. Every change of person also downloaded the whole table again. D17: the crew
+ * manager's seat assignment left a refused bus record behind every time, which is one of the records that sealed it. */
+// Signed in as this person, with a session: not merely the PIN typed (the sign-in's answer can still be on the wire).
+const signedInAs = (d, uid) => d.waitFor('!!(window.S && S.user && S.user.id === ' + JSON.stringify(uid) + ') && Sync.info().authed === true', 10000, uid + ' signed in');
+const signOutHere = async (d) => {
+  await d.eval('Boot.signOut(), true');
+  try { await d.waitFor(roleRow('owner'), 10000, 'the sign-in screen after signing out'); } catch (e) {
+    fail(e.message + ': ' + JSON.stringify(await d.eval('({ text: ' + APP_TEXT + '.slice(0, 300), user: !!(window.S && S.user), users: S.cache && S.cache.users ? S.cache.users.length : null })')));
+  }
+};
+check('A3 section 7 row 2: the owner leaves a refused card on the PC and signs out; the supervisor who signs in next sees his job cards within 3 s; the owner, back, finds his card still waiting for him', async () => {
+  const d = await device('a3row2');
+  await d.goto('/');
+  await signIn(d, 'owner', 'u-owner');
+  await signedInAs(d, 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the owner\'s home figures');
+  await d.waitFor('Sync.info().complete === true', 15000, 'the owner\'s complete copy');
+  // The owner closes j-e2e-1 without photos -- the server refuses that -- and notes something on j-e2e-2, in one go,
+  // through the app's own data layer (the write a close makes).
+  await d.eval('(async function(){ var a = await DB.get("jobcards", "j-e2e-1"); a.status = "done"; a.closedAt = Date.now(); await DB.put("jobcards", a);'
+    + ' var b = await DB.get("jobcards", "j-e2e-2"); b.remark = "waiting for the part"; await DB.put("jobcards", b); return true; })()');
+  await d.waitFor('Sync.info().quarantined === 1 && Sync.info().status === "synced"', 15000, 'the server\'s refusal of the card closed without photos');
+  await signOutHere(d);
+  await signIn(d, 'supervisor', 'u-sup');
+  await d.waitFor('/^Today/.test(document.title) && !!(window.S && S.user && S.user.id === "u-sup")', 8000, 'the supervisor\'s Today');
+  await nav(d, 'jobs', '/^Jobs/');
+  const CARDS = '(function(){ var n = document.querySelectorAll("#screen [data-card]").length; return n >= 3 && Cache.unread().length === 0 ? n : 0; })()';
+  try { await d.waitFor(CARDS, 12000, 'the supervisor\'s job cards on Jobs'); } catch (e) {
+    const why = await d.eval('({ unread: Cache.unread(), rows: document.querySelectorAll("#screen [data-card]").length, text: ' + APP_TEXT + '.slice(0, 200) })');
+    fail(e.message + ', with nothing on this device unread: ' + JSON.stringify(why));
+  }
+  // Measured on the page's own clock, from the sign-in's answer (the last /auth/login this page made) to the cards on
+  // Jobs; the walk from Today to Jobs is inside it.
+  const ms = await d.eval('(function(){ var e = performance.getEntriesByType("resource").filter(function(x){ return /\\/auth\\/login$/.test(x.name); }).pop(); return e ? Math.round(performance.now() - e.responseEnd) : -1; })()');
+  assert(ms >= 0 && ms <= 3000, 'the supervisor\'s cards took ' + ms + ' ms from his sign-in to Jobs (must be within 3000)');
+  assert(await d.eval('!/Loading/.test(' + APP_TEXT + ')'), 'Jobs still says Loading');
+  const j1 = await d.eval('Cache.load(["jobcards"]).then(function(){ return (S.cache.jobcards || []).filter(function(c){ return c.id === "j-e2e-1"; })[0] || null; })');
+  assert(j1 && j1.status === 'open', 'the supervisor sees the owner\'s refused change, not the server\'s card: ' + JSON.stringify(j1));
+  await signOutHere(d);
+  await signIn(d, 'owner', 'u-owner');
+  await signedInAs(d, 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the owner\'s home figures, back');
+  const back = await d.eval('DB.get("jobcards", "j-e2e-1").then(function(c){ var i = Sync.info(); return { status: c && c.status, quarantined: i.quarantined, reasons: i.reasons }; })');
+  assert(back.status === 'done' && back.quarantined === 1 && back.reasons.some((r) => /before and after photos/.test(r)),
+    'the owner\'s refused card is not waiting for him as he left it: ' + JSON.stringify(back));
+});
+
+check('A3 a person coming back to the same device carries on from their own copy: nothing is downloaded again', async () => {
+  const d = await device('a3back');
+  await d.goto('/');
+  await signIn(d, 'owner', 'u-owner');
+  await signedInAs(d, 'u-owner');
+  await d.waitFor('Sync.info().complete === true', 15000, 'the owner\'s complete copy');
+  await signOutHere(d);
+  await signIn(d, 'supervisor', 'u-sup');
+  await signedInAs(d, 'u-sup');
+  await d.waitFor('Sync.info().complete === true && Sync.info().status === "synced"', 15000, 'the supervisor\'s complete copy');
+  await signOutHere(d);
+  const mark = d.requests.length;
+  await signIn(d, 'owner', 'u-owner');
+  await signedInAs(d, 'u-owner');
+  await d.waitFor(FILLED, 8000, 'the owner\'s home figures, back');
+  await sleep(6000);                         // the sign-in's own pull, and a tick or so after it
+  const pulls = d.requests.slice(mark).filter((r) => /\/pull\?/.test(r.url));
+  const whole = pulls.filter((r) => /[?&]since=0(&|$)/.test(r.url) && !/[?&]store=/.test(r.url));
+  assert(pulls.length > 0, 'no pull at all after the owner came back');
+  assert(whole.length === 0, 'the owner\'s copy was downloaded again from the start on his return: ' + whole.map((r) => r.url.replace(/^.*\/pull/, '/pull')).join(' '));
+});
+
+check('D17 the crew manager puts a conductor on a bus: the seat reaches the server and nothing is left refused on the device', async () => {
+  const d = await device('d17');
+  const cm = SEED.cm;
+  assert(cm && PINS[cm], 'the test server has no crew manager');
+  await d.goto('/');
+  await signIn(d, 'crewmanager', cm);
+  await signedInAs(d, cm);
+  await d.waitFor('Sync.info().complete === true', 15000, 'the crew manager\'s complete copy');
+  const ok = await d.eval('Duty.seat("b-e2e-04", "conductor", "c-e2e-1")');
+  assert(ok === true, 'the duty board refused the seat');
+  await d.waitFor('Sync.info().status === "synced" && (Sync.info().pending === 0 || Sync.info().quarantined > 0)', 15000, 'the seat to be sent');
+  await sleep(1500);
+  const i = await d.eval('({ pending: Sync.info().pending, quarantined: Sync.info().quarantined, reasons: Sync.info().reasons })');
+  assert(i.quarantined === 0 && i.pending === 0, 'the server refused part of the crew manager\'s seat, and it stays on the device: ' + JSON.stringify(i));
+  const srv = await serverRecords(await tokenFor(READER));
+  const person = srv['drivers|c-e2e-1'];
+  assert(person && person.data.busId === 'b-e2e-04', 'the conductor is not on the bus on the server: ' + JSON.stringify(person));
+  const line = Object.keys(srv).filter((k) => k.indexOf('dutylog|') === 0).map((k) => srv[k].data).find((r) => r.crewId === 'c-e2e-1');
+  assert(line && line.busId === 'b-e2e-04' && line._by === cm, 'the duty log line is not on the server under the crew manager: ' + JSON.stringify(line));
+});
+
+/* REV-AUTH F1, held through round 2's copy per person: nobody reads another person's copy through the app. A
+ * signed-out page holds the sign-in names and nothing else (also after a reload), and the next person -- a role the
+ * server never sends crew notes to -- has none of the last person's rows, in memory or on any screen of theirs. */
+check('F1 after the owner signs out the page holds only the sign-in names, and the storekeeper who signs in next has none of the owner\'s rows, in memory or on screen', async () => {
+  const d = await device('f1next');
+  await d.goto('/');
+  await signIn(d, 'owner', 'u-owner');
+  await signedInAs(d, 'u-owner');
+  await d.waitFor('Sync.info().complete === true', 15000, 'the owner\'s complete copy');
+  const had = await d.eval('Cache.load(["crewnotes"]).then(function(){ return (S.cache.crewnotes || []).filter(function(n){ return n.id === "n-e2e-1"; }).length; })');
+  assert(had === 1, 'the owner does not hold the crew note this check looks for: ' + had);
+  await signOutHere(d);
+  const ONLY_NAMES = 'Object.keys(S.cache).filter(function(k){ return k !== "users" && k !== "meta"; })';
+  const held = await d.eval(ONLY_NAMES);
+  assert(Array.isArray(held) && held.length === 0, 'the signed-out page holds more than the sign-in names: ' + JSON.stringify(held));
+  await d.goto('/');                          // a reload, nobody signed in
+  await d.waitFor(roleRow('owner'), 10000, 'the sign-in screen after a reload');
+  const held2 = await d.eval(ONLY_NAMES);
+  assert(Array.isArray(held2) && held2.length === 0, 'a page opened while nobody is signed in holds more than the sign-in names: ' + JSON.stringify(held2));
+  await signIn(d, 'store', 'u-store');
+  await signedInAs(d, 'u-store');
+  await d.waitFor('Sync.info().complete === true && Sync.info().status === "synced"', 15000, 'the storekeeper\'s complete copy');
+  // Every store the app knows, read whole into his memory, then looked through for the owner's note.
+  const leak = await d.eval('Cache.load(Object.keys(STORES)).then(function(){ var out = []; Object.keys(S.cache).forEach(function(k){'
+    + ' (Array.isArray(S.cache[k]) ? S.cache[k] : []).forEach(function(r){ if (r && (r.id === "n-e2e-1" || /late gate/.test(JSON.stringify(r)))) out.push(k + "|" + r.id); }); });'
+    + ' return { out: out, stores: Object.keys(S.cache).length }; })');
+  assert(leak && leak.stores > 30 && leak.out.length === 0, 'the owner\'s rows reached the storekeeper\'s memory: ' + JSON.stringify(leak));
+  const screens = await d.eval('Caps.screensFor("store")');
+  assert(Array.isArray(screens) && screens.length, 'the storekeeper holds no screen');
+  const seen = [];
+  for (const id of screens) {
+    const went = await d.eval('Router.go(' + JSON.stringify(id) + ')');
+    if (!went) continue;
+    await sleep(400);
+    if (await d.eval('/late gate/.test(' + APP_TEXT + ')')) seen.push(id);
+  }
+  assert(seen.length === 0, 'the owner\'s crew note is on the storekeeper\'s screen: ' + seen.join(', '));
+});
+
+/* Round 2's small list: every browser asks for /favicon.ico by itself, there was no such file, and each load of the
+ * new app's page logged a 404. */
+check('the browser\'s own /favicon.ico request is answered with the app\'s icon, not a 404', async () => {
+  const r = await api('GET', '/favicon.ico');
+  assert(r.status === 200 && /^image\//.test(String(r.headers['content-type'] || '')),
+    '/favicon.ico answered ' + r.status + ' ' + (r.headers['content-type'] || ''));
+});
 
 check('C1 held: /index.html is still the old app and the icons installed from it still open it; this app\'s page claims neither, and shows its build on the sign-in screen and on Me', async () => {
   const idx = await api('GET', '/index.html');

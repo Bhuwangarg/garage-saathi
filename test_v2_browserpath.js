@@ -241,9 +241,16 @@ function open(o) {
    * them could see. `STORES` is in that same scope, which is how `cache.js`
    * reads db.js's own store table without db.js exporting it. */
   const inCtx = (name) => vm.runInContext(name, ctx);
-  const rows = {};
-  Object.keys(o.rows || {}).forEach((k) => { rows[k] = (o.rows[k] || []).slice(); });
-  const dirty = new Set(Object.keys(rows));
+  /* ONE SET OF STORES PER DATABASE NAME (round 2): every person has a copy of their own (v2/db.js names the
+   * database, v2/sync.js useCopy opens it), so the fake answers for whichever database is open -- `o.rows` are the
+   * rows of the one open when the page loads. */
+  const dbs = {};
+  const startRows = {};
+  Object.keys(o.rows || {}).forEach((k) => { startRows[k] = (o.rows[k] || []).slice(); });
+  let rows = startRows;
+  const dbNow = () => (win.DB && typeof win.DB.name === 'function' ? win.DB.name() : 'garage-saathi-v2');
+  const cur = () => { const n = dbNow(); if (!dbs[n]) dbs[n] = {}; rows = dbs[n]; return rows; };
+  const dirty = new Set(Object.keys(startRows));
   const pruned = [];
   const reads = [];
   let loading = true;             // true while the page's scripts are still running
@@ -257,28 +264,76 @@ function open(o) {
      which is the same trap this file already avoided, two comments below, for
      `STORES`. If the publish is ever removed this throws instead of passing. */
   if (!win.DB) throw new Error('db.js did not publish window.DB — nine screens reach root.DB and every write behind it is a silent no-op on the page');
+  dbs[dbNow()] = startRows;
   /* `STORES` is DELIBERATELY NOT hung on `window`. `cache.js` resolves it as a
    * bare name first and falls back to `root.STORES`, so a copy here would take
    * a branch the real page never takes — and it quietly neutered section 8's
    * unscoped mutant, which thought it had removed the table and had only
    * removed the first of three ways to find it. */
   win.DB.all = function (store) {
+    cur();
     if (loading) readsWhileLoading.push(store);
     reads.push(store);
     if (rows[store] === 'throws') return Promise.reject(new Error('could not read ' + store));
     return Promise.resolve((rows[store] || []).slice());
   };
   win.DB.get = function (store, id) {
+    cur();
     const a = rows[store] || [];
     for (let i = 0; i < a.length; i++) if (a[i].id === id) return Promise.resolve(a[i]);
     return Promise.resolve(null);
   };
   win.DB.put = function (store, row) {
+    cur();
     (rows[store] || (rows[store] = [])).push(row); dirty.add(store); return Promise.resolve(true);
+  };
+  // The copies that are not the open one (v2/db.js): read, added to, cleared, removed -- by name.
+  win.DB.rowsIn = function (name, store) {
+    const d = dbs[name] || {};
+    return Promise.resolve(Array.isArray(d[store]) ? d[store].slice() : []);
+  };
+  win.DB.addMissing = function (store, list) {
+    cur();
+    const have = new Set((Array.isArray(rows[store]) ? rows[store] : []).map((r) => String(r.id)));
+    const add = (list || []).filter((r) => r && !have.has(String(r.id)));
+    if (!Array.isArray(rows[store])) rows[store] = [];
+    add.forEach((r) => rows[store].push(r));
+    if (add.length) dirty.add(store);
+    return Promise.resolve(add.length);
+  };
+  win.DB.keepOnly = function (name, keepStores, keepKeys) {
+    const d = dbs[name] || {};
+    const keep = new Set(keepKeys || []);
+    let n = 0;
+    Object.keys(d).forEach((st) => {
+      if ((keepStores || []).indexOf(st) >= 0 || !Array.isArray(d[st])) return;
+      const before = d[st].length;
+      d[st] = d[st].filter((r) => keep.has(st + '|' + r.id));
+      n += before - d[st].length;
+      if (name === dbNow()) dirty.add(st);
+    });
+    return Promise.resolve(n);
+  };
+  win.DB.putIn = function (name, byStore) {
+    const d = dbs[name] || (dbs[name] = {});
+    Object.keys(byStore || {}).forEach((st) => {
+      const add = byStore[st] || [];
+      const id = (r) => String(r.id != null ? r.id : r.key);
+      const ids = new Set(add.map(id));
+      d[st] = (Array.isArray(d[st]) ? d[st] : []).filter((r) => !ids.has(id(r))).concat(add);
+      if (name === dbNow()) dirty.add(st);
+    });
+    return Promise.resolve(Object.keys(byStore || {}).length);
+  };
+  win.DB.deleteNamed = function (name) {
+    if (!name || name === dbNow()) return Promise.resolve(false);
+    delete dbs[name];
+    return Promise.resolve(true);
   };
   win.DB.dirtySnapshot = function () { return new Set(dirty); };
   win.DB.clearDirty = function (names) { (names || []).forEach((n) => dirty.delete(n)); };
   win.DB.pruneBefore = function (store, cutoff) {
+    cur();
     pruned.push({ store: store, cutoff: cutoff });
     // A store the device cannot read is a store it cannot prune.
     if (rows[store] === 'throws') return Promise.reject(new Error('could not prune ' + store));
@@ -347,7 +402,10 @@ function open(o) {
     listeners: on, adds: () => adds, removes: () => removes,
     reads: reads, readsWhileLoading: readsWhileLoading,
     pruned: pruned, resets: resets, syncStarts: syncStarts,
-    rows: (s) => (rows[s] || []).slice(),
+    // The open copy's rows, and any copy's by its database name.
+    rows: (s) => (cur()[s] || []).slice(),
+    rowsIn: (name, s) => ((dbs[name] || {})[s] || []).slice(),
+    dbs: dbs,
     timers: timers,
     close() { process.removeListener('unhandledRejection', onRejection); },
     // Fire every live timer at or under `ms`, then let microtasks settle.
@@ -840,6 +898,59 @@ test('a store that could not be read is named, and keeps this device incomplete'
   p.close();
 });
 
+/* Round 2, audit A3 option 3: "a store that cannot be read must say so in words, never draw Loading indefinitely".
+ * The frame draws the reason above whatever screen is showing, and nothing at all when every store reads. */
+test('…and the screen says so in words, above it, while it cannot be read; nothing when it reads again', async () => {
+  const p = open({
+    token: 'u-owner',
+    rows: { users: [OWNER], jobcards: 'throws' },
+    ls: { v2ReplicaFor: 'u-owner' },
+    info: { lastRev: 10, tableMax: 10, notStored: 0 },
+  });
+  await p.run(0);
+  await signIn(p, OWNER);
+  await p.win.Cache.load(['jobcards']);
+  assert(p.win.Router.go('jobs'));
+  await p.run(300);
+  const body = p.body();
+  assert(/data-unread="[^"]*jobcards/.test(body), 'nothing says jobcards could not be read: ' + body.slice(0, 200));
+  assert(/could not be read on this device/.test(body) && /reload the page/i.test(body),
+    'the notice does not say what happened and what to do: ' + body.slice(0, 300));
+  p.close();
+  const q = open({ token: 'u-owner', rows: { users: [OWNER], jobcards: [] }, ls: { v2ReplicaFor: 'u-owner' },
+                   info: { lastRev: 10, tableMax: 10, notStored: 0 } });
+  await q.run(0);
+  await signIn(q, OWNER);
+  await q.win.Cache.load(['jobcards']);
+  assert(q.win.Router.go('jobs'));
+  await q.run(300);
+  assert(!/data-unread/.test(q.body()), 'a notice is drawn over a device that reads every store');
+  q.close();
+});
+
+/* Audit D17: "never leave a refusal as a silent badge: say at the moment of saving that it did not go through" --
+ * and say it to the person who saved it, not to whoever signs in next on the same PC. */
+test('a refusal from the server is said when it happens, in the server\'s words, and taken down at sign-out', async () => {
+  const p = open({ token: 'u-owner', rows: { users: [OWNER] }, ls: { v2ReplicaFor: 'u-owner' },
+                   info: { lastRev: 10, tableMax: 10, notStored: 0 } });
+  await p.run(0);
+  await signIn(p, OWNER);
+  const said = [];
+  let closed = 0;
+  p.win.V2.toast = function (text, opts) {
+    said.push({ text: String(text), kind: opts && opts.kind });
+    return { querySelector: () => ({ click: () => { closed++; } }), isConnected: true };
+  };
+  const cb = p.syncStarts[p.syncStarts.length - 1];
+  assert(cb && typeof cb.onRefused === 'function', 'sync was started without onRefused');
+  cb.onRefused(1, ['role may not write this store']);
+  assert(said.length === 1 && /role may not write this store/.test(said[0].text) && said[0].kind === 'warn',
+    'the refusal was not said: ' + JSON.stringify(said));
+  p.win.Boot.signOut();
+  assert.strictEqual(closed, 1, 'the owner\'s refusal is still up for whoever signs in next');
+  p.close();
+});
+
 test('…and a store that really is empty is not named, so the two do not blur', async () => {
   const p = open({
     token: 'u-owner', rows: { users: [OWNER], jobcards: [] },
@@ -897,30 +1008,37 @@ test('the next person on a shared phone does not inherit the last person\'s repl
   /* The owner filled this device: the marker says so and the cursor has moved.
    * Now a conductor signs in, which is the yard case — `NO_DEVICE_PIN` is owner,
    * supervisor and crewmanager, so a conductor's PIN IS cached and the offline
-   * branch signs them in with no server round trip at all. */
+   * branch signs them in with no server round trip at all.
+   *
+   * Round 2 (audit A3): the conductor gets a copy OF HIS OWN, which starts empty
+   * and is filled under his own session -- the owner's copy is neither read nor
+   * emptied, so nothing of the owner's can be lost or sealed by the hand-over. */
   const p = open({
     token: '', rows: OTHERS,
-    ls: { v2ReplicaFor: 'u-owner' },
+    ls: { v2ReplicaFor: 'u-owner', v2LastRev: '900', v2TableMax: '900' },
     info: { lastRev: 900, tableMax: 900, notStored: 0 },
   });
   await p.run(0);
   await signIn(p, CONDUCTOR);
   await p.run(200);
 
+  assert.notStrictEqual(p.win.DB.name(), 'garage-saathi-v2', 'the conductor was put in the owner\'s copy');
   for (const store of ['drivers', 'crewnotes', 'gatechecks', 'jobcards']) {
     assert.deepStrictEqual(p.rows(store), [],
-      store + ' is still on the disk under the next person: REV-AUTH F1');
+      store + ' is in the copy the next person reads: REV-AUTH F1');
     const held = p.win.S.cache[store];
     assert(!held || !held.length,
       store + ' reached the conductor\'s memory: ' + JSON.stringify(held).slice(0, 120));
   }
-  // The roster is KEPT, and that is not an oversight: purging it locks the next
-  // person out, because the role and name picker reads it and askRoster() needs
-  // the network. It carries {id, name, role, updatedAt} and nothing else.
-  assert(p.rows('users').length, 'the login roster was purged: nobody can sign in offline');
-  // And the cursor is rewound, or the dropped stores would be empty for ever.
-  assert(p.resets.length, 'the pull cursor was not rewound after the rebuild');
-  assert.strictEqual(p.ls.getItem('v2ReplicaFor'), 'u-cond', 'the replica still names the last person');
+  // The roster is in HIS copy too, and that is not an oversight: without it the
+  // sign-in screen he leaves behind is empty, because the role and name picker
+  // reads it and askRoster() needs the network. {id, name, role, updatedAt} only.
+  assert(p.rows('users').length, 'the login roster is not in the next person\'s copy: nobody can sign in offline');
+  assert(p.rows('users').every((u) => Object.keys(u).sort().join(',') === 'id,name,role,updatedAt'),
+    'the roster carried more than its three columns: ' + JSON.stringify(p.rows('users')));
+  // And the owner's copy is still his, whole: a hand-over is not a wipe.
+  assert.strictEqual(p.rowsIn('garage-saathi-v2', 'drivers').length, 1, 'the owner\'s copy was emptied by the hand-over');
+  assert.strictEqual(p.ls.getItem('v2ReplicaFor'), 'u-cond', 'the open copy still names the last person');
   p.close();
 });
 
@@ -955,74 +1073,63 @@ test('a device that has never pulled is claimed, not rebuilt: a first sign-in co
   p.close();
 });
 
-test('a replica with no marker and a moved cursor is of unknown provenance, so it is rebuilt once', async () => {
-  /* Every device in the yard on the deploy that lands this has a full replica
-   * and no marker. Treating that as "nothing was ever here" would leak for
-   * exactly one handover, which is the handover that matters. */
+test('a replica with no marker and a moved cursor is of unknown provenance: it is emptied, never handed to anybody', async () => {
+  /* Every device in the yard on the deploy that landed REV-AUTH F1 had a full
+   * replica and no marker. Treating that as "nothing was ever here" would leak
+   * for exactly one handover, which is the handover that matters. With a copy
+   * per person nobody would ever open it again, so the move to per-person copies
+   * empties it (v2/sync.js settleCopies), keeping only the sign-in names. */
   const p = open({
     token: '', rows: OTHERS,
+    ls: { v2LastRev: '900', v2TableMax: '900' },
     info: { lastRev: 900, tableMax: 900, notStored: 0 },
   });
   await p.run(0);
   await signIn(p, CONDUCTOR);
-  assert(p.pruned.length, 'a replica of unknown provenance was claimed rather than rebuilt');
-  assert.deepStrictEqual(p.rows('drivers'), [], 'the unknown replica survived');
+  for (const store of ['drivers', 'crewnotes', 'gatechecks', 'jobcards']) {
+    assert.deepStrictEqual(p.rowsIn('garage-saathi-v2', store), [], 'the unknown replica\'s ' + store + ' survived on the device');
+    assert(!(p.win.S.cache[store] || []).length, store + ' reached the conductor\'s memory');
+  }
+  assert(p.rowsIn('garage-saathi-v2', 'users').length, 'the sign-in names went with it');
   p.close();
 });
 
-test('a store holding unsent work is NOT purged, and is sealed instead of read', async () => {
+test('the last person\'s unsent work is neither purged nor sealed: it stays in their copy, and the next person reads his own', async () => {
+  /* The audit's A3: a store holding the previous person's unsent work used to be
+   * SEALED for the next person -- read as "Loading" for ever -- and a refused
+   * record never stops being unsent. Now that work stays in its author's own
+   * copy, on its author's own list, and the next person's copy is his. */
   const p = open({
     token: '', rows: OTHERS,
-    ls: { v2ReplicaFor: 'u-owner' },
+    ls: { v2ReplicaFor: 'u-owner', v2LastRev: '900', v2TableMax: '900',
+          v2Outbox: JSON.stringify(['gatechecks|g2']), v2OutboxBy: JSON.stringify({ 'gatechecks|g2': 'u-owner' }) },
     info: { lastRev: 900, tableMax: 900, notStored: 0 },
-    pending: { gatechecks: ['g2'] },
   });
   await p.run(0);
   await signIn(p, CONDUCTOR);
   await p.win.Cache.load(['gatechecks', 'drivers']);
-  /* `sync.js`'s push reads the row from the store at push time and drops the
-   * outbox key when the row has gone (`recordForKey` -> `dropKey`), so purging
-   * a store with a pending row throws away the previous person's work in
-   * silence. A supervisor's gate check is worth more than one handover's delay. */
-  assert.strictEqual(p.rows('gatechecks').length, 1, 'unsent work was destroyed by the rebuild');
-  // It fails CLOSED: not read, and not handed over as an empty list either.
-  assert(p.win.Cache.isUnread('gatechecks'), 'a store held for unsent work was not sealed');
-  assert.strictEqual(p.win.S.cache.gatechecks, undefined,
-    'a sealed store was read into the next person\'s memory');
-  assert.strictEqual(p.win.Boot.replica().complete, false,
-    'a sealed store left the replica claiming to be complete');
-  /* The marker is NOT moved on, so the next sign-in tries the rebuild again.
-   * Writing it here would record a partial rebuild as a finished one, and the
-   * sealed store would stay sealed for ever with nothing coming back to it. */
-  assert.strictEqual(p.ls.getItem('v2ReplicaFor'), 'u-owner',
-    'a partial rebuild was recorded as finished');
-  // Everything that COULD be dropped was.
-  assert.deepStrictEqual(p.rows('drivers'), [], 'a droppable store was skipped too');
+  assert.strictEqual(p.win.Cache.isUnread('gatechecks'), false, 'the next person\'s store was sealed for the last person\'s work');
+  assert(Array.isArray(p.win.S.cache.gatechecks) && !p.win.S.cache.gatechecks.length,
+    'the next person does not read his own (empty) gatechecks: ' + JSON.stringify(p.win.S.cache.gatechecks));
+  assert.strictEqual(p.rowsIn('garage-saathi-v2', 'gatechecks').length, 1, 'the last person\'s unsent work was destroyed');
+  assert.deepStrictEqual(JSON.parse(p.ls.getItem('v2Outbox') || '[]'), ['gatechecks|g2'],
+    'the last person\'s unsent work left their own list');
+  assert.strictEqual(p.ls.getItem('v2ReplicaFor'), 'u-cond', 'the hand-over did not finish');
   p.close();
 });
 
 test('a device whose scope cannot be decided reads NOTHING, rather than everything', async () => {
-  /* The fail-OPEN this guards was in the first draft of `cache.js`:
-   * `replicaStores()` returned an empty list when it could not see `db.js`'s
-   * own store table, which reads as "there is nothing to purge" — so the
-   * rebuild recorded itself as finished and the next person read the last
-   * person's rows with every check green. "I do not know whose these rows are"
-   * has exactly one safe answer.
-   *
-   * The mutation takes the table away, which is the only way this state is
-   * reachable: in a browser `STORES` is a top-level const in a loaded script
-   * and is always there. */
-  /* The WHOLE resolution block goes, not its first line: `replicaStores` looks
-   * for the table three ways, and a mutant that removes one of them proves
-   * nothing. */
-  const src = mutate('cache.js',
-    "    let table = null;\n"
-    + "    if (typeof STORES !== 'undefined' && STORES) table = STORES;\n"
-    + "    else if (root && root.STORES) table = root.STORES;\n"
-    + "    else { const d = db(); table = (d && d._STORES) || null; }\n",
-    '    let table = null;\n');
+  /* The fail-OPEN this guards was in the first draft of `cache.js`: a scope it
+   * could not decide read as "there is nothing to do", and the next person read
+   * the last person's rows with every check green. "I do not know whose these
+   * rows are" has exactly one safe answer. Since round 2 the scope is the
+   * person's own copy, opened by v2/sync.js useCopy; take that away and the
+   * device must read nothing at all. */
+  const src = mutate('sync.js',
+    '           useCopy, copies, copyNote,',
+    '           copies, copyNote,');
   const p = open({ src: src, token: '', rows: OTHERS,
-                   ls: { v2ReplicaFor: 'u-owner' },
+                   ls: { v2ReplicaFor: 'u-owner', v2LastRev: '900', v2TableMax: '900' },
                    info: { lastRev: 900, tableMax: 900, notStored: 0 } });
   await p.run(0);
   await signIn(p, CONDUCTOR);
@@ -1040,7 +1147,7 @@ test('a device whose scope cannot be decided reads NOTHING, rather than everythi
   p.close();
 });
 
-test('the stores kept through a rebuild are two, named, and everything else goes', () => {
+test('the stores kept through a clear are two, named, and everything else goes', () => {
   const p = open();
   /* Joined rather than deep-compared: an array built inside the page is a
    * different realm's Array and `deepStrictEqual` fails on the prototype, which
@@ -1808,13 +1915,14 @@ test('MUTANT must fail: the scope check is skipped, so the next person inherits 
 });
 
 test('MUTANT must fail: a sealed store is read anyway', async () => {
-  const src = mutate('cache.js',
-    '      if (sealed(n)) { markUnread(n, _unread[n] || UNKNOWN_SCOPE); continue; }\n', '');
+  // Sealed is what a device that cannot open a copy per person is (see above): useCopy taken away, and the seal too.
+  const src = Object.assign(mutate('cache.js',
+    '      if (sealed(n)) { markUnread(n, _unread[n] || UNKNOWN_SCOPE); continue; }\n', ''),
+    mutate('sync.js', '           useCopy, copies, copyNote,', '           copies, copyNote,'));
   let threw = null;
   const p = open({ src: src, token: '', rows: OTHERS,
-                   ls: { v2ReplicaFor: 'u-owner' },
-                   info: { lastRev: 900, tableMax: 900, notStored: 0 },
-                   pending: { gatechecks: ['g2'] } });
+                   ls: { v2ReplicaFor: 'u-owner', v2LastRev: '900', v2TableMax: '900' },
+                   info: { lastRev: 900, tableMax: 900, notStored: 0 } });
   try {
     await p.run(0);
     await signIn(p, CONDUCTOR);
@@ -1827,20 +1935,107 @@ test('MUTANT must fail: a sealed store is read anyway', async () => {
 });
 
 test('MUTANT must fail: the roster is purged with everything else', async () => {
+  /* The keep-list matters where a first copy of unknown provenance is emptied
+   * (v2/sync.js settleCopies, at the move to a copy per person): the sign-in
+   * names must stay, or the next person faces an empty sign-in screen. */
   const src = mutate('cache.js',
                      "  const KEEP_THROUGH_REBUILD = ['users', 'outboxbase'];",
                      "  const KEEP_THROUGH_REBUILD = ['outboxbase'];");
   let threw = null;
   const p = open({ src: src, token: '', rows: OTHERS,
-                   ls: { v2ReplicaFor: 'u-owner' },
+                   ls: { v2LastRev: '900', v2TableMax: '900' },
                    info: { lastRev: 900, tableMax: 900, notStored: 0 } });
   try {
     await p.run(0);
     await signIn(p, CONDUCTOR);
-    assert(p.rows('users').length, 'the login roster was purged: nobody can sign in offline');
+    assert(p.rowsIn('garage-saathi-v2', 'users').length, 'the login roster was purged: nobody can sign in offline');
   } catch (e) { threw = e; }
   p.close();
   if (!threw) throw new Error('the mutant passed: the roster can be purged');
+});
+
+/* The 30-day rule counts a copy as OPENED at a sign-in or when a session comes back as the app opens (the audit
+ * session's definition): someone who never signs out, and only ever reopens the app, keeps a fresh copy. */
+test('a session that comes back when the app opens counts as the copy being opened, for the 30-day rule', async () => {
+  const longAgo = Date.now() - 40 * 86400000;
+  const p = open({ token: 'u-owner', rows: { users: [OWNER] },
+                   ls: { v2ReplicaFor: 'u-owner',
+                         v2Copies: JSON.stringify({ 'u-owner': { db: 'garage-saathi-v2', ns: '', used: longAgo } }) },
+                   info: { lastRev: 10, tableMax: 10, notStored: 0 } });
+  await p.run(0);
+  await p.win.Boot.enter();                    // no one given: the session on the device comes back
+  await p.run(200);
+  assert.strictEqual(p.win.S.user && p.win.S.user.id, 'u-owner', 'the session did not come back');
+  const used = Number((p.win.Sync.copies()['u-owner'] || {}).used) || 0;
+  assert(used > Date.now() - 60000, 'the copy was not marked opened when the session came back: ' + new Date(used).toISOString());
+  p.close();
+});
+
+/* The other half of what stays on a shared PC after a sign-out (the audit session's addition of 24 Nov, at the owner's
+ * "you decide what is right"): a sign-out the person CHOSE takes their kept PIN off the device, as the old app's own
+ * sign-out does (app.js `logout`, credClear), and nobody else's. A session the server ended is not a sign-out: the
+ * PIN stays, for the quiet re-sign-in and the way back in with no signal. `creds` is the old app's own map, shared on
+ * purpose (v2/login.js CRED_KEY). The PINs here are made up for the run. */
+test('a sign-out the person chose drops their kept PIN and nobody else\'s; a session the server ended keeps it', async () => {
+  const madeUp = () => String(1000 + Math.floor(Math.random() * 9000));
+  const mine = madeUp(), theirs = madeUp();
+  const p = open({ token: 'u-cond', rows: OTHERS,
+                   ls: { v2ReplicaFor: 'u-cond', creds: JSON.stringify({ 'u-cond': mine, 'u-d1': theirs }) },
+                   info: { lastRev: 900, tableMax: 900, notStored: 0 } });
+  await p.run(0);
+  await signIn(p, CONDUCTOR);
+  const kept = () => JSON.parse(p.ls.getItem('creds') || '{}');
+  // A2: the server refuses the session; the app sends him to the PIN pad.
+  const info = p.win.Sync.info;
+  p.win.Sync.info = function () { return Object.assign({}, info(), { refused: true, authed: false }); };
+  p.syncStarts[p.syncStarts.length - 1].onStatus();
+  await p.run(300);
+  p.win.Sync.info = info;
+  assert.strictEqual(p.win.S.user, null, 'the ended session did not end');
+  assert.deepStrictEqual(kept(), { 'u-cond': mine, 'u-d1': theirs }, 'a session the server ended took a kept PIN off the device');
+  // He signs in again, and this time chooses to sign out.
+  await signIn(p, CONDUCTOR);
+  p.win.Boot.signOut();
+  await p.run(300);
+  assert.deepStrictEqual(kept(), { 'u-d1': theirs },
+    'after the conductor chose to sign out the device keeps: ' + JSON.stringify(Object.keys(kept())));
+  p.close();
+});
+
+/* The settled rule (round 2): only a sign-out the person CHOSE can remove their copy, and only for a role on
+ * v2/cache.js REMOVE_ON_SIGN_OUT -- which ships empty, so the role is put on it here. A session that ended by itself
+ * (A2: the server refused it, the PIN pad came up) is not a sign-out: everything stays. */
+test('with the owner\'s role on the list, an ended session removes nothing and a chosen sign-out removes his copy', async () => {
+  const src = mutate('cache.js', '  const REMOVE_ON_SIGN_OUT = [];', "  const REMOVE_ON_SIGN_OUT = ['owner'];");
+  const p = open({ src: src, token: 'u-owner', rows: OTHERS, ls: { v2ReplicaFor: 'u-owner' },
+                   info: { lastRev: 900, tableMax: 900, notStored: 0 } });
+  await p.run(0);
+  await signIn(p, OWNER);
+  const mine = p.win.DB.name();
+  const calls = [];
+  const real = p.win.Cache.signedOut;
+  p.win.Cache.signedOut = function (uid, role) { calls.push([uid, role]); return real.apply(this, arguments); };
+  // A2: the server refuses the session; the app sends him to the PIN pad.
+  const info = p.win.Sync.info;
+  p.win.Sync.info = function () { return Object.assign({}, info(), { refused: true, authed: false }); };
+  p.syncStarts[p.syncStarts.length - 1].onStatus();
+  await p.run(300);
+  p.win.Sync.info = info;
+  assert.strictEqual(p.win.S.user, null, 'the ended session did not end');
+  assert.deepStrictEqual(calls, [], 'an ended session was treated as a sign-out: ' + JSON.stringify(calls));
+  assert(p.win.Sync.copies()['u-owner'], 'an ended session took his copy off the record');
+  assert.strictEqual(p.rowsIn(mine, 'drivers').length, 1, 'an ended session emptied his copy');
+  // He signs in again, and this time chooses to sign out.
+  await signIn(p, OWNER);
+  p.win.Boot.signOut();
+  await p.run(300);
+  assert.deepStrictEqual(calls, [['u-owner', 'owner']], 'the sign-out did not pass who and what role: ' + JSON.stringify(calls));
+  assert(!p.win.Sync.copies()['u-owner'], 'his chosen sign-out kept his copy on the record');
+  assert(!p.dbs[mine], 'his database is still on the device');
+  const names = p.win.DB.name();
+  assert(names !== mine && p.rowsIn(names, 'users').length === OTHERS.users.length,
+    'the sign-in screen has nobody\'s names to show: ' + JSON.stringify(p.rowsIn(names, 'users')));
+  p.close();
 });
 
 /* ===================================================================================================
@@ -2012,8 +2207,8 @@ test('MUTANT must fail: Attention looks only at `undefined` and misses the faile
 test('MUTANT must fail: lastSyncAt is seeded to the epoch again', async () => {
   await mustFailOn('lastSyncAt seeds to 0',
     mutate('sync.js',
-           "  let lastSyncAt = (function () {\n    const raw = ls.getItem('lastSyncAt');\n    if (raw == null || raw === '') return null;\n    const n = parseInt(raw, 10);\n    return isFinite(n) && n > 0 ? n : null;\n  })();",
-           "  let lastSyncAt = parseInt(ls.getItem('lastSyncAt') || '0', 10);"),
+           "    if (raw == null || raw === '') return null;\n    const n = parseInt(raw, 10);\n    return isFinite(n) && n > 0 ? n : null;",
+           "    return parseInt(raw || '0', 10);"),
     { token: 'u-drv', rows: yardRows([DRIVER]), ls: {} },
     async (p) => {
       await p.run(0);

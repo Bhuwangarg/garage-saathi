@@ -172,8 +172,10 @@ const src = fs.readFileSync(path.join(process.argv[2], 'v2', 'sync.js'), 'utf8')
 const OWN = { token: 'v2Token', lastRev: 'v2LastRev', lastRevDeferred: 'v2LastRevDeferred', outbox: 'v2Outbox',
   clockOffset: 'v2ClockOffset', pullSkips: 'v2PullSkips', pullScope: 'v2PullScope',
   syncHeal_pullPaging_v1: 'v2SyncHeal_pullPaging_v1', syncBackfill_compdefvendtrip_v1: 'v2SyncBackfill_compdefvendtrip_v1' };
+// And the copy is the crew manager's own (round 2, audit A3: a copy per person): a cursor of 500 with no owner would
+// be a copy of unknown provenance, which this build hands to nobody.
 function stored(seed) {
-  const out = { v2OwnState: JSON.stringify({ settled: true }) };
+  const out = { v2OwnState: JSON.stringify({ settled: true }), v2ReplicaFor: 'u-cm' };
   Object.keys(seed).forEach((k) => { out[OWN[k] || k] = seed[k]; });
   return out;
 }
