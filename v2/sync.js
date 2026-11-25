@@ -115,7 +115,20 @@ const Sync = (function () {
     syncBackfill_compdefvendtrip_v1: 'v2SyncBackfill_compdefvendtrip_v1',
     syncHeal_pullPaging_v1: 'v2SyncHeal_pullPaging_v1',
   };
-  const own = (k) => (Object.prototype.hasOwnProperty.call(OWN, k) ? OWN[k] : k);
+  /* EACH PERSON'S COPY IS THEIR OWN (audit A3, round 2). The names below describe ONE copy of the data -- what is
+   * waiting to be sent from it, what the server refused, its photos, how far it has read the server -- and every
+   * person who signs in on this device has a copy of their own (v2/db.js names its database), so each of these is
+   * kept once per copy: under the name itself for the device's first copy (and, on a device that held the one
+   * shared copy this app kept until round 2, for that copy's person, so nothing of theirs has to move), and with
+   * `:<their id>` after it for everybody else (`ns`, set by useCopy() below). The session, the server's clock, the
+   * flags, the back-off and the one-time jobs stay the device's: one person signed in at a time, one device. */
+  const PER_COPY = ['outbox', 'outboxBy', 'quarantine', 'photoQueue', 'lastRev', 'lastRevDeferred', 'tableMax',
+                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch'];
+  let ns = '';
+  const own = (k) => {
+    const base = Object.prototype.hasOwnProperty.call(OWN, k) ? OWN[k] : k;
+    return PER_COPY.indexOf(k) >= 0 ? base + ns : base;
+  };
   const ls = {
     getItem: (k) => store.getItem(own(k)),
     setItem: (k, v) => store.setItem(own(k), v),
@@ -180,6 +193,51 @@ const Sync = (function () {
       store.setItem(HANDOVER, JSON.stringify({ at: Date.now(), keys: keys.length, session, reread: rev, settled: false }));
     } catch (e) { /* storage full or unreadable: nothing of the old app's is touched either way; tried again next start */ }
   })();
+
+  /* THE COPIES ON THIS DEVICE (audit A3, round 2): `v2Copies` = { personId: { db, ns, used } } -- the database v2/db.js
+   * opens for them, the suffix their names carry here, and when they last signed in. `v2ReplicaFor` (the name cache.js
+   * has always kept) is the person whose copy is open. A device that has never had a record of copies is read as it
+   * stood before round 2: one copy, under the plain names and the first database, belonging to `v2ReplicaFor` -- and
+   * settleCopies() writes the record down the first time this build starts there. */
+  const COPIES = 'v2Copies';
+  const REPLICA = 'v2ReplicaFor';
+  /* Nobody's copy open (REPLICA empty) after a copy was removed at its person's sign-out: the database holding the
+   * sign-in names it left, which v2/db.js opens at load, and the suffix its names carry. And the databases taken off
+   * the record whose delete has not happened yet -- another tab held one open -- tried again at the next chance. */
+  const ANON = 'v2Anon';
+  const ANON_NS = ':-';
+  const DOOMED = 'v2Doomed';
+  /* IN STEP WITH v2/db.js. A deploy reaches a device file by file (the service worker refreshes each file on its own),
+   * so for an open or two this file can run with an older db.js, which can neither open a person's copy nor empty
+   * one. Then NOTHING per person is done or recorded -- no move, no copy, no copy's cursor -- and the device reads
+   * nothing until the rest arrives (Cache.scopeTo seals it and says to reload). Measured by the audit session on
+   * 24 Nov: before this, such an open recorded the move without its privacy step, and gave a person signed in then
+   * a copy of their own that stayed empty while it said it was up to date. Nor is anybody's copy opened before the
+   * move is recorded: a copy opened first would be taken for the device's own at the move. */
+  const COPY_CONTRACT = 1;
+  const inStep = () => !!DB && DB.copyContract === COPY_CONTRACT;
+  function outOfStep() { return new Error('this app is part-way through an update: its files are from two builds, so it opens nobody\'s copy until the page is reloaded'); }
+  // v2/db.js's first database name, read at call time and spelled out if db.js is not loaded (a node suite of this file).
+  const FIRST_DB = (typeof DB_NAME !== 'undefined' && DB_NAME) || 'garage-saathi-v2';
+  function copiesNow() {
+    try { const c = JSON.parse(store.getItem(COPIES) || 'null'); return c && typeof c === 'object' && !Array.isArray(c) ? c : null; }
+    catch (e) { return null; }
+  }
+  function copyEntry(uid) {
+    if (!uid) return null;
+    const c = copiesNow();
+    if (c && c[uid] && typeof c[uid].db === 'string') return c[uid];
+    // Before the record of copies: the one copy is the person it was fetched for.
+    if (store.getItem(REPLICA) === uid && !(c && Object.keys(c).some((k) => c[k] && c[k].db === FIRST_DB))) {
+      return { db: FIRST_DB, ns: '', used: 0 };
+    }
+    return null;
+  }
+  {
+    const who = store.getItem(REPLICA);
+    const e = copyEntry(who);
+    ns = e && typeof e.ns === 'string' ? e.ns : (!who && store.getItem(ANON) ? ANON_NS : '');
+  }
   // Default sync backend: a device's explicit setting always wins. Otherwise, on
   // a local/LAN host use the local dev server (:8766); on a public host the API is
   // served from the SAME origin as this page, so use that.
@@ -276,11 +334,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * Stored, so a reload carries on from the page it had reached. */
   let reread = null;
   try {
-    const v = JSON.parse(store.getItem(REREAD) || 'null');
+    const v = JSON.parse(store.getItem(REREAD + ns) || 'null');
     if (v && typeof v.rev === 'number' && typeof v.upTo === 'number' && v.upTo > v.rev) reread = v;
   } catch (e) { reread = null; }
   const saveReread = () => {
-    try { if (reread) store.setItem(REREAD, JSON.stringify(reread)); else store.removeItem(REREAD); } catch (e) { /* next tick writes it again */ }
+    try { if (reread) store.setItem(REREAD + ns, JSON.stringify(reread)); else store.removeItem(REREAD + ns); } catch (e) { /* next tick writes it again */ }
   };
   /* How many revisions the SERVER has. Every pull has carried this since paging
    * was added and nothing has ever read it, so the app could not tell the
@@ -308,12 +366,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * `clock(null)` returns null, `figure(null)` is the dash, and the three
    * screens that test `isNum` fall to their own "never" wording. Written back
    * as a number on the first real sync (below), so this is the absence only. */
-  let lastSyncAt = (function () {
+  /* One parse, for the first read and for every switch of copy (loadCopyState): a rule kept in two places is a rule
+   * that drifts. */
+  function readSyncedAt() {
     const raw = ls.getItem('lastSyncAt');
     if (raw == null || raw === '') return null;
     const n = parseInt(raw, 10);
     return isFinite(n) && n > 0 ? n : null;
-  })();
+  }
+  let lastSyncAt = readSyncedAt();
   let outbox = new Set(JSON.parse(ls.getItem('outbox') || '[]'));
   // Who made each pending change. The outbox is device-wide, so changes one
   // person saved offline (or left unsent at logout) used to go out under whoever
@@ -431,6 +492,258 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   const savePhotoQ = () => ls.setItem('photoQueue', JSON.stringify(photoQ));
   const saveQuarantine = () => ls.setItem('quarantine', JSON.stringify(quarantine));
 
+  /* Stores to read again from the start, one at a time, behind the cursor: [{ store, rev }]. A change its author
+   * discarded (discard()) is taken off the device, and the server's copy comes back with this; so do the records the
+   * move to per-person copies took out of a copy (settleCopies). One page a tick, after the tick's own work, like the
+   * re-read. Kept per copy. */
+  const parseJson = (raw, dflt) => { try { const v = JSON.parse(raw || 'null'); return v == null ? dflt : v; } catch (e) { return dflt; } };
+  let refetch = (parseJson(ls.getItem('v2Refetch'), []) || []).filter((j) => j && typeof j.store === 'string' && typeof j.rev === 'number');
+  const saveRefetch = () => { try { if (refetch.length) ls.setItem('v2Refetch', JSON.stringify(refetch)); else ls.removeItem('v2Refetch'); } catch (e) { /* next tick */ } };
+  function addRefetch(storeName) {
+    if (!STORES.includes(storeName) || refetch.some((j) => j.store === storeName && j.rev === 0)) return;
+    refetch = refetch.filter((j) => j.store !== storeName).concat([{ store: storeName, rev: 0 }]);
+    saveRefetch();
+  }
+
+  /* Read every per-copy name again, for the copy `ns` now names: what a switch to another person's copy does to the
+   * engine's memory. (The first read, at load, is the initialisers above.) */
+  function loadCopyState() {
+    lastRev = parseInt(ls.getItem('lastRev') || '0', 10) || 0;
+    lastRevDeferred = parseInt(ls.getItem('lastRevDeferred') || '0', 10) || 0;
+    tableMax = parseInt(ls.getItem('tableMax') || '0', 10) || 0;
+    lastSyncAt = readSyncedAt();
+    const list = parseJson(ls.getItem('outbox'), []);
+    outbox = new Set(Array.isArray(list) ? list : []);
+    outboxBy = parseJson(ls.getItem('outboxBy'), {}) || {};
+    photoQ = parseJson(ls.getItem('photoQueue'), {}) || {};
+    quarantine = parseJson(ls.getItem('quarantine'), {}) || {};
+    staleRounds = parseJson(ls.getItem('staleRounds'), {}) || {};
+    pullSkips = parseJson(ls.getItem('pullSkips'), {}) || {};
+    const rr = parseJson(store.getItem(REREAD + ns), null);
+    reread = rr && typeof rr.rev === 'number' && typeof rr.upTo === 'number' && rr.upTo > rr.rev ? rr : null;
+    refetch = (parseJson(ls.getItem('v2Refetch'), []) || []).filter((j) => j && typeof j.store === 'string' && typeof j.rev === 'number');
+    scratchRev = 0;
+  }
+
+  /* ---------- the copies on this device: one per person (audit A3, round 2) ----------------------------------------
+   *
+   * A sign-in opens the person's OWN copy -- their database, their "to send" list, their refusals, their cursor -- and
+   * nobody else's work is in it, so nobody's unsent or refused work can wipe, seal or block it. A person coming back
+   * carries on from their own cursor. A new person's copy starts empty and is filled under their own session, so
+   * nobody reads rows fetched for somebody else (REV-AUTH F1, which the old one-copy rebuild was protecting). */
+  const writeCopies = (c) => { try { store.setItem(COPIES, JSON.stringify(c)); } catch (e) { /* storage full: tried again at the next switch */ } };
+  // Is the copy whose names carry this suffix holding work: anything waiting, refused, or a photo waiting to go?
+  function holdsWork(sfx) {
+    const n = (k) => (OWN[k] || k) + (sfx || '');
+    const list = parseJson(store.getItem(n('outbox')), []);
+    return (Array.isArray(list) && list.length > 0)
+      || Object.keys(parseJson(store.getItem(n('quarantine')), {}) || {}).length > 0
+      || Object.keys(parseJson(store.getItem(n('photoQueue')), {}) || {}).length > 0;
+  }
+  // Has anything been fetched into the first database? A copy of unknown provenance must not be given to anybody.
+  const firstFetched = () => (parseInt(store.getItem((OWN.lastRev) + '') || '0', 10) || 0) > 0
+    || (parseInt(store.getItem(OWN.tableMax) || '0', 10) || 0) > 0;
+  let copyGen = 0;
+  /* WHICH COPIES A TAB HAS OPEN. Each tick marks the open copy (`v2Live:<database>` = now) and a switch away unmarks
+   * it, so the cap below never removes a copy another tab still has open: removing it would delete the database
+   * under that tab, whose next save would then land in a fresh, empty one. Three minutes covers a background tab,
+   * whose timers the browser slows to once a minute. */
+  const LIVE = 'v2Live:';
+  const LIVE_MS = 3 * 60 * 1000;
+  const BASE_RETIRED = 'v2FirstRetired';
+  function beat() { try { store.setItem(LIVE + (DB.name ? DB.name() : FIRST_DB), String(Date.now())); } catch (e) { /* full: the cap waits */ } }
+  function switchTo(e) {
+    try { store.removeItem(LIVE + (DB.name ? DB.name() : FIRST_DB)); } catch (err) { /* gone */ }
+    if (DB.use) DB.use(e.db);
+    ns = e.ns || '';
+    loadCopyState();
+    rewinds++;                                  // a page asked for the copy before is not this copy's (sameCopy)
+    copyGen++;                                  // nor is an answer to a push made from it (push, flushPhotos)
+    pullAfter = false;
+    beat();
+  }
+  /* Open this person's own copy. Synchronous, so Sync.login() can do it BEFORE the person's session exists -- a pull
+   * or push started for them then reads and writes their copy and nobody else's. Idempotent: Cache.scopeTo() calls it
+   * again at Boot.enter(), which is also the only call on a sign-in on the PIN kept on the device (no server).
+   *   'same'     their copy is the open one
+   *   'opened'   their copy was on the device: back where they left it, nothing to download again
+   *   'claimed'  a device nobody has used (the first database, nothing ever fetched into it, nothing waiting)
+   *   'created'  a new copy of their own, empty: their first sign-in here downloads it */
+  function useCopy(uid) {
+    const who = uid ? String(uid) : '';
+    if (!who) return { action: 'none' };
+    if (!inStep()) throw outOfStep();
+    if (store.getItem(MOVED) == null) throw new Error('this device has not moved to a copy per person yet: it opens nobody\'s copy until the page is reloaded');
+    const cur = store.getItem(REPLICA) || '';
+    const copies = copiesNow() || {};
+    let e = copyEntry(who);
+    let action;
+    if (e && who === cur) {
+      if (DB.name && DB.name() !== e.db) switchTo(e);
+      action = 'same';
+    } else if (e) {
+      action = 'opened';
+    } else {
+      const firstHeld = Object.keys(copies).some((k) => copies[k] && copies[k].db === FIRST_DB)
+        || (!!cur && !copies[cur] && cur !== who);
+      if (!firstHeld && !firstFetched() && !holdsWork('') && !store.getItem(BASE_RETIRED)) { e = { db: FIRST_DB, ns: '' }; action = 'claimed'; }
+      /* A NEW name for every new copy, never one used before: a removal of an older copy that another tab held up is
+       * still waiting to happen, and it must not land on this one. */
+      else { e = { db: FIRST_DB + ':' + who + ':' + Date.now().toString(36), ns: ':' + who }; action = 'created'; }
+    }
+    const fromDb = DB.name ? DB.name() : FIRST_DB;
+    /* Leaving the database of sign-in names a removed copy left (removeCopy): nobody's, and listed to go since it was
+     * made, so once it is no longer the one in use it goes -- after this person's new copy has taken the names from
+     * it (Cache.scopeTo, `fresh`), at the next chance (deleteDoomed). */
+    if (isAnon(fromDb)) {
+      if (store.getItem(ANON) === fromDb) { try { store.removeItem(ANON); } catch (err) { /* gone */ } }
+      forgetNames(ANON_NS);
+    }
+    const next = Object.assign({}, copies);
+    // The copy that was open before the record of copies existed is recorded too, so it is never taken for nobody's.
+    if (cur && cur !== who && !next[cur]) { const was = copyEntry(cur); if (was) next[cur] = Object.assign({}, was, { used: Date.now() - 1 }); }
+    next[who] = Object.assign({}, e, { used: Date.now() });
+    if (action === 'created' || action === 'claimed') next[who].fresh = fromDb;   // Cache.scopeTo seeds its roster
+    writeCopies(next);
+    if (action !== 'same') {
+      try { store.setItem(REPLICA, who); } catch (err) { /* the record of copies says it too */ }
+      switchTo(next[who]);
+    }
+    return { action, db: next[who].db, from: cur && cur !== who ? cur : '' };
+  }
+  function copies() { return clone2(copiesNow() || {}); }
+  const clone2 = (o) => JSON.parse(JSON.stringify(o));
+  // A note on one copy's entry (`null` takes a field away): its roster seeded (`fresh`).
+  function copyNote(uid, patch) {
+    const c = copiesNow();
+    if (!c || !c[uid] || !patch) return false;
+    Object.keys(patch).forEach((k) => { if (patch[k] == null) delete c[uid][k]; else c[uid][k] = patch[k]; });
+    writeCopies(c);
+    return true;
+  }
+  /* Every per-copy name of the copy with this suffix goes: what is left of a copy that is removed from the device. */
+  function forgetNames(sfx) {
+    PER_COPY.forEach((k) => { try { store.removeItem((OWN[k] || k) + sfx); } catch (e) { /* gone */ } });
+    try { store.removeItem(REREAD + sfx); } catch (e) { /* gone */ }
+  }
+  const isAnon = (name) => typeof name === 'string' && name.indexOf(FIRST_DB + ANON_NS + ':') === 0;
+  /* A copy comes off the record, with every name it had here: after this nothing on the device names it, and nobody
+   * is given its name again. Its database is listed to go (doom) and goes at the next chance (deleteDoomed). */
+  function forgetCopy(uid, e) {
+    forgetNames(e.ns || '');
+    const after = copiesNow() || {};
+    if (after[uid] && after[uid].db === e.db) { delete after[uid]; writeCopies(after); }
+    try { store.removeItem(LIVE + e.db); } catch (err) { /* gone */ }
+    if (e.db === FIRST_DB) { try { store.setItem(BASE_RETIRED, String(Date.now())); } catch (err) { /* claimed again: still a new copy's */ } }
+    doom(e.db);
+  }
+  function doom(name) {
+    if (!name) return;
+    const list = parseJson(store.getItem(DOOMED), []);
+    const l = Array.isArray(list) ? list : [];
+    if (l.indexOf(name) < 0) { l.push(name); try { store.setItem(DOOMED, JSON.stringify(l)); } catch (err) { /* full: left on the disk, named by nothing */ } }
+  }
+  /* Every database listed to go, deleted now -- never the open one, one the record of copies names, nor the sign-in
+   * names in use. A delete another tab holds up (or the browser refuses) stays listed and is tried again at the next
+   * chance: the next sign-in. Never waits on that tab: DB.deleteNamed answers false at once when it is held up. */
+  async function deleteDoomed() {
+    const list = parseJson(store.getItem(DOOMED), []);
+    if (!Array.isArray(list) || !list.length || !DB.deleteNamed) return [];
+    const c = copiesNow() || {};
+    const keep = new Set(Object.keys(c).map((u) => c[u] && c[u].db).concat([DB.name ? DB.name() : FIRST_DB, store.getItem(ANON) || '']));
+    const done = [];
+    for (const n of list) {
+      if (keep.has(n)) continue;
+      let ok = false;
+      try { ok = await DB.deleteNamed(n); } catch (err) { ok = false; }
+      if (ok) done.push(n);
+    }
+    const left = (parseJson(store.getItem(DOOMED), []) || []).filter((n) => done.indexOf(n) < 0 && !keepNamed(n));
+    try { if (left.length) store.setItem(DOOMED, JSON.stringify(left)); else store.removeItem(DOOMED); } catch (err) { /* tried again */ }
+    return done;
+  }
+  // A name the record of copies uses again cannot be on the list (names are never reused); this is the belt to that.
+  function keepNamed(n) { const c = copiesNow() || {}; return Object.keys(c).some((u) => c[u] && c[u].db === n); }
+
+  /* THE CAP AND THE AGE: at most `max` copies on the device, and none that has not been opened (a sign-in, or a
+   * session restored) for `maxAgeMs`. The ones opened longest ago go first -- never the open one, never one still
+   * holding unsent work, refused work or a photo waiting to go, whatever the cap or the age (round 2), and never one
+   * another tab still has open. A PC clock gone wrong may make every copy look old: that costs their people one
+   * download each, and no work, which is never judged by the clock. */
+  async function evictCopies(max, maxAgeMs) {
+    const c = copiesNow();
+    if (!c) return [];
+    const cur = store.getItem(REPLICA) || '';
+    const now = Date.now();
+    const free = Object.keys(c).filter((u) => u !== cur && c[u] && !holdsWork(c[u].ns || ''))
+      .sort((a, b) => (Number(c[a].used) || 0) - (Number(c[b].used) || 0));
+    const gone = [];
+    for (const u of free) {
+      const all = copiesNow() || {};
+      const e = all[u];
+      if (!e || holdsWork(e.ns || '')) continue;
+      const old = maxAgeMs > 0 && now - (Number(e.used) || 0) > maxAgeMs;
+      if (Object.keys(all).length <= max && !old) break;            // oldest first: the rest are newer still
+      if (now - (Number(store.getItem(LIVE + e.db)) || 0) < LIVE_MS) continue;   // open in another tab
+      forgetCopy(u, e);
+      gone.push(u);
+    }
+    if (gone.length) await deleteDoomed();
+    return gone;
+  }
+
+  /* A person's copy, removed at a sign-out they chose, when their role is on cache.js's REMOVE_ON_SIGN_OUT -- unless
+   * something of theirs exists only on this device: unsent work, a refused record, a photo waiting to go. Then the
+   * WHOLE copy stays, and the same test runs at their next sign-out. A session that ended by itself (A2) is not a
+   * sign-out and never comes here.
+   *
+   * The sign-in names outlive the copy, in a database that is nobody's (`ANON`), which the sign-in screen reads until
+   * somebody signs in. A save of theirs that was already on its way into the copy lands, and is listed on it, before
+   * the copy is judged (DB.quiet). Never hangs: a delete another tab holds up is listed and tried again. */
+  async function removeCopy(uid) {
+    if (!inStep()) return { action: 'kept', why: 'out of step' };
+    const who = uid ? String(uid) : '';
+    const e = copyEntry(who);
+    if (!e) return { action: 'none' };
+    if (holdsWork(e.ns || '')) return { action: 'kept', why: 'work' };
+    if ((DB.name ? DB.name() : FIRST_DB) === e.db) {
+      const names = FIRST_DB + ANON_NS + ':' + Date.now().toString(36);
+      doom(names);                               // listed to go from the start: it stays only while it is in use
+      if (DB.putIn) await DB.putIn(names, await signInNames(e.db));
+      // Unless somebody signed in meanwhile (their copy is open now, and the names are not needed).
+      if ((DB.name ? DB.name() : FIRST_DB) === e.db && (store.getItem(REPLICA) || '') === who) {
+        // (Any earlier names database was listed to go when it was made; once this one is in use, it goes.)
+        try { store.setItem(ANON, names); } catch (err) { /* full: the copy stays, as below */ }
+        if (store.getItem(ANON) !== names) return { action: 'kept', why: 'storage' };
+        try { store.removeItem(REPLICA); } catch (err) { /* removing never needs room */ }
+        switchTo({ db: names, ns: ANON_NS });
+      }
+    }
+    const settled = DB.quiet ? await DB.quiet(e.db, 5000) : true;
+    if (!settled || holdsWork(e.ns || '')) return { action: 'kept', why: 'work' };
+    // Back already (they signed in again while this ran), or the copy was never left: it is theirs, and open.
+    if ((store.getItem(REPLICA) || '') === who || (DB.name ? DB.name() : FIRST_DB) === e.db) return { action: 'kept', why: 'open' };
+    const still = copiesNow() || {};
+    if (!still[who] || still[who].db !== e.db) return { action: 'none' };
+    forgetCopy(who, e);
+    await deleteDoomed();
+    return { action: 'removed' };
+  }
+  // What the sign-in screen needs, and nothing else: each person's id, name and role, and the garage's own name.
+  async function signInNames(dbName) {
+    const out = { users: [], meta: [] };
+    try {
+      ((DB.rowsIn ? await DB.rowsIn(dbName, 'users') : []) || []).forEach((u) => {
+        if (!u || u.id == null || u._deleted) return;
+        out.users.push({ id: String(u.id), name: u.name == null ? '' : String(u.name), role: u.role == null ? '' : String(u.role), updatedAt: 1 });
+      });
+      ((DB.rowsIn ? await DB.rowsIn(dbName, 'meta') : []) || []).forEach((m) => {
+        if (!m || m.key !== 'garage') return;
+        out.meta.push({ key: 'garage', name: m.name == null ? '' : String(m.name), biz: m.biz == null ? '' : String(m.biz), updatedAt: 1 });
+      });
+    } catch (err) { /* no names: the sign-in screen asks the server for them (v2/login.js askRoster) */ }
+    return out;
+  }
   /* The other half of the hand-over (takeOwnState, at the top), awaited by
    * Boot.start() before anything can be pushed and before a sign-in counts what
    * this device owes (Cache.scopeTo): of what was copied from the shared list,
@@ -489,6 +802,176 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     try { store.setItem(HANDOVER, JSON.stringify(mark)); } catch (e) { /* done again next start, to the same result */ }
     return notMine.length;
   }
+  /* ONCE PER DEVICE: from the one shared copy to a copy per person (audit A3, round 2). Awaited by Boot.start()
+   * after settleOwn() and before anybody is signed in or anything is pushed.
+   *
+   * Until round 2 this app kept ONE copy on a device, for the person in `v2ReplicaFor`, and ONE "to send" list for
+   * everybody who used it, each change marked with its author. The copy stays where it is, as that person's, under
+   * the names it already has -- nothing of theirs moves, and they download nothing again. Everybody else's waiting
+   * and refused work moves to a copy of their own: the records and the bases their changes are measured against are
+   * copied into their database FIRST, then the work goes on their own list, and only then off the shared one -- so a
+   * failure part-way leaves everything where it was, and the next start does it again. The moved records then leave
+   * the first person's copy (they were the other person's changes, which the server does not have) and that copy
+   * reads those stores again behind the cursor, for the server's copies. A change with no author was sent under
+   * whoever signed in; it stays with the first copy's person. */
+  const MOVED = 'v2CopiesMoved';
+  /* Has anybody but `uid` used this app on this device? Any trace counts: their work on the shared list (`movers`), a
+   * session or a signer left for them, the recent names on the sign-in screen (both apps write them at every
+   * sign-in, so this over-counts -- which costs one download, never a leak). NOT the PINs kept on the device: the old
+   * app keeps every crew member's PIN on a manager's PC (app.js keepCrewPins) -- measured, 164 of them on a PC only
+   * the owner had used -- so they say nothing about who has used it. */
+  function someoneElse(uid, movers) {
+    const other = (id) => !!id && String(id) !== String(uid);
+    if (movers && movers.length) return true;
+    if (other(String(store.getItem(OWN.token) || '').split('.')[0])) return true;
+    if (other(store.getItem(OWN.syncActor))) return true;
+    const recent = parseJson(store.getItem('gs-recent'), []);
+    return Array.isArray(recent) && recent.some(other);
+  }
+  async function settleCopies(keepStores) {
+    if (store.getItem(MOVED) != null) return 0;
+    if (!inStep()) return -2;                            // not recorded: done whole at the next start with the right db.js
+    const owner = store.getItem(REPLICA) || '';
+    const n = (k) => (OWN[k] || k);                       // the first copy's names (no suffix)
+    const list = parseJson(store.getItem(n('outbox')), []);
+    const by = parseJson(store.getItem(n('outboxBy')), {}) || {};
+    const refused = parseJson(store.getItem(n('quarantine')), {}) || {};
+    const photos = parseJson(store.getItem(n('photoQueue')), {}) || {};
+    const rounds = parseJson(store.getItem(n('staleRounds')), {}) || {};
+    const keys = [...new Set([].concat(Array.isArray(list) ? list : [], Object.keys(refused)))];
+    const moving = {};
+    keys.forEach((k) => { const a = by[k] || owner; if (a && a !== owner) (moving[a] = moving[a] || []).push(k); });
+    const movers = Object.keys(moving);
+    const c = copiesNow() || {};
+    if (owner && !c[owner] && !Object.keys(c).some((u) => c[u] && c[u].db === FIRST_DB)) c[owner] = { db: FIRST_DB, ns: '', used: Date.now() };
+    try {
+      for (const uid of movers) {
+        const e = c[uid] || { db: FIRST_DB + ':' + uid + ':' + Date.now().toString(36), ns: ':' + uid, used: 0 };
+        // On the record BEFORE its database is made: a move that stops after this never leaves a database that
+        // nothing names. The next start uses the same one again (or the cap removes it, empty).
+        c[uid] = e;
+        writeCopies(c);
+        const theirs = moving[uid];
+        if (DB.copyRows) await DB.copyRows(FIRST_DB, e.db, theirs);
+        // Their own list, added to whatever their copy already holds.
+        const m = (k) => (OWN[k] || k) + (e.ns || '');
+        const ob = new Set(parseJson(store.getItem(m('outbox')), []) || []);
+        const obBy = parseJson(store.getItem(m('outboxBy')), {}) || {};
+        const q = parseJson(store.getItem(m('quarantine')), {}) || {};
+        const pq = parseJson(store.getItem(m('photoQueue')), {}) || {};
+        const sr = parseJson(store.getItem(m('staleRounds')), {}) || {};
+        theirs.forEach((k) => {
+          if ((Array.isArray(list) ? list : []).indexOf(k) >= 0) ob.add(k);
+          obBy[k] = uid;
+          if (refused[k]) q[k] = refused[k];
+          if (rounds[k] !== undefined) sr[k] = rounds[k];
+          Object.keys(photos).forEach((qk) => { if (qk.indexOf(k + '|') === 0) pq[qk] = photos[qk]; });
+        });
+        store.setItem(m('outbox'), JSON.stringify([...ob]));
+        store.setItem(m('outboxBy'), JSON.stringify(obBy));
+        store.setItem(m('quarantine'), JSON.stringify(q));
+        store.setItem(m('photoQueue'), JSON.stringify(pq));
+        store.setItem(m('staleRounds'), JSON.stringify(sr));
+        c[uid] = e;
+        writeCopies(c);
+      }
+    } catch (err) { return -1; }                         // nothing is taken off the shared list: next start, again
+    const moved = [].concat.apply([], movers.map((u) => moving[u]));
+    if (moved.length) {
+      const gone = new Set(moved);
+      const left = (Array.isArray(list) ? list : []).filter((k) => !gone.has(k));
+      const leftBy = {}; Object.keys(by).forEach((k) => { if (!gone.has(k)) leftBy[k] = by[k]; });
+      const leftQ = {}; Object.keys(refused).forEach((k) => { if (!gone.has(k)) leftQ[k] = refused[k]; });
+      const leftP = {}; Object.keys(photos).forEach((qk) => { const k = qk.split('|').slice(0, 2).join('|'); if (!gone.has(k)) leftP[qk] = photos[qk]; });
+      const leftR = {}; Object.keys(rounds).forEach((k) => { if (!gone.has(k)) leftR[k] = rounds[k]; });
+      store.setItem(n('outbox'), JSON.stringify(left));
+      store.setItem(n('outboxBy'), JSON.stringify(leftBy));
+      store.setItem(n('quarantine'), JSON.stringify(leftQ));
+      store.setItem(n('photoQueue'), JSON.stringify(leftP));
+      store.setItem(n('staleRounds'), JSON.stringify(leftR));
+      // Out of the first copy, and read again from the server there.
+      try { if (DB.dropRows) await DB.dropRows(FIRST_DB, moved); } catch (err) { /* left: the next pull decides them */ }
+      const stores = [...new Set(moved.map((k) => k.slice(0, k.indexOf('|'))))];
+      const rf = parseJson(store.getItem(n('v2Refetch')), []) || [];
+      stores.forEach((st) => { if (STORES.includes(st) && !rf.some((j) => j && j.store === st && j.rev === 0)) rf.push({ store: st, rev: 0 }); });
+      store.setItem(n('v2Refetch'), JSON.stringify(rf));
+      if (ns === '') loadCopyState();
+    }
+    /* A first copy with NO owner that something was fetched into is nobody's to give to anybody (REV-AUTH F1: rows
+     * of unknown provenance). The old one-copy rebuild emptied it at the next sign-in; with a copy per person nobody
+     * would ever open it again, so it is emptied here, but for the sign-in names and any unsent work still on its
+     * list, and set back to nothing fetched -- the first person to sign in then has it as on a new device.
+     *
+     * So is a copy WITH an owner that a second person may have filled (the audit session's point of 24 Nov). The
+     * live build's hand-over, held for the marked person's unsent work, still let the next person's sign-in fill the
+     * copy with what the server sends THAT person, and left the mark where it was. Measured on the 100-bus copy: a
+     * mechanic's copy, adopted as it stood, held 114 crew records, about 38,400 GPS events and 62 other people's
+     * check-ins, none of which the server sends a mechanic. So any trace of a second person on the device
+     * (someoneElse) empties it the same way, but for the marked person's own waiting and refused records, and that
+     * person downloads it once. A device only one person has used keeps its copy as it stands. */
+    let orphan = false, mixed = false;
+    if ((!owner || someoneElse(owner, movers)) && firstFetched() && Array.isArray(keepStores) && keepStores.length && DB.keepOnly) {
+      const left = parseJson(store.getItem(n('outbox')), []);
+      const leftQ = parseJson(store.getItem(n('quarantine')), {}) || {};
+      try {
+        await DB.keepOnly(FIRST_DB, keepStores, [...new Set([].concat(Array.isArray(left) ? left : [], Object.keys(leftQ)))]);
+        ['lastRev', 'lastRevDeferred', 'tableMax', 'pullScope', 'readScope', 'pullSkips', 'lastSyncAt', 'v2Refetch']
+          .forEach((k) => { try { store.removeItem(n(k)); } catch (e) { /* gone */ } });
+        try { store.removeItem(REREAD); } catch (e) { /* gone */ }
+        if (ns === '') loadCopyState();
+        if (owner) mixed = true; else orphan = true;
+      } catch (err) { return -1; }                       // left as it was: tried again at the next start
+    }
+    writeCopies(c);
+    store.setItem(MOVED, JSON.stringify({ at: Date.now(), owner, moved: moved.length, to: movers, orphan, mixed }));
+    return moved.length;
+  }
+
+  /* ---------- refused records, one by one (audit A3 option 3) ------------------------------------------------------
+   * Each record the server would not take, on the open copy's list, with the server's own reason. Its author can
+   * send it again (retry), fix it and save it again (markDirty: a new version is tried again), or discard it. */
+  function refused() {
+    return Object.keys(quarantine).map((k) => {
+      const i = k.indexOf('|');
+      const q = quarantine[k] || {};
+      return { key: k, store: i > 0 ? k.slice(0, i) : '', id: i > 0 ? k.slice(i + 1) : k,
+               reason: q.reason || 'refused', status: q.status || 0, at: q.at || 0, by: outboxBy[k] || '' };
+    }).sort((a, b) => (b.at || 0) - (a.at || 0));
+  }
+  // Send this one again: off the refused list, on the "to send" list (an older build took a lone refusal off it).
+  function retry(key) {
+    const k = String(key || '');
+    if (!quarantine[k]) return false;
+    delete quarantine[k];
+    if (staleRounds[k] !== undefined) { delete staleRounds[k]; saveStaleRounds(); }
+    outbox.add(k);
+    if (!outboxBy[k] && actor) outboxBy[k] = actor;
+    saveQuarantine(); saveOutbox();
+    kick();
+    return true;
+  }
+  /* Its author throws the change away: off both lists, its photos with it, and off this device -- and that store is
+   * read again from the start, so the server's copy of the record comes back (or, for a record the server never
+   * had, nothing does). Only on its author's own list; somebody else's work is not theirs to discard. */
+  async function discard(key) {
+    const k = String(key || '');
+    const i = k.indexOf('|');
+    if (i <= 0 || !STORES.includes(k.slice(0, i))) return false;
+    if (!outbox.has(k) && !quarantine[k]) return false;
+    const me = actor || tokenUser();
+    if (outboxBy[k] && me && outboxBy[k] !== me) return false;
+    const gen = copyGen;
+    dropKey(k);
+    delete quarantine[k];
+    Object.keys(photoQ).forEach((qk) => { if (qk.indexOf(k + '|') === 0) delete photoQ[qk]; });
+    saveQuarantine(); saveOutbox(); savePhotoQ();
+    try { if (DB.dropRows && DB.name) await DB.dropRows(DB.name(), [k]); } catch (e) { /* the refetch decides it */ }
+    if (gen !== copyGen) return true;
+    addRefetch(k.slice(0, i));
+    kick();
+    return true;
+  }
+
   /* Listeners hear a CHANGE, not every call. Audit A4: this used to notify on
    * every call, five call sites fire it each tick, and boot.js answered each one
    * by re-mounting the screen -- every four seconds, on a device nobody touched. */
@@ -554,6 +1037,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // Whatever answered must vouch for the account that was asked for. A
       // server that returns some other user (or none) is not signing us in.
       if (!j || !j.token || !j.user || j.user.id !== userId) return { rejected: true, known: true, reason: 'mismatch' };
+      /* THEIR OWN COPY FIRST (audit A3, round 2), before the session exists: the pull this sign-in starts reads and
+       * writes this person's copy, from this person's cursor, and nobody else's. Out of step with db.js (or before the
+       * move), no copy is opened: the sign-in still stands, and Cache.scopeTo seals the device and says why. */
+      try { useCopy(j.user.id); } catch (err) { /* opened at the next start that can */ }
       token = j.token; ls.setItem('token', token);
       // Staff below manager receive other crew's records with their private
       // fields removed. If a manager now signs in on a device that synced as
@@ -1001,17 +1488,46 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // A record's own key path. Nearly every store is keyed by `id`; `meta` is
   // keyed by `key` and `challans` by the registration.
   const keyField = (store) => (store === 'meta' ? 'key' : store === 'challans' ? 'rc' : 'id');
-  function markDirty(store, id) {
+  /* Always the open copy's list: a local write lands in the copy that was open when it started, or not at all
+   * (v2/db.js fails a write whose copy changed before its transaction began), and nothing can run between a write
+   * landing and this call. */
+  function markDirty(store, id, into) {
     if (!STORES.includes(store)) return;
     // The seed flag records that THIS device has loaded the bundled data. It
     // means nothing anywhere else, and syncing it would tell a fresh phone it
     // had already seeded.
     if (store === 'meta' && id !== 'garage') return;
     const key = store + '|' + id;
+    /* The write landed in a copy that is not the open one any more: it was on its way into it when another person's
+     * copy was opened (v2/db.js says which database it went to). It goes on THAT copy's list, where its row is --
+     * on the open copy's it would be dropped as a row that vanished, and the row would never be sent. */
+    if (into && DB.name && into !== DB.name()) { listOn(into, key); return; }
     outbox.add(key);
     if (actor) outboxBy[key] = actor;
+    /* Saved again after the server refused it: a new version, so it is tried again. This is how a refused record
+     * that its author opens and fixes -- the photos added to a card the server would not close -- goes out (A3). */
+    if (quarantine[key]) { delete quarantine[key]; saveQuarantine(); }
     saveOutbox();
     kick();
+  }
+  function listOn(dbName, key) {
+    const c = copiesNow() || {};
+    const uid = Object.keys(c).find((u) => c[u] && c[u].db === dbName) || '';
+    let sfx = uid ? (c[uid].ns || '') : null;
+    if (sfx === null && dbName === FIRST_DB && !Object.keys(c).some((u) => c[u] && c[u].db === FIRST_DB)) sfx = '';
+    if (sfx === null) sfx = isAnon(dbName) ? ANON_NS : null;
+    // A copy nothing names any more (removed): removeCopy waits for saves on their way in, and the cap takes the copy
+    // opened longest ago, not the one just left.
+    if (sfx === null) return;
+    const n = (k) => (OWN[k] || k) + sfx;
+    try {
+      const list = parseJson(store.getItem(n('outbox')), []);
+      const l = Array.isArray(list) ? list : [];
+      if (l.indexOf(key) < 0) { l.push(key); store.setItem(n('outbox'), JSON.stringify(l)); }
+      if (uid) { const by = parseJson(store.getItem(n('outboxBy')), {}) || {}; by[key] = uid; store.setItem(n('outboxBy'), JSON.stringify(by)); }
+      const q = parseJson(store.getItem(n('quarantine')), {}) || {};
+      if (q[key]) { delete q[key]; store.setItem(n('quarantine'), JSON.stringify(q)); }
+    } catch (err) { /* storage full: the row is in that copy, and this is said nowhere -- as any save that cannot be listed */ }
   }
   function kick() { clearTimeout(kickTimer); kickTimer = setTimeout(tick, 600); }
 
@@ -1038,6 +1554,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   async function tick() {
+    beat();                                   // this tab has this copy open (see LIVE)
     if (busy) return;
     /* Nobody signed in: nothing to ask the server for, and nothing has failed.
      *
@@ -1082,6 +1599,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (!lastRev) { await pull(); await push(); }
       else { await push(); await pull(); }
       if (reread) await rereadStep();
+      if (refetch.length) await refetchStep();
       lastSyncAt = Date.now(); ls.setItem('lastSyncAt', String(lastSyncAt));
       // Clear the STORED copy too, not just this one in memory. It was only
       // cleared in memory, and the next time the app started it read the old
@@ -1173,7 +1691,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    *
    * Returns true if the key is still in play, false if it cannot be resolved here
    * -- and then the caller names it, with a reason and a Retry. */
-  async function reapplyStale(key, r) {
+  async function reapplyStale(key, r, dg) {
     const rounds = staleRounds[key] || 0;
     if (rounds >= STALE_RETRIES) return false;             // budget spent
     staleRounds[key] = rounds + 1; saveStaleRounds();
@@ -1196,13 +1714,18 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     for (const f of fields) merged[f] = local[f];
     merged[keyField(store)] = id;                          // the server's copy decides nothing about the key
     merged.updatedAt = Math.max(Number(srv.updatedAt || 0) + 1, now());
-    await DB.putRaw(store, merged, srv.data);
+    await DB.putRaw(store, merged, srv.data, dg);
     return true;
   }
 
   async function push() {
     await flushPhotos();                       // get offline photos a real URL first
     if (!outbox.size) return;
+    /* The copy this push is made from. An answer that comes back after another person's copy was opened is about
+     * the copy before: applied now it would take keys off the wrong list. It is dropped; the keys are still on their
+     * own copy's list, and the server's identical-copy check makes sending them again from there a no-op. */
+    const gen = copyGen;
+    const dgPush = DB.gen ? DB.gen() : null;
     // Bounded per tick, so a large outbox can never starve pull(). The rest goes
     // out on following ticks; the poller runs every 4s.
     const me = tokenUser();
@@ -1229,6 +1752,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     let bytes = 0;
     for (const key of keys) {
       const rec = await recordForKey(key);
+      if (gen !== copyGen) throw staleCopy();
       if (!rec) { dropKey(key); saveOutbox(); continue; }   // row vanished
       // A copy with private fields removed must never be written back: the
       // server would store the gaps as the record.
@@ -1258,14 +1782,22 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } finally { bound.clear(); }
     } catch (e) { throw e; }                    // offline → retry later, keep keys
 
+    if (gen !== copyGen) throw staleCopy();
     if (res.status === 401) throw sessionDead('push', sent);
     if (res.status === 429) throw await throttled(res, 'push');
     if (res.status >= 500) throw httpError('push', res.status);
 
     let body = {};
     try { body = await res.json(); } catch (e) { body = {}; }
+    if (gen !== copyGen) throw staleCopy();
 
-    if (res.ok && Array.isArray(body.refused)) {
+    /* SAME REFUSAL, ONE FATE (the stage-1 hand-over, round 2). The server answers a refused record pushed ON ITS OWN
+     * with a 403 that carries the same `refused` list a batch's 200 carries (sync_server.py, /push: "older clients
+     * read [it] to decide to quarantine"). This only read the list on a 200, so a lone refusal went down the slow
+     * path below: sent again, refused again, put aside with the 403's generic words instead of the server's reason,
+     * and taken off the list -- while the same refusal inside a batch stayed on it. And a lone STALE record, which
+     * the server answers the same way, was put aside as refused instead of re-applied. Now both are read here. */
+    if ((res.ok || res.status === 403) && Array.isArray(body.refused)) {
       /* The server took what it could and named what it would not — and one of
        * those names is not a refusal at all.
        *
@@ -1283,7 +1815,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         byKey.delete(mapKey);
         if (r.reason === 'stale') {
           // Still in play: the key stays in the outbox and goes out next tick.
-          if (await reapplyStale(key, r)) continue;
+          if (await reapplyStale(key, r, dgPush)) continue;
           // Two rounds and it still will not land, or we cannot say what this
           // device changed. That is the residual contract §4.1 calls **R**, and it
           // is the one case a person is told about — with a reason and a Retry
@@ -1302,8 +1834,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // never has it. The server says WHY — pass it on.
       if (refusals.length && cbRefused) cbRefused(refusals.length, refusals);
       // Now the comment is true: what is left really did land. A staleness drop
-      // used to be cleared here too, with the screen reporting it sent.
-      for (const key of byKey.values()) dropKey(key);
+      // used to be cleared here too, with the screen reporting it sent. (A 403
+      // applied nothing at all, so on one nothing leaves the list here.)
+      if (res.ok) for (const key of byKey.values()) dropKey(key);
       saveOutbox();
       return;
     }
@@ -1365,16 +1898,19 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   async function flushPhotos() {
     const keys = Object.keys(photoQ);
     if (!keys.length || !token) return;
+    const gen = copyGen;                         // the copy these photos belong to (see push)
     for (const qk of keys) {
       const parts = qk.split('|');
       const store = parts[0], id = parts[1], field = parts.slice(2).join('|');
       const dataUrl = photoQ[qk];
       if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) { delete photoQ[qk]; savePhotoQ(); continue; }
       const url = await uploadPhoto(dataUrl);
+      if (gen !== copyGen) return;               // another person's copy is open now: theirs stays queued on theirs
       if (!url) return;                          // still offline → try again later
       // Patch the record: swap the inline data URL for the hosted URL. Supports a
       // plain string field or a photos[] array containing the data URL.
       const rec = (DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id));
+      if (gen !== copyGen) return;
       if (rec) {
         if (Array.isArray(rec[field])) {
           rec[field] = rec[field].map((p) => (p === dataUrl ? url : p));
@@ -1430,8 +1966,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * wasteful -- it is the only way to learn WHICH row failed, and a record written
    * by another tab between the batch and this retry should win on its own merits
    * rather than be overwritten by a decision taken before it existed. */
-  async function applyEachInTurn(rows, touched, onStored, onFailed, onMerge, onConflict) {
+  async function applyEachInTurn(rows, touched, onStored, onFailed, onMerge, onConflict, dg) {
+    const g0 = copyGen;
     for (const r of rows) {
+      if (g0 !== copyGen) throw staleCopy();      // another person's copy was opened: not this one's to write
       const key = r.store + '|' + r.id;
       let local = null;
       try {
@@ -1449,20 +1987,22 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
        * only ever taken when something has already gone wrong. And the base is the
        * server's copy either way, because that is what the next push is measured
        * against; the winner still carries a change the server has not got. */
-      try { await DB.putRaw(r.store, d.winners[0].data, r.data); onStored(r); }
-      catch (e) { onFailed(r, e); }
+      try { await DB.putRaw(r.store, d.winners[0].data, r.data, dg); onStored(r); }
+      catch (e) { if (g0 !== copyGen) throw staleCopy(); onFailed(r, e); }
     }
   }
 
   async function pullPage(opts) {
     setStatus('syncing');
-    const only = (opts && opts.only) || null;
+    // A page of one store read again (refetchStep): that store only, on the job's own cursor.
+    const refetchJob = (opts && opts.refetch) || null;
+    const only = (opts && opts.only) || (refetchJob ? [refetchJob.store] : null);
     const defer = (opts && opts.defer) || null;
     const scratch = !!(opts && opts.scratch);
     // A page of the re-read (rereadStep): its own cursor, every store, and the
     // job it is for -- a rewind that ends the re-read meanwhile must not have
     // this page write its cursor back.
-    const job = (opts && opts.reread) ? reread : null;
+    const job = (opts && opts.reread) ? reread : refetchJob;
     if (opts && opts.reread && !job) return false;
     const since = scratch ? scratchRev : job ? job.rev : only ? lastRevDeferred : lastRev;
     const filter = only ? '&store=' + encodeURIComponent(only.join(','))
@@ -1476,7 +2016,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const bound = boundRequest(PULL_TIMEOUT_MS);
     let j;
     try {
-      const res = await fetch(baseUrl() + '/pull?since=' + since + '&deviceId=' + encodeURIComponent(deviceId) + filter,
+      // `renew=1`: this app reads a fresh session off the answer (below); the server renews only for a pull that asks.
+      const res = await fetch(baseUrl() + '/pull?since=' + since + '&deviceId=' + encodeURIComponent(deviceId) + filter + '&renew=1',
         { headers: authHeaders(), signal: bound.signal });
       if (res.status === 401) throw sessionDead('pull', sent);
       if (res.status === 429) throw await throttled(res, 'pull');
@@ -1495,6 +2036,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * "could not be rebuilt" -- and a page fetched for one person could be written
      * after another had signed in (test_v2_pull_scope.js). */
     if (!sameCopy(sent, rewound)) throw staleCopy();
+    /* And it stays that copy's while it is written: a sign-in that opens another person's copy part-way through this
+     * page stops it (the rest is fetched again for whoever's copy it is), and every write below carries the copy it
+     * was meant for, so one that starts after the switch fails rather than landing in the other person's copy. */
+    const g0 = copyGen;
+    const dg = DB.gen ? DB.gen() : null;
     /* A fresh session, sent when the server judged this one close to its end.
      * Audit A2: a session lasted twelve hours with no renewal at all, so it died
      * under everybody who used the app across a working day. Taken only when it
@@ -1583,6 +2129,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
     const grouped = PullApply.byStore(usable);
     for (const store of Object.keys(grouped)) {
+      if (g0 !== copyGen) throw staleCopy();
       const rows = grouped[store];
       /* What this device has pending on these records, read ONCE for the store.
        *
@@ -1609,7 +2156,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // so one unreadable store cannot cost the rest of the page.
         locals = null;
       }
-      if (!locals) { await applyEachInTurn(rows, touched, noteStored, noteFailure, noteMerge, noteConflict); continue; }
+      if (!locals) { await applyEachInTurn(rows, touched, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
 
       const d = PullApply.decidePage(rows, locals,
         { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched });
@@ -1617,17 +2164,18 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
       try {
-        await DB.bulkPutRaw(store, d.winners.map((r) => r.data));
+        await DB.bulkPutRaw(store, d.winners.map((r) => r.data), dg);
         /* bulkPutRaw takes each row it wrote as that row's new base, which is right
          * for an ordinary pull and wrong for a pending key: the row just written
          * carries this device's change back on top, and a base taken from it would
          * make DB.touched() report nothing and the next stale refusal unresolvable.
          * The server's own copy is the base. */
         for (const r of rows) {
-          if (outbox.has(r.store + '|' + r.id) && DB.rebase) await DB.rebase(store, r.id, r.data);
+          if (outbox.has(r.store + '|' + r.id) && DB.rebase) await DB.rebase(store, r.id, r.data, dg);
         }
         d.winners.forEach(noteStored);
       } catch (e) {
+        if (g0 !== copyGen) throw staleCopy();
         // One bad row aborts the whole transaction, so NOTHING in this store
         // landed. Redo it a record at a time to find which row it was and to hold
         // the cursor at exactly that rev rather than at the whole page's.
@@ -1637,16 +2185,20 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const origin = {};
         for (const r of rows) origin[r.store + '|' + r.id] = r;
         const again = d.winners.map((w) => origin[w.store + '|' + w.id] || w);
-        await applyEachInTurn(again, touched, noteStored, noteFailure, noteMerge, noteConflict);
+        await applyEachInTurn(again, touched, noteStored, noteFailure, noteMerge, noteConflict, dg);
       }
     }
+    if (g0 !== copyGen) throw staleCopy();
     const before = since;
     if (typeof j.maxRev === 'number') {
       // Never past a record this device still owes itself.
       const next = holdRev ? Math.min(j.maxRev, holdRev - 1) : j.maxRev;
       if (next > since) {
         if (scratch) { scratchRev = next; }        // in memory only; never stored
-        else if (job) { if (reread === job) { job.rev = next; saveReread(); } }
+        else if (job) {
+          if (reread === job) { job.rev = next; saveReread(); }
+          else if (refetch.indexOf(job) >= 0) { job.rev = next; saveRefetch(); }
+        }
         else if (only) {
           lastRevDeferred = next; ls.setItem('lastRevDeferred', String(lastRevDeferred));
         } else {
@@ -1717,6 +2269,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (reread === job && (!more || job.rev >= job.upTo)) { reread = null; saveReread(); }
   }
 
+  /* One page of the first store waiting to be read again (refetch, above), after the tick's own work. A rewind of the
+   * whole cursor fetches it anyway, and the job ends with the store's last page. */
+  async function refetchStep() {
+    const job = refetch[0];
+    if (!job) return;
+    const more = await pullPage({ refetch: job });
+    if (refetch[0] === job && !more) { refetch.shift(); saveRefetch(); }
+  }
+
   // One-time backfill for stores that were added to STORES after records already
   // existed locally (they never went through markDirty, so they're absent from the
   // outbox and stranded on this device). Enumerate the newly-synced stores and
@@ -1778,6 +2339,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     ls.removeItem('tableMax'); tableMax = 0;
     // Everything is fetched again from the start: a re-read has nothing left to do.
     if (reread) { reread = null; saveReread(); }
+    if (refetch.length) { refetch = []; saveRefetch(); }
     // A tick already on the wire was asked for before the rewind, and its page is
     // dropped when it lands (sameCopy): the refetch follows it at once rather than
     // at the next four-second tick.
@@ -1851,7 +2413,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     return [...outbox].filter((k) => k.indexOf(pre) === 0).map((k) => k.slice(pre.length));
   }
   // Drain the quarantine so retried/fixed records get another chance.
-  function clearQuarantine() { quarantine = {}; saveQuarantine(); kick(); }
+  function clearQuarantine() {
+    Object.keys(quarantine).forEach((k) => { outbox.add(k); if (!outboxBy[k] && actor) outboxBy[k] = actor; });
+    quarantine = {}; saveQuarantine(); saveOutbox(); kick();
+  }
 
   // Web-push: register this device's subscription, and fire a server test alert.
   async function subscribePush(subscription, role) {
@@ -1872,6 +2437,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
   return { start, tick, kick, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, remove, clearQuarantine, settleOwn,
+           // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
+           // sign-out clean-up, and the refused records one by one.
+           useCopy, copies, copyNote, settleCopies, evictCopies, removeCopy, deleteDoomed, refused, retry, discard,
            subscribePush, pushTest, flagOn, flagList,
            get status() { return status; } };
 })();

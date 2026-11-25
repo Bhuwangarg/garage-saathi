@@ -1180,12 +1180,27 @@
         // no `by`: the server stamps it from the token (04 §4.4).
       });
 
-      var nextBus = {};
-      Object.keys(bus).forEach(function (k) { nextBus[k] = bus[k]; });
-      if (key === 'con') nextBus.conductor = person.name || '';
-      else if (key === 'd1') nextBus.driverCrew = person.name || '';
-      // d2: no field on `buses` exists for the relief seat and none is invented.
-      await D.put('buses', nextBus);
+      /* AUDIT D17: only a role the server lets write a bus writes the bus. The
+       * server lets the owner and the supervisor write `buses` and nobody else
+       * (sync_server.py WRITE_ROLES["buses"]; `writeBusOdometer` is the app's
+       * mirror of it, held to the server's by test_v2_duty.js). The crew
+       * manager's bus write came back refused EVERY time, stayed on his device as
+       * a refused record -- "Me (1)", nothing said -- and on a shared PC that
+       * record sealed the next person's lists (A3). Nothing in this app reads
+       * these two fields (the board reads seats from the duty log, seatIndex);
+       * they are v1's, which the owner and the supervisor keep current. A role
+       * that cannot be read (no signed-in person in hand) writes as before. */
+      var S3 = (typeof S !== 'undefined' && S) || root.S || {};
+      var who = S3.user && S3.user.role ? String(S3.user.role) : '';
+      var C = caps();
+      if (!who || !C || typeof C.can !== 'function' || C.can(who, 'writeBusOdometer')) {
+        var nextBus = {};
+        Object.keys(bus).forEach(function (k) { nextBus[k] = bus[k]; });
+        if (key === 'con') nextBus.conductor = person.name || '';
+        else if (key === 'd1') nextBus.driverCrew = person.name || '';
+        // d2: no field on `buses` exists for the relief seat and none is invented.
+        await D.put('buses', nextBus);
+      }
       return true;
     } catch (e) {
       if (root.V2 && typeof root.V2.toast === 'function') {

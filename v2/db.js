@@ -20,6 +20,28 @@
  * The cost is that v2 starts empty and does a full first sync. That is correct:
  * a separate app has a separate database, and sharing one was never a feature. */
 const DB_NAME = 'garage-saathi-v2';
+/* ONE DATABASE PER PERSON (audit A3, round 2). The name above is the first one on a device -- and, on a device that
+ * held the one shared copy this app kept until round 2, it stays that copy's person's -- and every other person who
+ * signs in on the device gets `DB_NAME + ':' + their id`. Which person's copy is open is v2/sync.js's to decide
+ * (useCopy, from its record of the copies on this device, `v2Copies`); this file only opens the name it is given.
+ * The name is read here at load, from the same two names sync.js keeps, so the very first read of a page -- the old
+ * app's one-time hand-over, the sign-in screen's roster -- reads the copy that was open when the page was last used. */
+let _dbName = (function () {
+  try {
+    const ls = (typeof localStorage !== 'undefined' && localStorage) || (typeof window !== 'undefined' && window.localStorage) || null;
+    if (!ls) return DB_NAME;
+    const who = ls.getItem('v2ReplicaFor');
+    const copies = JSON.parse(ls.getItem('v2Copies') || 'null');
+    const e = who && copies && copies[who];
+    if (e && typeof e.db === 'string' && e.db) return e.db;
+    /* Nobody's copy is open: the last person's was removed at their sign-out (v2/sync.js removeCopy), and the sign-in
+     * screen reads the names it left behind, in a database that is nobody's. */
+    const anon = who ? null : ls.getItem('v2Anon');
+    return anon && anon.indexOf(DB_NAME + ':-:') === 0 ? anon : DB_NAME;
+  } catch (e) { return DB_NAME; }
+})();
+/* Bumped by every switch, so an open() that was started for the copy before is not taken as the copy now. */
+let _dbGen = 0;
 /* 29, not 1, although the database is v2's own and starts empty.
  *
  * The rename above already shipped into this tree at 28, so a machine that has
@@ -121,15 +143,45 @@ let _db = null;
  * `onversionchange` is the other half and the one that actually fixes it: the
  * OLD tab is told another connection wants to upgrade, and closes so it can.
  * That tab's next write reopens at the new version on its own. */
+/* The database this tab had open was DELETED by another tab (the cap on copies, v2/sync.js evictCopies). It is never
+ * opened again from here: opening it would make a new, empty one under the same name, which this tab's memory -- its
+ * cursor, its list of what is waiting -- would go on describing, and a save made there would belong to nobody. Every
+ * later read and write fails instead, and says so; a reload starts from what the device really holds. */
+let _gone = null;
+function goneError() { return new Error('this copy was removed from this device in another tab: reload the page'); }
 function openDB() {
   if (_db) return Promise.resolve(_db);
+  if (_gone !== null && _gone === _dbName) return Promise.reject(goneError());
+  const gen = _dbGen;
+  const name = _dbName;
+  return openNamed(name).then((db) => {
+    /* The copy was switched while this was opening: this connection is to the copy BEFORE, and a read or write
+     * through it would land in the wrong person's database. Closed, and the copy now is opened instead. */
+    if (gen !== _dbGen) { try { db.close(); } catch (e) { /* closing */ } return openDB(); }
+    if (_db) { try { db.close(); } catch (e) { /* a second open raced this one */ } return _db; }
+    _db = db;
+    // Let a future upgrade through instead of blocking it from this tab -- and a delete, which is never followed.
+    db.onversionchange = (e) => {
+      try { db.close(); } catch (err) { /* already closing */ }
+      if (_db === db) _db = null;         // next call reopens at the new version
+      if (e && e.newVersion === null) _gone = name;
+    };
+    return db;
+  });
+}
+
+/* A connection to the database of this name, created at this app's version and with every store if it is new. The
+ * open copy's connection is openDB()'s; this is also how a copy that is NOT open is reached (another person's, for
+ * the move to per-person copies and the clean-up of a copy at sign-out), on a connection of its own, closed after. */
+function openNamed(name) {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const req = indexedDB.open(name, DB_VERSION);
+    let done = false;
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
-      for (const [name, keyPath] of Object.entries(STORES)) {
-        if (!db.objectStoreNames.contains(name)) {
-          db.createObjectStore(name, { keyPath });
+      for (const [store, keyPath] of Object.entries(STORES)) {
+        if (!db.objectStoreNames.contains(store)) {
+          db.createObjectStore(store, { keyPath });
         }
       }
     };
@@ -139,24 +191,58 @@ function openDB() {
     req.onblocked = () => {
       console.warn('IndexedDB upgrade blocked — another tab has Garage Saathi open. Close it.');
       setTimeout(() => {
-        if (!_db) reject(new Error('database upgrade blocked by another tab'));
+        if (!done) reject(new Error('database upgrade blocked by another tab'));
       }, 3000);
     };
-    req.onsuccess = () => {
-      _db = req.result;
-      // Let a future upgrade through instead of blocking it from this tab.
-      _db.onversionchange = () => {
-        try { _db.close(); } catch (e) { /* already closing */ }
-        _db = null;                       // next call reopens at the new version
-      };
-      resolve(_db);
-    };
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { done = true; resolve(req.result); };
+    req.onerror = () => { done = true; reject(req.error); };
   });
 }
 
-function tx(store, mode = 'readonly') {
-  return openDB().then((db) => db.transaction(store, mode).objectStore(store));
+/* Run fn(db) on a connection to the database of this name, and close it after -- unless it is the open copy, whose
+ * connection is openDB()'s and stays open. */
+async function withNamed(name, fn) {
+  if (name === _dbName) return fn(await openDB());
+  const db = await openNamed(name);
+  try { return await fn(db); } finally { try { db.close(); } catch (e) { /* closing */ } }
+}
+
+// One readwrite transaction over `names`, resolved when it commits.
+function txDone(db, names, mode, issue) {
+  return new Promise((res, rej) => {
+    const t = db.transaction(names, mode || 'readwrite');
+    let out;
+    t.oncomplete = () => res(out);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error || new Error('transaction aborted'));
+    out = issue(t);
+  });
+}
+
+/* `gen`, on a WRITE: the copy the write started on (v2/sync.js useCopy switches copies at a sign-in). If another
+ * person's copy was opened since, the write fails here, before it can land: in the wrong copy it would sit unlisted,
+ * listed on the other person's (DB.put tells sync which copy it went to), or neither. A save that fails says so. */
+function copyMoved() { return new Error('another person\'s copy was opened while this was being saved: not saved'); }
+/* LOCAL WRITES UNDER WAY, by the database each goes to. A save that has passed the check above is on its way into
+ * that copy and will land there, whatever is opened meanwhile -- so it is listed on THAT copy's "to send" list
+ * (DB.onChange is told the database), and a copy is not judged at its person's sign-out (v2/sync.js removeCopy)
+ * until every save on its way into it has landed and been listed: one still in flight would otherwise go with it. */
+const _inflight = {};
+const _quietWait = {};
+function _begin(name) { _inflight[name] = (_inflight[name] || 0) + 1; }
+function _end(name) {
+  _inflight[name] = Math.max(0, (_inflight[name] || 0) - 1);
+  if (_inflight[name]) return;
+  delete _inflight[name];
+  const w = _quietWait[name] || [];
+  delete _quietWait[name];
+  w.forEach((r) => r(true));
+}
+function tx(store, mode = 'readonly', gen) {
+  return openDB().then((db) => {
+    if (gen != null && gen !== _dbGen) throw copyMoved();
+    return db.transaction(store, mode).objectStore(store);
+  });
 }
 
 /* Which object stores have been written since load() last read them.
@@ -247,16 +333,45 @@ const DB = {
       r.onerror = () => rej(r.error);
     });
   },
+  /* Which person's copy is open, and the switch to another one (v2/sync.js useCopy is the only caller). The open
+   * connection is closed -- a transaction already running on it finishes where it started -- and every store is
+   * dirty, because every store's rows are now different ones. */
+  name() { return _dbName; },
+  /* THE COPY CONTRACT this file keeps with v2/sync.js: a copy per person -- use, name, gen, rowsIn, copyRows,
+   * dropRows, keepOnly, addMissing, putIn, quiet, deleteNamed, and onChange told where each save landed. sync.js takes
+   * no per-person step unless this says exactly what it expects: a deploy reaches a device file by file, and an
+   * older db.js cannot do its part. Bumped whenever that contract changes. */
+  copyContract: 1,
+  // Which switch the open copy is at: a write handed it (putRaw/bulkPutRaw/rebase's last argument) fails once it moves.
+  gen() { return _dbGen; },
+  use(name) {
+    const n = String(name || DB_NAME);
+    if (n === _dbName) return false;
+    _dbGen++;
+    const was = _db;
+    _db = null;
+    _dbName = n;
+    if (was) { try { was.close(); } catch (e) { /* closing */ } }
+    Object.keys(STORES).forEach(_markDirty);
+    return true;
+  },
   // Local write: stamps updatedAt and notifies the sync engine (outbox).
   async put(store, obj) {
     obj.updatedAt = Date.now();
-    await this._write(store, obj);
-    // By the store's OWN key path. This said obj.id, which is right for nearly
-    // every store and silently wrong for the two that are not keyed that way:
-    // a `meta` row (keyed by `key`) reported an id of undefined, so the garage
-    // settings could never enter the outbox even once the store was synced.
-    if (typeof DB.onChange === 'function') DB.onChange(store, obj[STORES[store] || 'id']);
-    return obj;
+    /* The copy the write goes to is the one open now: if another person's copy is opened before the write reaches the
+     * database, the write fails instead (tx), so it can never land in one copy and be listed on another's. */
+    const gen = _dbGen;
+    const into = _dbName;
+    _begin(into);
+    try {
+      await this._write(store, obj, false, undefined, gen);
+      // By the store's OWN key path. This said obj.id, which is right for nearly
+      // every store and silently wrong for the two that are not keyed that way:
+      // a `meta` row (keyed by `key`) reported an id of undefined, so the garage
+      // settings could never enter the outbox even once the store was synced.
+      if (typeof DB.onChange === 'function') DB.onChange(store, obj[STORES[store] || 'id'], into);
+      return obj;
+    } finally { _end(into); }
   },
   /* Several records across several stores in ONE readwrite transaction.
    *
@@ -284,40 +399,46 @@ const DB = {
     const names = [];
     list.forEach((e) => { if (names.indexOf(e.store) < 0) names.push(e.store); });
     const needsBase = names.some((n) => R_FIELDS[n]);
-    const db = await openDB();
-    const now = Date.now();
-    list.forEach((e) => { e.obj.updatedAt = now; });
-    await new Promise((res, rej) => {
-      const t = db.transaction(needsBase ? names.concat(BASE_STORE) : names, 'readwrite');
-      t.oncomplete = () => res();
-      t.onerror = () => rej(t.error);
-      t.onabort = () => rej(t.error || new Error('putMany aborted'));
-      const writeAll = (prev, held) => {
+    const gen = _dbGen;
+    const into = _dbName;
+    _begin(into);
+    try {
+      const db = await openDB();
+      if (gen !== _dbGen) throw copyMoved();
+      const now = Date.now();
+      list.forEach((e) => { e.obj.updatedAt = now; });
+      await new Promise((res, rej) => {
+        const t = db.transaction(needsBase ? names.concat(BASE_STORE) : names, 'readwrite');
+        t.oncomplete = () => res();
+        t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error || new Error('putMany aborted'));
+        const writeAll = (prev, held) => {
+          list.forEach((e, i) => {
+            const id = e.obj[STORES[e.store]];
+            if (R_FIELDS[e.store] && id != null && !held[i]) {
+              const row = _baseRow(e.store, id, prev[i]);
+              if (row) t.objectStore(BASE_STORE).put(row);
+            }
+            t.objectStore(e.store).put(e.obj);
+          });
+        };
+        const prev = [], held = [];
+        let left = 0;
         list.forEach((e, i) => {
           const id = e.obj[STORES[e.store]];
-          if (R_FIELDS[e.store] && id != null && !held[i]) {
-            const row = _baseRow(e.store, id, prev[i]);
-            if (row) t.objectStore(BASE_STORE).put(row);
-          }
-          t.objectStore(e.store).put(e.obj);
+          if (!R_FIELDS[e.store] || id == null) return;
+          left += 2;
+          const done = () => { if (--left === 0) writeAll(prev, held); };
+          const a = t.objectStore(e.store).get(id);
+          a.onsuccess = () => { prev[i] = a.result; done(); };
+          const b = t.objectStore(BASE_STORE).get(baseKey(e.store, id));
+          b.onsuccess = () => { held[i] = b.result; done(); };
         });
-      };
-      const prev = [], held = [];
-      let left = 0;
-      list.forEach((e, i) => {
-        const id = e.obj[STORES[e.store]];
-        if (!R_FIELDS[e.store] || id == null) return;
-        left += 2;
-        const done = () => { if (--left === 0) writeAll(prev, held); };
-        const a = t.objectStore(e.store).get(id);
-        a.onsuccess = () => { prev[i] = a.result; done(); };
-        const b = t.objectStore(BASE_STORE).get(baseKey(e.store, id));
-        b.onsuccess = () => { held[i] = b.result; done(); };
+        if (left === 0) writeAll(prev, held);
       });
-      if (left === 0) writeAll(prev, held);
-    });
-    names.forEach(_markDirty);
-    if (typeof DB.onChange === 'function') list.forEach((e) => DB.onChange(e.store, e.obj[STORES[e.store]]));
+      names.forEach(_markDirty);
+      if (typeof DB.onChange === 'function') list.forEach((e) => DB.onChange(e.store, e.obj[STORES[e.store]], into));
+    } finally { _end(into); }
   },
   // Bulk insert/update in ONE transaction — for Excel/master imports (thousands
   // of rows). Stamps updatedAt and notifies onChange per record so they still sync.
@@ -326,24 +447,29 @@ const DB = {
   // let seed data outrank the server and become impossible to correct.
   async bulkPut(store, arr, notify = true, stamp = true) {
     if (!arr || !arr.length) return 0;
-    // Local writes, so each row's base is the row as it stood before the import —
-    // read once for the whole batch rather than once per row, for the reason the
-    // two bulk methods exist at all.
-    await this._rebaseMany(store, arr.map((o) => o[STORES[store] || 'id']));
-    _markDirty(store);
-    const now = Date.now();
-    const os = await tx(store, 'readwrite');
-    await new Promise((res, rej) => {
-      let i = 0;
-      const next = () => { if (i >= arr.length) return; const o = arr[i]; o.updatedAt = stamp ? now : (o.updatedAt || 1); const r = os.put(o); r.onsuccess = () => { i++; next(); }; r.onerror = () => rej(r.error); };
-      os.transaction.oncomplete = () => res();
-      os.transaction.onerror = () => rej(os.transaction.error);
-      next();
-    });
-    // notify=false for bundled-seed loads: every device gets the data from the
-    // bundle, so we must NOT re-broadcast thousands of rows into the sync outbox.
-    if (notify && typeof DB.onChange === 'function') arr.forEach((o) => DB.onChange(store, o[STORES[store] || 'id']));
-    return arr.length;
+    const gen = _dbGen;
+    const into = _dbName;
+    _begin(into);
+    try {
+      // Local writes, so each row's base is the row as it stood before the import —
+      // read once for the whole batch rather than once per row, for the reason the
+      // two bulk methods exist at all.
+      await this._rebaseMany(store, arr.map((o) => o[STORES[store] || 'id']), gen);
+      _markDirty(store);
+      const now = Date.now();
+      const os = await tx(store, 'readwrite', gen);
+      await new Promise((res, rej) => {
+        let i = 0;
+        const next = () => { if (i >= arr.length) return; const o = arr[i]; o.updatedAt = stamp ? now : (o.updatedAt || 1); const r = os.put(o); r.onsuccess = () => { i++; next(); }; r.onerror = () => rej(r.error); };
+        os.transaction.oncomplete = () => res();
+        os.transaction.onerror = () => rej(os.transaction.error);
+        next();
+      });
+      // notify=false for bundled-seed loads: every device gets the data from the
+      // bundle, so we must NOT re-broadcast thousands of rows into the sync outbox.
+      if (notify && typeof DB.onChange === 'function') arr.forEach((o) => DB.onChange(store, o[STORES[store] || 'id'], into));
+      return arr.length;
+    } finally { _end(into); }
   },
   // Remote write: applies a record from the server AS-IS (keeps its updatedAt,
   // does NOT re-notify the outbox) so sync never echoes a change back.
@@ -353,8 +479,8 @@ const DB = {
   // copy with this device's change back on top, so the record it stores is NOT its
   // own base -- the server's copy is. Default (and the pull's case): the record
   // written is the new base, because it is what the server has.
-  async putRaw(store, obj, baseFrom) {
-    await this._write(store, obj, true, baseFrom);
+  async putRaw(store, obj, baseFrom, gen) {
+    await this._write(store, obj, true, baseFrom, gen);
     return obj;
   },
   /* The two below are putRaw and _rawGet done a page at a time, for sync's pull.
@@ -386,17 +512,17 @@ const DB = {
   // Remote writes for one store in one transaction: keeps each row's own
   // updatedAt and does NOT notify onChange, exactly as putRaw does, so sync never
   // echoes the server's own records back at it as local edits.
-  async bulkPutRaw(store, rows) {
+  async bulkPutRaw(store, rows, gen) {
     if (!rows || !rows.length) return 0;
     // Remote writes: what the server has is the new base for every row in the page.
     if (R_FIELDS[store]) {
       for (const o of rows) {
         const row = _baseRow(store, o[STORES[store] || 'id'], o);
-        if (row && row.id != null) await this._putBase(row);
+        if (row && row.id != null) await this._putBase(row, gen);
       }
     }
     _markDirty(store);
-    const os = await tx(store, 'readwrite');
+    const os = await tx(store, 'readwrite', gen);
     await new Promise((res, rej) => {
       os.transaction.oncomplete = () => res();
       os.transaction.onerror = () => rej(os.transaction.error);
@@ -408,10 +534,10 @@ const DB = {
     });
     return rows.length;
   },
-  async _write(store, obj, remote, baseFrom) {
-    await this._rebase(store, obj[STORES[store] || 'id'], remote, baseFrom || obj);
+  async _write(store, obj, remote, baseFrom, gen) {
+    await this._rebase(store, obj[STORES[store] || 'id'], remote, baseFrom || obj, gen);
     _markDirty(store);
-    const os = await tx(store, 'readwrite');
+    const os = await tx(store, 'readwrite', gen);
     return new Promise((res, rej) => {
       const r = os.put(obj);
       r.onsuccess = () => res(obj);
@@ -432,21 +558,21 @@ const DB = {
    * at ~1ms and this is the path a tap waits on, so it is worth saying that it is
    * two reads and not a scan -- and that it buys the difference between a change
    * being re-applied and a change being lost while the screen says it sent. */
-  async _rebase(store, id, remote, from) {
+  async _rebase(store, id, remote, from, gen) {
     if (!R_FIELDS[store] || id == null) return;
     const key = baseKey(store, id);
     if (remote) {
       const row = _baseRow(store, id, from);
-      if (row) await this._putBase(row);
+      if (row) await this._putBase(row, gen);
       return;
     }
     if (await this._rawGet(BASE_STORE, key)) return;        // first base wins
     const row = _baseRow(store, id, await this._rawGet(store, id));
-    if (row) await this._putBase(row);
+    if (row) await this._putBase(row, gen);
   },
   // _rebase for a whole local batch: one read of the prior rows, one read of the
   // bases already held, then only the rows that have none.
-  async _rebaseMany(store, ids) {
+  async _rebaseMany(store, ids, gen) {
     if (!R_FIELDS[store]) return;
     const live = (ids || []).filter((id) => id != null);
     if (!live.length) return;
@@ -455,13 +581,13 @@ const DB = {
     for (const id of live) {
       if (held[baseKey(store, id)]) continue;
       const row = _baseRow(store, id, prev[id]);
-      if (row) await this._putBase(row);
+      if (row) await this._putBase(row, gen);
     }
   },
   // Written straight to its own store rather than through _write: the base is not
   // app data, so marking it dirty would make load() re-read it for nobody.
-  async _putBase(row) {
-    const os = await tx(BASE_STORE, 'readwrite');
+  async _putBase(row, gen) {
+    const os = await tx(BASE_STORE, 'readwrite', gen);
     return new Promise((res, rej) => {
       const r = os.put(row);
       r.onsuccess = () => res(row);
@@ -510,9 +636,9 @@ const DB = {
    * nothing as pending, and the next stale refusal would be unresolvable. The
    * server's copy is the base. (putRaw's third argument is the same thing for one
    * record; this is the bulk path, which has to re-base after the write.) */
-  async rebase(store, id, from) {
+  async rebase(store, id, from, gen) {
     const row = _baseRow(store, id, from);
-    if (row) await this._putBase(row);
+    if (row) await this._putBase(row, gen);
   },
   // A key that is no longer pending has no base. Left behind, the next edit to
   // that record would be measured against a state two saves old, and a re-apply
@@ -544,11 +670,16 @@ const DB = {
   // is filtered out of all()/get() so the UI treats it as gone. Use this anywhere
   // a delete must propagate (wrong bill, cancelled report, etc.).
   async softDel(store, id) {
-    const cur = await this._rawGet(store, id);
-    const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: Date.now() });
-    await this._write(store, obj);
-    if (typeof DB.onChange === 'function') DB.onChange(store, id);
-    return obj;
+    const gen = _dbGen;
+    const into = _dbName;
+    _begin(into);
+    try {
+      const cur = await this._rawGet(store, id);
+      const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: Date.now() });
+      await this._write(store, obj, false, undefined, gen);
+      if (typeof DB.onChange === 'function') DB.onChange(store, id, into);
+      return obj;
+    } finally { _end(into); }
   },
   /* Drop a history store's rows older than `cutoff`, in ONE transaction.
    *
@@ -627,6 +758,148 @@ const DB = {
       const r = os.get(id);
       r.onsuccess = () => res(r.result || null);
       r.onerror = () => rej(r.error);
+    });
+  },
+  /* ---- the copies on this device that are not (or not only) the open one ------------------------------------------
+   * v2/sync.js moves a device from the one shared copy to a copy per person, clears a copy at sign-out when the owner
+   * chooses that, and removes the oldest copies past the cap. Each of these names the database it works on; one that
+   * is not the open copy is reached on a connection of its own, closed after. Rows are written AS THEY ARE: no
+   * stamp, no outbox -- these are moves of what is already on the device, not edits. */
+
+  // Every row of one store of the database `name`, deleted ones included.
+  async rowsIn(name, store) {
+    return withNamed(name, (db) => txDone(db, [store], 'readonly', (t) => {
+      const box = { rows: [] };
+      const r = t.objectStore(store).getAll();
+      r.onsuccess = () => { box.rows = r.result || []; };
+      return box;
+    })).then((box) => box.rows);
+  },
+  /* The rows of these keys (`store|id`), deleted ones included, and their base rows, from database `from` into
+   * database `to`. Returns how many records were found and copied. */
+  async copyRows(from, to, keys) {
+    const want = {};
+    (keys || []).forEach((k) => {
+      const i = String(k).indexOf('|');
+      const st = i > 0 ? k.slice(0, i) : '';
+      if (STORES[st] && st !== BASE_STORE) (want[st] = want[st] || []).push(k.slice(i + 1));
+    });
+    const names = Object.keys(want);
+    if (!names.length) return 0;
+    const got = await withNamed(from, (db) => txDone(db, names.concat(BASE_STORE), 'readonly', (t) => {
+      const box = { rows: [], bases: [] };
+      names.forEach((st) => want[st].forEach((id) => {
+        const a = t.objectStore(st).get(id);
+        a.onsuccess = () => { if (a.result) box.rows.push({ st, row: a.result }); };
+        const b = t.objectStore(BASE_STORE).get(baseKey(st, id));
+        b.onsuccess = () => { if (b.result) box.bases.push(b.result); };
+      }));
+      return box;
+    }));
+    if (!got.rows.length) return 0;
+    await withNamed(to, (db) => txDone(db, names.concat(BASE_STORE), 'readwrite', (t) => {
+      got.rows.forEach((x) => t.objectStore(x.st).put(x.row));
+      got.bases.forEach((b) => t.objectStore(BASE_STORE).put(b));
+    }));
+    if (to === _dbName) names.forEach(_markDirty);
+    return got.rows.length;
+  },
+  // These rows (`store|id`) and their base rows go from the database `name`.
+  async dropRows(name, keys) {
+    const byStore = {};
+    (keys || []).forEach((k) => {
+      const i = String(k).indexOf('|');
+      const st = i > 0 ? k.slice(0, i) : '';
+      if (STORES[st] && st !== BASE_STORE) (byStore[st] = byStore[st] || []).push(k.slice(i + 1));
+    });
+    const names = Object.keys(byStore);
+    if (!names.length) return 0;
+    await withNamed(name, (db) => txDone(db, names.concat(BASE_STORE), 'readwrite', (t) => {
+      names.forEach((st) => byStore[st].forEach((id) => {
+        t.objectStore(st).delete(id);
+        t.objectStore(BASE_STORE).delete(baseKey(st, id));
+      }));
+    }));
+    if (name === _dbName) names.forEach(_markDirty);
+    return names.length;
+  },
+  /* Every row of the database `name` goes, except the stores named in `keepStores` and the rows of `keepKeys`
+   * (`store|id`): one transaction, so it is all or nothing. A copy cleared at sign-out keeps the sign-in names and
+   * its person's unsent work this way. Returns how many rows went. */
+  async keepOnly(name, keepStores, keepKeys) {
+    const keep = new Set(keepKeys || []);
+    const names = Object.keys(STORES).filter((n) => (keepStores || []).indexOf(n) < 0);
+    const box = await withNamed(name, (db) => txDone(db, names, 'readwrite', (t) => {
+      const out = { dropped: 0 };
+      names.forEach((st) => {
+        const os = t.objectStore(st);
+        const r = os.getAll();
+        r.onsuccess = () => {
+          for (const v of r.result || []) {
+            const k = v && v[STORES[st]];
+            if (k == null || keep.has(st + '|' + k)) continue;
+            os.delete(k); out.dropped++;
+          }
+        };
+      });
+      return out;
+    }));
+    if (name === _dbName) names.forEach(_markDirty);
+    return box.dropped;
+  },
+  /* These rows, into the OPEN copy, each only where that key holds nothing yet -- read and written in one
+   * transaction, so a pull landing at the same moment is never written over. As they are: no stamp, no outbox. The
+   * sign-in names a new person's copy starts with (v2/cache.js) go in this way. */
+  async addMissing(store, rows) {
+    const list = (rows || []).filter((r) => r && r[STORES[store] || 'id'] != null);
+    if (!list.length || !STORES[store]) return 0;
+    const db = await openDB();
+    const box = await txDone(db, [store], 'readwrite', (t) => {
+      const out = { added: 0 };
+      const os = t.objectStore(store);
+      list.forEach((r) => {
+        const g = os.get(r[STORES[store] || 'id']);
+        g.onsuccess = () => { if (!g.result) { os.put(r); out.added++; } };
+      });
+      return out;
+    });
+    if (box.added) _markDirty(store);
+    return box.added;
+  },
+  /* True once no save is on its way into the database `name` (see _begin); false if one still is after `ms`. Never
+   * waits longer: a copy whose saves have not all landed is simply not removed this time. */
+  quiet(name, ms) {
+    if (!_inflight[name]) return Promise.resolve(true);
+    return new Promise((res) => {
+      (_quietWait[name] = _quietWait[name] || []).push(res);
+      setTimeout(() => res(false), ms || 5000);
+    });
+  },
+  /* Rows into the database `name`, store by store (`{ users: [...], meta: [...] }`), in one transaction -- creating
+   * the database if it is new. As they are: no stamp, no outbox. What a copy removed at sign-out leaves behind for the
+   * sign-in screen (v2/sync.js removeCopy) goes in this way. */
+  async putIn(name, byStore) {
+    const names = Object.keys(byStore || {}).filter((st) => STORES[st] && Array.isArray(byStore[st]));
+    await withNamed(name, (db) => txDone(db, names.length ? names : ['users'], 'readwrite', (t) => {
+      names.forEach((st) => byStore[st].forEach((r) => { if (r && r[STORES[st]] != null) t.objectStore(st).put(r); }));
+    }));
+    if (name === _dbName) names.forEach(_markDirty);
+    return names.length;
+  },
+  /* The database `name` goes, whole. False when it could not: another tab still has it open (the delete then waits
+   * for that tab, and is tried again next time), or the browser refused. Never the open copy. */
+  deleteNamed(name) {
+    /* Only ever one of THIS app's copies: the first database or one named after it. The old app's database
+     * (`garage-saathi`, the hold) or anything else on the origin is refused here, whatever a record of copies says. */
+    const n = String(name || '');
+    if (!n || n === _dbName || (n !== DB_NAME && n.indexOf(DB_NAME + ':') !== 0)) return Promise.resolve(false);
+    name = n;
+    return new Promise((res) => {
+      let req;
+      try { req = indexedDB.deleteDatabase(name); } catch (e) { res(false); return; }
+      req.onsuccess = () => res(true);
+      req.onerror = () => res(false);
+      req.onblocked = () => res(false);
     });
   },
   // Wipe every store — used by "Start fresh" to clear demo data so a real

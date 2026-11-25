@@ -210,7 +210,7 @@ function el(tag) {
  * from two doors, so its name is ONE word in one place — the frame's — and a
  * suite that did not load the frame would pass with that label empty. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js',
-             'caps.js', 'router.js', 'cache.js', 'shell.js', 'screens/me.js'];
+             'caps.js', 'router.js', 'cache.js', 'shell.js', 'login.js', 'screens/me.js'];
 
 /* load(o) -> {win, Me, sheets, photos, logs, clicks, cache}
  *   o.role      the signed-in role
@@ -300,6 +300,8 @@ function load(o) {
     const src = (o.src && f === 'screens/me.js') ? o.src : read(V2(f));
     vm.runInContext(src, ctx, { filename: V2(f) });
   }
+  // v2/cache.js's list of roles whose copy goes at sign-out, as Me reads it: it ships empty, and a case may name some.
+  if (o.removeOnSignOut) vm.runInContext('Cache', ctx).REMOVE_ON_SIGN_OUT = o.removeOnSignOut.slice();
   return { win: sandbox, Me: sandbox.Me, sheets: sheets, photos: photos, toasts: toasts,
            logs: logs, clicks: clicks, changes: changes, written: written, cache: cache,
            root: html, base: base, mine: function () { return clicks.slice(base); } };
@@ -628,6 +630,59 @@ test('a refused record is a named refusal with a reason and a Retry — never a 
     assert(!re.test(html), 'the screen asks a person to adjudicate a clock: ' + re);
 });
 
+/* Round 2, audit A3 option 3: "a refused record needs a way out besides Retry: open it to fix it, or discard it".
+ * One row per RECORD now (Sync.refused() names each), and the row opens a sheet with the three ways out. */
+const REFUSED = [
+  { key: 'jobcards|j1', store: 'jobcards', id: 'j1', reason: 'job needs before and after photos (or a vendor bill) to close', at: 2 },
+  { key: 'buses|b9', store: 'buses', id: 'b9', reason: 'role may not write this store', at: 1 },
+];
+function withRefused(l) {
+  const calls = [];
+  l.win.Sync.refused = () => REFUSED.slice();
+  l.win.Sync.retry = (k) => { calls.push('retry ' + k); return true; };
+  l.win.Sync.discard = (k) => { calls.push('discard ' + k); return Promise.resolve(true); };
+  l.win.Router.reachable = (id) => id === 'jobcard' || id === 'buses';
+  l.win.Router.go = (id, params) => { calls.push('go ' + id + ' ' + JSON.stringify(params)); return true; };
+  return calls;
+}
+test('each refused record is its own row: what it is, the server\'s reason, and a way in', () => {
+  const sync = { pending: 2, quarantined: 2, reasons: [REFUSED[0].reason, REFUSED[1].reason], lastSyncAt: Date.now() };
+  const cache = Object.assign(fullCache('owner'), { jobcards: [{ id: 'j1', problem: 'Brake noise', status: 'done' }] });
+  const l = load({ role: 'owner', cache: cache, sync: sync });
+  withRefused(l);
+  const html = l.Me.render(Object.assign(mdl(l, { sync: sync }), { cache: cache }));
+  assert.strictEqual((html.match(/data-act="meRefusal"/g) || []).length, 2, 'not one row per refused record');
+  assert(/data-key="jobcards\|j1"/.test(html) && /data-key="buses\|b9"/.test(html), 'a row does not carry its record');
+  assert(/Job card: Brake noise/.test(html), 'the row does not say which card it is: ' + html.slice(html.indexOf('me-refused'), html.indexOf('me-refused') + 400));
+  assert(html.indexOf(REFUSED[0].reason) >= 0 && html.indexOf(REFUSED[1].reason) >= 0, 'the server\'s reasons are not shown');
+});
+
+test('…its sheet opens it to fix it, sends it again, or discards it -- and a discard is asked first', async () => {
+  const sync = { pending: 1, quarantined: 1, reasons: [REFUSED[0].reason], lastSyncAt: Date.now() };
+  const l = load({ role: 'owner', cache: fullCache('owner'), sync: sync });
+  const calls = withRefused(l);
+  l.Me.mount();
+  clickAct(l, 'meRefusal', { key: 'jobcards|j1' });
+  const sheet = l.sheets.filter((s) => s.body).pop();
+  assert(sheet && /data-act="meRefusalOpen"/.test(sheet.body) && /data-act="meRefusalAgain"/.test(sheet.body)
+    && /data-act="meRefusalDrop"/.test(sheet.body), 'the sheet does not offer all three ways out: ' + (sheet && sheet.body));
+  assert(sheet.body.indexOf(REFUSED[0].reason) >= 0, 'the sheet does not say why');
+  clickAct(l, 'meRefusalOpen', { key: 'jobcards|j1' });
+  assert(calls.indexOf('go jobcard {"id":"j1"}') >= 0, 'Open did not go to the card: ' + JSON.stringify(calls));
+  clickAct(l, 'meRefusalAgain', { key: 'jobcards|j1' });
+  assert(calls.indexOf('retry jobcards|j1') >= 0, 'Send it again did not send THAT record again');
+  clickAct(l, 'meRefusalDrop', { key: 'jobcards|j1' });
+  const asked = l.sheets.filter((s) => s.confirm).pop();
+  assert(asked && /cannot be got back/.test(asked.confirm) && asked.opts && asked.opts.danger, 'a discard was not asked first, as a danger');
+  await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0));
+  assert(calls.indexOf('discard jobcards|j1') >= 0, 'yes to the question did not discard THAT record: ' + JSON.stringify(calls));
+  // A record with no screen this person can reach has no Open, only the other two.
+  l.win.Router.reachable = () => false;
+  clickAct(l, 'meRefusal', { key: 'buses|b9' });
+  const sheet2 = l.sheets.filter((s) => s.body).pop();
+  assert(!/data-act="meRefusalOpen"/.test(sheet2.body) && /data-act="meRefusalDrop"/.test(sheet2.body), 'an Open that goes nowhere was offered');
+});
+
 test('the refusal list caps at five and sends the rest to the device sheet, which holds them all', () => {
   const reasons = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7'];
   const sync = { pending: 0, quarantined: 23, reasons: reasons, lastSyncAt: Date.now() };
@@ -819,6 +874,36 @@ test('sign out asks, with focus on Stay, and signs out only on a yes', () => {
   assert(c, 'sign out did not ask');
   assert(/stay|रद्द/i.test(c.opts.no), 'the no button is not Stay: ' + c.opts.no);
   assert.strictEqual(c.opts.danger, true);
+});
+
+/* Since round 2 a sign-out the person chose takes their kept PIN off the phone, as the old app's does: whatever is
+ * still waiting goes only when they next sign in WITH SIGNAL. The question says so, in numbers, before the yes. */
+const signOutAsks = (l) => { l.Me.mount(); clickAct(l, 'meSignOut'); const c = l.sheets.filter((x) => x.confirm)[0]; assert(c, 'sign out did not ask'); return String(c.confirm); };
+test('with entries waiting, the sign-out question says how many, and that they go at the next sign-in with signal', () => {
+  const said = signOutAsks(load({ role: 'driver', sync: { pending: 3, quarantined: 1, reasons: ['x'], lastSyncAt: null } }));
+  assert(/\b2 entries are waiting to be sent\b/.test(said), 'the count of entries waiting is not said: ' + said);
+  assert(/when you next sign in with signal/.test(said), 'it does not say they go at the next sign-in with signal: ' + said);
+  assert(/\b1 change the server refused\b/.test(said), 'the refused change is counted as waiting to go, or not said: ' + said);
+  assert(/stay on this phone/.test(said), 'it no longer says the records stay on this phone: ' + said);
+  const one = signOutAsks(load({ role: 'driver', sync: { pending: 1, quarantined: 0, reasons: [], lastSyncAt: null } }));
+  assert(/\b1 entry is waiting to be sent\b/.test(one), 'one entry is not said as one: ' + one);
+});
+
+test('…and with nothing waiting it says that the records stay, and to a role this phone keeps a PIN for, that the next sign-in here needs signal', () => {
+  const driver = signOutAsks(load({ role: 'driver' }));
+  assert(!/waiting|refused/.test(driver) && /stay on this phone/.test(driver), driver);
+  assert(/next sign-in on this phone needs signal/.test(driver), 'a driver is not told his next sign-in here needs signal: ' + driver);
+  const owner = signOutAsks(load({ role: 'owner' }));
+  assert(/stay on this phone/.test(owner) && !/signal/.test(owner), 'the owner, who never signs in without the server, is told about signal: ' + owner);
+});
+
+test('…and a role whose copy goes at sign-out is told so, unless something of theirs is waiting', () => {
+  const gone = signOutAsks(load({ role: 'owner', removeOnSignOut: ['owner'] }));
+  assert(/taken off this phone/.test(gone) && !/stay on this phone/.test(gone), 'a copy that goes is said to stay: ' + gone);
+  const kept = signOutAsks(load({ role: 'owner', removeOnSignOut: ['owner'], sync: { pending: 1, quarantined: 0, reasons: [], lastSyncAt: null } }));
+  assert(/stay on this phone/.test(kept) && !/taken off/.test(kept), 'a copy kept for its waiting entry is said to go: ' + kept);
+  const other = signOutAsks(load({ role: 'driver', removeOnSignOut: ['owner'] }));
+  assert(/stay on this phone/.test(other), 'a role not on the list is told its copy goes: ' + other);
 });
 
 test('offline, the three things that need the network say so in the BODY before they are pressed', () => {

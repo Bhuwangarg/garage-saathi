@@ -107,6 +107,9 @@
     jcSaving: { en: 'Saving...', hi: '' },
 
     jcShowing: { en: 'Showing what this phone received {age}', hi: '' },
+    /* Round 2, audit A3 option 3: Me's "Open it to fix it" lands on this card, so the card says what the server
+     * would not take, in the server's own words. */
+    jcRefused: { en: 'The server did not take this card as it is here: {why}. Fix it here and save, or discard the change on Me.', hi: 'सर्वर ने यह कार्ड जैसा यहाँ है वैसा नहीं लिया: {why}। इसे यहीं ठीक करके सेव कीजिए, या "मैं" पर बदलाव हटाइए।' },  // NEW
     jcOfflineAge: { en: 'No connection since {time} — this may be out of date.', hi: '' },
     /* AND THE SAME SENTENCE WITH NO TIME IN IT, because a phone that has never
      * sent anything has no "since". REV-FLOW F6 was `lastSyncAt` seeded to 0
@@ -639,6 +642,20 @@
       ? (when === '' ? say('jcOfflineEver') : say('jcOfflineAge', { time: when }))
       : say('jcShowing', { age: ageWords(v.at) });
     return '<p class="jc-fresh">' + draw('clock', 14) + ' ' + esc(text) + '</p>';
+  }
+
+  /* Block 2b. The server would not take this card as it stands on this phone (v2/sync.js refused()): said on the
+   * card, once, with the server's reason. Absent when there is nothing refused, which is nearly always. */
+  function blockRefused(v) {
+    var S2 = root.Sync;
+    var list = S2 && typeof S2.refused === 'function' ? (S2.refused() || []) : [];
+    var key = 'jobcards|' + (v.card && v.card.id), i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i] && list[i].key === key) {
+        return '<p class="jc-note" data-refused>' + draw('warn', 14) + ' ' + esc(say('jcRefused', { why: list[i].reason || '' })) + '</p>';
+      }
+    }
+    return '';
   }
 
   // Block 3. The one next step, in the ranked-row slot.
@@ -1187,7 +1204,7 @@
      * nothing else: no close gate, no odometer, no old-part returns, no vendor,
      * no actions at all. Everything else on their card is read-only
      * (v2-ux.md section 3.2). */
-    var top = blockId(v) + blockFresh(v) + blockNext(v) + (v.mayGate ? blockGate(v) : '');
+    var top = blockId(v) + blockFresh(v) + blockRefused(v) + blockNext(v) + (v.mayGate ? blockGate(v) : '');
     var left = blockFault(v) + blockCrew(v) + blockTimes(v) + (v.mayOdo ? blockOdo(v) : '');
     var right = blockParts(v) + blockRequests(v) + (v.mayCores ? blockCores(v) : '')
       + blockPhotos(v) + blockOutside(v);
@@ -1328,8 +1345,15 @@
     return field === 'enterAt' && card && card.outside === true ? say('owReached') : say(TIME_TITLE[field]);
   }
 
+  /* The day a time typed on the sheet goes on -- the one place both the sheet and the save read it. A card with
+   * no job date and no enter time yet takes today, which is where the save has always put it; the sheet used to
+   * draw "Day" with nothing after it for exactly that card (round 2's small list). */
+  function sheetDay(card) {
+    return card && card.jobDate ? card.jobDate : dayOf(card && card.enterAt ? card.enterAt : Date.now());
+  }
+
   function timeSheet(field, card) {
-    var day = card && card.jobDate ? card.jobDate : (card && card.enterAt ? dayOf(card.enterAt) : '');
+    var day = sheetDay(card);
     return '<form class="jc-sheet" data-sheet="time" data-field="' + esc(field) + '"'
       + ' data-card="' + esc(card ? card.id : '') + '"'
       + ' data-opened="' + esc(card && card.updatedAt != null ? card.updatedAt : '') + '">'
@@ -1981,7 +2005,7 @@
     if (!field) return;
     var c = await stored(v._card);
     if (!c) return;
-    var ms = timeMs(c.jobDate || dayOf(c.enterAt || Date.now()), v[field]);
+    var ms = timeMs(sheetDay(c), v[field]);
     if (ms == null) return;
     if (ms > Date.now()) { toast(say('jcSheetTimeLater', { now: hhmm(Date.now()) }), 'bad'); return; }
     el.setAttribute('aria-disabled', 'true');

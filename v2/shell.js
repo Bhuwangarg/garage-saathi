@@ -138,7 +138,14 @@
     // {0} is the screen's own name. A whole form rather than a prefix glued on
     // by the caller, because Hindi word order is not English word order.
     docTitle: { en: '{0} — Garage Saathi', hi: '' },
-    appTitle: { en: 'Garage Saathi', hi: 'गैराज साथी' }  // FROM i18n-hi.js line 11 (appName)
+    appTitle: { en: 'Garage Saathi', hi: 'गैराज साथी' },  // FROM i18n-hi.js line 11 (appName)
+    /* Audit A3, option 3: a list this device cannot read says WHY, in words, instead of "Loading" for ever. Drawn
+     * above the screen whenever Cache.unread() names a store. */
+    shUnread: { en: 'Some of your records could not be read on this device, so a list here may be empty or unfinished.', hi: 'आपके कुछ रिकॉर्ड इस डिवाइस पर पढ़े नहीं जा सके, इसलिए यहाँ कोई सूची खाली या अधूरी हो सकती है।' },  // NEW
+    shUnreadScope: { en: 'This device could not tell whose records to open, so it shows none of them.', hi: 'यह डिवाइस तय नहीं कर पाया कि किसके रिकॉर्ड खोले, इसलिए कोई भी नहीं दिखा रहा।' },  // NEW
+    shUnreadFix: { en: 'Close any other tab of this app and reload the page. If it stays, tell the owner.', hi: 'इस ऐप का कोई दूसरा टैब बंद करके पेज दोबारा खोलिए। फिर भी रहे तो मालिक को बताइए।' },  // NEW
+    /* Audit D17: a refusal is said when it happens, not left as a silent "Me (1)". {0} is the server's own reason. */
+    shRefusedNow: { en: 'The server did not take a change: {0}. It is on Me, to fix or discard.', hi: 'सर्वर ने एक बदलाव नहीं लिया: {0}। यह "मैं" पर है — ठीक कीजिए या हटाइए।' }  // NEW
   });
 
   // `w()` throws on an unregistered id. See note 3 in the header: a missing
@@ -575,6 +582,41 @@
     try { return (c && c.unread) ? c.unread() : []; } catch (e) { return []; }
   }
 
+  /* Above the screen, while this device cannot read a store: why, and what to do -- never only a skeleton that looks
+   * like loading (audit A3, option 3). Nothing at all when every store reads. */
+  function unreadNotice(m) {
+    const names = (m && m.unread) || [];
+    if (!names.length) return '';
+    const c = cache();
+    let why = {};
+    try { why = (c && typeof c.unreadWhy === 'function') ? c.unreadWhy() : {}; } catch (e) { why = {}; }
+    const scope = c && c.UNKNOWN_SCOPE && names.some(function (n) { return why[n] === c.UNKNOWN_SCOPE; });
+    return '<div class="card" role="status" data-unread="' + esc(names.join(' ')) + '">'
+      + '<p>' + draw('warn', MARK) + ' ' + esc(say(scope ? 'shUnreadScope' : 'shUnread')) + '</p>'
+      + '<p class="photos-hint">' + esc(say('shUnreadFix')) + '</p></div>';
+  }
+
+  /* The server did not take something this device sent: said now, in a toast, with the server's own words (D17). */
+  let refusalToast = null;
+  function refusedNow(n, reasons) {
+    const V = root.V2;
+    if (!V || typeof V.toast !== 'function' || !(Number(n) > 0)) return false;
+    const why = (reasons && reasons.length) ? String(reasons[0]) : '';
+    refusalToast = V.toast(String(say('shRefusedNow')).replace('{0}', why), { kind: 'warn' }) || null;
+    return true;
+  }
+  /* A sign-out, or a session that ended: what was said to the person who was here is not left up for the next one.
+   * The toast's own Close does it, so it leaves the way every toast leaves. */
+  function forgetSaid() {
+    const t = refusalToast;
+    refusalToast = null;
+    try {
+      const btn = t && t.querySelector ? t.querySelector('.ov-toast-close') : null;
+      if (btn && t.isConnected !== false) btn.click();
+    } catch (e) { /* already gone */ }
+    return true;
+  }
+
   function current() {
     const r = router();
     const c = (r && r.current) ? r.current() : null;
@@ -593,8 +635,9 @@
       return skel();
     }
     try {
-      const html = mod.render(model(id, params));
-      return html == null ? '' : String(html);
+      const m = model(id, params);
+      const html = mod.render(m);
+      return unreadNotice(m) + (html == null ? '' : String(html));
     } catch (e) {
       // The nav is never removed by an error: a person who cannot read
       // Attention can still reach Today (§1.10).
@@ -987,6 +1030,9 @@
     // A sync status change: the status area only. True when the body is stale.
     status: status,
     isOffline: isOffline,
+    // A refusal from the server, said when it happens (boot.js onRefused), and taken down at a sign-out.
+    refusedNow: refusedNow,
+    forgetSaid: forgetSaid,
     title: title,
     pad: pad,
     // Test seam only, the shape of `Router._reset`: a node suite cannot reload

@@ -1444,6 +1444,24 @@ test('no network is the honest sentence and never an endless skeleton', async ()
   assert.strictEqual(l.Login._step().ask, 'done');
 });
 
+/* Round 2's small list (the stage-1 hand-over, "/roster is asked for once"): the screen asked the server for the
+ * names ONCE per page load, so one dropped request left "No accounts on this phone yet" up until somebody reloaded
+ * the page -- on a PC that had just come back on the network, for ever. A failed ask is asked again, later, while
+ * this device still holds nobody; and the names that answer become doors without a reload. */
+test('a roster ask that failed is asked again a little later, and its answer becomes doors without a reload', async () => {
+  const l = load();                               // the first ask rejects: no network
+  l.Login.render(model({ cache: { users: [] } }));
+  await flush(); await flush();
+  assert.strictEqual(l.rosters.length, 1);
+  assert(l.Login.render(model({ cache: { users: [] } })).indexOf('class="state empty"') >= 0, 'the honest sentence first');
+  l.win.Sync.roster = function () { l.rosters.push(Date.now()); return Promise.resolve(roster()); };
+  l.run(60000);                                   // the retry the screen sets
+  await flush(); await flush(); await flush();
+  assert.strictEqual(l.rosters.length, 2, 'the server was not asked again after the first ask failed');
+  const html = l.Login.render(model({ cache: l.S ? l.S.cache : {} }));
+  assert.strictEqual(count(html, /data-act="role"/g), 7, 'the names did not become doors: ' + html.slice(0, 200));
+});
+
 test('…and a throw out of Sync.roster is the same answer, not a skeleton nobody comes off', async () => {
   // `Sync.roster()` catches nothing of its own. A throw that got out would
   // leave both timers running and the screen on a skeleton for ever.

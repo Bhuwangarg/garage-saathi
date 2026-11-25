@@ -274,6 +274,26 @@
     meRefusedHint: { en: 'They are still on this phone. Tap one to see why.', hi: 'वे इस फ़ोन पर ही हैं। वजह देखने के लिए किसी एक को दबाइए।' },  // NEW
     meRefusedOne: { en: 'A record the server would not take', hi: 'एक रिकॉर्ड जो सर्वर ने नहीं लिया' },  // NEW
     meSending: { en: 'Sending...', hi: 'भेजा जा रहा है…' },  // NEW
+    /* Audit A3, option 3 (round 2): each refused record has a way out besides Retry -- open it to fix it, or discard
+     * the change. {0} is the server's own reason. */
+    meRefusedWhy: { en: 'The server said: {0}', hi: 'सर्वर ने कहा: {0}' },  // NEW
+    meRefusedOpen: { en: 'Open it to fix it', hi: 'ठीक करने के लिए खोलें' },  // NEW
+    meRefusedAgain: { en: 'Send it again', hi: 'दोबारा भेजें' },  // NEW
+    meRefusedDrop: { en: 'Discard my change', hi: 'मेरा बदलाव हटाएँ' },  // NEW
+    meRefusedDropBody: { en: 'Throw this change away? It was never sent, and it cannot be got back. The server\'s copy comes back on this phone.', hi: 'यह बदलाव हटाएँ? यह कभी भेजा नहीं गया, और वापस नहीं आएगा। सर्वर वाली कॉपी इस फ़ोन पर वापस आ जाएगी।' },  // NEW
+    meRefusedKeep: { en: 'Keep it', hi: 'रहने दें' },  // NEW
+    meRefusedDropped: { en: 'Discarded. The server\'s copy comes back at the next sync.', hi: 'हटा दिया। सर्वर वाली कॉपी अगली सिंक पर वापस आएगी।' },  // NEW
+    meRefusedSentAgain: { en: 'Sent again.', hi: 'दोबारा भेज दिया।' },  // NEW
+    // The row's own action: it opens the record's sheet (the three ways out), so it does not say "Retry".
+    meRefusedAct: { en: 'Open', hi: 'खोलें' },  // NEW
+    // What kind of record it is, for the row's title. Anything not named here is a "Record".
+    meRecJob: { en: 'Job card', hi: 'जॉब कार्ड' },  // NEW
+    meRecBus: { en: 'Bus', hi: 'बस' },  // NEW
+    meRecCrew: { en: 'Crew', hi: 'स्टाफ़' },  // NEW
+    meRecPart: { en: 'Part', hi: 'पार्ट' },  // NEW
+    meRecFuel: { en: 'Fuel fill', hi: 'डीज़ल भराई' },  // NEW
+    meRecDuty: { en: 'Duty board', hi: 'ड्यूटी बोर्ड' },  // NEW
+    meRecOther: { en: 'Record', hi: 'रिकॉर्ड' },  // NEW
     meSeeAll: { en: 'See all ({n})', hi: 'सब देखें ({n})' },  // NEW
     meOnPhoneOnly: { en: 'On this phone only', hi: 'सिर्फ़ इस फ़ोन पर' },  // NEW
     meSendsOnWifi: { en: 'Sends when there is wifi', hi: 'वाईफ़ाई मिलने पर भेजा जाएगा' },  // NEW, on his photoSavedOnPhone (line 159)
@@ -318,6 +338,14 @@
     // ---- block 9, sign out --------------------------------------------
     meSignOut: { en: 'Sign out', hi: 'लॉगआउट' },                  // FROM i18n-hi.js line 17 (logout)
     meSignOutBody: { en: 'Your records stay on this phone.', hi: 'आपके रिकॉर्ड इस फ़ोन पर ही रहेंगे।' },  // NEW
+    // Before the yes, since signing out by choice takes the kept PIN off the phone (round 2): what still waits goes
+    // only at the next sign-in WITH SIGNAL. A refused change does not go by itself, so it is counted apart.
+    meSignOutWaiting: { en: { one: '{n} entry is waiting to be sent. It goes when you next sign in with signal.', other: '{n} entries are waiting to be sent. They go when you next sign in with signal.' }, hi: '{n} एंट्री भेजनी बाकी है। ये अगली बार नेटवर्क के साथ लॉगिन करने पर जाएगी।' },  // NEW. One Hindi form for both counts
+    meSignOutRefused: { en: { one: '{n} change the server refused stays on Me, to fix or discard.', other: '{n} changes the server refused stay on Me, to fix or discard.' }, hi: 'सर्वर ने {n} बदलाव नहीं लिया; ये Me पर है, ठीक करने या हटाने के लिए।' },  // NEW. One Hindi form for both counts
+    // For a role whose copy goes at a sign-out it chose (v2/cache.js REMOVE_ON_SIGN_OUT), when nothing of theirs waits.
+    meSignOutGoes: { en: 'Your records are taken off this phone. Your next sign-in downloads them again.', hi: 'आपके रिकॉर्ड इस फ़ोन से हटा दिए जाएंगे। अगली बार लॉगिन करने पर ये फिर से डाउनलोड होंगे।' },  // NEW
+    // For a role this phone may keep a PIN for: signing out by choice takes it off, so say so before the yes.
+    meSignOutSignal: { en: 'Your next sign-in on this phone needs signal.', hi: 'इस फ़ोन पर अगली बार लॉगिन के लिए नेटवर्क चाहिए।' },  // NEW
     // Audit C1: "which app am I on?" answered on screen. {0} is the build's id.
     meVersion: { en: 'Version {0}', hi: 'संस्करण {0}' },  // NEW, the same words as the sign-in screen's lgBuild
     meStay: { en: 'Stay', hi: 'रद्द' },                           // FROM i18n-hi.js line 17 (cancel) — §4.6 names this one
@@ -947,6 +975,25 @@
    * the others. A per-record row needs one added field on `Sync.info()`, which
    * is `v2/sync.js` and not this slice's file — reported, not made. */
   function refusals(model, all) {
+    /* ONE ROW PER RECORD now (audit A3, round 2): `Sync.refused()` names each
+     * one, with the server's own reason, and the row opens a sheet with the
+     * ways out -- open it to fix it, send it again, or discard the change. A
+     * sync without it (an older build) keeps the row per reason. */
+    const s = sync();
+    const each = (s && typeof s.refused === 'function') ? (s.refused() || []) : null;
+    if (each) {
+      if (!each.length) return '';               // absent when there are none; the facts above are not
+      const shownR = all ? each : each.slice(0, REFUSE_CAP);
+      let out = '<p class="me-refused">' + esc(say('meRefused', each.length)) + '</p>'
+        + '<p class="photos-hint">' + esc(say('meRefusedHint')) + '</p>';
+      for (let k = 0; k < shownR.length; k++) {
+        const r = shownR[k];
+        out += row('meRefusal', 'warn', recordTitle(model, r), r.reason,
+                   '<span class="btn btn-quiet">' + esc(say('meRefusedAct')) + '</span>', { key: r.key });
+      }
+      if (!all && each.length > REFUSE_CAP) out += row('meDevice', 'offline', say('meSeeAll', each.length), null, null);
+      return out;
+    }
     const i = info(model);
     const list = (i.reasons && i.reasons.length) ? i.reasons : [];
     const n = Number(i.quarantined) || list.length;
@@ -962,6 +1009,80 @@
       body += row('meDevice', 'offline', say('meSeeAll', list.length), null, null);
     }
     return body;
+  }
+
+  /* A refused record, named: its kind, and what it is called where it is shown
+   * (a card's fault, a bus's number, a person's name), or its id. */
+  const REC_WORD = { jobcards: 'meRecJob', buses: 'meRecBus', drivers: 'meRecCrew', parts: 'meRecPart',
+                     fuel: 'meRecFuel', def: 'meRecFuel', dutylog: 'meRecDuty', nightlist: 'meRecDuty' };
+  function recordOf(model, r) {
+    const c = (model && model.cache) || {};
+    const list = c[r.store];
+    if (!Array.isArray(list)) return null;
+    for (let i = 0; i < list.length; i++) if (list[i] && String(list[i].id) === String(r.id)) return list[i];
+    return null;
+  }
+  function recordTitle(model, r) {
+    const rec = recordOf(model, r) || {};
+    const label = rec.name || rec.regNo || rec.problem || rec.fault || rec.title || rec.billNo || rec.partNo || rec.text || r.id;
+    return say(REC_WORD[r.store] || 'meRecOther') + ': ' + String(label);
+  }
+  // Where the record can be fixed, when this person can reach it: the card itself, or the screen that lists it.
+  const REC_SCREEN = { jobcards: 'jobcard', buses: 'buses', drivers: 'people', parts: 'store', ledger: 'store',
+                       vendors: 'store', purchases: 'store', audits: 'store', fuel: 'fuel', def: 'fuel',
+                       components: 'fuel', dutylog: 'duty', nightlist: 'duty', gatechecks: 'gate' };
+  function fixAt(r) {
+    const R = router();
+    const id = REC_SCREEN[r.store];
+    if (!id || !R || typeof R.reachable !== 'function' || !R.reachable(id)) return null;
+    return id;
+  }
+  function refusalSheet(el) {
+    const key = el && el.getAttribute ? el.getAttribute('data-key') : null;
+    const s = sync();
+    const r = key && s && typeof s.refused === 'function' ? (s.refused() || []).filter(function (x) { return x.key === key; })[0] : null;
+    if (!r) { redraw(); return; }
+    const m = model();
+    const k = ' data-key="' + esc(r.key) + '"';
+    let html = '<p class="photos-hint">' + esc(String(say('meRefusedWhy')).replace('{0}', r.reason)) + '</p>';
+    if (fixAt(r)) html += '<button type="button" class="btn btn-primary me-wide" data-act="meRefusalOpen"' + k + '>' + esc(say('meRefusedOpen')) + '</button>';
+    html += '<button type="button" class="btn me-wide" data-act="meRefusalAgain"' + k + '>' + esc(say('meRefusedAgain')) + '</button>'
+      + '<button type="button" class="btn btn-quiet me-wide" data-act="meRefusalDrop"' + k + '>' + esc(say('meRefusedDrop')) + '</button>';
+    sheet(recordTitle(m, r), html);
+  }
+  function closeSheet() { const V = overlay(); if (V && typeof V.closeSheet === 'function') V.closeSheet(); }
+  function refusalOpen(el) {
+    const key = el.getAttribute('data-key') || '';
+    const i = key.indexOf('|');
+    const r = { key: key, store: key.slice(0, i), id: key.slice(i + 1) };
+    const to = fixAt(r);
+    closeSheet();
+    const R = router();
+    if (to && R && typeof R.go === 'function') R.go(to, to === 'jobcard' ? { id: r.id } : null);
+  }
+  function refusalAgain(el) {
+    const s = sync();
+    if (s && typeof s.retry === 'function') s.retry(el.getAttribute('data-key'));
+    closeSheet();
+    toast(say('meRefusedSentAgain'), 'ok');
+    redraw();
+  }
+  function refusalDrop(el) {
+    const key = el.getAttribute('data-key');
+    const V = overlay();
+    if (!V || typeof V.confirmDialog !== 'function') return;
+    V.confirmDialog(say('meRefusedDropBody'), { title: say('meRefusedDrop'), yes: say('meRefusedDrop'),
+                                                no: say('meRefusedKeep'), danger: true })
+      .then(function (yes) {
+        if (!yes) return;
+        const s = sync();
+        const done = s && typeof s.discard === 'function' ? s.discard(key) : Promise.resolve(false);
+        return Promise.resolve(done).then(function (ok) {
+          closeSheet();
+          if (ok) toast(say('meRefusedDropped'), 'ok');
+          redraw();
+        });
+      });
   }
 
   function phoneBlock(model) {
@@ -1700,12 +1821,39 @@
     redraw();
   }
 
+  /* What signing out leaves on this phone, said before the yes. Entries still waiting go only at the next sign-in
+   * with signal (a sign-out by choice takes the kept PIN off the phone); a refused change waits for its author to fix
+   * or discard it. With nothing waiting, a role on v2/cache.js REMOVE_ON_SIGN_OUT is told its copy goes. */
+  function signOutBody() {
+    const s = sync();
+    let i = {};
+    try { i = (s && typeof s.info === 'function' && s.info()) || {}; } catch (e) { i = {}; }
+    const refused = Math.max(0, Number(i.quarantined) || 0);
+    const waiting = Math.max(0, (Number(i.pending) || 0) - refused);
+    const photos = Math.max(0, Number(i.photosPending) || 0);
+    const parts = [];
+    if (waiting) parts.push(say('meSignOutWaiting', waiting));
+    if (refused) parts.push(say('meSignOutRefused', refused));
+    const C = cacheMod();
+    const S = (typeof root.S !== 'undefined' && root.S) || {};
+    const role = (S.user && S.user.role) || '';
+    const goes = !waiting && !refused && !photos && !!C && Array.isArray(C.REMOVE_ON_SIGN_OUT)
+      && C.REMOVE_ON_SIGN_OUT.indexOf(String(role)) >= 0;
+    parts.push(say(goes ? 'meSignOutGoes' : 'meSignOutBody'));
+    /* With nothing waiting, nothing above says the next sign-in needs signal -- and for a role whose PIN this phone
+     * keeps, signing out by choice is what takes that away (a driver in a yard with no signal). The three roles that
+     * never sign in without the server are not told what they already live with. */
+    const L = (typeof Login !== 'undefined' && Login) || root.Login || null;
+    if (!waiting && L && typeof L.mayKeepPin === 'function' && L.mayKeepPin(role)) parts.push(say('meSignOutSignal'));
+    return parts.join(' ');
+  }
+
   function signOut() {
     const V = overlay();
     if (!V || typeof V.confirmDialog !== 'function') return;
     // Focus starts on Stay: overlay.js puts it on the no button, and a
     // reflexive Enter therefore says no.
-    V.confirmDialog(say('meSignOutBody'), { title: say('meSignOut'), yes: say('meSignOut'),
+    V.confirmDialog(signOutBody(), { title: say('meSignOut'), yes: say('meSignOut'),
                                             no: say('meStay'), danger: true })
       .then(function (yes) {
         if (!yes) return;
@@ -1852,6 +2000,10 @@
     },
     meDevice: function () { sheet(say('deviceSheet'), deviceSheet(model())); },
     meRetry: retryRefused,
+    meRefusal: refusalSheet,
+    meRefusalOpen: refusalOpen,
+    meRefusalAgain: refusalAgain,
+    meRefusalDrop: refusalDrop,
     meLang: toggleLang,
     meTheme: cycleTheme,
     mePin: pinSheet,

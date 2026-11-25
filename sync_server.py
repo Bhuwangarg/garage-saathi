@@ -5956,6 +5956,11 @@ class Handler(BaseHTTPRequestHandler):
         # which is the whole reason v2 is a directory rather than a branch.
         if u.path in ("/v2", "/v2/") and self._serve_static("/v2/index.html"):
             return
+        # Every browser asks for /favicon.ico on its own, and there is no such file,
+        # so each page load of the new app logged a 404 (round 2's small list). The
+        # app's own icon answers it; nothing else is served under that name.
+        if u.path == "/favicon.ico" and self._serve_static("/icons/icon-192.png"):
+            return
         if u.path in ("/", "/health"):
             _gps_hydrate()                                 # accurate live count on serverless (fresh container)
             _turso_live = bool(_USE_TURSO and _TURSO_OK)   # actually connected, not just configured
@@ -6122,10 +6127,15 @@ class Handler(BaseHTTPRequestHandler):
             out["protocol"] = PROTOCOL_VERSION
             # A session in use, close to its end, gets a fresh one (audit A2).
             # The client keeps it only when it is for the person already signed in.
-            _h = self.headers.get("Authorization") or ""
-            fresh = renewed_token(_h[7:] if _h.startswith("Bearer ") else "")
-            if fresh:
-                out["token"] = fresh
+            # Only for a pull that ASKS (`renew=1`, the new app's): the old app
+            # never reads one, so in the last 2 h of each of its sessions every
+            # poll ran the account lookup below and threw the answer away (the
+            # stage-1 hand-over's residual, round 2).
+            if (q.get("renew") or [""])[0] == "1":
+                _h = self.headers.get("Authorization") or ""
+                fresh = renewed_token(_h[7:] if _h.startswith("Bearer ") else "")
+                if fresh:
+                    out["token"] = fresh
             return self._send(200, out, cache="no-store")
         if u.path == "/gps":
             # Live position, speed and ignition of a named bus. Registration

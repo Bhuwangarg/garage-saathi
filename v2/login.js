@@ -472,13 +472,37 @@
    * 'asking' and 'waking' are note 4's third state: finding out. They draw the
    * skeleton, because that is honestly what they are. */
   var ask = 'idle';
-  var asked = false;              // one ask per load of this page, ever
+  var asked = false;              // one ask at a time -- and again only after one has FAILED (below)
   var wakeTimer = null;
   var giveUpTimer = null;
 
   function stopWaiting() {
     if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
     if (giveUpTimer) { clearTimeout(giveUpTimer); giveUpTimer = null; }
+  }
+
+  /* ASKED AGAIN AFTER A FAILURE (round 2's small list; the stage-1 hand-over). One ask per page load meant one
+   * dropped request -- a PC just back on the network, a server starting up -- left "No accounts on this phone yet"
+   * on the screen until somebody reloaded it. A failed ask (no answer, an error, an empty list) is asked again
+   * after 15 s, then 30, then every minute, for as long as nobody is signed in and this device still holds nobody.
+   * Never while an ask is away, and never on a paint: the one-per-redraw rule above still stands. */
+  var RETRY_ROSTER_MS = [15000, 30000, 60000];
+  var retryTimer = null;
+  var retries = 0;
+  function askAgainLater() {
+    if (retryTimer) return;
+    var ms = RETRY_ROSTER_MS[Math.min(retries, RETRY_ROSTER_MS.length - 1)];
+    retries++;
+    retryTimer = setTimeout(function () {
+      retryTimer = null;
+      var m = model();
+      if (m.user) return;                       // somebody signed in meanwhile: nothing to ask for
+      var p = people(m);
+      if (p && p.length) return;                // the names arrived another way (a sync, a late answer)
+      asked = false;
+      askRoster();
+      paint();
+    }, ms);
   }
 
   function askRoster() {
@@ -522,15 +546,16 @@
     var done = function () { stopWaiting(); ask = 'done'; };
     try {
       s.roster().then(function (users) { done(); keepRoster(users); },
-                      function () { done(); paint(); });
-    } catch (e) { done(); paint(); }
+                      function () { done(); paint(); askAgainLater(); });
+    } catch (e) { done(); paint(); askAgainLater(); }
   }
 
   /* Write what came back, then read it the one way this file reads anything.
    * Guards 2 and 3 above live here. */
   async function keepRoster(users) {
-    // Guard 2. Nothing is written, and the screen says what a timeout says.
-    if (!Array.isArray(users) || !users.length) { paint(); return; }
+    // Guard 2. Nothing is written, and the screen says what a timeout says -- and asks again later, as after one.
+    if (!Array.isArray(users) || !users.length) { paint(); askAgainLater(); return; }
+    retries = 0;
     var d = db();
     try {
       /* The RAW rows, tombstones included. `DB.all` hides a deleted record and
@@ -1264,6 +1289,13 @@
     resume: resume,
     // Boot's seam for a sign-in on the kept PIN: a session, as soon as the server answers.
     quietSignIn: quietSignIn,
+    /* Boot's seam for a sign-out the person CHOSE (round 2, the audit session's addition at the owner's "you decide
+     * what is right"): their kept PIN comes off this device, and nobody else's -- what the old app's own sign-out
+     * does (app.js `logout`: credClear). A session the server ended never comes here: the quiet re-sign-in and the
+     * way back in with no signal need the PIN it keeps. */
+    forgetPin: function (id) { if (id != null && id !== '') dropPin(String(id)); },
+    // Whether a phone may keep this role's PIN at all (NO_DEVICE_PIN): Me's sign-out question asks it.
+    mayKeepPin: function (role) { return mayKeep(role); },
     // Test seams only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case, and the step a screen is on is otherwise only
     // reachable through a click.
@@ -1273,6 +1305,8 @@
     _reset: function () {
       bound = false; clear();
       stopWaiting(); ask = 'idle'; asked = false; reading = false;
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      retries = 0;
     },
     _step: function () { return { step: step, role: pickedRole,
                                   who: pickedUser ? pickedUser.id : null,

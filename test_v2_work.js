@@ -388,6 +388,18 @@ test('…and the supervisor\'s list is not narrowed, so the check above is testi
   assert(/j-theirs/.test(html) && /j-mine/.test(html), 'the supervisor lost the board');
 });
 
+/* Round 2, audit A3 option 3: "a refused record can be opened and fixed". Me's "Open it to fix it" lands here, and
+ * the card must say what the server would not take, in its own words -- or the person opens it and sees nothing wrong. */
+test('a card the server refused says so on the card, with the server\'s reason; a card it took says nothing', () => {
+  const WHY = 'job needs before and after photos (or a vendor bill) to close';
+  const l = asRole('u-sup');
+  l.win.Sync.refused = () => [{ key: 'jobcards|j-mine', store: 'jobcards', id: 'j-mine', reason: WHY }];
+  const html = l.win.Jobcard.render(model(l, { me: l.win.S.user }));
+  assert(html.indexOf(WHY) >= 0 && /data-refused/.test(html), 'the refused card does not say why: ' + html.slice(0, 300));
+  const other = l.win.Jobcard.render(model(l, { me: l.win.S.user, params: { id: 'j-theirs' } }));
+  assert(!/data-refused/.test(other), 'a card the server took says it was refused');
+});
+
 test('Jobcard refuses to render a card a mechanic is not on, and draws no part of it', () => {
   const l = asRole('u-m1');
   const m = model(l, { params: { id: 'j-theirs' }, me: U[2] });
@@ -687,6 +699,19 @@ test('no element on the Job card is a group of four time inputs — and the shee
     'the card body holds a field: every field on this screen belongs in a sheet');
   const sheet = l.win.Jobcard.timeSheet('startAt', card());
   assert.strictEqual((sheet.match(/type="time"/g) || []).length, 1, 'one time, one sheet, one field');
+});
+
+/* "Day" with nothing after it (STAGE-1-CHECK.md, smaller things; round 2's list). A card with no enter time and no
+ * job date drew "Day" and an empty space on the time sheet, while the save put the time on TODAY (saveTime's
+ * `c.jobDate || dayOf(c.enterAt || Date.now())`). The sheet names the day the time will be saved against. */
+test('the time sheet names the day the time goes on, also on a card with no enter time yet', () => {
+  const l = asRole('u-sup');
+  const iso = (ms) => { const d = new Date(ms); const p = (n) => (n < 10 ? '0' : '') + n; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+  const dayLine = (s) => { const m = /<p class="jc-note">([^<]*)<\/p>/.exec(s); return m ? m[1] : null; };
+  const none = l.win.Jobcard.timeSheet('enterAt', card({ enterAt: null }));
+  assert.strictEqual(dayLine(none), 'Day ' + iso(Date.now()), 'a card with no enter time: the sheet says ' + JSON.stringify(dayLine(none)));
+  const entered = l.win.Jobcard.timeSheet('startAt', card({ enterAt: NOW - 30 * 3600000 }));
+  assert.strictEqual(dayLine(entered), 'Day ' + iso(NOW - 30 * 3600000), 'a card with an enter time: ' + JSON.stringify(dayLine(entered)));
 });
 
 test('a row that holds a field is div.v2row, never button.v2row — the shelf-count shape', () => {

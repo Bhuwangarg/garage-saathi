@@ -295,7 +295,13 @@
     s.start({
       onStatus: function () { statusChanged(); },
       onApplied: function () { refresh().catch(function () {}); },
-      onRefused: function () { redraw(); },
+      /* Said at the moment it happens, not left as "Me (1)" (audit D17): the frame says the server did not take
+       * it, and why, and Me lists it with what can be done about it. */
+      onRefused: function (n, reasons) {
+        const sh = shell();
+        if (sh && typeof sh.refusedNow === 'function') { try { sh.refusedNow(n, reasons); } catch (e) { /* the redraw still shows it */ } }
+        redraw();
+      },
       onStoreFail: function () { redraw(); },
       onNoSession: function () { reconnect(); },
     });
@@ -479,6 +485,8 @@
     S.user = null;
     S.cache = {};
     S.route = LOGIN;
+    const sh = shell();
+    if (sh && typeof sh.forgetSaid === 'function') sh.forgetSaid();
     askPin(who);
     redraw({ route: true });
     return true;
@@ -537,6 +545,13 @@
     const sy = sync();
     if (sy && typeof sy.settleOwn === 'function') {
       try { await sy.settleOwn(); } catch (e) { /* left as it was: tried again at the next start */ }
+    }
+    /* And once per device, from the one shared copy this app kept until round 2 to a copy per person (audit A3):
+     * everybody's waiting and refused work goes to their own copy before anybody signs in or anything is sent
+     * (v2/sync.js, settleCopies). A failure leaves it all where it was, for the next start. */
+    if (sy && typeof sy.settleCopies === 'function') {
+      const ca = cache();
+      try { await sy.settleCopies(ca && ca.KEEP_THROUGH_REBUILD); } catch (e) { /* left as it was: tried again at the next start */ }
     }
 
     await enter();
@@ -687,6 +702,8 @@
    */
   function signOut() {
     const s = sync();
+    const was = S.user && S.user.id ? String(S.user.id) : '';
+    const role = S.user && S.user.role ? String(S.user.role) : '';
     if (s && typeof s.logout === 'function') s.logout();
     // The actor signs local edits. Left behind, the next person's work would go
     // out under the last person's name (`v2/sync.js:187` is the same bug).
@@ -695,6 +712,19 @@
     S.cache = {};
     S.route = LOGIN;
     resumeAt = null;                // a sign-out is a choice: the next PIN starts at the door
+    const sh = shell();
+    if (sh && typeof sh.forgetSaid === 'function') sh.forgetSaid();
+    /* Their kept PIN comes off this device, as the old app's sign-out does: the next sign-in here needs the server.
+     * Only here -- expire() (a session the server ended) keeps it. */
+    const L = login();
+    if (was && L && typeof L.forgetPin === 'function') { try { L.forgetPin(was); } catch (e) { /* storage: the old app's rule, tried at its next sign-out */ } }
+    /* A sign-out the person chose: their copy stays, unless their role is on v2/cache.js REMOVE_ON_SIGN_OUT and
+     * nothing of theirs exists only on this device. (A session that ended by itself, expire() above, never comes
+     * here.) Not awaited: the sign-in screen is drawn at once, from the sign-in names. */
+    const c = cache();
+    if (was && c && typeof c.signedOut === 'function') {
+      Promise.resolve(c.signedOut(was, role)).then(function () { redraw({ route: true }); }, function () {});
+    }
     redraw({ route: true });
     return true;
   }

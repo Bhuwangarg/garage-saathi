@@ -157,6 +157,8 @@ function load(o) {
     Math: Math,
     JSON: JSON,
     DB: db,
+    // The signed-in person, when a case needs one: the seat write asks what this role may write (D17).
+    S: o.user ? { user: o.user, cache: {} } : undefined,
     V2: {
       openSheet: function (title, body) { sheets.push({ title: title, body: body }); return { dialog: true }; },
       closeSheet: function () {},
@@ -637,6 +639,48 @@ test('a seat write names the seat it is taking over and never clears the other d
   assert.strictEqual(mine.length, 1, 'one append per seat change');
   assert.strictEqual(mine[0].reason, 'seat-taken', 'taking an occupied seat is a seat-taken append');
   assert.strictEqual(l.db._rows('dutylog').length, 3, 'an append-only store lost a row');
+});
+
+/* AUDIT D17. A seat assignment wrote three records -- the person, a duty-log line and the BUS -- and the server lets
+ * only the owner and the supervisor write a bus (sync_server.py WRITE_ROLES["buses"]). So every seat the crew manager
+ * filled left a refused bus record on the device: his screen showed the driver on the bus, his menu said "Me (1)",
+ * and on a shared PC that refused record sealed the next person's lists (A3). The board reads seats from the duty log
+ * and the person's record, never from the bus (seatIndex), so the bus write is v1's denormalised field and nothing in
+ * this app needs it: it is written only by a role the server lets write a bus. */
+test('D17 the crew manager fills a seat: the person and the duty log are written, and no bus record the server would refuse', async () => {
+  const l = load({ user: { id: 'u-cm', role: 'crewmanager', name: 'Crew manager' }, db: {
+    buses: [Object.assign(bus(1), { driverCrew: 'Ramesh Kumar', conductor: '' })],
+    drivers: [crew('c1', 'Ramesh Kumar', 'driver', 1, 'b1'), crew('c3', 'Kailash', 'conductor', null, null)],
+    dutylog: [log('dl-1', T - 2 * DAY, 'c1', 'Ramesh Kumar', 'driver', 'b1')],
+  } });
+  const ok = await l.Duty.seat('b1', 'conductor', 'c3');
+  assert.strictEqual(ok, true, 'the seat write refused');
+  assert.deepStrictEqual(l.db.writes.filter((k) => k.indexOf('buses|') === 0), [],
+    'the crew manager\'s seat wrote a bus record, which the server refuses: ' + JSON.stringify(l.db.writes));
+  assert(l.db.writes.indexOf('drivers|c3') >= 0, 'the person\'s own record was not written');
+  assert.strictEqual(l.db._rows('dutylog').filter((r) => r.crewId === 'c3').length, 1, 'the duty log was not written');
+  assert.strictEqual(l.db._rawGet('drivers', 'c3').busId, 'b1');
+  assert.strictEqual(l.toasts.filter((t) => t.kind === 'bad').length, 0, 'a good seat write said it failed');
+});
+
+test('D17 …and the owner and the supervisor, who may write a bus, still keep its crew fields current', async () => {
+  for (const role of ['owner', 'supervisor']) {
+    const l = load({ user: { id: 'u-' + role, role: role }, db: {
+      buses: [bus(1)], drivers: [crew('c3', 'Kailash', 'conductor', null, null)], dutylog: [],
+    } });
+    assert.strictEqual(await l.Duty.seat('b1', 'conductor', 'c3'), true, role + ': the seat write refused');
+    assert.strictEqual(l.db._rawGet('buses', 'b1').conductor, 'Kailash', role + ': the bus lost its conductor field');
+  }
+});
+
+test('D17 the app\'s list of who may write a bus is the server\'s, read out of sync_server.py', () => {
+  const src = read(path.join(ROOT, 'sync_server.py'));
+  const m = /\n\s*"buses":\s*\{([^}]*)\}/.exec(src);
+  assert(m, 'WRITE_ROLES["buses"] could not be read out of sync_server.py');
+  const server = (m[1].match(/"([a-z]+)"/g) || []).map((s) => s.replace(/"/g, '')).sort().join(',');
+  const l = load();
+  const app = l.win.Caps.PERMS.writeBusOdometer.slice().sort().join(',');
+  assert.strictEqual(app, server, 'the app thinks ' + app + ' may write a bus; the server lets ' + server);
 });
 
 test('a failed seat write says what is still true and leaves the seat empty', async () => {
