@@ -512,10 +512,20 @@ test('no screen installs a listener at load — only the login, which is not a r
    * whose mount could own it. Every other listener on the document must have
    * arrived through `Shell.mount`, which is what the count is here to pin: it
    * reddens the moment a screen adds one at load, which is the defect this
-   * whole file was written for. */
-  assert.strictEqual(p.adds(), 7,
-    'expected the photo viewer\'s one, the gate-pass sheets\' two and the login\'s four at load, got '
+   * whole file was written for.
+   *
+   * EIGHT since 26 Nov 2026, deliberately: `v2/boot.js`'s `watchDevice()` puts
+   * one `visibilitychange` on the document as the app starts, so that a tab
+   * coming back into view looks whether its person is still the one signed in
+   * on the device (round 2b's return, point 4: a tab follows the device). Boot
+   * is not a screen either, and the listener is permanent. The count stays
+   * exact, and the list of types is pinned, so a screen adding one at load is
+   * still red. */
+  assert.strictEqual(p.adds(), 8,
+    'expected the photo viewer\'s one, the gate-pass sheets\' two, the login\'s four and boot\'s visibilitychange at load, got '
     + p.adds() + ': ' + p.listeners.map((l) => l.type).join(', '));
+  assert.strictEqual(p.listeners.filter((l) => l.type === 'visibilitychange').length, 1,
+    'the one visibilitychange at load is boot\'s: ' + p.listeners.map((l) => l.type).join(', '));
   assert.strictEqual(p.win.Shell._mounted(), null, 'a screen was live before anybody signed in');
   p.close();
 });
