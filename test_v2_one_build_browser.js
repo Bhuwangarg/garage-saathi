@@ -239,6 +239,17 @@ async function tabOn(origin, tag) {
     await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, code, text: ch, unmodifiedText: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
     await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
   };
+  /* A real click, as a person makes it: the mouse moved, pressed and released over the middle of the element (the
+   * `i`th that matches). `el.click()` fires no pointerdown, and the page's "somebody touched me" clock would not see it. */
+  t.press = async (sel, i) => {
+    const at = await t.eval('(function(){ var e = document.querySelectorAll(' + JSON.stringify(sel) + ')[' + (i || 0) + ']; if (!e) return null;'
+      + ' e.scrollIntoView({ block: "center" }); var r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
+    if (!at) fail('nothing on the page to press: ' + sel + (i ? ' #' + i : ''));
+    await t.send('Page.bringToFront');
+    await t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+    await t.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', buttons: 1, clickCount: 1 });
+    await t.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', buttons: 0, clickCount: 1 });
+  };
   t.close = () => b.send('Target.closeTarget', { targetId }).catch(() => {});
   tabs.push(t);
   return t;
@@ -352,6 +363,76 @@ check('somebody typing in a sheet when the new build arrives keeps it: the page 
   await t.eval('V2.closeSheet(); document.activeElement && document.activeElement.blur && document.activeElement.blur(); true');
   await t.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the move once the sheet was closed');
   await t.waitFor(SIGNED_IN('u-owner') + ' && S.route === "jobs"', 15000, 'the owner back on Jobs');
+});
+
+/* The audit's m1, by mouse (return order of 26 Nov, points 1 and 2): ticks on the screen itself, outside any sheet,
+ * hold the move until the person leaves the screen; the page goes on syncing meanwhile, and the note says what it
+ * waits for. */
+check('ticks on the duty board, made with the mouse, hold the move until the person leaves Duty; the page keeps syncing meanwhile and says it opens when they leave this screen', async () => {
+  await deploy(A);
+  const t = await device('duty');
+  await t.goto('/');
+  await controlledBy(t, A);
+  await signIn(t, 'owner', 'u-owner');
+  await t.waitFor('Sync.info().complete === true && !!document.querySelector(\'[data-nav="duty"]\')', 60000, 'the owner\'s copy, and Duty on the nav');
+  // The demo server has no buses: three, through the app's own write path, sent before the board is opened.
+  await t.eval('Promise.all(["RJ14 PA 0101", "RJ14 PA 0102", "RJ14 PA 0103"].map(function(r, i){ return DB.put("buses", { id: "bus-ob-" + i, regNo: r, routeLabel: "Jaipur - Delhi", status: "active" }); })).then(function(){ return true; })');
+  await t.waitFor('Sync.info().pending === 0', 30000, 'the three buses sent');
+  await nav(t, 'duty', '/^Duty/');
+  await t.waitFor('document.querySelectorAll(".dt-tick:not(:checked)").length >= 3', 15000, 'tonight\'s list of buses to tick');
+  for (let i = 0; i < 3; i++) await t.press('.dt-tick:not(:checked)');
+  await t.press('h2.dt-h2');                                  // the heading: the cursor is on nothing now
+  assert(await t.eval('document.querySelectorAll(".dt-tick:checked").length === 3 && document.activeElement === document.body'),
+    'the three ticks by mouse, with the cursor on nothing, are not what the page shows');
+  await t.eval('window.__mark = 1');
+  await deploy(B);
+  assert(await t.eval(UPDATE), 'the update check did not run');
+  await t.waitFor('Boot._moveState().due === true', 30000, 'the page learning that build ' + short(B) + ' is in charge');
+  const from = t.requests.length;
+  await sleep(25000);
+  const still = await t.eval('({ mark: window.__mark === 1, ticked: document.querySelectorAll(".dt-tick:checked").length,'
+    + ' standing: !!(Sync.info() || {}).standing, note: (/new version of this app is ready[^\\n]*/i.exec(document.body.innerText) || [""])[0] })');
+  assert(still.mark, 'the page reloaded with three ticks on the duty board, 25 s after the last touch (m1: 3 ticked -> 0)');
+  assert(still.ticked === 3, 'the ticks are not there 25 s later: ' + still.ticked);
+  const pulls = sync(t, from).filter((r) => /\/pull\?/.test(r.url));
+  assert(!still.standing && pulls.length >= 3, 'the waiting page did not keep syncing: standing ' + still.standing + ', pulls ' + pulls.length);
+  assert(/leave this screen/i.test(still.note), 'the note does not say it opens when they leave this screen: ' + JSON.stringify(still.note));
+  await t.press('[data-nav="jobs"]');                         // the person leaves Duty
+  await t.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the move once the person had left Duty');
+  await t.waitFor(SIGNED_IN('u-owner') + ' && S.route === "jobs"', 15000, 'the owner on Jobs after the move');
+});
+
+/* Return order, point 3, and the audit's hand path "a page whose main thread is held for 4 s while the new worker
+ * takes over". The worker of this round has activated on this device before, so a page that does not answer is one
+ * of this round, busy: the worker leaves it, and it moves itself when it gets to the message -- no "updated while it
+ * was open". Held here for 10 s from the moment the update is asked for, so that the new worker takes over, asks,
+ * and gives up inside the hold; the check reads the worker's own record of when it took over and says so if not. */
+check('a page whose main thread is held when the new worker takes over is not reloaded by the worker: it moves itself, and says nothing about an update while it was open', async () => {
+  await deploy(A);
+  const t = await device('busy');
+  await t.goto('/');
+  await controlledBy(t, A);                                   // a worker of this round has activated here
+  await signIn(t, 'owner', 'u-owner');
+  await nav(t, 'jobs', '/^Jobs/');
+  await t.eval('window.__mark = 1; true');
+  await deploy(B);
+  /* The registration first: its answer needs the main thread, so asked for inside the hold it would come after it. Then
+   * the update asked for and the hold begun in one step. */
+  const hold = await t.eval('navigator.serviceWorker.getRegistration().then(function(r){ var from = Date.now(); r.update().catch(function(){});'
+    + ' setTimeout(function(){ var e = Date.now() + 10000; while (Date.now() < e) {} window.__held = { from: from, to: Date.now() }; }, 0); return from; })');
+  await t.waitFor('!!window.__held || !window.__mark', 40000, 'the hold to end');
+  assert(await t.eval('window.__mark === 1'), 'the worker reloaded a page of this round that was busy when it took over');
+  const held = await t.eval('window.__held || null');
+  const took = await t.eval('new Promise(function(res){ var q = indexedDB.open("garage-saathi-v2-worker"); q.onerror = function(){ res(null); };'
+    + ' q.onsuccess = function(){ try { var g = q.result.transaction("facts").objectStore("facts").get("activated"); g.onsuccess = function(){ res(g.result || null); q.result.close(); };'
+    + ' g.onerror = function(){ res(null); }; } catch (e) { res(null); } }; })');
+  assert(held && took && took.build === short(B), 'the new worker did not take over: ' + JSON.stringify({ held, took }));
+  assert(took.at > held.from && took.at + 1500 < held.to, 'the new worker took over outside the hold, so this check proves nothing: ' + JSON.stringify({ hold, held, took }));
+  assert(await t.eval('window.__mark === 1'), 'the page reloaded right after the hold');
+  await t.waitFor('!window.__mark && ' + isBuild(B), 40000, 'the page moving itself onto build ' + short(B));
+  await t.waitFor(SIGNED_IN('u-owner') + ' && S.route === "jobs"', 15000, 'the owner on Jobs after the move');
+  const after = await t.eval('({ own: !!sessionStorage.getItem("v2Moved"), said: /updated to a new version while it was open/i.test(document.body.innerText) })');
+  assert(after.own && !after.said, 'the page did not move itself: ' + JSON.stringify(after));
 });
 
 check('an install that fails leaves the build in charge whole, nothing of the new build is used, and the next try completes', async () => {

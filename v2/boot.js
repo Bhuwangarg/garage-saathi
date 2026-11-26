@@ -519,20 +519,26 @@
    * mix two builds. A page loaded from the network, or through the old app's
    * worker, is the server's build and stays unless the builds differ.
    *
-   * FROM THAT MOMENT THIS PAGE FETCHES AND SENDS NOTHING (Sync.standDown): a page
-   * of an older build must not fill or send under rules the device may have moved
-   * past -- the audit's round-2 point 3, an old tab refilling the first person's
-   * copy under the one-copy rules. What is saved in it meanwhile stays on its list
-   * and goes out from the new build.
+   * WHILE IT WAITS IT IS AN ORDINARY WORKING PAGE: it fetches and sends as the build
+   * it is (the audit's return order, point 2: an office PC parked on the duty board
+   * must not go stale because the cursor was left in a box). It stops (Sync.standDown)
+   * only where an older page really must not sync: when the build in charge keeps
+   * this device's records under other rules than this page's files do (another copy
+   * contract, which the worker says in both its messages; an old tab refilling a
+   * copy under the one-copy rules was the audit's round-2 point 3), or when this
+   * page was put together by the worker from before round 2b (it may be files of
+   * two builds).
    *
    * AND IT MOVES WHEN NOBODY IS IN THE MIDDLE OF SOMETHING. No sheet open, no field
-   * with the cursor, and nothing touched for 15 s (the old app's own rule for its
-   * reloads), or the page out of sight. On the sign-in screen at once: nothing is
-   * there to lose but a PIN being typed. There is no time limit: waiting costs
-   * nothing (this page sends and fetches nothing while it waits), and forcing it
-   * would lose what is being typed. Meanwhile a note says the new version opens
-   * as soon as they finish. The move is a reload; the person comes back to the
-   * same screen, signed in.
+   * with the cursor, no input on the screen in front that the person has not left
+   * (point 1, below: ticks on the duty board, a photo taken on the gate round), and
+   * nothing touched for 15 s (the old app's own rule for its reloads), or the page
+   * out of sight. On the sign-in screen at once: nothing is there to lose but a PIN
+   * being typed. There is no time limit: waiting costs nothing, and forcing it
+   * would lose what is being entered. A note says what it waits for -- the person
+   * finishing what they are entering, or leaving this screen -- and nothing when it
+   * waits for neither. The move is a reload; the person comes back to the same
+   * screen, signed in.
    *
    * NO LOOP. A page moves at most once per load, only ever onto a build the worker
    * holds whole, and not again within two minutes of its last move. The old app's
@@ -547,12 +553,14 @@
     page: '',            // this page's build, as the server wrote it into the document
     servedBy: null,      // null until known: 'build' | 'other' | 'oldworker' | 'oldapp' | 'network'
     inCharge: null,      // the build of the worker of this app now in charge of this page, when known
+    contract: undefined, // ...and the copy contract it said (undefined: it did not say)
+    held: null,          // the route (id + params) whose screen holds input the person has not left; null: none
+    notice: null,        // the note up while this page waits: 'entering' | 'leave' | null
     due: false,          // this page has to move
     gone: false,         // ...and is reloading
     booting: false,      // start() has not finished: the once-per-device moves (settleOwn, settleCopies) may be running
     timer: null,
     touched: 0,
-    toast: null,
     lastCheck: 0,
   };
   function serviceWorkers() { const n = root && root.navigator; return (n && n.serviceWorker) || null; }
@@ -575,7 +583,7 @@
       ch.port1.onmessage = function (ev) {
         clearTimeout(t);
         const m = (ev && ev.data) || {};
-        end(m.type === 'gs-build' ? { build: String(m.build || ''), whole: m.whole !== false } : null);
+        end(m.type === 'gs-build' ? { build: String(m.build || ''), whole: m.whole !== false, contract: m.contract } : null);
       };
       try { w.postMessage({ type: 'gs-build?' }, [ch.port2]); } catch (e) { clearTimeout(t); end(null); }
     });
@@ -584,6 +592,7 @@
   function learnt(answer) {
     if (!answer || !answer.build || answer.whole === false) return;   // not a build this page could move onto
     move.inCharge = answer.build;
+    move.contract = answer.contract;
     decideMove();
   }
 
@@ -593,10 +602,31 @@
     if (move.servedBy === 'oldworker') moveDue();
   }
 
-  function moveDue() {
-    move.due = true;
+  /* The copy contract of this page's own files (v2/db.js). */
+  function pageContract() {
+    const d = db();
+    return d ? d.copyContract : undefined;
+  }
+
+  /* Must this page stop syncing while it waits? Only when the build in charge keeps
+   * records under other rules (a contract it did not say counts as other), or when
+   * this page was put together by the worker from before round 2b. */
+  function mustStandDown() {
+    if (move.servedBy === 'oldworker') return true;
+    const mine = pageContract();
+    if (mine === undefined || mine === null || move.contract === undefined || move.contract === null) return true;
+    return Number(move.contract) !== Number(mine);
+  }
+
+  function standDownIfNeeded() {
+    if (!move.due || !mustStandDown()) return;
     const s = sync();
     if (s && typeof s.standDown === 'function') { try { s.standDown(); } catch (e) { /* the move still happens */ } }
+  }
+
+  function moveDue() {
+    move.due = true;
+    standDownIfNeeded();
     tryMove();
   }
 
@@ -606,15 +636,57 @@
     return !!(d && d.querySelector && d.querySelector('dialog[open]:not(.ov-toast)'));
   }
 
+  /* A field has the cursor (inside a sheet or on the screen). */
+  function fieldFocused() {
+    const d = root && root.document;
+    const a = d && d.activeElement;
+    if (a && a.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(String(a.tagName))) return true;
+    return !!(a && a.isContentEditable);
+  }
+
   /* Somebody is in the middle of something: a sheet open, or a field with the
    * cursor. */
   function midEntry() {
-    const d = root && root.document;
-    if (!d) return false;
-    if (sheetOpen()) return true;
-    const a = d.activeElement;
-    if (a && a.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(String(a.tagName))) return true;
-    return !!(a && a.isContentEditable);
+    return sheetOpen() || fieldFocused();
+  }
+
+  /* A SCREEN THAT HOLDS INPUT (the audit's return order, point 1). Ticks on the duty
+   * board, a photo taken on the gate round: input on the screen itself, outside any
+   * sheet, that a reload would throw away -- measured by the audit, 3 ticks became 0
+   * and a driver's photo went, with no sheet open and no field holding the cursor.
+   * No screen has to say so: an `input` or `change` from a form control outside a
+   * <dialog> (a search box is not input), or a click on a file field outside one
+   * (the camera is about to open, and its answer can race a timer), marks the screen
+   * in front -- the router's id and params. The mark holds until the person leaves
+   * that screen: not on a timer, not when the cursor leaves the field, not when the
+   * page goes out of sight (they may be reading the register, or WhatsApp). A view
+   * that changes inside the screen (the gate list and a bus's check) keeps it. */
+  function routeKey() {
+    const r = router();
+    let cur = null;
+    try { cur = (r && r.current) ? r.current() : null; } catch (e) { cur = null; }
+    try { return JSON.stringify([cur && cur.id ? cur.id : null, cur && cur.params ? cur.params : null]); } catch (e) { return String(cur && cur.id); }
+  }
+  function insideSheet(t) {
+    return !!(t && typeof t.closest === 'function' && t.closest('dialog'));
+  }
+  function onScreenInput(e) {
+    const t = e && e.target;
+    if (!t || !t.tagName || !/^(INPUT|TEXTAREA|SELECT)$/.test(String(t.tagName))) return;
+    if (String(t.type || '').toLowerCase() === 'search') return;
+    if (insideSheet(t)) return;
+    move.held = routeKey();
+  }
+  function onScreenFileClick(e) {
+    const t = e && e.target;
+    if (!t || String(t.tagName || '') !== 'INPUT' || String(t.type || '').toLowerCase() !== 'file') return;
+    if (insideSheet(t)) return;
+    move.held = routeKey();
+  }
+  function screenHeld() {
+    if (move.held === null) return false;
+    if (move.held !== routeKey()) { move.held = null; return false; }   // they left that screen
+    return true;
   }
 
   function movedAt() {
@@ -631,9 +703,29 @@
     if (Date.now() - movedAt() < MOVE_AGAIN_MS) return false;
     if (!S.user) return true;
     if (midEntry()) return false;
+    if (screenHeld()) return false;
     const d = root.document;
     if (d && d.hidden) return true;
     return Date.now() - move.touched >= MOVE_QUIET_MS;
+  }
+
+  /* What the note says while this page waits, and only when it is true: they are
+   * entering something (a field has the cursor), or the screen holds input until
+   * they leave it. Nothing while a sheet is open (a toast opens inside the sheet, at
+   * its foot, where its Save is; the note comes when the sheet has closed), and
+   * nothing when the page waits only for its own start, its two minutes, or a
+   * touch a moment ago. */
+  function waitReason() {
+    if (move.booting || sheetOpen()) return null;
+    if (fieldFocused()) return 'entering';
+    if (screenHeld()) return 'leave';
+    return null;
+  }
+  function sayWaiting(reason) {
+    if (reason === move.notice) return;
+    move.notice = reason;
+    const sh = shell();
+    try { if (sh && typeof sh.updateNotice === 'function') sh.updateNotice(reason); } catch (e) { /* the move still happens */ }
   }
 
   function tryMove() {
@@ -641,12 +733,7 @@
     move.timer = null;
     if (!move.due || move.gone) return;
     if (mayMoveNow()) { moveNow(); return; }
-    /* Said once, and never over a sheet: a toast opens inside the open sheet, at its foot, where its Save is. With
-     * a sheet open the page waits without a word; the note comes when the sheet has closed, if it still waits. */
-    if (!move.toast && !sheetOpen()) {
-      const sh = shell();
-      try { move.toast = (sh && typeof sh.updateWaiting === 'function') ? (sh.updateWaiting() || true) : true; } catch (e) { move.toast = true; }
-    }
+    sayWaiting(waitReason());
     move.timer = setTimeout(tryMove, 1000);
   }
 
@@ -693,7 +780,7 @@
       // The worker taking over asks which build this page runs, and says its own.
       const p = e.ports && e.ports[0];
       try { if (p) p.postMessage({ type: 'gs-page', build: move.page }); } catch (err) { /* it reloads us instead */ }
-      if (!e.source || isAppWorker(e.source)) learnt({ build: String(m.build || ''), whole: m.whole !== false });
+      if (!e.source || isAppWorker(e.source)) learnt({ build: String(m.build || ''), whole: m.whole !== false, contract: m.contract });
     } else if (m.type === 'gs-moved') {
       // This page was reloaded by the worker from a build before round 2b, which could not be asked first.
       const sh = shell();
@@ -718,6 +805,17 @@
     ['pointerdown', 'keydown', 'input', 'focusin'].forEach(function (ev) {
       root.addEventListener(ev, function () { move.touched = Date.now(); }, true);
     });
+    // Input on the screen in front, outside any sheet (point 1), and the person leaving that screen.
+    const d0 = root.document;
+    if (d0 && typeof d0.addEventListener === 'function') {
+      d0.addEventListener('input', onScreenInput, true);
+      d0.addEventListener('change', onScreenInput, true);
+      d0.addEventListener('click', onScreenFileClick, true);
+    }
+    const r = router();
+    if (r && typeof r.onChange === 'function') {
+      r.onChange(function () { if (move.held !== null && move.held !== routeKey()) move.held = null; });
+    }
     // Who put this page together.
     const ctl = c.controller;
     if (!ctl) move.servedBy = 'network';
@@ -726,6 +824,7 @@
       askWorker(ctl).then(function (a) {
         move.servedBy = !a ? 'oldworker' : (a.build === move.page ? 'build' : 'other');
         if (a) learnt(a); else decideMove();
+        standDownIfNeeded();     // a page the worker before round 2b put together does not sync once it has to move
       });
     }
     setInterval(checkForUpdate, UPDATE_CHECK_MS);
@@ -983,7 +1082,8 @@
     // rest of the boot. Nothing in the app reads either.
     _watchBuild: watchBuild,
     _moveState: function () {
-      return { page: move.page, servedBy: move.servedBy, inCharge: move.inCharge, due: move.due, gone: move.gone };
+      return { page: move.page, servedBy: move.servedBy, inCharge: move.inCharge, contract: move.contract, due: move.due,
+               gone: move.gone, held: move.held, notice: move.notice };
     },
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -32,11 +32,13 @@
  *  - FETCH SERVES ONE BUILD. A shell file is answered only from this worker's own
  *    build cache. Nothing is refreshed behind the page, file by file, any more.
  *  - OPEN TABS MOVE TOGETHER. When this worker takes over, it asks every open
- *    window of this app which build it runs. A page of this round or later answers,
- *    and moves itself onto the new build at a moment when nobody is typing in it
- *    (v2/boot.js, "Moving to a new build"). A page from before this round cannot
- *    answer: it is reloaded onto this build at once, and the reloaded page says
- *    that it was updated while it was open.
+ *    window of this app which build it runs, and says its own build and copy
+ *    contract. A page of this round or later answers, and moves itself onto the new
+ *    build when nobody is in the middle of anything on it (v2/boot.js, "Moving to a
+ *    new build"), syncing meanwhile unless the contracts differ. A page from before
+ *    this round cannot answer: on a device where no worker of this round has
+ *    activated before, a silent page is reloaded onto this build at once, and the
+ *    reloaded page says that it was updated while it was open (see FACTS).
  *
  * Anything that is not the shell -- /pull, /push, uploads, the sync server -- goes
  * to the network and is never cached by this worker: /pull and /push must never be
@@ -56,6 +58,12 @@ const BUILD = '__GS_BUILD__';
 const PREFIX = 'garage-saathi-v2-';
 /* The cache that holds this build, and only this build. */
 const CACHE = PREFIX + BUILD;
+/* The copy contract of the files this worker serves: the rules under which they
+ * keep a person's records on the device (v2/db.js `copyContract`, v2/sync.js
+ * `COPY_CONTRACT`; test_v2_open_page.js holds this equal to db.js's). Said to every
+ * page in both messages. A page of an older build keeps syncing while it waits to
+ * move, unless the build in charge keeps records under other rules than its own. */
+const CONTRACT = 1;
 
 /* SHELL is index.html's `<link>` and `<script>` list, in the same order, plus
  * the document itself. The two lists are THE SAME LIST: a file served but not
@@ -194,9 +202,10 @@ self.addEventListener('install', (e) => {
 /* ===== Activate: drop older builds, take the pages, move them ============== */
 
 /* How long a page has to answer "which build are you?". A page of this round
- * answers in milliseconds; one that is still loading, or from before this round,
- * does not answer at all. Fetches from every page wait while a worker activates,
- * so this is kept short. */
+ * answers in milliseconds unless its main thread is busy; one from before this
+ * round does not answer at all. Fetches from every page wait while a worker
+ * activates, so this is kept short, and a silent page is reloaded only where it
+ * can be from before this round (FACTS, below). */
 const ASK_MS = 1500;
 
 function ask(client, ms) {
@@ -207,7 +216,7 @@ function ask(client, ms) {
     const timer = setTimeout(() => finish(null), ms);
     ch.port1.onmessage = (ev) => { clearTimeout(timer); finish(ev.data || {}); };
     try {
-      client.postMessage({ type: 'gs-build?', build: BUILD }, [ch.port2]);
+      client.postMessage({ type: 'gs-build?', build: BUILD, contract: CONTRACT }, [ch.port2]);
     } catch (err) {
       clearTimeout(timer);
       finish(null);
@@ -215,19 +224,90 @@ function ask(client, ms) {
   });
 }
 
+/* ONCE PER DEVICE: has a worker of round 2b or later ever activated here?
+ *
+ * A page that does not answer the question below can be one of two things: a
+ * page from before round 2b, which cannot answer at all, or a page of this round
+ * whose main thread is busy at that moment (a first load on an office PC). Only
+ * the first needs reloading, and it can exist only until the first round-2b
+ * worker has activated on the device: from then on every page is served by a
+ * worker that asks. So that fact is kept, and a silent page is reloaded only on a
+ * device that has never had such a worker (the audit's return order, point 3).
+ *
+ * Kept in IndexedDB, not in Cache Storage: the old app's worker deletes every
+ * cache but its own when it takes "/" back (sw.js:61), and IndexedDB survives it.
+ * The name can never be a person's copy: copies are `garage-saathi-v2` or
+ * `garage-saathi-v2:<...>` (v2/db.js deleteNamed refuses anything else), so round
+ * 2's copy code can neither open nor delete it. If the fact cannot be read or
+ * written, a silent page is reloaded, as before. Neither waits more than FACT_MS:
+ * fetches from every page wait while a worker activates. */
+const FACTS = 'garage-saathi-v2-worker';
+const FACT_MS = 1000;
+
+function inTime(p, ms, otherwise) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(otherwise), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(otherwise); });
+  });
+}
+
+function facts() {
+  return new Promise((resolve, reject) => {
+    let rq;
+    try { rq = indexedDB.open(FACTS, 1); } catch (err) { reject(err); return; }
+    rq.onupgradeneeded = () => { try { rq.result.createObjectStore('facts'); } catch (err) { /* there already */ } };
+    rq.onsuccess = () => resolve(rq.result);
+    rq.onerror = () => reject(rq.error || new Error('could not open ' + FACTS));
+    rq.onblocked = () => reject(new Error(FACTS + ' is blocked'));
+  });
+}
+
+/* true: a worker of round 2b or later has activated on this device before; false:
+ * never; null: cannot tell. */
+async function activatedBefore() {
+  try {
+    const db = await facts();
+    try {
+      return await new Promise((resolve, reject) => {
+        const q = db.transaction('facts', 'readonly').objectStore('facts').get('activated');
+        q.onsuccess = () => resolve(!!q.result);
+        q.onerror = () => reject(q.error);
+      });
+    } finally { db.close(); }
+  } catch (err) { return null; }
+}
+
+async function recordActivated() {
+  try {
+    const db = await facts();
+    try {
+      await new Promise((resolve, reject) => {
+        const t = db.transaction('facts', 'readwrite');
+        t.objectStore('facts').put({ build: BUILD, at: Date.now() }, 'activated');
+        t.oncomplete = () => resolve();
+        t.onerror = () => reject(t.error);
+        t.onabort = () => reject(t.error);
+      });
+    } finally { db.close(); }
+  } catch (err) { /* not kept: the next activation reloads silent pages, as before */ }
+}
+
 /* Every open window of THIS app (never the old app's: its document is not ours)
- * is told the build now in charge, in the same message that asks which build it
- * runs. A page that answers moves itself, when nobody is typing in it. A page that
- * does not answer is from before this round and could not be asked about anything
- * else either: it is reloaded now, onto this build, and the new page is told why,
- * so a person who had something half-typed there is told to check it. */
-async function moveWindows() {
+ * is told the build now in charge and its copy contract, in the same message that
+ * asks which build it runs. A page that answers moves itself, when nobody is in
+ * the middle of anything on it. A page that does not answer is reloaded now, onto
+ * this build, and the new page is told why -- but only when it can be a page from
+ * before round 2b (`reloadSilent`, see activatedBefore). Otherwise it is a page of
+ * this round that was busy: it learns from the message when it gets to it, and
+ * moves itself. */
+async function moveWindows(reloadSilent) {
   const wins = await self.clients.matchAll({ type: 'window' });
   const ours = wins.filter((w) => { try { return isOurs(new URL(w.url).pathname); } catch (err) { return false; } });
   const answers = await Promise.all(ours.map((w) => ask(w, ASK_MS)));
   ours.forEach((w, i) => {
     const a = answers[i];
     if (a && a.type === 'gs-page') return;
+    if (!reloadSilent) return;
     // Not awaited: the reload's own request waits for this worker to finish activating.
     Promise.resolve()
       .then(() => w.navigate(w.url))
@@ -244,7 +324,9 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
   await Promise.all(keys.filter((k) => k.startsWith('garage-saathi-v2-') && k !== CACHE)
     .map((k) => caches.delete(k)));
   await self.clients.claim();
-  await moveWindows().catch(() => {});
+  const before = await inTime(activatedBefore(), FACT_MS, null);
+  await inTime(recordActivated(), FACT_MS, undefined);
+  await moveWindows(before !== true).catch(() => {});
 })()));
 
 /* A page asks which build is in charge (v2/boot.js, at its start and whenever its
@@ -254,7 +336,7 @@ self.addEventListener('message', (e) => {
   const d = e.data || {};
   if (d.type !== 'gs-build?') return;
   e.waitUntil(caches.match(abs(INDEX_PATH), { cacheName: CACHE }).then((hit) => {
-    const reply = { type: 'gs-build', build: BUILD, whole: !!hit };
+    const reply = { type: 'gs-build', build: BUILD, whole: !!hit, contract: CONTRACT };
     if (e.ports && e.ports[0]) e.ports[0].postMessage(reply);
     else if (e.source) e.source.postMessage(reply);
   }));

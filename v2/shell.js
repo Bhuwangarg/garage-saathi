@@ -150,8 +150,10 @@
      * reaching the device file by file, through a worker from before round 2b): it is an update, not a fault. */
     shUnreadUpdate: { en: 'This app is part-way through an update, so it shows none of your records yet.', hi: 'यह ऐप अभी अपडेट हो रहा है, इसलिए अभी आपका कोई रिकॉर्ड नहीं दिखा रहा।' },  // NEW
     shUnreadUpdateFix: { en: 'Close the app and open it again. Nothing you entered is lost.', hi: 'ऐप बंद करके दोबारा खोलिए। आपका भरा हुआ कुछ भी नहीं खोएगा।' },  // NEW
-    /* Round 2b: a new build is in charge and this page waits for the person to finish before it reloads onto it. */
+    /* Round 2b: a new build is in charge and this page waits before it reloads onto it -- for the person to finish
+     * what they are entering (a field has the cursor), or to leave a screen that holds input (v2/boot.js). */
     shUpdateWaiting: { en: 'A new version of this app is ready. It opens by itself as soon as you finish what you are entering.', hi: 'इस ऐप का नया संस्करण तैयार है। आप जो भर रहे हैं उसे पूरा करते ही यह अपने-आप खुल जाएगा।' },  // NEW
+    shUpdateLeave: { en: 'A new version of this app is ready. It opens by itself when you leave this screen.', hi: 'इस ऐप का नया संस्करण तैयार है। जब आप यह स्क्रीन छोड़ेंगे, तब यह अपने-आप खुल जाएगा।' },  // NEW
     /* Round 2b: a page of a build from before round 2b could not be asked, so the worker reloaded it. */
     shUpdatedOpen: { en: 'This app was updated to a new version while it was open. If you were entering something, check that it was saved.', hi: 'यह ऐप खुला था तभी इसका नया संस्करण आ गया। अगर आप कुछ भर रहे थे, तो देख लीजिए कि वह सेव हुआ या नहीं।' }  // NEW
   });
@@ -608,15 +610,25 @@
       + '<p class="photos-hint">' + esc(say(updating ? 'shUnreadUpdateFix' : 'shUnreadFix')) + '</p></div>';
   }
 
-  /* Round 2b (v2/boot.js, "Moving to a new build"). A new version is in charge and this page waits for the person to
-   * finish what they are entering: said once, and left up until the page reloads. And after the worker reloaded a
-   * page of a build from before round 2b, which could not be asked first: said on the page that came back, until
-   * closed. */
-  function updateWaiting() {
+  /* Round 2b (v2/boot.js, "Moving to a new build"). A new version is in charge and this page waits: the note says
+   * what for, and only that -- 'entering' (a field has the cursor) or 'leave' (the screen holds input until the person
+   * leaves it); null takes the note down. One note at a time, left up until the page reloads or the reason changes.
+   * And after the worker reloaded a page of a build from before round 2b, which could not be asked first: said on the
+   * page that came back, until closed. */
+  let waitToast = null;
+  function updateNotice(reason) {
+    const t = waitToast;
+    waitToast = null;
+    try {
+      const btn = t && t.querySelector ? t.querySelector('.ov-toast-close') : null;
+      if (btn && t.isConnected !== false) btn.click();
+    } catch (e) { /* gone already */ }
+    const id = reason === 'entering' ? 'shUpdateWaiting' : reason === 'leave' ? 'shUpdateLeave' : null;
     const V = root.V2;
-    if (!V || typeof V.toast !== 'function') return null;
+    if (!id || !V || typeof V.toast !== 'function') return null;
     /* 'warn', not 'ok': a toast's kind is its heading, and the heading of 'ok' is the word for done. */
-    return V.toast(say('shUpdateWaiting'), { kind: 'warn', ms: 0 }) || null;
+    waitToast = V.toast(say(id), { kind: 'warn', ms: 0 }) || null;
+    return waitToast;
   }
   function updatedWhileOpen() {
     const V = root.V2;
@@ -1061,8 +1073,8 @@
     // A refusal from the server, said when it happens (boot.js onRefused), and taken down at a sign-out.
     refusedNow: refusedNow,
     forgetSaid: forgetSaid,
-    // Round 2b: a new version waiting for the person to finish, and a page the worker had to reload.
-    updateWaiting: updateWaiting,
+    // Round 2b: the note while a page waits to move (and why), and a page the worker had to reload.
+    updateNotice: updateNotice,
     updatedWhileOpen: updatedWhileOpen,
     title: title,
     pad: pad,

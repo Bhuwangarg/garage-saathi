@@ -455,11 +455,14 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   let sessionRefused = false;
   let status = 'init';            // init | syncing | synced | offline | error | waiting | signedout
   let busy = false, kickTimer = null, pollTimer = null;
-  /* ROUND 2B: a newer build of this app is in charge of this device (v2/boot.js, "Moving to a new build"), and this
-   * page is waiting for a quiet moment to reload onto it. Until then it fetches and sends nothing: a page of an older
-   * build must not fill a copy or send under rules the device may have moved past (the audit's round-2 point 3, an
-   * old tab refilling the first person's copy under the one-copy rules). What is saved here meanwhile stays on its
-   * list and goes from the new build. One way: only the reload ends it. */
+  /* ROUND 2B: a newer build of this app is in charge of this device (v2/boot.js, "Moving to a new build"), this page
+   * is waiting for a quiet moment to reload onto it, and it must not sync meanwhile -- which is so only when the build
+   * in charge keeps this device's records under other rules than this page's files do (another copy contract), or
+   * when this page was put together by the worker from before round 2b (it may be files of two builds). A page of an
+   * older build must not fill a copy or send under rules the device has moved past (the audit's round-2 point 3, an
+   * old tab refilling the first person's copy under the one-copy rules). Any other page that waits keeps syncing as
+   * the build it is (the return order of 26 Nov, point 2). What is saved here meanwhile stays on its list and goes
+   * from the new build. One way: only the reload ends it. */
   let standing = false;
   function standDown() {
     standing = true;
@@ -2413,7 +2416,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
                         photosPending: Object.keys(photoQ).length, quarantined: Object.keys(quarantine).length,
                         // The one-time re-read behind the cursor (rereadStep), while it runs.
                         reread: reread ? { rev: reread.rev, upTo: reread.upTo } : null,
-                        // A newer build is in charge and this page is waiting to move onto it (standDown).
+                        // A newer build with other copy rules is in charge, and this page waits to move onto it (standDown).
                         standing });
 
   // Sync-safe delete used by feature code: tombstone + dirty so the deletion
