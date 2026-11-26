@@ -738,7 +738,12 @@ check('C1 held, a deploy arriving file by file: an open with this build\'s sync.
   await d.waitFor('!!(window.S && S.user && S.user.id === "u-sup")', 10000, 'the supervisor signed in');
   await d.waitFor('!!document.querySelector("[data-unread]")', 10000, 'the notice that this device shows nothing');
   const said = await d.eval(APP_TEXT);
-  assert(/could not tell whose records to open/.test(said) && /reload the page/i.test(said), 'the notice does not say why and to reload: ' + said.slice(0, 300));
+  /* CHANGED 26 Nov 2026, on purpose (round 2b): this asserted the seal's general sentence ("could not tell whose
+   * records to open ... reload the page ... If it stays, tell the owner"). When the reason is files from two builds,
+   * the notice now says an update is arriving and to close and open the app (the audit's round-2 check: staff could
+   * ring the owner for what a close-and-open cures). The state checked below is unchanged. */
+  assert(/part-way through an update/.test(said) && /close the app and open it again/i.test(said) && !/tell the owner/i.test(said),
+    'the notice does not say an update is arriving and to close and open the app: ' + said.slice(0, 300));
   const during = await d.eval('({ moved: localStorage.getItem("v2CopiesMoved"), copies: localStorage.getItem("v2Copies"),'
     + ' his: Object.keys(localStorage).filter(function(k){ return /:u-sup$/.test(k); }), cards: S.cache.jobcards === undefined ? null : S.cache.jobcards.length })');
   assert(!during.moved && !during.copies && !during.his.length && during.cards === null,

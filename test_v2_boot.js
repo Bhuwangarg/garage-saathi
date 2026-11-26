@@ -447,8 +447,14 @@ async function main() {
   check('…with the guard placed before the shell lookup, or it never runs',
         SW.indexOf('!isOurs(') > 0 && SW.indexOf('!isOurs(') < SW.indexOf('SHELL_PATHS.has(key)'));
 
-  check('the cache name still carries the garage-saathi-v2- prefix',
-        /const CACHE = 'garage-saathi-v2-\d+'/.test(SW));
+  /* CHANGED 26 Nov 2026, on purpose (round 2b of the audit). This pinned a hand-numbered name
+   * ('garage-saathi-v2-1'). The cache is now named for the BUILD the worker serves, which the server writes into
+   * this file as it serves it, so a device holds every file of one build whole and each deploy is a new worker
+   * (test_v2_one_build.js holds the behaviour). The prefix is what the clean-up below and the hold rely on, and it
+   * stays. */
+  check('the cache name still carries the garage-saathi-v2- prefix, followed by the build the server writes in',
+        /const PREFIX = 'garage-saathi-v2-';/.test(SW) && /const CACHE = PREFIX \+ BUILD;/.test(SW)
+        && /const BUILD = '__GS_BUILD__';/.test(SW));
   check('activate still drops only v2\'s own older caches',
         SW.indexOf("k.startsWith('garage-saathi-v2-')") > 0);
   /* The scope cap is check-v2-isolation.sh's, in thirteen invariants, and this

@@ -101,7 +101,12 @@ else
     "$(grep -c 'rel="manifest"' v2/index.html)" "0"
   ck "the installed icons still open the old app" \
     "$(grep -c '"start_url": "./index.html"' manifest.webmanifest)" "1"
-  ck "v2's worker passes v1's own document through rather than serving its shell" \
+  # CHANGED 26 Nov 2026, on purpose (round 2b): v2's worker now answers v1's document and v1's files from the
+  # network and, only when the network fails, from v1's OWN saved copy -- so the old app opens with no signal where
+  # this app's worker holds "/" -- instead of leaving them to the network alone. It still never answers them with
+  # anything of v2's (test_v2_one_build.js holds that behaviour). What this line can see is unchanged: the guard
+  # that tells the two documents apart.
+  ck "v2's worker never answers v1's own document with its shell (the network, then v1's own saved copy)" \
     "$(grep -c "function isOurs" v2/sw.js)" "1"
 fi
 
