@@ -736,6 +736,17 @@ check('the note in both languages: entering and leaving the screen have words of
   assert(h.toasts[0].text !== h.toasts[1].text, 'in Hindi the two notes say the same thing');
 });
 
+/* Seen in the hand run of 26 Nov (evidence/round2b/return/hand/m1-m1-end.png): a note left up until closed sat over
+ * the duty board's "Save tonight's list" -- the screens that hold input keep their Save bar stuck to the bottom of the
+ * screen, where toasts are, and on a phone a toast is as wide as the screen. */
+check('the note is said for a toast\'s own time and then gets out of the way: never left up over a screen\'s Save bar', async () => {
+  const f = frame('en');
+  f.Shell.updateNotice('leave');
+  f.Shell.updateNotice('entering');
+  assert(f.toasts.length === 2 && f.toasts.every((t) => t.kind === 'warn' && t.ms !== 0),
+    'a waiting note is left up until closed: ' + JSON.stringify(f.toasts.map((t) => [t.kind, t.ms])));
+});
+
 /* =================================================================================================================== */
 (async () => {
   for (const c of cases) {

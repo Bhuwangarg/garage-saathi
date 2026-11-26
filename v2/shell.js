@@ -612,9 +612,11 @@
 
   /* Round 2b (v2/boot.js, "Moving to a new build"). A new version is in charge and this page waits: the note says
    * what for, and only that -- 'entering' (a field has the cursor) or 'leave' (the screen holds input until the person
-   * leaves it); null takes the note down. One note at a time, left up until the page reloads or the reason changes.
-   * And after the worker reloaded a page of a build from before round 2b, which could not be asked first: said on the
-   * page that came back, until closed. */
+   * leaves it); null takes the note down. One note at a time, said once for each reason, for a toast's own time and
+   * no longer: the screens that hold input (Duty, Fuel, the gate round) keep their Save bar stuck to the bottom of the
+   * screen, where toasts are, and a note left up covered it (seen on Duty in the hand run of 26 Nov; on a phone the
+   * toast is as wide as the screen). And after the worker reloaded a page of a build from before round 2b, which could
+   * not be asked first: said on the page that came back, until closed -- that page holds nothing unsaved yet. */
   let waitToast = null;
   function updateNotice(reason) {
     const t = waitToast;
@@ -626,8 +628,8 @@
     const id = reason === 'entering' ? 'shUpdateWaiting' : reason === 'leave' ? 'shUpdateLeave' : null;
     const V = root.V2;
     if (!id || !V || typeof V.toast !== 'function') return null;
-    /* 'warn', not 'ok': a toast's kind is its heading, and the heading of 'ok' is the word for done. */
-    waitToast = V.toast(say(id), { kind: 'warn', ms: 0 }) || null;
+    /* 'warn', not 'ok': a toast's kind is its heading, and the heading of 'ok' is the word for done. Its own time. */
+    waitToast = V.toast(say(id), { kind: 'warn' }) || null;
     return waitToast;
   }
   function updatedWhileOpen() {
