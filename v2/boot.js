@@ -351,6 +351,7 @@
     const s = sync();
     let i = {};
     try { i = (s && s.info) ? s.info() : {}; } catch (e) { i = {}; }
+    if (S.user && i.left) { leaveDevice(); return; }      // this tab's person is no longer the device's (point 4)
     if (S.user && i.refused) { expireWhenFree(); return; }
     const sh = shell();
     if (sh && typeof sh.status === 'function') {
@@ -389,7 +390,8 @@
     const id = (s && s.tokenUser) ? s.tokenUser() : '';
     // Nobody is signed in, so nobody signs local edits: a signer left in storage by
     // a sign-in on the kept PIN must not make this a "signed in, no session" device.
-    if (!id || !d || !d.get) { S.user = null; if (s && typeof s.setActor === 'function') s.setActor(''); return null; }
+    // In this tab only: the device's signer may be a person signed in on the kept PIN in another tab (point 4).
+    if (!id || !d || !d.get) { S.user = null; actorHere(s); return null; }
     let u = null;
     try { u = (await d.get('users', id)) || null; } catch (e) { u = null; }
     /* A SESSION FOR NOBODY THIS DEVICE CAN SHOW. The old app kept its sign-in
@@ -421,13 +423,70 @@
     const now = (s && s.now) ? s.now() : Date.now();
     if (exp && exp <= now) {
       if (s && typeof s.logout === 'function') s.logout();
-      if (s && typeof s.setActor === 'function') s.setActor('');
+      actorHere(s);                     // the other tabs of this person find it out themselves, when nobody is typing
       S.user = null;
       if (u) askPin(u);
       return null;
     }
     S.user = u;
     return S.user;
+  }
+
+  /* Nobody signs this tab's edits -- in this tab only (v2/sync.js setActorHere). */
+  function actorHere(s) {
+    if (s && typeof s.setActorHere === 'function') s.setActorHere('');
+    else if (s && typeof s.setActor === 'function') s.setActor('');
+  }
+
+  /* ===== A tab follows the device (the audit's return order of 26 Nov 2026, point 4) =====
+   *
+   * One person is signed in on a device at a time. When it is no longer this tab's person -- they signed out, or
+   * somebody else signed in, in another tab -- this tab leaves them at once: it does not wait for a quiet moment (the
+   * person signed out; a half-typed sheet here goes, and what they saved and had not sent stays on their own list,
+   * round 2, for their next sign-in). It holds none of their records in memory and fetches and sends nothing as them
+   * again (v2/sync.js, "A tab follows the device"). It signs NOBODY out: no logout, no signer written, no kept PIN
+   * dropped, no Cache.signedOut -- the other tab did what was chosen there, and by now the session in storage may be
+   * the next person's. A reload, which reads the device as it is, is the whole of it. Found out three ways: the storage
+   * event for the names that say who is signed in, the tab coming back into view, and the start of every sync tick. */
+  let leaving = false;
+  function followDevice() {
+    if (leaving || !S.user) return;
+    const s = sync();
+    let gone = false;
+    try { gone = !!(s && typeof s.leftDevice === 'function' && s.leftDevice()); } catch (e) { gone = false; }
+    if (gone) leaveDevice();
+  }
+  function leaveDevice() {
+    if (leaving) return;
+    leaving = true;
+    const s = sync();
+    try { if (s && typeof s.leave === 'function') s.leave(); } catch (e) { /* the reload ends it anyway */ }
+    S.user = null;
+    S.cache = {};
+    S.route = LOGIN;
+    resumeAt = null;
+    const c = serviceWorkers();
+    if (isAppWorker(c && c.controller) || (root.navigator && root.navigator.onLine)) {
+      try { root.location.reload(); return; } catch (e) { /* drawn here instead */ }
+    }
+    /* With the old app's worker in charge and no signal a reload opens nothing: the sign-in screen, drawn here, as a
+     * sign-out draws it -- and nothing of the device written. */
+    leaving = false;
+    const sh = shell();
+    if (sh && typeof sh.forgetSaid === 'function') sh.forgetSaid();
+    redraw({ route: true });
+  }
+  function watchDevice() {
+    if (!root || typeof root.addEventListener !== 'function') return;
+    const s = sync();
+    const names = (s && s.personNames) || ['v2Token', 'v2SyncActor'];
+    root.addEventListener('storage', function (e) {
+      if (!e || e.key === null || names.indexOf(e.key) >= 0) followDevice();   // null: storage cleared in another tab
+    });
+    const d = root.document;
+    if (d && typeof d.addEventListener === 'function') {
+      d.addEventListener('visibilitychange', function () { if (!d.hidden) followDevice(); });
+    }
   }
 
   function login() { return (typeof Login !== 'undefined' && Login) || pick('Login') || null; }
@@ -480,8 +539,10 @@
     resumeAt = { userId: S.user.id, id: cur && cur.id ? cur.id : null, params: cur ? cur.params : null };
     const who = S.user;
     const s = sync();
-    // The actor signs local edits; nobody is signed in to make any until the PIN.
-    if (s && typeof s.setActor === 'function') s.setActor('');
+    // The actor signs local edits; nobody is signed in to make any until the PIN -- here. The other tabs of this person
+    // find the session ended themselves, each when nobody is typing in it; written to the device, it would make them
+    // leave at once (point 4).
+    actorHere(s);
     S.user = null;
     S.cache = {};
     S.route = LOGIN;
@@ -851,6 +912,8 @@
     // page that does not answer is reloaded (round 2b). A move this page owes waits until its start has finished.
     move.booting = true;
     watchBuild();
+    // And whose tab this is: it follows the device's sign-in (point 4).
+    watchDevice();
     // Back to the screen this person was on, after a move to a new build.
     const moved = takeMoved();
     if (moved) resumeAt = moved;
@@ -1081,6 +1144,7 @@
     // Test seam only (round 2b), the shape of `Shell._reset`: the page's half of a move to a new build, without the
     // rest of the boot. Nothing in the app reads either.
     _watchBuild: watchBuild,
+    _expire: expire,
     _moveState: function () {
       return { page: move.page, servedBy: move.servedBy, inCharge: move.inCharge, contract: move.contract, due: move.due,
                gone: move.gone, held: move.held, notice: move.notice };

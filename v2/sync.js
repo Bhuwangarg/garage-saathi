@@ -469,6 +469,44 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     clearInterval(pollTimer); pollTimer = null;
     clearTimeout(kickTimer); kickTimer = null;
   }
+
+  /* A TAB FOLLOWS THE DEVICE (the audit's return order of 26 Nov 2026, point 4). One person is signed in on a device
+   * at a time, and every tab of it is theirs: measured on round 2 and on the live build, the owner signed out in one
+   * tab and the other went on pulling as him, his crew's salaries on its screen, for as long as it stayed open --
+   * this tab held the session in memory, and a sign-out forgot it only where it was made.
+   *
+   * THE DEVICE'S PERSON is what its storage says: the person of the session kept there, or, with no session (a
+   * sign-in on the kept PIN, review gap 1), the person who signs this device's edits. THIS TAB'S PERSON is the one it
+   * holds in memory, the same way round. When this tab has a person and the device's is another -- somebody signed
+   * out, or somebody else signed in, in another tab -- this tab has LEFT: it sends and fetches nothing more (its
+   * session and its signer are dropped here, so a request already on the wire lands on nothing: sameCopy), and says
+   * so ('left'), and the page reloads, which reads the device as it is now (v2/boot.js, "A tab follows the device").
+   * Leaving writes nothing of the device: the session in storage may be the next person's by now. The same person
+   * signing in again (a new session, the same id) is not a change. Looked at at the start of every tick, so a tab the
+   * browser froze cannot wake and sync as somebody who has left; the page also looks on the storage event for these
+   * names, and when the tab comes back into view. */
+  const personNames = [OWN.token, OWN.syncActor];
+  let hasLeft = false;
+  function devicePerson() {
+    let t = '', a = '';
+    try { t = store.getItem(OWN.token) || ''; a = store.getItem(OWN.syncActor) || ''; } catch (e) { return null; }   // cannot tell: stay
+    return t ? t.split('.')[0] : a;
+  }
+  function leftDevice() {
+    if (hasLeft) return true;
+    const me = tokenUser() || actor || '';
+    if (!me) return false;                    // nobody signed in here: nobody to leave
+    const dev = devicePerson();
+    return dev !== null && dev !== me;
+  }
+  function leave() {
+    if (hasLeft) return;
+    hasLeft = true;
+    token = ''; actor = '';                   // this tab's memory only: nothing of the device is written
+    clearInterval(pollTimer); pollTimer = null;
+    clearTimeout(kickTimer); kickTimer = null;
+    setStatus('left');
+  }
   // A pull asked for while a tick was already running (a sign-in can land
   // mid-tick): run it as soon as that tick ends rather than four seconds later.
   let pullAfter = false;
@@ -1118,6 +1156,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
   // The person using the app now. Local changes are recorded as theirs.
   function setActor(uid) { actor = uid || ''; ls.setItem('syncActor', actor); }
+  /* The same, in this tab only: a page that opens with no session, or whose session the server ended, signs no edits
+   * itself -- but the device's signer may be a person signed in on the kept PIN in another tab, and writing it here
+   * would sign them out there (point 4, above). */
+  function setActorHere(uid) { actor = uid || ''; }
   const now = () => Date.now() + clockOffset;
 
   /* Wake the backend before it is needed.
@@ -1568,8 +1610,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   async function tick() {
+    if (hasLeft) return;                      // this tab's person is no longer the device's: it syncs as nobody
+    if (leftDevice()) { leave(); return; }    // ...found here, at the start of the tick (point 4, above)
     beat();                                   // this tab has this copy open (see LIVE)
-    if (standing) return;                     // a newer build is in charge: this page moves, it does not sync
+    if (standing) return;                     // a newer build with other copy rules is in charge: this page moves, it does not sync
     if (busy) return;
     /* Nobody signed in: nothing to ask the server for, and nothing has failed.
      *
@@ -2313,6 +2357,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   function start(opts = {}) {
+    hasLeft = false;                         // somebody signed in on this tab again (a tab that left without a reload: v2/boot.js)
     cbStatus = opts.onStatus; cbApplied = opts.onApplied; cbConflict = opts.onConflict;
     cbStoreFail = opts.onStoreFail || null;
     cbRefused = opts.onRefused || null;
@@ -2417,7 +2462,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
                         // The one-time re-read behind the cursor (rereadStep), while it runs.
                         reread: reread ? { rev: reread.rev, upTo: reread.upTo } : null,
                         // A newer build with other copy rules is in charge, and this page waits to move onto it (standDown).
-                        standing });
+                        standing,
+                        // This tab's person is no longer the device's: it syncs as nobody, and the page reloads (leave).
+                        left: hasLeft });
 
   // Sync-safe delete used by feature code: tombstone + dirty so the deletion
   // propagates to every device (see DB.softDel).
@@ -2458,8 +2505,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
            // sign-out clean-up, and the refused records one by one.
            useCopy, copies, copyNote, settleCopies, evictCopies, removeCopy, deleteDoomed, refused, retry, discard,
            // Round 2b: a newer build is in charge (no more sync from this page), and whether this file and db.js
-           // are of one build (the frame says an update is arriving when they are not).
-           standDown, inStep,
+           // are of one build (the frame says an update is arriving when they are not). And a tab follows the
+           // device's sign-in (the return of 26 Nov, point 4).
+           standDown, inStep, leftDevice, leave, setActorHere, personNames,
            subscribePush, pushTest, flagOn, flagList,
            get status() { return status; } };
 })();

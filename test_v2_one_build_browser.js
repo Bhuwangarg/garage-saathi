@@ -442,6 +442,52 @@ check('a page whose main thread is held when the new worker takes over is not re
   assert(after.own && !after.said, 'the page did not move itself: ' + JSON.stringify(after));
 });
 
+/* The audit's p6 (return order of 26 Nov, point 4): the owner in two tabs of one PC, tab 1 on People; he signs out in
+ * tab 2 through Me and the sheet's own button, by mouse. Tab 1 must be on the sign-in screen within 2 s, holding none
+ * of his records, and fetch nothing as him after; and when somebody else signs in on tab 2, tab 1 stays where it is.
+ * Measured on round 2 and on the live build: tab 1 stayed the owner's, his crew on screen, pulling, for 35 s and more. */
+check('the owner signs out in one tab: the other tab of the PC is on the sign-in screen within 2 s, holding none of his records, and fetches nothing as him after', async () => {
+  await deploy(A);
+  const t1 = await device('follow');
+  await t1.goto('/');
+  await controlledBy(t1, A);
+  await signIn(t1, 'owner', 'u-owner');
+  await t1.waitFor('Sync.info().complete === true', 60000, 'the owner\'s copy');
+  // The demo server has no crew: a driver with a salary and a bus, through the app's own write path, and sent.
+  await t1.eval('Promise.all([DB.put("drivers", { id: "d-ob-1", name: "Driver OB", salaryMonthly: 15000, status: "active" }),'
+    + ' DB.put("buses", { id: "bus-ob-9", regNo: "RJ14 PA 0109", status: "active" })]).then(function(){ return true; })');
+  await t1.waitFor('Sync.info().pending === 0', 30000, 'the driver and the bus sent');
+  await nav(t1, 'people', '/^People/');
+  await t1.eval('Cache.load(["users", "buses", "drivers", "jobcards"]).then(function(){ return true; })');
+  const held = await t1.eval('Object.keys(S.cache || {}).filter(function(k){ return Array.isArray(S.cache[k]) && S.cache[k].length && k !== "users" && k !== "meta"; })');
+  assert(held.length > 0, 'tab 1 holds no records before the sign-out, so this check would prove nothing');
+  const t2 = await tabOn(t1.origin, 'follow-b');
+  await t2.goto('/');
+  await t2.waitFor(SIGNED_IN('u-owner'), 30000, 'the owner in the second tab');
+  await nav(t2, 'me', '/^Me/');
+  await t2.press('[data-act="meSignOut"]');
+  await t2.waitFor('!!document.querySelector("dialog[open] .ov-yes")', 8000, 'the sign-out sheet');
+  const from = t1.requests.length;
+  const at = Date.now();
+  await t2.press('dialog[open] .ov-yes');
+  await t2.waitFor('!(window.S && S.user)', 8000, 'the owner signed out in tab 2');
+  await t1.waitFor('!(window.S && S.user) && !!document.querySelector(\'[data-act="role"]\')', 8000, 'tab 1 on the sign-in screen');
+  const took = Date.now() - at;
+  assert(took <= 2000, 'tab 1 reached the sign-in screen ' + took + ' ms after the sign-out');
+  // The sign-in screen reads its own two stores, the names and the garage's name (login.js STORES), as after any sign-out.
+  const mem = await t1.eval('({ user: !!(window.S && S.user), crew: (S.cache.drivers || []).length, kept: Object.keys(S.cache || {}).filter(function(k){'
+    + ' return Array.isArray(S.cache[k]) && S.cache[k].length && k !== "users" && k !== "meta"; }) })');
+  assert(!mem.user && !mem.crew && !mem.kept.length, 'tab 1 still holds the owner or his records: ' + JSON.stringify(mem));
+  await sleep(9000);
+  const pulls = sync(t1, from).filter((r) => /\/(pull|push)(\?|$)/.test(r.url) && r.at > at + took);
+  assert(!pulls.length, 'tab 1 fetched or sent after it left the owner: ' + pulls.slice(0, 3).map((r) => r.url).join(', '));
+  // Somebody else signs in on tab 2. Tab 1 follows nobody into a session: it stays on the sign-in screen.
+  await signIn(t2, 'supervisor', 'u-sup');
+  await sleep(3000);
+  assert(await t1.eval('!(window.S && S.user) && !!document.querySelector(\'[data-act="role"]\')'), 'tab 1 left the sign-in screen when the supervisor signed in on tab 2');
+  assert(await t1.eval('localStorage.getItem("v2SyncActor") === "u-sup"'), 'the supervisor\'s sign-in on tab 2 is not the device\'s');
+});
+
 check('an install that fails leaves the build in charge whole, nothing of the new build is used, and the next try completes', async () => {
   await deploy(A);
   const t = await device('fail');
