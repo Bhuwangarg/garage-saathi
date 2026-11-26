@@ -355,6 +355,21 @@ function page(opts) {
     (listeners[type] || []).forEach((f) => f(ev));
     (docListeners[type] || []).forEach((f) => f(ev));
   };
+  /* The cursor, as a real document moves it (round 2c, item 3: the audit's break "the mark is dropped when the cursor
+   * leaves the field" -- a focusout listener -- left this file green, 18 of 18). Leaving a field fires `blur` and then
+   * `focusout` at it; arriving fires `focus` and then `focusin`; document.activeElement is the new one when they do. */
+  let field = false;
+  const fieldEl = p.control('INPUT', 'text');
+  Object.defineProperty(p, 'field', {
+    enumerable: true, configurable: true,
+    get() { return field; },
+    set(v) {
+      v = !!v;
+      if (v === field) return;
+      field = v;
+      if (v) { p.fire('focus', fieldEl); p.fire('focusin', fieldEl); } else { p.fire('blur', fieldEl); p.fire('focusout', fieldEl); }
+    },
+  });
   p.go = (id, params) => {
     p.cur = { id, params: params || null };
     routeListeners.slice().forEach((f) => f({ id, params: params || null }));
@@ -660,7 +675,8 @@ check('the note says what the page waits for, and only that: the cursor in a fie
   assert(p.lastNote() === null, 'a note stayed up over an open sheet: ' + JSON.stringify(p.notices));
   p.sheet = false;
   await p.advance(2000);
-  assert(p.lastNote() === 'leave', 'the note did not come back when the sheet closed: ' + JSON.stringify(p.notices));
+  // Round 2c (changed on purpose): each note at most once on a load of the page -- it does not come back.
+  assert(p.lastNote() === null && p.said().filter((x) => x === 'leave').length === 1, 'the note came back when the sheet closed: ' + JSON.stringify(p.notices));
   const before = p.reloads;
   p.go('jobs');
   p.touch();
@@ -723,7 +739,8 @@ function frame(lang, opts) {
 }
 
 check('the note in both languages: entering and leaving the screen have words of their own, in English and in Hindi, and a new reason takes the old note down', async () => {
-  const f = frame('en');
+  // Round 2c (changed on purpose): the toasts sit in a lane, as real ones do -- the note before is taken out of it at once.
+  const f = frame('en', { lane: true });
   assert(typeof f.Shell.updateNotice === 'function', 'v2/shell.js has no note that says what the page waits for (Shell.updateNotice)');
   f.Shell.updateNotice('entering');
   f.Shell.updateNotice('leave');
@@ -735,7 +752,7 @@ check('the note in both languages: entering and leaving the screen have words of
   assert(entering.closed && leave.closed, 'a note stayed up after its reason had gone');
   // A warning (26 Nov, changed on purpose: no longer left up until closed -- see the check below).
   assert(entering.kind === 'warn' && leave.kind === 'warn', 'a note is not a warning: ' + JSON.stringify([entering.kind, leave.kind]));
-  const h = frame('hi');
+  const h = frame('hi', { lane: true });
   h.Shell.updateNotice('entering');
   h.Shell.updateNotice('leave');
   const deva = /[ऀ-ॿ]/;
