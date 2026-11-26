@@ -295,6 +295,9 @@ async function signIn(t, role, uid) {
   await t.waitFor(SIGNED_IN(uid), 15000, uid + ' signed in');
 }
 async function nav(t, id, titleRe) {
+  /* Waited for since 26 Nov: the frame draws the nav a moment after S.user is set, and pressing it before then threw
+   * (seen twice that day, once under the whole suite's load). */
+  await t.waitFor('!!document.querySelector(\'[data-nav="' + id + '"]\')', 15000, 'the ' + id + ' entry on the nav');
   await t.eval('document.querySelector(\'[data-nav="' + id + '"]\').click()');
   await t.waitFor(titleRe + '.test(document.title)', 8000, 'the ' + id + ' screen');
 }
@@ -337,7 +340,10 @@ check('two tabs of one device both move onto the new build: the stale one is not
   await t2.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the second tab on the new build');
 });
 
-check('somebody typing in a sheet when the new build arrives keeps it: the page waits (nothing over the sheet), sends nothing, and moves once they finish', async () => {
+/* Changed on purpose 26 Nov (the audit's return order, point 2): a page that waits keeps syncing as the build it is,
+ * unless the build in charge keeps records under other rules; this one is the same build's files under another
+ * commit, so it must keep fetching. It used to be held to sending nothing. */
+check('somebody typing in a sheet when the new build arrives keeps it: the page waits (nothing over the sheet), keeps syncing, and moves once they finish', async () => {
   await deploy(A);
   const t = await device('sheet');
   await t.goto('/');
@@ -351,7 +357,7 @@ check('somebody typing in a sheet when the new build arrives keeps it: the page 
   await t.eval('window.__mark = 1');
   await deploy(B);
   assert(await t.eval(UPDATE), 'the update check did not run');
-  await t.waitFor('!!(Sync.info() || {}).standing', 30000, 'the page of the old build standing down for the new one');
+  await t.waitFor('Boot._moveState().due === true', 30000, 'the page learning that build ' + short(B) + ' is in charge');
   const from = t.requests.length;
   await sleep(20000);
   const still = await t.eval('({ mark: window.__mark === 1, text: (document.querySelector(\'dialog[open] textarea[data-field="problem"]\') || {}).value || null,'
@@ -359,7 +365,8 @@ check('somebody typing in a sheet when the new build arrives keeps it: the page 
   assert(still.mark, 'the page reloaded while somebody was typing in a sheet');
   assert(still.text === 'brake noise rear', 'what was typed is gone: ' + JSON.stringify(still.text));
   assert(!still.note, 'a note was put up over the open sheet, where its Save is');
-  assert(!sync(t, from).length, 'the waiting page of the old build still fetched or sent: ' + sync(t, from).slice(0, 3).map((r) => r.url).join(', '));
+  const pulls = sync(t, from).filter((r) => /\/pull\?/.test(r.url));
+  assert(pulls.length >= 2 && !(await t.eval('!!(Sync.info() || {}).standing')), 'the waiting page stopped syncing: ' + pulls.length + ' pulls in 20 s');
   await t.eval('V2.closeSheet(); document.activeElement && document.activeElement.blur && document.activeElement.blur(); true');
   await t.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the move once the sheet was closed');
   await t.waitFor(SIGNED_IN('u-owner') + ' && S.route === "jobs"', 15000, 'the owner back on Jobs');

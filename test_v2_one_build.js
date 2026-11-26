@@ -474,6 +474,7 @@ function page(opts) {
   opts = opts || {};
   const clock = { t: 1700000000000 };
   const timers = [];
+  let timerSeq = 0;
   const listeners = {};
   const swListeners = {};
   const p = {
@@ -524,8 +525,10 @@ function page(opts) {
     localStorage: { _d: {}, getItem(k) { return k in this._d ? this._d[k] : null; }, setItem(k, v) { this._d[k] = String(v); }, removeItem(k) { delete this._d[k]; } },
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     removeEventListener() {},
-    setTimeout(fn, ms) { timers.push({ at: clock.t + (ms || 0), fn }); return timers.length; },
-    clearTimeout(id) { if (timers[id - 1]) timers[id - 1].fn = null; },
+    /* Each timer by its own id: advance() sorts the list, so an index cleared another timer (found 26 Nov: a
+     * page's wait for its worker's answer was cancelled by its own move timer). */
+    setTimeout(fn, ms) { const id = ++timerSeq; timers.push({ id, at: clock.t + (ms || 0), fn }); return id; },
+    clearTimeout(id) { const x = timers.find((t) => t.id === id); if (x) x.fn = null; },
     setInterval() { return 0; }, clearInterval() {},
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
     Sync: {
@@ -534,7 +537,8 @@ function page(opts) {
       settleOwn() { return opts.holdStart ? new Promise((res) => { p.releaseStart = res; }) : Promise.resolve(); },
       settleCopies() { return Promise.resolve(0); },
     },
-    Shell: { updateWaiting() { p.waiting++; return {}; }, updatedWhileOpen() { p.movedSaid++; return {}; } },
+    // Since 26 Nov the note says what the page waits for (test_v2_open_page.js): counted here when one is put up.
+    Shell: { updateNotice(reason) { if (reason) p.waiting++; return {}; }, updatedWhileOpen() { p.movedSaid++; return {}; } },
     Router: { current() { return { id: 'jobs', params: null }; } },
   };
   w.window = w; w.self = w;
@@ -582,13 +586,15 @@ check('a page answers the worker that takes over with the build it runs', async 
   assert(a && a.type === 'gs-page' && a.build === 'A', 'the page answered: ' + JSON.stringify(a));
 });
 
-check('a page of another build stops fetching and sending at once, and moves when nobody is in the middle of anything', async () => {
+/* Since 26 Nov a page that waits keeps syncing unless the build in charge keeps records under other rules
+ * (test_v2_open_page.js); here the worker says another copy contract, so this page must stop at once. */
+check('a page of another build whose worker keeps records under other rules stops fetching and sending at once, and moves when nobody is in the middle of anything', async () => {
   const p = page({ page: 'A' });
   await p.watch();
   p.signedIn(true);
   p.touch();
-  await p.workerAsks('B');
-  assert(p.standDowns === 1, 'the page did not stop its sync when a newer build took charge');
+  await p.workerAsks('B', { contract: 2 });
+  assert(p.standDowns === 1, 'the page did not stop its sync when a newer build with other copy rules took charge');
   assert(p.reloads === 0, 'the page reloaded 0 s after a touch');
   await p.advance(16000);
   assert(p.reloads === 1, 'the page did not move after 15 s untouched: reloads ' + p.reloads);
@@ -600,7 +606,7 @@ check('a page waits while a sheet is open or a field has the cursor, says why (n
   const p = page({ page: 'A' });
   await p.watch();
   p.signedIn(true);
-  p.sheet = true;
+  p.sheet = true; p.field = true;      // somebody typing in the sheet (26 Nov: the cursor too, so "nothing over a sheet" is held here)
   await p.workerAsks('B');
   await p.advance(120000);
   assert(p.reloads === 0, 'the page reloaded with a sheet open');
