@@ -145,7 +145,15 @@
     shUnreadScope: { en: 'This device could not tell whose records to open, so it shows none of them.', hi: 'यह डिवाइस तय नहीं कर पाया कि किसके रिकॉर्ड खोले, इसलिए कोई भी नहीं दिखा रहा।' },  // NEW
     shUnreadFix: { en: 'Close any other tab of this app and reload the page. If it stays, tell the owner.', hi: 'इस ऐप का कोई दूसरा टैब बंद करके पेज दोबारा खोलिए। फिर भी रहे तो मालिक को बताइए।' },  // NEW
     /* Audit D17: a refusal is said when it happens, not left as a silent "Me (1)". {0} is the server's own reason. */
-    shRefusedNow: { en: 'The server did not take a change: {0}. It is on Me, to fix or discard.', hi: 'सर्वर ने एक बदलाव नहीं लिया: {0}। यह "मैं" पर है — ठीक कीजिए या हटाइए।' }  // NEW
+    shRefusedNow: { en: 'The server did not take a change: {0}. It is on Me, to fix or discard.', hi: 'सर्वर ने एक बदलाव नहीं लिया: {0}। यह "मैं" पर है — ठीक कीजिए या हटाइए।' },  // NEW
+    /* Round 2b. The sealed notice above, when the reason is that this page's files are from two builds (an update
+     * reaching the device file by file, through a worker from before round 2b): it is an update, not a fault. */
+    shUnreadUpdate: { en: 'This app is part-way through an update, so it shows none of your records yet.', hi: 'यह ऐप अभी अपडेट हो रहा है, इसलिए अभी आपका कोई रिकॉर्ड नहीं दिखा रहा।' },  // NEW
+    shUnreadUpdateFix: { en: 'Close the app and open it again. Nothing you entered is lost.', hi: 'ऐप बंद करके दोबारा खोलिए। आपका भरा हुआ कुछ भी नहीं खोएगा।' },  // NEW
+    /* Round 2b: a new build is in charge and this page waits for the person to finish before it reloads onto it. */
+    shUpdateWaiting: { en: 'A new version of this app is ready. It opens by itself as soon as you finish what you are entering.', hi: 'इस ऐप का नया संस्करण तैयार है। आप जो भर रहे हैं उसे पूरा करते ही यह अपने-आप खुल जाएगा।' },  // NEW
+    /* Round 2b: a page of a build from before round 2b could not be asked, so the worker reloaded it. */
+    shUpdatedOpen: { en: 'This app was updated to a new version while it was open. If you were entering something, check that it was saved.', hi: 'यह ऐप खुला था तभी इसका नया संस्करण आ गया। अगर आप कुछ भर रहे थे, तो देख लीजिए कि वह सेव हुआ या नहीं।' }  // NEW
   });
 
   // `w()` throws on an unregistered id. See note 3 in the header: a missing
@@ -591,9 +599,29 @@
     let why = {};
     try { why = (c && typeof c.unreadWhy === 'function') ? c.unreadWhy() : {}; } catch (e) { why = {}; }
     const scope = c && c.UNKNOWN_SCOPE && names.some(function (n) { return why[n] === c.UNKNOWN_SCOPE; });
-    return '<div class="card" role="status" data-unread="' + esc(names.join(' ')) + '">'
-      + '<p>' + draw('warn', MARK) + ' ' + esc(say(scope ? 'shUnreadScope' : 'shUnread')) + '</p>'
-      + '<p class="photos-hint">' + esc(say('shUnreadFix')) + '</p></div>';
+    // Sealed because this page's files are from two builds: an update on its way (round 2b), said as one.
+    const s = sync();
+    let updating = false;
+    try { updating = !!(scope && s && typeof s.inStep === 'function' && !s.inStep()); } catch (e) { updating = false; }
+    return '<div class="card" role="status" data-unread="' + esc(names.join(' ')) + '"' + (updating ? ' data-updating' : '') + '>'
+      + '<p>' + draw('warn', MARK) + ' ' + esc(say(updating ? 'shUnreadUpdate' : scope ? 'shUnreadScope' : 'shUnread')) + '</p>'
+      + '<p class="photos-hint">' + esc(say(updating ? 'shUnreadUpdateFix' : 'shUnreadFix')) + '</p></div>';
+  }
+
+  /* Round 2b (v2/boot.js, "Moving to a new build"). A new version is in charge and this page waits for the person to
+   * finish what they are entering: said once, and left up until the page reloads. And after the worker reloaded a
+   * page of a build from before round 2b, which could not be asked first: said on the page that came back, until
+   * closed. */
+  function updateWaiting() {
+    const V = root.V2;
+    if (!V || typeof V.toast !== 'function') return null;
+    /* 'warn', not 'ok': a toast's kind is its heading, and the heading of 'ok' is the word for done. */
+    return V.toast(say('shUpdateWaiting'), { kind: 'warn', ms: 0 }) || null;
+  }
+  function updatedWhileOpen() {
+    const V = root.V2;
+    if (!V || typeof V.toast !== 'function') return null;
+    return V.toast(say('shUpdatedOpen'), { kind: 'warn', ms: 0 }) || null;
   }
 
   /* The server did not take something this device sent: said now, in a toast, with the server's own words (D17). */
@@ -1033,6 +1061,9 @@
     // A refusal from the server, said when it happens (boot.js onRefused), and taken down at a sign-out.
     refusedNow: refusedNow,
     forgetSaid: forgetSaid,
+    // Round 2b: a new version waiting for the person to finish, and a page the worker had to reload.
+    updateWaiting: updateWaiting,
+    updatedWhileOpen: updatedWhileOpen,
     title: title,
     pad: pad,
     // Test seam only, the shape of `Router._reset`: a node suite cannot reload

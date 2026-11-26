@@ -1,0 +1,511 @@
+/* Garage Saathi v2 -- one build of the app on a device, whole, and every open page moved onto a new build together:
+ * the paths in a REAL Chrome against the REAL server (round 2b of the 22 Nov 2026 audit). Run:
+ *     node test_v2_one_build_browser.js            Exits non-zero on any failure.
+ *
+ * A deploy is the server answering with another build id while the device keeps everything it has: its storage,
+ * its service worker and its caches (every *.localhost name is its own device). The server is sync_server.py from
+ * the tree under test on a temp database; it is told, on its stdin, to serve another build ("a deploy"), to answer
+ * one file 500 ("a file failing in the install"), and it is stopped for "no signal". The rules themselves, one by
+ * one and broken one at a time, are test_v2_one_build.js; this file is the paths a person meets.
+ *
+ * RED ON ROUND 2: git archive 1234fde | tar -x -C /tmp/gs-1234fde && V2OB_ROOT=/tmp/gs-1234fde node test_v2_one_build_browser.js
+ * Its worker never changes between deploys, so nothing below moves; the one check that holds there too (the app
+ * opens with no signal) is marked GUARD.
+ *
+ * No PIN is written anywhere: the demo accounts are given random PINs as the server first starts. Knobs: CHROME_BIN,
+ * PYTHON, V2OB_PORT, V2OB_ROOT, V2OB_ONLY (a substring of the check names), V2OB_ROUND2 (a tree of round 2's build
+ * for the last check; by default `git archive 1234fde` of this repo).
+ *
+ * If no Chrome can be started the checks are reported NOT MEASURED and the suite exits 0 saying so, the stance
+ * test_v2_signin_browser.js takes. A server that will not start is a FAILURE.
+ */
+'use strict';
+process.env.TZ = process.env.TZ || 'UTC';
+const { spawn, execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.resolve(process.env.V2OB_ROOT || __dirname);
+const ONLY = process.env.V2OB_ONLY || '';
+let PORT = Number(process.env.V2OB_PORT || 0);
+const sha = (c) => (c + Math.random().toString(16).slice(2) + '0000000000000000000000000000000000000000').slice(0, 40);
+const A = sha('aa');
+const B = sha('bb');
+const R2 = sha('cc');
+const short = (s) => s.slice(0, 7);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function fail(msg) { throw new Error(msg); }
+function assert(cond, msg) { if (!cond) fail(msg); }
+function unmeasurable(why) { const e = new Error(why); e.unmeasurable = true; return e; }
+
+/* =====================================================================================================
+ * THE SERVER: sync_server.py from a tree, on one temp database for the whole run, told what to do on stdin
+ * ===================================================================================================== */
+const LAUNCHER = `
+import json, os, secrets, sys, threading
+root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, root)
+os.chdir(root)
+import sync_server as S
+from http.server import ThreadingHTTPServer
+S.db().close()
+S.bootstrap()
+if os.path.exists(pinfile):
+    pins = json.load(open(pinfile))
+else:
+    pins = {}
+    def row(uid):
+        c = S.db(); r = c.execute("SELECT id,name,role FROM users WHERE id=?", (uid,)).fetchone(); c.close(); return r
+    for uid in ("u-owner", "u-sup"):
+        r = row(uid)
+        while True:
+            p = "%04d" % secrets.randbelow(10000)
+            if len(set(p)) > 1 and not S.pin_refusal(uid, r[2], p):
+                break
+        S.set_pin(uid, p); pins[uid] = p
+    json.dump(pins, open(pinfile, "w"))
+FAIL = set()
+class H(S.Handler):
+    def do_GET(self):
+        if self.path.split("?")[0] in FAIL:
+            self.send_response(500); self.send_header("Content-Length", "0"); self.end_headers(); return
+        return S.Handler.do_GET(self)
+    def log_message(self, *a):
+        pass
+class Srv(ThreadingHTTPServer):
+    request_queue_size = 128
+    daemon_threads = True
+srv = Srv(("127.0.0.1", port), H)
+def orders():
+    for line in sys.stdin:
+        w = line.split()
+        if not w: continue
+        if w[0] == "build": os.environ["VERCEL_GIT_COMMIT_SHA"] = w[1]
+        elif w[0] == "fail": FAIL.add(w[1])
+        elif w[0] == "heal": FAIL.clear()
+        print(json.dumps({"done": line.strip()}), flush=True)
+threading.Thread(target=orders, daemon=True).start()
+print(json.dumps({"ready": True, "port": srv.server_address[1], "pins": pins}), flush=True)
+srv.serve_forever()
+`;
+
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2ob-'));
+let SERVER = null;          // { proc, tree, out }
+let PINS = {};
+
+function startServer(tree, build) {
+  const env = Object.assign({}, process.env, {
+    DB_PATH: path.join(DATA, 'sync.db'), UPLOADS_DIR: path.join(DATA, 'uploads'),
+    ENABLE_DEMO_SEED: '1', VERCEL_GIT_COMMIT_SHA: build,
+  });
+  ['DATABASE_URL', 'TURSO_URL', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN', 'VERCEL', 'SESSION_TTL_SEC',
+   'ALLOWED_ORIGIN', 'ANTHROPIC_API_KEY'].forEach((k) => { delete env[k]; });
+  const py = process.env.PYTHON || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3');
+  const proc = spawn(py, ['-c', LAUNCHER, tree, String(PORT), path.join(DATA, 'pins.json')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const s = { proc, tree, out: '', waiters: [] };
+  return new Promise((resolve, reject) => {
+    let err = '';
+    const timer = setTimeout(() => reject(new Error('the server did not start in 60 s: ' + err.slice(-800))), 60000);
+    proc.stdout.on('data', (d) => {
+      s.out = (s.out + d).slice(-20000);
+      const lines = s.out.split('\n');
+      const ready = lines.find((l) => l.indexOf('{"ready"') === 0);
+      if (ready && SERVER !== s) {
+        clearTimeout(timer);
+        const info = JSON.parse(ready);
+        PORT = Number(info.port);
+        PINS = info.pins;
+        SERVER = s;
+        resolve(s);
+      }
+      s.waiters = s.waiters.filter((w) => { if (s.out.indexOf('{"done": "' + w.line + '"}') >= 0) { w.res(); return false; } return true; });
+    });
+    proc.stderr.on('data', (d) => { err = (err + d).slice(-20000); });
+    proc.on('exit', (code) => { clearTimeout(timer); if (SERVER !== s) reject(new Error('the server exited (' + code + '): ' + err.slice(-800))); });
+  });
+}
+let orders = 0;
+function order(what) {
+  const s = SERVER;
+  const line = what + ' ' + (++orders);       // numbered, so an earlier answer to the same order never stands in for this one
+  return new Promise((res) => { s.waiters.push({ line, res }); s.proc.stdin.write(line + '\n'); });
+}
+const deploy = (build) => order('build ' + build);
+async function stopServer() {
+  if (!SERVER) return;
+  const s = SERVER; SERVER = null;
+  const gone = new Promise((r) => s.proc.once('exit', r));
+  s.proc.kill();
+  await gone;
+}
+
+/* =====================================================================================================
+ * A MINIMAL CHROME DEVTOOLS CLIENT (node's built-in WebSocket), as in test_v2_signin_browser.js
+ * ===================================================================================================== */
+function chromePath() {
+  const c = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  return c.find((p) => p && fs.existsSync(p)) || null;
+}
+let browserPromise = null;
+function browser() {
+  if (!browserPromise) browserPromise = launchChrome().catch((e) => { throw unmeasurable('the browser never started: ' + String((e && e.message) || e)); });
+  return browserPromise;
+}
+async function launchChrome() {
+  const exe = chromePath();
+  if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
+  if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2ob-chrome-'));
+  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+    '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    '--window-size=1366,768', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const url = await new Promise((resolve, reject) => {
+    let buf = '';
+    const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
+    proc.stderr.on('data', (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) { clearTimeout(timer); resolve(m[1]); } });
+    proc.on('error', (e) => { clearTimeout(timer); reject(e); });
+    proc.on('exit', () => { clearTimeout(timer); reject(new Error('Chrome exited early: ' + buf.slice(0, 300))); });
+  });
+  proc.stderr.removeAllListeners('data'); proc.stderr.destroy();
+  const ws = new WebSocket(url);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('could not open the DevTools socket')); });
+  const b = { proc, ws, dir, id: 0, pending: new Map(), listeners: new Set() };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && b.pending.has(m.id)) { const { res, rej } = b.pending.get(m.id); b.pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
+    else if (m.method) b.listeners.forEach((l) => l(m));
+  };
+  b.send = (method, params, sessionId) => new Promise((res, rej) => { const id = ++b.id; b.pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params: params || {}, sessionId })); });
+  return b;
+}
+async function closeBrowser() {
+  if (!browserPromise) return;
+  const b = await browserPromise.catch(() => null);
+  if (!b) return;
+  try { b.ws.close(); } catch (e) { /* already closed */ }
+  const gone = new Promise((res) => b.proc.once('exit', res));
+  b.proc.kill();
+  const t = setTimeout(() => b.proc.kill('SIGKILL'), 3000);
+  await gone; clearTimeout(t);
+  try { fs.rmSync(b.dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ }
+}
+
+let seq = 0;
+const tabs = [];
+/* A tab on a device. `device(tag)` is a new device (a new host name: its own storage, worker and caches); a second
+ * tab on the same device is `tabOn(t.origin)`. */
+async function tabOn(origin, tag) {
+  const b = await browser();
+  const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
+  const t = { origin, tag, targetId, requests: [], navs: 0, errors: [] };
+  t.send = (m, p) => b.send(m, p, sessionId);
+  b.listeners.add((m) => {
+    if (m.sessionId !== sessionId) return;
+    if (m.method === 'Network.requestWillBeSent') t.requests.push({ url: m.params.request.url, at: Date.now() });
+    else if (m.method === 'Page.frameNavigated' && !m.params.frame.parentId) t.navs++;
+    else if (m.method === 'Runtime.exceptionThrown') t.errors.push(((m.params.exceptionDetails.exception && m.params.exceptionDetails.exception.description) || m.params.exceptionDetails.text || '').split('\n')[0]);
+  });
+  await t.send('Page.enable'); await t.send('Runtime.enable'); await t.send('Network.enable');
+  t.eval = async (expr) => {
+    const r = await t.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) fail('the page threw: ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text));
+    return r.result.value;
+  };
+  t.waitFor = async (expr, ms, what) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      let v; try { v = await t.eval(expr); } catch (e) { v = undefined; }
+      if (v) return v;
+      if (Date.now() > end) fail('waited ' + ms + ' ms for ' + (what || expr));
+      await sleep(150);
+    }
+  };
+  t.goto = async (p) => {
+    await t.send('Page.navigate', { url: origin + p });
+    await t.waitFor('document.readyState === "complete" && location.href.indexOf(' + JSON.stringify(origin) + ') === 0 && !window.__left', 30000, 'the page at ' + p);
+  };
+  t.reload = async () => {
+    await t.eval('window.__left = true');
+    await t.send('Page.reload', {});
+    await t.waitFor('document.readyState === "complete" && !window.__left', 30000, 'the reload');
+  };
+  t.key = async (ch) => {
+    const digit = /^[0-9]$/.test(ch), space = ch === ' ';
+    const code = space ? 'Space' : digit ? 'Digit' + ch : 'Key' + ch.toUpperCase();
+    const vk = space ? 32 : ch.toUpperCase().charCodeAt(0);
+    await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, code, text: ch, unmodifiedText: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+    await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  };
+  t.close = () => b.send('Target.closeTarget', { targetId }).catch(() => {});
+  tabs.push(t);
+  return t;
+}
+async function device(tag) {
+  await browser();
+  return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag);
+}
+
+/* ---------- what a check reads --------------------------------------------------------------------------------- */
+
+const BUILD = 'document.documentElement.getAttribute("data-build")';
+const isBuild = (b) => BUILD + ' === ' + JSON.stringify(short(b));
+/* The worker in charge of the page: which script, and which build it says it serves (null: it does not say). */
+const WORKER = '(function(){ var c = navigator.serviceWorker && navigator.serviceWorker.controller; if (!c) return Promise.resolve(null);'
+  + ' return new Promise(function(res){ var ch = new MessageChannel(), done = false; var t = setTimeout(function(){ if (!done) { done = true; res({ script: c.scriptURL, build: null }); } }, 1500);'
+  + ' ch.port1.onmessage = function(e){ if (done) return; done = true; clearTimeout(t); res({ script: c.scriptURL, build: e.data && e.data.build }); };'
+  + ' c.postMessage({ type: "gs-build?" }, [ch.port2]); }); })()';
+const V2_CACHES = 'caches.keys().then(function(k){ return k.filter(function(n){ return n.indexOf("garage-saathi-v2-") === 0; }); })';
+const UPDATE = 'navigator.serviceWorker.getRegistration().then(function(r){ return r ? r.update().then(function(){ return true; }, function(){ return false; }) : false; })';
+const roleRow = (role) => '!!document.querySelector(\'[data-act="role"][data-role="' + role + '"]\')';
+const SIGNED_IN = (uid) => '!!(window.S && S.user && S.user.id === ' + JSON.stringify(uid) + ')';
+
+async function controlledBy(t, build, ms) {
+  const want = build ? short(build) : null;     // null: any worker of this app
+  const end = Date.now() + (ms || 30000);
+  let last = null;
+  for (;;) {
+    last = await t.eval(WORKER).catch(() => null);
+    if (last && /\/v2\/sw\.js$/.test(last.script) && (build === null ? true : last.build === want)) return last;
+    if (Date.now() > end) fail('waited for the worker of build ' + want + ' to be in charge; it is ' + JSON.stringify(last));
+    await sleep(250);
+  }
+}
+async function signIn(t, role, uid) {
+  await t.waitFor(roleRow(role), 30000, 'the ' + role + ' row on the sign-in screen');
+  await t.eval('document.querySelector(\'[data-act="role"][data-role="' + role + '"]\').click()');
+  await t.waitFor('!!document.querySelector(\'[data-act="who"][data-who="' + uid + '"]\')', 8000, uid + ' on the name list');
+  await t.eval('document.querySelector(\'[data-act="who"][data-who="' + uid + '"]\').click()');
+  await t.waitFor('!!document.querySelector(\'[data-k="1"]\')', 8000, 'the PIN pad');
+  await t.send('Page.bringToFront');
+  for (const ch of PINS[uid]) await t.key(ch);
+  await t.waitFor(SIGNED_IN(uid), 15000, uid + ' signed in');
+}
+async function nav(t, id, titleRe) {
+  await t.eval('document.querySelector(\'[data-nav="' + id + '"]\').click()');
+  await t.waitFor(titleRe + '.test(document.title)', 8000, 'the ' + id + ' screen');
+}
+const sync = (t, since) => t.requests.slice(since).filter((r) => /\/(pull|push)(\?|$)/.test(r.url));
+
+/* ===================================================================================================== */
+const checks = [];
+function check(name, fn) { checks.push({ name, fn }); }
+
+check('a deploy moves an open page onto the new build when nobody is using it, back to the same screen, still signed in', async () => {
+  await deploy(A);
+  const t = await device('one');
+  await t.goto('/');
+  await controlledBy(t, A);
+  await signIn(t, 'owner', 'u-owner');
+  await nav(t, 'jobs', '/^Jobs/');
+  await t.eval('window.__mark = 1');
+  await deploy(B);
+  assert(await t.eval(UPDATE), 'the update check did not run');
+  await t.waitFor('!window.__mark && ' + isBuild(B), 45000, 'the page on build ' + short(B));
+  await t.waitFor(SIGNED_IN('u-owner') + ' && S.route === "jobs"', 15000, 'the owner back on Jobs after the move');
+  await controlledBy(t, B, 5000);
+  const kept = await t.eval(V2_CACHES);
+  assert(kept.length === 1 && kept[0] === 'garage-saathi-v2-' + short(B), 'the device keeps other builds of the app: ' + JSON.stringify(kept));
+  assert(!t.errors.length, 'the page threw: ' + t.errors.slice(0, 2).join(' | '));
+});
+
+check('two tabs of one device both move onto the new build: the stale one is not left behind', async () => {
+  await deploy(A);
+  const t1 = await device('two');
+  await t1.goto('/');
+  await controlledBy(t1, A);
+  const t2 = await tabOn(t1.origin, 'two-b');
+  await t2.goto('/');
+  await controlledBy(t2, A);
+  await t1.eval('window.__mark = 1'); await t2.eval('window.__mark = 1');
+  await deploy(B);
+  assert(await t1.eval(UPDATE), 'the update check did not run');
+  await t1.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the first tab on the new build');
+  await t2.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the second tab on the new build');
+});
+
+check('somebody typing in a sheet when the new build arrives keeps it: the page waits (nothing over the sheet), sends nothing, and moves once they finish', async () => {
+  await deploy(A);
+  const t = await device('sheet');
+  await t.goto('/');
+  await controlledBy(t, A);
+  await signIn(t, 'owner', 'u-owner');
+  await nav(t, 'jobs', '/^Jobs/');
+  await t.eval('document.querySelector(\'[data-act="jobNew"]\').click()');
+  await t.waitFor('!!document.querySelector(\'dialog[open] textarea[data-field="problem"]\')', 8000, 'the new job card sheet');
+  await t.eval('document.querySelector(\'dialog[open] textarea[data-field="problem"]\').focus()');
+  for (const ch of 'brake noise rear') await t.key(ch);
+  await t.eval('window.__mark = 1');
+  await deploy(B);
+  assert(await t.eval(UPDATE), 'the update check did not run');
+  await t.waitFor('!!(Sync.info() || {}).standing', 30000, 'the page of the old build standing down for the new one');
+  const from = t.requests.length;
+  await sleep(20000);
+  const still = await t.eval('({ mark: window.__mark === 1, text: (document.querySelector(\'dialog[open] textarea[data-field="problem"]\') || {}).value || null,'
+    + ' note: /new version of this app is ready/i.test(document.body.innerText) })');
+  assert(still.mark, 'the page reloaded while somebody was typing in a sheet');
+  assert(still.text === 'brake noise rear', 'what was typed is gone: ' + JSON.stringify(still.text));
+  assert(!still.note, 'a note was put up over the open sheet, where its Save is');
+  assert(!sync(t, from).length, 'the waiting page of the old build still fetched or sent: ' + sync(t, from).slice(0, 3).map((r) => r.url).join(', '));
+  await t.eval('V2.closeSheet(); document.activeElement && document.activeElement.blur && document.activeElement.blur(); true');
+  await t.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the move once the sheet was closed');
+  await t.waitFor(SIGNED_IN('u-owner') + ' && S.route === "jobs"', 15000, 'the owner back on Jobs');
+});
+
+check('an install that fails leaves the build in charge whole, nothing of the new build is used, and the next try completes', async () => {
+  await deploy(A);
+  const t = await device('fail');
+  await t.goto('/');
+  await controlledBy(t, A);
+  await t.eval('window.__mark = 1');
+  await order('fail /v2/screens/me.js');
+  await deploy(B);
+  await t.eval(UPDATE);
+  await sleep(4000);
+  const w = await t.eval(WORKER);
+  const reg = await t.eval('navigator.serviceWorker.getRegistration().then(function(r){ return { waiting: !!r.waiting, installing: !!r.installing }; })');
+  const kept = await t.eval(V2_CACHES);
+  assert(w && w.build === short(A), 'the worker in charge is not the one before: ' + JSON.stringify(w));
+  assert(!reg.waiting && !reg.installing, 'a half-installed worker is waiting: ' + JSON.stringify(reg));
+  assert(kept.length === 1 && kept[0] === 'garage-saathi-v2-' + short(A), 'something of the failed build was kept: ' + JSON.stringify(kept));
+  assert(await t.eval('window.__mark === 1'), 'the page moved onto a build that failed to install');
+  await t.reload();
+  assert(await t.eval(isBuild(A)), 'after a failed install the app opened as ' + await t.eval(BUILD));
+  await order('heal');
+  await t.eval('window.__mark = 1');
+  assert(await t.eval(UPDATE), 'the next update check did not run');
+  await t.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the next try completing and the page moving onto it');
+});
+
+check('GUARD with no signal the app opens, whole, from the build on the device', async () => {
+  await deploy(B);
+  const t = await device('nosignal');
+  await t.goto('/');
+  await controlledBy(t, null);
+  const was = await t.eval(BUILD);
+  await stopServer();
+  try {
+    await t.reload();
+    await t.waitFor('(document.getElementById("app") || {}).innerText && document.getElementById("app").innerText.length > 20', 15000, 'the app drawn with no server');
+    assert(await t.eval(BUILD) === was, 'with no signal the app opened as another build');
+  } finally {
+    await startServer(ROOT, B);
+  }
+});
+
+check('the old app opens with no signal on a device where this app has been opened', async () => {
+  await deploy(B);
+  const t = await device('oldapp');
+  await t.goto('/index.html');
+  await t.waitFor('!!navigator.serviceWorker.controller && /\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL) && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)', 30000, 'the old app\'s own worker in charge');
+  await t.waitFor('typeof attemptLogin === "function" && document.readyState === "complete"', 30000, 'the old app ready');
+  await sleep(1500);
+  await t.goto('/');
+  await controlledBy(t, null);
+  await stopServer();
+  try {
+    await t.goto('/index.html');
+    await t.waitFor('typeof attemptLogin === "function" && !document.documentElement.hasAttribute("data-v2")', 15000, 'the old app with no signal');
+  } finally {
+    await startServer(ROOT, B);
+  }
+});
+
+check('the old app open in another tab while the new worker takes over: every page settles on its own app, nothing reloads in a loop', async () => {
+  await deploy(A);
+  const v2 = await device('both');
+  await v2.goto('/');
+  await controlledBy(v2, A);
+  const v1 = await tabOn(v2.origin, 'both-old');
+  await v1.goto('/index.html');
+  await v1.waitFor('typeof attemptLogin === "function" && !!navigator.serviceWorker.controller && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)', 30000, 'the old app\'s worker in charge');
+  await deploy(B);
+  const v2b = await tabOn(v2.origin, 'both-new');
+  await v2b.goto('/');
+  await v2.waitFor(isBuild(B), 40000, 'the open page of this app on the new build');
+  await sleep(15000);
+  const at1 = [v1.navs, v2.navs, v2b.navs];
+  await sleep(15000);
+  const at2 = [v1.navs, v2.navs, v2b.navs];
+  assert(JSON.stringify(at1) === JSON.stringify(at2), 'pages still reloading after 15 s (old app, this app, new tab): ' + JSON.stringify(at1) + ' -> ' + JSON.stringify(at2));
+  assert(v2.navs <= 3 && v2b.navs <= 3, 'this app\'s pages reloaded ' + v2.navs + ' and ' + v2b.navs + ' times');
+  assert(await v1.eval('typeof attemptLogin === "function" && !document.documentElement.hasAttribute("data-v2")'), 'the old app\'s tab is not the old app');
+  assert(await v2.eval(isBuild(B)) && await v2b.eval(isBuild(B)), 'a page of this app is not on the new build');
+  assert(await v1.eval('caches.keys().then(function(k){ return k.some(function(n){ return /^garage-saathi-v\\d+$/.test(n); }); })'), 'the old app\'s cache is gone');
+});
+
+check('a page of round 2\'s build, which cannot be asked, is reloaded onto this build at once and says it was updated while it was open', async () => {
+  let old = process.env.V2OB_ROUND2 || null;
+  if (!old) {
+    try {
+      old = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2ob-r2-'));
+      const tar = execFileSync('git', ['archive', '1234fde'], { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
+      execFileSync('tar', ['-x', '-C', old], { input: tar });
+    } catch (e) { throw unmeasurable('round 2\'s tree (1234fde) could not be exported: set V2OB_ROUND2'); }
+  }
+  await stopServer();
+  await startServer(old, R2);
+  let t;
+  try {
+    t = await device('round2');
+    await t.goto('/');
+    await controlledBy(t, null);
+    await sleep(1000);
+    await t.eval('window.__mark = 1');
+  } finally {
+    await stopServer();
+    await startServer(ROOT, B);
+  }
+  await t.eval(UPDATE);
+  await t.waitFor('!window.__mark && ' + isBuild(B), 30000, 'round 2\'s page reloaded onto this build');
+  await t.waitFor('/updated to a new version while it was open/i.test(document.body.innerText)', 10000, 'the note that it was updated while it was open');
+});
+
+/* ===================================================================================================== */
+async function main() {
+  const started = Date.now();
+  try { await startServer(ROOT, A); } catch (e) { console.log('FAIL  the server did not start: ' + e.message); process.exitCode = 1; return; }
+  try {
+    const w = await device('warmup');
+    await w.goto('/');
+    await w.waitFor(roleRow('owner'), 90000, 'the sign-in screen on the first page load of the run');
+    await w.close();
+  } catch (e) {
+    if (e && e.unmeasurable) { console.log('NOT MEASURED  every check: ' + e.message); return; }
+    console.log('FAIL  the app never drew its sign-in screen: ' + String((e && e.message) || e));
+    process.exitCode = 1;
+    return;
+  }
+  let passed = 0, failed = 0, unmeasured = 0;
+  for (const c of checks) {
+    if (ONLY && c.name.indexOf(ONLY) < 0) continue;
+    const t0 = Date.now();
+    try {
+      if (!SERVER) await startServer(ROOT, A);
+      await c.fn();
+      passed++;
+      console.log('ok    ' + c.name + '  (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+    } catch (e) {
+      if (e && e.unmeasurable) { unmeasured++; console.log('NOT MEASURED  ' + c.name + ': ' + e.message); }
+      else { failed++; console.log('FAIL  ' + c.name + '\n        ' + String((e && e.message) || e)); }
+    }
+    while (tabs.length) await tabs.pop().close();
+  }
+  console.log('\n' + passed + ' passed, ' + failed + ' failed' + (unmeasured ? ', ' + unmeasured + ' NOT MEASURED' : '') + ' in ' + ((Date.now() - started) / 1000).toFixed(0) + ' s, against ' + ROOT);
+  if (failed) process.exitCode = 1;
+}
+
+function killChildren() {
+  try { if (SERVER) SERVER.proc.kill(); } catch (e) { /* already gone */ }
+  browserPromise && browserPromise.then((b) => { try { b.proc.kill(); } catch (e) { /* already gone */ } }, () => {});
+}
+process.stdout.on('error', () => { killChildren(); process.exit(process.exitCode || 0); });
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { killChildren(); process.exit(130); });
+
+main().catch((e) => { console.log('FAIL  ' + (e && e.stack || e)); process.exitCode = 1; }).finally(async () => {
+  await closeBrowser();
+  await stopServer().catch(() => {});
+  try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* the server may still hold the file */ }
+});

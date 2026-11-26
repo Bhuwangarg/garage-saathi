@@ -178,11 +178,56 @@ V2_AT_ROOT = True
 
 
 def _build_id():
-    """The deployed commit, short -- what /health reports as `commit` -- or "dev"
-    when this is not a Vercel build. Written into v2's page as it is served (see
-    _serve_static), so only the characters a commit id can have get through."""
+    """The deployed commit, short -- what /health reports as `commit`. Written into
+    v2's page AND v2's worker as they are served, and sent with every file of v2
+    as X-GS-Build (see _serve_static), so only the characters a commit id can have
+    get through.
+
+    With no commit -- a local server, a test, a deploy made from a folder rather
+    than from a push -- the build is named by what is in v2/: "dev-" and a digest
+    of every file there. Round 2b: v2's worker keeps one build whole and is
+    replaced only when its own bytes change, and its bytes carry this id. A
+    constant "dev" would have pinned every such device to the first build it
+    ever saw."""
     raw = (os.environ.get("VERCEL_GIT_COMMIT_SHA") or "")[:7]
-    return re.sub(r"[^0-9A-Za-z._-]", "", raw) or "dev"
+    return re.sub(r"[^0-9A-Za-z._-]", "", raw) or ("dev-" + _v2_digest())
+
+
+# What _v2_digest last read: the files' names, times and sizes, and the digest of
+# their bytes. A request reads the bytes again only when one of those changed.
+_V2_DIGEST = {"sig": None, "hex": ""}
+
+
+def _v2_digest():
+    """Ten hex characters of a SHA-1 over every file under v2/ (its path, then its
+    bytes), in a fixed order. Dot-files are left out, as _serve_static never serves
+    them."""
+    base = os.path.join(APP_ROOT, "v2")
+    files = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            full = os.path.join(dirpath, name)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            files.append((os.path.relpath(full, base), st.st_mtime_ns, st.st_size))
+    sig = tuple(files)
+    if sig != _V2_DIGEST["sig"]:
+        h = hashlib.sha1()
+        for rel, _mt, _sz in files:
+            h.update(rel.encode("utf-8", "replace") + b"\0")
+            try:
+                with open(os.path.join(base, rel), "rb") as fh:
+                    h.update(fh.read())
+            except OSError:
+                pass
+            h.update(b"\0")
+        _V2_DIGEST["sig"], _V2_DIGEST["hex"] = sig, h.hexdigest()[:10]
+    return _V2_DIGEST["hex"]
 # CORS allow-list. Default = the production PWA (GitHub Pages) only; any
 # localhost/127.0.0.1 port is also allowed for dev. Override with ALLOWED_ORIGIN
 # env: a comma-separated list of exact origins, or "*" to allow any (not for prod).
@@ -6283,8 +6328,17 @@ class Handler(BaseHTTPRequestHandler):
         # worker caches it with everything else, and a device running yesterday's
         # cached copy says yesterday's build -- which is the thing to compare
         # with /health's `commit`. Not a header: a cached page has no headers.
-        if rel == "v2/index.html":
-            body = body.replace(b"__GS_BUILD__", _build_id().encode("ascii", "replace"))
+        #
+        # And into v2's WORKER (round 2b). The worker keeps every file of one
+        # build in a cache named for that build, and a browser replaces a worker
+        # only when the worker's own bytes change -- so they change with every
+        # deploy, here. Every file of v2 also says which build it is
+        # (X-GS-Build, below): the worker takes a file into its build only when
+        # it says the same build, so a deploy landing half-way through its
+        # download fails that install instead of mixing two builds.
+        build = _build_id() if segs[0] == "v2" else None
+        if rel in ("v2/index.html", "v2/sw.js"):
+            body = body.replace(b"__GS_BUILD__", build.encode("ascii", "replace"))
         # The service worker must never be cached, or a device pins an old app.js
         # forever.
         #
@@ -6316,6 +6370,8 @@ class Handler(BaseHTTPRequestHandler):
         # any other file, so nothing else gains scope it was not reviewed for.
         extra = ({"Service-Worker-Allowed": "/"}
                  if V2_AT_ROOT and rel == "v2/sw.js" else None)
+        if build:
+            extra = dict(extra or {}, **{"X-GS-Build": build})
         # Written out, and left alone. predeploy-gate.sh greps for this exact
         # line, and check-v2-isolation.sh counts the basename test and expects
         # ONE. Hoisting it into a variable broke the first; keeping a variable

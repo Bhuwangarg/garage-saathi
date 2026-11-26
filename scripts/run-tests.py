@@ -83,6 +83,9 @@ PORT_VARS = {
     # The owner's sign-in sentences in a real browser against the real server (audit
     # section 7). It starts sync_server.py on this port and Chrome on a port of its own.
     "test_v2_signin_browser.js": "V2E2E_PORT",
+    # Round 2b: one build on a device, whole, and open pages moved onto a new build together -- in a real browser,
+    # with the server restarted on the same port between builds.
+    "test_v2_one_build_browser.js": "V2OB_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

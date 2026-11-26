@@ -928,6 +928,28 @@ test('…and the screen says so in words, above it, while it cannot be read; not
   q.close();
 });
 
+/* Round 2b. A device whose files are from two builds is sealed by round 2's in-step guard, and the notice used to say
+ * "could not tell whose records to open ... If it stays, tell the owner" (the audit's round-2 check: staff may ring
+ * the owner for what closing and opening the app cures). When that is the reason, it says an update is arriving. An
+ * OLDER db.js is this one without its copyContract line, the one thing sync.js tests (round 2's SKEW checks). */
+test('a device sealed because its files are from two builds says an update is arriving, and to close and open the app', async () => {
+  const older = read(V2('db.js')).replace('  copyContract: 1,\n', '');
+  assert(older !== read(V2('db.js')), 'v2/db.js no longer declares its copyContract where this check takes it out');
+  const p = open({ token: 'u-owner', rows: { users: [OWNER], jobcards: [] }, ls: { v2ReplicaFor: 'u-owner' },
+                   info: { lastRev: 10, tableMax: 10, notStored: 0 }, src: { 'db.js': older } });
+  await p.run(0);
+  await signIn(p, OWNER);
+  await p.win.Cache.load(['jobcards']);
+  assert(p.win.Router.go('jobs'));
+  await p.run(300);
+  const body = p.body();
+  assert(/data-unread="[^"]*jobcards/.test(body) && /data-updating/.test(body), 'the sealed notice is not marked as an update arriving: ' + body.slice(0, 200));
+  assert(/part-way through an update/.test(body) && /close the app and open it again/i.test(body),
+    'the notice does not say an update is arriving and what to do: ' + body.slice(0, 300));
+  assert(!/tell the owner/i.test(body), 'the notice still sends staff to the owner for an update: ' + body.slice(0, 300));
+  p.close();
+});
+
 /* Audit D17: "never leave a refusal as a silent badge: say at the moment of saving that it did not go through" --
  * and say it to the person who saved it, not to whoever signs in next on the same PC. */
 test('a refusal from the server is said when it happens, in the server\'s words, and taken down at sign-out', async () => {

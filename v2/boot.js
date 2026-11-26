@@ -506,6 +506,236 @@
     return held.length ? held[0] : null;
   }
 
+  /* ===== Moving to a new build (round 2b) ================================= */
+
+  /* A device runs every file of ONE build of this app, and every open page moves
+   * to a new build together (v2/sw.js, "One build, whole"). The worker that takes
+   * over after a deploy asks each page which build it runs; this is the page's
+   * half.
+   *
+   * WHEN A PAGE MOVES. When a worker of this app is in charge of it whose build is
+   * not this page's -- or is this page's, but this page was put together by the
+   * worker from before round 2b, which refreshed each file on its own and could
+   * mix two builds. A page loaded from the network, or through the old app's
+   * worker, is the server's build and stays unless the builds differ.
+   *
+   * FROM THAT MOMENT THIS PAGE FETCHES AND SENDS NOTHING (Sync.standDown): a page
+   * of an older build must not fill or send under rules the device may have moved
+   * past -- the audit's round-2 point 3, an old tab refilling the first person's
+   * copy under the one-copy rules. What is saved in it meanwhile stays on its list
+   * and goes out from the new build.
+   *
+   * AND IT MOVES WHEN NOBODY IS IN THE MIDDLE OF SOMETHING. No sheet open, no field
+   * with the cursor, and nothing touched for 15 s (the old app's own rule for its
+   * reloads), or the page out of sight. On the sign-in screen at once: nothing is
+   * there to lose but a PIN being typed. There is no time limit: waiting costs
+   * nothing (this page sends and fetches nothing while it waits), and forcing it
+   * would lose what is being typed. Meanwhile a note says the new version opens
+   * as soon as they finish. The move is a reload; the person comes back to the
+   * same screen, signed in.
+   *
+   * NO LOOP. A page moves at most once per load, only ever onto a build the worker
+   * holds whole, and not again within two minutes of its last move. The old app's
+   * worker taking the scope back is not a build of this app and moves nothing. */
+  const MOVE_QUIET_MS = 15000;
+  const MOVE_AGAIN_MS = 120000;
+  const UPDATE_CHECK_MS = 30 * 60000;
+  const UPDATE_CHECK_MIN_MS = 5 * 60000;
+  const ASK_WORKER_MS = 3000;
+  const MOVED_KEY = 'v2Moved';
+  const move = {
+    page: '',            // this page's build, as the server wrote it into the document
+    servedBy: null,      // null until known: 'build' | 'other' | 'oldworker' | 'oldapp' | 'network'
+    inCharge: null,      // the build of the worker of this app now in charge of this page, when known
+    due: false,          // this page has to move
+    gone: false,         // ...and is reloading
+    booting: false,      // start() has not finished: the once-per-device moves (settleOwn, settleCopies) may be running
+    timer: null,
+    touched: 0,
+    toast: null,
+    lastCheck: 0,
+  };
+  function serviceWorkers() { const n = root && root.navigator; return (n && n.serviceWorker) || null; }
+  function isAppWorker(w) { return !!(w && w.scriptURL && /\/v2\/sw\.js(\?|$)/.test(String(w.scriptURL))); }
+  function pageBuild() {
+    const d = root && root.document;
+    const el = d && d.documentElement;
+    return String((el && el.getAttribute && el.getAttribute('data-build')) || '');
+  }
+
+  /* Which build a worker of this app serves, or null if it does not say (a worker
+   * from before round 2b, or one that is gone). */
+  function askWorker(w) {
+    return new Promise(function (resolve) {
+      let done = false;
+      const end = function (v) { if (!done) { done = true; resolve(v); } };
+      let ch = null;
+      try { ch = new root.MessageChannel(); } catch (e) { end(null); return; }
+      const t = setTimeout(function () { end(null); }, ASK_WORKER_MS);
+      ch.port1.onmessage = function (ev) {
+        clearTimeout(t);
+        const m = (ev && ev.data) || {};
+        end(m.type === 'gs-build' ? { build: String(m.build || ''), whole: m.whole !== false } : null);
+      };
+      try { w.postMessage({ type: 'gs-build?' }, [ch.port2]); } catch (e) { clearTimeout(t); end(null); }
+    });
+  }
+
+  function learnt(answer) {
+    if (!answer || !answer.build || answer.whole === false) return;   // not a build this page could move onto
+    move.inCharge = answer.build;
+    decideMove();
+  }
+
+  function decideMove() {
+    if (move.due || !move.inCharge) return;
+    if (move.inCharge !== move.page) { moveDue(); return; }
+    if (move.servedBy === 'oldworker') moveDue();
+  }
+
+  function moveDue() {
+    move.due = true;
+    const s = sync();
+    if (s && typeof s.standDown === 'function') { try { s.standDown(); } catch (e) { /* the move still happens */ } }
+    tryMove();
+  }
+
+  /* A sheet is open (a toast is a <dialog> too, and is not one). */
+  function sheetOpen() {
+    const d = root && root.document;
+    return !!(d && d.querySelector && d.querySelector('dialog[open]:not(.ov-toast)'));
+  }
+
+  /* Somebody is in the middle of something: a sheet open, or a field with the
+   * cursor. */
+  function midEntry() {
+    const d = root && root.document;
+    if (!d) return false;
+    if (sheetOpen()) return true;
+    const a = d.activeElement;
+    if (a && a.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(String(a.tagName))) return true;
+    return !!(a && a.isContentEditable);
+  }
+
+  function movedAt() {
+    try { const m = JSON.parse(root.sessionStorage.getItem(MOVED_KEY) || 'null'); return m && Number(m.at) || 0; } catch (e) { return 0; }
+  }
+
+  function mayMoveNow() {
+    // Never in the middle of this page's own start: round 2's once-per-device move to a copy per person runs there.
+    if (move.booting) return false;
+    const c = serviceWorkers();
+    const ctl = c && c.controller;
+    // Onto a build this device holds whole; or, with the old app's worker in charge, from the network.
+    if (!isAppWorker(ctl) && !(root.navigator && root.navigator.onLine)) return false;
+    if (Date.now() - movedAt() < MOVE_AGAIN_MS) return false;
+    if (!S.user) return true;
+    if (midEntry()) return false;
+    const d = root.document;
+    if (d && d.hidden) return true;
+    return Date.now() - move.touched >= MOVE_QUIET_MS;
+  }
+
+  function tryMove() {
+    clearTimeout(move.timer);
+    move.timer = null;
+    if (!move.due || move.gone) return;
+    if (mayMoveNow()) { moveNow(); return; }
+    /* Said once, and never over a sheet: a toast opens inside the open sheet, at its foot, where its Save is. With
+     * a sheet open the page waits without a word; the note comes when the sheet has closed, if it still waits. */
+    if (!move.toast && !sheetOpen()) {
+      const sh = shell();
+      try { move.toast = (sh && typeof sh.updateWaiting === 'function') ? (sh.updateWaiting() || true) : true; } catch (e) { move.toast = true; }
+    }
+    move.timer = setTimeout(tryMove, 1000);
+  }
+
+  /* The move itself: where this person was, kept for the page that comes back
+   * (start(), below), then the reload. */
+  function moveNow() {
+    move.gone = true;
+    try {
+      const r = router();
+      const cur = (S.user && r && r.current) ? r.current() : null;
+      root.sessionStorage.setItem(MOVED_KEY, JSON.stringify({ userId: S.user ? String(S.user.id) : '',
+        id: cur && cur.id ? cur.id : null, params: cur ? cur.params || null : null, from: move.page, to: move.inCharge, at: Date.now() }));
+    } catch (e) { /* no session storage: they come back to their first screen */ }
+    root.location.reload();
+  }
+
+  /* The screen a move left, for this person only, once. */
+  function takeMoved() {
+    let m = null;
+    try { m = JSON.parse(root.sessionStorage.getItem(MOVED_KEY) || 'null'); } catch (e) { m = null; }
+    if (!m || !m.userId || !m.id || !(Date.now() - Number(m.at || 0) < MOVE_AGAIN_MS)) return null;
+    try { root.sessionStorage.setItem(MOVED_KEY, JSON.stringify({ at: m.at })); } catch (e) { /* kept: harmless */ }
+    return { userId: String(m.userId), id: m.id, params: m.params || null };
+  }
+
+  /* A deploy is found by the browser on a navigation, or when this page asks:
+   * every half hour, and whenever the person comes back to the app or the network
+   * comes back. Only while a worker of this app is in charge: the old app's is not
+   * this app's to update. */
+  function checkForUpdate() {
+    const c = serviceWorkers();
+    if (!c || typeof c.getRegistration !== 'function') return;
+    if (Date.now() - move.lastCheck < UPDATE_CHECK_MIN_MS) return;
+    move.lastCheck = Date.now();
+    Promise.resolve(c.getRegistration()).then(function (reg) {
+      if (reg && isAppWorker(reg.active) && typeof reg.update === 'function') return reg.update();
+      return null;
+    }).catch(function () { /* offline: the next look */ });
+  }
+
+  function onWorkerMessage(e) {
+    const m = (e && e.data) || {};
+    if (m.type === 'gs-build?') {
+      // The worker taking over asks which build this page runs, and says its own.
+      const p = e.ports && e.ports[0];
+      try { if (p) p.postMessage({ type: 'gs-page', build: move.page }); } catch (err) { /* it reloads us instead */ }
+      if (!e.source || isAppWorker(e.source)) learnt({ build: String(m.build || ''), whole: m.whole !== false });
+    } else if (m.type === 'gs-moved') {
+      // This page was reloaded by the worker from a build before round 2b, which could not be asked first.
+      const sh = shell();
+      try { if (sh && typeof sh.updatedWhileOpen === 'function') sh.updatedWhileOpen(); } catch (err) { /* said nothing */ }
+    }
+  }
+
+  function onControllerChange() {
+    const c = serviceWorkers();
+    const ctl = c && c.controller;
+    if (!isAppWorker(ctl)) return;          // the old app's worker: not a build of this app
+    askWorker(ctl).then(learnt);
+  }
+
+  function watchBuild() {
+    move.page = pageBuild();
+    const c = serviceWorkers();
+    if (!c || typeof c.addEventListener !== 'function') return;
+    c.addEventListener('message', onWorkerMessage);
+    c.addEventListener('controllerchange', onControllerChange);
+    try { if (typeof c.startMessages === 'function') c.startMessages(); } catch (e) { /* delivered at load instead */ }
+    ['pointerdown', 'keydown', 'input', 'focusin'].forEach(function (ev) {
+      root.addEventListener(ev, function () { move.touched = Date.now(); }, true);
+    });
+    // Who put this page together.
+    const ctl = c.controller;
+    if (!ctl) move.servedBy = 'network';
+    else if (!isAppWorker(ctl)) move.servedBy = 'oldapp';
+    else {
+      askWorker(ctl).then(function (a) {
+        move.servedBy = !a ? 'oldworker' : (a.build === move.page ? 'build' : 'other');
+        if (a) learnt(a); else decideMove();
+      });
+    }
+    setInterval(checkForUpdate, UPDATE_CHECK_MS);
+    const d = root.document;
+    if (d && typeof d.addEventListener === 'function') {
+      d.addEventListener('visibilitychange', function () { if (!d.hidden) checkForUpdate(); });
+    }
+    root.addEventListener('online', checkForUpdate);
+  }
+
   /* ===== start ============================================================ */
 
   let started = false;
@@ -517,6 +747,14 @@
   async function start() {
     if (started) return;                   // one boot per document
     started = true;
+
+    // First, before anything waits: the worker taking over after a deploy asks this page which build it runs, and a
+    // page that does not answer is reloaded (round 2b). A move this page owes waits until its start has finished.
+    move.booting = true;
+    watchBuild();
+    // Back to the screen this person was on, after a move to a new build.
+    const moved = takeMoved();
+    if (moved) resumeAt = moved;
 
     applyDensity();
     watchDensity();
@@ -554,7 +792,7 @@
       try { await sy.settleCopies(ca && ca.KEEP_THROUGH_REBUILD); } catch (e) { /* left as it was: tried again at the next start */ }
     }
 
-    await enter();
+    try { await enter(); } finally { move.booting = false; }
 
     // Housekeeping last, and on a timer: see PRUNE_DELAY_MS.
     const c = cache();
@@ -741,6 +979,12 @@
     // `start()` stays self-guarded; neither of these touches that guard.
     enter: enter,
     signOut: signOut,
+    // Test seam only (round 2b), the shape of `Shell._reset`: the page's half of a move to a new build, without the
+    // rest of the boot. Nothing in the app reads either.
+    _watchBuild: watchBuild,
+    _moveState: function () {
+      return { page: move.page, servedBy: move.servedBy, inCharge: move.inCharge, due: move.due, gone: move.gone };
+    },
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.S = S; root.Boot = api; }

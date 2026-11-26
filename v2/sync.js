@@ -455,6 +455,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   let sessionRefused = false;
   let status = 'init';            // init | syncing | synced | offline | error | waiting | signedout
   let busy = false, kickTimer = null, pollTimer = null;
+  /* ROUND 2B: a newer build of this app is in charge of this device (v2/boot.js, "Moving to a new build"), and this
+   * page is waiting for a quiet moment to reload onto it. Until then it fetches and sends nothing: a page of an older
+   * build must not fill a copy or send under rules the device may have moved past (the audit's round-2 point 3, an
+   * old tab refilling the first person's copy under the one-copy rules). What is saved here meanwhile stays on its
+   * list and goes from the new build. One way: only the reload ends it. */
+  let standing = false;
+  function standDown() {
+    standing = true;
+    clearInterval(pollTimer); pollTimer = null;
+    clearTimeout(kickTimer); kickTimer = null;
+  }
   // A pull asked for while a tick was already running (a sign-in can land
   // mid-tick): run it as soon as that tick ends rather than four seconds later.
   let pullAfter = false;
@@ -1555,6 +1566,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
   async function tick() {
     beat();                                   // this tab has this copy open (see LIVE)
+    if (standing) return;                     // a newer build is in charge: this page moves, it does not sync
     if (busy) return;
     /* Nobody signed in: nothing to ask the server for, and nothing has failed.
      *
@@ -2400,7 +2412,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
                         nosession: !token && !!actor && !sessionRefused,
                         photosPending: Object.keys(photoQ).length, quarantined: Object.keys(quarantine).length,
                         // The one-time re-read behind the cursor (rereadStep), while it runs.
-                        reread: reread ? { rev: reread.rev, upTo: reread.upTo } : null });
+                        reread: reread ? { rev: reread.rev, upTo: reread.upTo } : null,
+                        // A newer build is in charge and this page is waiting to move onto it (standDown).
+                        standing });
 
   // Sync-safe delete used by feature code: tombstone + dirty so the deletion
   // propagates to every device (see DB.softDel).
@@ -2440,6 +2454,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.
            useCopy, copies, copyNote, settleCopies, evictCopies, removeCopy, deleteDoomed, refused, retry, discard,
+           // Round 2b: a newer build is in charge (no more sync from this page), and whether this file and db.js
+           // are of one build (the frame says an update is arriving when they are not).
+           standDown, inStep,
            subscribePush, pushTest, flagOn, flagList,
            get status() { return status; } };
 })();
