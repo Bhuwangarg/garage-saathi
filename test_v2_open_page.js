@@ -679,9 +679,14 @@ check('the note says what the page waits for, and only that: the cursor in a fie
 });
 
 /* The frame's half: v2/shell.js with the real words table, and a toast that is recorded. */
-function frame(lang) {
+function frame(lang, opts) {
+  opts = opts || {};
   const html = { lang: lang || 'en', setAttribute(n, v) { if (n === 'lang') html.lang = v; }, getAttribute() { return null; }, hasAttribute() { return false }, dataset: {}, style: {} };
   const toasts = [];
+  /* `lane: true` (round 2c): each toast sits in one lane, as v2/ui/overlay.js keeps them, and its own Close leaves it
+   * there for its exit, as overlay.js's leave() does -- so "on screen together" can be counted. */
+  const lane = { children: [] };
+  lane.removeChild = (x) => { const i = lane.children.indexOf(x); if (i >= 0) lane.children.splice(i, 1); x.parentNode = null; x.isConnected = false; x.closed = true; return x; };
   const sandbox = {
     navigator: { onLine: true, userAgent: 'node', language: 'en' },
     location: { href: 'http://localhost/v2/', pathname: '/v2/' },
@@ -702,7 +707,8 @@ function frame(lang) {
       openSheet() { return { dialog: true }; },
       toast(text, o) {
         const t = { text: String(text), kind: o && o.kind, ms: o && o.ms, closed: false, isConnected: true };
-        t.querySelector = (sel) => (sel === '.ov-toast-close' ? { click() { t.closed = true; t.isConnected = false; } } : null);
+        t.querySelector = (sel) => (sel === '.ov-toast-close' ? { click() { t.closed = true; if (opts.lane) t.leaving = true; else t.isConnected = false; } } : null);
+        if (opts.lane) { t.parentNode = lane; lane.children.push(t); }
         toasts.push(t);
         return t;
       },
@@ -713,7 +719,7 @@ function frame(lang) {
   for (const f of ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/nav.js', 'fmt.js', 'caps.js', 'router.js', 'shell.js']) {
     vm.runInContext(read('v2/' + f), ctx, { filename: 'v2/' + f });
   }
-  return { Shell: sandbox.Shell, toasts, html };
+  return { Shell: sandbox.Shell, toasts, html, lane };
 }
 
 check('the note in both languages: entering and leaving the screen have words of their own, in English and in Hindi, and a new reason takes the old note down', async () => {
@@ -746,6 +752,76 @@ check('the note is said for a toast\'s own time and then gets out of the way: ne
   f.Shell.updateNotice('entering');
   assert(f.toasts.length === 2 && f.toasts.every((t) => t.kind === 'warn' && t.ms !== 0),
     'a waiting note is left up until closed: ' + JSON.stringify(f.toasts.map((t) => [t.kind, t.ms])));
+});
+
+/* ===================================================================================================================
+ * ROUND 2C (the audit's order of 26 Nov 2026, item 2). On aa7c3ad the duty board's note came up six times in 100 s,
+ * alternating its two forms, twice both at once, each time over the middle of Save (m1, by mouse); and "as soon as you
+ * finish what you are entering" is not true on a screen that holds input: the page opens there when the person leaves.
+ * =================================================================================================================== */
+
+check('on a screen that holds input the note is "when you leave this screen", whether or not a field has the cursor: three ticks, the cursor still on the last box (m1)', async () => {
+  const p = await quietPage({ id: 'duty' });
+  p.field = true;
+  for (let i = 0; i < 3; i++) { const box = p.control('INPUT', 'checkbox'); p.fire('input', box); p.fire('change', box); }
+  await p.workerAsks('B', { contract: 1 });
+  await p.advance(3000);
+  assert(JSON.stringify(p.said()) === '["leave"]', 'with three ticks on the board and the cursor on a tick box the note said: ' + JSON.stringify(p.notices));
+  assert(p.reloads === 0, 'the page reloaded with three ticks on the board');
+});
+
+check('each note is said at most once on a load of the page: m1\'s sequence -- three ticks, a click away, a tick, a click away, a tick, a click away -- says one, and a sheet opened and closed does not say it again', async () => {
+  const p = await quietPage({ id: 'duty' });
+  const tick = () => { p.field = true; const box = p.control('INPUT', 'checkbox'); p.fire('input', box); p.fire('change', box); };
+  tick(); tick(); tick();
+  await p.workerAsks('B', { contract: 1 });
+  await p.advance(3000);
+  for (let i = 0; i < 2; i++) {
+    p.field = false;                                // a click on the heading: the cursor on nothing
+    await p.advance(9000);
+    tick();
+    await p.advance(9000);
+  }
+  p.field = false;
+  await p.advance(9000);
+  p.sheet = true;
+  await p.advance(3000);
+  p.sheet = false;
+  await p.advance(9000);
+  assert(JSON.stringify(p.said()) === '["leave"]', 'the note was said ' + p.said().length + ' times: ' + JSON.stringify(p.notices));
+  assert(p.reloads === 0, 'the page reloaded with five ticks on the board and the person still on it');
+});
+
+check('the cursor in a field of a screen that holds nothing yet: "as soon as you finish"; the first input there makes it "when you leave this screen"; neither is said again on this load', async () => {
+  const p = await quietPage({ id: 'jobs' });
+  p.field = true;
+  await p.workerAsks('B', { contract: 1 });
+  await p.advance(3000);
+  assert(JSON.stringify(p.said()) === '["entering"]', 'with the cursor in a field and nothing on the screen the note said: ' + JSON.stringify(p.notices));
+  p.fire('input', p.control('INPUT', 'text'));
+  await p.advance(2000);
+  assert(JSON.stringify(p.said()) === '["entering","leave"]', 'once the screen held input the note did not say it opens when they leave it: ' + JSON.stringify(p.notices));
+  p.field = false;
+  await p.advance(9000);
+  p.field = true;
+  await p.advance(9000);
+  assert(JSON.stringify(p.said()) === '["entering","leave"]', 'a note was said again on this load: ' + JSON.stringify(p.notices));
+});
+
+check('never two notes on screen together: a new note takes the one before off the screen at once -- the other form, one still leaving, or the note that the page was updated while it was open', async () => {
+  const f = frame('en', { lane: true });
+  const up = () => f.lane.children.map((t) => t.text);
+  f.Shell.updateNotice('entering');
+  f.Shell.updateNotice('leave');
+  assert(f.lane.children.length === 1 && /leave this screen/.test(up()[0]), 'with the second form up, the screen shows: ' + JSON.stringify(up()));
+  f.Shell.updateNotice(null);                       // its reason ended: it leaves by its own Close, on screen for its exit
+  assert(f.lane.children.length === 1 && f.lane.children[0].leaving, 'a note whose reason ended did not leave by its own Close');
+  f.Shell.updateNotice('entering');
+  assert(f.lane.children.length === 1 && /finish what you are entering/.test(up()[0]), 'a new note came up beside one still leaving: ' + JSON.stringify(up()));
+  f.Shell.updatedWhileOpen();
+  assert(f.lane.children.length === 1 && /while it was open/.test(up()[0]), 'the note that the page was updated came up beside a waiting note: ' + JSON.stringify(up()));
+  f.Shell.updateNotice('leave');
+  assert(f.lane.children.length === 1 && /leave this screen/.test(up()[0]), 'a waiting note came up beside the note that the page was updated: ' + JSON.stringify(up()));
 });
 
 /* =================================================================================================================== */

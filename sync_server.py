@@ -372,6 +372,42 @@ def _strip_version(path):
     return m.group(2), want
 
 
+# ---- The new app's own answers (round 2c, 26 Nov 2026) -------------------
+#
+# Every GET the new app makes is asked at /v2/data<path> and answered here exactly
+# as <path> -- the same handler, the same session checks -- and never kept by any
+# cache (Cache-Control: no-store, in Handler._send). Why: the old app's worker
+# (sw.js) takes "/" when the old app is opened last on a device, answers every
+# same-origin GET from its cache BY ADDRESS, not by who asks, and keeps whatever it
+# fetches. On a PC with both apps open, a mechanic signing in to the new app after
+# the owner was handed the owner's pull answers, crew salaries and all (the audit's
+# x4, evidence/round2c-check). That worker leaves alone anything under /v2/.
+#
+# Only these paths: anything else under /v2/data/ is not found. The new app's POSTs
+# keep their own paths (no worker keeps a POST), and none of these paths takes one.
+# The plain paths are answered as before: the old app asks them, and so does a page
+# of the new app from before this round until it moves. /v2/data is the new app's
+# directory, not protocol version 2: /v2/pull is still not found (_strip_version).
+# Mapped in parse_request, after the live host's __p, so a request through Vercel's
+# rewrite is mapped as a direct one.
+OWN_ANSWER_PREFIX = "/v2/data"
+OWN_ANSWER_ROUTES = frozenset((
+    "/pull", "/my/coaching", "/my/reviews", "/gps", "/gps/latest", "/gps/fleet", "/challans",
+    "/health", "/roster",
+))
+
+
+def _own_answer_path(path):
+    """'/pull?since=0' for '/v2/data/pull?since=0'; None for anything else."""
+    bare, sep, query = path.partition("?")
+    if not bare.startswith(OWN_ANSWER_PREFIX + "/"):
+        return None
+    rest = bare[len(OWN_ANSWER_PREFIX):]
+    if rest not in OWN_ANSWER_ROUTES:
+        return None
+    return rest + sep + query
+
+
 # ---- Feature flags -------------------------------------------------------
 #
 # Every change has been live for every role the moment it deployed. For a fleet
@@ -5879,6 +5915,8 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.send_header("Content-Type", ctype)
+        if getattr(self, "_own_answer", False):
+            cache = "no-store"          # round 2c: an answer for one person is never kept, by any cache
         if cache:
             self.send_header("Cache-Control", cache)
         if retry_after:
@@ -5967,6 +6005,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.path = orig + ("?" + rest if rest else "")
         except Exception:
             pass                       # never let path rewriting break a request
+        # Round 2c: the new app's own answers under /v2/data/ are answered as their plain
+        # paths, and never kept by a cache (OWN_ANSWER_ROUTES, _send).
+        try:
+            mapped = _own_answer_path(self.path)
+            self._own_answer = mapped is not None
+            if mapped is not None:
+                self.path = mapped
+        except Exception:
+            self._own_answer = False
         return ok
 
     def handle_one_request(self):

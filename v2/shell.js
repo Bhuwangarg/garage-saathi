@@ -617,17 +617,30 @@
    * screen, where toasts are, and a note left up covered it (seen on Duty in the hand run of 26 Nov; on a phone the
    * toast is as wide as the screen). And after the worker reloaded a page of a build from before round 2b, which could
    * not be asked first: said on the page that came back, until closed -- that page holds nothing unsaved yet. */
-  let waitToast = null;
+  let waitToast = null;      // the last waiting note: on screen, leaving, or gone
+  let openToast = null;      // the note that the page was updated while it was open
+  /* Round 2c: never two of these notes on screen together. A toast's own Close leaves it on screen for its exit, and
+   * the audit saw both forms up at once on the duty board (m1 on aa7c3ad), so the one before is taken out at once. */
+  function outAtOnce(t) {
+    try { if (t && t.parentNode) t.parentNode.removeChild(t); } catch (e) { /* gone already */ }
+  }
   function updateNotice(reason) {
-    const t = waitToast;
-    waitToast = null;
-    try {
-      const btn = t && t.querySelector ? t.querySelector('.ov-toast-close') : null;
-      if (btn && t.isConnected !== false) btn.click();
-    } catch (e) { /* gone already */ }
     const id = reason === 'entering' ? 'shUpdateWaiting' : reason === 'leave' ? 'shUpdateLeave' : null;
+    const t = waitToast;
+    if (!id) {
+      // The reason ended: the note leaves the way every toast leaves, by its own Close.
+      try {
+        const btn = t && t.querySelector ? t.querySelector('.ov-toast-close') : null;
+        if (btn && t.isConnected !== false) btn.click();
+      } catch (e) { /* gone already */ }
+      return null;
+    }
+    waitToast = null;
+    outAtOnce(t);
+    outAtOnce(openToast);
+    openToast = null;
     const V = root.V2;
-    if (!id || !V || typeof V.toast !== 'function') return null;
+    if (!V || typeof V.toast !== 'function') return null;
     /* 'warn', not 'ok': a toast's kind is its heading, and the heading of 'ok' is the word for done. Its own time. */
     waitToast = V.toast(say(id), { kind: 'warn' }) || null;
     return waitToast;
@@ -635,7 +648,10 @@
   function updatedWhileOpen() {
     const V = root.V2;
     if (!V || typeof V.toast !== 'function') return null;
-    return V.toast(say('shUpdatedOpen'), { kind: 'warn', ms: 0 }) || null;
+    outAtOnce(waitToast);
+    waitToast = null;
+    openToast = V.toast(say('shUpdatedOpen'), { kind: 'warn', ms: 0 }) || null;
+    return openToast;
   }
 
   /* The server did not take something this device sent: said now, in a toast, with the server's own words (D17). */

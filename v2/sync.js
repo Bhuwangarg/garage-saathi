@@ -263,6 +263,17 @@ const Sync = (function () {
     (_isNative() ? PROD_SYNC
       : _isLocalHost() ? (location.protocol + '//' + location.hostname + ':8766')
         : location.origin);
+  /* A DATA ANSWER GOES ONLY TO THE PERSON WHO ASKED FOR IT (round 2c, 26 Nov 2026). Every GET this app makes to its
+   * server is asked at the same path under /v2/data/, which the server answers exactly as the path without it, and
+   * never lets a cache keep (sync_server.py, OWN_ANSWER_ROUTES). The old app's worker (/sw.js) takes "/" whenever the
+   * old app is opened last on a device, answers every same-origin GET from its cache BY ADDRESS, not by who asks, and
+   * keeps whatever it fetches. The first pulls of a new copy are the same address for everybody, so on a PC with both
+   * apps open a mechanic signing in after the owner was handed the owner's answers: 114 crew records, 111 with a
+   * salary (the audit, evidence/round2c-check, x4). That worker leaves alone anything under /v2/ (its fetch handler;
+   * scripts/check-v2-isolation.sh, invariant 4), and this app's own worker sends everything that is not its shell to
+   * the network (v2/sw.js). POSTs are passed through by both workers and keep their paths. */
+  const OWN_ANSWERS = '/v2/data';
+  const ownAnswer = (path) => baseUrl() + OWN_ANSWERS + path;
 
   let deviceId = ls.getItem('deviceId');
   if (!deviceId) { deviceId = 'dev-' + Math.random().toString(36).slice(2, 9); ls.setItem('deviceId', deviceId); }
@@ -1178,7 +1189,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     try {
       const c = (typeof AbortController !== 'undefined') ? new AbortController() : null;
       if (c) setTimeout(() => c.abort(), 9000);
-      fetch(baseUrl() + '/health', { signal: c ? c.signal : undefined, cache: 'no-store' })
+      fetch(ownAnswer('/health'), { signal: c ? c.signal : undefined, cache: 'no-store' })
         .catch(() => {});
     } catch (e) { /* offline — the login will fall back to the device PIN */ }
   }
@@ -1188,7 +1199,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * which is built from the very roster it is missing. This breaks that circle.
    * Returns id/name/role only; the server sends no credential of any kind. */
   async function roster() {
-    const res = await fetch(baseUrl() + '/roster', { headers: { 'Accept': 'application/json' } });
+    const res = await fetch(ownAnswer('/roster'), { headers: { 'Accept': 'application/json' } });
     if (!res.ok) throw new Error('roster ' + res.status);
     const j = await res.json();
     return Array.isArray(j.users) ? j.users : [];
@@ -1331,7 +1342,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   //   { error }            for upstream failures, incl. credits exhausted
   async function challans(rc) {
     try {
-      const res = await fetch(baseUrl() + '/challans?rc_no=' + encodeURIComponent(rc), {
+      const res = await fetch(ownAnswer('/challans?rc_no=' + encodeURIComponent(rc)), {
         headers: authHeaders(),
       });
       if (res.status === 501 || res.status === 401) return { configured: false };
@@ -1416,7 +1427,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   const coachDecide = (id, decision, hi) => _post('/ai/coaching/decide', { id, decision, hi });
   async function myCoaching() {
     try {
-      const res = await fetch(baseUrl() + '/my/coaching', { headers: authHeaders(), cache: 'no-store' });
+      const res = await fetch(ownAnswer('/my/coaching'), { headers: authHeaders(), cache: 'no-store' });
       return res.ok ? await res.json() : null;
     } catch (e) { return null; }
   }
@@ -1433,7 +1444,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // reviews themselves). null when offline or signed out: the app keeps showing the last copy.
   async function myReviews() {
     try {
-      const res = await fetch(baseUrl() + '/my/reviews', { headers: authHeaders(), cache: 'no-store' });
+      const res = await fetch(ownAnswer('/my/reviews'), { headers: authHeaders(), cache: 'no-store' });
       if (!res.ok) return null;
       return await res.json();
     } catch (e) { return null; }
@@ -1455,7 +1466,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // Pull the fleet AirFi has pushed telemetry for — list of {reg, odometer, lastPing, lat, lng, speedKph, ignition}.
   async function fleet() {
     try {
-      const res = await fetch(baseUrl() + '/gps/fleet', { headers: authHeaders() });
+      const res = await fetch(ownAnswer('/gps/fleet'), { headers: authHeaders() });
       if (!res.ok) return [];
       return (await res.json()).buses || [];
     } catch (e) { return []; }
@@ -1464,7 +1475,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // doesn't carry coordinates yet). Returns the telemetry record or null.
   async function latest(reg) {
     try {
-      const res = await fetch(baseUrl() + '/gps/latest?reg=' + encodeURIComponent(reg), { headers: authHeaders() });
+      const res = await fetch(ownAnswer('/gps/latest?reg=' + encodeURIComponent(reg)), { headers: authHeaders() });
       if (!res.ok) return null;
       return await res.json();
     } catch (e) { return null; }
@@ -1497,8 +1508,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // Telemetry for one bus (live from the tracker, or the demo simulator). Needs a
   // session: a bus's live position is not public.
   async function gps(bus) {
-    const res = await fetch(baseUrl() + '/gps?busId=' + encodeURIComponent(bus.id) +
-      '&odo=' + (bus.odometer || 0) + '&reg=' + encodeURIComponent(bus.regNo || ''), { headers: authHeaders() });
+    const res = await fetch(ownAnswer('/gps?busId=' + encodeURIComponent(bus.id) +
+      '&odo=' + (bus.odometer || 0) + '&reg=' + encodeURIComponent(bus.regNo || '')), { headers: authHeaders() });
     if (!res.ok) throw new Error('gps ' + res.status);
     return await res.json();
   }
@@ -2076,7 +2087,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     let j;
     try {
       // `renew=1`: this app reads a fresh session off the answer (below); the server renews only for a pull that asks.
-      const res = await fetch(baseUrl() + '/pull?since=' + since + '&deviceId=' + encodeURIComponent(deviceId) + filter + '&renew=1',
+      const res = await fetch(ownAnswer('/pull?since=' + since + '&deviceId=' + encodeURIComponent(deviceId) + filter + '&renew=1'),
         { headers: authHeaders(), signal: bound.signal });
       if (res.status === 401) throw sessionDead('pull', sent);
       if (res.status === 429) throw await throttled(res, 'pull');

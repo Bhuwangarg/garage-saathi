@@ -8,7 +8,9 @@
  * holds that the widening is there, deliberate and narrow. The old app (v1) is
  * still in daily use at /index.html, inside that scope and NOT this worker's: its
  * document and its files are never answered with anything of this app's, and its
- * caches are never written or deleted (the hold, STAGE-1-FIXES.md).
+ * caches are never written or deleted (the hold, STAGE-1-FIXES.md) -- with one
+ * exception, made once per device: this app's own pull answers that the old app's
+ * worker kept there before round 2c (the sweep, at install).
  *
  * ## 2. One build, whole (round 2b, 26 Nov 2026)
  *
@@ -195,9 +197,81 @@ async function takeBuild() {
 
 self.addEventListener('install', (e) => {
   // A rejection here fails the install: the browser discards this worker and the
-  // one before it stays in charge, with its own build, whole.
-  e.waitUntil(takeBuild().then(() => self.skipWaiting()));
+  // one before it stays in charge, with its own build, whole. The sweep never fails it.
+  e.waitUntil(Promise.all([takeBuild(), sweepOldCopyOnce()]).then(() => self.skipWaiting()));
 });
+
+/* ===== Once per device: this app's answers left in the old app's saved copy ===== */
+
+/* Round 2c (26 Nov 2026). Before this round, whenever the old app's worker held "/",
+ * the answers to this app's pulls were kept in the old app's cache (garage-saathi-v<n>)
+ * by address, and given to the next person who asked the same address: on a PC with
+ * both apps open, a mechanic signing in after the owner was handed the owner's crew
+ * records, salaries and all (the audit's x4, evidence/round2c-check). This app no
+ * longer asks those addresses (OWN_ANSWERS, v2/sync.js), so nothing of its is kept
+ * there from now on. What was kept before is removed here, ONCE per device, by the
+ * first install of a build of this round.
+ *
+ * THE ONE DELIBERATE EXCEPTION to "this app never writes or deletes the old app's
+ * saved copy" (the hold, STAGE-1-FIXES.md): only an address the old app never asks --
+ * this app's /pull, which ends `renew=1` -- and only in a cache named as the old app
+ * names its own. The old app's files, its own pulls (they carry no `renew`) and all
+ * the rest stay byte for byte, and no cache is created. That it was done is a fact
+ * (FACTS, below); if the fact cannot be read, the sweep runs again, which can only
+ * remove more of the same. It never fails the install, and never holds it up for
+ * more than SWEEP_MS. */
+const OWN_ANSWERS = '/v2/data/';
+const SWEPT = 'oldCopySwept';
+const SWEEP_MS = 3000;
+
+function leftByThisApp(url) {
+  try {
+    const u = new URL(url);
+    return u.origin === self.location.origin && u.pathname === '/pull' && u.searchParams.get('renew') === '1';
+  } catch (err) { return false; }
+}
+
+async function readFact(key) {
+  const db = await facts();
+  try {
+    return await new Promise((resolve, reject) => {
+      const q = db.transaction('facts', 'readonly').objectStore('facts').get(key);
+      q.onsuccess = () => resolve(q.result);
+      q.onerror = () => reject(q.error);
+    });
+  } finally { db.close(); }
+}
+
+async function writeFact(key, value) {
+  const db = await facts();
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction('facts', 'readwrite');
+      t.objectStore('facts').put(value, key);
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error);
+    });
+  } finally { db.close(); }
+}
+
+async function sweepOldCopy() {
+  if (await inTime(readFact(SWEPT), FACT_MS, null)) return 0;     // done on this device before
+  let removed = 0;
+  const names = (await caches.keys()).filter((k) => OLD_APP_CACHE.test(k));
+  for (const n of names) {
+    const c = await caches.open(n);
+    for (const req of await c.keys()) {
+      if (leftByThisApp(req.url) && await c.delete(req, { ignoreVary: true })) removed++;
+    }
+  }
+  await inTime(writeFact(SWEPT, { build: BUILD, at: Date.now(), removed }), FACT_MS, undefined);
+  return removed;
+}
+
+function sweepOldCopyOnce() {
+  return inTime(sweepOldCopy(), SWEEP_MS, 0);
+}
 
 /* ===== Activate: drop older builds, take the pages, move them ============== */
 
@@ -419,6 +493,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;   // the sync server, uploads: pass through
   if (url.pathname === SELF_PATH) return;            // never serve this worker from a cache
+  // This app's data answers (round 2c, v2/sync.js OWN_ANSWERS): never from a cache and never into one.
+  if (url.pathname.indexOf(OWN_ANSWERS) === 0) return;
 
   /* A navigation anywhere under /v2/ is the one document. v2 has no URL routing
    * at all (`v2-ux.md §2.1`) -- the route is a variable in router.js and there is

@@ -617,6 +617,7 @@
     contract: undefined, // ...and the copy contract it said (undefined: it did not say)
     held: null,          // the route (id + params) whose screen holds input the person has not left; null: none
     notice: null,        // the note up while this page waits: 'entering' | 'leave' | null
+    said: {},            // the notes said on this load (round 2c): each at most once
     due: false,          // this page has to move
     gone: false,         // ...and is reloading
     booting: false,      // start() has not finished: the once-per-device moves (settleOwn, settleCopies) may be running
@@ -770,21 +771,33 @@
     return Date.now() - move.touched >= MOVE_QUIET_MS;
   }
 
-  /* What the note says while this page waits, and only when it is true: they are
-   * entering something (a field has the cursor), or the screen holds input until
-   * they leave it. Nothing while a sheet is open (a toast opens inside the sheet, at
-   * its foot, where its Save is; the note comes when the sheet has closed), and
-   * nothing when the page waits only for its own start, its two minutes, or a
-   * touch a moment ago. */
+  /* What the note says while this page waits, and only when it is true: the screen
+   * holds input until they leave it, or they are entering something (a field has the
+   * cursor) on a screen that holds none. On a screen that holds input it is always
+   * "when you leave this screen", whether or not a field has the cursor: that is when
+   * the page opens the new version there, not when they finish entering (round 2c:
+   * the duty board, three ticks, the cursor on a tick box, measured by the audit).
+   * Nothing while a sheet is open (a toast opens inside the sheet, at its foot, where
+   * its Save is), and nothing when the page waits only for its own start, its two
+   * minutes, or a touch a moment ago.
+   *
+   * Each of the two notes is said at most once on a load of the page, for a toast's
+   * own time: a note that came up again at every click away and back sat over the
+   * duty board's Save six times in 100 s (the audit's m1 on aa7c3ad). A reason that
+   * ends takes its note down; the shell never shows two at once. */
   function waitReason() {
     if (move.booting || sheetOpen()) return null;
-    if (fieldFocused()) return 'entering';
     if (screenHeld()) return 'leave';
+    if (fieldFocused()) return 'entering';
     return null;
   }
   function sayWaiting(reason) {
     if (reason === move.notice) return;
     move.notice = reason;
+    if (reason) {
+      if (move.said[reason]) return;
+      move.said[reason] = true;
+    }
     const sh = shell();
     try { if (sh && typeof sh.updateNotice === 'function') sh.updateNotice(reason); } catch (e) { /* the move still happens */ }
   }
