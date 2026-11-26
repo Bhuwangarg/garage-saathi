@@ -727,7 +727,8 @@ check('the note in both languages: entering and leaving the screen have words of
   assert(/finish what you are entering/.test(entering.text) && !/leave this screen/.test(entering.text), 'the note for a field says: ' + entering.text);
   assert(/leave this screen/.test(leave.text) && !/entering/.test(leave.text), 'the note for a screen that holds input says: ' + leave.text);
   assert(entering.closed && leave.closed, 'a note stayed up after its reason had gone');
-  assert(entering.kind === 'warn' && leave.kind === 'warn' && entering.ms === 0, 'a note is not a lasting warning: ' + JSON.stringify([entering.kind, entering.ms]));
+  // A warning (26 Nov, changed on purpose: no longer left up until closed -- see the check below).
+  assert(entering.kind === 'warn' && leave.kind === 'warn', 'a note is not a warning: ' + JSON.stringify([entering.kind, leave.kind]));
   const h = frame('hi');
   h.Shell.updateNotice('entering');
   h.Shell.updateNotice('leave');

@@ -395,6 +395,8 @@ check('ticks on the duty board, made with the mouse, hold the move until the per
   await deploy(B);
   assert(await t.eval(UPDATE), 'the update check did not run');
   await t.waitFor('Boot._moveState().due === true', 30000, 'the page learning that build ' + short(B) + ' is in charge');
+  // Said at once, and for a toast's own time: not left up over the Save bar stuck to the bottom of Duty (26 Nov).
+  const said = await t.waitFor('(/new version of this app is ready[^\\n]*/i.exec(document.body.innerText) || [""])[0]', 5000, 'the note');
   const from = t.requests.length;
   await sleep(25000);
   const still = await t.eval('({ mark: window.__mark === 1, ticked: document.querySelectorAll(".dt-tick:checked").length,'
@@ -403,7 +405,8 @@ check('ticks on the duty board, made with the mouse, hold the move until the per
   assert(still.ticked === 3, 'the ticks are not there 25 s later: ' + still.ticked);
   const pulls = sync(t, from).filter((r) => /\/pull\?/.test(r.url));
   assert(!still.standing && pulls.length >= 3, 'the waiting page did not keep syncing: standing ' + still.standing + ', pulls ' + pulls.length);
-  assert(/leave this screen/i.test(still.note), 'the note does not say it opens when they leave this screen: ' + JSON.stringify(still.note));
+  assert(/leave this screen/i.test(said), 'the note does not say it opens when they leave this screen: ' + JSON.stringify(said));
+  assert(!still.note, 'the note is still up over the Save bar 25 s later: ' + JSON.stringify(still.note));
   await t.press('[data-nav="jobs"]');                         // the person leaves Duty
   await t.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the move once the person had left Duty');
   await t.waitFor(SIGNED_IN('u-owner') + ' && S.route === "jobs"', 15000, 'the owner on Jobs after the move');
