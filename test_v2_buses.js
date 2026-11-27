@@ -1051,6 +1051,26 @@ test('E4 no emergency or reference contact and no crew photo, for ANY role', () 
   });
 });
 
+function r6bFaceCheck(src) {
+  const cache = crewCache({ photo: 'data:image/png;base64,iVBORw0KGgo=' });
+  const html = load({ cache, src: src || undefined }).Buses.render(oneBus({ cache }));
+  assert(/<div class="v2row bs-seat"><span class="lead"><img class="face" src="data:image\/png;base64,iVBORw0KGgo=" [^>]*><\/span><span class="t">Driver 1 · Ramesh/.test(html),
+         'the driver\'s face is not on his seat: ' + (/bs-seat[\s\S]{0,300}/.exec(html) || [''])[0]);
+  const bare = crewCache({ photo: '' });
+  const b = load({ cache: bare, src: src || undefined }).Buses.render(oneBus({ cache: bare }));
+  assert(!/img class="face"/.test(b) && /<div class="v2row bs-seat"><span class="lead"><svg/.test(b), 'a seat with no face has no mark');
+}
+test('R6B the bus card shows each seated person\'s face where the device holds one, the seat mark where it does not', () => r6bFaceCheck());
+
+test('R6B MUTANT must fail: the bus card\'s seat drops the face', () => {
+  const from = "        + '<span class=\"lead' + (s.name === null ? ' bs-dim' : '') + '\">' + (s.face || draw('seat', 20)) + '</span>'";
+  assert(SCREEN.split(from).length === 2, 'the mutation target is not in buses.js exactly once');
+  const src = SCREEN.replace(from, "        + '<span class=\"lead' + (s.name === null ? ' bs-dim' : '') + '\">' + draw('seat', 20) + '</span>'");
+  let red = false;
+  try { r6bFaceCheck(src); } catch (e) { red = true; }
+  assert(red, 'the face check stayed green with the face dropped');
+});
+
 test('E5 the seat says since when, or says that it does not know', () => {
   const cache = crewCache({ phone: '' });
   const a = load({ cache }).Buses.render(oneBus({ cache }));

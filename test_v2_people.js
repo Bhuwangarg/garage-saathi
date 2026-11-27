@@ -1736,6 +1736,205 @@ test('MUTANT must fail: people.css sizing the desk panel with a px literal', () 
   assert(magicPx(css).length > 0, 'the magic-px check did not notice a 320px panel');
 });
 
+/* =====================================================================================================
+ * ROUND 6B: each person's reviews, from the server's answer; the face wherever the old app shows one; the log in full
+ * ===================================================================================================== */
+
+/* The server's answer for d-ravi (sync_server.crew_perf_answer's shape): 12 reviews in 90 days, 11 that count, average
+ * 2.0, score 25. `dates` false is the office's (the setting off), true the owner's. */
+function rvAnswer(o) {
+  o = o || {};
+  const n = o.n == null ? 12 : o.n, dates = o.dates !== false, reviews = [], ids = [];
+  for (let i = 0; i < n; i++) {
+    const id = 'rv-p-' + i;
+    ids.push(id);
+    reviews.push(Object.assign({ id: id, stars: i % 2 ? 1 : 3, comment: i === 0 ? LONG_WORDS : 'Test review number ' + i,
+      tags: [], source: 'Jaipur', dest: 'Indore', regNo: 'RJ09PA6126', busId: 'b1', confidence: 'high',
+      crew: [{ crewId: 'd-ravi', role: 'driver', vias: ['gate', 'duty'] }] }, dates ? { date: '2026-11-' + String(20 - (i % 15)).padStart(2, '0') } : {}));
+  }
+  const counted = o.counted == null ? 11 : o.counted;
+  return { state: 'ready', at: Date.now(), body: { asOf: Date.now(), days: 90, dates: dates, rule: { minReviews: 10, below: 60 },
+    fleet: { n7: 3, n30: 9, avg30: 2.4, low30: 5 }, reviews: reviews,
+    crew: { 'd-ravi': { n7: 3, n30: 9, n90: n, low30: 5, counted: counted, avg: 2, score: counted >= 10 ? 25 : null,
+                        needsTalk: counted >= 10, ids: ids } } } };
+}
+const LONG_WORDS = 'The driver was on the phone for the whole night and nobody could sleep because of the loud music '
+  + 'and the hard braking at every single town between Jaipur and Indore';
+
+function theirReviews(html) {
+  const at = html.indexOf('<h3>Their reviews</h3>');
+  if (at < 0) return null;
+  return html.slice(at, html.indexOf('</div><div class="card', at) > 0 ? html.indexOf('</div><div class="card', at) : undefined);
+}
+
+const R6B_P = [];
+function r6bP(name, fn) { R6B_P.push({ name: name, fn: fn }); test(name, () => fn(null)); }
+
+r6bP('R6B Their reviews: the server\'s reviews of this person, the words in full, the bus and how each was traced', (src) => {
+  const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ dates: false }) }));
+  const card = theirReviews(html);
+  assert(card, 'no Their reviews card');
+  assert(!/Reviews are traced on the server/.test(html), 'the fixed line is still there');
+  assert(/12 reviews in the last 90 days/.test(card), 'the count is not the answer\'s');
+  assert.equal((card.match(/class="v2row pe-rv"/g) || []).length, 12, 'not one row per review');
+  assert(card.indexOf(LONG_WORDS) >= 0, 'the passenger\'s words are not there in full');
+  assert(/Bus RJ09PA6126 · Gate check, Duty board/.test(card), 'a row does not name the bus and how it was traced');
+  assert(/Dates are not shown to this login\./.test(card), 'the office is not told once that dates are not shown');
+  assert(!/\d{2}\/\d{2}\/\d{4}|—/.test(card), 'a row of a login with no dates carries a date or a dash');
+  assert(/data-act="peRvAll" data-person="d-ravi"/.test(card), 'no "See them in Reviews"');
+  const own = load({ role: 'owner', cache: fullCache(), src: src });
+  const oh = theirReviews(own.People.render(mdl(own, { params: { id: 'd-ravi' }, crewRv: rvAnswer() })));
+  assert(/Bus RJ09PA6126 · Gate check, Duty board · \d{2}\/11\/2026/.test(oh) && !/Dates are not shown/.test(oh),
+         'the owner\'s rows do not carry the journey day');
+});
+
+r6bP('R6B Their reviews draws the newest twenty and says the rest are in Reviews; nobody\'s reviews say so', (src) => {
+  const l = load({ role: 'owner', cache: fullCache(), src: src });
+  const many = theirReviews(l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ n: 31 }) })));
+  assert.equal((many.match(/class="v2row pe-rv"/g) || []).length, 20, 'more than twenty rows on a person\'s page');
+  assert(/31 reviews in the last 90 days/.test(many) && /The newest 20 of 31 are here; the rest are in Reviews\./.test(many), 'the cap is not said');
+  const none = theirReviews(l.People.render(mdl(l, { params: { id: 'd-self' }, crewRv: rvAnswer() })));
+  assert(/No reviews in the last 90 days/.test(none) && !/data-act="peRvAll"/.test(none), 'a person with none: ' + none);
+});
+
+r6bP('R6B Their reviews, not on the device: on its way, no connection, a failure with a Retry that asks the server again', async (src) => {
+  let asked = 0;
+  const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src,
+                   crewReviews: () => { asked++; return new Promise(() => {}); } });
+  const wait = theirReviews(l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: { state: 'loading', body: null } })));
+  assert(/skeleton/.test(wait) && !/No reviews/.test(wait), 'on its way reads as ' + wait);
+  const off = theirReviews(l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: { state: 'offline', body: null } })));
+  assert(/Needs a connection/.test(off) && !/No reviews|skeleton/.test(off), 'no connection reads as ' + off);
+  const bad = theirReviews(l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: { state: 'failed', body: null } })));
+  assert(/Could not be fetched from the server/.test(bad) && /data-state-retry/.test(bad), 'a failure reads as ' + bad);
+  // The Retry pressed, through the document's click listeners (ui/states.js's is the one that answers it).
+  const id = /data-state-retry="([^"]+)"/.exec(bad)[1];
+  const btn = { getAttribute: (k) => (k === 'data-state-retry' ? id : null) };
+  const before = asked;
+  const ev = { target: { closest: (sel) => (sel === '[data-state-retry]' ? btn : null) }, preventDefault() {} };
+  l.clicks.forEach((h) => h(ev));
+  assert(asked > before, 'the Retry did not ask the server again');
+});
+
+r6bP('R6B the score\'s reviews part is the answer\'s: its figure, how many count and their average; under 10 the dash', (src) => {
+  const l = load({ role: 'owner', cache: fullCache(), src: src });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer() }));
+  assert(/Reviews · 11 reviews count · average 2\.0/.test(html), 'the part does not say how many count and their average');
+  const part = /Reviews · 11 reviews count[^<]*<\/span><span class="drow-v">([\s\S]*?)<\/span><\/div>/.exec(html);
+  assert(part && />25</.test(part[1]), 'the part\'s figure is not the answer\'s score: ' + (part && part[1]));
+  assert(/Worked out from 4 of 4 parts\./.test(html), 'the reviews part did not join the score');
+  const few = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ counted: 6 }) }));
+  assert(/Reviews · Fewer than 10 reviews count \(6\)/.test(few) && /Worked out from 3 of 4 parts\./.test(few), 'under ten reads as a figure');
+});
+
+r6bP('R6B a new answer is a new score: the score memo keys on the answer, not only the stores', (src) => {
+  const l = load({ role: 'owner', cache: fullCache(), src: src });
+  const a = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ counted: 6 }) }));
+  const b = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: Object.assign(rvAnswer(), { at: Date.now() + 1 }) }));
+  assert(/Worked out from 3 of 4 parts/.test(a) && /Worked out from 4 of 4 parts/.test(b), 'the second answer was drawn with the first one\'s score');
+});
+
+r6bP('R6B the face is drawn where the old app draws one: the list row and the page, the joining photo first, a data: picture too', (src) => {
+  const cache = fullCache({ noGps: true });
+  const DATA_FACE = 'data:image/png;base64,iVBORw0KGgo=';
+  cache.drivers[1].photo = DATA_FACE;                                   // d-self: a photo kept inside the record
+  cache.drivers[2].docs = { photo: { photo: '/uploads/' + 'c'.repeat(32) + '.jpg' } };   // d-gone: only the Photograph document
+  const own = load({ role: 'owner', cache: cache, src: src });
+  own.People.setView ? own.People.setView('worst') : null;
+  const list = own.People.render(mdl(own));
+  assert(new RegExp('<a class="v2row pe-person" href="#" data-person="d-ravi"><span class="lead"><img class="face" src="/uploads/' + 'b'.repeat(32)).test(list), 'the list row has no face');
+  assert(list.indexOf('<img class="face" src="' + DATA_FACE + '"') >= 0, 'a data: face is not drawn');
+  const page = own.People.render(mdl(own, { params: { id: 'd-ravi' } }));
+  assert(/<span class="greet-av"><img class="face" src="\/uploads\/b{32}\.jpg" alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer"><\/span>/.test(page), 'the page header has no face');
+  // The Photograph document is a face for a login that may see documents, and not for one that may not.
+  const ownGone = own.People.render(mdl(own, { params: { id: 'd-gone' } }));
+  assert(/<span class="greet-av"><img class="face" src="\/uploads\/c{32}\.jpg"/.test(ownGone), 'the owner is not shown the Photograph document as the face');
+  const off = load({ role: 'office', user: 'u-office', cache: cache, src: src });
+  const offGone = off.People.render(mdl(off, { params: { id: 'd-gone' } }));
+  assert(!/c{32}/.test(offGone), 'the office is shown the Photograph document as a face');
+  assert(/<span class="greet-av"><svg/.test(offGone), 'no mark stands where there is no face');
+});
+
+r6bP('R6B a PDF is not a face', (src) => {
+  const cache = fullCache({ noGps: true });
+  cache.drivers[0].photo = '/uploads/' + 'd'.repeat(32) + '.pdf';
+  const l = load({ role: 'owner', cache: cache, src: src });
+  const page = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+  assert(!/<img class="face" src="[^"]*\.pdf/.test(page), 'a PDF is drawn as a face');
+});
+
+r6bP('R6B the conversation log shows a note in full, on a row that wraps', (src) => {
+  const l = load({ role: 'owner', cache: fullCache(), src: src });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+  assert(/<div class="v2row pe-note">[\s\S]*?<span class="sub">He was warned about the night running<\/span>/.test(html), 'the note is not on a full-text row');
+  assert(/\.v2row\.pe-note \.sub,[\s\S]*?white-space: pre-wrap;[\s\S]*?overflow: visible;/.test(PE_CSS), 'people.css does not let the note wrap');
+});
+
+r6bP('R6B "See them in Reviews" opens Reviews narrowed to this person', async (src) => {
+  const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
+  l.People.mount();
+  const went = [];
+  l.win.Router = { go: (id, p) => { went.push([id, p]); return true; }, current: () => ({ id: 'people', params: { id: 'd-ravi' } }) };
+  clickAct(l, 'peRvAll', { 'data-person': 'd-ravi' });
+  assert.deepEqual(went, [['reviews', { crew: 'd-ravi' }]], 'it went ' + JSON.stringify(went));
+});
+
+r6bP('R6B the list "Needs a talk (n)" opens is exactly the people the answer marks, lowest figure first', (src) => {
+  const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
+  const ans = rvAnswer();
+  ans.body.crew['d-self'] = { n7: 0, n30: 4, n90: 14, low30: 6, counted: 12, avg: 1.5, score: 13, needsTalk: true, ids: [] };
+  ans.body.crew['d-gone'] = { n7: 0, n30: 1, n90: 3, low30: 0, counted: 3, avg: 4, score: null, needsTalk: false, ids: [] };
+  ans.body.crew['d-elsewhere'] = { n7: 0, n30: 2, n90: 11, low30: 2, counted: 11, avg: 1.9, score: 23, needsTalk: true, ids: [] };
+  const html = l.People.render(mdl(l, { params: { list: 'talk' }, crewRv: ans }));
+  assert(/<h3 class="pe-listh" data-pe-list="talk">Needs a talk \(3\)<\/h3>/.test(html), 'the list is not named as the count');
+  const rows = (html.match(/data-person="([^"]+)"/g) || []).map((x) => x.slice(13, -1));
+  assert.deepEqual(rows, ['d-self', 'd-elsewhere', 'd-ravi'], 'the rows are ' + JSON.stringify(rows));
+  assert(/A crew member not on this device/.test(html), 'somebody marked but not on this device has no row');
+  assert(/data-act="peListAll"/.test(html), 'no way to every person');
+  const wait = l.People.render(mdl(l, { params: { list: 'talk' }, crewRv: { state: 'loading', body: null } }));
+  assert(/skeleton/.test(wait) && !/Nobody needs a talk|data-person="d-/.test(wait), 'with no answer yet the list is ' + wait.slice(0, 200));
+  const off = l.People.render(mdl(l, { params: { list: 'talk' }, crewRv: { state: 'offline', body: null } }));
+  assert(/Needs a connection/.test(off) && !/data-person="d-/.test(off), 'with no connection the list is drawn');
+});
+
+/* ---------- each round-6b rule, broken once: its check above must go red ---------- */
+const R6B_P_MUTANTS = [
+  ['Their reviews drawn from nothing again', "    var p = rv && rv.body && C ? C.personOf(rv.body, d.id) : null;\n    if (!p) {\n      if (rv && rv.state === 'offline') return card(say('peReviews')",
+   "    var p = null;\n    if (!p) {\n      if (rv && rv.state === 'offline') return card(say('peReviews')", 'R6B Their reviews: the server'],
+  ['the passenger\'s words left out', "      + '<span class=\"t\">' + esc(words) + '</span>'", "      + '<span class=\"t\">' + esc(words.slice(0, 40)) + '</span>'", 'R6B Their reviews: the server'],
+  ['a login with no dates gets a dash', "                 dates && r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \\u00b7 ');",
+   "                 dates && r.date ? dayWords(r.date) : '\\u2014'].filter(Boolean).join(' \\u00b7 ');", 'R6B Their reviews: the server'],
+  ['no cap on the rows', '    for (i = 0; i < p.reviews.length && i < RV_CAP; i++) body += rvRow(p.reviews[i], d.id, dates);',
+   '    for (i = 0; i < p.reviews.length; i++) body += rvRow(p.reviews[i], d.id, dates);', 'R6B Their reviews draws the newest twenty'],
+  ['no connection drawn as on its way', "      if (rv && rv.state === 'offline') return card(say('peReviews'), '<p class=\"pe-hidden\">' + esc(say('peNeedsNet')) + '</p>');",
+   '', 'R6B Their reviews, not on the device'],
+  ['the reviews part read from nothing', '    parts.push(rvPart(m, d));', "    parts.push({ mark: 'star', label: say('pePartRv'), value: null, reason: say('peRvAsking') });",
+   'R6B the score\'s reviews part'],
+  ['fewer than ten counted as a figure', "    if (typeof p.score !== 'number' || !isFinite(p.score)) {", "    if (false) {", 'R6B the score\'s reviews part'],
+  ['the score memo forgets the answer', "    parts.push('rv:' + (rv ? String(rv.state) + ':' + String(rv.at || 0) : 'none'));", '', 'R6B a new answer is a new score'],
+  ['no face on the list row', "      + '<span class=\"lead\">' + (face(m, d, FACE_ROW) || draw('person', MARK)) + '</span>'",
+   "      + '<span class=\"lead\">' + draw('person', MARK) + '</span>'", 'R6B the face is drawn'],
+  ['the Photograph document a face for the office', '    return root.faceHtml(canDocs(m, d) ? d : { photo: d.photo }, px);',
+   '    return root.faceHtml(d, px);', 'R6B the face is drawn'],
+  ['the note cut to a line again', '          body += \'<div class="v2row pe-note"><span class="lead">\'', '          body += \'<div class="v2row"><span class="lead">\'', 'R6B the conversation log'],
+  ['"See them in Reviews" opens every review', "      if (who && R && typeof R.go === 'function') R.go('reviews', { crew: who });", "      if (who && R && typeof R.go === 'function') R.go('reviews', null);",
+   'R6B "See them in Reviews"'],
+  ['the talk list is the whole crew', "    if (m && m.params && m.params.list === 'talk' && can(m, 'crewPerf')) {", "    if (false) {", 'R6B the list "Needs a talk (n)"'],
+  ['the talk list counts somebody not marked', "    for (k in crew) if (has(crew, k) && crew[k] && crew[k].needsTalk === true) marked.push(k);",
+   "    for (k in crew) if (has(crew, k) && crew[k]) marked.push(k);", 'R6B the list "Needs a talk (n)"'],
+];
+for (const [what, from, to, which] of R6B_P_MUTANTS) {
+  test('R6B MUTANT must fail: ' + what, async () => {
+    const src = mutate(from, to);
+    const checks = R6B_P.filter((c) => c.name.indexOf(which) === 0);
+    assert(checks.length >= 1, 'no check named "' + which + '..."');
+    let reds = 0;
+    for (const c of checks) { try { await c.fn(src); } catch (e) { reds++; } }
+    assert(reds > 0, 'the mutant passed "' + which + '": the check cannot fail');
+  });
+}
+
 /* ===================================================================================================== */
 Promise.all(later.map((t) => t.p.then(function () { note(t.name, null); },
                                       function (e) { note(t.name, e); })))

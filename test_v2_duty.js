@@ -1057,6 +1057,33 @@ test('R11a MUTANT must fail: tonight counts every bus in the yard', () => {
   assert(t.need.length !== 2 || t.free !== 3, 'the mutant counted only tonight\'s buses: this check cannot fail');
 });
 
+/* ===================================================================================================
+ * ROUND 6B (item 4): the person's photo wherever the old app shows a face -- the Duty board's bus cards
+ * (dutyBusCard, app.js:9539) among them. A seat whose person the device holds a photo of shows it; the seat mark
+ * otherwise. The board loads ui/photos.js as index.html does, for these two checks only.
+ * =================================================================================================== */
+function r6bDutyFace(src) {
+  const l = load({ duty: src || undefined });
+  vm.runInContext(read(V2('ui', 'photos.js')), l.win, { filename: V2('ui', 'photos.js') });
+  const f = fullHouse();
+  f.cache.drivers.filter((d) => d.id === 'c1a').forEach((d) => { d.photo = 'data:image/png;base64,iVBORw0KGgo='; });
+  const html = l.Duty.render(shell({ cache: f.cache }));
+  const seat = /<button type="button" class="v2row dt-seat[^"]*" data-act="seat" data-bus="b1" data-seat="d1"><span class="lead[^"]*">([\s\S]*?)<\/span>/.exec(html);
+  assert(seat, 'bus 1\'s first seat is not on the board');
+  assert(/^<img class="face" src="data:image\/png;base64,iVBORw0KGgo=" [^>]*referrerpolicy="no-referrer">$/.test(seat[1]), 'the seat shows ' + seat[1]);
+  const other = /<button type="button" class="v2row dt-seat[^"]*" data-act="seat" data-bus="b1" data-seat="con"><span class="lead[^"]*">([\s\S]*?)<\/span>/.exec(html);
+  assert(other && /^<svg/.test(other[1]), 'a seat with no photo lost its mark: ' + (other && other[1]));
+}
+test('R6B the Duty board shows a seated person\'s face where the device holds one', () => r6bDutyFace());
+test('R6B MUTANT must fail: the Duty board\'s seat drops the face', () => {
+  const DUTY = read(V2('screens', 'duty.js'));
+  const from = "      + '<span class=\"lead' + (warn ? ' dt-warn' : '') + '\">' + ((s && s.face) || draw('seat', 20)) + '</span>'";
+  assert(DUTY.split(from).length === 2, 'the mutation target is not in duty.js exactly once');
+  let red = false;
+  try { r6bDutyFace(DUTY.replace(from, "      + '<span class=\"lead' + (warn ? ' dt-warn' : '') + '\">' + draw('seat', 20) + '</span>'")); } catch (e) { red = true; }
+  assert(red, 'the face check stayed green with the face dropped');
+});
+
 Promise.all(waiting).then(() => {
   console.log('──');
   if (fails) { console.log('❌ ' + fails + ' duty board check(s) failed'); process.exit(1); }

@@ -154,6 +154,8 @@ function load(o) {
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
   for (const f of SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
+  // Round 6b: the crew face (ui/photos.js) when a case asks for it, as index.html loads it before the screens.
+  if (o.faces) vm.runInContext(read(V2('ui', 'photos.js')), ctx, { filename: V2('ui', 'photos.js') });
   if (o.extra) for (const k of Object.keys(o.extra)) sandbox[k] = o.extra[k];
   vm.runInContext(o.today || TODAY_JS, ctx, { filename: V2('screens', 'today.js') });
   return { win: sandbox, Today: sandbox.Today, logs: logs, sheets: sheets, clicks: clicks, root: html };
@@ -1548,6 +1550,145 @@ test('R6R MUTANT must fail: Cost.subtotal counts a part it was not asked for', (
   const out = C.forBus('b1', 30, repair30(), NOW);
   assert.notStrictEqual(C.subtotal(out, C.REPAIR).total, 2000, 'the mutant still added the three parts only: the checks above cannot fail');
 });
+
+
+/* =====================================================================================================
+ * ROUND 6B: the office's home reads the server's crew answer (items 1 and 3)
+ * ===================================================================================================== */
+
+/* The server's answer (sync_server.crew_perf_answer's shape): Mohan (d1) and Kiran (d2) marked, both at 25 -- Kiran
+ * has more 1 or 2 star reviews in 30 days, so Kiran first -- and Free (d3) not marked. */
+function crewAns(o) {
+  o = o || {};
+  return { state: 'ready', at: NOW - 60000, body: { asOf: NOW, days: 90, dates: false, rule: { minReviews: 10, below: 60 },
+    fleet: { n7: 4, n30: 17, avg30: 3.41, low30: 6 }, reviews: [],
+    crew: Object.assign({
+      d1: { n7: 2, n30: 8, n90: 12, low30: 5, counted: 11, avg: 2, score: 25, needsTalk: true, ids: [] },
+      d2: { n7: 2, n30: 8, n90: 12, low30: 6, counted: 10, avg: 2, score: 25, needsTalk: true, ids: [] },
+      d3: { n7: 0, n30: 2, n90: 11, low30: 0, counted: 11, avg: 4.5, score: 88, needsTalk: false, ids: [] }
+    }, o.crew || {}) } };
+}
+function talkCard(html) {
+  const m = /<h3>Needs a talk<\/h3>([\s\S]*?)<\/section>/.exec(html);
+  return m ? m[1] : null;
+}
+function talkRows(html) {
+  const card = talkCard(html) || '';
+  const out = [];
+  const re = /<a class="v2row[^"]*" href="#" data-act="open" data-screen="([^"]+)" data-params="([^"]*)"><span class="lead">([\s\S]*?)<\/span><div class="txt"><div class="t">([^<]*)<\/div>(?:<div class="sub">([^<]*)<\/div>)?<\/div><div class="act">([\s\S]*?)<\/div><\/a>/g;
+  let m;
+  while ((m = re.exec(card))) out.push({ screen: m[1], params: m[2], lead: m[3], t: m[4], sub: m[5] || '', act: m[6].replace(/<[^>]*>/g, '') });
+  return out;
+}
+const R6B_T = [];
+function r6bT(name, fn) { R6B_T.push({ name: name, fn: fn }); test(name, () => fn(null)); }
+
+r6bT('R6B office: "Needs a talk" lists the people the answer marks, lowest figure first, each opening that person', (src) => {
+  const l = load({ role: 'office', today: src || undefined });
+  const html = l.Today.render(frame('office', { model: { crewRv: crewAns() } }));
+  const rows = talkRows(html);
+  assert.deepEqual(rows.map((r) => r.t), ['Kiran', 'Mohan'], 'the rows are ' + JSON.stringify(rows.map((r) => r.t)));
+  assert.deepEqual(rows.map((r) => r.act.trim()), ['25', '25'], 'a row\'s figure is not the answer\'s score');
+  assert.equal(rows[1].sub, '12 reviews in 90 days · 5 with 1 or 2 stars in 30', 'Mohan\'s second line reads ' + rows[1].sub);
+  assert(rows.every((r) => r.screen === 'people') && rows[1].params === 'id=d1', 'a row does not open that person');
+  assert(/data-screen="people" data-params="list=talk"[^>]*>See all \(2\)/.test(talkCard(html)),
+         'See all does not open the list of the people it counts: ' + (/<a[^>]*>See all[^<]*/.exec(talkCard(html)) || [''])[0]);
+  assert(!/state-error|This list could not be read/.test(talkCard(html)), 'the old error is still drawn');
+});
+
+r6bT('R6B office: a lower figure comes first; nobody marked says so', (src) => {
+  const l = load({ role: 'office', today: src || undefined });
+  const ans = crewAns({ crew: { d3: { n7: 0, n30: 2, n90: 14, low30: 3, counted: 14, avg: 1.4, score: 10, needsTalk: true, ids: [] } } });
+  assert.deepEqual(talkRows(l.Today.render(frame('office', { model: { crewRv: ans } }))).map((r) => r.t), ['Free', 'Kiran', 'Mohan']);
+  const none = crewAns({ crew: { d1: { n90: 3, low30: 0, counted: 3, score: null, needsTalk: false }, d2: { n90: 3, low30: 0, counted: 3, score: null, needsTalk: false } } });
+  const card = talkCard(l.Today.render(frame('office', { model: { crewRv: none } })));
+  assert(/Nobody needs a talk/.test(card) && !talkRows('<h3>Needs a talk</h3>' + card + '</section>').length, 'nobody marked reads as ' + card);
+});
+
+r6bT('R6B office at a desk: one line per person, the name and how many reviews the figure stands on', (src) => {
+  const l = load({ role: 'office', today: src || undefined });
+  const html = l.Today.render(frame('office', { model: { crewRv: crewAns(), density: 'desk' } }));
+  const rows = talkRows(html);
+  assert.equal(rows[1].t, 'Mohan · 12 reviews in 90 days · 5 with 1 or 2 stars in 30', 'the desk row reads ' + rows[1].t);
+  assert(rows.every((r) => !r.sub), 'a desk row grew a second line');
+});
+
+r6bT('R6B office: the four figures are the answer\'s', (src) => {
+  const l = load({ role: 'office', today: src || undefined });
+  const html = l.Today.render(frame('office', { model: { crewRv: crewAns() } }));
+  const tile = (label) => { const m = new RegExp(label.replace(/[()]/g, '\\$&') + '<\\/div><div class="kpi-v">([\\s\\S]*?)<\\/div>').exec(html); return m ? m[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : null; };
+  assert(/^2\b/.test(tile('Crew needing a talk')), 'the talk tile reads ' + tile('Crew needing a talk'));
+  assert(/^17\b/.test(tile('Reviews, 30 days')), 'the 30-day tile reads ' + tile('Reviews, 30 days'));
+  assert(/^3\.4\b/.test(tile('Average stars, 30 days')), 'the average tile reads ' + tile('Average stars, 30 days'));
+  assert(/^6\b/.test(tile('1 or 2 stars, 30 days')), 'the low tile reads ' + tile('1 or 2 stars, 30 days'));
+});
+
+r6bT('R6B office, not on the device: on its way is the skeleton, no connection "Needs a connection", a failure the error', (src) => {
+  const l = load({ role: 'office', today: src || undefined });
+  const wait = l.Today.render(frame('office', { model: { crewRv: { state: 'loading', body: null } } }));
+  assert(/skeleton/.test(talkCard(wait)) && /kpi-skel/.test(wait), 'on its way is not the skeleton');
+  const off = l.Today.render(frame('office', { model: { crewRv: { state: 'offline', body: null } } }));
+  assert(/state-offline/.test(talkCard(off)) && /Needs a connection/.test(talkCard(off)) && !/state-error/.test(talkCard(off)), 'no connection reads as ' + talkCard(off));
+  assert(!/data-state="zero"/.test(off) && /Needs a connection/.test(off.slice(0, off.indexOf('Needs a talk'))), 'a tile reads zero, or does not say why it is empty');
+  const bad = l.Today.render(frame('office', { model: { crewRv: { state: 'failed', body: null } } }));
+  assert(/state-error/.test(talkCard(bad)) && /The reviews could not be fetched from the server/.test(talkCard(bad)) && /data-state-retry/.test(talkCard(bad)), 'a failure reads as ' + talkCard(bad));
+});
+
+r6bT('R6B office: the error\'s Retry asks the server again, not the device', (src) => {
+  let asked = 0, read = 0;
+  const l = load({ role: 'office', today: src || undefined, extra: {
+    CrewRv: { get: function (force) { if (force) asked++; return Promise.resolve(null); }, ensure: function () { return { state: 'failed', body: null }; }, state: function () { return { state: 'failed', body: null }; } },
+    Cache: { load: function () { read++; return Promise.resolve(); }, sigOf: function () { return ''; } }
+  } });
+  const bad = l.Today.render(frame('office', { model: { crewRv: { state: 'failed', body: null } } }));
+  const id = /data-state-retry="([^"]+)"/.exec(talkCard(bad))[1];
+  const btn = { getAttribute: (k) => (k === 'data-state-retry' ? id : null) };
+  l.clicks.forEach((h) => h({ target: { closest: (sel) => (sel === '[data-state-retry]' ? btn : null) }, preventDefault() {} }));
+  assert.equal(asked, 1, 'the Retry did not ask the server again (asked ' + asked + ', read the device ' + read + ')');
+});
+
+r6bT('R6B the answer is asked from the draw, and only by the home that draws it (the office\'s)', (src) => {
+  for (const role of ['office', 'owner', 'supervisor', 'crewmanager', 'mechanic', 'store']) {
+    let ensured = 0;
+    const l = load({ role: role, today: src || undefined, extra: { CrewRv: { ensure: function () { ensured++; return { state: 'idle', body: null }; }, state: function () { return { state: 'idle', body: null }; } } } });
+    l.Today.render(frame(role));
+    assert.equal(ensured > 0, role === 'office', role + (ensured ? ' asked' : ' did not ask') + ' for the crew answer');
+  }
+});
+
+r6bT('R6B office: a person\'s face on their row where the device holds one, the mark where it does not', (src) => {
+  const l = load({ role: 'office', faces: true, today: src || undefined });
+  const cache = { drivers: [{ id: 'd1', name: 'Mohan', crewRole: 'driver', status: 'active', photo: 'data:image/png;base64,iVBORw0KGgo=' },
+                            { id: 'd2', name: 'Kiran', crewRole: 'conductor', status: 'active', photo: '' }] };
+  const rows = talkRows(l.Today.render(frame('office', { cache: cache, model: { crewRv: crewAns() } })));
+  const mohan = rows.find((r) => r.t === 'Mohan'), kiran = rows.find((r) => r.t === 'Kiran');
+  assert(/^<img class="face" src="data:image\/png;base64,iVBORw0KGgo=" alt="" width="24" height="24" loading="lazy" referrerpolicy="no-referrer">$/.test(mohan.lead), 'Mohan\'s face: ' + mohan.lead);
+  assert(/^<svg/.test(kiran.lead), 'Kiran, with no photo, has no mark: ' + kiran.lead);
+});
+
+const R6B_T_MUTANTS = [
+  ['a person the answer does not mark is listed', "      if (!e || e.needsTalk !== true) continue;", "      if (!e) continue;", 'R6B office: "Needs a talk" lists'],
+  ['the highest figure first', '        return x.score - y.score;', '        return y.score - x.score;', 'R6B office: a lower figure comes first'],
+  ['a tie goes the other way', '      if (x.low30 !== y.low30) return y.low30 - x.low30;', '      if (x.low30 !== y.low30) return x.low30 - y.low30;', 'R6B office: "Needs a talk" lists'],
+  ['the desk row drops how many reviews', "    var title = mo.density === 'desk' && r.joinSub && r.sub ? r.t + ' \\u00b7 ' + r.sub : r.t;", '    var title = r.t;', 'R6B office at a desk'],
+  ['the tiles read the answer\'s figures as unknown', "      kpi(say('kpiReviews30'), 'review', isNum(f.n30) ? f.n30 : null, { at: at, format: count }),", "      kpi(say('kpiReviews30'), 'review', null, { at: at, format: count }),", 'R6B office: the four figures'],
+  ['no connection drawn as on its way', "    if (a.state === 'offline') return { kind: 'card', id: id, title: title, rows: [], state: 'offline', text: say('crewRvNeedsConn') };", '', 'R6B office, not on the device'],
+  ['the Retry reads the device again', "    else if (b.state === 'error') out += errState(b.text, b.retry === 'crewRv' ? retryCrew : retry);", "    else if (b.state === 'error') out += errState(b.text, retry);", 'R6B office: the error\'s Retry'],
+  ['the answer asked for every login', "    if (!m.role || !drawsCrew(m.role) || !C || typeof C.ensure !== 'function') return null;", "    if (!C || typeof C.ensure !== 'function') return null;", 'R6B the answer is asked from the draw'],
+  ['the answer asked by every login that reads crew performance', '    for (i = 0; i < bs.length; i++) if (bs[i] === needsTalk || bs[i] === kpiOffice) return true;\n    return false;', '    return true;', 'R6B the answer is asked from the draw'],
+  ['no face on the row', "      + (r.face ? r.face : draw(r.mark, 20)) + '</span>';", "      + draw(r.mark, 20) + '</span>';", 'R6B office: a person\'s face'],
+  ['See all opens the whole crew', "             seeAll: { screen: 'people', n: talk.length, params: { list: 'talk' } } };", "             seeAll: { screen: 'people', n: talk.length } };", 'R6B office: "Needs a talk" lists'],
+];
+for (const [what, from, to, which] of R6B_T_MUTANTS) {
+  test('R6B MUTANT must fail: ' + what, () => {
+    const src = swap(from, to);
+    const checks = R6B_T.filter((c) => c.name.indexOf(which) === 0);
+    assert(checks.length >= 1, 'no check named "' + which + '..."');
+    let reds = 0;
+    for (const c of checks) { try { c.fn(src); } catch (e) { reds++; } }
+    assert(reds > 0, 'the mutant passed "' + which + '": the check cannot fail');
+  });
+}
 
 /* ===================================================================================================== */
 console.log(fails ? '\n' + fails + ' check(s) failed' : '\nTODAY: every check passed');

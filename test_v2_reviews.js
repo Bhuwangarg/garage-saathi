@@ -1417,6 +1417,360 @@ test('a review with no traced bus draws no separator standing either side of not
 });
 
 /* ===================================================================================================
+ * ROUND 6B: who each review is about is the server's answer (items 1, 5, 6 and 7)
+ * =================================================================================================== */
+
+/* The round-6b checks take the loader as their argument, so a break below can run the same check on a broken copy of
+ * reviews.js (and only that check: the copy is handed in, never set for everybody). */
+const R6B = [];
+function r6b(name, fn) {
+  R6B.push({ name: name, fn: fn });
+  test(name, () => fn(load));
+}
+
+// Each review row's id and title, in the order drawn.
+function rowTitles(html) {
+  const out = {}, order = [];
+  const re = /data-review="([^"]+)">[\s\S]*?<span class="t">([^<]*)<\/span>/g;
+  let m;
+  while ((m = re.exec(String(html)))) { out[m[1]] = m[2]; order.push(m[1]); }
+  out._order = order;
+  return out;
+}
+const unesc = (s) => String(s).replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+
+r6b('R6B a row names the bus, the crew and the first words, and says what the server found when it found nobody', async (load) => {
+  const { Reviews } = load();
+  const t = rowTitles(Reviews.render(S('crewmanager', { crewRv: answerFor() })));
+  assert(t['rv-1'].indexOf(REG) >= 0 && /Brijesh, Anil Jhansi/.test(t['rv-1']) && /Driver drove rashly/.test(t['rv-1']),
+         'rv-1 does not name the bus, both crew and the first words: ' + t['rv-1']);
+  assert(/\d (star|stars) · 2 Nov · /.test(t['rv-1']), 'the stars and the day do not lead the row: ' + t['rv-1']);
+  assert(/Nobody traced yet/.test(t['rv-3']) && t['rv-3'].indexOf(REG) < 0, 'rv-3 (traced to nobody) reads ' + t['rv-3']);
+  assert(/The sources disagree/.test(t['rv-4']) && !/Brijesh/.test(t['rv-4']), 'rv-4 (a disagreement) reads ' + t['rv-4']);
+  assert(!/Nobody traced yet/.test(t['rv-1']), 'a traced row says nobody was traced');
+});
+
+r6b('R6B with no answer from the server a row claims no finding, there is no device-side trace, and one line says why', async (load) => {
+  const { Reviews } = load();
+  // A confirmed redBus name on the device: the old device-side reading would have named Brijesh from it.
+  const cache = fixture({ alias: [{ id: 'al-RJ09PA6126-brijesh_k', name: 'BRIJESH K', regNo: REG, role: 'driver', status: 'crew',
+                                   crewId: 'd-brij', decidedBy: 'u-x', decidedAt: T }] });
+  const said = { loading: /on its way from the server/, offline: /needs a connection/, failed: /could not be fetched from the server/ };
+  for (const st of ['loading', 'offline', 'failed']) {
+    const html = Reviews.render(S('crewmanager', { cache: cache, crewRv: { state: st, body: null, at: 0 } }));
+    const t = rowTitles(html);
+    for (const id of t._order) {
+      assert(!/Brijesh|Nobody traced|sources disagree/.test(t[id]), st + ': a row claims a finding with no answer: ' + t[id]);
+    }
+    assert(said[st].test(html), st + ': nothing says what the list waits for');
+    assert.equal(/data-act="rvTraceRetry"/.test(html), st === 'failed', st + ': the Retry is ' + (st === 'failed' ? 'missing' : 'there'));
+    assert.deepEqual(Reviews.model(S('crewmanager', { cache: cache, crewRv: { state: st, body: null } })).filters, ['all', 'low'],
+                     st + ': the trace\'s filters are offered with no trace');
+  }
+});
+
+r6b('R6B the Retry under "could not be fetched" asks the server again', async (load) => {
+  const { win } = load();
+  let asked = 0;
+  win.Sync.crewReviews = function () { asked++; return Promise.resolve({ failed: 500 }); };
+  win.S = S('crewmanager');
+  const el = fakeEl({ 'data-act': 'rvTraceRetry' });
+  await clickEl(win, el);
+  assert(asked >= 1, 'the Retry did not ask the server');
+});
+
+r6b('R6B a login the server sends no dates (the office, the setting off) draws no date and no dash, and says so once', async (load) => {
+  const { Reviews } = load();
+  // The office's records with its answer: no boarding time on the device, `dates: false` in the answer.
+  const html = Reviews.render(S('office', { withDates: false, crewRv: answerFor({ dates: false }) }));
+  const t = rowTitles(html);
+  assert.equal(t._order.length, 4);
+  for (const id of t._order) assert(!/\u2014| Nov\b/.test(t[id]), id + ' carries a date or a dash: ' + t[id]);
+  assert.equal((html.match(/Dates are not shown to this login\./g) || []).length, 1, 'the sentence is not said exactly once');
+  // The same answer to a login that is sent dates draws them.
+  const owner = rowTitles(Reviews.render(S('owner', { crewRv: answerFor() })));
+  assert(/ \u00b7 2 Nov \u00b7 /.test(owner['rv-1']), 'the owner\'s row lost its day: ' + owner['rv-1']);
+});
+
+r6b('R6B Conflict and Untraced are the server\'s findings, and a review the answer does not hold is neither', async (load) => {
+  const { Reviews } = load();
+  const cache = fixture({ reviews: 5 });           // rv-5: on the device, not yet in the server's answer
+  Reviews.filter('untraced');
+  assert.deepEqual(Reviews.model(S('crewmanager', { cache: cache, crewRv: answerFor() })).rows.map((r) => r.id), ['rv-3']);
+  Reviews.filter('conflict');
+  assert.deepEqual(Reviews.model(S('crewmanager', { cache: cache, crewRv: answerFor() })).rows.map((r) => r.id), ['rv-4']);
+  Reviews.filter('all');
+});
+
+r6b('R6B Reviews of one person (from their page): the answer\'s reviews of them, its count, no filter row, and the way out', async (load) => {
+  const { Reviews, win, gone } = load();
+  const v = Reviews.model(S('crewmanager', { crewRv: answerFor(), params: { crew: 'd-brij' } }));
+  assert.deepEqual(v.rows.map((r) => r.id).sort(), ['rv-1', 'rv-2'], 'the person\'s list is not their reviews');
+  assert.equal(v.personN, 2);
+  assert.deepEqual(v.filters, [], 'a person\'s list grew a filter row');
+  const html = Reviews.render(S('crewmanager', { crewRv: answerFor(), params: { crew: 'd-brij' } }));
+  assert(/2 reviews of Brijesh in the last 90 days/.test(html), 'the count line is wrong');
+  assert(/data-act="rvPersonAll"/.test(html), 'no way back to every review');
+  // Their reviews are the server's: with no answer yet it waits, and never says "No reviews".
+  const wait = Reviews.render(S('crewmanager', { crewRv: { state: 'loading', body: null }, params: { crew: 'd-brij' } }));
+  assert(/skeleton/.test(wait) && !/No reviews/.test(wait), 'a person\'s list with no answer reads as empty');
+  // The Complaints tab is not the person's list: it does not wait for the answer.
+  Reviews.tab('complaints');
+  const cps = Reviews.render(S('crewmanager', { crewRv: { state: 'loading', body: null }, params: { crew: 'd-brij' } }));
+  assert(/Bus left early/.test(cps) || /data-case="cs-77"/.test(cps), 'the Complaints tab waits for the person\'s reviews');
+  Reviews.tab('reviews');
+  // A person the answer holds nothing about in 90 days.
+  const none = Reviews.render(S('crewmanager', { crewRv: answerFor(), params: { crew: 'd-kesar' } }));
+  assert(/No reviews of Kesar Singh in the last 90 days/.test(none), 'a person with no reviews is not said so');
+  win.S = S('crewmanager');
+  await clickEl(win, fakeEl({ 'data-act': 'rvPersonAll' }));
+  assert(gone.some((g) => g.id === 'reviews' && g.params === null), 'Show every review did not open every review');
+});
+
+r6b('R6B the search finds by bus, by a crew member\'s name and by a word, over the server\'s answer', async (load) => {
+  const { Reviews } = load();
+  const ids = (q) => { Reviews.search(q); const r = Reviews.model(S('crewmanager', { crewRv: answerFor() })).rows.map((x) => x.id).sort(); Reviews.search(''); return r; };
+  assert.deepEqual(ids('6126'), ['rv-1', 'rv-2'], 'by bus');
+  assert.deepEqual(ids('anil'), ['rv-1'], 'by name');
+  assert.deepEqual(ids('rashly'), ['rv-1', 'rv-2', 'rv-3', 'rv-4'], 'by a word');
+});
+
+r6b('R6B an opened review names the bus by its number and the crew with how each was found; never an internal id', async (load) => {
+  const { win, sheets } = load();
+  win.S = S('crewmanager', { crewRv: answerFor() });
+  callReviewOpen(win, 'rv-1');
+  const b = unesc(sheets[0].body);
+  assert(/Bus RJ09PA6126 · Jaipur → Indore/.test(b), 'the opened review does not name the bus by number: ' + b.slice(0, 200));
+  assert(!/service|s-4471|r-1\b/.test(b), 'the opened review shows an internal id');
+  assert(/Crew: Brijesh \(driver, redBus name\) · Anil Jhansi \(conductor, Duty board\)/.test(b), 'the crew line reads ' + (/Crew: [^<]*/.exec(b) || [''])[0]);
+  sheets.length = 0;
+  callReviewOpen(win, 'rv-3');
+  const u = unesc(sheets[0].body);
+  assert(/No bus traced · Jaipur → Indore/.test(u) && /Crew: Nobody traced yet/.test(u), 'the untraced review reads ' + u.slice(0, 200));
+  assert(!/data-act="rvNote"/.test(u), 'a note is offered on a review that traces to nobody');
+});
+
+// A note sheet, as a fake form the save reads: who (radios, the one checked), the text, and the review.
+function noteForm(o) {
+  const why = fakeEl({ 'data-note-why': '', hidden: '' });
+  const nodes = (o.who || []).map((id) => ({ type: 'radio', value: id, checked: o.checked === id, getAttribute: (k) => (k === 'data-field' ? 'who' : null) }))
+    .concat([{ type: 'textarea', value: o.text, getAttribute: (k) => (k === 'data-field' ? 'text' : null) }]);
+  return {
+    getAttribute: (k) => (k === 'data-crew' ? (o.crew || '') : (k === 'data-review' ? (o.review || '') : (k === 'data-sheet' ? 'rvnote' : null))),
+    querySelectorAll: () => nodes,
+    querySelector: (sel) => (sel === '[data-note-why]' ? why : null),
+    why: why
+  };
+}
+
+r6b('R6B "Write what was said" asks which of two people, saves the note about the review, and draws the review again', async (load) => {
+  const { win, sheets, db, toasts, Reviews } = load();
+  win.S = S('office', { crewRv: answerFor({ dates: false }) });
+  callReviewOpen(win, 'rv-1');
+  sheets.length = 0;
+  await clickEl(win, fakeEl({ 'data-act': 'rvNote' }));
+  const sheet = sheets[0].body;
+  const radios = sheet.match(/<input type="radio" name="rv-who"[^>]*>/g) || [];
+  assert.equal(radios.length, 2, 'two people traced and the sheet does not ask which');
+  assert(radios.every((r) => !/checked/.test(r)), 'a person is chosen for the writer: ' + radios.join(' '));
+  assert(/data-review="rv-1"/.test(sheet), 'the sheet does not carry the review it is about');
+  // Nobody chosen: no write, and the sheet says what is missing.
+  let form = noteForm({ who: ['d-brij', 'd-anil'], text: 'Talked about the late start', review: 'rv-1' });
+  win.document.querySelector = (sel) => (sel === '[data-sheet="rvnote"]' ? form : null);
+  await clickEl(win, fakeEl({ 'data-act': 'rvNoteSave' }));
+  assert.equal(db.writes.length, 0, 'a note was written about nobody');
+  assert.equal(form.why.getAttribute('hidden'), null, 'nothing says who to choose');
+  // The driver chosen: one note, the old app's shape, about the review.
+  form = noteForm({ who: ['d-brij', 'd-anil'], checked: 'd-brij', text: 'Talked about the late start', review: 'rv-1' });
+  sheets.length = 0;
+  await clickEl(win, fakeEl({ 'data-act': 'rvNoteSave' }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(db.writes.length, 1, 'the note was not written');
+  const w = db.writes[0];
+  assert.equal(w.store, 'crewnotes');
+  assert.deepEqual([w.rec.crewId, w.rec.reviewId, w.rec.kind, w.rec.text, w.rec.reviewsAt], ['d-brij', 'rv-1', 'talked', 'Talked about the late start', 2]);
+  assert(typeof w.rec.at === 'number' && w.rec.createdAt === w.rec.at && w.rec.by === 'u-office', 'the note lacks its stamps: ' + JSON.stringify(w.rec));
+  assert(sheets.length >= 1 && /rv-sheet/.test(sheets[sheets.length - 1].body), 'the review was not drawn again after the save');
+  assert(toasts.some((x) => /Note saved/.test(x.text)), 'the save is not said');
+  void Reviews;
+});
+
+r6b('R6B the notes written about a review are listed under it, in full', async (load) => {
+  const { win, sheets } = load();
+  const cache = fixture();
+  cache.crewnotes = [{ id: 'cn-1', crewId: 'd-brij', reviewId: 'rv-1', text: 'He agreed to leave on time from now on', at: T - 3600000, by: 'u-sup' },
+                     { id: 'cn-2', crewId: 'd-brij', reviewId: 'rv-2', text: 'Not about this one', at: T - 7200000, by: 'u-sup' }];
+  win.S = S('office', { cache: cache, crewRv: answerFor({ dates: false }) });
+  callReviewOpen(win, 'rv-1');
+  const b = unesc(sheets[0].body);
+  assert(/Written about this review/.test(b) && /He agreed to leave on time from now on/.test(b), 'the note is not under its review');
+  assert(!/Not about this one/.test(b), 'another review\'s note is listed under this one');
+});
+
+// The server's answer after a lookup: rv-3 traced to Kesar through ITS.
+function answerAfterLookup() {
+  const a = answerFor();
+  a.body.reviews[2] = Object.assign({}, a.body.reviews[2], { confidence: 'medium', crew: [{ crewId: 'd-kesar', role: 'driver', vias: ['its'] }] });
+  return a.body;
+}
+
+r6b('R6B "Look up in ITS": the owner and the supervisor, on a review the server traced to nobody, with its booking', async (load) => {
+  const { Reviews } = load();
+  const cache = fixture();
+  cache.rbreviews[2].pnr = '252074004';
+  for (const role of ['owner', 'supervisor', 'crewmanager', 'office']) {
+    const { win, sheets } = load({ crewReviews: () => Promise.resolve({ ok: true, body: answerFor().body }) });
+    win.S = S(role, { cache: cache });
+    await win.CrewRv.get(true);
+    callReviewOpen(win, 'rv-3');
+    const offered = /data-act="rvLookup"/.test(sheets[0].body);
+    assert.equal(offered, role === 'owner' || role === 'supervisor', role + (offered ? ' is offered' : ' is not offered') + ' the lookup');
+    sheets.length = 0;
+    callReviewOpen(win, 'rv-1');
+    assert(!/data-act="rvLookup"/.test(sheets[0].body), role + ' is offered the lookup on a traced review');
+  }
+  void Reviews;
+});
+
+r6b('R6B "Look up in ITS" asks ITS through the server, reads the answer again, and names who ITS found, or says it had nothing', async (load) => {
+  for (const [found, words] of [[true, /ITS found: Kesar Singh \(driver, ITS driver\)/], [false, /ITS had nothing for this booking\./]]) {
+    let answer = answerFor().body;
+    const asked = [];
+    const { win, sheets } = load({
+      crewReviews: () => Promise.resolve({ ok: true, body: answer }),
+      itsLookup: (pnrs) => { asked.push(pnrs); if (found) answer = answerAfterLookup(); return Promise.resolve({ ok: true, asked: 1, lookedUp: 1, found: found ? 1 : 0, driverMatched: found ? 1 : 0 }); }
+    });
+    const cache = fixture();
+    cache.rbreviews[2].pnr = '252074004';
+    win.S = S('owner', { cache: cache });
+    await win.CrewRv.get(true);
+    callReviewOpen(win, 'rv-3');
+    sheets.length = 0;
+    await clickEl(win, fakeEl({ 'data-act': 'rvLookup', 'data-review': 'rv-3' }));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(asked, [['252074004']], 'ITS was asked ' + JSON.stringify(asked));
+    assert(sheets.some((x) => /Asking ITS\.\.\./.test(x.body)), 'nothing said ITS was being asked');
+    const last = unesc(sheets[sheets.length - 1].body);
+    assert(words.test(last), (found ? 'found' : 'nothing') + ': the review reads ' + last.slice(0, 300));
+    assert(!/252074004/.test(sheets.map((x) => x.body).join('')), 'the booking reference was drawn');
+  }
+});
+
+r6b('R6B "Look up in ITS" that could not ask says so and offers it again', async (load) => {
+  const { win, sheets } = load({
+    crewReviews: () => Promise.resolve({ ok: true, body: answerFor().body }),
+    itsLookup: () => Promise.resolve({ error: 'No connection to the server' })
+  });
+  const cache = fixture();
+  cache.rbreviews[2].pnr = '252074004';
+  win.S = S('owner', { cache: cache });
+  await win.CrewRv.get(true);
+  callReviewOpen(win, 'rv-3');
+  await clickEl(win, fakeEl({ 'data-act': 'rvLookup', 'data-review': 'rv-3' }));
+  await new Promise((r) => setTimeout(r, 20));
+  const last = unesc(sheets[sheets.length - 1].body);
+  assert(/ITS could not be asked\. Try again\./.test(last) && /data-act="rvLookup"/.test(last), 'a failed ask reads ' + last.slice(0, 300));
+});
+
+r6b('R6B "Ask Claude to read this" is the owner\'s and the supervisor\'s, as the server and the old app have it', async (load) => {
+  for (const role of ['owner', 'supervisor', 'crewmanager', 'office']) {
+    const { win, sheets } = load();
+    win.S = S(role);
+    callReviewOpen(win, 'rv-2');
+    assert.equal(/data-act="rvAskRead"/.test(sheets[0].body), role === 'owner' || role === 'supervisor',
+                 role + ': the reading ask is ' + (/data-act="rvAskRead"/.test(sheets[0].body) ? 'offered' : 'absent'));
+  }
+});
+
+r6b('R6B the list keeps its place: a window move draws the rows inside the scroll box, and a redraw puts the box back', async (load) => {
+  const { win, Reviews, scrolls } = load();
+  const cache = manyReviews(600);
+  const into = [];
+  const box = { scrollTop: 0, getAttribute: (k) => (k === 'data-rv-scroll' ? '' : null) };
+  win.getComputedStyle = () => ({ getPropertyValue: (k) => (k === '--row-h' ? '32px' : '') });
+  win.Shell.model = () => S('crewmanager', { cache: cache });
+  win.Shell.into = (sel, html) => { into.push(sel); return true; };
+  win.document.querySelector = (sel) => (sel === '[data-rv-scroll]' ? box : null);
+  win.S = S('crewmanager', { cache: cache });
+  Reviews.render(S('crewmanager', { cache: cache }));
+  box.scrollTop = 6400;                                    // 200 rows down
+  scrolls[scrolls.length - 1]({ target: box });
+  assert.equal(Reviews.windowFirst(), 180, 'the window did not follow the scroll');
+  assert.deepEqual(into, ['[data-rv-scroll]'], 'the window move redrew more than the rows inside the box: ' + JSON.stringify(into));
+  // A redraw (a sync tick, a tab) builds the box afresh at the top; the screen puts it back.
+  box.scrollTop = 0;
+  Reviews.render(S('crewmanager', { cache: cache }));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(box.scrollTop, 6400, 'the list went back to its top after a redraw');
+  // A new search starts at the top.
+  Reviews.search('x');
+  box.scrollTop = 0;
+  Reviews.render(S('crewmanager', { cache: cache }));
+  await Promise.resolve();
+  assert.equal(box.scrollTop, 0, 'a new search kept the old scroll position');
+  Reviews.search('');
+});
+
+r6b('R6B a day alone ("2026-11-02") is a date: what the office is sent when the owner turns the journey day on', async (load) => {
+  const { Reviews } = load();
+  assert.equal(Reviews.parseLocal('2026-11-02'), new Date(2026, 10, 2).getTime());
+  assert.equal(Reviews.parseLocal('2026-11-02 21:30:00'), new Date(2026, 10, 2, 21, 30, 0).getTime());
+  assert.equal(Reviews.parseLocal('2026-11-0'), null);
+  assert.equal(Reviews.parseLocal('Jaipur Sindhi Camp'), null);
+  const cache = fixture();
+  cache.rbreviews.forEach((r) => { r.boardAt = '2026-11-02'; });
+  const html = Reviews.render(S('office', { cache: cache, crewRv: answerFor() }));
+  assert(/2 Nov/.test(html), 'a day-only journey date is not drawn');
+});
+
+r6b('R6B the first words: cut at a word with an ellipsis, a short text whole', async (load) => {
+  const { Reviews } = load();
+  assert.equal(Reviews.firstWords('Driver drove rashly'), 'Driver drove rashly');
+  const long = 'The driver was talking on the phone the whole night and drove far too fast on the highway';
+  const cut = Reviews.firstWords(long);
+  assert(cut.length <= 61 && /…$/.test(cut) && long.indexOf(cut.slice(0, -1)) === 0 && !/ …$/.test(cut), 'cut to ' + JSON.stringify(cut));
+});
+
+/* ---------- each round-6b rule, broken once: its check above must go red ---------- */
+const R6B_MUTANTS = [
+  ['a row ignores who the server found', "      who += (who ? ', ' : '') + (nameOf(crewBank, crew[i].crewId) || say('rvSomeone'));", '',
+   'R6B a row names the bus'],
+  ['Untraced counts a review the answer does not hold', "    if (which === 'untraced') return r.known && !r.traced && !r.conflict;", "    if (which === 'untraced') return !r.traced && !r.conflict;",
+   'R6B Conflict and Untraced'],
+  ['the trace filters offered with no answer', "    var offered = traceHeld ? FILTERS : undated(FILTERS);", '    var offered = FILTERS;',
+   'R6B with no answer'],
+  ['a person\'s list is every review', '      if (them) {', '      if (false) {', 'R6B Reviews of one person'],
+  ['a dateless login\'s rows keep the dash', "               v.dateless ? null : (r.date || '—'),", "               r.date || '—',", 'R6B a login the server sends no dates'],
+  ['the opened review names the service again', "    var body2 = '<p class=\"drow\">' + esc(rv.reg ? say('rvHead', { reg: rv.reg, route: rv.route || '' })",
+   "    var body2 = '<p class=\"drow\">service s-4471 ' + esc(rv.reg ? say('rvHead', { reg: rv.reg, route: rv.route || '' })", 'R6B an opened review'],
+  ['the note sheet chooses the first person', "        pickOne += '<label class=\"rv-who-o\"><input type=\"radio\" name=\"rv-who\" data-field=\"who\" value=\"'",
+   "        pickOne += '<label class=\"rv-who-o\"><input type=\"radio\" name=\"rv-who\" data-field=\"who\" checked value=\"'", 'R6B "Write what was said"'],
+  ['the note forgets its review', '        reviewId: reviewId, createdAt: now, updatedAt: now', '        createdAt: now, updatedAt: now', 'R6B "Write what was said"'],
+  ['the lookup offered to everybody', "  function mayLookup(role) { return can(role, 'dashboard'); }", '  function mayLookup(role) { return true; }', 'R6B "Look up in ITS": the owner'],
+  ['the lookup never reads the answer again', "    if (C && typeof C.get === 'function') { try { body = await C.get(true); } catch (e) { body = null; } }", '', 'R6B "Look up in ITS" asks ITS'],
+  ['Claude\'s reading offered to everybody', "        ai: !!ai, ask: mayLookup(role) ? ask({ offline: !!(m && m.offline) }, 'rvAskRead') : '',",
+   "        ai: !!ai, ask: ask({ offline: !!(m && m.offline) }, 'rvAskRead'),", 'R6B "Ask Claude'],
+  ['a redraw leaves the list at its top', '    if (scrollAt > 0) later(restoreScroll);', '', 'R6B the list keeps its place'],
+  ['a window move redraws the whole screen', '    if (!repaintList()) redraw();', '    redraw();', 'R6B the list keeps its place'],
+  ['a day alone is no date', "(?:[ T](\\d{2}):(\\d{2})(?::(\\d{2}))?)?(?![\\d:])", "[ T](\\d{2}):(\\d{2})(?::(\\d{2}))?", 'R6B a day alone'],
+];
+for (const [what, from, to, which] of R6B_MUTANTS) {
+  test('R6B MUTANT must fail: ' + what, async () => {
+    assert.equal(JS.split(from).length - 1, 1, 'the mutation target is not in reviews.js exactly once: ' + from);
+    const src = JS.replace(from, to);
+    const broken = (o) => load(Object.assign({}, o || {}, { reviews: src }));
+    const checks = R6B.filter((c) => c.name.indexOf(which) === 0);
+    assert(checks.length >= 1, 'no check named "' + which + '..."');
+    let red = 0;
+    for (const c of checks) {
+      try { await c.fn(broken); } catch (e) { red++; }
+    }
+    assert(red > 0, 'the mutant passed "' + which + '": the check cannot fail');
+  });
+}
+
+/* ===================================================================================================
  * run
  * =================================================================================================== */
 Promise.all(waiting).then(() => {
