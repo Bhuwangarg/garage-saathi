@@ -51,6 +51,19 @@ function el(tag) {
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js', 'caps.js', 'router.js',
              'outside.js', 'ui/passes.js', 'screens/jobcard.js', 'screens/jobs.js'];
 
+/* CHANGED ON PURPOSE, round 3 returned (27 Nov 2026): a photo goes through v2/ui/photos.js's shrinkPhoto (a canvas,
+ * 900 px on the longest side) and onto the card in one step with the read (DB.patch). A picture and a canvas the real
+ * function can work on, and a patch that reads and writes the row in one go, as v2/db.js's does. */
+function FakeImage() {
+  const img = this; let src = '';
+  Object.defineProperty(img, 'src', { get: () => src, set: (v) => { src = String(v); img.naturalWidth = 4000; img.naturalHeight = 3000; setTimeout(() => { if (img.onload) img.onload(); }, 0); } });
+}
+function fakeCanvas() {
+  const cv = { width: 0, height: 0, drawn: '', getContext: () => ({ drawImage: (img) => { cv.drawn = img.src; } }),
+    toDataURL: () => 'data:image/jpeg;base64,small' + cv.width + 'x' + cv.height + '-' + cv.drawn.slice(-8) };
+  return cv;
+}
+
 function fakeDB(rows, passes) {
   const stores = { jobcards: {}, gatepasses: {} };
   (rows || []).forEach((r) => { stores.jobcards[r.id] = JSON.parse(JSON.stringify(r)); });
@@ -63,6 +76,13 @@ function fakeDB(rows, passes) {
     async put(name, obj) { this.puts.push({ store: name, obj: copy(obj) }); (stores[name] = stores[name] || {})[obj.id] = copy(obj); return obj; },
     async putMany(entries) { for (const e of entries) await this.put(e.store, e.obj); },
     markDirty() {}, dirtySnapshot() { return new Set(); }, clearDirty() {},
+    async patch(name, id, fn) {
+      const row = copy((stores[name] || {})[id]);
+      if (!row || row._deleted || fn(row) === false) return null;
+      row.updatedAt = Date.now();
+      await this.put(name, row);
+      return row;
+    },
     _row(id) { return copy(stores.jobcards[id]); }
   };
 }
@@ -81,7 +101,7 @@ function load(o) {
       addEventListener: function (type, fn) { if (type === 'click') clicks.push(fn); if (type === 'change') changes.push(fn); },
       removeEventListener: function () {}, getElementById: function () { return null; },
       querySelector: function () { return null; }, querySelectorAll: function () { return []; },
-      createElement: function () { return el('div'); }, head: { appendChild: function () {} }, body: null
+      createElement: function (t) { return t === 'canvas' ? fakeCanvas() : el('div'); }, head: { appendChild: function () {} }, body: null
     },
     getComputedStyle: function () { return {}; }, addEventListener: function () {}, removeEventListener: function () {},
     setTimeout: setTimeout, clearTimeout: clearTimeout,
@@ -96,6 +116,7 @@ function load(o) {
       const fr = this;
       fr.readAsDataURL = function (f) { fr.result = 'data:image/jpeg;base64,' + f.name; setTimeout(() => fr.onload(), 0); };
     },
+    Image: FakeImage,
     V2: {
       openSheet: function (title, body) { sheets.push({ title: title, body: String(body) }); return el('dialog'); },
       closeSheet: function () { sheets.closed = (sheets.closed || 0) + 1; },
@@ -574,6 +595,7 @@ test('the bill: a fifth tile is refused, the capture control is absent at four, 
     onChange({ target: t });
     await tick();
   }
+  await tick();                                         // round 3 returned: each picture is made small first
   const row = l.db._row('j-mine');
   assert.strictEqual(row.billPhotos.length, 4, 'a fifth bill photo was kept');
   assert.strictEqual(l.win.Sync.queued.length, 4);

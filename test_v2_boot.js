@@ -310,8 +310,13 @@ async function main() {
    * forbidden one above coming back under any name -- still turns this red. */
   check('…and onNoSession, which gets a session for a sign-in on the kept PIN',
         typeof opts.onNoSession === 'function');
-  check('…and exactly those five, no sixth callback',
-        Object.keys(opts).sort().join() === 'onApplied,onNoSession,onRefused,onStatus,onStoreFail');
+  /* CHANGED ON PURPOSE, round 3 returned (27 Nov 2026): SIX, deliberately. onPhotos is how the person is told,
+   * once, that this phone will not keep more photos waiting to be sent, and the tile of a photo the server will never
+   * take says so (v2/sync.js savePhotoQ, refusePhoto); still an exact list. */
+  check('…and onPhotos, which says once that the phone will not keep more photos waiting, and draws a refused one',
+        typeof opts.onPhotos === 'function');
+  check('…and exactly those six, no seventh callback',
+        Object.keys(opts).sort().join() === 'onApplied,onNoSession,onPhotos,onRefused,onStatus,onStoreFail');
 
   /* ---- 4. density ------------------------------------------------------- */
 

@@ -863,7 +863,9 @@ test('gate.js contains no `|| dataUrl`-shaped upload fallback and never calls Sy
   assert(!/uploadPhoto\s*\([^)]*\)\s*\|\|/.test(src), 'the LIVE-ISSUES 9 fallback is back');
   assert(src.indexOf('queuePhoto') < 0,
     'queuePhoto requires the caller to store the data URL inline on the record, which is the same fallback');
-  assert(src.indexOf('readAsDataURL') >= 0, 'nothing reads the capture at all');
+  // CHANGED ON PURPOSE, round 3 returned (27 Nov 2026): the capture is read through V2.shrinkPhoto, which makes it
+  // small the old app's way (v2/ui/photos.js), not with a FileReader of the gate's own.
+  assert(src.indexOf('shrinkPhoto') >= 0, 'nothing reads the capture at all');
 });
 
 test('a failed item-photo upload writes nothing either, and says so on that item', async () => {

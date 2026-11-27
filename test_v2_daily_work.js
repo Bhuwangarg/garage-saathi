@@ -176,10 +176,11 @@ test('1a a photo chosen for before or after goes onto the card, is queued for up
     l.win.S.cache = cacheOf([c]);
     l.win.Jobcard.mount();
     await l.fire('change', { target: { getAttribute: (a) => (a === 'name' ? name : null), files: [{ data: 'data:image/png;base64,QQ' + name }], value: 'x' } });
-    await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 25));        // round 3 returned: the picture is made small first (two more turns)
     const row = l.db.row('jobcards', 'j1');
     const field = name === 'before' ? 'beforePhotos' : 'afterPhotos';
-    assert.deepStrictEqual(row[field], ['data:image/png;base64,QQ' + name], 'a ' + name + ' photo did not reach the card: ' + JSON.stringify(row[field]));
+    // CHANGED ON PURPOSE, round 3 returned: what reaches the card is the picture made small, 900 px on its longest side.
+    assert.deepStrictEqual(row[field], [smallOf('data:image/png;base64,QQ' + name)], 'a ' + name + ' photo did not reach the card made small: ' + JSON.stringify(row[field]));
     assert(l.queued.some((q) => q[0] === 'jobcards' && q[1] === 'j1' && q[2] === field), 'the ' + name + ' photo was not queued for upload');
   }
 });
@@ -403,8 +404,9 @@ test('4d a bill can be entered by hand with no photo at all, and the photo, when
   const input = { files: [{ data: 'data:image/png;base64,PH' }], value: 'c:/x.png',
     getAttribute: (a) => (a === 'name' ? 'bill' : null), hasAttribute: () => false, closest: (s) => (s === '[data-sheet="receive"]' ? {} : null) };
   await S.onField({ type: 'change', target: input });
-  await new Promise((r) => setTimeout(r, 5));
-  assert.deepStrictEqual(clone(S._receive().photos), ['data:image/png;base64,PH'], 'the chosen photo did not go on the sheet');
+  await new Promise((r) => setTimeout(r, 25));          // round 3 returned: the picture is made small first
+  // CHANGED ON PURPOSE, round 3 returned: what goes on the sheet is the bill's picture made small.
+  assert.deepStrictEqual(clone(S._receive().photos), [smallOf('data:image/png;base64,PH')], 'the chosen photo did not go on the sheet made small');
 });
 
 test('4e what Save refuses, in the old app\'s words: no supplier, no amount, a line with a part and no quantity', () => {
@@ -488,10 +490,12 @@ test('6c a photo chosen on the service sheet is received and wakes Save', async 
   B.mount();
   for (const name of ['serviceBefore', 'serviceAfter']) {
     await l.fire('change', { target: { getAttribute: (a) => (a === 'name' ? name : null), files: [{ data: 'data:image/png;base64,' + name }] } });
-    await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 25));        // round 3 returned: the picture is made small first
   }
   const s = B._service();
-  assert(s.before && s.after, 'the photos were not received: ' + JSON.stringify(s));
+  // CHANGED ON PURPOSE, round 3 returned: the service sheet holds the pictures made small.
+  assert(s.before === smallOf('data:image/png;base64,serviceBefore') && s.after === smallOf('data:image/png;base64,serviceAfter'),
+    'the photos were not received made small: ' + JSON.stringify(s));
   assert(!save.hasAttribute('aria-disabled'), 'Save did not wake with both photos');
 });
 
