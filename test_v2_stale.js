@@ -356,11 +356,19 @@ function offlinePush(h, rows) {
   h.server.reply = () => { throw new Error('offline'); };
 }
 
+/* CHANGED ON PURPOSE, round 3 returned a fourth time (evidence/round3-check/RETURN-ORDER-4.md, point 1). This case's
+ * other device changed only the odometer and carried this device's field, regNo, forward as it was, and that was
+ * called a residual collision: "the server's copy is not ours". That rule is what told a closer "The server did not
+ * take a change: stale-conflict (status)" when the owner only asked for a part on a card whose close was waiting for
+ * its photos. A field collides now only when the server's copy is neither this device's value nor the value it
+ * started from. So the collision here is a real one, the other device setting regNo to something else, and the case
+ * it used to be (regNo carried forward) is pullCarriedCase below: a merge, nobody told. What is checked of the wiring
+ * is unchanged: the residual arrives with its reason and its field, never as a toast, and the base stays the server's. */
 async function pullConflictCase() {
   const h = load(PULL_FIRST);
   const seen = { calls: 0, reasons: [] };
   await pending(h);
-  offlinePush(h, [{ store: 'buses', id: 'b1', rev: 9, data: pullOf() }]);
+  offlinePush(h, [{ store: 'buses', id: 'b1', rev: 9, data: pullOf({ regNo: 'RJ14 PA 5555' }) }]);
   h.Sync.start({ onRefused: (n, reasons) => { seen.calls++; seen.reasons.push(...reasons); },
                  onConflict: () => { seen.conflictToast = true; } });
   await settle();
@@ -375,6 +383,20 @@ async function pullConflictCase() {
   // The base must still be the SERVER's copy, or the next refusal is unresolvable.
   check('…and the pending change is still measurable against the server\'s copy',
         (await h.DB.touched('buses', 'b1')).join(',') === 'regNo');
+}
+
+// CHANGED ON PURPOSE with pullConflictCase above: the other device carried regNo forward and changed another field.
+async function pullCarriedCase() {
+  const h = load(PULL_FIRST);
+  const seen = { calls: 0, reasons: [] };
+  await pending(h);
+  offlinePush(h, [{ store: 'buses', id: 'b1', rev: 9, data: pullOf() }]);
+  h.Sync.start({ onRefused: (n, reasons) => { seen.calls++; seen.reasons.push(...reasons); } });
+  await settle();
+  h.stopTimers();
+  const row = await h.DB._rawGet('buses', 'b1');
+  check('a field the other device carried forward is no collision: the key is kept and nobody is told', h.Sync.info().pending === 1 && seen.calls === 0);
+  check('…and this device\'s field is put back on the server\'s copy', row.regNo === 'RJ14 PA 9999' && row.odometer === 190000);
 }
 
 async function pullMergeCase() {
@@ -477,6 +499,7 @@ function isolationCase() {
   await cappedCase();
   await otherReasonsCase();
   await pullConflictCase();
+  await pullCarriedCase();
   await pullMergeCase();
   await pullFallbackCase();
   noDialogCase();
