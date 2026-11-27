@@ -755,7 +755,10 @@ test('every fixed word in both modules is registered for translation, and a tran
    * so it grows deliberately and a word added without a reason fails here. */
   /* CHANGED ON PURPOSE, round 3 returned (27 Nov 2026): `phRefused` joined it, the tile's own words for a photo the
    * server will never take ("The server did not take this photo"; v2/ui/photos.js, audit point 1.4). */
-  assert.deepEqual(ids, ['navMain', 'navMore', 'phAdd', 'phNotSent', 'phOnPhone', 'phRefused', 'phSending', 'phView', 'phWifi'].sort());
+  /* CHANGED ON PURPOSE again, round 3 returned twice (27 Nov 2026): `phRefusedShort` joined it. A refused photo's tile
+   * is 56 px wide at a desk and its sentence was cut off inside it (the audit's small thing 2): the tile now says the
+   * short form, and the sentence is said once under the photos. */
+  assert.deepEqual(ids, ['navMain', 'navMore', 'phAdd', 'phNotSent', 'phOnPhone', 'phRefused', 'phRefusedShort', 'phSending', 'phView', 'phWifi'].sort());
   for (const id of ids) {
     assert(hi.win._registered[id].en, id + ' has no English value');
     assert(Object.prototype.hasOwnProperty.call(hi.win._registered[id], 'hi'), id + ' has no hi key');
