@@ -1115,6 +1115,44 @@ test('K3 whoever closed a card on this device is not offered Sign off, nor is an
   assert.strictEqual(J.mayVerify(theirs, me('u-own')), true, 'somebody else is not offered Sign off once the server has the close');
 });
 
+test('K13 an outside card closed on its bill while the bill photo waits is not sent as closed; once the bill has gone it goes closed, with the bill as one link (the audit\'s bill on a weak signal)', async () => {
+  const h = await syncing();
+  h.server.keep = new Map();
+  await h.DB.put('jobcards', card({ outside: true, externalVendor: 'Sharma Motors', billPhotos: [] }));
+  await ticks(h, 3);
+  h.server.uploadDrops = 1000;                               // weak signal: every upload dropped, the rest goes
+  await h.DB.patch('jobcards', 'j1', (c) => { c.billPhotos = [PHOTO_A]; });
+  h.Sync.queuePhoto('jobcards', 'j1', 'billPhotos', PHOTO_A);
+  await ticks(h, 3);
+  await h.DB.patch('jobcards', 'j1', (c) => { c.status = 'done'; c.closedAt = Date.now(); });
+  await ticks(h, 8);
+  const early = pushedDone(h, 'j1').length;
+  h.server.uploadDrops = 0;
+  await ticks(h, 10);
+  const srv = h.server.keep.get('jobcards|j1');
+  h.stop();
+  assert.strictEqual(early, 0, 'the close went to the server while its bill photo was still waiting, ' + early + ' time(s)');
+  assert(srv && srv.status === 'done', 'the card is not closed on the server once its bill had gone: ' + (srv && srv.status));
+  assert(srv.billPhotos.length === 1 && /^\/uploads\//.test(srv.billPhotos[0]), 'the server holds ' + shown(srv.billPhotos));
+});
+
+test('K14 an outside card closed on its bill on this device: nobody here is offered Sign off until the server\'s own copy comes back (the audit\'s outside card on the live version)', async () => {
+  const c = card({ outside: true, externalVendor: 'Sharma Motors', billPhotos: ['/uploads/bill-1.jpg'] });
+  const l = load({ db: { jobcards: [c] }, me: me('u-sup'), route: { id: 'jobcard', params: { id: 'j1' } } });
+  l.win.S.cache = cacheOf([c]);
+  l.win.Jobcard.mount();
+  const btn = el('button', { 'data-act': 'jobClose' });
+  btn.closest = (q) => (q === '[data-act]' ? btn : null);
+  await l.fire('click', { target: btn, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 5));
+  const J = l.win.Jobcard, row = l.db.row('jobcards', 'j1');
+  assert(row.status === 'done', 'the outside card did not close on its bill: ' + row.status);
+  assert.strictEqual(J.mayVerify(row, me('u-sup')), false, 'the closer is offered Sign off on their own close');
+  assert.strictEqual(J.mayVerify(row, me('u-own')), false, 'somebody else on this device is offered Sign off before the server has the close');
+  assert(!/data-act="jobVerify"/.test(J.render(jobcardModel(l, row, 'u-sup'))), 'the card draws Sign off for the closer');
+  assert.strictEqual(row._closedHere, 'u-sup', 'the close on the bill is not marked as made here');
+});
+
 test('K4 a pull keeps this device\'s close mark while the server\'s copy has no closedBy, drops it when it has, and no send carries a mark', async () => {
   const h = await syncing();
   const t0 = Date.now();
@@ -1618,6 +1656,8 @@ const MUTANTS = [
   ['sync.js', 'a send leaves out every photo held as bytes again, the server\'s too', '      const w = once(v.filter((p) => !own(p)));', '      const w = once(v.filter((p) => !isBytes(p)));', /^K7/],
   ['jobcard.js', 'a photo goes on the card without this phone\'s mark', '          if (SM && typeof SM.markTaken === \'function\') SM.markTaken(row, field, data);\n', '', /^K8/],
   ['sync.js', 'a pull takes a refused photo off this phone\'s card', '        if (add.length) data[f] = cur.concat(add);\n', '', /^K9/],
+  ['sync.js', 'an outside card goes as closed while its bill photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '', /^K13 /],
+  ['jobcard.js', 'the closer of an outside card on this device is offered Sign off again', '    if (card._closedHere) return false;\n', '', /^K14 /],
   ['sync.js', 'a picture this page has sent is uploaded again', '      let url = hostedFor().get(dataUrl) || await uploadPhoto(dataUrl);', '      let url = await uploadPhoto(dataUrl);', /^K10/],
   ['jobcard.js', 'every photo held as bytes says "Sending" again', "      var mine = /^data:/i.test(u) && own(u);", "      var mine = /^data:/i.test(u);", /^K11/],
   ['jobcard.js', 'a refused photo counts at Close', "      if (S && typeof S.photoRefused === 'function' && S.photoRefused(k)) continue;\n", '', /^K12/],
