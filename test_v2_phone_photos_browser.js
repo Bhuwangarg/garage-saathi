@@ -220,7 +220,14 @@ check('road 1: a new card saved and its before photo chosen at once, three times
     const pic = await K.bigPhoto(t, 1.2 * 1024 * 1024);
     await go(t, 'jobs');
     await t.pressFor('[data-act="jobNew"]', K.inSheet('[data-sheet="newjob"]'), 'New job card');
-    await t.choose(K.inSheet('[data-field="busId"]'), 'RJ14 PH 100' + (i + 6), 'the bus');
+    /* CHANGED ON PURPOSE, round 5 put on round 3's second return (27 Nov 2026): the new card's bus is round 5's
+     * type-to-search picker, not a <select> typed into (round 5's order, item 2: a hundred buses in a drop-down), as
+     * in test_v2_daily_work_browser.js. The same bus, found by typing its number, and checked to be the one chosen. */
+    await t.pressEl(K.inSheet('[data-picker="jbBus"] [data-pk-q]'), 'the bus search');
+    await t.type('100' + (i + 6), 60);
+    await sleep(300);
+    await t.key('Enter', 'Enter', 13);
+    await t.waitFor(K.inSheet('[data-picker="jbBus"]') + '.getAttribute("data-value") === "b-p-0' + (i + 6) + '"', 4000, 'RJ14 PH 100' + (i + 6) + ' chosen by typing its number');
     await t.fill(K.inSheet('[data-field="problem"]'), 'Photo once ' + (i + 1), 'the fault');
     await t.press('[data-act="jobNewSave"]', 'Save');
     await t.waitFor('Router.current().id === "jobcard" && !!document.querySelector(\'.jc-photos input[name="before"]\')', 10000, 'the new card, drawn with its Take photo');
