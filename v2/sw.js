@@ -111,6 +111,7 @@ const SHELL = [
   'outside.js',
   'caps.js',
   'router.js',
+  'history.js',
   'cache.js',
   'shell.js',
   'login.js',

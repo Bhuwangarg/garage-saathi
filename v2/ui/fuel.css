@@ -171,3 +171,8 @@
   font-size: var(--t6);
   color: var(--warn);
 }
+
+/* round 5: the fills search (order item 1) */
+[data-v2] .ft-fillfind { display: block; margin: 0 0 var(--s3); }
+[data-v2] .ft-piecefind { display: block; margin: 0 0 var(--s3); }
+[data-v2] .ft-more { width: 100%; margin-top: var(--s3); }

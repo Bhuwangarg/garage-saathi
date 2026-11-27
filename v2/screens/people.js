@@ -354,6 +354,10 @@
     peBack: { en: 'Crew', hi: '' },
     peSaving: { en: 'Saving...', hi: '' },
     peSaveFailed: { en: 'Not saved. Try again.', hi: '' },
+    // Round 5 (audit D5, order item 3): each of these saves shows what it saved at once, and says so once.
+    peCrewSaved: { en: 'Saved. {name} is on the crew list.', hi: 'सेव हो गया। {name} स्टाफ़ की सूची में हैं।' },
+    peStaffSaved: { en: 'Saved. {name} can sign in now.', hi: 'सेव हो गया। {name} अब साइन इन कर सकते हैं।' },
+    peChooseRole: { en: 'Choose the role', hi: 'भूमिका चुनिए' },
     peNeedsNet: { en: 'Needs a connection', hi: '' },
     peOffSince: { en: 'No connection since {time}.', hi: '' },
     /* AND THE SAME SENTENCE WITH NO TIME IN IT, because a phone that has never
@@ -1502,6 +1506,14 @@
                                function () { loading = false; });
   }
 
+  /* After a save: the copy read again, whatever read is already on its way (that one may have started before the
+   * write landed), then the screen drawn from it. Resolves when drawn. */
+  function afresh() {
+    var c = cacheMod();
+    if (!c || typeof c.load !== 'function') { reread(); return Promise.resolve(); }
+    return c.load(STORES).then(reread, reread);
+  }
+
   // Only while this is still the screen on the page.
   function reread() {
     var r = router();
@@ -1565,6 +1577,7 @@
     if (tabEl) {
       if (ev.preventDefault) ev.preventDefault();
       setTab(tabEl.getAttribute('data-tab'));
+      inPlace();                      // round 5: a tab is a view inside this screen, not a step Back goes through
       go(null);
       return;
     }
@@ -1576,6 +1589,13 @@
       return;
     }
     var person = t.closest('[data-person]');
+    /* Round 5 (audit D7): the person page's own back link is Back -- to where the person came from -- and only with
+     * nothing of this sign-in behind it the crew list, in place (v2/history.js up()). */
+    if (person && !person.getAttribute('data-person') && root.GsHistory && typeof root.GsHistory.up === 'function') {
+      if (ev.preventDefault) ev.preventDefault();
+      root.GsHistory.up(function () { go(null); return true; });
+      return;
+    }
     if (person && !t.closest('[data-act]')) {
       if (ev.preventDefault) ev.preventDefault();
       go(person.getAttribute('data-person') || null);
@@ -1634,6 +1654,7 @@
     if (r && r.go) r.go(ID, id ? { id: id } : null);
     else redraw();
   }
+  function inPlace() { if (root.GsHistory && typeof root.GsHistory.inPlace === 'function') root.GsHistory.inPlace(); }
 
   /* The model an action works from. `Shell.mount` hands `render` the frame's
    * own model and does not export it, so an action rebuilds it from the same
@@ -1714,8 +1735,9 @@
     return byId(live(list(m, 'drivers')), id);
   }
 
-  function selectOf(id, items, cur) {
-    var out = '', i;
+  function selectOf(id, items, cur, prompt) {
+    // `prompt`: a first option that is chosen and cannot be chosen again, so nothing the person did not pick is.
+    var out = prompt ? '<option value="" disabled' + (cur == null ? ' selected' : '') + '>' + esc(prompt) + '</option>' : '', i;
     for (i = 0; i < items.length; i++) {
       out += '<option value="' + esc(items[i].key) + '"'
         + (cur === items[i].key ? ' selected' : '') + '>' + esc(say(items[i].word)) + '</option>';
@@ -1767,8 +1789,8 @@
     Promise.resolve(D.put('crewnotes', rec)).then(function () {
       writing = false;
       closeSheet();
-      toast(say('peLogSaved'), 'ok');
-      redraw();
+      // Round 5 (audit D5): the log shows the note at once, not after a reload -- drawn first, then said.
+      afresh().then(function () { toast(say('peLogSaved'), 'ok'); });
     }, function () {
       writing = false;
       toast(say('peSaveFailed'), 'bad');
@@ -2015,7 +2037,10 @@
     Promise.resolve(D.put('drivers', rec)).then(function () {
       writing = false;
       closeSheet();
-      go(rec.id);
+      /* AUDIT D5: the person page opened on the copy from before the save and said "That person is not on this
+       * device", with no word of the save, until a reload. The copy is read again first; then their page; then it
+       * is said once. */
+      afresh().then(function () { go(rec.id); toast(say('peCrewSaved', { name: name }), 'ok'); });
     }, function () {
       writing = false;
       toast(say('peSaveFailed'), 'bad');
@@ -2193,7 +2218,9 @@
       + '<input class="field" id="pe-staff-name" type="text" autocomplete="off"></label>'
       /* Only the roles this person may manage: the server refuses the rest
        * (`may_manage`), and offering one is a form filled in for nothing. */
-      + labelled('peStaffRole', selectOf('pe-staff-role', manageable(m.role), null))
+      /* Round 5: the role starts on a prompt. It started on the first role there was -- Owner, for an owner -- so an
+       * owner who did not touch it made another owner. */
+      + labelled('peStaffRole', selectOf('pe-staff-role', manageable(m.role), null, say('peChooseRole')))
       /* `type="text"` with `inputmode="numeric"`, never `type="number"`: a
        * number input puts spinners in a 32px desk row and CHANGES ITS VALUE on
        * a mouse wheel. The digits go straight to `Sync.addStaff` and are never
@@ -2216,7 +2243,8 @@
     var name = field('pe-staff-name').replace(/^\s+|\s+$/g, '');
     var role = field('pe-staff-role');
     var pin = field('pe-staff-pin');
-    if (!name || !role) { toast(say('peNeedNamePhone'), 'warn'); return; }
+    if (!name) { toast(say('peNeedNamePhone'), 'warn'); return; }
+    if (!role) { toast(say('peChooseRole'), 'warn'); return; }
     // Said before the request rather than after the server's 400.
     if (!/^\d{4}$/.test(pin)) { toast(say('peStaffPinHint'), 'warn'); return; }
     working(el, say('peSaving'));
@@ -2224,7 +2252,12 @@
     Promise.resolve(s.addStaff({ name: name, role: role, pin: pin })).then(function () {
       writing = false;
       closeSheet();
-      redraw();
+      /* AUDIT D5: the login appeared 2 to 5 s later, with no word. The server made it; it reaches this device with
+       * the next fetch, so that is asked for now, the copy read again, and the screen drawn from it -- then said. */
+      // The list first, the note after it, so the note is never over a list without the login in it.
+      var tk = s && typeof s.tick === 'function' ? s.tick() : null;
+      var said = function () { toast(say('peStaffSaved', { name: name }), 'ok'); };
+      Promise.resolve(tk).then(afresh, afresh).then(said, said);
     }, function () {
       writing = false;
       toast(say('peSaveFailed'), 'bad');

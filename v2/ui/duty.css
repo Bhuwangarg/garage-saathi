@@ -267,3 +267,19 @@
   }
   [data-density="desk"] .dt-board > .dt-bus { margin-bottom: 0; }
 }
+
+/* ---- round 5 ------------------------------------------------------------ */
+/* `display: block` above beats [hidden]: the reason goes away once a bus is ticked (recount). */
+[data-v2] .dt-why[hidden] { display: none; }
+/* Who is on a seat now, and the one control that empties it (audit D20). */
+[data-v2] .dt-seatnow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  margin: 0 0 var(--s3);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--line);
+}
+[data-v2] .dt-seatnow-t { margin: 0; }

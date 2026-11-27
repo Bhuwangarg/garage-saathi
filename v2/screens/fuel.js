@@ -124,6 +124,13 @@
     ftPiecesCap: { en: 'Showing {shown} of {total} pieces.', hi: '' },
 
     ftEmptyFills: { en: 'No fills recorded yet', hi: '' },
+    // Round 5 (order item 1): a search over every fill.
+    ftFillSearch: { en: 'Find a bus or a pump', hi: 'बस या पंप खोजें…' },
+    ftFillNoMatch: { en: 'Nothing matched {q}', hi: '{q} से कुछ नहीं मिला' },
+    // Round 5 (the order, item 1): the Pieces tab's own search, and the rest of the pieces past the first 200.
+    ftPieceSearch: { en: 'Find a piece, a serial or a bus', hi: 'पुर्जा, सीरियल या बस खोजें…' },
+    ftPieceNoMatch: { en: 'No piece matched {q}', hi: '{q} से कोई पुर्जा नहीं मिला' },
+    ftPiecesMore: { en: 'Show {n} more', hi: '{n} और दिखाएँ' },
     ftEmptyFillsHint: { en: 'Log the first diesel fill.', hi: '' },
     ftEmptyMileage: { en: 'No mileage yet', hi: '' },
     ftEmptyMileageHint: { en: 'Mileage needs two full tanks on one bus.', hi: '' },
@@ -660,10 +667,19 @@
     return best;
   }
 
+  /* THE FILLS SEARCH (order item 1): over every fill, not only the 200 drawn -- the bus, the pump and the place a row
+   * shows, case ignored, anywhere in it. Kept in the page, never in the route, like the tab. */
+  var fillQuery = '';
+  function setFillQuery(q) { fillQuery = q == null ? '' : String(q); return fillQuery; }
+  function fillHit(rec, reg, q) {
+    return !q || [reg, rec.pump, rec.place, rec.busId].join(' ').toLowerCase().indexOf(q) >= 0;
+  }
+
   function fillRows(fuel, def, bmap, byBus) {
     var all = [], i, f;
-    for (i = 0; i < fuel.length; i++) if (fuel[i] && !fuel[i]._deleted) all.push({ store: 'fuel', rec: fuel[i] });
-    for (i = 0; i < def.length; i++) if (def[i] && !def[i]._deleted) all.push({ store: 'def', rec: def[i] });
+    var q = fillQuery.toLowerCase().replace(/^\s+|\s+$/g, '');
+    for (i = 0; i < fuel.length; i++) if (fuel[i] && !fuel[i]._deleted && fillHit(fuel[i], regOf(bmap, fuel[i].busId), q)) all.push({ store: 'fuel', rec: fuel[i] });
+    for (i = 0; i < def.length; i++) if (def[i] && !def[i]._deleted && fillHit(def[i], regOf(bmap, def[i].busId), q)) all.push({ store: 'def', rec: def[i] });
     all.sort(function (a, b) {
       var x = a.rec.at, y = b.rec.at;
       if (!isNum(x) && !isNum(y)) return cmpText(a.rec.id, b.rec.id);
@@ -713,16 +729,29 @@
   /* THE PIECE JUST FITTED IS IN FRONT OF THE PERSON (round 3, returned: audit point 2). The list is ordered by state,
    * kind and label and draws 200 -- of 375 on the audit's fleet -- so a tyre fitted at RR, "Tyre RR", was past the
    * 200th and never drawn after "Fitted" (one fitted at FL was). A piece changed in the last day comes first, the
-   * newest first, and is still first after a reload; the rest keep the register's order. (A search over every piece,
-   * nothing out of reach, is round 5's.) */
+   * newest first, and is still first after a reload; the rest keep the register's order. (Round 5's search, below,
+   * looks through every piece, and its "Show 200 more" leaves nothing out of reach.) */
   var RECENT_MS = 24 * 3600000;
   function changedLately(c, now) {
     var e = lastEvent(c);
     return e && isNum(e.at) && isNum(now) && now - e.at <= RECENT_MS ? e.at : null;
   }
 
+  /* ROUND 5 (the order, item 1): the Pieces tab gets a search box, and no piece is out of reach. Measured on the
+   * audit's fleet: "Showing 200 of 375 pieces", and of 244 tyres 106 were drawn. The search looks through every piece,
+   * not the 200 drawn, by what a row shows (the piece, its serial, its kind, the bus it is on and where on it), and
+   * "Show 200 more" draws the next 200 of what matches. A new search starts again at 200. */
+  var pieceQuery = '', pieceLimit = PIECES_CAP;
+  function setPieceQuery(q) { pieceQuery = q == null ? '' : String(q); pieceLimit = PIECES_CAP; return pieceQuery; }
+  function morePieces() { pieceLimit += PIECES_CAP; return pieceLimit; }
+  function pieceHit(c, reg, q) {
+    return !q || [c.label, c.id, c.serial, c.kind, reg, c.position].join(' ').toLowerCase().indexOf(q) >= 0;
+  }
+
   function pieceRows(components, bmap, passes, now) {
-    var all = live(components);
+    var whole = live(components), all = [], k;
+    var q = pieceQuery.toLowerCase().replace(/^\s+|\s+$/g, '');
+    for (k = 0; k < whole.length; k++) if (pieceHit(whole[k], whole[k].busId ? regOf(bmap, whole[k].busId) : '', q)) all.push(whole[k]);
     all.sort(function (a, b) {
       var ra = changedLately(a, now), rb = changedLately(b, now);
       if (ra !== null || rb !== null) {
@@ -736,7 +765,7 @@
       return x - y || cmpText(a.kind || '', b.kind || '') || cmpText(a.label || a.id, b.label || b.id);
     });
     var out = [], i;
-    for (i = 0; i < all.length && i < PIECES_CAP; i++) {
+    for (i = 0; i < all.length && i < pieceLimit; i++) {
       var row = { rec: all[i], reg: all[i].busId ? regOf(bmap, all[i].busId) : '', last: lastEvent(all[i]) };
       if (all[i].state === 'sent-out') {
         row.pass = openPassOf(all[i], passes);
@@ -747,7 +776,7 @@
       }
       out.push(row);
     }
-    return { rows: out, total: all.length };
+    return { rows: out, total: all.length, all: whole.length };
   }
 
   function model(m) {
@@ -896,6 +925,19 @@
       + (act ? '<div class="act">' + act + '</div>' : '') + '</div>';
   }
 
+  function fillsList(v) {
+    if (v.fills.rows.length) return fillsBody(v);
+    if (fillQuery.replace(/\s+/g, '') !== '') return root.emptyState(say('ftFillNoMatch', { q: '"' + fillQuery.replace(/^\s+|\s+$/g, '') + '"' }), { icon: 'search' });
+    return root.emptyState(say('ftEmptyFills'), { icon: 'fuel', hint: say('ftEmptyFillsHint') });
+  }
+  /* A letter in the fills search draws the list under the box again, from the model the screen is drawn with; the box
+   * keeps the cursor (audit D4). */
+  function repaintFills() {
+    var Sh = root.Shell;
+    var c = root.Router && root.Router.current ? root.Router.current() : null;
+    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function' || !Sh.into('[data-ft-fills]', fillsList(model(Sh.model(ID, c ? c.params : null))))) redraw();
+  }
+
   function fillsBody(v) {
     var out = '', i;
     for (i = 0; i < v.fills.rows.length; i++) out += fillRow(v.fills.rows[i], v);
@@ -1035,18 +1077,35 @@
   }
 
   function piecesBody(v) {
-    var out = '', i;
+    var out = '';
     // The link into Store's register is ABSENT for a role without viewStore — not
     // a link that bounces, which is the same dead end as the bus row's.
     if (v.can.store) {
       out += '<p class="ft-reg"><a class="btn btn-quiet" href="#" data-nav="store">'
         + esc(say('ftRegister')) + '</a></p>';
     }
+    // The box sits above the list it narrows and is never part of what a letter draws again (piecesList).
+    return out + '<label class="field ft-piecefind"><span class="sr-only">' + esc(say('ftPieceSearch')) + '</span>'
+      + '<input type="search" autocomplete="off" data-ft-piecefind value="' + esc(pieceQuery) + '" placeholder="'
+      + esc(say('ftPieceSearch')) + '"></label><div class="ft-pieces" data-ft-pieces>' + piecesList(v) + '</div>';
+  }
+
+  function piecesList(v) {
+    var out = '', i;
+    if (!v.pieces.rows.length) return root.emptyState(say('ftPieceNoMatch', { q: '"' + pieceQuery.replace(/^\s+|\s+$/g, '') + '"' }), { icon: 'search' });
     for (i = 0; i < v.pieces.rows.length; i++) out += pieceRow(v.pieces.rows[i], v);
     if (v.pieces.total > v.pieces.rows.length) {
-      out += '<p class="ft-cap">' + esc(say('ftPiecesCap', { shown: v.pieces.rows.length, total: v.pieces.total })) + '</p>';
+      out += '<p class="ft-cap">' + esc(say('ftPiecesCap', { shown: v.pieces.rows.length, total: v.pieces.total })) + '</p>'
+        + '<button type="button" class="btn ft-more" data-act="ftPiecesMore">'
+        + esc(say('ftPiecesMore', { n: Math.min(PIECES_CAP, v.pieces.total - v.pieces.rows.length) })) + '</button>';
     }
     return out;
+  }
+  /* A letter in the pieces search, or "Show 200 more", draws the list under the box again; the box keeps the cursor. */
+  function repaintPieces() {
+    var Sh = root.Shell;
+    var c = root.Router && root.Router.current ? root.Router.current() : null;
+    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function' || !Sh.into('[data-ft-pieces]', piecesList(model(Sh.model(ID, c ? c.params : null))))) redraw();
   }
 
   /* ---- the view ------------------------------------------------------------ */
@@ -1060,11 +1119,13 @@
     }
     if (v.loading) return root.skeleton(v.tab === 'pieces' ? 6 : (v.tab === 'mileage' ? 6 : 8));
     if (v.tab === 'fills') {
-      return v.fills.rows.length ? fillsBody(v)
-        : root.emptyState(say('ftEmptyFills'), { icon: 'fuel', hint: say('ftEmptyFillsHint') });
+      // The box sits above the list it narrows and is never part of what a letter draws again (fillsList).
+      return '<label class="field ft-fillfind"><span class="sr-only">' + esc(say('ftFillSearch')) + '</span>'
+        + '<input type="search" autocomplete="off" data-ft-fillfind value="' + esc(fillQuery) + '" placeholder="'
+        + esc(say('ftFillSearch')) + '"></label><div class="ft-fills" data-ft-fills>' + fillsList(v) + '</div>';
     }
     if (v.tab === 'mileage') return mileageBody(v);
-    return v.pieces.rows.length ? piecesBody(v) : root.emptyState(say('ftEmptyPieces'), { icon: 'tyre' });
+    return v.pieces.all ? piecesBody(v) : root.emptyState(say('ftEmptyPieces'), { icon: 'tyre' });
   }
 
   function render(m) {
@@ -1562,6 +1623,7 @@
     if (ev.preventDefault) ev.preventDefault();
 
     if (act === 'ftTab') { tab(el.getAttribute('data-tab')); redraw(); return; }
+    if (act === 'ftPiecesMore') { morePieces(); repaintPieces(); return; }
     if (act === 'ftOpenBus') {
       var r = router();
       if (r && typeof r.go === 'function') r.go('buses', { busId: el.getAttribute('data-bus') });
@@ -1581,6 +1643,8 @@
   function onField(ev) {
     var t = ev && ev.target;
     if (!t || typeof t.closest !== 'function') return;
+    if (t.getAttribute && t.getAttribute('data-ft-fillfind') !== null) { if (ev.type === 'input') { setFillQuery(t.value); repaintFills(); } return; }
+    if (t.getAttribute && t.getAttribute('data-ft-piecefind') !== null) { if (ev.type === 'input') { setPieceQuery(t.value); repaintPieces(); } return; }
     if (t.closest('.ft-find')) { findBus(t); return; }
     if (t.closest('.ft-sheet')) recheck();
   }
@@ -1908,11 +1972,12 @@
     writeRemove: writeRemove,
     FILLS_CAP: FILLS_CAP,
     PIECES_CAP: PIECES_CAP,
+    pieceRows: pieceRows, setPieceQuery: setPieceQuery, morePieces: morePieces,
     FALL_RATIO: FALL_RATIO,
     FALL_MIN_SPANS: FALL_MIN_SPANS,
     // Test seam only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case.
-    _reset: function () { memo = null; current = 'fills'; failed = false; loading = false; bound = false; watching = false; },
+    _reset: function () { memo = null; current = 'fills'; failed = false; loading = false; bound = false; watching = false; pieceQuery = ''; pieceLimit = PIECES_CAP; },
     _recheck: recheck
   };
 

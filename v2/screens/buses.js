@@ -254,6 +254,7 @@
     bsNeedBoth:     { en: 'A service done here needs one photo before and one after.', hi: 'यहाँ हुई सर्विस के लिए एक फोटो पहले की और एक बाद की चाहिए।' },
     bsNeedBill:     { en: 'A service at an outside garage needs a photo of its bill.', hi: 'बाहर के गैराज में हुई सर्विस के लिए उसके बिल की फोटो चाहिए।' },
     bsServiceSaved: { en: 'Saved. The service is on the bus, waiting for sign-off.', hi: 'सेव हो गया। सर्विस बस पर दर्ज है, जाँच बाकी।' },
+    bsAdded: { en: 'Saved. {reg} is on the register.', hi: 'सेव हो गया। {reg} रजिस्टर में है।' },  // round 5 (audit D5)
     bsSheetJob:     { en: 'Make a job', hi: '' },
     bsFieldProblem: { en: 'What is wrong?', hi: '' },
     bsSheetGps:     { en: 'Link GPS', hi: '' },
@@ -1140,7 +1141,18 @@
 
   function renderRegister(m) {
     var v = registerModel(m);
-    return '<div class="bs">' + head(v) + controls(v) + registerBody(v) + '</div>';
+    // The results sit in a box of their own so that a letter typed in the search draws THEM again, never the box.
+    return '<div class="bs">' + head(v) + controls(v) + '<div class="bs-results" data-bs-results>' + registerBody(v) + '</div></div>';
+  }
+
+  /* AUDIT D4: each letter in the search re-mounted the whole screen, the search box with it, so the box held "A" of
+   * "AR06" and the cursor was on nothing. Now a letter draws the list under the box again, from the same model the
+   * screen is drawn with (Shell.model), and the box keeps the cursor and every letter. */
+  function repaintResults() {
+    var Sh = root.Shell;
+    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function') { remount(); return; }
+    var c = root.Router && root.Router.current ? root.Router.current() : null;
+    if (!Sh.into('[data-bs-results]', registerBody(registerModel(Sh.model(ID, c ? c.params : null))))) remount();
   }
 
   /* ---------------------------------------------------------------------- *
@@ -1793,7 +1805,7 @@
     if (!t || typeof t.getAttribute !== 'function') return;
     if (t.getAttribute('data-bs-find') !== null) {
       setSearch(t.value);
-      remount();
+      repaintResults();
       return;
     }
     if (t.getAttribute('data-field') === 'odometer') showOdoRefusal(t);
@@ -1835,7 +1847,13 @@
   /* Back KEEPS the search text and the sort: they live in this module and not in
    * the route, so returning to the register returns to the register the person
    * left. */
-  function back() { if (root.Router && root.Router.go) root.Router.go(ID, null); }
+  function back() {
+    var list = function () { return !!(root.Router && root.Router.go && root.Router.go(ID, null)); };
+    /* Round 5 (audit D7): the bus page's back is Back -- to the register, or to wherever the bus was opened from --
+     * and with nothing of this sign-in behind it the register, in place (v2/history.js up()). */
+    if (root.GsHistory && typeof root.GsHistory.up === 'function') root.GsHistory.up(list);
+    else list();
+  }
 
   function sheet(title, html) {
     if (root.V2 && typeof root.V2.openSheet === 'function') root.V2.openSheet(title, html);
@@ -1930,7 +1948,14 @@
       return;
     }
     if (root.V2 && root.V2.closeSheet) root.V2.closeSheet();
+    /* AUDIT D5: the bus was saved and its page opened on the copy from BEFORE the save, which has no such bus: a red
+     * cross and "Could not read this bus" until the person left and came back. The copy is read again first, then the
+     * bus's page is opened, then it is said once. */
+    var c = root.Cache;
+    if (c && typeof c.load === 'function') { try { await c.load(STORES); } catch (e) { /* drawn from what is in hand */ } }
     go(rec.id);
+    remount();                        // drawn now, not on the frame's next turn: the note must not come before the page
+    if (root.V2 && root.V2.toast) root.V2.toast(say('bsAdded', { reg: rec.regNo }), { kind: 'ok' });
   }
 
   /* The service card, at `done` and no further. Two writes, in order: the card,

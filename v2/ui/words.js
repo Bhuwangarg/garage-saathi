@@ -73,12 +73,15 @@
 
   var table = {};                      // {id: {en: string|{one,other}, hi: same}}
 
-  /* The 21 ids v2-foundation-ui.md §6.3 names, which is every fixed word the chrome draws. Listed here
+  /* The 21 ids v2-foundation-ui.md §6.3 names, and the three of round 5's sheet question (round5-back-and-sheets-ui.md
+   * section 3), which is every fixed word the chrome draws. Listed here
    * rather than derived from the table because a list derived from what was registered cannot tell you that
    * the 22nd word was hard-coded instead of registered - and that is the failure being prevented. */
   var CHROME = ['nothingToShow', 'somethingWrong', 'retry', 'reloadToRetry', 'offline', 'offlineHint',
     'loading', 'noData', 'updatedAgo', 'justNow', 'minutesAgo', 'hoursAgo', 'daysAgo', 'mayBeOld',
-    'timeUnknown', 'close', 'confirm', 'cancel', 'toastOk', 'toastWarn', 'toastBad'];
+    'timeUnknown', 'close', 'confirm', 'cancel', 'toastOk', 'toastWarn', 'toastBad',
+    // Round 5 (audit D6): the question before a sheet with something entered in it is closed (v2/ui/overlay.js).
+    'ovAskClose', 'ovKeepEntering', 'ovCloseIt'];
 
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
@@ -222,7 +225,11 @@
     cancel: { hi: 'रद्द' },                                               // FROM i18n-hi.js line 17
     toastOk: { hi: 'हो गया' },                                            // NEW
     toastWarn: { hi: 'चेतावनी' },                                          // NEW
-    toastBad: { hi: 'गड़बड़' }                                             // NEW
+    toastBad: { hi: 'गड़बड़' },                                            // NEW
+    // Round 5 (audit D6): the question before a sheet with something entered in it is closed (v2/ui/overlay.js).
+    ovAskClose: { hi: 'सेव किए बिना बंद करें? यहाँ जो भरा है, वह मिट जाएगा।' },
+    ovKeepEntering: { hi: 'भरते रहें' },
+    ovCloseIt: { hi: 'बंद करें' }
   });
 
 })(window);

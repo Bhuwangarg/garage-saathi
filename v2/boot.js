@@ -90,6 +90,9 @@
   function sync() { return (typeof Sync !== 'undefined' && Sync) || pick('Sync') || null; }
   function caps() { return (typeof Caps !== 'undefined' && Caps) || pick('Caps') || null; }
   function router() { return (typeof Router !== 'undefined' && Router) || pick('Router') || null; }
+  // The trail, round 5 (v2/history.js); null on a page that has not loaded it.
+  function gsHistory() { return (root && root.GsHistory) || null; }
+  function landOn(hs) { if (hs && typeof hs.land === 'function') hs.land(); return true; }
   function cache() { return (typeof Cache !== 'undefined' && Cache) || pick('Cache') || null; }
   function pullApply() { return (typeof PullApply !== 'undefined' && PullApply) || pick('PullApply') || null; }
   function shell() { return (typeof Shell !== 'undefined' && Shell) || pick('Shell') || null; }
@@ -832,10 +835,9 @@
   function moveNow() {
     move.gone = true;
     try {
-      const r = router();
-      const cur = (S.user && r && r.current) ? r.current() : null;
-      root.sessionStorage.setItem(MOVED_KEY, JSON.stringify({ userId: S.user ? String(S.user.id) : '',
-        id: cur && cur.id ? cur.id : null, params: cur ? cur.params || null : null, from: move.page, to: move.inCharge, at: Date.now() }));
+      /* Where the person is goes with the tab's own history entry (v2/history.js), which the reload keeps: this note
+       * says only when the page moved, and from which build to which (round 5). */
+      root.sessionStorage.setItem(MOVED_KEY, JSON.stringify({ from: move.page, to: move.inCharge, at: Date.now() }));
     } catch (e) { /* no session storage: they come back to their first screen */ }
     root.location.reload();
   }
@@ -943,9 +945,15 @@
     watchBuild();
     // And whose tab this is: it follows the device's sign-in (point 4).
     watchDevice();
-    // Back to the screen this person was on, after a move to a new build.
+    /* Back to the screen this person was on (round 5, audit D7): ONE record of where they are, the entry the tab is on
+     * in its own history (v2/history.js), read here alike for a reload and for a move to a new build. The move's own
+     * note now keeps only when it last moved, its loop guard; a page of the build before this one wrote where it was
+     * into that note too, and it is still read, once, when the tab's entry says nothing (the deploy of this build). */
+    const hs = gsHistory();
+    const at = (hs && typeof hs.start === 'function') ? hs.start() : null;
     const moved = takeMoved();
-    if (moved) resumeAt = moved;
+    if (at) resumeAt = at;
+    else if (moved) resumeAt = moved;
 
     applyDensity();
     watchDensity();
@@ -1020,6 +1028,14 @@
     else await restoreSession();
     reconnectStopped = false;            // a new sign-in may well have a session to find
 
+    /* The trail (round 5, v2/history.js): a sign-in at the PIN from the door starts a new one; the page starting on a
+     * session it found, and the PIN after a session ran out (expire, resumeAt for this person), carry on the one there. */
+    const hs = gsHistory();
+    if (hs && S.user && typeof hs.signedIn === 'function') {
+      const pausing = !!(user && resumeAt && resumeAt.userId === S.user.id);
+      hs.signedIn(S.user, !!(user && user.id) && !pausing);
+    }
+
     /* WHOSE REPLICA IS THIS? Asked here because this is the one moment it can
      * change, and answered before a single store is read.
      *
@@ -1053,7 +1069,7 @@
     const first = firstScreen();
     if (back && back.id && r && r.go && r.go(back.id, back.params)) {
       // Router.onChange redrew it, with the params the screen had.
-    } else if (first && first !== LOGIN && r && r.go && r.go(first)) {
+    } else if (first && first !== LOGIN && r && r.go && (landOn(hs), r.go(first))) {
       // Router.onChange redrew it.
     } else {
       S.route = first;
@@ -1141,6 +1157,9 @@
     S.cache = {};
     S.route = LOGIN;
     resumeAt = null;                // a sign-out is a choice: the next PIN starts at the door
+    // ...and nothing this person left in the tab's history can be reached with Back (round 5, v2/history.js).
+    const hs = gsHistory();
+    if (hs && typeof hs.signedOut === 'function') { try { hs.signedOut(); } catch (e) { /* the trail is the browser's */ } }
     const sh = shell();
     if (sh && typeof sh.forgetSaid === 'function') sh.forgetSaid();
     /* Their kept PIN comes off this device, as the old app's sign-out does: the next sign-in here needs the server.

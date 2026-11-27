@@ -157,6 +157,13 @@
     dtNobodyFreeHint: { en: 'Everybody active is already on a bus that runs tonight.', hi: 'काम पर हर कोई पहले से आज रात चलने वाली किसी बस पर है।' },  // NEW
     dtSeatFailed: { en: 'Not saved. Nobody was put on that seat.', hi: 'सेव नहीं हुआ। उस सीट पर कोई नहीं बैठा।' },  // NEW
     dtPutting: { en: 'Putting them on…', hi: 'बैठाया जा रहा है…' },  // NEW
+    // Round 5 (audit D12, D20): a filled seat can be emptied, in the old app's shape; and each change is said once.
+    dtOnSeatNow: { en: '{0} is on this seat now', hi: '{0} अभी इस सीट पर हैं' },
+    dtTakeOff: { en: 'Take {0} off this seat', hi: '{0} को इस सीट से हटाएँ' },
+    dtTakingOff: { en: 'Taking them off…', hi: 'हटाया जा रहा है…' },
+    dtSeated: { en: 'Saved. {0}: {1}.', hi: 'सेव हो गया। {0}: {1}।' },
+    dtEmptied: { en: 'Saved. {0} is empty now.', hi: 'सेव हो गया। {0} अब खाली है।' },
+    dtNoMatch: { en: 'Nobody matches “{0}”', hi: '“{0}” से कोई नहीं मिला' },
 
     // the gate, six states, every one a mark and a word
     dtGateNone: { en: 'Not checked out yet', hi: 'अभी गेट चेक नहीं हुआ' },  // NEW, on his gcNoCheckShort (line 394)
@@ -387,12 +394,21 @@
       if (!r || r.crewId == null) return;
       if (r.role !== 'driver' && r.role !== 'conductor') return;
       latest[String(r.crewId)] = r;
-      if (!r.busId) return;
-      var bus = String(r.busId);
-      var seat = seatKeyOf(r, byId);
-      if (!perBus[bus]) perBus[bus] = {};
-      perBus[bus][seat] = r;                    // ascending, so the last write wins
     });
+    /* EACH PERSON FROM THEIR NEWEST ROW ONLY (round 5). A row carries no seat, so its seat is read off the person's
+     * record as it is NOW; every row of a person used to be placed, oldest first, and a driver taken off Driver 2
+     * (driverSlot null, as the old app writes it) had their old rows read as Driver 1 -- the newest of which then hid
+     * the real Driver 1 (found by test_v2_save_browser.js: emptying Driver 2 emptied Driver 1 on the board). A person's
+     * newest row says where they are; an older one says where they were, and is no seat now. */
+    Object.keys(latest).map(function (k) { return latest[k]; })
+      .sort(function (a, b) { return (a.at || 0) - (b.at || 0); })
+      .forEach(function (r) {
+        if (!r.busId) return;
+        var bus = String(r.busId);
+        var seat = seatKeyOf(r, byId);
+        if (!perBus[bus]) perBus[bus] = {};
+        perBus[bus][seat] = r;                  // ascending, so of two people claiming one seat the newer wins
+      });
 
     return function (busId) {
       var mine = perBus[String(busId)] || {};
@@ -815,7 +831,9 @@
       + picked + '" data-first="' + (v.rec ? 'no' : 'yes') + '"'
       + (none ? ' aria-disabled="true"' : '') + '>'
       + esc(say('dtSave', picked)) + '</button>'
-      + (none ? '<span class="dt-why">' + esc(say('dtSaveNone')) + '</span>' : '')
+      /* Always drawn on the first entry, shown only while nothing is ticked (recount keeps it in step): round 5,
+       * the hand run of 26 Nov saw "Tick at least one bus" under Save while three buses were ticked. */
+      + (v.rec ? '' : '<span class="dt-why"' + (none ? '' : ' hidden') + '>' + esc(say('dtSaveNone')) + '</span>')
       + '</div>';
     return out;
   }
@@ -952,14 +970,15 @@
 
   function lookupPane(v) {
     var L = v.lookup || {};
-    var options = '<option value="" disabled' + (L.busId ? '' : ' selected') + '>'
-      + esc(say('dtPickBus')) + '</option>'
-      + arr(v._busByIdList).map(function (b) {
-        return '<option value="' + esc(b.id) + '"' + (String(b.id) === L.busId ? ' selected' : '')
-          + '>' + esc(b.regNo || b.id) + '</option>';
-      }).join('');
+    /* THE BUS IS THE TYPE-TO-SEARCH PICKER (round 5, order item 2): a drop-down of every bus (about 100). It opens
+     * with nothing chosen, or with the bus the route names. Show is pressable as soon as a bus and a date are both
+     * there (lookReady): before, it stayed greyed on a plain visit, because nothing listened to either field. */
+    var P = root.Picker;
+    if (P && typeof P.source === 'function') {
+      P.source(LOOK_PICK, arr(v._busByIdList).map(function (b) { return { id: String(b.id), label: String(b.regNo || b.id), find: String(b.id) }; }));
+    }
     var out = '<div class="dt-look">'
-      + '<select class="select dt-look-bus" aria-label="' + esc(say('dtPickBus')) + '">' + options + '</select>'
+      + (P && typeof P.html === 'function' ? P.html({ name: LOOK_PICK, label: say('dtPickBus'), value: L.busId || '' }) : '')
       + '<input type="date" class="field dt-look-date" aria-label="' + esc(say('dtOnDate'))
       + '" value="' + esc(L.date || '') + '">'
       + '<button type="button" class="btn dt-look-go" data-act="show"'
@@ -1074,14 +1093,44 @@
       return { d1: null, d2: null, con: null };
     }, busById: busById };
     var people = freeList(m, busId, seat, index);
+    /* AUDIT D20: a seat, once filled, could only be given to somebody else. Who is on it now is said at the top, with
+     * the one control that empties it (unseat: the old app's "-- none --", app.js:12115-12117). */
+    var now = index.seatsFor(busId)[seat];
+    var out = '';
+    if (now && now.crewId) {
+      var nm = personName(m, now.crewId) || now.name || '';
+      out += '<div class="dt-seatnow"><p class="dt-seatnow-t">' + esc(fill(say('dtOnSeatNow'), [nm])) + '</p>'
+        + '<button type="button" class="btn dt-takeoff" data-act="unseat" data-bus="' + esc(busId) + '" data-seat="'
+        + esc(seat) + '" data-crew="' + esc(now.crewId) + '">' + esc(fill(say('dtTakeOff'), [nm])) + '</button></div>';
+    }
     // A <label> for the same reason as the pick list's search box above.
-    var out = '<label class="field dt-find"><input type="search" class="dt-sheet-search" placeholder="'
+    out += '<label class="field dt-find"><input type="search" class="dt-sheet-search" placeholder="'
       + esc(say('dtSheetSearch')) + '" aria-label="' + esc(say('dtSheetSearch')) + '"></label>';
     if (!people.length) {
+      seatList = null;
       return out + (typeof root.emptyState === 'function'
         ? root.emptyState(say('dtNobodyFree'), { icon: 'person', hint: say('dtNobodyFreeHint') }) : '');
     }
-    out += '<div class="dt-sheet-list">' + people.slice(0, CAP_ROWS).map(function (p) {
+    /* THE SEARCH LOOKS THROUGH EVERYBODY WHO COULD TAKE THE SEAT (order item 6), not only the rows drawn: the list
+     * under the box is drawn again from the whole of `people` on every letter (seatSearch), and the box itself is
+     * never redrawn, so it keeps the cursor and the letters (audit D4). */
+    seatList = { busId: busId, seat: seat, people: people };
+    return out + '<div class="dt-seatlist" data-dt-seatlist>' + seatRows(people, busId, seat, '') + '</div>';
+  }
+
+  // Who is in a crew record, by id, from the copy in hand.
+  function personName(m, crewId) {
+    var p = arr(m && m.cache && m.cache.drivers).filter(function (d) { return d && String(d.id) === String(crewId); })[0];
+    return p ? String(p.name || '') : '';
+  }
+
+  var seatList = null;            // the open seat sheet's people, for its search (seatSearch)
+
+  function seatRows(all, busId, seat, query) {
+    var q = String(query == null ? '' : query).toLowerCase().trim();
+    var people = q ? all.filter(function (p) { return String(p.name || '').toLowerCase().indexOf(q) >= 0; }) : all;
+    if (!people.length) return '<p class="dt-more">' + esc(fill(say('dtNoMatch'), [String(query).trim()])) + '</p>';
+    var out = '<div class="dt-sheet-list">' + people.slice(0, CAP_ROWS).map(function (p) {
       var free = !p.where;
       var sub = free ? say('dtFree', p.nights)
         : fill(say('dtOnBus'), [p.whereReg, say(SEAT_WORD[p.where.seat])]);
@@ -1100,13 +1149,28 @@
     return out;
   }
 
+  // Each letter in the seat sheet's search: the list under the box, from everybody, and never the box.
+  function seatSearch(input) {
+    if (!seatList) return;
+    var d = doc();
+    var host = d && d.querySelector ? d.querySelector('dialog.ov-sheet[open] [data-dt-seatlist]') : null;
+    if (!host) return;
+    host.innerHTML = seatRows(seatList.people, seatList.busId, seatList.seat, input.value);
+  }
+
   /* ---------- the one write this screen owns ------------------------------ */
 
   var SLOT_ROLE = { 1: 'driver', 2: 'driver', con: 'conductor', conductor: 'conductor' };
 
+  /* The seat a row or a button names, in this file's own keys. AUDIT D12: the seat rows carry `data-seat="d2"`
+   * (seatRow), and this only knew the number 2 -- `Number('d2')` is NaN -- so pressing "Driver 2 -- empty" opened
+   * Driver 1's picker and the pick replaced Driver 1 without a word. Every caller and what it passes: openSeat (the
+   * title and the sheet) passes the row's data-seat, 'd1' | 'd2' | 'con'; seat() and unseat() pass the button's
+   * data-seat, which openSeat wrote from this same function; the node checks pass 1, 2 and 'conductor'. */
   function slotKey(slot) {
-    if (slot === 'conductor' || slot === 'con') return 'con';
-    return Number(slot) === 2 ? 'd2' : 'd1';
+    var s = String(slot == null ? '' : slot).toLowerCase();
+    if (s === 'conductor' || s === 'con') return 'con';
+    return s === 'd2' || s === '2' ? 'd2' : 'd1';
   }
 
   /* FILLING ONE SEAT MUST NEVER CLEAR ANOTHER.
@@ -1210,6 +1274,54 @@
     }
   }
 
+  /* EMPTY ONE SEAT (audit D20, order item 6), in the old app's shape: its "-- none --" for a seat
+   * (app.js:12115-12117) sets the person's busId and driverSlot to null and writes, through putCrew, a duty-log row
+   * with no bus and the reason 'seat-taken' (duty.js dutyRow; app.js:1808-1816). Only that one seat: the other two are
+   * not read, let alone written. The bus's own v1 field for the seat (driverCrew, conductor) is cleared only by a role
+   * the server lets write a bus, and only when it names this person, as seat() fills it. */
+  async function unseat(busId, slot, crewId) {
+    var key = slotKey(slot);
+    try {
+      var D = db();
+      var person = await D.get('drivers', String(crewId));
+      if (!person) throw new Error('duty: no crew record for ' + crewId);
+      var bus = await D.get('buses', String(busId));
+      var at = Date.now();
+      var next = {};
+      Object.keys(person).forEach(function (k) { next[k] = person[k]; });
+      next.busId = null;
+      next.driverSlot = null;
+      await D.put('drivers', next);
+      await D.put('dutylog', {
+        id: 'dl-' + at.toString(36) + '-' + String(crewId) + '-' + Math.random().toString(36).slice(2, 6),
+        at: at,
+        crewId: String(crewId),
+        crewName: person.name || '',
+        role: key === 'con' ? 'conductor' : 'driver',
+        busId: null,
+        regNo: '',
+        reason: 'seat-taken'
+        // no `by`: the server stamps it from the token (04 §4.4).
+      });
+      var S3 = (typeof S !== 'undefined' && S) || root.S || {};
+      var who = S3.user && S3.user.role ? String(S3.user.role) : '';
+      var C = caps();
+      if (bus && (!who || !C || typeof C.can !== 'function' || C.can(who, 'writeBusOdometer'))) {
+        var field = key === 'con' ? 'conductor' : (key === 'd1' ? 'driverCrew' : null);
+        if (field && String(bus[field] || '') === String(person.name || '')) {
+          var nextBus = {};
+          Object.keys(bus).forEach(function (k) { nextBus[k] = bus[k]; });
+          nextBus[field] = '';
+          await D.put('buses', nextBus);
+        }
+      }
+      return true;
+    } catch (e) {
+      if (root.V2 && typeof root.V2.toast === 'function') root.V2.toast(say('dtSeatFailed'), { kind: 'bad' });
+      return false;
+    }
+  }
+
   /* Save tonight's list: ONE Night.setRunning per bus whose state changed.
    *
    * One key per call is not tidiness — the write is whole-record on the wire, so
@@ -1239,8 +1351,13 @@
 
   function doc() { return (typeof document !== 'undefined' && document) || root.document || null; }
 
+  /* Every move of this screen's own params is a view inside it -- a tab, tonight's tick list, the lookup, the board
+   * after a save or a seat -- so it rewrites the tab's history entry instead of adding a step (round 5,
+   * v2/history.js). Back from any of them leaves the Duty board exactly as a press on another nav entry does, and the
+   * ticks not yet saved are kept in the page the same way (docs/v2/plan/round5-back-and-sheets-ui.md section 5). */
   function go(params) {
     var R = (typeof Router !== 'undefined' && Router) || root.Router;
+    if (root.GsHistory && typeof root.GsHistory.inPlace === 'function') root.GsHistory.inPlace();
     if (R && typeof R.go === 'function') R.go(ID, params);
   }
 
@@ -1261,7 +1378,8 @@
      * lines IS the fix. */
     if (t.closest(FIELDS)) return;
 
-    if (!t.closest('[data-screen="' + ID + '"]') && !t.closest('.dt-sheet-list')) return;
+    // The board, and in a seat sheet its list and (round 5) its "take them off this seat".
+    if (!t.closest('[data-screen="' + ID + '"]') && !t.closest('.dt-sheet-list') && !t.closest('.dt-seatnow')) return;
 
     var el = t.closest('[data-act]');
     if (!el) return;
@@ -1285,6 +1403,8 @@
       openSeat(el.getAttribute('data-bus'), el.getAttribute('data-seat'));
     } else if (act === 'pick') {
       takeSeat(el);
+    } else if (act === 'unseat') {
+      takeOff(el);
     } else if (act === 'sameAsLast') {
       preTick();
     } else if (act === 'save') {
@@ -1314,6 +1434,12 @@
   function onField(ev) {
     var t = ev && ev.target;
     if (!t || typeof t.closest !== 'function') return;
+    /* Only on `input`. The box also fires `change` when a press elsewhere takes the cursor out of it -- a press on a
+     * name in this very list -- and drawing the list again then replaced the name between the press and its release,
+     * so the click landed on nothing and the seat stayed empty (found by the round-5 check, as round 3 found it on
+     * Store's Issue button). */
+    if (t.classList && t.classList.contains('dt-sheet-search')) { if (ev.type === 'input') seatSearch(t); return; }
+    if (t.classList && t.classList.contains('dt-look-date')) { lookReady(); return; }
     if (t.closest('.dt-find')) { filter(t); return; }
     if (t.closest('.dt-picklist')) recount();
   }
@@ -1337,6 +1463,9 @@
     } else {
       btn.removeAttribute('aria-disabled');
     }
+    // The reason beside Save says what it says only while it is true (audit D5, the duty board's line).
+    var why = btn.parentNode && btn.parentNode.querySelector ? btn.parentNode.querySelector('.dt-why') : null;
+    if (why) why.hidden = !(btn.getAttribute('data-first') === 'yes' && ticked === 0);
   }
 
   /* Case-insensitive substring, which is the rule the rest of v2 searches by,
@@ -1391,9 +1520,25 @@
     go({ tab: 'tonight' });
   }
 
+  var LOOK_PICK = 'dtLookBus';
+  function lookBus() {
+    var d = doc(), P = root.Picker;
+    var pk = d && d.querySelector ? d.querySelector('[data-picker="' + LOOK_PICK + '"]') : null;
+    return P && pk ? P.value(pk) : '';
+  }
+  // Show is pressable once a bus and a date are both there.
+  function lookReady() {
+    var d = doc();
+    var btn = d && d.querySelector ? d.querySelector('.dt-look-go') : null;
+    var date = d && d.querySelector ? d.querySelector('.dt-look-date') : null;
+    if (!btn) return;
+    if (lookBus() && date && date.value) btn.removeAttribute('aria-disabled'); else btn.setAttribute('aria-disabled', 'true');
+  }
+  function onPick(ev) { var dt = ev && ev.detail; if (dt && dt.name === LOOK_PICK) lookReady(); }
+
   function show(btn) {
     var d = doc();
-    var sel = d && d.querySelector ? d.querySelector('.dt-look-bus') : null;
+    var sel = { value: lookBus() };
     var date = d && d.querySelector ? d.querySelector('.dt-look-date') : null;
     // The read is local and usually instant, but on 418 duty-log rows on a Core
     // 2 Duo it is not: a button that said nothing would be pressed twice.
@@ -1433,11 +1578,37 @@
     el.setAttribute('aria-disabled', 'true');
     var label = el.querySelector ? el.querySelector('.sub') : null;
     if (label) label.textContent = say('dtPutting');
-    var ok = await seat(el.getAttribute('data-bus'), el.getAttribute('data-seat'),
-                        el.getAttribute('data-crew'));
+    var busId = el.getAttribute('data-bus'), key = slotKey(el.getAttribute('data-seat'));
+    var ok = await seat(busId, key, el.getAttribute('data-crew'));
     var V = root.V2;
     if (V && typeof V.closeSheet === 'function') V.closeSheet();
-    if (ok) go(paramsNow());
+    if (ok) await shown(busId, key, 'dtSeated', el.getAttribute('data-crew'));
+  }
+
+  /* Round 5 (audit D5, D12): after a seat changes, the board and People show it AT ONCE. The writes are in the
+   * database and not yet in the copy the screens draw from (`S.cache`, replaced only by Cache.load), so the copy is
+   * read again first, then the board is drawn, then it is said once -- naming the seat and who is on it now. */
+  async function shown(busId, key, word, crewId) {
+    var c = root.Cache;
+    if (c && typeof c.load === 'function') { try { await c.load(READS); } catch (e) { /* drawn from what is in hand */ } }
+    go(paramsNow());
+    redraw();                         // drawn now, then said: the note must not come before the board shows it
+    var m = shellModel(), v = model(m);
+    var bus = (v._busById || {})[String(busId)] || { regNo: busId };
+    var place = fill(say('dtSeatFilled'), [say(SEAT_WORD[key]), bus.regNo || busId]);
+    if (root.V2 && typeof root.V2.toast === 'function') {
+      root.V2.toast(word === 'dtSeated' ? fill(say('dtSeated'), [place, personName(m, crewId)]) : fill(say('dtEmptied'), [place]), { kind: 'ok' });
+    }
+  }
+
+  async function takeOff(el) {
+    el.setAttribute('aria-disabled', 'true');
+    el.textContent = say('dtTakingOff');
+    var busId = el.getAttribute('data-bus'), key = slotKey(el.getAttribute('data-seat'));
+    var ok = await unseat(busId, key, el.getAttribute('data-crew'));
+    var V = root.V2;
+    if (V && typeof V.closeSheet === 'function') V.closeSheet();
+    if (ok) await shown(busId, key, 'dtEmptied', el.getAttribute('data-crew'));
   }
 
   function mount() {
@@ -1467,6 +1638,7 @@
      * can move the route — see onField. */
     d.addEventListener('input', onField);
     d.addEventListener('change', onField);
+    d.addEventListener('picker-change', onPick);
     return true;
   }
 
@@ -1485,6 +1657,7 @@
       d.removeEventListener('click', onClick);
       d.removeEventListener('input', onField);
       d.removeEventListener('change', onField);
+      d.removeEventListener('picker-change', onPick);
     }
     bound = false;
     return true;
@@ -1500,6 +1673,8 @@
     seat: seat,
     save: save,
     seatSheet: seatSheet,
+    // Round 5, for test_v2_round5.js: the seat a button names, the seat sheet's search, and the write that empties one.
+    slotKey: slotKey, seatRows: seatRows, unseat: unseat,
     mount: mount,
     unmount: unmount,
     // Test seam only, the shape of Router._reset: a node suite cannot reload a

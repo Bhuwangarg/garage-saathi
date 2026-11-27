@@ -1159,6 +1159,89 @@ test('a toast shows its message as plain text (markup is not interpreted), and a
   none(await checkToastText(needEnv(REAL)));
 }, { browser: true });
 
+/* ROUND 5 (its order, item 3): A NOTE THAT IS NO LONGER TRUE GOES WHEN ITS OPPOSITE IS SAID. A note about a thing is
+ * replaced by a later note about the same thing; a sheet's warnings from before the press that saved it go when the
+ * app closes it, what that press said stays ("Saved" and "Not sent yet" are both true then), and a note about nothing
+ * (the frame's own) stays; a person's own close keeps the sheet's warnings, since nothing was settled. The presses in
+ * the sheet are real ones: a sheet counts them. At most three notes at a time in each part: the overlay keeps three
+ * and sends the oldest away for a fourth, which would hide the rule under test. */
+const SHOWN = "function (t) { return !!t && t.isConnected && t.hasAttribute('data-mounted'); }";
+const CLEAR_NOTES = "(async function(){ document.querySelectorAll('dialog.ov-toast .ov-toast-close').forEach(function (c) { c.click(); }); await H.settled(); return 1; })()";
+const SAVE_SHEET = "document.getElementById('opener').focus(); V2.openSheet('S', '<button type=\"button\" class=\"btn\" id=\"sv\">Save</button>'); H.settled()";
+async function checkNoteSubjects(env) {
+  return withPage(env, {}, async (p) => {
+    const f = [];
+    const a = await p.eval(`(async function(){
+      var shown = ${SHOWN};
+      var x = V2.toast('Not closed yet', { kind: 'warn', about: 'card:1', ms: 0 });
+      var o = V2.toast('Another card', { kind: 'warn', about: 'card:2', ms: 0 });
+      var y = V2.toast('Card closed', { kind: 'ok', about: 'card:1', ms: 0 });
+      await H.settled();
+      return { x: shown(x), o: shown(o), y: shown(y) };
+    })()`);
+    if (a.x) f.push('"Not closed yet" is still shown after "Card closed" was said about the same card');
+    if (!a.y) f.push('the later note about the card is not shown');
+    if (!a.o) f.push('a note about another card was sent away');
+    await p.eval(CLEAR_NOTES);
+    const n = await p.eval(`(async function(){
+      var shown = ${SHOWN};
+      var u = V2.toast('An update is waiting', { kind: 'warn', about: null, ms: 0 });
+      V2.toast('Not issued', { kind: 'bad', about: 'issue', ms: 0 }); V2.toast('Issued', { kind: 'ok', about: 'issue', ms: 0 });
+      await H.settled();
+      return { u: shown(u) };
+    })()`);
+    if (!n.u) f.push('a note about nothing was sent away by notes about something');
+    await p.eval(CLEAR_NOTES);
+    // A sheet saved: what was said before the press that saved it goes; what that press said stays.
+    await p.eval(SAVE_SHEET);
+    await p.clickEl('#sv');
+    await p.eval("(function(){ window.__w = V2.toast('Choose a role', { kind: 'warn', ms: 0 }); return 1; })()");
+    await p.clickEl('#sv');
+    const b = await p.eval(`(async function(){
+      var shown = ${SHOWN};
+      var ok = V2.toast('Saved', { kind: 'ok', ms: 0 }), ns = V2.toast('Not sent yet', { kind: 'warn', ms: 0 });
+      V2.closeSheet();
+      await H.until(function () { return !H.sheet(); }, 3000); await H.settled();
+      return { role: shown(window.__w), saved: shown(ok), notSent: shown(ns) };
+    })()`);
+    if (b.role) f.push('"Choose a role", said before the press that saved the sheet, is still shown after the app closed it');
+    if (!b.notSent) f.push('"Not sent yet", said by the press that saved the sheet, went with the sheet');
+    if (!b.saved) f.push('"Saved" is not shown');
+    await p.eval(CLEAR_NOTES);
+    // A note about nothing, said while a sheet is open, is not the sheet's.
+    await p.eval(SAVE_SHEET);
+    await p.clickEl('#sv');
+    await p.eval("(function(){ window.__u = V2.toast('An update is waiting', { kind: 'warn', about: null, ms: 0 }); return 1; })()");
+    await p.clickEl('#sv');
+    const u = await p.eval(`(async function(){
+      var shown = ${SHOWN};
+      V2.closeSheet();
+      await H.until(function () { return !H.sheet(); }, 3000); await H.settled();
+      return { update: shown(window.__u) };
+    })()`);
+    if (!u.update) f.push('a note about nothing, said while a sheet was open, went with the sheet');
+    await p.eval(CLEAR_NOTES);
+    // The person closes the sheet: nothing was settled, the warning stays.
+    await p.eval(SAVE_SHEET);
+    await p.clickEl('#sv');
+    await p.eval("(function(){ window.__w2 = V2.toast('Need a name', { kind: 'warn', ms: 0 }); return 1; })()");
+    await p.clickEl('#sv');
+    await p.key('Escape');
+    const c = await p.eval(`(async function(){
+      var shown = ${SHOWN};
+      await H.until(function () { return !H.sheet(); }, 3000); await H.settled();
+      return { kept: shown(window.__w2), sheet: !!H.sheet() };
+    })()`);
+    if (c.sheet) f.push('Escape did not close a sheet with nothing entered');
+    else if (!c.kept) f.push('"Need a name" went when the person closed the sheet themself, with nothing saved');
+    if (p.errors.length) f.push('page errors: ' + p.errors.join(' | '));
+    return f;
+  });
+}
+test('a note that is no longer true goes when its opposite is said: a later note about the same thing replaces it; a sheet\'s warnings from before the press that saved it go when the app closes it, while what that press said and a note about nothing stay; a person\'s own close keeps them', async () => {
+  none(await checkNoteSubjects(needEnv(REAL)));
+}, { browser: true });
+
 /* =====================================================================================================
  * 6. MOTION, MEASURED IN CHROME. These are the only things that animate, so the rules are checked as the browser
  * resolves them, not as the stylesheet is spelled.
@@ -2025,6 +2108,17 @@ test('the toast-over-modal checker goes red when the lane stays in the page behi
     ['the lane never moves into the modal', mJs('var host = modals.length ? modals[modals.length - 1].dlg : doc().body;', 'var host = doc().body;')],
     ['the toast is lost with the sheet', mJs('placeLane();                                        // before the dialog goes: the toasts must not go with it', '')],
     ['the toast takes focus from the sheet', mJs('ensureLane().appendChild(el);', "ensureLane().appendChild(el); el.removeAttribute('open'); el.show();")],
+  ]);
+}, { browser: true });
+
+test('the note-subject checker goes red when a later note about the same thing does not replace it, when the app closing a sheet settles nothing, when the saving press\'s own warning goes too, when a note about nothing is taken as the sheet\'s, when a person\'s own close settles it, and when presses are not counted', async () => {
+  await redAll(checkNoteSubjects, [
+    ['a later note about the same thing does not replace it', mJs("    if (about) settle(function (x) { return x.about === about && x.key !== key; });\n", '')],
+    ['the app closing a sheet settles nothing', mJs("    if (rec.isSheet && how === 'app') settle(function (x) { return x.sheet === rec && x.turn < rec.turn; });\n", '')],
+    ['the saving press\'s own warning goes with the sheet', mJs('return x.sheet === rec && x.turn < rec.turn;', 'return x.sheet === rec && x.turn <= rec.turn;')],
+    ['a note about nothing is taken as the sheet\'s', mJs("var own = opts.about === undefined && kind !== 'ok' &&", "var own = kind !== 'ok' &&")],
+    ['a person\'s own close settles the sheet', mJs("if (rec.isSheet && how === 'app') settle(", 'if (rec.isSheet) settle(')],
+    ['presses are not counted', mJs("    rec.panel.addEventListener('pointerdown', turn, true);\n", '')],
   ]);
 }, { browser: true });
 

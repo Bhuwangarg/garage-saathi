@@ -438,7 +438,8 @@
         // Not added to `done`: the store stays dirty so the next load retries it.
       }
     }
-    if (done.size) db().clearDirty(done);
+    // Only what was not marked again while it was being read (v2/db.js, _dirtyGen).
+    if (done.size) db().clearDirty(done, dirty);
     return s.cache;
   }
 

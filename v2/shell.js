@@ -341,6 +341,16 @@
     return true;
   }
 
+  /* Round 5 (audit D4): draw ONE part of the screen again -- the list under a search box -- and leave the rest as it
+   * is, the box with the cursor in it above all. The screen still only builds a string; the frame puts it in, as it
+   * does for the whole body. False when the part is not on the screen (the caller then redraws as before). */
+  function into(selector, html) {
+    const el = screenEl();
+    const host = el && typeof el.querySelector === 'function' ? el.querySelector(selector) : null;
+    if (!host) return false;
+    return put(host, html);
+  }
+
   /* ---------- the six exports -------------------------------------------- */
 
   function title(name) {
@@ -644,7 +654,8 @@
     const V = root.V2;
     if (!V || typeof V.toast !== 'function') return null;
     /* 'warn', not 'ok': a toast's kind is its heading, and the heading of 'ok' is the word for done. Its own time. */
-    waitToast = V.toast(say(id), { kind: 'warn' }) || null;
+    // About nothing on the screen (about: null): no sheet's save and no other note sends it away (ui/overlay.js).
+    waitToast = V.toast(say(id), { kind: 'warn', about: null }) || null;
     return waitToast;
   }
   function updatedWhileOpen() {
@@ -652,7 +663,7 @@
     if (!V || typeof V.toast !== 'function') return null;
     outAtOnce(waitToast);
     waitToast = null;
-    openToast = V.toast(say('shUpdatedOpen'), { kind: 'warn', ms: 0 }) || null;
+    openToast = V.toast(say('shUpdatedOpen'), { kind: 'warn', ms: 0, about: null }) || null;
     return openToast;
   }
 
@@ -662,7 +673,7 @@
     const V = root.V2;
     if (!V || typeof V.toast !== 'function' || !(Number(n) > 0)) return false;
     const why = (reasons && reasons.length) ? String(reasons[0]) : '';
-    refusalToast = V.toast(String(say('shRefusedNow')).replace('{0}', why), { kind: 'warn' }) || null;
+    refusalToast = V.toast(String(say('shRefusedNow')).replace('{0}', why), { kind: 'warn', about: null }) || null;
     return true;
   }
   /* The phone would not keep the list of photos waiting to be sent (v2/sync.js savePhotoQ). Said once per page by
@@ -670,7 +681,7 @@
   function photosFull() {
     const V = root.V2;
     if (!V || typeof V.toast !== 'function') return false;
-    V.toast(say('shPhotosFull'), { kind: 'warn' });
+    V.toast(say('shPhotosFull'), { kind: 'warn', about: null });   // about the phone, not a sheet (round 5, ui/overlay.js)
     return true;
   }
   /* A sign-out, or a session that ended: what was said to the person who was here is not left up for the next one.
@@ -783,6 +794,7 @@
     lastSig = null;
     drawnSync = null;
     title(null);
+    drawnNow();                      // round 5: the sign-in screen opens at its top, not at the last screen's scroll
     return true;
   }
 
@@ -917,6 +929,7 @@
       body(bodyHtml);
       pad();
       if (allowed) enter(id);
+      drawnNow();
       return true;
     }
     lastSig = sig;
@@ -938,7 +951,15 @@
      * `attention.js:1116` states and `duty.js` was the one screen breaking). */
     if (allowed) enter(id);
     listen();
+    drawnNow();
     return true;
+  }
+
+  /* Round 5 (audit D7): a screen reached by a step opens at its top, one reached by Back where it was left; the
+   * trail (v2/history.js) knows which, and is told each time a screen has been drawn. */
+  function drawnNow() {
+    const h = root.GsHistory;
+    if (h && typeof h.drawn === 'function') { try { h.drawn(); } catch (e) { /* the scroll stays where it is */ } }
   }
 
   /* ---------- the screen lifecycle --------------------------------------- */
@@ -1037,7 +1058,11 @@
     if (t.closest('[data-back]')) {
       if (ev.preventDefault) ev.preventDefault();
       const r = router();
-      if (r && r.back) r.back();
+      /* Round 5 (audit D7): the arrow is the browser's Back -- where the person came from, Today, Jobs or a bus --
+       * and only with nothing of this sign-in behind it the declared parent (v2/history.js up()). */
+      const h = root.GsHistory;
+      if (h && typeof h.up === 'function') h.up(function () { return !!(r && r.back && r.back()); });
+      else if (r && r.back) r.back();
       return;
     }
     if (t.closest('[data-off]')) {
@@ -1092,6 +1117,10 @@
 
   const api = {
     mount: mount,
+    /* Round 5 (audit D4): what `mount` hands a screen's render, so a screen can draw again ONLY the list under a
+     * search box from the same model -- the box that has the cursor is never redrawn. */
+    model: model,
+    into: into,
     head: head,
     body: body,
     offline: offline,

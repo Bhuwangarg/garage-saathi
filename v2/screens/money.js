@@ -208,6 +208,7 @@
     moTripClosed: { en: 'Closed {time}', hi: '' },
 
     moChooseBus: { en: 'Choose the bus', hi: '' },
+    moFind: { en: 'Type to find', hi: 'खोजने के लिए लिखिए' },              // round 5, order item 2
     moDriver: { en: 'Driver', hi: '' },
     moNoSeat: { en: 'Nobody on the seat', hi: '' },
     moDate: { en: 'Date', hi: '' },
@@ -1365,25 +1366,31 @@
    *    carries allows exactly ONE. So each driver's option names the bus they
    *    are on, which makes the right one one read away, and nothing is
    *    pre-selected that the person did not choose. */
+  /* ROUND 5 (order item 2): the bus (about 100) and the driver (every crew record, 110 to 165) are the
+   * type-to-search picker. Both open with nothing chosen -- no driver chosen is "nobody on the seat", as the
+   * drop-down's first option said -- and each driver still says the bus they are on, one read away. */
+  var PICK_FIELD = { moBus: 'busId', moDriver: 'driverId', moTrip: 'tripId' };
+  function picker(name, label, items, value) {
+    var P = root.Picker;
+    if (!P || typeof P.source !== 'function' || typeof P.html !== 'function') return '';
+    P.source(name, items);
+    return '<div class="num"><span class="num-l">' + esc(label) + '</span>' + P.html({ name: name, label: say('moFind'), value: value || '' }) + '</div>';
+  }
   function allowanceSheet(buses, drivers, today, regOf) {
-    var b = '<option value="" disabled selected>' + esc(say('moChooseBus')) + '</option>', i;
+    var bi = [], di = [], i;
     for (i = 0; i < (buses || []).length; i++) {
       if (!live(buses[i])) continue;
-      b += '<option value="' + esc(buses[i].id) + '">' + esc(buses[i].regNo || buses[i].id) + '</option>';
+      bi.push({ id: String(buses[i].id), label: String(buses[i].regNo || buses[i].id), find: String(buses[i].id) });
     }
-    var d = '<option value="">' + esc(say('moNoSeat')) + '</option>';
     for (i = 0; i < (drivers || []).length; i++) {
       var dr = drivers[i];
       if (!live(dr)) continue;
       var seat = dr.busId == null ? '' : (regOf ? regOf(dr.busId) : String(dr.busId));
-      d += '<option value="' + esc(dr.id) + '" data-bus="' + esc(dr.busId == null ? '' : dr.busId) + '">'
-        + esc(dr.name || dr.id) + (seat ? esc(' · ' + seat) : '') + '</option>';
+      di.push({ id: String(dr.id), label: String(dr.name || dr.id), sub: seat, find: seat });
     }
     return '<form class="mo-sheet" data-sheet="allowance">'
-      + '<label class="num"><span class="num-l">' + esc(say('moChooseBus')) + '</span>'
-      + '<select class="select" data-field="busId">' + b + '</select></label>'
-      + '<label class="num"><span class="num-l">' + esc(say('moDriver')) + '</span>'
-      + '<select class="select" data-field="driverId">' + d + '</select></label>'
+      + picker('moBus', say('moChooseBus'), bi)
+      + picker('moDriver', say('moDriver'), di)
       + '<label class="num"><span class="num-l">' + esc(say('moDate')) + '</span>'
       + '<input class="field" type="date" data-field="date" value="' + esc(today) + '"></label>'
       + '<label class="num"><span class="num-l">' + esc(say('moAllowance')) + '</span>'
@@ -1452,15 +1459,13 @@
       return '<form class="mo-sheet" data-sheet="expenses">'
         + '<p class="mo-note">' + esc(say('moNoOpenTrip')) + '</p></form>';
     }
-    var sel = '<option value="" disabled' + (chosen ? '' : ' selected') + '>'
-      + esc(say('moChooseTrip')) + '</option>';
+    // Round 5 (order item 2): every open trip, one a running bus, so as many as the buses: the picker.
+    var ti = [];
     for (i = 0; i < open.length; i++) {
-      sel += '<option value="' + esc(open[i].id) + '"' + (chosen === open[i].id ? ' selected' : '') + '>'
-        + esc(regOf(open[i].busId)) + ' ' + esc(hhmm(open[i].startedAt)) + '</option>';
+      ti.push({ id: String(open[i].id), label: regOf(open[i].busId), sub: hhmm(open[i].startedAt), find: String(open[i].busId) });
     }
     return '<form class="mo-sheet" data-sheet="expenses">'
-      + '<label class="num"><span class="num-l">' + esc(say('moChooseTrip')) + '</span>'
-      + '<select class="select" data-field="tripId">' + sel + '</select></label>'
+      + picker('moTrip', say('moChooseTrip'), ti, chosen || '')
       + '<div class="mo-exps">' + expenseRow(0) + '</div>'
       + '<button type="button" class="btn btn-quiet" data-act="moAddExpense">'
       + draw('add', 20) + ' ' + esc(say('moAddAnother')) + '</button>'
@@ -1636,6 +1641,12 @@
   function valsOf(form) {
     var nodes = form.querySelectorAll('[data-field]'), out = {}, i;
     for (i = 0; i < nodes.length; i++) out[nodes[i].getAttribute('data-field')] = nodes[i].value;
+    // A picker is a field too: its chosen id under the field the drop-down it replaced had (round 5).
+    var pk = form.querySelectorAll('[data-picker]'), P = root.Picker;
+    for (i = 0; i < pk.length; i++) {
+      var f = PICK_FIELD[pk[i].getAttribute('data-picker')];
+      if (f) out[f] = P ? P.value(pk[i]) : String(pk[i].getAttribute('data-value') || '');
+    }
     return out;
   }
 

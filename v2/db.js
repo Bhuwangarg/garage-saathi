@@ -257,7 +257,14 @@ function tx(store, mode = 'readonly', gen) {
  * remember to declare what it touched -- the sync engine's putRaw() included, which
  * is where most writes actually come from. */
 const _dirtyStores = new Set();
-const _markDirty = (store) => { _dirtyStores.add(store); };
+/* ROUND 5, MEASURED: one sign-in in three left the screens' copy holding 1,946 of a device's 2,401 parts, with
+ * nothing marked to read again, so the Store catalogue could not find the other 455 (evidence/round5/WORKLOG.md). A
+ * pull page wrote parts while load() was reading them: the read saw the rows from before the write, then cleared the
+ * mark the write had set, and nothing ever read the store again. So every mark is counted, load() clears a store's
+ * mark only if it was not marked again since the snapshot it read under, and a write marks once more when it has
+ * landed -- the first mark is set before the write, and a read that began in between sees the rows from before it. */
+const _dirtyGen = new Map();
+const _markDirty = (store) => { _dirtyStores.add(store); _dirtyGen.set(store, (_dirtyGen.get(store) || 0) + 1); };
 
 /* What a pending change is measured against -- for the residual stores only.
  *
@@ -312,8 +319,13 @@ const DB = {
   // A copy, deliberately NOT cleared here: a write that lands while load() is
   // awaiting its reads must stay dirty, or that write is the one that goes missing.
   // load() clears exactly the names it finished reading.
-  dirtySnapshot() { return new Set(_dirtyStores); },
-  clearDirty(names) { (names || new Set(_dirtyStores)).forEach((n) => _dirtyStores.delete(n)); },
+  dirtySnapshot() { const s = new Set(_dirtyStores); s.gen = new Map(_dirtyGen); return s; },
+  clearDirty(names, snap) {
+    (names || new Set(_dirtyStores)).forEach((n) => {
+      if (snap && snap.gen && (_dirtyGen.get(n) || 0) !== (snap.gen.get(n) || 0)) return;   // marked again since
+      _dirtyStores.delete(n);
+    });
+  },
   markDirty: _markDirty,
   async all(store) {
     const os = await tx(store);
@@ -513,7 +525,7 @@ const DB = {
       await new Promise((res, rej) => {
         let i = 0;
         const next = () => { if (i >= arr.length) return; const o = arr[i]; o.updatedAt = stamp ? now : (o.updatedAt || 1); const r = os.put(o); r.onsuccess = () => { i++; next(); }; r.onerror = () => rej(r.error); };
-        os.transaction.oncomplete = () => res();
+        os.transaction.oncomplete = () => { _markDirty(store); res(); };   // landed: see _dirtyGen
         os.transaction.onerror = () => rej(os.transaction.error);
         next();
       });
@@ -576,7 +588,7 @@ const DB = {
     _markDirty(store);
     const os = await tx(store, 'readwrite', gen);
     await new Promise((res, rej) => {
-      os.transaction.oncomplete = () => res();
+      os.transaction.oncomplete = () => { _markDirty(store); res(); };   // landed: see _dirtyGen
       os.transaction.onerror = () => rej(os.transaction.error);
       os.transaction.onabort = () => rej(os.transaction.error || new Error('bulkPutRaw aborted'));
       // One bad row aborts the whole transaction, which is why the caller falls
@@ -592,7 +604,7 @@ const DB = {
     const os = await tx(store, 'readwrite', gen);
     return new Promise((res, rej) => {
       const r = os.put(obj);
-      r.onsuccess = () => res(obj);
+      r.onsuccess = () => { _markDirty(store); res(obj); };   // landed: see _dirtyGen
       r.onerror = () => rej(r.error);
     });
   },
@@ -717,7 +729,7 @@ const DB = {
     const os = await tx(store, 'readwrite');
     return new Promise((res, rej) => {
       const r = os.delete(id);
-      r.onsuccess = () => res(true);
+      r.onsuccess = () => { _markDirty(store); res(true); };   // landed: see _dirtyGen
       r.onerror = () => rej(r.error);
     });
   },

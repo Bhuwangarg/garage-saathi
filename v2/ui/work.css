@@ -444,3 +444,14 @@
     border-bottom: 1px solid var(--line);
   }
 }
+
+/* ---------- round 5: the Jobs search and the rest of a long list (order item 1) ---------- */
+[data-v2] .jb-find {
+  display: block;
+  margin: var(--s3) 0;
+}
+
+[data-v2] .jb-more {
+  width: 100%;
+  margin-top: var(--s3);
+}

@@ -93,6 +93,11 @@ PORT_VARS = {
     # app reading it, in a real browser (v2_browser_kit.js reads <PREFIX>_PORT).
     "test_v2_phone_photos_browser.js": "V2PHOTO_PORT",
     "test_v2_fit_browser.js": "V2FIT_PORT",
+    # Round 5: the owner's three sentences, each in a real browser against the real server -- "I type in a search box
+    # and it finds", "I save and I can see that it saved", "I press Back and it goes back".
+    "test_v2_find_browser.js": "V2FIND_PORT",
+    "test_v2_save_browser.js": "V2SAVE_PORT",
+    "test_v2_back_browser.js": "V2BACK_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
@@ -100,7 +105,9 @@ PORT_VARS = {
 # from the same pre-push hook. GS_TEST_PORT_BASE overrides it, which is how the
 # delivery of these variables is verified -- set it to 1 and every suite in
 # PORT_VARS must fail to bind.
-PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * 16))   # 12 suites take one now
+# Sixteen to a block (round 5): fifteen suites take a port now (round 3's return added two, round 5 three), and with
+# eight to a block two runs a few pids apart shared ports. 9200 + 149 * 16 + 15 is still under 11,600.
+PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * 16))
 
 
 def port_env(name):

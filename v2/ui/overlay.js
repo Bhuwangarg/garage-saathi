@@ -109,7 +109,11 @@
     cancel: { en: 'Cancel' },
     toastOk: { en: 'Done' },
     toastWarn: { en: 'Warning' },
-    toastBad: { en: 'Error' }
+    toastBad: { en: 'Error' },
+    // Round 5 (audit D6): the one question before a sheet with something entered in it is closed.
+    ovAskClose: { en: 'Close without saving? What you entered here will be lost.' },
+    ovKeepEntering: { en: 'Keep entering' },
+    ovCloseIt: { en: 'Close it' }
   };
   var registered = false;
 
@@ -277,10 +281,12 @@
     rec.dlg.setAttribute('data-mounted', '');           // ...then change it, so it transitions
   }
 
-  // Start the exit; the dialog is removed when it has played.
-  function dismiss(rec) {
+  // Start the exit; the dialog is removed when it has played. `how` says what closed a sheet (the trail needs it).
+  function dismiss(rec, how) {
     if (rec.closing || rec.done) return;
     rec.closing = true;
+    if (how && !rec.how) rec.how = how;
+    if (rec.isSheet && how === 'app') settle(function (x) { return x.sheet === rec && x.turn < rec.turn; });
     rec.dlg.removeAttribute('data-mounted');
     var ms = Math.max(transitionMs(rec.panel), transitionMs(rec.scrim));
     if (ms <= 0) { finish(rec); return; }
@@ -300,6 +306,57 @@
     if (rec.dlg.parentNode) rec.dlg.parentNode.removeChild(rec.dlg);
     if (rec.restore !== false) restoreFocus(rec.opener);
     if (typeof rec.after === 'function') rec.after();
+    if (rec.isSheet) tell(rec.replaced ? 'replace' : 'close', rec.how || 'app');
+  }
+
+  /* ---------- a sheet that holds something entered (round 5, audit D6) ----------
+   *
+   * Esc, a press on the dimmed page, the sheet's own Close and the browser's Back ask before a sheet with something
+   * entered in it is closed (docs/v2/plan/round5-back-and-sheets-ui.md section 3). "Entered" is measured against the
+   * sheet as it was when the person first touched it -- the first pointerdown, keydown or input inside it -- so what
+   * the app wrote into it before that (a reading carried over, a part already chosen) is the sheet as opened, and a
+   * sheet nobody touched asks nothing. A search box is not something entered (round 2b's rule): type=search, the
+   * picker's own box included, is not counted. V2.closeSheet() -- a screen closing its sheet after a save or its own
+   * action -- never asks. */
+  var SKIP_TYPES = /^(search|hidden|button|submit|reset|file|image)$/;
+  function sheetPrint(dlg) {
+    var out = [], els = dlg.querySelectorAll('input, textarea, select'), i, e, t, pk;
+    for (i = 0; i < els.length; i++) {
+      e = els[i]; t = String(e.type || '').toLowerCase();
+      if (SKIP_TYPES.test(t) || e.hasAttribute('data-pk-q')) continue;
+      out.push(t === 'checkbox' || t === 'radio' ? (e.checked ? '1' : '0') : String(e.value == null ? '' : e.value));
+    }
+    pk = dlg.querySelectorAll('[data-picker]');
+    for (i = 0; i < pk.length; i++) out.push('pk:' + (pk[i].getAttribute('data-value') || ''));
+    out.push('ph:' + dlg.querySelectorAll('.photos .photo').length);
+    return out.join('\u0001');
+  }
+  function sheetHolds() {
+    var rec = sheet;
+    return !!(rec && !rec.closing && !rec.done && rec.snap != null && sheetPrint(rec.dlg) !== rec.snap);
+  }
+  function askCloseSheet(how) {
+    var rec = sheet;
+    if (!rec || rec.closing || rec.done) return Promise.resolve(true);
+    if (rec.asking) return rec.asking;
+    if (!sheetHolds()) { dismiss(rec, how); return Promise.resolve(true); }
+    rec.asking = confirmDialog(w('ovAskClose'), { yes: w('ovCloseIt'), no: w('ovKeepEntering'), danger: true }).then(function (yes) {
+      rec.asking = null;
+      if (yes && !rec.done) { dismiss(rec, how); return true; }
+      return false;
+    });
+    return rec.asking;
+  }
+  function sheetOpen() { return !!(sheet && !sheet.done); }
+  function questionOpen() { var top = modals[modals.length - 1]; return !!(top && top.isQuestion && !top.done); }
+  function answerNo() { var top = modals[modals.length - 1]; if (top && top.isQuestion) top.onCancel(); }
+
+  /* Who wants to know when a sheet opens and closes: the trail (v2/history.js). */
+  var sheetHear = [];
+  function onSheet(fn) { if (typeof fn === 'function' && sheetHear.indexOf(fn) < 0) sheetHear.push(fn); }
+  function tell(kind, how) {
+    var i;
+    for (i = 0; i < sheetHear.length; i++) { try { sheetHear[i](kind, how); } catch (e) { /* a listener's own trouble */ } }
   }
 
   /* ---------- the sheet ---------- */
@@ -308,23 +365,35 @@
     opts = opts || {};
     var active = doc().activeElement;
     var opener = sheet && sheet.dlg.contains(active) ? sheet.opener : active;   // a sheet opened from a sheet goes back to the page
-    if (sheet) { sheet.restore = false; finish(sheet); }
+    if (sheet) { sheet.restore = false; sheet.replaced = true; finish(sheet); }
     var id = 'ov-t' + (++seq);
     var dlg = build('ov-sheet', opener,
       '<div class="ov-panel"><div class="ov-head"><h2 class="ov-title" id="' + id + '">' + esc(title == null ? '' : title) + '</h2>'
       + '<button type="button" class="btn btn-quiet ov-close">' + esc(w('close')) + '</button></div>'
       + '<div class="ov-body">' + (html == null ? '' : String(html)) + '</div></div>');
     dlg.setAttribute('aria-labelledby', id);
-    var rec = { dlg: dlg, panel: dlg.querySelector('.ov-panel'), scrim: dlg.querySelector('.ov-scrim'), opener: opener, after: opts.onClose };
-    rec.onCancel = function () { dismiss(rec); };
-    dlg.querySelector('.ov-close').addEventListener('click', function () { dismiss(rec); });
+    var rec = { dlg: dlg, panel: dlg.querySelector('.ov-panel'), scrim: dlg.querySelector('.ov-scrim'), opener: opener, after: opts.onClose, isSheet: true };
+    // Esc, a press on the dimmed page and the Close button ask first when something is entered (askCloseSheet).
+    rec.onCancel = function () { askCloseSheet('esc'); };
+    dlg.querySelector('.ov-close').addEventListener('click', function () { askCloseSheet('close'); });
+    // The sheet as the person first touched it: what "entered" is measured against.
+    var first = function () { if (rec.snap == null) rec.snap = sheetPrint(dlg); };
+    rec.panel.addEventListener('pointerdown', first, true);
+    rec.panel.addEventListener('keydown', first, true);
+    rec.panel.addEventListener('input', first, true);
+    // Each press or key in it is a turn; a note raised in the sheet knows its turn (toast, "about").
+    rec.turn = 0;
+    var turn = function () { rec.turn++; };
+    rec.panel.addEventListener('pointerdown', turn, true);
+    rec.panel.addEventListener('keydown', turn, true);
     sheet = rec;
     mountModal(rec);
+    tell('open', null);
     return dlg;
   }
 
   function closeSheet() {
-    if (sheet) dismiss(sheet);
+    if (sheet) dismiss(sheet, 'app');
   }
 
   /* ---------- the confirmation ---------- */
@@ -345,7 +414,7 @@
       dlg.setAttribute('role', 'alertdialog');
       dlg.setAttribute('aria-labelledby', hasTitle ? tid : qid);
       dlg.setAttribute('aria-describedby', qid);
-      var rec = { dlg: dlg, panel: dlg.querySelector('.ov-panel'), scrim: dlg.querySelector('.ov-scrim'), opener: opener };
+      var rec = { dlg: dlg, panel: dlg.querySelector('.ov-panel'), scrim: dlg.querySelector('.ov-scrim'), opener: opener, isQuestion: true };
       // Only a click on the Confirm button is a yes. Every other way the dialog can end is a no.
       function decide(answer) { if (decided) return; decided = true; resolve(answer === true); }
       rec.onCancel = function () { decide(false); dismiss(rec); };
@@ -420,6 +489,19 @@
     if (t.ms > 0) t.timer = window.setTimeout(function () { leave(t); }, t.ms);
   }
 
+  /* A NOTE THAT IS NO LONGER TRUE GOES WHEN ITS OPPOSITE IS SAID (round 5's order, item 3). Two ways, one rule:
+   * - a note that says what it is about (opts.about, a string) replaces any other note about the same thing: the
+   *   card's "Not closed yet. Still needed: ..." goes when "Card closed. Waiting for sign-off." is said;
+   * - a warning raised in a sheet is about that sheet: when the app closes the sheet (its save went through), the
+   *   sheet's warnings from before the press that saved it go ("Choose a role", "Not saved: try again"), and what that
+   *   press said itself stays ("Saved" and "Not sent yet" are both true then). A person closing the sheet keeps them:
+   *   nothing was settled.
+   * opts.about === null: about nothing (the frame's own notes: an update, a refusal), never sent away by either. */
+  function settle(pred) {
+    var all = toasts.slice(), i;
+    for (i = 0; i < all.length; i++) if (!all[i].leaving && !all[i].gone && pred(all[i])) leave(all[i]);
+  }
+
   function liveCount() {
     var n = 0, i;
     for (i = 0; i < toasts.length; i++) if (!toasts[i].leaving && !toasts[i].gone) n++;
@@ -432,11 +514,16 @@
     var message = text == null ? '' : String(text);
     var ms = typeof opts.ms === 'number' && isFinite(opts.ms) && opts.ms >= 0 ? opts.ms : k.ms;
     var key = kind + '|' + message;
+    var about = typeof opts.about === 'string' && opts.about !== '' ? opts.about : null;
+    var own = opts.about === undefined && kind !== 'ok' && sheet && !sheet.closing && !sheet.done ? sheet : null;
 
     purge();
+    if (about) settle(function (x) { return x.about === about && x.key !== key; });
     var t = findToast(key);
     if (t) {                                            // the same message again: the same toast, kept longer
       t.ms = ms;
+      if (about) t.about = about;
+      if (own) { t.sheet = own; t.turn = own.turn; }
       if (t.leaving) {                                  // halfway through leaving: reverse from where it is
         t.leaving = false;
         window.clearTimeout(t.removeTimer);
@@ -458,7 +545,7 @@
       + '<span class="ov-toast-text">' + esc(message) + '</span></div>'
       + '<button type="button" class="btn btn-quiet ov-toast-close">' + esc(w('close')) + '</button>';
     el.setAttribute('open', '');                        // not show(): that runs the focusing steps and would take focus
-    t = { key: key, el: el, ms: ms, leaving: false, gone: false };
+    t = { key: key, el: el, ms: ms, leaving: false, gone: false, about: about, sheet: own, turn: own ? own.turn : 0 };
     toasts.push(t);
     el.querySelector('.ov-toast-close').addEventListener('click', function () { leave(t); });
     ensureLane().appendChild(el);
@@ -470,5 +557,8 @@
 
   register();
 
-  window.V2 = { openSheet: openSheet, closeSheet: closeSheet, confirmDialog: confirmDialog, toast: toast };
+  window.V2 = { openSheet: openSheet, closeSheet: closeSheet, confirmDialog: confirmDialog, toast: toast,
+    // Round 5: the question before a sheet with something entered is closed, and what the trail listens to.
+    sheetHolds: sheetHolds, askCloseSheet: askCloseSheet, sheetOpen: sheetOpen, questionOpen: questionOpen, answerNo: answerNo,
+    onSheet: onSheet };
 })(window);

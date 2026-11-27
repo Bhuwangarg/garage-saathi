@@ -55,6 +55,15 @@
     jbBadgeNotStarted: { en: 'Not started', hi: '' },
     jbBadgeStarted: { en: 'Started', hi: '' },
     jbCapLine: { en: '{shown} of {total} shown, oldest first. Use a filter to narrow this.', hi: '' },
+    // Round 5 (audit D4, order item 1): a search over every card of the tab, Completed newest first, and the rest.
+    jbCapLineNewest: { en: '{shown} of {total} shown, newest first.', hi: '{total} में से {shown} दिख रहे, सबसे नए पहले।' },
+    jbSearch: { en: 'Find a bus, a name or a word', hi: 'बस, नाम या कोई शब्द खोजें…' },
+    jbMore: { en: 'Show {n} more', hi: '{n} और दिखाएँ' },
+    jbNoMatch: { en: 'Nothing matched {q}', hi: '{q} से कुछ नहीं मिला' },
+    // Round 5 (order item 2): the bus on a new card is the type-to-search picker, and Save says what is missing.
+    jbFindBus: { en: 'Type the bus number', hi: 'बस नंबर लिखिए' },
+    jbNeedBus: { en: 'Choose the bus first.', hi: 'पहले बस चुनिए।' },
+    jbNeedFault: { en: 'Write what is wrong with it.', hi: 'क्या खराबी है, लिखिए।' },
     jbNoConn: { en: 'No connection since {time}', hi: '' },
     /* AND THE SAME SENTENCE WITH NO TIME IN IT, because a phone that has never
      * sent anything has no "since". REV-FLOW F6 was `lastSyncAt` seeded to 0
@@ -229,6 +238,31 @@
     return x - y || String(a.id).localeCompare(String(b.id));
   }
 
+  /* COMPLETED IS NEWEST FIRST (order item 1). Every tab sorted by enterAt, oldest first: right for a card standing
+   * in the yard (the bus standing longest comes first) and wrong for a closed one, where the card closed a minute ago
+   * was the last row and, past 200, not drawn at all. A closed card is ordered by when it closed (signed off, else
+   * closed, else the work done), newest first; one with no such time goes last. */
+  function closedAt(c) { return c.verifiedAt || c.closedAt || c.completeAt || c.outAt || null; }
+  function byClosedNewest(a, b) {
+    var x = closedAt(a), y = closedAt(b);
+    if (x == null && y == null) return byEnter(a, b);
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return y - x || String(a.id).localeCompare(String(b.id));
+  }
+
+  /* THE SEARCH, over every card of the tab and not only the rows drawn: the bus, the fault, each mechanic on it and
+   * what they are doing, the place it is away in and its vendor. Case ignored, anywhere in it (the catalogue's rule). */
+  var query = '';
+  var limit = YARD_CAP;              // how many rows the list draws: 200, and 200 more per "Show more"
+  function setQuery(q) { query = q == null ? '' : String(q); limit = YARD_CAP; return query; }
+  function cardText(c, users, buses) {
+    var crew = jc() ? jc().crew(c) : [];
+    var parts = [regOf(buses, c.busId), c.problem, c.outsideCity, c.externalVendor, c.id];
+    for (var i = 0; i < crew.length; i++) parts.push(nameOf(users, crew[i].userId), crew[i].task);
+    return parts.join(' ').toLowerCase();
+  }
+
   function out() { return root.Outside || null; }
 
   /* The days a bus has been away, whole, from the ONE rule (Outside.awayDays: the same fields v1's
@@ -305,11 +339,16 @@
     for (i = 0; i < mine.length; i++) if (matches(mine[i], 'open')) open++;
 
     var picked = [];
-    for (i = 0; i < mine.length; i++) if (matches(mine[i], which)) picked.push(mine[i]);
-    picked.sort(byEnter);
+    var q = query.toLowerCase().replace(/^\s+|\s+$/g, '');
+    for (i = 0; i < mine.length; i++) {
+      if (!matches(mine[i], which)) continue;
+      if (q && cardText(mine[i], users, buses).indexOf(q) < 0) continue;
+      picked.push(mine[i]);
+    }
+    picked.sort(which === 'done' ? byClosedNewest : byEnter);
 
     var total = picked.length;
-    var shown = picked.slice(0, YARD_CAP);
+    var shown = picked.slice(0, limit);
     var out = [];
     for (i = 0; i < shown.length; i++) out.push(viewRow(shown[i], m, users, buses, now));
 
@@ -318,7 +357,8 @@
       density: (m && m.density) || 'yard',
       offline: !!(m && m.offline), stale: !!(m && m.stale),
       at: lastSyncAt(),
-      rows: out, total: total, open: open, capped: total > YARD_CAP,
+      rows: out, total: total, open: open, capped: total > shown.length, more: Math.min(YARD_CAP, total - shown.length),
+      query: query, newest: which === 'done',
       hasAny: mine.length > 0,
       workload: which === 'workload' ? workload(mine, users) : [],
       // The Mechanic workload tab is ABSENT for a mechanic — not empty, not
@@ -463,6 +503,9 @@
 
   function empty(v) {
     if (typeof root.emptyState !== 'function') return '';
+    if (v.query && String(v.query).replace(/\s+/g, '') !== '' && v.filter !== 'workload' && v.hasAny) {
+      return root.emptyState(say('jbNoMatch', { q: '"' + String(v.query).replace(/^\s+|\s+$/g, '') + '"' }), { icon: 'search' });
+    }
     if (v.filter === 'workload') {
       return root.emptyState(say('jbEmptyWorkload'), { icon: 'person', hint: say('jbEmptyWorkloadHint') });
     }
@@ -488,7 +531,11 @@
     // At yard the row is two lines on purpose, so over the cap the list says so.
     // At desk it is one line and the cap line is not drawn.
     if (v.capped && v.density !== 'desk') {
-      out += '<p class="jb-cap">' + esc(say('jbCapLine', { shown: v.rows.length, total: v.total })) + '</p>';
+      out += '<p class="jb-cap">' + esc(say(v.newest ? 'jbCapLineNewest' : 'jbCapLine', { shown: v.rows.length, total: v.total })) + '</p>';
+    }
+    // EVERY CARD CAN BE REACHED (order item 1): past the cap, at yard and at desk alike, the next 200 are a press away.
+    if (v.capped && v.more > 0) {
+      out += '<button type="button" class="btn jb-more" data-act="jobsMore">' + esc(say('jbMore', { n: v.more })) + '</button>';
     }
     return out;
   }
@@ -503,8 +550,27 @@
       ? '<button type="button" class="btn btn-primary jb-new" data-act="jobNew">'
         + draw('add', 20) + ' ' + esc(say('jbNewCard')) + '</button>'
       : '';
-    return '<div class="jb">' + fresh(v) + add + tabs(v)
-      + '<div class="jb-list">' + body(v) + '</div></div>';
+    var find = v.filter === 'workload' ? ''
+      : '<label class="field jb-find"><span class="sr-only">' + esc(say('jbSearch')) + '</span>'
+        + '<input type="search" autocomplete="off" data-jb-find value="' + esc(v.query) + '" placeholder="'
+        + esc(say('jbSearch')) + '"></label>';
+    return '<div class="jb">' + fresh(v) + add + tabs(v) + find
+      + '<div class="jb-list" data-jb-list>' + body(v) + '</div></div>';
+  }
+
+  /* A letter in the search, or "Show more": the list under the box is drawn again, from the model the screen is
+   * drawn with, and the box is not (audit D4: the box that has the cursor is never rebuilt). */
+  function repaintList() {
+    var Sh = root.Shell;
+    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function' || !Sh.into('[data-jb-list]', body(model(Sh.model(ID, null))))) {
+      if (Sh && typeof Sh.mount === 'function') Sh.mount(ID, null);
+    }
+  }
+  function onInput(ev) {
+    var t = ev && ev.target;
+    if (!t || typeof t.getAttribute !== 'function' || t.getAttribute('data-jb-find') === null) return;
+    setQuery(t.value);
+    repaintList();
   }
 
   /* The new-card sheet. The card is created on the FIRST screen, so an
@@ -515,11 +581,24 @@
    * The bus select's first option is a disabled prompt and nothing is
    * pre-selected; the odometer is never pre-filled with 0, because a default 0
    * on an odometer is a wrong reading nobody typed. */
-  function newSheet(buses, users) {
-    var b = '<option value="" disabled>' + esc(say('jbChooseBus')) + '</option>', i;
+  /* THE BUS IS THE TYPE-TO-SEARCH PICKER (audit D4, order item 2). It was a drop-down of every bus in the order the
+   * database holds them, and the first bus was chosen already: the disabled prompt carried no `selected`, so the
+   * browser chose the first bus there was (jobcard.js:1594 states that rule). The picker opens with nothing chosen,
+   * finds a bus by any part of its number, and is worked by keyboard alone (picker.js: Enter, ArrowDown). */
+  var BUS_PICK = 'jbBus';
+  function busItems(buses) {
+    var out = [], i, b;
     for (i = 0; i < (buses || []).length; i++) {
-      b += '<option value="' + esc(buses[i].id) + '">' + esc(buses[i].regNo || buses[i].id) + '</option>';
+      b = buses[i];
+      if (!b || b._deleted) continue;
+      out.push({ id: String(b.id), label: String(b.regNo || b.id), sub: [b.model, b.company].filter(Boolean).join(' · '), find: String(b.id) });
     }
+    return out;
+  }
+
+  function newSheet(buses, users) {
+    var P = root.Picker, i;
+    if (P && typeof P.source === 'function') P.source(BUS_PICK, busItems(buses));
     var c = '<option value="">' + esc(say('jbNobody')) + '</option>';
     for (i = 0; i < (users || []).length; i++) {
       if (users[i].role !== 'mechanic') continue;
@@ -527,12 +606,15 @@
     }
     var p = '';
     var prio = [['high', 'jbPrioHigh'], ['medium', 'jbPrioMedium'], ['low', 'jbPrioLow']];
+    // Medium is chosen, as create() already assumes: the first option, High, was chosen by default before (round 5).
     for (i = 0; i < prio.length; i++) {
-      p += '<option value="' + prio[i][0] + '">' + esc(say(prio[i][1])) + '</option>';
+      p += '<option value="' + prio[i][0] + '"' + (prio[i][0] === 'medium' ? ' selected' : '') + '>' + esc(say(prio[i][1])) + '</option>';
     }
+    var bus = P && typeof P.html === 'function'
+      ? '<div class="num"><span class="num-l">' + esc(say('jbChooseBus')) + '</span>' + P.html({ name: BUS_PICK, label: say('jbFindBus') }) + '</div>'
+      : '';
     return '<form class="jb-sheet" data-sheet="newjob">'
-      + '<label class="num"><span class="num-l">' + esc(say('jbChooseBus')) + '</span>'
-      + '<select class="select" data-field="busId">' + b + '</select></label>'
+      + bus
       + '<label class="num"><span class="num-l">' + esc(say('jbFault')) + '</span>'
       + '<textarea class="field" rows="3" data-field="problem"></textarea></label>'
       + '<label class="num"><span class="num-l">' + esc(say('jbPriority')) + '</span>'
@@ -592,6 +674,7 @@
     handler = onClick;
     if (root.document && typeof root.document.addEventListener === 'function') {
       root.document.addEventListener('click', handler);
+      root.document.addEventListener('input', onInput);
     }
     return handler;
   }
@@ -608,6 +691,7 @@
   function unmount() {
     if (handler && root.document && typeof root.document.removeEventListener === 'function') {
       root.document.removeEventListener('click', handler);
+      root.document.removeEventListener('input', onInput);
     }
     handler = null;
     return true;
@@ -628,6 +712,7 @@
       // must leave the screen, not walk back through filters.
       if (ev.preventDefault) ev.preventDefault();
       filter(tab.getAttribute('data-filter'));
+      limit = YARD_CAP;
       if (root.Shell && typeof root.Shell.mount === 'function') root.Shell.mount(ID, null);
       return;
     }
@@ -639,6 +724,7 @@
     }
     var el = t.closest('[data-act]');
     if (!el) return;
+    if (el.getAttribute('data-act') === 'jobsMore') { limit += YARD_CAP; return repaintList(); }
     if (el.getAttribute('data-act') === 'jobNew') return openNew();
     if (el.getAttribute('data-act') === 'jobNewSave') return saveNew(el);
     if (el.getAttribute('data-act') === 'jobsMechanic') {
@@ -654,6 +740,9 @@
     if (!v || typeof v.openSheet !== 'function') return;
     var cache = (s && s.cache) || {};
     v.openSheet(say('jbSheetTitle'), newSheet(cache.buses || [], cache.users || []));
+    // The bus is the first thing to enter: the cursor starts in its search box, so the sheet is worked by keyboard.
+    var d = root.document, box = d && d.querySelector ? d.querySelector('[data-sheet="newjob"] [data-picker="' + BUS_PICK + '"] [data-pk-q]') : null;
+    if (box && typeof box.focus === 'function') box.focus();
   }
 
   /* THE CREATE. A local write, and creating one offline is most of what this
@@ -694,12 +783,23 @@
     if (!form || !form.querySelectorAll) return null;
     var nodes = form.querySelectorAll('[data-field]'), out = {}, i;
     for (i = 0; i < nodes.length; i++) out[nodes[i].getAttribute('data-field')] = nodes[i].value;
+    var P = root.Picker, pk = form.querySelector('[data-picker="' + BUS_PICK + '"]');
+    out.busId = P && pk ? P.value(pk) : '';
     return out;
   }
 
   async function saveNew(el) {
     if (el.getAttribute('aria-disabled') === 'true') return;
     var vals = formVals();
+    // What is missing is said, and the cursor goes there (a Save that did nothing was the old behaviour).
+    var why = !vals || !vals.busId ? 'jbNeedBus' : (!String(vals.problem || '').trim() ? 'jbNeedFault' : '');
+    if (why) {
+      if (root.V2 && root.V2.toast) root.V2.toast(say(why), { kind: 'warn' });
+      var d = root.document, f = d && d.querySelector ? d.querySelector(why === 'jbNeedBus'
+        ? '[data-sheet="newjob"] [data-picker="' + BUS_PICK + '"] [data-pk-q]' : '[data-sheet="newjob"] [data-field="problem"]') : null;
+      if (f && typeof f.focus === 'function') f.focus();
+      return;
+    }
     var rec = create(vals, (root.S && root.S.user) || null);
     if (!rec || !root.DB) return;
     el.setAttribute('aria-disabled', 'true');
@@ -713,7 +813,7 @@
 
   register();
 
-  var api = { render: render, model: model, mount: mount, unmount: unmount, filter: filter,
+  var api = { render: render, model: model, mount: mount, unmount: unmount, filter: filter, setQuery: setQuery,
               newSheet: newSheet, create: create, idleWords: idleWords };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

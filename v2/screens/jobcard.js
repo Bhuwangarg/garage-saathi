@@ -182,6 +182,7 @@
 
 
     jcMoveBus: { en: 'Move to another bus', hi: '' },
+    jcFindBus: { en: 'Type the bus number', hi: 'बस नंबर लिखिए' },          // round 5, order item 2
     jcDeleteCard: { en: 'Delete this card', hi: '' },
     jcDeleteAsk: { en: 'Delete this job card? The parts already issued stay on the ledger.', hi: '' },
     jcDeleteYes: { en: 'Delete', hi: '' },
@@ -1688,15 +1689,19 @@
   /* Moving a verified card to another bus. The server only lets the owner do
    * it, and only on a verified card, so both halves are already in the
    * controls above; this is the picker and the confirmation naming both buses. */
+  /* THE OTHER BUS IS THE TYPE-TO-SEARCH PICKER (round 5, order item 2): it was a drop-down of about 99 buses whose
+   * first bus was chosen already (the disabled prompt had no `selected`). It opens with nothing chosen. */
+  var MOVE_PICK = 'jcMoveTo';
   function moveSheet(card, buses) {
-    var opts = '<option value="" disabled>' + esc(say('jcMoveBus')) + '</option>', i;
+    var P = root.Picker, items = [], i;
     for (i = 0; i < (buses || []).length; i++) {
-      if (buses[i].id === (card && card.busId)) continue;
-      opts += '<option value="' + esc(buses[i].id) + '">' + esc(buses[i].regNo || buses[i].id) + '</option>';
+      if (!buses[i] || buses[i]._deleted || buses[i].id === (card && card.busId)) continue;
+      items.push({ id: String(buses[i].id), label: String(buses[i].regNo || buses[i].id), find: String(buses[i].id) });
     }
+    if (P && typeof P.source === 'function') P.source(MOVE_PICK, items);
     return '<form class="jc-sheet" data-sheet="move" data-card="' + esc(card ? card.id : '') + '">'
-      + '<label class="num"><span class="num-l">' + esc(say('jcMoveBus')) + '</span>'
-      + '<select class="select" data-field="busId">' + opts + '</select></label>'
+      + '<div class="num"><span class="num-l">' + esc(say('jcMoveBus')) + '</span>'
+      + (P && typeof P.html === 'function' ? P.html({ name: MOVE_PICK, label: say('jcFindBus') }) : '') + '</div>'
       + btn({ act: 'jobMoveSave', cls: 'btn-primary jc-wide', label: say('jcSave') })
       + '</form>';
   }
@@ -2075,6 +2080,9 @@
    * with the card and the person has to see which two records change. */
   async function saveMove(el) {
     var v = vals('move');
+    var P = root.Picker, d = root.document;
+    var pk = d && d.querySelector ? d.querySelector('[data-sheet="move"] [data-picker="' + MOVE_PICK + '"]') : null;
+    if (v) v.busId = P && pk ? P.value(pk) : '';
     if (!v || !v._card || !v.busId) return;
     var c = await stored(v._card), me = who();
     if (!c || !me || !mayMove(me.role) || c.status !== 'verified') return;
@@ -2439,9 +2447,10 @@
     return c && c.id === ID && c.params ? c.params.id : null;
   }
   function who() { return (root.S && root.S.user) || null; }
-  function toast(text, kind) {
+  // `about`: what the note is about, so that a later note about the same thing replaces it (ui/overlay.js, round 5).
+  function toast(text, kind, about) {
     var v = V();
-    if (v && typeof v.toast === 'function') v.toast(text, { kind: kind });
+    if (v && typeof v.toast === 'function') v.toast(text, about === undefined ? { kind: kind } : { kind: kind, about: about });
   }
   function redraw() {
     if (root.Shell && typeof root.Shell.mount === 'function') root.Shell.mount(ID, { id: here() });
@@ -2516,7 +2525,7 @@
     var c = currentCard();
     if (!c) return;
     var n = stillNeeded(c);
-    toast(say('jcCloseNeeds', { before: n.before, after: n.after }), 'warn');
+    toast(say('jcCloseNeeds', { before: n.before, after: n.after }), 'warn', 'jc-close:' + c.id);
     toPhotos();
   }
 
@@ -2539,8 +2548,9 @@
     if ('textContent' in el) el.textContent = say('jcClosing');
     var c = await close(id, me);
     if (!c) { el.removeAttribute('aria-disabled'); if ('textContent' in el) el.textContent = label; return; }
-    // Said once, with what is still true: the card is closed and somebody else signs it off (round 3, item 7).
-    toast(say('jcClosedDone'), 'ok');
+    // Said once, with what is still true: the card is closed and somebody else signs it off (round 3, item 7). It
+    // replaces a "Not closed yet" still on screen: that is no longer true (round 5's order, item 3).
+    toast(say('jcClosedDone'), 'ok', 'jc-close:' + id);
     refresh();
   }
 
@@ -2555,7 +2565,11 @@
     c._deleted = true;
     c.updatedAt = Date.now();
     try { await db().put('jobcards', c); } catch (e) { return; }
-    if (root.Router && root.Router.go) root.Router.go('jobs');
+    /* Round 5: back to where the card was opened from (the deleted card's own entry is the one left); with nothing
+     * of this sign-in behind it, Jobs, in place (v2/history.js up()). */
+    var toJobs = function () { return !!(root.Router && root.Router.go && root.Router.go('jobs')); };
+    if (root.GsHistory && typeof root.GsHistory.up === 'function') root.GsHistory.up(toJobs);
+    else toJobs();
   }
 
   /* ====================================================================== */

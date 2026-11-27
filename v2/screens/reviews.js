@@ -947,10 +947,25 @@
 
   function render(m) {
     var v = model(m);
-    return '<div class="rv">' + head(v) + tabsOf(v) + filtersOf(v) + searchField(v) + queueHead(v)
-      + '<div class="rv-list" data-rv-scroll>' + body(v) + '</div>'
+    return '<div class="rv">' + head(v) + tabsOf(v) + filtersOf(v) + searchField(v)
+      + '<div class="rv-results" data-rv-results>' + results(v) + '</div>'
       + (v.panel ? '<div class="rv-panel">' + v.panel.html + '</div>' : '')
       + '</div>';
+  }
+
+  // What the search narrows, in a box of its own: a letter typed in the search draws THIS again, never the box.
+  function results(v) {
+    return queueHead(v) + '<div class="rv-list" data-rv-scroll>' + body(v) + '</div>';
+  }
+
+  /* AUDIT D4: each letter re-mounted the whole screen, the search box with it, so the cursor was gone after one
+   * letter. Now a letter draws only the results under the box, from the model the screen is drawn with. */
+  function repaintResults() {
+    var Sh = root.Shell;
+    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function') return redraw();
+    var c = root.Router && root.Router.current ? root.Router.current() : null;
+    if (!Sh.into('[data-rv-results]', results(model(Sh.model(ID, c ? c.params : null))))) return redraw();
+    return true;
   }
 
   /* ====================================================================== *
@@ -1247,7 +1262,7 @@
     if (!t || typeof t.getAttribute !== 'function') return;
     if (t.getAttribute('data-rv-find') !== null) {
       search(t.value);
-      return redraw();
+      return repaintResults();
     }
     /* A sheet's Save becomes pressable the moment there is something to save.
      * No redraw: a sheet redrawn under a typing hand loses what was typed, and

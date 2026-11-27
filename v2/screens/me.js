@@ -207,6 +207,7 @@
      * sentence, already in v1. */
     meBusWrong: { en: 'Something is wrong with my bus', hi: 'मेरी बस में समस्या बताएं' },  // FROM i18n-hi.js line 149 (reportProblem)
     meReportArea: { en: 'Which part', hi: 'हिस्सा' },             // FROM i18n-hi.js line 150 (reportArea)
+    meChooseArea: { en: 'Choose the part of the bus', hi: 'बस का हिस्सा चुनिए' },  // round 5
     meReportWhat: { en: 'What is wrong?', hi: 'ट्रिप में क्या महसूस हुआ?' },  // FROM i18n-hi.js line 150 (reportWhat)
     meReportSend: { en: 'Send', hi: 'भेजें' },                    // FROM i18n-hi.js line 150 (submit)
     meReportSent: { en: 'Report sent', hi: 'रिपोर्ट भेज दी' },     // FROM i18n-hi.js line 150 (reportSubmitted)
@@ -1456,6 +1457,14 @@
                                function () { loading = false; });
   }
 
+  /* After a save: the copy read again -- whatever read is on its way may have started before the write landed -- and
+   * Me drawn from it (round 5, audit D5). */
+  function afresh() {
+    const c = cacheMod();
+    if (!c || typeof c.load !== 'function') { reread(); return Promise.resolve(); }
+    return c.load(STORES).then(reread, reread);
+  }
+
   /* Only while Me is still the screen on the page. For a driver and a conductor
    * it always is — it is their whole app — but the owner reaches it from six
    * other tabs and a read that settled after he left must not pull him back. */
@@ -1569,7 +1578,8 @@
   }
 
   function reportSheet() {
-    let opts = '';
+    // Round 5: a prompt first, chosen. The first area, Brakes, was chosen for them; not choosing now sends "Other".
+    let opts = '<option value="" disabled selected>' + esc(say('meChooseArea')) + '</option>';
     for (let i = 0; i < AREAS.length; i++) {
       opts += '<option value="' + esc(areaValue(AREAS[i])) + '">' + esc(say(AREAS[i].word)) + '</option>';
     }
@@ -1731,8 +1741,11 @@
         /* A check-in that failed is a toast and the button returns to "Check
          * in": the sheet has closed by then and the person is standing at a
          * gate (§4.4 error). */
-        toast(fill(kind === 'out' ? 'meCheckedOutAt' : 'meCheckedAt', clock(at) || ''), 'ok');
-        redraw();
+        /* AUDIT D5: the note sat over a page still saying "No attendance yet", and the button still said Check in,
+         * so a second press wrote a second check-in. The copy is read again and Me drawn from it FIRST, and then the
+         * note is said, so it never appears over the page as it was (round 5). */
+        const said = fill(kind === 'out' ? 'meCheckedOutAt' : 'meCheckedAt', clock(at) || '');
+        afresh().then(function () { toast(said, 'ok'); });
       });
     }).then(null, function () {
       writing = false;

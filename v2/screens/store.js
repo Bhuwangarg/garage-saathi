@@ -114,6 +114,7 @@
     stEmptyCatHint: { en: 'Receive a bill to add parts.', hi: '' },
     stMechHint: { en: 'To ask for a part, open your job card.', hi: '' },
     stNoMatch: { en: 'Nothing matched {q}', hi: '' },
+    stFindCard: { en: 'Type the bus number or the fault', hi: 'बस नंबर या खराबी लिखिए' },  // round 5, order item 2
     stEmptyPieces: { en: 'No tyres, batteries or other pieces recorded', hi: '' },
     stEmptyReq: { en: 'No part requests waiting', hi: '' },
     stEmptyReqHint: { en: 'Mechanics ask from their job card.', hi: '' },
@@ -648,16 +649,24 @@
     return { rows: out, count: out.length, sum: sum };
   }
 
+  /* ROUND 5 (the order, item 1): the part whose whole name was typed comes first, then the names that begin with
+   * what was typed, then the rest -- the picker's rule (ui/picker.js listHtml), so two searches of one shelf answer
+   * alike. Measured on the audit's fleet: "air filter" found 63 parts, the window drew 34, and the plain "Air Filter"
+   * was not among them. Each of the three keeps the catalogue's own order; with nothing typed it is that order. */
   function catalogueRows(parts, q, f, moved) {
-    var out = [], i, p;
+    var exact = [], starts = [], rest = [], i, p, name;
+    var needle = String(q == null ? '' : q).toLowerCase().replace(/^\s+|\s+$/g, '');
     for (i = 0; i < parts.length; i++) {
       p = parts[i];
       if (!p || p._deleted) continue;
       if (!matches(p, q)) continue;
       if (!inFilter(p, f, moved)) continue;
-      out.push(p);
+      name = needle ? String(p.name == null ? '' : p.name).toLowerCase().replace(/^\s+|\s+$/g, '') : '';
+      if (needle && name === needle) exact.push(p);
+      else if (needle && name.indexOf(needle) === 0) starts.push(p);
+      else rest.push(p);
     }
-    return out;
+    return exact.concat(starts, rest);
   }
 
   function catRow(p, moved) {
@@ -738,19 +747,30 @@
       windowed: picked.length > SPAN
     };
 
+    /* AUDIT D4: the search box over this tab filtered nothing -- these rows never read the query. They are narrowed
+     * now by the catalogue's own rule (case ignored, anywhere in it) over what a row shows: the piece, its number,
+     * its kind, the bus it is on and where on it. */
+    var pq = String(query || '').toLowerCase().trim();
+    var hits = [];
+    for (i = 0; i < pieces.length; i++) {
+      var pc = pieces[i];
+      if (!pc || pc._deleted) continue;
+      var preg = pc.busId ? regOf(buses, pc.busId) : '';
+      if (pq && [pc.label, pc.id, pc.serial, pc.kind, preg, pc.position].join(' ').toLowerCase().indexOf(pq) < 0) continue;
+      hits.push({ c: pc, reg: preg });
+    }
     var pieceRows = [];
-    for (i = 0; i < pieces.length && pieceRows.length < LIST_CAP; i++) {
-      var c = pieces[i];
-      if (!c || c._deleted) continue;
+    for (i = 0; i < hits.length && pieceRows.length < LIST_CAP; i++) {
+      var c = hits[i].c;
       pieceRows.push({
         id: c.id, kind: String(c.kind || ''), label: String(c.label || c.id),
         serial: c.serial ? String(c.serial) : '',
-        state: String(c.state || ''), reg: c.busId ? regOf(buses, c.busId) : '',
+        state: String(c.state || ''), reg: hits[i].reg,
         position: c.position ? String(c.position) : '',
         warranty: pieceWarranty(c, now)
       });
     }
-    base.pieces = { rows: pieceRows, total: pieces.length, capped: pieces.length > LIST_CAP };
+    base.pieces = { rows: pieceRows, total: hits.length, all: pieces.length, capped: hits.length > LIST_CAP };
 
     base.requests = { rows: reqs.slice(0, LIST_CAP), total: reqs.length,
                       capped: reqs.length > LIST_CAP, now: now };
@@ -994,6 +1014,8 @@
 
   function pieces(v) {
     if (!v.pieces.rows.length) {
+      // A search that matched nothing is not an empty register of pieces (round 5).
+      if (v.search && v.pieces.all) return root.emptyState(say('stNoMatch', { q: '"' + v.search + '"' }), { icon: 'search' });
       return root.emptyState(say('stEmptyPieces'), { icon: 'tyre' });
     }
     var out = '', i;
@@ -1207,17 +1229,20 @@
         + '<button type="button" class="btn btn-quiet" data-act="stClearCard">'
         + esc(say('stChangeCard')) + '</button></div>';
     }
-    var open = openCards(arr(cards)), out = '', i;
-    for (i = 0; i < open.length && i < LIST_CAP; i++) {
-      out += '<button type="button" class="v2row" data-act="stPickCard" data-card="' + esc(open[i].id) + '">'
-        + '<span class="lead">' + draw('job', 20) + '</span>'
-        + '<div class="txt"><div class="t">' + esc(regOf(arr(buses), open[i].busId)) + '</div>'
-        + '<div class="sub">' + esc(String(open[i].problem || '') + ' · ' + dateName(open[i].createdAt)) + '</div></div>'
-        + '</button>';
+    /* THE CARD IS THE TYPE-TO-SEARCH PICKER (audit D4, order item 2): it was up to 200 buttons in a row with no
+     * search (39 on the audit's fleet). The picker finds a card by its bus or its fault and opens with nothing
+     * chosen; a card named by the route (the person came from it) is chosen above, as before. */
+    var open = openCards(arr(cards)), P = root.Picker;
+    if (!open.length) return '<div class="st-step"><p class="st-step-h">' + esc(say('stStepCard')) + '</p><p class="st-sub">' + esc(say('stNoOpenCard')) + '</p></div>';
+    if (P && typeof P.source === 'function') {
+      P.source(CARD_PICK, open.map(function (c) {
+        return { id: String(c.id), label: regOf(arr(buses), c.busId), sub: String(c.problem || '') + ' · ' + dateName(c.createdAt), find: String(c.problem || '') + ' ' + c.id };
+      }));
     }
-    if (!out) out = '<p class="st-sub">' + esc(say('stNoOpenCard')) + '</p>';
-    return '<div class="st-step"><p class="st-step-h">' + esc(say('stStepCard')) + '</p>' + out + '</div>';
+    return '<div class="st-step"><p class="st-step-h">' + esc(say('stStepCard')) + '</p>'
+      + (P && typeof P.html === 'function' ? P.html({ name: CARD_PICK, label: say('stFindCard') }) : '') + '</div>';
   }
+  var CARD_PICK = 'stIssueCard';
 
   function partStep(v, parts, ledger) {
     var chosen = issue && issue.partId ? byId(arr(parts), issue.partId) : null;
@@ -1906,6 +1931,11 @@
   function onPick(ev) {
     var dt = ev && ev.detail;
     if (!dt || !dt.name) return;
+    if (dt.name === CARD_PICK) {
+      if (!issue) return;
+      issue.cardId = dt.id || null;
+      return repaintIssue();
+    }
     if (dt.name === ISSUE_PICK) {
       if (!issue) return;
       issue.partId = dt.id || null;
@@ -2589,7 +2619,7 @@
 
   var api = {
     render: render, model: model, mount: mount, unmount: unmount,
-    low: low, isLow: isLow, matches: matches, stockState: stockState,
+    low: low, isLow: isLow, matches: matches, stockState: stockState, catalogueRows: catalogueRows,
     firstFor: firstFor, winRange: winRange, span: SPAN,
     cardFromRoute: cardFromRoute, issueSheet: issueSheet, issueWrites: issueWrites,
     countSheet: countSheet, countWrites: countWrites, receiveSheet: receiveSheet, partSheet: partSheet,
