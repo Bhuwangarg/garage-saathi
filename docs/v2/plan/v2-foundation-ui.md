@@ -98,6 +98,11 @@ Arithmetic for all three, so they are not taste:
 - **`--nav-h` yard 56px.** Stacked item: icon 20px + gap `--s1` 4px + label `--t6`
   15px. In Hindi `--lh` is 1.7, so the label box is 25.5px: 20 + 4 + 25.5 = 49.5px,
   leaving 6.5px of padding inside 56. Latin (1.4) leaves 11px.
+  **Round 7 changed this to 76px** (`round7-desk-layout-ui.md`, and the bar's comment in `tokens.css`): two lines of
+  label, icon 20 + 4 + 2 x 25.5 = 75. On a 360px phone six one-line labels of 15px do not fit ("Atte...", "Fuel &
+  ..."; the round's sweep); a slot is now as wide as its label's longest word, and a label of more than one word takes
+  a second line at a space.
+
 - **`--nav-h` desk 44px.** The desk item puts the label beside the icon (there is
   width and no thumb): content height is max(20, 15 x 1.7 = 25.5) = 25.5px plus
   `--s2` 8px top and bottom = 41.5px inside 44. Still above the 32px desk tap floor.
@@ -330,7 +335,7 @@ entry (#7); the secondary filters of §3.6.
 
 | State | Specification |
 |---|---|
-| default | Bottom-anchored panel, `max-width: 40rem`, `max-height: 90%`, radius 12px 12px 0 0, `--surface-raised`, head with `--row-h` min-height and a Close button, body padded `--pad` with `env(safe-area-inset-bottom)` |
+| default | **Yard** (a phone, and any page narrower than 1024 px): bottom-anchored panel, `max-width: 40rem`, `max-height: 90%`, radius 12px 12px 0 0, `--surface-raised`, head with `--row-h` min-height and a Close button, body padded `--pad` with `env(safe-area-inset-bottom)`. **Desk** (`data-density="desk"`, 1024 px and wider; changed in round 7, `round7-desk-layout-ui.md` §3): a dialog in the middle of the window, both ways, the same width, radius 12px all round with a border all round, at most the window's height less `--s8` above and below, its body scrolling; its buttons are as wide as what they hold (§1 of that note). The owner asked on 9 Sep for "view according to desktop, not phone": a panel glued to the bottom edge of a 1366 px monitor with a 582 px Save button was the phone's sheet stretched. Behaviour is the same at both widths: one dialog, the same focus rules, and round 5's rule that something typed is not thrown away by a stray click outside, Esc or Back |
 | pressed | Its own controls press per §5.1 |
 | focus | `showModal()` traps focus; the opener's `activeElement` is recorded and restored. A confirmation starts focus on **Cancel**, so a reflexive Enter says no |
 | disabled | n/a — a sheet is not a control. A sheet that would be empty for this person is not opened |
