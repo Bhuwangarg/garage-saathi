@@ -1735,6 +1735,16 @@
     var t = ev && ev.target;
     if (!t || typeof t.closest !== 'function') return;
 
+    /* A TAKE PHOTO PRESSED ON THE SERVICE SHEET IS HELD (round 3, returned a third time). The sheet draws its photo box
+     * again after each photo (repaintService), Take photo buttons and all, so an after photo taken while the before
+     * photo is still being made small would come back to a button no longer on the page and be lost, as on the job card
+     * (read from the code; measured on the job card only). Held, it still reaches the sheet, once
+     * (v2/ui/photos.js holdCapture). */
+    if (String(t.tagName || '').toUpperCase() === 'INPUT' && String(t.type || '').toLowerCase() === 'file'
+        && Object.prototype.hasOwnProperty.call(SERVICE_INPUT, t.getAttribute('name')) && root.V2 && typeof root.V2.holdCapture === 'function') {
+      root.V2.holdCapture(t, onChange);
+    }
+
     /* THE EARLY RETURN, before [data-act] or [data-nav] is read. Three .num
      * entries live in these sheets — the odometer, the labour hours and the
      * service interval — and a field whose click reached the row handler is

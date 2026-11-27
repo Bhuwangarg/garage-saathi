@@ -1850,6 +1850,11 @@
     var t = ev && ev.target;
     if (!t || typeof t.closest !== 'function') return;
 
+    /* A TAKE PHOTO PRESSED IS HELD, with the card it was pressed for (round 3, returned a third time: the audit's ph4
+     * "lost"). If the card is drawn again while the camera is open (its own redraw after the photo before), the photo
+     * that comes back still goes on that card, once (v2/ui/photos.js holdCapture). */
+    if (isCapture(t)) holdPhoto(t);
+
     /* THE EARLY RETURN, before [data-act] is read. A count field inside a
      * pressable row threw the storekeeper off the screen mid-count; this screen
      * holds the odometer, a request quantity and a label-wrapped file input. */
@@ -2247,13 +2252,23 @@
    * for upload and the card redrawn, exactly as the bill always was. */
   var PHOTO_FIELD = { before: 'beforePhotos', after: 'afterPhotos', bill: 'billPhotos' };
 
-  async function onChange(ev) {
+  function isCapture(t) {
+    return String(t.tagName || '').toUpperCase() === 'INPUT' && String(t.type || '').toLowerCase() === 'file'
+      && typeof t.getAttribute === 'function' && Object.prototype.hasOwnProperty.call(PHOTO_FIELD, t.getAttribute('name'));
+  }
+  function holdPhoto(t) {
+    var id = here(), v = V();
+    if (id && v && typeof v.holdCapture === 'function') v.holdCapture(t, function (ev) { return onChange(ev, id); });
+  }
+
+  // `cardId`: the card a Take photo was pressed on, when its photo comes back to a button the card has drawn over.
+  async function onChange(ev, cardId) {
     var t = ev && ev.target;
     if (!t || typeof t.getAttribute !== 'function') return;
     var field = PHOTO_FIELD[t.getAttribute('name')];
     if (!field || !Object.prototype.hasOwnProperty.call(PHOTO_FIELD, t.getAttribute('name'))) return;
     var file = t.files && t.files[0];
-    var id = here();
+    var id = cardId || here();
     if (!file || !id) return;
     var data = await readFile(file);
     // The input is emptied, so choosing the same file again is a change the next time.

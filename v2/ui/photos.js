@@ -254,6 +254,32 @@
     document.addEventListener('click', onClick);
   }
 
+  /* THE PHOTO THAT COMES BACK TO A BUTTON NO LONGER ON THE PAGE (round 3, returned a third time; the audit's ph4
+   * "lost"). A screen hears a chosen photo on the document, as a 'change' bubbling up from its Take photo input. If the
+   * screen is drawn again while the camera is open, that input is no longer on the page when the photo comes back, its
+   * change reaches no one, and the photo is lost without a word: measured by the audit on 090dcf9, a second camera
+   * opened 0.63 s after the first photo was handed over, and the second photo never reached the card.
+   * holdCapture(input, handle) keeps a Take photo pressed (so its photo still has somewhere to come back to) and
+   * hears that input's own change. Coming back to an input still on the page, it does nothing: the screen's own
+   * listener hears it, as always, and nothing is done twice. Coming back to one that has left the page, handle(ev) is
+   * called with it. Every button pressed is held until its photo comes back, the last four at most: a press made again
+   * on the button the screen drew in its place must not let go of the one whose camera is still open. */
+  var held = [];
+  function holdCapture(input, handle) {
+    if (!input || typeof input.addEventListener !== 'function' || typeof handle !== 'function') return;
+    for (var i = 0; i < held.length; i++) if (held[i].input === input) { held[i].handle = handle; return; }
+    var rec = { input: input, handle: handle };
+    held.push(rec);
+    if (held.length > 4) held.shift();
+    input.addEventListener('change', function back(ev) {
+      input.removeEventListener('change', back);
+      var k = held.indexOf(rec);
+      if (k >= 0) held.splice(k, 1);
+      if (input.isConnected !== false) return;           // still on the page: the screen's own listener has it
+      try { rec.handle(ev); } catch (e) { /* the screen says what went wrong */ }
+    });
+  }
+
   window.photoGrid = photoGrid;
   window.photoCapture = photoCapture;
   // Added to the existing V2 object, never assigned over it: overlay.js owns the other four names.
@@ -261,4 +287,5 @@
   window.V2.openPhoto = openPhoto;
   window.V2.shrinkPhoto = shrinkPhoto;
   window.V2.shrinkDataUrl = shrinkDataUrl;
+  window.V2.holdCapture = holdCapture;
 })(window);

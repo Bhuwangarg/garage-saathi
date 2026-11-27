@@ -240,6 +240,83 @@ test('1e the close is said once, with what is still true', async () => {
   assert.deepStrictEqual(l.toasts.map((t) => t.text), ['Card closed. Waiting for sign-off.'], 'the close said: ' + JSON.stringify(l.toasts));
 });
 
+/* ROUND 3, RETURNED A THIRD TIME: the photo that comes back to a Take photo the card has drawn over (the audit's ph4
+ * "lost": a second camera opened 0.63 s after the first photo was handed over, the button it came from was gone, and the
+ * second photo never reached the card). The input here has its own listeners, as a browser's has: the press is a click
+ * on it, and the photo is its own 'change', which reaches the document only while the input is on the page. */
+function captureInput(name, data) {
+  const own = [];
+  const t = { tagName: 'INPUT', type: 'file', isConnected: true, files: [{ data: data }], value: 'x',
+    getAttribute: (a) => (a === 'name' ? name : a === 'type' ? 'file' : null), closest: () => null,
+    addEventListener: (type, fn) => { if (type === 'change') own.push(fn); },
+    removeEventListener: (type, fn) => { const i = own.indexOf(fn); if (i >= 0) own.splice(i, 1); } };
+  t.photo = async (l) => {
+    const ev = { type: 'change', target: t };
+    for (const fn of own.slice()) await fn(ev);
+    if (t.isConnected) await l.fire('change', ev);
+    await new Promise((r) => setTimeout(r, 25));
+  };
+  return t;
+}
+
+test('G1 a Take photo pressed, and the card drawn again while the camera is open: the photo that comes back is put on the card, once', async () => {
+  const c = card();
+  const l = load({ db: { jobcards: [c] }, me: me('u-sup'), route: { id: 'jobcard', params: { id: 'j1' } } });
+  l.win.S.cache = cacheOf([c]);
+  l.win.Jobcard.mount();
+  const t = captureInput('before', 'data:image/png;base64,QQlost');
+  await l.fire('click', { target: t, preventDefault() {} });        // the press: the camera opens
+  t.isConnected = false;                                             // the card drawn again meanwhile
+  await t.photo(l);
+  const row = l.db.row('jobcards', 'j1');
+  assert.deepStrictEqual(row.beforePhotos, [smallOf('data:image/png;base64,QQlost')], 'the photo that came back to a button no longer on the page: ' + JSON.stringify(row.beforePhotos));
+  assert.strictEqual(l.queued.filter((q) => q[2] === 'beforePhotos').length, 1, 'the photo was not queued for upload once');
+});
+
+test('G2 a photo that comes back to a Take photo still on the page is put on the card once, by the card as before', async () => {
+  const c = card();
+  const l = load({ db: { jobcards: [c] }, me: me('u-sup'), route: { id: 'jobcard', params: { id: 'j1' } } });
+  l.win.S.cache = cacheOf([c]);
+  l.win.Jobcard.mount();
+  const t = captureInput('after', 'data:image/png;base64,QQhere');
+  await l.fire('click', { target: t, preventDefault() {} });
+  await t.photo(l);
+  assert.deepStrictEqual(l.db.row('jobcards', 'j1').afterPhotos, [smallOf('data:image/png;base64,QQhere')], 'the photo is on the card ' + l.db.row('jobcards', 'j1').afterPhotos.length + ' times');
+  assert.strictEqual(l.queued.filter((q) => q[2] === 'afterPhotos').length, 1, 'the photo was queued ' + l.queued.length + ' times');
+});
+
+test('G3 the photo goes on the card its Take photo was pressed on, even when another card is open by the time it comes back', async () => {
+  const c = card(), c2 = card({ id: 'j2' });
+  const route = { id: 'jobcard', params: { id: 'j1' } };
+  const l = load({ db: { jobcards: [c, c2] }, me: me('u-sup'), route });
+  l.win.S.cache = cacheOf([c, c2]);
+  l.win.Jobcard.mount();
+  const t = captureInput('after', 'data:image/png;base64,QQj1');
+  await l.fire('click', { target: t, preventDefault() {} });
+  t.isConnected = false;
+  route.params = { id: 'j2' };                                       // another card on the screen meanwhile
+  await t.photo(l);
+  assert.deepStrictEqual(l.db.row('jobcards', 'j1').afterPhotos, [smallOf('data:image/png;base64,QQj1')], 'the card the photo was taken for holds ' + JSON.stringify(l.db.row('jobcards', 'j1').afterPhotos));
+  assert.deepStrictEqual(l.db.row('jobcards', 'j2').afterPhotos, [], 'the photo went on another card');
+});
+
+test('G4 on the service sheet, an after photo taken while the sheet draws its photos again comes back to the sheet, once', async () => {
+  const l = load({ me: me('u-sup'), db: { buses: [{ id: 'b1', regNo: 'RJ14 PB 1001' }] } });
+  const B = l.win.Buses;
+  B._service({ bus: 'b1', before: '', after: '', bill: '' });
+  const save = el('button', { 'data-act': 'busServiceSave', 'aria-disabled': 'true' });
+  const why = el('p'), box = el('div');
+  const form = el('form', { 'data-sheet': 'service', 'data-bs-bus': 'b1' });
+  form.find = (q) => (q === '[data-field="externalVendor"]' ? { value: '' } : q === '[data-bs-photos]' ? box : q === '[data-bs-need]' ? why : q === '[data-act="busServiceSave"]' ? save : null);
+  l.sel['[data-sheet="service"]'] = form;
+  B.mount();
+  const t = captureInput('serviceAfter', 'data:image/png;base64,afterLost');
+  await l.fire('click', { target: t, preventDefault() {} });        // the press: the camera opens
+  t.isConnected = false;                                             // the sheet's photo box drawn again meanwhile
+  await t.photo(l);
+  assert.strictEqual(B._service().after, smallOf('data:image/png;base64,afterLost'), 'the after photo that came back to a button no longer on the page: ' + JSON.stringify(B._service().after));
+});
+
 /* ======================================================================== 2. MORE THAN ONE MECHANIC */
 
 test('2a the crew sheet shows the card\'s crew row by row, offers every mechanic and anybody on the card, and pre-chooses nobody new', () => {
@@ -1158,6 +1235,11 @@ const MUTANTS = [
   ['jobcard.js', 'who may add a photo is decided apart from the write', "          if (!mayAddPhoto(row, me, field)) return false;\n", '', /^P7/],
   ['sync.js', 'the bill photos and a bus\'s photos are not among the lists the server joins', "const JOINED = { jobcards: ['beforePhotos', 'afterPhotos', 'billPhotos'], buses: ['photos'] };",
     "const JOINED = { jobcards: ['beforePhotos', 'afterPhotos'] };", /^T8/],
+  // Round 3, returned a third time: the photo that comes back to a Take photo the card has drawn over.
+  ['jobcard.js', 'a Take photo pressed is not held', '    if (isCapture(t)) holdPhoto(t);\n', '', /^G1/],
+  ['ui/photos.js', 'a held photo is put on the card even when the card heard it too', "      if (input.isConnected !== false) return;           // still on the page: the screen's own listener has it\n", '', /^G2/],
+  ['jobcard.js', 'the photo goes on whatever card is open when it comes back', 'v.holdCapture(t, function (ev) { return onChange(ev, id); });', 'v.holdCapture(t, function (ev) { return onChange(ev); });', /^G3/],
+  ['buses.js', 'a Take photo pressed on the service sheet is not held', '      root.V2.holdCapture(t, onChange);\n', '', /^G4/],
 ];
 
 async function runQueue(filter) {

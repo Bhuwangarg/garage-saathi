@@ -16,6 +16,10 @@
  *   owner's device saving the card's odometer meanwhile and, at the end, holding the card too. Each: the photo once, as
  *   its link, on the device, on the server, on the other device and in the tiles, and no tile left saying "Sending".
  *   7. A refused photo's words read in full at 1366 and at 390. Each was red on fa8606d.
+ *   ROUND 3, RETURNED A THIRD TIME (the audit's ph4 "lost"): 8. A second photo taken while the card draws the first one:
+ *   Take photo pressed again before the card has drawn the first photo, the card drawn under the open camera, then the
+ *   second photo handed back to the button it was taken from: both photos on the card, each once, at this PC's speed,
+ *   slowed 6 times, and slowed 6 times with the second press 400 ms later. Red on 090dcf9.
  * The pictures are made by the page's own canvas in the run's folder (v2_browser_kit.js bigPhoto), never kept here.
  *
  * EVERY TOUCH IS REAL INPUT (mouse presses, keys, the page's own file chooser); the page is READ from script, except in 4,
@@ -44,6 +48,11 @@ for k, bus in (("on", 2), ("off", 3), ("many", 4), ("ref", 5)):
 for i in range(6, 10):
     rec("buses", "b-p-%02d" % i, {"regNo": "RJ14 PH %04d" % (1000 + i), "routeLabel": "Jaipur - Delhi", "status": "active",
                                   "odometer": 362000 + i, "serviceIntervalKm": 10000})
+for k in ("lost1", "lost2", "lost3"):
+    rec("jobcards", "j-p-" + k, {"busId": "b-p-08", "problem": "Photos " + k, "priority": "medium", "status": "in-progress",
+        "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": ""}], "enterAt": now - 7200000, "startAt": now - 5400000,
+        "completeAt": None, "beforePhotos": [], "afterPhotos": [], "partsUsed": [], "partRequests": [], "coreReturns": [],
+        "createdAt": now - 7200000})
 rec("jobcards", "j-p-flaky", {"busId": "b-p-09", "problem": "Photos flaky", "priority": "medium", "status": "in-progress",
     "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": ""}], "enterAt": now - 7200000, "startAt": now - 5400000,
     "completeAt": None, "beforePhotos": [], "afterPhotos": [], "partsUsed": [], "partRequests": [], "coreReturns": [],
@@ -289,6 +298,63 @@ check('the words of a refused photo can be read in full, at 1366 and at 390', as
     }
   } finally { await t.viewport(); }
   assert(!bad.length, 'the refused photo\'s words are not all readable: ' + bad.join('; '));
+});
+
+/* Take photo pressed and its camera left open: the file chooser the page opened, not yet answered. A press that opens
+ * nothing is pressed again soon, as a person would, at most six times, each written down: the browser may still be
+ * finishing the camera before, or the card drew the first photo's tile where Take photo was just as the press came
+ * down, and the press opened that photo large instead; it is closed first (Esc), as a person would close it. */
+async function pressCamera(t, field, what) {
+  for (let i = 1; i <= 6; i++) {
+    if (await t.eval('!!document.querySelector("img.photo-full")')) {
+      K.RETRIES.push('[' + t.tag + '] ' + what + ': press ' + (i - 1) + ' opened a photo large; closed it');
+      await t.esc();
+      await sleep(400);
+    }
+    t.chooser = null;
+    await t.pressEl('document.querySelector(\'.jc-photos input[name="' + field + '"]\').closest("label")', what);
+    const end = Date.now() + 700;
+    while (!t.chooser && Date.now() < end) await sleep(30);
+    if (t.chooser) { const c = t.chooser; t.chooser = null; return c; }
+    K.RETRIES.push('[' + t.tag + '] ' + what + ': press ' + i + ' opened no file chooser');
+  }
+  fail('six presses on ' + what + ' opened no file chooser');
+}
+// Where the button a camera was opened from is now: still on the page, or drawn over.
+async function buttonNow(t, chooser) {
+  try {
+    const r = await t.send('DOM.resolveNode', { backendNodeId: chooser.backendNodeId });
+    const v = await t.send('Runtime.callFunctionOn', { objectId: r.object.objectId, functionDeclaration: 'function () { return this.isConnected; }', returnByValue: true });
+    return v.result.value ? 'still on the page' : 'no longer on the page';
+  } catch (e) { return 'no longer anywhere'; }
+}
+
+check('a second photo taken while the card is drawn again under the camera: both photos on the card, each once (the audit\'s ph4 "lost": at this PC\'s speed, slowed 6 times, and slowed 6 times with the second press 400 ms later)', async () => {
+  const t = D.sup;
+  const bad = [];
+  for (const [name, rate, later, id] of [['at this PC\'s speed', 1, 0, 'j-p-lost1'], ['slowed 6 times', 6, 0, 'j-p-lost2'], ['slowed 6 times, the second press 400 ms later', 6, 400, 'j-p-lost3']]) {
+    const p1 = await K.bigPhoto(t, 1.2 * 1024 * 1024), p2 = await K.bigPhoto(t, 1.2 * 1024 * 1024);
+    await openCard(t, id);
+    let where = 'not reached';
+    await t.throttle(rate);
+    try {
+      const c1 = await pressCamera(t, 'before', 'Take photo (before 1), ' + name);
+      await t.send('DOM.setFileInputFiles', { files: [p1.file], backendNodeId: c1.backendNodeId });
+      if (later) await sleep(later);
+      const c2 = await pressCamera(t, 'before', 'Take photo (before 2), ' + name);
+      // The card draws the first photo while the second camera is open; then the second photo comes back.
+      await t.waitFor('(function(){ var g = document.querySelectorAll(".jc-photos .photos")[0]; return !!g && g.querySelectorAll("button.photo").length >= 1; })()', 30000, 'the first photo drawn on the card, ' + name);
+      where = await buttonNow(t, c2);
+      try { await t.send('DOM.setFileInputFiles', { files: [p2.file], backendNodeId: c2.backendNodeId }); } catch (e) { where += '; the photo could not be handed back to it (' + (e && e.message) + ')'; }
+      const end = Date.now() + 20000;
+      while (Date.now() < end && (await tiles(t, 0)) < 2) await sleep(250);
+    } finally { await t.throttle(1); }
+    await sleep(1500);
+    const dev = await devPhotos(t, id), n = await tiles(t, 0);
+    console.log('        ' + name + ': the second camera\'s button was ' + where + ' when its photo came back; the card holds ' + dev.b.length + ' before photo(s), in ' + n + ' tile(s)');
+    if (!(dev.b.length === 2 && new Set(dev.b.map(String)).size === 2 && n === 2)) bad.push(name + ': the card holds ' + show(dev.b) + ' in ' + n + ' tile(s); the second camera\'s button was ' + where);
+  }
+  assert(!bad.length, bad.join('\n'));
 });
 
 K.run({ independent: true });
