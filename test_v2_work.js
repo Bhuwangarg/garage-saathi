@@ -1424,9 +1424,11 @@ test('R11 MUTANT must fail: opened with a list, Jobs draws its tab instead', () 
 
 test('R11 MUTANT must fail: the search a person left is kept when a count opens Jobs', () => {
   const src = read(V2('screens', 'jobs.js'));
-  const from = "      listArrived = m.params;\n      setQuery('');";
+  /* CHANGED ON PURPOSE, round 6 returned (point 1): the arrival is the history entry now, not the params object (the
+   * router copies the params on every redraw), so the line the break takes the search-clearing from reads so. */
+  const from = "      listArrived = arrivalOf(m.params);\n      setQuery('');";
   assert(src.indexOf(from) >= 0, 'the mutation target is not in jobs.js');
-  const l = load({ me: U[0], cards: R11(), jobs: src.replace(from, '      listArrived = m.params;') });
+  const l = load({ me: U[0], cards: R11(), jobs: src.replace(from, '      listArrived = arrivalOf(m.params);') });
   l.win.S.user = U[0];
   l.win.Jobs.setQuery('brake');
   assert.notStrictEqual(l.win.Jobs.model(listOpened(l, 'open')).query, '', 'the mutant cleared the search: this check cannot fail');

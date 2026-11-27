@@ -826,9 +826,20 @@ const money30 = (over) => Object.assign({
   def: [], ledger: [], trips: [], incidents: [], components: [], parts: [], purchases: []
 }, over || {});
 
+/* CHANGED ON PURPOSE, round 6 returned (point 3): the owner's "Repair cost, 30 days" is the old app's costLast30 -- the
+ * cards of the window: parts, labour and outside work -- not the six-part running cost. These cards carry each of the
+ * three: a card 6 hours ago on b1 with ₹1,200 of parts and ₹800 of outside work, and one 40 days ago on b1 with ₹600
+ * of parts. With money30's ₹5,000 of diesel, the running cost is ₹7,000 and the repair cost ₹2,000. */
+const repair30 = (over) => money30(Object.assign({
+  jobcards: [{ id: 'j1', busId: 'b1', problem: 'brake light', status: 'done', enterAt: NOW - 6 * HOUR,
+               partsUsed: [{ partId: 'p1', qty: 2, cost: 1200 }], externalCost: 800 },
+             { id: 'j2', busId: 'b1', problem: 'mirror', status: 'done', enterAt: NOW - 40 * DAY,
+               partsUsed: [{ partId: 'p1', qty: 1, cost: 600 }] }]
+}, over || {}));
+
 test("the owner's repair cost is Cost.forBus's answer, bus for bus — not a second basis", () => {
   const l = load({ role: 'owner' });
-  const cache = money30();
+  const cache = repair30();
   const html = l.Today.render(frame('owner', { cache: cache }));
   const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(html);
   assert(tile, 'the repair-cost tile is gone');
@@ -839,15 +850,20 @@ test("the owner's repair cost is Cost.forBus's answer, bus for bus — not a sec
    * directly, with the WHOLE rows, and demanding the same number. If they ever
    * differ, Today has become a second cost basis, which is the failure the one
    * basis exists to prevent. */
-  let direct = 0;
+  /* CHANGED ON PURPOSE, round 6 returned (point 3): three of the module's six parts -- parts, labour, outside work --
+   * as Cost.subtotal adds them, bus for bus. The running cost of the same buses (₹7,000, diesel included) is not it. */
+  let direct = 0, running = 0;
   for (const b of cache.buses) {
     const out = l.win.Cost.forBus(b.id, 30, cache, NOW);
     assert(out.total !== null, 'the fixture itself withholds a total: ' + JSON.stringify(out.unknown));
-    direct += out.total;
+    running += out.total;
+    direct += l.win.Cost.subtotal(out, l.win.Cost.REPAIR).total || 0;
   }
-  assert.strictEqual(direct, 5000, 'the fixture does not price what this check thinks it prices');
+  assert.strictEqual(direct, 2000, 'the fixture does not price what this check thinks it prices');
+  assert.strictEqual(running, 7000, 'the fixture does not carry the diesel this check leaves out');
   assert(tile[1].indexOf(l.win.fmt.rupees(direct)) > 0,
-    'the tile says ' + tile[1] + ' and the one cost basis says ' + l.win.fmt.rupees(direct));
+    'the tile says ' + tile[1] + ' and the one cost basis\'s parts, labour and outside work say ' + l.win.fmt.rupees(direct));
+  assert(tile[1].indexOf(l.win.fmt.rupees(running)) < 0, 'the tile draws the running cost, diesel and all: ' + tile[1]);
 });
 
 /* CHANGED ON PURPOSE, round 6 item 3 (the audit's E2; evidence/round6-check/ORDER.md): a total that could not read
@@ -856,16 +872,20 @@ test("the owner's repair cost is Cost.forBus's answer, bus for bus — not a sec
  * smaller number is still never presented as complete, and two windows that are not complete get no trend chip. */
 test('…and a total that is not complete shows what could be read, says "Not complete" and names what it left out, with no trend chip', () => {
   const l = load({ role: 'owner' });
-  // A fill with no money on it: that record is left out and named; the ₹5,000 that could be read is shown.
-  const html = l.Today.render(frame('owner', { cache: money30({
+  /* CHANGED ON PURPOSE, round 6 returned (point 3): a part line with no price is left out and named; the ₹2,000 that
+   * could be read is shown. A diesel fill with no money on it is the running cost's, and says nothing here. */
+  const html = l.Today.render(frame('owner', { cache: repair30({
+    jobcards: [{ id: 'j1', busId: 'b1', problem: 'brake light', status: 'done', enterAt: NOW - 6 * HOUR,
+                 partsUsed: [{ partId: 'p1', qty: 2, cost: 1200 }, { partId: 'p2', qty: 1 }], externalCost: 800 }],
     fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 5000 },
            { id: 'f3', busId: 'b2', at: NOW - 2 * DAY, cost: null }] }) }));
   const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(html)[1];
-  assert(tile.indexOf(l.win.fmt.rupees(5000)) > 0, 'what could be read is not on the tile: ' + tile);
+  assert(tile.indexOf(l.win.fmt.rupees(2000)) > 0, 'what could be read is not on the tile: ' + tile);
   assert(tile.indexOf('schip') < 0, 'a trend chip was drawn against a total that is not complete');
   const note = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">[\s\S]*?<\/div><div class="kpi-n">([\s\S]*?)<\/div>/.exec(html);
   assert(note && /Not complete/.test(note[1]), 'the tile does not say it is not complete: ' + (note && note[1]));
-  assert(/Fuel &amp; AdBlue: 1 record with no amount not counted/.test(note[1]), 'the tile does not name what it left out: ' + note[1]);
+  assert(/1 part issue with no price not counted/.test(note[1]), 'the tile does not name what it left out: ' + note[1]);
+  assert(!/Fuel/.test(note[1]), 'the repair cost speaks for the diesel it does not count: ' + note[1]);
 });
 
 test('the owner\'s tile prices labour at the garage\'s own rate, found where the old app keeps it (meta, key "garage"), the one way Money and Buses find it too (round 6, item 3)', () => {
@@ -877,14 +897,19 @@ test('the owner\'s tile prices labour at the garage\'s own rate, found where the
     meta: [{ key: 'garage', name: 'Test garage', labourRate: 300 }] });
   const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(
     l.Today.render(frame('owner', { cache: cache })))[1];
-  assert(tile.indexOf(l.win.fmt.rupees(5600)) > 0, 'the tile does not price two hours at the garage\'s ₹300 (₹5,000 fuel + ₹600): ' + tile);
+  // CHANGED ON PURPOSE, round 6 returned (point 3): the labour alone (₹600); the ₹5,000 of diesel is not repair.
+  assert(tile.indexOf(l.win.fmt.rupees(600)) > 0 && tile.indexOf(l.win.fmt.rupees(5600)) < 0,
+    'the tile does not price two hours at the garage\'s ₹300 (₹600, without the diesel): ' + tile);
   assert.strictEqual(l.win.Cost.garageOf(cache).labourRate, 300, 'the one lookup does not find the garage\'s settings in meta');
 });
 
-// Round 6, item 3: ₹5,000 in the last 30 days and ₹3,000 before it, with a fill whose money is missing in each.
+// Round 6, item 3: ₹5,000 in the last 30 days and ₹3,000 before it, with a part line whose price is missing in each.
+// CHANGED ON PURPOSE, round 6 returned (point 3): in parts on the cards, the repair cost's, not in diesel.
 const twoWindowsShort = () => money30({
-  fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 5000 }, { id: 'f2', busId: 'b1', at: NOW - 40 * DAY, cost: 3000 },
-         { id: 'f3', busId: 'b2', at: NOW - 2 * DAY, cost: null }] });
+  jobcards: [{ id: 'j1', busId: 'b1', problem: 'a', status: 'done', enterAt: NOW - 2 * DAY,
+               partsUsed: [{ partId: 'p1', qty: 1, cost: 5000 }, { partId: 'p2', qty: 1 }] },
+             { id: 'j2', busId: 'b1', problem: 'b', status: 'done', enterAt: NOW - 40 * DAY,
+               partsUsed: [{ partId: 'p1', qty: 1, cost: 3000 }, { partId: 'p2', qty: 1 }] }] });
 
 test('two windows that are not complete get no trend chip: what each left out is not the same (round 6, item 3)', () => {
   const l = load({ role: 'owner' });
@@ -991,24 +1016,28 @@ test('the cost basis is asked once per content signature, not once per redraw', 
  * reads it was not read, so a ₹0 from the rest is never presented as complete, and the absent store stays absent. */
 test('a store this device does not hold stays ABSENT through the bucketing: the tile says that part was not read', () => {
   const l = load({ role: 'owner' });
+  /* CHANGED ON PURPOSE, round 6 returned (point 3): the store is the ledger now -- the parts' record, one of the three
+   * this tile counts -- and a store of the running cost's alone (diesel) not read says nothing here. */
   // `fuel` missing altogether — not empty, missing. Cost.forBus marks the Fuel
   // part unknown for that, and turning it into [] on the way in would turn "we
   // could not read it" into "it cost nothing".
   // `fuel: undefined` and not `delete`: `world()` merges over a default that
   // holds every store, so the absence has to be stated, which is also how the
   // cache really looks before `Cache.load` has read that store.
-  const html = l.Today.render(frame('owner', { cache: money30({ fuel: undefined }) }));
+  const html = l.Today.render(frame('owner', { cache: repair30({ ledger: undefined, fuel: undefined }) }));
   const note = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">[\s\S]*?<\/div><div class="kpi-n">([\s\S]*?)<\/div>/.exec(html);
-  assert(note && /Not complete/.test(note[1]) && /Fuel &amp; AdBlue: not read on this device yet/.test(note[1]),
+  assert(note && /Not complete/.test(note[1]) && /Parts: not read on this device yet/.test(note[1]),
     'an unread store was costed as zero rupees, or not named: ' + (note && note[1]));
+  assert(!/Fuel/.test(note[1]), 'the repair cost names a store it does not count: ' + note[1]);
 });
 
 test('the trend chip says its direction in a word as well as a colour, or is absent', () => {
   const l = load({ role: 'owner' });
-  // ₹5,000 this month against ₹3,000 the month before: a rise, so --bad.
-  const html = l.Today.render(frame('owner', { cache: money30({
-    fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 5000 },
-           { id: 'f2', busId: 'b1', at: NOW - 40 * DAY, cost: 3000 }] }) }));
+  /* ₹5,000 this month against ₹3,000 the month before: a rise, so --bad. CHANGED ON PURPOSE, round 6 returned (point
+   * 3): in parts on the cards, the repair cost's, and with no diesel in either window. */
+  const html = l.Today.render(frame('owner', { cache: money30({ fuel: [],
+    jobcards: [{ id: 'j1', busId: 'b1', problem: 'a', status: 'done', enterAt: NOW - 2 * DAY, partsUsed: [{ partId: 'p1', qty: 1, cost: 5000 }] },
+               { id: 'j2', busId: 'b1', problem: 'b', status: 'done', enterAt: NOW - 40 * DAY, partsUsed: [{ partId: 'p1', qty: 1, cost: 3000 }] }] }) }));
   const chip = /<span class="schip ([a-z]+)">([\s\S]*?)<\/span><\/div>/.exec(html);
   assert(chip, 'no trend chip against two priced windows');
   assert.strictEqual(chip[1], 'crit', 'a rise in cost is not marked as one');
@@ -1395,8 +1424,9 @@ mutant('the per-signature memo removed, so every redraw re-costs the fleet', swa
 mutant('an absent store turned into an empty one on the way into the cost basis', swap(
   "        per[COST_STORES[k]] = m === null ? undefined : (m[bus.id] || []);",
   "        per[COST_STORES[k]] = m === null ? [] : (m[bus.id] || []);"), (l) => {
-  const html = l.Today.render(frame('owner', { cache: money30({ fuel: undefined }) }));
-  assert(/Fuel &amp; AdBlue: not read on this device yet/.test(html), 'an unread store costed as zero');
+  // CHANGED ON PURPOSE, round 6 returned (point 3): the ledger, a store of the repair cost's.
+  const html = l.Today.render(frame('owner', { cache: repair30({ ledger: undefined }) }));
+  assert(/Parts: not read on this device yet/.test(html), 'an unread store costed as zero');
 });
 
 mutant('Today finds the garage\'s settings its own way again (round 6, item 3)', swap(
@@ -1406,15 +1436,18 @@ mutant('Today finds the garage\'s settings its own way again (round 6, item 3)',
     l.Today.render(frame('owner', { cache: money30({
       jobcards: [{ id: 'j1', busId: 'b1', problem: 'brake light', status: 'done', enterAt: NOW - 6 * HOUR, labourHours: 2 }],
       meta: [{ key: 'garage', name: 'Test garage', labourRate: 300 }] }) })))[1];
-  assert(tile.indexOf(l.win.fmt.rupees(5600)) > 0, 'the labour at the garage\'s rate is not on the tile');
+  // CHANGED ON PURPOSE, round 6 returned (point 3): the labour alone; the diesel is not repair.
+  assert(tile.indexOf(l.win.fmt.rupees(600)) > 0, 'the labour at the garage\'s rate is not on the tile');
 });
 
 mutant('the tile shows what could be read and drops what it left out (round 6, item 3)', swap(
   "        + '</div>' + (t.loading ? '' : noteHtml(t.note)) + '</div></div>';",
   "        + '</div>' + '' + '</div></div>';"), (l) => {
-  const html = l.Today.render(frame('owner', { cache: money30({
-    fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 5000 }, { id: 'f3', busId: 'b2', at: NOW - 2 * DAY, cost: null }] }) }));
-  assert(/Not complete/.test(html) && /1 record with no amount not counted/.test(html), 'a total not complete was presented as complete');
+  // CHANGED ON PURPOSE, round 6 returned (point 3): a part line with no price, one of the repair cost's.
+  const html = l.Today.render(frame('owner', { cache: repair30({
+    jobcards: [{ id: 'j1', busId: 'b1', problem: 'a', status: 'done', enterAt: NOW - 6 * HOUR,
+                 partsUsed: [{ partId: 'p1', qty: 2, cost: 1200 }, { partId: 'p2', qty: 1 }] }] }) }));
+  assert(/Not complete/.test(html) && /1 part issue with no price not counted/.test(html), 'a total not complete was presented as complete');
 });
 
 mutant('the trend chip compares two windows that are not complete (round 6, item 3)', swap(

@@ -555,7 +555,10 @@ function costExpect(days, busIds) {
     hours += Number(j.labourHours) || 0;
   });
   if (rate === null && hours > 0) fail('the garage has no labour rate on the server, so the expected figure cannot be worked out');
-  return { total: Math.round(fuel) + Math.round(parts) + Math.round(hours * (rate || 0)), fuel, parts, hours, rate, unpriced, cards: cards.length };
+  return { total: Math.round(fuel) + Math.round(parts) + Math.round(hours * (rate || 0)), fuel, parts, hours, rate, unpriced, cards: cards.length,
+           // Round 6 returned (point 3): the repair cost, the old app's costLast30 -- parts, labour and outside work
+           // (the records hold no outside cost: asserted above).
+           repair: Math.round(parts) + Math.round(hours * (rate || 0)) };
 }
 const leftLine = (n) => (n === 1 ? '1 part issue with no price not counted' : n + ' part issues with no price not counted');
 const rupees = (n) => '₹' + Number(n).toLocaleString('en-IN');
@@ -706,7 +709,7 @@ check('3. items 2 and 3: a card holding two old-style before and two after photo
   assert(!bad.length, bad.join('\n'));
 });
 
-check('4. item 3, the costs: the owner\'s tile is the sum of what could be read, "Not complete" and what it left out; a bus with one unpriced part issue still shows its other costs; Money\'s total for the same days is the same figure', async () => {
+check('4. item 3, the costs: the owner\'s tile is the repair cost (parts, labour, outside work) of what could be read, "Not complete" and what it left out; a bus with one unpriced part issue still shows its other costs; Money\'s total for the same days is the running cost', async () => {
   const bad = [];
   const t = await dev('own');
   const fleet = costExpect(30);
@@ -714,12 +717,15 @@ check('4. item 3, the costs: the owner\'s tile is the sum of what could be read,
     + rupees(fleet.rate) + ', ' + fleet.unpriced + ' unpriced part issue(s), ' + fleet.cards + ' cards: ' + rupees(fleet.total));
   await go(t, 'today');
   let tile = null;
+  /* CHANGED ON PURPOSE, round 6 returned (point 3): the tile is the repair cost -- parts, labour and outside work, the
+   * old app's costLast30 -- not the six-part running cost, which this check compared it with, as the order's proof
+   * line asked. The running cost is still the bus page's and Money's, below. */
   try {
-    await t.waitFor('(function(){ var x = ' + pf(repairTile) + '; return !!x && ' + JSON.stringify(rupees(fleet.total)) + ' === x.value; })()', 40000, 'the tile');
+    await t.waitFor('(function(){ var x = ' + pf(repairTile) + '; return !!x && ' + JSON.stringify(rupees(fleet.repair)) + ' === x.value; })()', 40000, 'the tile');
   } catch (e) { /* said below, with what it shows */ }
   tile = await settle(t, pf(repairTile), 'the "Repair cost, 30 days" tile', 20000);
   console.log('        the tile: ' + JSON.stringify(tile));
-  if (tile.value !== rupees(fleet.total)) bad.push('"Repair cost, 30 days" shows ' + JSON.stringify(tile.value) + ', not the ' + rupees(fleet.total) + ' the records add up to');
+  if (tile.value !== rupees(fleet.repair)) bad.push('"Repair cost, 30 days" shows ' + JSON.stringify(tile.value) + ', not the ' + rupees(fleet.repair) + ' of parts and labour the records add up to');
   if (tile.note.indexOf('Not complete') < 0 || tile.note.indexOf(leftLine(fleet.unpriced)) < 0) bad.push('under the tile: ' + JSON.stringify(tile.note) + ', not "Not complete" and "' + leftLine(fleet.unpriced) + '"');
 
   // The bus with the unpriced issue, on its own page.
@@ -758,7 +764,8 @@ check('4. item 3, the costs: the owner\'s tile is the sum of what could be read,
       + ' var f = c.querySelector(".stat .v .figure"); return { head: ((c.querySelector(".stat .k") || {}).textContent || ""), total: f && f.firstElementChild ? f.firstElementChild.textContent : null,'
       + ' left: Array.prototype.map.call(c.querySelectorAll(".mo-left .mo-note"), function (p) { return p.textContent.replace(/\\s+/g, " ").trim(); }) }; })()', 'Money\'s total', 25000);
     console.log('        Money, ' + ymd(from.getTime()) + ' to ' + ymd(to.getTime()) + ': ' + JSON.stringify(money));
-    if (money.total !== tile.value) bad.push('Money\'s total for ' + ymd(from.getTime()) + ' to ' + ymd(to.getTime()) + ' is ' + JSON.stringify(money.total) + ', the owner\'s tile ' + JSON.stringify(tile.value));
+    // CHANGED ON PURPOSE, round 6 returned (point 3): Money's total is the running cost (all six parts), not the tile.
+    if (money.total !== rupees(fleet.total)) bad.push('Money\'s total for ' + ymd(from.getTime()) + ' to ' + ymd(to.getTime()) + ' is ' + JSON.stringify(money.total) + ', not the running cost ' + rupees(fleet.total) + ' the records add up to');
     if (!money.left.some((x) => x.indexOf('Not complete') >= 0) || money.left.indexOf(leftLine(fleet.unpriced)) < 0) bad.push('Money does not say "Not complete" and "' + leftLine(fleet.unpriced) + '": ' + JSON.stringify(money.left));
   }
   assert(!bad.length, bad.join('\n'));
