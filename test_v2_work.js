@@ -1461,6 +1461,64 @@ test('both screens register with the router under the ids Caps declares, and now
 });
 
 /* =====================================================================================================
+ * ROUND 6 RETURNED, point 1 (evidence/round6-check/RETURN-ORDER.md): a list opened from a count applies the count's
+ * empty search and tab ONCE per arrival. The router hands back a new copy of the params on every redraw, so a redraw
+ * keeps what the person typed and pressed; leaving and coming from the count again applies it again; Back to the
+ * entry the list was opened on keeps it.
+ * ===================================================================================================== */
+function r6rJobs(src) {
+  const l = asRole('u-sup', { cards: R11(), jobs: src || undefined });
+  l.win.Jobs.setQuery('brake');
+  let v = l.win.Jobs.model(listOpened(l, 'open'));
+  assert.strictEqual(v.query, '', 'arriving from the count did not clear the search it did not count');
+  l.win.Jobs.setQuery('OLDAPP');
+  v = l.win.Jobs.model(listOpened(l, 'open'));              // a redraw: a new copy of the same params
+  assert.strictEqual(v.query, 'OLDAPP', 'a redraw undid what the person typed');
+  l.win.Jobs.filter('done');
+  v = l.win.Jobs.model(listOpened(l, 'open'));
+  assert.strictEqual(v.filter, 'done', 'a redraw put the count\'s tab back over the one the person pressed');
+  l.win.Jobs.unmount();                                      // the person leaves, and comes from the count again
+  v = l.win.Jobs.model(listOpened(l, 'open'));
+  assert.strictEqual(v.query, '', 'coming from the count again did not apply it again');
+  assert.strictEqual(v.filter, 'open', 'coming from the count again did not open its tab');
+}
+test('R6R Jobs opened from a count: the count once; a redraw keeps what the person typed and pressed', () => r6rJobs());
+
+function r6rJobsBack(src) {
+  const l = asRole('u-sup', { cards: R11(), jobs: src || undefined });
+  let at = '7:2';
+  l.win.GsHistory = { arrival: () => at };                   // the history entry the tab stands on
+  l.win.Jobs.setQuery('brake');
+  l.win.Jobs.model(listOpened(l, 'open'));                   // arrived from the count, on entry 2
+  l.win.Jobs.setQuery('OLDAPP');
+  l.win.Jobs.unmount();                                      // a card opened ...
+  let v = l.win.Jobs.model(listOpened(l, 'open'));           // ... and Back to entry 2
+  assert.strictEqual(v.query, 'OLDAPP', 'Back to the list undid the search');
+  at = '7:4';                                                // a new step from the count
+  v = l.win.Jobs.model(listOpened(l, 'open'));
+  assert.strictEqual(v.query, '', 'a new arrival from the count kept the old search');
+}
+test('R6R Jobs: Back to the entry the list was opened on keeps the search; a new step from the count applies it', () => r6rJobsBack());
+
+test('R6R MUTANT must fail: Jobs compares the params object again', () => {
+  const src = read(V2('screens', 'jobs.js'));
+  const from = "    if (list && arrivalOf(m.params) !== listArrived) {\n      listArrived = arrivalOf(m.params);";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in jobs.js');
+  let red = false;
+  try { r6rJobs(src.replace(from, "    if (list && m.params !== listArrived) {\n      listArrived = m.params;")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the params object compared');
+});
+
+test('R6R MUTANT must fail: Jobs forgets the visit when it is left', () => {
+  const src = read(V2('screens', 'jobs.js'));
+  const from = "    visits++;                        // the next time the screen is drawn is another visit\n";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in jobs.js');
+  let red = false;
+  try { r6rJobs(src.replace(from, '')); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with every visit one arrival');
+});
+
+/* =====================================================================================================
  * run
  * ===================================================================================================== */
 (async function () {

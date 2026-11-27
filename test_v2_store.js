@@ -1350,6 +1350,47 @@ test('R11 opened from "Parts asked for", the Requests tab; from "Order these soo
   assert.strictEqual(v2.catFilter, 'low', 'not opened on the Low filter');
 });
 
+/* ROUND 6 RETURNED, point 1: Store opened from a count applies its tab, filter and empty search once per arrival; the
+ * router's new copy of the params on a redraw keeps what the person typed. And small point 2: the list carries the
+ * count's own name and number, as Jobs, People, the Duty board and the Gate round do. */
+function r6rStore(file) {
+  const l = asRole('u-store', file ? { screen: file } : {});
+  l.win.Store.search('fuel');
+  let v = l.win.Store.model(model(l, { params: { tab: 'catalogue', filter: 'low' } }));
+  assert.strictEqual(v.search, '', 'arriving from the count did not clear the search');
+  assert(v.countList && v.countList.key === 'low' && v.countList.n === v.counts.low, 'the list does not carry the count: ' + JSON.stringify(v.countList));
+  const html = l.win.Store.render(model(l, { params: { tab: 'catalogue', filter: 'low' } }));
+  assert(new RegExp('<h3 class="st-listh" data-st-list="low">Order these soon \\(' + v.counts.low + '\\)</h3>').test(html), 'the list is not named as the count is');
+  assert(/data-act="stListAll"/.test(html), 'no way to every part');
+  l.win.Store.search('brake');
+  v = l.win.Store.model(model(l, { params: { tab: 'catalogue', filter: 'low' } }));     // a redraw: a new copy
+  assert.strictEqual(v.search, 'brake', 'a redraw undid what the person typed');
+  assert.strictEqual(v.countList, undefined, 'the count\'s name stayed over a search of the person\'s own');
+  l.win.Store.unmount();
+  v = l.win.Store.model(model(l, { params: { tab: 'catalogue', filter: 'low' } }));
+  assert.strictEqual(v.search, '', 'coming from the count again did not apply it again');
+  const asked = l.win.Store.model(model(l, { params: { tab: 'requests' } }));
+  assert(asked.countList && asked.countList.key === 'requests' && asked.countList.n === asked.counts.requests, 'Parts asked for is not named');
+}
+test('R6R Store opened from a count: the count once, a redraw keeps the search, and the list carries the count\'s name and number', () => r6rStore());
+function r6rStoreBroken(from, to, what) {
+  const src = read(V2('screens', 'store.js'));
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in store.js: ' + from);
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'v2store-'));
+  const f = path.join(dir, 'store.js');
+  fs.writeFileSync(f, src.replace(from, to));
+  let red = false;
+  try { r6rStore(f); } catch (e) { red = true; }
+  finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert(red, 'the check stayed green with ' + what);
+}
+test('R6R MUTANT must fail: Store compares the params object again', () => r6rStoreBroken(
+  "    if (!p || (p.tab == null && p.filter == null) || arrivalOf(p) === arrived) return;\n    arrived = arrivalOf(p);",
+  "    if (!p || (p.tab == null && p.filter == null) || p === arrived) return;\n    arrived = p;", 'the params object compared'));
+test('R6R MUTANT must fail: Store\'s list from a count says no name', () => r6rStoreBroken(
+  "    return '<div class=\"st\" data-screen=\"store\">' + header(v) + tabStrip(v) + countHead(v)",
+  "    return '<div class=\"st\" data-screen=\"store\">' + header(v) + tabStrip(v)", 'no count heading'));
+
 test('R11 the low parts are one rule, and a deleted part is no part', () => {
   const S = asRole('u-store').win.Store;
   const parts = [{ id: 'a', qty: 1, reorderLevel: 4 }, { id: 'b', qty: 0, reorderLevel: 2, _deleted: true }, { id: 'c', qty: 9, reorderLevel: 4 }];

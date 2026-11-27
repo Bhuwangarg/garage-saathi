@@ -1579,6 +1579,96 @@ test('MUTANT must fail: the same words draw the rows again under the press', () 
   try { ruleFindOnce(PE_JS.replace(from, '')); } catch (e) { red = true; }
   assert(red, 'the check stayed green with the rows drawn again: it cannot fail');
 });
+/* ROUND 6 RETURNED, point 2 (evidence/round6-check/RETURN-ORDER.md): an Aadhaar number shown whole is shown for that
+ * one opening, by that one login. Opened again, another person, another screen, a sign-out or another login: masked.
+ * A login that may not show it never sees it whole, whatever an earlier login did on the page. (Who may show it is
+ * unchanged: the owner and the supervisor.) */
+// A press on a person's row (or the page's Back to the list): the element answers [data-person] and nothing else.
+function clickPerson(l, id) {
+  const node = { getAttribute: (k) => (k === 'data-person' ? id : null) };
+  const target = { closest: (sel) => (sel === '[data-person]' ? node : null) };
+  for (const h of l.mine()) h({ target: target, preventDefault: function () {} });
+}
+function r6rAadhaar(src) {
+  const l = load({ role: 'owner', cache: r6Crew(), src: src });
+  l.People.mount();
+  const page = () => l.People.render(mdl(l, { params: { id: 'd-ms' } }));
+  const whole = (h) => /0000 0000 4321/.test(h);
+  const masked = (h) => /XXXX XXXX 4321/.test(h) && !whole(h);
+  let html = page();
+  assert(masked(html) && /Show full number/.test(html), 'the number does not open masked, with its button');
+  const key = /data-act="peShowNum" data-key="([^"]+)"/.exec(html)[1];
+  // Shown by the login on the page, for this opening (pressed only when it is masked: the button is a toggle).
+  const show = () => {
+    if (!whole(page())) clickAct(l, 'peShowNum', { 'data-key': key });
+    assert(whole(page()), 'the press did not show the number');
+  };
+  // 1. Back to the list and the person opened again.
+  show(); clickPerson(l, ''); clickPerson(l, 'd-ms');
+  assert(masked(page()), 'opened again, the number is still whole');
+  // 2. The tab on another entry of this person (Back and Forward between two openings), the list never drawn.
+  let at = '9:5';
+  l.win.GsHistory = { arrival: () => at };
+  show(); at = '9:6';
+  assert(masked(page()), 'another opening of the person, the number is still whole');
+  // 3. The next login on the same page, another owner: masked, and offered Show.
+  show(); l.win.S.user = { id: 'u-own2', role: 'owner', name: 'B' };
+  html = page();
+  assert(masked(html) && /Show full number/.test(html), 'the next login sees the number whole');
+  // 4. A crew manager next: masked, and no button to show or hide it.
+  show(); l.win.S.user = { id: 'u-crew', role: 'crewmanager', name: 'C' };
+  html = page();
+  assert(masked(html) && !/data-act="peShowNum"/.test(html), 'the crew manager sees it whole, or is offered the button');
+  // 5. The same login, now without the right to show it: masked.
+  l.win.S.user = { id: 'u-own2', role: 'owner', name: 'B' };
+  show(); l.win.S.user = { id: 'u-own2', role: 'crewmanager', name: 'B' };
+  assert(masked(page()), 'a login that may not show it sees it whole');
+  // 6. Another screen and back.
+  l.win.S.user = { id: 'u-own2', role: 'owner', name: 'B' };
+  show(); l.People.unmount(); l.People.mount();
+  assert(masked(page()), 'another screen and back, the number is still whole');
+}
+test('R6R an Aadhaar number shown whole is masked again: opened again, another login, another screen', () => r6rAadhaar());
+const R6R_AADHAAR = [
+  ['the shown number kept for every opening', "    return k !== null && k !== undefined ? 'h' + k : 'o' + openings;", "    return 'o';"],
+  ['the shown number kept for the next login', "    return !!(shownFull && shownFull.key === key && mayReveal(m) && u && shownFull.user === String(u.id)",
+   "    return !!(shownFull && shownFull.key === key && mayReveal(m) && u"],
+  ['a login that may not show it sees it whole', "    return !!(shownFull && shownFull.key === key && mayReveal(m) && u && shownFull.user === String(u.id)",
+   "    return !!(shownFull && shownFull.key === key && u && shownFull.user === String(u.id)"],
+  ['another screen keeps it whole', "    shownFull = null;                // another screen masks a number shown whole again (round 6 returned, point 2)\n", ''],
+];
+for (const [what, from, to] of R6R_AADHAAR) {
+  test('R6R MUTANT must fail: ' + what, () => {
+    assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js: ' + from);
+    let red = false;
+    try { r6rAadhaar(PE_JS.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + what);
+  });
+}
+
+/* ROUND 6 RETURNED, small point 1: "Find a person" keeps its number ("3 found for Ms."): the count goes in as the count,
+ * or words.js empties {n} before the values are put in. */
+function r6rFound(src) {
+  const l = load({ role: 'owner', cache: r6Crew(), src: src });
+  l.People.render(mdl(l));
+  l.People.mount();
+  let last = '';
+  const host = { set innerHTML(v) { last = v; }, get innerHTML() { return last; } };
+  l.win.document.querySelector = (sel) => (sel === '.pe-list' ? host : null);
+  const box = { value: 'Ms Exp', closest: (sel) => (sel === '.pe-find' ? {} : null) };
+  l.inputs.forEach((fn) => fn({ target: box }));
+  const line = /<p class="pe-count">([^<]*)<\/p>/.exec(last);
+  assert(line && /^1 found for Ms Exp\.$/.test(line[1]), 'the found line reads ' + (line && line[1]));
+}
+test('R6R "Find a person" says how many it found', () => r6rFound());
+test('R6R MUTANT must fail: the found count goes in as a value again', () => {
+  const from = "          : say('peFound', { q: raw }, group(hits.length))) + '</p>';";
+  assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  let red = false;
+  try { r6rFound(PE_JS.replace(from, "          : say('peFound', { n: group(hits.length), q: raw })) + '</p>';")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the count blanked');
+});
+
 test('MUTANT must fail: archived crew are current crew again', () => {
   const from = "  function gone(d) { return d.status === 'left' || d.status === 'archived'; }";
   assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');

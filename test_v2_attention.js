@@ -1010,6 +1010,30 @@ test('R11 MUTANT must fail: the filter a count names is not taken', () => {
   assert(!/data-f="money" aria-selected="true"/.test(html), 'the mutant took the filter: this check cannot fail');
 });
 
+/* ROUND 6 RETURNED, point 1: Attention opened from "What needs you" takes its filter once per arrival; a tab the
+ * person pressed stays through every redraw (another device's change arrives as one), until they leave and come
+ * from the count again. */
+function r6rAtt(src) {
+  const l = load({ role: 'owner', attention: src || undefined });
+  l.win.Attention.render(shellModel({ filter: 'all' }));      // arrived from the count
+  const tab = { getAttribute: (k) => ({ 'data-act': 'filter', 'data-f': 'safety' })[k] || null };
+  clickWith(l, { '[data-act]': tab });
+  assert.strictEqual(l.win.Attention._filter(), 'safety', 'the Safety press did not take');
+  const html = l.win.Attention.render(shellModel({ filter: 'all' }));   // a redraw: a new copy of the params
+  assert(/data-f="safety" aria-selected="true"/.test(html), 'a redraw put the count\'s filter back over the one the person pressed');
+  l.win.Attention.unmount();                                   // left, and from the count again
+  const again = l.win.Attention.render(shellModel({ filter: 'all' }));
+  assert(/data-f="all" aria-selected="true"/.test(again), 'coming from the count again did not apply it again');
+}
+test('R6R Attention opened from a count: its filter once; a tab the person pressed stays through a redraw', () => r6rAtt());
+test('R6R MUTANT must fail: Attention compares the params object again', () => {
+  const from = "    if (a.params && FILTERS.indexOf(String(a.params.filter)) >= 0 && arrivalOf(a.params) !== arrivedWith) {\n      arrivedWith = arrivalOf(a.params);";
+  assert(ATT_SRC.indexOf(from) >= 0, 'the mutation target is not in attention.js');
+  let red = false;
+  try { r6rAtt(ATT_SRC.replace(from, "    if (a.params && a.params !== arrivedWith && FILTERS.indexOf(String(a.params.filter)) >= 0) {\n      arrivedWith = a.params;")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the params object compared');
+});
+
 function withMoney(l) {
   vm.runInContext(read(V2('screens', 'money.js')), vm.createContext(l.win), { filename: 'money.js' });
   return l;

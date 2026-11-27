@@ -1320,6 +1320,30 @@ test('R11 MUTANT must fail: the tab a count names is not taken', () => {
   Reviews.tab('reviews');
 });
 
+/* ROUND 6 RETURNED, point 1: Reviews opened from a count ("Reviews to sort out" opens Names) takes its tab once per
+ * arrival; a tab the person pressed stays through a redraw, whose params are a new copy. */
+function r6rReviews(src) {
+  const { Reviews } = load(src ? { reviews: src } : {});
+  Reviews.tab('reviews');
+  let v = Reviews.model(S('crewmanager', { extra: { params: { tab: 'names' } } }));
+  assert.strictEqual(v.tab, 'names', 'arriving from the count did not open Names');
+  Reviews.tab('complaints');                                  // the person presses another tab
+  v = Reviews.model(S('crewmanager', { extra: { params: { tab: 'names' } } }));     // a redraw: a new copy
+  assert.strictEqual(v.tab, 'complaints', 'a redraw put the count\'s tab back over the one the person pressed');
+  Reviews.unmount();
+  v = Reviews.model(S('crewmanager', { extra: { params: { tab: 'names' } } }));
+  assert.strictEqual(v.tab, 'names', 'coming from the count again did not apply it again');
+  Reviews.tab('reviews');
+}
+test('R6R Reviews opened from a count: its tab once; a tab the person pressed stays through a redraw', () => r6rReviews());
+test('R6R MUTANT must fail: Reviews compares the params object again', () => {
+  const from = "    if (m && m.params && TABS.indexOf(String(m.params.tab)) >= 0 && arrivalOf(m.params) !== tabArrived) {\n      tabArrived = arrivalOf(m.params);";
+  assert(JS.indexOf(from) >= 0, 'the mutation target is not in reviews.js');
+  let red = false;
+  try { r6rReviews(JS.replace(from, "    if (m && m.params && m.params !== tabArrived && TABS.indexOf(String(m.params.tab)) >= 0) {\n      tabArrived = m.params;")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the params object compared');
+});
+
 test('the dangling-separator detector catches one and passes a title that is fine', () => {
   assert.deepEqual(danglingLines('<p>1 star \u00b7  \u00b7 7 Nov</p>'), ['1 star \u00b7  \u00b7 7 Nov']);
   assert.deepEqual(danglingLines('<p>1 star \u00b7 RJ09PA6126 \u00b7 7 Nov</p>'), []);

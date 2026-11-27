@@ -1491,6 +1491,64 @@ mutant('a desk row given back its second line', swap(
   assert(card.indexOf('class="sub"') < 0, 'a desk row is one line and 32px');
 });
 
+/* =====================================================================================================
+ * ROUND 6 RETURNED, point 3 (evidence/round6-check/RETURN-ORDER.md): the owner's "Repair cost, 30 days" is the old app's
+ * costLast30 -- parts, labour and outside work on the cards of the window -- read as three of the one cost module's six
+ * parts (Cost.subtotal). Its "Not complete" lines and its chip speak for those three only. Money's "Running cost" is
+ * still the six.
+ * ===================================================================================================== */
+test('R6R Cost.subtotal adds the result\'s own parts, labour and outside work, and speaks for those three only', () => {
+  const l = load({ role: 'owner' });
+  const C = l.win.Cost;
+  assert.deepEqual(C.REPAIR, ['parts', 'labour', 'outside']);
+  const cache = repair30({ fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 5000 }, { id: 'f9', busId: 'b1', at: NOW - DAY, cost: null }] });
+  const out = C.forBus('b1', 30, cache, NOW);
+  const sub = C.subtotal(out, C.REPAIR);
+  const val = (id) => out.parts.filter((p) => p.id === id)[0].value;
+  assert.strictEqual(sub.total, val('parts') + val('labour') + val('outside'), 'not the result\'s own three parts');
+  assert.strictEqual(sub.total, 2000);
+  assert.strictEqual(out.complete, false, 'the fixture\'s diesel fill with no amount should leave the running cost not complete');
+  assert.strictEqual(sub.complete, true, 'a diesel fill the repair cost does not count made it "not complete"');
+  assert.deepEqual(sub.left, []);
+  const unread = C.subtotal(C.forBus('b1', 30, repair30({ ledger: undefined }), NOW), C.REPAIR);
+  assert.strictEqual(unread.complete, false);
+  assert(unread.left.some((x) => x.part === 'parts' && x.why === 'unread'), 'an unread parts store is not named');
+  assert.strictEqual(C.subtotal(null, C.REPAIR), null);
+});
+
+test('R6R the chip compares the same three parts over the two windows: diesel up and repairs flat is no rise', () => {
+  const l = load({ role: 'owner' });
+  // ₹3,000 of parts in each window; diesel ₹9,000 now against ₹1,000 before.
+  const html = l.Today.render(frame('owner', { cache: money30({
+    fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 9000 }, { id: 'f2', busId: 'b1', at: NOW - 40 * DAY, cost: 1000 }],
+    jobcards: [{ id: 'j1', busId: 'b1', problem: 'a', status: 'done', enterAt: NOW - 2 * DAY, partsUsed: [{ partId: 'p1', qty: 1, cost: 3000 }] },
+               { id: 'j2', busId: 'b1', problem: 'b', status: 'done', enterAt: NOW - 40 * DAY, partsUsed: [{ partId: 'p1', qty: 1, cost: 3000 }] }] }) }));
+  const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(html)[1];
+  assert(tile.indexOf(l.win.fmt.rupees(3000)) > 0, 'the tile is not the ₹3,000 of parts: ' + tile);
+  const chip = /<span class="schip ([a-z]+)">([\s\S]*?)<\/span>/.exec(tile);
+  assert(chip && /0%/.test(chip[2]), 'flat repairs with diesel up read as ' + (chip ? chip[2] : 'no chip'));
+});
+
+mutant('the tile adds the six-part running cost again', swap(
+  "      sub = typeof C.subtotal === 'function' ? C.subtotal(out, C.REPAIR) : null;",
+  "      sub = out;"), (l) => {
+  const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(
+    l.Today.render(frame('owner', { cache: repair30() })))[1];
+  assert(tile.indexOf(l.win.fmt.rupees(2000)) > 0 && tile.indexOf(l.win.fmt.rupees(7000)) < 0, 'the tile is the running cost');
+});
+
+test('R6R MUTANT must fail: Cost.subtotal counts a part it was not asked for', () => {
+  const COST_JS = read(V2('cost.js'));
+  const from = "      if (!p || want.indexOf(p.id) < 0) return;";
+  assert(COST_JS.indexOf(from) >= 0, 'the mutation target is not in cost.js');
+  const ctx = vm.createContext({ window: {}, console: console });
+  ctx.window = ctx;
+  vm.runInContext(COST_JS.replace(from, '      if (!p) return;'), ctx, { filename: 'cost.js' });
+  const C = ctx.Cost;
+  const out = C.forBus('b1', 30, repair30(), NOW);
+  assert.notStrictEqual(C.subtotal(out, C.REPAIR).total, 2000, 'the mutant still added the three parts only: the checks above cannot fail');
+});
+
 /* ===================================================================================================== */
 console.log(fails ? '\n' + fails + ' check(s) failed' : '\nTODAY: every check passed');
 process.exit(fails ? 1 : 0);
