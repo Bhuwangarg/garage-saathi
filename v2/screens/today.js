@@ -1499,7 +1499,7 @@
    * redraw with no new records re-reads nothing. */
   var SIG_STORES = ['jobcards', 'buses', 'parts', 'purchases', 'gatechecks', 'nightlist',
                     'drivers', 'users', 'coachai', 'digest', 'rbreviews', 'rbalias',
-                    'fuel', 'def', 'ledger', 'trips', 'incidents', 'components'];
+                    'fuel', 'def', 'ledger', 'trips', 'incidents', 'components', 'meta'];
 
   function sigOf() {
     var C = cache();
@@ -1642,8 +1642,14 @@
       rbalias: list(c.rbalias),
       fuel: list(c.fuel), def: list(c.def), ledger: list(c.ledger), trips: list(c.trips),
       incidents: list(c.incidents), components: list(c.components),
-      garage: c.garage || null
+      garage: garageFrom(c)
     };
+  }
+
+  // The garage's settings (its labour rate), found the one way Money and Buses find them too (round 6, item 3).
+  function garageFrom(c) {
+    var C = cost();
+    return C && typeof C.garageOf === 'function' ? C.garageOf(c) : null;
   }
 
   function liveSync() {

@@ -685,8 +685,9 @@
       var a = m && m.cache && m.cache[names[i]];
       if (a && typeof a.length === 'number') out[names[i]] = a;
     }
-    var meta = rowsOf(m, 'meta');
-    for (i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === 'garage') out.garage = meta[i];
+    // The garage's settings, found the one way Today and Money find them too (round 6, item 3).
+    var C = root.Cost, g = C && typeof C.garageOf === 'function' ? C.garageOf(m && m.cache) : null;
+    if (g) out.garage = g;
     return out;
   }
 

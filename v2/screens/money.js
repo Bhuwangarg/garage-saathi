@@ -495,10 +495,8 @@
    * card and no rate, `Cost.forBus` makes Labour UNKNOWN rather than falling
    * back to v1's silent 250, which would invent money. */
   function garageOf(cache) {
-    if (cache.garage) return cache.garage;
-    var meta = list(cache.meta) || [];
-    for (var i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === 'garage') return meta[i];
-    return null;
+    var C = cost();                                // one way, the same as Today's and Buses' (round 6, item 3)
+    return C && typeof C.garageOf === 'function' ? C.garageOf(cache) : null;
   }
 
   /* Every odometer reading this device holds for a bus, from the three records

@@ -306,8 +306,21 @@
     return { perKm: km > 0 ? total / km : null, total: total, km: km, buses: buses, excluded: excluded };
   }
 
+  /* THE GARAGE'S SETTINGS, FOUND ONE WAY (round 6, item 3). The old app keeps them in `meta` under the key
+   * 'garage' (app.js:1259, `S.cache.garage = await DB.get('meta', 'garage')`; saveGarage writes the labour rate there,
+   * app.js:7074); a cache may also carry the record already resolved as `garage`. Today, Money and Buses each looked
+   * for it their own way, and Today never found it: one card with labour hours then made Labour unknown on the
+   * owner's "Repair cost" tile. Every screen that works out a cost asks here. No record, no rate: nothing is assumed. */
+  function garageOf(cache) {
+    if (!cache) return null;
+    if (cache.garage && typeof cache.garage === 'object' && !cache.garage._deleted) return cache.garage;
+    const meta = Array.isArray(cache.meta) ? cache.meta : [];
+    for (let i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === 'garage' && !meta[i]._deleted) return meta[i];
+    return null;
+  }
+
   const api = { forBus: forBus, reconciles: reconciles, rankPerKm: rankPerKm,
-                fleetPerKm: fleetPerKm, COPY: COPY, NOT_IN: NOT_IN };
+                fleetPerKm: fleetPerKm, garageOf: garageOf, COPY: COPY, NOT_IN: NOT_IN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Cost = api;
 })(typeof window !== 'undefined' ? window : this);
