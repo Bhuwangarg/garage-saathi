@@ -1004,8 +1004,21 @@
              shown: picked.slice(0, CREW_CAP), all: picked, anyCrew: all.length > 0 };
   }
 
+  /* WHERE A PERSON SITS, from the one seat rule (v2/seats.js; round 6, item 11, the audit's D11): the Driver 1 the
+   * Duty board, the Gate round and Today name, the old app's rule. Worked out once per crew list, not once per row. A
+   * person who has left or whose papers are archived keeps the bus on the record and sits nowhere. */
+  var seatMemo = { arr: null, seats: null };
+  function seatsOf(m) {
+    var S = root.Seats, arr = list(m, 'drivers');
+    if (!S || typeof S.of !== 'function') return null;
+    if (seatMemo.arr !== arr || !seatMemo.seats) { seatMemo.arr = arr; seatMemo.seats = S.of(live(arr)); }
+    return seatMemo.seats;
+  }
+  function seatOf(m, d) { var s = seatsOf(m); return s && d ? s.where(d.id) : null; }
+
   function crewRow(m, d, sc) {
-    var reg = d.busId ? regOf(m, d.busId) : '';
+    var at = seatOf(m, d);
+    var reg = at ? regOf(m, at.busId) : '';
     var head = [d.name || d.id, say(crewRoleOf(d) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver')];
     if (reg) head.push(reg);
     return '<a class="v2row pe-person" href="#" data-person="' + esc(d.id) + '">'
@@ -1117,13 +1130,15 @@
     var body = '<div class="greet"><span class="greet-av">' + draw('person', MARK) + '</span>'
       + '<div><div class="greet-hi">' + esc(d.name || d.id) + '</div>'
       + '<div class="small">' + esc([say(crewRoleOf(d) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver'),
-                                     d.busId ? regOf(m, d.busId) : say('peSeatNone')].join(' · ')) + '</div></div></div>';
+                                     seatOf(m, d) ? regOf(m, seatOf(m, d).busId) : say('peSeatNone')].join(' · ')) + '</div></div></div>';
     var joined = dateWords(d.joinedAt);
     if (joined) body += drow('clock', say('peJoined', { date: joined }), '');
-    body += drow('bus', d.busId
-      ? say('peSeat', { reg: regOf(m, d.busId),
+    // The seat number is Driver 1 or 2 as the one seat rule places them; a conductor's seat has no number.
+    var at = seatOf(m, d);
+    body += drow('bus', at
+      ? say('peSeat', { reg: regOf(m, at.busId),
                         role: say(crewRoleOf(d) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver'),
-                        slot: d.driverSlot || 1 })
+                        slot: at.seat === 'd1' ? 1 : (at.seat === 'd2' ? 2 : '') }).replace(/\s+$/, '')
       : say('peSeatNone'), '');
     /* The phone is in §2.5's single block, so it is behind rule 1 — and absent,
      * never a blanked row. */
@@ -1410,12 +1425,12 @@
 
   /* ---------- crew PINs (§2.9) ------------------------------------------- */
 
+  // Who is crewed to a bus, from the one seat rule: its seats, then anybody else on it (round 6, item 11).
   function crewOnBus(m, busId) {
-    var all = live(list(m, 'drivers')), out = [], i;
-    for (i = 0; i < all.length; i++) {
-      if (all[i].busId === busId && !gone(all[i])) out.push(all[i]);   // archived keeps its bus but is not its crew (round 6)
-    }
-    return out;
+    var s = seatsOf(m);
+    if (!s) return [];
+    var b = s.bus(busId);
+    return [b.d1, b.d2, b.con].filter(function (x) { return !!x; }).concat(b.over);
   }
 
   /* PINs are minted BY BUS, not for the whole roll: 165 of them were read out

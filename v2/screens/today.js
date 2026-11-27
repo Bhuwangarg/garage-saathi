@@ -1178,37 +1178,25 @@
     ] };
   }
 
-  /* Seats, over TONIGHT'S buses only.
-   *
-   * A bus has three: driver 1, driver 2 (the relief driver on night and long
-   * routes) and the conductor. A seat is taken when an active crew record holds
-   * it — `drivers[].busId` with `driverSlot` for the two driver seats and
-   * `crewRole` for the conductor, which is what the duty board writes. */
+  /* Seats, over TONIGHT'S buses only, AS THE DUTY BOARD COUNTS THEM (round 6, item 11; the audit's D11): its own
+   * answer, Duty.tonight, over the one seat rule (v2/seats.js), so these figures and the board they point at cannot
+   * disagree. This used to count here, its own way: the relief seat as a seat to fill, and only a driver with no bus at
+   * all as free; the tester read "Seats to fill tonight 1 / Free drivers 1" here while the board said every bus was
+   * covered and listed 61 free drivers. A seat to fill is Driver 1 or the conductor empty on a bus running tonight; a
+   * free driver is one who sits on no bus running tonight. */
   function seats(q) {
-    var running = tonight(q), crew = q.rows.drivers;
-    if (running === null || !crew) return null;
-    var onBus = {}, free = 0, i, d, slot;
-    for (i = 0; i < crew.length; i++) {
-      d = crew[i];
-      if (!live(d) || (d.status && d.status !== 'active')) continue;
-      if (!d.busId) { if (d.crewRole !== 'conductor') free++; continue; }
-      var m = onBus[d.busId] || (onBus[d.busId] = { d1: false, d2: false, c: false });
-      if (d.crewRole === 'conductor') { m.c = true; continue; }
-      slot = d.driverSlot === 2 ? 'd2' : 'd1';
-      if (m[slot]) slot = slot === 'd1' ? 'd2' : 'd1';   // two records, one seat
-      m[slot] = true;
+    var D = root && root.Duty;
+    if (!D || typeof D.tonight !== 'function') return null;
+    var t = D.tonight({ nightlist: q.rows.nightlist, drivers: q.rows.drivers, dutylog: q.rows.dutylog }, q.now);
+    if (!t || !t.picked) return null;
+    var per = [], i;
+    for (i = 0; i < t.need.length; i++) {
+      var st = t.need[i].seats, gaps = [];
+      if (!st.d1) gaps.push('d1');
+      if (!st.con) gaps.push('c');
+      per.push({ id: t.need[i].busId, gaps: gaps });
     }
-    var gaps_total = 0, per = [];
-    for (i = 0; i < running.length; i++) {
-      var m2 = onBus[running[i]] || { d1: false, d2: false, c: false };
-      var gaps = [];
-      if (!m2.d1) gaps.push('d1');
-      if (!m2.d2) gaps.push('d2');
-      if (!m2.c) gaps.push('c');
-      gaps_total += gaps.length;
-      if (gaps.length) per.push({ id: running[i], gaps: gaps });
-    }
-    return { empty: gaps_total, free: free, per: per, picked: true };
+    return { empty: t.empty, free: t.free, per: per, picked: true };
   }
 
   /* ---- crew manager, block 2: tonight's empty seats (§2.3) ----
@@ -1245,7 +1233,8 @@
                state: 'empty', text: say('tonightNotPicked'), hint: say('tonightNotPickedHint'),
                mark: 'seat', primary: { screen: 'duty', label: say('pickTonight') } };
     }
-    if (!s.per.length) return empty('seats', say('cardEmptySeats'), say('emptySeatsFilled'), 'seat');
+    // The board's own zero sentence (round 6, item 11): "every seat" was not true while a relief seat stood empty.
+    if (!s.per.length) return empty('seats', say('cardEmptySeats'), say('dtCountZero'), 'seat');
     var per = s.per.slice();
     per.sort(function (a, b) {
       var d = b.gaps.length - a.gaps.length;

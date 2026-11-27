@@ -109,6 +109,7 @@ const SHELL = [
   'odo.js',
   'cost.js',
   'outside.js',
+  'seats.js',
   'caps.js',
   'router.js',
   'history.js',

@@ -879,22 +879,19 @@
    * `emgName`, `emgPhone`, `emgRelation`, `refName`, `refPhone` or `photo` is
    * drawn here for ANY role: `_DRIVER_PRIVATE` does not list them, so they
    * reach every role today, and an emergency contact is People's (#8). */
+  /* The bus's three seats from THE ONE SEAT RULE (v2/seats.js; round 6, item 11, the audit's D11): the people the
+   * Duty board, the Gate round and Today name. This used to take the first record in the store's order whose slot was
+   * exactly 1 or 2, so a driver with no slot recorded (the old app's older records) sat in no seat here while the
+   * board called him Driver 1. The duty log still says since when. */
+  var SEAT_OF = { bsSeatD1: 'd1', bsSeatD2: 'd2', bsSeatCon: 'con' };
   function crewOf(bus, m, role) {
-    var drivers = live(rowsOf(m, 'drivers'));
+    var S = root.Seats;
+    var seats = S && typeof S.of === 'function' ? S.of(live(rowsOf(m, 'drivers'))).bus(bus.id) : { d1: null, d2: null, con: null };
     var logs = live(rowsOf(m, 'dutylog'));
     var mayPii = PII_ROLES.indexOf(String(role)) >= 0;
     var out = [], i, j;
     for (i = 0; i < SEATS.length; i++) {
-      var want = SEATS[i], person = null;
-      for (j = 0; j < drivers.length; j++) {
-        var d = drivers[j];
-        if (String(d.busId) !== String(bus.id)) continue;
-        if (d.status === 'left' || d.status === 'archived') continue;
-        var kind = d.crewRole == null ? 'driver' : String(d.crewRole);
-        if (kind !== want[0]) continue;
-        if (want[0] === 'driver' && num(d.driverSlot) !== want[1]) continue;
-        person = d; break;
-      }
+      var want = SEATS[i], person = seats[SEAT_OF[want[2]]] || null;
       var since = null;
       if (person) {
         for (j = 0; j < logs.length; j++) {

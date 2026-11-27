@@ -347,14 +347,22 @@
     return mine[0] || null;
   }
 
-  /* Every crew member crewed to this bus, driver seats first. The server's
-   * create guard resolves `driverId` against a `drivers` record and refuses one
-   * whose `busId` is not this bus — "that driver is not crewed to this bus" —
-   * so the only people this screen may offer are the ones that query returns. */
+  /* Who sits on this bus, from THE ONE SEAT RULE (v2/seats.js; round 6, item 11, the audit's D11): Driver 1, Driver
+   * 2, any other driver on it, then the conductor. The first is who the panel pre-fills: the driver of the bus as the
+   * old app reads it (driverOfBus, app.js:1759: Driver 1, or Driver 2 when Driver 1 is empty), and the same person
+   * the Duty board names. This used to be every record whose busId is this bus, ordered by slot: an archived or left
+   * person (who keeps the bus on the record and sits nowhere) was offered, a record with no slot went last, and of
+   * two in one seat the store's order chose -- so the round and the board named different Driver 1s. The server's
+   * create guard refuses a driver whose record is not crewed to this bus; everybody offered here is. */
   function crewOfBus(m, busId) {
-    const all = live(rows(m, 'drivers'));
-    const out = all.filter(function (d) { return String(d.busId || '') === String(busId); });
-    out.sort(function (a, b) { return (a.driverSlot || 9) - (b.driverSlot || 9); });
+    const S = root.Seats;
+    if (!S || typeof S.of !== 'function') return [];
+    const s = S.of(live(rows(m, 'drivers'))).bus(busId);
+    const out = [];
+    [s.d1, s.d2].forEach(function (d) { if (d) out.push(d); });
+    s.over.forEach(function (d) { if (S.roleOf(d) === 'driver') out.push(d); });
+    if (s.con) out.push(s.con);
+    s.over.forEach(function (d) { if (S.roleOf(d) === 'conductor') out.push(d); });
     return out;
   }
 

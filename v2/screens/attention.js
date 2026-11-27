@@ -331,7 +331,7 @@
     { key: 'breakdown', cap: 'logIncident', band: 4, mark: 'bus', tone: 'warn',
       stores: ['breakdowns', 'buses'], build: breakdownRows },
     { key: 'seat', cap: 'assignDriver', band: 4, mark: 'seat', tone: 'warn',
-      stores: ['nightlist', 'dutylog', 'buses'], build: seatRows },
+      stores: ['nightlist', 'drivers', 'dutylog', 'buses'], build: seatRows },
     /* Outside repair: a unit out at a vendor past the limit. Declared on `outsideJob` and NOT on
      * `gatePass`: a storekeeper may issue and receive a slip and still has no business being told
      * which vendor is holding a unit. Last in the table so the builders' KINDS[n] indexes hold. */
@@ -871,52 +871,26 @@
    * §3.2's rule that kind 9 is removed rather than left as a number that cannot
    * reach zero.
    *
-   * A seat comes from the NEWEST `dutylog` row for each crew member, not from
-   * `buses`: `busId` on a crew record is overwritten on every change, and the
-   * log is what knows who is on a bus tonight.
+   * THE BUSES ARE THE DUTY BOARD'S OWN (round 6, item 11; the audit's D11): Duty.tonight, which the board draws,
+   * over the one seat rule (v2/seats.js). This kind used to find the seats itself, from the newest duty-log row of
+   * each crew member, and counted any driver as a driver -- so it could disagree with the board, and with the Gate
+   * round, about who sat where and which bus was short. A bus is short here exactly when it is short on the board:
+   * Driver 1 or the conductor empty.
    */
   function seatRows(read, me, now) {
     const buses = indexById(read('buses'));
-    const nl = read('nightlist');
-    const log = live(read('dutylog'));
-    const n = night();
-    const key = (n && n.dayKey) ? n.dayKey(now) : null;
-    let rec = null;
-    for (let i = 0; i < nl.length; i++) {
-      const r = nl[i];
-      if (r && !r._deleted && key !== null && r.id === 'nl-' + key) { rec = r; break; }
-    }
-    if (!rec || !rec.buses) return { rows: [], unranked: [] };
-
-    // The newest log row per crew member: one pass, no sort.
-    const seatOf = Object.create(null);
-    for (let i = 0; i < log.length; i++) {
-      const r = log[i];
-      if (!r.crewId || num(r.at) === null) continue;
-      const cur = seatOf[r.crewId];
-      if (!cur || r.at > cur.at || (r.at === cur.at && String(r.id) > String(cur.id))) seatOf[r.crewId] = r;
-    }
-    const filled = Object.create(null);
-    const crew = Object.keys(seatOf);
-    for (let i = 0; i < crew.length; i++) {
-      const r = seatOf[crew[i]];
-      if (!r.busId) continue;
-      if (!has(filled, r.busId)) filled[r.busId] = { driver: 0, conductor: 0 };
-      if (r.role === 'conductor') filled[r.busId].conductor++; else filled[r.busId].driver++;
-    }
+    const D = root.Duty;
+    if (!D || typeof D.tonight !== 'function') return { rows: [], unranked: [] };
+    const t = D.tonight({ nightlist: read('nightlist'), drivers: read('drivers'), dutylog: read('dutylog') }, now);
+    if (!t || !t.picked || !t.rec) return { rows: [], unranked: [] };
     // "became true" for this kind is when tonight's record was written (§3.3).
-    const at = num(rec.updatedAt) || num(rec.at);
+    const at = num(t.rec.updatedAt) || num(t.rec.at);
     const hours = at === null ? null : (now - at) / HOUR;
-    const ids = Object.keys(rec.buses);
     const out = [], bad = [];
-    for (let i = 0; i < ids.length; i++) {
-      const busId = ids[i];
-      const e = rec.buses[busId];
-      if (!e || e.running !== true) continue;            // `running:false` is a decision, not a gap
-      const f = filled[busId] || { driver: 0, conductor: 0 };
-      const empty = (f.driver > 0 ? 0 : 1) + (f.conductor > 0 ? 0 : 1);
-      if (!empty) continue;
-      const label = empty === 2 ? 'attNoCrew' : (f.driver > 0 ? 'attNoConductor' : 'attNoDriver');
+    for (let i = 0; i < t.need.length; i++) {
+      const busId = t.need[i].busId, st = t.need[i].seats;
+      const empty = (st.d1 ? 0 : 1) + (st.con ? 0 : 1);
+      const label = empty === 2 ? 'attNoCrew' : (st.d1 ? 'attNoConductor' : 'attNoDriver');
       const made = row(KINDS[9], {
         id: busId,
         basis: hours,

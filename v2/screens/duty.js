@@ -371,54 +371,32 @@
     return Number(slot) === 2 ? 'd2' : 'd1';
   }
 
-  /* Tonight's seats, drawn FROM THE NEWEST dutylog ROW and not from the
-   * denormalised copy on `buses`. That is a rule and not an optimisation
-   * (screens-work.md §4.6, "two people doing it at once" (b)): two people
-   * filling one seat is last-write-wins on the person's record and on `buses`,
-   * but dutylog is append-only, so BOTH appends survive and the newer one is the
-   * truth. Reading `buses.driverCrew` would show whichever write happened to
-   * land second on this device.
-   *
-   * `latest` is every crew member's newest row anywhere, so somebody moved to
-   * another bus stops holding the seat on the one they left — an append-only
-   * store has no "removed" row, only a newer placement.
+  /* Tonight's seats, from THE ONE SEAT RULE (v2/seats.js; round 6, item 11, the audit's D11): the crew records, as
+   * the old app (still live, still writing) and the server's gate check read them. This board used to read the
+   * newest duty-log row instead, and named a different Driver 1 from the Gate round, Today and People. The case the
+   * log was read for (screens-work.md §4.6 (b), two people filling one seat at once) is answered the old app's way:
+   * of two records claiming one seat the lower id keeps it and the other takes the free seat, so both apps name the
+   * same people. The duty log says since when each sits there: the person's newest row on this bus, or nothing.
    */
   function seatIndex(dutylog, drivers) {
-    var byId = {};
-    arr(drivers).forEach(function (d) { if (d && d.id != null) byId[String(d.id)] = d; });
-
-    var rows = arr(dutylog).slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
-    var latest = {};                            // crewId -> their newest row anywhere
-    var perBus = {};                            // busId -> {seat -> row}
-    rows.forEach(function (r) {
-      if (!r || r.crewId == null) return;
-      if (r.role !== 'driver' && r.role !== 'conductor') return;
-      latest[String(r.crewId)] = r;
+    var S = root.Seats;
+    var seats = S && typeof S.of === 'function' ? S.of(arr(drivers)) : null;
+    var since = {};                             // crewId|busId -> their newest row on that bus
+    arr(dutylog).forEach(function (r) {
+      if (!r || r.crewId == null || !r.busId) return;
+      var k = String(r.crewId) + '|' + String(r.busId);
+      if (!since[k] || (r.at || 0) >= (since[k].at || 0)) since[k] = r;
     });
-    /* EACH PERSON FROM THEIR NEWEST ROW ONLY (round 5). A row carries no seat, so its seat is read off the person's
-     * record as it is NOW; every row of a person used to be placed, oldest first, and a driver taken off Driver 2
-     * (driverSlot null, as the old app writes it) had their old rows read as Driver 1 -- the newest of which then hid
-     * the real Driver 1 (found by test_v2_save_browser.js: emptying Driver 2 emptied Driver 1 on the board). A person's
-     * newest row says where they are; an older one says where they were, and is no seat now. */
-    Object.keys(latest).map(function (k) { return latest[k]; })
-      .sort(function (a, b) { return (a.at || 0) - (b.at || 0); })
-      .forEach(function (r) {
-        if (!r.busId) return;
-        var bus = String(r.busId);
-        var seat = seatKeyOf(r, byId);
-        if (!perBus[bus]) perBus[bus] = {};
-        perBus[bus][seat] = r;                  // ascending, so of two people claiming one seat the newer wins
-      });
-
     return function (busId) {
-      var mine = perBus[String(busId)] || {};
       var out = { d1: null, d2: null, con: null };
+      if (!seats) return out;
+      var s = seats.bus(busId);
       SEAT_KEYS.forEach(function (k) {
-        var r = mine[k];
-        if (!r) return;
-        var now = latest[String(r.crewId)];
-        if (!now || String(now.busId) !== String(busId)) return;   // they are on another bus now
-        out[k] = { crewId: String(r.crewId), name: r.crewName || '', at: r.at || 0, reason: r.reason || '' };
+        var p = s[k];
+        if (!p) return;
+        var r = since[String(p.id) + '|' + String(busId)] || null;
+        out[k] = { crewId: String(p.id), name: p.name || (r && r.crewName) || '',
+                   at: r && r.at ? r.at : null, reason: r ? (r.reason || '') : '' };
       });
       return out;
     };
@@ -432,6 +410,44 @@
    * and a conductor". */
   function needsSomebody(seats) {
     return !seats.d1 || !seats.con;
+  }
+
+  /* TONIGHT, AS ONE ANSWER (round 6, item 11; the audit's D11). The buses running tonight, who sits on them (the one
+   * seat rule), the ones that still need somebody, how many seats that matter are empty, and how many drivers are free
+   * tonight -- from the same helpers this board draws with, and read by Today's crew-manager figures and card, so a
+   * figure and the board it points at cannot disagree. The tester saw "Seats to fill tonight 1 / Free drivers 1" on
+   * Today while this board said every bus was covered and listed 61 free drivers: Today counted the relief seat and
+   * only drivers with no bus at all. Here, as on the board, the relief seat does not hold the count open, and a driver
+   * who does not sit on a bus running tonight is free tonight. Tonight's record is found as the board finds it (its
+   * date, the garage's day), and a bus runs when its entry says `running === true` (runningIn).
+   * Returns null while the night list or the crew are not read yet, and {picked: false} when nobody has picked
+   * tonight's buses. */
+  function tonight(cache, now) {
+    cache = cache || {};
+    if (!Array.isArray(cache.nightlist) || !Array.isArray(cache.drivers)) return null;
+    var S = root.Seats;
+    var date = dayOf(now == null ? Date.now() : now);
+    var rec = null;
+    arr(cache.nightlist).forEach(function (r) {
+      if (r && r.id != null && !r._deleted && String(r.date) === date) rec = r;
+    });
+    if (!rec) return { picked: false, date: date };
+    var ids = runningIn(rec);
+    var seatsFor = seatIndex(cache.dutylog, cache.drivers);
+    var need = [], empty = 0, taken = {};
+    ids.forEach(function (b) {
+      var st = seatsFor(b);
+      if (needsSomebody(st)) need.push({ busId: String(b), seats: st });
+      if (!st.d1) empty++;
+      if (!st.con) empty++;
+      SEAT_KEYS.forEach(function (k) { if (st[k]) taken[st[k].crewId] = true; });
+    });
+    var free = 0;
+    arr(cache.drivers).forEach(function (p) {
+      if (!p || p._deleted || !S || !S.active(p) || S.roleOf(p) !== 'driver') return;
+      if (!taken[String(p.id)]) free++;
+    });
+    return { picked: true, date: date, rec: rec, running: ids, seatsFor: seatsFor, need: need, empty: empty, free: free };
   }
 
   /* ---------- the gate state, as words ------------------------------------ */
@@ -872,7 +888,8 @@
     var label = say(SEAT_WORD[key]);
     var warn = !s && key !== 'd2';               // see needsSomebody: d2 never warns
     var t = s ? fill(say('dtSeatFilled'), [label, s.name]) : fill(say('dtSeatEmpty'), [label]);
-    var sub = s ? fill(say('dtSeatSince'), [dayOf(s.at)])
+    // A seat the duty log has no row for has no "since": nothing is said rather than a date that is not one.
+    var sub = s ? (s.at ? fill(say('dtSeatSince'), [dayOf(s.at)]) : '')
                 : (key === 'd2' ? say('dtSeatRelief') : say('dtSeatPut'));
     return '<button type="button" class="v2row dt-seat' + (warn ? ' dt-seat-warn' : '') + '"'
       + ' data-act="seat" data-bus="' + esc(card.bus.id) + '" data-seat="' + key + '">'
@@ -1673,6 +1690,8 @@
     seat: seat,
     save: save,
     seatSheet: seatSheet,
+    // Round 6 (item 11): tonight as one answer, for Today's crew-manager figures and card.
+    tonight: tonight,
     // Round 5, for test_v2_round5.js: the seat a button names, the seat sheet's search, and the write that empties one.
     slotKey: slotKey, seatRows: seatRows, unseat: unseat,
     mount: mount,
