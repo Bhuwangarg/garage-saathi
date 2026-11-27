@@ -1631,7 +1631,9 @@ const MUTANTS = [
   ['jobcard.js', 'the photo goes on whatever card is open when it comes back', 'v.holdCapture(t, function (ev) { return onChange(ev, id); });', 'v.holdCapture(t, function (ev) { return onChange(ev); });', /^G3/],
   ['buses.js', 'a Take photo pressed on the service sheet is not held', '      root.V2.holdCapture(t, onChange);\n', '', /^G4/],
   // Round 3, returned a third time: a close waits for its photos, the closer is not offered Sign off, a photo survives a reload.
-  ['sync.js', 'a card goes as closed while its photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '', /^K1/],
+  /* CHANGED ON PURPOSE (round 3, returned a third time): this break's filter was /^K1/, which also takes K10 to K13, so
+   * it could be answered by a check that is not K1 (measured: K13 went red under it too). K1 alone now. */
+  ['sync.js', 'a card goes as closed while its photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '', /^K1 /],
   ['jobcard.js', 'the closer on this device is offered Sign off again', '    if (card._closedHere) return false;\n', '', /^K3/],
   ['jobcard.js', 'a close made here is not marked', "    c._closedHere = String(me.id);", "    c._nothing = String(me.id);", /^K3/],
   ['jobcard.js', 'the next step offers Sign off on a close made here', "      if (card._closedHere) return { kind: String(card._closedHere) === String(me.id) ? 'youClosed' : 'waitOther' };\n", '', /^K3/],
