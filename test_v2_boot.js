@@ -71,6 +71,10 @@ const ORDER = [
   /* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): seats.js, pure like the four above it, is who sits on
    * which seat, read in one place by every screen that names a driver; the screens call it, so it comes before them. */
   'seats.js',
+  /* CHANGED ON PURPOSE, round 6b (items 1, 3 to 5): crewrv.js holds the server's crew-review answer for the page
+   * (GET /crew/reviews). It reads Sync at CALL time and the screens read it, so it comes after sync.js and before
+   * them; at load it declares `CrewRv` and nothing else, so it has no entry in DEPS (as passes.js has none). */
+  'crewrv.js',
   'caps.js', 'router.js',
   /* CHANGED ON PURPOSE, round 5 (27 Nov 2026): the trail -- Back, reload and scroll on the tab's own history
    * (audit D7; docs/v2/plan/round5-back-and-sheets-ui.md). It listens to the router, so it comes after it, and the

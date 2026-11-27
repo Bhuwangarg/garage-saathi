@@ -1025,18 +1025,28 @@ test('E4 no emergency or reference contact and no crew photo, for ANY role', () 
   const l = load({ cache });
   ['owner', 'supervisor', 'crewmanager', 'office', 'store'].forEach((role) => {
     const html = l.Buses.render(oneBus({ cache, role, user: { id: 'u', role, name: 'X' } }));
-    ['Sunita', '9111111111', 'wife', 'Kailash', '9222222222', 'uploads/abc.jpg',
+    ['Sunita', '9111111111', 'wife', 'Kailash', '9222222222',
       'RJ-14-2011', '9000000000'].forEach((leak) => {
       assert(html.indexOf(leak) < 0,
         role + ' saw ' + leak + ' — _DRIVER_PRIVATE does not list these, so Buses renders none of them');
     });
-    /* And the seat's VIEW MODEL carries only the four facts the card draws. A
+    /* CHANGED ON PURPOSE, round 6b (item 4): the face photo is the person's face on the bus card now, as in the old
+     * app (busCard, app.js:3325) and as the owner asked ("use the photo as the profile picture everywhere"). It is
+     * sent to every login that is sent the crew today, and drawn only as an <img class="face"> with no referrer:
+     * never a link, never words. */
+    const urls = html.match(/uploads\/abc\.jpg/g) || [];
+    const imgs = html.match(/<img class="face" src="https:\/\/x\/uploads\/abc\.jpg" alt="" width="24" height="24" loading="lazy" referrerpolicy="no-referrer">/g) || [];
+    assert(urls.length === imgs.length, role + ' saw the face photo outside its face picture');
+    /* And the seat's VIEW MODEL carries only the facts the card draws. A
      * field that reaches the model is one edit from reaching the screen, and
      * `emgPhone`, `refPhone` and `photo` reach every role today — so the place
-     * to stop them is before any markup exists. */
+     * to stop them is before any markup exists. CHANGED ON PURPOSE, round 6b: the
+     * fifth is `face`, the face's markup (an <img> or nothing), never the record's
+     * fields. */
     l.Buses.crewOf(cache.buses[0], { cache }, role).forEach((seat) => {
-      assert.deepEqual(Object.keys(seat).sort(), ['name', 'phone', 'since', 'word'],
+      assert.deepEqual(Object.keys(seat).sort(), ['face', 'name', 'phone', 'since', 'word'],
         role + "'s seat model grew a field: " + Object.keys(seat).join(', '));
+      assert(seat.face === '' || /^<img class="face" [^>]*referrerpolicy="no-referrer">$/.test(seat.face), role + "'s seat face is " + seat.face);
     });
   });
 });

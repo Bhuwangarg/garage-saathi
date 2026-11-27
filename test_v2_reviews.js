@@ -218,14 +218,24 @@ test('no label on this screen names a PNR, a ticket id, a seat, a fare or a boar
 });
 
 test('and no journey field is read off any record except the boarding time §18 is about', () => {
-  /* The server strips five of §3.2's seven journey fields today; `boardAt` is
-   * restored (§18) and `doj` is not stripped at all. So the screen reading them
-   * is the only thing standing between the office and a passenger's travel
-   * record: it reads `boardAt`, which is what §18 is a decision about, and
-   * nothing else. A complaint's date is the CASE's `createdAt`. */
-  for (const f of ['pnr', 'tin', 'seats', 'fare', 'amount', 'doj']) {
+  /* The server strips five of §3.2's seven journey fields from the office; `boardAt`
+   * and `doj` too unless the owner turns the journey day on (round 6b, item 2). So
+   * the screen reading them is the only thing standing between a login and a
+   * passenger's travel record: it reads `boardAt`, which is what §18 is a decision
+   * about, and nothing else. A complaint's date is the CASE's `createdAt`.
+   *
+   * CHANGED ON PURPOSE, round 6b (item 7): "Look up in ITS" sends a booking's
+   * reference to our own server, which asks ITS. So `.pnr` is read in exactly one
+   * place, `refOf`, which only that ask calls and which the owner and the
+   * supervisor alone reach; it is never drawn. */
+  for (const f of ['tin', 'seats', 'fare', 'amount', 'doj']) {
     assert(!new RegExp('\\.' + f + '\\b').test(JS_CODE), 'the screen reads a journey field: ' + f);
   }
+  const pnrReads = JS_CODE.match(/\.pnr\b/g) || [];
+  assert.equal(pnrReads.length, 1, 'the booking reference is read in ' + pnrReads.length + ' places');
+  const refOf = /function refOf\([^)]*\) \{[^\n]*\.pnr\b/.test(JS_CODE);
+  assert(refOf, 'the one read of the booking reference is not refOf');
+  assert.equal((JS_CODE.match(/refOf\(/g) || []).length, 3, 'refOf is called from somewhere other than the ITS ask and its guard');
   assert(/\.createdAt\b/.test(JS_CODE), 'the complaint has lost the one date that is its own');
   assert(/\.boardAt\b/.test(JS_CODE), 'the boarding time §18 is about is not read at all');
 });
@@ -358,8 +368,10 @@ test('the screen adds no emoji: Windows 7 renders one as a grey box', () => {
  * THE SANDBOX
  * =================================================================================================== */
 
+/* CHANGED ON PURPOSE, round 6b (items 1 and 5): who each review is about is the server's answer, held for the page by
+ * crewrv.js, which index.html loads before the screens; the sandbox loads it as the page does. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'fmt.js', 'caps.js',
-             'router.js', 'screens/reviews.js'];
+             'router.js', 'crewrv.js', 'screens/reviews.js'];
 
 function fakeDB(seed) {
   const data = {};
@@ -439,7 +451,11 @@ function load(o) {
     },
     Shell: { mount: function (id, p) { mounted.push({ id: id, params: p }); } },
     Cache: { load: function () { return Promise.resolve({}); }, sig: function () { return ''; } },
-    Sync: { info: function () { return { lastSyncAt: T - 3600000 }; } },
+    /* CHANGED ON PURPOSE, round 6b: the server's crew answer is asked through Sync. A case that hands no answer in
+     * (`S(..., { crewRv })`) gets one that never arrives, which is the honest state for it: on its way. */
+    Sync: { info: function () { return { lastSyncAt: T - 3600000 }; },
+            crewReviews: o.crewReviews || function () { return new Promise(function () {}); },
+            itsLookup: o.itsLookup || function () { return Promise.resolve({ error: 'not in this case' }); } },
   };
   sandbox.window = sandbox;
   // The one click handler mount() installs, reachable by the cases below: the
@@ -540,7 +556,28 @@ function S(role, o) {
     cache: o.cache || fixture(o),
     density: o.density || 'yard',
     offline: !!o.offline, stale: !!o.stale
-  }, o.extra || {});
+  }, o.crewRv !== undefined ? { crewRv: o.crewRv } : {}, o.params !== undefined ? { params: o.params } : {}, o.extra || {});
+}
+
+/* THE SERVER'S ANSWER for the fixture (round 6b; sync_server.crew_perf_answer's shape, docs/v2/plan/
+ * round6b-office-reviews-ui.md): rv-1 traced to Brijesh (redBus name) and Anil (duty board), rv-2 to Brijesh alone,
+ * rv-3 to nobody, rv-4 the sources disagree. `dates` false is the office's (no journey day sent). */
+function answerFor(o) {
+  o = o || {};
+  const dates = o.dates !== false;
+  const copy = (id, stars, extra) => Object.assign({ id: id, stars: stars, comment: 'Driver drove rashly and we left late',
+    tags: ['staff'], source: 'Jaipur', dest: 'Indore' }, dates ? { date: '2026-11-02' } : {}, extra);
+  const reviews = [
+    copy('rv-1', 1, { regNo: REG, busId: 'b-1', confidence: 'high',
+      crew: [{ crewId: 'd-brij', role: 'driver', vias: ['redpro'] }, { crewId: 'd-anil', role: 'conductor', vias: ['duty'] }] }),
+    copy('rv-2', 2, { regNo: REG, busId: 'b-1', confidence: 'medium', crew: [{ crewId: 'd-brij', role: 'driver', vias: ['redpro', 'gate'] }] }),
+    copy('rv-3', 2, { regNo: '', busId: null, confidence: 'none', crew: [] }),
+    copy('rv-4', 5, { regNo: '', busId: null, confidence: 'conflict', crew: [] })
+  ];
+  return { state: 'ready', at: T, body: { asOf: T, days: 90, dates: dates, rule: { minReviews: 10, below: 60 },
+    fleet: { n7: 0, n30: 4, avg30: 2.5, low30: 3 }, reviews: reviews,
+    crew: { 'd-brij': { n7: 0, n30: 2, n90: 2, low30: 2, counted: 2, avg: 1.5, score: null, needsTalk: false, ids: ['rv-1', 'rv-2'] },
+            'd-anil': { n7: 0, n30: 1, n90: 1, low30: 1, counted: 1, avg: 1, score: null, needsTalk: false, ids: ['rv-1'] } } } };
 }
 
 // The words a journey field would be named by, anywhere in the DOM.
@@ -572,7 +609,10 @@ test('the office reaches this screen and the four roles whose reviews are their 
 test('the office gets the reviews, the complaints and Claude\u2019s fault reading, which is what the login is for', () => {
   const { Reviews } = load();
   const html = Reviews.render(S('office'));
-  assert(/Driver drove rashly/.test(html) === false, 'the comment belongs in the opened review, not the row');
+  /* CHANGED ON PURPOSE, round 6b (item 5): "Each row names the bus and the crew and gives the first words of what the
+   * passenger wrote." The words used to be the opened review's alone; the row now carries their first words, cut to
+   * one line, and the opened review still has all of them. */
+  assert(/Driver drove rashly/.test(html), 'the row does not give the first words of what the passenger wrote');
   const m = Reviews.model(S('office'));
   assert.equal(m.reviewTotal, 4, 'the office received no reviews: that is db6101f all over again');
   assert.equal(m.complaintTotal, 1);
@@ -704,12 +744,15 @@ test('THE §18 CHECK: with boardAt absent the screen SAYS the dates are not avai
   const m = Reviews.model(S('office', { withDates: false }));
   assert.equal(m.dateless, true, 'the screen did not notice that no review carries a date');
   const html = Reviews.render(S('office', { withDates: false }));
-  assert(/Review dates are not available to this login/.test(html),
-         'a login with no dates is shown no sentence saying so');
+  /* CHANGED ON PURPOSE, round 6b (item 2): "A row shows no date and does not leave a '—' where one would be; the
+   * screen says once, in plain words, that dates are not shown to this login." The sentence was about the date
+   * filters and the trace as well; both are the server's now, so it says the one thing still true. */
+  assert(/Dates are not shown to this login\./.test(html), 'a login with no dates is shown no sentence saying so');
+  assert.equal((html.match(/Dates are not shown to this login/g) || []).length, 1, 'the sentence is said more than once');
   // A permanent zero reads as "no complaints", and that is the defect.
   assert(!/data-state="zero"/.test(html), 'a figure computed from a date it does not hold reads as zero');
-  // The rows keep their dash, because a review whose date is unknown is unknown.
-  assert(/\u2014/.test(html), 'an unknown date must still read as a dash in the row');
+  const rows = html.split('class="v2row rv-row"').slice(1).map((r) => r.slice(0, r.indexOf('</button>')));
+  assert(rows.length === 4 && rows.every((r) => r.indexOf('\u2014') < 0), 'a row of a login with no dates leaves a dash where a date would be');
   assert.equal(m.reviewTotal, 4, 'the reviews themselves must still arrive');
 });
 
@@ -728,11 +771,13 @@ test('and the two filters computed from a boarding time are ABSENT rather than t
 
 test('THE PAIR: the same data WITH a boarding time draws real dates, the four filters and no sentence', () => {
   const { Reviews } = load();
-  const m = Reviews.model(S('crewmanager'));
+  /* CHANGED ON PURPOSE, round 6b (items 1 and 5): Conflict and Untraced are the server's findings, so the four
+   * filters are offered with the server's answer here (handed in), and only then. */
+  const m = Reviews.model(S('crewmanager', { crewRv: answerFor() }));
   assert.equal(m.dateless, false);
   assert.deepEqual(m.filters, ['all', 'low', 'conflict', 'untraced']);
-  const html = Reviews.render(S('crewmanager'));
-  assert(!/Review dates are not available/.test(html), 'a login that HAS the dates is told it has not');
+  const html = Reviews.render(S('crewmanager', { crewRv: answerFor() }));
+  assert(!/Dates are not shown/.test(html), 'a login that HAS the dates is told it has not');
   assert(/2 Nov/.test(html), 'the row does not carry the date it has');
 });
 
@@ -759,8 +804,13 @@ test('a dateless review sorts LAST and keeps a stable order, because unknown is 
 test('a dateless review is not counted as Untraced: "we were not sent the date" is not "nobody could be found"', () => {
   const { Reviews } = load();
   Reviews.filter('untraced');
-  assert.equal(Reviews.model(S('office', { withDates: false })).total, 0,
-               'four thousand reviews reading Untraced is §18 in a new shape');
+  /* CHANGED ON PURPOSE, round 6b: Untraced is the server's finding, and the server traces with the dates the office
+   * is not sent. Without its answer there is no Untraced at all (the filter is not offered, so nothing reads as a
+   * count of untraced); with it, exactly the reviews the server traced to nobody, whatever this login's dates. */
+  assert.deepEqual(Reviews.model(S('office', { withDates: false })).filters, ['all', 'low'],
+                   'Untraced is offered with no answer from the server to count it by');
+  const m = Reviews.model(S('office', { withDates: false, crewRv: answerFor({ dates: false }) }));
+  assert.deepEqual(m.rows.map((r) => r.id), ['rv-3'], 'Untraced with the answer is not the one review the server traced to nobody');
   Reviews.filter('all');
 });
 
@@ -812,7 +862,9 @@ test('and its scroll height is rows x --row-h in a calc(), computed from the tok
 test('the count line states the total and the window, in the words §3.8 gives', () => {
   const { Reviews } = load();
   const html = Reviews.render(S('crewmanager', { cache: manyReviews(4012) }));
-  assert(/4,012 reviews\. 200 shown\. Narrow with a filter\./.test(html),
+  /* CHANGED ON PURPOSE, round 6b (item 5): "200 shown" read as a cap, and on the screen it was one (the list jumped
+   * back to its top on every redraw). Every review is reached by scrolling now, and the line says so. */
+  assert(/4,012 reviews\. Scroll for more, or narrow with a filter\./.test(html),
          'the count line is wrong: ' + (html.match(/rv-count">[^<]*/) || ['missing'])[0]);
 });
 
@@ -1026,7 +1078,8 @@ test('a review whose reading failed to load keeps the review and says so — nev
 
 test('there is no "I disagree" control, because there is nowhere to record it: the three real paths are offered instead', () => {
   const { win, sheets } = load();
-  win.S = S('office');
+  // CHANGED ON PURPOSE, round 6b (item 6): a note is about somebody, so it is offered on a review the server traced.
+  win.S = S('office', { crewRv: answerFor() });
   callReviewOpen(win, 'rv-1');
   assert(!/disagree|wrong about/i.test(sheets[0].body), 'a control that writes nothing');
   assert(/Write what was said/.test(sheets[0].body), 'the office\u2019s one write is missing');
@@ -1037,7 +1090,8 @@ test('"Write what was said" is absent without crewNote and "Log an incident" abs
   // The office holds crewNote and not logIncident (02 §2.1).
   assert(win.Caps.can('office', 'crewNote'));
   assert(!win.Caps.can('office', 'logIncident'));
-  win.S = S('office');
+  // CHANGED ON PURPOSE, round 6b (item 6): a note is about somebody, so it is offered on a review the server traced.
+  win.S = S('office', { crewRv: answerFor() });
   callReviewOpen(win, 'rv-1');
   assert(/Write what was said/.test(sheets[0].body));
   assert(!/Log an incident/.test(sheets[0].body), 'the office is offered a write it does not hold');
@@ -1143,7 +1197,9 @@ test('the two server asks are absent offline, with "Needs a connection" in their
   assert(/Needs a connection/.test(off), 'nothing says why the ask is gone');
   Reviews.tab('reviews');
   // And the per-review ask, which only appears where there is nothing to read.
-  win.S = S('crewmanager');
+  /* CHANGED ON PURPOSE, round 6b (item 7): Claude's reading is asked by the owner and the supervisor -- the server
+   * refuses anybody else, and the old app offered it only to them (aiReviewsCard: can(role, 'dashboard')). */
+  win.S = S('supervisor');
   callReviewOpen(win, 'rv-2');
   assert(/data-act="rvAskRead"/.test(sheets[0].body), 'an unread review offers no way to ask');
   sheets.length = 0;

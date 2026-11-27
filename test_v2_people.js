@@ -206,8 +206,10 @@ function el(tag) {
 
 /* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): People reads where a person sits from the one seat rule
  * (`seats.js`), so the sandbox loads it as index.html does. */
+/* CHANGED ON PURPOSE, round 6b (item 4): People draws the reviews part of the score and "Their reviews" from the
+ * server's crew answer, held for the page by crewrv.js, which index.html loads before the screens. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js',
-             'caps.js', 'router.js', 'cache.js', 'seats.js', 'screens/people.js'];
+             'caps.js', 'router.js', 'cache.js', 'seats.js', 'crewrv.js', 'screens/people.js'];
 
 /* load(o) -> {win, People, sheets, toasts, written, clicks, ...}
  *   o.role    the signed-in role
@@ -282,7 +284,10 @@ function load(o) {
        * answer — never a value. */
       registerRoster: function (crew) { posted.push({ what: 'registerRoster', crew: crew }); return Promise.resolve({ ok: true, created: 0, pins: {} }); },
       addStaff: function (u) { posted.push({ what: 'addStaff', name: u.name, role: u.role, hadPin: !!u.pin }); return Promise.resolve({ id: 'u-new' }); },
-      deleteStaff: function (id) { posted.push({ what: 'deleteStaff', id: id }); return Promise.resolve({ ok: true }); }
+      deleteStaff: function (id) { posted.push({ what: 'deleteStaff', id: id }); return Promise.resolve({ ok: true }); },
+      /* CHANGED ON PURPOSE, round 6b: the server's crew answer is asked through Sync. A case that hands no answer in
+       * (`mdl(l, { crewRv })`) gets one that never arrives: on its way, which is the honest state for it. */
+      crewReviews: o.crewReviews || function () { return new Promise(function () {}); }
     },
     DB: { put: function (store, rec) { written.push({ store: store, rec: rec }); return Promise.resolve(rec); } },
     V2: {
@@ -319,7 +324,9 @@ function mdl(l, over) {
   return {
     route: 'people', params: o.params || null, role: (S.user && S.user.role) || null,
     density: o.density || 'yard', user: S.user, cache: l.cache,
-    replica: rep, stale: rep.complete !== true, offline: !!o.offline
+    replica: rep, stale: rep.complete !== true, offline: !!o.offline,
+    // Round 6b: the server's crew answer, handed in ({ state, body, at }); absent, the page's own is read.
+    crewRv: o.crewRv
   };
 }
 
@@ -459,10 +466,15 @@ test('the screen registers itself with the router under its one id', () => {
  * would be on screen if one leaked. Checked against the WHOLE body — not
  * against the documents card — because the leak that happened was a different
  * screen reaching the same fields. */
+/* CHANGED ON PURPOSE, round 6b (item 4): the face photo is no longer a leak to look for. The owner, 17 Sep and 12 Oct:
+ * "use the photo as the profile picture everywhere", and the order: "The person's photo is shown wherever the old app
+ * shows a face ... A login that is not sent the photo today is not sent it now." The server sends `photo` to every
+ * login that is sent the crew (it is not in FIELD_REDACT), so it is drawn as the face, inside an <img>, never as a
+ * link; the Photograph DOCUMENT stays behind the documents rule. Checked by "the face is drawn where the old app draws
+ * one" below. */
 const DOC_LEAKS = [
   ['the licence number', /RJ14-20110012/],
   ['a document photo URL', new RegExp('a'.repeat(32))],
-  ['the face photo URL', new RegExp('b'.repeat(32))],
   ['the crew phone', /9800000012/],
   ['the second phone', /9800000013/],
   ['the emergency contact phone', /9700000044/],
@@ -689,7 +701,12 @@ test('RULE 4: the emergency and reference numbers, the face photo and the exit f
     const html = l.People.render(mdl(l, { params: { id: id } }));
     assert(!/9700000044/.test(html), 'the emergency phone reached a login without manageDrivers');
     assert(!/9700000055/.test(html), 'the reference phone did');
-    assert(!new RegExp('b'.repeat(32)).test(html), 'the face photo did');
+    /* CHANGED ON PURPOSE, round 6b (item 4): the face photo is the person's face now, drawn as one <img class="face">
+     * (with no referrer, never a link), and NOT as the documents' "Photograph" tile, which stays behind the rule. */
+    const faceUrls = html.match(new RegExp('b'.repeat(32), 'g')) || [];
+    const faceImgs = html.match(new RegExp('<img class="face" src="[^"]*' + 'b'.repeat(32) + '[^"]*"[^>]*referrerpolicy="no-referrer">', 'g')) || [];
+    assert.equal(faceUrls.length, faceImgs.length, 'the face photo appears outside its face picture');
+    assert(!/Photograph/.test(html), 'the face photo was drawn as a document tile');
     assert(!/took the bus home/.test(html), 'the exit note did');
     assert(!/Dismissed/.test(html), 'the exit reason did');
   }
@@ -728,9 +745,9 @@ test('the score is drawn with its four parts, and the parts carry their own figu
     assert(new RegExp(part).test(html), 'the ' + part + ' part is not on screen');
   }
   assert(/Worked out from 3 of 4 parts/.test(html), 'the score does not say how many parts it came from');
-  // The review part cannot be read on a device, and says so rather than
-  // counting as a zero.
-  assert(/Reviews are traced on the server/.test(html), 'the unreadable part has no reason beside it');
+  /* CHANGED ON PURPOSE, round 6b (item 4): the review part is the server's answer now. With none handed in it is on
+   * its way, and says so rather than counting as a zero ("Asking the server"). */
+  assert(/Reviews · Asking the server/.test(html), 'the part with no answer yet has no reason beside it');
 });
 
 test('a part that cannot be read is the dash WITH ITS REASON, and the score is still drawn', () => {
@@ -1379,7 +1396,8 @@ test('MUTANT must fail: the emergency numbers, the face photo and the exit field
     const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
     const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
     assert(!/9700000044/.test(html), 'the emergency phone reached a login without manageDrivers');
-    assert(!new RegExp('b'.repeat(32)).test(html), 'the face photo did');
+    // CHANGED ON PURPOSE, round 6b: the face is drawn as the face; the documents' Photograph tile is what opens up.
+    assert(!/Photograph/.test(html), 'the face photo was drawn as a document tile');
   });
   assert(e, 'the rule-4 check did not notice the block opening up');
 });

@@ -140,15 +140,14 @@ check("  the passenger lookup store does NOT", not _off.get("itslookup"))
 _rv = next((r["data"] for r in S.pull(0, actor=OFFICE).get("records", []) if r["id"] == "rv-9"), None)
 check("  the office receives the review itself", bool(_rv))
 if _rv:
-    # `boardAt` is NOT in this list any more, and that is the point of the fix.
-    # Every office figure -- "last N days", the scorecard, the trace -- is
-    # computed from boarding time, so stripping it made all of them read zero.
-    # A date is not a booking credential; the PNR, seat, fare and ticket id are,
-    # and those still go. See DECISIONS.md section 18.
     for _f in ("pnr", "tin", "seats", "fare", "amount"):
         check("    %s is stripped from it" % _f, not _rv.get(_f))
-    check("    but the BOARDING TIME survives, or every office figure reads zero",
-          bool(_rv.get("boardAt")))
+    # CHANGED ON PURPOSE, round 6b (item 2; DECISIONS.md section 18). This held that the boarding time SURVIVES for the
+    # office, an edit on this branch that widened what a live login receives without the owner's decision (production
+    # strips it). The office's figures no longer need the date on its device: the server counts by date and sends
+    # them (/crew/reviews). The date is one setting on the server, OFFICE_JOURNEY_DATE, off: so it goes, and so does
+    # the date of journey; with the setting on, the office gets the day (test_readscope.py, test_crew_perf.py).
+    check("    and the journey's date goes too, the server's setting off", "boardAt" not in _rv and "doj" not in _rv)
     check("    but the stars survive", _rv.get("stars") == 1)
     check("    and what the passenger wrote", "rashly" in (_rv.get("comment") or ""))
     check("    and it is marked partial", _rv.get("_redacted") is True)

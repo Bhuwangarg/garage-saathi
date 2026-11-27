@@ -108,6 +108,9 @@ ASKED = [
     ("/challans?rc_no=" + REG.replace(" ", "%20"), "status"),
     ("/health", "status"),
     ("/roster", "body"),
+    # CHANGED ON PURPOSE, round 6b (item 1): the server's crew-review answer is one of the new app's own answers. Its
+    # body carries the moment it was worked out (`asOf`), so two askings are the same answer less that.
+    ("/crew/reviews", "answer"),
 ]
 
 
@@ -118,6 +121,14 @@ def same(plain, own, what):
         return bool(records(plain[2])) and records(plain[2]) == records(own[2])     # not two empty answers
     if what == "body":
         return plain[2] == own[2]
+    if what == "answer":
+        try:
+            a, b = json.loads(plain[2]), json.loads(own[2])
+        except Exception:
+            return False
+        a.pop("asOf", None)
+        b.pop("asOf", None)
+        return a == b and "crew" in a
     return True
 
 
@@ -135,7 +146,8 @@ try:
               same(plain, own, what), (plain[0], own[0], own[2][:160]))
         check("...and never kept by a cache: Cache-Control: no-store (%s)" % p.split("?")[0],
               own[1].get("cache-control") == "no-store", own[1].get("cache-control"))
-    for p in ("/pull?since=0&deviceId=dev-own1234&renew=1", "/my/coaching", "/my/reviews", "/gps?busId=b&reg=x", "/challans?rc_no=x"):
+    for p in ("/pull?since=0&deviceId=dev-own1234&renew=1", "/my/coaching", "/my/reviews", "/gps?busId=b&reg=x", "/challans?rc_no=x",
+              "/crew/reviews"):
         plain = ask(p)
         own = ask("/v2/data" + p)
         check("with no session, %s under /v2/data/ is refused as the plain path is (%d), and the refusal is not kept"
