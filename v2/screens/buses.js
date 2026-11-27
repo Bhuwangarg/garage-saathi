@@ -255,6 +255,7 @@
     bsNeedBill:     { en: 'A service at an outside garage needs a photo of its bill.', hi: 'बाहर के गैराज में हुई सर्विस के लिए उसके बिल की फोटो चाहिए।' },
     bsServiceSaved: { en: 'Saved. The service is on the bus, waiting for sign-off.', hi: 'सेव हो गया। सर्विस बस पर दर्ज है, जाँच बाकी।' },
     bsAdded: { en: 'Saved. {reg} is on the register.', hi: 'सेव हो गया। {reg} रजिस्टर में है।' },  // round 5 (audit D5)
+    bsNeedReg: { en: 'Type the registration first.', hi: 'पहले रजिस्ट्रेशन लिखिए।' },  // round 5 returned (a Save that said nothing)
     bsSheetJob:     { en: 'Make a job', hi: '' },
     bsFieldProblem: { en: 'What is wrong?', hi: '' },
     bsSheetGps:     { en: 'Link GPS', hi: '' },
@@ -1933,7 +1934,15 @@
     var form = formOf('addbus');
     var vals = valsOf(form);
     var rec = createBus(vals);
-    if (!rec || !root.DB) return;
+    /* No registration: what is missing is said, and the cursor goes there, as a new job card does (the audit's hand
+     * check of round 5: a Save that did nothing and said nothing). */
+    if (!rec) {
+      if (root.V2 && root.V2.toast) root.V2.toast(say('bsNeedReg'), { kind: 'warn' });
+      var box = form && form.querySelector ? form.querySelector('[data-field="regNo"]') : null;
+      if (box && typeof box.focus === 'function') box.focus();
+      return;
+    }
+    if (!root.DB) return;
     var dup = await duplicateOf(rec.regNo);
     if (dup) {
       var slot = form && form.querySelector ? form.querySelector('[data-bs-dup]') : null;

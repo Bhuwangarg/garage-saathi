@@ -257,10 +257,26 @@
 
   function wire(rec) {
     var dlg = rec.dlg;
-    // Any other close request (Escape is taken in onKey, a back gesture arrives here): the default would close at once, with no exit.
-    dlg.addEventListener('cancel', function (ev) { ev.preventDefault(); rec.onCancel(); });
-    // However the dialog ended (script close(), a second Escape Chrome will not let us prevent), tidy up.
-    dlg.addEventListener('close', function () { finish(rec); });
+    /* Any other close request (Escape is taken in onKey; a phone's Back arrives here, Chrome 120 and later): the default
+     * would close at once, with no exit. CHROME LETS A PAGE REFUSE ONE ONLY ONCE PER TOUCH (the audit's probe,
+     * evidence/round5-check/drivers/closewatch-probe.js): after that the request comes with cancelable false and the
+     * dialog closes whatever the page says. Asking then would put a question over a sheet that is already gone, so
+     * the request is let through and noted: a question it closes is a "no" (its `after`), and a sheet it closes while
+     * something is entered in it is shown again as it was, every letter kept (gone(), below). */
+    dlg.addEventListener('cancel', function (ev) {
+      if (!ev.cancelable) { rec.forcedAt = Date.now(); return; }
+      ev.preventDefault();
+      rec.onCancel();
+    });
+    /* However the dialog ended (script close(), a close request Chrome will not let us refuse), tidy up, once. WATCHED
+     * ON ITS `open` ATTRIBUTE AS WELL AS ITS `close` EVENT: a dialog that a close request closed lost its `open` and got
+     * no `close` event, in Chrome 158 headless, here and in the audit's own probe (evidence/round5/returned/probes/
+     * reshow-probe.txt). */
+    dlg.addEventListener('close', function () { if (!dlg.open) gone(rec); });
+    if (typeof window.MutationObserver === 'function') {
+      rec.openWatch = new window.MutationObserver(function () { if (!dlg.open) gone(rec); });
+      rec.openWatch.observe(dlg, { attributes: true, attributeFilter: ['open'] });
+    }
     dlg.addEventListener('pointerdown', function (ev) { rec.downOnBackdrop = isBackdrop(rec, ev.target); });
     dlg.addEventListener('click', function (ev) {
       var hit = rec.downOnBackdrop && isBackdrop(rec, ev.target);
@@ -293,9 +309,27 @@
     rec.timer = window.setTimeout(function () { finish(rec); }, ms + SLACK_MS);
   }
 
+  /* A dialog the browser closed itself (its `open` went, and not on its way out by our hand). A question is a "no"
+   * (finish runs its `after`). A sheet that a close request closed while something was entered in it is shown again as
+   * it was -- on the next turn, once the browser has done with the request -- and anything else is tidied up. */
+  function gone(rec) {
+    if (rec.done || rec.closing || rec.dlg.open || rec.reshowing) return;
+    if (rec.isSheet && rec.forcedAt && Date.now() - rec.forcedAt < 2000 && holds(rec)) {
+      rec.reshowing = true;
+      window.setTimeout(function () {
+        rec.reshowing = false;
+        if (rec.done || rec.closing || rec.dlg.open) return;
+        if (!rec.dlg.isConnected || !again(rec)) finish(rec);
+      }, 0);
+      return;
+    }
+    finish(rec);
+  }
+
   function finish(rec) {
     if (rec.done) return;
     rec.done = true;
+    if (rec.openWatch) { rec.openWatch.disconnect(); rec.openWatch = null; }
     window.clearTimeout(rec.timer);
     var i = modals.indexOf(rec);
     if (i >= 0) modals.splice(i, 1);
@@ -331,9 +365,21 @@
     out.push('ph:' + dlg.querySelectorAll('.photos .photo').length);
     return out.join('\u0001');
   }
+  function holds(rec) { return !!(rec && rec.snap != null && sheetPrint(rec.dlg) !== rec.snap); }
   function sheetHolds() {
     var rec = sheet;
-    return !!(rec && !rec.closing && !rec.done && rec.snap != null && sheetPrint(rec.dlg) !== rec.snap);
+    return !!(rec && !rec.closing && !rec.done && holds(rec));
+  }
+  /* A sheet the browser closed by itself (a close request it would not let the page refuse) while something was
+   * entered in it: the same dialog, its fields as they were, shown again, and the cursor back in the box it was in. */
+  function again(rec) {
+    rec.forcedAt = 0;
+    try { rec.dlg.showModal(); } catch (e) { return false; }
+    rec.dlg.setAttribute('data-mounted', '');
+    placeLane();
+    var f = rec.lastFocus;
+    if (f && f.isConnected && rec.dlg.contains(f) && typeof f.focus === 'function') { try { f.focus(); } catch (e) { /* not focusable now */ } }
+    return true;
   }
   function askCloseSheet(how) {
     var rec = sheet;
@@ -347,7 +393,10 @@
     });
     return rec.asking;
   }
-  function sheetOpen() { return !!(sheet && !sheet.done); }
+  /* Open, and not on its way out: a sheet whose exit is playing (150 to 180 ms) is closed already as far as Back is
+   * concerned. Counting it as open was the audit's item 2: a second Back in that time was taken as "Back closes the
+   * sheet", the screen stayed, and the next Back skipped one. */
+  function sheetOpen() { return !!(sheet && !sheet.done && !sheet.closing); }
   function questionOpen() { var top = modals[modals.length - 1]; return !!(top && top.isQuestion && !top.done); }
   function answerNo() { var top = modals[modals.length - 1]; if (top && top.isQuestion) top.onCancel(); }
 
@@ -372,7 +421,13 @@
       + '<button type="button" class="btn btn-quiet ov-close">' + esc(w('close')) + '</button></div>'
       + '<div class="ov-body">' + (html == null ? '' : String(html)) + '</div></div>');
     dlg.setAttribute('aria-labelledby', id);
+    /* The browser does not close a sheet by itself (Chrome 134 and later): a phone's Back then moves the tab's history
+     * as the Back button does, and v2/history.js asks before a sheet with something entered is closed, as many times
+     * as Back is pressed. Older Chrome ignores the attribute; the close listener in wire() covers 120 to 133. A
+     * question keeps the default: the browser closing a question is a "no". */
+    dlg.setAttribute('closedby', 'none');
     var rec = { dlg: dlg, panel: dlg.querySelector('.ov-panel'), scrim: dlg.querySelector('.ov-scrim'), opener: opener, after: opts.onClose, isSheet: true };
+    rec.panel.addEventListener('focusin', function (ev) { rec.lastFocus = ev.target; });
     // Esc, a press on the dimmed page and the Close button ask first when something is entered (askCloseSheet).
     rec.onCancel = function () { askCloseSheet('esc'); };
     dlg.querySelector('.ov-close').addEventListener('click', function () { askCloseSheet('close'); });

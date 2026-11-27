@@ -1053,6 +1053,14 @@
     if (nv) {
       if (ev.preventDefault) ev.preventDefault();
       go(nv.getAttribute('data-nav'));
+      /* A screen chosen under More: the More sheet closes on the way, the screen already on is chosen too (the
+       * audit's D14, moved into round 5's return: the sheet stayed open over the screen chosen, the press looked
+       * dead, and Back then closed the sheet with the screen and the tab's entry out of step). The move is made
+       * first, so it takes the sheet's entry's place in the trail (v2/history.js) and the close takes nothing off. */
+      if (typeof nv.closest === 'function' && nv.closest('dialog.ov-sheet')) {
+        const V = root.V2;
+        if (V && typeof V.closeSheet === 'function') V.closeSheet();
+      }
       return;
     }
     if (t.closest('[data-back]')) {
@@ -1073,7 +1081,7 @@
 
   /* More is never a destination: it opens a sheet, and a sheet is not a place
    * you are. The sheet's rows carry `data-nav` too, so the same handler routes
-   * them — and `overlay.js` closes the sheet on the way out. A tap on the
+   * them — and closes the sheet on the way out (onClick above). A tap on the
    * screen you are already on is a no-op: `Router.go` notifies and the body is
    * redrawn, and nothing scrolls to top, reloads or clears a filter. */
   function go(id) {

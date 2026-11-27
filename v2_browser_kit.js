@@ -3,7 +3,9 @@
  * person makes it. Not a check itself (no `test_` prefix, so scripts/run-tests.py does not run it).
  *
  * Taken from test_v2_daily_work_browser.js (round 3), whose helpers it repeats, with what round 5 adds:
- *   t.back()       the browser's own Back (Page.navigateToHistoryEntry: what the Back button and a phone's Back key do)
+ *   t.back(gaps)   the browser's own Back: chrome.tabs.goBack(), the Back button's call, pressed from a test
+ *                  extension's page (round 5 returned; DevTools' history jump, used before, skips nothing and so could
+ *                  not see the audit's items 1 to 3). `gaps` presses it again that many ms later.
  *   t.wheel(dy)    a mouse-wheel turn over the page (a person scrolling)
  *   t.throttle(n)  the CPU slowed n times (Emulation.setCPUThrottlingRate), for an office PC
  *   typeTogether() one key at a time into several tabs, so ten letters one every 2 s in each box take 20 s in all
@@ -165,14 +167,45 @@ srv.serve_forever()
     if (!browserPromise) browserPromise = launchChrome().catch((e) => { throw unmeasurable('the browser never started: ' + String((e && e.message) || e)); });
     return browserPromise;
   }
+  /* THE BACK PRESSER (round 5 returned): a three-file extension written to the run's folder, loaded over the second,
+   * pipe connection (Extensions.loadUnpacked is offered on the pipe alone), whose own page calls chrome.tabs.goBack():
+   * the call the Back button and a phone's Back key make. It SKIPS entries a page added with no touch, which DevTools'
+   * history jump (Page.navigateToHistoryEntry, this kit's Back before) and history.back() do not -- the audit's
+   * realback-probe.js, the way its drivers/drv.js presses it. `debugger` is asked for only to find which of the
+   * browser's tabs a DevTools target is (chrome.debugger.getTargets()); nothing is attached through it. */
+  function backPresser() {
+    const ext = path.join(DATA, 'back-presser');
+    fs.mkdirSync(ext, { recursive: true });
+    fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'test: the browser\'s own Back', version: '1',
+      permissions: ['tabs', 'debugger'], background: { service_worker: 'sw.js' } }));
+    fs.writeFileSync(path.join(ext, 'sw.js'), '// nothing: page.html calls chrome.tabs\n');
+    fs.writeFileSync(path.join(ext, 'page.html'), '<!doctype html><meta charset="utf-8"><title>the Back presser</title>');
+    return ext;
+  }
   async function launchChrome() {
     const exe = chromePath();
     if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
     if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2' + o.tag + '-chrome-'));
-    const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
-      '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-      '--window-size=' + (o.window || '1366,900'), '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+      '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+      '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+      '--window-size=' + (o.window || '1366,900'), '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+    // The pipe (fds 3 and 4, NUL-delimited JSON): used for one question, loading the Back presser.
+    const pipeOut = proc.stdio[3], pipeIn = proc.stdio[4];
+    let pbuf = Buffer.alloc(0), pid = 0;
+    const pwait = new Map();
+    pipeIn.on('data', (c) => {
+      pbuf = Buffer.concat([pbuf, c]);
+      let i;
+      while ((i = pbuf.indexOf(0)) >= 0) {
+        let m = null; try { m = JSON.parse(pbuf.slice(0, i).toString()); } catch (e) { m = null; }
+        pbuf = pbuf.slice(i + 1);
+        if (m && m.id && pwait.has(m.id)) { const w = pwait.get(m.id); pwait.delete(m.id); m.error ? w.rej(new Error(m.error.message)) : w.res(m.result); }
+      }
+    });
+    pipeIn.on('error', () => {}); pipeOut.on('error', () => {});
+    const pipeSend = (method, params) => new Promise((res, rej) => { const i = ++pid; pwait.set(i, { res, rej }); pipeOut.write(JSON.stringify({ id: i, method, params: params || {} }) + '\0'); });
     const url = await new Promise((resolve, reject) => {
       let buf = '';
       const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
@@ -190,6 +223,19 @@ srv.serve_forever()
       else if (m.method) b.listeners.forEach((l) => l(m));
     };
     b.send = (method, params, sessionId) => new Promise((res, rej) => { const id = ++b.id; b.pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params: params || {}, sessionId })); });
+    b.ext = null;
+    try {
+      const ext = await Promise.race([pipeSend('Extensions.loadUnpacked', { path: backPresser() }), sleep(15000).then(() => { throw new Error('no answer in 15 s'); })]);
+      const { targetId } = await b.send('Target.createTarget', { url: 'chrome-extension://' + ext.id + '/page.html' });
+      const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
+      await b.send('Runtime.enable', {}, sessionId);
+      b.ext = async (expr) => {
+        const r = await b.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId);
+        if (r.exceptionDetails) fail('the Back presser threw: ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text));
+        return r.result.value;
+      };
+      await sleep(300);
+    } catch (e) { b.extWhy = String((e && e.message) || e); }
     return b;
   }
   async function closeBrowser() {
@@ -260,16 +306,33 @@ srv.serve_forever()
       await sleep(500);
       await t.waitFor('document.readyState === "complete" && !!window.__dw', 30000, 'the page after a reload');
     };
-    /* THE BROWSER'S OWN BACK: one step back in this tab's history, as the Back button and a phone's Back key do.
-     * Returns the address it went to; '' when there was nothing behind. */
+    /* THE BROWSER'S OWN BACK: chrome.tabs.goBack() on this tab, from the Back presser's page -- the Back button's call,
+     * which skips the entries a page added with no touch. `gaps` (ms) presses it again that long after the one
+     * before, without waiting for the first to land: [0] is two Backs at once. Returns what the browser answered
+     * ("went back", or its refusal when there is nothing behind that it would go to), one per press. */
     t.history = () => t.send('Page.getNavigationHistory');
-    t.back = async () => {
-      const h = await t.history();
-      if (h.currentIndex <= 0) return '';
-      const to = h.entries[h.currentIndex - 1];
-      await t.send('Page.navigateToHistoryEntry', { entryId: to.id });
+    t.back = async (gaps) => {
+      const b = await browser();
+      if (!b.ext) fail('[' + tag + '] no Back presser in this Chrome (' + (b.extWhy || 'not loaded') + '): a Back check without the browser\'s own Back proves nothing');
+      if (t.tabId == null) {
+        t.tabId = await b.ext('(async function(){ var ts = await chrome.debugger.getTargets(); var x = ts.filter(function(e){ return e.id === ' + JSON.stringify(targetId) + '; })[0];'
+          + ' return x && x.tabId != null ? x.tabId : null; })()');
+        if (t.tabId == null) fail('[' + tag + '] the Back presser cannot find this tab among the browser\'s');
+      }
+      /* Each press is sent and not waited for, so the next can come while it lands; the gaps are timed here, not in
+       * the extension's page, whose timers Chrome slows (measured: a 50 ms timer there fired after 850 ms). */
+      const fire = (ns) => b.ext('(function(){ ' + ns.map((n) => 'chrome.tabs.goBack(' + t.tabId + ').then(function(){ window.__said.push("' + n + ': went back"); },'
+        + ' function(e){ window.__said.push("' + n + ': refused: " + e.message); });').join(' ') + ' return true; })()');
+      await b.ext('window.__said = []; true');
+      const groups = [[1]];
+      (gaps || []).forEach((g, i) => { if (g > 0) groups.push([i + 2]); else groups[groups.length - 1].push(i + 2); });
+      for (let i = 0; i < groups.length; i++) {
+        if (i) await sleep(gaps[groups[i][0] - 2]);
+        await fire(groups[i]);
+      }
       await sleep(700);
-      return to.url;
+      const said = await b.ext('window.__said.slice().sort()');
+      return said.length ? said : ['(no answer yet)'];
     };
     /* The middle of an element, after scrolling it into view: `expr` is a JS expression giving the element. */
     t.at = async (expr, what) => {

@@ -2,14 +2,29 @@
  * Spec: docs/v2/plan/round5-back-and-sheets-ui.md section 1. Plain script, ES5, no module system.
  *
  * NO ADDRESSES PER SCREEN (v2-ux.md 2.1 stands): the address stays `/`. Each history entry carries its place as
- * `history.state`: { gs2: 1, mark, user, n, id, params, sheet?, y? }. `n` is 0 for the first place of a sign-in and
- * one more per step; `mark` is the sign-in it belongs to.
+ * `history.state`: { gs2: 1, mark, user, n, pos, id, params, sheet?, y? }. `n` is 0 for the first place of a sign-in
+ * and one more per step; `pos` is the entry's position in this sign-in's trail, one more per entry added (a sheet's
+ * entry too); `mark` is the sign-in it belongs to.
  *
  * WHY IT IS THE BROWSER'S HISTORY AND NOT A LIST OF ITS OWN. The phone's Back key, the browser's Back and a reload are
  * the browser's: a list kept in a variable dies with the page and cannot hear the key. Measured in Chrome (27 Nov,
  * evidence/round5/history-probe): entries pushed before a reload stay with the reloaded page -- Back from them fires
  * `popstate` in it, no load -- and `history.state` survives the reload. So one `popstate` handler is all of it, and the
  * entry a page loads on is where a reload, or an update moving the page (round 2b), comes back to.
+ *
+ * NOTHING IS ADDED TO THE TAB'S HISTORY IN ANSWER TO A BACK (round 5 returned, the audit's item 1). The Back button,
+ * a phone's Back key and chrome.tabs.goBack() SKIP every entry of a page that added an entry with no touch since the
+ * browser last moved it (the audit's probe, evidence/round5-check/drivers/realback-probe.js T7: one such entry, and
+ * the next Back leaves the app with whatever was typed). So:
+ *   - a Back that must not close what is open (a question; a sheet that holds something entered) is undone by moving
+ *     FORWARD to the entry it took (history.go), which adds nothing;
+ *   - an entry is added only when the person touched the page (a press, a key that is not Esc) since the page started
+ *     or since the browser last moved the tab; without that a move takes the entry's place, and a sheet opened then
+ *     has no entry of its own (Back with it open moves forward again and closes it);
+ *   - each popstate is read from where the tab now is, never by counting: Chrome drops a page's own move when the
+ *     person's next Back comes in the same instant, and runs it late at other times (evidence/round5/returned/probes/
+ *     twoback-probe.txt, F0 and F3fast). A move of this module's own is known by the position it goes to.
+ * Every pushState below, with the touch before it, is listed in the spec, section 1.
  *
  * WHOSE ENTRIES. A sign-in makes a mark (kept on the device beside the session, `v2SignMark`) and every entry carries
  * it. An entry whose mark is not the device's mark now -- the last person's, the same person's from before they signed
@@ -18,19 +33,24 @@
  *
  * WHAT IS A STEP. A move of the router to another screen, or to the same screen with other params, made by the person:
  * pushed. Not a step, so the entry is rewritten: the first place of a sign-in or a page start, a move made while a
- * sheet's entry is on top (More -> a screen), and a move a screen marks in place (inPlace()). A sheet opening is a step
- * of its own (Back closes it first); a sheet closed by anything but Back takes its entry off again. */
+ * sheet's entry is on top (a save that opens the card), a move a screen marks in place (inPlace()), and a move with no
+ * touch since the browser last moved the tab. A sheet opening is a step of its own (Back closes it first); a sheet
+ * closed by anything but Back takes its entry off again. */
 (function (root) {
   'use strict';
 
   var MARK_KEY = 'v2SignMark';
+  var STALE_MS = 3000;      // a move of ours whose popstate has not come in this long is not waited for any more
 
   var here = null;          // the state of the entry the tab is on, as this module last wrote or read it
-  var ignore = 0;           // popstates this module caused itself (a sheet's entry taken off)
+  var expect = null;        // a move of this module's own on its way: { pos, at }; the popstate arriving at `pos` is it
   var landing = false;      // the next route change is the first place of a sign-in or page: rewritten, not pushed
   var inPlaceNext = false;  // the next route change rewrites the entry (a tab inside a screen, a back control's fallback)
   var pendingY = null;      // where to scroll once the screen is drawn; null: leave it
-  var queued = null;        // a move made while a sheet's entry was still being taken off: written once that is done
+  var queued = null;        // a move made while a move of ours was on its way: written once it has arrived
+  var touched = false;      // a touch since the page started or since the browser last moved the tab (Back, Forward)
+  var sheetAt = null;       // the entry the tab belongs on while a sheet is open: its own, or (no entry) its screen's
+  var bare = false;         // the open sheet has no entry of its own (it opened with no touch since a Back)
   var started = false;
   var listening = false;
 
@@ -38,6 +58,7 @@
   function store() { try { return root.localStorage || null; } catch (e) { return null; } }
   function router() { return root.Router || null; }
   function overlay() { return root.V2 || null; }
+  function asked(V, name) { return !!(V && typeof V[name] === 'function' && V[name]()); }
 
   function markNow() {
     try { var s = store(); var m = s ? JSON.parse(s.getItem(MARK_KEY) || 'null') : null; return m && m.mark && m.user ? m : null; } catch (e) { return null; }
@@ -64,9 +85,12 @@
   function same(a, b) {
     try { return JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b); } catch (e) { return false; }
   }
-  function placeFor(route, n) {
+  // Where an entry stands in the trail; null for one written before positions were kept (a tab moved by an update).
+  function posOf(st) { return st && typeof st.pos === 'number' && isFinite(st.pos) ? st.pos : null; }
+  function next(st) { var p = posOf(st); return p === null ? null : p + 1; }
+  function placeFor(route, n, pos) {
     var m = markNow();
-    return { gs2: 1, mark: m ? m.mark : null, user: m ? m.user : null, n: n, id: route.id, params: route.params == null ? null : copy(route.params) };
+    return { gs2: 1, mark: m ? m.mark : null, user: m ? m.user : null, n: n, pos: pos, id: route.id, params: route.params == null ? null : copy(route.params) };
   }
   function write(kind, st) {
     var h = hist();
@@ -79,89 +103,139 @@
     return root.pageYOffset || (d && d.documentElement && d.documentElement.scrollTop) || 0;
   }
 
+  /* A move of this module's own, from the entry `from` to the entry at position `to` (the one before, a sheet's entry
+   * Back took): history.go, which adds nothing. Without positions (an entry written before they were kept) it is one
+   * step, forward or back as `dir` says. */
+  function own(to, from, dir) {
+    var h = hist();
+    if (!h) return false;
+    var p = posOf(from), d = (to !== null && p !== null) ? to - p : dir;
+    if (!d) return false;
+    expect = { pos: to, at: Date.now() };
+    try { if (d === -1) h.back(); else if (d === 1) h.forward(); else h.go(d); } catch (e) { expect = null; return false; }
+    return true;
+  }
+  function mine(st) {
+    if (!expect) return false;
+    if (expect.pos === null) return true;                       // a one-step move with no position: the next popstate
+    return posOf(st) === expect.pos && ours(st);
+  }
+  function stale() { return !!(expect && Date.now() - expect.at > STALE_MS); }
+
   /* ---------- the router's moves ---------- */
 
   function onRoute(snap) {
     if (!started || !snap || !snap.id) return;
-    /* A sheet's entry is on its way off (history.back() is answered a moment later, by a popstate): a move made now --
-     * a save that closes its sheet and opens the card -- would be written on the entry that is about to be left. It
-     * waits for that popstate, then is written as usual. */
-    if (ignore > 0) { queued = { id: snap.id, params: snap.params }; return; }
+    if (stale()) { expect = null; queued = null; }
+    /* A move of ours is on its way (a sheet's entry being taken off, the tab going forward to a sheet's entry): a
+     * move made now -- a save that closes its sheet and opens the card -- would be written on the entry that is about
+     * to be left. It waits for that popstate, then is written as usual. */
+    if (expect) { queued = { id: snap.id, params: snap.params }; return; }
     // Nothing moved (the same screen and record again): no entry. With a sheet's entry on top, the sheet stays.
     if (here && ours(here) && here.id === snap.id && same(here.params, snap.params)) { inPlaceNext = false; return; }
     if (landing || !here || !ours(here)) {
       landing = false; inPlaceNext = false;
-      write('replace', placeFor(snap, 0));
+      write('replace', placeFor(snap, 0, 0));
       want(0);
       return;
     }
-    if (here.sheet || inPlaceNext) {
+    /* Not a step: a sheet's entry is on top (the move takes its place), a move in place, or no touch since the
+     * browser last moved the tab -- a push then would make the Back button skip every entry of the app. */
+    if (here.sheet || inPlaceNext || !touched) {
       var n = here.n;
-      var wasSheet = !!here.sheet;
+      var top = !!here.sheet || !inPlaceNext;
       inPlaceNext = false;
-      write('replace', placeFor(snap, n));
-      if (wasSheet) want(0); else pendingY = null;
+      write('replace', placeFor(snap, n, posOf(here)));
+      if (top) want(0); else pendingY = null;
       return;
     }
     // A step: the place being left keeps how far down it was, for when Back returns to it.
     var left = copy(here);
     left.y = scrollY();
     try { var h = hist(); if (h) h.replaceState(left, ''); } catch (e) { /* the scroll is not kept */ }
-    write('push', placeFor(snap, here.n + 1));
+    write('push', placeFor(snap, here.n + 1, next(here)));
     want(0);
   }
 
   /* ---------- sheets (v2/ui/overlay.js tells us) ---------- */
 
-  function onSheet(kind, how) {
+  function onSheet(kind) {
     if (!started) return;
-    if (kind === 'open') {
-      if (!here || !ours(here) || here.sheet) return;
-      var st = copy(here);
-      st.sheet = true;
-      delete st.y;
-      write('push', st);
-      return;
-    }
-    if (kind === 'close') {
-      if (how === 'back') return;                              // Back already took its entry
-      if (here && here.sheet) {
-        ignore++;
-        try { hist().back(); } catch (e) { ignore--; }
-      }
-    }
+    if (kind === 'open') { sheetOpened(); return; }
+    if (kind === 'close') { sheetAt = null; bare = false; offSheet(); }
+  }
+  function sheetOpened() {
+    if (!here || !ours(here)) return;
+    // A sheet opened from a sheet, or onto a sheet's entry still on top: it adds nothing.
+    if (here.sheet) { sheetAt = copy(here); bare = false; return; }
+    // No touch since the browser last moved the tab: no entry of its own (onPop moves forward again when Back takes
+    // the screen's own entry with this sheet open).
+    if (!touched) { sheetAt = copy(here); bare = true; return; }
+    var st = copy(here);
+    st.sheet = true;
+    st.pos = next(here);
+    delete st.y;
+    write('push', st);
+    sheetAt = copy(st);
+    bare = false;
+  }
+  // A sheet's entry with no sheet open goes: the tab goes back to its screen's own entry. Once; a move of ours on its
+  // way is waited for (settle() looks again when it arrives).
+  function offSheet() {
+    if (!here || !here.sheet || expect) return;
+    var p = posOf(here);
+    own(p === null ? null : p - 1, here, -1);
   }
 
   /* ---------- Back and Forward ---------- */
 
+  /* A move of ours arrived: what it was waiting for. */
+  function settle() {
+    var V = overlay();
+    var open = asked(V, 'sheetOpen');
+    if (here && here.sheet && !open) { offSheet(); return; }     // the sheet closed while the tab went to its entry
+    // A sheet opened while the last one's entry was going off: it gets its own now (or none, with no touch).
+    if (open && here && !here.sheet && !bare) sheetOpened();
+    if (queued && !expect) { var q = queued; queued = null; onRoute(q); }
+  }
+
   function onPop(e) {
     var st = e ? e.state : null;
-    if (ignore > 0) {
-      ignore--; here = st;
-      if (!ignore && queued) { var q = queued; queued = null; onRoute(q); }
-      return;
-    }
+    if (mine(st)) { expect = null; here = st; settle(); return; }
+    /* The browser moved the tab: the person's Back or Forward (or a move of ours, late, landing somewhere else: read
+     * the same way). A move of ours not yet arrived is not waited for; neither is what was queued behind it. */
+    expect = null; queued = null;
+    touched = false;
     var V = overlay();
-    // A question is open: Back answers it No, and the entry Back took is put back under it.
-    if (V && typeof V.questionOpen === 'function' && V.questionOpen()) {
-      var took = here;
-      here = st;
+    var before = here;
+    here = st;
+    // A question is open: Back answers it No, and the tab goes forward again to the entry it was on. Nothing added.
+    if (asked(V, 'questionOpen')) {
       try { V.answerNo(); } catch (err) { /* answered */ }
-      if (took) write('push', took);
+      toward(sheetAt || before, st);
       return;
     }
-    // A sheet is open: Back closes it -- asking first when something is entered in it (overlay.js).
-    if (V && typeof V.sheetOpen === 'function' && V.sheetOpen()) {
-      var popped = here;
-      here = st;
-      Promise.resolve(V.askCloseSheet('back')).then(function (closed) {
-        if (!closed && popped) write('push', popped);           // kept: its entry goes back on top
-      });
+    // A sheet is open (and not on its way out).
+    if (asked(V, 'sheetOpen')) {
+      if (asked(V, 'sheetHolds')) {
+        // Something entered: the sheet stays with every letter; the tab goes forward to the sheet's entry and the
+        // person is asked. "Close it" closes it, and its close takes the entry off (onSheet).
+        toward(sheetAt || before, st);
+        V.askCloseSheet('back');
+        return;
+      }
+      // Nothing entered: Back closes it. With the sheet's own entry on top, Back took that entry. Otherwise (a sheet
+      // with no entry of its own, or one whose entry a move took over) Back took its screen's, which the tab goes
+      // forward to again: the screen and the tab's entry stay in step.
+      var took = before;
+      V.askCloseSheet('back');
+      if (took && ours(took) && !took.sheet) toward(took, st);
       return;
     }
+    // A sheet's entry, and no sheet (Forward onto a sheet already closed): back to its screen's own entry.
+    if (ours(st) && st.sheet) { offSheet(); return; }
     if (ours(st)) {
       // `here` first: the router's move then finds itself already there and adds nothing (onRoute, "nothing moved").
-      here = st;
       want(typeof st.y === 'number' ? st.y : 0);
       var R = router();
       var ok = !!(R && typeof R.go === 'function' && R.go(st.id, st.params));
@@ -171,14 +245,35 @@
     // Not ours: walk past it. From the first place of a sign-in this is what leaves the app.
     try { hist().back(); } catch (err) { /* nothing behind */ }
   }
+  // Undo a Back (or two): the tab goes forward to `to`, the entry it belongs on. Nothing is added to the history.
+  function toward(to, from) {
+    if (!to || !from) { own(null, from, 1); return; }
+    var p = posOf(to);
+    if (p !== null && posOf(from) !== null && p <= posOf(from)) return;   // already there, or past it
+    own(p, from, 1);
+  }
 
   /* ---------- what boot, the frame and the screens call ---------- */
+
+  // A press, or a key that is not Esc: what Chrome counts as the person touching the page (user activation). A finger
+  // counts when it lifts (a finger that scrolls never lifts as a press: its pointer is cancelled).
+  function touch(ev) {
+    var t = ev && ev.type;
+    if (t === 'keydown' && (ev.key === 'Escape' || ev.key === 'Esc')) return;
+    if (t === 'pointerdown' && ev.pointerType && ev.pointerType !== 'mouse') return;
+    if (t === 'pointerup' && (!ev.pointerType || ev.pointerType === 'mouse')) return;
+    touched = true;
+  }
 
   /* The page starts: where it is, when that is this sign-in's. Returns { userId, id, params } or null. */
   function start() {
     var h = hist();
     if (h) { try { h.scrollRestoration = 'manual'; } catch (e) { /* older browsers scroll by themselves */ } }
-    if (!listening && root.addEventListener) { root.addEventListener('popstate', onPop); listening = true; }
+    if (!listening && root.addEventListener) {
+      root.addEventListener('popstate', onPop);
+      ['keydown', 'mousedown', 'pointerdown', 'pointerup'].forEach(function (t) { root.addEventListener(t, touch, true); });
+      listening = true;
+    }
     var R = router();
     if (R && typeof R.onChange === 'function') R.onChange(onRoute);
     var V = overlay();
@@ -187,10 +282,10 @@
     var st = h ? h.state : null;
     if (ours(st)) {
       here = copy(st);
-      if (here.sheet) {                                         // a sheet does not survive a reload: its screen does
-        delete here.sheet;
-        write('replace', here);
-      }
+      /* A sheet does not survive a reload: its screen does, on the screen's OWN entry. Rewriting the sheet's entry as
+       * the screen's (round 5's first version) left the screen twice in the trail, and the first Back did nothing
+       * (the audit's item 3). The tab goes back one instead; the popstate that answers is this module's own. */
+      if (here.sheet) offSheet();
       return { userId: String(st.user), id: st.id, params: st.params == null ? null : copy(st.params) };
     }
     here = null;
@@ -246,8 +341,8 @@
     here: function () { return here ? copy(here) : null; },
     ours: ours,
     // Test seam only: a node suite runs several pages through one module.
-    _reset: function () { here = null; ignore = 0; landing = false; inPlaceNext = false; pendingY = null; queued = null; started = false; },
-    _onPop: onPop, _onRoute: onRoute
+    _reset: function () { here = null; expect = null; landing = false; inPlaceNext = false; pendingY = null; queued = null; touched = false; sheetAt = null; bare = false; started = false; },
+    _onPop: onPop, _onRoute: onRoute, _touch: function () { touched = true; }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GsHistory = api;

@@ -2,16 +2,22 @@
  *   "I press Back and it goes back."                 (audit D6, D7; evidence/round5-check/ORDER.md items 4 and 5)
  * Run: node test_v2_back_browser.js     Exits non-zero on any failure.
  *
- * BACK IS THE BROWSER'S OWN: Page.navigateToHistoryEntry, which is what the Back button and a phone's Back key do.
+ * BACK IS THE BROWSER'S OWN: chrome.tabs.goBack(), the Back button's call, pressed from the kit's test extension
+ * (round 5 returned). It skips the entries a page added with no touch; DevTools' history jump, which these checks used
+ * before, skips nothing, and so they could not see the audit's items 1 to 3 (evidence/round5-check/RETURN-ORDER.md).
  * Today, Jobs, a job card, a sheet on it; Back four times: the sheet closes, then Jobs, then Today, then the app is
  * left. A reload on a job card: the same card. A long screen scrolled down, then another opened: its top is on screen.
  * The job card's own arrow goes where the person came from (a bus, Jobs), not always to Jobs. A sign-out and another
  * person's sign-in: Back reaches nothing of the first person's. Three sheets with something typed in each -- Esc, a
  * press outside, Back -- each time the app asks, and "Keep entering" keeps every letter; a sheet with nothing typed
  * closes at once. The Duty board's unsaved ticks: Back does to them exactly what a press on another nav entry does.
+ * ROUND 5 RETURNED, R1 to R4: Back pressed again and again on a sheet with something typed (R1, R1b), two Backs close
+ * together and a screen chosen under More (R2, R2b), a reload with a sheet open (R3), and Esc as the browser's own
+ * close request, which is what a phone's Back is to a sheet (R4). Each failed on 93a75ff (evidence/round5/returned).
  *
  * EVERY TOUCH IS REAL INPUT; the page is only READ from script. Knobs: V2BACK_PORT, V2BACK_ROOT, V2BACK_ONLY,
- * V2BACK_KEEPGOING. RED ON THE COMMIT ROUND 5 STARTED FROM: V2BACK_ROOT=<a git archive of 098fe5b> V2BACK_KEEPGOING=1.
+ * V2BACK_KEEPGOING. RED ON THE COMMIT ROUND 5 STARTED FROM: V2BACK_ROOT=<a git archive of 098fe5b> V2BACK_KEEPGOING=1;
+ * R1 to R4 on the one the audit sent back: V2BACK_ROOT=<a git archive of 93a75ff>.
  */
 'use strict';
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
@@ -187,13 +193,13 @@ const SHEETS = [
   { name: 'a card\'s away-for-repair sheet', open: async (t) => {
       await go(t, 'jobs'); await t.press('.jb-list [data-card="j-b-06"]', 'a card'); await t.waitFor('Router.current().id === "jobcard"', 8000, 'the card');
       await t.pressFor('[data-act="jobAway"]', '!!document.querySelector(\'dialog.ov-sheet[open] [data-field="where"]\')', 'Away for repair'); },
-    field: 'document.querySelector(\'dialog.ov-sheet[open] [data-field="where"]\')', text: 'Ajmer Road' },
+    field: 'document.querySelector(\'dialog.ov-sheet[open] [data-field="where"]\')', text: 'Ajmer Road', after: 'jobs' },
   { name: 'Add a bus', open: async (t) => {
       await go(t, 'buses'); await t.pressFor('[data-act="busAdd"]', '!!document.querySelector(\'dialog.ov-sheet[open] [data-field="regNo"]\')', 'Add a bus'); },
-    field: 'document.querySelector(\'dialog.ov-sheet[open] [data-field="regNo"]\')', text: 'RJ14 ZZ 9' },
+    field: 'document.querySelector(\'dialog.ov-sheet[open] [data-field="regNo"]\')', text: 'RJ14 ZZ 9', after: 'jobs' },
   { name: 'a new job card', open: async (t) => {
       await go(t, 'jobs'); await t.pressFor('[data-act="jobNew"]', '!!document.querySelector(\'dialog.ov-sheet[open] [data-field="problem"]\')', 'New job card'); },
-    field: 'document.querySelector(\'dialog.ov-sheet[open] [data-field="problem"]\')', text: 'Mirror loose' },
+    field: 'document.querySelector(\'dialog.ov-sheet[open] [data-field="problem"]\')', text: 'Mirror loose', after: 'today' },
 ];
 
 check('three sheets with something typed: Esc, a press outside and Back each ask before closing, Keep entering keeps every letter, and Close it closes', async () => {
@@ -226,6 +232,164 @@ check('three sheets with something typed: Esc, a press outside and Back each ask
   await t.esc();
   await sleep(500);
   assert(!(await askOpen(t)) && !(await sheetOpen(t)), 'an empty sheet did not close at once on Esc');
+});
+
+/* ===================================================================================================== ROUND 5 RETURNED
+ * The audit's hand check of 93a75ff (evidence/round5-check/RETURN-ORDER.md). Every Back here is the browser's own. */
+const ASK = '!!document.querySelector("dialog.ov-confirm[open]")';
+const typed = async (t, s) => { await s.open(t); await t.pressEl(s.field, s.name + ': the field'); await t.type(s.text, 40); };
+const holding = (t, s) => t.eval('(function(){ var f = ' + s.field + '; return { open: !!document.querySelector("dialog.ov-sheet[open]"), value: f ? f.value : null,'
+  + ' ask: !!document.querySelector("dialog.ov-confirm[open]") }; })()').catch(() => ({ open: false, value: null, ask: false, gone: true }));
+const entry = async (t) => { const v = await t.eval('JSON.stringify(history.state)').catch(() => 'null'); return JSON.parse(v || 'null'); };
+const inApp = async (t) => String(await url(t)).indexOf(t.origin) === 0;
+// The person says so: "Close it" (through the sheet's own Close when no question is up).
+async function closeIt(t, what) {
+  if (!(await askOpen(t))) { await t.press('dialog.ov-sheet[open] .ov-close', what + ': the sheet\'s own Close'); await t.waitFor(ASK, 5000, what + ': the question after Close'); }
+  await t.press('dialog.ov-confirm .ov-yes', 'Close it');
+  await t.waitFor('!document.querySelector("dialog.ov-sheet[open]")', 5000, what + ' closed after Close it');
+  await sleep(400);
+}
+
+/* Item 1. The sheets are taken in SHEETS' order: the card's Away sheet (Today, Jobs, the card: one Back after it goes
+ * to Jobs), Add a bus (Jobs, Buses: to Jobs), a new job card (on Jobs already, whose place before is Today). */
+check('R1 on three sheets with something typed, the browser\'s own Back five times in a row: each time the sheet is open with every letter and the app is not left; then Close it closes it, and one more Back goes where Back goes', async () => {
+  const t = D.r1 = await device('r1');
+  await signIn(t, 'supervisor', 'u-sup');
+  await t.waitFor('Router.current() && Router.current().id === "today"', 15000, 'Today, the first screen');
+  const bad = [];
+  for (const s of SHEETS) {
+    await typed(t, s);
+    for (let i = 1; i <= 5; i++) {
+      const said = await t.back();
+      await sleep(500);
+      const h = await holding(t, s);
+      if (!h.open || h.value !== s.text || !(await inApp(t))) {
+        bad.push(s.name + ': after Back ' + i + ' (' + said.join(', ') + ') the sheet is ' + (h.open ? 'open' : 'gone') + ' holding ' + JSON.stringify(h.value) + ', the tab at ' + (await url(t)));
+        break;
+      }
+    }
+    if (bad.length) break;
+    await closeIt(t, s.name);
+    const was = await route(t);
+    const said = await t.back();
+    const end = Date.now() + 6000;
+    let r = null;
+    while (Date.now() < end) { r = await route(t).catch(() => null); if (r && r.id === s.after) break; await sleep(200); }
+    if (!(r && r.id === s.after)) bad.push(s.name + ': one more Back after Close it (' + said.join(', ') + ') went from ' + JSON.stringify(was) + ' to ' + JSON.stringify(r) + ', not ' + s.after + ' (the tab at ' + (await url(t)) + ')');
+  }
+  assert(!bad.length, bad.join('\n'));
+});
+
+check('R1b a sheet with something typed, the browser\'s own Back twice at once: the sheet stays with every letter, and the tab is on the sheet\'s own entry', async () => {
+  const t = D.r1;
+  const s = SHEETS[2];
+  await typed(t, s);
+  const said = await t.back([0]);
+  await sleep(1500);
+  const h = await holding(t, s), st = await entry(t);
+  assert(h.open && h.value === s.text && (await inApp(t)), 'two Backs at once (' + said.join(', ') + '): the sheet is ' + (h.open ? 'open' : 'gone') + ' holding ' + JSON.stringify(h.value) + ', the tab at ' + (await url(t)));
+  assert(st && st.sheet === true, 'two Backs at once left the tab on ' + JSON.stringify(st) + ', not the sheet\'s own entry');
+  await closeIt(t, s.name);
+});
+
+/* Item 2. A sheet with nothing typed in it, on a card opened from Jobs. */
+check('R2 a sheet with nothing typed, the browser\'s own Back twice 0, 100, 200 and 400 ms apart: Jobs each time, the tab\'s entry with it, and one more Back goes to Today', async () => {
+  const t = D.r2 = await device('r2');
+  await signIn(t, 'supervisor', 'u-sup');
+  await t.waitFor('Router.current() && Router.current().id === "today"', 15000, 'Today, the first screen');
+  const bad = [];
+  for (const gap of [0, 100, 200, 400]) {
+    await go(t, 'jobs');
+    await t.press('.jb-list [data-card="j-b-05"]', 'the card j-b-05');
+    await t.waitFor('Router.current().id === "jobcard"', 8000, 'the card');
+    await t.pressFor('[data-act="jobOdo"]', '!!document.querySelector("dialog.ov-sheet[open]")', 'the odometer sheet');
+    const said = await t.back([gap]);
+    await sleep(900);
+    const r = await route(t), st = await entry(t), open = await sheetOpen(t);
+    if (!(r && r.id === 'jobs' && st && st.id === 'jobs' && !st.sheet && !open)) {
+      bad.push(gap + ' ms apart (' + said.join(', ') + '): the screen ' + JSON.stringify(r) + ', the tab\'s entry ' + JSON.stringify(st && { id: st.id, sheet: !!st.sheet }) + ', the sheet ' + (open ? 'open' : 'closed'));
+    }
+    await t.back();
+    await sleep(400);
+    const r2 = await route(t);
+    if (!(r2 && r2.id === 'today')) bad.push(gap + ' ms apart: one more Back went to ' + JSON.stringify(r2) + ', not Today');
+    if (!(r2 && r2.id === 'today')) await go(t, 'today');
+  }
+  assert(!bad.length, bad.join('\n'));
+});
+
+check('R2b Money chosen under More while on Jobs: the More sheet closes, and one Back goes to Jobs', async () => {
+  const t = D.r2;
+  await go(t, 'jobs');
+  // Money is under More for a supervisor at a desk (v2/caps.js RAIL_OFF), and not on the bar.
+  assert(!(await t.eval('(function(){ var e = document.querySelector(\'[data-nav="money"]\'); return !!(e && !e.closest("dialog") && e.getBoundingClientRect().width > 0); })()')), 'Money is on the bar here: this check would not go through More');
+  await t.pressFor('[data-nav="more"]', '!!document.querySelector(\'dialog.ov-sheet[open] [data-nav="money"]\')', 'More on the nav');
+  await t.press('dialog.ov-sheet[open] [data-nav="money"]', 'Money under More');
+  await t.waitFor('Router.current() && Router.current().id === "money"', 6000, 'Money');
+  await sleep(700);
+  const open = await sheetOpen(t);
+  if (open) { await t.esc(); await sleep(500); }
+  await t.back();
+  await sleep(500);
+  const r = await route(t), st = await entry(t);
+  assert(!open, 'the More sheet stayed open over Money');
+  assert(r && r.id === 'jobs' && st && st.id === 'jobs', 'one Back from Money (chosen under More on Jobs) went to the screen ' + JSON.stringify(r) + ', the tab\'s entry ' + JSON.stringify(st && st.id));
+});
+
+/* Item 3. */
+check('R3 a reload with a sheet open: the card, the sheet closed, and the first Back leaves the card for Jobs', async () => {
+  const t = D.r2;
+  await go(t, 'jobs');
+  await t.press('.jb-list [data-card="j-b-08"]', 'the card j-b-08');
+  await t.waitFor('Router.current().id === "jobcard"', 8000, 'the card');
+  await t.pressFor('[data-act="jobOdo"]', '!!document.querySelector("dialog.ov-sheet[open]")', 'the odometer sheet');
+  await t.reload();
+  await t.waitFor(K.SIGNED_IN('u-sup'), 20000, 'signed in after the reload');
+  await t.waitFor('Router.current() && Router.current().id === "jobcard"', 15000, 'the card after the reload');
+  await sleep(900);
+  assert(!(await sheetOpen(t)), 'a sheet came back after the reload');
+  const said = await t.back();
+  await sleep(600);
+  const r = await route(t), st = await entry(t);
+  assert(r && r.id === 'jobs' && st && st.id === 'jobs', 'the first Back after a reload with a sheet open (' + said.join(', ') + ') went to the screen ' + JSON.stringify(r) + ', the tab\'s entry ' + JSON.stringify(st && st.id) + ': not Jobs');
+});
+
+/* Item 4. A phone's Back reaches an open sheet as the browser's close request, not through history (Chrome 120 and
+ * later); Esc is the same request on a computer once the overlay's own Esc handling does not take it first. THE SEAM
+ * IS THE CHECK'S: a listener that stops Esc reaching the page's own handlers and leaves the browser's default, the
+ * close request. Chrome lets a page refuse one only once per touch (the audit's closewatch-probe.js). Run on this
+ * Chrome, where the sheet takes no close requests at all (closedby="none", Chrome 134 and later), and as Chrome 120 to
+ * 133 sees it (the attribute taken off): there the browser closes a refused sheet itself, and the sheet must come back
+ * as it was. Not run on a phone. */
+check('R4 Esc as the browser\'s own close request, five times on a sheet with something typed: open with every letter each time, on this Chrome and as Chrome 120 to 133 sees the sheet; then the sheet\'s own Close asks', async () => {
+  const t = D.r2;
+  await t.eval('window.addEventListener("keydown", function (e) { if (e.key === "Escape" || e.key === "Esc") e.stopImmediatePropagation(); }, true); true');
+  const s = SHEETS[2];
+  const bad = [];
+  for (const older of [false, true]) {
+    const as = older ? 'as Chrome 120 to 133 sees the sheet' : 'on this Chrome';
+    await typed(t, s);
+    if (older) await t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); if (d) d.removeAttribute("closedby"); return true; })()');
+    for (let i = 1; i <= 5; i++) {
+      await t.esc();
+      await sleep(500);
+      const h = await holding(t, s);
+      if (!h.open || h.value !== s.text) { bad.push(as + ': after close request ' + i + ' the sheet is ' + (h.open ? 'open' : 'gone') + ' holding ' + JSON.stringify(h.value) + (h.ask ? ', a question on screen' : '')); break; }
+      // On Chrome 134 and later the sheet takes no close requests at all (closedby="none"): a phone's Back goes to the
+      // history, which the trail answers (R1). A question here means the request reached the sheet.
+      if (!older && h.ask) { bad.push(as + ': close request ' + i + ' reached the sheet, which asked: it should take none (closedby="none")'); break; }
+    }
+    if (await askOpen(t)) { await t.press('dialog.ov-confirm .ov-no', 'Keep entering'); await sleep(300); }
+    if (await sheetOpen(t)) {
+      await t.press('dialog.ov-sheet[open] .ov-close', 'the sheet\'s own Close');
+      await sleep(500);
+      if (!(await askOpen(t))) bad.push(as + ': the sheet\'s own Close did not ask');
+      else { await t.press('dialog.ov-confirm .ov-yes', 'Close it'); await t.waitFor('!document.querySelector("dialog.ov-sheet[open]")', 5000, 'the sheet closed after Close it'); }
+    }
+    if (await askOpen(t)) bad.push(as + ': a question is left on screen with no sheet under it');
+    await sleep(300);
+  }
+  assert(!bad.length, bad.join('\n'));
 });
 
 check('the Duty board\'s unsaved ticks: Back does to them what a press on another nav entry does', async () => {

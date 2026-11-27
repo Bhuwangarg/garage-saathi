@@ -89,6 +89,28 @@ async function noteClear(t, need, what) {
   assert(!r.over.length, '[' + t.tag + '] ' + what + ': the note (at ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ' px) lies over ' + JSON.stringify(r.over));
 }
 
+/* ROUND 5 RETURNED (the audit's item 6): Add a bus saved with no registration did nothing and said nothing, where a new
+ * job card says what is missing. */
+check('Add a bus, Save with no registration: "Type the registration first." is said once, the cursor goes to the registration box, the sheet stays, and nothing is saved', async () => {
+  const t = await device('owner0');
+  await signIn(t, 'owner', 'u-owner');
+  await go(t, 'buses');
+  const before = K.srvRows('buses').length;
+  await t.pressFor('[data-act="busAdd"]', '!!document.querySelector(\'dialog.ov-sheet[open] [data-field="regNo"]\')', 'Add a bus');
+  await t.fill('document.querySelector(\'dialog.ov-sheet[open] [data-field="company"]\')', 'Volvo', 'the maker');
+  const n0 = (await t.notes()).length;
+  await t.press('dialog.ov-sheet[open] [data-act="busAddSave"]', 'Save');
+  await noteSaid(t, /Type the registration first/, n0, 'what is missing');
+  const at = await t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); var f = d && d.querySelector(\'[data-field="regNo"]\'); return { open: !!d, inBox: !!f && document.activeElement === f }; })()');
+  assert(at.open, 'the sheet closed on a Save that saved nothing');
+  assert(at.inBox, 'the cursor is not in the registration box');
+  await sleep(3000);
+  assert(K.srvRows('buses').length === before, 'a bus reached the server with no registration');
+  await t.esc(); await sleep(400);
+  if (await t.eval('!!document.querySelector("dialog.ov-confirm[open]")')) await t.press('dialog.ov-confirm .ov-yes', 'Close it');
+  await t.close();
+});
+
 check('Add a bus: its page shows the bus at once, never "Could not read this bus", it is said once, and it is on the register after a reload', async () => {
   const t = D.own = await device('owner');
   await signIn(t, 'owner', 'u-owner');
