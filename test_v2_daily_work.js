@@ -1678,6 +1678,7 @@ const MUTANTS = [
   ['jobcard.js', 'the closer of an outside card on this device is offered Sign off again', '    if (card._closedHere) return false;\n', '', /^K14 /],
   ['sync.js', 'the hold keeps back every closed card, a photo waiting or not', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (closesHere(rec)) continue;\n', /^K15 /],
   ['sync.js', 'a refusal that speaks of photos is let go unsaid', "        if (!settled(key)) continue;\n        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };", "        if (!settled(key) || /photos/.test(r.reason || '')) continue;\n        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };", /^K15 /],
+  ['sync.js', 'an open card is held back too while its photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (!photosGo && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', /^K2 /],
   ['sync.js', 'a picture this page has sent is uploaded again', '      let url = hostedFor().get(dataUrl) || await uploadPhoto(dataUrl);', '      let url = await uploadPhoto(dataUrl);', /^K10/],
   ['jobcard.js', 'every photo held as bytes says "Sending" again', "      var mine = /^data:/i.test(u) && own(u);", "      var mine = /^data:/i.test(u);", /^K11/],
   ['jobcard.js', 'a refused photo counts at Close', "      if (S && typeof S.photoRefused === 'function' && S.photoRefused(k)) continue;\n", '', /^K12/],
