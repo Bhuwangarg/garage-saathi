@@ -265,14 +265,17 @@
      * something is entered in it is shown again as it was, every letter kept (gone(), below). */
     dlg.addEventListener('cancel', function (ev) {
       if (!ev.cancelable) { rec.forcedAt = Date.now(); return; }
-      ev.preventDefault();
-      rec.onCancel();
+      ev.preventDefault(); rec.onCancel();
     });
     /* However the dialog ended (script close(), a close request Chrome will not let us refuse), tidy up, once. WATCHED
      * ON ITS `open` ATTRIBUTE AS WELL AS ITS `close` EVENT: a dialog that a close request closed lost its `open` and got
      * no `close` event, in Chrome 158 headless, here and in the audit's own probe (evidence/round5/returned/probes/
      * reshow-probe.txt). */
-    dlg.addEventListener('close', function () { if (!dlg.open) gone(rec); });
+    dlg.addEventListener('close', function () {
+      if (dlg.open) return;                                  // shown again (gone(), below) before this event came
+      if (rec.closing || rec.done) { finish(rec); return; }  // ours on its way out: finish, whose own guard keeps it once
+      gone(rec);
+    });
     if (typeof window.MutationObserver === 'function') {
       rec.openWatch = new window.MutationObserver(function () { if (!dlg.open) gone(rec); });
       rec.openWatch.observe(dlg, { attributes: true, attributeFilter: ['open'] });
