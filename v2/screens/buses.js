@@ -907,7 +907,9 @@
       if (!person || !mayPii || person._redacted === true) phone = undefined;
       else phone = text(person.phone);
       out.push({ word: want[2], name: person ? (text(person.name) || String(person.id)) : null,
-                 since: since, phone: phone });
+                 since: since, phone: phone,
+                 // Their face where the device holds one (round 6b, item 4: the old app's crewFace on the bus card).
+                 face: person && typeof root.faceHtml === 'function' ? root.faceHtml(person, 24) : '' });
     }
     return out;
   }
@@ -1376,7 +1378,7 @@
           : '<a class="bs-tel" href="tel:' + esc(s.phone) + '">' + esc(s.phone) + '</a>';
       }
       out += '<div class="v2row bs-seat">'
-        + '<span class="lead' + (s.name === null ? ' bs-dim' : '') + '">' + draw('seat', 20) + '</span>'
+        + '<span class="lead' + (s.name === null ? ' bs-dim' : '') + '">' + (s.face || draw('seat', 20)) + '</span>'
         + '<span class="t">' + esc(say(s.word) + ' · ' + (s.name || say('bsSeatEmpty'))) + '</span>'
         + (sub === '' ? '' : '<span class="sub">' + esc(sub) + '</span>')
         + '<span class="act">' + tail + '</span></div>';

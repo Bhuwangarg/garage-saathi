@@ -48,6 +48,11 @@
   box-shadow: none; color: var(--accent); font-size: 0;
 }
 [data-v2] .greet-av svg { width: 20px; height: 20px; }
+/* A crew member's face (round 6b; ui/photos.js faceHtml): round, cropped to fill, the size the markup gives it. In
+ * the greeting it fills the 40px circle; in a row it stands where the 20px mark would. */
+[data-v2] img.face { display: block; border-radius: 50%; object-fit: cover; background: var(--surface-raised); flex: none; }
+[data-v2] .greet-av img.face { width: 40px; height: 40px; }
+[data-v2] .v2row > .lead img.face { width: 24px; height: 24px; }
 [data-v2] .greet-hi { font-size: var(--t3); font-weight: 650; letter-spacing: -0.2px; color: var(--ink); }
 [data-v2] .greet .muted, [data-v2] .greet .small { color: var(--ink-dim); font-size: var(--t5); }
 

@@ -400,7 +400,9 @@
         if (!p) return;
         var r = since[String(p.id) + '|' + String(busId)] || null;
         out[k] = { crewId: String(p.id), name: p.name || (r && r.crewName) || '',
-                   at: r && r.at ? r.at : null, reason: r ? (r.reason || '') : '' };
+                   at: r && r.at ? r.at : null, reason: r ? (r.reason || '') : '',
+                   // Their face where the device holds one (round 6b, item 4: the old app's dutyBusCard faces).
+                   face: typeof root.faceHtml === 'function' ? root.faceHtml(p, 24) : '' };
       });
       return out;
     };
@@ -900,7 +902,7 @@
                 : (key === 'd2' ? say('dtSeatRelief') : say('dtSeatPut'));
     return '<button type="button" class="v2row dt-seat' + (warn ? ' dt-seat-warn' : '') + '"'
       + ' data-act="seat" data-bus="' + esc(card.bus.id) + '" data-seat="' + key + '">'
-      + '<span class="lead' + (warn ? ' dt-warn' : '') + '">' + draw('seat', 20) + '</span>'
+      + '<span class="lead' + (warn ? ' dt-warn' : '') + '">' + ((s && s.face) || draw('seat', 20)) + '</span>'
       + '<span><span class="t">' + esc(t) + '</span><span class="sub">' + esc(sub) + '</span></span>'
       + '<span class="act">' + (s ? '<span class="btn btn-quiet dt-chg">' + esc(say('dtChange'))
         + '</span>' : '') + '</span></button>';

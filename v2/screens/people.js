@@ -96,6 +96,8 @@
   var CREW_CAP = 200;              // §2.10 "far too many": 200 rows, remainder stated
   var INC_CAP = 10;                // §2.1's incidents card
   var NOTE_CAP = 20;               // the log, newest first
+  var FACE_ROW = 24;               // a crew member's face in a list row (round 6b; the mark is 20)
+  var FACE_HEAD = 40;              // and in the person's header, filling .greet-av
   var MARK = 20;                   // a .v2row lead mark, matching the nav's
   var DMARK = 16;                  // a .drow-i mark: .drow-i svg is 16px
   var DAY_MS = 86400000;
@@ -235,9 +237,13 @@
     peNoGps: { en: 'No GPS for your login', hi: '' },
     peNoAtt: { en: 'No attendance on this device', hi: '' },
     peNoInc: { en: 'No incidents on this device', hi: '' },
-    /* The review part cannot be read on a device at all, and that is not a
-     * permission: see `crewIndex` below. The reason says where it IS read. */
-    peNoRvTrace: { en: 'Reviews are traced on the server', hi: '' },
+    /* Round 6b: the review part is the server's answer (GET /crew/reviews, v2/crewrv.js), the same for every login
+     * that reads crew performance. `peNoRvTrace` is gone with the fixed line it was. Hindi: drafts for the owner,
+     * from hindi/HINDI-WORDS.md where the word is there (रिव्यू, स्टार, गेट चेक, ड्यूटी बोर्ड, कनेक्शन). */
+    peRvLine: { en: '{n} reviews count \u00b7 average {avg}', hi: '{n} रिव्यू गिने गए \u00b7 औसत {avg}' },  // NEW
+    peRvFew: { en: 'Fewer than 10 reviews count ({n})', hi: 'गिनती में 10 से कम रिव्यू ({n})' },  // NEW
+    peRvAsking: { en: 'Asking the server', hi: 'सर्वर से पूछ रहे हैं' },  // NEW
+    peRvFailed: { en: 'Could not be fetched from the server', hi: 'सर्वर से नहीं मिल सका' },  // NEW
     peNoScore: { en: 'Could not work out the score', hi: '' },
 
     peDocs: { en: 'Documents', hi: '' },
@@ -274,13 +280,29 @@
     peIncAccident: { en: 'Accident', hi: '' },
     peIncOther: { en: 'Other', hi: '' },
 
-    peReviews: { en: 'Their reviews', hi: '' },
+    peReviews: { en: 'Their reviews', hi: 'उनके रिव्यू' },  // round 6b: रिव्यू from the glossary
+    peRvCount: { en: '{n} reviews in the last 90 days', hi: 'पिछले 90 दिन में {n} रिव्यू' },  // NEW
+    peRvNone: { en: 'No reviews in the last 90 days', hi: 'पिछले 90 दिन में कोई रिव्यू नहीं' },  // NEW
+    peRvNoDates: { en: 'Dates are not shown to this login.', hi: 'इस लॉगिन को तारीख़ें नहीं दिखाई जातीं।' },  // NEW
+    peRvSeeAll: { en: 'See them in Reviews', hi: 'रिव्यू में देखें' },  // NEW
+    peRvNoWords: { en: 'Stars only, nothing written', hi: 'सिर्फ़ स्टार, कुछ लिखा नहीं' },  // NEW
+    peRvBus: { en: 'Bus {reg}', hi: 'बस {reg}' },  // NEW: बस from the glossary
+    peRvShown: { en: 'The newest {shown} of {n} are here; the rest are in Reviews.', hi: 'यहाँ {n} में से सबसे नए {shown} हैं; बाकी रिव्यू में।' },  // NEW
+    /* How a review was traced to this person: the server's `vias` (crew_trace.py). */
+    peViaGate: { en: 'Gate check', hi: 'गेट चेक' },        // FROM hindi/HINDI-WORDS.md
+    peViaDuty: { en: 'Duty board', hi: 'ड्यूटी बोर्ड' },    // FROM hindi/HINDI-WORDS.md
+    peViaRedpro: { en: 'redBus name', hi: 'redBus नाम' },   // NEW
+    peViaIts: { en: 'ITS driver', hi: 'ITS ड्राइवर' },      // NEW
 
     peCoach: { en: "This week's coaching note", hi: '' },
     /* The list Today's "Coaching notes to approve (n)" opens (round 6, item 11), named as that card is; Hindi drafted
      * for the owner to correct. */
     peListNotes: { en: 'Coaching notes to approve', hi: 'मंज़ूरी के लिए सलाह' },
     peListAll: { en: 'Show every person', hi: 'सब लोग दिखाएँ' },
+    /* The list the office's "Needs a talk (n)" opens (round 6b), named as that card is. */
+    peListTalk: { en: 'Needs a talk', hi: 'बात करनी है' },                     // FROM hindi/HINDI-WORDS.md
+    peTalkNone: { en: 'Nobody needs a talk', hi: 'किसी से बात करनी बाकी नहीं' },  // FROM hindi/HINDI-WORDS.md
+    peSomeone: { en: 'A crew member not on this device', hi: 'स्टाफ़ का कोई सदस्य जो इस डिवाइस पर नहीं है' },  // NEW
     peCoachLabel: { en: 'Shown to {name} once you approve it.', hi: '' },
     peCoachApprove: { en: 'Approve and send', hi: '' },
     peCoachSkip: { en: 'Skip this week', hi: '' },
@@ -374,7 +396,7 @@
     peCrewSaved: { en: 'Saved. {name} is on the crew list.', hi: 'सेव हो गया। {name} स्टाफ़ की सूची में हैं।' },
     peStaffSaved: { en: 'Saved. {name} can sign in now.', hi: 'सेव हो गया। {name} अब साइन इन कर सकते हैं।' },
     peChooseRole: { en: 'Choose the role', hi: 'भूमिका चुनिए' },
-    peNeedsNet: { en: 'Needs a connection', hi: '' },
+    peNeedsNet: { en: 'Needs a connection', hi: 'कनेक्शन चाहिए' },  // round 6b: FROM hindi/HINDI-WORDS.md
     peOffSince: { en: 'No connection since {time}.', hi: '' },
     /* AND THE SAME SENTENCE WITH NO TIME IN IT, because a phone that has never
      * sent anything has no "since". REV-FLOW F6 was `lastSyncAt` seeded to 0
@@ -516,6 +538,36 @@
   function list(m, store) {
     var v = rows(m, store);
     return v === undefined ? [] : (v || []);
+  }
+
+  /* THE SERVER'S CREW ANSWER (round 6b): handed in by a check as `m.crewRv`, else what the page holds (v2/crewrv.js),
+   * for a login that reads crew performance. { state, body, at }; never IndexedDB. */
+  function crewRvMod() {
+    var C = root.CrewRv;
+    return C && typeof C.personOf === 'function' ? C : null;
+  }
+  /* Asked from the draw, not from `mount()`: the frame draws again on every background redraw and mounts once per
+   * visit. `ensure()` asks the server (never IndexedDB) only when nothing is held, it is a minute old, or a connection
+   * is back. */
+  function rvOf(m) {
+    if (m && m.crewRv !== undefined) return m.crewRv;
+    var C = crewRvMod();
+    if (!C || !can(m, 'crewPerf') || typeof C.ensure !== 'function') return null;
+    try { return C.ensure(); } catch (e) { return null; }
+  }
+  // Retry on the reviews card: ask the server again (not the stores), and draw the skeleton while it is out.
+  function askAgain() {
+    var C = crewRvMod();
+    if (C && typeof C.get === 'function') C.get(true);
+    redraw();
+  }
+
+  /* A crew member's face where this device holds one (round 6b, item 4; ui/photos.js, the old app's crewFace): the
+   * joining photo, else the Photograph document -- that one only for a login that may see the documents (rule 1). The
+   * server does not send `docs` to the others anyway; this keeps the screen's rule and the server's one rule. */
+  function face(m, d, px) {
+    if (!d || typeof root.faceHtml !== 'function') return '';
+    return root.faceHtml(canDocs(m, d) ? d : { photo: d.photo }, px);
   }
 
   /* Not loaded yet. `undefined` is the only honest "we have not read it": a
@@ -700,42 +752,24 @@
 
   /* ---------- THE SCORE (§2.3) ------------------------------------------- */
 
-  /* THE CREW↔REVIEW ATTRIBUTION INDEX, AND WHY THERE IS NO `People.crewIndex`.
+  /* THE CREW<->REVIEW ATTRIBUTION, AND WHY THERE IS STILL NO `People.crewIndex`.
    *
-   * Slice T's Today screen asks this file for `People.crewIndex` — crewId ->
-   * their reviews — and reads it when it exists. It does not exist, and the
-   * reason is not that it was left out:
-   *
-   *   1. `rbreviews` CARRIES NO `crewId`. A review names a route and a PNR. The
-   *      attribution is the seven-store trace in `crew_trace.py`
-   *      (`index_by_crew`, called from `sync_server.py:1365`): review -> service
-   *      (`rbservices.routeIds`) -> that night's departure -> three independent
-   *      answers for the bus (`gatechecks`, `rbassign`, `itslookup`) -> the bus
-   *      -> the crew on it at that time (`dutylog`), with `rbalias` adding a
-   *      confirmed redBus name. A disagreement between the sources is shown,
+   *   1. `rbreviews` CARRIES NO `crewId`. A review names a route and a PNR. The attribution is the seven-store trace
+   *      in `crew_trace.py`: review -> service (`rbservices.routeIds`) -> that night's departure -> three independent
+   *      answers for the bus (`gatechecks`, `rbassign`, `itslookup`) -> the bus -> the crew on it at that time
+   *      (`dutylog`), with `rbalias` adding a confirmed redBus name. A disagreement between the sources is shown,
    *      never averaged.
-   *   2. v1 does build it on the client, in `rvCrewIndex()` — but it does so
-   *      through `/trace.js`, which is v1's file. Nothing under `v2/` reaches
-   *      outside it except to read `i18n-hi.js`, so for v2 this is a new module
-   *      of its own (a port of `trace.js` plus its context builder), not a
-   *      function on a screen.
-   *   3. AND THE STORES ARE NOT SENT TO THE PEOPLE WHO NEED THE NUMBER.
-   *      `itslookup` reaches owner and supervisor only; `gatechecks` and
-   *      `dutylog` do not reach `office` at all (`v2_perms.py`). So a
-   *      client-side index would resolve a different set of reviews on a crew
-   *      manager's phone than on the owner's, and a third set in the office —
-   *      one number, three answers, which is the five-bases defect (`01 §5.2`)
-   *      arriving in the screen that exists to end it.
+   *   2. THE STORES DO NOT REACH THE SAME LOGINS. `itslookup` reaches the owner and the supervisor only, and the
+   *      office holds `dutylog` and `gatechecks` only through the old app's compatibility rows
+   *      (`v2_perms.V1_COMPAT_READ`, which go at the cutover). A device-side index would resolve a different set of
+   *      reviews on a crew manager's phone than on the owner's -- one number, several answers, the five-bases defect
+   *      (`01 §5.2`) arriving in the screen that exists to end it.
    *
-   * So the honest statement is the one on screen: this part of the score is
-   * `figure(null)` with "Reviews are traced on the server", the score says it
-   * came from three parts of four, and Today draws its own error state with a
-   * Retry. What the owner would have to fund is in this slice's report:
-   * `index_by_crew` behind a pull-time endpoint (the server already memoises it
-   * over the nine stores), or a `crewId` written onto `rbreviews` once the
-   * trace has resolved — which is a new field on a server-written store and
-   * therefore a backend decision, not a screen one. */
-
+   * SO THE SERVER ANSWERS, ONCE (round 6b; this was the first of the two ways this comment named): GET
+   * /crew/reviews, `index_by_crew`'s own trace, worked out on the server for every login that reads crew performance
+   * and the same for all of them, held in the page's memory by v2/crewrv.js. This screen draws the reviews part of
+   * the score and "Their reviews" from it (`rvPart`, `reviewsCard`), Today draws "Needs a talk" from it and Reviews
+   * draws who each review is about, so one person's count is one number on all three. */
   var SCORE_STORES = ['incidents', 'gpsevents', 'attendance', 'drivers', 'buses'];
   var scoreMemo = { key: null, map: null };
   var stats = { scoreBuilds: 0 };
@@ -761,6 +795,9 @@
     if (C && C.sigOf) {
       try { parts.push(C.sigOf.apply(null, SCORE_STORES)); } catch (e) { /* the lengths stand */ }
     }
+    // And the server's crew answer the reviews part reads (round 6b): a new answer is a new score.
+    var rv = rvOf(m);
+    parts.push('rv:' + (rv ? String(rv.state) + ':' + String(rv.at || 0) : 'none'));
     return parts.join('|');
   }
 
@@ -842,12 +879,37 @@
     return by;
   }
 
+  /* THE REVIEWS PART (round 6b, item 4). The server's answer for this person: "{counted} reviews count, average
+   * {avg}", and the passenger score, (average - 1) / 4 x 100, as its 0 to 100 reading -- the old app's `overallFrom`,
+   * worked out once on the server. Fewer than 10 that count is no reading (the old app's RV_MIN_SAMPLE), so the part
+   * is the dash with that reason and the score says how many parts it came from. With no answer yet, or none to be
+   * had, the dash says which. */
+  function rvPart(m, d) {
+    var rv = rvOf(m), C = crewRvMod();
+    var p = rv && rv.body && C ? C.personOf(rv.body, d.id) : null;
+    var part = { mark: 'star', label: say('pePartRv') };
+    if (!p) {
+      part.value = null;
+      part.reason = say(rv && rv.state === 'offline' ? 'peNeedsNet' : (rv && rv.state === 'failed' ? 'peRvFailed' : 'peRvAsking'));
+      return part;
+    }
+    if (typeof p.score !== 'number' || !isFinite(p.score)) {
+      part.value = null;
+      part.reason = say('peRvFew', null, p.counted || 0);
+      return part;
+    }
+    part.value = p.score;
+    part.line = say('peRvLine', { avg: typeof p.avg === 'number' ? p.avg.toFixed(1) : '' }, p.counted);
+    part.sub = p.score;
+    return part;
+  }
+
   function oneScore(m, d, incBy, gpsByReg, attBy, incStore, gpsStore, attStore) {
     var f = fmtOf();
     var parts = [];
 
-    // 1. Passenger reviews — not readable on a device at all. See crewIndex.
-    parts.push({ mark: 'star', label: say('pePartRv'), value: null, reason: say('peNoRvTrace') });
+    // 1. Passenger reviews, from the server's answer (round 6b, item 4): the figures Today and Reviews draw too.
+    parts.push(rvPart(m, d));
 
     // 2. Incidents.
     var incs = incBy[d.id] || [];
@@ -1046,7 +1108,7 @@
     var head = [d.name || d.id, say(crewRoleOf(d) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver')];
     if (reg) head.push(reg);
     return '<a class="v2row pe-person" href="#" data-person="' + esc(d.id) + '">'
-      + '<span class="lead">' + draw('person', MARK) + '</span>'
+      + '<span class="lead">' + (face(m, d, FACE_ROW) || draw('person', MARK)) + '</span>'
       + '<span class="t">' + esc(head.join(' · ')) + '</span>'
       + '<span class="sub">' + esc(rowSub(m, d, sc)) + '</span>'
       + '<span class="act">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</span></a>';
@@ -1138,7 +1200,44 @@
     return bits.join(' ').toLowerCase();
   }
 
+  /* THE PEOPLE THE SERVER'S ANSWER MARKS FOR A TALK (round 6b), lowest score first, as Today's "Needs a talk" orders
+   * them: what its "See all (n)" opens, so the count opens what it counted (round 6, item 11). Somebody the answer
+   * marks whom this device does not hold is still a row, so the two numbers stay one. null while there is no
+   * answer. */
+  function talkList(m) {
+    var rv = rvOf(m), crew = rv && rv.body && rv.body.crew && typeof rv.body.crew === 'object' ? rv.body.crew : null;
+    if (!crew) return null;
+    var have = {}, all = live(list(m, 'drivers')), marked = [], i, k;
+    for (i = 0; i < all.length; i++) have[String(all[i].id)] = all[i];
+    for (k in crew) if (has(crew, k) && crew[k] && crew[k].needsTalk === true) marked.push(k);
+    marked.sort(function (a, b) {
+      var x = crew[a], y = crew[b];
+      if (x.score !== y.score) return (typeof x.score === 'number' ? x.score : 1e9) - (typeof y.score === 'number' ? y.score : 1e9);
+      if ((x.low30 || 0) !== (y.low30 || 0)) return (y.low30 || 0) - (x.low30 || 0);
+      return a < b ? -1 : (a > b ? 1 : 0);
+    });
+    var out = [];
+    for (i = 0; i < marked.length; i++) out.push(have[marked[i]] || { id: marked[i], name: say('peSomeone') });
+    return out;
+  }
+
   function crewPane(m) {
+    // Opened from the office's "Needs a talk (n)": exactly the people the answer marks (round 6b).
+    if (m && m.params && m.params.list === 'talk' && can(m, 'crewPerf')) {
+      var talk = talkList(m), rv = rvOf(m);
+      var head = '<h3 class="pe-listh" data-pe-list="talk">' + esc(say('peListTalk'))
+        + (talk === null ? '' : ' (' + esc(String(talk.length)) + ')') + '</h3>' + btn('peListAll', say('peListAll'), 'pe-wide');
+      if (talk === null) {
+        if (rv && rv.state === 'offline') return head + '<p class="pe-hidden">' + esc(say('peNeedsNet')) + '</p>';
+        if (rv && rv.state === 'failed') {
+          return head + (typeof root.errorState === 'function' ? root.errorState(say('peRvFailed'), askAgain) : '');
+        }
+        return head + skel(6);
+      }
+      var talkRows = '', t, sc = scoreIndex(m);
+      for (t = 0; t < talk.length; t++) talkRows += crewRow(m, talk[t], sc[talk[t].id] || null);
+      return head + '<div class="pe-list">' + (talkRows || empty(say('peTalkNone'), 'person')) + '</div>';
+    }
     // Opened from Today's count: exactly the people it counted, under the count's name (round 6, item 11).
     if (m && m.params && m.params.list === 'notes' && mayDecideNotes(m.role || (m.user && m.user.role))) {
       var who = notesWaiting(m);
@@ -1161,7 +1260,7 @@
   /* ---------- the person ------------------------------------------------- */
 
   function whoCard(m, d) {
-    var body = '<div class="greet"><span class="greet-av">' + draw('person', MARK) + '</span>'
+    var body = '<div class="greet"><span class="greet-av">' + (face(m, d, FACE_HEAD) || draw('person', MARK)) + '</span>'
       + '<div><div class="greet-hi">' + esc(d.name || d.id) + '</div>'
       + '<div class="small">' + esc([say(crewRoleOf(d) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver'),
                                      seatOf(m, d) ? regOf(m, seatOf(m, d).busId) : say('peSeatNone')].join(' · ')) + '</div></div></div>';
@@ -1295,11 +1394,62 @@
     return card(say('peIncidents'), body);
   }
 
-  /* Their reviews. The attribution index does not exist on a device — see
-   * crewIndex — so this card says where the reviews are read rather than
-   * drawing an empty list, which would read as "no reviews". */
-  function reviewsCard() {
-    return card(say('peReviews'), drow('review', say('peNoRvTrace'), fig(null, null)));
+  /* THEIR REVIEWS (round 6b, item 4): the reviews the server traced to this person in the last 90 days, newest
+   * first, as the server's answer gives them (crew_trace.crew_copy: what was said and about which trip, never who said
+   * it). Each row: the stars as the figure, the passenger's words in full, and under them the bus and how the review
+   * was traced; the journey's day only when the answer carries it (the office's is off unless the owner turns it on,
+   * and then it says so once, here, rather than leave a dash on every row). The count is the answer's `n90`, the
+   * number Today's row and Reviews filtered to this person say too.
+   *
+   * Not on the device: no connection is "Needs a connection", on its way is the skeleton, a real failure is the error
+   * with a Retry that asks the server again. Nothing reads as "no reviews" unless the answer says so. */
+  var RV_CAP = 20;
+  var VIA_WORD = { gate: 'peViaGate', duty: 'peViaDuty', redpro: 'peViaRedpro', its: 'peViaIts' };
+
+  function reviewsCard(m, d) {
+    var rv = rvOf(m), C = crewRvMod();
+    var p = rv && rv.body && C ? C.personOf(rv.body, d.id) : null;
+    if (!p) {
+      if (rv && rv.state === 'offline') return card(say('peReviews'), '<p class="pe-hidden">' + esc(say('peNeedsNet')) + '</p>');
+      if (rv && rv.state === 'failed') {
+        return card(say('peReviews'), typeof root.errorState === 'function'
+          ? root.errorState(say('peRvFailed'), askAgain) : '<p>' + esc(say('peRvFailed')) + '</p>');
+      }
+      return card(say('peReviews'), skel(3));
+    }
+    var n = typeof p.n90 === 'number' ? p.n90 : p.reviews.length;
+    var dates = rv.body.dates === true;
+    var body = '<p class="pe-label">' + esc(n ? say('peRvCount', null, group(n)) : say('peRvNone')) + '</p>';
+    if (n && !dates) body += '<p class="pe-hint">' + esc(say('peRvNoDates')) + '</p>';
+    var i;
+    for (i = 0; i < p.reviews.length && i < RV_CAP; i++) body += rvRow(p.reviews[i], d.id, dates);
+    if (p.reviews.length > RV_CAP) {
+      body += '<p class="pe-hint">' + esc(say('peRvShown', { shown: RV_CAP }, group(n))) + '</p>';
+    }
+    if (n) body += btn('peRvAll', say('peRvSeeAll'), 'pe-wide', { person: d.id });
+    return card(say('peReviews'), body);
+  }
+
+  function rvRow(r, crewId, dates) {
+    var how = [], i, j, c;
+    for (i = 0; i < (r.crew || []).length; i++) {
+      c = r.crew[i];
+      if (!c || String(c.crewId) !== String(crewId)) continue;
+      for (j = 0; j < (c.vias || []).length; j++) if (VIA_WORD[c.vias[j]]) how.push(say(VIA_WORD[c.vias[j]]));
+    }
+    var under = [r.regNo ? say('peRvBus', { reg: r.regNo }) : '', how.join(', '),
+                 dates && r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \u00b7 ');
+    var words = r.comment ? String(r.comment) : say('peRvNoWords');
+    return '<div class="v2row pe-rv" data-rv="' + esc(r.id) + '"><span class="lead">' + draw('star', MARK) + '</span>'
+      + '<span class="t">' + esc(words) + '</span>'
+      + '<span class="sub">' + esc(under) + '</span>'
+      + '<span class="act">' + fig(typeof r.stars === 'number' ? r.stars : null, null) + '</span></div>';
+  }
+
+  // A journey's day as the answer gives it, "YYYY-MM-DD", drawn in this screen's digits.
+  function dayWords(ymd) {
+    var mt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    return mt ? mt[3] + '/' + mt[2] + '/' + mt[1] : '';
   }
 
   function noteLines(n) {
@@ -1396,7 +1546,8 @@
           var kindWord = 'peKindOther', k;
           for (k = 0; k < NOTE_KINDS.length; k++) if (NOTE_KINDS[k].key === r.kind) kindWord = NOTE_KINDS[k].word;
           var who = [dateWords(r.at), nameOfUser(m, r.by)].filter(Boolean).join(' · ');
-          body += '<div class="v2row"><span class="lead">' + draw('review', MARK) + '</span>'
+          // The note in full, wrapping (round 6b, item 4): a row's second line is cut to one line everywhere else.
+          body += '<div class="v2row pe-note"><span class="lead">' + draw('review', MARK) + '</span>'
             + '<span class="t">' + esc(say(kindWord) + ' · ' + who) + '</span>'
             + '<span class="sub">' + esc(r.text || '') + '</span></div>';
         }
@@ -1464,7 +1615,7 @@
     // bottom, so the two can never be read as the same kind of writing (§2.6).
     if (canCoach(m, d)) body += guarded(coachCard, m, d, say('peCoach'));
     body += guarded(incidentsCard, m, d, say('peIncidents'));
-    body += guarded(reviewsCard, m, d, say('peReviews'));
+    if (can(m, 'crewPerf')) body += guarded(reviewsCard, m, d, say('peReviews'));
     if (canLog(m, d)) body += guarded(logCard, m, d, say('peLog'));
     body += guarded(rollCard, m, d, say('peRoll'));
     return '<div class="pe-detail">' + body + '</div>';
@@ -2452,6 +2603,11 @@
     peAdd: joinSheet,
     // Out of the list a count opened, to everybody (round 6, item 11).
     peListAll: function () { var R = root.Router; if (R && typeof R.go === 'function') R.go(ID, null); },
+    // Their reviews, all of them, in Reviews filtered to this person (round 6b, item 4).
+    peRvAll: function (el) {
+      var R = root.Router, who = el && el.getAttribute ? el.getAttribute('data-person') : null;
+      if (who && R && typeof R.go === 'function') R.go('reviews', { crew: who });
+    },
     peJoinSave: saveJoiner,
     peDupOpen: function (el) { closeSheet(); go(el.getAttribute('data-person')); },
     peRehireDo: rehire,
@@ -2492,11 +2648,10 @@
     scoreIndex: scoreIndex,
     /* `People.crewIndex` IS DELIBERATELY ABSENT, and the reason is written out
      * in full beside the score above: the attribution is a seven-store server
-     * trace, three of its stores are not sent to the roles that need the
-     * number, and v1's client-side version runs through v1's `trace.js`, which
-     * v2 may not reach. Slice T's Today reads `People.crewIndex` when it exists
-     * and otherwise draws an error state with a Retry, which is the honest
-     * answer. Exporting a half-built one would be the five-bases defect. */
+     * trace whose stores do not reach every login that needs the number, so the
+     * server answers it once (GET /crew/reviews, v2/crewrv.js, round 6b) and
+     * Today, People and Reviews all draw that answer. A device-side index would
+     * be the five-bases defect. */
     tab: setTab,
     view: setView,
     // Test seams only, the shape of Router._reset and Shell._reset: a node

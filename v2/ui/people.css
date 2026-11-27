@@ -83,6 +83,18 @@
   color: var(--ink);
 }
 
+/* A saved note in the conversation log, and a passenger's words under Their reviews, IN FULL (round 6b, item 4): a
+ * row's lines are cut to one line everywhere else (components.css), which cut a note about a talk to its first words.
+ * Here they wrap, keep the writer's line breaks, and break a long unbroken word rather than run off the card. */
+[data-v2] .v2row.pe-note .sub,
+[data-v2] .v2row.pe-rv .t {
+  white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+[data-v2] .v2row.pe-rv .t { font-weight: 400; color: var(--ink); }
+
 /* The line that stands where the documents card would have been. Same size as
  * a `.drow` label, because it is a statement about this login and not an error.
  */

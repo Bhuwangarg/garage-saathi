@@ -7,6 +7,8 @@
  *                                     opts {max, capture, label, name}
  *   photoCapture(label, name) -> string            the capture control on its own
  *   V2.openPhoto(src, caption) -> <dialog>|null    full size, INSIDE V2.openSheet
+ *   crewFace(d) -> string               a crew member's face, the old app's rule (round 6b), or ''
+ *   faceHtml(d, px) -> string            that face as a small round <img>, or '' when there is none
  *
  * The first two return a markup STRING, like ui/states.js: a screen builds its whole body as one string
  * and sets it with one insertAdjacentHTML. Everything passed in is escaped.
@@ -284,8 +286,38 @@
     });
   }
 
+  /* A CREW MEMBER'S FACE, THE OLD APP'S RULE (round 6b, item 4; `crewFace`, app.js:1850). The owner, 17 Sep and 12 Oct:
+   * "use the photo as the profile picture everywhere". The joining photo (`photo`) first, else the Photograph document
+   * (`docs.photo.photo`); a PDF is not a face (`isPdfSrc`, app.js:843). Only what this device holds: the server strips
+   * `docs` from a crew record for every login outside PII (v2_perms.FIELD_REDACT['drivers']), so the office gets the
+   * joining photo or nothing, as it does today, and nothing here asks for more. A `data:` picture (a photo kept inside
+   * the record) is a face like any other.
+   *
+   * The URL goes into an <img> with referrerpolicy="no-referrer" and nowhere else (rule 1 above): no link, no copy.
+   * A face in a list is a request per face, which is what the old app's lists make too; `loading="lazy"` keeps a long
+   * list to the faces on the screen. */
+  function isPdfSrc(src) {
+    return typeof src === 'string' && (/^data:application\/pdf[;,]/i.test(src) || /\.pdf(?:$|[?#])/i.test(src));
+  }
+  function crewFace(d) {
+    if (!d || typeof d !== 'object') return '';
+    var doc = d.docs && typeof d.docs === 'object' && d.docs.photo && typeof d.docs.photo === 'object'
+      ? (d.docs.photo.photo || '') : '';
+    var pick = d.photo || doc;
+    return (typeof pick === 'string' && pick !== '' && !isPdfSrc(pick)) ? pick : '';
+  }
+  function faceHtml(d, px) {
+    var src = crewFace(d);
+    if (!src) return '';
+    var n = Number(px) > 0 ? Math.round(Number(px)) : 32;
+    return '<img class="face" src="' + esc(src) + '" alt="" width="' + n + '" height="' + n
+      + '" loading="lazy" referrerpolicy="no-referrer">';
+  }
+
   window.photoGrid = photoGrid;
   window.photoCapture = photoCapture;
+  window.crewFace = crewFace;
+  window.faceHtml = faceHtml;
   // Added to the existing V2 object, never assigned over it: overlay.js owns the other four names.
   window.V2 = window.V2 || {};
   window.V2.openPhoto = openPhoto;

@@ -24,6 +24,8 @@ means every device with that role silently never receives it. Deriving both from
 one table removes the chance of the two disagreeing, which is the whole point.
 """
 
+import os
+
 ALL_ROLES = frozenset({"owner", "supervisor", "crewmanager", "office",
                        "store", "mechanic", "driver", "conductor"})
 MANAGERS = frozenset({"owner", "supervisor"})
@@ -385,6 +387,22 @@ FIELD_REDACT = {
 }
 
 
+# THE JOURNEY'S DATE ON A REVIEW, FOR THE OFFICE: one setting, read on the server, OFF (round 6b, item 2;
+# DECISIONS.md section 18, a question to the owner never answered). Off: the office is sent neither `boardAt` nor `doj`
+# of a review or a complaint, in the records it pulls or in the server's trace answer (/crew/reviews), and the server
+# counts by date and sends the office the figures. That is what the old app's server always did. It is NOT what the
+# live server does today: an earlier v2 change (in e010c2f, the live commit) stopped stripping `boardAt` from the
+# office without the owner's decision, and `doj` was never stripped, so shipping this takes both back off the office's
+# devices. On (`OFFICE_JOURNEY_DATE=day` in the server's environment): the day of the journey, never the time.
+# Turning it on WIDENS what the office receives, which is the owner's decision; it ships off.
+JOURNEY_DATE_FIELDS = ("boardAt", "doj")
+
+
+def office_journey_day():
+    """True only when the server is set to send the office the day of a review's journey."""
+    return os.environ.get("OFFICE_JOURNEY_DATE", "").strip().lower() == "day"
+
+
 # Who keeps `meta`'s money fields. Contract §3.3a says "roles below manager" lose
 # them; checked against `app.js`, that would have been five screens quietly
 # showing zero. `jobCost` reads `labourRate` and is reached from a mechanic's
@@ -516,5 +534,9 @@ def read_scope_digest(role):
         exempt = META_MONEY_ROLES if store == "meta" else PII
         if role not in exempt:
             redact.append(store + "=" + ",".join(sorted(FIELD_REDACT[store])))
+    # What the office gets of a review's journey date is part of what it may read: a change of the setting changes
+    # this digest, so the office's devices read their reviews again in the new shape.
+    if role == "office":
+        redact.append("journeyDate=" + ("day" if office_journey_day() else "off"))
     canon = "|".join(parts) + "#" + "|".join(redact)
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:8]
