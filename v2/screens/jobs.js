@@ -43,6 +43,11 @@
     scJobs: { en: 'Jobs', hi: 'काम' },  // FROM i18n-hi.js line 11 (jobs)
     jbNewCard: { en: 'New job card', hi: '' },
     jbTabOpen: { en: 'Open', hi: '' },
+    /* The lists a count on Today opens (round 6, item 11), named as the card that opens them is; the Hindi of the
+     * first is Today's card's own (i18n-hi.js hmWaitingSignoff), the rest drafted for the owner to correct. */
+    jbListWaiting: { en: 'Waiting for someone else', hi: 'किसी और पर बाकी' },
+    jbListParts: { en: 'Jobs waiting for parts', hi: 'पुर्जों का इंतज़ार करते काम' },
+    jbListAll: { en: 'Show every job', hi: 'सारे काम दिखाएँ' },
     jbTabDone: { en: 'Completed', hi: '' },
     jbTabAway: { en: 'Away for repair', hi: '' },
     jbTabWorkload: { en: 'Mechanic workload', hi: '' },
@@ -220,6 +225,53 @@
     return !closed(c) && !away(c);
   }
 
+  /* THE LISTS A COUNT OPENS (round 6, item 11; the audit's D11: "the mechanic's Today says 10 open jobs and his Jobs
+   * list shows 4, and 'See all (10)' opens Completed"). A count on Today and the rows its "See all" opens come from ONE
+   * function, this one: Today counts with listCards, and this screen draws exactly those rows when it is opened with
+   * `params.list`, with nothing typed in the search. Every list is narrowed by the one own-cards rule first
+   * (visible, Jobcard.guard), as the tabs are.
+   *   open     the Open tab: standing in the yard, not away. The supervisor's "Standing in the yard", and the
+   *            mechanic's "Your jobs", which is the Open tab as he sees it.
+   *   waiting  closed by me, waiting for somebody else's sign-off (the supervisor's "Waiting for someone else").
+   *   parts    not closed, with a part asked for and not issued yet (the store's "Jobs waiting for parts"). */
+  function hasRequested(c) {
+    var pr = Array.isArray(c.partRequests) ? c.partRequests : [];
+    for (var i = 0; i < pr.length; i++) if (pr[i] && pr[i].status === 'requested') return true;
+    return false;
+  }
+  var LISTS = {
+    open: function (c) { return matches(c, 'open'); },
+    away: function (c) { return matches(c, 'away'); },
+    waiting: function (c, me) { var g = jc(); return !!(g && typeof g.waitingOnOther === 'function' && g.waitingOnOther(c, me)); },
+    parts: function (c) { return !closed(c) && hasRequested(c); }
+  };
+  var LIST_WORD = { waiting: 'jbListWaiting', parts: 'jbListParts' };
+  /* The buses a list's cards stand for, one each; a card with no bus stands for none (round 6, item 11: Today's "In
+   * shop" counted buses and this screen's "{n} standing" counted cards, so 27 and 30 were both drawn for one yard). */
+  function busesOf(cards) {
+    var seen = {}, out = [], i;
+    for (i = 0; i < (cards || []).length; i++) {
+      var b = cards[i] && cards[i].busId;
+      if (b == null || b === '' || seen[String(b)]) continue;
+      seen[String(b)] = true;
+      out.push(String(b));
+    }
+    return out;
+  }
+  function listCards(key, m) {
+    if (!Object.prototype.hasOwnProperty.call(LISTS, String(key))) return null;
+    var me = (m && m.user) || null, all = visible(m), out = [], i;
+    for (i = 0; i < all.length; i++) if (LISTS[key](all[i], me)) out.push(all[i]);
+    return out;
+  }
+  function listOf(m) {
+    var k = m && m.params && m.params.list;
+    return k != null && Object.prototype.hasOwnProperty.call(LISTS, String(k)) ? String(k) : null;
+  }
+  /* Opened from a count: the search a person typed last time is not what the count counted, so it goes, once, when
+   * the screen arrives with the list (not on every redraw, or nothing could be typed while it is open). */
+  var listArrived = null;
+
   /* The list, narrowed and ordered. THE NARROWING IS HERE, inside the function
    * that produces the array: `Jobcard.guard` is the one own-cards rule and this
    * is one of its two call sites. */
@@ -359,25 +411,39 @@
     var me = (m && m.user) || null;
     var role = me ? String(me.role) : null;
     var loading = !(m && m.cache) || m.cache.jobcards === undefined;
+    var list = listOf(m);
+    if (list && m.params !== listArrived) {
+      listArrived = m.params;
+      setQuery('');
+      if (list === 'open') filter('open');
+    }
     var which = filter(m && m.filter);
     /* A tab this role does not have cannot be the current one: the strip remembers its last choice in a
      * module variable, so a mechanic who signs in on a phone an owner left on Away must not be shown it. */
     if (tabsFor(role).indexOf(which) < 0) which = filter('open');
+    // The Open list IS the Open tab; the other lists are drawn under their own name, with no tab and no search.
+    var named = list && list !== 'open' ? list : null;
     var users = rowsOf(m, 'users'), buses = rowsOf(m, 'buses');
     var now = Date.now();
 
     var mine = loading ? [] : visible(m);
-    var open = 0, i;
-    for (i = 0; i < mine.length; i++) if (matches(mine[i], 'open')) open++;
+    var i;
+    // "{n} standing" is buses, as its word says: the buses the Open list stands for, Today's "In shop" (round 6).
+    var open = loading ? 0 : busesOf(listCards('open', m)).length;
 
     var picked = [];
     var q = query.toLowerCase().replace(/^\s+|\s+$/g, '');
-    for (i = 0; i < mine.length; i++) {
-      if (!matches(mine[i], which)) continue;
-      if (q && cardText(mine[i], users, buses).indexOf(q) < 0) continue;
-      picked.push(mine[i]);
+    if (named) {
+      picked = loading ? [] : listCards(named, m);
+      picked.sort(named === 'waiting' ? byClosedNewest : byEnter);
+    } else {
+      for (i = 0; i < mine.length; i++) {
+        if (!matches(mine[i], which)) continue;
+        if (q && cardText(mine[i], users, buses).indexOf(q) < 0) continue;
+        picked.push(mine[i]);
+      }
+      picked.sort(which === 'done' ? byClosedNewest : byEnter);
     }
-    picked.sort(which === 'done' ? byClosedNewest : byEnter);
 
     var total = picked.length;
     var shown = picked.slice(0, limit);
@@ -385,7 +451,7 @@
     for (i = 0; i < shown.length; i++) out.push(viewRow(shown[i], m, users, buses, now));
 
     return {
-      loading: loading, filter: which, role: role, me: me,
+      loading: loading, filter: which, role: role, me: me, list: named,
       density: (m && m.density) || 'yard',
       offline: !!(m && m.offline), stale: !!(m && m.stale),
       at: lastSyncAt(),
@@ -590,6 +656,14 @@
       ? '<button type="button" class="btn btn-primary jb-new" data-act="jobNew">'
         + draw('add', 20) + ' ' + esc(say('jbNewCard')) + '</button>'
       : '';
+    if (v.list) {
+      // Exactly the rows the count counted, under the count's own name, and the way back to every job.
+      return '<div class="jb">' + fresh(v)
+        + '<h3 class="jb-listh" data-jb-listname="' + esc(v.list) + '">' + esc(say(LIST_WORD[v.list]))
+        + ' (' + esc(String(v.total)) + ')</h3>'
+        + '<button type="button" class="btn btn-quiet" data-act="jobListAll">' + esc(say('jbListAll')) + '</button>'
+        + '<div class="jb-list" data-jb-list>' + body(v) + '</div></div>';
+    }
     var find = v.filter === 'workload' ? ''
       : '<label class="field jb-find"><span class="sr-only">' + esc(say('jbSearch')) + '</span>'
         + '<input type="search" autocomplete="off" data-jb-find value="' + esc(v.query) + '" placeholder="'
@@ -602,8 +676,11 @@
    * drawn with, and the box is not (audit D4: the box that has the cursor is never rebuilt). */
   function repaintList() {
     var Sh = root.Shell;
-    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function' || !Sh.into('[data-jb-list]', body(model(Sh.model(ID, null))))) {
-      if (Sh && typeof Sh.mount === 'function') Sh.mount(ID, null);
+    // The route's own params, so "Show more" in a list a count opened stays in that list (round 6, item 11).
+    var cur = root.Router && typeof root.Router.current === 'function' ? root.Router.current() : null;
+    var params = cur && cur.id === ID ? (cur.params || null) : null;
+    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function' || !Sh.into('[data-jb-list]', body(model(Sh.model(ID, params))))) {
+      if (Sh && typeof Sh.mount === 'function') Sh.mount(ID, params);
     }
   }
   function onInput(ev) {
@@ -765,6 +842,13 @@
     var el = t.closest('[data-act]');
     if (!el) return;
     if (el.getAttribute('data-act') === 'jobsMore') { limit += YARD_CAP; return repaintList(); }
+    // Out of a list a count opened, to every job: the screen with no list, as a tab press is (round 6, item 11).
+    if (el.getAttribute('data-act') === 'jobListAll') {
+      if (ev.preventDefault) ev.preventDefault();
+      if (root.Router && typeof root.Router.go === 'function') root.Router.go(ID, null);
+      else if (root.Shell && typeof root.Shell.mount === 'function') root.Shell.mount(ID, null);
+      return;
+    }
     if (el.getAttribute('data-act') === 'jobNew') return openNew();
     if (el.getAttribute('data-act') === 'jobNewSave') return saveNew(el);
     if (el.getAttribute('data-act') === 'jobsMechanic') {
@@ -854,7 +938,9 @@
   register();
 
   var api = { render: render, model: model, mount: mount, unmount: unmount, filter: filter, setQuery: setQuery,
-              newSheet: newSheet, create: create, idleWords: idleWords };
+              newSheet: newSheet, create: create, idleWords: idleWords,
+              // Round 6 (item 11): the rows each count on Today opens, for Today to count with.
+              listCards: listCards, busesOf: busesOf };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {

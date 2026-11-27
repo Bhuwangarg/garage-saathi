@@ -604,11 +604,28 @@
     return out;
   }
 
+  /* THE LIST TODAY'S "Reviews to sort out (n)" OPENS (round 6, item 11; the audit's D11): the names queue, the typed
+   * redBus names nobody has answered, for a login that may answer them (manageDrivers). Today counts with this and
+   * opens this screen on the Names tab (`params.tab`, taken once, when the screen arrives with it); it counted a
+   * different store and opened the Reviews tab, and for the office, which may not answer a name, opened nothing it
+   * counted. null while a store is not read. */
+  function nameQueue(m) {
+    var me = (m && m.user) || null, c = (m && m.cache) || {};
+    if (!me || !can(String(me.role), 'manageDrivers')) return null;
+    if (c.rbassign === undefined || c.rbalias === undefined) return null;
+    return queueRows(m, { route: {}, assign: {}, alias: aliasIndex(rowsOf(m, 'rbalias')) }, rowsOf(m, 'drivers'));
+  }
+  var tabArrived = null;
+
   function model(m) {
     register();
     var me = (m && m.user) || null;
     var role = me ? String(me.role) : null;
     var loading = !(m && m.cache) || m.cache.rbreviews === undefined;
+    if (m && m.params && m.params !== tabArrived && TABS.indexOf(String(m.params.tab)) >= 0) {
+      tabArrived = m.params;
+      pick(String(m.params.tab));
+    }
     var which = pick(m && m.tab);
     var filt = filter(m && m.filter);
     var q = String(m && m.q !== undefined && m.q !== null ? search(m.q) : query).toLowerCase();
@@ -1588,7 +1605,7 @@
 
   var api = {
     render: render, model: model, mount: mount, unmount: unmount,
-    tab: pick, filter: filter, search: search, windowFirst: window_,
+    tab: pick, filter: filter, search: search, windowFirst: window_, nameQueue: nameQueue,
     aliasId: aliasId, normReg: normReg, normName: normName, parseLocal: parseLocal,
     openAt: function (id) { if (id !== undefined) openId = id; return openId; },
     crewForReview: crewForReview, queueRows: queueRows, aliasRecord: aliasRecord,

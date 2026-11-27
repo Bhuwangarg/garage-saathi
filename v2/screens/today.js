@@ -413,17 +413,8 @@
     return !!(q.pendingKeys && q.pendingKeys['jobcards:' + j.id]);
   }
 
-  /* v1's `isLow`, app.js:1647, transcribed with its comment intact: a part with
-   * `reorderLevel` 0 was never stocked and is NOT low. THE WHOLE SEED IS LEVEL
-   * 0 (2,384 parts), so without this the tile reads 2,384 on day one, cannot
-   * fall, and the storekeeper learns to ignore it. THIS is how the count
-   * reaches zero: every part with a level set can be bought back above it. */
-  function isLow(p) {
-    var lvl = Number(p.reorderLevel);
-    if (!isNum(lvl) || lvl <= 0) return false;
-    var qty = Number(p.qty);
-    return isNum(qty) && qty <= lvl;
-  }
+  /* The low-stock rule is Store's (Store.isLow and Store.low, v1's isLow at app.js:1647 transcribed there): one rule,
+   * one place, so the Catalogue's Low filter and this screen's figures cannot disagree (round 6, item 11). */
 
   /* Tonight's running list. `Night.get()` is async and a render is not, so the
    * record is read out of the cache the same way every other store is: one row,
@@ -645,22 +636,15 @@
 
   // Unpaid supplier bills. Reaches zero the day they are all paid, which is the
   // whole job the number exists to measure.
+  /* WHAT IS OWED, AS MONEY COUNTS IT (Money.duesOf; round 6, item 11, the audit's D11): one figure, one way of counting
+   * it. This counted only bills marked `pending` and Money counts every bill not `paid`; the old app writes nothing
+   * else (app.js:6583), but two rules for one figure is how two figures happen. A bill with no money on it still makes
+   * the figure a dash, never a smaller number. */
   function owedToSuppliers(q) {
-    var rows = q.rows.purchases;
-    if (!rows) return null;
-    var sum = 0, i, r, amt;
-    for (i = 0; i < rows.length; i++) {
-      r = rows[i];
-      if (!live(r) || r.paymentStatus !== 'pending') continue;
-      /* `Number(null)` is 0 and `Number('')` is 0, which is how a bill nobody
-       * priced becomes zero rupees owed. The absence is checked before the
-       * conversion, not after it. */
-      if (r.amount == null || r.amount === '') return null;
-      amt = Number(r.amount);
-      if (!isNum(amt)) return null;      // a bill with no money on it: say so
-      sum += amt;
-    }
-    return sum;
+    var M = root && root.Money;
+    if (!q.rows.purchases || !M || typeof M.duesOf !== 'function') return null;
+    var d = M.duesOf({ purchases: q.rows.purchases }, q.now);
+    return d ? d.amount : null;
   }
 
   /* Buses, split three ways, counted by BUS and not by card.
@@ -678,16 +662,14 @@
     if (!buses || !buses.length) return { onRoad: null, inShop: null, away: null, total: null };
     var total = 0, i, b;
     for (i = 0; i < buses.length; i++) if (live(buses[i])) total++;
-    if (!cards) return { onRoad: null, inShop: null, away: null, total: total };
-    var shop = {}, away = {}, j;
-    for (i = 0; i < cards.length; i++) {
-      j = cards[i];
-      if (!live(j) || !openCard(j) || j.busId == null) continue;
-      if (j.outside) away[j.busId] = true; else shop[j.busId] = true;
-    }
-    var nShop = 0, nAway = 0;
-    for (b in shop) if (has(shop, b)) nShop++;
-    for (b in away) if (has(away, b) && !shop[b]) nAway++;
+    var J = root && root.Jobs;
+    if (!cards || !J || typeof J.listCards !== 'function') return { onRoad: null, inShop: null, away: null, total: total };
+    /* The buses Jobs' Open and Away lists stand for, one each (round 6, item 11; the audit's D11: "In shop 27" here
+     * against "30 standing" on Jobs, which counted cards). One function, so the two cannot disagree. */
+    var mm = { user: q.me, cache: { jobcards: cards } };
+    var shop = J.busesOf(J.listCards('open', mm)), awayB = J.busesOf(J.listCards('away', mm));
+    var nShop = shop.length, nAway = 0;
+    for (i = 0; i < awayB.length; i++) if (shop.indexOf(awayB[i]) < 0) nAway++;
     var on = total - nShop - nAway;
     return { onRoad: on < 0 ? null : on, inShop: nShop, away: nAway, total: total };
   }
@@ -711,9 +693,20 @@
       return { kind: 'card', id: 'needsyou', title: say('cardNeedsYou'), rows: [],
                state: 'error', text: say('needsYouUnavailable') };
     }
+    /* ATTENTION'S OWN INDEX, OVER THE STORES ATTENTION READS (round 6, item 11; the audit's D11). This ran the index
+     * over this screen's own bag of stores, which holds six fewer than Attention reads, so six kinds were dropped
+     * without a word: "See all (100)" here opened 118 on Attention. It is the same index over the same stores now,
+     * loading until every one of them is read (as Attention's own list does), and the count is what Attention's All
+     * draws. */
+    var me = q.me ? { id: q.me.id, role: q.me.role } : null;
+    var need = typeof A.stores === 'function' ? A.stores(me) : [], k;
+    var full = q.rows.cache;
+    for (k = 0; k < need.length; k++) {
+      if (!full || full[need[k]] === undefined) return loading('needsyou', say('cardNeedsYou'), q);
+    }
     var idx;
-    try { idx = A.index(q.rows, q.me); } catch (e) { idx = null; }
-    var all = (idx && list(idx.rows)) || [];
+    try { idx = A.index(full, me, q.now, q.rows.unread); } catch (e) { idx = null; }
+    var all = idx ? (list(idx.rows) || []).concat(list(idx.unranked) || []) : [];
     if (!all.length) {
       return { kind: 'card', id: 'needsyou', title: say('cardNeedsYou'), rows: [],
                state: 'empty', text: say('emptyNeedsYou'), mark: 'ok' };
@@ -724,7 +717,7 @@
       if (r) rows.push(r);
     }
     return { kind: 'card', id: 'needsyou', title: say('cardNeedsYou'), rows: rows,
-             why: true, seeAll: { screen: 'attention', n: all.length } };
+             why: true, seeAll: { screen: 'attention', n: idx.counts.all, params: { filter: 'all' } } };
   }
 
   /* Attention's row is `{id, kind, band, mark, tone, t, sub, act, to, params}`
@@ -805,15 +798,22 @@
   /* ---- supervisor, block 1: standing in the yard (§2.3) ----
    * The most frequently drawn list in the product (§2.7). Oldest first by
    * `enterAt`: the bus nobody has looked at is the one at the top. */
+  /* THE ROWS A COUNT OPENS ARE THE ROWS IT COUNTED (round 6, item 11; the audit's D11). The testers read 10 open jobs
+   * on the mechanic's Today and 4 on his Jobs, with "See all (10)" opening Completed: this screen counted its own way
+   * and "See all" opened Jobs on whatever tab was used last. Each count of job cards here is now the length of the list
+   * Jobs draws when "See all" opens it, from Jobs' own function given the list's name, and "See all" opens Jobs on
+   * that list. null while the cards or Jobs are not there yet. */
+  function jobList(q, key) {
+    var J = root && root.Jobs;
+    if (!J || typeof J.listCards !== 'function' || !q.rows.jobcards) return null;
+    return J.listCards(key, { user: q.me, cache: { jobcards: q.rows.jobcards } });
+  }
+
   function standing(q) {
     if (!can(q.role, 'viewJobs')) return null;
-    var cards = q.rows.jobcards;
-    if (!cards) return loading('standing', say('cardStanding'), q);
-    var open = [], i, j;
-    for (i = 0; i < cards.length; i++) {
-      j = cards[i];
-      if (live(j) && openCard(j) && !j.outside) open.push(j);
-    }
+    var open = jobList(q, 'open');
+    if (open === null) return loading('standing', say('cardStanding'), q);
+    var i;
     open.sort(function (a, b) { return oldestFirst(cardAt(a), cardAt(b)); });
     if (!open.length) {
       return empty('standing', say('cardStanding'), say('emptyStanding'), 'bus');
@@ -821,7 +821,7 @@
     var rows = [];
     for (i = 0; i < open.length && i < q.cap; i++) rows.push(standingRow(q, open[i]));
     return { kind: 'card', id: 'standing', title: say('cardStanding'), rows: rows,
-             seeAll: { screen: 'jobs', n: open.length } };
+             seeAll: { screen: 'jobs', n: open.length, params: { list: 'open' } } };
   }
 
   // Nulls last, and never a guess: a card with no time sorts to the bottom and
@@ -874,19 +874,29 @@
      * and the words for the second state were already registered and already drawn there. This is the
      * same defect as F2 on the crew manager's block 2, in the one card F2 did not cover. */
     if (!q.rows.nightlist || gates === null) return loading('tonight', say('cardTonight'), q);
-    var running = tonight(q);
-    if (running === null) {
+    /* ONE ANSWER FOR TONIGHT AND FOR ITS CHECKS (round 6, item 11; the audit's D11): the buses running tonight are the
+     * Duty board's (Duty.tonight), and which of them still wait for the round is the Gate round's own rule
+     * (Gate.outstanding: tonight's check, by tonight's date or a 20-hour window, not released, approved or held), the
+     * rows "See all" opens on the board. This read the newest check a bus EVER had, so last night's release read as
+     * done tonight, and the board then showed that bus unchecked. */
+    var D = root && root.Duty, G = root && root.Gate;
+    var tn = D && typeof D.tonight === 'function'
+      ? D.tonight({ nightlist: q.rows.nightlist, drivers: q.rows.drivers || [], dutylog: q.rows.dutylog }, q.now) : null;
+    var running = tn && tn.picked ? tn.running.slice() : null;
+    if (running === null || !G || typeof G.outstanding !== 'function') {
       return { kind: 'card', id: 'tonight', title: say('cardTonight'), rows: [],
                state: 'empty', text: say('tonightNotPicked'), hint: say('tonightNotPickedHint'),
                mark: 'gate', primary: { screen: 'duty', label: say('pickTonight') } };
     }
-    var waiting = [], decided = [], i, id, state;
+    var waiting = [], decided = [], i, id, state, rec;
+    var still = G.outstanding(q.rows.gatechecks, running, q.now);
     running.sort(function (a, b) { return byBusName(q, a, b); });
     for (i = 0; i < running.length; i++) {
       id = running[i];
-      state = gateState(gates[id] && gates[id].rec);
-      if (state === 'waiting') waiting.push({ id: id, state: state, rec: null });
-      else decided.push({ id: id, state: state, rec: gates[id].rec });
+      rec = G.currentCheck(q.rows.gatechecks, id, q.now);
+      if (still.indexOf(String(id)) >= 0) { waiting.push({ id: id, state: 'waiting', rec: null }); continue; }
+      state = gateState(rec);
+      decided.push({ id: id, state: state, rec: rec });
     }
     if (!waiting.length) {
       return empty('tonight', say('cardTonight'), say('emptyTonight'), 'gate');
@@ -896,7 +906,7 @@
     var all = waiting.concat(decided), rows = [];
     for (i = 0; i < all.length && i < q.cap; i++) rows.push(gateRow(q, all[i]));
     return { kind: 'card', id: 'tonight', title: say('cardTonight'), rows: rows,
-             seeAll: { screen: 'gate', n: waiting.length } };
+             seeAll: { screen: 'gate', n: waiting.length, params: { list: 'out' } } };
   }
 
   function byBusName(q, a, b) {
@@ -937,16 +947,9 @@
    * nothing is waiting. */
   function waitingOther(q) {
     if (!can(q.role, 'mayCloseJob')) return null;
-    var cards = q.rows.jobcards, me = q.me && q.me.id;
-    if (!cards || !me) return null;
-    var mine = [], i, j;
-    for (i = 0; i < cards.length; i++) {
-      j = cards[i];
-      if (!live(j) || j.status !== 'done') continue;
-      if (j.closedBy !== me) continue;               // narrowed in the query
-      mine.push(j);
-    }
-    if (!mine.length) return null;
+    if (!q.me || !q.me.id) return null;
+    var mine = jobList(q, 'waiting'), i, j;          // closed by me, waiting for sign-off: Jobs' own list
+    if (!mine || !mine.length) return null;
     mine.sort(function (a, b) { return oldestFirst(a.closedAt || null, b.closedAt || null); });
     var rows = [];
     for (i = 0; i < mine.length && i < q.cap; i++) {
@@ -957,7 +960,7 @@
                   act: { figure: days, unit: 'd', format: oneDecimal } });
     }
     return { kind: 'card', id: 'waiting', title: say('cardWaitingOther'), rows: rows,
-             seeAll: { screen: 'jobs', n: mine.length } };
+             seeAll: { screen: 'jobs', n: mine.length, params: { list: 'waiting' } } };
   }
 
   /* ---- mechanic, block 1: his own cards (§2.3) ----
@@ -974,13 +977,9 @@
    * is how a part gets charged to the wrong bus ([E] d738a6e). */
   function yourJobs(q) {
     if (!can(q.role, 'viewJobs')) return null;
-    var cards = q.rows.jobcards, me = q.me && q.me.id;
-    if (!cards) return loading('yourjobs', say('cardYourJobs'), q);
-    var mine = [], i, j;
-    for (i = 0; i < cards.length; i++) {
-      j = cards[i];
-      if (live(j) && openCard(j) && onCard(j, me)) mine.push(j);
-    }
+    // His Open tab, as Jobs draws it for him: the one own-cards rule (Jobcard.guard) and Open's own test.
+    var mine = jobList(q, 'open'), i, j;
+    if (mine === null) return loading('yourjobs', say('cardYourJobs'), q);
     if (!mine.length) return empty('yourjobs', say('cardYourJobs'), say('emptyYourJobs'), 'job');
     mine.sort(function (a, b) {
       var d = prio(b) - prio(a);
@@ -999,7 +998,7 @@
                                    : { badge: 'ok', label: say('stepDone') } });
     }
     return { kind: 'card', id: 'yourjobs', title: say('cardYourJobs'), rows: rows,
-             seeAll: { screen: 'jobs', n: mine.length } };
+             seeAll: { screen: 'jobs', n: mine.length, params: { list: 'open' } } };
   }
 
   var PRIO = { high: 3, med: 2, medium: 2, low: 1 };
@@ -1060,11 +1059,12 @@
     return { kind: 'kpi', id: 'kpi', tiles: tiles };
   }
 
+  /* Store's own low parts (Store.low, round 6, item 11): the Catalogue's Low filter, which "Order these soon" opens,
+   * is these rows, and the tile counts the same ones. */
   function lowParts(q) {
-    var parts = q.rows.parts;
-    if (!parts) return null;
-    var out = [], i;
-    for (i = 0; i < parts.length; i++) if (live(parts[i]) && isLow(parts[i])) out.push(parts[i]);
+    var parts = q.rows.parts, St = root && root.Store;
+    if (!parts || !St || typeof St.low !== 'function') return null;
+    var out = St.low(parts);
     out.sort(function (a, b) {
       // Lowest against its OWN reorder level first: 1 of 2 is worse than 8 of 10.
       var ra = Number(a.qty) / Number(a.reorderLevel), rb = Number(b.qty) / Number(b.reorderLevel);
@@ -1076,39 +1076,30 @@
   /* ---- storekeeper, block 2: parts asked for (§2.3) ----
    * Oldest request first: the one waiting longest is the one holding up a bus.
    * Reaches zero when the counter is clear. */
+  /* The Requests tab's own rows (Store.requestList, round 6, item 11): "See all" opens that tab, so the count is its
+   * rows -- a request marked fulfilled with no part issued against it is one of them, as the tab draws it. */
   function partsAsked(q) {
     if (!can(q.role, 'issuePart')) return null;
-    var cards = q.rows.jobcards;
-    if (!cards) return loading('asked', say('cardPartsAsked'), q);
-    var reqs = [], i, k, j, rq;
-    for (i = 0; i < cards.length; i++) {
-      j = cards[i];
-      if (!live(j)) continue;
-      var pr = list(j.partRequests) || [];
-      for (k = 0; k < pr.length; k++) {
-        rq = pr[k];
-        if (!rq || rq.status !== 'requested') continue;
-        reqs.push({ j: j, r: rq });
-      }
-    }
+    var St = root && root.Store;
+    if (!q.rows.jobcards || !St || typeof St.requestList !== 'function') return loading('asked', say('cardPartsAsked'), q);
+    var reqs = St.requestList({ jobcards: q.rows.jobcards, buses: q.rows.buses, users: q.rows.users,
+                                parts: q.rows.parts, ledger: q.rows.ledger }), i;
     if (!reqs.length) return empty('asked', say('cardPartsAsked'), say('emptyPartsAsked'), 'part');
-    reqs.sort(function (a, b) { return oldestFirst(isNum(a.r.at) ? a.r.at : null, isNum(b.r.at) ? b.r.at : null); });
+    reqs = reqs.slice().sort(function (a, b) { return oldestFirst(isNum(a.at) ? a.at : null, isNum(b.at) ? b.at : null); });
     var rows = [];
     for (i = 0; i < reqs.length && i < q.cap; i++) {
       var e = reqs[i];
-      var bus = busName(q.rows.buses, e.j.busId);
-      rows.push({ press: true, screen: 'store', params: { id: e.r.partId || null }, mark: 'part',
-                  t: (e.r.partName ? String(e.r.partName) : '') + (bus ? SEP + bus : ''),
-                  sub: fill('askedBy', personName(q.rows.users, q.rows.drivers, e.r.by) || '',
-                            agoFrom(q.now, e.r.at) || '', String(e.j.id || '')),
-                  act: { figure: isNum(Number(e.r.qty)) ? Number(e.r.qty) : null } });
+      rows.push({ press: true, screen: 'store', params: { id: e.partId || null }, mark: 'part',
+                  t: (e.name ? String(e.name) : '') + (e.reg ? SEP + e.reg : ''),
+                  sub: fill('askedBy', e.who || '', agoFrom(q.now, e.at) || '', String(e.cardId || '')),
+                  act: { figure: isNum(e.qty) ? e.qty : null } });
     }
     return { kind: 'card', id: 'asked', title: say('cardPartsAsked'), rows: rows,
-             seeAll: { screen: 'store', n: reqs.length } };
+             seeAll: { screen: 'store', n: reqs.length, params: { tab: 'requests' } } };
   }
 
   /* ---- storekeeper, block 3: order these soon (§2.3) ----
-   * The same `isLow` as the tile, so the number and the list cannot disagree. */
+   * Store's own `low`, as the tile is, so the number and the list cannot disagree. */
   function orderSoon(q) {
     if (!can(q.role, 'viewStore')) return null;
     var low = lowParts(q);
@@ -1122,7 +1113,7 @@
                   act: { figure: Number(p.qty) } });
     }
     return { kind: 'card', id: 'order', title: say('cardOrderSoon'), rows: rows,
-             seeAll: { screen: 'store', n: low.length } };
+             seeAll: { screen: 'store', n: low.length, params: { tab: 'catalogue', filter: 'low' } } };
   }
 
   /* ---- storekeeper, block 4: jobs waiting for parts (§2.3) ----
@@ -1131,12 +1122,11 @@
    * block is ever wanted here, one of these two goes. */
   function jobsWaiting(q) {
     if (!can(q.role, 'viewJobs')) return null;
-    var cards = q.rows.jobcards;
-    if (!cards) return loading('waitparts', say('cardJobsWaiting'), q);
+    var cards = jobList(q, 'parts');                 // not closed, a part asked for and not issued: Jobs' own list
+    if (cards === null) return loading('waitparts', say('cardJobsWaiting'), q);
     var held = [], i, k, j;
     for (i = 0; i < cards.length; i++) {
       j = cards[i];
-      if (!live(j) || !openCard(j)) continue;
       var pr = list(j.partRequests) || [], want = null;
       for (k = 0; k < pr.length; k++) {
         if (pr[k] && pr[k].status === 'requested') {
@@ -1156,7 +1146,7 @@
                   act: { figure: days, unit: 'd', format: oneDecimal } });
     }
     return { kind: 'card', id: 'waitparts', title: say('cardJobsWaiting'), rows: rows,
-             seeAll: { screen: 'jobs', n: held.length } };
+             seeAll: { screen: 'jobs', n: held.length, params: { list: 'parts' } } };
   }
 
   /* ---- crew manager, block 1: two numbers that can reach zero (§2.3) ----
@@ -1248,7 +1238,7 @@
                   act: { figure: per[i].gaps.length, unit: say('seatsEmpty') } });
     }
     return { kind: 'card', id: 'seats', title: say('cardEmptySeats'), rows: rows,
-             seeAll: { screen: 'duty', n: per.length } };
+             seeAll: { screen: 'duty', n: per.length, params: { list: 'need' } } };
   }
 
   function gapWords(gaps) {
@@ -1263,15 +1253,17 @@
 
   /* ---- crew manager, block 3: coaching notes to approve (§2.3) ----
    * Oldest draft first. Reaches zero when every draft has been read. */
+  /* People's own list (round 6, item 11; the audit's D11): the people with a note waiting, one row each, the note their
+   * own page shows; "See all" opens People on that list. Only for a reader People lets decide a note: the office holds
+   * crewNote and may not decide one, and a count it could not act on is not drawn. */
   function notesToApprove(q) {
-    if (!can(q.role, 'crewNote')) return null;
-    var rows = q.rows.coachai;
-    if (!rows) return loading('notes', say('cardNotes'), q);
+    var P = root && root.People;
+    if (!can(q.role, 'crewNote') || !P || typeof P.notesWaiting !== 'function' || !P.mayDecideNotes(q.role)) return null;
+    var pm = { cache: { drivers: q.rows.drivers, coachai: q.rows.coachai } };
+    var people = (q.rows.drivers && q.rows.coachai) ? P.notesWaiting(pm) : null;
+    if (people === null) return loading('notes', say('cardNotes'), q);
     var drafts = [], i, r;
-    for (i = 0; i < rows.length; i++) {
-      r = rows[i];
-      if (live(r) && r.status === 'draft') drafts.push(r);
-    }
+    for (i = 0; i < people.length; i++) drafts.push(P.draftFor(pm, people[i]));
     if (!drafts.length) return empty('notes', say('cardNotes'), say('emptyNotes'), 'review');
     drafts.sort(function (a, b) { return oldestFirst(isNum(a.at) ? a.at : null, isNum(b.at) ? b.at : null); });
     var out = [];
@@ -1282,7 +1274,7 @@
                  sub: fill('notesLines', group(countLines(r)), agoFrom(q.now, r.at) || '') });
     }
     return { kind: 'card', id: 'notes', title: say('cardNotes'), rows: out,
-             seeAll: { screen: 'people', n: drafts.length } };
+             seeAll: { screen: 'people', n: drafts.length, params: { list: 'notes' } } };
   }
 
   function countLines(r) {
@@ -1434,28 +1426,27 @@
    * is being asked about.
    *
    * Newest first. */
+  /* REVIEWS' OWN NAMES QUEUE (round 6, item 11; the audit's D11): the typed redBus names nobody has answered, for a
+   * login that may answer them, which is what "See all" opens (Reviews' Names tab). This counted `rbalias` rows not yet
+   * confirmed -- another list -- and opened the Reviews tab; the office, which may not answer a name, was shown a count
+   * it could open nothing of. A count a reader cannot act on is not drawn. */
   function reviewsSort(q) {
     if (!can(q.role, 'crewReviews')) return null;
-    var al = q.rows.rbalias;
-    if (!al) return loading('reviews', say('cardReviewsSort'), q);
-    var open = [], i, r;
-    for (i = 0; i < al.length; i++) {
-      r = al[i];
-      if (!live(r)) continue;
-      if (r.status === 'crew' && r.crewId) continue;        // already sorted out
-      open.push(r);
-    }
+    var R = root && root.Reviews;
+    if (!R || typeof R.nameQueue !== 'function' || !can(q.role, 'manageDrivers')) return null;
+    var c = q.rows.cache || {};
+    var open = R.nameQueue({ user: q.me, cache: { rbassign: c.rbassign, rbalias: c.rbalias, rbaliasai: c.rbaliasai, drivers: c.drivers } });
+    if (open === null) return loading('reviews', say('cardReviewsSort'), q);
     if (!open.length) return empty('reviews', say('cardReviewsSort'), say('emptyReviewsSort'), 'review');
-    open.sort(function (a, b) { return (isNum(b.updatedAt) ? b.updatedAt : 0) - (isNum(a.updatedAt) ? a.updatedAt : 0); });
-    var rows = [];
+    var rows = [], i, r;
     for (i = 0; i < open.length && i < q.cap; i++) {
       r = open[i];
-      rows.push({ press: true, screen: 'reviews', params: { id: r.id }, mark: 'review',
-                  t: fill('unmatchedName', String(r.name || ''), String(r.regNo || '')),
+      rows.push({ press: true, screen: 'reviews', params: { tab: 'names' }, mark: 'review',
+                  t: fill('unmatchedName', String(r.typed || ''), String(r.reg || '')),
                   sub: say('unmatchedReview') });
     }
     return { kind: 'card', id: 'reviews', title: say('cardReviewsSort'), rows: rows,
-             seeAll: { screen: 'reviews', n: open.length } };
+             seeAll: { screen: 'reviews', n: open.length, params: { tab: 'names' } } };
   }
 
   /* ---- the two per-block states that are not rows ---- */
@@ -1651,7 +1642,9 @@
       rbalias: list(c.rbalias),
       fuel: list(c.fuel), def: list(c.def), ledger: list(c.ledger), trips: list(c.trips),
       incidents: list(c.incidents), components: list(c.components),
-      garage: garageFrom(c)
+      garage: garageFrom(c),
+      // The whole cache and what could not be read, for the one count that is another screen's (Attention's) index.
+      cache: c, unread: Array.isArray(m.unread) ? m.unread : []
     };
   }
 
@@ -1752,9 +1745,11 @@
     /* "See all (n)" IS ABSENT AT A COUNT OF 0 OR 1. A button that goes
      * somewhere to show the same one row is a button that lies about there
      * being more, and the heading carries no count either (§2.4 "one item"). */
+    /* It opens the screen ON THE LIST IT COUNTED (round 6, item 11): the same press a row makes, with the list's name
+     * in its params, which the frame's bare data-nav could not carry. */
     if (b.seeAll && b.seeAll.n > 1) {
-      out += '<a class="btn btn-quiet today-all" href="#" data-nav="' + esc(b.seeAll.screen) + '">'
-        + esc(say('seeAll').replace('{0}', group(b.seeAll.n))) + '</a>';
+      out += '<a class="btn btn-quiet today-all" href="#" data-act="open" data-screen="' + esc(b.seeAll.screen) + '"'
+        + paramAttr(b.seeAll.params) + '>' + esc(say('seeAll').replace('{0}', group(b.seeAll.n))) + '</a>';
     }
     if (b.foot) {
       out += '<button type="button" class="btn btn-quiet" data-act="' + esc(b.foot.act) + '">'
@@ -1993,8 +1988,13 @@
     var c = cache();
     if (loadLatch || !c || typeof c.load !== 'function') return null;
     loadLatch = true;
-    return c.load(SIG_STORES).then(function () { loadLatch = false; reread(); },
-                                   function () { loadLatch = false; });
+    /* And Attention's stores, for the role that sees its list: "What needs you" counts Attention's own index (round 6,
+     * item 11), which needs every store Attention reads. */
+    var A = attention(), u = root && root.S && root.S.user, extra = [];
+    // Only for a login that sees "What needs you": another login's screens read their own stores, as they should.
+    try { if (A && typeof A.stores === 'function' && u && can(u.role, 'viewAttention')) extra = A.stores({ id: u.id, role: u.role }) || []; } catch (e) { extra = []; }
+    return c.load(SIG_STORES.concat(extra)).then(function () { loadLatch = false; reread(); },
+                                                 function () { loadLatch = false; });
   }
 
   // Only while Today is still the screen on the page: a read that settles after

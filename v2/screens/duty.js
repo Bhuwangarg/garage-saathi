@@ -102,6 +102,10 @@
      * Ten of the thirteen were like this. test_v2_words.js now fails on a `word` nobody registers. */
     scDuty: { en: 'Duty board', hi: 'ड्यूटी' },  // FROM i18n-hi.js line 400 (asTitle)
     // the count, which is the screen's whole argument
+    /* The list Today's "Tonight's buses with an empty seat (n)" opens (round 6, item 11), named as that card is; Hindi
+     * drafted for the owner to correct. */
+    dtListNeed: { en: "Tonight's buses with an empty seat", hi: 'आज रात की बसें जिनमें सीट खाली है' },
+    dtListAll: { en: 'Show every bus', hi: 'सारी बसें दिखाएँ' },
     dtCountZero: { en: 'Every bus tonight has a driver and a conductor', hi: 'आज रात हर बस पर ड्राइवर और कंडक्टर है' },  // NEW, on his asAllHaveDriver (line 403)
     dtCountZeroOne: { en: 'The one bus tonight has a driver and a conductor', hi: 'आज रात की इकलौती बस पर ड्राइवर और कंडक्टर है' },  // NEW
     dtCountOne: { en: '1 bus tonight needs somebody', hi: 'आज रात 1 बस को कोई चाहिए' },  // NEW, on his cmNeedDriver (line 408)
@@ -656,6 +660,9 @@
 
     base.total = cards.length;
     base.need = cards.filter(function (c) { return c.needs; }).length;
+    /* Opened from Today's count: exactly the buses it counted, the ones that still need somebody (round 6, item 11). */
+    base.listNeed = !!(m.params && m.params.list === 'need');
+    if (base.listNeed) cards = cards.filter(function (c) { return c.needs; });
     base.shown = Math.min(cards.length, CAP_ROWS);
     base.hidden = Math.max(0, cards.length - CAP_ROWS);
     base.buses = cards.slice(0, CAP_ROWS);
@@ -979,6 +986,11 @@
                                : say('dtEmptyHintNoBy');
       return out + (typeof root.emptyState === 'function'
         ? root.emptyState(say('dtCountNone'), { icon: 'bus', hint: hint }) : '');
+    }
+    // The list a count opened: its own name and number, and the way back to every bus (round 6, item 11).
+    if (v.listNeed) {
+      out += '<h3 class="dt-listh" data-dt-list="need">' + esc(say('dtListNeed')) + ' (' + esc(String(v.need)) + ')</h3>'
+        + '<button type="button" class="btn btn-quiet" data-act="listAll">' + esc(say('dtListAll')) + '</button>';
     }
     out += '<div class="dt-board">' + v.buses.map(function (c) { return busCard(v, c); }).join('') + '</div>';
     if (v.hidden) out += moreLine(v.shown, v.shown + v.hidden);
@@ -1416,6 +1428,8 @@
       go({ tab: el.getAttribute('data-tab'), bus: p.bus, date: p.date });
     } else if (act === 'entry') {
       go({ tab: 'tonight', entry: 1 });
+    } else if (act === 'listAll') {
+      go({ tab: 'tonight' });                  // out of a count's list, to every bus (round 6, item 11)
     } else if (act === 'seat') {
       openSeat(el.getAttribute('data-bus'), el.getAttribute('data-seat'));
     } else if (act === 'pick') {

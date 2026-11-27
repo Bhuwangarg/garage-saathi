@@ -385,9 +385,11 @@
     return isNum(qty) && qty <= lvl;
   }
 
+  /* The low parts, one rule for the Catalogue's Low filter and for Today's "Low stock" and "Order these soon" (round
+   * 6, item 11). A deleted part is no part: it was counted here and not on Today, so the two could disagree. */
   function low(parts) {
     var out = [], list = arr(parts), i;
-    for (i = 0; i < list.length; i++) if (isLow(list[i])) out.push(list[i]);
+    for (i = 0; i < list.length; i++) if (list[i] && !list[i]._deleted && isLow(list[i])) out.push(list[i]);
     return out;
   }
 
@@ -685,11 +687,32 @@
     };
   }
 
+  /* OPENED FROM A COUNT (round 6, item 11; the audit's D11): Today's "Parts asked for (n)" opens the Requests tab and
+   * "Order these soon (n)" the Catalogue on its Low filter, each the rows that count counted, so the tab and the filter
+   * come from the route, once, when the screen arrives with them, and the search a person typed last time goes: it is
+   * not what the count counted. A tab or a filter pressed afterwards is the person's own. */
+  var arrived = null;
+  function arrive(m, role) {
+    var p = m && m.params;
+    if (!p || p === arrived || (p.tab == null && p.filter == null)) return;
+    arrived = p;
+    query = '';
+    first = 0;
+    if (p.tab != null) setTab(role, String(p.tab));
+    if (p.filter != null && CAT_FILTERS.indexOf(String(p.filter)) >= 0) catFilter = String(p.filter);
+  }
+  // Every request the Requests tab draws, from the whole cache: what Today's "Parts asked for" counts (round 6).
+  function requestList(cache) {
+    var c = cache || {};
+    return requestRows(arr(c.jobcards), arr(c.buses), arr(c.users), arr(c.parts), arr(c.ledger));
+  }
+
   function model(m) {
     register();
     m = m || {};
     var me = m.user || null;
     var role = m.role || (me ? String(me.role) : null);
+    arrive(m, role);
     var density = m.density === 'desk' ? 'desk' : 'yard';
     var cache = m.cache || {};
     var now = Date.now();
@@ -2626,7 +2649,7 @@
 
   var api = {
     render: render, model: model, mount: mount, unmount: unmount,
-    low: low, isLow: isLow, matches: matches, stockState: stockState, catalogueRows: catalogueRows,
+    low: low, isLow: isLow, requestList: requestList, matches: matches, stockState: stockState, catalogueRows: catalogueRows,
     firstFor: firstFor, winRange: winRange, span: SPAN,
     cardFromRoute: cardFromRoute, issueSheet: issueSheet, issueWrites: issueWrites,
     countSheet: countSheet, countWrites: countWrites, receiveSheet: receiveSheet, partSheet: partSheet,

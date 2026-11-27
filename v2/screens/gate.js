@@ -133,6 +133,10 @@
     gateNoneTonight: { en: 'No buses run tonight', hi: '' },
     gateNoneTonightHint: { en: 'Nothing leaves the gate tonight.', hi: '' },
     gateNoList: { en: 'This count cannot reach zero', hi: '' },
+    /* The list Today's "Going out tonight (n)" opens (round 6, item 11), named as that card is; Hindi drafted for the
+     * owner to correct. */
+    gateListOut: { en: 'Going out tonight', hi: 'आज रात निकलने वाली बसें' },
+    gateListAll: { en: 'Show every bus', hi: 'सारी बसें दिखाएँ' },
     gateNoListHint: { en: 'The app does not know which buses run tonight. Ask the office.', hi: '' },
     gateShownOf: { en: '{0} of {1} shown.', hi: '' },
     gateStale: { en: 'This may be out of date.', hi: '' },
@@ -347,6 +351,18 @@
     return mine[0] || null;
   }
 
+  /* THE BUSES STILL TO GO THROUGH THE ROUND TONIGHT (round 6, item 11; the audit's D11): running tonight, and their
+   * check for tonight (currentCheck: tonight's date, or started within WINDOW_MS) not released, approved or held. Today's
+   * "Going out tonight (n)" counts these and opens this board on exactly them (`params.list` 'out'). Today used the
+   * newest check a bus ever had, so last night's release read as done tonight. */
+  function outstanding(checks, running, now) {
+    return (running || []).filter(function (id) {
+      const c = currentCheck(checks || [], id, now);
+      const st = c ? String(c.status || 'open') : 'none';
+      return st !== 'released' && st !== 'approved' && st !== 'held';
+    }).map(String);
+  }
+
   /* Who sits on this bus, from THE ONE SEAT RULE (v2/seats.js; round 6, item 11, the audit's D11): Driver 1, Driver
    * 2, any other driver on it, then the conductor. The first is who the panel pre-fills: the driver of the bus as the
    * old app reads it (driverOfBus, app.js:1759: Driver 1, or Driver 2 when Driver 1 is empty), and the same person
@@ -512,12 +528,17 @@
     const checked = list.filter(function (r) {
       return r.status === 'released' || r.status === 'approved';
     }).length;
+    // Opened from Today's count: exactly the buses it counted, still to go through the round tonight (round 6).
+    const listOut = !!(m && m.params && m.params.list === 'out');
+    const shownList = listOut
+      ? (function () { const want = outstanding(checks, ids, now); return list.filter(function (r) { return want.indexOf(String(r.id)) >= 0; }); })()
+      : list;
 
     const vm = {
       role: role(m), density: (m && m.density) || 'yard', offline: !!(m && m.offline),
       stale: !!(m && m.stale), mayCheck: mayCheck, now: now,
-      haveList: haveList, total: list.length, checked: checked,
-      rows: list.slice(0, BOARD_CAP), hidden: Math.max(0, list.length - BOARD_CAP),
+      haveList: haveList, total: list.length, checked: checked, listOut: listOut, listN: shownList.length,
+      rows: shownList.slice(0, BOARD_CAP), hidden: Math.max(0, shownList.length - BOARD_CAP),
       loading: checks === null,
       panel: null,
     };
@@ -670,7 +691,12 @@
     const head = !vm.haveList && vm.rows.length
       ? '<p class="gate-note">' + draw('warn', 16) + ' ' + esc(say('gateNoListHint')) + '</p>' : '';
     const off = vm.offline ? '<p class="gate-note">' + draw('offline', 16) + ' ' + esc(say('gateStale')) + '</p>' : '';
-    return '<section class="gate-board">' + countLine(vm) + head + off + body + '</section>';
+    // The list a count opened: its own name and number, and the way back to every bus (round 6, item 11).
+    const named = vm.listOut && vm.haveList
+      ? '<h3 class="gate-listh" data-gate-list="out">' + esc(say('gateListOut')) + ' (' + esc(String(vm.listN)) + ')</h3>'
+        + '<button type="button" class="btn btn-quiet" data-act="gateListAll">' + esc(say('gateListAll')) + '</button>'
+      : '';
+    return '<section class="gate-board">' + countLine(vm) + named + head + off + body + '</section>';
   }
 
   /* ---------- the panel -------------------------------------------------- */
@@ -1076,6 +1102,13 @@
       redraw();
       return;
     }
+    // Out of the list a count opened, to every bus: the board with no list (round 6, item 11).
+    if (act === 'gateListAll') {
+      if (ev.preventDefault) ev.preventDefault();
+      const R = root.Router;
+      if (R && typeof R.go === 'function') R.go(ID, null);
+      return;
+    }
     if (act === 'pickDriver') { if (ev.preventDefault) ev.preventDefault(); pickDriver(); return; }
     if (act === 'setDriver') {
       if (ev.preventDefault) ev.preventDefault();
@@ -1208,6 +1241,7 @@
     dayKey: dayKey,
     hhmm: hhmm,
     currentCheck: currentCheck,
+    outstanding: outstanding,
     payload: payload,
     start: start,
     model: model,

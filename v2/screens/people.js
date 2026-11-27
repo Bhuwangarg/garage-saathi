@@ -277,6 +277,10 @@
     peReviews: { en: 'Their reviews', hi: '' },
 
     peCoach: { en: "This week's coaching note", hi: '' },
+    /* The list Today's "Coaching notes to approve (n)" opens (round 6, item 11), named as that card is; Hindi drafted
+     * for the owner to correct. */
+    peListNotes: { en: 'Coaching notes to approve', hi: 'मंज़ूरी के लिए कोचिंग नोट' },
+    peListAll: { en: 'Show every person', hi: 'सब लोग दिखाएँ' },
     peCoachLabel: { en: 'Shown to {name} once you approve it.', hi: '' },
     peCoachApprove: { en: 'Approve and send', hi: '' },
     peCoachSkip: { en: 'Skip this week', hi: '' },
@@ -1115,6 +1119,16 @@
   }
 
   function crewPane(m) {
+    // Opened from Today's count: exactly the people it counted, under the count's name (round 6, item 11).
+    if (m && m.params && m.params.list === 'notes' && mayDecideNotes(m.role || (m.user && m.user.role))) {
+      var who = notesWaiting(m);
+      if (who === null) return skel(6);
+      var rowsOut = '', k;
+      for (k = 0; k < who.length; k++) rowsOut += crewRow(m, who[k], null);
+      return '<h3 class="pe-listh" data-pe-list="notes">' + esc(say('peListNotes')) + ' (' + esc(String(who.length)) + ')</h3>'
+        + btn('peListAll', say('peListAll'), 'pe-wide')
+        + '<div class="pe-list">' + (rowsOut || empty(say('peCoachNone'), 'star')) + '</div>';
+    }
     var v = crewModel(m);
     lastCrew = { m: m, v: v };
     var add = can(m, 'manageDrivers')
@@ -1294,6 +1308,19 @@
       if (!best || weekOf(n) > weekOf(best)) best = n;
     }
     return best;
+  }
+
+  /* THE LIST TODAY'S "Coaching notes to approve (n)" OPENS (round 6, item 11; the audit's D11): the people with a note
+   * waiting, one row each, the note their own page shows (draftFor: the newest week's draft), for a reader who may
+   * decide one (DECIDERS; the office may not, so it is not offered the count either). Today counts with this, so the
+   * count and the rows it opens are one list. null while a store is not read. */
+  function mayDecideNotes(role) { return DECIDERS.indexOf(String(role)) >= 0; }
+  function notesWaiting(m) {
+    var store = rows(m, 'drivers'), out = [], all, i;
+    if (unread(store) || unread(rows(m, 'coachai'))) return null;
+    all = live(store);
+    for (i = 0; i < all.length; i++) if (draftFor(m, all[i])) out.push(all[i]);
+    return out;
   }
 
   /* THE COACHING NOTE IS THE OPPOSITE OF THE LOG AND MUST NEVER LOOK LIKE IT
@@ -2390,6 +2417,8 @@
 
   var ACTS = {
     peAdd: joinSheet,
+    // Out of the list a count opened, to everybody (round 6, item 11).
+    peListAll: function () { var R = root.Router; if (R && typeof R.go === 'function') R.go(ID, null); },
     peJoinSave: saveJoiner,
     peDupOpen: function (el) { closeSheet(); go(el.getAttribute('data-person')); },
     peRehireDo: rehire,
@@ -2419,6 +2448,8 @@
     render: render,
     mount: mount,
     unmount: unmount,
+    // Round 6 (item 11): the list Today's coaching count opens, and who may decide a note.
+    notesWaiting: notesWaiting, mayDecideNotes: mayDecideNotes, draftFor: draftFor,
     // The predicates, exported so the suite can test the RULES rather than the
     // markup that happens to express them today.
     canDocs: canDocs,

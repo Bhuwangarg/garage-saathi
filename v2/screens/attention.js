@@ -186,6 +186,10 @@
     attChallanN: { en: { one: '{n} unpaid challan', other: '{n} unpaid challans' }, hi: '' },
     attChallanWhy: { en: 'Oldest is from {0}. Checked {1} ago.', hi: '' },
     attChallanWhyOnly: { en: 'Checked {0} ago.', hi: '' },
+    // Round 6 (item 11): a supplier bill over 30 days unpaid. Hindi drafted for the owner to correct.
+    attOldBillN: { en: { one: 'unpaid for 1 day', other: 'unpaid for {n} days' }, hi: '{n} दिन से बकाया' },
+    attOldBillWhy: { en: 'Bill of {0}.', hi: '{0} का बिल' },
+    attBillNoSupplier: { en: 'A supplier bill', hi: 'सप्लायर का बिल' },
     // One form on purpose: "6 missing" reads the same for one and for six, and
     // a table with two identical forms is a plural selector doing nothing.
     attStockN: { en: '{n} missing', hi: '' },
@@ -337,6 +341,12 @@
      * which vendor is holding a unit. Last in the table so the builders' KINDS[n] indexes hold. */
     { key: 'outsideUnit', cap: 'outsideJob', band: 3, mark: 'doc', tone: 'warn',
       stores: ['gatepasses', 'buses'], build: outsideUnitRows },
+    /* Round 6 (item 11; the audit's D11: "Attention says Money 0 while Money lists 32 supplier bills over 30 days
+     * old"): a supplier bill unpaid for more than 30 days, one row each, by Money's own rule (Money.oldBills), so this
+     * band and Money's "over 30 days" count the same bills. On `money`, Money's own capability. Last, so the builders'
+     * KINDS[n] indexes hold. */
+    { key: 'oldBill', cap: 'money', band: 2, mark: 'doc', tone: 'warn',
+      stores: ['purchases'], build: oldBillRows },
   ];
 
   // The four bands, in the bands' own order, with the tab that selects each.
@@ -653,6 +663,28 @@
         act: rupeeFigure(fine),
         to: 'buses',
         params: { busId: b ? b.id : null, tab: 'challans' },
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  function oldBillRows(read, me, now) {
+    const M = root.Money;
+    if (!M || typeof M.oldBills !== 'function') return { rows: [], unranked: [] };
+    const got = M.oldBills({ purchases: read('purchases') }, now) || [];
+    const out = [], bad = [];
+    for (let i = 0; i < got.length; i++) {
+      const p = got[i].bill;
+      const amt = num(p.amount);
+      const made = row(KINDS[11], {
+        id: String(p.id),
+        basis: amt,
+        t: join(String(p.supplier || say('attBillNoSupplier')), say('attOldBillN', got[i].age)),
+        sub: fill('attOldBillWhy', [dateName(p.at)]),
+        act: rupeeFigure(amt),
+        to: 'money',
+        params: null,
       });
       (made.rank === null ? bad : out).push(made);
     }
@@ -1052,7 +1084,9 @@
       unranked = unranked.concat(got.unranked);
     }
     ranked.sort(compare);
-    const counts = { all: ranked.length };
+    /* ALL COUNTS EVERY ROW IT DRAWS (round 6, item 11; the audit's D11): under All the rows that could not be ranked are
+     * drawn too, in their own section, and were left out of this count, so "All (n)" opened more than n rows. */
+    const counts = { all: ranked.length + unranked.length };
     for (let i = 0; i < BANDS.length; i++) counts[BANDS[i].filter] = 0;
     for (let i = 0; i < ranked.length; i++) {
       for (let j = 0; j < BANDS.length; j++) {
@@ -1348,8 +1382,15 @@
    * `render(index, filter)`. One function serves both, because the seam is the
    * frame's and the signature is the spec's. A shell model is recognised by
    * `route`, which no index has. */
+  /* Opened from a count (round 6, item 11): Today's "What needs you (n)" opens All, the rows it counted. The filter
+   * comes from the route once, when the screen arrives with it; a tab pressed afterwards is the person's own. */
+  let arrivedWith = null;
   function render(a, b) {
     if (!isModel(a)) return draw(a, b, {});
+    if (a.params && a.params !== arrivedWith && FILTERS.indexOf(String(a.params.filter)) >= 0) {
+      arrivedWith = a.params;
+      filter = String(a.params.filter);
+    }
     const who = a.user ? { id: a.user.id, role: a.user.role } : me();
     return draw(cachedIndex(who), filter, { offline: a.offline === true, density: a.density });
   }

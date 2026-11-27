@@ -661,9 +661,16 @@
    * reading says this card is what costs the screen its budget, the honest fix
    * is fewer months, not a cheaper basis: a trend computed a second way is a
    * sixth cost basis. */
-  function trendOf(cache, now, sig, viewer) {
-    var out = [], i;
-    for (i = 0; i < TREND_MONTHS; i++) {
+  /* THE MONTHS ADD UP TO THE YEAR (round 6, item 11; the audit's D11: "the year's total is ₹1,00,221 more than its
+   * six months added up"). With This year chosen the trend is every month of the year so far, so its rows are the
+   * year's total cut into months; otherwise the last six. `months` is how many. */
+  function trendMonths(periodIdNow, now) {
+    if (periodIdNow !== 'year') return TREND_MONTHS;
+    return new Date(now).getMonth() + 1;
+  }
+  function trendOf(cache, now, sig, viewer, months) {
+    var out = [], i, n = isNum(months) && months > 0 ? months : TREND_MONTHS;
+    for (i = 0; i < n; i++) {
       var from = monthStart(now, i);
       var to = i === 0 ? now : monthStart(now, i - 1) - 1;
       var got = fleetOver(cache, { from: from, to: to, word: 'moInThis' }, viewer, sig);
@@ -676,6 +683,22 @@
       out[i - 1].change = isNum(a) && isNum(b) && out[i].complete && out[i - 1].complete ? b - a : null;
     }
     out[out.length - 1].change = undefined;        // nothing before it to compare
+    return out;
+  }
+
+  /* THE BILLS OVER 30 DAYS OLD, one rule (round 6, item 11; the audit's D11: "Attention says Money 0 while Money lists
+   * 32 supplier bills over 30 days old"): not paid, and more than OLD_DUE_DAYS since the bill. This screen's "over 30
+   * days" counts these, and Attention's Money band lists them, one row each. null while purchases are not read. */
+  function oldBills(cache, now) {
+    var rows = list(cache && cache.purchases);
+    if (!rows) return null;
+    var out = [], i, p, age;
+    for (i = 0; i < rows.length; i++) {
+      p = rows[i];
+      if (!live(p) || p.paymentStatus === 'paid') continue;
+      age = isNum(p.at) ? Math.floor((now - p.at) / DAY) : null;
+      if (age !== null && age > OLD_DUE_DAYS) out.push({ bill: p, age: age });
+    }
     return out;
   }
 
@@ -706,6 +729,8 @@
       var x = a.age === null ? -1 : a.age, y = b.age === null ? -1 : b.age;
       return y - x || String(a.name).localeCompare(String(b.name));
     });
+    // "Over 30 days" is oldBills' count, the one rule Attention's Money band lists too (round 6, item 11).
+    old = (oldBills(cache, now) || []).length;
     return { amount: amount, count: count, old: old, rows: out.slice(0, DUES_CAP), vendors: out.length };
   }
 
@@ -845,7 +870,7 @@
       period: current, win: win, pit: pit, showAll: showAll, empty: empty,
       agg: got.agg, rows: got.rows, buses: got.rows.length,
       byTotal: p.byTotal, ranked: p.ranked, toCheck: p.toCheck, fleet: p.fleet, byId: p.byId,
-      trend: loading ? [] : trendOf(cache, now, sigOf(), { role: role }),
+      trend: loading ? [] : trendOf(cache, now, sigOf(), { role: role }, trendMonths(periodId(m.period), now)),
       dues: dues, challans: ch, trips: trips,
       /* The gates, decided once, here — never in the view, where a query should
        * have narrowed it (v2-ux.md §4.3). A control whose gate the viewer does
@@ -1967,6 +1992,8 @@
 
   var api = { render: render, model: model, mount: mount, unmount: unmount,
               period: periodId, pitTab: pitTab,
+              // Round 6 (item 11): what is owed to suppliers, one function for this screen and Today's "Owed" figure.
+              duesOf: duesOf, oldBills: oldBills,
               windowOf: windowOf, daysOf: daysOf, aggregate: aggregate,
               allowanceSheet: allowanceSheet, expensesSheet: expensesSheet,
               datesSheet: datesSheet, expenseRow: expenseRow, create: create,

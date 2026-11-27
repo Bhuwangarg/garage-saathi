@@ -455,6 +455,13 @@
     return onJob(card, me.id);
   }
 
+  /* Closed by this person and waiting for somebody else's sign-off: the supervisor's "Waiting for someone else" on
+   * Today and the list it opens on Jobs, one rule in the one home of "is this the signed-in person" (round 6, item 11).
+   * `closedBy` is the server's stamp, as mayVerify reads it. */
+  function waitingOnOther(card, me) {
+    return !!(card && me && me.id && card.status === 'done' && String(card.closedBy || '') === String(me.id));
+  }
+
   /* ====================================================================== *
    * THE OTHER TWO SERVER MIRRORS
    * ====================================================================== */
@@ -2785,7 +2792,7 @@
   var api = {
     render: render, model: model, mount: mount, unmount: unmount,
     // THE RULE, and the two server mirrors beside it.
-    crew: crew, onJob: onJob, guard: guard, gateReady: gateReady, mayVerify: mayVerify, stage: stage,
+    crew: crew, onJob: onJob, guard: guard, waitingOnOther: waitingOnOther, gateReady: gateReady, mayVerify: mayVerify, stage: stage,
     nextStep: nextStep, stampedRow: stampedRow, odoError: odoError,
     stamp: stamp, verify: verify, close: close, saveField: saveField,
     timeSheet: timeSheet, odoSheet: odoSheet, requestSheet: requestSheet,
