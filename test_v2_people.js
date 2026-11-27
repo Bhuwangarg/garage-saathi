@@ -204,8 +204,10 @@ function el(tag) {
   return e;
 }
 
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): People reads where a person sits from the one seat rule
+ * (`seats.js`), so the sandbox loads it as index.html does. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js',
-             'caps.js', 'router.js', 'cache.js', 'screens/people.js'];
+             'caps.js', 'router.js', 'cache.js', 'seats.js', 'screens/people.js'];
 
 /* load(o) -> {win, People, sheets, toasts, written, clicks, ...}
  *   o.role    the signed-in role

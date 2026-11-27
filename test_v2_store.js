@@ -1049,11 +1049,16 @@ test('the vendor card holds the vendor, the phone as a tel link, and that vendor
   assert(/39,400/.test(html), 'the unpaid sum for this vendor is missing');
 });
 
-test('a bill with no number says so, and a paid bill and an unpaid one do not look alike', () => {
+/* CHANGED ON PURPOSE, round 6 (item 7; REPORT.md E6): "No bill number" headed every bill in the list, which says who a
+ * bill is from and what was bought, as the old app's does (app.js:6794, :7402). It is a detail now: on the bill
+ * itself, and not in the list. The list's rows are headed by the supplier. */
+test('a bill with no number says so on the bill, the list is headed by the supplier, and a paid bill and an unpaid one do not look alike', () => {
   const l = asRole('u-store');
   l.win.Store.tab('store', 'bills');
   const html = l.win.Store.render(model(l));
-  assert(/No bill number/.test(html));
+  assert(!/No bill number/.test(html), 'the list heads a bill "No bill number"');
+  assert(/<div class="t">MIDAS TYRE<\/div>/.test(html), 'a bill row is not headed by its supplier');
+  assert(/No bill number/.test(l.win.Store.billSheet(model(l), 'pur-2')), 'the bill with no number does not say so on the bill');
   assert(/ Unpaid</.test(html) && / Paid</.test(html));
   assert(countOf(html, /badge-warn/g) >= 2 && countOf(html, /badge-ok/g) >= 1,
     'the payment states carry no mark of their own');

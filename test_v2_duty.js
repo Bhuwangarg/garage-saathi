@@ -65,8 +65,10 @@ function test(name, fn) {
  * gate.js in the sandbox nobody does, so the fallback fired and the Hindi check below saw
  * a plain English screen name that the real app never draws. A fixture that makes the app
  * take a path it would not take is a fixture that tests the path. */
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): `seats.js` is the one seat rule the board, the Gate round
+ * and every screen that names a driver read now, so the sandbox loads it as index.html does. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'fmt.js', 'caps.js',
-             'router.js', 'night.js', 'screens/gate.js', 'screens/duty.js'];
+             'router.js', 'night.js', 'seats.js', 'screens/gate.js', 'screens/duty.js'];
 
 /* A stand-in for v2/db.js, faithful in the two ways seat() depends on: a missing
  * row reads as null, and every read and write is a CLONE, because IndexedDB
@@ -374,8 +376,10 @@ test('the count reaches the ZERO SENTENCE when every running bus is crewed', () 
 test('…and it does NOT reach zero while one seat that matters is empty', () => {
   const l = load();
   const f = fullHouse();
-  // Take the conductor off bus 7: one dutylog append moving her to no bus, which
-  // is what a seat being vacated actually looks like in an append-only store.
+  /* Take the conductor off bus 7, as a seat is vacated: her record leaves the bus and the duty log gets its row.
+   * CHANGED ON PURPOSE, round 6 (item 11): the seat is the crew record's now (v2/seats.js, the old app's rule and
+   * the server's), so a log row alone no longer moves anybody; every write that vacates a seat writes both. */
+  f.cache.drivers.filter((d) => d.id === 'c7c').forEach((d) => { d.busId = null; });
   f.cache.dutylog.push(log('dl-off-7', T - 3600000, 'c7c', 'Conductor 7', 'conductor', null, 'seat-taken'));
   const m = l.Duty.model(shell({ cache: f.cache }));
   const html = l.Duty.render(shell({ cache: f.cache }));
@@ -546,24 +550,27 @@ test('"same as last night" is offered only when there IS a previous night', () =
  * 4. THE SEATS
  * =================================================================================================== */
 
-test('the board draws a seat from the NEWEST dutylog row, not from buses', () => {
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): the board drew a seat from the newest duty-log row, and
+ * named a different Driver 1 from the Gate round, Today and People, which read the crew records. Every screen reads
+ * the one seat rule now (v2/seats.js): the crew records, as the old app (still live) and the server's gate check do.
+ * Two people put in one seat at once (§4.6 (b)) is answered the old app's way: the lower id keeps the seat and the
+ * other is placed in the free one, so both apps name the same Driver 1. The denormalised copy on `buses` is still
+ * never what is drawn. */
+test('the board draws its seats from the one seat rule: two in one seat, the lower id keeps it; never from buses', () => {
   const l = load();
   const b = bus(1);
-  // The denormalised copy on `buses` says Stale Name, and `drivers` agrees with
-  // it. dutylog, which is append-only, holds both appends and the newer one is
-  // the truth: §4.6 "two people doing it at once" (b). This is a rule, not an
-  // optimisation, so it is checked against a fixture where the two disagree.
   b.driverCrew = 'Stale Name';
   const cache = {
     nightlist: [night(['b1'])], buses: [b], gatechecks: [],
-    drivers: [crew('c1', 'Stale Name', 'driver', 1, 'b1'), crew('c2', 'Newer Name', 'driver', 1, 'b1')],
-    dutylog: [log('dl-old', T - 7200000, 'c1', 'Stale Name', 'driver', 'b1'),
-              log('dl-new', T - 60000, 'c2', 'Newer Name', 'driver', 'b1', 'seat-taken')],
+    drivers: [crew('c1', 'Ramesh Kumar', 'driver', 1, 'b1'), crew('c2', 'Suresh Pal', 'driver', 1, 'b1')],
+    dutylog: [log('dl-old', T - 7200000, 'c1', 'Ramesh Kumar', 'driver', 'b1'),
+              log('dl-new', T - 60000, 'c2', 'Suresh Pal', 'driver', 'b1', 'seat-taken')],
   };
   const m = l.Duty.model(shell({ cache: cache }));
   const html = l.Duty.render(shell({ cache: cache }));
-  assert.strictEqual(m.buses[0].seats.d1.crewId, 'c2', 'the board read the denormalised copy');
-  assert(/Newer Name/.test(html));
+  assert.strictEqual(m.buses[0].seats.d1.crewId, 'c1', 'the lower id did not keep Driver 1');
+  assert.strictEqual(m.buses[0].seats.d2.crewId, 'c2', 'the other was not placed in the free seat');
+  assert(/Ramesh Kumar/.test(html) && /Suresh Pal/.test(html));
   assert(!/Stale Name/.test(html), 'the stale denormalised name reached the screen');
 });
 

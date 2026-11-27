@@ -114,6 +114,11 @@ async function closeCard(t) {
   await t.waitFor('!document.querySelector(".jc-actions [data-act=\\"jobClose\\"]").hasAttribute("aria-disabled")', 8000, 'Close pressable');
   const n0 = (await t.notes()).length;
   await t.press('.jc-actions [data-act="jobClose"]', 'Close this card');
+  /* CHANGED ON PURPOSE, round 6 item 3: Close on a card done in the garage asks for the labour hours first, and the
+   * card closes when the hours sheet's own Close is pressed (as test_v2_daily_work.js 1e and K3). Every card these
+   * checks close is done in the garage. */
+  await t.waitFor('!!document.querySelector(\'dialog.ov-sheet[open] [data-act="jobCloseHours"]\')', 6000, 'the labour hours sheet');
+  await t.press('dialog.ov-sheet[open] [data-act="jobCloseHours"]', 'Close this card, with its hours');
   await noteSaid(t, /^Card closed\. Waiting for sign-off\.$/, n0, 'the close');
   await sees(t, 'Waiting for sign-off', 6000, 'the card closed on the card');
 }

@@ -928,10 +928,14 @@ test('a store this device is never sent reads as UNKNOWN, not as empty — the d
   assert(!/No note yet/.test(html), 'an absent store was drawn as "no note yet"');
   assert(!/No reviews yet/.test(html), 'an absent store was drawn as "no reviews yet"');
   assert(/data-state="unknown"/.test(html), 'nothing on the screen says we do not know');
-  // …and a device that DOES hold the store says which empty it is.
+  /* CHANGED ON PURPOSE, round 6 (item 9). This went on: "a device that DOES hold the store says which empty it is",
+   * with a driver holding coachai: []. A driver's phone is never sent the store (v2_perms.py:99), and Cache.load reads
+   * a store never sent as [], so that [] was never "I asked, and there are none": the real-browser check found a
+   * driver told "No note yet" while the server held the note. For a driver it is still the dash, until /my/coaching
+   * answers; and the server's own empty answer is named. */
   const held = Object.assign(fullCache('driver'), { coachai: [] });
   const h2 = l.Me.render(Object.assign(mdl(l, {}), { cache: held }));
-  assert(/No note yet/.test(h2), 'a real empty is not named');
+  assert(!/No note yet/.test(h2) && /data-state="unknown"/.test(h2), 'a driver\'s never-sent copy of the notes was read as "no note"');
 });
 
 test('the coaching sheet keeps its skeleton while the answer is unknown, and says so offline', () => {

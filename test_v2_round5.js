@@ -58,7 +58,9 @@ function load(src, o) {
   for (const f of src) vm.runInContext(PATCH[f] || read(V2(f)), ctx, { filename: V2(f) });
   return { win: sandbox, db, toasts };
 }
-const DUTY_SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'fmt.js', 'caps.js', 'router.js', 'night.js', 'screens/gate.js', 'screens/duty.js'];
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): the board reads who sits where from the one seat rule
+ * (`seats.js`), so the sandbox loads it as index.html does. */
+const DUTY_SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'fmt.js', 'caps.js', 'router.js', 'night.js', 'seats.js', 'screens/gate.js', 'screens/duty.js'];
 const JOBS_SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'ui/picker.js', 'fmt.js', 'caps.js', 'router.js', 'outside.js',
                   'ui/passes.js', 'screens/jobcard.js', 'screens/jobs.js'];
 
@@ -139,7 +141,10 @@ test('D5 filling Driver 2 writes Driver 2 and leaves Driver 1 and the bus\'s dri
   assert.strictEqual(db._rows('buses')[0].driverCrew, 'Ravi Kumar', 'filling Driver 2 put a new name in the bus\'s driver field');
 });
 
-test('D6 after Driver 2 is emptied the board still has Driver 1: a person is seated by their newest duty-log row only', () => {
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): a person is seated by their crew record now, the one seat
+ * rule every screen reads (v2/seats.js), not by their newest duty-log row; the board's answer here is the same, and a
+ * person the log once put on the bus does not fill an empty seat (the break below). */
+test('D6 after Driver 2 is emptied the board still has Driver 1: a person off the bus by their record sits nowhere, whatever the log once said', () => {
   const ravi = { id: 'ravi', name: 'Ravi Kumar', crewRole: 'driver', status: 'active', busId: 'b1', driverSlot: 1 };
   const mohan = { id: 'mohan', name: 'Mohan Lal', crewRole: 'driver', status: 'active', busId: null, driverSlot: null };
   const log = [
@@ -193,7 +198,9 @@ const MUTANTS = [
   ['screens/duty.js', 'emptying a seat leaves the person on the bus', '      next.busId = null;\n      next.driverSlot = null;', '      next.driverSlot = null;', /^D4/],
   ['screens/duty.js', 'emptying a seat writes another reason', "        reason: 'seat-taken'\n        // no `by`: the server stamps it from the token (04 §4.4).\n      });\n      var S3", "        reason: 'unassign'\n        // no `by`: the server stamps it from the token (04 §4.4).\n      });\n      var S3", /^D4/],
   ['screens/duty.js', 'emptying a seat clears the bus field whoever it names', "        if (field && String(bus[field] || '') === String(person.name || '')) {", '        if (false) {', /^D4/],
-  ['screens/duty.js', 'every row of a person is placed again, oldest first', "      latest[String(r.crewId)] = r;\n    });\n", "      latest[String(r.crewId)] = r;\n      if (!r.busId) return;\n      var bus0 = String(r.busId), seat0 = seatKeyOf(r, byId);\n      if (!perBus[bus0]) perBus[bus0] = {};\n      perBus[bus0][seat0] = r;\n    });\n    if (false)\n", /^D6/],
+  // CHANGED ON PURPOSE, round 6 (item 11): the log no longer seats anybody; this breaks that, an empty seat filled
+  // from a row the duty log once wrote for the bus.
+  ['screens/duty.js', 'an empty seat is filled from the duty log again', "        var p = s[k];\n        if (!p) return;\n", "        var p = s[k];\n        if (!p) { var r0 = null; Object.keys(since).forEach(function (kk) { var rr = since[kk]; if (String(rr.busId) === String(busId) && (rr.role === 'conductor') === (k === 'con')) r0 = rr; }); if (!r0) return; p = { id: r0.crewId, name: r0.crewName }; }\n", /^D6/],
   ['screens/jobs.js', 'Completed is oldest first again', "    picked.sort(which === 'done' ? byClosedNewest : byEnter);", '    picked.sort(byEnter);', /^J1/],
   ['screens/jobs.js', 'nothing says how many more there are', "      rows: out, total: total, open: open, capped: total > shown.length, more: Math.min(YARD_CAP, total - shown.length),", "      rows: out, total: total, open: open, capped: total > shown.length, more: 0,", /^J1/],
   ['screens/jobs.js', 'the search looks through the rows drawn only', "      if (q && cardText(mine[i], users, buses).indexOf(q) < 0) continue;", '', /^J2/],

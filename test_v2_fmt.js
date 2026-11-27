@@ -256,19 +256,30 @@ check('a bus with no records anywhere is ZERO with n:0 and a real total — read
 check('…so "no trips recorded" is n === 0 on a part that is 0, not a hidden total', (function () { const z = Cost.forBus('b2', 30, rows(), NOW); return val(z, 'trip') === 9999 && Cost.forBus('nobody', 30, rows(), NOW).parts[4].n === 0; })());
 
 // UNKNOWN IS NEVER FOLDED INTO THE SUM.
+/* CHANGED ON PURPOSE, round 6 item 3 (the audit's E2; evidence/round6-check/ORDER.md), the checks from here to the
+ * drift below: a total that could not read everything was withheld, so on the garage's real records the owner's
+ * "Repair cost" was a dash on every visit. The total is now the sum of what could be read, `complete` says whether
+ * that is everything, and `left` names what was left out, by part and reason. What has not changed is the point of
+ * these checks: an unknown is never folded in as 0, a part that could not be read is null, never 0, and a smaller
+ * number is never presented as complete. */
 function without(key) { const x = rows(); delete x[key]; return x; }
+const has = (res, part, why) => (res.left || []).some((x) => x.part === part && x.why === why);
 const noTrips = Cost.forBus('b1', 30, without('trips'), NOW);
-check('trips not loaded: Trip cash is null and the TOTAL IS NULL — not a smaller number',
-      val(noTrips, 'trip') === null && noTrips.total === null && noTrips.why === 'unknown');
+check('trips not loaded: Trip cash is null, the total is what could be read, NOT COMPLETE, and Trip cash is named',
+      val(noTrips, 'trip') === null && noTrips.total === 38425 - 1250 && noTrips.complete === false
+      && noTrips.why === 'incomplete' && has(noTrips, 'trip', 'unread'));
 check('…and the unknown part is named, the others still returned', noTrips.unknown.join() === 'trip' && val(noTrips, 'fuel') === 25500);
-check('…every part has a missing-source case: no total from any of them',
-      ['fuel', 'def', 'jobcards', 'ledger', 'components', 'trips', 'incidents'].every((k) => Cost.forBus('b1', 30, without(k), NOW).total === null));
-check('…a fuel row with no cost makes Fuel unknown, it is not a zero fill', (function () { const x = rows(); delete x.fuel[0].cost; const y = Cost.forBus('b1', 30, x, NOW); return val(y, 'fuel') === null && y.total === null; })());
-check('…an expense with no amount makes Trip cash unknown', (function () { const x = rows(); x.trips[0].expenses[0].amount = undefined; return Cost.forBus('b1', 30, x, NOW).total === null; })());
-check('…labour hours with no garage rate: Labour is unknown, v1\'s silent 250 is not invented', (function () { const x = rows(); x.garage = {}; const y = Cost.forBus('b1', 30, x, NOW); return val(y, 'labour') === null && y.total === null; })());
+const SOURCE = { fuel: ['fuel'], def: ['fuel'], jobcards: ['parts', 'labour', 'outside'], ledger: ['parts'],
+                 components: ['outside'], trips: ['trip'], incidents: ['misc'] };
+check('…every part has a missing-source case: from each, that part is null and named, and the total is not complete',
+      Object.keys(SOURCE).every((k) => { const y = Cost.forBus('b1', 30, without(k), NOW);
+        return y.complete === false && SOURCE[k].every((p) => val(y, p) === null && has(y, p, 'unread')); }));
+check('…a fuel row with no cost is left out and named, not a zero fill: the other fills still count', (function () { const x = rows(); delete x.fuel[0].cost; const y = Cost.forBus('b1', 30, x, NOW); return val(y, 'fuel') === 25500 - 10000 && y.complete === false && has(y, 'fuel', 'no-amount'); })());
+check('…an expense with no amount is left out and named: the others still count', (function () { const x = rows(); x.trips[0].expenses[0].amount = undefined; const y = Cost.forBus('b1', 30, x, NOW); return val(y, 'trip') === 1250 - 800 && y.complete === false && has(y, 'trip', 'no-amount'); })());
+check('…labour hours with no garage rate: Labour is unknown and named with its cards, v1\'s silent 250 is not invented', (function () { const x = rows(); x.garage = {}; const y = Cost.forBus('b1', 30, x, NOW); return val(y, 'labour') === null && y.total === 38425 - 1375 && y.complete === false && (y.left.find((l) => l.why === 'no-rate') || {}).n === 2; })());
 check('…but no hours and no rate is a genuine 0, not unknown', (function () { const x = rows(); x.garage = {}; x.jobcards.forEach((j) => { j.labourHours = 0; }); return val(Cost.forBus('b1', 30, x, NOW), 'labour') === 0; })());
-check('…a ledger row from before prices, on a card that lost the line, is unknown not zero', (function () { const x = rows(); delete x.ledger[1].unitCost; return val(Cost.forBus('b1', 30, x, NOW), 'parts') === null; })());
-check('…a card with no date at all cannot be placed, so it is not guessed', (function () { const x = rows(); x.jobcards.push({ id: 'j9', busId: 'b1', partsUsed: [] }); return Cost.forBus('b1', 30, x, NOW).total === null; })());
+check('…a ledger row from before prices, on a card that lost the line, is left out and named, never zero', (function () { const x = rows(); delete x.ledger[1].unitCost; const y = Cost.forBus('b1', 30, x, NOW); return val(y, 'parts') === 4200 - 1200 && y.complete === false && has(y, 'parts', 'no-price'); })());
+check('…a card with no date at all cannot be placed, so it is not guessed: it is left out and named', (function () { const x = rows(); x.jobcards.push({ id: 'j9', busId: 'b1', partsUsed: [] }); const y = Cost.forBus('b1', 30, x, NOW); return y.total === 38425 && y.complete === false && has(y, 'parts', 'no-date'); })());
 check('the clock is an argument: no `now` throws, it is not read from the machine', throws(() => Cost.forBus('b1', 30, rows())));
 check('deleted records do not count', (function () { const x = rows(); x.fuel[0]._deleted = true; return val(Cost.forBus('b1', 30, x, NOW), 'fuel') === 15500; })());
 
@@ -276,9 +287,11 @@ check('deleted records do not count', (function () { const x = rows(); x.fuel[0]
 // own summing loop broken by one rupee and asserts the second path catches it;
 // it is red if the reconcile guard is removed, which is the failure that made
 // five bases in v1.
+// CHANGED ON PURPOSE, round 6 item 3: the summing loop is written differently now; the break is the same rupee.
 const Drift = load('cost.js', (s) => {
-  if (s.indexOf('total = t;') < 0) throw new Error('mutation anchor missing in cost.js');
-  return s.replace('total = t;', 'total = t + 1;');
+  const at = 'total = (total || 0) + parts[i].value;';
+  if (s.indexOf(at) < 0) throw new Error('mutation anchor missing in cost.js');
+  return s.replace(at, 'total = (total || 0) + parts[i].value + (i === 0 ? 1 : 0);');
 }).api;
 const dr = Drift.forBus('b1', 30, rows(), NOW);
 check('parts that do not sum to the total: the total is NOT returned (null, why "mismatch")', dr.total === null && dr.why === 'mismatch');

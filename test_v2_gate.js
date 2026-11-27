@@ -224,8 +224,10 @@ test('the panel header is sticky and nothing in this file is fixed', () => {
 /* =====================================================================================================
  * LOADING: the real primitives plus the screen, in one context
  * ===================================================================================================== */
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): `seats.js` is the one seat rule the round reads who sits on
+ * a bus from now, so the sandbox loads it as index.html does. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js',
-             'caps.js', 'router.js', 'screens/gate.js'];
+             'caps.js', 'router.js', 'seats.js', 'screens/gate.js'];
 
 function el(tag) {
   const e = {

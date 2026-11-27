@@ -528,24 +528,30 @@ test('§1.1 THE TOTAL IS NOT DRAWN WHEN THE PARTS DO NOT ADD UP TO IT — the fi
   assert(/data-state="unknown"/.test(hero(html)), 'the withheld total was drawn anyway: ' + hero(html));
 });
 
-test('§1.7 one part that could not be read: its own row refuses, the other five stay, the hero is a dash', () => {
+/* CHANGED ON PURPOSE, round 6 item 3 (the audit's E2): one part that could not be read withheld the whole total, so
+ * on the garage's real records the hero was a dash on every visit. The total is now the sum of what could be read,
+ * marked "Not complete", with the part that could not be read named beside it; that part's own row is still a dash,
+ * never 0. */
+test('§1.7 one part that could not be read: its own row refuses, the other five stay, the total is what could be read, marked "Not complete" and naming the part', () => {
   // `incidents` absent, not empty: Misc could not be READ, which is not zero.
   const cache = fleet();
   delete cache.incidents;
   const l = asRole('u-own', { cache: cache });
   const v = l.win.Money.model(l.model);
   assert.deepEqual(v.agg.unknown, ['misc'], 'unknown is ' + JSON.stringify(v.agg.unknown));
-  assert.strictEqual(v.agg.total, null, 'a partial total was drawn as final');
-  assert.strictEqual(v.agg.why, 'unknown');
+  assert.strictEqual(v.agg.complete, false, 'a total missing a part was marked complete');
+  assert.strictEqual(v.agg.why, 'incomplete');
+  const five = v.agg.parts.filter((p) => p.id !== 'misc').reduce((a, p) => a + p.value, 0);
+  assert.strictEqual(v.agg.total, five, 'the total is not the sum of the five parts that could be read');
   const html = l.win.Money.render(l.model);
   const words = spoken(html);
   assert(words.includes('Could not read the incidents'), 'the part does not say what failed');
-  assert(words.includes('One part could not be read, so the total is not shown'),
-    'the hero does not say why it is absent');
+  assert(words.includes('Not complete') && words.includes('Misc: not read on this device yet'),
+    'the total does not say it is not complete, or what it left out');
   for (const name of ['Fuel & AdBlue', 'Parts', 'Labour', 'Outside work', 'Trip cash']) {
     assert(words.includes(name), 'the other five parts went with it: ' + name + ' is missing');
   }
-  assert(/data-state="unknown"/.test(html), 'the hero is not figure(null)');
+  assert(/data-state="unknown"/.test(html), 'the part that could not be read is not a dash');
 });
 
 test('§5 rule 1 nothing is formatted before figure() sees it: a real zero is 0 and an unknown is the dash', () => {
@@ -1086,8 +1092,9 @@ test('MUTANT must fail: the second path removed, so a total that disagrees with 
 });
 
 test('MUTANT must fail: the denominator defaulted, so a bus with no odometer gets a cost per km', async () => {
-  const src = mutate('var pk = km !== null && total !== null ? total / km : null;',
-                     'var pk = total === null ? null : total / (km || 1);');
+  // CHANGED ON PURPOSE, round 6 item 3: the line now also asks for a complete total; the break is the same `|| 1`.
+  const src = mutate('var pk = km !== null && total !== null && whole ? total / km : null;',
+                     'var pk = total === null || !whole ? null : total / (km || 1);');
   const why = await underMutant(src, (s) => {
     const l = asRole('u-own', { density: 'desk', src: s });
     l.win.Money.render(l.model);
@@ -1134,15 +1141,18 @@ test('MUTANT must fail: a part dropped from the aggregate, so the six on screen 
 });
 
 test('MUTANT must fail: unknown read as zero, so a store that could not be read reports no spending', async () => {
-  const src = mutate('if (!p || p.id !== sums[j].id || !isNum(p.value)) sums[j].bad = true;',
-                     'if (!p || p.id !== sums[j].id) sums[j].bad = true;');
+  /* CHANGED ON PURPOSE, round 6 item 3: the line that marks a fleet part unknown is its own now, and a total that
+   * could not read a part is shown as what could be read, marked not complete (§1.7 above). The break is the same:
+   * the unknown part read as zero. */
+  const src = mutate("        else if (!isNum(p.value)) sums[j].bad = true;\n",
+                     "        else if (!isNum(p.value)) { /* read as zero */ }\n");
   const why = await underMutant(src, (s) => {
     const cache = fleet();
     delete cache.incidents;
     const l = asRole('u-own', { cache: cache, src: s });
     const v = l.win.Money.model(l.model);
     assert.deepEqual(v.agg.unknown, ['misc'], 'unknown is ' + JSON.stringify(v.agg.unknown));
-    assert.strictEqual(v.agg.total, null, 'a partial total was drawn as final');
+    assert.strictEqual(v.agg.complete, false, 'a total missing a part was marked complete');
   });
   assert(why !== null, 'an unreadable part counted as zero and nothing noticed');
 });

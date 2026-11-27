@@ -63,7 +63,14 @@ const TODAY_CSS = read(V2('ui', 'today.css'));
  * THE SANDBOX
  * ===================================================================================================== */
 
-const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'fmt.js', 'cost.js', 'caps.js', 'router.js'];
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): the crew manager's figures and card read tonight as the
+ * Duty board counts it (Duty.tonight over the one seat rule, v2/seats.js, on the garage's day, night.js), and the
+ * counts of job cards are Jobs' own lists (Jobs.listCards over Jobcard.guard), so the sandbox loads those modules as
+ * index.html does. */
+const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'fmt.js', 'cost.js', 'caps.js', 'router.js',
+             'night.js', 'seats.js', 'outside.js', 'screens/duty.js', 'screens/jobcard.js', 'screens/jobs.js',
+             'screens/store.js', 'screens/gate.js', 'cache.js', 'screens/people.js', 'odo.js', 'screens/money.js',
+             'screens/reviews.js'];
 
 /* The clock is an ARGUMENT everywhere in today.js, so every assertion below is
  * on a model this file wrote. It is anchored to the real now rather than a
@@ -88,6 +95,9 @@ const HOUR = 3600000;
  * decoration, so the fixture moves with the screen. Measured under TZ=UTC. */
 const dayKeyOf = (ms) => new Date(ms + 19800000).toISOString().slice(0, 10);
 const NIGHT = 'nl-' + dayKeyOf(NOW);
+/* CHANGED ON PURPOSE, round 6 (item 11): a night record carries its date, as night.js writes it (night.js:115; the
+ * server's _guard_write checks it against the id), and the Duty board finds tonight's by it. */
+const NIGHT_DAY = dayKeyOf(NOW);
 
 /* THE SAME MOVE AGAIN, FOR THE WEEK. `thisWeek` draws the digest only when its `week` equals
  * `weekKey(now)` -- the Monday of the garage's current week -- and the fixture wrote that week as the
@@ -179,7 +189,8 @@ function world(over) {
     parts: [{ id: 'p1', name: 'FULE FILTER', qty: 4, reorderLevel: 10 }],
     purchases: [{ id: 'pu1', paymentStatus: 'pending', amount: 12000 }],
     gatechecks: [{ id: 'g1', busId: 'b1', status: 'released', startedAt: NOW - 2 * HOUR, releasedAt: NOW - 1 * HOUR }],
-    nightlist: [{ id: NIGHT, buses: { b1: { running: true }, b2: { running: true } } }],
+    // CHANGED ON PURPOSE, round 6 (item 11): the night record carries its date, as night.js writes it (NIGHT_DAY).
+    nightlist: [{ id: NIGHT, date: NIGHT_DAY, buses: { b1: { running: true }, b2: { running: true } } }],
     drivers: [
       { id: 'd1', name: 'Mohan', busId: 'b1', crewRole: 'driver', driverSlot: 1, status: 'active' },
       { id: 'd2', name: 'Kiran', busId: 'b1', crewRole: 'conductor', status: 'active' },
@@ -341,7 +352,11 @@ test('every role draws a skeleton before any store has been read, rather than th
   // The owner's two blocks say "unknown" instead of waiting, so he is the one
   // role with no skeleton. The other five must actually reach that path -- a
   // role that merely did not throw proves nothing about the builder.
-  for (const role of ROLES.filter((r) => r !== 'owner')) {
+  /* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): the office's one counted card, "Reviews to sort out",
+   * opened a list the office may not open (Reviews' names queue is for manageDrivers), so it is not drawn for the
+   * office, and the office has no block left that waits for a store; its Today is round 6b's (its order: the office
+   * login, and each person's reviews). So the office joins the owner here. */
+  for (const role of ROLES.filter((r) => r !== 'owner' && r !== 'office')) {
     assert.strictEqual(seen[role], true,
       role + ' drew no skeleton on a cold start, so the loading path went undriven');
   }
@@ -643,7 +658,8 @@ test('…and the same count RISES when a reorder level is really set, and falls 
 test("tonight's departures: the count is the checks OUTSTANDING, so a fully released night reaches zero", () => {
   const l = load({ role: 'supervisor' });
   // 24 buses out tonight, none checked: the count is 24 and it is real work.
-  const buses = [], night = { id: NIGHT, buses: {} };
+  // CHANGED ON PURPOSE, round 6 (item 11): the night record carries its date, as night.js writes it (NIGHT_DAY).
+  const buses = [], night = { id: NIGHT, date: NIGHT_DAY, buses: {} };
   for (let i = 0; i < 24; i++) { buses.push({ id: 'n' + i, regNo: 'Bus ' + (100 + i) }); night.buses['n' + i] = { running: true }; }
   const open = l.Today.render(frame('supervisor', { cache: { buses: buses, nightlist: [night], gatechecks: [] } }));
   assert(/See all \(24\)/.test(open), 'twenty-four unchecked departures and no count');
@@ -707,20 +723,23 @@ test('seats are counted over TONIGHT\'S buses, and read a dash before tonight is
   assert(/Tonight&#39;s buses are not picked yet/.test(unpicked), 'nothing says why there is no list');
   assert(/Pick tonight&#39;s buses/.test(unpicked), 'and no way to go and pick them');
 
-  // Picked, with one bus short a conductor: a real number that reaches zero.
-  const night = { id: NIGHT, buses: { b1: { running: true } } };
-  const picked = l.Today.render(frame('crewmanager', { cache: { nightlist: [night] } }));
+  /* Picked, with one bus short a conductor: a real number that reaches zero. CHANGED ON PURPOSE, round 6 (item 11;
+   * the audit's D11): these figures count as the Duty board does (Duty.tonight), and on the board the relief seat
+   * does not hold the count open: Driver 1 and a conductor is a crewed bus. They counted the relief seat here and the
+   * tester read "Seats to fill tonight 1" against a board that said every bus was covered. */
+  const night = { id: NIGHT, date: NIGHT_DAY, buses: { b1: { running: true } } };
+  const picked = l.Today.render(frame('crewmanager', { cache: { nightlist: [night], drivers: [
+    { id: 'd1', busId: 'b1', crewRole: 'driver', driverSlot: 1, status: 'active' }] } }));
   const t2 = /Seats to fill tonight<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(picked)[1];
-  assert(/>1</.test(t2), 'b1 has driver 1 and a conductor and wants a relief driver: one seat. Got ' + t2);
-  assert(/No relief driver/.test(picked), 'the row does not say which seat is empty');
+  assert(/>1</.test(t2), 'b1 has Driver 1 and no conductor: one seat. Got ' + t2);
+  assert(/No conductor/.test(picked), 'the row does not say which seat is empty');
 
-  // Every seat filled: zero, and the sentence.
+  // Driver 1 and a conductor, the relief seat empty: zero, and the board's own sentence.
   const full = l.Today.render(frame('crewmanager', { cache: { nightlist: [night], drivers: [
     { id: 'd1', busId: 'b1', crewRole: 'driver', driverSlot: 1, status: 'active' },
-    { id: 'd2', busId: 'b1', crewRole: 'driver', driverSlot: 2, status: 'active' },
     { id: 'd3', busId: 'b1', crewRole: 'conductor', status: 'active' }] } }));
-  assert(/Every seat tonight is filled/.test(full), 'a full board still shows a list');
-  assert(/>0</.test(/Seats to fill tonight<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(full)[1]), 'a full board does not read 0');
+  assert(/Every bus tonight has a driver and a conductor/.test(full), 'a crewed board still shows a list');
+  assert(/>0</.test(/Seats to fill tonight<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(full)[1]), 'a crewed board does not read 0');
 });
 
 test('"Buses on road" is unknown rather than "0 of 0" when the fleet is not known', () => {
@@ -767,10 +786,19 @@ test('this screen ranks nothing: with Attention absent the block says so, per bl
   assert(/<div class="kpirow/.test(html), "the owner's figure row went with it");
 });
 
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): "What needs you" is Attention's own index over the stores
+ * Attention reads, loading until every one of them is read, as Attention's list does; this screen loads them. So the
+ * frame holds them, as the app's cache does once they are read (empty here, besides the world's own). */
+function withAttentionStores(l, role, over) {
+  const c = Object.assign({}, (over && over.cache) || {});
+  for (const n of l.win.Attention.stores({ id: 'u-me', role: role })) if (c[n] === undefined && world()[n] === undefined) c[n] = [];
+  return frame(role, Object.assign({}, over || {}, { cache: c }));
+}
 test('…and with Attention on the page its rows land here obeying THIS screen\'s row rules', () => {
   const l = withAttention('supervisor');
   assert.strictEqual(typeof l.win.Attention.index, 'function', 'attention.js changed its index export');
-  const html = l.Today.render(frame('supervisor'));
+  // CHANGED ON PURPOSE, round 6 (item 11): the frame holds Attention's stores, as above (withAttentionStores).
+  const html = l.Today.render(withAttentionStores(l, 'supervisor'));
   const card = /What needs you<\/h3>([\s\S]*?)<\/section>/.exec(html);
   assert(card, 'the block vanished with Attention present');
   assert(!/state-error/.test(card[1]), 'Attention is loaded and the block still says it could not be read');
@@ -822,17 +850,22 @@ test("the owner's repair cost is Cost.forBus's answer, bus for bus — not a sec
     'the tile says ' + tile[1] + ' and the one cost basis says ' + l.win.fmt.rupees(direct));
 });
 
-test('…and a total the basis WITHHOLDS is a dash on Today too, never a smaller number', () => {
+/* CHANGED ON PURPOSE, round 6 item 3 (the audit's E2; evidence/round6-check/ORDER.md): a total that could not read
+ * everything was withheld, so one fill with no money on it blanked the owner's tile, and on the garage's real records it
+ * was a dash on every visit. A total now shows what could be read, says "Not complete" and names what it left out; a
+ * smaller number is still never presented as complete, and two windows that are not complete get no trend chip. */
+test('…and a total that is not complete shows what could be read, says "Not complete" and names what it left out, with no trend chip', () => {
   const l = load({ role: 'owner' });
-  // A fill with no money on it: Cost.forBus makes the Fuel part unknown, so the
-  // bus has no total, so the fleet has none. A smaller number presented as
-  // complete is the failure (v2/cost.js's header).
+  // A fill with no money on it: that record is left out and named; the ₹5,000 that could be read is shown.
   const html = l.Today.render(frame('owner', { cache: money30({
     fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 5000 },
            { id: 'f3', busId: 'b2', at: NOW - 2 * DAY, cost: null }] }) }));
   const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(html)[1];
-  assert(/data-state="unknown"/.test(tile), 'a withheld total was drawn as a number: ' + tile);
-  assert(tile.indexOf('schip') < 0, 'a trend chip was drawn against a total that does not exist');
+  assert(tile.indexOf(l.win.fmt.rupees(5000)) > 0, 'what could be read is not on the tile: ' + tile);
+  assert(tile.indexOf('schip') < 0, 'a trend chip was drawn against a total that is not complete');
+  const note = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">[\s\S]*?<\/div><div class="kpi-n">([\s\S]*?)<\/div>/.exec(html);
+  assert(note && /Not complete/.test(note[1]), 'the tile does not say it is not complete: ' + (note && note[1]));
+  assert(/Fuel &amp; AdBlue: 1 record with no amount not counted/.test(note[1]), 'the tile does not name what it left out: ' + note[1]);
 });
 
 /* §2.7 rule 4: each store is read once per CONTENT SIGNATURE, and a redraw with
@@ -855,7 +888,9 @@ test('the cost basis is asked once per content signature, not once per redraw', 
   assert(calls > first, 'a new record did not invalidate the memo: a stale total cannot outlive its records');
 });
 
-test('a store this device does not hold stays ABSENT through the bucketing, so the total is withheld', () => {
+/* CHANGED ON PURPOSE, round 6 item 3: as above, a store not read no longer blanks the tile; the tile says the part that
+ * reads it was not read, so a ₹0 from the rest is never presented as complete, and the absent store stays absent. */
+test('a store this device does not hold stays ABSENT through the bucketing: the tile says that part was not read', () => {
   const l = load({ role: 'owner' });
   // `fuel` missing altogether — not empty, missing. Cost.forBus marks the Fuel
   // part unknown for that, and turning it into [] on the way in would turn "we
@@ -863,9 +898,10 @@ test('a store this device does not hold stays ABSENT through the bucketing, so t
   // `fuel: undefined` and not `delete`: `world()` merges over a default that
   // holds every store, so the absence has to be stated, which is also how the
   // cache really looks before `Cache.load` has read that store.
-  const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(
-    l.Today.render(frame('owner', { cache: money30({ fuel: undefined }) })))[1];
-  assert(/data-state="unknown"/.test(tile), 'an unread store was costed as zero rupees: ' + tile);
+  const html = l.Today.render(frame('owner', { cache: money30({ fuel: undefined }) }));
+  const note = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">[\s\S]*?<\/div><div class="kpi-n">([\s\S]*?)<\/div>/.exec(html);
+  assert(note && /Not complete/.test(note[1]) && /Fuel &amp; AdBlue: not read on this device yet/.test(note[1]),
+    'an unread store was costed as zero rupees, or not named: ' + (note && note[1]));
 });
 
 test('the trend chip says its direction in a word as well as a colour, or is absent', () => {
@@ -938,12 +974,15 @@ test('…and it behaves: a tap inside a count field does not route, while a tap 
   assert.deepEqual(routed, [['jobcard', { id: 'j1' }]], 'a row tap did not open the thing: ' + JSON.stringify(routed));
 });
 
-test('the screen does not read [data-nav] — the frame owns it, and two handlers is two places to change it', () => {
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): "See all (n)" was a bare data-nav, which the frame routes with
+ * no params, so it opened its screen on whatever tab was used last ("See all (10)" opened Completed). It is the same
+ * press a row makes now, carrying the list it counted. The screen still does not read [data-nav]. */
+test('the screen does not read [data-nav]; "See all" opens its screen on the list it counted', () => {
   const code = TODAY_JS.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
   assert(code.indexOf("closest('[data-nav]')") < 0, 'today.js reads [data-nav], which v2/shell.js already handles');
-  // …and it still EMITS data-nav, so "See all" has somewhere to go.
-  assert(/data-nav="attention"|data-nav="jobs"|data-nav="store"/.test(load({ role: 'supervisor' }).Today.render(frame('supervisor'))),
-    'nothing on the screen carries data-nav, so no "See all" leads anywhere');
+  const html = load({ role: 'supervisor' }).Today.render(frame('supervisor'));
+  assert(/class="btn btn-quiet today-all" href="#" data-act="open" data-screen="jobs" data-params="list=open"/.test(html),
+    '"See all" does not open Jobs on the list it counted: ' + (html.match(/today-all[^>]*>/) || [''])[0]);
 });
 
 test('"Read it all" and "How this is counted" open a sheet and change no screen', () => {
@@ -1125,9 +1164,11 @@ mutant('"See all" drawn at a count of one', swap(
   assert(html.indexOf('See all') < 0, '"See all (1)"');
 });
 
+// CHANGED ON PURPOSE, round 6 (item 11): "closed by me" is Jobs' list (Jobcard.waitingOnOther) now; this breaks
+// Today's half, the list it counts.
 mutant("the supervisor's waiting card dropping the identity filter", swap(
-  "      if (j.closedBy !== me) continue;               // narrowed in the query",
-  "      if (!j.closedBy) continue;"), (l) => {
+  "    var mine = jobList(q, 'waiting'), i, j;",
+  "    var mine = (q.rows.jobcards || []).filter(function (c) { return c && c.status === 'done' && !!c.closedBy; }), i, j;"), (l) => {
   const card = /Waiting for someone else<\/h3>([\s\S]*?)<\/section>/.exec(l.Today.render(frame('supervisor')))[1];
   assert(card.indexOf('Bus 23') < 0, "somebody else's close");
 });
@@ -1141,15 +1182,19 @@ mutant("the waiting rows made pressable", swap(
   }
 });
 
+// CHANGED ON PURPOSE, round 6 (item 11): the mechanic's own cards are Jobs' Open list as he sees it (Jobcard.guard);
+// this breaks Today's half, the list it counts.
 mutant("the mechanic's own-card narrowing moved out of the query", swap(
-  '      if (live(j) && openCard(j) && onCard(j, me)) mine.push(j);',
-  '      if (live(j) && openCard(j)) mine.push(j);'), (l) => {
+  "    var mine = jobList(q, 'open'), i, j;",
+  "    var mine = (q.rows.jobcards || []).filter(function (c) { return c && (c.status === 'open' || c.status === 'in-progress'); }), i, j;"), (l) => {
   const card = /Your jobs<\/h3>([\s\S]*?)<\/section>/.exec(l.Today.render(frame('mechanic')))[1];
   assert(card.indexOf('Bus 23') < 0, "another mechanic's card");
 });
 
+// CHANGED ON PURPOSE, round 6 (item 11): the low-stock rule is Store's now (test_v2_store.js breaks it there); this
+// breaks Today's half, counting low parts its own way instead of with Store's.
 mutant('the low-stock rule counting a part that was never stocked', swap(
-  '    if (!isNum(lvl) || lvl <= 0) return false;', '    if (!isNum(lvl)) return false;'), (l) => {
+  '    var out = St.low(parts);', '    var out = parts.filter(function (p) { return p && Number(p.qty) <= Number(p.reorderLevel); });'), (l) => {
   const parts = [];
   for (let i = 0; i < 2384; i++) parts.push({ id: 'p' + i, name: 'PART ' + i, qty: 0, reorderLevel: 0 });
   const html = l.Today.render(frame('store', { cache: { parts: parts } }));
@@ -1157,10 +1202,11 @@ mutant('the low-stock rule counting a part that was never stocked', swap(
   assert(tile.indexOf('2,384') < 0, '2,384 low parts: every never-stocked part counted');
 });
 
+// CHANGED ON PURPOSE, round 6 (item 11): "See all" carries the list it counted now; the break is the same.
 mutant("tonight's count counting departures instead of outstanding checks", swap(
-  "             seeAll: { screen: 'gate', n: waiting.length } };",
-  "             seeAll: { screen: 'gate', n: running.length } };"), (l) => {
-  const buses = [], night = { id: NIGHT, buses: {} }, gates = [];
+  "             seeAll: { screen: 'gate', n: waiting.length, params: { list: 'out' } } };",
+  "             seeAll: { screen: 'gate', n: running.length, params: { list: 'out' } } };"), (l) => {
+  const buses = [], night = { id: NIGHT, date: NIGHT_DAY, buses: {} }, gates = [];
   for (let i = 0; i < 24; i++) {
     buses.push({ id: 'n' + i, regNo: 'Bus ' + (100 + i) });
     night.buses['n' + i] = { running: true };
@@ -1173,9 +1219,11 @@ mutant("tonight's count counting departures instead of outstanding checks", swap
   assert(card.indexOf('See all (24)') < 0, 'it counted every departure: that number never falls');
 });
 
+// CHANGED ON PURPOSE, round 6 (item 11): the count over tonight's buses is the Duty board's now (Duty.tonight, which
+// test_v2_duty.js breaks); this breaks Today's half of it, the dash before tonight is picked.
 mutant('the seat count taken over the whole yard instead of tonight', swap(
-  '    var running = tonight(q), crew = q.rows.drivers;\n    if (running === null || !crew) return null;',
-  '    var crew = q.rows.drivers, running = (q.rows.buses || []).map(function (b) { return b.id; });\n    if (!crew) return null;'), (l) => {
+  '    if (!t || !t.picked) return null;',
+  '    if (!t) return null; if (!t.picked) return { empty: (q.rows.buses || []).length * 3, free: 0, per: [], picked: true };'), (l) => {
   const buses = [];
   for (let i = 0; i < 50; i++) buses.push({ id: 'n' + i, regNo: 'Bus ' + (100 + i) });
   const html = l.Today.render(frame('crewmanager', { cache: { buses: buses, nightlist: [] } }));
@@ -1244,12 +1292,12 @@ mutant('the per-signature memo removed, so every redraw re-costs the fleet', swa
   assert.strictEqual(calls, first, 'a redraw re-read the whole fleet');
 });
 
+// CHANGED ON PURPOSE, round 6 item 3: an unread store is now named under the figure rather than blanking it.
 mutant('an absent store turned into an empty one on the way into the cost basis', swap(
   "        per[COST_STORES[k]] = m === null ? undefined : (m[bus.id] || []);",
   "        per[COST_STORES[k]] = m === null ? [] : (m[bus.id] || []);"), (l) => {
-  const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(
-    l.Today.render(frame('owner', { cache: money30({ fuel: undefined }) })))[1];
-  assert(/data-state="unknown"/.test(tile), 'an unread store costed as zero');
+  const html = l.Today.render(frame('owner', { cache: money30({ fuel: undefined }) }));
+  assert(/Fuel &amp; AdBlue: not read on this device yet/.test(html), 'an unread store costed as zero');
 });
 
 mutant('a figure tile made pressable', swap(

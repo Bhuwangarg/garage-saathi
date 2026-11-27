@@ -66,8 +66,10 @@ function test(name, fn) {
  * THE SANDBOX
  * =================================================================================================== */
 
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): a bus's crew card reads its seats from the one seat rule
+ * (`seats.js`), so the sandbox loads it as index.html does. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js', 'odo.js',
-             'cost.js', 'caps.js', 'router.js', 'screens/buses.js'];
+             'cost.js', 'seats.js', 'caps.js', 'router.js', 'screens/buses.js'];
 
 const SCREEN = read(V2('screens', 'buses.js'));
 
@@ -349,14 +351,18 @@ test('A2 …and no reduce, no index-and-combine, no money accumulator', () => {
          'an accumulator over money is arithmetic by another name');
 });
 
-test('A3 the only two things it asks Cost for are forBus and reconciles', () => {
+/* CHANGED ON PURPOSE, round 6 item 3: the garage's settings (its labour rate) are found one way, Cost.garageOf, by
+ * Today, Money and Buses alike; Buses found them its own way before. And what a total left out is said in the cost
+ * module's words, Cost.leftWords, the same lines Today and Money say. Neither computes anything, so the one cost
+ * basis is still forBus and reconciles. */
+test('A3 the only things it asks Cost for are forBus, reconciles, garageOf and leftWords', () => {
   const used = [];
   const re = /\bC\.([A-Za-z]+)|\bCost\.([A-Za-z]+)/g;
   let m;
   while ((m = re.exec(CODE)) !== null) used.push(m[1] || m[2]);
-  const extra = used.filter((k) => ['forBus', 'reconciles'].indexOf(k) < 0);
+  const extra = used.filter((k) => ['forBus', 'reconciles', 'garageOf', 'leftWords'].indexOf(k) < 0);
   assert.deepStrictEqual(extra.sort().filter((v, i, a) => a.indexOf(v) === i), [],
-    'Buses reached past forBus/reconciles into Cost: ' + extra.join(', '));
+    'Buses reached past forBus/reconciles/garageOf/leftWords into Cost: ' + extra.join(', '));
 });
 
 test('A4 no per-km anything, in the source', () => {
@@ -542,26 +548,36 @@ test('A9 MUTANT must fail: the totals are computed before the search filter agai
  * B. THE TOTAL IS READ, NOT RECOMPUTED — and withheld when it cannot be trusted
  * =================================================================================================== */
 
+/* CHANGED ON PURPOSE, round 6 item 3: the stand-in Cost answers the way the real one does now. A part that could not
+ * be read (null) is not a term: the parts that could be read add up to the total, which says whether it is complete
+ * and names what it left out (`complete`, `left`). The real leftWords says it. */
 function withCost(result, reconciles) {
   const l = load({ cache: freshCache([seedBus(26)]) });
+  const real = l.win.Cost;
   l.win.Cost = {
     forBus: () => result,
     reconciles: reconciles === undefined
-      ? (r) => r && typeof r.total === 'number'
-        && r.parts.reduce((s, p) => s + (typeof p.value === 'number' ? p.value : NaN), 0) === r.total
+      ? (r) => r && typeof r.total === 'number' && r.parts.some((p) => typeof p.value === 'number')
+        && r.parts.reduce((s, p) => s + (p.value === null ? 0 : (typeof p.value === 'number' ? p.value : NaN)), 0) === r.total
       : reconciles,
+    leftWords: real && real.leftWords,
   };
   return l;
 }
+/* CHANGED ON PURPOSE, round 6 item 3 (the audit's E2): Cost's answer carries `complete` and `left` now (v2/cost.js),
+ * and a total that could not read everything is "incomplete", not withheld. This stand-in answers as the module does. */
 function costResult(total, values, why) {
   const ids = ['fuel', 'parts', 'labour', 'outside', 'trip', 'misc'];
   const labels = ['Fuel & AdBlue', 'Parts', 'Labour', 'Outside work', 'Trip cash', 'Misc'];
+  const missing = values.some((v) => v === null);
   return {
     busId: 'bus-RJ09PA6126', days: 30, from: T - 30 * DAY, to: T, total,
+    complete: why === undefined ? !missing && total !== null : why === null && total !== null,
     parts: ids.map((id, i) => ({ id, label: labels[i], value: values[i],
                                  n: values[i] === null ? 0 : (values[i] === 0 ? 0 : 3) })),
     unknown: ids.filter((id, i) => values[i] === null),
-    why: why === undefined ? (values.some((v) => v === null) ? 'unknown' : null) : why,
+    left: ids.filter((id, i) => values[i] === null).map((id) => ({ part: id, why: 'unread', store: null, n: 1 })),
+    why: why === undefined ? (missing ? (total === null ? 'unknown' : 'incomplete') : null) : why,
     notIn: ['bills', 'challans', 'shrinkage'],
   };
 }
@@ -590,14 +606,20 @@ test('B2 NO TOTAL IS DRAWN when the parts do not add up to it', () => {
   assert.strictEqual(count(card, /class="bs-part/g), 6, 'the parts went away with the total');
 });
 
-test('B3 a part that could not be read withholds the total and says so', () => {
-  const l = withCost(costResult(null, [1200, null, 300, 0, 0, 0]));
+/* CHANGED ON PURPOSE, round 6 item 3 (the audit's E2): a part that could not be read withheld the bus's whole total.
+ * The total is now what could be read, marked "Not complete"; the part that could not be read is still a dash in its
+ * own row, never 0, and says so. */
+test('B3 a part that could not be read: the total is what could be read, marked "Not complete", and the part says it could not be read', () => {
+  const l = withCost(costResult(1500, [1200, null, 300, 0, 0, 0]));
   const html = l.Buses.render(oneBus({ cache: freshCache([seedBus(26)]) }));
   const card = html.slice(html.indexOf('bs-c5'), html.indexOf('bs-c6'));
-  assert(/badge-warn/.test(card) && /Part of this is missing/.test(card),
-         'a total with an unknown part must say a part is missing');
   const hero = card.slice(card.indexOf('bs-total'), card.indexOf('bs-part'));
-  assert(/data-state="unknown"/.test(hero), 'a smaller number presented as complete is the failure');
+  assert(/₹1,500/.test(hero), 'what could be read is not the total: ' + hero);
+  assert(/badge-warn/.test(hero) && /Not complete/.test(hero), 'a total missing a part must say it is not complete');
+  const parts = card.slice(card.indexOf('bs-part'));
+  const row = parts.split('<div class="bs-part').filter((r) => /Parts/.test(r))[0];
+  assert(/data-state="unknown"/.test(row) && /Could not be read/.test(row) && !/₹0/.test(row),
+    'the part that could not be read is not a dash that says so: ' + row);
 });
 
 test('B4 all parts unknown is the dash, never ₹0', () => {
@@ -625,7 +647,8 @@ test('B6 a part that was read and found nothing is a real 0 with its own words',
   const html = l.Buses.render(oneBus({ cache: freshCache([seedBus(26)]) }));
   const card = html.slice(html.indexOf('bs-c5'), html.indexOf('bs-c6'));
   assert(/No trips recorded/.test(card), 'a zero trip-cash part must say so in its own words');
-  assert(!/Part of this is missing/.test(card), 'a real zero is not a missing part');
+  // CHANGED ON PURPOSE, round 6 item 3: the mark for a total missing something is "Not complete" now.
+  assert(!/Not complete/.test(card), 'a real zero is not a missing part');
 });
 
 test('B7 the window and what is NOT in the total are both stated', () => {
@@ -646,17 +669,20 @@ test('B8 the real Cost tells a read-and-found-nothing zero from a store nobody r
   assert(/₹0/.test(zeroCard), 'six parts read and found empty is a real zero');
   assert(/No fills recorded/.test(zeroCard) && /No trips recorded/.test(zeroCard),
          'a zero part has to say what it looked at');
-  assert(!/Part of this is missing/.test(zeroCard), 'a real zero is not a missing part');
+  // CHANGED ON PURPOSE, round 6 item 3: the mark for a total missing something is "Not complete" now.
+  assert(!/Not complete/.test(zeroCard), 'a real zero is not a missing part');
 
-  // One store ABSENT is "nobody has looked", and then the total is withheld —
-  // which is the half that keeps unknown from reading as zero.
+  /* One store ABSENT is "nobody has looked". CHANGED ON PURPOSE, round 6 item 3: it no longer withholds the total;
+   * the total is what could be read, marked "Not complete", and the part that reads the store is a dash that says it
+   * could not be read — the half that keeps unknown from reading as zero. */
   const short = freshCache([seedBus(26)]);
   delete short.trips;
   const held = load({ cache: short }).Buses.render(oneBus({ cache: short }));
   const heldCard = held.slice(held.indexOf('bs-c5'), held.indexOf('bs-c6'));
   const hero = heldCard.slice(heldCard.indexOf('bs-total'), heldCard.indexOf('bs-part'));
-  assert(/data-state="unknown"/.test(hero), 'a store nobody read must withhold the total');
-  assert(/Part of this is missing/.test(heldCard), 'and say which part is missing');
+  assert(/Not complete/.test(hero), 'a store nobody read must mark the total not complete');
+  const trip = heldCard.split('<div class="bs-part').filter((r) => /Trip cash/.test(r))[0];
+  assert(/data-state="unknown"/.test(trip) && /Could not be read/.test(trip), 'and say which part could not be read: ' + trip);
 });
 
 /* ===================================================================================================

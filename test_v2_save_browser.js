@@ -264,6 +264,12 @@ check('a note that is no longer true goes when its opposite is said: "Card close
   if (!(await t.eval(UP_NOT_CLOSED))) throw K.unmeasurable('"Not closed yet" had gone by itself (its 7 s) before Close could be pressed: nothing left to measure');
   n0 = (await t.notes()).length;
   await t.press('.jc-actions [data-act="jobClose"]', 'Close this card');
+  /* CHANGED ON PURPOSE, round 6 item 3: Close on a card done in the garage asks for the labour hours first, and the
+   * card closes when the hours sheet's own Close is pressed. "Not closed yet" must still be up when that press closes
+   * the card, or there is nothing to measure. */
+  await t.waitFor('!!document.querySelector(\'dialog.ov-sheet[open] [data-act="jobCloseHours"]\')', 6000, 'the labour hours sheet');
+  if (!(await t.eval(UP_NOT_CLOSED))) throw K.unmeasurable('"Not closed yet" had gone by itself (its 7 s) before the hours sheet\'s Close could be pressed: nothing left to measure');
+  await t.press('dialog.ov-sheet[open] [data-act="jobCloseHours"]', 'Close this card, with its hours');
   const end = Date.now() + 8000;
   let up = null;
   while (up === null) {

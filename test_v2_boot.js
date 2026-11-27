@@ -68,6 +68,9 @@ const ORDER = [
    * or a boolean comes out. The away days, the close gate, the pass number and
    * the 14-day threshold, each one expression in one place (slice OR1). */
   'fmt.js', 'odo.js', 'cost.js', 'outside.js',
+  /* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): seats.js, pure like the four above it, is who sits on
+   * which seat, read in one place by every screen that names a driver; the screens call it, so it comes before them. */
+  'seats.js',
   'caps.js', 'router.js',
   /* CHANGED ON PURPOSE, round 5 (27 Nov 2026): the trail -- Back, reload and scroll on the tab's own history
    * (audit D7; docs/v2/plan/round5-back-and-sheets-ui.md). It listens to the router, so it comes after it, and the

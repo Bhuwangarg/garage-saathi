@@ -236,6 +236,12 @@ test('1e the close is said once, with what is still true', async () => {
   btn.closest = (s) => (s === '[data-act]' ? btn : null);
   await l.fire('click', { target: btn, preventDefault() {} });
   await new Promise((r) => setTimeout(r, 5));
+  /* CHANGED ON PURPOSE, round 6 item 3 (27 Nov 2026): Close on a card done in the garage asks for the labour hours
+   * first, as the old app does (docs/v2/plan/round6-close-labour-hours.md), so the card closes, and the close is said,
+   * when the sheet's own Close is pressed. */
+  hoursNode(l, '2');
+  await l.fire('click', { target: pressAct('jobCloseHours'), preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(l.db.row('jobcards', 'j1').status, 'done', 'the card did not close');
   assert.deepStrictEqual(l.toasts.map((t) => t.text), ['Card closed. Waiting for sign-off.'], 'the close said: ' + JSON.stringify(l.toasts));
 });
@@ -316,6 +322,21 @@ test('G4 on the service sheet, an after photo taken while the sheet draws its ph
   await t.photo(l);
   assert.strictEqual(B._service().after, smallOf('data:image/png;base64,afterLost'), 'the after photo that came back to a button no longer on the page: ' + JSON.stringify(B._service().after));
 });
+function pressAct(act, attrs) {
+  const b = el('button', Object.assign({ 'data-act': act }, attrs || {}));
+  b.closest = (s) => (s === '[data-act]' ? b : null);
+  return b;
+}
+// The hours sheet as the page holds it once drawn: its box, its words and its minus button, found by the selectors
+// jobcard.js asks for.
+function hoursNode(l, value, cardId) {
+  const box = el('input', { 'data-field': 'labourHours' }); box.value = String(value);
+  const out = el('output'), less = el('button', { 'data-act': 'jobHoursLess' });
+  const node = el('div', { 'data-sheet': 'closehours', 'data-card': cardId || 'j1' });
+  node.find = (q) => (q === '[data-field="labourHours"]' ? box : q === '.jc-hours' ? out : q === '[data-act="jobHoursLess"]' ? less : null);
+  l.sel['[data-sheet="closehours"]'] = node;
+  return { node, box, out, less };
+}
 
 /* ======================================================================== 2. MORE THAN ONE MECHANIC */
 
@@ -1105,6 +1126,11 @@ test('K3 whoever closed a card on this device is not offered Sign off, nor is an
   const btn = el('button', { 'data-act': 'jobClose' });
   btn.closest = (q) => (q === '[data-act]' ? btn : null);
   await l.fire('click', { target: btn, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 5));
+  /* CHANGED ON PURPOSE, round 6 item 3: Close on a card done in the garage asks for the labour hours first, so the
+   * card closes when the hours sheet's own Close is pressed (as 1e). */
+  hoursNode(l, '2');
+  await l.fire('click', { target: pressAct('jobCloseHours'), preventDefault() {} });
   await new Promise((r) => setTimeout(r, 5));
   const J = l.win.Jobcard, row = l.db.row('jobcards', 'j1');
   assert(row.status === 'done' && row._closedHere === 'u-sup', 'the close is not marked as made here: ' + JSON.stringify([row.status, row._closedHere]));

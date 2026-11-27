@@ -1405,9 +1405,13 @@ test('13.1 every id this file registers has a Hindi KEY (empty = pending) and no
   /* CHANGED ON PURPOSE again, round 5 (27 Nov 2026), for the same reason and the same way: the words of the fills
    * search and of the Pieces search with its "Show more" (order item 1) ship with their Hindi, named here; every other
    * id must still be pending. */
+  /* CHANGED ON PURPOSE again, round 6 (27 Nov 2026), the same way: the fuel form's panel (item 6) is the old app's,
+   * and its words ship with the old app's own Hindi (app.js:75-78, i18n-hi.js:67-70), named here. */
   const ROUND3 = ['ftNewTyre', 'ftNewBattery', 'ftNewSerial', 'ftNewCost', 'ftNewWarranty', 'ftNeedSerial',
                   'ftSerialTwiceTyre', 'ftSerialTwiceBattery', 'ftRecTyre', 'ftRecBattery', 'ftRecFitted',
-                  'ftFillSearch', 'ftFillNoMatch', 'ftPieceSearch', 'ftPieceNoMatch', 'ftPiecesMore'];
+                  'ftFillSearch', 'ftFillNoMatch', 'ftPieceSearch', 'ftPieceNoMatch', 'ftPiecesMore',
+                  'ftPanelLast', 'ftPanelSince', 'ftPanelTank', 'ftPanelUsual', 'ftPanelTypeOdo', 'ftPanelTypeLitres',
+                  'ftPanelBack', 'ftPanelFirst'];
   const noHi = table.split('\n').filter((l) => /^\s+ft[A-Za-z]+:/.test(l) && !/hi: ''/.test(l)
     && ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) < 0);
   assert.deepStrictEqual(noHi, [], 'a word with a Hindi value written by a builder, or no Hindi key');

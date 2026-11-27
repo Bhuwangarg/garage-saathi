@@ -215,8 +215,11 @@ function el(tag) {
   return e;
 }
 
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): the seat kind lists the Duty board's own buses
+ * (Duty.tonight over the one seat rule, `seats.js`), so the sandbox loads both as index.html does. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/nav.js', 'fmt.js',
-             'caps.js', 'router.js', 'night.js', 'cache.js', 'shell.js', 'screens/attention.js'];
+             'caps.js', 'router.js', 'night.js', 'seats.js', 'cache.js', 'shell.js', 'screens/attention.js',
+             'screens/duty.js'];
 
 /* The fake database. `Cache.load` is the ONLY path to a store read in this app,
  * and the real v2/cache.js is loaded above it, so `Cache.reads()` below is the
@@ -428,7 +431,9 @@ test('there are nine row kinds over TEN capability paths, and kind 3\'s two halv
   const l = load({ role: 'owner' });
   const K = l.win.Attention.KINDS;
   // Eleven since outside repair (OR4) added `outsideUnit` on outsideJob; the ten the spec counts are unchanged.
-  assert.strictEqual(K.length, 11, 'the spec counts ten paths, not nine, plus outsideUnit: a bus paper is fleet and a crew document is manageDrivers');
+  /* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11: "Attention says Money 0 while Money lists 32 supplier bills
+   * over 30 days old"): twelve, with `oldBill` on Money's own capability, `money`, in the Money band. */
+  assert.strictEqual(K.length, 12, 'the spec counts ten paths, not nine, plus outsideUnit and oldBill: a bus paper is fleet and a crew document is manageDrivers');
   const marks = K.map((k) => k.mark).filter((m, i, a) => a.indexOf(m) === i);
   assert.strictEqual(marks.length, 9, 'ten paths over nine marks: exactly one mark is shared');
   const bus = K.filter((k) => k.key === 'busPaper')[0];
@@ -500,10 +505,11 @@ test('Attention.stores(me) is the union over HELD kinds only, so an unheld kind\
   assert.deepEqual(St(null), [], 'a signed-out device asks for a store');
   // Owner and supervisor hold all ten, which §3.7 says makes the "no row kinds"
   // state unreachable for the two roles who have this screen.
+  // CHANGED ON PURPOSE, round 6 (item 11): and `oldBill`, on `money`, which both hold: so `purchases` too.
   for (const role of ['owner', 'supervisor']) {
     assert.deepEqual(St(me(role)), ['audits', 'breakdowns', 'buses', 'challans', 'driverreports',
                                     'drivers', 'dutylog', 'gatechecks', 'gatepasses', 'jobcards', 'ledger',
-                                    'nightlist', 'parts', 'stockmoves', 'users']);
+                                    'nightlist', 'parts', 'purchases', 'stockmoves', 'users']);
   }
 });
 
@@ -804,6 +810,7 @@ test('four bands in §3.3\'s order, each kind in the band the spec gives it', ()
   assert.deepEqual(band, {
     gateDecide: 1, unsafe: 1,                        // somebody standing still or unsafe
     stock: 2, pilferage: 2, challan: 2,              // money is leaving
+    oldBill: 2,                                      // CHANGED ON PURPOSE, round 6 (item 11): a bill owed, in rupees
     busPaper: 3, crewPaper: 3, outsideUnit: 3,       // a clock ending in a fine or a stopped bus
     verifyJob: 4, breakdown: 4, seat: 4,             // work waiting on a person
   });
@@ -924,8 +931,14 @@ test('kind 9 counts only buses picked to run tonight, so the count can reach zer
   // running:false, which is a decision and not a gap.
   assert.deepEqual(seats.map((r) => r.id).sort(), ['seat:b1', 'seat:b2']);
   assert(/no conductor/.test(seats[0].t), 'the row does not name the empty seat: ' + seats[0].t);
-  // Fill both conductor seats and the count reaches zero.
+  /* Fill both conductor seats and the count reaches zero. CHANGED ON PURPOSE, round 6 (item 11; the audit's D11):
+   * a seat is the crew record's (the one seat rule, v2/seats.js, as the Duty board and the old app read it), so the
+   * two conductors are put on their buses as the app puts them: the record and its duty-log row. */
   const data = seed();
+  data.drivers = data.drivers.concat([
+    { id: 'd3', name: 'Mohan', crewRole: 'conductor', status: 'active', busId: 'b1' },
+    { id: 'd4', name: 'Kiran', crewRole: 'conductor', status: 'active', busId: 'b2' },
+  ]);
   data.dutylog = data.dutylog.concat([
     { id: 'dl3', crewId: 'd3', role: 'conductor', busId: 'b1', at: NOW - 1 * DAY },
     { id: 'dl4', crewId: 'd4', role: 'conductor', busId: 'b2', at: NOW - 1 * DAY },
@@ -937,15 +950,22 @@ test('kind 9 counts only buses picked to run tonight, so the count can reach zer
   assert.deepEqual(l.win.Attention.index(none, me('owner'), NOW).rows.filter((r) => r.kind === 'seat'), []);
 });
 
-test('the seat comes from the newest dutylog row, not from the crew record\'s own busId', () => {
+/* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): the seat came from the newest duty-log row, and this
+ * kind could name a different crew from the Duty board, the Gate round and Today. It lists the board's own buses now
+ * (Duty.tonight over the one seat rule): the seat is the crew record's, as the old app and the server's gate check read
+ * it, and the duty log is its history. A driver moved off a bus is moved by the record; a log row alone moves nobody. */
+test('the seat is the crew record\'s, as the Duty board reads it: a driver moved off by the record leaves no crew; a log row alone moves nobody', () => {
   const l = load({ role: 'owner' });
-  const data = seed();
-  // d1's record still says b1; the log says they moved off it yesterday.
-  data.dutylog = data.dutylog.concat([{ id: 'dl9', crewId: 'd1', role: 'driver', busId: null, at: NOW - 1 * HOUR }]);
-  const seats = l.win.Attention.index(data, me('owner'), NOW).rows.filter((r) => r.kind === 'seat');
-  const b1 = seats.filter((r) => r.id === 'seat:b1')[0];
+  const moved = seed();
+  moved.drivers = moved.drivers.map((d) => (d.id === 'd1' ? Object.assign({}, d, { busId: null }) : d));
+  moved.dutylog = moved.dutylog.concat([{ id: 'dl9', crewId: 'd1', role: 'driver', busId: null, at: NOW - 1 * HOUR }]);
+  const b1 = l.win.Attention.index(moved, me('owner'), NOW).rows.filter((r) => r.kind === 'seat' && r.id === 'seat:b1')[0];
   assert(b1, 'b1 lost its row even though it now has no crew at all');
-  assert(/no crew/.test(b1.t), 'the board read `buses` instead of the newest log row: ' + b1.t);
+  assert(/no crew/.test(b1.t), 'a driver moved off by the record still sits on b1: ' + b1.t);
+  const logOnly = seed();
+  logOnly.dutylog = logOnly.dutylog.concat([{ id: 'dl9', crewId: 'd1', role: 'driver', busId: null, at: NOW - 1 * HOUR }]);
+  const still = l.win.Attention.index(logOnly, me('owner'), NOW).rows.filter((r) => r.kind === 'seat' && r.id === 'seat:b1')[0];
+  assert(still && /no conductor/.test(still.t), 'a log row alone moved the driver: ' + (still && still.t));
 });
 
 /* kind 5's count reaches zero because an explanation clears it: the server

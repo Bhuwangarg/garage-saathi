@@ -1137,8 +1137,11 @@ test('"Delete this card" is the owner\'s alone and is behind a confirmation nami
   const b = /<button[^>]*data-act="jobDelete"[^>]*class="[^"]*"|<button[^>]*class="[^"]*"[^>]*data-act="jobDelete"/.exec(html);
   assert(b && /btn-danger/.test(b[0]), 'the delete is not drawn as the destructive thing it is');
   const src = stripComments(read(V2('screens', 'jobcard.js')));
-  assert(/Delete this job card\? The parts already issued stay on the ledger\./.test(src),
-    'the confirmation does not say what survives the delete');
+  /* CHANGED ON PURPOSE, round 6 (item 10; REPORT.md E13): the confirmation said "The parts already issued stay on the
+   * ledger", which was the fault -- the store stayed short. A delete now puts the parts back, as the old app does, and
+   * its sheet says so, in the old app's words (app.js:196-202). */
+  assert(/\{n\} parts go back into the store/.test(src) && /The card disappears from every phone\. This cannot be undone\./.test(src),
+    'the delete sheet does not say what the delete does');
 });
 
 /* =====================================================================================================
