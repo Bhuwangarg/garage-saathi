@@ -664,8 +664,12 @@ const DB = {
   /* touched() for a whole page's pending keys, in two reads instead of two per
    * record. PullApply.decidePage is pure and this is not, so the fields have to be
    * handed to it as data -- which is only affordable if the IO is once per store,
-   * the same reason bulkRawGet exists. Returns { id: [field names] }. */
-  async touchedMany(store, ids) {
+   * the same reason bulkRawGet exists. Returns { id: [field names] }.
+   * `bases`, when given, is filled with { id: { field: value } }: what those fields
+   * held when this device started its change, from the same read. The pull needs it
+   * to tell a field the other device changed from one it carried forward untouched
+   * (round 3, returned a fourth time). */
+  async touchedMany(store, ids, bases) {
     const fields = R_FIELDS[store];
     const out = {};
     const live = (ids || []).filter((id) => id != null);
@@ -677,6 +681,7 @@ const DB = {
       const row = rows[id];
       if (!snap || snap.unbounded || !snap.base || !row) continue;   // cannot say: see touched()
       out[id] = fields.filter((f) => !_sameVal(snap.base[f], row[f]));
+      if (bases) bases[id] = snap.base;
     }
     return out;
   },

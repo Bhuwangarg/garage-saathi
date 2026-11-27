@@ -35,6 +35,10 @@
    *                 callback because DB.touched() is async and this function is not:
    *                 the whole reason the module exists is that the decision is pure
    *                 and the IO happens once per store, not once per record.
+   * opts.bases:     { "store|id": { field: value } }, the value each of those fields had
+   *                 when this device started its change (DB.touchedMany's base), read
+   *                 in the same bulk read. Without it a field collides whenever the
+   *                 server's copy is not ours, as before.
    *
    * Returns { winners, merges, conflicts }:
    *   winners   - records to write, in page order. A record whose key is still in
@@ -69,6 +73,7 @@
     const now = typeof o.now === 'number' ? o.now : Date.now();
     const inOutbox = typeof o.inOutbox === 'function' ? o.inOutbox : function () { return false; };
     const touched = o.touched || {};
+    const bases = o.bases || {};
     const ls = locals || {};
     const winners = [];
     const merges = [];
@@ -90,7 +95,7 @@
       const remoteTs = (r.data && r.data.updatedAt) || 0;
 
       if (!local || unredact || remoteTs > localAt) {
-        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts) : r);
+        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key]) : r);
       }
     }
     return { winners: winners, merges: merges, conflicts: conflicts };
@@ -106,7 +111,7 @@
    * **R** fields are ever recorded, because every F store is merged on the server
    * and never reaches a collision at all.
    */
-  function keepPending(r, local, unredact, fields, merges, conflicts) {
+  function keepPending(r, local, unredact, fields, merges, conflicts, base) {
     /* Nothing of ours to name: either the store has no R fields at all -- the
      * ordinary case -- or the base was never recorded or was too large to hold.
      * Both are the same answer here, and it is the same answer sync.js gives on a
@@ -137,14 +142,20 @@
     const data = {};
     for (const k in r.data) if (Object.prototype.hasOwnProperty.call(r.data, k)) data[k] = r.data[k];
     const collided = [];
+    const known = !!base && typeof base === 'object';
     for (let i = 0; i < names.length; i++) {
       const f = names[i];
-      /* The server's copy of a field we changed is not our value. Whether the other
-       * device set it or simply carried the old one forward, the effect is the same:
-       * there is one value and two authors, and §4.4 gives no domain rule that
-       * decides an R field. That is the residual the contract says must be surfaced
-       * rather than resolved. */
-      if (!sameVal(local[f], r.data[f])) collided.push(f);
+      /* A field we changed collides only when the server's copy of it is neither our
+       * value nor the value we started from: then the other device set it to something
+       * else, there is one field and two authors, and §4.4 gives no domain rule that
+       * decides an R field -- the residual the contract says must be surfaced rather
+       * than resolved. When the server's copy is still the value we started from, the
+       * other device carried it forward untouched: our change simply has not reached
+       * the server yet, which is what a close held while its photos wait looks like
+       * (round 3, returned a fourth time: "stale-conflict (status)" was said for a card
+       * whose close had not been sent, when the owner asked for a part on it). Our value
+       * is put back on top either way. Without a base, as before: not ours collides. */
+      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);
       if (local[f] === undefined) delete data[f];
       else data[f] = local[f];
     }

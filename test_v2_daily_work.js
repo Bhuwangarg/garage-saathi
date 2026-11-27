@@ -670,7 +670,7 @@ function syncPage(o) {
     setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; }, clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
     setInterval: (fn, ms) => { const id = setInterval(fn, ms); timers.add(id); return id; }, clearInterval: (id) => { timers.delete(id); clearInterval(id); },
     location: { hostname: 'localhost', protocol: 'http:', origin: 'http://localhost' }, AbortController: undefined,
-    PullApply: require('./v2/pullapply.js'),
+    PullApply: PATCH['pullapply.js'] ? pullApplyOf(PATCH['pullapply.js']) : require('./v2/pullapply.js'),
     V2: o.v2 || undefined,
     async fetch(url, opts) {
       const u = String(url);
@@ -716,6 +716,8 @@ function syncPage(o) {
   return { server, store, idb, DB: vm.runInContext('DB', ctx), Sync: vm.runInContext('Sync', ctx), stop: () => timers.forEach((id) => { clearTimeout(id); clearInterval(id); }) };
 }
 const SIGNED_IN = () => ({ v2Token: 'u-sup.' + (Math.floor(Date.now() / 1000) + 3600) + '.sig', v2SyncActor: 'u-sup' });
+// A changed copy of v2/pullapply.js, for its breaks (round 3, returned a fourth time).
+function pullApplyOf(src) { const box = { module: { exports: {} } }; vm.runInNewContext(src, box, { filename: 'v2/pullapply.js' }); return box.module.exports; }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function syncing() {
   const h = syncPage({ store: SIGNED_IN() });
@@ -1439,6 +1441,106 @@ test('K12 a photo the server will never take counts for nothing at Close (small 
   assert.strictEqual(J.gateReady(c, []), false, 'a card whose second before photo was refused is ready to close');
 });
 
+/* ROUND 3, RETURNED A FOURTH TIME (evidence/round3-check/RETURN-ORDER-4.md, point 1). A close waits for its photos and
+ * is not pushed; meanwhile another device changes the card. The pull meets a card this phone still owes, and its
+ * `status` was called collided because the server's copy was not this phone's value -- though the other device only
+ * carried the old value forward. The closer was told "The server did not take a change: stale-conflict (status)" about
+ * a change nobody had refused. These start the sync with the page's own listener for what it says. */
+async function syncingSaid() {
+  const h = syncPage({ store: SIGNED_IN() });
+  if (typeof h.Sync.settleOwn === 'function') await h.Sync.settleOwn();
+  h.said = [];
+  h.Sync.start({ onRefused: (n, list) => { (list || []).forEach((x) => h.said.push(String(x))); } });
+  await sleep(60);
+  return h;
+}
+const PHOTO_C = 'data:image/png;base64,Q0NDQ0NDQ0ND', PHOTO_D = 'data:image/png;base64,RERERERERERE';
+// A card sent open, then two before and two after photos taken on a weak signal (every upload dropped), then Close.
+async function heldClose(h) {
+  h.server.keep = new Map();
+  await h.DB.put('jobcards', card({ beforePhotos: [], afterPhotos: [] }));
+  await ticks(h, 3);
+  h.server.uploadDrops = 1000;
+  const PH = [['beforePhotos', PHOTO_A], ['beforePhotos', PHOTO_B], ['afterPhotos', PHOTO_C], ['afterPhotos', PHOTO_D]];
+  await h.DB.patch('jobcards', 'j1', (c) => {
+    c.beforePhotos = [PHOTO_A, PHOTO_B]; c.afterPhotos = [PHOTO_C, PHOTO_D];
+    PH.forEach(([f, p]) => taken(h, c, f, p));
+  });
+  PH.forEach(([f, p]) => h.Sync.queuePhoto('jobcards', 'j1', f, p));
+  await ticks(h, 3);
+  await h.DB.patch('jobcards', 'j1', (c) => { c.status = 'done'; c.closedAt = Date.now(); c._closedHere = 'u-sup'; });
+  await ticks(h, 6);
+}
+// Another device's change to the card, as the server then holds it, given once by the next pull.
+function otherDevice(h, change) {
+  const theirs = Object.assign(clone(h.server.keep.get('jobcards|j1')), change, { updatedAt: Date.now() + 5000 });
+  h.server.keep.set('jobcards|j1', clone(theirs));
+  let given = false;
+  h.server.pull = () => {
+    if (given) return { records: [], maxRev: 9, more: false, tableMax: 9 };
+    given = true;
+    return { records: [{ store: 'jobcards', id: 'j1', rev: 9, data: clone(theirs) }], maxRev: 9, more: false, tableMax: 9 };
+  };
+  return () => given;
+}
+const OWNER_ASKS = { partRequests: [{ id: 'pr-o1', partId: 'p3', partName: 'Brake pad 0010', qty: 1, status: 'requested', by: 'u-owner', at: NOW }] };
+const notTaken = (h) => h.said.filter((x) => /stale-conflict|status/.test(x));
+
+test('K16 a close held while its photos wait, and another phone asks for a part on the card: nothing is said about a change the server did not take, nothing is set aside, the marks stay, and the server ends with both changes', async () => {
+  const h = await syncingSaid();
+  await heldClose(h);
+  const held = pushedDone(h, 'j1').length;
+  const given = otherDevice(h, OWNER_ASKS);
+  await ticks(h, 4);
+  const here = await h.DB.get('jobcards', 'j1');
+  const saidThen = notTaken(h), setAside = h.Sync.refused().filter((r) => r.id === 'j1');
+  h.server.uploadDrops = 0;
+  await ticks(h, 12);
+  const srv = h.server.keep.get('jobcards|j1');
+  h.stop();
+  assert.strictEqual(held, 0, 'the close went to the server while its photos waited: this check did not make what it names');
+  assert(given() && (here.partRequests || []).some((x) => x.id === 'pr-o1'), 'the other phone\'s request never landed here: the check did not run what it names');
+  assert.deepStrictEqual(saidThen, [], 'the closer was told of a change the server did not take: ' + JSON.stringify(saidThen));
+  assert.strictEqual(setAside.length, 0, 'the card was set aside: ' + JSON.stringify(setAside));
+  assert(here.status === 'done' && here._closedHere === 'u-sup', 'the pull undid the close or its mark here: ' + JSON.stringify([here.status, here._closedHere]));
+  assert(here._unsent && (here._unsent.beforePhotos || []).length === 2 && (here._unsent.afterPhotos || []).length === 2, 'the pull took this phone\'s photo marks off the card: ' + JSON.stringify(here._unsent));
+  assert(srv && srv.status === 'done', 'the card is not closed on the server once its photos had gone: ' + (srv && srv.status));
+  assert(srv.beforePhotos.length === 2 && srv.afterPhotos.length === 2 && srv.beforePhotos.concat(srv.afterPhotos).every((u) => /^\/uploads\//.test(u)), 'the server holds ' + shown(srv.beforePhotos) + ' ' + shown(srv.afterPhotos));
+  assert((srv.partRequests || []).some((x) => x.id === 'pr-o1'), 'the other phone\'s request is not on the server at the end');
+  assert.strictEqual(marked(h, 'j1').length, 0, 'a send carried this device\'s own marks');
+});
+
+test('K17 a true collision is still said: another phone started the card while this phone\'s close waits for its photos', async () => {
+  const h = await syncingSaid();
+  await heldClose(h);
+  const given = otherDevice(h, { status: 'in-progress', startAt: Date.now() });
+  await ticks(h, 4);
+  const said = notTaken(h);
+  h.stop();
+  assert(given(), 'the other phone\'s change never came: the check did not run what it names');
+  assert(said.some((x) => /stale-conflict/.test(x) && /status/.test(x)), 'two phones set the card\'s status to different things and nothing was said: ' + JSON.stringify(h.said));
+});
+
+test('K18 a pull whose batch write fails and is redone one record at a time keeps this phone\'s marks on a card it still owes, and says nothing false (the audit\'s d06)', async () => {
+  const h = await syncingSaid();
+  await heldClose(h);
+  /* One row of the page could not be stored, so the batch aborts and the store is redone a record at a time
+   * (applyEachInTurn): the path where this device's own change is put back on the server's copy one record at a time,
+   * with the fields it changed and their base read as for the batch. */
+  const bulk = h.DB.bulkPutRaw;
+  let aborted = 0;
+  h.DB.bulkPutRaw = async function () { if (!aborted++) throw new Error('one row in this batch could not be stored'); return bulk.apply(this, arguments); };
+  const given = otherDevice(h, OWNER_ASKS);
+  await ticks(h, 4);
+  const here = await h.DB.get('jobcards', 'j1');
+  h.stop();
+  assert(aborted >= 1, 'no batch was aborted: the check did not run the path it names');
+  assert(given() && (here.partRequests || []).some((x) => x.id === 'pr-o1'), 'the other phone\'s request never landed here: the check did not run what it names');
+  assert(here.status === 'done' && here._closedHere === 'u-sup', 'a pull redone one record at a time took the close or its mark off: ' + JSON.stringify([here.status, here._closedHere]));
+  assert(here._unsent && (here._unsent.beforePhotos || []).length === 2 && (here._unsent.afterPhotos || []).length === 2, 'a pull redone one record at a time took this phone\'s photo marks off: ' + JSON.stringify(here._unsent));
+  assert.deepStrictEqual(notTaken(h), [], 'the closer was told of a change the server did not take: ' + JSON.stringify(notTaken(h)));
+});
+
 test('T7 a file that is not a picture, read through shrinkDataUrl, is answered with nothing in well under a second (not when the 20 s run out)', async () => {
   const P = photosOnly({ realTimers: true });
   const t0 = Date.now();
@@ -1679,6 +1781,13 @@ const MUTANTS = [
   ['sync.js', 'the hold keeps back every closed card, a photo waiting or not', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (closesHere(rec)) continue;\n', /^K15 /],
   ['sync.js', 'a refusal that speaks of photos is let go unsaid', "        if (!settled(key)) continue;\n        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };", "        if (!settled(key) || /photos/.test(r.reason || '')) continue;\n        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };", /^K15 /],
   ['sync.js', 'an open card is held back too while its photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (!photosGo && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', /^K2 /],
+  // Round 3, returned a fourth time: the held close and another phone's change.
+  ['pullapply.js', 'a field the other phone carried forward untouched collides again', "      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);", "      if (!sameVal(local[f], r.data[f])) collided.push(f);", /^K1[68] /],
+  ['pullapply.js', 'a field the other phone set to something else is let go unsaid', "      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);", "      if (false) collided.push(f);", /^K17 /],
+  ['sync.js', 'the base is not handed to the pull\'s decision', 'touched: touched, bases: bases });', 'touched: touched });', /^K16 /],
+  ['db.js', 'the base is not read with the fields', '      if (bases) bases[id] = snap.base;\n', '', /^K16 /],
+  ['sync.js', 'a pull that reads the page at once loses this phone\'s marks', "      d.winners = d.winners.map((r) => withMarks(r, locals[r.store + '|' + r.id]));", '      d.winners = d.winners.map((r) => r);', /^K16 /],
+  ['sync.js', 'a pull redone one record at a time loses this phone\'s marks (the audit\'s d06)', '      d.winners[0] = withMarks(d.winners[0], local);', '      d.winners[0] = d.winners[0];', /^K18 /],
   ['sync.js', 'a picture this page has sent is uploaded again', '      let url = hostedFor().get(dataUrl) || await uploadPhoto(dataUrl);', '      let url = await uploadPhoto(dataUrl);', /^K10/],
   ['jobcard.js', 'every photo held as bytes says "Sending" again', "      var mine = /^data:/i.test(u) && own(u);", "      var mine = /^data:/i.test(u);", /^K11/],
   ['jobcard.js', 'a refused photo counts at Close', "      if (S && typeof S.photoRefused === 'function' && S.photoRefused(k)) continue;\n", '', /^K12/],
@@ -1701,7 +1810,7 @@ async function runQueue(filter) {
 async function main() {
   await runQueue(null);
   for (const [file, what, from, to, which] of MUTANTS) {
-    const key = file === 'cache.js' || file === 'sync.js' || file === 'db.js' || file.indexOf('ui/') === 0 ? file : 'screens/' + file;
+    const key = file === 'cache.js' || file === 'sync.js' || file === 'db.js' || file === 'pullapply.js' || file.indexOf('ui/') === 0 ? file : 'screens/' + file;
     const real = read(V2(...key.split('/')));
     // A mutant is one replacement, or several made together (two lists of the same length).
     const froms = Array.isArray(from) ? from : [from], tos = Array.isArray(to) ? to : [to];

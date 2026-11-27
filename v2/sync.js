@@ -2438,7 +2438,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * wasteful -- it is the only way to learn WHICH row failed, and a record written
    * by another tab between the batch and this retry should win on its own merits
    * rather than be overwritten by a decision taken before it existed. */
-  async function applyEachInTurn(rows, touched, onStored, onFailed, onMerge, onConflict, dg) {
+  async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, dg) {
     const g0 = copyGen;
     for (const r of rows) {
       if (g0 !== copyGen) throw staleCopy();      // another person's copy was opened: not this one's to write
@@ -2449,7 +2449,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const d = PullApply.decidePage([r], one,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched || {} });
+        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched || {}, bases: bases || {} });
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
       if (!d.winners.length) continue;
@@ -2611,13 +2611,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
        * happens once per store, not once per record. Without this the re-apply is
        * inert. The code reads as though it works and every pending edit is still
        * overwritten, which is the failure mode this whole slice exists to end. */
-      let touched = {};
+      let touched = {}, bases = {};
       try {
         const pend = rows.filter((r) => outbox.has(r.store + '|' + r.id)).map((r) => r.id);
-        const got = (pend.length && DB.touchedMany) ? await DB.touchedMany(store, pend) : {};
+        const was = {};      // what those fields held when this device started its change (round 3, returned 4)
+        const got = (pend.length && DB.touchedMany) ? await DB.touchedMany(store, pend, was) : {};
         // Keyed by the outbox key, which is what decidePage looks up.
         for (const id of Object.keys(got)) touched[store + '|' + id] = got[id];
-      } catch (e) { touched = {}; }   // no base readable -> decidePage keeps the key and says nothing
+        for (const id of Object.keys(was)) bases[store + '|' + id] = was[id];
+      } catch (e) { touched = {}; bases = {}; }   // no base readable -> decidePage keeps the key and says nothing
       let locals = null;
       try {
         const got = await DB.bulkRawGet(store, rows.map((r) => r.id));
@@ -2629,10 +2631,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // so one unreadable store cannot cost the rest of the page.
         locals = null;
       }
-      if (!locals) { await applyEachInTurn(rows, touched, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
+      if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
 
       const d = PullApply.decidePage(rows, locals,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched });
+        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched, bases: bases });
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
@@ -2659,7 +2661,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const origin = {};
         for (const r of rows) origin[r.store + '|' + r.id] = r;
         const again = d.winners.map((w) => origin[w.store + '|' + w.id] || w);
-        await applyEachInTurn(again, touched, noteStored, noteFailure, noteMerge, noteConflict, dg);
+        await applyEachInTurn(again, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg);
       }
     }
     if (g0 !== copyGen) throw staleCopy();

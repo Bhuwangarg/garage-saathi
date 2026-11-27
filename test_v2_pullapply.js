@@ -302,5 +302,50 @@ check('…while the full drain has not reached them yet',
 check('…and the first pass is far smaller than the drain it got ahead of',
       firstPass.records.length < fullFirstPage.length);
 
+/* ---- round 3, returned a fourth time: a field carried forward is not a collision -------------------------------
+ * A close held on this phone while its photos wait is not pushed, so the next pull meets a card this phone still owes.
+ * The other phone only asked for a part: the server's `status` is still the value this phone started from. That is
+ * not a collision, and "stale-conflict (status)" was said for it. A field collides only when the server's copy is
+ * neither this phone's value nor the base this phone started from (opts.bases, DB.touchedMany's base). */
+function checkBases(P2, say) {
+  const ok = [];
+  const run = (serverStatus, opts) => {
+    const key = 'jobcards|j1';
+    const local = { id: 'j1', status: 'done', partRequests: [], updatedAt: NOW - 1000 };
+    const r = rec('jobcards', 'j1', NOW - 10, { status: serverStatus, partRequests: [{ id: 'pr-o1' }] });
+    return P2.decidePage([r], { [key]: local }, Object.assign({ now: NOW }, owed(key, { [key]: ['status'] }), opts || {}));
+  };
+  const B = { bases: { 'jobcards|j1': { status: 'open' } } };
+  const carried = run('open', B);
+  ok.push(['R4a the server carried the status forward (still the base): a merge, no collision, this phone\'s close put back on top',
+    carried.conflicts.length === 0 && carried.merges.indexOf('jobcards|j1') >= 0 && carried.winners[0].data.status === 'done'
+    && carried.winners[0].data.partRequests.length === 1]);
+  const other = run('in-progress', B);
+  ok.push(['R4b the other phone set the status to something else: still a collision, named, and this phone\'s value still on top',
+    other.conflicts.length === 1 && JSON.stringify(cf(other, 0).fields) === '["status"]' && other.winners[0].data.status === 'done']);
+  const same = run('done', B);
+  ok.push(['R4c the other phone set the same value: no collision', same.conflicts.length === 0]);
+  const blind = run('open', {});
+  ok.push(['R4d with no base handed in, as before: the server\'s copy not ours is a collision', blind.conflicts.length === 1]);
+  const absent = (function () {
+    const key = 'jobcards|j1';
+    const local = { id: 'j1', remark: 'mine', updatedAt: NOW - 1000 };
+    const r = rec('jobcards', 'j1', NOW - 10, {});
+    return P2.decidePage([r], { [key]: local }, Object.assign({ now: NOW }, owed(key, { [key]: ['remark'] }), { bases: { [key]: {} } }));
+  })();
+  ok.push(['R4e a field that had no value when this phone started, still without one on the server: no collision', absent.conflicts.length === 0]);
+  if (say) ok.forEach(([n, c]) => check(n, c));
+  return ok.filter(([, c]) => !c).length;
+}
+checkBases(P, true);
+// Each half of the rule broken once (a check that cannot fail is decoration).
+const SRC_PA = require('fs').readFileSync(require('path').join(__dirname, 'v2', 'pullapply.js'), 'utf8');
+const RULE = '      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);';
+function paFrom(src) { const box = { module: { exports: {} } }; require('vm').runInNewContext(src, box); return box.module.exports; }
+for (const [what, to] of [['a field carried forward collides again (the base ignored)', '      if (!sameVal(local[f], r.data[f])) collided.push(f);'],
+                          ['a field set to something else by the other phone is let go', '      if (false) collided.push(f);']]) {
+  check('R4 MUTANT must fail: ' + what, SRC_PA.indexOf(RULE) >= 0 && checkBases(paFrom(SRC_PA.replace(RULE, to)), false) > 0);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');
 process.exit(fails ? 1 : 0);

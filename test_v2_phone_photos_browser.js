@@ -27,6 +27,10 @@
  *   Close, the page reloaded; with signal all four go and the card is closed on the server. 12. A card holding the old
  *   app's offline photos as bytes (the server has them): none says "Sending", one after photo, Close, and the server
  *   takes the close, each photo once, the old ones not uploaded again. Each red on 090dcf9.
+ *   AND (evidence/round3-check/RETURN-ORDER-4.md, point 1): 13. A card closed on a weak signal while its photos wait, and
+ *   the owner asks for a part on it from another device: the closer is told nothing about a change the server did not
+ *   take, nothing is set aside, and once the photos have gone the server holds the close, the four photos once each and
+ *   the owner's request. Red on ba3771a.
  * The pictures are made by the page's own canvas in the run's folder (v2_browser_kit.js bigPhoto), never kept here.
  *
  * EVERY TOUCH IS REAL INPUT (mouse presses, keys, the page's own file chooser); the page is READ from script, except in 4,
@@ -56,7 +60,8 @@ for i in range(6, 10):
     rec("buses", "b-p-%02d" % i, {"regNo": "RJ14 PH %04d" % (1000 + i), "routeLabel": "Jaipur - Delhi", "status": "active",
                                   "odometer": 362000 + i, "serviceIntervalKm": 10000})
 # Round 3, returned a third time: a close on a weak signal, the closer and Sign off, a full phone; and a part to ask for.
-for k in ("weak", "own", "full"):
+# Returned a fourth time: "held", a close held while its photos wait, and the owner's part request from another device.
+for k in ("weak", "own", "full", "held"):
     rec("jobcards", "j-p-" + k, {"busId": "b-p-07", "problem": "Photos " + k, "priority": "medium", "status": "in-progress",
         "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": ""}], "enterAt": now - 7200000, "startAt": now - 5400000,
         "completeAt": None, "beforePhotos": [], "afterPhotos": [], "partsUsed": [], "partRequests": [], "coreReturns": [],
@@ -507,6 +512,57 @@ check('a card holding the old app\'s offline photos as bytes, which the server h
   assert(JSON.stringify(srv.beforePhotos) === JSON.stringify(old.slice(0, 2)), 'the server\'s before list is ' + show(srv.beforePhotos));
   assert(srv.afterPhotos.length === 2 && srv.afterPhotos[0] === old[2] && hosted({ afterPhotos: [srv.afterPhotos[1]] }).length === 1, 'the server\'s after list is ' + show(srv.afterPhotos));
   assert(files === 1, files + ' picture files were stored for one new photo: the old ones were uploaded again');
+});
+
+/* Round 3, returned a fourth time (evidence/round3-check/RETURN-ORDER-4.md, point 1; the audit's heldmerge). The close
+ * waits for its photos and is not sent; the owner, on another device, sees the card open and asks for a part on it.
+ * The supervisor's phone pulls that within seconds. On ba3771a it said "The server did not take a change:
+ * stale-conflict (status). It is on Me, to fix or discard." about a change nobody had refused. */
+check('a card closed on a weak signal while its photos wait, and the owner asks for a part on it from another device: the closer is told nothing about a change the server did not take, nothing is set aside, and once the photos have gone the server holds the close, the four photos once each and the owner\'s request', async () => {
+  const t = D.sup;
+  await openCard(t, 'j-p-held');
+  const n0 = (await t.notes()).length;
+  await t.dropUploads(true);
+  let mid, said = [], onMe = 0, onCard = false;
+  try {
+    await photosOn(t, 'j-p-held', 'before', [K.pic(), K.pic()]);
+    await photosOn(t, 'j-p-held', 'after', [K.pic(), K.pic()]);
+    await closeCard(t);
+    await sleep(6000);                                        // sends and pulls go on meanwhile; uploads do not
+    assert(await t.eval('Sync.info().photosPending > 0'), 'the photos were not waiting: the check did not run what it names');
+    mid = K.srvRec('jobcards', 'j-p-held');
+    assert(mid && mid.status !== 'done', 'the close reached the server while its photos waited: the check did not run what it names');
+    // The owner, on a device of their own, opens the card the server still holds open and asks for a part on it.
+    const o = await device('own-held');
+    await signIn(o, 'owner', 'u-owner');
+    await openCard(o, 'j-p-held');
+    const q = K.inSheet('[data-picker="jcPart"] [data-pk-q]');
+    await o.pressFor('[data-act="jobRequest"]', q, 'Ask for a part, on the owner\'s device');
+    await o.pressEl(q, 'the part picker, on the owner\'s device');
+    await o.type('Oil', 60);
+    await o.waitFor('!!document.querySelector("dialog.ov-sheet[open] [data-pk-id]")', 6000, 'the part offered');
+    await o.pressEl('document.querySelector("dialog.ov-sheet[open] [data-pk-id]")', 'Oil filter 0001, on the owner\'s device');
+    await o.waitFor(K.inSheet('.pk-chosen'), 4000, 'the part chosen');
+    await o.fill(K.inSheet('[data-field="qty"]'), '1', 'how many, on the owner\'s device');
+    await o.waitFor('!' + K.inSheet('[data-act="jobRequestSave"]') + '.hasAttribute("aria-disabled")', 4000, 'Save pressable');
+    await o.press('dialog.ov-sheet[open] [data-act="jobRequestSave"]', 'Save the request, on the owner\'s device');
+    await K.srvWait('the owner\'s request on the server', () => {
+      const c = K.srvRec('jobcards', 'j-p-held');
+      return c && (c.partRequests || []).some((r) => r.partId === 'p-p-01') ? c : null;
+    }, 30000);
+    // The supervisor's phone pulls the owner's change while its close still waits.
+    await t.waitFor('DB.get("jobcards", "j-p-held").then(function (c) { return !!c && (c.partRequests || []).length > 0 && c.status === "done"; })', 40000,
+      'the owner\'s request pulled on the supervisor\'s phone, its close kept');
+    await sleep(4000);                                        // a note, if one comes, comes with the pull
+    said = (await t.notes()).slice(n0).filter((x) => REFUSAL.test(x));
+    onCard = REFUSAL.test(await t.text());
+    onMe = await refusedOnMe(t);
+    assert(await t.eval('Sync.info().photosPending > 0'), 'the photos stopped waiting before the pull: the check did not run what it names');
+  } finally { await t.dropUploads(false); }
+  const end = await K.srvWait('the card closed on the server with its four photos, each once as a link', fourOnServer('j-p-held'), 60000);
+  assert(!said.length && !onCard && onMe === 0, 'the closer was told of a change the server did not take: notes ' + JSON.stringify(said) + ', on the card ' + onCard + ', set aside on Me ' + onMe);
+  assert((end.partRequests || []).some((r) => r.partId === 'p-p-01'), 'the owner\'s request is not on the server at the end: ' + JSON.stringify(end.partRequests));
+  assert(end.closedBy === 'u-sup', 'the server says the card was closed by ' + end.closedBy);
 });
 
 K.run({ independent: true });
