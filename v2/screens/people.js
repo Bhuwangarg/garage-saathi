@@ -279,7 +279,7 @@
     peCoach: { en: "This week's coaching note", hi: '' },
     /* The list Today's "Coaching notes to approve (n)" opens (round 6, item 11), named as that card is; Hindi drafted
      * for the owner to correct. */
-    peListNotes: { en: 'Coaching notes to approve', hi: 'मंज़ूरी के लिए कोचिंग नोट' },
+    peListNotes: { en: 'Coaching notes to approve', hi: 'मंज़ूरी के लिए सलाह' },
     peListAll: { en: 'Show every person', hi: 'सब लोग दिखाएँ' },
     peCoachLabel: { en: 'Shown to {name} once you approve it.', hi: '' },
     peCoachApprove: { en: 'Approve and send', hi: '' },
@@ -958,10 +958,12 @@
 
   function rowSub(m, d, sc) {
     var bits = [];
-    bits.push(say('peSubScore', { score: sc && sc.score != null ? sc.score : '—' }));
-    if (sc) bits.push(say('peIncN', null, sc.incidents));
+    /* The licence warning first (round 6, item 5): in the list beside an open person the line is cut at its end, and
+     * "licence expires in 10 days" was the part cut (the real-browser check, at the desk width). */
     var lic = licenceClause(m, d);
     if (lic) bits.push(lic);
+    bits.push(say('peSubScore', { score: sc && sc.score != null ? sc.score : '—' }));
+    if (sc) bits.push(say('peIncN', null, sc.incidents));
     /* A joiner saved with no documents says so here and has a place in the
      * "Documents missing" filter — and it does NOT go to Attention until a
      * document exists and is expiring, because "110 of 110 missing documents"
@@ -1739,6 +1741,12 @@
     var q = raw.toLowerCase();
     var host = d.querySelector ? d.querySelector('.pe-list') : null;
     if (host && lastCrew && lastCrew.v && lastCrew.v.all) {
+      /* The same words draw nothing again. `change` comes again when a press on a found row takes the cursor out of
+       * the box, between the press going down and coming up; rows drawn again then are new rows under the finger, and
+       * the press reached none of them (round 6's real-browser check 5: "press 1 on Zz Test Lastrow's row opened
+       * nothing"). The list drawn by the screen itself is a new element, so the first words typed always draw. */
+      if (host.__peQ === q) return;
+      host.__peQ = q;
       var v = lastCrew.v, m = lastCrew.m;
       if (!q) { host.innerHTML = crewList(m, v); return; }
       var hits = [], k;

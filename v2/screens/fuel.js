@@ -2028,6 +2028,7 @@
     spansOf: spansOf,
     fallingFlag: fallingFlag,
     fillSheet: fillSheet,
+    panelHtml: panelHtml,        // the panel under the odometer (round 6, item 6), pure: what it is given, drawn
     fitSheet: fitSheet,
     removeSheet: removeSheet,
     sendSheet: sendSheet,

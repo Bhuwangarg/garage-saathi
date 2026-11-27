@@ -152,6 +152,13 @@
     jcMissDone: { en: 'Done time — not recorded', hi: '' },
     jcMissOut: { en: 'Out time — not recorded', hi: '' },
     jcTapToAdd: { en: 'Tap to add it', hi: '' },
+    // Round 6, item 1: a closed card says once, in words, which of its times were never recorded. Hindi from
+    // hindi/HINDI-WORDS.md's own words for these times (jcMiss*), "not recorded" = दर्ज नहीं.
+    jcMissClosed: { en: 'Not recorded on this card: {list}', hi: 'इस कार्ड पर दर्ज नहीं: {list}' },
+    jcNmEnter: { en: 'enter time', hi: 'आने का समय' },
+    jcNmStart: { en: 'start time', hi: 'शुरू का समय' },
+    jcNmDone: { en: 'done time', hi: 'पूरा होने का समय' },
+    jcNmOut: { en: 'out time', hi: 'निकलने का समय' },
     jcGapWait: { en: 'Waited {dur} before work started', hi: '' },
     jcGapWorked: { en: 'Worked {dur}', hi: '' },
     jcGapStood: { en: 'Stood {dur} after the work was done', hi: '' },
@@ -808,10 +815,14 @@
       case 'waitOther':
         return slot(row({ why: true, tone: 'warn', lead: draw('clock', 20), t: say('jobWaitingSignoff'),
                           sub: say('jcWaitOther') }));
+      /* The day as well as the time (round 6, item 1: a signed-off card "opens as signed off with its dates"): the
+       * old app's cards were closed and signed off days ago, and a bare "14:20" did not say which day. The close
+       * falls back to completeAt, which the old app writes beside closedAt (app.js:9242, :9248). */
       case 'verified':
         return slot(row({ why: true, tone: 'ok', lead: draw('ok', 20), t: say('jcFinished'),
-                          sub: say('jcFinishedSub', { closer: nameOf(v.users, c.closedBy), at: hhmm(c.closedAt),
-                                                      verifier: nameOf(v.users, c.verifiedBy), vat: hhmm(c.verifiedAt) }) }));
+                          sub: say('jcFinishedSub', { closer: nameOf(v.users, c.closedBy),
+                                                      at: whenWords(c.closedAt != null ? c.closedAt : c.completeAt),
+                                                      verifier: nameOf(v.users, c.verifiedBy), vat: whenWords(c.verifiedAt) }) }));
       default: return '';
     }
   }
@@ -933,10 +944,10 @@
    * ONE sheet with ONE field, which is how "the card asks for one time, not
    * four" is enforced at the markup level rather than in a comment. */
   var TIMES = [
-    { field: 'enterAt', has: 'jcTimeEnter', miss: 'jcMissEnter' },
-    { field: 'startAt', has: 'jcTimeStart', miss: 'jcMissStart' },
-    { field: 'completeAt', has: 'jcTimeDone', miss: 'jcMissDone' },
-    { field: 'outAt', has: 'jcTimeOut', miss: 'jcMissOut' }
+    { field: 'enterAt', has: 'jcTimeEnter', miss: 'jcMissEnter', name: 'jcNmEnter' },
+    { field: 'startAt', has: 'jcTimeStart', miss: 'jcMissStart', name: 'jcNmStart' },
+    { field: 'completeAt', has: 'jcTimeDone', miss: 'jcMissDone', name: 'jcNmDone' },
+    { field: 'outAt', has: 'jcTimeOut', miss: 'jcMissOut', name: 'jcNmOut' }
   ];
 
   function gapFor(field, c) {
@@ -958,11 +969,17 @@
   }
 
   function blockTimes(v) {
-    var c = v.card, out = '', i;
+    var c = v.card, out = '', i, missing = [];
+    /* A CLOSED card says once, in words, which of its times were never recorded (round 6, item 1: "where a figure is
+     * missing it says so once in words, not a '—' per row"). The old app never writes a start time, so a closed card
+     * of its drew a dash and "Tap to add it" for each. An open card keeps a row per missing time: there each one is
+     * a next step. */
+    var closed = isClosed(c);
     for (i = 0; i < TIMES.length; i++) {
       var T = TIMES[i], val = c[T.field];
       var change = v.mayEditTimes
         ? '<span class="jc-chg">' + draw('edit', 14) + ' ' + esc(say('jcChange')) + '</span>' : '';
+      if (val == null && closed) { missing.push(T); continue; }
       if (val == null) {
         // Not an empty field: a row, with one sheet behind it.
         out += row({ lead: draw('clock', 20), t: say(T.miss), sub: say('jcTapToAdd'), tone: 'warn',
@@ -975,6 +992,14 @@
                    sub: gap ? gap.text : '', cls: gap && gap.warn ? 'jc-gapwarn' : '',
                    trail: change, act: v.mayEditTimes ? 'jobTime' : null,
                    extra: v.mayEditTimes ? ' data-field="' + T.field + '"' : '' });
+    }
+    if (missing.length) {
+      var names = [];
+      for (i = 0; i < missing.length; i++) names.push(say(missing[i].name));
+      // One line, and still the way to add the first of them for whoever may change the times.
+      out += row({ lead: draw('clock', 20), t: say('jcMissClosed', { list: names.join(', ') }), tone: 'warn',
+                   act: v.mayEditTimes ? 'jobTime' : null,
+                   extra: v.mayEditTimes ? ' data-field="' + missing[0].field + '"' : '' });
     }
     return card_(esc(say('jcTimesHead')), out, 'jc-times');
   }

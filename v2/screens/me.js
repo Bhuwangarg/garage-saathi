@@ -831,8 +831,16 @@
    * note yet" would tell the one person the note is about that nothing was
    * written, which is the unknown-reads-as-zero failure with a sentence instead
    * of a number. So the row draws the dash until `/my/coaching` has answered. */
+  /* The logins the server sends `coachai` to (v2_perms.py:99: PII, the owner, the supervisor and the crew manager).
+   * Any other login's copy of the store is empty because nothing is ever sent to it, not because there is no note:
+   * Cache.load reads a store the server never sends as []. So for every other login the answer is the server's own,
+   * /my/coaching (round 6, item 9: a driver was told "No note yet" while the server held the note, and the
+   * three-part note was never reached). */
+  const COACH_SENT = { owner: true, supervisor: true, crewmanager: true };
   function myCoaching(model) {
     if (mine.coaching) return mine.coaching;
+    const u = user(model);
+    if (!u || !COACH_SENT[u.role]) return null;    // unknown until /my/coaching answers
     const list = rows(model, 'coachai');
     if (unread(list)) return null;                 // this device is not sent the store
     const crew = myCrew(model);
@@ -1954,9 +1962,9 @@
     const s = sync();
     if (!s || typeof s.myCoaching !== 'function') return;
     Promise.resolve(s.myCoaching()).then(function (r) {
-      const notes = (r && r.notes) || [];
-      if (!notes.length) return;
-      mine.coaching = notes;
+      // The server's answer, a note or none: "none" is an answer too, and says "No note yet" (round 6, item 9).
+      if (!r || !Array.isArray(r.notes)) return;
+      mine.coaching = r.notes;
       sheet(say('meCoaching'), coachingSheet(model()));
       redraw();
     }, function () { /* nothing is claimed */ });
