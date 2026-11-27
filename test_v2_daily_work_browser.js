@@ -450,8 +450,14 @@ check('the supervisor makes a job card and puts a second mechanic on it: both on
   await signIn(t, 'supervisor', 'u-sup');
   await go(t, 'jobs');
   await t.pressFor('[data-act="jobNew"]', inSheet('[data-sheet="newjob"]'), 'New job card');
-  await t.choose(inSheet('[data-field="busId"]'), 'RJ14 PB 1001', 'the bus');
-  assert((await t.eval(inSheet('[data-field="busId"]') + '.value')) === 'b-dw-01', 'typing the registration did not choose the bus');
+  /* CHANGED ON PURPOSE, round 5 (27 Nov 2026): the new card's bus is the type-to-search picker now (round 5's order,
+   * item 2: a hundred buses in a drop-down), not a <select> typed into. The same bus, found by typing its number, and
+   * the same check that it was the one chosen. */
+  await t.pressEl(inSheet('[data-picker="jbBus"] [data-pk-q]'), 'the bus search');
+  await t.type('1001', 60);
+  await sleep(300);
+  await t.key('Enter', 'Enter', 13);
+  await t.waitFor(inSheet('[data-picker="jbBus"]') + '.getAttribute("data-value") === "b-dw-01"', 4000, 'RJ14 PB 1001 chosen by typing its number');
   await t.fill(inSheet('[data-field="problem"]'), 'Brake noise front left', 'the fault');
   await t.choose(inSheet('[data-field="crew"]'), 'Mukesh', 'the mechanic');
   assert((await t.eval(inSheet('[data-field="crew"]') + '.value')) === 'u-m1', 'typing the name did not choose the mechanic');
@@ -492,7 +498,13 @@ check('the supervisor issues a part found by typing its name, and the card shows
   const t = D.sup;
   await go(t, 'store');
   await t.pressFor('[data-act="stIssue"]', inSheet('[data-sheet="issue"]'), 'Issue part');
-  await t.press('dialog.ov-sheet[open] [data-act="stPickCard"][data-card="' + S.card + '"]', 'the new card');
+  /* CHANGED ON PURPOSE, round 5 (27 Nov 2026): the issue sheet's job card is the type-to-search picker now (round 5's
+   * order, item 2: up to 200 buttons in a row with no search), not a row of buttons. The same card, found by its
+   * fault and pressed. */
+  await t.pressEl(inSheet('[data-picker="stIssueCard"] [data-pk-q]'), 'the card search');
+  await t.type('Brake noise front', 40);
+  await t.waitFor('!!' + inSheet('[data-picker="stIssueCard"] [data-pk-id="' + S.card + '"]'), 6000, 'the new card found by its fault');
+  await t.press('dialog.ov-sheet[open] [data-picker="stIssueCard"] [data-pk-id="' + S.card + '"]', 'the new card');
   await t.waitFor(inSheet('[data-picker="stIssuePart"] [data-pk-q]'), 6000, 'the part search');
   await t.fill(inSheet('[data-picker="stIssuePart"] [data-pk-q]'), 'fuel filter 0007', 'the part search');
   await t.waitFor('document.querySelectorAll("dialog.ov-sheet[open] [data-pk-id]").length === 1', 6000, 'one part matching');

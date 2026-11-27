@@ -305,13 +305,16 @@ test('v2/ui/words.js loads as a plain script and attaches exactly W and w', () =
   assert(Array.isArray(sandbox.W.chrome), 'W.chrome is data a check can read');
 });
 
-test('W.chrome is exactly the 21 ids v2-foundation-ui.md section 6.3 names', () => {
+/* CHANGED ON PURPOSE, round 5 (27 Nov 2026): the chrome draws one more thing, the question before a sheet with something
+ * entered in it is closed (audit D6), so its three words join the 21 of section 6.3. Transcribed from the round-5 UI
+ * spec (docs/v2/plan/round5-back-and-sheets-ui.md section 3), not from the file, for the same reason as the 21. */
+test('W.chrome is exactly the 21 ids v2-foundation-ui.md section 6.3 names, and the three of the round-5 sheet question', () => {
   // Transcribed from section 6.3, not from the file, so the file cannot define its own answer.
   const SPEC = ['nothingToShow', 'somethingWrong', 'retry', 'reloadToRetry', 'offline', 'offlineHint', 'loading',
     'noData', 'updatedAgo', 'justNow', 'minutesAgo', 'hoursAgo', 'daysAgo', 'mayBeOld', 'timeUnknown', 'close',
-    'confirm', 'cancel', 'toastOk', 'toastWarn', 'toastBad'];
+    'confirm', 'cancel', 'toastOk', 'toastWarn', 'toastBad'].concat(['ovAskClose', 'ovKeepEntering', 'ovCloseIt']);
   const { win } = load();
-  assert.strictEqual(SPEC.length, 21);
+  assert.strictEqual(SPEC.length, 24);
   assert.deepEqual(win.W.chrome.slice().sort(), SPEC.slice().sort());
   assert.deepEqual(win.W.ids().sort(), SPEC.slice().sort(), 'every chrome id is registered once the drawing files load');
 });

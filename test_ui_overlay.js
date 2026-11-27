@@ -313,6 +313,11 @@ window.H = {
     });
   },
   center: function (el) { var r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; },
+  // ROUND 5, ON PURPOSE: a note lets presses through except on its own Close (v2/ui/components.css, "where a note
+  // goes"), so a hit-test at its middle lands on what is under it. Whether a toast is on top is asked of its Close,
+  // the part of it that takes a press; whether it lets a press through, of its message.
+  onTop: function (t) { var b = t.querySelector('.ov-toast-close') || t, c = H.center(b), hit = document.elementFromPoint(c.x, c.y); return !!hit && t.contains(hit); },
+  through: function (t) { var m = t.querySelector('.ov-toast-text') || t, c = H.center(m), hit = document.elementFromPoint(c.x, c.y); return !!hit && !t.contains(hit); },
   // What a screen reader says: no aria-hidden subtree, no drawing without a title, nothing display:none.
   spoken: function spoken(n) {
     if (n.nodeType === 3) return n.data;
@@ -494,11 +499,17 @@ test('ui/overlay.js is plain ES5 (no arrow, template literal, let/const/class, s
   none(es6Syntax(needEnv(REAL).js));
 });
 const API = ['closeSheet', 'confirmDialog', 'openSheet', 'toast'];
-test('ui/overlay.js loads from a bare script with only a window and adds exactly ONE global, V2, holding openSheet, closeSheet, confirmDialog and toast as functions, and none of those four names on window itself', () => {
+/* ROUND 5, ON PURPOSE: the copy the app serves also holds the question asked before a sheet with something entered in
+ * it is closed, and what the Back trail (v2/history.js) listens to and asks -- docs/v2/plan/round5-back-and-sheets-ui.md,
+ * section 3. The gallery copy, ui/overlay.js, is the old app's and keeps its four. Still exactly these names, every one
+ * a function, none of them on window. */
+const SHEET_API = ['answerNo', 'askCloseSheet', 'onSheet', 'questionOpen', 'sheetHolds', 'sheetOpen'];
+const WANT_API = path.resolve(JS_FILE) === path.resolve(SECOND_JS) ? API : API.concat(SHEET_API).sort();
+test('ui/overlay.js loads from a bare script with only a window and adds exactly ONE global, V2, holding openSheet, closeSheet, confirmDialog and toast as functions (in the copy the app serves, round 5\'s six sheet and question functions as well), and none of those names on window itself', () => {
   const r = loadInVm(needEnv(REAL).js);
   assert.deepEqual(r.added, ['V2'], 'the only global added is V2');
-  assert.deepEqual(Object.keys(r.win.V2).sort(), API);
-  for (const k of API) { assert.strictEqual(typeof r.win.V2[k], 'function', 'V2.' + k); assert.strictEqual(r.win[k], undefined, 'window.' + k + ' must not exist'); }
+  assert.deepEqual(Object.keys(r.win.V2).sort(), WANT_API);
+  for (const k of WANT_API) { assert.strictEqual(typeof r.win.V2[k], 'function', 'V2.' + k); assert.strictEqual(r.win[k], undefined, 'window.' + k + ' must not exist'); }
   assert.throws(() => loadInVm('var = ;'), /./, 'the loader does not notice a syntax error');
 });
 test('the ASCII detector sees an emoji, an arrow and a curly quote and spares plain ASCII', () => {
@@ -975,7 +986,7 @@ async function checkToastLeavesPageAlone(env) {
       var low = document.getElementById('low'), c = H.center(low), hitLow = document.elementFromPoint(c.x, c.y);
       var o = document.getElementById('other'), oc = H.center(o);
       return { modal: t.matches(':modal'), open: t.open, active: document.activeElement.id, lowReachable: hitLow === low, otherReachable: document.elementFromPoint(oc.x, oc.y) === o,
-        region: !!t.closest('.ov-toasts') };
+        region: !!t.closest('.ov-toasts'), through: H.through(t), closeTakes: H.onTop(t) };
     })()`);
     const f = [];
     if (r.modal) f.push('the toast is a modal dialog');
@@ -983,13 +994,16 @@ async function checkToastLeavesPageAlone(env) {
     if (r.active !== 'opener') f.push('showing a toast moved focus to ' + r.active);
     if (!r.lowReachable) f.push('the toast lane covers a page button at the bottom-left corner, so clicks on it would not reach the page');
     if (!r.otherReachable) f.push('a toast made the page button unreachable');
+    // ROUND 5: a note lets presses through, except on its own Close, so one lying over a button never takes its press.
+    if (!r.through) f.push('a press on the toast\'s message lands on the toast: a finger on a control the note lies over would not reach it');
+    if (!r.closeTakes) f.push('the toast\'s own Close does not take a press');
     await p.key('Tab');
     const next = await p.eval('document.activeElement.id');
     if (next !== 'other') f.push('Tab from the opener went to ' + next + ', not the next page control: the toast is in the way');
     return f;
   });
 }
-test('a toast is a non-modal dialog that does not take focus, make the page inert, cover a page control, or get in the way of Tab', async () => {
+test('a toast is a non-modal dialog that does not take focus, make the page inert, cover a page control (a press on its message goes through; its Close takes one), or get in the way of Tab', async () => {
   none(await checkToastLeavesPageAlone(needEnv(REAL)));
 }, { browser: true });
 
@@ -1118,14 +1132,12 @@ async function checkToastOverModal(env) {
       V2.openSheet('S', '<button type="button" id="ib">Inner</button>'); await H.settled();
       document.getElementById('ib').focus();
       var t = V2.toast('Over the sheet', { kind: 'bad', ms: 0 }); await H.settled();
-      var c = H.center(t), hit = document.elementFromPoint(c.x, c.y);
-      var during = { hit: !!hit && t.contains(hit), active: document.activeElement.id, modal: H.sheet().matches(':modal') };
+      var during = { hit: H.onTop(t), active: document.activeElement.id, modal: H.sheet().matches(':modal') };
       V2.closeSheet(); await H.until(function () { return !H.sheet(); }, 3000); await H.frames(2);
-      var c2 = H.center(t), hit2 = document.elementFromPoint(c2.x, c2.y);
-      return { during: during, after: { connected: t.isConnected, hit: !!hit2 && t.contains(hit2), inModal: !!t.closest('dialog.ov-modal') } };
+      return { during: during, after: { connected: t.isConnected, hit: H.onTop(t), inModal: !!t.closest('dialog.ov-modal') } };
     })()`);
     const f = [];
-    if (!r.during.hit) f.push('with a sheet open, the toast is hidden behind it: a hit-test at the toast lands on something else');
+    if (!r.during.hit) f.push('with a sheet open, the toast is hidden behind it: a hit-test at its Close lands on something else');
     if (r.during.active !== 'ib') f.push('showing a toast over the sheet moved focus to ' + r.during.active);
     if (!r.during.modal) f.push('the sheet stopped being modal');
     if (!r.after.connected) f.push('the toast was lost when the sheet closed');
@@ -1350,7 +1362,9 @@ async function checkEntersFromAbove95(env) {
     }
     if (!(r.confirm.scale >= 0.95 && r.confirm.scale < 1)) f.push('the confirmation starts at scale ' + r.confirm.scale + ', outside [0.95, 1)');
     if (!(r.sheet.ty > 0)) f.push('the sheet does not start offset (ty ' + r.sheet.ty + '), so it does not slide');
-    if (!(r.toast.ty > 0)) f.push('the toast does not start offset (ty ' + r.toast.ty + ')');
+    // ROUND 5, ON PURPOSE: the note lane is at the top edge now (v2/ui/components.css, "where a note goes"), so a toast
+    // starts above where it settles and comes down; at the foot it came up (ty > 0).
+    if (!(r.toast.ty < 0)) f.push('the toast does not start above where it settles (ty ' + r.toast.ty + '), so it does not come down from the top edge it sits on');
     return f;
   });
 }
@@ -1821,8 +1835,7 @@ async function checkSurvivesRerender(env) {
       await H.settled();
       document.getElementById('app').innerHTML = '<p>the app drew itself again</p>';
       V2.toast('after the redraw', { ms: 0 }); await H.settled();
-      var c = H.center(H.toasts()[0]), hit = document.elementFromPoint(c.x, c.y);
-      return { sheet: !!H.sheet() && H.sheet().open, confirm: !!H.confirm() && H.confirm().open, toastShown: !!hit && H.toasts()[0].contains(hit) };
+      return { sheet: !!H.sheet() && H.sheet().open, confirm: !!H.confirm() && H.confirm().open, toastShown: H.onTop(H.toasts()[0]) };
     })()`);
     const f = [];
     if (!r.sheet || !r.confirm) f.push('the app re-rendering its own root removed an open overlay (sheet ' + r.sheet + ', confirm ' + r.confirm + ')');
@@ -1834,8 +1847,7 @@ async function checkSurvivesRerender(env) {
       V2.toast('Again', { kind: 'ok', ms: 0 }); await H.settled();
       document.body.innerHTML = '<p>the app wiped the whole body</p>';
       var t = V2.toast('Again', { kind: 'ok', ms: 0 }); await H.settled();
-      var c = H.center(t), hit = document.elementFromPoint(c.x, c.y);
-      return { connected: t.isConnected, shown: !!hit && t.contains(hit) };
+      return { connected: t.isConnected, shown: H.onTop(t) };
     })()`);
     if (!w.connected || !w.shown) f.push('after the app wiped <body>, asking for a toast that was showing before gives a toast that is ' + (w.connected ? 'not visible' : 'not in the document'));
     return f;
@@ -1945,10 +1957,12 @@ test('the sheet close-route checker goes red for no focus restore, a missing onC
   ];
   await Promise.all(ROUTES.map((route) => redAll((env) => checkSheetCloseRoute(env, route), everyRoute)));
   const one = {
-    'the Close button': ['the Close button does nothing', mJs("dlg.querySelector('.ov-close').addEventListener('click', function () { dismiss(rec); });", '')],
+    // ROUND 5, ON PURPOSE (these four targets): the Close asks first when something was entered, and every closing says
+    // how it closed (v2/ui/overlay.js) -- the same breaks, at the lines as they read now.
+    'the Close button': ['the Close button does nothing', mJs("dlg.querySelector('.ov-close').addEventListener('click', function () { askCloseSheet('close'); });", '')],
     'a click on the backdrop': ['the backdrop does nothing', mJs('if (hit) rec.onCancel();', '')],
     'Escape': ['Escape does nothing', mJs('ev.preventDefault();\n      modals[modals.length - 1].onCancel();', 'ev.preventDefault();')],
-    'closeSheet()': ['closeSheet() does nothing', mJs('if (sheet) dismiss(sheet);', '')],
+    'closeSheet()': ['closeSheet() does nothing', mJs("if (sheet) dismiss(sheet, 'app');", '')],
   };
   await Promise.all(ROUTES.map((route) => { const [label, env] = one[route]; return red((e) => checkSheetCloseRoute(e, route), label, env); }));
 }, { browser: true });
@@ -1957,7 +1971,7 @@ test('the nested-sheet checker goes red when the opener is taken from the first 
   await redAll(checkNestedSheet, [
     ['opener taken from inside the first sheet', mJs('var opener = sheet && sheet.dlg.contains(active) ? sheet.opener : active;', 'var opener = active;')],
     NO_RESTORE,
-    ['the first sheet is left open', mJs('if (sheet) { sheet.restore = false; finish(sheet); }', '')],
+    ['the first sheet is left open', mJs('if (sheet) { sheet.restore = false; sheet.replaced = true; finish(sheet); }', '')],   // round 5: the line as it reads now
   ]);
 }, { browser: true });
 
@@ -1972,7 +1986,7 @@ test('the backdrop checker goes red when a text-selection drag dismisses, when t
 test('the repeated-close checker goes red for onClose twice, a closeSheet() that throws with nothing open, and focus that is not restored', async () => {
   await redAll(checkRepeatedClose, [
     ['onClose twice', mJs('function finish(rec) {\n    if (rec.done) return;', 'function finish(rec) {')],
-    ['closeSheet() throws with nothing open', mJs('if (sheet) dismiss(sheet);', 'dismiss(sheet);')],
+    ['closeSheet() throws with nothing open', mJs("if (sheet) dismiss(sheet, 'app');", "dismiss(sheet, 'app');")],   // round 5: the line as it reads now
     NO_RESTORE,
     ['a page exception', mJs('if (rec.dlg.parentNode) rec.dlg.parentNode.removeChild(rec.dlg);', 'if (rec.dlg.parentNode) rec.dlg.parentNode.removeChild(rec.dlg); window.nope.x();')],
   ]);
@@ -2057,8 +2071,10 @@ test('the live-region checker goes red when the lane is not a live region, has n
   ]);
 }, { browser: true });
 
-test('the toast-leaves-the-page-alone checker goes red for a modal toast, a toast that takes focus, a lane that swallows clicks and a toast with no open attribute', async () => {
+test('the toast-leaves-the-page-alone checker goes red for a modal toast, a toast that takes focus, a lane that swallows clicks, a toast that takes presses, a Close that does not, and a toast with no open attribute', async () => {
   await redAll(checkToastLeavesPageAlone, [
+    ['the toast takes presses (round 5)', mCss('[data-v2] .ov-toast {\n  pointer-events: none;\n}', '[data-v2] .ov-toast {\n}')],
+    ['its Close takes none (round 5)', mCss('[data-v2] .ov-toast-close {\n  pointer-events: auto;\n}', '[data-v2] .ov-toast-close {\n}')],
     ['the toast is modal', mJs('ensureLane().appendChild(el);', "ensureLane().appendChild(el); el.removeAttribute('open'); el.showModal();")],
     ['the toast takes focus', mJs('ensureLane().appendChild(el);', "ensureLane().appendChild(el); el.removeAttribute('open'); el.show();")],
     ['the lane swallows clicks', mCss('  background: transparent;\n  pointer-events: none;\n}', '  background: transparent;\n}')],
@@ -2157,6 +2173,7 @@ test('the enter checker goes red for a dialog that starts from scale(0) or 0.9, 
     ['no flush before the toast is mounted', mJs('    flush(el);\n', '')],
     ['the sheet never shows', mCss('[data-v2].ov-sheet[data-mounted] .ov-panel {\n  opacity: 1;', '[data-v2].ov-sheet[data-mounted] .ov-panel {\n  opacity: 0;')],
     ['the sheet does not slide', mCss('transform: translateY(var(--s8));', 'transform: none;')],
+    ['the toast comes up from the foot again (round 5)', mCss('@media (prefers-reduced-motion: no-preference) {\n  [data-v2] .ov-toast {\n    transform: translateY(calc(var(--s2) * -1));\n  }\n}', '')],
     ['the toast is never mounted', mJs("el.setAttribute('data-mounted', '');\n    arm(t);", 'arm(t);')],
     ['the dialog is mounted before it is shown', { js: mutate(mutate(REAL.js, "    rec.dlg.showModal();\n", "    rec.dlg.setAttribute('data-mounted', '');\n    rec.dlg.showModal();\n"), "    flush(rec.panel);                                   // render the unmounted state once...\n    rec.dlg.setAttribute('data-mounted', '');           // ...then change it, so it transitions", ''), css: REAL.css }],
   ]);

@@ -308,7 +308,8 @@ function load(o) {
   };
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
-  for (const f of SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
+  // `o.extra`: more files for one check alone (round 5: ui/picker.js, whose page-wide listeners the others do not want).
+  for (const f of SRC.concat(o.extra || [])) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
   vm.runInContext(o.src || MONEY_JS, ctx, { filename: V2('screens', 'money.js') });
   /* THE SHELL MOUNTS THE SCREEN, so the suite does too.
    *
@@ -728,17 +729,16 @@ test('§1.8 tapping a .num in the trip sheet does exactly nothing — not a navi
  * 5. THE SUPERVISOR'S TRIP ENTRY (§1.5, DECISIONS.md §11)
  * ===================================================================================================== */
 
+/* CHANGED ON PURPOSE, round 5 (27 Nov 2026): the bus and the driver are the type-to-search picker now (order item 2:
+ * every drop-down of more than about ten). The rule is the same -- the bus is never pre-selected, [E] d738a6e -- and is
+ * held where it now lives: the picker opens with nothing chosen, and no drop-down of buses is left. */
 test('§1.5 the bus is NEVER pre-selected: the first option is a disabled prompt and it is the one chosen', () => {
-  const l = asRole('u-sup');
+  const l = asRole('u-sup', { extra: ['ui/picker.js'] });
   const sheet = l.win.Money.allowanceSheet(BUSES, [{ id: 'dr1', name: 'Ramesh', busId: 'b1' }],
                                            '2026-06-15', (id) => 'RJ09PA6126');
-  const first = sheet.slice(sheet.indexOf('data-field="busId"'));
-  const opts = first.slice(0, first.indexOf('</select>')).match(/<option[^>]*>/g) || [];
-  assert(/value=""/.test(opts[0]) && /disabled/.test(opts[0]) && /selected/.test(opts[0]),
-    'the first option is not a disabled, selected prompt: ' + opts[0]);
-  for (const o of opts.slice(1)) {
-    assert(!/selected/.test(o), 'a bus is pre-selected — [E] d738a6e charged a part to the wrong bus');
-  }
+  assert(!/data-field="busId"/.test(sheet), 'the bus is still a drop-down');
+  assert(/data-picker="moBus" data-value=""/.test(sheet), 'the bus is not the picker opened with nothing chosen — [E] d738a6e charged a part to the wrong bus');
+  assert(/data-picker="moDriver" data-value=""/.test(sheet), 'a driver is pre-chosen');
 });
 
 test('§1.5 the amount is never pre-filled, and is type=text with inputmode so a wheel cannot change it', () => {

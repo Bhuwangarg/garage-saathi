@@ -598,8 +598,13 @@ check('a page of another build whose worker keeps records under other rules stop
   assert(p.reloads === 0, 'the page reloaded 0 s after a touch');
   await p.advance(16000);
   assert(p.reloads === 1, 'the page did not move after 15 s untouched: reloads ' + p.reloads);
+  /* CHANGED ON PURPOSE, round 5 (27 Nov 2026): the screen to come back to is no longer written into the move's own
+   * note. It is the entry the tab is on in its own history, kept by v2/history.js on every move and read at the next
+   * start for a reload and a move alike (the order: one mechanism; test_v2_history.js holds that half). The note says
+   * when the page moved and from which build to which, which is what the move-again guard reads. */
   const kept = JSON.parse(p.session.v2Moved || 'null');
-  assert(kept && kept.id === 'jobs' && kept.userId === 'u-owner', 'the screen to come back to was not kept: ' + p.session.v2Moved);
+  assert(kept && kept.from === 'A' && kept.to === 'B' && kept.at > 0, 'the move did not note when and from which build it moved: ' + p.session.v2Moved);
+  assert(!('id' in kept) && !('params' in kept), 'the move note still carries a screen of its own: ' + p.session.v2Moved);
 });
 
 check('a page waits while a sheet is open or a field has the cursor, says why (never over a sheet), and moves when they finish', async () => {

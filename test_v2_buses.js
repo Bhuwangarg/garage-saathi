@@ -1329,7 +1329,9 @@ test('H2 no Hindi was guessed, and every id this file draws is registered', () =
    * the audit's settled word list (garage-saathi-audit-2026-11-22/hindi/HINDI-WORDS.md) -- a rule that replaces
    * "the Hindi is the owner's to supply" for the words this round adds, and only for them. They are named here,
    * so a guess anywhere else in the file still fails. */
-  const ROUND3 = ['bsBeforePhoto', 'bsAfterPhoto', 'bsBillPhoto', 'bsNeedBoth', 'bsNeedBill', 'bsServiceSaved'];
+  /* CHANGED ON PURPOSE again, round 5 (27 Nov 2026), the same way: the one new word, the note an added bus says once
+   * (audit D5), ships with its Hindi and is named here. */
+  const ROUND3 = ['bsBeforePhoto', 'bsAfterPhoto', 'bsBillPhoto', 'bsNeedBoth', 'bsNeedBill', 'bsServiceSaved', 'bsAdded'];
   const r3 = new RegExp('^\\s*(?:' + ROUND3.join('|') + '):\\s*\\{[^\\n]*\\n', 'gm');
   assert.strictEqual((SCREEN.match(r3) || []).length, ROUND3.length, 'the round-3 words are not where this check looks for them');
   assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '')), 'no Devanagari — the Hindi is the owner\'s to supply');

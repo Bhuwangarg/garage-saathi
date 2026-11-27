@@ -165,7 +165,8 @@ function el(tag) {
 
 /* outside.js and ui/passes.js are loaded because the card now ASKS them: whether a card is an outside one
  * and whether its gate is met (Outside), and the slip and the other two gate-pass sheets (Passes). */
-const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js',
+// Round 5: ui/picker.js too, because the new-card sheet's bus is the type-to-search picker (changed on purpose).
+const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'ui/picker.js',
              'fmt.js', 'caps.js', 'router.js', 'outside.js', 'ui/passes.js', 'screens/jobcard.js', 'screens/jobs.js'];
 
 /* A fake IndexedDB of one store. The two taps and the sign-off are LOCAL writes,
@@ -1038,12 +1039,16 @@ test('the storekeeper\'s one next step carries THIS card and never a list to pic
     'this screen builds an issue sheet it does not own the write for');
 });
 
+/* CHANGED ON PURPOSE, round 5 (27 Nov 2026): this held the bus to a <select> whose first option is a disabled prompt,
+ * and read the markup only -- which is how it missed the browser's rule: a disabled prompt with no `selected` leaves
+ * the FIRST BUS chosen (audit D4; jobcard.js:1594 states the rule). The bus is the type-to-search picker now (order
+ * item 2), which opens with nothing chosen; the one `selected` left is the priority's Medium, which create() assumed. */
 test('the new-card sheet pre-selects no bus, and its odometer is empty', () => {
   const l = asRole('u-sup');
   const sheet = l.win.Jobs.newSheet(B, U);
-  const first = /<option[^>]*>/.exec(sheet);
-  assert(/disabled/.test(first[0]), 'the bus select\'s first option is not a disabled prompt');
-  assert(!/selected/.test(sheet), 'a bus was pre-selected');
+  assert(!/data-field="busId"/.test(sheet), 'the bus is still a drop-down');
+  assert(/data-picker="jbBus" data-value=""/.test(sheet), 'the bus is not the picker, opened with nothing chosen');
+  assert.deepStrictEqual(sheet.match(/<option[^>]*selected[^>]*>/g), ['<option value="medium" selected>'], 'something other than Medium priority was pre-selected');
   assert(!/value="0"/.test(sheet), 'the odometer was pre-filled with 0');
   assert.strictEqual((sheet.match(/type="time"/g) || []).length, 0);
 });

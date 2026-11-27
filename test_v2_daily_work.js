@@ -1697,7 +1697,9 @@ const MUTANTS = [
   // CHANGED ON PURPOSE, round 3 returned a third time: photoTiles is told whose card and field the photos are (point 5).
   ['jobcard.js', 'the photo lists go to the grid as strings again', 'var items = photoTiles(list, v.offline, c, PHOTO_FIELD[name]);', 'var items = list || [];', /^1c/],
   ['jobcard.js', 'a greyed Close says nothing', "if (el.getAttribute('data-why') === 'photos') explainClose();", '', /^1d/],
-  ['jobcard.js', 'the close is not said', "    toast(say('jcClosedDone'), 'ok');\n", '', /^1e/],
+  // CHANGED ON PURPOSE, round 5 (27 Nov 2026): the close's note says what it is about now ('jc-close:' + id), so that it
+  // takes a "Not closed yet" still on screen away (round 5's order, item 3). The same break, at the line as it reads.
+  ['jobcard.js', 'the close is not said', "    toast(say('jcClosedDone'), 'ok', 'jc-close:' + id);\n", '', /^1e/],
   ['jobcard.js', 'the crew sheet is one select that overwrites the list', 'for (i = 0; i < on.length; i++) rows += crewRowHtml(people, on[i]);', 'rows += crewRowHtml(people, on[0]);', /^2a/],
   ['jobcard.js', 'the same mechanic twice is let through', "      if (seen[list[i].userId]) return 'jcCrewTwice';\n", '', /^2b/],
   ['jobcard.js', 'the crew save keeps only the first mechanic', "{ assignees: list, assignedTo: list.length ? list[0].userId : null }", "{ assignees: list.slice(0, 1), assignedTo: list.length ? list[0].userId : null }", /^2c/],

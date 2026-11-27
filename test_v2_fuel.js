@@ -1402,8 +1402,12 @@ test('13.1 every id this file registers has a Hindi KEY (empty = pending) and no
   /* CHANGED ON PURPOSE, round 3 (27 Nov 2026): the round-3 order says "every new label ships with its Hindi", from
    * the audit's settled word list. That replaces "none is guessed" for the words this round adds, and only for
    * them: they are named here, and every other id must still be pending. */
+  /* CHANGED ON PURPOSE again, round 5 (27 Nov 2026), for the same reason and the same way: the words of the fills
+   * search and of the Pieces search with its "Show more" (order item 1) ship with their Hindi, named here; every other
+   * id must still be pending. */
   const ROUND3 = ['ftNewTyre', 'ftNewBattery', 'ftNewSerial', 'ftNewCost', 'ftNewWarranty', 'ftNeedSerial',
-                  'ftSerialTwiceTyre', 'ftSerialTwiceBattery', 'ftRecTyre', 'ftRecBattery', 'ftRecFitted'];
+                  'ftSerialTwiceTyre', 'ftSerialTwiceBattery', 'ftRecTyre', 'ftRecBattery', 'ftRecFitted',
+                  'ftFillSearch', 'ftFillNoMatch', 'ftPieceSearch', 'ftPieceNoMatch', 'ftPiecesMore'];
   const noHi = table.split('\n').filter((l) => /^\s+ft[A-Za-z]+:/.test(l) && !/hi: ''/.test(l)
     && ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) < 0);
   assert.deepStrictEqual(noHi, [], 'a word with a Hindi value written by a builder, or no Hindi key');

@@ -68,7 +68,12 @@ const ORDER = [
    * or a boolean comes out. The away days, the close gate, the pass number and
    * the 14-day threshold, each one expression in one place (slice OR1). */
   'fmt.js', 'odo.js', 'cost.js', 'outside.js',
-  'caps.js', 'router.js', 'cache.js', 'shell.js',
+  'caps.js', 'router.js',
+  /* CHANGED ON PURPOSE, round 5 (27 Nov 2026): the trail -- Back, reload and scroll on the tab's own history
+   * (audit D7; docs/v2/plan/round5-back-and-sheets-ui.md). It listens to the router, so it comes after it, and the
+   * frame and boot call it, so it comes before them. */
+  'history.js',
+  'cache.js', 'shell.js',
   /* The login, which is NOT a screen and is deliberately not in screens/: it
    * must be reachable holding no capability, so it can never appear in
    * Caps.SCREENS -- the list SCREENS_SLOT is checked against. It sits with the
@@ -124,6 +129,8 @@ const DEPS = {
   'pullapply.js': ['db.js'],
   'night.js': ['db.js'],
   'router.js': ['caps.js'],
+  // Round 5: it hears the router's moves and the overlay's sheets (both resolved at start(), from boot).
+  'history.js': ['router.js', 'ui/overlay.js'],
   'cache.js': ['db.js'],
   'shell.js': ['ui/icons.js', 'ui/states.js', 'caps.js', 'router.js', 'cache.js'],
   // The login draws with the ui builders, authenticates through Sync and asks

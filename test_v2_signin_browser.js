@@ -888,6 +888,10 @@ check('B1 one press of Language on Me is Hindi and stays Hindi, through a reload
   await d.waitFor('!!window.__firstLang', 10000, 'the first paint after the reload');
   const first = await d.eval('window.__firstLang');
   assert(first === 'hi', 'after a reload the first paint was in "' + first + '"');
+  /* CHANGED ON PURPOSE, round 5 (27 Nov 2026): a reload comes back to the screen it was on (round 5's order, item 5),
+   * so the page reloaded on Me is Me again, in Hindi; Today with its figures, in Hindi, is one press of the nav away. */
+  await d.waitFor('document.documentElement.lang === "hi" && !!window.Router && Router.current() && Router.current().id === "me"', 8000, 'Me again after the reload, in Hindi');
+  await nav(d, 'today', '/./');
   await d.waitFor('document.documentElement.lang === "hi" && /\\d/.test(' + ON_ROAD + ')', 8000, 'Today, in Hindi, with its figures');
   // And back: the same row, one press, English, and it stays English.
   await nav(d, 'me', '/./');
