@@ -930,6 +930,33 @@ test('T6 the Close rule counts different photos: a link held twice, or a link an
   assert.strictEqual(J.gateReady(four, []), true, 'a card with two different before photos, one held twice, did not pass');
 });
 
+test('T8 every photo list the server joins goes as links only, each once: a card\'s bill photos and a bus\'s photos too, with uploads dropped and then going', async () => {
+  // The audit: "the same for every photo list the server joins" (sync_server.py _MERGE_UNION_BY: a card's before,
+  // after and bill photos; a bus's photos). T1 to T4b hold before and after; this holds the other two.
+  const h = await syncing();
+  h.server.keep = new Map();
+  await h.DB.put('jobcards', card({ billPhotos: [] }));
+  await h.DB.put('buses', { id: 'b9', regNo: 'RJ14 PB 9999', photos: [], updatedAt: Date.now() });
+  await ticks(h, 3);
+  h.server.uploadDrops = 2;                                  // two uploads reset on the way, then they go
+  await h.DB.patch('jobcards', 'j1', (c) => { c.billPhotos = (c.billPhotos || []).concat([PHOTO_A]); });
+  h.Sync.queuePhoto('jobcards', 'j1', 'billPhotos', PHOTO_A);
+  await h.DB.patch('buses', 'b9', (b) => { b.photos = (b.photos || []).concat([PHOTO_B]); });
+  h.Sync.queuePhoto('buses', 'b9', 'photos', PHOTO_B);
+  await ticks(h, 40);
+  const here = await h.DB.get('jobcards', 'j1'), bus = await h.DB.get('buses', 'b9');
+  h.stop();
+  assert(h.server.uploads >= 3, 'the drops were never reached: ' + h.server.uploads + ' uploads');
+  const pushed = [].concat.apply([], h.server.pushes);
+  const carried = pushed.filter((r) => bytesIn(r.store === 'buses' ? r.data.photos : r.data.billPhotos).length);
+  assert.strictEqual(carried.length, 0, 'a bill or bus photo went to the server as bytes ' + carried.length + ' times: ' + (carried[0] ? carried[0].store + ' ' + shown(carried[0].store === 'buses' ? carried[0].data.photos : carried[0].data.billPhotos) : ''));
+  const one = (l) => Array.isArray(l) && l.length === 1 && String(l[0]).indexOf('/uploads/') === 0;
+  const sc = h.server.keep.get('jobcards|j1'), sb = h.server.keep.get('buses|b9');
+  assert(sc && sb, 'the card or the bus never reached the server');
+  assert(one(sc.billPhotos) && one(here.billPhotos), 'the bill photo: server ' + shown(sc.billPhotos) + ', device ' + shown(here.billPhotos));
+  assert(one(sb.photos) && one(bus.photos), 'the bus photo: server ' + shown(sb.photos) + ', device ' + shown(bus.photos));
+});
+
 test('T7 a file that is not a picture, read through shrinkDataUrl, is answered with nothing in well under a second (not when the 20 s run out)', async () => {
   const P = photosOnly({ realTimers: true });
   const t0 = Date.now();
@@ -1129,6 +1156,8 @@ const MUTANTS = [
   ['sync.js', 'a photo the server refuses holds up the ones behind it', "      if (!url && neverTaken(lastUploadStatus)) { refusePhoto(qk, dataUrl, lastUploadError); continue; }\n", '', /^P5/],
   ['sync.js', 'a too-big picture is not made small', "        if (small) { dataUrl = small; url = await uploadPhoto(dataUrl); if (gen !== copyGen) return false; }", '', /^P6/],
   ['jobcard.js', 'who may add a photo is decided apart from the write', "          if (!mayAddPhoto(row, me, field)) return false;\n", '', /^P7/],
+  ['sync.js', 'the bill photos and a bus\'s photos are not among the lists the server joins', "const JOINED = { jobcards: ['beforePhotos', 'afterPhotos', 'billPhotos'], buses: ['photos'] };",
+    "const JOINED = { jobcards: ['beforePhotos', 'afterPhotos'] };", /^T8/],
 ];
 
 async function runQueue(filter) {
