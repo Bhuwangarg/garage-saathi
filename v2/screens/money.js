@@ -576,24 +576,33 @@
    * edit here — a seventh part, a dropped part, a bus counted twice — rather
    * than drawing the consequence.
    *
-   * A part that any bus could not read is unknown fleet-wide, and then the
-   * total is absent rather than smaller: a smaller number presented as complete
-   * is the failure. `n` is carried through so a part that was READ and found
-   * nothing can say so without the total having to be hidden. */
+   * A part that any bus could not read is unknown fleet-wide: its own row is a
+   * dash, never 0 (another bus's real zero is not the fleet's figure). The total
+   * is the sum of what each bus could read, and it is complete only when every
+   * bus's is; `left` merges what the buses left out, for the card to name
+   * (round 6, item 3: until then the total was absent whenever one part of one
+   * bus was, and on the garage's real records it always was). `n` is carried
+   * through so a part that was READ and found nothing can say so. A bus whose
+   * cost could not be worked out at all, or whose parts do not add up, still
+   * withholds the fleet's total: a wrong total is worse than no total. */
   function aggregate(rows) {
     var C = cost();
     var sums = [], unknown = [], i, p, j;
     for (i = 0; i < PARTS.length; i++) sums.push({ id: PARTS[i].id, value: 0, n: 0, bad: false });
-    var totals = 0, held = false;
+    var totals = null, held = false, mismatch = false, complete = true, lefts = [];
     for (i = 0; i < rows.length; i++) {
       var c = rows[i].cost;
       if (!c || !Array.isArray(c.parts)) { held = true; for (j = 0; j < sums.length; j++) sums[j].bad = true; continue; }
+      if (c.why === 'mismatch') mismatch = true;
       for (j = 0; j < sums.length; j++) {
         p = c.parts[j];
-        if (!p || p.id !== sums[j].id || !isNum(p.value)) sums[j].bad = true;
+        if (!p || p.id !== sums[j].id) { mismatch = true; sums[j].bad = true; }
+        else if (!isNum(p.value)) sums[j].bad = true;
         else { sums[j].value += p.value; sums[j].n += p.n; }
       }
-      if (!isNum(c.total)) held = true; else totals += c.total;
+      if (isNum(c.total)) totals = (totals || 0) + c.total;
+      if (c.complete !== true) complete = false;
+      lefts.push(c.left);
     }
     var parts = [];
     for (i = 0; i < sums.length; i++) {
@@ -601,14 +610,20 @@
                    value: sums[i].bad ? null : sums[i].value, n: sums[i].n });
       if (sums[i].bad) unknown.push(sums[i].id);
     }
-    var out = { total: null, parts: parts, unknown: unknown, why: null,
+    var out = { total: null, complete: false, parts: parts, unknown: unknown,
+                left: C && typeof C.mergeLeft === 'function' ? C.mergeLeft(lefts) : [], why: null,
                 notIn: (C && C.NOT_IN ? C.NOT_IN.slice() : []) };
-    if (unknown.length || held) { out.why = 'unknown'; return out; }
+    if (held) { out.why = 'unknown'; return out; }
+    if (mismatch) { out.why = 'mismatch'; return out; }
+    if (totals === null) { out.why = 'unknown'; return out; }
     out.total = totals;
+    out.complete = complete;
+    out.why = complete ? null : 'incomplete';
     // The second path. Never remove this: it is what makes the card's last line
     // a statement rather than a decoration.
     if (C && typeof C.reconciles === 'function' && !C.reconciles(out)) {
       out.total = null;
+      out.complete = false;
       out.why = 'mismatch';
     }
     return out;
@@ -652,12 +667,13 @@
       var from = monthStart(now, i);
       var to = i === 0 ? now : monthStart(now, i - 1) - 1;
       var got = fleetOver(cache, { from: from, to: to, word: 'moInThis' }, viewer, sig);
-      out.push({ at: from, label: monthName(from), total: got.agg.total });
+      out.push({ at: from, label: monthName(from), total: got.agg.total, complete: got.agg.complete === true });
     }
-    // Oldest first while the change is worked out, newest first on screen.
+    // Oldest first while the change is worked out, newest first on screen. A month that is not complete is not
+    // compared: what each left out is not the same (round 6, item 3).
     for (i = out.length - 1; i > 0; i--) {
       var a = out[i].total, b = out[i - 1].total;
-      out[i - 1].change = isNum(a) && isNum(b) ? b - a : null;
+      out[i - 1].change = isNum(a) && isNum(b) && out[i].complete && out[i - 1].complete ? b - a : null;
     }
     out[out.length - 1].change = undefined;        // nothing before it to compare
     return out;
@@ -756,7 +772,9 @@
     var byTotal = [], entries = [], i;
     for (i = 0; i < rows.length; i++) {
       var r = rows[i];
-      var total = r.cost && isNum(r.cost.total) ? r.cost.total : null;
+      /* Ranked on a COMPLETE total only (round 6, item 3): a total that left something out is smaller than the bus's
+       * real cost, so its place in either ranking would be wrong. It stays out, as a bus with no total always has. */
+      var total = r.cost && r.cost.complete === true && isNum(r.cost.total) ? r.cost.total : null;
       var km = r.km && r.km.ok === true ? r.km.km : null;
       entries.push({ busId: r.busId, total: total, km: km });
       if (total !== null) byTotal.push(r);
@@ -966,10 +984,13 @@
     for (i = 0; i < v.agg.parts.length; i++) {
       var p = v.agg.parts[i];
       if (p.value === null) {
+        // Why it is a dash: a store not read says which (its own words); anything else (labour with no rate set) says
+        // what was not counted, in the cost module's words (round 6, item 3).
+        var why = partWhy(v.agg.left, p.id);
         body += '<div class="drow"><span class="drow-i">' + draw('bad', 16) + '</span>'
           + '<span class="drow-l">' + esc(other(p.word)) + '</span>'
           + '<span class="drow-v">' + fig(null) + '</span></div>'
-          + errorBox(say(p.err));
+          + errorBox(why || say(p.err));
         continue;
       }
       body += '<div class="drow"><span class="drow-i">' + draw(p.mark, 16) + '</span>'
@@ -980,10 +1001,11 @@
     if (held) {
       tail = v.agg.why === 'mismatch'
         ? errorBox(say('moMismatch'))
-        : '<p class="mo-note">' + esc(say('moHeroHeld')) + '</p>';
+        : (v.agg.left && v.agg.left.length ? leftBlock(v.agg) : '<p class="mo-note">' + esc(say('moHeroHeld')) + '</p>');
     } else {
       tail = '<p class="mo-arith">' + esc(arith(v)) + '</p>'
-        + '<p class="mo-note">' + esc(say('moReconcile')) + '</p>';
+        + '<p class="mo-note">' + esc(say('moReconcile')) + '</p>'
+        + (v.agg.complete ? '' : leftBlock(v.agg));
     }
     return '<div class="card mo-total">' + head + body + tail
       + '<p class="mo-note">' + esc(say('moExcluded')) + '</p>' + fresh(v) + '</div>';
@@ -994,9 +1016,30 @@
    * arithmetic and not English — the one place on this screen a literal string
    * is not read through the word table, because there is no language in which
    * a plus sign is a different character. */
+  /* A total that is not complete (round 6, item 3): "Not complete", then what was left out, a line each, in the cost
+   * module's words, the same lines Today's tile and a bus's card say for the same records. */
+  function leftWords(left) {
+    var C = cost();
+    return C && typeof C.leftWords === 'function' ? C.leftWords(left || [], root.w) : [];
+  }
+  function leftBlock(agg) {
+    var lines = leftWords(agg.left), out = '', i;
+    for (i = 0; i < lines.length; i++) out += '<p class="mo-note">' + esc(lines[i]) + '</p>';
+    return '<div class="mo-left"><p class="mo-note mo-left-h">' + draw('warn', 16) + ' ' + esc(say('costNotComplete'))
+      + '</p>' + out + '</div>';
+  }
+  // Why one part is a dash, unless it is only that its store was not read (the part's own words say that better).
+  function partWhy(left, id) {
+    var mine = [], i;
+    for (i = 0; i < (left || []).length; i++) if (left[i].part === id && left[i].why !== 'unread') mine.push(left[i]);
+    return mine.length ? leftWords(mine).join(' ') : '';
+  }
+
   function arith(v) {
     var terms = [], i;
     for (i = 0; i < v.agg.parts.length; i++) {
+      // A part that could not be read is not a term: what is added up is what could be read (round 6, item 3).
+      if (v.agg.parts[i].value === null) continue;
       terms.push(other(v.agg.parts[i].word) + ' ' + grouped(v.agg.parts[i].value));
     }
     return terms.join(' + ') + ' = ' + grouped(v.agg.total);
@@ -1009,7 +1052,7 @@
       var t = v.trend[i];
       var sub;
       if (t.change === undefined) sub = say('moTrendFirst');
-      else if (t.change === null) sub = '';
+      else if (t.change === null) sub = t.total !== null && t.complete === false ? say('costNotComplete') : '';
       else if (t.change > 0) sub = say('moTrendUp', { amount: grouped(t.change) });
       else if (t.change < 0) sub = say('moTrendDown', { amount: grouped(-t.change) });
       else sub = say('moTrendSame');
@@ -1279,16 +1322,20 @@
       if (!r.open) continue;                    // a bus the viewer may not open
       var km = r.km && r.km.ok === true ? r.km.km : null;
       var total = r.cost && isNum(r.cost.total) ? r.cost.total : null;
-      var pk = km !== null && total !== null ? total / km : null;
+      var whole = !!(r.cost && r.cost.complete === true);
+      // Per km only over a COMPLETE total: a total that left something out would make a bus look cheap (round 6).
+      var pk = km !== null && total !== null && whole ? total / km : null;
       body += '<tr><td>' + esc(r.reg) + '</td>'
-        + '<td class="fig">' + fig(total, { format: rupees }) + '</td>';
+        + '<td class="fig">' + fig(total, { format: rupees })
+        + (total !== null && !whole ? '<span class="badge badge-warn">' + draw('warn', 14) + ' '
+                                      + esc(say('costNotComplete')) + '</span>' : '') + '</td>';
       for (var j = 0; j < PARTS.length; j++) {
         var p = r.cost && r.cost.parts ? r.cost.parts[j] : null;
         body += '<td class="fig">' + fig(p && isNum(p.value) ? p.value : null, { format: rupees }) + '</td>';
       }
       body += '<td class="fig">' + fig(km, { format: grouped }) + '</td>'
         + '<td class="fig">' + fig(pk, { unit: '/km', format: perKmWords })
-        + (pk === null ? '<span class="badge badge-warn">' + draw('warn', 14) + ' '
+        + (pk === null && km === null ? '<span class="badge badge-warn">' + draw('warn', 14) + ' '
                          + esc(say('moNoKm')) + '</span>' : '')
         + '</td></tr>';
     }

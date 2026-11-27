@@ -517,8 +517,12 @@
    * A store the device does not hold is passed through as `undefined`, NOT as
    * `[]`: an empty array is "read and found nothing", which is 0, and turning a
    * store that could not be read into a 0 is the `|| 0` that invents money.
-   * When any bus withholds its total the fleet total is withheld too — a
-   * smaller number presented as complete is the failure.
+   * The fleet's total is the sum of what each bus could read, and it is complete
+   * only when every bus's is (round 6, item 3: it used to be withheld when any
+   * one bus's was, and the owner's tile was a dash on every visit). What was
+   * left out comes with it, merged across the buses, for the tile to name: a
+   * smaller number is never presented as complete. A total whose parts do not
+   * add up is still withheld for the whole fleet.
    * -------------------------------------------------------------------- */
   var COST_STORES = ['fuel', 'def', 'jobcards', 'ledger', 'trips', 'incidents', 'components'];
 
@@ -555,7 +559,7 @@
     var key = q.sig === '' ? null : q.sig + '|' + days;
     if (key !== null && has(_costMemo, key)) return _costMemo[key];
     var buckets = bucketByBus(q);
-    var total = 0, held = false, i, bus, per, out;
+    var total = null, complete = true, lefts = [], held = false, i, bus, per, out;
     for (i = 0; i < buses.length; i++) {
       bus = buses[i];
       if (!live(bus)) continue;
@@ -565,10 +569,13 @@
         per[COST_STORES[k]] = m === null ? undefined : (m[bus.id] || []);
       }
       try { out = C.forBus(bus.id, days, per, q.now); } catch (e) { held = true; break; }
-      if (out.total === null) { held = true; break; }
-      total += out.total;
+      if (out.why === 'mismatch') { held = true; break; }      // a wrong total is worse than no total
+      if (out.total !== null) total = (total || 0) + out.total;
+      if (!out.complete) complete = false;
+      lefts.push(out.left);
     }
-    var answer = held ? null : total;
+    var answer = held ? null : { total: total, complete: complete && total !== null,
+                                 left: typeof C.mergeLeft === 'function' ? C.mergeLeft(lefts) : [] };
     if (key !== null) _costMemo[key] = answer;
     return answer;
   }
@@ -585,7 +592,16 @@
   function kpi(label, mark, value, opts) {
     opts = opts || {};
     return { label: label, mark: mark, value: value, format: opts.format,
-             unit: opts.unit, at: opts.at, chip: opts.chip || null };
+             unit: opts.unit, at: opts.at, chip: opts.chip || null, note: opts.note || null };
+  }
+
+  /* "Not complete", and what was left out, one line each, in the cost module's own words (round 6, item 3): the
+   * same lines Money and Buses say, for the same records. */
+  function notComplete(c) {
+    if (!c || c.complete) return null;
+    var C = cost();
+    var lines = C && typeof C.leftWords === 'function' ? C.leftWords(c.left, root && root.w) : [];
+    return { head: say('costNotComplete'), lines: lines };
   }
 
   /* ---- owner, block 1: the four numbers (§2.3) ---- */
@@ -598,14 +614,18 @@
     if (can(q.role, 'money')) {
       var c30 = fleetCost(q, 30);
       var c60 = fleetCost(q, 60);
-      /* The chip is a comparison and needs BOTH windows. A missing one makes it
-       * absent rather than 0%: "no change" and "we could not tell" are two
-       * different statements and the second is the honest one here. */
-      var prev = (isNum(c30) && isNum(c60)) ? c60 - c30 : null;
-      var pct = (isNum(prev) && prev > 0 && isNum(c30)) ? Math.round((c30 - prev) / prev * 100) : null;
-      tiles.push(kpi(say('kpiRepair30'), 'money', c30, {
+      var v30 = c30 ? c30.total : null, v60 = c60 ? c60.total : null;
+      /* The chip is a comparison and needs BOTH windows, each COMPLETE. A missing
+       * one makes it absent rather than 0%: "no change" and "we could not tell"
+       * are two different statements and the second is the honest one here; and
+       * two totals each missing something do not compare (round 6, item 3). */
+      var both = !!(c30 && c60 && c30.complete && c60.complete);
+      var prev = (both && isNum(v30) && isNum(v60)) ? v60 - v30 : null;
+      var pct = (isNum(prev) && prev > 0 && isNum(v30)) ? Math.round((v30 - prev) / prev * 100) : null;
+      tiles.push(kpi(say('kpiRepair30'), 'money', v30, {
         format: rupees, at: at,
-        chip: pct === null ? null : { pct: pct, dir: pct <= 0 ? 'ok' : 'crit' }
+        chip: pct === null ? null : { pct: pct, dir: pct <= 0 ? 'ok' : 'crit' },
+        note: notComplete(c30)
       }));
       tiles.push(kpi(say('kpiOwed'), 'doc', owedToSuppliers(q), { format: rupees, at: at }));
     }
@@ -1652,6 +1672,14 @@
     return C && typeof C.garageOf === 'function' ? C.garageOf(c) : null;
   }
 
+  // Under a figure that is not complete: "Not complete" and what was left out, a line each (round 6, item 3).
+  function noteHtml(n) {
+    if (!n) return '';
+    var out = '<div class="kpi-n"><span class="kpi-nh">' + esc(n.head) + '</span>', i;
+    for (i = 0; i < n.lines.length; i++) out += '<span>' + esc(n.lines[i]) + '</span>';
+    return out + '</div>';
+  }
+
   function liveSync() {
     var S = sync();
     if (!S || typeof S.info !== 'function') return null;
@@ -1703,7 +1731,7 @@
         + '<div class="kpi-b"><div class="kpi-l">' + esc(t.label) + '</div>'
         + '<div class="kpi-v">' + (t.loading ? tileLoading()
           : fig(mo, t.value, { format: t.format, unit: t.unit, at: t.at, aggregate: true }) + chipHtml(t.chip))
-        + '</div></div></div>';
+        + '</div>' + (t.loading ? '' : noteHtml(t.note)) + '</div></div>';
     }
     return out + '</div>';
   }

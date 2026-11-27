@@ -20,6 +20,8 @@
  *      numbers can be read against each other
  *   5  .today-lead / .today-line   the digest's heading and Claude's lines
  *   6  .today-all        "See all (n)" as a ROW, not a centred button
+ *   7  .kpi-n            under a figure that is not complete: "Not complete" and
+ *                        what was left out, a line each (round 6, item 3)
  *
  * `px` appears only in a border, an outline or a shadow, which is the one place
  * the foundation allows a literal; everything else is a token, so both
@@ -60,6 +62,24 @@
  * the mark out of the tile. */
 [data-v2] .kpi-b {
   min-width: 0;
+}
+
+/* 7. "Not complete" under a figure, and what was left out, one line each (round
+ * 6, item 3). Below `.kpi-v`, never inside it: the figure keeps its own size,
+ * and these are read after it, in --t6. The head says it in --warn, in words as
+ * well as colour. */
+[data-v2] .kpi-n {
+  color: var(--ink-dim);
+  font-size: var(--t6);
+  line-height: var(--lh);
+}
+
+[data-v2] .kpi-n > span {
+  display: block;
+}
+
+[data-v2] .kpi-n > .kpi-nh {
+  color: var(--warn);
 }
 
 /* The trend chip sits beside the figure inside `.kpi-v`, which sets --t2 and

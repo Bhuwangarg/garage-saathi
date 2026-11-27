@@ -21,6 +21,8 @@
  *   5  the two desk columns, and the per-bus table full width under them (§1.3)
  *   6  .mo-sheet / .mo-exp / .mo-frozen   the trip sheets (§1.5)
  *   7  .mo-all                     "See all 89 buses" as a row, not a button
+ *   8  .mo-left-h                  "Not complete" over what a total left out, in
+ *                                  --warn and in words (round 6, item 3)
  *
  * THE DESK COLUMNS ARE A RATIO, NOT 520px. §1.3 says "left 520px, right the
  * rest" of 864px of content. A px literal outside a border is forbidden here
@@ -96,6 +98,16 @@
 
 [data-v2] .mo-note:first-child {
   margin-top: 0;
+}
+
+/* 8. "Not complete" heads the lines that name what a total left out (round 6,
+ * item 3): said in words, and in --warn as well. */
+[data-v2] .mo-left-h {
+  color: var(--warn);
+}
+
+[data-v2] .mo-left-h svg {
+  vertical-align: middle;
 }
 
 /* 4. A sub-heading inside a card. `.card h3` is the card's own title, and the

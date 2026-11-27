@@ -659,7 +659,9 @@
       if (rows === null) rows = costRows(m);      // built once, and only if asked
       try {
         var r = C.forBus(id, COST_DAYS, rows, bucket);
-        by[id] = (typeof C.reconciles === 'function' && !C.reconciles(r)) ? null : r.total;
+        /* Ranked on a COMPLETE total only (round 6, item 3): one that left something out is smaller than the bus's
+         * real cost, so its place in the order would be wrong. It goes with the buses that have no figure. */
+        by[id] = r.complete === true && (typeof C.reconciles !== 'function' || C.reconciles(r)) ? r.total : null;
       } catch (e) { by[id] = null; }
     }
     if (key !== null) { costMemo.key = key; costMemo.by = by; }
@@ -830,6 +832,14 @@
     try { r = C.forBus(bus.id, COST_DAYS, costRows(m), now); } catch (e) { return { error: true }; }
     var sums = typeof C.reconciles === 'function' ? C.reconciles(r) : r.total != null;
     return { result: r, sums: sums };
+  }
+
+  /* What one part left out, in the cost module's words (round 6, item 3), the same lines Today and Money say; a store
+   * not read keeps the card's own "Could not be read". */
+  function partLeft(left, id) {
+    var C = root.Cost, mine = [], i;
+    for (i = 0; i < (left || []).length; i++) if (left[i].part === id && left[i].why !== 'unread') mine.push(left[i]);
+    return mine.length && C && typeof C.leftWords === 'function' ? C.leftWords(mine, root.w) : [];
   }
 
   var PART_EMPTY = { fuel: 'bsCostNoFills', parts: 'bsCostNoParts', labour: 'bsCostNoLabour',
@@ -1257,9 +1267,12 @@
 
   /* CARD 5 — the one total and its parts, side by side, so the reader can add
    * them up. The total is NEVER drawn alone: a total without its parts is a
-   * number you have to trust. And when the parts do not sum, or any part could
-   * not be read, there is no total — the dash, with the reason in words. A
-   * smaller number presented as complete is the failure. */
+   * number you have to trust. When the parts do not sum there is no total — the
+   * dash, with the reason in words. When a part could not be read, or a record
+   * was left out, the total is what could be read, marked "Not complete", and
+   * each part says what it left out (round 6, item 3: a bus with one unpriced
+   * part issue still shows its other costs). A smaller number is never presented
+   * as complete, and a part that could not be read is never drawn as 0. */
   function cardCost(v) {
     var c = v.cost;
     if (!c) return card('bs-c5', say('bsCardCost'), '', true);
@@ -1268,7 +1281,6 @@
                   typeof root.errorState === 'function' ? root.errorState(say('bsErrBus')) : '', true);
     }
     var r = c.result;
-    var missing = r.unknown.length > 0;
     var hero = c.sums
       ? fig(r.total, { format: money, at: v.offline ? null : v.at, stale: v.stale })
       : fig(null);
@@ -1276,16 +1288,17 @@
     if (!c.sums && r.why === 'mismatch') {
       note = '<span class="badge badge-bad">' + draw('warn', 14) + ' '
         + esc(say('bsCostMismatch')) + '</span>';
-    } else if (missing) {
+    } else if (r.complete !== true) {
       note = '<span class="badge badge-warn">' + draw('clock', 14) + ' '
-        + esc(say('bsCostMissing')) + '</span>';
+        + esc(say('costNotComplete')) + '</span>';
     }
     var body = '<div class="bs-total">' + hero + ' ' + note + '</div>';
     var i, p;
     for (i = 0; i < r.parts.length; i++) {
       p = r.parts[i];
-      var words = '';
-      if (p.value === null) words = say('bsCostUnread');
+      var words = '', lines = partLeft(r.left, p.id);
+      if (p.value === null) words = lines.length ? lines.join(' ') : say('bsCostUnread');
+      else if (lines.length) words = lines.join(' ');
       else if (p.n === 0) words = say(PART_EMPTY[p.id] || 'bsCostUnread');
       body += '<div class="bs-part' + (p.value === null ? ' bs-warn' : '') + '">'
         + '<span class="bs-k">' + esc(p.label) + '</span>'

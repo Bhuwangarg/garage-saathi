@@ -29,29 +29,36 @@
  * audit shrinkage (Store's number). `notIn` names them so a screen can say so in
  * one line. `rows.purchases` is accepted and ignored for that reason.
  *
- * THE TOTAL IS WITHHELD, NOT APPROXIMATED. Two ways it is null:
- *   - a part is UNKNOWN (null): its source could not be read, or a record that
- *     must carry money does not. The total is then not "a smaller number" — a
- *     smaller number presented as complete is the failure — it is absent, and
- *     `unknown` names the parts so the screen can say which.
+ * THE TOTAL IS WHAT COULD BE READ, MARKED AS NOT COMPLETE, WITH WHAT IS MISSING
+ * NAMED (round 6, item 3; until then it was withheld whenever any one record
+ * could not be read, and the owner's "Repair cost" tile was a dash on every
+ * visit). `total` sums the parts that could be read; `complete` is true only when
+ * every part was read and nothing was left out; `left` names what was left out,
+ * by part and reason, and `leftWords` says it. A screen draws "Not complete" and
+ * those words beside every total that is not complete: a smaller number is never
+ * presented as complete. Two ways the total is still null:
+ *   - nothing at all could be read (`why: 'unknown'`);
  *   - the parts do not sum to the total. That cannot happen while this file is
  *     right, and it is checked anyway, by a second path, because a total that
  *     disagrees with its parts is exactly how five bases happened. `why` says
  *     'mismatch'. A wrong total is worse than no total.
- * Zero and unknown are different: a part that was read and found nothing is 0
- * with `n: 0`; a part that could not be read is null. `n` is how many records
- * the part counted, so a screen can say "no trips recorded" without the total
- * having to be hidden.
+ * Zero and unknown are different, and still never look alike: a part that was
+ * read and found nothing is 0 with `n: 0`; a part none of whose stores could be
+ * read (or labour with hours and no rate) is null, drawn as a dash in its own
+ * row, never as 0. `n` is how many records the part counted.
  *
- * What counts as unknown, so the next reader does not have to guess. A field
- * that IS the record — fuel.cost, def.cost, an expense's amount, a part line's
- * cost, a ledger row's price — missing or not a finite number means the part is
- * unknown. A field that is optional by design — labourHours, externalCost, an
- * incident's cost, a send-out (which carries no cost) — absent means nothing
- * was recorded against it, which is 0; present but not a number is unknown. The
- * garage labour rate is needed only if some card in the window has hours: with
- * hours and no rate, labour is unknown, and v1's silent fallback to 250 is not
- * carried over because it invents money.
+ * What is left out, so the next reader does not have to guess. A field that IS
+ * the record — fuel.cost, def.cost, an expense's amount, a part line's cost, a
+ * ledger row's price — missing or not a finite number leaves that record out
+ * ('no-amount', or 'no-price' for a part issue). A record that cannot be placed
+ * in time is left out ('no-date'). A field that is optional by design —
+ * labourHours, externalCost, an incident's cost, a send-out (which carries no
+ * cost) — absent means nothing was recorded against it, which is 0; present but
+ * not a number leaves it out. A store the part reads that was not read makes the
+ * part unknown ('unread'). The garage labour rate is needed only if some card in the
+ * window has hours: with hours and no rate, labour is unknown ('no-rate', with
+ * the number of cards), and v1's silent fallback to 250 is not carried over
+ * because it invents money.
  *
  * Each part is rounded to the whole rupee BEFORE the total is summed, so what
  * the screen draws adds up exactly: no card of six rounded figures whose sum is
@@ -69,6 +76,20 @@
     costOutside: { en: 'Outside work', hi: '' },
     costTrip:    { en: 'Trip cash', hi: '' },
     costMisc:    { en: 'Misc', hi: '' },
+    /* What a total left out (round 6, item 3). The Hindi is drafted for the owner to correct, from
+     * hindi/HINDI-WORDS.md where the word is there: मज़दूरी (labour), "पूरा" (complete), "अभी नहीं पढ़ा" (not read yet). */
+    costNotComplete: { en: 'Not complete', hi: 'पूरा नहीं' },
+    costLeftRate:    { en: { one: 'Labour on 1 card not counted: no rate set', other: 'Labour on {n} cards not counted: no rate set' },
+                       hi: '{n} कार्ड की मज़दूरी नहीं गिनी: रेट तय नहीं' },
+    costLeftHours:   { en: { one: 'Labour on 1 card not counted: its hours are not a number', other: 'Labour on {n} cards not counted: their hours are not a number' },
+                       hi: '{n} कार्ड की मज़दूरी नहीं गिनी: घंटे सही नहीं लिखे' },
+    costLeftPrice:   { en: { one: '1 part issue with no price not counted', other: '{n} part issues with no price not counted' },
+                       hi: 'बिना दाम के {n} पुर्जे नहीं गिने' },
+    costLeftDate:    { en: { one: '{part}: 1 record with no date not counted', other: '{part}: {n} records with no date not counted' },
+                       hi: '{part}: बिना तारीख़ के {n} रिकॉर्ड नहीं गिने' },
+    costLeftAmount:  { en: { one: '{part}: 1 record with no amount not counted', other: '{part}: {n} records with no amount not counted' },
+                       hi: '{part}: बिना रकम के {n} रिकॉर्ड नहीं गिने' },
+    costLeftUnread:  { en: '{part}: not read on this device yet', hi: '{part}: इस डिवाइस पर अभी नहीं पढ़ा' },
   };
   if (root.W && typeof root.W.register === 'function') root.W.register(COPY);
 
@@ -89,10 +110,22 @@
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   }
 
-  // Accumulator for one part. `unknown` is sticky: one bad record spoils the
-  // part, it is never skipped.
-  function acc() { return { sum: 0, n: 0, unknown: false }; }
-  function add(a, v) { if (v === null) a.unknown = true; else { a.sum += v; a.n++; } }
+  /* Accumulator for one part (round 6, item 3). `unread`: none of the stores the part reads could be read, so the
+   * part is unknown -- null, never 0. `left`: what the part could not count, by reason (and store), record by record;
+   * everything else it read still counts. Before round 6 one bad record made the whole part unknown, the part made
+   * the bus's total unknown and one bus the fleet's, so the owner's "Repair cost" tile was a dash on every visit. */
+  function acc() { return { sum: 0, n: 0, unread: false, noRate: false, left: {} }; }
+  function leave(a, why, store, n) {
+    const k = why + '|' + (store || '');
+    a.left[k] = (a.left[k] || 0) + (n == null ? 1 : n);
+  }
+  function add(a, v) { a.sum += v; a.n++; }
+  // A record whose time cannot be placed, or whose money is not a number, is left out and named; the rest counts.
+  function addRecord(a, w, money) {
+    if (w === null) leave(a, 'no-date');
+    else if (money === null) leave(a, 'no-amount');
+    else add(a, money);
+  }
 
   function forBus(busId, days, rows, now) {
     if (!isNum(days) || days <= 0) throw new TypeError('Cost.forBus needs a positive number of days');
@@ -106,24 +139,26 @@
     const A = { fuel: acc(), parts: acc(), labour: acc(), outside: acc(), trip: acc(), misc: acc() };
     const have = function (k) { return Array.isArray(rows[k]); };
 
-    /* Fuel & AdBlue — two stores, and either one missing makes the part unknown. */
-    if (!have('fuel') || !have('def')) A.fuel.unknown = true;
+    /* Fuel & AdBlue — two stores, and either one not read makes the part unknown: a part with a store nobody has
+     * read is never drawn as a figure in its own row (a ₹0 for the AdBlue alone would read as no fuel at all). */
+    if (!have('fuel') || !have('def')) A.fuel.unread = true;
     ['fuel', 'def'].forEach(function (k) {
       if (!have(k)) return;
       rows[k].forEach(function (r) {
         if (!live(r) || !same(r.busId, busId)) return;
         const w = inWin(r.at);
         if (w === false) return;
-        add(A.fuel, w === null ? null : (isNum(r.cost) ? r.cost : null));
+        addRecord(A.fuel, w, isNum(r.cost) ? r.cost : null);
       });
     });
 
     /* Cards in the window — the denominator of three parts. A card's date is its
      * jobDate, falling back to enter/create time; a card with none cannot be
-     * placed, so it spoils Parts, Labour and Outside rather than being guessed. */
+     * placed, so its parts, labour and outside work are left out and named rather
+     * than guessed into the window. */
     let cards = [];
     if (!have('jobcards')) {
-      A.parts.unknown = A.labour.unknown = A.outside.unknown = true;
+      A.parts.unread = A.labour.unread = A.outside.unread = true;
     } else {
       rows.jobcards.forEach(function (j) {
         if (!live(j) || !same(j.busId, busId)) return;
@@ -132,7 +167,7 @@
           const t = isNum(j.enterAt) ? j.enterAt : (isNum(j.createdAt) ? j.createdAt : null);
           day = t === null ? null : ymd(t);
         }
-        if (day === null) { A.parts.unknown = A.labour.unknown = A.outside.unknown = true; return; }
+        if (day === null) { leave(A.parts, 'no-date'); leave(A.labour, 'no-date'); leave(A.outside, 'no-date'); return; }
         if (day >= loY && day <= hiY) cards.push(j);
       });
     }
@@ -141,9 +176,12 @@
      * heals a card from the ledger; this does the same sum without writing, so a
      * card that lost a line to a stale save still counts the part that left the
      * store. A line's `cost` is the LINE TOTAL (v1 writes qty x unit into it),
-     * not a unit price. */
-    if (!A.parts.unknown && !have('ledger')) A.parts.unknown = true;
-    if (!A.parts.unknown) {
+     * not a unit price. A line with no price, or an issue the ledger saw with no
+     * price that the card does not cover, is left out and counted by name
+     * ("3 part issues with no price not counted"); the priced ones still count.
+     * The ledger not read: the part is unknown, as the card alone may be short. */
+    if (!A.parts.unread && !have('ledger')) A.parts.unread = true;
+    if (!A.parts.unread) {
       const ids = {};
       cards.forEach(function (j) { ids[String(j.id)] = true; });
       const want = {};                       // jobId -> key -> {qty, cost, unknown}
@@ -156,15 +194,15 @@
         const c = m[key] || (m[key] = { qty: 0, cost: 0, unknown: false });
         c.qty += qty;
         // A ledger row older than the price column has no unitCost; v1 falls back
-        // to the part's current price. We hold no parts table, so it is unknown —
-        // and only matters if the card does not already cover that quantity.
+        // to the part's current price. We hold no parts table, so it has no price
+        // here — and only matters if the card does not already cover that quantity.
         if (isNum(l.unitCost)) c.cost += qty * l.unitCost; else c.unknown = true;
       });
       cards.forEach(function (j) {
         const got = {};
         (j.partsUsed || []).forEach(function (line) {
           const key = String(line.partId) + '|' + (line.reused ? 'r' : 'n');
-          if (!isNum(line.cost) || optional(line.qty) === null) { A.parts.unknown = true; return; }
+          if (!isNum(line.cost) || optional(line.qty) === null) { leave(A.parts, 'no-price'); return; }
           const g = got[key] || (got[key] = { qty: 0, cost: 0 });
           g.qty += line.qty == null ? 0 : line.qty; g.cost += line.cost;
           add(A.parts, line.cost);
@@ -173,98 +211,152 @@
         Object.keys(w).forEach(function (key) {
           const g = got[key] || { qty: 0, cost: 0 };
           if (w[key].qty - g.qty > 1e-9) {          // the ledger saw more leave than the card shows
-            if (w[key].unknown) A.parts.unknown = true;
+            if (w[key].unknown) leave(A.parts, 'no-price');
             else add(A.parts, Math.max(0, w[key].cost - g.cost));
           }
         });
       });
     }
 
-    /* Labour — hours on the same cards x the garage rate. */
-    if (!A.labour.unknown) {
-      let hours = 0, bad = false;
+    /* Labour — hours on the same cards x the garage rate. Hours with no rate set:
+     * no labour rupee can be worked out, so the part is unknown and says on how
+     * many cards ("Labour on 4 cards not counted: no rate set"); v1's silent 250
+     * is not used. A card whose hours are not a number is left out and named. */
+    if (!A.labour.unread) {
+      let hours = 0, withHours = 0, bad = 0;
       cards.forEach(function (j) {
         const h = optional(j.labourHours);
-        if (h === null) bad = true; else { hours += h; }
+        if (h === null) bad++; else { hours += h; if (h > 0) withHours++; }
         A.labour.n++;
       });
+      if (bad) leave(A.labour, 'bad-hours', null, bad);
       const rate = rows.garage && rows.garage.labourRate;
-      if (bad) A.labour.unknown = true;
-      else if (hours === 0) A.labour.sum = 0;
+      if (hours === 0) A.labour.sum = 0;
       else if (isNum(rate) && rate > 0) A.labour.sum = hours * rate;
-      else A.labour.unknown = true;
+      else { A.labour.noRate = true; leave(A.labour, 'no-rate', null, withHours); }
     }
 
     /* Outside work — card externalCost, plus rotables sent out or returned, which
      * carry a cost and no card. */
-    if (!A.outside.unknown) {
-      cards.forEach(function (j) { add(A.outside, optional(j.externalCost)); });
-    }
-    if (!have('components')) A.outside.unknown = true;
-    else rows.components.forEach(function (c) {
-      if (!live(c)) return;
-      (c.history || []).forEach(function (h) {
-        if (!h || (h.type !== 'send-out' && h.type !== 'return')) return;
-        // The entry names its bus when it was written with one; v1's send-out and
-        // return entries do not, and then the piece's own bus is the best record.
-        if (!same(h.busId != null ? h.busId : c.busId, busId)) return;
-        const w = inWin(h.at);
-        if (w === false) return;
-        add(A.outside, w === null ? null : optional(h.cost));
+    if (!A.outside.unread && !have('components')) A.outside.unread = true;
+    if (!A.outside.unread) {
+      cards.forEach(function (j) {
+        const v = optional(j.externalCost);
+        if (v === null) leave(A.outside, 'no-amount'); else add(A.outside, v);
       });
-    });
+      rows.components.forEach(function (c) {
+        if (!live(c)) return;
+        (c.history || []).forEach(function (h) {
+          if (!h || (h.type !== 'send-out' && h.type !== 'return')) return;
+          // The entry names its bus when it was written with one; v1's send-out and
+          // return entries do not, and then the piece's own bus is the best record.
+          if (!same(h.busId != null ? h.busId : c.busId, busId)) return;
+          const w = inWin(h.at);
+          if (w === false) return;
+          addRecord(A.outside, w, optional(h.cost));
+        });
+      });
+    }
 
     /* Trip cash — every expense on this bus's trips, every category, road-side
      * diesel included: that rupee is not in `fuel`, which is the pump log. */
-    if (!have('trips')) A.trip.unknown = true;
+    if (!have('trips')) A.trip.unread = true;
     else rows.trips.forEach(function (t) {
       if (!live(t) || !same(t.busId, busId)) return;
       const w = inWin(t.startedAt);
       if (w === false) return;
-      if (w === null) { A.trip.unknown = true; return; }
-      (t.expenses || []).forEach(function (e) { add(A.trip, e && isNum(e.amount) ? e.amount : null); });
+      if (w === null) { leave(A.trip, 'no-date'); return; }
+      (t.expenses || []).forEach(function (e) { addRecord(A.trip, true, e && isNum(e.amount) ? e.amount : null); });
     });
 
     /* Misc — damage the business paid for that never became a card. */
-    if (!have('incidents')) A.misc.unknown = true;
+    if (!have('incidents')) A.misc.unread = true;
     else rows.incidents.forEach(function (i) {
       if (!live(i) || !same(i.busId, busId)) return;
       const w = inWin(i.at);
       if (w === false) return;
-      add(A.misc, w === null ? null : optional(i.cost));
+      addRecord(A.misc, w, optional(i.cost));
     });
 
-    // Assemble. Round each part, then sum the ROUNDED parts.
+    // Assemble. Round each part, then sum the ROUNDED parts that could be read.
+    const left = [];
     const parts = PARTS.map(function (p) {
       const a = A[p[0]];
-      return { id: p[0], label: COPY[p[1]].en, value: a.unknown ? null : Math.round(a.sum), n: a.n };
+      const value = a.unread || a.noRate ? null : Math.round(a.sum);
+      // A part not read at all is that one fact; what it might have left out record by record is moot.
+      const mine = a.unread ? [{ part: p[0], why: 'unread', store: null, n: 1 }]
+        : Object.keys(a.left).map(function (k) {
+          const i = k.indexOf('|');
+          return { part: p[0], why: k.slice(0, i), store: k.slice(i + 1) || null, n: a.left[k] };
+        });
+      mine.forEach(function (x) { left.push(x); });
+      return { id: p[0], label: COPY[p[1]].en, value: value, n: a.n, left: mine };
     });
     const unknown = parts.filter(function (p) { return p.value === null; }).map(function (p) { return p.id; });
 
-    let total = null, why = null;
-    if (unknown.length) {
-      why = 'unknown';
-    } else {
-      let t = 0;
-      for (let i = 0; i < parts.length; i++) t += parts[i].value;
-      total = t;
-    }
-    const out = { busId: busId, days: days, from: lo, to: hi, total: total, parts: parts,
-                  unknown: unknown, why: why, notIn: NOT_IN.slice() };
+    /* THE TOTAL IS WHAT COULD BE READ, AND SAYS SO (round 6, item 3). It is the sum of the parts that could be
+     * read; `complete` is true only when every part was read and nothing was left out, and `left` names what was.
+     * A screen draws "Not complete" and those words beside any total that is not complete: a smaller number is
+     * never presented as complete. With nothing read at all there is no total. */
+    let total = null;
+    for (let i = 0; i < parts.length; i++) if (parts[i].value !== null) total = (total || 0) + parts[i].value;
+    const complete = total !== null && left.length === 0;
+    const out = { busId: busId, days: days, from: lo, to: hi, total: total, complete: complete, parts: parts,
+                  unknown: unknown, left: left, why: complete ? null : (total === null ? 'unknown' : 'incomplete'),
+                  notIn: NOT_IN.slice() };
     // The second path. If a future edit lets the parts and the total drift, the
     // total is withheld here, not drawn.
-    if (total !== null && !reconciles(out)) { out.total = null; out.why = 'mismatch'; }
+    if (total !== null && !reconciles(out)) { out.total = null; out.complete = false; out.why = 'mismatch'; }
     return out;
   }
 
-  /* Do the parts add up to the total, to the rupee? A screen re-asks this
-   * before drawing the hero: if it is false, the hero is `figure(null)` and an
-   * errorState, not a number. A null total never reconciles. */
+  /* Do the parts that could be read add up to the total, to the rupee? A screen
+   * re-asks this before drawing the hero: if it is false, the hero is
+   * `figure(null)` and an errorState, not a number. A null total never
+   * reconciles, nor does a part that is neither a number nor null. */
   function reconciles(result) {
     if (!result || !isNum(result.total) || !Array.isArray(result.parts)) return false;
-    return result.parts.reduce(function (s, p) {
-      return s + (isNum(p.value) ? p.value : NaN);
-    }, 0) === result.total;
+    let sum = 0, any = false;
+    for (let i = 0; i < result.parts.length; i++) {
+      const v = result.parts[i] ? result.parts[i].value : undefined;
+      if (v === null) continue;
+      if (!isNum(v)) return false;
+      sum += v; any = true;
+    }
+    return any && sum === result.total;
+  }
+
+  /* What a total left out, in words, one line each, merged by part and reason (a fleet's buses each saying
+   * "Labour on 1 card not counted" is one line, "Labour on 4 cards"). The one place these words are made, for
+   * Today, Money and Buses alike. `w` is the word table (root.w), or nothing for English. */
+  function mergeLeft(lists) {
+    const by = {}, order = [];
+    (lists || []).forEach(function (list) {
+      (list || []).forEach(function (x) {
+        if (!x) return;
+        const k = x.part + '|' + x.why + '|' + (x.store || '');
+        if (!by[k]) { by[k] = { part: x.part, why: x.why, store: x.store || null, n: 0 }; order.push(k); }
+        // A store not read is one fact for the whole device, however many buses say it.
+        by[k].n = x.why === 'unread' ? 1 : by[k].n + (x.n || 0);
+      });
+    });
+    return order.map(function (k) { return by[k]; });
+  }
+  function leftWords(left, w) {
+    const say = function (id, n) {
+      if (typeof w === 'function') { try { return w(id, n); } catch (e) { /* fall through to English */ } }
+      const e = COPY[id] ? COPY[id].en : '';
+      const s = typeof e === 'string' ? e : (n === 1 ? e.one : e.other);
+      return n == null ? s : String(s).replace(/\{n\}/g, String(n));
+    };
+    const label = {};
+    PARTS.forEach(function (p) { label[p[0]] = say(p[1]); });
+    return mergeLeft([left]).map(function (x) {
+      const id = x.why === 'no-rate' ? 'costLeftRate' : x.why === 'bad-hours' ? 'costLeftHours'
+        : x.why === 'no-price' ? 'costLeftPrice' : x.why === 'no-date' ? 'costLeftDate'
+        : x.why === 'no-amount' ? 'costLeftAmount' : 'costLeftUnread';
+      return String(id === 'costLeftUnread' ? say(id) : say(id, x.n)).replace('{part}', label[x.part] || x.part);
+    });
   }
 
   /* Cost per km — a division, and so the place 8db78e7 lived. Never a seventh
@@ -320,7 +412,8 @@
   }
 
   const api = { forBus: forBus, reconciles: reconciles, rankPerKm: rankPerKm,
-                fleetPerKm: fleetPerKm, garageOf: garageOf, COPY: COPY, NOT_IN: NOT_IN };
+                fleetPerKm: fleetPerKm, garageOf: garageOf, mergeLeft: mergeLeft, leftWords: leftWords,
+                COPY: COPY, NOT_IN: NOT_IN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Cost = api;
 })(typeof window !== 'undefined' ? window : this);
