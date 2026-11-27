@@ -39,6 +39,16 @@ function page(opts) {
       if (entries[h.idx].foreign) { h.left++; return; }            // out of the app: no popstate in this page
       fire(entries[h.idx].state);
     },
+    /* CHANGED ON PURPOSE, round 5 returned: the trail now undoes a Back it must not follow by moving FORWARD (it adds
+     * nothing to the history; the audit's item 1), so the stub history moves forward and by more than one as well. */
+    forward() { this.go(1); },
+    go(d) {
+      const to = h.idx + d;
+      if (!d || to < 0 || to >= entries.length) return;
+      h.idx = to;
+      if (entries[to].foreign) { h.left++; return; }
+      fire(entries[to].state);
+    },
     scrollRestoration: 'auto',
   };
   const sheet = { open: false, asked: [], keep: false, closedBy: [] };
@@ -46,6 +56,9 @@ function page(opts) {
   let sheetHear = null;
   const V2 = {
     sheetOpen: () => sheet.open,
+    // CHANGED ON PURPOSE, round 5 returned: the trail asks whether the sheet holds something before Back (v2/history.js
+    // onPop); `keep` is that here, as before: something entered, and the person keeps entering.
+    sheetHolds: () => sheet.open && sheet.keep,
     askCloseSheet: (how) => { sheet.asked.push(how); if (sheet.keep) return Promise.resolve(false); sheet.open = false; sheet.closedBy.push(how); if (sheetHear) sheetHear('close', how); return Promise.resolve(true); },
     questionOpen: () => question.open,
     answerNo: () => { question.open = false; question.no++; },
@@ -63,6 +76,7 @@ function page(opts) {
     S: { user: { id: 'u-sup', role: 'supervisor' } },
   };
   w.window = w; w.self = w;
+  const touch = () => w._fire('mousedown');              // a press: what the trail counts as a touch
   const ctx = vm.createContext(w);
   vm.runInContext(read('v2/router.js'), ctx, { filename: 'v2/router.js' });
   vm.runInContext(PATCH['history.js'] || read('v2/history.js'), ctx, { filename: 'v2/history.js' });
@@ -72,18 +86,23 @@ function page(opts) {
     here: () => entries[h.idx].state,
     states: () => entries.slice(1, h.idx + 1).map((e) => e.state && (e.state.id || 'none') + (e.state.sheet ? '+sheet' : '')),
     back: async () => { history.back(); await sleep(15); },
-    openSheet: () => { sheet.open = true; if (sheetHear) sheetHear('open', null); },
+    /* CHANGED ON PURPOSE, round 5 returned: a sheet opens from a press, and the press is now part of the rule -- an entry
+     * is added only after a touch since the browser last moved the tab (the audit's item 1; test_v2_history_back.js). */
+    openSheet: () => { touch(); sheet.open = true; if (sheetHear) sheetHear('open', null); },
     closeSheetByApp: async () => { sheet.open = false; if (sheetHear) sheetHear('close', 'app'); await sleep(15); },
     closeSheetByAppNow: () => { sheet.open = false; if (sheetHear) sheetHear('close', 'app'); },
     signIn: (uid, fresh) => { w.S.user = { id: uid, role: 'supervisor' }; H.signedIn(w.S.user, fresh); },
     fire: (type) => w._fire(type),
+    touch,
   };
   return p;
 }
-// A page started and a person signed in from the door, landed on Today.
+// A page started and a person signed in from the door, landed on Today. CHANGED ON PURPOSE, round 5 returned: the sign-in
+// is the PIN pad's presses, so the person has touched the page (an entry is added only after a touch).
 function started(opts) {
   const p = page(opts);
   p.H.start();
+  p.touch();
   p.signIn('u-sup', true);
   p.R.go('today');
   return p;
@@ -122,7 +141,8 @@ test('H2 Back to a place of this sign-in goes there through the router, adds not
   assert.strictEqual(p.h.left, 1, 'Back from the first place did not leave the app');
 });
 
-test('H3 Back with a sheet open closes the sheet first and leaves the screen; a sheet that stays gets its entry back', async () => {
+// CHANGED ON PURPOSE, round 5 returned (the name): the kept sheet's entry is gone forward to again, never pushed again.
+test('H3 Back with a sheet open closes the sheet first and leaves the screen; with a sheet that stays the tab goes forward to its entry again', async () => {
   const p = started();
   p.R.go('jobs');
   p.R.go('jobcard', { id: 'j7' });
@@ -216,7 +236,7 @@ test('H8 a back control goes Back when there is a place behind, and otherwise to
   await sleep(15);
   assert.strictEqual(p.R.current().id, 'today', 'the card\'s arrow did not go back to Today, where it was opened from: ' + p.R.current().id);
   const q = page();
-  q.H.start(); q.signIn('u-sup', true);
+  q.H.start(); q.touch(); q.signIn('u-sup', true);
   q.R.go('jobcard', { id: 'j7' });                       // the first place (a reload into the card, say)
   q.H.up(() => q.R.back());
   await sleep(15);
@@ -255,7 +275,9 @@ test('H11 a move made while a sheet\'s entry is on top (More, then a screen) tak
   assert.strictEqual(p.R.current().id, 'jobs', 'Back from a screen chosen under More went to ' + p.R.current().id);
 });
 
-test('H12 Back while a question is up answers it No and puts the entry back', async () => {
+// CHANGED ON PURPOSE, round 5 returned: "puts the entry back" was a push in answer to a Back (the audit's item 1); the
+// tab now goes forward to the entry again. The trail it ends with is the same, which is what this checks.
+test('H12 Back while a question is up answers it No and the tab goes forward to the sheet\'s entry again', async () => {
   const p = started();
   p.R.go('jobs');
   p.openSheet();
@@ -278,24 +300,27 @@ test('H13 the PIN after a session ran out keeps the trail: the places before it 
 
 /* ===================================================================================================== MUTANTS */
 const MUTANTS = [
-  ['the first place is pushed, not written in place', "      write('replace', placeFor(snap, 0));\n      want(0);\n      return;", "      write('push', placeFor(snap, 0));\n      want(0);\n      return;", /^H1/],
+  /* CHANGED ON PURPOSE, round 5 returned: the breaks below follow v2/history.js's new text (entries carry their position;
+   * Back is undone by moving forward; a popstate of the module's own is known by where it arrives). Each breaks the
+   * same rule as before. */
+  ['the first place is pushed, not written in place', "      write('replace', placeFor(snap, 0, 0));\n      want(0);\n      return;", "      write('push', placeFor(snap, 0, 0));\n      want(0);\n      return;", /^H1/],
   ['the place left keeps no scroll', '    left.y = scrollY();', '', /^H[12]/],
-  ['Back makes a new entry', '      here = st;\n      want(typeof st.y', '      want(typeof st.y', /^H2/],
-  ['a step keeps the scroll of the screen before', "    write('push', placeFor(snap, here.n + 1));\n    want(0);", "    write('push', placeFor(snap, here.n + 1));", /^H14/],
-  ['a sheet adds no entry', "      write('push', st);\n      return;\n    }\n    if (kind === 'close') {", "      return;\n    }\n    if (kind === 'close') {", /^H3/],
-  ['a kept sheet does not get its entry back', '        if (!closed && popped) write(\'push\', popped);', '', /^H3/],
-  ['a sheet the app closes leaves its entry', "        try { hist().back(); } catch (e) { ignore--; }", '', /^H4/],
-  ['the popstate a sheet\'s close causes is followed', "    if (ignore > 0) {\n      ignore--; here = st;", '    if (false) {\n      ignore--; here = st;', /^H4/],
-  ['a move made while the sheet\'s entry goes off is written at once', '    if (ignore > 0) { queued = { id: snap.id, params: snap.params }; return; }', '', /^H4b/],
+  ['Back makes a new entry', '    var before = here;\n    here = st;', '    var before = here;', /^H2/],
+  ['a step keeps the scroll of the screen before', "    write('push', placeFor(snap, here.n + 1, next(here)));\n    want(0);", "    write('push', placeFor(snap, here.n + 1, next(here)));", /^H14/],
+  ['a sheet adds no entry', "    write('push', st);\n    sheetAt = copy(st);", "    sheetAt = copy(st);", /^H3/],
+  ['a kept sheet does not get its entry back', "        toward(sheetAt || before, st);\n        V.askCloseSheet('back');", "        V.askCloseSheet('back');", /^H3/],
+  ['a sheet the app closes leaves its entry', "    own(p === null ? null : p - 1, here, -1);", '', /^H4/],
+  ['the popstate a sheet\'s close causes is followed', "    if (mine(st)) { expect = null; here = st; settle(); return; }", '    if (false) { expect = null; here = st; settle(); return; }', /^H4b/],
+  ['a move made while the sheet\'s entry goes off is written at once', "    if (expect) { queued = { id: snap.id, params: snap.params }; return; }", '', /^H4b/],
   ['another sign-in\'s entry is ours', '    return !!(st && st.gs2 === 1 && m && st.mark === m.mark && st.user === m.user && st.id);', '    return !!(st && st.gs2 === 1 && st.id);', /^H[56]/],
   ['Back stops at an entry it may not use', "    // Not ours: walk past it. From the first place of a sign-in this is what leaves the app.\n    try { hist().back(); } catch (err) { /* nothing behind */ }", '', /^H5/],
   ['a reload does not come back', "      return { userId: String(st.user), id: st.id, params: st.params == null ? null : copy(st.params) };", '      return null;', /^H[67]/],
-  ['a sheet survives a reload', "      if (here.sheet) {", '      if (false) {', /^H7/],
+  ['a sheet survives a reload', "      if (here.sheet) offSheet();", '      if (false) offSheet();', /^H7/],
   ['a back control always goes Back', "    if (here && ours(here) && !here.sheet && here.n > 0) {", '    if (here) {', /^H8/],
   ['a back control\'s fallback is a step', "    inPlaceNext = true;\n    var ok = typeof fallback === 'function' ? fallback() : false;", "    var ok = typeof fallback === 'function' ? fallback() : false;", /^H8/],
-  ['in place is a step', '    if (here.sheet || inPlaceNext) {', '    if (here.sheet) {', /^H9/],
+  ['in place is a step', '    if (here.sheet || inPlaceNext || !touched) {', '    if (here.sheet || !touched) {', /^H9/],
   ['the same screen again is a step', "    if (here && ours(here) && here.id === snap.id && same(here.params, snap.params)) { inPlaceNext = false; return; }", '', /^H10/],
-  ['a question is not answered by Back', "    if (V && typeof V.questionOpen === 'function' && V.questionOpen()) {", '    if (false) {', /^H12/],
+  ['a question is not answered by Back', "    if (asked(V, 'questionOpen')) {", '    if (false) {', /^H12/],
   ['the PIN after a session ran out starts a new trail', "    if (fresh || !m || m.user !== String(user.id)) { makeMark(user.id); landing = true; }", '    makeMark(user.id); landing = true;', /^H13/],
 ];
 

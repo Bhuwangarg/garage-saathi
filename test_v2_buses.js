@@ -1330,8 +1330,9 @@ test('H2 no Hindi was guessed, and every id this file draws is registered', () =
    * "the Hindi is the owner's to supply" for the words this round adds, and only for them. They are named here,
    * so a guess anywhere else in the file still fails. */
   /* CHANGED ON PURPOSE again, round 5 (27 Nov 2026), the same way: the one new word, the note an added bus says once
-   * (audit D5), ships with its Hindi and is named here. */
-  const ROUND3 = ['bsBeforePhoto', 'bsAfterPhoto', 'bsBillPhoto', 'bsNeedBoth', 'bsNeedBill', 'bsServiceSaved', 'bsAdded'];
+   * (audit D5), ships with its Hindi and is named here. And once more for round 5's return: "Type the registration
+   * first.", said when Add a bus is saved with no number (the audit's item 6), with its Hindi from the settled list. */
+  const ROUND3 = ['bsBeforePhoto', 'bsAfterPhoto', 'bsBillPhoto', 'bsNeedBoth', 'bsNeedBill', 'bsServiceSaved', 'bsAdded', 'bsNeedReg'];
   const r3 = new RegExp('^\\s*(?:' + ROUND3.join('|') + '):\\s*\\{[^\\n]*\\n', 'gm');
   assert.strictEqual((SCREEN.match(r3) || []).length, ROUND3.length, 'the round-3 words are not where this check looks for them');
   assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '')), 'no Devanagari — the Hindi is the owner\'s to supply');

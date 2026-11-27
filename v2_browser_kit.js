@@ -2,10 +2,13 @@
  * temp database, with a fleet pushed through its own push()), a REAL Chrome over the DevTools protocol, and input as a
  * person makes it. Not a check itself (no `test_` prefix, so scripts/run-tests.py does not run it).
  *
- * Taken from test_v2_daily_work_browser.js (round 3), whose helpers it repeats, with what round 5 adds:
+ * Taken from test_v2_daily_work_browser.js (round 3), whose helpers it repeats (that file now uses this kit: one go(),
+ * one press), with what round 5 adds:
  *   t.back(gaps)   the browser's own Back: chrome.tabs.goBack(), the Back button's call, pressed from a test
  *                  extension's page (round 5 returned; DevTools' history jump, used before, skips nothing and so could
  *                  not see the audit's items 1 to 3). `gaps` presses it again that many ms later.
+ *   t.at()         waits for its target to be drawn (8 s unless said) and writes the wait down; go() presses again
+ *                  when a press moved nothing. Both are counted at the end of the run (the audit's item 5).
  *   t.wheel(dy)    a mouse-wheel turn over the page (a person scrolling)
  *   t.throttle(n)  the CPU slowed n times (Emulation.setCPUThrottlingRate), for an office PC
  *   typeTogether() one key at a time into several tabs, so ten letters one every 2 s in each box take 20 s in all
@@ -261,7 +264,8 @@ srv.serve_forever()
 
   let seq = 0;
   const tabs = [];
-  const RETRIES = [];
+  const RETRIES = [];       // presses made again because the one before had no effect
+  const WAITS = [];         // presses that waited for their target to be drawn
   async function tabOn(origin, tag) {
     const b = await browser();
     const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
@@ -334,12 +338,23 @@ srv.serve_forever()
       const said = await b.ext('window.__said.slice().sort()');
       return said.length ? said : ['(no answer yet)'];
     };
-    /* The middle of an element, after scrolling it into view: `expr` is a JS expression giving the element. */
-    t.at = async (expr, what) => {
-      const at = await t.eval('(function(){ var e = (' + expr + '); if (!e) return null; e.scrollIntoView({ block: "center", behavior: "instant" });'
-        + ' var r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return null; return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
-      if (!at) fail('[' + tag + '] nothing on screen to press: ' + (what || expr));
-      return at;
+    /* The middle of an element, after scrolling it into view: `expr` is a JS expression giving the element. A target
+     * not drawn yet is waited for, `ms` at most (8 s unless said), and the wait is written down; after that the press
+     * fails saying what it waited for. (The audit's item 5: after a reload the router said "jobs" before Jobs was on
+     * screen, and a press that looked once failed at once.) */
+    t.at = async (expr, what, ms) => {
+      const limit = ms || 8000, t0 = Date.now();
+      for (;;) {
+        const at = await t.eval('(function(){ var e = (' + expr + '); if (!e) return null; e.scrollIntoView({ block: "center", behavior: "instant" });'
+          + ' var r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return null; return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()').catch(() => null);
+        if (at) {
+          const waited = Date.now() - t0;
+          if (waited >= 300) WAITS.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for it to be on screen');
+          return at;
+        }
+        if (Date.now() - t0 > limit) fail('[' + tag + '] waited ' + limit + ' ms for something on screen to press: ' + (what || expr));
+        await sleep(150);
+      }
     };
     t.pressAt = async (p) => {
       await t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
@@ -359,7 +374,7 @@ srv.serve_forever()
       if (!opts || opts.wait !== false) {
         let over = await t.covered(expr), waited = 0;
         while (over && over !== 'absent' && waited < 12000) { await sleep(250); waited += 250; p = await t.at(expr, what); over = await t.covered(expr); }
-        if (waited) RETRIES.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for ' + (over || 'something') + ' to move off it');
+        if (waited) WAITS.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for ' + (over || 'something') + ' to move off it');
       }
       await t.pressAt(p);
     };
@@ -546,27 +561,40 @@ srv.serve_forever()
     await t.waitFor(SIGNED_IN(uid), 20000, uid + ' signed in');
     await t.waitFor(SYNCED, 180000, uid + '\'s copy filled');
   }
-  /* A screen through the nav, or through More when it is there. */
+  /* A screen through the nav, or through More when it is there. THE ONE go() of every real-browser check (the audit's
+   * item 5: test_v2_daily_work_browser.js had an older one of its own that did not wait for the nav). A press that
+   * moved nothing -- the screen was redrawn under the pointer between aiming and pressing -- is made again, at most
+   * three times, each one written down; the third that moves nothing fails, saying where the tab is. */
   async function go(t, id) {
     // The nav is drawn a moment after the sign-in settles: wait for it (the entry, or More), then decide which.
     const navNow = '(function(){ var e = document.querySelector(\'[data-nav="' + id + '"]\'); var m = document.querySelector(\'[data-nav="more"]\');'
       + ' var on = function(x){ if (!x) return false; var r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !x.closest("dialog"); };'
       + ' return on(e) ? "bar" : (on(m) ? "more" : ""); })()';
-    let where = '';
-    const end = Date.now() + 10000;
-    while (!where && Date.now() < end) { where = await t.eval(navNow); if (!where) await sleep(200); }
-    if (!where) {
-      const seen = await t.eval('JSON.stringify({ route: window.Router && Router.current(), dialogs: Array.prototype.map.call(document.querySelectorAll("dialog[open]"), function(d){ return d.className; }), nav: Array.prototype.map.call(document.querySelectorAll("[data-nav]"), function(e){ return e.getAttribute("data-nav"); }) })');
-      fail('[' + t.tag + '] no ' + id + ' entry and no More on screen: ' + seen);
+    const there = 'window.Router && Router.current() && Router.current().id === ' + JSON.stringify(id);
+    const seen = () => t.eval('JSON.stringify({ route: window.Router && Router.current(), dialogs: Array.prototype.map.call(document.querySelectorAll("dialog[open]"), function(d){ return d.className; }), nav: Array.prototype.map.call(document.querySelectorAll("[data-nav]"), function(e){ return e.getAttribute("data-nav"); }) })').catch(() => '(the page did not answer)');
+    for (let i = 1; i <= 3; i++) {
+      let where = '';
+      const end = Date.now() + 10000;
+      while (!where && Date.now() < end) { where = await t.eval(navNow).catch(() => ''); if (!where) await sleep(200); }
+      if (!where) fail('[' + t.tag + '] waited 10000 ms for the ' + id + ' entry or More on the nav: ' + await seen());
+      if (where === 'bar') await t.press('[data-nav="' + id + '"]', 'the ' + id + ' entry on the nav');
+      else {
+        await t.pressFor('[data-nav="more"]', '!!document.querySelector(\'dialog.ov-sheet[open] [data-nav="' + id + '"]\')', 'More on the nav');
+        await t.press('dialog.ov-sheet[open] [data-nav="' + id + '"]', id + ' under More');
+      }
+      const stop = Date.now() + 5000;
+      let ok = false;
+      while (!ok && Date.now() < stop) { ok = !!(await t.eval(there).catch(() => false)); if (!ok) await sleep(150); }
+      if (ok) {
+        // Under More, the sheet closes once a screen is chosen (round 5 returned): wait for it to have gone.
+        if (where === 'more') await t.waitFor('!document.querySelector("dialog.ov-sheet[open]")', 4000, 'the More sheet to close after ' + id + ' was chosen in it');
+        await sleep(400);
+        return i;
+      }
+      RETRIES.push('[' + t.tag + '] the ' + id + ' screen: press ' + i + ' moved nothing (' + await seen() + ')');
+      if (await t.eval('!!document.querySelector("dialog.ov-sheet[open]")').catch(() => false)) { await t.esc(); await sleep(400); }
     }
-    if (where === 'bar') await t.press('[data-nav="' + id + '"]', 'the ' + id + ' entry on the nav');
-    else {
-      await t.press('[data-nav="more"]', 'More on the nav');
-      await t.waitFor('!!document.querySelector(\'dialog.ov-sheet[open] [data-nav="' + id + '"]\')', 8000, id + ' under More');
-      await t.press('dialog.ov-sheet[open] [data-nav="' + id + '"]', id + ' under More');
-    }
-    await t.waitFor('window.Router && Router.current() && Router.current().id === ' + JSON.stringify(id), 10000, 'the ' + id + ' screen');
-    await sleep(400);
+    fail('[' + t.tag + '] three presses did not open the ' + id + ' screen: ' + await seen());
   }
   const onScreen = (t, s) => t.eval('(document.getElementById("app") || document.body).innerText.indexOf(' + JSON.stringify(s) + ') >= 0');
   async function sees(t, s, ms, what) { await t.waitFor('(document.getElementById("app") || document.body).innerText.indexOf(' + JSON.stringify(s) + ') >= 0', ms || 10000, what || JSON.stringify(s) + ' on the screen'); }
@@ -623,7 +651,9 @@ srv.serve_forever()
     await closeBrowser();
     await stopServer();
     try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* the server may still hold its database */ }
-    if (RETRIES.length) console.log('note: presses repeated or waited for: ' + JSON.stringify(RETRIES));
+    // The count the audit's item 5 asks for: presses made again, and presses that waited for their target.
+    console.log('presses repeated: ' + RETRIES.length + (RETRIES.length ? ' ' + JSON.stringify(RETRIES) : '')
+      + '; presses that waited for their target: ' + WAITS.length + (WAITS.length ? ' ' + JSON.stringify(WAITS) : ''));
     console.log(failed ? '\n' + failed + ' FAILED' : '\nall ' + ran + ' checks passed');
     if (failed) process.exitCode = 1;
   }
@@ -632,6 +662,6 @@ srv.serve_forever()
   }
 
   return { ROOT, DATA, sleep, fail, assert, unmeasurable, pinOf, idOf, sql, srvRec, srvRows, srvWait, device, sameDevice, typeTogether,
-           pic, bigPhoto, jpegSize, signIn, go, onScreen, sees, SHEET, inSheet, noteSaid, noAsk, SIGNED_IN, SYNCED, RETRIES, tabs, check, run,
+           pic, bigPhoto, jpegSize, signIn, go, onScreen, sees, SHEET, inSheet, noteSaid, noAsk, SIGNED_IN, SYNCED, RETRIES, WAITS, tabs, check, run,
            port: () => PORT };
 };

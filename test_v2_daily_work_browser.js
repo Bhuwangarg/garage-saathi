@@ -20,6 +20,11 @@
  * RED ON THE COMMIT ROUND 3 STARTED FROM: git archive e010c2f | tar -x -C /tmp/gs-e010c2f &&
  *   V2DW_ROOT=/tmp/gs-e010c2f node test_v2_daily_work_browser.js     -- every check fails there.
  *
+ * THE KIT (round 5 returned, the audit's item 5): this file now runs on v2_browser_kit.js, the kit round 5's checks share --
+ * its server, its Chrome, its presses and its one go() -- where it had its own older copy of each. Its go() did not wait
+ * for the nav, and a press that found nothing failed at once; the kit's waits for what it presses, says what it waited
+ * for, and presses again when a press moved nothing. The checks and the fleet are the same.
+ *
  * No PIN is written anywhere: the demo accounts it signs in are given random PINs as the server first starts, and the
  * bill reader is a stand-in on this test server only (no key, no network). The server listens on a port the system
  * gives it (never 8766, never 8800-8919). Knobs: CHROME_BIN, PYTHON, V2DW_PORT, V2DW_ROOT, V2DW_ONLY (a substring of
@@ -29,51 +34,10 @@
  */
 'use strict';
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
-const { spawn, execFileSync } = require('child_process');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const zlib = require('zlib');
+const kit = require('./v2_browser_kit.js');
 
-const ROOT = path.resolve(process.env.V2DW_ROOT || __dirname);
-const ONLY = process.env.V2DW_ONLY || '';
-let PORT = Number(process.env.V2DW_PORT || 0);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function fail(msg) { throw new Error(msg); }
-function assert(cond, msg) { if (!cond) fail(msg); }
-function unmeasurable(why) { const e = new Error(why); e.unmeasurable = true; return e; }
-const PY = process.env.PYTHON || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3');
-
-/* =====================================================================================================
- * THE SERVER: sync_server.py from the tree, on a temp database, with a fleet pushed through its own push()
- * ===================================================================================================== */
-const LAUNCHER = `
-import json, os, secrets, sys, time
-root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-sys.path.insert(0, root)
-os.chdir(root)
-import sync_server as S
-from http.server import ThreadingHTTPServer
-S.db().close()
-S.bootstrap()
-def row(uid):
-    c = S.db(); r = c.execute("SELECT id,name,role FROM users WHERE id=?", (uid,)).fetchone(); c.close(); return r
-pins = {}
-for uid in ("u-owner", "u-sup", "u-store", "u-m1", "u-m2"):
-    r = row(uid)
-    while True:
-        p = "%04d" % secrets.randbelow(10000)
-        if len(set(p)) > 1 and not S.pin_refusal(uid, r[2], p):
-            break
-    S.set_pin(uid, p); pins[uid] = p
-json.dump(pins, open(pinfile, "w"))
-owner = row("u-owner")
-actor = {"id": owner[0], "name": owner[1], "role": owner[2]}
-now = int(time.time() * 1000)
-recs = []
-def rec(store, rid, data):
-    d = dict(data); d["id"] = rid; d["updatedAt"] = now
-    recs.append({"store": store, "id": rid, "data": d, "updatedAt": now})
+/* THE FLEET, pushed through the server's own push() as the owner (the kit runs these lines inside the server). */
+const FIXTURE = `
 for i in range(1, 13):
     rec("buses", "b-dw-%02d" % i, {"regNo": "RJ14 PB %04d" % (1000 + i), "routeLabel": "Jaipur - Delhi",
                                    "status": "active", "odometer": 40000 + i * 100, "serviceIntervalKm": 10000})
@@ -95,7 +59,8 @@ rec("jobcards", "j-dw-two", {"busId": "b-dw-02", "problem": "Wiring and brakes",
                              "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": "Electrical"}, {"userId": "u-m2", "task": "Brakes"}],
                              "enterAt": now - 3 * 3600000, "startAt": now - 2 * 3600000, "beforePhotos": [], "afterPhotos": [],
                              "partsUsed": [], "partRequests": [], "coreReturns": [], "createdAt": now - 3 * 3600000})
-res = S.push(recs, actor)
+`;
+const AFTER = `
 # THE BILL READER, A STAND-IN ON THIS TEST SERVER ONLY: what Claude would answer through its record_bill tool for the
 # photographed bill, so the photo -> read -> save path runs with no key and no network.
 def fake_claude(method, path, payload=None, timeout=50):
@@ -105,331 +70,9 @@ def fake_claude(method, path, payload=None, timeout=50):
         "legible": "good"}}]}
 S.ANTHROPIC_API_KEY = "test-stand-in"
 S._anthropic = fake_claude
-class H(S.Handler):
-    def log_message(self, *a):
-        pass
-class Srv(ThreadingHTTPServer):
-    request_queue_size = 128
-    daemon_threads = True
-srv = Srv(("127.0.0.1", port), H)
-print(json.dumps({"ready": True, "port": srv.server_address[1], "pushed": res.get("applied"), "refused": res.get("refused")}), flush=True)
-srv.serve_forever()
 `;
-
-const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2dw-'));
-const DBFILE = path.join(DATA, 'sync.db');
-const PINFILE = path.join(DATA, 'pins.json');
-let SERVER = null;
-
-function startServer() {
-  const env = Object.assign({}, process.env, { DB_PATH: DBFILE, UPLOADS_DIR: path.join(DATA, 'uploads'), ENABLE_DEMO_SEED: '1',
-    VERCEL_GIT_COMMIT_SHA: ('dw' + Math.random().toString(16).slice(2) + '0000000000000000000000000000000000000000').slice(0, 40) });
-  ['DATABASE_URL', 'TURSO_URL', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN', 'VERCEL', 'SESSION_TTL_SEC', 'ALLOWED_ORIGIN',
-   'ANTHROPIC_API_KEY', 'ECHALLAN_API_KEY'].forEach((k) => { delete env[k]; });
-  const proc = spawn(PY, ['-c', LAUNCHER, ROOT, String(PORT), PINFILE], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  return new Promise((resolve, reject) => {
-    let out = '', err = '';
-    const timer = setTimeout(() => reject(new Error('the server did not start in 90 s: ' + err.slice(-800))), 90000);
-    proc.stdout.on('data', (d) => {
-      out += d;
-      const ready = out.split('\n').find((l) => l.indexOf('{"ready"') === 0);
-      if (ready && !SERVER) {
-        clearTimeout(timer);
-        const info = JSON.parse(ready);
-        PORT = Number(info.port);
-        SERVER = { proc, info };
-        resolve(SERVER);
-      }
-    });
-    proc.stderr.on('data', (d) => { err = (err + d).slice(-20000); });
-    proc.on('exit', (code) => { clearTimeout(timer); if (!SERVER) reject(new Error('the server exited (' + code + '): ' + err.slice(-800))); });
-  });
-}
-async function stopServer() {
-  if (!SERVER) return;
-  const s = SERVER; SERVER = null;
-  const gone = new Promise((r) => s.proc.once('exit', r));
-  s.proc.kill();
-  await gone;
-}
-/* The PIN of a demo account, read when it is typed and never printed. */
-const pinOf = (uid) => JSON.parse(fs.readFileSync(PINFILE, 'utf8'))[uid];
-
-/* Read-only look at the server's database: what reached the server, record by record. */
-function sql(q, args) {
-  const out = execFileSync(PY, ['-I', '-c', 'import sqlite3, json, sys\nc = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)\n'
-    + 'print(json.dumps([list(r) for r in c.execute(sys.argv[2], json.loads(sys.argv[3]))]))', DBFILE, q, JSON.stringify(args || [])],
-    { maxBuffer: 64 * 1024 * 1024 });
-  return JSON.parse(out.toString());
-}
-const srvRec = (store, id) => { const r = sql('SELECT data FROM records WHERE store=? AND id=?', [store, id])[0]; return r ? JSON.parse(r[0]) : null; };
-const srvRows = (store) => sql('SELECT data FROM records WHERE store=?', [store]).map((r) => JSON.parse(r[0]));
-async function srvWait(what, fn, ms) {
-  const end = Date.now() + (ms || 40000);
-  let last;
-  for (;;) {
-    last = fn();
-    if (last) return last;
-    if (Date.now() > end) fail('waited ' + (ms || 40000) + ' ms for the server to hold ' + what);
-    await sleep(500);
-  }
-}
-
-/* =====================================================================================================
- * A MINIMAL CHROME DEVTOOLS CLIENT (node's built-in WebSocket), as in test_v2_own_answers_browser.js
- * ===================================================================================================== */
-function chromePath() {
-  const c = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
-  return c.find((p) => p && fs.existsSync(p)) || null;
-}
-let browserPromise = null;
-function browser() {
-  if (!browserPromise) browserPromise = launchChrome().catch((e) => { throw unmeasurable('the browser never started: ' + String((e && e.message) || e)); });
-  return browserPromise;
-}
-async function launchChrome() {
-  const exe = chromePath();
-  if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
-  if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2dw-chrome-'));
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
-    '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-    '--window-size=1366,900', '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  const url = await new Promise((resolve, reject) => {
-    let buf = '';
-    const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
-    proc.stderr.on('data', (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) { clearTimeout(timer); resolve(m[1]); } });
-    proc.on('error', (e) => { clearTimeout(timer); reject(e); });
-    proc.on('exit', () => { clearTimeout(timer); reject(new Error('Chrome exited early: ' + buf.slice(0, 300))); });
-  });
-  proc.stderr.removeAllListeners('data'); proc.stderr.destroy();
-  const ws = new WebSocket(url);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('could not open the DevTools socket')); });
-  const b = { proc, ws, dir, id: 0, pending: new Map(), listeners: new Set() };
-  ws.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    if (m.id && b.pending.has(m.id)) { const { res, rej } = b.pending.get(m.id); b.pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
-    else if (m.method) b.listeners.forEach((l) => l(m));
-  };
-  b.send = (method, params, sessionId) => new Promise((res, rej) => { const id = ++b.id; b.pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params: params || {}, sessionId })); });
-  return b;
-}
-async function closeBrowser() {
-  if (!browserPromise) return;
-  const b = await browserPromise.catch(() => null);
-  if (!b) return;
-  try { b.ws.close(); } catch (e) { /* already closed */ }
-  const gone = new Promise((res) => b.proc.once('exit', res));
-  b.proc.kill();
-  const t = setTimeout(() => b.proc.kill('SIGKILL'), 3000);
-  await gone; clearTimeout(t);
-  try { fs.rmSync(b.dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ }
-}
-
-/* Every note the page shows, and every "This card changed" question, recorded by the page itself from its first
- * script on, across reloads: what a person would have seen, counted. Read only. */
-const RECORDER = '(function(){ if (window.__dw) return; window.__dw = { toasts: [], asks: [] }; var seen = new WeakSet();'
-  + ' var look = function(){ var t = document.querySelectorAll("dialog.ov-toast"); for (var i = 0; i < t.length; i++) { if (seen.has(t[i])) continue;'
-  + ' var x = (t[i].querySelector(".ov-toast-text") || t[i]).textContent || ""; if (!x.trim()) continue; seen.add(t[i]); window.__dw.toasts.push(x.replace(/\\s+/g, " ").trim()); }'
-  + ' var c = document.querySelectorAll("dialog.ov-confirm"); for (var j = 0; j < c.length; j++) { if (seen.has(c[j])) continue; seen.add(c[j]); window.__dw.asks.push((c[j].textContent || "").replace(/\\s+/g, " ").trim().slice(0, 160)); } };'
-  + ' var start = function(){ new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] }); };'
-  + ' if (document.documentElement) start(); else document.addEventListener("DOMContentLoaded", start); })();';
-
-let seq = 0;
-const tabs = [];
-const RETRIES = [];
-async function tabOn(origin, tag) {
-  const b = await browser();
-  const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
-  const t = { origin, tag, targetId, errors: [], chooser: null };
-  t.send = (m, p) => b.send(m, p, sessionId);
-  b.listeners.add((m) => {
-    if (m.sessionId !== sessionId) return;
-    if (m.method === 'Runtime.exceptionThrown') t.errors.push(((m.params.exceptionDetails.exception && m.params.exceptionDetails.exception.description) || m.params.exceptionDetails.text || '').split('\n')[0]);
-    else if (m.method === 'Page.fileChooserOpened') t.chooser = m.params;
-    else if (m.method === 'Page.javascriptDialogOpening') b.send('Page.handleJavaScriptDialog', { accept: false }, sessionId).catch(() => {});
-  });
-  await t.send('Page.enable'); await t.send('Runtime.enable'); await t.send('DOM.enable');
-  await t.send('Page.addScriptToEvaluateOnNewDocument', { source: RECORDER });
-  await t.send('Page.setInterceptFileChooserDialog', { enabled: true });
-  t.eval = async (expr) => {
-    const r = await t.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
-    if (r.exceptionDetails) fail('the page threw: ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text));
-    return r.result.value;
-  };
-  t.waitFor = async (expr, ms, what) => {
-    const end = Date.now() + ms;
-    for (;;) {
-      let v; try { v = await t.eval(expr); } catch (e) { v = undefined; }
-      if (v) return v;
-      if (Date.now() > end) fail('[' + tag + '] waited ' + ms + ' ms for ' + (what || expr));
-      await sleep(150);
-    }
-  };
-  t.goto = async (p) => {
-    await t.send('Page.navigate', { url: origin + p });
-    await t.waitFor('document.readyState === "complete" && location.href.indexOf(' + JSON.stringify(origin) + ') === 0', 30000, 'the page at ' + p);
-  };
-  t.reload = async () => {
-    await t.send('Page.reload', { ignoreCache: false });
-    await sleep(500);
-    await t.waitFor('document.readyState === "complete" && !!window.__dw', 30000, 'the page after a reload');
-  };
-  /* The middle of an element, after scrolling it into view: `expr` is a JS expression giving the element. */
-  t.at = async (expr, what) => {
-    const at = await t.eval('(function(){ var e = (' + expr + '); if (!e) return null; e.scrollIntoView({ block: "center", behavior: "instant" });'
-      + ' var r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return null; return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
-    if (!at) fail('[' + tag + '] nothing on screen to press: ' + (what || expr));
-    return at;
-  };
-  /* A real click, as a person makes it: the mouse moved, pressed and released over the middle of the element. */
-  t.pressAt = async (p) => {
-    await t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
-    await t.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
-    await t.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 });
-    await sleep(120);
-  };
-  /* What a finger at the middle of the element would land on: the element itself, or something over it (a note). */
-  t.covered = (expr) => t.eval('(function(){ var e = (' + expr + '); if (!e) return "absent"; var r = e.getBoundingClientRect();'
-    + ' var h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (!h || h === e || e.contains(h) || (h.contains && h.contains(e) && h.tagName === "LABEL")) return "";'
-    + ' return (h.tagName || "") + "." + String(h.className || "").split(" ")[0]; })()');
-  t.pressEl = async (expr, what) => {
-    await t.send('Page.bringToFront');
-    let p = await t.at(expr, what);
-    /* A note at the foot of the screen sits over whatever is under it for its few seconds, and a press there lands on
-     * the note (found by this check, 27 Nov; the overlay is not this round's). A person waits for it to go; so does
-     * this, and says so. */
-    let over = await t.covered(expr), waited = 0;
-    while (over && over !== 'absent' && waited < 12000) { await sleep(250); waited += 250; p = await t.at(expr, what); over = await t.covered(expr); }
-    if (waited) RETRIES.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for ' + (over || 'a note') + ' to move off it');
-    await t.pressAt(p);
-  };
-  t.press = (sel, what) => t.pressEl('document.querySelector(' + JSON.stringify(sel) + ')', what || sel);
-  /* A press whose effect is a sheet or a screen: when the screen was redrawn between aiming and pressing (the
-   * server's copy of a record arriving moves what is under the pointer), the press lands elsewhere and a person
-   * presses again. So does this, at most three times, and each retry is written down. */
-  t.pressFor = async (sel, okExpr, what) => {
-    for (let i = 1; i <= 3; i++) {
-      await t.press(sel, what);
-      const end = Date.now() + 3000;
-      while (Date.now() < end) { let ok = false; try { ok = await t.eval(okExpr); } catch (e) { ok = false; } if (ok) return i; await sleep(150); }
-      RETRIES.push('[' + tag + '] ' + (what || sel) + ': press ' + i + ' had no effect');
-    }
-    fail('[' + tag + '] three presses on ' + (what || sel) + ' had no effect');
-  };
-  /* Typed keys into whatever has the cursor. `gap` is the pause between two keys. */
-  t.type = async (text, gap) => {
-    for (const ch of String(text)) {
-      const digit = /^[0-9]$/.test(ch), letter = /^[a-zA-Z]$/.test(ch);
-      const code = digit ? 'Digit' + ch : letter ? 'Key' + ch.toUpperCase() : ch === ' ' ? 'Space' : '';
-      const vk = digit || letter ? ch.toUpperCase().charCodeAt(0) : ch === ' ' ? 32 : 0;
-      await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, code, text: ch, unmodifiedText: ch, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
-      await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
-      await sleep(gap == null ? 30 : gap);
-    }
-  };
-  t.key = async (key, code, vk) => {
-    await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
-    await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
-    await sleep(60);
-  };
-  /* A field, pressed and typed into. */
-  t.fill = async (expr, text, what) => { await t.pressEl(expr, what); await t.type(text); };
-  /* A select, chosen as at an office PC: its label pressed (the select gets the cursor), then the first letters of
-   * the option typed. */
-  t.choose = async (selectExpr, letters, what) => {
-    await t.pressEl('(function(){ var s = (' + selectExpr + '); var l = s && s.closest("label"); return l ? (l.querySelector(".num-l") || l) : s; })()', what);
-    const focused = await t.eval('document.activeElement === (' + selectExpr + ')');
-    if (!focused) await t.pressEl(selectExpr, what);
-    await t.type(letters, 60);
-    await sleep(150);
-  };
-  /* A photo through the page's own file chooser: the capture control pressed, the chooser the page opened answered. */
-  t.photo = async (labelExpr, file, what) => {
-    t.chooser = null;
-    await t.pressEl(labelExpr, what);
-    const end = Date.now() + 8000;
-    while (!t.chooser && Date.now() < end) await sleep(100);
-    if (!t.chooser) fail('[' + tag + '] pressing ' + what + ' opened no file chooser');
-    await t.send('DOM.setFileInputFiles', { files: [file], backendNodeId: t.chooser.backendNodeId });
-    t.chooser = null;
-  };
-  t.notes = () => t.eval('window.__dw ? window.__dw.toasts.slice() : []');
-  t.asks = () => t.eval('window.__dw ? window.__dw.asks.slice() : []');
-  t.text = () => t.eval('(document.getElementById("app") || document.body).innerText');
-  t.sheet = () => t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); return d ? d.innerText : null; })()');
-  t.close = () => b.send('Target.closeTarget', { targetId }).catch(() => {});
-  tabs.push(t);
-  return t;
-}
-async function device(tag) {
-  await browser();
-  return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag);
-}
-
-/* ---------- small real pictures, made here, each one different ---------- */
-function png(file, seed) {
-  const w = 64, h = 64; const raw = Buffer.alloc((w * 3 + 1) * h);
-  for (let y = 0; y < h; y++) { raw[y * (w * 3 + 1)] = 0; for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = (x * 4 + seed * 37) & 255; raw[o + 1] = (y * 4 + seed * 53) & 255; raw[o + 2] = (seed * 91) & 255; } }
-  const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-  const crc = (buf) => { let c = 0xffffffff; for (const v of buf) c = crcT[(c ^ v) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
-  fs.writeFileSync(file, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
-  return file;
-}
-let picSeq = 0;
-const pic = () => png(path.join(DATA, 'photo-' + (++picSeq) + '.png'), picSeq);
-
-/* ---------- the app's own screens ---------- */
-const SIGNED_IN = (uid) => '!!(window.S && S.user && S.user.id === ' + JSON.stringify(uid) + ')';
-const SYNCED = '(function(){ var i = Sync.info(); return i.complete === true && i.status === "synced" && i.pending === 0; })()';
-async function signIn(t, role, uid) {
-  await t.goto('/');
-  await t.waitFor('!!document.querySelector(\'[data-act="role"][data-role="' + role + '"]\')', 60000, 'the ' + role + ' row on the sign-in screen');
-  await t.press('[data-act="role"][data-role="' + role + '"]', 'the ' + role + ' row');
-  await t.waitFor('!!document.querySelector(\'[data-act="who"][data-who="' + uid + '"]\')', 10000, uid + ' on the name list');
-  await t.press('[data-act="who"][data-who="' + uid + '"]', uid + ' on the name list');
-  await t.waitFor('!!document.querySelector(\'[data-k="1"]\')', 8000, 'the PIN pad');
-  await t.send('Page.bringToFront');
-  await t.type(pinOf(uid), 80);
-  await t.waitFor(SIGNED_IN(uid), 20000, uid + ' signed in');
-  await t.waitFor(SYNCED, 180000, uid + '\'s copy filled');
-}
-/* A screen through the nav, or through More when it is there. */
-async function go(t, id) {
-  const onBar = await t.eval('(function(){ var e = document.querySelector(\'.appnav [data-nav="' + id + '"], nav [data-nav="' + id + '"], [data-nav="' + id + '"]\');'
-    + ' if (!e) return false; var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest("dialog"); })()');
-  if (onBar) await t.press('[data-nav="' + id + '"]', 'the ' + id + ' entry on the nav');
-  else {
-    await t.press('[data-nav="more"]', 'More on the nav');
-    await t.waitFor('!!document.querySelector(\'dialog.ov-sheet[open] [data-nav="' + id + '"]\')', 8000, id + ' under More');
-    await t.press('dialog.ov-sheet[open] [data-nav="' + id + '"]', id + ' under More');
-  }
-  await t.waitFor('window.Router && Router.current() && Router.current().id === ' + JSON.stringify(id), 10000, 'the ' + id + ' screen');
-  await sleep(400);
-}
-const onScreen = (t, s) => t.eval('(document.getElementById("app") || document.body).innerText.indexOf(' + JSON.stringify(s) + ') >= 0');
-async function sees(t, s, ms, what) { await t.waitFor('(document.getElementById("app") || document.body).innerText.indexOf(' + JSON.stringify(s) + ') >= 0', ms || 10000, what || JSON.stringify(s) + ' on the screen'); }
-const SHEET = 'document.querySelector("dialog.ov-sheet[open]")';
-const inSheet = (sel) => 'document.querySelector("dialog.ov-sheet[open] ' + sel.replace(/"/g, '\\"') + '")';
-async function noteSaid(t, re, before, what) {
-  const end = Date.now() + 8000;
-  let all;
-  for (;;) {
-    all = (await t.notes()).slice(before);
-    const hits = all.filter((x) => re.test(x));
-    if (hits.length) { await sleep(600); const again = (await t.notes()).slice(before).filter((x) => re.test(x)); assert(again.length === 1, '[' + t.tag + '] ' + what + ' was said ' + again.length + ' times: ' + JSON.stringify(again)); return; }
-    if (Date.now() > end) fail('[' + t.tag + '] ' + what + ' was never said; the notes were ' + JSON.stringify(all));
-    await sleep(150);
-  }
-}
-async function noAsk(t, before, what) {
-  const asks = (await t.asks()).slice(before);
-  assert(!asks.some((a) => /changed this card/i.test(a)), '[' + t.tag + '] ' + what + ' asked "' + asks.join(' | ') + '"');
-}
+const K = kit({ prefix: 'V2DW', tag: 'dw', root: __dirname, pinUsers: ['u-owner', 'u-sup', 'u-store', 'u-m1', 'u-m2'], fixture: FIXTURE, after: AFTER });
+const { check, device, signIn, go, sleep, assert, sees, noteSaid, noAsk, srvRec, srvRows, srvWait, pic, inSheet, SIGNED_IN } = K;
 
 /* =====================================================================================================
  * THE CHECKS, in the order the day goes. Each one builds on the one before it.
@@ -442,8 +85,6 @@ async function storeDevice() {
   return st;
 }
 const S = {};             // what the checks made: ids, names
-const CHECKS = [];
-function check(name, fn) { CHECKS.push({ name, fn }); }
 
 check('the supervisor makes a job card and puts a second mechanic on it: both on the card at once, and no "somebody changed this card"', async () => {
   const t = D.sup = await device('sup');
@@ -759,47 +400,4 @@ check('Log service takes a before and an after photo and saves: "service due" cl
   await t.waitFor(card4 + '.indexOf("10,000 km to the next service") >= 0', 15000, 'the service after a reload');
 });
 
-/* =====================================================================================================
- * RUN
- * ===================================================================================================== */
-async function main() {
-  try { await startServer(); } catch (e) { console.log('FAIL  the server did not start: ' + e.message); process.exitCode = 1; return; }
-  if (SERVER.info.refused && SERVER.info.refused.length) console.log('note: the server refused ' + SERVER.info.refused.length + ' seed record(s): ' + JSON.stringify(SERVER.info.refused.slice(0, 3)));
-  let failed = 0, ran = 0, broken = false;
-  try { await browser(); } catch (e) {
-    if (e && e.unmeasurable) { console.log('NOT MEASURED  every check: ' + e.message); await stopServer(); return; }
-    throw e;
-  }
-  let done = false;
-  for (const c of CHECKS) {
-    // V2DW_ONLY: the checks up to and including the first one whose name holds it (later checks build on earlier ones).
-    if (done) break;
-    if (ONLY && c.name.indexOf(ONLY) >= 0) done = true;
-    // V2DW_KEEPGOING=1 tries every check even after one failed (to see each one red on an older commit).
-    if (broken && !process.env.V2DW_KEEPGOING) { console.log(' SKIP ' + c.name + '  (an earlier check it builds on failed)'); failed++; continue; }
-    const t0 = Date.now();
-    if (broken && process.env.V2DW_KEEPGOING) {
-      // What an earlier failure left open is closed first, with the key a person would use.
-      for (const t of Object.keys(D).map((k) => D[k])) { for (let i = 0; i < 2; i++) await t.key('Escape', 'Escape', 27).catch(() => {}); }
-    }
-    try {
-      await c.fn();
-      ran++;
-      console.log('  ok  ' + c.name + '  (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
-    } catch (e) {
-      if (e && e.unmeasurable) { console.log('NOT MEASURED  ' + c.name + ': ' + e.message); continue; }
-      failed++;
-      broken = true;
-      console.log(' FAIL ' + c.name + '\n        ' + String((e && e.message) || e).split('\n').join('\n        '));
-      for (const t of tabs) if (t.errors.length) console.log('        [' + t.tag + '] page errors: ' + JSON.stringify(t.errors.slice(-5)));
-    }
-  }
-  for (const t of tabs) if (t.errors.length && !failed) { console.log(' FAIL the pages threw: [' + t.tag + '] ' + JSON.stringify(t.errors.slice(-5))); failed++; }
-  await closeBrowser();
-  await stopServer();
-  try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* the server may still hold its database */ }
-  if (RETRIES.length) console.log('note: presses repeated because the screen moved under them: ' + JSON.stringify(RETRIES));
-  console.log(failed ? '\n' + failed + ' FAILED' : '\nall ' + ran + ' checks passed');
-  if (failed) process.exitCode = 1;
-}
-main().catch(async (e) => { console.log('FAIL  ' + (e && e.stack || e)); process.exitCode = 1; await closeBrowser().catch(() => {}); await stopServer().catch(() => {}); });
+K.run();

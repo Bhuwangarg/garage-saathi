@@ -312,7 +312,10 @@ check('a note in the conversation log: on the person\'s page at once, and after 
   await sees(t, 'Spoke about the late arrival', 15000, 'the note after a reload');
 });
 
-check('tonight\'s list: "Tick at least one bus" goes with the first tick; Save says so once and its note sits on nothing the person needs; the board shows the buses', async () => {
+/* CHANGED ON PURPOSE, round 5 returned (the audit's item 6): this check's name said "Save says so once", and it never
+ * looked for a note (`void n0`) -- none is said. What says so is the board itself, "Saved by Kishan (Crew) at 12:20",
+ * which the audit found enough. The name now says what is checked, and the board's line is checked. */
+check('tonight\'s list: "Tick at least one bus" goes with the first tick; Save shows the board with the buses and says on it who saved the list and when; a note, if any, sits on nothing the person needs', async () => {
   const t = D.crew;
   await go(t, 'duty');
   await t.waitFor('!!document.querySelector(".dt-picklist")', 15000, 'tonight\'s first list');
@@ -323,12 +326,11 @@ check('tonight\'s list: "Tick at least one bus" goes with the first tick; Save s
   }
   const why = await t.eval('(function(){ var w = document.querySelector(".dt-why"); return w && w.getClientRects().length > 0 ? w.innerText : ""; })()');
   assert(!why, 'with three buses ticked the Save bar still says ' + JSON.stringify(why));
-  const n0 = (await t.notes()).length;
   await t.press('.dt-save-b', 'Save tonight\'s list');
   await t.waitFor('!!document.querySelector(\'[data-act="seat"][data-bus="b-s-01"]\')', 10000, 'the board with the buses');
   await sleep(300);
+  await sees(t, 'Saved by Kishan (Crew) at ', 6000, 'the board saying who saved tonight\'s list and when');
   await noteClear(t, '[data-act="seat"][data-bus="b-s-01"][data-seat="d2"]', 'tonight\'s list saved');
-  void n0;
 });
 
 check('the Duty board fills the seat that was pressed: Driver 2 is Driver 2, Driver 1 unchanged, on the board and in People, at once and after a reload; then it is emptied', async () => {
