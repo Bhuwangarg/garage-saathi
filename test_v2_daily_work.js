@@ -1153,6 +1153,22 @@ test('K14 an outside card closed on its bill on this device: nobody here is offe
   assert.strictEqual(row._closedHere, 'u-sup', 'the close on the bill is not marked as made here');
 });
 
+test('K15 a close the server truly refuses is still set aside, with the server\'s reason: the hold is only while a photo of the card waits', async () => {
+  const h = await syncing();
+  await h.DB.put('jobcards', card({ beforePhotos: ['/uploads/a1.jpg', '/uploads/a2.jpg'], afterPhotos: ['/uploads/b1.jpg', '/uploads/b2.jpg'] }));
+  await ticks(h, 3);
+  const WHY = 'job needs before and after photos (or a vendor bill) to close';
+  h.server.pushAnswer = (recs) => (recs.some((r) => r.id === 'j1' && r.data.status === 'done')
+    ? { status: 200, body: { ok: true, applied: recs.length - 1, rejected: 1, refused: [{ store: 'jobcards', id: 'j1', reason: WHY }], maxRev: 0 } }
+    : null);
+  await h.DB.patch('jobcards', 'j1', (c) => { c.status = 'done'; c.closedAt = Date.now(); });
+  await ticks(h, 6);
+  const sent = pushedDone(h, 'j1').length, set = h.Sync.refused().filter((r) => r.id === 'j1');
+  h.stop();
+  assert(sent >= 1, 'the close never went to the server: a card with no photo waiting was held back');
+  assert(set.length === 1 && set[0].reason === WHY, 'the refused close was not set aside with the server\'s reason: ' + JSON.stringify(set));
+});
+
 test('K4 a pull keeps this device\'s close mark while the server\'s copy has no closedBy, drops it when it has, and no send carries a mark', async () => {
   const h = await syncing();
   const t0 = Date.now();
@@ -1660,6 +1676,8 @@ const MUTANTS = [
   ['sync.js', 'a pull takes a refused photo off this phone\'s card', '        if (add.length) data[f] = cur.concat(add);\n', '', /^K9/],
   ['sync.js', 'an outside card goes as closed while its bill photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '', /^K13 /],
   ['jobcard.js', 'the closer of an outside card on this device is offered Sign off again', '    if (card._closedHere) return false;\n', '', /^K14 /],
+  ['sync.js', 'the hold keeps back every closed card, a photo waiting or not', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (closesHere(rec)) continue;\n', /^K15 /],
+  ['sync.js', 'a refusal that speaks of photos is let go unsaid', "        if (!settled(key)) continue;\n        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };", "        if (!settled(key) || /photos/.test(r.reason || '')) continue;\n        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };", /^K15 /],
   ['sync.js', 'a picture this page has sent is uploaded again', '      let url = hostedFor().get(dataUrl) || await uploadPhoto(dataUrl);', '      let url = await uploadPhoto(dataUrl);', /^K10/],
   ['jobcard.js', 'every photo held as bytes says "Sending" again', "      var mine = /^data:/i.test(u) && own(u);", "      var mine = /^data:/i.test(u);", /^K11/],
   ['jobcard.js', 'a refused photo counts at Close', "      if (S && typeof S.photoRefused === 'function' && S.photoRefused(k)) continue;\n", '', /^K12/],
