@@ -520,10 +520,18 @@ test('no screen installs a listener at load — only the login, which is not a r
    * on the device (round 2b's return, point 4: a tab follows the device). Boot
    * is not a screen either, and the listener is permanent. The count stays
    * exact, and the list of types is pinned, so a screen adding one at load is
-   * still red. */
-  assert.strictEqual(p.adds(), 8,
-    'expected the photo viewer\'s one, the gate-pass sheets\' two, the login\'s four and boot\'s visibilitychange at load, got '
+   * still red.
+   *
+   * ELEVEN since 27 Nov 2026, deliberately (round 3, order item 3): `ui/picker.js`, the one type-to-search picker,
+   * puts an `input`, a `click` and a `keydown` on the document at load, in the shape of the photo viewer's: a
+   * markup string cannot carry a function, the picker is drawn into sheets of more than one screen (the Job card
+   * and Store), and each listener returns at once unless the event came from inside a `[data-picker]`. It is
+   * foundation, not a screen; the count stays exact and a screen adding one at load is still red. */
+  assert.strictEqual(p.adds(), 11,
+    'expected the photo viewer\'s one, the gate-pass sheets\' two, the picker\'s three, the login\'s four and boot\'s visibilitychange at load, got '
     + p.adds() + ': ' + p.listeners.map((l) => l.type).join(', '));
+  assert.strictEqual(p.listeners.filter((l) => l.type === 'keydown').length, 2,
+    'a keydown at load that is neither the picker\'s nor the login\'s: ' + p.listeners.map((l) => l.type).join(', '));
   assert.strictEqual(p.listeners.filter((l) => l.type === 'visibilitychange').length, 1,
     'the one visibilitychange at load is boot\'s: ' + p.listeners.map((l) => l.type).join(', '));
   assert.strictEqual(p.win.Shell._mounted(), null, 'a screen was live before anybody signed in');

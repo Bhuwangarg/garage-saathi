@@ -744,11 +744,21 @@ test('the confirmation names the part, the bus, the card and what the book will 
     'a complete issue cannot be submitted');
 });
 
-test('the part step shows each result with its stock figure AND its age, because parts.qty is replaced by the later write', () => {
+/* CHANGED ON PURPOSE, round 3 (27 Nov 2026), order item 3. The part step's search box redrew the whole sheet on
+ * every letter, the box with it (audit D4); it is now the one picker (v2/ui/picker.js), whose rows are plain
+ * words, so a result carries its stock figure IN WORDS and the chosen part carries the figure with its age. The
+ * reason the age is there is unchanged: `parts.qty` is replaced by the later write. */
+test('the part step says each result\'s stock, and the chosen part\'s stock with its age, because parts.qty is replaced by the later write', () => {
   const l = asRole('u-store');
-  l.win.Store._issue({ cardId: 'j-4f2', partId: null, search: 'Air', qty: '', reused: false });
-  const sheet = l.win.Store.issueSheet(model(l));
-  assert(/figure-note/.test(sheet), 'the stock figure in the part step carries no age (§2.7 step 2)');
+  l.win.Store._issue({ cardId: 'j-4f2', partId: null, search: '', qty: '', reused: false });
+  const S = l.win.Store;
+  S.issueSheet(model(l));
+  const rows = S.pickItems(l.win.S.cache.parts || [], {});
+  const air = rows.filter((r) => /Air Filter/.test(r.label))[0];
+  assert(air && /9 pc in stock/.test(air.sub), 'a result does not say its stock: ' + JSON.stringify(air));
+  l.win.Store._issue({ cardId: 'j-4f2', partId: 'p-ok', search: '', qty: '', reused: false });
+  const chosen = l.win.Store.issueSheet(model(l));
+  assert(/figure-note/.test(chosen), 'the chosen part\'s stock figure carries no age (§2.7 step 2)');
 });
 
 test('THE THREE WRITES, in this order and no other: ledger, then the book, then the card', async () => {
@@ -1104,18 +1114,21 @@ test('the reading is a draft: the model is named, every field is editable, and n
   assert(/data-field="stBillSupplier"[^>]*value="MIDAS TYRE"/.test(sheet));
   assert(/Not matched to a part — these do not change stock/.test(sheet), 'an unmatched line was dropped');
   assert(/SOME OTHER THING/.test(sheet), 'the unmatched line itself is gone');
-  assert(/Saving adds 1 items to stock\./.test(sheet), 'the stock consequence is not in words');
+  /* CHANGED ON PURPOSE, round 3: the count is the PIECES that go into stock (2), not the lines (1). "Saving adds 1
+   * items" for a line of two was not the stock consequence the sheet exists to state (§2.7 (c) step 4). */
+  assert(/Saving adds 2 items to stock\./.test(sheet), 'the stock consequence is not in words');
 });
 
-/* The reading needs the server, and every call to the server in v2 goes
- * through v2/sync.js, which has no bill() yet. So the screen asks for one and
- * does without it rather than opening its own connection with the token in a
- * drawing file. */
+/* The reading needs the server, and every call to the server in v2 goes through v2/sync.js. CHANGED ON PURPOSE,
+ * round 3 (order item 4): this held the screen to asking for `Sync.bill`, which never existed -- the function is
+ * `Sync.aiBill` (v2/sync.js) -- so the check pinned the very reason no bill was ever read. The rule it was for, no
+ * connection of the screen's own, is unchanged. */
 test('the screen opens no connection of its own: the reading is Sync s to make', () => {
   const src = stripComments(STORE_JS);
   assert.strictEqual(countOf(src, /\bfetch\s*\(/g), 0,
     'a screen reached the network directly, which puts an auth header in a drawing file');
-  assert(/Sync\.bill/.test(src), 'the screen does not ask Sync for the reading at all');
+  assert(/Sync\.aiBill/.test(src), 'the screen does not ask Sync for the reading at all');
+  assert(!/Sync\.bill\b/.test(src), 'the screen asks for Sync.bill, which does not exist');
 });
 
 test('with no reader on the device the reading control is absent, and the bill is entered by hand instead', () => {
@@ -1132,10 +1145,13 @@ test('with no reader on the device the reading control is absent, and the bill i
   assert(/data-field="stBillSupplier"/.test(after), 'the hand draft has no fields');
 });
 
+/* CHANGED ON PURPOSE, round 3: the reader is `Sync.aiBill`, and it answers in the server's shape ({ok, bill,
+ * model}, sync_server.py read_bill), not the shape this check invented for a `Sync.bill` that never existed. */
 test('when Sync grows a bill reader, the screen uses it and names the model that read it', async () => {
   const l = asRole('u-store');
-  l.win.Sync.bill = async () => ({ supplier: 'MIDAS TYRE', billNo: 'MT-993', total: 650,
-                                   model: 'claude-y', lines: [{ partId: 'p-ok', qty: 1, rate: 650 }] });
+  l.win.Sync.aiBill = async () => ({ ok: true, model: 'claude-y',
+                                     bill: { supplier: 'MIDAS TYRE', billNo: 'MT-993', total: 650,
+                                             lines: [{ name: 'Air Filter', partNo: '', qty: 1, rate: 650 }] } });
   l.win.Store._receive({ photos: [{ url: 'u1' }], draft: null, reading: false });
   const sheet = l.win.Store.receiveSheet(model(l));
   assert(/data-act="stReadBill"/.test(sheet), 'the reading was not offered although the device can read');

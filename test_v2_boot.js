@@ -54,6 +54,9 @@ const DAY = 86400000;
 const SCREENS_SLOT = '<screens>';
 const ORDER = [
   'ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/overlay.js', 'ui/photos.js',
+  /* CHANGED ON PURPOSE, round 3 (27 Nov 2026): the one type-to-search picker (order item 3), a ui/ builder like
+   * photos.js, used by the Job card and by Store and meant for every list of more than about ten (audit D4). */
+  'ui/picker.js',
   /* The outside-repair gate-pass sheets: markup around an icon, a word, a photo
    * capture and a sheet, so they follow all four. Reached from the Job card AND
    * from a piece on Fuel & tyres, which is why they are a ui/ builder and not
@@ -115,6 +118,8 @@ const DEPS = {
    * against index.html — not by this table.
    */
   'ui/nav.js': ['ui/icons.js', 'ui/words.js'],
+  // Round 3: it registers its words with W as it loads (and draws its marks at call time).
+  'ui/picker.js': ['ui/words.js'],
   'sync.js': ['db.js'],
   'pullapply.js': ['db.js'],
   'night.js': ['db.js'],

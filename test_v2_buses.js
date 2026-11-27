@@ -847,10 +847,14 @@ test('D8 a service sheet names the reading the person has to beat', () => {
   assert(!/value="0"/.test(html), 'a default 0 on an odometer is a wrong reading nobody typed');
 });
 
-test('D9 a service sheet will not save until a photo or the bill is there, and says why', () => {
+/* CHANGED ON PURPOSE, round 3 (27 Nov 2026), order item 6 (audit D18). "A photo or the bill is needed" asked for
+ * ONE photo, which the server refuses for a card closed in our yard (it needs a before AND an after photo,
+ * v2_outside.has_proof) -- and nothing received the photo anyway. The rule this check is for is unchanged: Save
+ * waits for what the card needs, and says what that is. */
+test('D9 a service sheet will not save until the photos are there, and says why', () => {
   const html = load({}).Buses.serviceSheet(seedBus(26));
   assert(/aria-disabled="true"/.test(html), 'Save must wait for the photo');
-  assert(/A photo or the bill is needed/.test(html), 'a silent dead button is the failure');
+  assert(/A service done here needs one photo before and one after\./.test(html), 'a silent dead button is the failure');
   assert(/photo-add/.test(html), 'there must be a way to add the photo');
 });
 
@@ -1321,7 +1325,14 @@ test('H2 no Hindi was guessed, and every id this file draws is registered', () =
    * and it still is: the exemption is one line, named, and anything else in Devanagari fails. */
   const own = /^\s*scBuses: \{[^\n]*\n/m;
   assert(own.test(SCREEN), "the screen's own name is not registered here any more: drop this exemption");
-  assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '')), 'no Devanagari — the Hindi is the owner\'s to supply');
+  /* CHANGED ON PURPOSE, round 3 (27 Nov 2026). The round-3 order says "every new label ships with its Hindi", using
+   * the audit's settled word list (garage-saathi-audit-2026-11-22/hindi/HINDI-WORDS.md) -- a rule that replaces
+   * "the Hindi is the owner's to supply" for the words this round adds, and only for them. They are named here,
+   * so a guess anywhere else in the file still fails. */
+  const ROUND3 = ['bsBeforePhoto', 'bsAfterPhoto', 'bsBillPhoto', 'bsNeedBoth', 'bsNeedBill', 'bsServiceSaved'];
+  const r3 = new RegExp('^\\s*(?:' + ROUND3.join('|') + '):\\s*\\{[^\\n]*\\n', 'gm');
+  assert.strictEqual((SCREEN.match(r3) || []).length, ROUND3.length, 'the round-3 words are not where this check looks for them');
+  assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '')), 'no Devanagari — the Hindi is the owner\'s to supply');
   const ids = Object.keys(l.Buses.render ? {} : {});
   assert(l.win.W.pending().length > 0, 'the pending count is the owner\'s list and it is printed below');
   void ids;

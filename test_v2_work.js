@@ -1107,11 +1107,19 @@ test('"Move to another bus" is absent for anybody but the owner, and absent on a
     'an unverified card offered a move: the server only lets the owner move a verified one');
 });
 
-test('the crew sheet writes BOTH crew fields together, so v1 reads the same answer from either', () => {
+/* CHANGED ON PURPOSE, round 3 (27 Nov 2026), order item 2. This held the crew sheet to "one select, one value",
+ * and that one select is what OVERWROTE the list: a card made with one mechanic could never get a second (audit
+ * group G row 1; 64 of the 71 real cards carry the old app's list of several). The sheet now has one row per
+ * mechanic on the card. What this check was for is kept: nobody is pre-chosen who is not on the card, only
+ * mechanics are offered, and the two crew fields are still written together (test_v2_daily_work.js 2c). */
+test('the crew sheet shows the card\'s crew row by row, pre-chooses nobody else, and offers only mechanics', () => {
   const { win } = load({});
   const sheet = win.Jobcard.crewSheet(card(), U);
-  assert.strictEqual((sheet.match(/<select/g) || []).length, 1, 'one select, one value');
-  assert(!/selected/.test(sheet), 'a mechanic was pre-selected');
+  assert.strictEqual((sheet.match(/class="jc-crewrow"/g) || []).length, 1, 'one row for the one mechanic on the card');
+  assert.strictEqual((sheet.match(/ selected/g) || []).length, 1, 'somebody other than the card\'s own mechanic was pre-chosen');
+  assert(/value="u-m1" selected/.test(sheet), 'the card\'s own mechanic is not the one shown');
+  const empty = win.Jobcard.crewSheet(card({ assignees: [], assignedTo: null }), U);
+  assert(!/selected/.test(empty), 'a mechanic was pre-selected on a card with nobody on it');
   // Only mechanics are on the list: a supervisor is not somebody you put on a job.
   assert(/u-m1/.test(sheet) && /u-m2/.test(sheet) && !/u-sup/.test(sheet));
 });

@@ -1399,8 +1399,17 @@ test('13.1 every id this file registers has a Hindi KEY (empty = pending) and no
   const table = src.slice(src.indexOf('var WORDS = {'), src.indexOf('var registered'));
   const ids = table.match(/\n    (ft[A-Za-z]+):/g) || [];
   assert(ids.length > 80);
-  const noHi = table.split('\n').filter((l) => /^\s+ft[A-Za-z]+:/.test(l) && !/hi: ''/.test(l));
+  /* CHANGED ON PURPOSE, round 3 (27 Nov 2026): the round-3 order says "every new label ships with its Hindi", from
+   * the audit's settled word list. That replaces "none is guessed" for the words this round adds, and only for
+   * them: they are named here, and every other id must still be pending. */
+  const ROUND3 = ['ftNewTyre', 'ftNewBattery', 'ftNewSerial', 'ftNewCost', 'ftNewWarranty', 'ftNeedSerial',
+                  'ftSerialTwiceTyre', 'ftSerialTwiceBattery', 'ftRecTyre', 'ftRecBattery', 'ftRecFitted'];
+  const noHi = table.split('\n').filter((l) => /^\s+ft[A-Za-z]+:/.test(l) && !/hi: ''/.test(l)
+    && ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) < 0);
   assert.deepStrictEqual(noHi, [], 'a word with a Hindi value written by a builder, or no Hindi key');
+  const r3 = table.split('\n').filter((l) => ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) >= 0);
+  assert.strictEqual(r3.length, ROUND3.length, 'a round-3 word is missing from the table');
+  assert.deepStrictEqual(r3.filter((l) => /hi: ''/.test(l)), [], 'a round-3 word shipped without its Hindi');
 });
 
 test('13.2 every say("…") in the file is an id the table holds (w() throws on an unregistered id)', () => {
