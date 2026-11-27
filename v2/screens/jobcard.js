@@ -184,9 +184,19 @@
     jcMoveBus: { en: 'Move to another bus', hi: '' },
     jcFindBus: { en: 'Type the bus number', hi: 'बस नंबर लिखिए' },          // round 5, order item 2
     jcDeleteCard: { en: 'Delete this card', hi: '' },
-    jcDeleteAsk: { en: 'Delete this job card? The parts already issued stay on the ledger.', hi: '' },
-    jcDeleteYes: { en: 'Delete', hi: '' },
-    jcDeleteNo: { en: 'Keep it', hi: '' },
+    // Round 6, item 10: the old app's delete sheet, its words and its Hindi (app.js:196-202, i18n-hi.js:187-194).
+    jcDjTitle: { en: 'Delete this job card', hi: 'यह जॉब कार्ड मिटाएँ' },
+    jcDjWarn: { en: 'The card disappears from every phone. This cannot be undone.', hi: 'कार्ड हर फ़ोन से हट जाएगा। यह वापस नहीं आएगा।' },
+    jcDjParts: { en: '{n} parts go back into the store', hi: '{n} पुर्जे स्टोर में वापस चले जाएँगे' },
+    jcDjReports: { en: '{n} driver report(s) go back to waiting', hi: '{n} ड्राइवर शिकायत फिर से लंबित हो जाएगी' },
+    jcDjKeep: { en: 'If the work really happened, do not delete it: the parts are gone and this card is the only record of where they went.', hi: 'अगर काम सच में हुआ है तो मत मिटाइए — पुर्जे जा चुके हैं और यही कार्ड उनका एकमात्र हिसाब है।' },
+    jcDjReason: { en: 'Why (optional)', hi: 'क्यों (ज़रूरी नहीं)' },
+    jcDjReasonPh: { en: 'e.g. made while testing', hi: 'जैसे टेस्टिंग में बना था' },
+    jcDjGo: { en: 'Yes, delete it', hi: 'हाँ, मिटा दीजिए' },
+    jcDjDone: { en: 'Job card deleted. Parts back in the store.', hi: 'जॉब कार्ड मिट गया · पुर्जे स्टोर में वापस' },
+    jcDjFailed: { en: 'Not deleted: try again.', hi: 'नहीं मिटा: फिर से कोशिश करें।' },
+    // The ledger row's reason: a RECORD value, stored in English as the old app stores it (djLedger, app.js:202).
+    jcDjLedger: { en: 'Back from a deleted job card', hi: 'मिटाए गए जॉब कार्ड से वापस' },
 
     jcNotOnPhone: { en: 'That job card is not on this phone', hi: '' },
     jcBackToJobs: { en: 'Back to jobs', hi: '' },
@@ -561,6 +571,9 @@
 
     if (role === 'mechanic') {
       if (!onJob(card, me.id)) return { kind: 'none' };
+      /* A closed card offers neither "I have started" nor "Done" (round 6, item 1): on a signed-off card written by
+       * the old app, with no start time, the start control was offered and wrote today's times onto the record. */
+      if (isClosed(card)) return { kind: 'none' };
       if (card.startAt == null) return { kind: 'tapStart' };
       if (card.completeAt == null) return { kind: 'tapDone' };
       return { kind: 'recorded' };
@@ -668,11 +681,32 @@
 
   function isClosed(c) { return c.status === 'done' || c.status === 'verified'; }
 
+  /* THE STAGE OF A CARD, read from what the old app writes (round 6, item 1; REPORT.md E1). The old app keeps a
+   * card's place in `status` -- open, in-progress, done, verified (app.js:6235, :8959, :9248-9251, :9298) -- and
+   * almost never writes `startAt` (3 of the garage's 71 cards carry it), so a badge read from `startAt` said "Not
+   * started" on 68 of them. One function, for the list, the card and Today (Jobcard.stage):
+   *   verified                                signed off            closed
+   *   done                                    waiting for sign-off  closed
+   *   in-progress, or any card with a start   being worked on
+   *   open with no start                      not started
+   * `at` is when the stage began, when that is known (the sign-off, the close, the start), else null. A closed card
+   * has no running clock: its `at` is a date, not something to count from. */
+  function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
+  function stage(c) {
+    c = c || {};
+    if (c.status === 'verified') return { key: 'verified', closed: true, at: num(c.verifiedAt) || num(c.closedAt) || num(c.completeAt) };
+    if (c.status === 'done') return { key: 'done', closed: true, at: num(c.closedAt) || num(c.completeAt) };
+    var started = num(c.startAt) !== null ? num(c.startAt) : num(c.startedAt);
+    if (c.status === 'in-progress' || started !== null) return { key: 'working', closed: false, at: started };
+    return { key: 'notStarted', closed: false, at: null };
+  }
+
   function statusBadge(c) {
-    if (c.status === 'verified') return badge('ok', 'ok', say('jcBadgeVerified'));
+    var st = stage(c);
+    if (st.key === 'verified') return badge('ok', 'ok', say('jcBadgeVerified'));
     // NEVER the word "verified" on a card nobody has verified.
-    if (c.status === 'done') return badge('warn', 'clock', say('jobWaitingSignoff'));
-    if (c.startAt != null) return badge('ok', 'ok', say('jcBadgeWorking'));
+    if (st.key === 'done') return badge('warn', 'clock', say('jobWaitingSignoff'));
+    if (st.key === 'working') return badge('ok', 'ok', say('jcBadgeWorking'));
     return badge('warn', 'clock', say('jcBadgeNotStarted'));
   }
 
@@ -1347,6 +1381,7 @@
     var c = await stored(id);
     if (!c) return null;
     if (c[field] != null) return null;
+    if (isClosed(c)) return null;                          // a closed card's times are not written (round 6, item 1)
     c[field] = Date.now();
     c.updatedAt = Date.now();
     try { await db().put('jobcards', c); } catch (e) { return null; }
@@ -1897,6 +1932,7 @@
     if (act === 'jobVerify') return signOff(el);
     if (act === 'jobClose') return closeCard(el);
     if (act === 'jobDelete') return askDelete(el);
+    if (act === 'jobDeleteGo') return doDelete(el);
     if (act === 'jobTime') return openTime(el);
     if (act === 'jobOdo') return openOdo(el);
     if (act === 'jobRequest') return openRequest();
@@ -2554,17 +2590,111 @@
     refresh();
   }
 
+  /* DELETING A CARD PUTS ITS PARTS BACK (round 6, item 10; REPORT.md E13), as the old app does: its sheet first
+   * (app.js:4125-4152) -- the card, the warning, the parts that go back with their value and the drivers' reports
+   * that go back to waiting, an optional reason -- then doDeleteJob's three steps in its order (app.js:4154-4183), so
+   * an interruption never leaves the store short with nothing to say why:
+   *   1. every part issued to the card back on the shelf: a ledger row `in`, its quantity, cost 0, the reason "Back from
+   *      a deleted job card · {bus}" (receiveStock, app.js:1599-1611), and the part's stock up by as much;
+   *   2. each driver's report and breakdown the card was opened for waiting again (`jobId: null`);
+   *   3. the card marked with who deleted it, when and why, then deleted.
+   * Deleting stays the owner's alone: the control is drawn for the owner only, and the server refuses anyone else. */
+  // A record value from the word table: the English, whatever the reader's language (as store.js recordValue).
+  function recordWord(id) { var e = WORDS[id]; return e ? e.en : id; }
+  async function deleteFacts(c) {
+    var d = db(), all = function (st) { return d && typeof d.all === 'function' ? d.all(st).catch(function () { return []; }) : Promise.resolve([]); };
+    var ledger = await all('ledger'), reports = await all('driverreports'), breaks = await all('breakdowns');
+    var parts = await all('parts');
+    var issued = [], qty = 0, value = 0, i;
+    for (i = 0; i < (ledger || []).length; i++) {
+      var l = ledger[i];
+      if (!l || l._deleted || l.type !== 'out' || String(l.jobId) !== String(c.id) || !(Number(l.qty) > 0)) continue;
+      issued.push(l); qty += Number(l.qty);
+      var p = byId(parts || [], l.partId);
+      var unit = typeof l.unitCost === 'number' && isFinite(l.unitCost) ? l.unitCost : (p && Number(p.unitCost)) || 0;
+      value += Number(l.qty) * unit;
+    }
+    var waiting = [];
+    for (i = 0; i < (reports || []).length; i++) if (reports[i] && !reports[i]._deleted && String(reports[i].jobId) === String(c.id)) waiting.push({ store: 'driverreports', rec: reports[i] });
+    for (i = 0; i < (breaks || []).length; i++) if (breaks[i] && !breaks[i]._deleted && String(breaks[i].jobId) === String(c.id)) waiting.push({ store: 'breakdowns', rec: breaks[i] });
+    return { issued: issued, qty: qty, value: value, waiting: waiting, parts: parts || [] };
+  }
+
   async function askDelete() {
-    var v = V(), id = here();
-    if (!v || !id || typeof v.confirmDialog !== 'function') return;
-    var ok = await v.confirmDialog(say('jcDeleteAsk'),
-                                   { danger: true, yes: say('jcDeleteYes'), no: say('jcDeleteNo') });
-    if (!ok) return;
+    var id = here();
+    if (!id) return;
     var c = await stored(id);
     if (!c) return;
-    c._deleted = true;
-    c.updatedAt = Date.now();
-    try { await db().put('jobcards', c); } catch (e) { return; }
+    var f = await deleteFacts(c);
+    var reg = regOf(cached('buses'), c.busId);
+    var nReports = 0, i;
+    for (i = 0; i < f.waiting.length; i++) if (f.waiting[i].store === 'driverreports') nReports++;
+    var html = '<div class="oj-sheet" data-sheet="delete" data-card="' + esc(c.id) + '">'
+      + '<p class="oj-stat">' + draw('job', 20) + ' ' + esc([reg, c.problem || ''].filter(Boolean).join(' · ')) + '</p>'
+      + '<p class="jc-note jc-warn">' + draw('warn', 14) + ' ' + esc(say('jcDjWarn')) + '</p>'
+      + (f.issued.length ? '<p class="oj-why">' + draw('part', 14) + ' ' + esc(say('jcDjParts', { n: f.qty }))
+          + (f.value > 0 && root.fmt ? ' · ' + esc(root.fmt.rupees(f.value)) : '') + '</p>' : '')
+      + (nReports ? '<p class="oj-why">' + draw('review', 14) + ' ' + esc(say('jcDjReports', { n: nReports })) + '</p>' : '')
+      + '<p class="oj-why">' + esc(say('jcDjKeep')) + '</p>'
+      + '<label class="num"><span class="num-l">' + esc(say('jcDjReason')) + '</span>'
+      + '<input class="field" type="text" maxlength="' + REASON_MAX + '" data-field="reason" placeholder="' + esc(say('jcDjReasonPh')) + '"></label>'
+      + btn({ act: 'jobDeleteGo', cls: 'btn-danger jc-wide', mark: 'bad', label: say('jcDjGo') })
+      + '</div>';
+    sheet(say('jcDjTitle'), html);
+  }
+
+  async function doDelete(el) {
+    var id = here(), me = who();
+    if (!id || !me || el.getAttribute('aria-disabled') === 'true') return;
+    if (String(me.role) !== 'owner') return;                       // the owner's alone; the server refuses anyone else
+    var box = root.document && root.document.querySelector ? root.document.querySelector('dialog.ov-sheet[open] [data-sheet="delete"] [data-field="reason"]') : null;
+    var why = box ? String(box.value || '').replace(/^\s+|\s+$/g, '') : '';
+    var c = await stored(id);
+    if (!c) return;
+    el.setAttribute('aria-disabled', 'true');
+    var d = db(), now = Date.now();
+    try {
+      var f = await deleteFacts(c);
+      var reg = regOf(cached('buses'), c.busId);
+      var i;
+      // 1. The parts back on the shelf, the ledger row first (as an issue writes it: stock never short unexplained).
+      for (i = 0; i < f.issued.length; i++) {
+        var l = f.issued[i], q = Number(l.qty) || 0;
+        await d.put('ledger', { id: 'l-' + now.toString(36) + '-del-' + i, partId: l.partId, type: 'in', qty: q, jobId: null,
+                                reason: recordWord('jcDjLedger') + (reg ? ' · ' + reg : ''), unitCost: 0,
+                                by: me.id, at: now });
+        var p = byId(f.parts, l.partId);
+        if (p) {
+          var np = {}, k;
+          for (k in p) if (Object.prototype.hasOwnProperty.call(p, k)) np[k] = p[k];
+          np.qty = (Number(p.qty) || 0) + q;
+          np.updatedAt = now;
+          await d.put('parts', np);
+          f.parts[f.parts.indexOf(p)] = np;
+        }
+      }
+      // 2. What the card was opened for is waiting again, not answered.
+      for (i = 0; i < f.waiting.length; i++) {
+        var w = f.waiting[i], nr = {}, kk;
+        for (kk in w.rec) if (Object.prototype.hasOwnProperty.call(w.rec, kk)) nr[kk] = w.rec[kk];
+        nr.jobId = null;
+        nr.updatedAt = now;
+        await d.put(w.store, nr);
+      }
+      // 3. Who removed it and why, on the record, then the card goes.
+      c.deletedBy = me.id;
+      c.deletedAt = now;
+      c.deleteReason = why;
+      c._deleted = true;
+      c.updatedAt = now;
+      await d.put('jobcards', c);
+    } catch (e) {
+      el.removeAttribute('aria-disabled');
+      toast(say('jcDjFailed'), 'bad');
+      return;
+    }
+    if (V() && V().closeSheet) V().closeSheet();
+    toast(say('jcDjDone'), 'ok');
     /* Round 5: back to where the card was opened from (the deleted card's own entry is the one left); with nothing
      * of this sign-in behind it, Jobs, in place (v2/history.js up()). */
     var toJobs = function () { return !!(root.Router && root.Router.go && root.Router.go('jobs')); };
@@ -2579,7 +2709,7 @@
   var api = {
     render: render, model: model, mount: mount, unmount: unmount,
     // THE RULE, and the two server mirrors beside it.
-    crew: crew, onJob: onJob, guard: guard, gateReady: gateReady, mayVerify: mayVerify,
+    crew: crew, onJob: onJob, guard: guard, gateReady: gateReady, mayVerify: mayVerify, stage: stage,
     nextStep: nextStep, stampedRow: stampedRow, odoError: odoError,
     stamp: stamp, verify: verify, close: close, saveField: saveField,
     timeSheet: timeSheet, odoSheet: odoSheet, requestSheet: requestSheet,

@@ -192,6 +192,10 @@
     peFiltWorst: { en: 'Worst first', hi: '' },
     peFiltDocs: { en: 'Documents missing', hi: '' },
     peFiltLeft: { en: 'Left', hi: '' },
+    // Round 6, item 4: the old app's third state, its own filter, with the old app's own Hindi (i18n-hi.js:298).
+    peFiltArchived: { en: 'Archived', hi: 'पुराने रिकॉर्ड' },
+    peArchivedBadge: { en: 'Archived', hi: 'पुराना' },
+    peEmptyArchived: { en: 'No archived records', hi: 'कोई पुराना रिकॉर्ड नहीं' },
     peFind: { en: 'Find a person', hi: '' },
     peAdd: { en: 'Add a person', hi: '' },
 
@@ -202,6 +206,10 @@
     peLicGone: { en: 'licence expired', hi: '' },
     peCount: { en: '{total} people. {shown} shown.', hi: '' },
     peCountCap: { en: '{total} people. {shown} shown. Use the search or a filter.', hi: '' },
+    // Round 6, item 4: the search looks through everybody in the filter, not only the rows drawn.
+    peFound: { en: '{n} found for {q}.', hi: '{q} के लिए {n} मिले।' },
+    peFoundCap: { en: '{n} found for {q}. The first {shown} are shown: type more of it.', hi: '{q} के लिए {n} मिले। पहले {shown} दिख रहे हैं: थोड़ा और लिखिए।' },
+    peFindNone: { en: 'Nothing matched {q}', hi: '{q} से कुछ नहीं मिला' },
 
     peJoined: { en: 'Joined {date}', hi: '' },
     peSeat: { en: 'Seat: {reg}, {role} {slot}', hi: '' },
@@ -237,6 +245,10 @@
     peDocExpIn: { en: 'Expires in {d} days', hi: '' },
     peDocExpired: { en: 'Expired', hi: '' },
     peDocOnFile: { en: 'On the record', hi: '' },
+    // Round 6, item 5: the Aadhaar number masked to its last four, one shown in full at a time (the old app's words,
+    // with its Hindi, i18n-hi.js:292).
+    peShowNum: { en: 'Show full number', hi: 'पूरा नंबर दिखाएं' },
+    peHideNum: { en: 'Hide the number', hi: 'नंबर छिपाएं' },
     peDocMissing: { en: 'Not on the record', hi: '' },
     peDocsHidden: { en: 'Documents are not shown for your login.', hi: '' },
     peDocLicence: { en: 'Driving licence', hi: 'ड्राइविंग लाइसेंस' },      // FROM i18n-hi.js line 274 (docLicense)
@@ -605,11 +617,36 @@
   }
 
   // Whole days from now to a date string, negative once it has passed.
+  /* An expiry is a date ("2026-12-01") or, as the old app stores it, a number of milliseconds (app.js:11356,
+   * `entry.expiry = new Date(...).getTime()`). Date.parse of a number gives nothing, so no document entered in the
+   * old app ever warned (round 6, item 5; REPORT.md E9). */
+  function whenOf(date) {
+    if (typeof date === 'number') return isFinite(date) ? date : null;
+    var str = String(date);
+    if (/^\d{10,}$/.test(str)) return Number(str);
+    var t = Date.parse(str);
+    return t === t ? t : null;
+  }
   function daysLeft(date) {
     if (!date) return null;
-    var t = Date.parse(String(date));
-    if (t !== t) return null;
+    var t = whenOf(date);
+    if (t === null) return null;
     return Math.ceil((t - Date.now()) / DAY_MS);
+  }
+
+  /* AADHAAR IS SHOWN MASKED, as the old app shows it (maskAadhaar, app.js:1858-1862): the last four digits, enough to
+   * tell two people apart. The owner and the supervisor may show one number in full at a time, on a press (round 6,
+   * item 5; REPORT.md E10: this list printed 207 people's numbers whole). */
+  function maskAadhaar(n) {
+    var dg = String(n || '').replace(/\D/g, '');
+    return dg.length < 5 ? '' : 'XXXX XXXX ' + dg.slice(-4);
+  }
+  var shownFull = null;            // '<person id>|<document key>': the one number shown in full, or null
+  function mayReveal(m) { var r = String(m && m.role); return r === 'owner' || r === 'supervisor'; }
+  function toggleNum(el) {
+    var k = el.getAttribute('data-key') || '';
+    shownFull = shownFull === k ? null : k;
+    redraw();
   }
 
   function group(n) {
@@ -859,7 +896,11 @@
   /* ---------- the crew list ---------------------------------------------- */
 
   var TABS = ['crew', 'staff', 'pins'];
-  var VIEWS = ['worst', 'docs', 'left'];
+  /* ARCHIVED IS NOT CURRENT CREW (round 6, item 4; REPORT.md E3). The old app has three states, active, archived and
+   * left (`crewStatusOf`, app.js:1746): archived is old paperwork being replaced, not a departure, and "drops out of
+   * every working list" -- shown only under its own filter (`crewMatchesFilter`, app.js:11390-11394). The garage has
+   * 92 such records; this list showed them all as current crew. */
+  var VIEWS = ['worst', 'docs', 'left', 'archived'];
   // Local, never a route: a back press must leave the screen, not walk back
   // through filters.
   var tab = 'crew';
@@ -877,7 +918,7 @@
      * for a login that may not hold documents — and for that login the server
      * strips `docs` anyway, so a count drawn there could never reach zero
      * ([E] `5eb8c6e`, "110 of 110 missing documents"). */
-    return can(m, 'manageDrivers') ? VIEWS : ['worst', 'left'];
+    return can(m, 'manageDrivers') ? VIEWS : ['worst', 'left', 'archived'];
   }
 
   function setTab(id) {
@@ -924,12 +965,15 @@
      * like every other document fact. */
     if (canDocs(m, d) && docsMissing(d)) bits.push(say('peDocsMissingBadge'));
     if (d.status === 'left') bits.push(say('peLeftAlready'));
+    if (d.status === 'archived') bits.push(say('peArchivedBadge'));
     return bits.join(' · ');
   }
 
+  function gone(d) { return d.status === 'left' || d.status === 'archived'; }
   function matchesView(m, d, which) {
     if (which === 'left') return d.status === 'left';
-    if (d.status === 'left') return false;
+    if (which === 'archived') return d.status === 'archived';
+    if (gone(d)) return false;
     if (which === 'docs') return docsMissing(d);
     return true;
   }
@@ -957,7 +1001,7 @@
     var scores = scoreIndex(m);
     picked.sort(byWorst(scores));
     return { loading: false, view: which, scores: scores, total: picked.length,
-             shown: picked.slice(0, CREW_CAP), anyCrew: all.length > 0 };
+             shown: picked.slice(0, CREW_CAP), all: picked, anyCrew: all.length > 0 };
   }
 
   function crewRow(m, d, sc) {
@@ -986,6 +1030,7 @@
     }
     if (!v.shown.length) {
       if (v.view === 'left') return empty(say('peEmptyLeft'), 'person');
+      if (v.view === 'archived') return empty(say('peEmptyArchived'), 'person');
       if (v.view === 'docs') return empty(say('peEmptyDocs'), 'doc');
       return empty(say('peEmpty'), 'person', say('peEmptyHint'));
     }
@@ -1029,7 +1074,7 @@
   }
 
   var TAB_WORD = { crew: 'peTabCrew', staff: 'peTabStaff', pins: 'peTabPins' };
-  var VIEW_WORD = { worst: 'peFiltWorst', docs: 'peFiltDocs', left: 'peFiltLeft' };
+  var VIEW_WORD = { worst: 'peFiltWorst', docs: 'peFiltDocs', left: 'peFiltLeft', archived: 'peFiltArchived' };
 
   /* A `label.num`, which is in the one selector the delegated handler returns
    * early on — so a tap on the search box belongs to the box and can never
@@ -1040,8 +1085,25 @@
       + '<input class="field num-in" type="search" autocomplete="off" enterkeyhint="search"></label>';
   }
 
+  /* What the Find box looks through: everybody in the filter, not the 200 rows drawn (round 6, item 4; REPORT.md
+   * E11: up to 57 current crew could not be found). The old app's search reads the name, the phone, the licence,
+   * the last four of the Aadhaar and the bus (app.js:11437-11439); the document numbers only for a login that may
+   * see documents. */
+  var lastCrew = null;
+  function personText(m, d) {
+    var bits = [d.name, d.phone, d.busId ? regOf(m, d.busId) : ''];
+    if (canDocs(m, d)) {
+      var docs = d.docs || {};
+      bits.push(d.license || '', (docs.license && docs.license.number) || '');
+      var aad = String((docs.aadhaar && docs.aadhaar.number) || '').replace(/\D/g, '');
+      if (aad.length >= 4) bits.push(aad.slice(-4));
+    }
+    return bits.join(' ').toLowerCase();
+  }
+
   function crewPane(m) {
     var v = crewModel(m);
+    lastCrew = { m: m, v: v };
     var add = can(m, 'manageDrivers')
       ? btn('peAdd', say('peAdd'), 'btn-primary pe-wide') : '';
     return header(m, v) + findBox()
@@ -1128,8 +1190,15 @@
       } else {
         right = esc(say('peDocOnFile'));
       }
-      var label = say(def.word) + (cur && cur.number ? ' · ' + cur.number : '');
+      var num = cur && cur.number ? String(cur.number) : '';
+      var key = String(d.id) + '|' + def.key;
+      var masked = def.key === 'aadhaar' && !!num && shownFull !== key;
+      var label = say(def.word) + (num ? ' · ' + (masked ? maskAadhaar(num) : num) : '');
       body += drow('doc', label, right);
+      if (def.key === 'aadhaar' && num && mayReveal(m)) {
+        body += '<button type="button" class="btn btn-quiet pe-shownum" data-act="peShowNum" data-key="' + esc(key) + '">'
+          + esc(say(masked ? 'peShowNum' : 'peHideNum')) + '</button>';
+      }
       if (cur && cur.photo) tiles.push({ url: cur.photo, caption: say(def.word),
                                          local: /^data:/.test(String(cur.photo)) });
     }
@@ -1344,7 +1413,7 @@
   function crewOnBus(m, busId) {
     var all = live(list(m, 'drivers')), out = [], i;
     for (i = 0; i < all.length; i++) {
-      if (all[i].busId === busId && all[i].status !== 'left') out.push(all[i]);
+      if (all[i].busId === busId && !gone(all[i])) out.push(all[i]);   // archived keeps its bus but is not its crew (round 6)
     }
     return out;
   }
@@ -1611,9 +1680,9 @@
     }
   }
 
-  /* The search filters the rows that are already drawn and updates the count
-   * line, rather than re-rendering: a re-render per keystroke takes the focus
-   * out of the box the thumb is in. Nothing here measures a row. */
+  /* The search draws the rows that match, from everybody in the filter, into the list below the box -- the box
+   * itself is never redrawn, so the cursor stays where the thumb put it (a re-render of the screen per keystroke takes
+   * the focus out of the box). Nothing here measures a row. */
   function onField(ev) {
     var t = ev && ev.target;
     if (!t || typeof t.closest !== 'function') return;
@@ -1624,7 +1693,22 @@
   function filterRows(input) {
     var d = doc();
     if (!d || !d.querySelectorAll) return;
-    var q = String(input.value == null ? '' : input.value).toLowerCase().replace(/^\s+|\s+$/g, '');
+    var raw = String(input.value == null ? '' : input.value).replace(/^\s+|\s+$/g, '');
+    var q = raw.toLowerCase();
+    var host = d.querySelector ? d.querySelector('.pe-list') : null;
+    if (host && lastCrew && lastCrew.v && lastCrew.v.all) {
+      var v = lastCrew.v, m = lastCrew.m;
+      if (!q) { host.innerHTML = crewList(m, v); return; }
+      var hits = [], k;
+      for (k = 0; k < v.all.length; k++) if (personText(m, v.all[k]).indexOf(q) >= 0) hits.push(v.all[k]);
+      var html = '';
+      for (k = 0; k < hits.length && k < CREW_CAP; k++) html += crewRow(m, hits[k], v.scores[hits[k].id]);
+      html += '<p class="pe-count">' + esc(!hits.length ? say('peFindNone', { q: raw })
+        : hits.length > CREW_CAP ? say('peFoundCap', { n: group(hits.length), q: raw, shown: group(CREW_CAP) })
+          : say('peFound', { n: group(hits.length), q: raw })) + '</p>';
+      host.innerHTML = html;
+      return;
+    }
     var list2 = d.querySelectorAll('.pe-person'), i, shown = 0;
     for (i = 0; i < list2.length; i++) {
       var hit = !q || String(list2[i].textContent || '').toLowerCase().indexOf(q) >= 0;
@@ -2297,6 +2381,7 @@
     peLeave: leaveSheet,
     peLeaveSave: saveLeaver,
     peDocAdd: docSheet,
+    peShowNum: toggleNum,
     peDocSave: saveDoc,
     peIncLog: incidentSheet,
     peIncSave: saveIncident,

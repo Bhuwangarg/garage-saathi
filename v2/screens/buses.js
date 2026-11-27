@@ -474,11 +474,14 @@
 
     if (odo !== null && lastOdo !== null && interval !== null) {
       var left = lastOdo + interval - odo;
+      /* `at` is the reading at which service falls due: what "Next service" names. `km` is how far off it is, which
+       * the words beside it say. Round 6, item 8 (REPORT.md E8): the page printed `km` as the next service, "Next
+       * service 3,64,397 km -- overdue by 3,64,397 km". */
       if (left < 0) {
-        return { state: 'overdue', km: -left, words: say('bsServiceOver', { km: group(-left) }),
+        return { state: 'overdue', km: -left, at: lastOdo + interval, words: say('bsServiceOver', { km: group(-left) }),
                  tone: 'bad', next: null };
       }
-      return { state: 'due', km: left, words: say('bsServiceDue', { km: group(left) }),
+      return { state: 'due', km: left, at: lastOdo + interval, words: say('bsServiceDue', { km: group(left) }),
                tone: left < SERVICE_WARN_KM ? 'warn' : 'dim', next: null };
     }
     if (odo !== null && lastOdo === null) {
@@ -1241,7 +1244,7 @@
       // The due figure is a km DISTANCE and only exists when there is a km
       // basis. In the three states that have none there is no km figure at all.
       + kv(say('bsDueLabel'), (s.state === 'due' || s.state === 'overdue'
-        ? fig(s.km, { unit: 'km', format: group }) : fig(null))
+        ? fig(s.at, { unit: 'km', format: group }) : fig(null))
         + ' <span class="bs-why bs-' + s.tone + '">' + esc(s.words) + '</span>', s.tone);
     if (s.next) body += '<p class="bs-note">' + esc(s.next) + '</p>';
     if (v.mayService) {

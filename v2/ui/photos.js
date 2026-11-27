@@ -130,6 +130,10 @@
   }
 
   function tile(p) {
+    // A photo the old app wrote is a plain address (app.js:8956-8958). Every screen turns it into a tile before it
+    // gets here today; a tile is made of it here too, so a screen that does not can never draw it as a grey square
+    // (round 6, item 2; REPORT.md E14).
+    if (typeof p === 'string') p = { url: p, local: /^data:/i.test(p) };
     p = p || {};
     var cap = p.caption;
     var src = blank(p.url) ? '' : String(p.url);

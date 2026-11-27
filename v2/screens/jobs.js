@@ -54,6 +54,15 @@
     jbEnterMissing: { en: 'Enter time not recorded', hi: '' },
     jbBadgeNotStarted: { en: 'Not started', hi: '' },
     jbBadgeStarted: { en: 'Started', hi: '' },
+    // Round 6, item 1: a card's stage read from what the old app writes (Jobcard.stage), with its Hindi.
+    jbWorking: { en: 'being worked on', hi: 'चालू' },
+    jbSignedOn: { en: 'signed off {date}', hi: '{date} को जाँच हुई' },
+    jbSignedNoDate: { en: 'signed off', hi: 'जाँच हो गई' },
+    jbWaitingSince: { en: 'waiting for sign-off since {date}', hi: '{date} से जाँच बाकी' },
+    jbWaitingNoDate: { en: 'waiting for sign-off', hi: 'जाँच बाकी' },
+    jbBadgeSigned: { en: 'Signed off', hi: 'जाँच हो गई' },
+    jbBadgeWaiting: { en: 'Waiting for sign-off', hi: 'जाँच बाकी' },
+    jbNoCloseDate: { en: 'No closing date is recorded on {n} of these cards.', hi: 'इनमें से {n} कार्ड पर बंद होने की तारीख़ दर्ज नहीं।' },
     jbCapLine: { en: '{shown} of {total} shown, oldest first. Use a filter to narrow this.', hi: '' },
     // Round 5 (audit D4, order item 1): a search over every card of the tab, Completed newest first, and the rest.
     jbCapLineNewest: { en: '{shown} of {total} shown, newest first.', hi: '{total} में से {shown} दिख रहे, सबसे नए पहले।' },
@@ -275,10 +284,33 @@
     return d == null ? null : Math.floor(d);
   }
 
+  /* The day a stage began, "12 Nov". */
+  function dayName(ms) {
+    if (typeof ms !== 'number' || !isFinite(ms)) return null;
+    return new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  }
+  /* A card's stage, from Jobcard.stage (round 6, item 1): read from `status` and the old app's dates, not from
+   * `startAt`, which the old app does not write. Without the card module, as before. */
+  function stageOf(c) {
+    var J = jc();
+    if (J && typeof J.stage === 'function') return J.stage(c);
+    if (closed(c)) return { key: c.status === 'verified' ? 'verified' : 'done', closed: true, at: null };
+    return c.startAt != null ? { key: 'working', closed: false, at: c.startAt } : { key: 'notStarted', closed: false, at: null };
+  }
+  function stageWords(st) {
+    var day = dayName(st.at);
+    if (st.key === 'verified') return day ? say('jbSignedOn', { date: day }) : say('jbSignedNoDate');
+    if (st.key === 'done') return day ? say('jbWaitingSince', { date: day }) : say('jbWaitingNoDate');
+    if (st.key === 'working') return st.at != null ? say('jbStartedAt', { time: hhmm(st.at) }) : say('jbWorking');
+    return say('jbNotStarted');
+  }
+
   function viewRow(c, m, users, buses, now) {
-    var started = c.startAt != null;
-    var idle = c.enterAt == null ? null : now - c.enterAt;
-    var tone = started ? 'dim' : (idle != null && idle > STALE_H * 3600000 ? 'bad' : 'warn');
+    var st = stageOf(c);
+    var started = st.key !== 'notStarted';
+    // A closed card runs no clock: what it shows is the day it was closed or signed off (round 6, item 1).
+    var idle = (st.closed || c.enterAt == null) ? null : now - c.enterAt;
+    var tone = st.closed ? 'dim' : started ? 'dim' : (idle != null && idle > STALE_H * 3600000 ? 'bad' : 'warn');
     var crew = jc() ? jc().crew(c) : [];
     var who = crew.length ? nameOf(users, crew[0].userId) : '';
     var task = crew.length ? crew[0].task : '';
@@ -299,12 +331,12 @@
                idle: idle, tone: 'warn', started: started, sub: sub, away: true,
                days: awayDaysOf(c, now), daysTone: raw != null && raw >= limit ? 'bad' : 'warn' };
     }
-    if (c.enterAt == null) sub = say('jbEnterMissing');
+    if (st.closed) sub = (who ? who + (task ? ' — ' + task : '') + ' · ' : '') + stageWords(st);
+    else if (c.enterAt == null) sub = say('jbEnterMissing');
     else if (!who) sub = say('jbNobodyYet');
-    else sub = who + (task ? ' — ' + task : '')
-      + ' · ' + (started ? say('jbStartedAt', { time: hhmm(c.startAt) }) : say('jbNotStarted'));
+    else sub = who + (task ? ' — ' + task : '') + ' · ' + stageWords(st);
     return { id: c.id, reg: regOf(buses, c.busId), fault: c.problem || '', who: who, task: task,
-             idle: idle, tone: tone, started: started, sub: sub };
+             idle: idle, tone: tone, started: started, sub: sub, stage: st.key, closed: st.closed, day: dayName(st.at) };
   }
 
   /* WHICH TABS A ROLE MAY SEE, absent rather than empty. Away needs `outsideJob`: a mechanic has no
@@ -449,13 +481,17 @@
     var out = '', i;
     for (i = 0; i < v.rows.length; i++) {
       var r = v.rows[i];
-      var act = r.away ? fig(r.days, { unit: 'd' }) : fig(r.idle, { format: idleWords });
+      /* A closed card's figure is its day, said once when it has none (listNote) -- never a dash per row, and never
+       * a clock (round 6, item 1). */
+      var act = r.away ? fig(r.days, { unit: 'd' })
+        : r.closed ? (r.day ? '<span class="jb-day">' + esc(r.day) + '</span>' : '')
+          : fig(r.idle, { format: idleWords });
       if (desk && r.away) {
         act += '<span class="btn btn-quiet jb-open">' + esc(say('jbOpenBtn')) + '</span>';
       } else if (desk) {
-        act += '<span class="badge badge-' + (r.started ? 'ok' : 'warn') + '">'
-          + draw(r.started ? 'ok' : 'clock', 14) + ' '
-          + esc(r.started ? say('jbBadgeStarted') : say('jbBadgeNotStarted')) + '</span>'
+        var bk = r.stage === 'verified' ? ['ok', 'ok', 'jbBadgeSigned'] : r.stage === 'done' ? ['warn', 'clock', 'jbBadgeWaiting']
+          : r.started ? ['ok', 'ok', 'jbBadgeStarted'] : ['warn', 'clock', 'jbBadgeNotStarted'];
+        act += '<span class="badge badge-' + bk[0] + '">' + draw(bk[1], 14) + ' ' + esc(say(bk[2])) + '</span>'
           + '<span class="btn btn-quiet jb-open">' + esc(say('jbOpenBtn')) + '</span>';
       }
       out += '<button class="v2row" type="button" data-card="' + esc(r.id) + '">'
@@ -527,7 +563,11 @@
     }
     if (v.filter === 'workload') return v.workload.length ? workloadRows(v) : empty(v);
     if (!v.rows.length) return empty(v);
-    var out = listRows(v);
+    /* Closed cards with no day recorded: said once, above the rows, not as a dash on each (round 6, item 1). */
+    var undated = 0, k;
+    for (k = 0; k < v.rows.length; k++) if (v.rows[k].closed && !v.rows[k].day) undated++;
+    var out = undated ? '<p class="jb-cap">' + esc(say('jbNoCloseDate', { n: undated })) + '</p>' : '';
+    out += listRows(v);
     // At yard the row is two lines on purpose, so over the cap the list says so.
     // At desk it is one line and the cap line is not drawn.
     if (v.capped && v.density !== 'desk') {

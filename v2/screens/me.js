@@ -573,12 +573,25 @@
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   }
 
-  // Whole days from now to a date string, negative once it has passed.
+  /* Whole days from now to an expiry, negative once it has passed. The expiry is a date string or, as the old app
+   * stores it, a number of milliseconds (app.js:11356): Date.parse of a number gives nothing (round 6, item 5). */
+  function whenOf(date) {
+    if (typeof date === 'number') return isFinite(date) ? date : null;
+    const str = String(date);
+    if (/^\d{10,}$/.test(str)) return Number(str);
+    const t = Date.parse(str);
+    return t === t ? t : null;
+  }
   function daysLeft(date) {
     if (!date) return null;
-    const t = Date.parse(String(date));
-    if (t !== t) return null;
+    const t = whenOf(date);
+    if (t === null) return null;
     return Math.ceil((t - Date.now()) / DAY_MS);
+  }
+  // The expiry as words for "Expires {0}": a date, whichever way it was stored.
+  function expiryWords(date) {
+    const t = whenOf(date);
+    return t === null ? String(date || '') : new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
   }
 
   function ageDays(ms) {
@@ -774,7 +787,7 @@
       out.push({
         key: d.key, word: d.word,
         url: (cur && cur.photo) || '',
-        expiry: (d.expiry && cur && cur.expiry) || '',
+        expiry: d.expiry && cur && cur.expiry ? expiryWords(cur.expiry) : '',
         left: d.expiry && cur && cur.expiry ? daysLeft(cur.expiry) : null
       });
     }
@@ -833,15 +846,23 @@
     return notes;
   }
 
-  function noteText(n) {
-    const t = lang() === 'hi' ? (n.hi || n.en) : (n.en || n.hi);
-    return String(t == null ? '' : t);
-  }
-
+  /* A note's lines, in the reader's language. The server sends each language as three parts -- what went well, what
+   * to fix, a tip -- `{ good, fix, tip }` (coach_ai.py:44-47; sync_server.py my_coaching), and the old app draws
+   * them in that order, one line each (app.js:2611-2613). Taken with String() they read "[object Object]" (round 6,
+   * item 9; REPORT.md E12; 315 such notes). A note held as text is still split into its lines. */
+  const NOTE_PARTS = ['good', 'fix', 'tip'];
   function noteLines(n) {
-    const t = noteText(n).split('\n');
+    const t = lang() === 'hi' ? (n.hi || n.en) : (n.en || n.hi);
     const out = [];
-    for (let i = 0; i < t.length; i++) if (!/^\s*$/.test(t[i])) out.push(t[i]);
+    if (t && typeof t === 'object') {
+      for (let i = 0; i < NOTE_PARTS.length; i++) {
+        const v = t[NOTE_PARTS[i]];
+        if (v != null && !/^\s*$/.test(String(v))) out.push(String(v));
+      }
+      return out;
+    }
+    const lines = String(t == null ? '' : t).split('\n');
+    for (let i = 0; i < lines.length; i++) if (!/^\s*$/.test(lines[i])) out.push(lines[i]);
     return out;
   }
 

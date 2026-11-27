@@ -262,7 +262,50 @@
     return { ok: true, km: dist, fromKm: first.km, toKm: last.km };
   }
 
-  const api = { check: check, mayAsk: mayAsk, mileage: mileage, rankMileage: rankMileage,
+  /* THE BUS'S USUAL KM PER LITRE, as the old app reckons it (`busMileage`, app.js:8148-8190; its fuel form showed it
+   * beside this tank's figure, `fuelOdoPanel`, app.js:8238-8262, asked for on 13 Oct): over every fill on record,
+   * kilometres per litre counted tank to tank -- the litres of a part fill ride into the next full tank, and a reading
+   * that did not move closes no tank. The whole distance run over the litres of the tanks that closed. One function,
+   * for the fuel form and the Mileage tab, so the two say the same (round 6, item 6). Outside the plausible band it is
+   * not a figure (null), as for mileage().
+   *
+   *   fills [{odometer, litres, full, at}]  in any order
+   * -> {kmpl, tanks} or null */
+  function usual(fills) {
+    const seq = (fills || []).filter(function (f) {
+      return f && !f._deleted && typeof f.at === 'number' && isFinite(f.at) && isReading(f.odometer);
+    }).sort(function (a, b) { return a.at - b.at; });
+    let litres = 0, tanks = 0, pending = 0, fromOdo = null;
+    for (let i = 1; i < seq.length; i++) {
+      const f = seq[i];
+      const q = typeof f.litres === 'number' && isFinite(f.litres) ? f.litres : 0;
+      if (!(q > 0)) continue;
+      if (fromOdo === null) fromOdo = seq[i - 1].odometer;
+      pending += q;
+      if (f.odometer - seq[i - 1].odometer <= 0) continue;       // a reading that did not move closes no tank
+      if (f.full === false) continue;                             // a part fill rides into the next full tank
+      if (f.odometer - fromOdo > 0 && pending > 0) { litres += pending; tanks++; }
+      pending = 0; fromOdo = null;
+    }
+    const span = seq.length > 1 ? seq[seq.length - 1].odometer - seq[0].odometer : 0;
+    if (!(litres > 0) || !(span > 0)) return null;
+    const kmpl = span / litres;
+    if (kmpl < BAND.min || kmpl > BAND.max) return null;
+    return { kmpl: kmpl, tanks: tanks };
+  }
+
+  /* THIS TANK, while the fill is being typed (round 6, item 6; the old form's fuelOdoPanel, app.js:8243-8246): the
+   * run since the last fill with a reading, and the km per litre of the litres typed over it. Every division by a
+   * fill's litres is this file's (test_v2_fuel.js 0.1).
+   * -> {run, back, kmpl}: run null without both readings; back true when the new reading is lower; kmpl null
+   *    without a run above 0 and litres above 0. */
+  function tank(lastKm, nowKm, litres) {
+    const run = isReading(lastKm) && isReading(nowKm) ? nowKm - lastKm : null;
+    const kmpl = run !== null && run > 0 && typeof litres === 'number' && isFinite(litres) && litres > 0 ? run / litres : null;
+    return { run: run, back: run !== null && run < 0, kmpl: kmpl };
+  }
+
+  const api = { check: check, mayAsk: mayAsk, mileage: mileage, rankMileage: rankMileage, usual: usual, tank: tank,
                 kmOver: kmOver, BAND: BAND, MIN_SPAN_KM: MIN_SPAN_KM, COPY: COPY };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Odo = api;

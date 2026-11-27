@@ -212,6 +212,8 @@
     stPaid: { en: 'Paid', hi: '' },
     stMarkPaid: { en: 'Mark paid', hi: '' },
     stNoBillNo: { en: 'No bill number', hi: '' },
+    stNoSupplier: { en: 'Supplier not recorded', hi: 'सप्लायर दर्ज नहीं' },  // round 6, item 7
+    stItemsL: { en: 'What was bought', hi: 'क्या खरीदा' },                  // round 6, item 7
     stBillLocked: { en: 'A saved bill cannot be changed. Ask a supervisor.', hi: '' },
     stVendorOwed: { en: 'Unpaid to this vendor', hi: '' },
     stVendorUnpaidN: { en: { one: '{n} unpaid bill', other: '{n} unpaid bills' }, hi: '' },
@@ -1049,13 +1051,17 @@
     return out;
   }
 
+  /* A bill says who it is from and what was bought, as the old app's list does (app.js:6794, :7402: the supplier,
+   * then the `items` text and the date). The bill number is a detail: shown when there is one, and "No bill number"
+   * only on the bill itself, never as every row's heading (round 6, item 7; REPORT.md E6). */
   function billRowHtml(b) {
     var paid = b.paymentStatus === 'paid';
+    var items = String(b.items || '').replace(/^\s+|\s+$/g, '');
+    var sub = [items, b.billNo ? String(b.billNo) : '', dateName(b.at)].filter(function (x) { return !!x; }).join(' · ');
     return '<button type="button" class="v2row" data-act="stOpenBill" data-bill="' + esc(b.id) + '">'
       + '<span class="lead">' + draw('doc', 20) + '</span>'
-      + '<div class="txt"><div class="t">' + esc(String(b.supplier || '') + ' · '
-        + (b.billNo ? String(b.billNo) : say('stNoBillNo'))) + '</div>'
-      + '<div class="sub">' + esc(dateName(b.at)) + '</div></div>'
+      + '<div class="txt"><div class="t">' + esc(String(b.supplier || '') || say('stNoSupplier')) + '</div>'
+      + '<div class="sub">' + esc(sub) + '</div></div>'
       + '<div class="act">' + fig(isNum(Number(b.amount)) ? Number(b.amount) : null, { format: rupees })
       + '<span class="badge badge-' + (paid ? 'ok' : 'warn') + '">'
       + draw(paid ? 'ok' : 'clock', 14) + ' ' + esc(say(paid ? 'stPaid' : 'stUnpaid')) + '</span>'
@@ -1652,6 +1658,7 @@
     var locked = '<p class="st-sub">' + esc(say('stBillLocked')) + '</p>';
     return '<div class="st-sheet st-bill">' + photos
       + drow('stSupplier', String(b.supplier || ''))
+      + (String(b.items || '').replace(/^\s+|\s+$/g, '') ? drow('stItemsL', String(b.items)) : '')   // round 6, item 7
       + drow('stBillNo', b.billNo ? String(b.billNo) : say('stNoBillNo'))
       + drow('stBillDate', dateName(b.at))
       + drow('stAmount', rupees(Number(b.amount) || 0))

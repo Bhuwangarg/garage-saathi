@@ -176,6 +176,16 @@
     ftRupees: { en: 'Rupees', hi: '' },
     ftOdoNow: { en: 'Odometer now', hi: '' },
     ftLastReading: { en: 'Last reading {km} km, {date}', hi: '' },
+    // Round 6, item 6: the fuel form says what the old one said (fuelOdoPanel, app.js:8238-8262), in the old app's
+    // own words and Hindi (app.js:75-78, i18n-hi.js:67-70).
+    ftPanelLast: { en: 'Last fill', hi: 'पिछली बार डला' },
+    ftPanelSince: { en: 'Run since that fill', hi: 'उसके बाद की दूरी' },
+    ftPanelTank: { en: 'This tank', hi: 'इस टंकी पर' },
+    ftPanelUsual: { en: 'usual {kmpl} km/l', hi: 'आमतौर पर {kmpl} km/l' },
+    ftPanelTypeOdo: { en: 'type the reading above', hi: 'ऊपर रीडिंग लिखिए' },
+    ftPanelTypeLitres: { en: 'type the litres above', hi: 'ऊपर लीटर लिखिए' },
+    ftPanelBack: { en: 'Lower than the last fill. Check the reading.', hi: 'पिछली बार से कम है। रीडिंग जाँचिए।' },
+    ftPanelFirst: { en: 'First fill for this bus: km/l starts from the next one.', hi: 'इस बस का पहला फ़िल: km/l अगली बार से बनेगा।' },
     ftLastReadingNoDate: { en: 'Last reading {km} km', hi: '' },
     ftFillKind: { en: 'Full tank or part fill', hi: '' },
     ftChoose: { en: 'Choose', hi: '' },
@@ -433,6 +443,39 @@
     return highest(own, byBus[bus.id] || null);
   }
 
+  /* The bus's last fill that carries a reading: what the form's panel counts from (the old app's lastFillWithOdo). */
+  function lastFillOf(list) {
+    var best = null, i;
+    for (i = 0; i < list.length; i++) {
+      var f = list[i];
+      if (!f || !isReading(f.odometer) || !isNum(f.at)) continue;
+      if (!best || f.at > best.at) best = f;
+    }
+    return best;
+  }
+
+  /* The panel under the odometer, drawn again on every key (round 6, item 6): the last fill, the run since it, this
+   * tank's km per litre and the bus's usual -- the four things the old form showed once the bus was chosen
+   * (fuelOdoPanel, app.js:8238-8262; asked for on 13 Oct). The usual is Odo.usual, the figure the Mileage tab shows
+   * for the same bus. `p` is what the chosen bus's row carries; `odo` and `litres` are what is typed. */
+  function panelHtml(p, odoNow, litres) {
+    if (!p) return '';
+    if (!isReading(p.km)) return '<p class="ft-panel-line">' + draw('fuel', 14) + ' ' + esc(say('ftPanelFirst')) + '</p>';
+    var day = dayLabel(p.at);
+    var lastTxt = groupKm(p.km) + ' km' + (isNum(p.litres) ? ' · ' + root.fmt.oneDecimal(p.litres) + ' L' : '');
+    var tk = odo().tank(p.km, odoNow, litres);
+    var run = tk.run, back = tk.back, tank = tk.kmpl;
+    var line = function (mark, label, value) {
+      return '<p class="ft-panel-line">' + draw(mark, 14) + ' <span class="ft-panel-l">' + esc(label) + '</span> '
+        + '<b class="ft-panel-v">' + esc(value) + '</b></p>';
+    };
+    return line('clock', say('ftPanelLast') + (day ? ' · ' + day : '') + (p.pump ? ' · ' + p.pump : ''), lastTxt)
+      + line('map', say('ftPanelSince'), run === null ? say('ftPanelTypeOdo') : back ? say('ftPanelBack') : groupKm(run) + ' km')
+      + line('fuel', say('ftPanelTank'), tank !== null ? root.fmt.oneDecimal(tank) + ' km/l'
+          : back ? '' : (run !== null && run > 0 ? say('ftPanelTypeLitres') : say('ftPanelTypeOdo')))
+      + (isNum(p.usual) ? '<p class="ft-panel-line ft-panel-usual">' + esc(say('ftPanelUsual', { kmpl: root.fmt.oneDecimal(p.usual) })) + '</p>' : '');
+  }
+
   function hintOf(last) {
     if (!last) return '';
     var day = dayLabel(last.at);
@@ -618,8 +661,9 @@
     for (i = 0; i < ranking.ranked.length; i++) {
       var r = ranking.ranked[i], inf = info[r.busId];
       var ex = extrasOf(inf.bus, inf.fills, r.result);
+      var us = typeof o.usual === 'function' ? o.usual(inf.fills) : null;
       ranked.push({ busId: r.busId, reg: inf.bus.regNo || inf.bus.id, result: r.result, kmpl: r.kmpl,
-        fullAt: ex.fullAt, run: ex.run, falling: ex.falling });
+        fullAt: ex.fullAt, run: ex.run, falling: ex.falling, usual: us ? us.kmpl : null });
     }
     for (i = 0; i < ranking.toCheck.length; i++) {
       var c = ranking.toCheck[i], ci = info[c.busId];
@@ -975,6 +1019,8 @@
       more += '<div class="sub ft-warn">' + draw('warn', 14) + ' '
         + esc(say('ftFalling', { pct: r.falling.pct })) + '</div>';
     }
+    // The bus's usual beside its last tank: the figure the fuel form shows for it too (Odo.usual, round 6, item 6).
+    if (isNum(r.usual)) more += '<div class="sub">' + esc(say('ftPanelUsual', { kmpl: root.fmt.oneDecimal(r.usual) })) + '</div>';
     var act = fig(r.kmpl, { format: root.fmt.oneDecimal, unit: say('ftKmPerL') });
     return busRow(v, r.busId,
       '<span class="lead">' + draw('bus', 20) + '</span>'
@@ -1175,15 +1221,25 @@
       if (y !== undefined) return 1;
       return cmpText(a.regNo || a.id, b.regNo || b.id);
     });
+    var ofBus = {};
+    for (i = 0; i < fills.length; i++) {
+      f = fills[i];
+      if (f && !f._deleted) (ofBus[f.busId] || (ofBus[f.busId] = [])).push(f);
+    }
     var out = '';
     for (i = 0; i < list.length; i++) {
       var b = list[i], last = busReading(b, byBus);
       var note = asks(b) ? '' : refusalText(odo().mileage(b, []));
+      var pf = lastFillOf(ofBus[b.id] || []), us = odo().usual ? odo().usual(ofBus[b.id] || []) : null;
       out += '<label class="v2row ft-pick"><span class="lead">' + draw('bus', 20) + '</span>'
         + '<span class="ft-pick-main"><span class="t">' + esc(b.regNo || b.id) + '</span></span>'
         + '<span class="act"><input type="radio" class="ft-bus-r" name="ft-bus" value="' + esc(b.id) + '"'
         + ' data-last="' + (last ? last.km : '') + '" data-hint="' + esc(hintOf(last)) + '"'
-        + ' data-broken="' + esc(note) + '" aria-label="' + esc(b.regNo || b.id) + '"></span></label>';
+        + ' data-broken="' + esc(note) + '"'
+        + (pf ? ' data-fill-km="' + pf.odometer + '" data-fill-at="' + (isNum(pf.at) ? pf.at : '') + '"'
+          + ' data-fill-litres="' + (isNum(pf.litres) ? pf.litres : '') + '" data-fill-pump="' + esc(pf.pump || '') + '"' : '')
+        + (us ? ' data-usual="' + us.kmpl + '"' : '')
+        + ' aria-label="' + esc(b.regNo || b.id) + '"></span></label>';
     }
     return '<div class="ft-find-box">' + textField(say('ftFindBus'), 'find').replace('class="num ft-num"', 'class="num ft-num ft-find"')
       + '</div><div class="ft-picklist" role="radiogroup" aria-label="' + esc(say('ftBus')) + '">' + out + '</div>';
@@ -1231,6 +1287,8 @@
     }
     body += litres + rupees;
     body += odoBlock(hint, brokenNote, rec && isReading(rec.odometer) ? String(rec.odometer) : '');
+    // The live panel (round 6, item 6): drawn once a bus is chosen, again on every key (recheck).
+    if (kind === 'fuel' && !edit) body += '<div class="ft-panel" data-panel aria-live="polite"></div>';
     if (kind === 'fuel') {
       /* No default selection, and it is required. "Full tank" must not be the
        * default: a part fill recorded as full produces a wrong km/l, the
@@ -1680,6 +1738,11 @@
       out.last = picked.getAttribute('data-last');
       out.hint = picked.getAttribute('data-hint');
       out.broken = picked.getAttribute('data-broken');
+      var fk = picked.getAttribute('data-fill-km'), us = picked.getAttribute('data-usual');
+      out.panel = { km: fk ? Number(fk) : null,
+                    at: picked.getAttribute('data-fill-at') ? Number(picked.getAttribute('data-fill-at')) : null,
+                    litres: picked.getAttribute('data-fill-litres') ? Number(picked.getAttribute('data-fill-litres')) : null,
+                    pump: picked.getAttribute('data-fill-pump') || '', usual: us ? Number(us) : null };
     } else if (out.busId !== undefined) {
       var hid = fieldOf(sheet, 'busId');
       out.last = hid ? hid.getAttribute('data-last') : '';
@@ -1716,6 +1779,8 @@
       } else {
         brokenNow = !!(note && !note.hidden);
       }
+      var pnl = sheet.querySelector('[data-panel]');
+      if (pnl) pnl.innerHTML = vals.panel && !brokenNow ? panelHtml(vals.panel, parseWhole(vals.odometer), parseDecimal(vals.litres)) : '';
     }
 
     if (kind === 'fill') {

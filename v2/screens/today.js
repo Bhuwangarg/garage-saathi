@@ -168,6 +168,7 @@
     seeAll: { en: 'See all ({0})', hi: '' },
     standingFor: { en: 'Standing {0}.', hi: '' },
     notStarted: { en: 'Not started.', hi: '' },
+    beingWorked: { en: 'Being worked on.', hi: 'चालू।' },  // round 6, item 1: the stage from `status` (Jobcard.stage)
     startedAgo: { en: 'Started {0}.', hi: '' },
     youStartedAt: { en: 'You started at {0}.', hi: '' },
     openedAgo: { en: 'Opened {0}.', hi: '' },
@@ -351,6 +352,15 @@
   function openCard(j) { return j.status === 'open' || j.status === 'in-progress'; }
   function cardAt(j) { return isNum(j.enterAt) ? j.enterAt : (isNum(j.createdAt) ? j.createdAt : null); }
   function startedAt(j) { return isNum(j.startAt) ? j.startAt : (isNum(j.startedAt) ? j.startedAt : null); }
+  /* "Not started" only for a card that is not started (round 6, item 1; REPORT.md E1): the old app keeps a card's
+   * place in `status` and almost never writes a start time, so an in-progress card with none is being worked on. One
+   * reading of the stage, Jobcard.stage, for the list, the card and Today. */
+  function working(j) {
+    var J = root.Jobcard;
+    var sg = J && typeof J.stage === 'function' ? J.stage(j) : null;
+    return !!(sg && sg.key === 'working');
+  }
+  function notStartedWords(j) { return working(j) ? say('beingWorked') : say('notStarted'); }
 
   function crewOf(j) {
     var raw = (Array.isArray(j.assignees) && j.assignees.length)
@@ -807,7 +817,7 @@
     var at = cardAt(j), st = startedAt(j);
     var hours = at === null ? null : (q.now - at) / HOUR;
     var sub = (hours === null ? '' : fill('standingFor', hoursWord(hours)) + ' ')
-      + (st === null ? say('notStarted') : fill('startedAgo', agoFrom(q.now, st)));
+      + (st === null ? notStartedWords(j) : fill('startedAgo', agoFrom(q.now, st)));
     return { press: true, screen: 'jobcard', params: { id: j.id }, mark: 'bus',
              t: cardTitle(q, j), sub: sub,
              // NO `at` on this figure. The screen said its age once, at the top.
@@ -962,7 +972,7 @@
       var st = startedAt(j);
       rows.push({ press: true, screen: 'jobcard', params: { id: j.id }, mark: 'job',
                   t: cardTitle(q, j),
-                  sub: st === null ? fill('openedAgo', agoFrom(q.now, cardAt(j))) + ' ' + say('notStarted')
+                  sub: st === null ? fill('openedAgo', agoFrom(q.now, cardAt(j))) + ' ' + notStartedWords(j)
                                    : fill('youStartedAt', hhmm(st)),
                   act: unsent(q, j) ? { badge: 'warn', label: say('notSentYet') }
                      : st === null ? { badge: 'warn', label: say('stepStart') }
