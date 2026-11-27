@@ -348,6 +348,12 @@
     start: start, signedIn: signedIn, signedOut: signedOut, inPlace: inPlace, land: land, up: up, drawn: drawn, onSheet: onSheet,
     // Read only, for checks and for boot's move: the entry the tab is on.
     here: function () { return here ? copy(here) : null; },
+    /* WHICH ARRIVAL A SCREEN IS DRAWING (round 6 returned, point 1): the entry the tab stands on -- a new one for each
+     * step, the same one through every redraw, and the same one again on Back. A list opened from a count applies the
+     * count's tab, filter and empty search once per arrival by this key: `Router.current()` hands back a new copy of
+     * the params on every redraw, so a screen that compared the params object applied them again on every redraw and
+     * the person's search and tab were undone by anybody else's change. null before there is an entry. */
+    arrival: function () { return here && here.pos != null ? String(here.mark) + ':' + String(here.pos) : null; },
     ours: ours,
     // Test seam only: a node suite runs several pages through one module.
     _reset: function () { here = null; expect = null; landing = false; inPlaceNext = false; pendingY = null; queued = null; touched = false; sheetAt = null; bare = false; started = false; },

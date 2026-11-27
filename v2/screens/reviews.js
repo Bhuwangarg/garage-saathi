@@ -616,14 +616,23 @@
     return queueRows(m, { route: {}, assign: {}, alias: aliasIndex(rowsOf(m, 'rbalias')) }, rowsOf(m, 'drivers'));
   }
   var tabArrived = null;
+  /* ARRIVED FROM A COUNT, ONCE PER ARRIVAL (round 6 returned, point 1). Which arrival this is: the history entry the
+   * tab stands on (GsHistory.arrival: a new one for each step, the same through every redraw and on Back), else -- no
+   * history, a node check -- this visit of the screen and the params it came with. Never the params object itself:
+   * the router hands back a new copy of it on every redraw. */
+  var visits = 0;
+  function arrivalOf(params) {
+    var H = root.GsHistory, k = H && typeof H.arrival === 'function' ? H.arrival() : null;
+    return k !== null && k !== undefined ? 'h' + k : 'v' + visits + ':' + JSON.stringify(params == null ? null : params);
+  }
 
   function model(m) {
     register();
     var me = (m && m.user) || null;
     var role = me ? String(me.role) : null;
     var loading = !(m && m.cache) || m.cache.rbreviews === undefined;
-    if (m && m.params && m.params !== tabArrived && TABS.indexOf(String(m.params.tab)) >= 0) {
-      tabArrived = m.params;
+    if (m && m.params && TABS.indexOf(String(m.params.tab)) >= 0 && arrivalOf(m.params) !== tabArrived) {
+      tabArrived = arrivalOf(m.params);
       pick(String(m.params.tab));
     }
     var which = pick(m && m.tab);
@@ -1209,6 +1218,7 @@
     }
     handler = null;
     scroller = null;
+    visits++;                        // the next time the screen is drawn is another visit (round 6 returned)
     return true;
   }
 

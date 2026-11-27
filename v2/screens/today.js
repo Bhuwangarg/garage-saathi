@@ -550,7 +550,7 @@
     var key = q.sig === '' ? null : q.sig + '|' + days;
     if (key !== null && has(_costMemo, key)) return _costMemo[key];
     var buckets = bucketByBus(q);
-    var total = null, complete = true, lefts = [], held = false, i, bus, per, out;
+    var total = null, complete = true, lefts = [], held = false, i, bus, per, out, sub;
     for (i = 0; i < buses.length; i++) {
       bus = buses[i];
       if (!live(bus)) continue;
@@ -561,9 +561,14 @@
       }
       try { out = C.forBus(bus.id, days, per, q.now); } catch (e) { held = true; break; }
       if (out.why === 'mismatch') { held = true; break; }      // a wrong total is worse than no total
-      if (out.total !== null) total = (total || 0) + out.total;
-      if (!out.complete) complete = false;
-      lefts.push(out.left);
+      /* THE REPAIR COST, NOT THE RUNNING COST (round 6 returned, point 3): parts, labour and outside work, the old
+       * app's costLast30, read as three of the one module's six parts. Diesel, trip cash and misc are Money's
+       * "Running cost", not this tile's. */
+      sub = typeof C.subtotal === 'function' ? C.subtotal(out, C.REPAIR) : null;
+      if (!sub) { held = true; break; }
+      if (sub.total !== null) total = (total || 0) + sub.total;
+      if (!sub.complete) complete = false;
+      lefts.push(sub.left);
     }
     var answer = held ? null : { total: total, complete: complete && total !== null,
                                  left: typeof C.mergeLeft === 'function' ? C.mergeLeft(lefts) : [] };

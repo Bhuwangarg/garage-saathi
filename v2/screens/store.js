@@ -104,6 +104,11 @@
 
     stFilter: { en: 'Filter', hi: '' },
     stFilterAll: { en: 'All parts', hi: '' },
+    /* The lists Today's counts open, under the count's own name and number (round 6 returned, small point 2), as Jobs,
+     * People, the Duty board and the Gate round name theirs. */
+    stListLow: { en: 'Order these soon', hi: 'कम स्टॉक पुर्जे' },     // FROM i18n-hi.js: lowStock, line 13 (Today's cardOrderSoon)
+    stListAsked: { en: 'Parts asked for', hi: 'माँगे गए पुर्जे' },    // NEW (a draft for the owner)
+    stListAll: { en: 'Show every part', hi: 'सब पुर्जे दिखाएँ' },     // NEW (a draft for the owner)
     stFilterLow: { en: 'Low', hi: '' },
     stFilterNoLevel: { en: 'No reorder level', hi: '' },
     stFilterOut: { en: 'Out of stock', hi: '' },
@@ -692,10 +697,21 @@
    * come from the route, once, when the screen arrives with them, and the search a person typed last time goes: it is
    * not what the count counted. A tab or a filter pressed afterwards is the person's own. */
   var arrived = null;
+  var fromCount = null;            // { tab, filter } of the count the screen last arrived from, while it is its list
+  /* ARRIVED FROM A COUNT, ONCE PER ARRIVAL (round 6 returned, point 1). Which arrival this is: the history entry the
+   * tab stands on (GsHistory.arrival: a new one for each step, the same through every redraw and on Back), else -- no
+   * history, a node check -- this visit of the screen and the params it came with. Never the params object itself:
+   * the router hands back a new copy of it on every redraw. */
+  var visits = 0;
+  function arrivalOf(params) {
+    var H = root.GsHistory, k = H && typeof H.arrival === 'function' ? H.arrival() : null;
+    return k !== null && k !== undefined ? 'h' + k : 'v' + visits + ':' + JSON.stringify(params == null ? null : params);
+  }
   function arrive(m, role) {
     var p = m && m.params;
-    if (!p || p === arrived || (p.tab == null && p.filter == null)) return;
-    arrived = p;
+    if (!p || (p.tab == null && p.filter == null) || arrivalOf(p) === arrived) return;
+    arrived = arrivalOf(p);
+    fromCount = { tab: p.tab != null ? String(p.tab) : null, filter: p.filter != null ? String(p.filter) : null };
     query = '';
     first = 0;
     if (p.tab != null) setTab(role, String(p.tab));
@@ -759,6 +775,15 @@
       noLevel: noLevel, low: low(parts).length
     };
     base.healing = healingCount(ledger, cards);
+    /* The count's list, named as the count is, while the screen still shows that list: its tab, its filter, no search.
+     * A tab, a filter or a search of the person's own is their list, and the name goes. */
+    if (fromCount && fromCount.tab === base.tab && !String(query || '').trim()) {
+      if (fromCount.tab === 'catalogue' && fromCount.filter === 'low' && catFilter === 'low') {
+        base.countList = { key: 'low', word: 'stListLow', n: base.counts.low };
+      } else if (fromCount.tab === 'requests') {
+        base.countList = { key: 'requests', word: 'stListAsked', n: base.counts.requests };
+      }
+    }
 
     // The catalogue, narrowed then windowed. `rows` is only the window: no row
     // off screen is ever built, which is the whole measurement in §20.
@@ -1206,10 +1231,18 @@
     return catalogue(v);
   }
 
+  // The count's name and number over the list it opened (round 6 returned), and the way to every part.
+  function countHead(v) {
+    var c = v.countList;
+    if (!c || v.kind !== 'ready') return '';
+    return '<h3 class="st-listh" data-st-list="' + esc(c.key) + '">' + esc(say(c.word)) + ' (' + esc(group(c.n)) + ')</h3>'
+      + (c.key === 'low' ? '<button type="button" class="btn btn-quiet" data-act="stListAll">' + esc(say('stListAll')) + '</button>' : '');
+  }
+
   function render(m) {
     var v = model(m);
     lastView = v;
-    return '<div class="st" data-screen="store">' + header(v) + tabStrip(v)
+    return '<div class="st" data-screen="store">' + header(v) + tabStrip(v) + countHead(v)
       + '<div class="st-view"' + (v.density === 'desk' ? ' data-density="desk"' : '') + '>'
       + body(v) + '</div></div>';
   }
@@ -1837,6 +1870,7 @@
       d.removeEventListener('scroll', onScroll, true);
     }
     bound = false;
+    visits++;                        // the next time the screen is drawn is another visit (round 6 returned)
     return true;
   }
 
@@ -1871,6 +1905,7 @@
 
   function act(what, el) {
     if (what === 'stIssue') return openIssue(null);
+    if (what === 'stListAll') { fromCount = null; catFilter = 'all'; first = 0; return redraw(); }
     if (what === 'stIssuePart') return openIssue({ partId: el.getAttribute('data-part') });
     if (what === 'stReceive') return openReceive();
     if (what === 'stFilterSheet') return openSheetFor(filterSheet(lastView || { catFilter: catFilter }), say('stFilter'));
@@ -2667,6 +2702,7 @@
     _reset: function () {
       bound = false; tab = 'catalogue'; query = ''; catFilter = 'all'; first = 0;
       openVendor = null; session = null; issue = null; receive = null; lastView = null;
+      arrived = null; fromCount = null; visits = 0;
     },
     _session: function (s) { if (s !== undefined) session = s; return session; },
     _issue: function (s) { if (s !== undefined) issue = s; return issue; },

@@ -1385,10 +1385,19 @@
   /* Opened from a count (round 6, item 11): Today's "What needs you (n)" opens All, the rows it counted. The filter
    * comes from the route once, when the screen arrives with it; a tab pressed afterwards is the person's own. */
   let arrivedWith = null;
+  /* ARRIVED FROM A COUNT, ONCE PER ARRIVAL (round 6 returned, point 1). Which arrival this is: the history entry the
+   * tab stands on (GsHistory.arrival: a new one for each step, the same through every redraw and on Back), else -- no
+   * history, a node check -- this visit of the screen and the params it came with. Never the params object itself:
+   * the router hands back a new copy of it on every redraw. */
+  var visits = 0;
+  function arrivalOf(params) {
+    var H = root.GsHistory, k = H && typeof H.arrival === 'function' ? H.arrival() : null;
+    return k !== null && k !== undefined ? 'h' + k : 'v' + visits + ':' + JSON.stringify(params == null ? null : params);
+  }
   function render(a, b) {
     if (!isModel(a)) return draw(a, b, {});
-    if (a.params && a.params !== arrivedWith && FILTERS.indexOf(String(a.params.filter)) >= 0) {
-      arrivedWith = a.params;
+    if (a.params && FILTERS.indexOf(String(a.params.filter)) >= 0 && arrivalOf(a.params) !== arrivedWith) {
+      arrivedWith = arrivalOf(a.params);
       filter = String(a.params.filter);
     }
     const who = a.user ? { id: a.user.id, role: a.user.role } : me();
@@ -1453,6 +1462,7 @@
      * `loading` is NOT cleared either, and that is deliberate: a read in flight
      * clears it itself when it settles, and clearing it here would let the next
      * mount kick a second `Cache.load` over the top of the first. */
+    visits++;                        // the next time the screen is drawn is another visit (round 6 returned)
     return true;
   }
 

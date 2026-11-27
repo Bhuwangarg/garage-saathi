@@ -645,11 +645,29 @@
     var dg = String(n || '').replace(/\D/g, '');
     return dg.length < 5 ? '' : 'XXXX XXXX ' + dg.slice(-4);
   }
-  var shownFull = null;            // '<person id>|<document key>': the one number shown in full, or null
+  /* SHOWN FOR ONE OPENING, BY ONE LOGIN (round 6 returned, point 2). The old app opens a stored Aadhaar masked every
+   * time (sheetDriverDoc, app.js: "A stored Aadhaar opens masked"). A number shown whole stayed whole here: after the
+   * person was opened again, and for the next login on the same page, who was offered no button to hide it. So the
+   * press remembers who made it and which opening it was (the history entry the tab stands on: a new one each time a
+   * person is opened); another opening, another person, another screen, a sign-out or another login mask it again, and
+   * a login that may not show the number never sees it whole, whatever an earlier login did on this page. Who may
+   * show it is unchanged (the owner and the supervisor; the old app also lets the crew manager: the owner's question). */
+  var shownFull = null;            // { key: '<person id>|<document key>', user: '<login id>', at: '<this opening>' } or null
+  var openings = 0;                // a person opened, when there is no history to tell one opening from another
   function mayReveal(m) { var r = String(m && m.role); return r === 'owner' || r === 'supervisor'; }
+  function openingNow() {
+    var H = root.GsHistory, k = H && typeof H.arrival === 'function' ? H.arrival() : null;
+    return k !== null && k !== undefined ? 'h' + k : 'o' + openings;
+  }
+  function shownWhole(m, key) {
+    var u = user(m);
+    return !!(shownFull && shownFull.key === key && mayReveal(m) && u && shownFull.user === String(u.id)
+              && shownFull.at === openingNow());
+  }
   function toggleNum(el) {
-    var k = el.getAttribute('data-key') || '';
-    shownFull = shownFull === k ? null : k;
+    var k = el.getAttribute('data-key') || '', m = model(), u = user(m);
+    if (!mayReveal(m) || !u) return;
+    shownFull = shownWhole(m, k) ? null : { key: k, user: String(u.id), at: openingNow() };
     redraw();
   }
 
@@ -1223,7 +1241,7 @@
       }
       var num = cur && cur.number ? String(cur.number) : '';
       var key = String(d.id) + '|' + def.key;
-      var masked = def.key === 'aadhaar' && !!num && shownFull !== key;
+      var masked = def.key === 'aadhaar' && !!num && !shownWhole(m, key);
       var label = say(def.word) + (num ? ' · ' + (masked ? maskAadhaar(num) : num) : '');
       body += drow('doc', label, right);
       if (def.key === 'aadhaar' && num && mayReveal(m)) {
@@ -1671,6 +1689,7 @@
       d.removeEventListener('change', onField);
     }
     bound = false;
+    shownFull = null;                // another screen masks a number shown whole again (round 6 returned, point 2)
     return true;
   }
 
@@ -1754,8 +1773,11 @@
       var html = '';
       for (k = 0; k < hits.length && k < CREW_CAP; k++) html += crewRow(m, hits[k], v.scores[hits[k].id]);
       html += '<p class="pe-count">' + esc(!hits.length ? say('peFindNone', { q: raw })
-        : hits.length > CREW_CAP ? say('peFoundCap', { n: group(hits.length), q: raw, shown: group(CREW_CAP) })
-          : say('peFound', { n: group(hits.length), q: raw })) + '</p>';
+        /* The count goes in as the count (round 6 returned, small point 1): words.js fills {n} from the count argument
+         * and empties it when there is none, before the values are put in, so "{n} found for {q}." read "found for
+         * X." with its number gone. */
+        : hits.length > CREW_CAP ? say('peFoundCap', { q: raw, shown: group(CREW_CAP) }, group(hits.length))
+          : say('peFound', { q: raw }, group(hits.length))) + '</p>';
       host.innerHTML = html;
       return;
     }
@@ -1784,6 +1806,9 @@
   // The route, not a sheet: a sheet two people hold at once is the whole-record
   // last-write-wins problem (`v2-ux.md §6`).
   function go(id) {
+    // A person opened (or the list): any number shown whole is masked again (round 6 returned, point 2).
+    shownFull = null;
+    openings++;
     var r = router();
     if (r && r.go) r.go(ID, id ? { id: id } : null);
     else redraw();
@@ -2478,7 +2503,7 @@
     // suite cannot reload a classic script per case.
     _reset: function () {
       tab = 'crew'; view = 'worst'; writing = false; pendingPhoto = '';
-      dupSeen = false; mintedPins = null;
+      dupSeen = false; mintedPins = null; shownFull = null; openings = 0;
       scoreMemo = { key: null, map: null }; stats.scoreBuilds = 0;
     },
     _stats: function () { return { scoreBuilds: stats.scoreBuilds }; }

@@ -271,6 +271,15 @@
   /* Opened from a count: the search a person typed last time is not what the count counted, so it goes, once, when
    * the screen arrives with the list (not on every redraw, or nothing could be typed while it is open). */
   var listArrived = null;
+  /* ARRIVED FROM A COUNT, ONCE PER ARRIVAL (round 6 returned, point 1). Which arrival this is: the history entry the
+   * tab stands on (GsHistory.arrival: a new one for each step, the same through every redraw and on Back), else -- no
+   * history, a node check -- this visit of the screen and the params it came with. Never the params object itself:
+   * the router hands back a new copy of it on every redraw. */
+  var visits = 0;
+  function arrivalOf(params) {
+    var H = root.GsHistory, k = H && typeof H.arrival === 'function' ? H.arrival() : null;
+    return k !== null && k !== undefined ? 'h' + k : 'v' + visits + ':' + JSON.stringify(params == null ? null : params);
+  }
 
   /* The list, narrowed and ordered. THE NARROWING IS HERE, inside the function
    * that produces the array: `Jobcard.guard` is the one own-cards rule and this
@@ -412,8 +421,8 @@
     var role = me ? String(me.role) : null;
     var loading = !(m && m.cache) || m.cache.jobcards === undefined;
     var list = listOf(m);
-    if (list && m.params !== listArrived) {
-      listArrived = m.params;
+    if (list && arrivalOf(m.params) !== listArrived) {
+      listArrived = arrivalOf(m.params);
       setQuery('');
       if (list === 'open') filter('open');
     }
@@ -811,6 +820,7 @@
       root.document.removeEventListener('input', onInput);
     }
     handler = null;
+    visits++;                        // the next time the screen is drawn is another visit
     return true;
   }
 

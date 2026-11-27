@@ -411,9 +411,28 @@
     return null;
   }
 
+  /* SOME OF ONE RESULT'S PARTS, ADDED THE ONE WAY (round 6 returned, point 3). The owner's "Repair cost, 30 days" is the
+   * old app's costLast30 -- job cards only, `jobCost(j).total`: parts, labour and outside work (viewOwnerHome,
+   * app.js) -- and not the six-part running cost, which is ten times it on the garage's records, most of it diesel.
+   * This is the same result's own rounded parts, added as `forBus` adds them; `complete` and `left` speak for these
+   * parts only. No second sum anywhere: a screen that wants the repair cost asks for these three of the six. */
+  const REPAIR = ['parts', 'labour', 'outside'];
+  function subtotal(result, ids) {
+    if (!result || !Array.isArray(result.parts)) return null;
+    const want = Array.isArray(ids) ? ids : REPAIR;
+    let total = null, readAll = true;
+    const left = [];
+    result.parts.forEach(function (p) {
+      if (!p || want.indexOf(p.id) < 0) return;
+      if (p.value === null) readAll = false; else total = (total || 0) + p.value;
+      (p.left || []).forEach(function (x) { left.push(x); });
+    });
+    return { total: total, complete: total !== null && readAll && left.length === 0, left: left, parts: want.slice() };
+  }
+
   const api = { forBus: forBus, reconciles: reconciles, rankPerKm: rankPerKm,
                 fleetPerKm: fleetPerKm, garageOf: garageOf, mergeLeft: mergeLeft, leftWords: leftWords,
-                COPY: COPY, NOT_IN: NOT_IN };
+                subtotal: subtotal, REPAIR: REPAIR, COPY: COPY, NOT_IN: NOT_IN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Cost = api;
 })(typeof window !== 'undefined' ? window : this);
