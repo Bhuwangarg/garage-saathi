@@ -645,6 +645,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     copyGen++;                                  // nor is an answer to a push made from it (push, flushPhotos)
     pullAfter = false;
     beat();
+    unsentReady = requeueUnsent().catch(() => {});   // this copy's photos marked as not sent, back on its list
   }
   /* Open this person's own copy. Synchronous, so Sync.login() can do it BEFORE the person's session exists -- a pull
    * or push started for them then reads and writes their copy and nobody else's. Idempotent: Cache.scopeTo() calls it
@@ -1684,6 +1685,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     }
     busy = true;
     try {
+      await unsentReady;                       // the waiting list rebuilt from the records first (requeueUnsent)
       // A fresh device seeds ~2,900 records from the bundled GS_SEED, and every
       // seeded write marks the record dirty — so the outbox starts full. push()
       // sends ONE RECORD PER REQUEST, so pushing first meant thousands of
@@ -1873,6 +1875,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // A copy with private fields removed must never be written back: the
       // server would store the gaps as the record.
       if (rec.data && rec.data._redacted) { dropKey(key); saveOutbox(); continue; }
+      /* A CARD IS NOT SENT AS CLOSED WHILE A PHOTO OF IT IS STILL WAITING (round 3, returned a third time: the audit's
+       * point 1). Its photos go as links only (outgoing), so a close sent before they had gone reached the server with
+       * empty photo lists, and the server's close rule refused it: the person was told the server did not take it, to
+       * fix or discard, for a close that would have gone by itself a moment later. It stays on the list until its
+       * photos have links, then goes with them. An open card's other changes still go meanwhile (the line above this
+       * holds a record only while uploads are going, for one tick). */
+      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;
       rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)
       // Measure before adding. A single record over the budget still goes on
       // its own, because dropping it would wedge the outbox forever — better
@@ -2017,21 +2026,44 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * keeper until its upload works, and then its link is put on the record (swapOne) and goes. A pull keeps a waiting
    * photo's bytes on this device's copy (withWaiting), so another device's change never takes it off the screen. */
   const JOINED = { jobcards: ['beforePhotos', 'afterPhotos', 'billPhotos'], buses: ['photos'] };
+  /* THIS DEVICE'S OWN MARKS ON A RECORD, NEVER SENT (round 3, returned a third time). Two things only this device knows,
+   * kept on the record itself, in its database (the small storage beside it can be full: the audit's point 4):
+   *   _unsent      { field: [fingerprint] }: photos this phone took that have not reached the server. The waiting list
+   *                (photoQ) is the working copy; these marks rebuild it after a reload when the list could not be
+   *                written (requeueUnsent). Bytes with no mark are never sent: the old app keeps a photo taken with
+   *                no signal as bytes, and the server already holds them.
+   *   _closedHere  who closed the card on this device, until the server's own closedBy comes back: nobody on this
+   *                device is offered Sign off on a close the server has not got (the audit's point 2).
+   *   _refusedHere { field: [fingerprint] }: photos this phone took that the server will never take. They stay on
+   *                this phone's card, saying so, through a pull too, and count for nothing (small things 1 to 3).
+   * The marks are written in the same write that puts a photo's bytes on its record (markTaken, from the screen), and
+   * they, not the list in the small storage, say which bytes are this phone's (the audit's point 5): those a send
+   * leaves out (outgoing), the tiles call "Sending", a close waits for, and a reload sends again. Bytes with no mark,
+   * on no list, are the server's (the old app keeps a photo taken with no signal as bytes): they go as they came, are
+   * never sent again, and count as photos. outgoing() takes the marks off every send; a pull keeps them (withMarks). */
+  const LOCAL_MARKS = ['_unsent', '_closedHere', '_refusedHere'];
   const isBytes = (p) => typeof p === 'string' && p.slice(0, 5) === 'data:';
   function once(list) {
     const out = [];
     for (const p of list) if (out.indexOf(p) < 0) out.push(p);
     return out;
   }
-  // The copy of a record that goes to the server: its joined photo lists with no bytes and no entry twice.
+  // The copy of a record that goes to the server: its joined photo lists with no bytes and no entry twice, and none of
+  // this device's own marks (LOCAL_MARKS).
   function outgoing(rec) {
-    const fields = rec && JOINED[rec.store];
-    if (!fields || !rec.data) return rec;
+    if (!rec || !rec.data) return rec;
+    const fields = JOINED[rec.store] || [];
     let data = null;
+    for (const m of LOCAL_MARKS) {
+      if (rec.data[m] === undefined) continue;
+      if (!data) data = Object.assign({}, rec.data);
+      delete data[m];
+    }
     for (const f of fields) {
       const v = rec.data[f];
       if (!Array.isArray(v)) continue;
-      const w = once(v.filter((p) => !isBytes(p)));
+      const own = ownTest(rec.store, rec.data, f, true);  // this phone's photos the server has not got; the rest go as they came
+      const w = once(v.filter((p) => !own(p)));
       if (w.length === v.length) continue;
       if (!data) data = Object.assign({}, rec.data);
       data[f] = w;
@@ -2057,6 +2089,113 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     }
     return out || data;
   }
+  /* A record as a pull brings it, with this device's own marks (LOCAL_MARKS) kept from the copy it replaces: the
+   * server never has them. `_closedHere` only while the card is still closed here and the server's closedBy has not
+   * come back with it. */
+  function withMarks(r, local) {
+    if (!r || !r.data || !local) return r;
+    let data = null;
+    if (local._unsent && r.data._unsent === undefined) {
+      data = Object.assign({}, r.data);
+      data._unsent = local._unsent;
+    }
+    if (local._closedHere && !r.data.closedBy && (r.data.status === 'done' || r.data.status === 'verified')) {
+      if (!data) data = Object.assign({}, r.data);
+      data._closedHere = local._closedHere;
+    }
+    // A photo refused here is on this phone's card only: the server's copy never has it, so it is put back, mark and all.
+    const ref = local._refusedHere;
+    if (ref && typeof ref === 'object') {
+      if (!data) data = Object.assign({}, r.data);
+      if (data._refusedHere === undefined) data._refusedHere = ref;
+      for (const f of Object.keys(ref)) {
+        const fps = Array.isArray(ref[f]) ? ref[f] : [];
+        const cur = Array.isArray(data[f]) ? data[f] : null;
+        if (!cur || !Array.isArray(local[f])) continue;
+        const add = local[f].filter((p) => isBytes(p) && fps.indexOf(printOf(p)) >= 0 && cur.indexOf(p) < 0);
+        if (add.length) data[f] = cur.concat(add);
+      }
+    }
+    return data ? Object.assign({}, r, { data: data }) : r;
+  }
+  /* A photo this phone took, marked on its record (`on`), or the mark taken off once it has reached the server or the
+   * server will never take it. In one step with the read (DB.patch); a record with nothing to change is not written. */
+  function markUnsent(store, id, field, dataUrl, on) {
+    if (!isBytes(dataUrl) || typeof DB.patch !== 'function') return Promise.resolve(null);
+    const fp = printOf(dataUrl);
+    return DB.patch(store, id, (rec) => markOn(rec, field, fp, on)).catch(() => null);
+  }
+  /* THE SCREEN'S HALF OF THE MARK (the audit's point 5): called on the record in the very write that puts a photo's
+   * bytes on it (jobcard.js addPhoto, buses.js saveService), so no send can ever see the bytes without the mark. */
+  function markTaken(rec, field, dataUrl) { return !!rec && isBytes(dataUrl) && markOn(rec, field, printOf(dataUrl), true); }
+  function markOn(rec, field, fp, on, name) {
+    const k = name || '_unsent';
+    const m = rec[k] && typeof rec[k] === 'object' ? Object.assign({}, rec[k]) : {};
+    const l = Array.isArray(m[field]) ? m[field] : [];
+    if ((l.indexOf(fp) >= 0) === !!on) return false;
+    m[field] = on ? l.concat([fp]) : l.filter((x) => x !== fp);
+    if (!m[field].length) delete m[field];
+    if (Object.keys(m).length) rec[k] = m; else delete rec[k];
+    return true;
+  }
+  /* Is this photo on this record this phone's own, not on the server? Marked as taken here and not sent, on the waiting
+   * list, or (withRefused) refused here. A test for one record's field, so the marks are read once. */
+  function ownTest(store, rec, field, withRefused) {
+    const set = (k) => new Set(rec && rec[k] && Array.isArray(rec[k][field]) ? rec[k][field] : []);
+    const unsent = set('_unsent'), refused = withRefused ? set('_refusedHere') : new Set();
+    const pre = store + '|' + (rec ? rec[keyField(store)] : '') + '|' + field;
+    const waiting = new Set(Object.keys(photoQ).filter((qk) => qk === pre || qk.indexOf(pre + '|') === 0).map((qk) => photoQ[qk]));
+    const marked = unsent.size > 0 || refused.size > 0;
+    return (p) => isBytes(p) && (waiting.has(p) || (marked && (unsent.has(printOf(p)) || refused.has(printOf(p)))));
+  }
+  function ownPhoto(store, rec, field, dataUrl) { return ownTest(store, rec, field, true)(dataUrl); }
+  // A photo of this record still on its way: what a close waits for (push). Not one refused here: that never goes.
+  function hasOwnBytes(rec) {
+    const fields = rec && JOINED[rec.store];
+    if (!fields || !rec.data) return false;
+    return fields.some((f) => Array.isArray(rec.data[f]) && rec.data[f].some(ownTest(rec.store, rec.data, f, false)));
+  }
+  /* THE WAITING LIST REBUILT FROM THE RECORDS (round 3, returned a third time: the audit's point 4). The list lives in
+   * the small storage, and on a phone whose storage is full a photo was on the card, in this device's database, and
+   * not on the list: after a reload it was never sent, and the card's close was refused for want of it. At start, and
+   * when another person's copy opens, every photo marked as this phone's (`_unsent`) and still on its record as bytes
+   * is put back on the list. The first tick waits for this (unsentReady). Every store a photo is queued for: the job
+   * card's and the bus's lists, and a purchase's bill photo (one picture, not a list). */
+  const PHOTO_STORES = ['jobcards', 'buses', 'purchases'];
+  let unsentReady = Promise.resolve();
+  async function requeueUnsent() {
+    const gen = copyGen;
+    let added = 0;
+    for (const store of PHOTO_STORES) {
+      let rows = [];
+      try { rows = (await DB.all(store)) || []; } catch (e) { continue; }
+      if (gen !== copyGen) return;
+      for (const r of rows) {
+        // Photos refused here, known again on a phone whose small storage could not keep the list of them.
+        const rm = r && !r._deleted && r._refusedHere;
+        if (rm && typeof rm === 'object') {
+          const known = refusedMap();
+          for (const f of Object.keys(rm)) (Array.isArray(rm[f]) ? rm[f] : []).forEach((fp) => { if (!known[fp]) known[fp] = 'refused'; });
+        }
+        const marks = r && r._unsent;
+        if (!marks || typeof marks !== 'object' || r._deleted) continue;
+        for (const f of Object.keys(marks)) {
+          const fps = Array.isArray(marks[f]) ? marks[f] : [];
+          const list = Array.isArray(r[f]) ? r[f] : (typeof r[f] === 'string' ? [r[f]] : []);
+          for (const p of list) {
+            if (!isBytes(p) || fps.indexOf(printOf(p)) < 0) continue;
+            if (Object.keys(photoQ).some((qk) => photoQ[qk] === p)) continue;     // already waiting
+            const base = store + '|' + r[keyField(store)] + '|' + f;
+            let qk = base, n = 1;
+            while (photoQ[qk] !== undefined) qk = base + '|' + (++n);
+            photoQ[qk] = p;
+            added++;
+          }
+        }
+      }
+    }
+    if (added) savePhotoQ();
+  }
 
   // ---- Offline photo queue --------------------------------------------------
   // Feature code calls Sync.queuePhoto(store,id,field,dataUrl) when an upload
@@ -2076,6 +2215,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     while (photoQ[qk] !== undefined && photoQ[qk] !== dataUrl) qk = base + '|' + (++n);
     photoQ[qk] = dataUrl;
     const kept = savePhotoQ();
+    markUnsent(store, id, field, dataUrl, true);   // on its record too: the list above may not be written (requeueUnsent)
     kick();
     return kept;
   }
@@ -2100,6 +2240,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const keys = Object.keys(m);
     if (keys.length > 200) delete m[keys[0]];          // a long-lived device keeps the newest 200
     try { ls.setItem('v2PhotoRefused', JSON.stringify(m)); } catch (e) { /* kept in memory for this page */ }
+    /* Never to be sent: not put back on the list after a reload (`_unsent` off), and kept on this phone's card saying so,
+     * through a pull too, counting for nothing (`_refusedHere`; small things 1 to 3). One write. */
+    const qp = String(qk).split('|'), qfp = printOf(dataUrl);
+    if (typeof DB.patch === 'function') {
+      DB.patch(qp[0], qp[1], (rec) => { const off = markOn(rec, qp[2], qfp, false); const on = markOn(rec, qp[2], qfp, true, '_refusedHere'); return off || on; }).catch(() => {});
+    }
     delete photoQ[qk]; savePhotoQ();
     // The record did not change, so nothing else draws the screen again: the tile says it now (onPhotos('refused')).
     if (cbPhotos) { try { cbPhotos('refused'); } catch (e) { /* the next drawing says it */ } }
@@ -2126,7 +2272,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       const store = parts[0], id = parts[1], field = parts[2];      // a fourth part only tells two photos apart
       let dataUrl = photoQ[qk];
       if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) { delete photoQ[qk]; savePhotoQ(); continue; }
-      let url = await uploadPhoto(dataUrl);
+      // A picture this page has sent already (for another card, or before a reload of the list): its link, no second
+      // upload, so the card holds it once (small thing 4).
+      let url = hostedFor().get(dataUrl) || await uploadPhoto(dataUrl);
       if (gen !== copyGen) return false;         // another person's copy is open now: theirs stays queued on theirs
       if (!url && lastUploadStatus === 413 && /^data:image\//i.test(dataUrl)) {
         const small = await smaller(store, id, field, qk, dataUrl);
@@ -2141,12 +2289,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (typeof DB.patch === 'function') {
         /* In one step with the read (DB.patch, round 3). As a get and then a put, a save that landed between the two
          * was written over: measured, a card closed at that moment came back open, on the device and on the server. */
-        try { await DB.patch(store, id, (rec) => swapOne(rec, field, dataUrl, url)); } catch (e) { return false; }
+        try { await DB.patch(store, id, (rec) => swapMarked(rec, field, dataUrl, url)); } catch (e) { return false; }
         if (gen !== copyGen) return false;
       } else {
         const rec = (DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id));
         if (gen !== copyGen) return false;
-        if (rec && swapOne(rec, field, dataUrl, url)) await DB.put(store, rec);   // dirties → pushes the URL out
+        if (rec && swapMarked(rec, field, dataUrl, url)) await DB.put(store, rec);   // dirties → pushes the URL out
       }
       delete photoQ[qk]; savePhotoQ();
       sent.any = true;
@@ -2161,13 +2309,24 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     let small = '';
     try { small = await V.shrinkDataUrl(dataUrl, 900); } catch (e) { small = ''; }
     if (!small || small.length >= dataUrl.length) return '';
-    try { await DB.patch(store, id, (rec) => swapOne(rec, field, dataUrl, small)); } catch (e) { return ''; }
+    try { await DB.patch(store, id, (rec) => swapMarked(rec, field, dataUrl, small)); } catch (e) { return ''; }
     photoQ[qk] = small; savePhotoQ();
     return small;
   }
   /* `dataUrl` swapped for its hosted `url` in rec[field], a list or one photo. False when there is nothing to change.
    * In a list the link is there once, whatever was there before (round 3, returned twice), and it is put there even
    * when a save or a pull took the bytes off the record meanwhile: the waiting list was the photo's keeper. */
+  /* swapOne, with this phone's mark moved along (markOn): off once the link is on the record, onto the smaller picture
+   * when a too-big one is made small. */
+  function swapMarked(rec, field, dataUrl, url) {
+    const changed = swapOne(rec, field, dataUrl, url);
+    let marked = false;
+    if (isBytes(dataUrl)) {
+      marked = markOn(rec, field, printOf(dataUrl), false);
+      if (isBytes(url)) marked = markOn(rec, field, printOf(url), true) || marked;
+    }
+    return changed || marked;
+  }
   function swapOne(rec, field, dataUrl, url) {
     const v = rec[field];
     if (Array.isArray(v)) {
@@ -2233,6 +2392,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
   // Is a photo of this record (`store|id`) still waiting for its hosted URL?
   const photoWaits = (key) => Object.keys(photoQ).some((qk) => qk.indexOf(key + '|') === 0);
+  // A job card sent as closed (or signed off): what the server's close rule judges, on the photos it holds.
+  const closesHere = (rec) => !!(rec && rec.store === 'jobcards' && rec.data && (rec.data.status === 'done' || rec.data.status === 'verified'));
 
   /* Drain every page, not one per call.
    *
@@ -2292,6 +2453,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
       if (!d.winners.length) continue;
+      d.winners[0] = withMarks(d.winners[0], local);                      // this device's own marks kept
       /* The WINNER, not the arriving record. On a key this device still owes, the
        * winner is the server's copy with this device's own pending fields put back
        * on top -- writing r.data instead would drop them, on the one path that is
@@ -2474,6 +2636,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
+      d.winners = d.winners.map((r) => withMarks(r, locals[r.store + '|' + r.id]));   // this device's own marks kept
       try {
         await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg);   // waiting photos kept
         /* bulkPutRaw takes each row it wrote as that row's new base, which is right
@@ -2617,6 +2780,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     cbNoSession = opts.onNoSession || null;
     DB.onChange = markDirty;                 // wire the outbox to local writes
     window.addEventListener('online', onOnline);
+    unsentReady = requeueUnsent().catch(() => {});   // before the first tick sends or pulls anything
     clearInterval(pollTimer);
     pollTimer = setInterval(tick, 4000);     // background reconcile
     backfillOnce().then(kick);               // enqueue any stranded records, then sync
@@ -2752,7 +2916,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { return null; }
   }
 
-  return { start, tick, kick, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.

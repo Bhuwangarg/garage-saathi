@@ -313,6 +313,10 @@
         const sh = shell();
         if (what === 'full' && sh && typeof sh.photosFull === 'function') { try { sh.photosFull(); } catch (e) { /* the photos still go */ } }
         if (what === 'sent') { refresh().catch(function () {}); return; }
+        /* 'refused' (round 3, returned a third time, small thing 1): read first too. A photo made small for its second
+         * try is no longer the one the screen holds in memory, so a redraw alone left its tile saying "Sending". Drawn
+         * whatever the read finds: the refusal itself is kept by Sync, not by the record. */
+        if (what === 'refused') { refresh().catch(function () {}).then(function () { redraw(); }); return; }
         redraw();
       },
       onNoSession: function () { reconnect(); },

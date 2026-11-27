@@ -470,6 +470,13 @@
     if (!card || !me || !me.id) return false;
     if (card.status !== 'done') return false;
     if (!can(me.role, 'verifyJob')) return false;
+    /* CLOSED ON THIS DEVICE, AND THE SERVER HAS NOT SAID SO YET (round 3, returned a third time: the audit's point 2).
+     * `closedBy` is the server's stamp and comes back with its copy, so until then the person who pressed Close was
+     * offered Sign off on their own close; pressed, the card was written as signed off and the server refused it for
+     * good ("a job must be closed before it can be signed off"), its photos on no card. The close is marked here
+     * (`_closedHere`, v2/sync.js LOCAL_MARKS) until the server's copy comes back; nobody on this device signs off a
+     * close the server has not got. DECISIONS 10 is unchanged: the server still refuses anyone's own close. */
+    if (card._closedHere) return false;
     return !(card.closedBy && String(card.closedBy) === String(me.id));
   }
 
@@ -564,6 +571,9 @@
        * first, BEFORE the capability test, because a supervisor who closed the
        * card holds `verifyJob` and would otherwise match the row below. */
       if (card.closedBy && String(card.closedBy) === String(me.id)) return { kind: 'youClosed' };
+      /* Closed on this device, and the server's own copy not back yet (mayVerify, round 3 returned a third time): the
+       * closer is told it is theirs to leave, and nobody here is offered Sign off. */
+      if (card._closedHere) return { kind: String(card._closedHere) === String(me.id) ? 'youClosed' : 'waitOther' };
       if (can(role, 'verifyJob')) return { kind: 'verify' };
       return { kind: 'waitOther' };
     }
@@ -1024,7 +1034,7 @@
     var closed = isClosed(c);
     var capture = v.mayCapture && !closed;
     var grid = function (list, headId, name) {
-      var items = photoTiles(list, v.offline);
+      var items = photoTiles(list, v.offline, c, PHOTO_FIELD[name]);
       return '<h3 class="jc-subhead">' + esc(say(headId, { n: items.length })) + '</h3>'
         + (typeof root.photoGrid === 'function'
           ? root.photoGrid(items, { capture: capture, label: say('jcTakePhoto'), name: name })
@@ -1035,7 +1045,7 @@
      * emptyState(): the gate IS the content. */
     var bill = '', out = v.mayOutside && isOut(c);
     if (out) {
-      var tiles = photoTiles(c.billPhotos, v.offline);
+      var tiles = photoTiles(c.billPhotos, v.offline, c, 'billPhotos');
       bill = '<h3 class="jc-subhead">' + esc(say('jcBillHead', { n: tiles.length })) + '</h3>'
         + (typeof root.photoGrid === 'function'
           ? root.photoGrid(tiles, { capture: capture, label: say('jcBillTake'), name: 'bill', max: BILL_MAX })
@@ -1064,12 +1074,25 @@
    * two photos. An entry is a photo's address, or a tile holding one. */
   function photoKeyOf(p) { return p && typeof p === 'object' ? String(p.url || '') : String(p || ''); }
   function photoN(list) {
-    var seen = [], i, k;
-    for (i = 0; i < (list || []).length; i++) { k = photoKeyOf(list[i]); if (k !== '' && seen.indexOf(k) < 0) seen.push(k); }
+    var seen = [], i, k, S = root.Sync;
+    for (i = 0; i < (list || []).length; i++) {
+      k = photoKeyOf(list[i]);
+      if (k === '' || seen.indexOf(k) >= 0) continue;
+      // A photo the server will never take counts for nothing (small thing 3): nobody else will ever see it.
+      if (S && typeof S.photoRefused === 'function' && S.photoRefused(k)) continue;
+      seen.push(k);
+    }
     return seen.length;
   }
-  function photoTiles(list, offline) {
-    var out = [], seen = [], i;
+  /* `card` and `field` say whose photos these are (the audit's point 5): bytes that are this phone's own, not on the
+   * server yet, say "Sending" (or "On this phone only" with no signal); bytes that are the server's (the old app keeps a
+   * photo taken with no signal as bytes) are a photo like any other. */
+  function photoTiles(list, offline, card, field) {
+    var out = [], seen = [], i, S = root.Sync;
+    var own = function (u) {
+      if (!card || !field || !S || typeof S.ownPhoto !== 'function') return true;   // nothing to tell them apart by: as before
+      return S.ownPhoto('jobcards', card, field, u);
+    };
     for (i = 0; i < (list || []).length; i++) {
       var p = list[i];
       var key = photoKeyOf(p);
@@ -1078,8 +1101,8 @@
       if (p && typeof p === 'object') { out.push(p); continue; }
       var u = String(p || '');
       if (u === '') continue;
-      var bytes = /^data:/i.test(u);
-      out.push({ url: u, pending: bytes && !offline, local: bytes && !!offline });
+      var mine = /^data:/i.test(u) && own(u);
+      out.push({ url: u, pending: mine && !offline, local: mine && !!offline });
     }
     return out;
   }
@@ -1370,6 +1393,7 @@
     c.status = 'done';
     c.closedAt = Date.now();
     c.updatedAt = Date.now();
+    c._closedHere = String(me.id);               // closed on this device, until the server's closedBy comes back (mayVerify)
     try { await db().put('jobcards', c); } catch (e) { return null; }
     return c;
   }
@@ -2298,6 +2322,9 @@
         ? await D.patch('jobcards', id, function (row) {
           if (!mayAddPhoto(row, me, field)) return false;
           row[field] = (row[field] || []).concat([data]);
+          // Marked as this phone's own in the same write (v2/sync.js markTaken; the audit's point 5).
+          var SM = root.Sync;
+          if (SM && typeof SM.markTaken === 'function') SM.markTaken(row, field, data);
           return true;
         })
         : null;

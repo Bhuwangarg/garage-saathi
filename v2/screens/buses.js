@@ -1950,6 +1950,8 @@
       status: 'done', priority: 'low',
       jobDate: text(f.jobDate) || null,
       closedAt: now, closedBy: who && who.id ? who.id : null,
+      // Closed on this device until the server's copy comes back: nobody here signs it off before (v2/sync.js LOCAL_MARKS).
+      _closedHere: who && who.id ? String(who.id) : '1',
       verifiedBy: null, verifiedAt: null,
       assignedTo: who && who.id ? who.id : null, assignees: [],
       labourHours: wholeNum(f.labourHours),
@@ -1975,6 +1977,22 @@
     el.setAttribute('aria-disabled', 'true');
     el.setAttribute('data-busy', 'true');
     if ('textContent' in el) el.textContent = say('bsSaving');
+    /* Each photo is marked on the card as this phone's own, in the very write that puts it there, and listed for sending
+     * BEFORE the card is written (round 3, returned a third time; v2/sync.js markTaken). The card is written closed: a
+     * send between the write and the list would otherwise take the close with no photo on it (this phone's photos go
+     * as links only), which the server refuses. Marked and listed first, the close waits for its photos, and a photo
+     * is still sent after a reload. */
+    var S2 = root.Sync, lists = ['beforePhotos', 'afterPhotos', 'billPhotos'], i, j;
+    var eachPhoto = function (fn) {
+      for (i = 0; i < lists.length; i++) {
+        for (j = 0; j < (card[lists[i]] || []).length; j++) {
+          var u = card[lists[i]][j];
+          if (/^data:/i.test(u)) fn(lists[i], u);
+        }
+      }
+    };
+    eachPhoto(function (list, u) { if (S2 && typeof S2.markTaken === 'function') S2.markTaken(card, list, u); });
+    eachPhoto(function (list, u) { if (S2 && typeof S2.queuePhoto === 'function') S2.queuePhoto('jobcards', card.id, list, u); });
     try {
       await root.DB.put('jobcards', card);
       await stampService(busId, wholeNum(vals.odometer), vals.jobDate);
@@ -1983,14 +2001,6 @@
       el.removeAttribute('data-busy');
       if (root.V2 && root.V2.toast) root.V2.toast(say('bsSaveFailed'), { kind: 'warn' });
       return;
-    }
-    // Each photo is queued for upload, as the job card's are; the card is sent with the hosted URLs.
-    var S2 = root.Sync, lists = ['beforePhotos', 'afterPhotos', 'billPhotos'], i, j;
-    for (i = 0; i < lists.length; i++) {
-      for (j = 0; j < (card[lists[i]] || []).length; j++) {
-        var u = card[lists[i]][j];
-        if (/^data:/i.test(u) && S2 && typeof S2.queuePhoto === 'function') S2.queuePhoto('jobcards', card.id, lists[i], u);
-      }
     }
     service = null;
     if (root.V2 && root.V2.closeSheet) root.V2.closeSheet();

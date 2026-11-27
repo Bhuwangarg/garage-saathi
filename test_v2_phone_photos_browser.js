@@ -20,6 +20,13 @@
  *   Take photo pressed again before the card has drawn the first photo, the card drawn under the open camera, then the
  *   second photo handed back to the button it was taken from: both photos on the card, each once, at this PC's speed,
  *   slowed 6 times, and slowed 6 times with the second press 400 ms later. Red on 090dcf9.
+ *   AND (evidence/round3-check/RETURN-ORDER-3.md): 9. A card closed on a weak signal while its photos wait: nobody is
+ *   told the server refused it, a part asked for meanwhile reaches the server, and the card is closed there by itself
+ *   once its photos have gone, each once. 10. With no signal the person who pressed Close is not offered Sign off; with
+ *   signal the card is closed on the server and waits for somebody else. 11. A full phone: four photos with no signal,
+ *   Close, the page reloaded; with signal all four go and the card is closed on the server. 12. A card holding the old
+ *   app's offline photos as bytes (the server has them): none says "Sending", one after photo, Close, and the server
+ *   takes the close, each photo once, the old ones not uploaded again. Each red on 090dcf9.
  * The pictures are made by the page's own canvas in the run's folder (v2_browser_kit.js bigPhoto), never kept here.
  *
  * EVERY TOUCH IS REAL INPUT (mouse presses, keys, the page's own file chooser); the page is READ from script, except in 4,
@@ -48,6 +55,21 @@ for k, bus in (("on", 2), ("off", 3), ("many", 4), ("ref", 5)):
 for i in range(6, 10):
     rec("buses", "b-p-%02d" % i, {"regNo": "RJ14 PH %04d" % (1000 + i), "routeLabel": "Jaipur - Delhi", "status": "active",
                                   "odometer": 362000 + i, "serviceIntervalKm": 10000})
+# Round 3, returned a third time: a close on a weak signal, the closer and Sign off, a full phone; and a part to ask for.
+for k in ("weak", "own", "full"):
+    rec("jobcards", "j-p-" + k, {"busId": "b-p-07", "problem": "Photos " + k, "priority": "medium", "status": "in-progress",
+        "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": ""}], "enterAt": now - 7200000, "startAt": now - 5400000,
+        "completeAt": None, "beforePhotos": [], "afterPhotos": [], "partsUsed": [], "partRequests": [], "coreReturns": [],
+        "createdAt": now - 7200000})
+rec("parts", "p-p-01", {"name": "Oil filter 0001", "partNo": "OF-0001", "qty": 6, "unit": "pc", "unitCost": 250})
+# Point 5: a card whose photos the old app took with no signal, kept as bytes, on the server as the old app left it.
+OLD_APP = ["data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+           "data:image/gif;base64,R0lGODlhAQABAPAAAP8AAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==",
+           "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs="]
+rec("jobcards", "j-p-oldapp", {"busId": "b-p-07", "problem": "Photos oldapp", "priority": "medium", "status": "in-progress",
+    "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": ""}], "enterAt": now - 7200000, "startAt": now - 5400000,
+    "completeAt": None, "beforePhotos": OLD_APP[0:2], "afterPhotos": OLD_APP[2:3], "partsUsed": [], "partRequests": [],
+    "coreReturns": [], "createdAt": now - 7200000})
 for k in ("lost1", "lost2", "lost3"):
     rec("jobcards", "j-p-" + k, {"busId": "b-p-08", "problem": "Photos " + k, "priority": "medium", "status": "in-progress",
         "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": ""}], "enterAt": now - 7200000, "startAt": now - 5400000,
@@ -355,6 +377,136 @@ check('a second photo taken while the card is drawn again under the camera: both
     if (!(dev.b.length === 2 && new Set(dev.b.map(String)).size === 2 && n === 2)) bad.push(name + ': the card holds ' + show(dev.b) + ' in ' + n + ' tile(s); the second camera\'s button was ' + where);
   }
   assert(!bad.length, bad.join('\n'));
+});
+
+const REFUSAL = /The server did not take|did not take this card|to fix or discard/;
+const refusedOnMe = (t) => t.eval('(function(){ try { return (Sync.refused && Sync.refused().length) || 0; } catch (e) { return -1; } })()');
+async function photosOn(t, id, field, pics) {
+  for (let i = 0; i < pics.length; i++) await photo(t, field, i + 1, pics[i]);
+}
+const fourOnServer = (id) => () => {
+  const c = K.srvRec('jobcards', id);
+  return c && c.status === 'done' && hosted({ beforePhotos: c.beforePhotos }).length === 2 && hosted({ afterPhotos: c.afterPhotos }).length === 2
+    && (c.beforePhotos || []).length === 2 && (c.afterPhotos || []).length === 2 ? c : null;
+};
+
+check('a card closed on a weak signal while its photos wait: nobody is told the server refused it, a part asked for meanwhile reaches the server, and once the photos have gone the card is closed there by itself, each photo once', async () => {
+  const t = D.sup;
+  await openCard(t, 'j-p-weak');
+  const n0 = (await t.notes()).length;
+  await t.dropUploads(true);
+  let mid;
+  try {
+    await photosOn(t, 'j-p-weak', 'before', [K.pic(), K.pic()]);
+    // A part asked for on the open card while its photos wait: it goes now.
+    const q = K.inSheet('[data-picker="jcPart"] [data-pk-q]');
+    await t.pressFor('[data-act="jobRequest"]', q, 'Ask for a part');
+    await t.pressEl(q, 'the part picker');
+    await t.type('Oil', 60);
+    await t.waitFor('!!document.querySelector("dialog.ov-sheet[open] [data-pk-id]")', 6000, 'the part offered');
+    await t.pressEl('document.querySelector("dialog.ov-sheet[open] [data-pk-id]")', 'Oil filter 0001');
+    await t.waitFor(K.inSheet('.pk-chosen'), 4000, 'the part chosen');
+    await t.fill(K.inSheet('[data-field="qty"]'), '2', 'how many');
+    await t.waitFor('!' + K.inSheet('[data-act="jobRequestSave"]') + '.hasAttribute("aria-disabled")', 4000, 'Save pressable');
+    await t.press('dialog.ov-sheet[open] [data-act="jobRequestSave"]', 'Save the request');
+    await K.srvWait('the part asked for on the server while the photos wait', () => {
+      const c = K.srvRec('jobcards', 'j-p-weak');
+      return c && (c.partRequests || []).some((r) => r.partId === 'p-p-01') ? c : null;
+    }, 30000);
+    await photosOn(t, 'j-p-weak', 'after', [K.pic(), K.pic()]);
+    await closeCard(t);
+    await sleep(12000);                                       // sends and pulls go on meanwhile; uploads do not
+    mid = K.srvRec('jobcards', 'j-p-weak');
+    assert(await t.eval('Sync.info().photosPending > 0'), 'the photos were not waiting: the check did not run what it names');
+  } finally { await t.dropUploads(false); }
+  await K.srvWait('the card closed on the server with its four photos, each once as a link', fourOnServer('j-p-weak'), 60000);
+  await sleep(3000);
+  const said = (await t.notes()).slice(n0).filter((x) => REFUSAL.test(x));
+  const onCard = REFUSAL.test(await t.text());
+  const onMe = await refusedOnMe(t);
+  assert(!(mid && (mid.beforePhotos || []).concat(mid.afterPhotos || []).some((p) => /^data:/.test(String(p)))), 'the server took the bytes');
+  assert(!said.length && !onCard && onMe === 0, 'the person was told the server did not take the close: notes ' + JSON.stringify(said) + ', on the card ' + onCard + ', set aside on Me ' + onMe);
+});
+
+check('with no signal, the person who pressed Close is not offered Sign off on that card; with signal it is closed on the server and waits for somebody else', async () => {
+  const t = D.sup;
+  await openCard(t, 'j-p-own');
+  await t.offline(true);
+  let before;
+  try {
+    await photosOn(t, 'j-p-own', 'before', [K.pic(), K.pic()]);
+    await photosOn(t, 'j-p-own', 'after', [K.pic(), K.pic()]);
+    await closeCard(t);
+    await sleep(1500);
+    before = await t.eval('document.querySelectorAll("[data-act=\\"jobVerify\\"]").length');
+  } finally { await t.offline(false); }
+  await K.srvWait('the card closed on the server by the supervisor, with its four photos', () => {
+    const c = fourOnServer('j-p-own')();
+    return c && c.closedBy === 'u-sup' ? c : null;
+  }, 60000);
+  await sleep(4000);                                          // the server's copy back on the phone
+  const after = await t.eval('document.querySelectorAll("[data-act=\\"jobVerify\\"]").length');
+  const srv = K.srvRec('jobcards', 'j-p-own');
+  assert(before === 0, 'with no signal the closer was offered Sign off on their own close (' + before + ' button(s))');
+  assert(after === 0, 'once the server had the close the closer was offered Sign off (' + after + ' button(s))');
+  assert(srv.status === 'done' && !srv.verifiedBy, 'the card is not waiting for somebody else on the server: ' + JSON.stringify([srv.status, srv.verifiedBy]));
+  await sees(t, 'You closed it', 8000, 'the card telling the closer somebody else checks it');
+});
+
+check('a full phone: four photos with no signal, the person told once, Close, the page reloaded; with signal all four go and the card is closed on the server, each photo once', async () => {
+  const t = D.sup;
+  await openCard(t, 'j-p-full');
+  const pics = [];
+  for (let i = 0; i < 4; i++) pics.push(await K.bigPhoto(t, 1.2 * 1024 * 1024));
+  // The phone's small storage all but full: room for a few small notes, none for a photo's waiting-list entry.
+  const room = await t.eval('(function(){ var i = 0, big = new Array(100001).join("x"), small = new Array(4001).join("x");'
+    + ' try { for (;;) localStorage.setItem("zz-full-" + (i++), big); } catch (e) {}'
+    + ' try { for (;;) localStorage.setItem("zz-full-" + (i++), small); } catch (e) {}'
+    + ' localStorage.removeItem("zz-full-" + (i - 1)); return i; })()');
+  const n0 = (await t.notes()).length;
+  await t.offline(true);
+  try {
+    await photosOn(t, 'j-p-full', 'before', [pics[0].file, pics[1].file]);
+    await photosOn(t, 'j-p-full', 'after', [pics[2].file, pics[3].file]);
+    const told = (await t.notes()).slice(n0).filter((x) => NOTE.test(x)).length;
+    assert(told === 1, 'the person was told ' + told + ' time(s) that the phone cannot store more photos (storage filled in ' + room + ' writes)');
+    await closeCard(t);
+    await sleep(1000);
+    await t.reload();                                         // the phone closed the page; still no signal
+    await sleep(3000);
+    const kept = await t.eval('DB.get("jobcards", "j-p-full").then(function (c) { return c ? (c.beforePhotos || []).concat(c.afterPhotos || []).length : -1; })');
+    assert(kept === 4, 'after the reload the card on the phone holds ' + kept + ' photos');
+  } finally {
+    await t.offline(false);
+    await t.eval('(function(){ for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (/^zz-full-/.test(k)) localStorage.removeItem(k); } return 1; })()');
+  }
+  await K.srvWait('the card closed on the server with its four photos, each once as a link', fourOnServer('j-p-full'), 90000);
+  const files = filesOf(K.srvRec('jobcards', 'j-p-full'));
+  assert(files.length === 4 && files.every((f) => f.bytes > 0), 'the server holds ' + files.length + ' picture files for the four photos');
+});
+
+check('a card holding the old app\'s offline photos as bytes, which the server has: none says "Sending", and with one more after photo it closes, the server takes it, each photo once, the old ones not uploaded again', async () => {
+  const t = D.sup;
+  const old = (K.srvRec('jobcards', 'j-p-oldapp').beforePhotos || []).concat(K.srvRec('jobcards', 'j-p-oldapp').afterPhotos || []);
+  await openCard(t, 'j-p-oldapp');
+  await sleep(4000);                                          // a tick or two: anything that would go, goes
+  const words = (await tileWords(t, 0)) + (await tileWords(t, 1));
+  const files0 = fs.readdirSync(path.join(K.DATA, 'uploads')).length;
+  const n0 = (await t.notes()).length;
+  await photo(t, 'after', 2, K.pic());
+  await t.waitFor('Sync.info().photosPending === 0 && Sync.info().pending === 0', 30000, 'the new photo sent');
+  await closeCard(t);
+  await K.srvWait('the card closed on the server', () => { const c = K.srvRec('jobcards', 'j-p-oldapp'); return c && c.status === 'done' ? c : null; }, 30000);
+  await sleep(3000);
+  const srv = K.srvRec('jobcards', 'j-p-oldapp');
+  const said = (await t.notes()).slice(n0).filter((x) => REFUSAL.test(x));
+  const files = fs.readdirSync(path.join(K.DATA, 'uploads')).length - files0;
+  assert(old.length === 3 && old.every((p) => /^data:/.test(p)), 'the card did not start with the old app\'s three photos as bytes');
+  assert(!/Sending/.test(words), 'the old app\'s photos say "Sending" on the new app');
+  assert(!said.length, 'the person was told the server did not take the close: ' + JSON.stringify(said));
+  assert(JSON.stringify(srv.beforePhotos) === JSON.stringify(old.slice(0, 2)), 'the server\'s before list is ' + show(srv.beforePhotos));
+  assert(srv.afterPhotos.length === 2 && srv.afterPhotos[0] === old[2] && hosted({ afterPhotos: [srv.afterPhotos[1]] }).length === 1, 'the server\'s after list is ' + show(srv.afterPhotos));
+  assert(files === 1, files + ' picture files were stored for one new photo: the old ones were uploaded again');
 });
 
 K.run({ independent: true });

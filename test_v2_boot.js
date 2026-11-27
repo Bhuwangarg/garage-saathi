@@ -328,6 +328,15 @@ async function main() {
   check('a photo sent: the stores are read again, then the screen is drawn',
         sentB.loads() > sentLoads && sentB.mounted.length > sentMounts);
 
+  /* Round 3, returned a third time (RETURN-ORDER-3, small thing 1): a photo refused after it was made small again is
+   * not the one the screen holds in memory, so 'refused' reads the stores too, and draws whatever the read finds. */
+  const refB = await bootWith({});
+  const refLoads = refB.loads(), refMounts = refB.mounted.length;
+  refB.syncOpts.onPhotos('refused');
+  await new Promise((r) => setTimeout(r, 400));
+  check('a photo refused: the stores are read again, and the screen is drawn even when nothing moved',
+        refB.loads() > refLoads && refB.mounted.length > refMounts);
+
   /* ---- 4. density ------------------------------------------------------- */
 
   // Both clauses, each for a reason: width alone puts a desk rail on a tablet in
