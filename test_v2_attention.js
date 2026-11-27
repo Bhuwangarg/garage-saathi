@@ -303,7 +303,8 @@ function load(o) {
   sandbox.window = sandbox;
   sandbox.DB = fakeDb(o.data || {}, asked);
   const ctx = vm.createContext(sandbox);
-  for (const f of SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
+  // o.attention: the module's source, so a broken copy can be loaded instead of the file (round 6's breaks).
+  for (const f of SRC) vm.runInContext(f === 'screens/attention.js' && o.attention ? o.attention : read(V2(f)), ctx, { filename: V2(f) });
   /* THE SHELL MOUNTS THE SCREEN, so the suite does too.
    *
    * Until INTEGRATION-NOTES 17 was fixed, `attention.js` called its own `mount()`
@@ -966,6 +967,78 @@ test('the seat is the crew record\'s, as the Duty board reads it: a driver moved
   logOnly.dutylog = logOnly.dutylog.concat([{ id: 'dl9', crewId: 'd1', role: 'driver', busId: null, at: NOW - 1 * HOUR }]);
   const still = l.win.Attention.index(logOnly, me('owner'), NOW).rows.filter((r) => r.kind === 'seat' && r.id === 'seat:b1')[0];
   assert(still && /no conductor/.test(still.t), 'a log row alone moved the driver: ' + (still && still.t));
+});
+
+/* Round 6, item 11 (the audit's D11). ALL COUNTS EVERY ROW IT DRAWS: under All the rows that could not be ranked are
+ * drawn too, in their own section, so they are in its count ("All (n)" opened more than n rows). A FILTER FROM THE
+ * ROUTE: Today's "What needs you (n)" opens All, taken once when the screen arrives with it. AND A SUPPLIER BILL OVER
+ * 30 DAYS UNPAID IS A MONEY ROW, one each, by Money's own rule (Money.oldBills): "Money 0" stood beside 32 such bills. */
+const ATT_SRC = read(V2('screens', 'attention.js'));
+function unrankable() {
+  const data = seed();
+  data.challans = data.challans.concat([{ rc: 'RJ09PB2200', pendingCount: 2, fetchedAt: NOW - DAY, challans: [] }]);   // no fine: cannot rank
+  return data;
+}
+test('R11 All counts every row it draws, the rows that could not be ranked too', () => {
+  const l = load({ role: 'owner' });
+  const x = idx(l, 'owner', undefined, unrankable());
+  assert(x.unranked.length > 0, 'nothing could not be ranked, so this check proves nothing');
+  assert.strictEqual(x.counts.all, x.rows.length + x.unranked.length, 'All counts ' + x.counts.all + ' and draws ' + (x.rows.length + x.unranked.length));
+});
+test('R11 MUTANT must fail: All leaves the unranked rows out of its count again', () => {
+  const from = '    const counts = { all: ranked.length + unranked.length };';
+  assert(ATT_SRC.indexOf(from) >= 0, 'the mutation target is not in attention.js');
+  const l = load({ role: 'owner', attention: ATT_SRC.replace(from, '    const counts = { all: ranked.length };') });
+  const x = idx(l, 'owner', undefined, unrankable());
+  assert.notStrictEqual(x.counts.all, x.rows.length + x.unranked.length, 'the mutant counted them: this check cannot fail');
+});
+
+const shellModel = (params) => ({ route: 'attention', params: params, role: 'owner', user: { id: 'u-owner', role: 'owner' },
+                                   density: 'yard', offline: false, stale: false, cache: {} });
+test('R11 opened from a count, Attention opens on the filter it names, once', () => {
+  const l = load({ role: 'owner' });
+  l.win.Attention.render(shellModel({ filter: 'money' }));
+  const p = { filter: 'all' };
+  const html = l.win.Attention.render(shellModel(p));
+  assert(/data-f="all" aria-selected="true"/.test(html), 'opened from "What needs you" on a filter other than All');
+});
+test('R11 MUTANT must fail: the filter a count names is not taken', () => {
+  const from = '      filter = String(a.params.filter);';
+  assert(ATT_SRC.indexOf(from) >= 0, 'the mutation target is not in attention.js');
+  const l = load({ role: 'owner', attention: ATT_SRC.replace(from, '') });
+  const html = l.win.Attention.render(shellModel({ filter: 'money' }));
+  assert(!/data-f="money" aria-selected="true"/.test(html), 'the mutant took the filter: this check cannot fail');
+});
+
+function withMoney(l) {
+  vm.runInContext(read(V2('screens', 'money.js')), vm.createContext(l.win), { filename: 'money.js' });
+  return l;
+}
+function billData() {
+  const data = seed();
+  data.purchases = [
+    { id: 'pb1', supplier: 'Test Motors', amount: 2450, paymentStatus: 'pending', at: NOW - 41 * DAY },
+    { id: 'pb2', supplier: 'Tyre Co', amount: 9000, paymentStatus: 'pending', at: NOW - 35 * DAY },
+    { id: 'pb3', supplier: 'Fresh', amount: 500, paymentStatus: 'pending', at: NOW - 3 * DAY },
+    { id: 'pb4', supplier: 'Paid', amount: 700, paymentStatus: 'paid', at: NOW - 90 * DAY },
+  ];
+  return data;
+}
+test('R11 a supplier bill over 30 days unpaid is a Money row, one each, the bills Money counts', () => {
+  const l = withMoney(load({ role: 'owner' }));
+  const data = billData();
+  const rows = idx(l, 'owner', undefined, data).rows.filter((r) => r.kind === 'oldBill').map((r) => r.id).sort();
+  const money = l.win.Money.oldBills({ purchases: data.purchases }, NOW).map((x) => x.bill.id).sort();
+  assert.deepEqual(rows.map((x) => x.replace(/^oldBill:/, '')), money, 'the Money rows are not Money\'s old bills: ' + JSON.stringify([rows, money]));
+  assert.deepEqual(money, ['pb1', 'pb2']);
+  assert.strictEqual(l.win.Money.duesOf({ purchases: data.purchases }, NOW).old, 2, 'Money\'s "over 30 days" is not the same bills');
+});
+test('R11 MUTANT must fail: the Money band leaves supplier bills out again', () => {
+  const from = "    { key: 'oldBill', cap: 'money', band: 2, mark: 'doc', tone: 'warn',\n      stores: ['purchases'], build: oldBillRows },";
+  assert(ATT_SRC.indexOf(from) >= 0, 'the mutation target is not in attention.js');
+  const l = withMoney(load({ role: 'owner', attention: ATT_SRC.replace(from, "    { key: 'oldBill', cap: 'money', band: 2, mark: 'doc', tone: 'warn',\n      stores: ['purchases'], build: function () { return { rows: [], unranked: [] }; } },") }));
+  const rows = idx(l, 'owner', undefined, billData()).rows.filter((r) => r.kind === 'oldBill');
+  assert.strictEqual(rows.length, 0, 'the mutant still listed the bills: this check cannot fail');
 });
 
 /* kind 5's count reaches zero because an explanation clears it: the server

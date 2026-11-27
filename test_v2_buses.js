@@ -685,6 +685,60 @@ test('B8 the real Cost tells a read-and-found-nothing zero from a store nobody r
   assert(/data-state="unknown"/.test(trip) && /Could not be read/.test(trip), 'and say which part could not be read: ' + trip);
 });
 
+/* Round 6, item 3 (the audit's E2): "a bus with one unpriced part issue still shows its other costs". The real Cost,
+ * no stand-in: a fill of ₹5,000 and a card with one part issue priced at ₹900 and one with no price. */
+function unpricedBus() {
+  const now = T;                                   // the page's clock is the fixture's (fixedDate)
+  const cache = freshCache([seedBus(26)]);
+  cache.fuel = [{ id: 'f1', busId: 'bus-RJ09PA6126', at: now - 2 * DAY, cost: 5000 }];
+  cache.jobcards = [{ id: 'j1', busId: 'bus-RJ09PA6126', enterAt: now - 3 * DAY, status: 'done',
+    partsUsed: [{ partId: 'p1', qty: 1, cost: 900 }, { partId: 'p2', qty: 1 }] }];
+  return cache;
+}
+
+test('B9 a bus with one unpriced part issue still shows its other costs, says "Not complete", and its Parts row names the issue', () => {
+  const cache = unpricedBus();
+  const html = load({ cache: cache }).Buses.render(oneBus({ cache: cache }));
+  const card = html.slice(html.indexOf('bs-c5'), html.indexOf('bs-c6'));
+  const hero = card.slice(card.indexOf('bs-total'), card.indexOf('bs-part'));
+  assert(/₹5,900/.test(hero) && /Not complete/.test(hero), 'the bus does not show its other costs, marked not complete: ' + hero);
+  const row = card.split('<div class="bs-part').filter((r) => /Parts/.test(r))[0];
+  assert(/₹900/.test(row) && /1 part issue with no price not counted/.test(row), 'the Parts row does not name the issue: ' + row);
+});
+
+test('B10 a bus whose total is not complete is not ranked in the cost order', () => {
+  const cache = unpricedBus();
+  cache.buses = [seedBus(26), seedBus(27)];
+  const l = load({ cache: cache });
+  l.Buses.sort('cost');
+  const v = l.Buses.model(shell({ cache: cache }));
+  const r26 = v.rows.concat(v.unranked || []).find((r) => r.id === 'bus-RJ09PA6126');
+  const r27 = v.rows.concat(v.unranked || []).find((r) => r.id === 'bus-RJ09PA6127');
+  assert(r27 && r27.rank === 0, 'the check has no ranked bus to compare with: it proves nothing (' + JSON.stringify(r27) + ')');
+  assert(r26 && r26.rank === null, 'a bus whose total is not complete was ranked: ' + JSON.stringify(r26));
+});
+
+test('B9 MUTANT must fail: a part drops what it left out', () => {
+  const src = SCREEN.replace("      else if (lines.length) words = lines.join(' ');\n", '');
+  assert.notStrictEqual(src, SCREEN, 'the mutation did not apply');
+  const cache = unpricedBus();
+  const html = load({ cache: cache, src: src }).Buses.render(oneBus({ cache: cache }));
+  assert(!/1 part issue with no price not counted/.test(html), 'the mutant still names the issue: this check cannot fail');
+});
+
+test('B10 MUTANT must fail: a total that is not complete is ranked again', () => {
+  const src = SCREEN.replace("        by[id] = r.complete === true && (typeof C.reconciles !== 'function' || C.reconciles(r)) ? r.total : null;",
+                             "        by[id] = (typeof C.reconciles !== 'function' || C.reconciles(r)) ? r.total : null;");
+  assert.notStrictEqual(src, SCREEN, 'the mutation did not apply');
+  const cache = unpricedBus();
+  cache.buses = [seedBus(26), seedBus(27)];
+  const l = load({ cache: cache, src: src });
+  l.Buses.sort('cost');
+  const v = l.Buses.model(shell({ cache: cache }));
+  const r26 = v.rows.concat(v.unranked || []).find((r) => r.id === 'bus-RJ09PA6126');
+  assert(r26 && r26.rank !== null, 'the mutant did not rank it: this check cannot fail');
+});
+
 /* ===================================================================================================
  * C. THE SEED'S ZEROES — eight unknown facts per bus, eight different sentences
  * =================================================================================================== */
@@ -882,6 +936,36 @@ test('D9 a service sheet will not save until the photos are there, and says why'
   assert(/aria-disabled="true"/.test(html), 'Save must wait for the photo');
   assert(/A service done here needs one photo before and one after\./.test(html), 'a silent dead button is the failure');
   assert(/photo-add/.test(html), 'there must be a way to add the photo');
+});
+
+/* Round 6, item 8 (REPORT.md E8). "Next service" printed how far off the service was, where the reading at which it
+ * falls due belongs: "Next service 3,64,397 km -- overdue by 3,64,397 km". It names the reading now, the last service
+ * plus the interval, and the words beside it say the distance. */
+function ruleD10(o) {
+  const cases = [
+    { bus: { odometer: 48210, lastServiceOdo: 44090 }, at: '54,090', words: /5,880 km to the next service/ },
+    { bus: { odometer: 418487, lastServiceOdo: 44090 }, at: '54,090', words: /Overdue by 3,64,397 km/ },
+  ];
+  cases.forEach((c) => {
+    const b = Object.assign(seedBus(26), c.bus);
+    const cache = freshCache([b]);
+    const html = load({ cache: cache, src: o && o.src }).Buses.render(oneBus({ cache: cache }));
+    const card = html.slice(html.indexOf('bs-c4'), html.indexOf('bs-c5'));
+    const due = card.slice(card.indexOf('Next service'));
+    const plain = due.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    assert(new RegExp('^Next service ' + c.at + ' km').test(plain), 'Next service does not name the reading it falls due at (' + c.at + '): ' + plain.slice(0, 120));
+    assert(c.words.test(plain), 'the words beside it do not say how far off it is: ' + plain.slice(0, 120));
+  });
+}
+test('D10 "Next service" names the reading it falls due at; the words beside it say how far off that is', () => {
+  ruleD10();
+});
+test('D10 MUTANT must fail: the distance printed as the next service again', () => {
+  const from = "? fig(s.at, { unit: 'km', format: group }) : fig(null))";
+  assert(SCREEN.indexOf(from) >= 0, 'the mutation target is not in buses.js');
+  let red = false;
+  try { ruleD10({ src: SCREEN.replace(from, "? fig(s.km, { unit: 'km', format: group }) : fig(null))") }); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the distance printed as the next service: it cannot fail');
 });
 
 /* ===================================================================================================

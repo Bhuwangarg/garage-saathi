@@ -937,6 +937,23 @@ test('a store this device is never sent reads as UNKNOWN, not as empty — the d
   const h2 = l.Me.render(Object.assign(mdl(l, {}), { cache: held }));
   assert(!/No note yet/.test(h2) && /data-state="unknown"/.test(h2), 'a driver\'s never-sent copy of the notes was read as "no note"');
 });
+async function ruleServerEmpty(src) {
+  const l = load({ role: 'driver', cache: fullCache('driver'), src: src });
+  l.Me.mount();
+  l.win.S.cache = Object.assign(fullCache('driver'), { coachai: [] });
+  l.win.Sync.myCoaching = function () { return Promise.resolve({ notes: [] }); };
+  clickAct(l, 'meCoaching');
+  for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
+  assert(/No note yet/.test(l.sheets[l.sheets.length - 1].body), 'the server said there is no note and the sheet does not say so');
+}
+test('the server\'s own empty answer to a driver is named: "No note yet"', () => ruleServerEmpty());
+test('MUTANT must fail: the server\'s empty answer leaves the sheet waiting for ever', async () => {
+  const src = mutate("      if (!r || !Array.isArray(r.notes)) return;\n      mine.coaching = r.notes;",
+    "      const notes = (r && r.notes) || [];\n      if (!notes.length) return;\n      mine.coaching = notes;");
+  let e = null;
+  try { await ruleServerEmpty(src); } catch (x) { e = x; }
+  assert(e, 'the check did not notice the empty answer left unsaid');
+});
 
 test('the coaching sheet keeps its skeleton while the answer is unknown, and says so offline', () => {
   const l = load({ role: 'driver', cache: fullCache('driver') });
@@ -948,6 +965,56 @@ test('the coaching sheet keeps its skeleton while the answer is unknown, and say
   const s = l.sheets[l.sheets.length - 1];
   assert(/aria-busy="true"/.test(s.body), 'the sheet claimed an empty it had not asked about');
   assert(!/No note yet/.test(s.body));
+});
+
+/* Round 6, item 9 (REPORT.md E12). The server sends each language of a note as three parts, `{ good, fix, tip }`
+ * (coach_ai.py:44-47), and the old app draws them in that order, one line each (app.js:2611-2613). Taken with
+ * String() they read "[object Object]"; 315 such notes exist. */
+const PARTS_NOTE = { id: 'c2', crewId: 'd1', status: 'approved', week: '2026-W46',
+  en: { good: 'Smooth braking all week', fix: 'Left the depot 20 minutes late twice', tip: 'Check the tyres before the night run' },
+  hi: { good: 'पूरे हफ्ते ब्रेक आराम से लगाए', fix: 'दो बार डिपो से 20 मिनट देर से निकले', tip: 'रात की गाड़ी से पहले टायर देखें' } };
+/* A driver's phone is never sent `coachai` (v2_perms.py:99), and Cache.load reads a store never sent as [], so the
+ * note comes from the server's own answer, /my/coaching, as the driver's sheet asks for it (round 6, item 9; the
+ * real-browser check found the sheet saying "No note yet" while the server held the note). */
+async function noteSheet(l) {
+  l.Me.mount();
+  l.win.S.cache = Object.assign(fullCache('driver'), { coachai: [] });   // what a driver's phone holds
+  l.win.Sync.myCoaching = function () { return Promise.resolve({ notes: [PARTS_NOTE] }); };
+  clickAct(l, 'meCoaching');
+  for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
+  return l.sheets[l.sheets.length - 1].body;
+}
+async function ruleNoteParts(src) {
+  const en = await noteSheet(load({ role: 'driver', cache: fullCache('driver'), src: src }));
+  assert(!/object Object/.test(en), 'a note in three parts was drawn as "[object Object]"');
+  assert(!/No note yet/.test(en), 'the driver was told "No note yet" while the server held a note');
+  const lines = (en.match(/<p class="me-note">([^<]*)<\/p>/g) || []).map((p) => p.replace(/<[^>]*>/g, ''));
+  assert.deepStrictEqual(lines, [PARTS_NOTE.en.good, PARTS_NOTE.en.fix, PARTS_NOTE.en.tip],
+    'the three parts are not drawn, one line each, in the old app\'s order: ' + JSON.stringify(lines));
+  const hi = await noteSheet(load({ role: 'driver', lang: 'hi', cache: fullCache('driver'), src: src }));
+  assert(hi.indexOf(PARTS_NOTE.hi.fix) > 0 && hi.indexOf(PARTS_NOTE.en.fix) < 0, 'a Hindi reader is not shown the Hindi parts');
+}
+test('a driver\'s coaching note, asked of the server, draws what went well, what to fix and the tip, one line each, in the reader\'s language', () => ruleNoteParts());
+
+/* Round 6, item 5 (REPORT.md E9). The old app stores a document's expiry as milliseconds (app.js:11356), and
+ * Date.parse of a number gives nothing: a licence entered there read "Expires 1765..." and never ran out. */
+function ruleExpiryMs(src) {
+  const now = Date.now();
+  const words = (t) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  [[now + 10 * DAY, 'Expires '], [now - 3 * DAY, 'Ran out ']].forEach(([when, lead]) => {
+    const cache = fullCache('driver');
+    cache.drivers[0].docs = { license: { photo: UPLOAD2, expiry: when } };
+    const l = load({ role: 'driver', cache: cache, src: src });
+    l.Me.mount();
+    l.win.S.cache = cache;
+    clickAct(l, 'meDocs');
+    const body = l.sheets[l.sheets.length - 1].body;
+    assert(body.indexOf(lead + words(when)) >= 0, 'a licence stored as milliseconds does not read "' + lead + words(when) + '"');
+    assert(!/\b1[0-9]{12}\b/.test(body), 'the expiry was drawn as a raw number of milliseconds');
+  });
+}
+test('a document expiry the old app stored as milliseconds reads as a date, and one that has passed says it ran out', () => {
+  ruleExpiryMs();
 });
 
 /* =====================================================================================================
@@ -1256,6 +1323,34 @@ test('MUTANT must fail: me.css sizing the desk measure with a px literal', () =>
   const css = ME_CSS.replace('max-width: var(--read-w);', 'max-width: 900px;');
   assert(css !== ME_CSS, 'the mutation did not take');
   assert(magicPx(css).length > 0, 'the magic-px check did not notice a 900px measure');
+});
+
+// Round 6, items 9 and 5, each broken once.
+test('MUTANT must fail: a note in three parts taken with String() again ("[object Object]")', async () => {
+  const src = mutate("    if (t && typeof t === 'object') {", "    if (false) {");
+  let e = null;
+  try { await ruleNoteParts(src); } catch (x) { e = x; }
+  assert(e, 'the three-parts check did not notice a note drawn as "[object Object]"');
+});
+test('MUTANT must fail: the parts drawn in another order than the old app\'s', async () => {
+  const src = mutate("const NOTE_PARTS = ['good', 'fix', 'tip'];", "const NOTE_PARTS = ['tip', 'good', 'fix'];");
+  let e = null;
+  try { await ruleNoteParts(src); } catch (x) { e = x; }
+  assert(e, 'the three-parts check did not notice the order change');
+});
+test('MUTANT must fail: a driver\'s empty copy of the notes read as "no note" again', async () => {
+  const src = mutate("    if (!u || !COACH_SENT[u.role]) return null;    // unknown until /my/coaching answers\n", '');
+  let e = null;
+  try { await ruleNoteParts(src); } catch (x) { e = x; }
+  assert(e, 'the check did not notice the driver told "No note yet" without the server being asked');
+});
+test('MUTANT must fail: an expiry in milliseconds read with Date.parse again', () => {
+  // Both of whenOf's readings of a number go, which is the old `Date.parse(String(date))`: either alone still reads it.
+  const src = mutate("    if (typeof date === 'number') return isFinite(date) ? date : null;\n    const str = String(date);\n    if (/^\\d{10,}$/.test(str)) return Number(str);\n",
+    "    const str = String(date);\n");
+  let e = null;
+  try { ruleExpiryMs(src); } catch (x) { e = x; }
+  assert(e, 'the milliseconds check did not notice an expiry that is never read');
 });
 
 /* ===================================================================================================== */

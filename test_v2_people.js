@@ -1469,6 +1469,135 @@ test('MUTANT must fail: an age put on a figure inside a row', () => {
   assert(e, 'the figure-note check did not notice an age inside a row');
 });
 
+/* Round 6, item 11 (the audit's D11): THE LIST TODAY'S "Coaching notes to approve (n)" OPENS. People.notesWaiting is
+ * the people with a note waiting, one row each (the note their own page shows), and Today counts with it; opened with
+ * `params.list` 'notes', People draws exactly those people, under the count's own name. The office holds crewNote and may
+ * not decide a note, so it is offered neither the count nor the list. */
+function notesCache() {
+  const c = fullCache();
+  c.coachai = c.coachai.concat([
+    { id: 'ca2', crewId: 'd-self', week: '2026-W44', status: 'draft', en: { good: 'a', fix: 'b', tip: 'c' } },
+    { id: 'ca3', crewId: 'd-self', week: '2026-W43', status: 'draft', en: { good: 'a', fix: 'b', tip: 'c' } },
+    { id: 'ca4', crewId: 'd-ravi', week: '2026-W40', status: 'approved', en: { good: 'a', fix: 'b', tip: 'c' } },
+  ]);
+  return c;
+}
+test('R11 the people with a note waiting, one each, and opened with list=notes, exactly those people', () => {
+  const l = load({ role: 'owner', cache: notesCache() });
+  const who = l.People.notesWaiting({ cache: notesCache() }).map((d) => d.id).sort();
+  assert.deepEqual(who, ['d-ravi', 'd-self'], 'the people with a note waiting: ' + JSON.stringify(who));
+  const html = l.People.render(mdl(l, { params: { list: 'notes' } }));
+  assert(/data-pe-list="notes">Coaching notes to approve \(2\)</.test(html), 'the list is not named as the count is');
+  const drawn = (html.match(/data-person="([^"]+)"/g) || []).map((x) => x.slice(13, -1)).filter((v, i, a) => a.indexOf(v) === i).sort();
+  assert.deepEqual(drawn, ['d-ravi', 'd-self'], 'the rows drawn: ' + JSON.stringify(drawn));
+  assert.strictEqual(l.People.mayDecideNotes('office'), false, 'the office may decide a note');
+  const office = load({ role: 'office', user: 'u-office', cache: notesCache() });
+  assert(!/data-pe-list="notes"/.test(office.People.render(mdl(office, { params: { list: 'notes' } }))), 'the office was shown the list');
+});
+
+test('MUTANT must fail: a person counted once for every note they have waiting', () => {
+  const from = "    for (i = 0; i < all.length; i++) if (draftFor(m, all[i])) out.push(all[i]);";
+  assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  const l = load({ role: 'owner', cache: notesCache(), src: PE_JS.replace(from,
+    "    var notes = rows(m, 'coachai'); for (i = 0; i < all.length; i++) for (var j = 0; j < notes.length; j++) if (notes[j] && notes[j].crewId === all[i].id && notes[j].status === 'draft') out.push(all[i]);") });
+  assert.notStrictEqual(l.People.notesWaiting({ cache: notesCache() }).length, 2, 'the mutant counted people once each: this check cannot fail');
+});
+
+/* Round 6, items 4 and 5 (the audit's E3, E9, E10, E11), on records written as the old app writes them. A person whose
+ * papers are ARCHIVED is not current crew (only `left` was): not in the current list, under their own filter. A
+ * licence expiry the old app stored as MILLISECONDS (app.js:11356) is read as a date, so the warning shows. An Aadhaar
+ * number shows its last four digits until pressed (maskAadhaar, app.js:1858-1862). */
+function r6Crew() {
+  const c = fullCache();
+  c.drivers = c.drivers.concat([
+    { id: 'd-arch', name: 'Archived Person', crewRole: 'driver', status: 'archived', busId: 'b2', docs: {} },
+    { id: 'd-ms', name: 'Ms Expiry', crewRole: 'driver', status: 'active', busId: null,
+      docs: { license: { number: 'TEST-DL-9', expiry: Date.now() + 10 * DAY - 3600000 },
+              aadhaar: { number: '0000 0000 4321' } } },
+  ]);
+  return c;
+}
+test('R6 an archived person is not current crew, and is under their own filter', () => {
+  const l = load({ role: 'owner', cache: r6Crew() });
+  const cur = l.People.render(mdl(l));
+  assert(!/data-person="d-arch"/.test(cur), 'an archived person is in the current list');
+  l.People.view('archived');
+  const arch = l.People.render(mdl(l));
+  l.People.view('worst');
+  assert(/data-person="d-arch"/.test(arch), 'the archived person is not under the Archived filter');
+});
+test('R6 a licence expiry stored as milliseconds reads as a date: "expires in 10 days"; an Aadhaar shows its last four', () => {
+  const l = load({ role: 'owner', cache: r6Crew() });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ms' } }));
+  assert(/Expires in 10 days|expires in 10 days/.test(html), 'the millisecond expiry was not read as a date');
+  assert(/XXXX XXXX 4321/.test(html) && !/0000 0000 4321/.test(html), 'the Aadhaar number is drawn whole');
+});
+// The row's line is cut at its end in the list beside an open person: the licence warning leads it (round 6, item 5).
+function ruleLicFirst(src) {
+  const l = load({ role: 'owner', cache: r6Crew(), src: src });
+  const html = l.People.render(mdl(l));
+  const row = (html.split('data-person="d-ms"')[1] || '').split('</')[0] + (html.split('data-person="d-ms"')[1] || '').slice(0, 600);
+  const sub = /class="sub"[^>]*>([^<]*)</.exec(row);
+  assert(sub && /^licence expires in 10 days · /.test(sub[1]), 'the licence warning does not lead the row\'s line: ' + (sub && sub[1]));
+}
+test('R6 the licence warning leads a person\'s row, so a line cut at its end keeps it', () => { ruleLicFirst(); });
+test('MUTANT must fail: the licence warning last on the row again', () => {
+  const from = "    var lic = licenceClause(m, d);\n    if (lic) bits.push(lic);\n    bits.push(say('peSubScore', { score: sc && sc.score != null ? sc.score : '—' }));\n    if (sc) bits.push(say('peIncN', null, sc.incidents));";
+  const to = "    bits.push(say('peSubScore', { score: sc && sc.score != null ? sc.score : '—' }));\n    if (sc) bits.push(say('peIncN', null, sc.incidents));\n    var lic = licenceClause(m, d);\n    if (lic) bits.push(lic);";
+  assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  let red = false;
+  try { ruleLicFirst(PE_JS.replace(from, to)); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the warning last: it cannot fail');
+});
+/* Round 6, item 4: a person found by typing opens on ONE press. The press takes the cursor out of the box, `change`
+ * comes again with the same words, and the rows drawn again then were new rows under the finger: the press reached
+ * none (the real-browser check: "press 1 on Zz Test Lastrow's row opened nothing"). The same words draw nothing again. */
+function ruleFindOnce(src) {
+  const l = load({ role: 'owner', cache: r6Crew(), src: src });
+  l.People.render(mdl(l));
+  l.People.mount();
+  let draws = 0, last = '';
+  const host = { set innerHTML(v) { draws++; last = v; }, get innerHTML() { return last; } };
+  l.win.document.querySelector = (sel) => (sel === '.pe-list' ? host : null);
+  const box = { value: 'Ms Exp', closest: (sel) => (sel === '.pe-find' ? {} : null) };
+  l.inputs.forEach((fn) => fn({ target: box }));                  // typed
+  assert.strictEqual(draws, 1, 'typing did not draw the found rows once: ' + draws);
+  assert(/data-person="d-ms"/.test(last), 'the person typed was not found');
+  l.changes.forEach((fn) => fn({ target: box }));                 // the press takes the cursor out of the box
+  assert.strictEqual(draws, 1, 'the same words drew the rows again, under the press: ' + draws + ' draws');
+  box.value = 'Ms Expiry';
+  l.inputs.forEach((fn) => fn({ target: box }));                  // new words still draw
+  assert.strictEqual(draws, 2, 'new words did not draw the rows: ' + draws);
+}
+test('R6 a person found by typing opens on one press: the same words do not draw the rows again', () => {
+  ruleFindOnce();
+});
+test('MUTANT must fail: the same words draw the rows again under the press', () => {
+  const from = "      if (host.__peQ === q) return;\n";
+  assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  let red = false;
+  try { ruleFindOnce(PE_JS.replace(from, '')); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the rows drawn again: it cannot fail');
+});
+test('MUTANT must fail: archived crew are current crew again', () => {
+  const from = "  function gone(d) { return d.status === 'left' || d.status === 'archived'; }";
+  assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  const l = load({ role: 'owner', cache: r6Crew(), src: PE_JS.replace(from, "  function gone(d) { return d.status === 'left'; }") });
+  assert(/data-person="d-arch"/.test(l.People.render(mdl(l))), 'the mutant left the archived person out: this check cannot fail');
+});
+test('MUTANT must fail: a millisecond expiry is read as text again', () => {
+  const from = "    if (typeof date === 'number') return isFinite(date) ? date : null;";
+  assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  const l = load({ role: 'owner', cache: r6Crew(), src: PE_JS.replace(from, "    if (typeof date === 'number') return null;") });
+  assert(!/xpires in 10 days/.test(l.People.render(mdl(l, { params: { id: 'd-ms' } }))), 'the mutant read the date: this check cannot fail');
+});
+test('MUTANT must fail: the Aadhaar number is drawn whole', () => {
+  const from = "    return dg.length < 5 ? '' : 'XXXX XXXX ' + dg.slice(-4);";
+  assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  const l = load({ role: 'owner', cache: r6Crew(), src: PE_JS.replace(from, "    return String(n || '');") });
+  assert(/0000 0000 4321/.test(l.People.render(mdl(l, { params: { id: 'd-ms' } }))), 'the mutant masked the number: this check cannot fail');
+});
+
 test('MUTANT must fail: a fixed word hard-coded instead of registered', () => {
   const src = mutate("      return card(say('peDocs'), '<p class=\"pe-hidden\">' + esc(say('peDocsHidden')) + '</p>');",
     "      return card(say('peDocs'), '<p class=\"pe-hidden\">Documents are hidden</p>');");

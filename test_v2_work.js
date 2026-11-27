@@ -241,7 +241,11 @@ function load(o) {
   };
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
-  for (const f of SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
+  // o.jobs, o.jobcard: a module's source, so a broken copy can be loaded instead of the file (round 6's breaks).
+  for (const f of SRC) {
+    const own = f === 'screens/jobs.js' ? o.jobs : f === 'screens/jobcard.js' ? o.jobcard : null;
+    vm.runInContext(own || read(V2(f)), ctx, { filename: V2(f) });
+  }
   return { win: sandbox, db: db, root: html, clicks: clicks, logs: logs,
            sheets: sheets, toasts: toasts, confirms: confirms, cards: o.cards || null };
 }
@@ -249,7 +253,7 @@ function load(o) {
 /* ---- the fixtures ---------------------------------------------------------
  * Three mechanics, two of them on cards. j-mine is Ramesh's; j-theirs is
  * Suresh's and is the card the leak opened. */
-const HOUR = 3600000;
+const HOUR = 3600000, DAY = 86400000;
 /* Taken once, at load. Every assertion below is on a DIFFERENCE (a gap, an idle
  * span) or on a clock reading of a stamp this suite made, so a moving `now` is
  * sound — and a hard-coded one is not: the standing-time tone is measured
@@ -498,6 +502,63 @@ test('a card nobody has verified never reads "verified", and a verified one name
   const html = v.win.Jobcard.render(model(v, { params: { id: 'j-mine' } }));
   assert(/Finished and signed off/.test(html));
   assert(!/data-act="jobVerify"/.test(html), 'a verified card still offers a sign-off');
+});
+
+/* Round 6, item 1: a signed-off card "opens as signed off with its dates". The old app's cards were closed and signed
+ * off days ago, and the line under "Finished and signed off" gave only the clock ("14:20"), not the day. */
+function ruleR6d(o) {
+  const MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+  const day = (t) => new Date(t).getDate() + ' ' + MON[new Date(t).getMonth()];
+  const shut = NOW - 3 * DAY, signed = NOW - 2 * DAY;
+  const v = asRole('u-sup', Object.assign({ cards: [Object.assign(closedBy('u-own'),
+    { status: 'verified', closedAt: shut, verifiedBy: 'u-sup', verifiedAt: signed })] }, o || {}));
+  const html = v.win.Jobcard.render(model(v, { params: { id: 'j-mine' } }));
+  assert(html.indexOf(day(shut) + ',') > 0, 'the card does not give the day it was closed (' + day(shut) + ')');
+  assert(html.indexOf(day(signed) + ',') > 0, 'the card does not give the day it was signed off (' + day(signed) + ')');
+  // An old card with no closedAt: the day of its completeAt, which the old app writes beside it.
+  const old = asRole('u-sup', Object.assign({ cards: [Object.assign(closedBy('u-own'),
+    { status: 'verified', closedAt: null, completeAt: shut, verifiedBy: 'u-sup', verifiedAt: signed })] }, o || {}));
+  assert(old.win.Jobcard.render(model(old, { params: { id: 'j-mine' } })).indexOf(day(shut) + ',') > 0,
+    'a card with no closedAt does not give the day of its completeAt');
+}
+test('R6d a signed-off card gives the day it was closed and the day it was signed off, not only the clock', () => {
+  ruleR6d();
+});
+test('R6d MUTANT must fail: the close and the sign-off given as a clock time only, again', () => {
+  const src = read(V2('screens', 'jobcard.js'));
+  const from = "at: whenWords(c.closedAt != null ? c.closedAt : c.completeAt),";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in jobcard.js');
+  let red = false;
+  try { ruleR6d({ jobcard: src.replace(from, 'at: hhmm(c.closedAt),').replace('vat: whenWords(c.verifiedAt)', 'vat: hhmm(c.verifiedAt)') }); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the days dropped: it cannot fail');
+});
+
+/* Round 6, item 1: "A card that is closed shows no running clock, and where a figure is missing it says so once in
+ * words, not a '—' per row." The old app never writes a start time, so its closed cards drew a dash and "Tap to add
+ * it" for each time they lacked. */
+function ruleR6e(o) {
+  const shut = asRole('u-sup', Object.assign({ cards: [Object.assign(closedBy('u-own'),
+    { status: 'verified', startAt: null, outAt: null, verifiedBy: 'u-sup', verifiedAt: NOW - DAY })] }, o || {}));
+  const html = shut.win.Jobcard.render(model(shut, { params: { id: 'j-mine' } }));
+  const times = html.slice(html.indexOf('jc-times'), html.indexOf('</section>', html.indexOf('jc-times')));
+  assert(/Not recorded on this card: start time, out time/.test(times), 'the closed card does not say once which times are missing: ' + times.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 300));
+  assert(!/Tap to add it/.test(times) && !/data-state="unknown"/.test(times), 'the closed card still draws a dash or "Tap to add it" per missing time');
+  assert(!/Start time — not recorded/.test(times), 'the closed card still draws a row per missing time');
+  // An open card keeps a row per missing time: there each one is a next step.
+  const open = asRole('u-sup', Object.assign({ cards: [card({ startAt: null })] }, o || {}));
+  const oh = open.win.Jobcard.render(model(open, { params: { id: 'j-mine' } }));
+  assert(/Start time — not recorded/.test(oh) && /Tap to add it/.test(oh), 'an open card lost its missing time\'s row');
+}
+test('R6e a closed card says once, in words, which of its times were never recorded; an open card keeps its rows', () => {
+  ruleR6e();
+});
+test('R6e MUTANT must fail: a closed card draws a dash per missing time again', () => {
+  const src = read(V2('screens', 'jobcard.js'));
+  const from = "      if (val == null && closed) { missing.push(T); continue; }\n";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in jobcard.js');
+  let red = false;
+  try { ruleR6e({ jobcard: src.replace(from, '') }); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with a dash per missing time: it cannot fail');
 });
 
 test('somebody who may not verify is told who can, and is offered nothing', () => {
@@ -1292,6 +1353,93 @@ test('a pending Hindi label is plain English for staff, and marked on screen onl
   l.win.localStorage = { getItem: function (k) { return k === 'v2WordMarks' ? '1' : null; } };
   const m = l.win.w('jobStarted');
   assert(/\[jobStarted\]/.test(m), 'with the developer switch on, a pending word must show its id: ' + m);
+});
+
+/* =====================================================================================================
+ * Round 6, item 11 (the audit's D11): THE LISTS A COUNT OPENS. Today counts with Jobs.listCards; opened with
+ * `params.list`, Jobs draws exactly those rows, under the count's own name, with nothing typed in the search -- the
+ * search a person left is cleared once, when the screen arrives with the list, and not on every redraw. The Open list is
+ * the Open tab. "{n} standing" counts buses, one each, as its word says (Today's "In shop" reads the same).
+ * ===================================================================================================== */
+const R11 = () => [
+  card({ id: 'w1', status: 'done', closedBy: 'u-sup', closedAt: NOW - HOUR, assignees: [], assignedTo: null }),
+  card({ id: 'w2', busId: 'b2', status: 'done', closedBy: 'u-sup', closedAt: NOW - 2 * HOUR, assignees: [], assignedTo: null }),
+  card({ id: 'w3', status: 'done', closedBy: 'u-own', closedAt: NOW - HOUR, assignees: [], assignedTo: null }),
+  card({ id: 'o1', status: 'open' }), card({ id: 'o2', status: 'in-progress' }), card({ id: 'o3', busId: 'b2', status: 'open' }),
+  card({ id: 'x1', busId: 'b2', status: 'open', outside: true }),
+];
+function listOpened(l, list, me) {
+  return model(l, { route: 'jobs', params: { list: list }, me: me || U[0], cards: R11() });
+}
+
+test('R11 opened with a list, Jobs draws exactly the rows listCards gives, under the count\'s own name, the search cleared', () => {
+  const l = asRole('u-sup', { cards: R11() });
+  l.win.Jobs.setQuery('brake');                      // what a person typed last time, which the count did not count
+  const m = listOpened(l, 'waiting');
+  const want = l.win.Jobs.listCards('waiting', m).map((c) => c.id).sort();
+  assert.deepEqual(want, ['w1', 'w2'], 'closed by me and waiting: ' + JSON.stringify(want));
+  const html = l.win.Jobs.render(m);
+  const drawn = (html.match(/data-card="([^"]+)"/g) || []).map((x) => x.slice(11, -1)).sort();
+  assert.deepEqual(drawn, want, 'the rows drawn are not the list the count counted: ' + JSON.stringify(drawn));
+  assert(/data-jb-listname="waiting">Waiting for someone else \(2\)</.test(html), 'the list is not named as the count is');
+  assert.strictEqual(l.win.Jobs.model(m).query, '', 'the search a person left was not cleared');
+  // A redraw of the same arrival does not clear what is typed afterwards.
+  l.win.Jobs.setQuery('w');
+  assert.strictEqual(l.win.Jobs.model(m).query, 'w', 'the search was cleared again on a redraw');
+});
+
+test('R11 the Open list is the Open tab; parts waiting are the cards with a part asked for and not issued', () => {
+  const l = asRole('u-sup', { cards: R11() });
+  l.win.Jobs.filter('done');                         // the tab used last
+  const m = listOpened(l, 'open');
+  const v = l.win.Jobs.model(m);
+  assert.strictEqual(v.filter, 'open', 'Jobs opened on the tab used last, not the Open list');
+  assert.deepEqual(v.rows.map((r) => r.id).sort(), ['j-mine', 'o1', 'o2', 'o3'].filter((x) => R11().some((c) => c.id === x)).sort(),
+    'the Open tab is not the Open list: ' + JSON.stringify(v.rows.map((r) => r.id)));
+  const withReq = R11().concat([card({ id: 'r1', partRequests: [{ id: 'q', partId: 'p1', qty: 1, status: 'requested' }] }),
+                                card({ id: 'r2', partRequests: [{ id: 'q2', partId: 'p1', qty: 1, status: 'fulfilled' }] })]);
+  const mp = model(l, { route: 'jobs', params: { list: 'parts' }, me: U[0], cards: withReq });
+  assert.deepEqual(l.win.Jobs.listCards('parts', mp).map((c) => c.id), ['r1'], 'waiting for parts');
+});
+
+test('R11 "{n} standing" counts the buses the Open list stands for, one each, as its word says', () => {
+  const l = asRole('u-sup', { cards: R11() });
+  const v = l.win.Jobs.model(model(l, { route: 'jobs', params: null, me: U[0], cards: R11() }));
+  // o1 and o2 are on b1, o3 on b2: three cards, two buses.
+  assert.strictEqual(v.open, 2, '"standing" counted cards, not buses: ' + v.open);
+  assert.deepEqual(l.win.Jobs.busesOf(l.win.Jobs.listCards('open', model(l, { route: 'jobs', params: null, me: U[0], cards: R11() }))).sort(),
+    ['b1', 'b2']);
+});
+
+test('R11 MUTANT must fail: opened with a list, Jobs draws its tab instead', () => {
+  const src = read(V2('screens', 'jobs.js'));
+  const from = "    var named = list && list !== 'open' ? list : null;";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in jobs.js');
+  const l = load({ me: U[0], cards: R11(), jobs: src.replace(from, '    var named = null;') });
+  l.win.S.user = U[0];
+  const html = l.win.Jobs.render(listOpened(l, 'waiting'));
+  const drawn = (html.match(/data-card="([^"]+)"/g) || []).map((x) => x.slice(11, -1)).sort();
+  assert.notDeepEqual(drawn, ['w1', 'w2'], 'the mutant still drew the list: this check cannot fail');
+});
+
+test('R11 MUTANT must fail: the search a person left is kept when a count opens Jobs', () => {
+  const src = read(V2('screens', 'jobs.js'));
+  const from = "      listArrived = m.params;\n      setQuery('');";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in jobs.js');
+  const l = load({ me: U[0], cards: R11(), jobs: src.replace(from, '      listArrived = m.params;') });
+  l.win.S.user = U[0];
+  l.win.Jobs.setQuery('brake');
+  assert.notStrictEqual(l.win.Jobs.model(listOpened(l, 'open')).query, '', 'the mutant cleared the search: this check cannot fail');
+});
+
+test('R11 MUTANT must fail: "{n} standing" counts cards again', () => {
+  const src = read(V2('screens', 'jobs.js'));
+  const from = "    var open = loading ? 0 : busesOf(listCards('open', m)).length;";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in jobs.js');
+  const l = load({ me: U[0], cards: R11(), jobs: src.replace(from, "    var open = loading ? 0 : listCards('open', m).length;") });
+  l.win.S.user = U[0];
+  assert.notStrictEqual(l.win.Jobs.model(model(l, { route: 'jobs', params: null, me: U[0], cards: R11() })).open, 2,
+    'the mutant still counted buses: this check cannot fail');
 });
 
 /* =====================================================================================================

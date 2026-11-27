@@ -280,6 +280,12 @@ check('…labour hours with no garage rate: Labour is unknown and named with its
 check('…but no hours and no rate is a genuine 0, not unknown', (function () { const x = rows(); x.garage = {}; x.jobcards.forEach((j) => { j.labourHours = 0; }); return val(Cost.forBus('b1', 30, x, NOW), 'labour') === 0; })());
 check('…a ledger row from before prices, on a card that lost the line, is left out and named, never zero', (function () { const x = rows(); delete x.ledger[1].unitCost; const y = Cost.forBus('b1', 30, x, NOW); return val(y, 'parts') === 4200 - 1200 && y.complete === false && has(y, 'parts', 'no-price'); })());
 check('…a card with no date at all cannot be placed, so it is not guessed: it is left out and named', (function () { const x = rows(); x.jobcards.push({ id: 'j9', busId: 'b1', partsUsed: [] }); const y = Cost.forBus('b1', 30, x, NOW); return y.total === 38425 && y.complete === false && has(y, 'parts', 'no-date'); })());
+check('a total that read everything is complete, and names nothing', r.complete === true && r.left.length === 0 && r.why === null);
+check('what was left out is said in words, a line each, merged across buses (round 6, item 3)', (function () {
+  const w = Cost.leftWords(Cost.mergeLeft([[{ part: 'labour', why: 'no-rate', n: 1 }], [{ part: 'labour', why: 'no-rate', n: 3 },
+    { part: 'parts', why: 'no-price', n: 1 }, { part: 'trip', why: 'unread', n: 1 }], [{ part: 'trip', why: 'unread', n: 1 }]]));
+  return w.join(' | ') === 'Labour on 4 cards not counted: no rate set | 1 part issue with no price not counted | Trip cash: not read on this device yet';
+})());
 check('the clock is an argument: no `now` throws, it is not read from the machine', throws(() => Cost.forBus('b1', 30, rows())));
 check('deleted records do not count', (function () { const x = rows(); x.fuel[0]._deleted = true; return val(Cost.forBus('b1', 30, x, NOW), 'fuel') === 15500; })());
 

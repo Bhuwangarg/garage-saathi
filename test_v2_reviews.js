@@ -447,7 +447,8 @@ function load(o) {
   sandbox.__clickFns = clicks;
   sandbox.__inputFns = inputs;
   const ctx = vm.createContext(sandbox);
-  for (const f of SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
+  // o.reviews: the module's source, so a broken copy can be loaded instead of the file (round 6's breaks).
+  for (const f of SRC) vm.runInContext(f === 'screens/reviews.js' && o.reviews ? o.reviews : read(V2(f)), ctx, { filename: V2(f) });
   /* THE SHELL MOUNTS THE SCREEN, so the suite does too.
    *
    * Until INTEGRATION-NOTES 17 was fixed, `reviews.js` called its own `mount()`
@@ -1292,6 +1293,32 @@ function untracedCache() {
   ]);
   return c;
 }
+
+/* Round 6, item 11 (the audit's D11): THE LIST TODAY'S "Reviews to sort out (n)" OPENS. Reviews.nameQueue is the
+ * Names tab's own rows, Today counts with it and opens this screen on the Names tab (`params.tab`, taken once); a
+ * login that may not answer a name (the office) has no queue, and is offered no count. */
+test('R11 the names queue is the Names tab\'s rows, a count opens the Names tab, and the office has none', () => {
+  const { Reviews } = load();
+  Reviews.tab('reviews');
+  const m = S('crewmanager', { extra: { params: { tab: 'names' } } });
+  const v = Reviews.model(m);
+  assert.strictEqual(v.tab, 'names', 'opened from the count on a tab other than Names');
+  const q = Reviews.nameQueue(S('crewmanager'));
+  assert(q && q.length > 0, 'the fixture has no name to sort out, so this proves nothing');
+  assert.strictEqual(q.length, v.queueTotal, 'the queue Today counts is not the Names tab\'s: ' + q.length + ' and ' + v.queueTotal);
+  assert.strictEqual(Reviews.nameQueue(S('office')), null, 'the office was given a queue it may not answer');
+  Reviews.tab('reviews');
+});
+
+test('R11 MUTANT must fail: the tab a count names is not taken', () => {
+  const from = '      pick(String(m.params.tab));';
+  assert(JS.indexOf(from) >= 0, 'the mutation target is not in reviews.js');
+  const { Reviews } = load({ reviews: JS.replace(from, '') });
+  Reviews.tab('reviews');
+  const v = Reviews.model(S('crewmanager', { extra: { params: { tab: 'names' } } }));
+  assert.notStrictEqual(v.tab, 'names', 'the mutant took the tab: this check cannot fail');
+  Reviews.tab('reviews');
+});
 
 test('the dangling-separator detector catches one and passes a title that is fine', () => {
   assert.deepEqual(danglingLines('<p>1 star \u00b7  \u00b7 7 Nov</p>'), ['1 star \u00b7  \u00b7 7 Nov']);

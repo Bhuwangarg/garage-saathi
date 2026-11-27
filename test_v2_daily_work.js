@@ -322,6 +322,13 @@ test('G4 on the service sheet, an after photo taken while the sheet draws its ph
   await t.photo(l);
   assert.strictEqual(B._service().after, smallOf('data:image/png;base64,afterLost'), 'the after photo that came back to a button no longer on the page: ' + JSON.stringify(B._service().after));
 });
+
+/* ======================================================================== ROUND 6, ITEM 3: THE LABOUR HOURS AT CLOSE
+ * docs/v2/plan/round6-close-labour-hours.md: Close on a card done in the garage asks for the labour hours, as the old
+ * app's sheetCloseJob does: a stepper in half hours from the card's own hours, or 2, never below half an hour, and the
+ * hours written in the same save as the close. */
+
+const readyCard = (over) => card(Object.assign({ beforePhotos: ['a', 'b'], afterPhotos: ['c', 'd'] }, over || {}));
 function pressAct(act, attrs) {
   const b = el('button', Object.assign({ 'data-act': act }, attrs || {}));
   b.closest = (s) => (s === '[data-act]' ? b : null);
@@ -337,6 +344,81 @@ function hoursNode(l, value, cardId) {
   l.sel['[data-sheet="closehours"]'] = node;
   return { node, box, out, less };
 }
+async function closeOn(c, who) {
+  const l = load({ db: { jobcards: [c] }, me: me(who || 'u-sup'), route: { id: 'jobcard', params: { id: c.id } } });
+  l.win.S.cache = cacheOf([c]);
+  l.win.Jobcard.mount();
+  await l.fire('click', { target: pressAct('jobClose'), preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 5));
+  return l;
+}
+const hoursSheets = (l) => l.sheets.filter((x) => x.body && /data-sheet="closehours"/.test(x.body));
+
+test('H1 Close on a card done in the garage asks for the labour hours first: the card\'s own hours, or 2, and nothing is written yet', async () => {
+  for (const [hrs, want] of [[undefined, '2'], [0, '2'], [3, '3']]) {
+    const l = await closeOn(readyCard(hrs === undefined ? {} : { labourHours: hrs }));
+    const sh = hoursSheets(l);
+    assert.strictEqual(sh.length, 1, 'labourHours ' + hrs + ': Close did not ask for the hours: ' + JSON.stringify(l.sheets.map((x) => x.title)));
+    assert.strictEqual(sh[0].title, 'Close this card', 'the sheet is titled ' + JSON.stringify(sh[0].title));
+    assert(/Labour hours worked/.test(sh[0].body) && /Confirm the hours you worked, then close\./.test(sh[0].body), 'the old app\'s words are not on the sheet');
+    assert(new RegExp('data-field="labourHours" value="' + want + '"').test(sh[0].body) && new RegExp('>' + want + ' hours<').test(sh[0].body),
+      'labourHours ' + hrs + ': the stepper does not start at ' + want);
+    assert(/data-act="jobHoursLess"[^>]*aria-label="Half an hour less"|aria-label="Half an hour less"/.test(sh[0].body) && /aria-label="Half an hour more"/.test(sh[0].body),
+      'the stepper\'s buttons have no names');
+    assert.notStrictEqual(l.db.row('jobcards', 'j1').status, 'done', 'the card closed before the hours were asked');
+    assert.strictEqual(l.db.puts.length, 0, 'something was written before the hours were confirmed');
+  }
+});
+
+test('H2 the stepper moves half an hour a press and never goes below half an hour', async () => {
+  const l = await closeOn(readyCard({ labourHours: 3 }));
+  const h = hoursNode(l, '3');
+  await l.fire('click', { target: pressAct('jobHoursMore'), preventDefault() {} });
+  assert.strictEqual(h.box.value, '3.5', 'one press of plus from 3 gave ' + h.box.value);
+  assert.strictEqual(h.out.textContent, '3.5 hours', 'the figure reads ' + JSON.stringify(h.out.textContent));
+  h.box.value = '2';
+  for (let i = 0; i < 4; i++) await l.fire('click', { target: pressAct('jobHoursLess'), preventDefault() {} });
+  assert.strictEqual(h.box.value, '0.5', 'four presses of minus from 2 gave ' + h.box.value);
+  assert.strictEqual(h.less.getAttribute('aria-disabled'), 'true', 'minus is still offered at half an hour');
+  await l.fire('click', { target: pressAct('jobHoursMore'), preventDefault() {} });
+  assert.strictEqual(h.less.getAttribute('aria-disabled'), null, 'minus stays greyed above half an hour');
+});
+
+test('H3 the sheet\'s Close closes the card with the hours, in one save, and says so once', async () => {
+  const l = await closeOn(readyCard({ labourHours: 3 }));
+  hoursNode(l, '3.5');
+  await l.fire('click', { target: pressAct('jobCloseHours'), preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 5));
+  const row = l.db.row('jobcards', 'j1');
+  assert.strictEqual(row.status, 'done', 'the card did not close');
+  assert.strictEqual(row.labourHours, 3.5, 'the card closed with labourHours ' + row.labourHours);
+  const writes = l.db.puts.filter((x) => x.store === 'jobcards');
+  assert.strictEqual(writes.length, 1, 'the close took ' + writes.length + ' writes');
+  assert(writes[0].obj.status === 'done' && writes[0].obj.labourHours === 3.5, 'the hours were not in the save that closed the card');
+  assert.deepStrictEqual(l.toasts.map((x) => x.text), ['Card closed. Waiting for sign-off.'], 'the close said: ' + JSON.stringify(l.toasts));
+  assert(l.sheets.some((x) => x.closed), 'the sheet stayed open');
+});
+
+test('H4 an outside card is not asked: its labour is in its bill', async () => {
+  const l = await closeOn(readyCard({ externalVendor: 'Jain Motors', outsideJob: true, billPhotos: ['bill'] }));
+  assert.strictEqual(hoursSheets(l).length, 0, 'an outside card was asked for the labour hours');
+});
+
+test('H5 a press that would not close asks nothing: photos still needed, a card already closed, a mechanic', async () => {
+  const short = await (async () => {
+    const c = card({ beforePhotos: ['a'] });
+    const l = load({ db: { jobcards: [c] }, me: me('u-sup'), route: { id: 'jobcard', params: { id: 'j1' } } });
+    l.win.S.cache = cacheOf([c]); l.win.Jobcard.mount();
+    await l.fire('click', { target: pressAct('jobClose'), preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 5));
+    return l;
+  })();
+  assert.strictEqual(hoursSheets(short).length, 0, 'a card still needing photos asked for the hours');
+  for (const [c, who, what] of [[readyCard({ status: 'done' }), 'u-sup', 'a closed card'], [readyCard(), 'u-m1', 'a mechanic']]) {
+    const l = await closeOn(c, who);
+    assert.strictEqual(hoursSheets(l).length, 0, what + ' was asked for the hours');
+  }
+});
 
 /* ======================================================================== 2. MORE THAN ONE MECHANIC */
 
@@ -1709,6 +1791,45 @@ test('P7 a photo goes onto the card in one step with the read, and who may add i
   assert.strictEqual(gets, 0, 'addPhoto read the card apart from its write');
 });
 
+/* =====================================================================================================
+ * Round 6, items 1, 2 and 10 (the audit's E1, E14, E13), on cards written as the old app writes them.
+ * ===================================================================================================== */
+test('R6a a card\'s stage is read from what the old app wrote, and a closed card offers the mechanic no start (round 6, item 1)', () => {
+  const l = load({ db: { jobcards: [] }, me: me('u-sup') });
+  const J = l.win.Jobcard;
+  const st = (o) => J.stage(card(o)).key;
+  assert.deepStrictEqual([st({ status: 'verified' }), st({ status: 'done' }), st({ status: 'in-progress' }), st({ status: 'open' })],
+    ['verified', 'done', 'working', 'notStarted'], 'the stages, with no start time on any of them');
+  assert.strictEqual(J.stage(card({ status: 'verified', closedAt: NOW - 1000 })).closed, true, 'a signed-off card has a running clock');
+  assert.strictEqual(J.nextStep(card({ status: 'verified' }), me('u-m1')).kind, 'none', 'a signed-off card offered the mechanic "I have started"');
+});
+
+test('R6b old photos, plain addresses as the old app keeps them, are pictures and count at Close (round 6, item 2)', () => {
+  const l = load({ db: { jobcards: [] }, me: me('u-sup') });
+  const c = card({ beforePhotos: ['/uploads/a.png', '/uploads/b.png'], afterPhotos: ['/uploads/c.png', '/uploads/d.png'] });
+  assert.strictEqual(l.win.Jobcard.gateReady(c, []), true, 'a card with two old before and two old after photos still asks for photos');
+  const html = l.win.photoGrid(['/uploads/a.png'], {});
+  assert(/<img[^>]*src="\/uploads\/a\.png"/.test(html), 'an old photo is not drawn as a picture: ' + html.slice(0, 200));
+});
+
+test('R6c deleting a card puts its issued parts back through the ledger, and the report it answered is waiting again (round 6, item 10)', async () => {
+  const c = card({ status: 'in-progress', reportIds: ['dr1'] });
+  const l = load({ db: { jobcards: [c], parts: [{ id: 'p1', name: 'Pad', qty: 4, unitCost: 450 }],
+                         ledger: [{ id: 'l1', partId: 'p1', type: 'out', qty: 2, jobId: 'j1', unitCost: 450 }],
+                         driverreports: [{ id: 'dr1', jobId: 'j1', status: 'open' }], breakdowns: [], buses: [] },
+                   me: me('u-own'), route: { id: 'jobcard', params: { id: 'j1' } } });
+  l.win.Jobcard.mount();
+  const btn = el('button', { 'data-act': 'jobDeleteGo' });
+  btn.closest = (q) => (q === '[data-act]' ? btn : null);
+  await l.fire('click', { target: btn, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(l.db.row('parts', 'p1').qty, 6, 'the two parts issued did not go back on the shelf');
+  const back = (await l.db.all('ledger')).filter((x) => x.type === 'in' && x.partId === 'p1');
+  assert(back.length === 1 && back[0].qty === 2 && /deleted job card/.test(back[0].reason), 'no ledger row says why: ' + JSON.stringify(back));
+  assert.strictEqual(l.db.row('driverreports', 'dr1').jobId, null, 'the report the card answered is not waiting again');
+  assert.strictEqual(l.db.row('jobcards', 'j1')._deleted, true, 'the card was not deleted');
+});
+
 const MUTANTS = [
   // Round 3, returned twice (RETURN-ORDER-2.md point 1, small things 1 and 2, break 02).
   ['sync.js', 'a push carries a photo\'s bytes in a joined list again', '      rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)', '', /^T[123]/],
@@ -1816,10 +1937,23 @@ const MUTANTS = [
   ['db.js', 'the base is not read with the fields', '      if (bases) bases[id] = snap.base;\n', '', /^K16 /],
   ['sync.js', 'a pull that reads the page at once loses this phone\'s marks', "      d.winners = d.winners.map((r) => withMarks(r, locals[r.store + '|' + r.id]));", '      d.winners = d.winners.map((r) => r);', /^K16 /],
   ['sync.js', 'a pull redone one record at a time loses this phone\'s marks (the audit\'s d06)', '      d.winners[0] = withMarks(d.winners[0], local);', '      d.winners[0] = d.winners[0];', /^K18 /],
+  ['jobcard.js', 'a signed-off card with no start reads as not started', "    if (c.status === 'verified') return { key: 'verified', closed: true, at: num(c.verifiedAt) || num(c.closedAt) || num(c.completeAt) };\n", '', /^R6a/],
+  ['jobcard.js', 'a closed card offers the mechanic "I have started" again', "      if (isClosed(card)) return { kind: 'none' };\n", '', /^R6a/],
+  ['ui/photos.js', 'an old photo, a plain address, is not a picture', "    if (typeof p === 'string') p = { url: p, local: /^data:/i.test(p) };\n", '', /^R6b/],
+  ['jobcard.js', 'a delete leaves the parts on the ledger', "          np.qty = (Number(p.qty) || 0) + q;", "          np.qty = Number(p.qty) || 0;", /^R6c/],
   ['sync.js', 'a picture this page has sent is uploaded again', '      let url = hostedFor().get(dataUrl) || await uploadPhoto(dataUrl);', '      let url = await uploadPhoto(dataUrl);', /^K10/],
   ['jobcard.js', 'every photo held as bytes says "Sending" again', "      var mine = /^data:/i.test(u) && own(u);", "      var mine = /^data:/i.test(u);", /^K11/],
   ['jobcard.js', 'a refused photo counts at Close', "      if (S && typeof S.photoRefused === 'function' && S.photoRefused(k)) continue;\n", '', /^K12/],
   ['buses.js', 'the service card\'s photos are not marked as this phone\'s', "    eachPhoto(function (list, u) { if (S2 && typeof S2.markTaken === 'function') S2.markTaken(card, list, u); });\n", '', /^S1/],
+  // Round 6, item 3: the labour hours at close.
+  ['jobcard.js', 'the close does not write the hours it asked for', '    if (isFinite(hrs) && hrs >= HOURS_MIN) c.labourHours = hrs;\n', '', /^H3/],
+  ['jobcard.js', 'the stepper goes below half an hour', '    n = Math.max(HOURS_MIN, Math.round((n + d) * 2) / 2);', '    n = Math.round((n + d) * 2) / 2;', /^H2/],
+  ['jobcard.js', 'an outside card is asked for the hours', '    if (cur && !isOut(cur) && !isClosed(cur) && mayClose(me.role) && gateReady(cur, await storedPasses())) {',
+    '    if (cur && !isClosed(cur) && mayClose(me.role) && gateReady(cur, await storedPasses())) {', /^H4/],
+  ['jobcard.js', 'the hours are asked before the photos are there', '    if (cur && !isOut(cur) && !isClosed(cur) && mayClose(me.role) && gateReady(cur, await storedPasses())) {',
+    '    if (cur && !isOut(cur) && !isClosed(cur) && mayClose(me.role)) {', /^H5/],
+  ['jobcard.js', 'the stepper starts at 2 whatever the card holds', 'function hoursOf(c) { var h = Number(c && c.labourHours); return isFinite(h) && h > 0 ? h : HOURS_START; }',
+    'function hoursOf(c) { return HOURS_START; }', /^H1/],
 ];
 
 async function runQueue(filter) {

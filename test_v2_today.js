@@ -868,6 +868,105 @@ test('…and a total that is not complete shows what could be read, says "Not co
   assert(/Fuel &amp; AdBlue: 1 record with no amount not counted/.test(note[1]), 'the tile does not name what it left out: ' + note[1]);
 });
 
+test('the owner\'s tile prices labour at the garage\'s own rate, found where the old app keeps it (meta, key "garage"), the one way Money and Buses find it too (round 6, item 3)', () => {
+  const l = load({ role: 'owner' });
+  // Two hours on a card closed in the window, and the garage's rate of ₹300 an hour where the old app keeps it
+  // (app.js:1259 and :7074). Today read only `cache.garage`, which nothing fills: Labour was unknown and the tile a dash.
+  const cache = money30({
+    jobcards: [{ id: 'j1', busId: 'b1', problem: 'brake light', status: 'done', enterAt: NOW - 6 * HOUR, labourHours: 2 }],
+    meta: [{ key: 'garage', name: 'Test garage', labourRate: 300 }] });
+  const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(
+    l.Today.render(frame('owner', { cache: cache })))[1];
+  assert(tile.indexOf(l.win.fmt.rupees(5600)) > 0, 'the tile does not price two hours at the garage\'s ₹300 (₹5,000 fuel + ₹600): ' + tile);
+  assert.strictEqual(l.win.Cost.garageOf(cache).labourRate, 300, 'the one lookup does not find the garage\'s settings in meta');
+});
+
+// Round 6, item 3: ₹5,000 in the last 30 days and ₹3,000 before it, with a fill whose money is missing in each.
+const twoWindowsShort = () => money30({
+  fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 5000 }, { id: 'f2', busId: 'b1', at: NOW - 40 * DAY, cost: 3000 },
+         { id: 'f3', busId: 'b2', at: NOW - 2 * DAY, cost: null }] });
+
+test('two windows that are not complete get no trend chip: what each left out is not the same (round 6, item 3)', () => {
+  const l = load({ role: 'owner' });
+  const html = l.Today.render(frame('owner', { cache: twoWindowsShort() }));
+  const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(html)[1];
+  assert(tile.indexOf(l.win.fmt.rupees(5000)) > 0, 'the 30 days\' figure is not on the tile: ' + tile);
+  assert(tile.indexOf('schip') < 0, 'a trend chip compares two totals that are not complete: ' + tile);
+});
+
+/* =====================================================================================================
+ * Round 6, item 11 (the audit's D11): A COUNT AND THE LIST IT OPENS COME FROM ONE FUNCTION. Every "See all (n)" opens
+ * its screen ON THE LIST IT COUNTED (its params), and n is that list's length from the screen's OWN function on the
+ * same records: Jobs.listCards, Store.requestList and Store.low, Duty.tonight, People.notesWaiting, Gate.outstanding.
+ * ===================================================================================================== */
+function seeAlls(html) {
+  const out = [], re = /<a class="btn btn-quiet today-all" href="#" data-act="open" data-screen="([^"]+)"(?: data-params="([^"]*)")?>See all \(([0-9,]+)\)<\/a>/g;
+  let m;
+  while ((m = re.exec(html)) !== null) out.push({ screen: m[1], params: (m[2] || '').replace(/&amp;/g, '&'), n: Number(m[3].replace(/,/g, '')) });
+  return out;
+}
+const R11_CARDS = [
+  { id: 'a1', busId: 'b1', problem: 'one', status: 'open', enterAt: NOW - HOUR, assignees: [{ userId: 'u-me' }],
+    partRequests: [{ id: 'q1', partId: 'p1', partName: 'Filter', qty: 1, status: 'requested', by: 'u-m1', at: NOW - HOUR }] },
+  { id: 'a2', busId: 'b2', problem: 'two', status: 'in-progress', enterAt: NOW - 2 * HOUR, assignees: [{ userId: 'u-me' }],
+    partRequests: [{ id: 'q2', partId: 'p2', partName: 'Pad', qty: 2, status: 'requested', by: 'u-m1', at: NOW - 2 * HOUR }] },
+  { id: 'a3', busId: 'b3', problem: 'away', status: 'open', enterAt: NOW - 3 * HOUR, outside: true, assignees: [{ userId: 'u-me' }] },
+  { id: 'w1', busId: 'b1', problem: 'w1', status: 'done', closedBy: 'u-me', closedAt: NOW - HOUR },
+  { id: 'w2', busId: 'b2', problem: 'w2', status: 'done', closedBy: 'u-me', closedAt: NOW - 2 * HOUR },
+  { id: 'w3', busId: 'b3', problem: 'w3', status: 'done', closedBy: 'u-other', closedAt: NOW - 2 * HOUR },
+];
+
+test('R11a every "See all (n)" opens its screen on the list it counted, and n is that list\'s length from the screen\'s own function', () => {
+  const l = load({ role: 'supervisor' });
+  const W = l.win;
+  const cards = JSON.parse(JSON.stringify(R11_CARDS));
+  const jobsOf = (role, key) => W.Jobs.listCards(key, { user: { id: 'u-me', role: role }, cache: { jobcards: cards } }).length;
+
+  const sup = seeAlls(l.Today.render(frame('supervisor', { cache: { jobcards: cards } })));
+  const standing = sup.filter((x) => x.screen === 'jobs' && x.params === 'list=open')[0];
+  const waiting = sup.filter((x) => x.screen === 'jobs' && x.params === 'list=waiting')[0];
+  assert(standing && standing.n === jobsOf('supervisor', 'open') && standing.n === 2, 'standing: ' + JSON.stringify(sup));
+  assert(waiting && waiting.n === jobsOf('supervisor', 'waiting') && waiting.n === 2, 'waiting for someone else: ' + JSON.stringify(sup));
+
+  const mech = seeAlls(load({ role: 'mechanic' }).Today.render(frame('mechanic', { cache: { jobcards: cards } })));
+  const mine = mech.filter((x) => x.screen === 'jobs' && x.params === 'list=open')[0];
+  assert(mine && mine.n === jobsOf('mechanic', 'open') && mine.n === 2, 'the mechanic\'s jobs, his Open tab: ' + JSON.stringify(mech));
+
+  const parts = [{ id: 'p1', name: 'Filter', qty: 1, reorderLevel: 4 }, { id: 'p2', name: 'Pad', qty: 0, reorderLevel: 2 },
+                 { id: 'p3', name: 'Gone', qty: 0, reorderLevel: 2, _deleted: true }];
+  const st = seeAlls(load({ role: 'store' }).Today.render(frame('store', { cache: { jobcards: cards, parts: parts, ledger: [] } })));
+  const asked = st.filter((x) => x.screen === 'store' && x.params === 'tab=requests')[0];
+  const low = st.filter((x) => x.screen === 'store' && x.params === 'tab=catalogue&filter=low')[0];
+  const wparts = st.filter((x) => x.screen === 'jobs' && x.params === 'list=parts')[0];
+  const reqN = W.Store.requestList({ jobcards: cards, parts: parts, ledger: [], buses: [], users: [] }).length;
+  assert(asked && asked.n === reqN && reqN === 2, 'parts asked for, the Requests tab: ' + JSON.stringify(st));
+  assert(low && low.n === W.Store.low(parts).length && low.n === 2, 'order these soon, the Low filter (a deleted part is no part): ' + JSON.stringify(st));
+  assert(wparts && wparts.n === jobsOf('store', 'parts') && wparts.n === 2, 'jobs waiting for parts: ' + JSON.stringify(st));
+});
+
+test('R11b the crew manager\'s two lists are the Duty board\'s and People\'s own', () => {
+  const l = load({ role: 'crewmanager' });
+  const W = l.win;
+  const night = { id: NIGHT, date: NIGHT_DAY, buses: { b1: { running: true }, b2: { running: true }, b3: { running: true } } };
+  const drivers = [{ id: 'd1', name: 'Mohan', busId: 'b1', crewRole: 'driver', driverSlot: 1, status: 'active' },
+                   { id: 'd2', name: 'Kiran', busId: 'b1', crewRole: 'conductor', status: 'active' },
+                   { id: 'd4', name: 'Ravi', status: 'active' }, { id: 'd5', name: 'Sita', status: 'active' }];
+  const coachai = [{ id: 'n1', crewId: 'd4', status: 'draft', week: WEEK, at: NOW - DAY, en: { good: 'a', fix: 'b', tip: 'c' } },
+                   { id: 'n2', crewId: 'd5', status: 'draft', week: WEEK, at: NOW - DAY, en: { good: 'a', fix: 'b', tip: 'c' } },
+                   { id: 'n3', crewId: 'd5', status: 'draft', week: '2026-W01', at: NOW - 9 * DAY, en: { good: 'a', fix: 'b', tip: 'c' } }];
+  const cache = { nightlist: [night], drivers: drivers, coachai: coachai };
+  const cm = seeAlls(l.Today.render(frame('crewmanager', { cache: cache })));
+  const need = cm.filter((x) => x.screen === 'duty' && x.params === 'list=need')[0];
+  const notes = cm.filter((x) => x.screen === 'people' && x.params === 'list=notes')[0];
+  const t = W.Duty.tonight(cache, NOW);
+  assert(need && t.picked && need.n === t.need.length && need.n === 2, 'tonight\'s buses with an empty seat: ' + JSON.stringify(cm));
+  const people = W.People.notesWaiting({ cache: cache });
+  assert(notes && notes.n === people.length && notes.n === 2, 'coaching notes to approve, one per person: ' + JSON.stringify(cm));
+  // The office holds crewNote and may not decide a note: it is not offered a count it could open nothing of.
+  const office = load({ role: 'office' }).Today.render(frame('office', { cache: cache }));
+  assert(!/Coaching notes to approve/.test(office), 'the office was offered the coaching count');
+});
+
 /* §2.7 rule 4: each store is read once per CONTENT SIGNATURE, and a redraw with
  * no new records re-reads nothing. The falsifiable form the spec asks for is a
  * counter on the read and an assertion that a redraw did not move it — here the
@@ -1298,6 +1397,48 @@ mutant('an absent store turned into an empty one on the way into the cost basis'
   "        per[COST_STORES[k]] = m === null ? [] : (m[bus.id] || []);"), (l) => {
   const html = l.Today.render(frame('owner', { cache: money30({ fuel: undefined }) }));
   assert(/Fuel &amp; AdBlue: not read on this device yet/.test(html), 'an unread store costed as zero');
+});
+
+mutant('Today finds the garage\'s settings its own way again (round 6, item 3)', swap(
+  "      garage: garageFrom(c),\n",
+  "      garage: c.garage || null,\n"), (l) => {
+  const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(
+    l.Today.render(frame('owner', { cache: money30({
+      jobcards: [{ id: 'j1', busId: 'b1', problem: 'brake light', status: 'done', enterAt: NOW - 6 * HOUR, labourHours: 2 }],
+      meta: [{ key: 'garage', name: 'Test garage', labourRate: 300 }] }) })))[1];
+  assert(tile.indexOf(l.win.fmt.rupees(5600)) > 0, 'the labour at the garage\'s rate is not on the tile');
+});
+
+mutant('the tile shows what could be read and drops what it left out (round 6, item 3)', swap(
+  "        + '</div>' + (t.loading ? '' : noteHtml(t.note)) + '</div></div>';",
+  "        + '</div>' + '' + '</div></div>';"), (l) => {
+  const html = l.Today.render(frame('owner', { cache: money30({
+    fuel: [{ id: 'f1', busId: 'b1', at: NOW - 2 * DAY, cost: 5000 }, { id: 'f3', busId: 'b2', at: NOW - 2 * DAY, cost: null }] }) }));
+  assert(/Not complete/.test(html) && /1 record with no amount not counted/.test(html), 'a total not complete was presented as complete');
+});
+
+mutant('the trend chip compares two windows that are not complete (round 6, item 3)', swap(
+  "      var both = !!(c30 && c60 && c30.complete && c60.complete);",
+  "      var both = !!(c30 && c60);"), (l) => {
+  const tile = /Repair cost, 30 days<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(
+    l.Today.render(frame('owner', { cache: twoWindowsShort() })))[1];
+  assert(tile.indexOf('schip') < 0, 'a chip against totals that are not complete');
+});
+
+mutant('"See all" forgets the list it counted, so its screen opens on the tab used last (round 6, item 11)', swap(
+  "        + paramAttr(b.seeAll.params) + '>' + esc(say('seeAll').replace('{0}', group(b.seeAll.n))) + '</a>';",
+  "        + '>' + esc(say('seeAll').replace('{0}', group(b.seeAll.n))) + '</a>';"), (l) => {
+  const sup = seeAlls(l.Today.render(frame('supervisor', { cache: { jobcards: JSON.parse(JSON.stringify(R11_CARDS)) } })));
+  assert(sup.some((x) => x.params === 'list=open'), 'no See all carried its list');
+});
+
+mutant('the standing count is counted here again, its own way (round 6, item 11)', swap(
+  "    var open = jobList(q, 'open');",
+  "    var open = (q.rows.jobcards || []).filter(function (c) { return c && c.status !== 'done' && c.status !== 'verified'; });"), (l) => {
+  const cards = JSON.parse(JSON.stringify(R11_CARDS));
+  const sup = seeAlls(l.Today.render(frame('supervisor', { cache: { jobcards: cards } })));
+  const standing = sup.filter((x) => x.params === 'list=open')[0];
+  assert(standing && standing.n === 2, 'the standing count is not the Open list: ' + JSON.stringify(standing));
 });
 
 mutant('a figure tile made pressable', swap(

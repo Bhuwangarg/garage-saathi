@@ -1330,6 +1330,115 @@ test('the screen never asks anybody to adjudicate a clock', () => {
 });
 
 /* =====================================================================================================
+ * Round 6, item 11 (the audit's D11): OPENED FROM A COUNT. Today's "Parts asked for (n)" opens the Requests tab and
+ * "Order these soon (n)" the Catalogue on its Low filter: the tab and the filter come from the route, once, and the
+ * search a person left is cleared, as it is not what the count counted. Today counts with Store.requestList and
+ * Store.low, and a deleted part is no part.
+ * ===================================================================================================== */
+test('R11 opened from "Parts asked for", the Requests tab; from "Order these soon", the Catalogue on Low; the search cleared once', () => {
+  const l = asRole('u-store');
+  l.win.Store.search('fuel');
+  l.win.Store.tab('store', 'bills');                 // the tab used last
+  const p1 = { tab: 'requests' };
+  const v1 = l.win.Store.model(model(l, { params: p1 }));
+  assert.strictEqual(v1.tab, 'requests', 'opened on the tab used last, not Requests');
+  assert.strictEqual(v1.search, '', 'the search a person left was not cleared');
+  l.win.Store.search('x');
+  assert.strictEqual(l.win.Store.model(model(l, { params: p1 })).search, 'x', 'the same arrival cleared the search again');
+  const v2 = l.win.Store.model(model(l, { params: { tab: 'catalogue', filter: 'low' } }));
+  assert.strictEqual(v2.tab, 'catalogue');
+  assert.strictEqual(v2.catFilter, 'low', 'not opened on the Low filter');
+});
+
+test('R11 the low parts are one rule, and a deleted part is no part', () => {
+  const S = asRole('u-store').win.Store;
+  const parts = [{ id: 'a', qty: 1, reorderLevel: 4 }, { id: 'b', qty: 0, reorderLevel: 2, _deleted: true }, { id: 'c', qty: 9, reorderLevel: 4 }];
+  assert.deepEqual(S.low(parts).map((p) => p.id), ['a'], 'a deleted part was counted as low stock');
+});
+
+test('R11 MUTANT must fail: the tab a count names is not taken', () => {
+  const src = read(V2('screens', 'store.js'));
+  const from = "    if (p.tab != null) setTab(role, String(p.tab));";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in store.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'v2store-'));
+  const f = path.join(dir, 'store.js');
+  fs.writeFileSync(f, src.replace(from, ''));
+  try {
+    const l = load({ me: USERS[0], screen: f });
+    l.win.S.user = USERS[0]; l.win.S.cache = cacheOf(); l.me = USERS[0];
+    l.win.Store.tab('store', 'bills');
+    assert.notStrictEqual(l.win.Store.model(model(l, { params: { tab: 'requests' } })).tab, 'requests', 'the mutant took the tab: this check cannot fail');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('R11 MUTANT must fail: a deleted part counts as low stock again', () => {
+  const src = read(V2('screens', 'store.js'));
+  const from = "if (list[i] && !list[i]._deleted && isLow(list[i])) out.push(list[i]);";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in store.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'v2store-'));
+  const f = path.join(dir, 'store.js');
+  fs.writeFileSync(f, src.replace(from, "if (isLow(list[i])) out.push(list[i]);"));
+  try {
+    const l = load({ me: USERS[0], screen: f });
+    assert.strictEqual(l.win.Store.low([{ id: 'b', qty: 0, reorderLevel: 2, _deleted: true }]).length, 1, 'the mutant left the deleted part out: this check cannot fail');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+/* Round 6, item 7 (REPORT.md E6). The old app's `items` text was stored and never drawn, and every bill was headed
+ * "No bill number". A bill says who it is from, what was bought and the amount, as the old app's list does
+ * (app.js:6794, :7402); the bill number is a detail of the bill. */
+const BILLS_R7 = [
+  { id: 'pur-9', supplier: 'SHREE AUTO', vendorId: 'vend-1029', billNo: '', amount: 4720,
+    items: 'Brake liner x4, clutch plate', lines: [], paymentStatus: 'pending', at: NOW - 2 * DAY },
+  { id: 'pur-8', supplier: '', vendorId: '', billNo: 'X-7', amount: 1200,
+    items: '   ', lines: [], paymentStatus: 'paid', paidAt: NOW - DAY, at: NOW - 4 * DAY }
+];
+const billRow = (html, id) => {
+  const a = html.indexOf('data-bill="' + id + '"');
+  return a < 0 ? '' : html.slice(a, html.indexOf('</button>', a));
+};
+function ruleR7(l) {
+  l.win.Store.tab('store', 'bills');
+  const html = l.win.Store.render(model(l, { cache: { purchases: BILLS_R7 } }));
+  const row = billRow(html, 'pur-9');
+  assert(/<div class="t">SHREE AUTO<\/div>/.test(row), 'the bill is not headed by its supplier: ' + row);
+  assert(/Brake liner x4, clutch plate/.test(row), 'the row does not say what was bought: ' + row);
+  assert(/4,720/.test(row), 'the row does not carry the amount: ' + row);
+  assert(!/No bill number/.test(html), 'a row is headed "No bill number"');
+  assert(/Supplier not recorded/.test(billRow(html, 'pur-8')), 'a bill with no supplier does not say so');
+  const sheet = l.win.Store.billSheet(model(l), 'pur-9');
+  assert(/What was bought/.test(sheet) && /Brake liner x4, clutch plate/.test(sheet), 'the bill does not say what was bought');
+  assert(/No bill number/.test(sheet), 'the bill with no number does not say so on the bill');
+  assert(!/What was bought/.test(l.win.Store.billSheet(model(l), 'pur-8')), 'a blank items text drew an empty "What was bought"');
+}
+test('R7 a bill row says the supplier, what was bought and the amount; "No bill number" only on the bill', () => {
+  ruleR7(asRole('u-store'));
+});
+function mustRedStore(name, from, to, rule) {
+  test(name, () => {
+    const src = read(V2('screens', 'store.js'));
+    assert(src.indexOf(from) >= 0, 'the mutation target is not in store.js');
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'v2store-'));
+    const f = path.join(dir, 'store.js');
+    fs.writeFileSync(f, src.replace(from, to));
+    let red = false;
+    try {
+      const l = load({ me: USERS[0], screen: f });
+      l.win.S.user = USERS[0]; l.win.S.cache = cacheOf(); l.me = USERS[0];
+      try { rule(l); } catch (e) { red = true; }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    assert(red, 'the check stayed green with the mutation applied: it cannot fail');
+  });
+}
+mustRedStore('R7 MUTANT must fail: the row drops what was bought',
+  "var sub = [items, b.billNo ? String(b.billNo) : '', dateName(b.at)]", "var sub = [b.billNo ? String(b.billNo) : '', dateName(b.at)]", ruleR7);
+mustRedStore('R7 MUTANT must fail: every row headed "No bill number" again',
+  "+ '<div class=\"txt\"><div class=\"t\">' + esc(String(b.supplier || '') || say('stNoSupplier')) + '</div>'",
+  "+ '<div class=\"txt\"><div class=\"t\">' + esc(String(b.supplier || '') + ' · ' + (b.billNo ? String(b.billNo) : say('stNoBillNo'))) + '</div>'", ruleR7);
+mustRedStore('R7 MUTANT must fail: the bill itself does not say what was bought',
+  "+ (String(b.items || '').replace(/^\\s+|\\s+$/g, '') ? drow('stItemsL', String(b.items)) : '')", "+ ''", ruleR7);
+
+/* =====================================================================================================
  * 12. MUTANTS THAT MUST FAIL — each is a check above, proved able to go red
  * ===================================================================================================== */
 

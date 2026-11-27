@@ -163,7 +163,8 @@ function load(o) {
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
   sandbox.__quiet = true;
-  for (const f of SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
+  // o.odo: a changed copy of v2/odo.js, the seam section 15's breaks of the usual figure need.
+  for (const f of SRC) vm.runInContext(f === 'odo.js' && o.odo != null ? o.odo : read(V2(f)), ctx, { filename: V2(f) });
   sandbox.__quiet = false;
   const realGo = sandbox.Router.go;
   sandbox.Router.go = function (id, params) { gone.push({ id: id, params: params }); return true; };
@@ -1535,6 +1536,143 @@ mustRedAsync('14.4 MUTANT: every piece in order of its last change (no day) turn
   'return e && isNum(e.at) && isNum(now) && now - e.at <= RECENT_MS ? e.at : null;', 'return e && isNum(e.at) ? e.at : null;', rule141);
 mustRedAsync('14.5 MUTANT: a blank reading fitted at 0 again turns 14.2 red',
   'var n = bus ? Number(bus.odometer) : 0;', 'var n = 0;', rule142, { db: { buses: fleet().buses, components: [component('c3', { state: 'removed' })] } });
+
+/* ===================================================================================================
+ * 15. THE FUEL FORM SAYS WHAT THE OLD ONE SAID (round 6, item 6; REPORT.md E5)
+ *
+ * Once the bus is chosen the old form showed the last fill, the run since it, this tank's km per litre and the
+ * bus's usual km per litre (fuelOdoPanel, app.js:8238-8262; the owner asked for it on 13 Oct). The usual is the old
+ * app's busMileage().avgKmpl (app.js:8148-8189). The old app is still live and still writing, so its rule is the
+ * requirement: 15.1 runs the old function itself, cut from app.js, beside Odo.usual. The form and the Mileage tab
+ * both ask Odo.usual, so for one bus they say one figure (15.3).
+ * =================================================================================================== */
+
+/* A seeded generator (mulberry32) that spreads over every value. The textbook LCG in plain JS numbers does not: its
+ * product passes 2^53, the low bits are lost, and `seed % 4` came out 0 in 19,915 of 20,000 draws. */
+function randomOf(seed) {
+  let a = seed | 0;
+  return function (n) {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+  };
+}
+const APP_JS = read(path.join(ROOT, 'app.js'));
+const OLD_MILEAGE = (function () {
+  const a = APP_JS.indexOf('function busMileage(busId) {');
+  const end = APP_JS.indexOf('\n}\n', a);
+  assert(a > 0 && end > a, 'the old app\'s busMileage is not where this check expects it in app.js');
+  return APP_JS.slice(a, end + 2);
+})();
+// The old app's usual for these fills: its own code, handed its own order (fuelEntries, app.js:8146-8147).
+function oldUsual(fills) {
+  const box = { fuelEntries: () => fills.slice().sort((x, y) => (x.at || 0) - (y.at || 0)), result: null };
+  vm.runInNewContext(OLD_MILEAGE + '\nresult = busMileage("b").avgKmpl;', box);
+  return box.result;
+}
+const ODO_JS = read(V2('odo.js'));
+function odoMutant(from, to) {
+  if (ODO_JS.indexOf(from) < 0) throw new Error('the mutant\'s target is no longer in odo.js: ' + from);
+  return ODO_JS.replace(from, to);
+}
+
+function rule151(l) {
+  const O = l.win.Odo;
+  let inBand = 0, outBand = 0;
+  const rnd = randomOf(11);
+  for (let k = 0; k < 500; k++) {
+    const n = 2 + rnd(9), fills = [];
+    let km = 30000 + rnd(5000), at = T - 60 * DAY;
+    for (let i = 0; i < n; i++) {
+      km += [0, 0, 150, 300, 420, 600][rnd(6)];          // a reading that did not move, or a run
+      at += DAY + rnd(DAY);
+      fills.push({ id: 'h' + k + '-' + i, busId: 'b', odometer: km, litres: [0, 20, 60, 100, 140][rnd(5)],
+                   full: [true, true, false, undefined][rnd(4)], at: at, cost: 9000 });
+    }
+    const want = oldUsual(fills), got = O.usual(fills);
+    if (want !== null && want >= O.BAND.min && want <= O.BAND.max) {
+      inBand++;
+      assert(got && Math.abs(got.kmpl - want) < 1e-9,
+        'history ' + k + ': the old app says ' + want + ' km/l and the new ' + JSON.stringify(got) + '\n' + JSON.stringify(fills));
+    } else {
+      outBand++;
+      assert.strictEqual(got, null, 'history ' + k + ': no figure in the band (old ' + want + ') drew one: ' + JSON.stringify(got));
+    }
+  }
+  assert(inBand > 100 && outBand > 20, 'the histories do not test both sides (' + inBand + ' in the band, ' + outBand + ' not)');
+}
+test('15.1 the bus\'s usual km/l is the old app\'s own busMileage figure, on five hundred random fill histories', () => {
+  rule151(load());
+});
+
+const PANEL = { km: 40400, at: T - DAY, litres: 100, pump: 'Jio-bp Ajmer Road', usual: 3.96 };
+function rule152(l) {
+  const typed = strip(l.Fuel.panelHtml(PANEL, 40800, 80));
+  assert(/Last fill/.test(typed) && /40,400 km/.test(typed) && /Jio-bp Ajmer Road/.test(typed), 'the last fill is not named: ' + typed);
+  assert(/Run since that fill 400 km/.test(typed), 'the run since the last fill is not 400 km: ' + typed);
+  assert(/This tank 5\.0 km\/l/.test(typed), 'this tank is not the 400 km over the 80 L typed: ' + typed);
+  assert(/usual 4\.0 km\/l/.test(typed), 'the bus\'s usual is not shown: ' + typed);
+  assert(/Run since that fill type the reading above/.test(strip(l.Fuel.panelHtml(PANEL, null, null))), 'nothing typed: the panel does not ask for the reading');
+  assert(/This tank type the litres above/.test(strip(l.Fuel.panelHtml(PANEL, 40800, null))), 'a reading and no litres: the panel does not ask for the litres');
+  const back = strip(l.Fuel.panelHtml(PANEL, 40100, 80));
+  assert(/Lower than the last fill\. Check the reading\./.test(back), 'a reading below the last fill is not refused: ' + back);
+  assert(!/This tank [0-9]/.test(back), 'a reading below the last fill was given a km/l: ' + back);
+  assert(/First fill for this bus/.test(strip(l.Fuel.panelHtml({ km: null }, 40800, 80))), 'a bus with no fill with a reading is not told it is the first');
+}
+test('15.2 the panel under the odometer says the last fill, the run since it, this tank\'s km/l and the bus\'s usual', () => {
+  rule152(load());
+});
+
+// One bus, four fills: the last tank (40,400 to 41,000 over 30 + 70 L) is 6.0 km/l; the usual over all of it, 5.0.
+const USUAL_FILLS = [
+  fill('b1', { odometer: 40000, at: T - 20 * DAY, litres: 100, full: true }),
+  fill('b1', { odometer: 40400, at: T - 15 * DAY, litres: 100, full: true }),
+  fill('b1', { odometer: 40500, at: T - 10 * DAY, litres: 30, full: false }),
+  fill('b1', { odometer: 41000, at: T - 5 * DAY, litres: 70, full: true }),
+];
+function rule153(l) {
+  const buses = [bus(1, { odometer: 41000 })];
+  const sheet = l.Fuel.fillSheet({ kind: 'fuel', buses: buses, fills: USUAL_FILLS, meId: 'u-crew' });
+  const radio = /<input[^>]*class="ft-bus-r"[^>]*value="b1"[^>]*>/.exec(sheet);
+  assert(radio, 'the form has no row for the bus');
+  const us = /data-usual="([^"]*)"/.exec(radio[0]), fk = /data-fill-km="([^"]*)"/.exec(radio[0]);
+  assert(fk && fk[1] === '41000', 'the form does not carry the bus\'s last fill reading: ' + radio[0]);
+  assert(us, 'the form does not carry the bus\'s usual km/l: ' + radio[0]);
+  assert.strictEqual(Number(us[1]), oldUsual(USUAL_FILLS), 'the form\'s usual is not the old app\'s');
+  const formSays = strip(l.Fuel.panelHtml({ km: 41000, at: T - 5 * DAY, litres: 70, pump: '', usual: Number(us[1]) }, 41300, 60));
+  const row = rowOf(mileage(l, { cache: cacheOf({ buses: buses, fuel: USUAL_FILLS }) }), REG(1));
+  assert(row, 'the Mileage tab has no row for the bus');
+  const tabSays = /usual ([0-9.]+) km\/l/.exec(strip(row)), formUsual = /usual ([0-9.]+) km\/l/.exec(formSays);
+  assert(tabSays && formUsual, 'the usual is missing from ' + (tabSays ? 'the form' : 'the Mileage tab'));
+  assert.strictEqual(formUsual[1], tabSays[1], 'the form says ' + formUsual[1] + ' and the Mileage tab ' + tabSays[1] + ' for one bus');
+  assert.strictEqual(tabSays[1], '5.0', 'the usual is not 1,000 km over 200 L');
+  assert(/6\.0/.test(strip(row)), 'the fixture no longer tells the last tank from the usual, so this check proves less: ' + strip(row));
+}
+test('15.3 the form and the Mileage tab say one usual km/l for one bus, and it is the old app\'s', () => {
+  rule153(load());
+});
+
+function mustRedWith(name, opts, rule) {
+  test(name, () => {
+    let red = false;
+    try { rule(load(opts)); } catch (e) { red = true; }
+    assert(red, 'the check stayed GREEN with the mutation applied -- it is decoration');
+  });
+}
+mustRedWith('15.4 MUTANT: a part fill closes a tank of its own turns 15.1 red',
+  { odo: odoMutant("      if (f.full === false) continue;                             // a part fill rides into the next full tank\n", '') }, rule151);
+mustRedWith('15.5 MUTANT: a reading that did not move closes a tank (and drops its litres) turns 15.1 red',
+  { odo: odoMutant("      if (f.odometer - seq[i - 1].odometer <= 0) continue;       // a reading that did not move closes no tank\n", '') }, rule151);
+mustRedWith('15.6 MUTANT: the panel drops the bus\'s usual turns 15.2 red',
+  { src: mutant("      + (isNum(p.usual) ? '<p class=\"ft-panel-line ft-panel-usual\">'", "      + (false ? '<p class=\"ft-panel-line ft-panel-usual\">'") }, rule152);
+mustRedWith('15.7 MUTANT: this tank divided by the last fill\'s litres, not the litres typed, turns 15.2 red',
+  { src: mutant('var tk = odo().tank(p.km, odoNow, litres);', 'var tk = odo().tank(p.km, odoNow, p.litres);') }, rule152);
+mustRedWith('15.8 MUTANT: the form\'s bus row stops carrying the usual turns 15.3 red',
+  { src: mutant(`+ (us ? ' data-usual="' + us.kmpl + '"' : '')`, `+ ''`) }, rule153);
+mustRedWith('15.9 MUTANT: the Mileage tab shows its last tank as the usual turns 15.3 red',
+  { src: mutant('fullAt: ex.fullAt, run: ex.run, falling: ex.falling, usual: us ? us.kmpl : null });',
+                'fullAt: ex.fullAt, run: ex.run, falling: ex.falling, usual: r.kmpl });') }, rule153);
 
 /* =================================================================================================== */
 

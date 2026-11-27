@@ -554,6 +554,54 @@ test('§1.7 one part that could not be read: its own row refuses, the other five
   assert(/data-state="unknown"/.test(html), 'the part that could not be read is not a dash');
 });
 
+/* Round 6, item 3 (the audit's E2). One part issue on bus b1's card with no price: b1 still shows its other costs,
+ * the fleet's total is what could be read (40,000, worked out above) marked "Not complete" and naming the issue, and
+ * b1 is ranked neither by total nor per km, since its real total is larger than what could be read. */
+const unpriced = () => fleet({ jobcards: [{ id: 'j1', busId: 'b1', jobDate: '2026-06-07', enterAt: D(7), labourHours: 4,
+  externalCost: 2000, odometer: 100500,
+  partsUsed: [{ partId: 'p1', qty: 2, cost: 1800, reused: false }, { partId: 'p2', qty: 1, reused: false }] }] });
+
+test('R6a a bus with one unpriced part issue still shows its other costs; the total is what could be read, "Not complete", naming the issue', () => {
+  const l = asRole('u-own', { cache: unpriced() });
+  const v = l.win.Money.model(l.model);
+  assert.strictEqual(v.agg.total, 40000, 'the total is not what could be read: ' + v.agg.total);
+  assert.strictEqual(v.agg.complete, false, 'a total that left a part issue out was marked complete');
+  const b1 = v.rows.find((r) => r.busId === 'b1');
+  assert.strictEqual(b1.cost.total, 30000, 'bus b1 does not show its other costs: ' + b1.cost.total);
+  const words = spoken(l.win.Money.render(l.model));
+  assert(words.includes('Not complete') && words.includes('1 part issue with no price not counted'),
+    'the total does not say what it left out');
+});
+
+test('R6b a total that is not complete is ranked neither by total nor per km', () => {
+  const l = asRole('u-own', { cache: unpriced() });
+  const v = l.win.Money.model(l.model);
+  assert(v.byTotal.some((r) => r.busId === 'b2'), 'the check ranks nothing at all: it proves nothing');
+  assert(!v.byTotal.some((r) => r.busId === 'b1'), 'a bus whose total is not complete is ranked by total');
+  assert(!v.ranked.some((r) => r.busId === 'b1'), 'a bus whose total is not complete is ranked per km');
+});
+
+/* Round 6, item 11 (the audit's D11: "the year's total is ₹1,00,221 more than its six months added up"). With This
+ * year chosen the trend is every month of the year so far, so its months add up to the year's total. The clock is set
+ * to November, with a fill in February that a six-month trend would not hold. */
+const NOV = new Date(2026, 10, 20, 10, 0, 0, 0).getTime();
+function yearCache() {
+  const c = fleet();
+  c.fuel = [{ id: 'yf1', busId: 'b1', at: new Date(2026, 1, 10, 9).getTime(), cost: 1000, litres: 10, odometer: 1, full: true },
+            { id: 'yf2', busId: 'b1', at: new Date(2026, 10, 5, 9).getTime(), cost: 2000, litres: 20, odometer: 2, full: true }];
+  c.def = []; c.jobcards = []; c.ledger = []; c.trips = []; c.incidents = []; c.components = [];
+  return c;
+}
+test('R6c with This year chosen the trend is every month of the year, and its months add up to the year\'s total', () => {
+  const l = asRole('u-own', { cache: yearCache(), model: { now: NOV } });
+  l.win.Money.period('year');
+  const v = l.win.Money.model(l.model);
+  assert.strictEqual(v.trend.length, 11, 'January to November is eleven months: ' + v.trend.length);
+  const sum = v.trend.reduce((a, t) => a + (t.total || 0), 0);
+  assert.strictEqual(v.agg.total, 3000, 'the year\'s total: ' + v.agg.total);
+  assert.strictEqual(sum, v.agg.total, 'the months add up to ' + sum + ', the year to ' + v.agg.total);
+});
+
 test('§5 rule 1 nothing is formatted before figure() sees it: a real zero is 0 and an unknown is the dash', () => {
   const bare = fleet({ fuel: [], def: [], jobcards: [], ledger: [], trips: [], incidents: [], components: [] });
   const l = asRole('u-own', { cache: bare });
@@ -1155,6 +1203,38 @@ test('MUTANT must fail: unknown read as zero, so a store that could not be read 
     assert.strictEqual(v.agg.complete, false, 'a total missing a part was marked complete');
   });
   assert(why !== null, 'an unreadable part counted as zero and nothing noticed');
+});
+
+test('MUTANT must fail: a total that is not complete drops what it left out (round 6, item 3)', async () => {
+  const src = mutate("        + (v.agg.complete ? '' : leftBlock(v.agg));", "        + '';");
+  const why = await underMutant(src, (s) => {
+    const l = asRole('u-own', { cache: unpriced(), src: s });
+    const words = spoken(l.win.Money.render(l.model));
+    assert(words.includes('1 part issue with no price not counted'), 'a total not complete was presented as complete');
+  });
+  assert(why !== null, 'the total dropped what it left out and nothing noticed');
+});
+
+test('MUTANT must fail: a total that is not complete is ranked again (round 6, item 3)', async () => {
+  const src = mutate("      var total = r.cost && r.cost.complete === true && isNum(r.cost.total) ? r.cost.total : null;",
+                     "      var total = r.cost && isNum(r.cost.total) ? r.cost.total : null;");
+  const why = await underMutant(src, (s) => {
+    const l = asRole('u-own', { cache: unpriced(), src: s });
+    const v = l.win.Money.model(l.model);
+    assert(!v.byTotal.some((r) => r.busId === 'b1'), 'ranked by a total that is not complete');
+  });
+  assert(why !== null, 'a total that is not complete was ranked and nothing noticed');
+});
+
+test('MUTANT must fail: the year\'s trend is six months again (round 6, item 11)', async () => {
+  const src = mutate("    if (periodIdNow !== 'year') return TREND_MONTHS;", '    return TREND_MONTHS;');
+  const why = await underMutant(src, (s) => {
+    const l = asRole('u-own', { cache: yearCache(), model: { now: NOV }, src: s });
+    l.win.Money.period('year');
+    const v = l.win.Money.model(l.model);
+    assert.strictEqual(v.trend.reduce((a, t) => a + (t.total || 0), 0), v.agg.total, 'the months do not add up to the year');
+  });
+  assert(why !== null, 'a six-month trend under This year went unnoticed');
 });
 
 /* ===================================================================================================== */

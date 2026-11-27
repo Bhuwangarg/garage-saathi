@@ -170,7 +170,8 @@ function load(o) {
   };
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
-  for (const f of SRC) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
+  // o.duty: the module's source, so a broken copy can be loaded instead of the file (round 6's breaks).
+  for (const f of SRC) vm.runInContext(f === 'screens/duty.js' && o.duty ? o.duty : read(V2(f)), ctx, { filename: V2(f) });
   /* THE SHELL MOUNTS THE SCREEN, so the suite does too.
    *
    * Until INTEGRATION-NOTES 17 was fixed, `duty.js` called its own `mount()`
@@ -998,6 +999,63 @@ test("the owner's own Hindi is used where v1 already said the same thing", () =>
   assert.strictEqual(l.win.w('dtChange'), 'बदलें');                                // i18n-hi.js:322
 });
 /* =================================================================================================== */
+
+/* ===================================================================================================
+ * Round 6, item 11 (the audit's D11): TONIGHT AS ONE ANSWER. Today's crew-manager figures and card read
+ * Duty.tonight, so it must be the board's own answer: the same buses need somebody, the same seats are empty, and a
+ * driver who sits on no bus running tonight is free tonight.
+ * =================================================================================================== */
+function shortHouse() {
+  const f = fullHouse();
+  // Bus 7 loses its conductor and bus 9 its Driver 1 (each record leaves the bus); bus 24 does not run tonight, and
+  // is short a conductor too, which must not count.
+  f.cache.drivers.forEach((d) => { if (d.id === 'c7c' || d.id === 'c9a' || d.id === 'c24c') d.busId = null; });
+  f.cache.nightlist = [night(f.ids.filter((b) => b !== 'b24'), ['b24'])];
+  return f;
+}
+
+test('R11a tonight() is the board\'s own answer: the buses that need somebody, the empty seats, the drivers free tonight', () => {
+  const l = load();
+  const f = shortHouse();
+  const m = l.Duty.model(shell({ cache: f.cache }));
+  const t = l.Duty.tonight(f.cache);
+  assert(t && t.picked, 'tonight was not found');
+  const board = m.buses.filter((c) => c.needs).map((c) => String(c.bus.id)).sort();
+  assert.deepEqual(t.need.map((x) => x.busId).sort(), board, 'tonight and the board name different buses');
+  assert.deepEqual(board, ['b7', 'b9'], 'the fixture does not short the buses it means to: ' + JSON.stringify(board));
+  assert.strictEqual(t.empty, 2, 'empty seats that matter: bus 7\'s conductor and bus 9\'s Driver 1');
+  // Free tonight: Driver A9 (off the bus), and Drivers A24 and B24, whose bus does not run tonight.
+  assert.strictEqual(t.free, 3, 'free drivers tonight: ' + t.free);
+});
+
+test('R11b opened with list=need, the board draws exactly the buses that still need somebody, under the count\'s own name', () => {
+  const l = load();
+  const f = shortHouse();
+  const html = l.Duty.render(shell({ cache: f.cache, params: { list: 'need' } }));
+  const board = html.slice(html.indexOf('dt-board'));
+  const drawn = (board.match(/data-bus="(b\d+)"/g) || []).map((x) => x.slice(10, -1)).filter((v, i, a) => a.indexOf(v) === i).sort();
+  assert.deepEqual(drawn, ['b7', 'b9'], 'the board drew ' + JSON.stringify(drawn));
+  assert(/data-dt-list="need">Tonight&#39;s buses with an empty seat \(2\)</.test(html) || /data-dt-list="need">Tonight's buses with an empty seat \(2\)</.test(html),
+    'the list is not named as the count is');
+});
+
+test('R11b MUTANT must fail: opened with list=need, the board draws every bus', () => {
+  const src = read(V2('screens', 'duty.js'));
+  const from = "    base.listNeed = !!(m.params && m.params.list === 'need');";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in duty.js');
+  const l = load({ duty: src.replace(from, '    base.listNeed = false;') });
+  const html = l.Duty.render(shell({ cache: shortHouse().cache, params: { list: 'need' } }));
+  assert(/data-bus="b1"/.test(html.slice(html.indexOf('dt-board'))), 'the mutant drew only the list: this check cannot fail');
+});
+
+test('R11a MUTANT must fail: tonight counts every bus in the yard', () => {
+  const src = read(V2('screens', 'duty.js'));
+  const from = '    var ids = runningIn(rec);\n    var seatsFor = seatIndex(cache.dutylog, cache.drivers);\n    var need = [], empty = 0, taken = {};';
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in duty.js');
+  const l = load({ duty: src.replace(from, '    var ids = arr(cache.buses).map(function (b) { return String(b.id); });\n    var seatsFor = seatIndex(cache.dutylog, cache.drivers);\n    var need = [], empty = 0, taken = {};') });
+  const t = l.Duty.tonight(shortHouse().cache);
+  assert(t.need.length !== 2 || t.free !== 3, 'the mutant counted only tonight\'s buses: this check cannot fail');
+});
 
 Promise.all(waiting).then(() => {
   console.log('──');

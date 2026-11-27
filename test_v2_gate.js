@@ -1123,6 +1123,47 @@ test('MUTANT must fail: the hold shortened, or eased instead of linear', () => {
   }
 });
 
+/* Round 6, item 11 (the audit's D11): THE BUSES STILL TO CHECK TONIGHT. Today's "Going out tonight (n)" counts
+ * Gate.outstanding and opens this board on exactly those buses (`params.list` 'out'). A bus is checked tonight by
+ * TONIGHT's check (currentCheck: tonight's date or a 20-hour window), not by the newest it ever had: last night's
+ * release is not tonight's. */
+function r11Checks() {
+  return [check({ id: 'g1', busId: 'b1', status: 'released' }),
+          check({ id: 'g2', busId: 'b2', status: 'released', date: '2026-11-04', startedAt: NOW - 25 * 3600000 })];
+}
+test('R11 still to check tonight: by tonight\'s own check, so last night\'s release is not tonight\'s', () => {
+  const l = load({ cache: cacheOf(r11Checks()) });
+  assert.deepEqual(l.Gate.outstanding(r11Checks(), ['b1', 'b2', 'b3'], NOW), ['b2', 'b3']);
+});
+
+test('R11 opened with list=out, the board draws exactly those buses, under the count\'s own name', () => {
+  const l = load({ cache: cacheOf(r11Checks()) });
+  const m = model({ cache: cacheOf(r11Checks()) });
+  m.params = { list: 'out' };
+  const html = l.Gate.render(m, { running: ['b1', 'b2', 'b3'] });
+  const drawn = (html.match(/data-bus="([^"]+)"/g) || []).map((x) => x.slice(10, -1)).filter((v, i, a) => a.indexOf(v) === i).sort();
+  assert.deepEqual(drawn, ['b2', 'b3'], 'the board drew ' + JSON.stringify(drawn));
+  assert(/data-gate-list="out">Going out tonight \(2\)</.test(html), 'the list is not named as the count is');
+});
+
+test('MUTANT must fail: still-to-check reads the newest check a bus ever had', () => {
+  const from = '      const c = currentCheck(checks || [], id, now);';
+  assert(GATE_JS.indexOf(from) >= 0, 'the mutation target is not in gate.js');
+  const l = load({ cache: cacheOf(r11Checks()), gateSrc: GATE_JS.replace(from,
+    "      const c = (checks || []).filter(function (x) { return String(x.busId) === String(id); }).sort(function (a, b) { return (b.startedAt || 0) - (a.startedAt || 0); })[0] || null;") });
+  assert.notDeepEqual(l.Gate.outstanding(r11Checks(), ['b1', 'b2', 'b3'], NOW), ['b2', 'b3'], 'the mutant read tonight\'s check: this check cannot fail');
+});
+
+test('MUTANT must fail: opened with list=out, the board draws every bus', () => {
+  const from = "    const listOut = !!(m && m.params && m.params.list === 'out');";
+  assert(GATE_JS.indexOf(from) >= 0, 'the mutation target is not in gate.js');
+  const l = load({ cache: cacheOf(r11Checks()), gateSrc: GATE_JS.replace(from, '    const listOut = false;') });
+  const m = model({ cache: cacheOf(r11Checks()) });
+  m.params = { list: 'out' };
+  const html = l.Gate.render(m, { running: ['b1', 'b2', 'b3'] });
+  assert(/data-bus="b1"/.test(html), 'the mutant drew only the list: this check cannot fail');
+});
+
 test('MUTANT must fail: a literal 48px on the hold button instead of var(--tap)', () => {
   const css = GATE_CSS.replace('min-height: var(--tap);\n  /* The gesture', 'min-height: 48px;\n  /* The gesture');
   assert(css !== GATE_CSS, 'the mutation did not apply');
