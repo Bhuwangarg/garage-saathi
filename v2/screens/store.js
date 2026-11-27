@@ -185,6 +185,28 @@
     stSave: { en: 'Save', hi: '' },
     stSaving: { en: 'Saving...', hi: '' },
 
+    /* ---- ROUND 3 (docs/v2/plan/round3-daily-work-ui.md section 6): receiving by hand and with a photo. Every one
+     * ships with its Hindi. ---- */
+    stPayment: { en: 'Paid or not', hi: 'चुकाया या नहीं' },
+    stLinesHead: { en: 'Parts received', hi: 'आए हुए पुर्जे' },
+    stLineAdd: { en: 'Add a line', hi: 'लाइन जोड़ें' },
+    stLineRemove: { en: 'Remove', hi: 'हटाएँ' },
+    stLineQty: { en: 'How many', hi: 'कितने' },
+    stOnBill: { en: 'On the bill: {name}', hi: 'बिल पर: {name}' },
+    stNewPart: { en: 'Add {q} as a new part', hi: '{q} नया पुर्जा जोड़ें' },
+    stNewPartTag: { en: 'New part', hi: 'नया पुर्जा' },
+    stNewPartUnit: { en: 'Unit', hi: 'इकाई' },
+    stLineChange: { en: 'Change', hi: 'बदलें' },
+    stNewSupplier: { en: 'New supplier. It is added to the list when you save.', hi: 'नया सप्लायर। सेव करने पर सूची में जुड़ जाएगा।' },
+    stDupBill: { en: 'This bill number from this supplier was already entered on {date}.', hi: 'इस सप्लायर का यह बिल नंबर {date} को पहले ही भरा जा चुका है।' },
+    stLinesSum: { en: 'The lines add up to {sum}. The bill says {amount}.', hi: 'लाइनों का जोड़ {sum} है। बिल में {amount} लिखा है।' },
+    stNeedSupplier: { en: 'Type the supplier.', hi: 'सप्लायर लिखिए।' },
+    stNeedAmount: { en: 'Type the bill amount (₹).', hi: 'बिल की रकम (₹) लिखिए।' },
+    stNeedLineQty: { en: 'Type how many on every line.', hi: 'हर लाइन पर कितने लिखिए।' },
+    stNeedLinePart: { en: 'Choose the part on every line, or remove the line.', hi: 'हर लाइन पर पुर्जा चुनिए, या वह लाइन हटाइए।' },
+    stReceivedN: { en: 'Saved. {v} items added to stock.', hi: 'सेव हो गया। स्टॉक में {v} चीज़ें जुड़ीं।' },
+    stBillSaved: { en: 'Saved. The bill is recorded.', hi: 'सेव हो गया। बिल दर्ज हो गया।' },
+
     stUnpaid: { en: 'Unpaid', hi: '' },
     stPaid: { en: 'Paid', hi: '' },
     stMarkPaid: { en: 'Mark paid', hi: '' },
@@ -248,7 +270,10 @@
     stRecIssuedReused: { en: 'Issued to job (reused)', hi: '' },
     stRecShortfall: { en: 'Audit shortfall (shrinkage)', hi: '' },
     stRecSurplus: { en: 'Audit surplus', hi: '' },
-    stRecPurchase: { en: 'Purchase from {supplier}', hi: '' }
+    stRecPurchase: { en: 'Purchase from {supplier}', hi: '' },
+    /* Round 3: the category a part made on a received bill is given, the old app's default (app.js:6539). A
+     * record value like the four above, so its Hindi stays empty for the same reason. */
+    stRecGeneral: { en: 'General', hi: '' }
   };
 
   var registered = false;
@@ -1206,28 +1231,35 @@
         + '<button type="button" class="btn btn-quiet" data-act="stClearPart">'
         + esc(say('stStepPart')) + '</button></div>';
     }
-    var q = issue && issue.search ? issue.search : '';
-    var list = catalogueRows(arr(parts), q, 'all', moved), out = '', i, p, st2;
-    for (i = 0; i < list.length && i < 20; i++) {
-      p = list[i];
-      st2 = stockState(p, moved);
-      /* The stock figure AND ITS AGE beside every result: `parts.qty` is a
-       * mutable scalar updated in place, so two storekeepers issuing offline
-       * both decrement it and the later write replaces the other's (03 §5.5).
-       * The age is the only honest thing to show about it. */
-      out += '<button type="button" class="v2row" data-act="stPickPart" data-part="' + esc(p.id) + '">'
-        + '<span class="lead">' + draw('part', 20) + '</span>'
-        + '<div class="txt"><div class="t">' + esc(String(p.name)) + '</div>'
-        + '<div class="sub">' + esc(p.partNo || say('stNoPartNo')) + '</div></div>'
-        + '<div class="act">' + fig(st2 === 'never' ? null : Number(p.qty),
-                                    { unit: p.unit, at: lastSyncAt() }) + '</div></button>';
-    }
-    if (!out && q) out = '<p class="st-sub">' + esc(say('stNoMatch', { q: '"' + q + '"' })) + '</p>';
+    /* THE PART, THROUGH THE ONE PICKER (round 3, item 3; audit D4). This search box redrew the whole sheet on
+     * every letter, the box with it, so "fil" left "f" and the cursor nowhere -- the keyboard closing on a phone.
+     * The picker (ui/picker.js) redraws the list under its box and nothing else. Each result says the part
+     * number and the stock figure in words; the CHOSEN part shows the figure with its age, because `parts.qty`
+     * is replaced by the later write of two storekeepers issuing offline (03 §5.5). */
+    var P = root.Picker;
+    if (P && typeof P.source === 'function') P.source(ISSUE_PICK, function () { return pickItems(arr(parts), moved); });
     return '<div class="st-step"><p class="st-step-h">' + esc(say('stStepPart')) + '</p>'
-      + '<label class="num"><span class="sr-only">' + esc(say('stSearchLabel')) + '</span>'
-      + '<input class="field" type="search" autocomplete="off" data-field="stIssueSearch"'
-      + ' placeholder="' + esc(say('stSearchLabel')) + '" value="' + esc(q) + '"></label>'
-      + out + '</div>';
+      + (P && typeof P.html === 'function' ? P.html({ name: ISSUE_PICK, label: say('stSearchLabel') }) : '')
+      + '</div>';
+  }
+
+  var ISSUE_PICK = 'stIssuePart';
+
+  /* The catalogue as the picker's rows: the name as stored, the part number, the stock in words. `find` is the
+   * part number, so the picker matches name and number exactly as the catalogue's own search does (`matches`). */
+  function pickItems(parts, moved) {
+    var out = [], i, p, st;
+    for (i = 0; i < parts.length; i++) {
+      p = parts[i];
+      if (!p || p._deleted) continue;
+      st = stockState(p, moved || {});
+      out.push({
+        id: String(p.id), label: String(p.name == null ? p.id : p.name), find: p.partNo ? String(p.partNo) : '',
+        sub: (p.partNo ? String(p.partNo) : say('stNoPartNo')) + ' \u00b7 '
+          + (st === 'never' ? say('stNeverCounted') : group(Number(p.qty)) + (p.unit ? ' ' + p.unit : '') + ' ' + say('stInStock'))
+      });
+    }
+    return out;
   }
 
   function qtyStep(parts) {
@@ -1261,23 +1293,44 @@
     var buses = rowsOf(m, 'buses'), ledger = rowsOf(m, 'ledger');
     var v = { density: m && m.density === 'desk' ? 'desk' : 'yard' };
     var ready = issueReady(cards, parts);
-    var confirm = '';
-    if (ready.ok) {
-      var p = byId(parts, issue.partId), c = byId(cards, issue.cardId);
-      var from = Number(p.qty);
-      confirm = '<p class="st-confirm">' + esc(say('stIssueConfirm', {
-        qty: group(ready.qty), unit: String(p.unit || ''), name: String(p.name),
-        bus: regOf(buses, c.busId), card: c.id,
-        from: isNum(from) ? group(from) : '', to: isNum(from) ? group(from - ready.qty) : ''
-      })) + '</p>';
-    }
-    return '<form class="st-sheet" data-sheet="issue">'
-      + cardStep(v, cards, buses) + partStep(v, parts, ledger) + qtyStep(parts) + confirm
+    var confirm = confirmLine(cards, parts, buses, ready);
+    return '<div class="st-sheet" data-sheet="issue">'
+      + cardStep(v, cards, buses) + partStep(v, parts, ledger) + qtyStep(parts)
+      + '<div data-issue-foot>' + issueFoot(cards, parts, buses, ready, confirm) + '</div>'
+      + '</div>';
+  }
+
+  /* What follows the quantity: the confirmation, the button and its reason. Typing the quantity redraws THIS and
+   * nothing else, so the box with the cursor keeps it (round 3, item 3: Store -> Issue's quantity box lost the
+   * cursor after one digit, audit D4). */
+  function issueFoot(cards, parts, buses, ready, confirm) {
+    return (confirm || '')
       + '<button type="button" class="btn btn-primary st-wide" data-act="stIssueSave"'
       + (ready.ok && !(issue && issue.working) ? '' : ' aria-disabled="true"') + '>'
       + esc(issue && issue.working ? say('stIssuing') : say('stIssueBtn')) + '</button>'
-      + (ready.ok ? '' : '<p class="st-sub">' + esc(say(ready.why)) + '</p>')
-      + '</form>';
+      + (ready.ok ? '' : '<p class="st-sub">' + esc(say(ready.why)) + '</p>');
+  }
+
+  function confirmLine(cards, parts, buses, ready) {
+    if (!ready.ok) return '';
+    var p = byId(parts, issue.partId), c = byId(cards, issue.cardId);
+    var from = Number(p.qty);
+    return '<p class="st-confirm">' + esc(say('stIssueConfirm', {
+      qty: group(ready.qty), unit: String(p.unit || ''), name: String(p.name),
+      bus: regOf(buses, c.busId), card: c.id,
+      from: isNum(from) ? group(from) : '', to: isNum(from) ? group(from - ready.qty) : ''
+    })) + '</p>';
+  }
+
+  function repaintIssueFoot() {
+    var d = doc();
+    var foot = d && d.querySelector ? d.querySelector('[data-sheet="issue"] [data-issue-foot]') : null;
+    if (!foot) return repaintIssue();
+    var m = state();
+    var cards = rowsOf(m, 'jobcards'), parts = rowsOf(m, 'parts'), buses = rowsOf(m, 'buses');
+    var ready = issueReady(cards, parts);
+    foot.innerHTML = issueFoot(cards, parts, buses, ready, confirmLine(cards, parts, buses, ready));
+    return foot;
   }
 
   /* One part. The name as stored, the book figure WITH ITS AGE, what the
@@ -1341,73 +1394,216 @@
       + esc(say('stStartCount')) + '</button></form>';
   }
 
-  /* Receive stock. The photo is first, and offline the sheet says so BEFORE
-   * anything is filled in: the photo and the stock are local writes, the
-   * READING needs signal, and a person should know which half will not happen
-   * before they start. */
+  /* RECEIVE STOCK, BY HAND AND WITH A PHOTO (round 3, item 4; audit D2; round3-daily-work-ui.md 3.2).
+   *
+   * Nothing could be received in the new app. The sheet's photo list started empty and nothing ever added to it, so
+   * "Read the bill" and "Enter the bill by hand" were never drawn and Save stayed grey; the reading called
+   * `Sync.bill`, which does not exist (the function is `Sync.aiBill`); and there was no entry by hand of anything.
+   * On the real system exactly one purchase bill has ever been recorded.
+   *
+   * Now: the photo is optional and goes on the sheet as soon as it is chosen; "Enter the bill by hand" is there
+   * from the start, photo or not; the reading fills the same fields hand entry does, every one editable; each line
+   * is a part (the one picker), a quantity and a price, and a part that is not in the catalogue, or a supplier who
+   * is not on the list, can be added on the sheet. The photo is first, and offline the sheet says BEFORE anything
+   * is filled in that the photo and the stock are local writes and only the READING needs signal.
+   *
+   * Typing anywhere on this sheet changes what the sheet holds (`receive.draft`) and the lines that depend on it,
+   * in place, and never redraws the sheet: the box with the cursor keeps it. A div and not a form, so Enter in a
+   * text box does not submit it. */
+  var LINE_PICK = 'stLine:';
+  var UNITS = ['pc', 'set', 'L', 'kg', 'm', 'box'];       // the old app's PART_UNITS (app.js:6442): record values
+  var lineSeq = 0;
+
+  function newLine(o) {
+    var l = o || {};
+    return { key: 'l' + (++lineSeq), partId: l.partId || null, newName: l.newName || null, unit: l.unit || 'pc',
+             qty: l.qty == null ? '' : String(l.qty), rate: l.rate == null ? '' : String(l.rate),
+             text: l.text || '', partNo: l.partNo || '' };
+  }
+
+  function blankDraft() {
+    return { supplier: '', billNo: '', total: '', gstin: '', model: '', paid: 'pending', lines: [newLine()] };
+  }
+
   function receiveSheet(m) {
     var r = receive || { photos: [], draft: null, reading: false };
     var offline = !!(m && m.offline);
+    var tiles = [], i;
+    for (i = 0; i < arr(r.photos).length; i++) {
+      var ph = r.photos[i];
+      tiles.push(typeof ph === 'string' ? { url: ph, pending: false, local: /^data:/i.test(ph) && offline } : ph);
+    }
+    /* ONE photo: a purchase bill record has one `billPhoto` (app.js:6626), and a field the old app does not write
+     * is erased the next time it writes the record. */
     var grid = typeof root.photoGrid === 'function'
-      ? root.photoGrid(r.photos, { capture: true, max: 2, label: say('stTakePhoto'), name: 'bill' })
+      ? root.photoGrid(tiles, { capture: true, max: 1, label: say('stTakePhoto'), name: 'bill' })
       : '';
     var head = offline ? '<p class="st-warn">' + draw('offline', 14) + ' '
       + esc(say('stReceiveOffline')) + '</p>' : '';
     var read = '';
+    var mayRead = !offline && arr(r.photos).length && canRead();
     if (r.reading) {
       read = '<p class="st-sub">' + esc(say('stReading')) + '</p>'
         + (typeof root.skeleton === 'function' ? root.skeleton(4) : '');
     } else if (!r.draft) {
       read = '<p class="st-sub">' + esc(say('stNotSavedYet')) + '</p>'
-        + (offline || !r.photos.length ? ''
-          : (canRead()
-            ? '<button type="button" class="btn" data-act="stReadBill">'
-              + esc(say('stReadBill')) + '</button>'
-            : '<button type="button" class="btn" data-act="stHandBill">'
-              + esc(say('stHandBill')) + '</button>'));
+        + (mayRead ? '<button type="button" class="btn" data-act="stReadBill">' + esc(say('stReadBill')) + '</button>' : '')
+        + '<button type="button" class="btn" data-act="stHandBill">' + esc(say('stHandBill')) + '</button>';
     } else {
-      read = draftHtml(r.draft, rowsOf(m, 'parts'));
+      read = (mayRead && !r.draft.model
+        ? '<button type="button" class="btn" data-act="stReadBill">' + esc(say('stReadBill')) + '</button>' : '')
+        + draftHtml(r.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), rowsOf(m, 'purchases'));
     }
-    return '<form class="st-sheet" data-sheet="receive">' + head + grid + read
+    return '<div class="st-sheet" data-sheet="receive">' + head + '<div data-receive-photo>' + grid + '</div>' + read
       + '<button type="button" class="btn btn-primary st-wide" data-act="stReceiveSave"'
       + (r.draft && !r.working ? '' : ' aria-disabled="true"') + '>'
-      + esc(r.working ? say('stSaving') : say('stSave')) + '</button></form>';
+      + esc(r.working ? say('stSaving') : say('stSave')) + '</button></div>';
   }
 
-  function draftHtml(d, parts) {
-    var out = '', i, l, matched = 0, unmatched = '';
-    out += '<p class="st-sub">'
+  function vendorOf(vendors, name) {
+    var want = String(name || '').replace(/^\s+|\s+$/g, '').toLowerCase(), i;
+    if (!want) return null;
+    for (i = 0; i < arr(vendors).length; i++) {
+      var v = vendors[i];
+      if (v && !v._deleted && String(v.name || '').replace(/^\s+|\s+$/g, '').toLowerCase() === want) return v;
+    }
+    return null;
+  }
+
+  // The same bill number from the same supplier, already recorded: said, not refused (the old app's billDup).
+  function dupBill(purchases, supplier, billNo) {
+    var no = String(billNo || '').replace(/^\s+|\s+$/g, '').toLowerCase();
+    var sup = String(supplier || '').replace(/^\s+|\s+$/g, '').toLowerCase();
+    if (!no || !sup) return null;
+    for (var i = 0; i < arr(purchases).length; i++) {
+      var b = purchases[i];
+      if (!b || b._deleted) continue;
+      if (String(b.billNo || '').toLowerCase() === no && String(b.supplier || '').toLowerCase() === sup) return b;
+    }
+    return null;
+  }
+
+  function lineQty(l) { var n = Number(String(l && l.qty != null ? l.qty : '').replace(/^\s+|\s+$/g, '')); return isNum(n) ? n : 0; }
+  function lineRate(l) { var n = Number(String(l && l.rate != null ? l.rate : '').replace(/^\s+|\s+$/g, '')); return isNum(n) ? n : 0; }
+  function lineHasPart(l, parts) { return !!(l && ((l.partId && byId(arr(parts), l.partId)) || l.newName)); }
+
+  /* What the sheet says it will add, from what is on it now: the pieces on every line that has a part. */
+  function receiveCounts(d, parts) {
+    var items = 0, sum = 0, lines = 0, i;
+    for (i = 0; i < arr(d && d.lines).length; i++) {
+      var l = d.lines[i];
+      if (!lineHasPart(l, parts) || lineQty(l) <= 0) continue;
+      lines++;
+      items += Math.round(lineQty(l));
+      sum += Math.round(lineQty(l)) * lineRate(l);
+    }
+    return { items: items, sum: sum, lines: lines };
+  }
+
+  function supplierNotes(d, vendors, purchases) {
+    var sup = String(d.supplier || '').replace(/^\s+|\s+$/g, '');
+    var isNew = sup !== '' && !vendorOf(vendors, sup);
+    var dup = dupBill(purchases, sup, d.billNo);
+    return '<p class="st-sub" data-new-supplier' + (isNew ? '' : ' hidden') + '>' + esc(say('stNewSupplier')) + '</p>'
+      + '<p class="st-warn" data-dup-bill' + (dup ? '' : ' hidden') + '>'
+      + (dup ? esc(say('stDupBill', { date: dateName(dup.at) })) : '') + '</p>';
+  }
+
+  function sumNote(d, parts) {
+    var c = receiveCounts(d, parts);
+    var amount = Number(d.total) || 0;
+    var off = c.sum > 0 && amount > 0 && Math.abs(c.sum - amount) > Math.max(50, amount * 0.05);
+    return '<p class="st-confirm" data-receive-confirm>' + esc(say('stReceiveConfirm', { v: group(c.items) })) + '</p>'
+      + '<p class="st-sub" data-lines-sum' + (off ? '' : ' hidden') + '>'
+      + (off ? esc(say('stLinesSum', { sum: rupees(c.sum), amount: rupees(amount) })) : '') + '</p>';
+  }
+
+  function linePart(l, parts) {
+    var p = l.partId ? byId(arr(parts), l.partId) : null;
+    if (p) {
+      return '<div class="v2row st-line-part"><span class="lead">' + draw('part', 20) + '</span>'
+        + '<span class="t">' + esc(String(p.name == null ? p.id : p.name)) + '</span>'
+        + '<span class="sub">' + esc(p.partNo || say('stNoPartNo')) + '</span>'
+        + '<span class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
+        + esc(say('stLineChange')) + '</button></span></div>';
+    }
+    if (l.newName) {
+      var opts = '', i;
+      for (i = 0; i < UNITS.length; i++) {
+        opts += '<option value="' + esc(UNITS[i]) + '"' + (UNITS[i] === l.unit ? ' selected' : '') + '>' + esc(UNITS[i]) + '</option>';
+      }
+      return '<div class="v2row st-line-part"><span class="lead">' + draw('add', 20) + '</span>'
+        + '<span class="t">' + esc(l.newName) + '</span>'
+        + '<span class="sub"><span class="badge badge-warn">' + esc(say('stNewPartTag')) + '</span></span>'
+        + '<span class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
+        + esc(say('stLineChange')) + '</button></span></div>'
+        + '<label class="num"><span class="num-l">' + esc(say('stNewPartUnit')) + '</span>'
+        + '<select class="select" data-line-unit data-line="' + esc(l.key) + '">' + opts + '</select></label>';
+    }
+    var P = root.Picker;
+    if (!P || typeof P.html !== 'function') return '';
+    var key = l.key;
+    P.source(LINE_PICK + key, function () { return pickItems(rowsOf(state(), 'parts'), {}); }, function (q) {
+      return '<button type="button" class="v2row st-newpart" data-act="stLineNew" data-line="' + esc(key) + '" data-q="' + esc(q) + '">'
+        + '<span class="lead">' + draw('add', 20) + '</span>'
+        + '<span class="t">' + esc(say('stNewPart', { q: '“' + q + '”' })) + '</span></button>';
+    });
+    return P.html({ name: LINE_PICK + key, label: say('stSearchLabel') });
+  }
+
+  function lineHtml(l, parts) {
+    return '<div class="st-line" data-line-row="' + esc(l.key) + '">'
+      + (l.text && !l.partId ? '<p class="st-sub">' + esc(say('stOnBill', { name: l.text })) + '</p>' : '')
+      + '<div class="st-line-pick">' + linePart(l, parts) + '</div>'
+      + '<label class="num"><span class="num-l">' + esc(say('stLineQty')) + '</span>'
+      + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next"'
+      + ' data-line-qty data-line="' + esc(l.key) + '" value="' + esc(l.qty) + '"></label>'
+      + '<label class="num"><span class="num-l">' + esc(say('stUnitCost')) + '</span>'
+      + '<input class="field num-in" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done"'
+      + ' data-line-rate data-line="' + esc(l.key) + '" value="' + esc(l.rate) + '"></label>'
+      + '<button type="button" class="btn btn-quiet st-line-rm" data-act="stLineRemove" data-line="' + esc(l.key) + '">'
+      + esc(say('stLineRemove')) + '</button></div>';
+  }
+
+  /* The lines: those with a part first, then -- under their own heading, never dropped -- the lines read off the
+   * bill whose part could not be matched. A silently dropped line is stock the bill says arrived and the book never
+   * heard about. */
+  function linesHtml(d, parts) {
+    var matched = '', unmatched = '', i;
+    for (i = 0; i < arr(d.lines).length; i++) {
+      var l = d.lines[i];
+      if (l.text && !lineHasPart(l, parts)) unmatched += lineHtml(l, parts);
+      else matched += lineHtml(l, parts);
+    }
+    return matched + (unmatched ? '<p class="st-step-h">' + esc(say('stUnmatched')) + '</p>' + unmatched : '');
+  }
+
+  function draftHtml(d, parts, vendors, purchases) {
+    var list = '<datalist id="st-vendors">', i;
+    for (i = 0; i < arr(vendors).length; i++) {
+      if (vendors[i] && !vendors[i]._deleted && vendors[i].name) list += '<option value="' + esc(vendors[i].name) + '">';
+    }
+    list += '</datalist>';
+    return '<p class="st-sub">'
       + esc(d.model ? say('stReadBy', { model: String(d.model) }) : say('stByHand')) + '</p>'
       + '<label class="num"><span class="num-l">' + esc(say('stSupplier')) + '</span>'
-      + '<input class="field" type="text" autocomplete="off" data-field="stBillSupplier"'
-      + ' value="' + esc(String(d.supplier || '')) + '"></label>'
+      + '<input class="field" type="text" autocomplete="off" list="st-vendors" data-field="stBillSupplier"'
+      + ' value="' + esc(String(d.supplier || '')) + '"></label>' + list
+      + '<div data-supplier-notes>' + supplierNotes(d, vendors, purchases) + '</div>'
       + '<label class="num"><span class="num-l">' + esc(say('stBillNo')) + '</span>'
       + '<input class="field" type="text" autocomplete="off" data-field="stBillNo"'
       + ' value="' + esc(String(d.billNo || '')) + '"></label>'
       + '<label class="num"><span class="num-l">' + esc(say('stAmount')) + '</span>'
-      + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
-      + ' data-kind="whole" data-field="stBillAmount" value="' + esc(String(d.total == null ? '' : d.total)) + '"></label>';
-    for (i = 0; i < arr(d.lines).length; i++) {
-      l = d.lines[i];
-      var p = l && l.partId ? byId(arr(parts), l.partId) : null;
-      var row = '<div class="v2row"><span class="lead">' + draw('part', 20) + '</span>'
-        + '<div class="txt"><div class="t">' + esc(String((p && p.name) || l.text || '')) + '</div>'
-        + '<div class="sub">' + esc(String(l.qty == null ? '' : group(Number(l.qty)))) + '</div></div>'
-        + '<div class="act">' + fig(isNum(Number(l.rate)) ? Number(l.rate) : null, { format: rupees })
-        + (p ? '' : '<button type="button" class="btn btn-quiet" data-act="stFindPart" data-line="' + i + '">'
-            + esc(say('stFindPart')) + '</button>') + '</div></div>';
-      if (p) { out += row; matched++; }
-      else unmatched += row;
-    }
-    /* A line the reader could not match to the catalogue cannot go into
-     * `purchases.lines[]`, which needs a partId — so it is shown under its own
-     * heading and never dropped. A silently dropped line is stock the bill says
-     * arrived and the book never heard about. */
-    if (unmatched) {
-      out += '<p class="st-step-h">' + esc(say('stUnmatched')) + '</p>' + unmatched;
-    }
-    out += '<p class="st-confirm">' + esc(say('stReceiveConfirm', { v: group(matched) })) + '</p>';
-    return out;
+      + '<input class="field num-in" type="text" inputmode="decimal" autocomplete="off"'
+      + ' data-kind="money" data-field="stBillAmount" value="' + esc(String(d.total == null ? '' : d.total)) + '"></label>'
+      + '<label class="num"><span class="num-l">' + esc(say('stPayment')) + '</span>'
+      + '<select class="select" data-field="stBillPaid">'
+      + '<option value="pending"' + (d.paid === 'paid' ? '' : ' selected') + '>' + esc(say('stUnpaid')) + '</option>'
+      + '<option value="paid"' + (d.paid === 'paid' ? ' selected' : '') + '>' + esc(say('stPaid')) + '</option></select></label>'
+      + '<p class="st-step-h">' + esc(say('stLinesHead')) + '</p>'
+      + '<div class="st-lines" data-receive-lines>' + linesHtml(d, parts) + '</div>'
+      + '<button type="button" class="btn" data-act="stLineAdd">' + draw('add', 20) + ' ' + esc(say('stLineAdd')) + '</button>'
+      + '<div data-receive-sum>' + sumNote(d, parts) + '</div>';
   }
 
   function billSheet(m, id) {
@@ -1559,6 +1755,7 @@
     d.addEventListener('click', onClick);
     d.addEventListener('input', onField);
     d.addEventListener('change', onField);
+    d.addEventListener('picker-change', onPick);
     d.addEventListener('scroll', onScroll, true);
     return true;
   }
@@ -1578,6 +1775,7 @@
       d.removeEventListener('click', onClick);
       d.removeEventListener('input', onField);
       d.removeEventListener('change', onField);
+      d.removeEventListener('picker-change', onPick);
       /* `true` AGAIN. The scroll listener was registered in the CAPTURE phase,
        * and a removal that leaves the third argument off is matching a
        * different listener: it removes nothing and reports nothing. */
@@ -1642,6 +1840,19 @@
     if (what === 'stReadBill') return readBill();
     if (what === 'stHandBill') return handBill();
     if (what === 'stReceiveSave') return saveReceive(el);
+    if (what === 'stLineAdd') return addLine();
+    if (what === 'stLineRemove') return removeLine(el.getAttribute('data-line'));
+    if (what === 'stLineClear') {
+      var cl = lineOf(el.getAttribute('data-line'));
+      if (cl) { cl.partId = null; cl.newName = null; repaintLines(cl.key); }
+      return;
+    }
+    if (what === 'stLineNew') {
+      var nl = lineOf(el.getAttribute('data-line'));
+      var q = String(el.getAttribute('data-q') || '').replace(/^\s+|\s+$/g, '');
+      if (nl && q) { nl.newName = q; nl.partId = null; repaintLines(nl.key); }
+      return;
+    }
   }
 
   /* The field handler. It writes to local state and NEVER moves the route — a
@@ -1657,14 +1868,58 @@
     }
     var f = t.getAttribute('data-field');
     if (f === 'stSearch') { query = String(t.value == null ? '' : t.value); first = 0; return refilter(); }
-    if (f === 'stIssueSearch') { if (issue) issue.search = String(t.value || ''); return repaintIssue(); }
-    if (f === 'stIssueQty') { if (issue) issue.qty = String(t.value || ''); return repaintIssue(); }
-    if (f === 'stIssueReused') { if (issue) issue.reused = !!t.checked; return repaintIssue(); }
+    /* A `change` that changes nothing redraws nothing. Pressing Issue takes the cursor out of the quantity box, the
+     * box fires `change` as it loses it, and redrawing the foot then replaced the Issue button under the mouse
+     * between its press and its release: the click never happened (measured, round 3's browser check). */
+    if (f === 'stIssueQty') {
+      if (!issue || issue.qty === String(t.value || '')) return;
+      issue.qty = String(t.value || ''); return repaintIssueFoot();
+    }
+    if (f === 'stIssueReused') {
+      if (!issue || issue.reused === !!t.checked) return;
+      issue.reused = !!t.checked; return repaintIssueFoot();
+    }
     if (f === 'stCountMode' && session) { session.mode = t.value === 'full' ? 'full' : 'blind'; return; }
-    if (receive && receive.draft) {
-      if (f === 'stBillSupplier') receive.draft.supplier = String(t.value || '');
-      if (f === 'stBillNo') receive.draft.billNo = String(t.value || '');
-      if (f === 'stBillAmount') receive.draft.total = String(t.value || '');
+    if (!receive) return;
+    // The bill's photo, chosen: read and put on the sheet (it went nowhere before round 3).
+    if (ev.type === 'change' && t.getAttribute('name') === 'bill' && typeof t.closest === 'function'
+        && t.closest('[data-sheet="receive"]')) return takeBillPhoto(t);
+    if (!receive.draft) return;
+    /* Typing on the receive sheet: what the sheet holds follows, and the lines that say what Save will do are
+     * written again in place. The sheet itself is never redrawn under the cursor. */
+    // As on the issue sheet: a `change` that changes nothing redraws nothing, or Save is replaced under the mouse.
+    var val = String(t.value || '');
+    if (f === 'stBillSupplier') { if (receive.draft.supplier === val) return; receive.draft.supplier = val; return repaintReceiveNotes(); }
+    if (f === 'stBillNo') { if (receive.draft.billNo === val) return; receive.draft.billNo = val; return repaintReceiveNotes(); }
+    if (f === 'stBillAmount') { if (String(receive.draft.total) === val) return; receive.draft.total = val; return repaintReceiveNotes(); }
+    if (f === 'stBillPaid') { receive.draft.paid = val === 'paid' ? 'paid' : 'pending'; return; }
+    var key = t.getAttribute('data-line');
+    var line = key ? lineOf(key) : null;
+    if (!line) return;
+    if (t.hasAttribute('data-line-qty')) { if (line.qty === val) return; line.qty = val; return repaintReceiveNotes(); }
+    if (t.hasAttribute('data-line-rate')) { if (line.rate === val) return; line.rate = val; return repaintReceiveNotes(); }
+    if (t.hasAttribute('data-line-unit')) { line.unit = val || 'pc'; return; }
+  }
+
+  /* A choice in a picker: the part on the issue sheet, or the part on a line of a received bill. A redraw is right
+   * here and only here, because the cursor is on the row that was pressed, not in a box. */
+  function onPick(ev) {
+    var dt = ev && ev.detail;
+    if (!dt || !dt.name) return;
+    if (dt.name === ISSUE_PICK) {
+      if (!issue) return;
+      issue.partId = dt.id || null;
+      repaintIssue();
+      var d = doc(), q = d && d.querySelector ? d.querySelector('[data-sheet="issue"] [data-field="stIssueQty"]') : null;
+      if (dt.id && q && typeof q.focus === 'function') q.focus();
+      return;
+    }
+    if (String(dt.name).indexOf(LINE_PICK) === 0 && receive && receive.draft) {
+      var line = lineOf(String(dt.name).slice(LINE_PICK.length));
+      if (!line) return;
+      line.partId = dt.id || null;
+      if (dt.id) line.newName = null;
+      repaintLines(dt.id ? line.key : null);
     }
   }
 
@@ -2054,114 +2309,235 @@
     return openSheetFor(receiveSheet(state()), say('stReceiveTitle'));
   }
 
-  /* THE READING IS NOT THIS SCREEN'S TO MAKE, AND THAT IS REPORTED.
-   *
-   * `/ai/bill` is open to `store` on the server (04 §1 row 35, c896478), but
-   * every call to the server in v2 goes through `v2/sync.js`, which holds the
-   * token and the base URL — and it has no `bill()` today, the way it has
-   * `ai()` and `challans()`. A screen that opened its own connection would
-   * carry an auth header in a drawing file, which is a second place the token
-   * lives. So: when `Sync.bill` exists this uses it, and until it does the
-   * reading control is ABSENT and the bill is entered by hand. The bill still
-   * becomes a record, which is the operational half; the reading is the half
-   * that needs one function in a file this slice does not own.
-   */
+  /* THE READING IS SYNC'S TO MAKE (round 3, item 4). `/ai/bill` is open to the store on the server (04 §1 row 35),
+   * and every call to the server for a signed-in person goes through `v2/sync.js`, which holds the token. Its
+   * function is `Sync.aiBill(photo)` -- this screen asked for `Sync.bill`, which never existed, so the reading was
+   * never offered. A screen that opened its own connection would carry the token in a drawing file. */
   function canRead() {
     var s = root.Sync;
-    return !offlineNow() && !!(s && typeof s.bill === 'function');
+    return !offlineNow() && !!(s && typeof s.aiBill === 'function');
+  }
+
+  /* A line read off the bill is matched to the catalogue only when it is sure: the part number exactly, else the
+   * name exactly, case ignored. Anything less is left unmatched for the storekeeper to pick: a wrong part received
+   * is stock the book has under the wrong name. */
+  function matchPart(ln, parts) {
+    var no = String(ln && ln.partNo || '').replace(/^\s+|\s+$/g, '').toLowerCase();
+    var nm = String(ln && ln.name || '').replace(/^\s+|\s+$/g, '').toLowerCase();
+    var i, p, byName = null;
+    for (i = 0; i < arr(parts).length; i++) {
+      p = parts[i];
+      if (!p || p._deleted) continue;
+      if (no && String(p.partNo || '').toLowerCase() === no) return p;
+      if (!byName && nm && String(p.name || '').toLowerCase() === nm) byName = p;
+    }
+    return byName;
+  }
+
+  /* What the server's reader answers (`read_bill`: {ok, bill: {supplier, billNo, total, gstin, lines: [{name,
+   * partNo, qty, rate, ...}]}, model}), as the sheet's draft. Every field stays editable; nothing is saved as read
+   * without the storekeeper pressing Save. */
+  function draftFromReading(out, parts) {
+    var b = out && out.bill;
+    if (!b || typeof b !== 'object') return null;
+    var lines = [], i;
+    for (i = 0; i < arr(b.lines).length; i++) {
+      var ln = b.lines[i] || {};
+      var p = matchPart(ln, parts);
+      lines.push(newLine({ partId: p ? p.id : null, text: String(ln.name || ''), partNo: String(ln.partNo || ''),
+                           qty: ln.qty == null ? '' : ln.qty, rate: ln.rate == null ? '' : ln.rate }));
+    }
+    if (!lines.length) lines.push(newLine());
+    return { supplier: String(b.supplier || ''), billNo: String(b.billNo || ''), total: b.total == null ? '' : String(b.total),
+             gstin: String(b.gstin || ''), model: String(out.model || ''), paid: 'pending', lines: lines,
+             read: { lines: arr(b.lines), subtotal: b.subtotal, total: b.total, model: String(out.model || '') } };
   }
 
   async function readBill() {
     if (!receive || receive.reading) return;
     if (offlineNow()) { toast(say('stReceiveOffline'), 'warn'); return; }
-    if (!canRead()) return handBill();
+    if (!canRead() || !arr(receive.photos).length) return handBill();
     receive.reading = true;
     repaintReceive();
     var out = null;
-    try { out = await root.Sync.bill(receive.photos); } catch (e) { out = null; }
+    try { out = await root.Sync.aiBill(receive.photos[0]); } catch (e) { out = null; }
+    if (!receive) return;
     receive.reading = false;
-    // Nothing is saved as read without the storekeeper confirming it, so the
-    // answer is a DRAFT and every field of it is editable.
-    receive.draft = out && typeof out === 'object'
-      ? { supplier: out.supplier || '', billNo: out.billNo || '', total: out.total == null ? '' : out.total,
-          gstin: out.gstin || '', lines: arr(out.lines), model: out.model || '' }
-      : null;
-    if (!receive.draft) toast(say('stBillNotRead'), 'bad');
+    var draft = draftFromReading(out, rowsOf(state(), 'parts'));
+    if (draft) {
+      // What was typed before the reading is kept where the reading has nothing to say.
+      var had = receive.draft;
+      if (had) { if (!draft.supplier) draft.supplier = had.supplier; if (!draft.billNo) draft.billNo = had.billNo; }
+      receive.draft = draft;
+    } else {
+      // The photo is kept, and the bill can be entered by hand right away.
+      toast(say('stBillNotRead'), 'bad');
+      if (!receive.draft) receive.draft = blankDraft();
+    }
     repaintReceive();
   }
 
-  /* A blank draft, every field of it editable and nothing claimed as read. The
-   * same confirmation and the same writes follow, so a hand-entered bill is a
-   * bill and not a lesser record. */
+  /* A blank draft, every field of it editable and nothing claimed as read. The same confirmation and the same
+   * writes follow, so a hand-entered bill is a bill and not a lesser record. */
   function handBill() {
     if (!receive) return;
-    receive.draft = { supplier: '', billNo: '', total: '', gstin: '', lines: [], model: '' };
+    if (!receive.draft) receive.draft = blankDraft();
     repaintReceive();
   }
 
-  /* Writes, in order: vendors (only when the supplier is new), purchases, then
-   * per matched line parts (qty up, unitCost re-averaged) and ledger. Stock
-   * moving as an invisible side effect of photographing a paper is precisely
-   * how a count drifts, so the sheet says what it will add before this runs. */
-  function receiveWrites(draft, parts, vendors, who, now) {
-    var supplier = String(draft.supplier || '');
-    var vendor = null, i;
-    for (i = 0; i < vendors.length; i++) {
-      if (String(vendors[i].name || '') === supplier) { vendor = vendors[i]; break; }
+  function lineOf(key) {
+    if (!receive || !receive.draft) return null;
+    for (var i = 0; i < receive.draft.lines.length; i++) if (receive.draft.lines[i].key === key) return receive.draft.lines[i];
+    return null;
+  }
+
+  // In place, below the field being typed in: the supplier's notes, the stock line and the sum line.
+  function repaintReceiveNotes() {
+    var d = doc(), m = state();
+    if (!receive || !receive.draft || !d || !d.querySelector) return;
+    var notes = d.querySelector('[data-sheet="receive"] [data-supplier-notes]');
+    if (notes) notes.innerHTML = supplierNotes(receive.draft, rowsOf(m, 'vendors'), rowsOf(m, 'purchases'));
+    var sum = d.querySelector('[data-sheet="receive"] [data-receive-sum]');
+    if (sum) sum.innerHTML = sumNote(receive.draft, rowsOf(m, 'parts'));
+  }
+
+  // The lines block, drawn again after a choice was made (a part picked, a new part, Change): never while typing.
+  function repaintLines(focusKey) {
+    var d = doc(), m = state();
+    var box = d && d.querySelector ? d.querySelector('[data-sheet="receive"] [data-receive-lines]') : null;
+    if (!receive || !receive.draft || !box) return repaintReceive();
+    box.innerHTML = linesHtml(receive.draft, rowsOf(m, 'parts'));
+    repaintReceiveNotes();
+    if (focusKey) {
+      var q = box.querySelector('[data-line-row="' + focusKey + '"] [data-line-qty]');
+      var pk = box.querySelector('[data-line-row="' + focusKey + '"] [data-pk-q]');
+      var f = pk || q;
+      if (f && typeof f.focus === 'function') f.focus();
     }
+  }
+
+  function addLine() {
+    if (!receive || !receive.draft) return;
+    var l = newLine();
+    receive.draft.lines.push(l);
+    var d = doc();
+    var box = d && d.querySelector ? d.querySelector('[data-sheet="receive"] [data-receive-lines]') : null;
+    if (!box) return repaintReceive();
+    box.insertAdjacentHTML('beforeend', lineHtml(l, rowsOf(state(), 'parts')));
+    var q = box.querySelector('[data-line-row="' + l.key + '"] [data-pk-q]');
+    if (q && typeof q.focus === 'function') q.focus();
+  }
+
+  function removeLine(key) {
+    if (!receive || !receive.draft) return;
+    receive.draft.lines = receive.draft.lines.filter(function (l) { return l.key !== key; });
+    var d = doc();
+    var row = d && d.querySelector ? d.querySelector('[data-sheet="receive"] [data-line-row="' + key + '"]') : null;
+    if (row && row.parentNode) row.parentNode.removeChild(row);
+    repaintReceiveNotes();
+  }
+
+  /* The photo of the bill, read as it is chosen and put on the sheet at once (it was never put anywhere). It is
+   * written into the bill as a data URL when the bill is saved and queued for upload, as the job card's photos are;
+   * the sync engine swaps the hosted URL in before the bill is first sent. */
+  async function takeBillPhoto(t) {
+    var file = t.files && t.files[0];
+    if (!file || !receive) return;
+    var data = await readFile(file);
+    try { t.value = ''; } catch (e) { /* the next choice still fires */ }
+    if (!data || !receive) { toast(say('stBillNotRead'), 'bad'); return; }
+    receive.photos = [data];
+    repaintReceive();
+  }
+
+  function readFile(file) {
+    return new Promise(function (res) {
+      try {
+        var fr = new root.FileReader();
+        fr.onload = function () { res(String(fr.result || '')); };
+        fr.onerror = function () { res(''); };
+        fr.readAsDataURL(file);
+      } catch (e) { res(''); }
+    });
+  }
+
+  function uidOf(prefix, now) { return prefix + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36); }
+
+  /* Writes, in order: the supplier (only when new), each new part, the bill, then per line the part's stock up
+   * (unitCost re-averaged) and a ledger row -- the old app's shapes throughout (app.js:6488-6636). Two lines of one
+   * part add up on that part: each used to start from the catalogue's figure, so the second overwrote the first.
+   * A line read off the bill with no part stays in the bill's `items` text and changes no stock. */
+  function receiveWrites(draft, parts, vendors, who, now) {
+    var supplier = String(draft.supplier || '').replace(/^\s+|\s+$/g, '');
+    var vendor = vendorOf(vendors, supplier), i, k;
     var newVendor = null;
     if (!vendor && supplier) {
-      // Vendor ids are stable by design, so an existing supplier is matched and
-      // never duplicated (03 §9 trap 25).
+      // Vendor ids are stable by design, so an existing supplier is matched and never duplicated (03 §9 trap 25).
       newVendor = { id: 'vend-' + now.toString(36), name: supplier, category: '', isRepairVendor: false,
                     phone: '', email: '', gstin: String(draft.gstin || ''), city: '', notes: '', createdAt: now };
       vendor = newVendor;
     }
-    var lines = [], updates = [], moves = [], unmatched = 0;
+    var by = who && who.id ? who.id : null;
+    var lines = [], made = [], next = {}, moves = [], unmatched = 0, said = [], items = 0;
     for (i = 0; i < arr(draft.lines).length; i++) {
       var l = draft.lines[i];
+      var qty = Math.round(Number(l && l.qty) || 0);
+      var rate = Number(l && l.rate) || 0;
       var p = l && l.partId ? byId(parts, l.partId) : null;
-      if (!p) { unmatched++; continue; }
-      var qty = Math.round(Number(l.qty) || 0);
+      if (!p && l && l.newName) {
+        // A part that is not in the catalogue, made with this line (the old app's "New part type", app.js:6538).
+        p = { id: uidOf('p-', now) + '-' + i, name: String(l.newName), partNo: '', category: recordValue('stRecGeneral'),
+              unit: String(l.unit || 'pc'), unitCost: 0, reorderLevel: 0, qty: 0 };
+        made.push(p);
+      }
+      if (!p) {
+        if (l && (l.text || qty > 0)) { unmatched++; if (l.text) said.push(String(l.text) + (qty > 0 ? ' ×' + qty : '')); }
+        continue;
+      }
       if (qty <= 0) continue;
-      var rate = Number(l.rate) || 0;
-      lines.push({ partId: p.id, qty: qty, rate: rate });
-      var have = Number(p.qty) || 0, cost = Number(p.unitCost) || 0;
-      var next = {}, k;
-      for (k in p) if (Object.prototype.hasOwnProperty.call(p, k)) next[k] = p[k];
-      next.qty = have + qty;
-      // Weighted average, so a bill at a new price does not rewrite history.
-      next.unitCost = next.qty > 0 ? Math.round((have * cost + qty * rate) / next.qty) : cost;
-      next.updatedAt = now;
-      updates.push(next);
+      lines.push({ partId: p.id, qty: qty, cost: rate });
+      said.push(String(p.name) + ' ×' + qty);
+      items += qty;
+      var cur = next[p.id];
+      if (!cur) { cur = {}; for (k in p) if (Object.prototype.hasOwnProperty.call(p, k)) cur[k] = p[k]; next[p.id] = cur; }
+      var have = Number(cur.qty) || 0, cost = Number(cur.unitCost) || 0;
+      // Weighted average, so a bill at a new price does not rewrite history; a line with no price leaves it.
+      if (rate > 0) cur.unitCost = (have + qty) > 0 ? Math.round((Math.max(have, 0) * cost + qty * rate) / (Math.max(have, 0) + qty)) : rate;
+      cur.qty = have + qty;
+      cur.updatedAt = now;
       moves.push({
-        id: 'l-' + now.toString(36) + '-' + i.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
-        partId: p.id, type: 'in', qty: qty, jobId: null,
-        reason: recordValue('stRecPurchase', { supplier: supplier }),
-        by: who && who.id ? who.id : null, at: now
+        id: uidOf('l-', now) + '-' + i, partId: p.id, type: 'in', qty: qty, jobId: null,
+        reason: recordValue('stRecPurchase', { supplier: supplier }), by: by, at: now
       });
     }
+    var updates = [];
+    for (k in next) if (Object.prototype.hasOwnProperty.call(next, k)) updates.push(next[k]);
+    var paid = draft.paid === 'paid';
     var purchase = {
-      id: 'pur-' + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
-      supplier: supplier, vendorId: vendor ? vendor.id : null,
-      billNo: String(draft.billNo || ''), billPhoto: '',
-      amount: Number(draft.total) || 0, items: unmatchedText(draft, parts),
-      lines: lines, readByAi: { lines: arr(draft.lines), total: draft.total, model: String(draft.model || '') },
-      paymentStatus: 'pending', paidAt: null, paidBy: null, at: now, by: who && who.id ? who.id : null
+      id: uidOf('pur-', now), supplier: supplier, vendorId: vendor ? vendor.id : null,
+      billNo: String(draft.billNo || ''), billPhoto: '', amount: Number(draft.total) || 0,
+      items: said.join(', '), lines: lines,
+      paymentStatus: paid ? 'paid' : 'pending', paidAt: paid ? now : null, paidBy: paid ? by : null, at: now, by: by
     };
-    return { vendor: newVendor, purchase: purchase, parts: updates, ledger: moves, unmatched: unmatched };
+    // What Claude read off the bill, when it was read: kept with the bill for checking later (app.js:6629).
+    if (draft.model) {
+      purchase.gstin = String(draft.gstin || '');
+      purchase.readByAi = draft.read || { lines: arr(draft.lines), total: draft.total, model: String(draft.model) };
+    }
+    return { vendor: newVendor, made: made, purchase: purchase, parts: updates, ledger: moves, unmatched: unmatched, items: items };
   }
 
-  // A line the reader could not match stays in the bill's own `items` text, so
-  // the bill still says what arrived even though the book cannot.
-  function unmatchedText(draft, parts) {
-    var out = [], i;
-    for (i = 0; i < arr(draft.lines).length; i++) {
+  // The old app's refusals on save (savePurchase, app.js:6603-6605), and the lines': said with the field focused.
+  function receiveProblem(draft, parts) {
+    if (!String(draft.supplier || '').replace(/^\s+|\s+$/g, '')) return { why: 'stNeedSupplier', field: '[data-field="stBillSupplier"]' };
+    if (!((Number(draft.total) || 0) > 0)) return { why: 'stNeedAmount', field: '[data-field="stBillAmount"]' };
+    for (var i = 0; i < arr(draft.lines).length; i++) {
       var l = draft.lines[i];
-      if (l && l.partId && byId(parts, l.partId)) continue;
-      out.push(String((l && l.text) || ''));
+      var part = lineHasPart(l, parts), q = lineQty(l);
+      if (part && !(q > 0)) return { why: 'stNeedLineQty', field: '[data-line-row="' + l.key + '"] [data-line-qty]' };
+      if (!part && !l.text && q > 0) return { why: 'stNeedLinePart', field: '[data-line-row="' + l.key + '"] [data-pk-q]' };
     }
-    return out.join(' · ');
+    return null;
   }
 
   async function saveReceive(el) {
@@ -2169,21 +2545,43 @@
     if (!receive || !receive.draft || !root.DB) return;
     var m = state();
     if (!can(m.role, 'receiveStock')) return;
+    var bad = receiveProblem(receive.draft, rowsOf(m, 'parts'));
+    if (bad) {
+      toast(say(bad.why), 'bad');
+      var d = doc(), f = d && d.querySelector ? d.querySelector('[data-sheet="receive"] ' + bad.field) : null;
+      if (f && typeof f.focus === 'function') f.focus();
+      return;
+    }
     receive.working = true;
-    if (el && 'textContent' in el) el.textContent = say('stSaving');
+    if (el && 'textContent' in el) { el.textContent = say('stSaving'); el.setAttribute('aria-disabled', 'true'); }
     var w = receiveWrites(receive.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), m.user, Date.now());
+    var photo = arr(receive.photos)[0] || '';
+    if (photo) w.purchase.billPhoto = photo;
     try {
       if (w.vendor) await root.DB.put('vendors', w.vendor);
+      for (var n = 0; n < w.made.length; n++) {
+        var fresh = null;
+        for (var u = 0; u < w.parts.length; u++) if (w.parts[u].id === w.made[n].id) fresh = w.parts[u];
+        await root.DB.put('parts', fresh || w.made[n]);
+      }
       await root.DB.put('purchases', w.purchase);
-      for (var i = 0; i < w.parts.length; i++) await root.DB.put('parts', w.parts[i]);
-      for (var j = 0; j < w.ledger.length; j++) await root.DB.put('ledger', w.ledger[j]);
+      for (var i = 0; i < w.parts.length; i++) {
+        var isNew = false;
+        for (var j = 0; j < w.made.length; j++) if (w.made[j].id === w.parts[i].id) isNew = true;
+        if (!isNew) await root.DB.put('parts', w.parts[i]);
+      }
+      for (var k = 0; k < w.ledger.length; k++) await root.DB.put('ledger', w.ledger[k]);
     } catch (e) {
       receive.working = false;
       toast(say('stIssueFailed'), 'bad');
       return repaintReceive();
     }
+    if (/^data:/i.test(photo) && root.Sync && typeof root.Sync.queuePhoto === 'function') {
+      root.Sync.queuePhoto('purchases', w.purchase.id, 'billPhoto', photo);
+    }
     receive = null;
     closeSheet();
+    toast(w.items > 0 ? say('stReceivedN', { v: group(w.items) }) : say('stBillSaved'), 'ok');
     load();
     redraw();
   }
@@ -2201,6 +2599,8 @@
     cardFromRoute: cardFromRoute, issueSheet: issueSheet, issueWrites: issueWrites,
     countSheet: countSheet, countWrites: countWrites, receiveSheet: receiveSheet, partSheet: partSheet,
     receiveWrites: receiveWrites, billSheet: billSheet, pieceSheet: pieceSheet,
+    receiveProblem: receiveProblem, draftFromReading: draftFromReading, matchPart: matchPart, pickItems: pickItems,
+    onPick: onPick,
     filterSheet: filterSheet, trust: trust, warranty: pieceWarranty, vendorUnpaid: vendorUnpaid,
     tab: function (role, id) { return setTab(role, id); },
     search: function (q) { query = q == null ? '' : String(q); first = 0; return query; },

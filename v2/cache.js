@@ -81,23 +81,30 @@
     return s;
   }
 
-  /* A store's signature: the row count and the newest timestamp.
+  /* A store's signature: the row count, the newest timestamp, and the sum of every row's timestamp.
    *
-   * Transcribed from v1 (`app.js:1107`) because the reasoning is measured, not
-   * guessed. It is cheap — one pass, no allocation — and it moves whenever a
-   * record is added, removed or written, since every write in this app stamps
-   * `updatedAt` and the server stamps it again on push. An edit that changed
-   * nothing and left the timestamp alone would be missed, and such a write does
-   * not exist here. */
+   * Transcribed from v1 (`app.js:1107`), count and newest only, on the reasoning that it "moves whenever a record
+   * is added, removed or written". It does not. A write moves THAT record's stamp, and the newest stamp in the store
+   * moves only when the written record becomes the newest one. When another record carries a later stamp -- a
+   * device whose clock runs ahead (the server lets a stamp be up to five minutes ahead), or the audit's own fixture,
+   * where two job cards were stamped two days after it was built -- every edit to every other record leaves count
+   * and newest exactly where they were, `load()` keeps the array it already holds, and the screen draws the record
+   * as it was before the save until the page is reloaded (audit D5, round 3 item 7: measured on the start commit,
+   * evidence/round3 x0b). The same blind spot hid the server's re-stamped copy of a card from the screen's memory.
+   *
+   * The sum closes it: an edit changes one row's stamp, so it changes the sum. Each stamp is taken modulo 1e9 (11.6
+   * days in ms) so that the sum of a 40,000-row store stays far inside the doubles that add exactly (2^53); an edit
+   * can only hide behind it by moving a stamp by an exact multiple of 11.6 days. Still one pass and no allocation. */
   function storeSig(arr) {
     if (!arr || !arr.length) return '0';
-    let max = 0;
+    let max = 0, sum = 0;
     for (let i = 0; i < arr.length; i++) {
       const r = arr[i];
       const t = (r && (r.updatedAt || r.at)) || 0;
       if (t > max) max = t;
+      sum += (typeof t === 'number' && isFinite(t) ? t : Number(t) || 0) % 1e9;
     }
-    return arr.length + ':' + max;
+    return arr.length + ':' + max + ':' + sum;
   }
 
   /* A store's signature, remembered alongside the array it was taken from.

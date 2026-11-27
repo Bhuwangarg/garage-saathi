@@ -86,6 +86,9 @@ PORT_VARS = {
     # Round 2b: one build on a device, whole, and open pages moved onto a new build together -- in a real browser,
     # with the server restarted on the same port between builds.
     "test_v2_one_build_browser.js": "V2OB_PORT",
+    # Round 3: the garage's own day in a real browser -- a card made, two mechanics, a part issued, photos through a
+    # real file chooser, the close; a part asked for; stock received; a tyre fitted; a service logged.
+    "test_v2_daily_work_browser.js": "V2DW_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

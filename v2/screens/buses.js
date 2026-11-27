@@ -246,8 +246,14 @@
     bsFieldHours:   { en: 'Labour hours', hi: '' },
     bsFieldParts:   { en: 'Parts used', hi: '' },
     bsFieldVendor:  { en: 'Outside vendor', hi: '' },
-    bsPhotoNeeded:  { en: 'A photo or the bill is needed. A closed card is not accepted without one.', hi: '' },
-    bsAddPhoto:     { en: 'Add a photo', hi: '' },
+    /* ROUND 3 (round3-daily-work-ui.md 5): what the server takes for a closed card, asked for in its own words. The
+     * one-photo words this replaces ("A photo or the bill is needed", "Add a photo") are gone with the rule. */
+    bsBeforePhoto:  { en: 'Before the service', hi: 'सर्विस से पहले' },
+    bsAfterPhoto:   { en: 'After the service', hi: 'सर्विस के बाद' },
+    bsBillPhoto:    { en: 'The outside garage’s bill', hi: 'बाहर के गैराज का बिल' },
+    bsNeedBoth:     { en: 'A service done here needs one photo before and one after.', hi: 'यहाँ हुई सर्विस के लिए एक फोटो पहले की और एक बाद की चाहिए।' },
+    bsNeedBill:     { en: 'A service at an outside garage needs a photo of its bill.', hi: 'बाहर के गैराज में हुई सर्विस के लिए उसके बिल की फोटो चाहिए।' },
+    bsServiceSaved: { en: 'Saved. The service is on the bus, waiting for sign-off.', hi: 'सेव हो गया। सर्विस बस पर दर्ज है, जाँच बाकी।' },
     bsSheetJob:     { en: 'Make a job', hi: '' },
     bsFieldProblem: { en: 'What is wrong?', hi: '' },
     bsSheetGps:     { en: 'Link GPS', hi: '' },
@@ -1512,10 +1518,39 @@
    * refused push is quiet — it drops "Waiting to send" to zero while the server
    * never has the record.
    *
-   * So Save is `aria-disabled="true"` until a photo or a bill is there, WITH THE
-   * REASON IN WORDS beside it, never a silent dead button. */
+   * So Save is `aria-disabled="true"` until the photos are there, WITH THE
+   * REASON IN WORDS beside it, never a silent dead button.
+   *
+   * WHICH PHOTOS (round 3, item 6; audit D18). This asked for "one photo or the bill" and put it in `afterPhotos`,
+   * and nothing on the screen ever read the chosen photo, so Save never woke and "service due" never cleared. And
+   * the card it would have written is one the server refuses: a card closed in our yard needs a before AND an
+   * after photo, and a card with an outside vendor needs the bill in `billPhotos` (`v2_outside.has_proof`). A
+   * refused card never reaches the server while the bus's service date clears on this phone only. So the sheet
+   * asks what the old app asked (confirmLogService, app.js:9408): one before and one after for a service done
+   * here, or, once an outside garage is typed, a photo of its bill. */
+  var service = null;          // the sheet's photos: {bus, before, after, bill}, data URLs
+
+  function needOf(s, vendor) {
+    if (String(vendor || '').replace(/^\s+|\s+$/g, '') !== '') return s && s.bill ? null : 'bsNeedBill';
+    return s && s.before && s.after ? null : 'bsNeedBoth';
+  }
+
+  function servicePhotos(s, vendor) {
+    var grid = function (url, label, name) {
+      return typeof root.photoGrid === 'function'
+        ? root.photoGrid(url ? [{ url: url }] : [], { capture: true, max: 1, label: label, name: name }) : '';
+    };
+    if (String(vendor || '').replace(/^\s+|\s+$/g, '') !== '') {
+      return '<h3 class="bs-sub">' + esc(say('bsBillPhoto')) + '</h3>' + grid(s && s.bill, say('bsBillPhoto'), 'serviceBill');
+    }
+    return '<h3 class="bs-sub">' + esc(say('bsBeforePhoto')) + '</h3>' + grid(s && s.before, say('bsBeforePhoto'), 'serviceBefore')
+      + '<h3 class="bs-sub">' + esc(say('bsAfterPhoto')) + '</h3>' + grid(s && s.after, say('bsAfterPhoto'), 'serviceAfter');
+  }
+
   function serviceSheet(bus) {
     var prev = reading(bus && bus.odometer);
+    if (!service || service.bus !== bus.id) service = { bus: bus.id, before: '', after: '', bill: '' };
+    var need = needOf(service, '');
     return '<form class="bs-sheet" data-sheet="service" data-bs-bus="' + esc(bus.id) + '">'
       + textField(say('bsFieldDate'), 'jobDate')
       + numField(say('bsFieldOdo'), 'odometer', prev === null ? '' : say('bsOdoLabel') + ' ' + group(prev) + ' km')
@@ -1524,11 +1559,63 @@
       + numField(say('bsFieldHours'), 'labourHours')
       + textField(say('bsFieldParts'), 'parts', 2)
       + textField(say('bsFieldVendor'), 'externalVendor')
-      + (typeof root.photoGrid === 'function'
-        ? root.photoGrid([], { capture: true, max: 4, label: say('bsAddPhoto'), name: 'servicePhoto' }) : '')
-      + '<p class="bs-why" data-bs-need>' + esc(say('bsPhotoNeeded')) + '</p>'
-      + '<button type="button" class="btn btn-primary bs-wideb" aria-disabled="true"'
+      + '<div data-bs-photos>' + servicePhotos(service, '') + '</div>'
+      + '<p class="bs-why" data-bs-need>' + (need ? esc(say(need)) : '') + '</p>'
+      + '<button type="button" class="btn btn-primary bs-wideb"' + (need ? ' aria-disabled="true"' : '')
       + ' data-act="busServiceSave">' + esc(say('bsSave')) + '</button></form>';
+  }
+
+  /* After a photo is chosen, or the vendor typed or cleared: the photos, the reason and the button, in place.
+   * The fields above them are not drawn again, so the box being typed in keeps its cursor and its text. */
+  function repaintService() {
+    var form = formOf('service');
+    if (!form || !form.querySelector) return;
+    var vendorIn = form.querySelector('[data-field="externalVendor"]');
+    var vendor = vendorIn ? vendorIn.value : '';
+    var box = form.querySelector('[data-bs-photos]');
+    var shown = box ? box.getAttribute('data-for') : null;
+    var want = String(vendor || '').replace(/^\s+|\s+$/g, '') !== '' ? 'bill' : 'here';
+    if (box && (shown !== want || box.getAttribute('data-dirty') === 'true')) {
+      box.innerHTML = servicePhotos(service, vendor);
+      box.setAttribute('data-for', want);
+      box.removeAttribute('data-dirty');
+    }
+    var need = needOf(service, vendor);
+    var why = form.querySelector('[data-bs-need]');
+    if (why) why.textContent = need ? say(need) : '';
+    var b = form.querySelector('[data-act="busServiceSave"]');
+    if (b && b.getAttribute('data-busy') !== 'true') {
+      if (need) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+    }
+  }
+
+  var SERVICE_INPUT = { serviceBefore: 'before', serviceAfter: 'after', serviceBill: 'bill' };
+
+  function readFile(file) {
+    return new Promise(function (res) {
+      try {
+        var fr = new root.FileReader();
+        fr.onload = function () { res(String(fr.result || '')); };
+        fr.onerror = function () { res(''); };
+        fr.readAsDataURL(file);
+      } catch (e) { res(''); }
+    });
+  }
+
+  // A photo chosen on the service sheet: read, held by the sheet, shown at once.
+  async function onChange(ev) {
+    var t = ev && ev.target;
+    if (!t || typeof t.getAttribute !== 'function') return;
+    var slot = SERVICE_INPUT[t.getAttribute('name')];
+    if (!slot || !Object.prototype.hasOwnProperty.call(SERVICE_INPUT, t.getAttribute('name')) || !service) return;
+    var file = t.files && t.files[0];
+    if (!file) return;
+    var data = await readFile(file);
+    if (!data || !service) return;
+    service[slot] = data;
+    var box = formOf('service') && formOf('service').querySelector('[data-bs-photos]');
+    if (box) box.setAttribute('data-dirty', 'true');
+    repaintService();
   }
 
   /* (c) MAKE A JOB from a driver report, pre-filled from `reportai` when the
@@ -1623,6 +1710,8 @@
       // never writes — and it is on `input`, not on the click handler, which is
       // the other half of the same rule.
       d.addEventListener('input', onInput);
+      // A chosen photo arrives as `change` (the service sheet's three photos, round 3).
+      d.addEventListener('change', onChange);
     }
     return onClick;
   }
@@ -1641,6 +1730,7 @@
     if (bound && d && typeof d.removeEventListener === 'function') {
       d.removeEventListener('click', onClick);
       d.removeEventListener('input', onInput);
+      d.removeEventListener('change', onChange);
     }
     bound = false;
     return true;
@@ -1702,6 +1792,8 @@
       return;
     }
     if (t.getAttribute('data-field') === 'odometer') showOdoRefusal(t);
+    if (t.getAttribute('data-field') === 'externalVendor' && typeof t.closest === 'function'
+        && t.closest('[data-sheet="service"]')) repaintService();
   }
 
   function showOdoRefusal(input) {
@@ -1745,7 +1837,7 @@
   }
   function openSort() { sheet(say('bsSort'), sortSheet()); }
   function openAdd() { sheet(say('bsSheetAdd'), addSheet()); }
-  function openService() { var b = currentBus(); if (b) sheet(say('bsSheetService'), serviceSheet(b)); }
+  function openService() { var b = currentBus(); service = null; if (b) sheet(say('bsSheetService'), serviceSheet(b)); }
   function openGps() { var b = currentBus(); if (b) sheet(say('bsSheetGps'), gpsSheet(b)); }
   function openJob(reportId) {
     var b = currentBus(), s = root.S;
@@ -1843,8 +1935,10 @@
   function serviceCard(busId, fields, who) {
     var f = fields || {};
     var now = Date.now();
-    var photo = text(f.photo);
     var vendor = text(f.externalVendor);
+    /* The photos the server needs for a closed card (round 3, item 6): before and after for a service here, the
+     * bill for one at an outside garage. `photo` is the old single photo, kept as the after photo. */
+    var before = text(f.before), after = text(f.after) || text(f.photo), bill = text(f.bill);
     return {
       id: uid('j-'), busId: String(busId),
       problem: say('bsServiceTag') + (text(f.problem) ? ' — ' + text(f.problem) : ''),
@@ -1855,7 +1949,8 @@
       assignedTo: who && who.id ? who.id : null, assignees: [],
       labourHours: wholeNum(f.labourHours),
       odometer: wholeNum(f.odometer),
-      beforePhotos: [], afterPhotos: photo ? [photo] : [],
+      beforePhotos: !vendor && before ? [before] : [], afterPhotos: !vendor && after ? [after] : [],
+      billPhotos: vendor && bill ? [bill] : [],
       partsUsed: [], partRequests: [], coreReturns: [],
       externalVendor: vendor || '', externalCost: null,
       enterAt: null, startAt: null, completeAt: null, outAt: null,
@@ -1869,20 +1964,43 @@
     var busId = form && form.getAttribute ? form.getAttribute('data-bs-bus') : null;
     var vals = valsOf(form);
     if (!busId || !vals || !root.DB) return;
+    if (needOf(service, vals.externalVendor)) { repaintService(); return; }
     var me = (root.S && root.S.user) || null;
-    var card = serviceCard(busId, vals, me);
+    var card = serviceCard(busId, Object.assign({}, vals, { before: service.before, after: service.after, bill: service.bill }), me);
     el.setAttribute('aria-disabled', 'true');
+    el.setAttribute('data-busy', 'true');
     if ('textContent' in el) el.textContent = say('bsSaving');
     try {
       await root.DB.put('jobcards', card);
       await stampService(busId, wholeNum(vals.odometer), vals.jobDate);
     } catch (e) {
       el.removeAttribute('aria-disabled');
+      el.removeAttribute('data-busy');
       if (root.V2 && root.V2.toast) root.V2.toast(say('bsSaveFailed'), { kind: 'warn' });
       return;
     }
+    // Each photo is queued for upload, as the job card's are; the card is sent with the hosted URLs.
+    var S2 = root.Sync, lists = ['beforePhotos', 'afterPhotos', 'billPhotos'], i, j;
+    for (i = 0; i < lists.length; i++) {
+      for (j = 0; j < (card[lists[i]] || []).length; j++) {
+        var u = card[lists[i]][j];
+        if (/^data:/i.test(u) && S2 && typeof S2.queuePhoto === 'function') S2.queuePhoto('jobcards', card.id, lists[i], u);
+      }
+    }
+    service = null;
     if (root.V2 && root.V2.closeSheet) root.V2.closeSheet();
-    remount();
+    if (root.V2 && root.V2.toast) root.V2.toast(say('bsServiceSaved'), { kind: 'ok' });
+    refresh();
+  }
+
+  /* Re-read, THEN redraw. `remount()` alone draws the bus from `S.cache` as it was before the save -- a same-screen
+   * mount does not read again -- so "service due" stayed on screen after the service was logged (jobcard.js
+   * refresh() says the same of the card; fuel.js has always done this). */
+  function refresh() {
+    var c = root.Cache;
+    if (!c || typeof c.load !== 'function') { remount(); return; }
+    var pr = c.load(STORES);
+    if (pr && typeof pr.then === 'function') pr.then(reread, reread); else reread();
   }
 
   /* `odometer`/`odometerAt` move ONLY when the entered reading is higher than
@@ -2050,6 +2168,7 @@
   register();
 
   var api = {
+    needOf: needOf, servicePhotos: servicePhotos, _service: function (v) { if (v !== undefined) service = v; return service; },
     render: render, model: registerModel, busModel: busModel, mount: mount, unmount: unmount,
     search: setSearch, sort: setSort,
     papersOf: papersOf, serviceOf: serviceOf, crewOf: crewOf,

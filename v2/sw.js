@@ -98,6 +98,7 @@ const SHELL = [
   'ui/states.js',
   'ui/overlay.js',
   'ui/photos.js',
+  'ui/picker.js',
   'ui/passes.js',
   'ui/nav.js',
   'db.js',

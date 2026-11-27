@@ -393,6 +393,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // change is only sent under the session of the person who made it; anyone
   // else's waits until they sign in again.
   let outboxBy = JSON.parse(ls.getItem('outboxBy') || '{}');
+  /* How many local writes each key has had in this page (markDirty counts them). A SAVE MADE WHILE ITS RECORD'S PUSH
+   * IS ON ITS WAY (round 3): the key was already listed, so listing it again did nothing, and the push's answer then
+   * took it off the list -- the save stayed on the device and never went (measured: a card closed during its own push
+   * reached the server open, and nothing was left to send). push() notes the count when it reads a record and takes
+   * the key off only if no write came after. In memory only: what it guards is one push, inside one page. */
+  const writeSeq = new Map();
   let actor = ls.getItem('syncActor') || '';
   // Server clock minus this phone's clock, from the last pull. Evidence stamped
   // with a time (attendance) uses the server's clock, not a phone set back.
@@ -830,7 +836,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const keys = [...new Set([...outbox, ...Object.keys(quarantine)])];
     const photos = Object.keys(photoQ).map((qk) => {
       const p = qk.split('|');
-      return { qk, st: p[0], id: p[1], field: p.slice(2).join('|') };
+      return { qk, st: p[0], id: p[1], field: p[2] };              // see queuePhoto: one entry per photo
     });
     const ids = {};
     const ask = (st, id) => { if (STORES.includes(st) && id) (ids[st] = ids[st] || new Set()).add(id); };
@@ -1570,6 +1576,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * on the open copy's it would be dropped as a row that vanished, and the row would never be sent. */
     if (into && DB.name && into !== DB.name()) { listOn(into, key); return; }
     outbox.add(key);
+    writeSeq.set(key, (writeSeq.get(key) || 0) + 1);
     if (actor) outboxBy[key] = actor;
     /* Saved again after the server refused it: a new version, so it is tried again. This is how a refused record
      * that its author opens and fixes -- the photos added to a card the server would not close -- goes out (A3). */
@@ -1789,7 +1796,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   async function push() {
-    await flushPhotos();                       // get offline photos a real URL first
+    const photosGo = await flushPhotos();      // get offline photos a real URL first
     if (!outbox.size) return;
     /* The copy this push is made from. An answer that comes back after another person's copy was opened is about
      * the copy before: applied now it would take keys off the wrong list. It is dropped; the keys are still on their
@@ -1819,10 +1826,32 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // the only way to learn which record it objected to.
     const recs = [];
     const byKey = new Map();
+    const readAt = new Map();                  // key -> its write count when it was read for this push (writeSeq)
+    const settled = (key) => (writeSeq.get(key) || 0) === readAt.get(key);
     let bytes = 0;
     for (const key of keys) {
-      const rec = await recordForKey(key);
+      /* A RECORD WHOSE PHOTO IS STILL ON ITS WAY TO A URL WAITS ONE TICK, while uploads are going (round 3, item 1).
+       * A photo put on a card just after this tick's flushPhotos() ran would otherwise go out as bytes, and the
+       * server unions photo lists by value (`_MERGE_UNION_BY`): when the next tick sent the hosted URL, the card
+       * would hold both, the picture twice and its bytes for good. Uploads not going (no signal, no storage) is
+       * the other case, and then the record goes as it is, bytes and all, which is the designed fallback. */
+      if (photosGo && photoWaits(key)) continue;
+      readAt.set(key, writeSeq.get(key) || 0);
+      let rec = await recordForKey(key);
       if (gen !== copyGen) throw staleCopy();
+      /* A PHOTO THIS PAGE HAS ALREADY SENT, BACK ON THE RECORD AS BYTES (round 3). A save that read the card before
+       * the photo's hosted link was written, and wrote after it, puts the bytes back; the photo's queue entry is gone
+       * by then, so nothing above holds the record (measured, and seen in the hand run: the server kept one after
+       * photo as its bytes). The link is known: it is written onto the record here, in one step with the read, and
+       * the record goes with it. */
+      if (rec && carriesHosted(rec.data)) {
+        await healHosted(rec.store, rec.id);
+        if (gen !== copyGen) throw staleCopy();
+        readAt.set(key, writeSeq.get(key) || 0);
+        rec = await recordForKey(key);
+        if (gen !== copyGen) throw staleCopy();
+        if (rec && carriesHosted(rec.data)) swapHosted(rec.data);   // an older db.js: at least the server gets links
+      }
       if (!rec) { dropKey(key); saveOutbox(); continue; }   // row vanished
       // A copy with private fields removed must never be written back: the
       // server would store the gaps as the record.
@@ -1895,6 +1924,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
           refusals.push('stale-unresolved');
           continue;
         }
+        // Saved again while this push was out (writeSeq): that newer version is the one tried next tick, and judged.
+        if (!settled(key)) continue;
         quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };
         refusals.push(r.reason || 'refused');
       }
@@ -1906,7 +1937,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // Now the comment is true: what is left really did land. A staleness drop
       // used to be cleared here too, with the screen reporting it sent. (A 403
       // applied nothing at all, so on one nothing leaves the list here.)
-      if (res.ok) for (const key of byKey.values()) dropKey(key);
+      if (res.ok) for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
       saveOutbox();
       return;
     }
@@ -1915,7 +1946,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // An older server: no `refused` list, but a 200 means it applied what it
       // understood. Clearing the batch is right — a record it silently skipped
       // would otherwise be resent forever.
-      for (const key of byKey.values()) dropKey(key);
+      for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
       saveOutbox();
       return;
     }
@@ -1924,6 +1955,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // here, so walk them once to find out — the slow path, taken only when
     // something is actually wrong.
     for (const key of byKey.values()) {
+      readAt.set(key, writeSeq.get(key) || 0);
       const rec = await recordForKey(key);
       if (!rec) { dropKey(key); saveOutbox(); continue; }
       let one;
@@ -1939,10 +1971,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
           });
         } finally { bound.clear(); }
       } catch (e) { throw e; }
-      if (one.ok) { dropKey(key); saveOutbox(); continue; }
+      if (one.ok) { if (settled(key)) dropKey(key); saveOutbox(); continue; }
       if (one.status === 401) throw sessionDead('push', sent1);
       if (one.status === 429) throw await throttled(one, 'push');
       if (one.status >= 400 && one.status < 500 && one.status !== 429) {
+        if (!settled(key)) continue;            // saved again meanwhile: the newer version is tried next tick
         let why = '';
         try { why = ((await one.json()) || {}).error || ''; } catch (e) { /* no body */ }
         quarantine[key] = { at: Date.now(), status: one.status, reason: why };
@@ -1959,39 +1992,118 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // Feature code calls Sync.queuePhoto(store,id,field,dataUrl) when an upload
   // fails (offline). We store the data URL inline on the record now, remember the
   // key, and re-upload + patch the record to a server URL once back online.
+  /* ONE ENTRY PER PHOTO, not one per field (round 3, item 1). The key was `store|id|field`, so the second photo
+   * queued for a list field -- a card's second before photo, a bill's second page -- overwrote the first one's
+   * entry, and the first stayed on the record as bytes for good: its upload was never tried. A photo for a field
+   * that already holds a DIFFERENT waiting photo now gets `store|id|field|2`, `|3`, ... The same photo queued twice
+   * is still one entry. Every reader takes the field as the third part alone (fields never hold a '|'), and an
+   * entry from before this round, `store|id|field`, reads exactly as it did. */
   function queuePhoto(store, id, field, dataUrl) {
     if (!dataUrl) return;
-    photoQ[store + '|' + id + '|' + field] = dataUrl;
+    const base = store + '|' + id + '|' + field;
+    let qk = base, n = 1;
+    while (photoQ[qk] !== undefined && photoQ[qk] !== dataUrl) qk = base + '|' + (++n);
+    photoQ[qk] = dataUrl;
     savePhotoQ();
     kick();
   }
+  /* True when every photo that was waiting has its hosted URL now (or nothing was waiting); false when an upload
+   * did not go (no signal, no session, the server cannot store photos) and the photos stay queued. push() reads it. */
   async function flushPhotos() {
     const keys = Object.keys(photoQ);
-    if (!keys.length || !token) return;
+    if (!keys.length) return true;
+    if (!token) return false;
     const gen = copyGen;                         // the copy these photos belong to (see push)
     for (const qk of keys) {
       const parts = qk.split('|');
-      const store = parts[0], id = parts[1], field = parts.slice(2).join('|');
+      const store = parts[0], id = parts[1], field = parts[2];      // a fourth part only tells two photos apart
       const dataUrl = photoQ[qk];
       if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) { delete photoQ[qk]; savePhotoQ(); continue; }
       const url = await uploadPhoto(dataUrl);
-      if (gen !== copyGen) return;               // another person's copy is open now: theirs stays queued on theirs
-      if (!url) return;                          // still offline → try again later
+      if (gen !== copyGen) return false;         // another person's copy is open now: theirs stays queued on theirs
+      if (!url) return false;                    // still offline → try again later
+      hostedFor().set(dataUrl, url);             // known from now on, whatever puts the bytes back (push)
       // Patch the record: swap the inline data URL for the hosted URL. Supports a
       // plain string field or a photos[] array containing the data URL.
-      const rec = (DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id));
-      if (gen !== copyGen) return;
-      if (rec) {
-        if (Array.isArray(rec[field])) {
-          rec[field] = rec[field].map((p) => (p === dataUrl ? url : p));
-        } else if (rec[field] === dataUrl || rec[field] == null) {
-          rec[field] = url;
-        }
-        await DB.put(store, rec);                // dirties → pushes the URL out
+      if (typeof DB.patch === 'function') {
+        /* In one step with the read (DB.patch, round 3). As a get and then a put, a save that landed between the two
+         * was written over: measured, a card closed at that moment came back open, on the device and on the server. */
+        try { await DB.patch(store, id, (rec) => swapOne(rec, field, dataUrl, url)); } catch (e) { return false; }
+        if (gen !== copyGen) return false;
+      } else {
+        const rec = (DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id));
+        if (gen !== copyGen) return false;
+        if (rec && swapOne(rec, field, dataUrl, url)) await DB.put(store, rec);   // dirties → pushes the URL out
       }
       delete photoQ[qk]; savePhotoQ();
     }
+    return true;
   }
+  // `dataUrl` swapped for its hosted `url` in rec[field], a list or one photo. False when there is nothing to swap.
+  function swapOne(rec, field, dataUrl, url) {
+    const v = rec[field];
+    if (Array.isArray(v)) {
+      if (v.indexOf(dataUrl) < 0) return false;
+      rec[field] = v.map((p) => (p === dataUrl ? url : p));
+      return true;
+    }
+    if (v === dataUrl || v == null) { rec[field] = url; return true; }
+    return false;
+  }
+  /* PHOTOS THIS PAGE HAS SENT, and each one's hosted link, for the open copy (round 3). push() reads it to write the
+   * link back over bytes that a save holding an older copy of the record put back (see push). Kept as a fingerprint
+   * of the bytes, not the bytes: a day's photos held as keys would be tens of megabytes on an office PC. The length
+   * is checked first, so a photo of another length is never hashed; then a 53-bit hash of the whole string. */
+  const hosted = new Map();                    // fingerprint -> url
+  const hostedLens = new Set();
+  let hostedGen = -1;
+  function hostedFor() {
+    if (hostedGen !== copyGen) { hosted.clear(); hostedLens.clear(); hostedGen = copyGen; }
+    return {
+      set(dataUrl, url) { hostedLens.add(dataUrl.length); hosted.set(printOf(dataUrl), url); },
+      get(p) { return typeof p === 'string' && p.slice(0, 5) === 'data:' && hostedLens.has(p.length) ? hosted.get(printOf(p)) || '' : ''; },
+      size: hosted.size,
+    };
+  }
+  function printOf(s) {
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507); h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507); h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return s.length + ':' + (4294967296 * (2097151 & h2) + (h1 >>> 0));
+  }
+  // Does this record carry, as bytes, a photo this page has sent? Photo fields are top-level, as flushPhotos patches.
+  function carriesHosted(rec) {
+    const m = hostedFor();
+    if (!m.size || !rec) return false;
+    return Object.keys(rec).some((f) => {
+      const v = rec[f];
+      return Array.isArray(v) ? v.some((p) => !!m.get(p)) : !!m.get(v);
+    });
+  }
+  // Every such photo in `rec` swapped for its link, in place; true when one was (the DB.patch contract).
+  function swapHosted(rec) {
+    const m = hostedFor();
+    let n = 0;
+    const one = (p) => { const u = m.get(p); if (u) { n++; return u; } return p; };
+    Object.keys(rec).forEach((f) => {
+      const v = rec[f];
+      const was = n;
+      const w = Array.isArray(v) ? v.map(one) : one(v);
+      if (n > was) rec[f] = w;
+    });
+    return n > 0;
+  }
+  async function healHosted(store, id) {
+    if (typeof DB.patch !== 'function') return;
+    try { await DB.patch(store, id, swapHosted); } catch (e) { /* another person's copy opened: push() stops on gen */ }
+  }
+  // Is a photo of this record (`store|id`) still waiting for its hosted URL?
+  const photoWaits = (key) => Object.keys(photoQ).some((qk) => qk.indexOf(key + '|') === 0);
 
   /* Drain every page, not one per call.
    *

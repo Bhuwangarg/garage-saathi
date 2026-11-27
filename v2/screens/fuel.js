@@ -194,7 +194,24 @@
     ftStateAge: { en: '{state}, updated {age}', hi: '' },
     ftFitDone: { en: 'Fitted', hi: '' },
     ftRemoveDone: { en: 'Removed', hi: '' },
-    ftChanged: { en: 'This piece changed while you were looking. Nothing was written.', hi: '' }
+    ftChanged: { en: 'This piece changed while you were looking. Nothing was written.', hi: '' },
+
+    /* ---- ROUND 3 (round3-daily-work-ui.md 4): a tyre or a battery that is not on the register yet. ---- */
+    ftNewTyre: { en: 'A new tyre, not on the list', hi: 'नया टायर, सूची में नहीं' },
+    ftNewBattery: { en: 'A new battery, not on the list', hi: 'नई बैटरी, सूची में नहीं' },
+    ftNewSerial: { en: 'The number on it', hi: 'उस पर लिखा नंबर' },
+    ftNewCost: { en: 'What it cost (₹)', hi: 'कितने का आया (₹)' },
+    ftNewWarranty: { en: 'Warranty (months)', hi: 'वारंटी (महीने)' },
+    ftNeedSerial: { en: 'Type the number on it.', hi: 'उस पर लिखा नंबर लिखिए।' },
+    ftSerialTwiceTyre: { en: 'A tyre with this number is already on the register.', hi: 'इस नंबर का टायर पहले से रजिस्टर में है।' },
+    ftSerialTwiceBattery: { en: 'A battery with this number is already on the register.', hi: 'इस नंबर की बैटरी पहले से रजिस्टर में है।' },
+    /* RECORD VALUES, written into a new piece exactly as the old app writes them (app.js:5419, :5425): its label
+     * ("Tyre FL") and its first history note. Read as `.en`, never through w(), so the register reads the same
+     * whichever language the person who fitted it uses. Their Hindi is there so the table is whole; it is never
+     * drawn into a record. */
+    ftRecTyre: { en: 'Tyre', hi: 'टायर' },
+    ftRecBattery: { en: 'Battery', hi: 'बैटरी' },
+    ftRecFitted: { en: 'Fitted', hi: 'लगाया' }
   };
 
   var registered = false;
@@ -481,6 +498,8 @@
     var oc = c.broken ? { blank: true, odo: null, error: null } : checkOdo(v.odometer, c.lastKm, false);
     out.odoError = oc.error;
     if (!v.pieceId) { out.reason = say('ftNeedPiece'); return out; }
+    out.serial = String(v.serial == null ? '' : v.serial).replace(/\s+/g, ' ').trim();
+    if (v.pieceId === NEW_PIECE && !out.serial) { out.reason = say('ftNeedSerial'); return out; }
     if (!v.busId) { out.reason = say('ftNeedBus'); return out; }
     out.position = String(v.position == null ? '' : v.position).replace(/\s+/g, ' ').trim();
     if (!out.position) { out.reason = say('ftNeedPosition'); return out; }
@@ -1161,6 +1180,15 @@
     return say('ftStateAge', { state: stateWord(c.state), age: agoWords(c.updatedAt) || chrome('timeUnknown') });
   }
 
+  /* A TYRE OR A BATTERY THAT IS NOT ON THE LIST YET (round 3, item 5; audit D2, second half). "Fit tyre" and
+   * "Fit battery" only offered a piece already on the register that had been taken off another bus, so a new tyre
+   * could never be entered and the register could only shrink; the old app made the piece on fitting
+   * (app.js:5403-5456). The piece drop-down now offers "A new tyre, not on the list" first; chosen, the sheet asks
+   * the number on it, what it cost, and for a battery its warranty. With nothing waiting to be fitted it is the
+   * only thing to fit and is chosen. A sheet opened for ONE named piece (its own row's Fit) offers no new one.
+   * Several at once, and the old tyre that came off, are round 8's (the order). */
+  var NEW_PIECE = '__new';
+
   function fitSheet(o) {
     var pieces = [], i;
     for (i = 0; i < o.components.length; i++) {
@@ -1169,24 +1197,57 @@
       if (o.pieceId ? c.id !== o.pieceId : c.kind !== o.kind) continue;
       pieces.push(c);
     }
-    if (!pieces.length) {
+    var canNew = !o.pieceId && (o.kind === 'tyre' || o.kind === 'battery');
+    if (!pieces.length && !canNew) {
       return '<div class="ft-sheet" data-sheet="fit"><p class="ft-dim">' + draw('clock', 14) + ' '
         + esc(say('ftNoneToFit')) + '</p></div>';
     }
-    var opts = '<option value=""' + (pieces.length === 1 && o.pieceId ? '' : ' selected') + '>' + esc(say('ftChoose')) + '</option>';
+    var onlyNew = canNew && !pieces.length;
+    var opts = onlyNew ? '' : '<option value=""' + (pieces.length === 1 && o.pieceId ? '' : ' selected') + '>' + esc(say('ftChoose')) + '</option>';
+    if (canNew) {
+      opts += '<option value="' + NEW_PIECE + '"' + (onlyNew ? ' selected' : '') + '>'
+        + esc(say(o.kind === 'battery' ? 'ftNewBattery' : 'ftNewTyre')) + '</option>';
+    }
     for (i = 0; i < pieces.length; i++) {
       opts += '<option value="' + esc(pieces[i].id) + '"' + (pieces.length === 1 && o.pieceId ? ' selected' : '') + '>'
         + esc(pieceLabel(pieces[i])) + '</option>';
     }
     var ages = '';
     if (o.pieceId && pieces.length === 1) ages = '<p class="ft-age">' + esc(ageLine(pieces[0])) + '</p>';
-    return '<div class="ft-sheet" data-sheet="fit">' + ages
+    /* The new piece's fields. Plain fields, not numField(): recheck() finds the odometer's error line as the FIRST
+     * [data-err] on the sheet, and a field above the odometer carrying one would take its errors. */
+    var fresh = canNew
+      ? '<div class="ft-new" data-newpiece' + (onlyNew ? '' : ' hidden') + '>'
+        + '<label class="num ft-num"><span class="num-l">' + esc(say('ftNewSerial')) + '</span>'
+        + '<input class="field" type="text" autocomplete="off" enterkeyhint="next" maxlength="40" data-field="serial"></label>'
+        + '<p class="ft-dim" data-serial-twice hidden></p>'
+        + '<label class="num ft-num"><span class="num-l">' + esc(say('ftNewCost')) + '</span>'
+        + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next" data-field="cost"></label>'
+        + (o.kind === 'battery'
+          ? '<label class="num ft-num"><span class="num-l">' + esc(say('ftNewWarranty')) + '</span>'
+            + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next" data-field="warranty"></label>'
+          : '')
+        + '</div>'
+      : '';
+    return '<div class="ft-sheet" data-sheet="fit" data-kind="' + esc(o.kind || '') + '">' + ages
       + '<label class="num ft-num"><span class="num-l">' + esc(say('ftPiece')) + '</span>'
       + '<select class="select" data-field="pieceId">' + opts + '</select></label>'
+      + fresh
       + busPicker(o.buses, o.fills, o.meId)
       + textField(say('ftPosition'), 'position')
       + odoBlock('', '', '')
       + saveBar('ftSaveFit', say('ftActFit')) + '</div>';
+  }
+
+  // Is a number already on the register for this kind? Said, not refused: two makers can print the same number.
+  function serialTaken(components, kind, serial) {
+    var want = String(serial || '').replace(/\s+/g, '').toLowerCase(), i;
+    if (!want) return false;
+    for (i = 0; i < (components || []).length; i++) {
+      var c = components[i];
+      if (c && !c._deleted && c.kind === kind && String(c.serial || '').replace(/\s+/g, '').toLowerCase() === want) return true;
+    }
+    return false;
   }
 
   function removeSheet(o) {
@@ -1299,7 +1360,43 @@
     return c;
   }
 
+  /* THE OLD APP'S SHAPE for a piece made on fitting (app.js:5416-5427), with its life numbers for the kind
+   * (COMP_KINDS, app.js:5079: a tyre is good for 60,000 km and 2 remoulds; a battery for 36 months and 2
+   * reconditionings). One "Fitted" history entry; the server derives `refurbCount` from the history. */
+  var NEW_KIND = { tyre: { name: 'ftRecTyre', lifeKm: 60000, maxRefurb: 2, lifeMonths: 0 },
+                   battery: { name: 'ftRecBattery', lifeKm: 0, maxRefurb: 2, lifeMonths: 36 } };
+
+  function recordWord(id) { return WORDS[id].en; }
+
+  // "Tyre FL", or the position alone when it already starts with the kind's name (posLabel, app.js:5104).
+  function posLabel(name, pos) {
+    if (!pos) return name;
+    return String(pos).toLowerCase().indexOf(String(name).toLowerCase()) === 0 ? String(pos) : name + ' ' + pos;
+  }
+
+  function newPiece(kind, o, at) {
+    var k = NEW_KIND[kind] || NEW_KIND.tyre;
+    var name = recordWord(k.name);
+    var odoValue = o.vals.odo === null ? 0 : o.vals.odo;
+    return {
+      id: 'cmp-' + at.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
+      kind: kind, label: posLabel(name, o.vals.position), serial: o.vals.serial,
+      partId: null, partExtId: '', busId: o.busId, position: o.vals.position,
+      state: 'in-service', installedAt: at, installedOdo: odoValue,
+      lifeKm: k.lifeKm, maxRefurb: k.maxRefurb, lifeMonths: k.lifeMonths, refurbCount: 0,
+      cost: Number(o.cost) > 0 ? Math.round(Number(o.cost)) : 0,
+      boughtAt: at, warrantyMonths: kind === 'battery' && Number(o.warranty) > 0 ? Math.round(Number(o.warranty)) : 0,
+      history: [{ type: 'install', at: at, odo: odoValue, busId: o.busId, position: o.vals.position, note: recordWord('ftRecFitted') }],
+      createdAt: at, updatedAt: at
+    };
+  }
+
   async function writeFit(o) {
+    if (o.pieceId === NEW_PIECE) {
+      var made = newPiece(o.kind, o, nowMs());
+      await db().put('components', made);
+      return { ok: true, rec: made };
+    }
     var c = await loadPiece(o.pieceId, ['removed', 'refurbished']);
     if (!c) return { ok: false, reason: 'changed', message: say('ftChanged') };
     var at = nowMs();
@@ -1535,7 +1632,17 @@
         odometer: vals.odometer, full: vals.full
       }, { lastKm: lastKmOf(vals.last), broken: brokenNow, edit: !!sheet.getAttribute('data-edit') });
     } else if (kind === 'fit') {
-      result = validateFit({ pieceId: vals.pieceId, busId: vals.busId, position: vals.position, odometer: vals.odometer },
+      var nb = sheet.querySelector('[data-newpiece]');
+      if (nb) nb.hidden = vals.pieceId !== NEW_PIECE;
+      var tw = sheet.querySelector('[data-serial-twice]');
+      if (tw) {
+        var fk = sheet.getAttribute('data-kind');
+        var twice = vals.pieceId === NEW_PIECE && serialTaken(dataNow().components || [], fk, vals.serial);
+        tw.hidden = !twice;
+        setText(tw, twice ? say(fk === 'battery' ? 'ftSerialTwiceBattery' : 'ftSerialTwiceTyre') : '');
+      }
+      result = validateFit({ pieceId: vals.pieceId, busId: vals.busId, position: vals.position, odometer: vals.odometer,
+                             serial: vals.serial },
         { lastKm: lastKmOf(vals.last), broken: brokenNow });
     } else if (kind === 'remove') {
       result = validateRemove({ odometer: vals.odometer }, { lastKm: lastKmOf(sheet.getAttribute('data-last')), broken: brokenNow });
@@ -1701,12 +1808,16 @@
     var sheet = sheetEl();
     if (!sheet) return;
     var vals = readSheet(sheet);
-    var v = validateFit({ pieceId: vals.pieceId, busId: vals.busId, position: vals.position, odometer: vals.odometer },
+    var v = validateFit({ pieceId: vals.pieceId, busId: vals.busId, position: vals.position, odometer: vals.odometer,
+                          serial: vals.serial },
       { lastKm: lastKmOf(vals.last), broken: !!vals.broken });
     if (!v.ok) { recheck(); return; }
     busy(btn, true);
     var res;
-    try { res = await writeFit({ pieceId: vals.pieceId, busId: vals.busId, vals: v }); } catch (e) {
+    try {
+      res = await writeFit({ pieceId: vals.pieceId, busId: vals.busId, vals: v, kind: sheet.getAttribute('data-kind'),
+                             cost: vals.cost, warranty: vals.warranty });
+    } catch (e) {
       busy(btn, false, say('ftActFit'));
       toast(say('ftSaveLost'), 'bad');
       return;

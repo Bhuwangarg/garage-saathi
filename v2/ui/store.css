@@ -264,6 +264,30 @@
   margin-bottom: var(--s3);
 }
 
+/* Round 3 (round3-daily-work-ui.md 3.2): the lines of a received bill. Each line is the part, how many, the price
+ * each and Remove, stacked at yard and on one line at desk. The rule between lines is a real border, so a line
+ * that is being typed in never moves when the one above it gains a "New part" badge. */
+[data-v2] .st-lines {
+  display: flex;
+  flex-direction: column;
+}
+[data-v2] .st-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--line);
+}
+[data-v2] .st-line .num {
+  margin-bottom: 0;
+}
+[data-v2] .st-line-rm {
+  justify-self: start;
+}
+[data-v2] .st-newpart .t {
+  color: var(--accent-text);
+}
+
 /* ---- the vendor card and the piece sheet ------------------------------- */
 [data-v2] .st-vendor {
   margin: var(--s3) var(--pad);
@@ -292,4 +316,14 @@
 }
 [data-v2] .st-ok svg {
   color: var(--ok);
+}
+
+@media (min-width: 1024px) {
+  [data-v2][data-density="desk"] .st-line {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+  }
+  [data-v2][data-density="desk"] .st-line > .st-sub {
+    grid-column: 1 / -1;
+  }
 }

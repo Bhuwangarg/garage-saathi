@@ -1331,3 +1331,32 @@
     opacity: 0.8;
   }
 }
+
+/* ---------- the picker (ui/picker.js; docs/v2/plan/round3-daily-work-ui.md section 1) ----------
+ * The rows are button.v2row, so they are pressed by the rules above and need nothing here. The list has a fixed
+ * most-height, so a sheet does not jump about under the person's thumb while rows come and go as they type. */
+[data-v2] .pk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+[data-v2] .pk-list {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--row-h) * 6);
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+}
+
+[data-v2] .pk-hint {
+  margin: 0;
+  padding: var(--s2) 0;
+  color: var(--ink-dim);
+  font-size: var(--t6);
+}
+
+[data-v2] .pk-chosen {
+  box-shadow: inset 0 -1px 0 var(--line), inset 0 1px 0 var(--line);
+}

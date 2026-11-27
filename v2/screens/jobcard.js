@@ -207,6 +207,36 @@
     jcAsking: { en: 'Asking...', hi: '' },
     jcChoosePart: { en: 'Choose the part', hi: '' },
 
+    /* ---- ROUND 3 (docs/v2/plan/round3-daily-work-ui.md section 6). Every one ships with its Hindi; the crew
+     * words are the old app's own (i18n-hi.js lines 155, 175-177), copied and not rewritten. ---- */
+    jcCrewWho: { en: 'Mechanic', hi: 'मैकेनिक' },
+    jcCrewTask: { en: 'Doing', hi: 'क्या कर रहा है' },
+    jcCrewTaskPh: { en: 'e.g. Electrical', hi: 'जैसे बिजली का काम' },
+    jcCrewChoose: { en: 'Choose a mechanic', hi: 'मैकेनिक चुनिए' },
+    jcCrewAdd: { en: 'Add mechanic', hi: 'मैकेनिक जोड़ें' },
+    jcCrewRemove: { en: 'Remove', hi: 'हटाएँ' },
+    jcCrewTwice: { en: 'The same mechanic is on the job twice', hi: 'एक ही मैकेनिक दो बार जुड़ गया है' },
+    jcCrewEveryone: { en: 'Every mechanic is already on this job', hi: 'सारे मैकेनिक पहले से इस काम पर हैं' },
+    jcCrewNeedOne: { en: 'Pick who to assign this to', hi: 'किसे सौंपना है चुनें' },
+    jcSaved: { en: 'Saved', hi: 'सेव हो गया' },
+    jcCloseNeeds: { en: 'Not closed yet. Still needed: {before} before, {after} after.', hi: 'अभी बंद नहीं हुआ। अभी चाहिए: पहले की {before}, बाद की {after}।' },
+    jcClosedDone: { en: 'Card closed. Waiting for sign-off.', hi: 'कार्ड बंद हो गया। जाँच बाकी।' },
+    jcPhotoUnread: { en: 'The photo could not be read. Take it again.', hi: 'फोटो पढ़ी नहीं जा सकी। दोबारा लीजिए।' },
+    jcReqNeed: { en: 'Choose the part and type how many.', hi: 'पुर्जा चुनिए और कितने चाहिए लिखिए।' },
+    jcReqSaved: { en: 'Asked. The store has your request.', hi: 'माँग भेज दी। स्टोर के पास आपकी माँग है।' },
+    /* The ten trades the old app suggests for "Doing" (app.js:5860), drawn in the reader's language. What is
+     * stored is what the person picked or typed: `task` is free text in the old app's records too. */
+    jcTradeElectrical: { en: 'Electrical', hi: 'बिजली का काम' },
+    jcTradeEngine: { en: 'Engine', hi: 'इंजन' },
+    jcTradeBrakes: { en: 'Brakes', hi: 'ब्रेक' },
+    jcTradeSuspension: { en: 'Suspension', hi: 'सस्पेंशन' },
+    jcTradeGearbox: { en: 'Gearbox', hi: 'गियरबॉक्स' },
+    jcTradeTyres: { en: 'Tyres', hi: 'टायर' },
+    jcTradeAc: { en: 'AC', hi: 'एसी' },
+    jcTradeBody: { en: 'Body / denting', hi: 'बॉडी / डेंटिंग' },
+    jcTradePaint: { en: 'Paint', hi: 'पेंट' },
+    jcTradeGeneral: { en: 'General', hi: 'आम काम' },
+
     /* ---- OUTSIDE REPAIR (UI 3, 4.1, 4.2, 4.6, 11). The Hindi for every id below is PENDING except the ones
      * v1 already has, which are copied from i18n-hi.js and never rewritten (UI 11.1). The four ids OR2
      * holds (jcPassIssuedBy, jcPassReceivedBy, jcPassMaking, jcPassWork) are registered in ui/passes.js
@@ -681,8 +711,7 @@
         return slot(row({ why: true, tone: 'warn', lead: draw('camera', 20), t: say('jcAddAfter'),
                           sub: say('jcAddAfterSub'), act: 'jobToPhotos' }));
       case 'close':
-        return slot(btn({ act: 'jobClose', cls: 'btn-primary jc-big', mark: 'ok', label: say('jcClose'),
-                          off: !isOut(c) && !gateReady(c, v.passes) }));
+        return slot(closeBtn(c, v, 'btn-primary jc-big'));
       /* THE AWAY CARD'S THREE STEPS (UI 3.4). The first is a pressable row that opens the one-time sheet
        * with its label switched to "Reached the workshop"; the second holds the camera itself, a label
        * wrapping a file input, so it is a div and not a button (a label inside a button is invalid and
@@ -729,6 +758,22 @@
   }
 
   function slot(inner) { return '<div class="jc-next">' + inner + '</div>'; }
+
+  /* "Close this card", greyed while an inside card is short of its photos -- the one disabled button that is
+   * right here, because the person holds the close and the card is a photo away (screens-work.md 3.14). It is
+   * `aria-disabled`, not `disabled`, so a press still reaches it, and `data-why` is what tells that press apart
+   * from the "Closing..." of a close in flight: a greyed Close used to say nothing at all (audit D1). */
+  function closeBtn(c, v, cls) {
+    var short = !isOut(c) && !gateReady(c, v.passes);
+    return btn({ act: 'jobClose', cls: cls, mark: 'ok', label: say('jcClose'), off: short })
+      .replace('data-act="jobClose"', 'data-act="jobClose"' + (short ? ' data-why="photos"' : ''));
+  }
+
+  /* What a greyed Close says when it is pressed: the photos still missing, each side counted. */
+  function stillNeeded(c) {
+    var b = (c && c.beforePhotos || []).length, a = (c && c.afterPhotos || []).length;
+    return { before: Math.max(PHOTOS_NEEDED - b, 0), after: Math.max(PHOTOS_NEEDED - a, 0) };
+  }
 
   /* The mechanic's tap. The largest control on the screen and the ONLY
    * --accent fill on it, so it is the only orange thing a thumb can land on:
@@ -799,15 +844,26 @@
     return card_('', '<p class="jc-fault">' + esc(c.problem || '') + '</p><p class="jc-prio">' + p + '</p>');
   }
 
-  // Block 6. Crew and their tasks.
+  /* Block 6. Crew and their tasks: one row per mechanic, the task under the name (round 3, item 2).
+   *
+   * CHANGE IS FOR WHOEVER MAKES CARDS (`addJob`: the owner and the supervisor), and absent for everybody else. The
+   * one crew control the card had was the next step "Put somebody on this job", drawn only while nobody was on it,
+   * and its sheet REPLACED the list with one person: a card made with one mechanic could never get a second, and
+   * 64 of the 71 real cards carry the old app's list of several. Absent on a closed card, as in the old app, whose
+   * crew editor sat in a sheet a closed card did not offer. */
   function blockCrew(v) {
     var c = crew(v.card);
-    if (!c.length) return card_(esc(say('jcCrewHead')), emptyLine(say('jcNoCrew')));
+    var head = esc(say('jcCrewHead'))
+      + (v.mayCrew && !isClosed(v.card)
+        ? ' <button type="button" class="btn btn-quiet jc-crew-chg" data-act="jobCrew">' + draw('edit', 14) + ' '
+          + esc(say('jcChange')) + '</button>'
+        : '');
+    if (!c.length) return card_(head, emptyLine(say('jcNoCrew')), 'jc-crew');
     var out = '';
     for (var i = 0; i < c.length; i++) {
-      out += row({ lead: draw('person', 20), t: nameOf(v.users, c[i].userId) + (c[i].task ? ' — ' + c[i].task : '') });
+      out += row({ lead: draw('person', 20), t: nameOf(v.users, c[i].userId), sub: c[i].task || '' });
     }
-    return card_(esc(say('jcCrewHead')), out);
+    return card_(head, out, 'jc-crew');
   }
 
   /* Block 7. The four times and the gaps between them.
@@ -931,7 +987,8 @@
                      : say('jcReqWaiting', { time: hhmm(r.at) }) });
     }
     if (!out) out = emptyLine(say('jcNoRequests'));
-    if (v.mayRequest) {
+    // Not on a closed card: the old app offered the request on a live job only (app.js:9120).
+    if (v.mayRequest && !isClosed(v.card)) {
       out += btn({ act: 'jobRequest', cls: 'jc-wide', mark: 'add', label: say('jobNeedPart') });
     }
     return card_(esc(say('jcRequestsHead')), out);
@@ -967,7 +1024,7 @@
     var closed = isClosed(c);
     var capture = v.mayCapture && !closed;
     var grid = function (list, headId, name) {
-      var items = list || [];
+      var items = photoTiles(list, v.offline);
       return '<h3 class="jc-subhead">' + esc(say(headId, { n: items.length })) + '</h3>'
         + (typeof root.photoGrid === 'function'
           ? root.photoGrid(items, { capture: capture, label: say('jcTakePhoto'), name: name })
@@ -978,7 +1035,7 @@
      * emptyState(): the gate IS the content. */
     var bill = '', out = v.mayOutside && isOut(c);
     if (out) {
-      var tiles = billTiles(c.billPhotos);
+      var tiles = photoTiles(c.billPhotos, v.offline);
       bill = '<h3 class="jc-subhead">' + esc(say('jcBillHead', { n: tiles.length })) + '</h3>'
         + (typeof root.photoGrid === 'function'
           ? root.photoGrid(tiles, { capture: capture, label: say('jcBillTake'), name: 'bill', max: BILL_MAX })
@@ -993,13 +1050,24 @@
                  'jc-photos');
   }
 
-  /* billPhotos is a list of URL strings (union by URL, contract 4.2); photoGrid wants tiles. A data: URL
-   * is a photo that is still on this phone only, and says so (UI 3.3). */
-  function billTiles(list) {
+  /* ONE TILE RULE FOR ALL THREE PHOTO LISTS (round 3, item 1). `beforePhotos`, `afterPhotos` and `billPhotos` are
+   * lists of URL strings in every record the old app wrote (app.js:8999 `j[field] = [...(j[field] || []), src]`,
+   * union by URL in the server's merge); photoGrid wants tiles. The before and after lists were handed to it AS
+   * STRINGS, so every one of three months of real photos drew as a blank tile with no picture: a string has no
+   * `.url`. A tile already in tile shape (an older v2 write, a check's fixture) is kept as it is.
+   *
+   * A data: URL is a photo that has not reached the server yet. While there is signal it is on its way -- the
+   * sync engine uploads it before its next send -- and says "Sending", which is what screens-work.md 3.14 asks the
+   * new tile to say; without signal it says "On this phone only", the 20 MB case (UI 3.3). */
+  function photoTiles(list, offline) {
     var out = [], i;
     for (i = 0; i < (list || []).length; i++) {
-      var u = String(list[i] || '');
-      out.push({ url: u, local: /^data:/i.test(u) });
+      var p = list[i];
+      if (p && typeof p === 'object') { out.push(p); continue; }
+      var u = String(p || '');
+      if (u === '') continue;
+      var bytes = /^data:/i.test(u);
+      out.push({ url: u, pending: bytes && !offline, local: bytes && !!offline });
     }
     return out;
   }
@@ -1111,8 +1179,7 @@
       out += btn({ act: 'jobSendOut', cls: 'jc-wide', mark: 'doc', label: say('jcSendUnitOut') });
     }
     if (v.mayClose && !isClosed(c)) {
-      out += btn({ act: 'jobClose', cls: 'jc-wide', mark: 'ok', label: say('jcClose'),
-                   off: !isOut(c) && !gateReady(c, v.passes) });
+      out += closeBtn(c, v, 'jc-wide');
     }
     if (v.mayVerify) out += btn({ act: 'jobVerify', cls: 'btn-primary jc-wide', mark: 'ok', label: say('jcSignOff') });
     // The server only lets the owner move a VERIFIED card.
@@ -1164,6 +1231,8 @@
       mayGate: !isMech,
       mayCores: !isMech,
       mayRequest: isMech || can(role, 'requestPart'),
+      // Who is on the job is set by whoever makes cards: jobs.js's new-card sheet has the same gate (round 3).
+      mayCrew: can(role, 'addJob'),
       mayOutside: can(role, 'outsideJob'),
       mayPass: can(role, 'outsideJob') && can(role, 'gatePass'),
       mayClose: mayClose(role),
@@ -1300,18 +1369,56 @@
    * is asked once, in words, whether their version replaces the other one.
    * "Look first" closes without writing. This is a client-only guard on an
    * unreliable clock and screens-work.md section 9.4 item 3 says so. */
-  async function saveField(id, field, value, openedAt) {
+  async function saveField(id, field, value, openedAt, was) {
     var patch = {};
     patch[field] = value;
-    return saveFields(id, patch, openedAt);
+    return saveFields(id, patch, openedAt, was);
+  }
+
+  /* WHAT THE SHEET OPENED ON, for the fields it writes (round 3, item 7). Each sheet carries this as `data-was`.
+   * The crew is compared as `crew()` reads it, so a card the old app wrote with only `assignedTo` compares the
+   * same before and after. */
+  function fieldNow(c, k) { return k === 'assignees' ? crew(c) : (c ? c[k] : null); }
+  function wasOf(card, fields) {
+    var o = {}, i;
+    for (i = 0; i < fields.length; i++) {
+      var v = fieldNow(card, fields[i]);
+      o[fields[i]] = v === undefined ? null : v;
+    }
+    return o;
+  }
+  function wasAttr(card, fields) { return ' data-was="' + esc(JSON.stringify(wasOf(card || {}, fields))) + '"'; }
+  function same(a, b) {
+    return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+  }
+  /* Did a field THIS SHEET WRITES change on the stored card since the sheet opened? Without a record of what it
+   * opened on (`was` absent) the answer is "it may have", and the person is asked, as before. */
+  function changedUnder(c, patch, was) {
+    if (!was || typeof was !== 'object') return true;
+    var k;
+    for (k in patch) {
+      if (!Object.prototype.hasOwnProperty.call(patch, k)) continue;
+      if (!Object.prototype.hasOwnProperty.call(was, k)) return true;
+      if (!same(fieldNow(c, k), was[k])) return true;
+    }
+    return false;
   }
 
   /* The same guard for a sheet that owns SEVERAL fields (the away sheet owns three). Only the keys of
-   * `patch` are set; the rest of the card goes back as it was read. */
-  async function saveFields(id, patch, openedAt) {
+   * `patch` are set; the rest of the card goes back as it was read.
+   *
+   * THE STAMP ALONE IS NOT "SOMEBODY CHANGED THIS CARD" (round 3, item 7; audit D5). Measured on the commit round
+   * 3 started from (evidence/round3 x0a): a card this PC made, its enter-time sheet opened 0.3 s later, and within
+   * 2 s the server had re-stamped the card -- its guard takes the empty `verifiedBy`/`verifiedAt` off a new card,
+   * and a payload the guard changed gets a later `updatedAt` (sync_server.py, push) -- and the pull brought that
+   * copy back. Saving then asked "Somebody changed this card while you were typing", and nobody had. The save
+   * writes only its own fields onto the card as it is NOW, so the only change it can undo is a change to one of
+   * those fields: that, and nothing else, is what is asked about. A changed stamp with the sheet's own fields as
+   * they were is the server's bookkeeping, or another person's change to another field, which the save keeps. */
+  async function saveFields(id, patch, openedAt, was) {
     var c = await stored(id);
     if (!c) return null;
-    if (openedAt != null && c.updatedAt != null && c.updatedAt !== openedAt) {
+    if (openedAt != null && c.updatedAt != null && c.updatedAt !== openedAt && changedUnder(c, patch, was)) {
       var v = V();
       var ok = v && typeof v.confirmDialog === 'function'
         ? await v.confirmDialog(say('jcChangedBody'), { title: say('jcChangedTitle'),
@@ -1356,7 +1463,7 @@
     var day = sheetDay(card);
     return '<form class="jc-sheet" data-sheet="time" data-field="' + esc(field) + '"'
       + ' data-card="' + esc(card ? card.id : '') + '"'
-      + ' data-opened="' + esc(card && card.updatedAt != null ? card.updatedAt : '') + '">'
+      + ' data-opened="' + esc(card && card.updatedAt != null ? card.updatedAt : '') + '"' + wasAttr(card, [field]) + '>'
       + '<p class="jc-note">' + esc(say('jcSheetDay')) + ' ' + esc(day) + '</p>'
       + '<label class="num"><span class="num-l">' + esc(timeWord(field, card)) + '</span>'
       + '<input class="field" type="time" enterkeyhint="done" data-field="' + esc(field) + '"></label>'
@@ -1378,7 +1485,7 @@
   function odoSheet(card, last) {
     return '<form class="jc-sheet" data-sheet="odo" data-card="' + esc(card ? card.id : '') + '"'
       + ' data-last="' + esc(last == null ? '' : last) + '"'
-      + ' data-opened="' + esc(card && card.updatedAt != null ? card.updatedAt : '') + '">'
+      + ' data-opened="' + esc(card && card.updatedAt != null ? card.updatedAt : '') + '"' + wasAttr(card, ['odometer']) + '>'
       + '<label class="num"><span class="num-l">' + esc(say('jcOdoLabel')) + '</span>'
       + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
       + ' enterkeyhint="done" data-kind="whole" data-field="odometer">'
@@ -1390,36 +1497,156 @@
   /* "I need a part" is the mechanic's third control and it is NOT one of the
    * two taps: it needs two values, and DECISIONS.md section 6 grants the
    * mechanic two ONE-TAP writes. It writes `partRequests` only. */
-  function requestSheet(card, parts) {
-    var opts = '<option value="" disabled>' + esc(say('jcChoosePart')) + '</option>', i;
-    for (i = 0; i < (parts || []).length; i++) {
-      opts += '<option value="' + esc(parts[i].id) + '">' + esc(parts[i].name || parts[i].id) + '</option>';
+  /* THE PART, THROUGH THE ONE PICKER (round 3, item 3; audit D3). This was a <select> of all 2,401 parts in no
+   * order whose first option was a disabled prompt -- so the browser showed the FIRST PART as chosen -- and a Save
+   * drawn disabled that nothing ever enabled. Now: the picker (ui/picker.js), opening with nothing chosen; the
+   * quantity, blank; Save `aria-disabled` until both are there, with the reason in words beside it
+   * (screens-work.md 3.14), and typing the quantity changes only the button and that line. A div, not a form. */
+  var PART_PICK = 'jcPart';
+
+  function partItems(parts) {
+    var out = [], list = parts || [], i;
+    for (i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (!p || p._deleted) continue;
+      out.push({ id: String(p.id), label: String(p.name == null ? p.id : p.name), find: p.partNo ? String(p.partNo) : '',
+                 sub: [p.partNo ? String(p.partNo) : '', p.qty != null && p.qty !== '' ? String(p.qty) + (p.unit ? ' ' + p.unit : '') : '']
+                   .filter(function (x) { return x !== ''; }).join(' · ') });
     }
-    return '<form class="jc-sheet" data-sheet="request" data-card="' + esc(card ? card.id : '') + '">'
-      + '<label class="num"><span class="num-l">' + esc(say('jcPartSearch')) + '</span>'
-      + '<select class="select" data-field="partId">' + opts + '</select></label>'
+    return out;
+  }
+
+  function requestSheet(card, parts) {
+    var P = root.Picker;
+    if (P && typeof P.source === 'function') P.source(PART_PICK, function () { return partItems(parts); });
+    var pick = P && typeof P.html === 'function'
+      ? P.html({ name: PART_PICK, label: say('jcPartSearch') })
+      : '';
+    return '<div class="jc-sheet" data-sheet="request" data-card="' + esc(card ? card.id : '') + '">'
+      + pick
       + '<label class="num"><span class="num-l">' + esc(say('jcQty')) + '</span>'
       + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
       + ' enterkeyhint="done" data-kind="whole" data-field="qty"></label>'
+      + '<p class="jc-note" data-req-why>' + esc(say('jcReqNeed')) + '</p>'
       + btn({ act: 'jobRequestSave', cls: 'btn-primary jc-wide', label: say('jcSave'), off: true })
-      + '</form>';
+      + '</div>';
   }
 
-  /* Putting somebody on the job. One select, and it writes the two crew fields
-   * together so a v1 device reading either one sees the same answer — `crew()`
-   * above is what reads them back, and it prefers `assignees`. */
-  function crewSheet(card, users) {
-    var opts = '<option value="">' + esc(say('jcNoCrew')) + '</option>', i;
-    for (i = 0; i < (users || []).length; i++) {
-      if (users[i].role !== 'mechanic') continue;
-      opts += '<option value="' + esc(users[i].id) + '">' + esc(users[i].name || users[i].id) + '</option>';
+  // The part chosen on the request sheet, and how many: what Save needs, read off the sheet as it stands.
+  function requestNow() {
+    var node = sheetNode('request');
+    if (!node || !node.querySelector) return null;
+    var pk = node.querySelector('[data-picker="' + PART_PICK + '"]');
+    var q = node.querySelector('[data-field="qty"]');
+    var qty = q ? Number(String(q.value || '').replace(/^\s+|\s+$/g, '')) : NaN;
+    var partId = pk && root.Picker ? root.Picker.value(pk) : '';
+    return { node: node, card: node.getAttribute('data-card'), partId: partId,
+             qty: qty, ok: !!partId && isFinite(qty) && qty > 0 && Math.floor(qty) === qty };
+  }
+
+  /* The button and its reason, in place. Nothing else on the sheet is drawn again, so the box being typed in
+   * keeps its cursor. */
+  function requestReady() {
+    var r = requestNow();
+    if (!r) return;
+    var b = r.node.querySelector('[data-act="jobRequestSave"]'), why = r.node.querySelector('[data-req-why]');
+    if (b && b.getAttribute('data-busy') !== 'true') {
+      if (r.ok) b.removeAttribute('aria-disabled'); else b.setAttribute('aria-disabled', 'true');
     }
-    return '<form class="jc-sheet" data-sheet="crew" data-card="' + esc(card ? card.id : '') + '"'
-      + ' data-opened="' + esc(card && card.updatedAt != null ? card.updatedAt : '') + '">'
-      + '<label class="num"><span class="num-l">' + esc(say('jcCrewHead')) + '</span>'
-      + '<select class="select" data-field="crew">' + opts + '</select></label>'
+    if (why) { if (r.ok) why.setAttribute('hidden', ''); else why.removeAttribute('hidden'); }
+  }
+
+  /* WHO IS ON THE JOB: one row per mechanic, who and doing what (round 3, item 2; round3-daily-work-ui.md 2.2).
+   *
+   * The old app's crew editor (app.js:5888-5960), in the record shape it writes and 64 of the 71 real cards carry:
+   * `assignees: [{userId, task}]` and `assignedTo` = the first. Both are written together, so a v1 device reading
+   * either one sees the same answer, and `crew()` above reads them back preferring `assignees`.
+   *
+   * WHO CAN BE PICKED: every mechanic, and anybody already on the card even if they are no longer a mechanic --
+   * the old app's own rule, or opening the sheet would quietly drop them from it. Nobody is pre-chosen: a card with
+   * nobody on it opens on one row reading "Choose a mechanic", and "Add mechanic" adds a row reading the same (the
+   * old app filled in the first free mechanic; a person picked for you is how the wrong one ends up on a job).
+   *
+   * A div and not a form: the task box is a text field, and Enter in a form's text field submits it, and the page
+   * that comes back is not this card. */
+  var TRADES = ['jcTradeElectrical', 'jcTradeEngine', 'jcTradeBrakes', 'jcTradeSuspension', 'jcTradeGearbox',
+                'jcTradeTyres', 'jcTradeAc', 'jcTradeBody', 'jcTradePaint', 'jcTradeGeneral'];
+
+  function crewPeople(card, users) {
+    var out = [], seen = {}, list = users || [], i;
+    var on = crew(card);
+    for (i = 0; i < list.length; i++) {
+      var u = list[i];
+      if (!u || u._deleted || u.role !== 'mechanic' || seen[u.id]) continue;
+      seen[u.id] = true;
+      out.push({ id: String(u.id), name: u.name || u.id });
+    }
+    for (i = 0; i < on.length; i++) {
+      if (seen[on[i].userId]) continue;
+      seen[on[i].userId] = true;
+      out.push({ id: on[i].userId, name: nameOf(list, on[i].userId) || on[i].userId });
+    }
+    return out;
+  }
+
+  function crewRowHtml(people, a) {
+    var who = a && a.userId ? String(a.userId) : '';
+    // The prompt is the first option and is NOT disabled, so with nobody chosen the browser shows it: a disabled
+    // first option makes the browser show the second, which is the pre-chosen part of audit D3.
+    var opts = '<option value="">' + esc(say('jcCrewChoose')) + '</option>', i;
+    for (i = 0; i < people.length; i++) {
+      opts += '<option value="' + esc(people[i].id) + '"' + (people[i].id === who ? ' selected' : '') + '>'
+        + esc(people[i].name) + '</option>';
+    }
+    return '<div class="jc-crewrow" data-crewrow>'
+      + '<label class="num"><span class="num-l">' + esc(say('jcCrewWho')) + '</span>'
+      + '<select class="select" data-crew-who>' + opts + '</select></label>'
+      + '<label class="num"><span class="num-l">' + esc(say('jcCrewTask')) + '</span>'
+      + '<input class="field" type="text" autocomplete="off" enterkeyhint="done" list="jc-trades" maxlength="60"'
+      + ' data-crew-task placeholder="' + esc(say('jcCrewTaskPh')) + '" value="' + esc(a && a.task ? a.task : '') + '"></label>'
+      + '<button type="button" class="btn btn-quiet jc-crew-rm" data-act="jobCrewRemove">' + esc(say('jcCrewRemove')) + '</button>'
+      + '</div>';
+  }
+
+  function crewSheet(card, users) {
+    var people = crewPeople(card, users), on = crew(card), rows = '', i;
+    for (i = 0; i < on.length; i++) rows += crewRowHtml(people, on[i]);
+    if (!on.length) rows = crewRowHtml(people, null);
+    var trades = '<datalist id="jc-trades">', t;
+    for (t = 0; t < TRADES.length; t++) trades += '<option value="' + esc(say(TRADES[t])) + '">';
+    trades += '</datalist>';
+    return '<div class="jc-sheet" data-sheet="crew" data-card="' + esc(card ? card.id : '') + '"'
+      + ' data-opened="' + esc(card && card.updatedAt != null ? card.updatedAt : '') + '"'
+      + wasAttr(card, ['assignees', 'assignedTo']) + '>'
+      + '<div class="jc-crewrows" data-crewrows>' + rows + '</div>' + trades
+      + btn({ act: 'jobCrewAdd', cls: 'jc-crew-add', mark: 'add', label: say('jcCrewAdd') })
       + btn({ act: 'jobCrewSave', cls: 'btn-primary jc-wide', label: say('jcSave') })
-      + '</form>';
+      + '</div>';
+  }
+
+  /* What the crew sheet holds right now: [{userId, task}], rows with nobody chosen left out (the old app's
+   * `.filter((x) => x.userId)`). */
+  function crewOf(node) {
+    var out = [], rows = node && node.querySelectorAll ? node.querySelectorAll('[data-crewrow]') : [], i;
+    for (i = 0; i < rows.length; i++) {
+      var who = rows[i].querySelector('[data-crew-who]'), task = rows[i].querySelector('[data-crew-task]');
+      var id = who ? String(who.value || '') : '';
+      if (!id) continue;
+      out.push({ userId: id, task: String(task && task.value ? task.value : '').replace(/^\s+|\s+$/g, '') });
+    }
+    return out;
+  }
+
+  /* The old app's two refusals (readCrewField, app.js:5953): nobody at all, and one person twice. A bus away at a
+   * workshop in another town may have nobody of ours on it, as the old app's outside switch allowed. */
+  function crewProblem(list, card) {
+    if (!list.length && !(card && card.outside === true)) return 'jcCrewNeedOne';
+    var seen = {}, i;
+    for (i = 0; i < list.length; i++) {
+      if (seen[list[i].userId]) return 'jcCrewTwice';
+      seen[list[i].userId] = true;
+    }
+    return null;
   }
 
   /* Moving a verified card to another bus. The server only lets the owner do
@@ -1464,7 +1691,8 @@
     ctx = ctx || {};
     var c = card || {};
     return '<div class="oj-sheet" data-sheet="away" data-card="' + esc(c.id || '') + '"'
-      + ' data-opened="' + esc(c.updatedAt != null ? c.updatedAt : '') + '">'
+      + ' data-opened="' + esc(c.updatedAt != null ? c.updatedAt : '') + '"'
+      + wasAttr(c, ['outside', 'outsideCity', 'externalVendor']) + '>'
       + '<p class="oj-stat">' + draw('bus', 20) + ' ' + esc((ctx.reg || '') + (c.problem ? ' \u2014 ' + c.problem : '')) + '</p>'
       + '<p class="oj-why">' + esc(say('owHint')) + '</p>'
       + '<label class="num"><span class="num-l">' + esc(say('owCity')) + '</span>'
@@ -1580,6 +1808,8 @@
     if (root.document && typeof root.document.addEventListener === 'function') {
       root.document.addEventListener('click', handler);
       root.document.addEventListener('change', onChange);
+      root.document.addEventListener('input', onInput);
+      root.document.addEventListener('picker-change', onPick);
     }
     return handler;
   }
@@ -1597,6 +1827,8 @@
     if (handler && root.document && typeof root.document.removeEventListener === 'function') {
       root.document.removeEventListener('click', handler);
       root.document.removeEventListener('change', onChange);
+      root.document.removeEventListener('input', onInput);
+      root.document.removeEventListener('picker-change', onPick);
     }
     handler = null;
     return true;
@@ -1641,7 +1873,27 @@
     if (act === 'jobOdoSave') return saveOdo(el);
     if (act === 'jobRequestSave') return saveRequest(el);
     if (act === 'jobCrewSave') return saveCrew(el);
+    if (act === 'jobCrewAdd') return addCrewRow();
+    if (act === 'jobCrewRemove') return removeCrewRow(el);
     if (act === 'jobMoveSave') return saveMove(el);
+  }
+
+  /* Typing on the request sheet: the quantity changes the Save button and its reason, in place, and nothing else.
+   * The picker's own box is the picker's (ui/picker.js) and is never touched here. */
+  function onInput(ev) {
+    var t = ev && ev.target;
+    if (!t || typeof t.closest !== 'function') return;
+    if (t.closest('[data-sheet="request"]') && t.getAttribute('data-field') === 'qty') requestReady();
+  }
+
+  // The part was chosen (or Change was pressed): the button follows, and the quantity box gets the cursor.
+  function onPick(ev) {
+    var d = ev && ev.detail;
+    if (!d || d.name !== PART_PICK) return;
+    requestReady();
+    var node = sheetNode('request');
+    var q = d.id && node && node.querySelector ? node.querySelector('[data-field="qty"]') : null;
+    if (q && typeof q.focus === 'function') q.focus();
   }
 
   function cached(name) { return (root.S && root.S.cache && root.S.cache[name]) || []; }
@@ -1728,19 +1980,53 @@
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' });
   }
 
+  /* "Add mechanic" and "Remove" change the sheet's rows IN PLACE -- one row inserted or taken out -- so a task
+   * being typed in another row keeps its text and its cursor. A sheet rebuilt on every press is the D4 defect. */
+  function addCrewRow() {
+    var node = sheetNode('crew'), c = currentCard();
+    var box = node && node.querySelector ? node.querySelector('[data-crewrows]') : null;
+    if (!box || !c) return;
+    var people = crewPeople(c, cached('users'));
+    var taken = crewOf(node), free = 0, i;
+    for (i = 0; i < people.length; i++) {
+      var used = false, j;
+      for (j = 0; j < taken.length; j++) if (taken[j].userId === people[i].id) used = true;
+      if (!used) free++;
+    }
+    var rows = box.querySelectorAll('[data-crewrow]').length;
+    if (!free || rows >= people.length) { toast(say('jcCrewEveryone'), 'warn'); return; }
+    box.insertAdjacentHTML('beforeend', crewRowHtml(people, null));
+    var last = box.lastElementChild ? box.lastElementChild.querySelector('[data-crew-who]') : null;
+    if (last && typeof last.focus === 'function') last.focus();
+  }
+
+  function removeCrewRow(el) {
+    var r = el && typeof el.closest === 'function' ? el.closest('[data-crewrow]') : null;
+    if (r && r.parentNode) r.parentNode.removeChild(r);
+  }
+
+  /* Writes `assignees` and `assignedTo` together and nothing else, through the same guard as every other sheet:
+   * the person is asked only when the crew itself changed under them (`data-was`). */
   async function saveCrew(el) {
     if (el.getAttribute('aria-disabled') === 'true') return;
-    var v = vals('crew');
-    if (!v || !v._card || !v.crew) return;
-    el.setAttribute('aria-disabled', 'true');
-    if ('textContent' in el) el.textContent = say('jcSaving');
-    var c = await stored(v._card);
-    if (!c) { el.removeAttribute('aria-disabled'); return; }
-    c.assignees = [{ userId: String(v.crew), task: '' }];
-    c.assignedTo = String(v.crew);
-    c.updatedAt = Date.now();
-    try { await db().put('jobcards', c); } catch (e) { el.removeAttribute('aria-disabled'); return; }
+    var node = sheetNode('crew'), v = vals('crew');
+    if (!node || !v || !v._card) return;
+    var list = crewOf(node), c0 = await stored(v._card);
+    if (!c0) return;
+    var why = crewProblem(list, c0);
+    if (why) {
+      toast(say(why), 'bad');
+      var first = node.querySelector('[data-crew-who]');
+      if (first && typeof first.focus === 'function') first.focus();
+      return;
+    }
+    busy(el, say('jcSaving'));
+    var out = await saveFields(v._card, { assignees: list, assignedTo: list.length ? list[0].userId : null },
+                               v._opened === '' ? null : Number(v._opened), v._was);
+    unbusy(el, say('jcSave'));
+    if (!out) return;
     if (V() && V().closeSheet) V().closeSheet();
+    toast(say('jcSaved'), 'ok');
     refresh();
   }
 
@@ -1851,7 +2137,7 @@
     var patch = { outside: true, outsideCity: where };
     if (vendor !== '') patch.externalVendor = vendor;
     busy(el, say('jcAwaySaving'));
-    var out = await saveFields(v._card, patch, v._opened === '' ? null : Number(v._opened));
+    var out = await saveFields(v._card, patch, v._opened === '' ? null : Number(v._opened), v._was);
     unbusy(el, say('jcAwaySave'));
     if (!out) return;
     if (V() && V().closeSheet) V().closeSheet();
@@ -1948,25 +2234,45 @@
     });
   }
 
+  /* THE THREE PHOTO INPUTS, ONE PATH (round 3, item 1; audit D1). The card draws capture controls named `before`,
+   * `after` and `bill`, and this listened only for `bill`: a photo chosen for before or after went nowhere, so an
+   * ordinary card could never reach its gate and could never be closed. Each is now read, put on the card, queued
+   * for upload and the card redrawn, exactly as the bill always was. */
+  var PHOTO_FIELD = { before: 'beforePhotos', after: 'afterPhotos', bill: 'billPhotos' };
+
   async function onChange(ev) {
     var t = ev && ev.target;
-    if (!t || typeof t.getAttribute !== 'function' || t.getAttribute('name') !== 'bill') return;
+    if (!t || typeof t.getAttribute !== 'function') return;
+    var field = PHOTO_FIELD[t.getAttribute('name')];
+    if (!field || !Object.prototype.hasOwnProperty.call(PHOTO_FIELD, t.getAttribute('name'))) return;
     var file = t.files && t.files[0];
     var id = here();
     if (!file || !id) return;
     var data = await readFile(file);
-    if (data) await addBill(id, data);
+    // The input is emptied, so choosing the same file again is a change the next time.
+    try { t.value = ''; } catch (e) { /* a file input may refuse it; the next choice still fires */ }
+    if (!data) { toast(say('jcPhotoUnread'), 'bad'); return; }
+    await addPhoto(id, field, data);
   }
 
-  async function addBill(id, data) {
+  /* Who may add which photo, and how many: the bill is `outsideJob`'s and capped at four (contract 4.2); before
+   * and after are for whoever the card draws the capture control for (`mayCapture`: not a mechanic, not the store,
+   * screens-work.md 3.10). Nothing is added to a closed card: "Photos are fixed once the card is closed." */
+  function mayAddPhoto(c, me, field) {
+    if (!c || !me || isClosed(c)) return false;
+    var role = String(me.role);
+    if (field === 'billPhotos') return can(role, 'outsideJob') && billRoom(c);
+    return role !== 'mechanic' && role !== 'store';
+  }
+
+  async function addPhoto(id, field, data) {
     var c = await stored(id), me = who();
-    if (!c || !me || !can(me.role, 'outsideJob') || isClosed(c)) return null;
-    if (!billRoom(c)) return null;
-    c.billPhotos = (c.billPhotos || []).concat([data]);
+    if (!mayAddPhoto(c, me, field)) return null;
+    c[field] = (c[field] || []).concat([data]);
     c.updatedAt = Date.now();
     try { await db().put('jobcards', c); } catch (e) { return null; }
     var S = root.Sync;
-    if (S && typeof S.queuePhoto === 'function') S.queuePhoto('jobcards', id, 'billPhotos', data);
+    if (S && typeof S.queuePhoto === 'function') S.queuePhoto('jobcards', id, field, data);
     refresh();
     return c;
   }
@@ -1982,6 +2288,8 @@
     out._card = form.getAttribute('data-card');
     out._opened = form.getAttribute('data-opened');
     out._last = form.getAttribute('data-last');
+    var was = form.getAttribute('data-was');
+    try { out._was = was ? JSON.parse(was) : null; } catch (e) { out._was = null; }
     return out;
   }
 
@@ -2010,7 +2318,7 @@
     if (ms > Date.now()) { toast(say('jcSheetTimeLater', { now: hhmm(Date.now()) }), 'bad'); return; }
     el.setAttribute('aria-disabled', 'true');
     if ('textContent' in el) el.textContent = say('jcSaving');
-    var out = await saveField(v._card, field, ms, v._opened === '' ? null : Number(v._opened));
+    var out = await saveField(v._card, field, ms, v._opened === '' ? null : Number(v._opened), v._was);
     el.removeAttribute('aria-disabled');
     if (!out) return;
     if (V() && V().closeSheet) V().closeSheet();
@@ -2028,7 +2336,7 @@
     if (err) { toast(err, 'bad'); return; }
     el.setAttribute('aria-disabled', 'true');
     if ('textContent' in el) el.textContent = say('jcSaving');
-    var out = await saveField(v._card, 'odometer', n, v._opened === '' ? null : Number(v._opened));
+    var out = await saveField(v._card, 'odometer', n, v._opened === '' ? null : Number(v._opened), v._was);
     el.removeAttribute('aria-disabled');
     if (!out) return;
     if (V() && V().closeSheet) V().closeSheet();
@@ -2038,23 +2346,30 @@
   /* `partRequests` only — which the server permits a mechanic to do and has no
    * rule against. It is a sheet and not a tap because it needs two values, and
    * DECISIONS.md section 6 grants the mechanic two ONE-TAP writes. */
+  /* THE OLD APP'S SHAPE (app.js:9172): `{id: 'pr-…', partId, partName, qty, status, by, at}`. The `id` is not
+   * decoration. The server unions `partRequests` BY ID (`_MERGE_UNION_BY`), so every request written without one
+   * had the same key, and the next write of the card from a device that had not seen the newest request kept only
+   * one of them; and Store's Requests tab tells requests apart by id when it fulfils one. */
+  function requestRecord(partId, qty, parts, me, now) {
+    var p = byId(parts || [], partId);
+    return { id: 'pr-' + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
+             partId: String(partId), partName: p ? String(p.name || '') : '', qty: qty, status: 'requested',
+             by: me && me.id ? me.id : null, at: now };
+  }
+
   async function saveRequest(el) {
     if (el.getAttribute('aria-disabled') === 'true') return;
-    var v = vals('request');
-    if (!v || !v._card || !v.partId) return;
-    var qty = Number(v.qty);
-    if (!isFinite(qty) || qty <= 0) return;
-    var c = await stored(v._card);
+    var r = requestNow();
+    if (!r || !r.card || !r.ok) return;
+    var c = await stored(r.card);
     if (!c) return;
-    el.setAttribute('aria-disabled', 'true');
-    if ('textContent' in el) el.textContent = say('jcAsking');
-    var me = who();
-    c.partRequests = (c.partRequests || []).concat(
-      [{ partId: String(v.partId), qty: qty, status: 'requested',
-         by: me && me.id ? me.id : null, at: Date.now() }]);
-    c.updatedAt = Date.now();
-    try { await db().put('jobcards', c); } catch (e) { el.removeAttribute('aria-disabled'); return; }
+    busy(el, say('jcAsking'));
+    var now = Date.now();
+    c.partRequests = (c.partRequests || []).concat([requestRecord(r.partId, r.qty, cached('parts'), who(), now)]);
+    c.updatedAt = now;
+    try { await db().put('jobcards', c); } catch (e) { unbusy(el, say('jcSave')); return; }
     if (V() && V().closeSheet) V().closeSheet();
+    toast(say('jcReqSaved'), 'ok');
     refresh();
   }
 
@@ -2134,8 +2449,22 @@
     refresh();
   }
 
+  /* A GREYED CLOSE THAT IS PRESSED SAYS WHAT IS MISSING (round 3, item 1; audit D1: "Close greyed out, pressing it
+   * says nothing"), and takes the person to the photos. Only the greyed one: a Close that is greyed because it is
+   * "Closing..." carries no `data-why` and stays quiet. */
+  function explainClose() {
+    var c = currentCard();
+    if (!c) return;
+    var n = stillNeeded(c);
+    toast(say('jcCloseNeeds', { before: n.before, after: n.after }), 'warn');
+    toPhotos();
+  }
+
   async function closeCard(el) {
-    if (el.getAttribute('aria-disabled') === 'true') return;
+    if (el.getAttribute('aria-disabled') === 'true') {
+      if (el.getAttribute('data-why') === 'photos') explainClose();
+      return;
+    }
     var id = here(), me = who();
     if (!id || !me) return;
     /* An OUTSIDE card with no bill does not close on this tap and does not refuse it either: it opens the
@@ -2150,6 +2479,8 @@
     if ('textContent' in el) el.textContent = say('jcClosing');
     var c = await close(id, me);
     if (!c) { el.removeAttribute('aria-disabled'); if ('textContent' in el) el.textContent = label; return; }
+    // Said once, with what is still true: the card is closed and somebody else signs it off (round 3, item 7).
+    toast(say('jcClosedDone'), 'ok');
     refresh();
   }
 
@@ -2183,7 +2514,11 @@
     saveFields: saveFields,
     // Exported for the same reason `saveFields` is: so the re-read after a
     // write is a thing a check can drive, not a thing only a tap can reach.
-    refresh: refresh
+    refresh: refresh,
+    // Round 3: the rules of the photos, the crew and the request, each a thing a check can drive.
+    photoTiles: photoTiles, stillNeeded: stillNeeded, addPhoto: addPhoto, mayAddPhoto: mayAddPhoto,
+    crewPeople: crewPeople, crewProblem: crewProblem, requestRecord: requestRecord, partItems: partItems,
+    changedUnder: changedUnder, wasOf: wasOf
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

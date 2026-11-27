@@ -260,6 +260,34 @@
   gap: var(--s3);
 }
 
+/* Round 3 (round3-daily-work-ui.md 2.2): the crew block's head carries its Change control, and the crew sheet holds
+ * one row per mechanic -- who, doing what, Remove -- stacked at yard, one line each at desk. */
+[data-v2] .jc-crew .jc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+[data-v2] .jc-crewrows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+[data-v2] .jc-crewrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--line);
+}
+
+[data-v2] .jc-crew-rm,
+[data-v2] .jc-crew-add {
+  justify-self: start;
+}
+
 [data-v2] .jc-pass {
   display: flex;
   flex-direction: column;
@@ -343,6 +371,11 @@
 
   [data-v2][data-density="desk"] .jc-wide {
     width: auto;
+  }
+
+  [data-v2][data-density="desk"] .jc-crewrow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
   }
 
   /* The slip is prose, not a table. */

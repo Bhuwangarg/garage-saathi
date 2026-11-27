@@ -207,6 +207,14 @@
 [data-v2] .bs-dim .lead { color: var(--ink-dim); }
 [data-v2] .bs-why.bs-warn { color: var(--warn); }
 [data-v2] .bs-why.bs-bad { color: var(--bad); }
+/* Round 3: the service sheet names each photo it asks for (before, after, or the outside garage's bill). */
+[data-v2] .bs-sub {
+  margin: var(--s2) 0 var(--s1);
+  color: var(--ink-dim);
+  font-size: var(--t6);
+  font-weight: 400;
+  line-height: var(--lh);
+}
 [data-v2] .bs-kv.bs-bad .bs-v { color: var(--bad); }
 
 /* A row with nothing to press gets no cursor and no press: a row that moves

@@ -440,6 +440,58 @@ const DB = {
       if (typeof DB.onChange === 'function') list.forEach((e) => DB.onChange(e.store, e.obj[STORES[e.store]], into));
     } finally { _end(into); }
   },
+  /* ONE RECORD CHANGED WHERE IT LIES: read and written in ONE readwrite transaction (round 3).
+   *
+   * A change made as a get and then a put lets another write land between the two, and that write is then written
+   * over. Measured in the sync engine's photo swap (v2/sync.js flushPhotos, which did exactly that): a card closed
+   * at the moment its photo's hosted link was being written lost the close, on the device itself. IndexedDB runs
+   * readwrite transactions over one store one after another, so nothing can land between this read and this write.
+   *
+   * `fn(row)` changes the row it is handed and returns false to leave the record as it is: then nothing is written,
+   * stamped or listed. A record that is not there, or deleted, is left alone. Otherwise exactly what put() does:
+   * stamps updatedAt, takes the base snapshot when the key holds none yet (the row as it stood before), marks the
+   * store dirty and tells the outbox. Returns the row written, or null. */
+  async patch(store, id, fn) {
+    if (!STORES[store]) throw new Error('patch: no store ' + store);
+    const gen = _dbGen;
+    const into = _dbName;
+    _begin(into);
+    try {
+      const db = await openDB();
+      if (gen !== _dbGen) throw copyMoved();
+      const withBase = !!R_FIELDS[store];
+      let wrote = null;
+      await new Promise((res, rej) => {
+        const t = db.transaction(withBase ? [store, BASE_STORE] : [store], 'readwrite');
+        t.oncomplete = () => res();
+        t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error || new Error('patch aborted'));
+        const a = t.objectStore(store).get(id);
+        const b = withBase ? t.objectStore(BASE_STORE).get(baseKey(store, id)) : null;
+        let left = withBase ? 2 : 1;
+        const both = () => {
+          if (--left) return;
+          const row = a.result;
+          if (!row || row._deleted) return;
+          // Copied before fn runs: a field fn changes in place must not change the base along with it.
+          const base = withBase && !b.result ? _baseRow(store, id, row) : null;
+          const before = base ? JSON.parse(JSON.stringify(base)) : null;
+          if (fn(row) === false) return;
+          row.updatedAt = Date.now();
+          if (before) t.objectStore(BASE_STORE).put(before);
+          t.objectStore(store).put(row);
+          wrote = row;
+        };
+        a.onsuccess = both;
+        if (b) b.onsuccess = both;
+      });
+      if (wrote) {
+        _markDirty(store);
+        if (typeof DB.onChange === 'function') DB.onChange(store, wrote[STORES[store] || 'id'], into);
+      }
+      return wrote;
+    } finally { _end(into); }
+  },
   // Bulk insert/update in ONE transaction — for Excel/master imports (thousands
   // of rows). Stamps updatedAt and notifies onChange per record so they still sync.
   // `stamp: false` keeps each row's own updatedAt instead of marking it as

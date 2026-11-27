@@ -350,6 +350,11 @@ to it, rather than making a second row. Seeded and imported ids are stable by de
 
 **(b) Log service** — `logService`, writes `jobcards` then `buses`.
 
+> **Corrected in round 3 (27 Nov 2026); see `round3-daily-work-ui.md` section 5.** "One photo or the vendor bill,
+> the photo in `afterPhotos`" below is a card the server refuses: a card closed in our yard needs a before AND an
+> after photo, and one with an outside vendor needs the bill in `billPhotos` (`v2_outside.has_proof`). The sheet
+> now asks for those, as the old app's `confirmLogService` did.
+
 This is the one place my spec deliberately differs from v1's behaviour, and the reason is a
 server guard, not taste.
 
