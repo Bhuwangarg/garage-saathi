@@ -898,7 +898,10 @@ test('T1 road 1: a send that comes due after the bytes are on the card and befor
   await h.DB.put('jobcards', card({ beforePhotos: [] }));
   await ticks(h, 3);                                         // the new card, sent
   // addPhoto's order (jobcard.js): the bytes go on the card, then the photo is listed. A tick falls between the two.
-  await h.DB.patch('jobcards', 'j1', (c) => { c.beforePhotos = c.beforePhotos.concat([PHOTO_A]); });
+  /* CHANGED ON PURPOSE, round 3 returned a third time (RETURN-ORDER-3 point 5): the bytes go on the card WITH this
+   * phone's mark in the same write, as addPhoto writes them now (Sync.markTaken). Bytes with no mark are the server's
+   * (the old app's offline photos) and go as they came, so the write this check stood for is now the marked one. */
+  await h.DB.patch('jobcards', 'j1', (c) => { c.beforePhotos = c.beforePhotos.concat([PHOTO_A]); taken(h, c, 'beforePhotos', PHOTO_A); });
   if (h.Sync.tick) await h.Sync.tick();
   h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A);
   await ticks(h, 30);
@@ -1535,7 +1538,8 @@ const MUTANTS = [
   ['ui/photos.js', 'an unreadable picture is answered only when the 20 s run out (the audit\'s break 02)', "        img.onerror = function () { finish(''); };", '', /^T7/],
   ['jobcard.js', 'only the bill photo is listened for (audit D1)', 'var field = PHOTO_FIELD[t.getAttribute(\'name\')];', 'var field = t.getAttribute(\'name\') === \'bill\' ? \'billPhotos\' : null;', /^1a/],
   ['jobcard.js', 'a mechanic may add photos', "return role !== 'mechanic' && role !== 'store';", 'return true;', /^1b/],
-  ['jobcard.js', 'the photo lists go to the grid as strings again', 'var items = photoTiles(list, v.offline);', 'var items = list || [];', /^1c/],
+  // CHANGED ON PURPOSE, round 3 returned a third time: photoTiles is told whose card and field the photos are (point 5).
+  ['jobcard.js', 'the photo lists go to the grid as strings again', 'var items = photoTiles(list, v.offline, c, PHOTO_FIELD[name]);', 'var items = list || [];', /^1c/],
   ['jobcard.js', 'a greyed Close says nothing', "if (el.getAttribute('data-why') === 'photos') explainClose();", '', /^1d/],
   ['jobcard.js', 'the close is not said', "    toast(say('jcClosedDone'), 'ok');\n", '', /^1e/],
   ['jobcard.js', 'the crew sheet is one select that overwrites the list', 'for (i = 0; i < on.length; i++) rows += crewRowHtml(people, on[i]);', 'rows += crewRowHtml(people, on[0]);', /^2a/],
