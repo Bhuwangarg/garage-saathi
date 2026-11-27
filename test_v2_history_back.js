@@ -28,12 +28,12 @@ const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
 
 const SCREENS = { today: {}, jobs: {}, jobcard: { parent: 'jobs' }, buses: {}, money: {}, people: {}, me: {} };
 
-function page() {
+function page(opts) {
   // Entry 0 is the page before the app (another site); entry 1 is the app's first.
   const entries = [{ state: null, foreign: true }, { state: null }];
   const h = { idx: 1, left: 0, refused: 0, pushes: 0, replaces: 0, active: false, marked: 0, inPop: 0, pushedInPop: 0, drop: 0, dropped: 0 };
   const listeners = {};
-  const store = {};
+  const store = (opts && opts.store) || {};       // two tabs of one device share it (localStorage is the device's)
   const pops = [];
   const dispatch = (st) => {
     pops.push(st && (st.id || 'none') + (st.sheet ? '+sheet' : ''));
@@ -122,7 +122,7 @@ function page() {
     (listeners.mousedown || []).forEach((f) => f({ type: 'mousedown' }));
   };
   const p = {
-    R, H, h, entries, sheet, question, pops, w,
+    R, H, h, entries, sheet, question, pops, w, store,
     here: () => entries[h.idx].state,
     states: () => entries.slice(1).map((e, i) => (i + 1 === h.idx ? '>' : '') + (e.state ? (e.state.id || 'none') + (e.state.sheet ? '+sheet' : '') : 'empty')),
     route: () => (R.current() || {}).id,
@@ -294,6 +294,17 @@ test('B9 a question over no sheet (a sign-out, say): Back answers it No and the 
   unmarked(p);
 });
 
+test('B10 a sign-out in one tab drops the DEVICE\'s mark: another tab of the device that reloads (it follows the device) does not come back to the screen it was on', async () => {
+  const a = started();
+  a.press('jobs');
+  a.press('jobcard', { id: 'j7' });
+  const b = page({ store: a.store });             // a second tab of the same device
+  b.H.start(); b.touch(); b.signIn('u-sup', false); b.R.go('me');
+  b.H.signedOut();                                // the person signs out there
+  const at = a.reload();                          // and this tab follows the device: it reloads
+  assert.strictEqual(at, null, 'after a sign-out in another tab, this tab came back to ' + JSON.stringify(at) + ': the same person signing in again here would be on the screen from before the sign-out, with its trail behind it');
+});
+
 /* ===================================================================================================== MUTANTS */
 const MUTANTS = [
   ['Back that keeps a sheet pushes its entry back (round 5 as the audit found it)',
@@ -308,6 +319,7 @@ const MUTANTS = [
   ['a sheet with no entry: Back is not undone', "      if (took && ours(took) && !took.sheet) toward(took, st);", '', /^B7/],
   ['Forward onto a closed sheet\'s entry stays there', '    if (ours(st) && st.sheet) { offSheet(); return; }', '', /^B8/],
   ['the person\'s Back keeps the touch', '    touched = false;\n    var V = overlay();', '    var V = overlay();', /^B6/],
+  ['a sign-out keeps the device\'s mark (the audit\'s break 02)', '  function signedOut() {\n    dropMark();', '  function signedOut() {', /^B10/],
 ];
 
 let fails = 0;

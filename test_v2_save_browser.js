@@ -135,6 +135,35 @@ check('Add a bus: its page shows the bus at once, never "Could not read this bus
   await K.srvWait('the new bus', () => K.srvRows('buses').filter((b) => b.regNo === 'RJ14 SV 5555')[0]);
 });
 
+/* ROUND 5 RETURNED (the audit's break 32, which no check saw): a new login's role starts on nothing. It started on the
+ * first role there was -- Owner, for an owner -- so an owner who did not touch the box made another owner. The sheet
+ * opens on its prompt with no role chosen, and Save with no role says what is missing and makes no login. */
+check('a new login\'s role starts on nothing: the sheet opens with no role chosen, and Save with no role says "Choose the role" and makes no login', async () => {
+  const t = D.own;
+  await go(t, 'people');
+  await t.pressFor('[data-tab="staff"]', '!!document.querySelector(\'[data-act="peStaffNew"]\')', 'the Staff tab');
+  await t.pressFor('[data-act="peStaffNew"]', '!!document.querySelector("dialog.ov-sheet[open] #pe-staff-name")', 'Add a login');
+  const opened = await t.eval('(function(){ var s = document.querySelector("dialog.ov-sheet[open] #pe-staff-role"); if (!s) return null; var o = s.options[s.selectedIndex];'
+    + ' return { value: s.value, text: o ? o.text : null }; })()');
+  assert(opened && opened.value === '' && /Choose the role/.test(opened.text || ''), 'the role box opened on ' + JSON.stringify(opened) + ', not on "Choose the role"');
+  const logins = () => K.sql('SELECT COUNT(*) FROM users', [])[0][0];
+  const before = logins();
+  await t.fill('document.querySelector("dialog.ov-sheet[open] #pe-staff-name")', 'Test No Role', 'the name');
+  let pin = '';
+  while (pin.length !== 4 || new Set(pin).size < 3) pin = String(Math.floor(1000 + Math.random() * 9000));
+  await t.fill('document.querySelector("dialog.ov-sheet[open] #pe-staff-pin")', pin, 'the PIN');
+  pin = '';
+  const n0 = (await t.notes()).length;
+  await t.press('dialog.ov-sheet[open] [data-act="peStaffSave"]', 'Save');
+  await noteSaid(t, /Choose the role/, n0, 'what is missing');
+  await sleep(2000);
+  assert(logins() === before, 'a login was made with no role chosen');
+  assert(await t.eval('!!document.querySelector("dialog.ov-sheet[open] #pe-staff-name")'), 'the sheet closed on a Save that made nothing');
+  await t.esc(); await sleep(400);
+  if (await t.eval('!!document.querySelector("dialog.ov-confirm[open]")')) await t.press('dialog.ov-confirm .ov-yes', 'Close it');
+  await t.waitFor('!document.querySelector("dialog.ov-sheet[open]")', 5000, 'the sheet closed after Close it');
+});
+
 check('a staff login made: it is in the list at once and said once, and still there after a reload', async () => {
   const t = D.own;
   await go(t, 'people');

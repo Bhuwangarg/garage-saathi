@@ -74,7 +74,10 @@ that is not ours walked past, a back control, a reload onto a sheet's entry). No
   the next sign-in starts at the door. [8], [9]
 - **Sign-out**: the mark goes; the entry under the sign-in screen is replaced by `{ gs2: 1, mark: null }`, which no
   sign-in owns. "A tab follows the device" reloads the tab; the mark is gone or another person's, so every entry the
-  tab holds is not ours. [6]
+  tab holds is not ours. [6] Dropping the mark is the second of two locks (round 5 returned, the audit's break 02):
+  boot's first `enter()` after a start with no session already drops what the trail handed back, and a sign-in from
+  the door makes a new mark. The same person signing in again on a tab that followed the device starts on their
+  first screen; a check holds it, and goes red only with both locks taken out.
 
 ## 2. Scroll
 

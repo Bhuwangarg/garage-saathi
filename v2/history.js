@@ -301,7 +301,16 @@
     else if (!here || !ours(here)) landing = true;
   }
 
-  /* A sign-out the person chose: the mark goes, and the entry under the sign-in screen belongs to nobody. */
+  /* A sign-out the person chose: the mark goes, and the entry under the sign-in screen belongs to nobody.
+   * WHAT dropMark() PROTECTS (the audit's break 02), and why taking it out shows nowhere: IN THE APP AS IT IS, IT IS A
+   * SECOND LOCK. The mark is the device's (localStorage), so dropping it reaches every tab: a tab that follows the
+   * device after a sign-out made in another tab reloads onto an entry whose mark is gone, and start() hands nothing of
+   * before back to boot (test_v2_history_back.js B10, which goes red without this line). The first lock is boot's: a
+   * start with no session drops whatever start() handed back (boot.js enter(), `resumeAt = null`), and a sign-in from
+   * the door then makes a new mark -- so the same person signing in again there starts on their first screen with
+   * nothing of before the sign-out behind it either way (test_v2_back_browser.js "a tab follows the device ... the SAME
+   * person": measured red only with both locks taken out, evidence/round5/returned/breaks m11). In the tab that signed
+   * out, the next sign-in comes from the door and makes a new mark anyway. */
   function signedOut() {
     dropMark();
     write('replace', { gs2: 1, mark: null, user: null, n: 0, id: null, params: null });

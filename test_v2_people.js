@@ -1137,6 +1137,29 @@ test('the staff role select offers only the roles this login may manage', () => 
   assert(/>Owner</.test(own.sheets[own.sheets.length - 1].body), 'the owner cannot mint an owner');
 });
 
+/* ROUND 5 RETURNED (the audit's break 32): a new login's role starts on nothing. The prompt is the box's first option,
+ * chosen, with no value; no role is chosen when the sheet opens; and Save with a name and a PIN but no role says
+ * "Choose the role" and makes no login. The PIN here is made up at run time and goes only to the stub. */
+test('a new login\'s role starts on nothing, and Save with no role says "Choose the role" and makes no login', async () => {
+  let pin = '';
+  while (pin.length !== 4) pin = String(Math.floor(1000 + Math.random() * 9000));
+  const own = load({ role: 'owner', cache: fullCache(), fields: { 'pe-staff-name': 'Test No Role', 'pe-staff-role': '', 'pe-staff-pin': pin } });
+  pin = '';
+  own.People.mount();
+  clickAct(own, 'peStaffNew', {});
+  const body = own.sheets[own.sheets.length - 1].body;
+  const sel = /<select[^>]*id="pe-staff-role"[^>]*>([\s\S]*?)<\/select>/.exec(body);
+  assert(sel, 'the role box is not in the sheet');
+  const opts = sel[1].match(/<option[^>]*>[^<]*/g) || [];
+  assert(/value=""/.test(opts[0] || '') && / selected/.test(opts[0] || '') && /Choose the role/.test(opts[0] || ''),
+    'the role box does not open on its prompt: ' + JSON.stringify(opts[0] || 'no option'));
+  assert.strictEqual(opts.filter((x) => / selected/.test(x)).length, 1, 'a role is chosen when the sheet opens: ' + JSON.stringify(opts));
+  clickAct(own, 'peStaffSave', {});
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepStrictEqual(own.posted.filter((p) => p.what === 'addStaff'), [], 'Save with no role made a login');
+  assert(own.toasts.some((x) => /Choose the role/.test(x.text)), 'Save with no role did not say "Choose the role": ' + JSON.stringify(own.toasts));
+});
+
 test('deleting a staff login is owner-only and never self, and the line says why', () => {
   const own = load({ role: 'owner', cache: fullCache() });
   own.People.tab('staff');
@@ -1259,6 +1282,36 @@ function mutate(from, to) {
 function red(src, fn) {
   try { fn(); return null; } catch (e) { return e; }
 }
+
+/* Round 5 returned, the audit's break 32: the new login's role check, broken both ways it can be. */
+async function roleCheck(src) {
+  let pin = '';
+  while (pin.length !== 4) pin = String(Math.floor(1000 + Math.random() * 9000));
+  const own = load({ role: 'owner', cache: fullCache(), src: src, fields: { 'pe-staff-name': 'Test No Role', 'pe-staff-role': '', 'pe-staff-pin': pin } });
+  pin = '';
+  own.People.mount();
+  clickAct(own, 'peStaffNew', {});
+  const body = own.sheets[own.sheets.length - 1].body;
+  const sel = /<select[^>]*id="pe-staff-role"[^>]*>([\s\S]*?)<\/select>/.exec(body);
+  const opts = (sel && sel[1].match(/<option[^>]*>[^<]*/g)) || [];
+  assert(/value=""/.test(opts[0] || '') && / selected/.test(opts[0] || ''), 'the role box does not open on its prompt');
+  clickAct(own, 'peStaffSave', {});
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepStrictEqual(own.posted.filter((p) => p.what === 'addStaff'), [], 'Save with no role made a login');
+}
+test('MUTANT must fail: the new login\'s role box opens on the first role (its prompt taken out)', async () => {
+  const src = mutate("selectOf('pe-staff-role', manageable(m.role), null, say('peChooseRole'))", "selectOf('pe-staff-role', manageable(m.role), null)");
+  let e = null;
+  try { await roleCheck(src); } catch (x) { e = x; }
+  assert(e, 'the role check did not notice a role box with no prompt');
+});
+test('MUTANT must fail: Save with no role makes a login (its guard taken out)', async () => {
+  const src = mutate("    if (!role) { toast(say('peChooseRole'), 'warn'); return; }\n", '');
+  let e = null;
+  try { await roleCheck(src); } catch (x) { e = x; }
+  assert(e, 'the role check did not notice a Save that makes a login with no role');
+});
+test('the role check itself passes on the real people.js', async () => { await roleCheck(null); });
 
 test('MUTANT must fail: the documents rule written as a flat permission check, losing "or self"', () => {
   const src = mutate("    if (can(m, 'manageDrivers')) return true;\n    var u = user(m);\n    return !!(u && person.userId && person.userId === u.id);",

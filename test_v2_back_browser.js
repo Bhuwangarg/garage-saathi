@@ -188,6 +188,39 @@ check('a tab follows the device: signed out in another tab, this tab follows, th
     + kept + ' entries when the supervisor signed out elsewhere): it stopped at ' + where);
 });
 
+/* ROUND 5 RETURNED (the audit's break 02, which no check saw): what dropMark() in v2/history.js signedOut() protects.
+ * The sign-out's mark is kept on the DEVICE, so another tab of it sees it gone too. Without dropMark the tab that
+ * follows the device (it reloads) still finds the old mark on its entry: the trail hands back the screen it was on
+ * (start(), boot's resumeAt), and when the SAME person signs in again there they come back to that screen with the
+ * trail from before the sign-out behind it. A sign-out is a new start, for the same person as for the next. */
+check('a tab follows the device after a sign-out in another tab, and the SAME person signs in again here: they start on their first screen, and one Back leaves the app past everything from before the sign-out', async () => {
+  const t = D.follow2 = await device('follow2');
+  await signIn(t, 'supervisor', 'u-sup');
+  await go(t, 'jobs');
+  await t.press('.jb-list [data-card="j-b-04"]', 'a card');
+  await t.waitFor('Router.current().id === "jobcard"', 8000, 'the card');
+  await go(t, 'buses');
+  const u = await K.sameDevice(t, 'follow2+');
+  await u.goto('/');
+  await u.waitFor(K.SIGNED_IN('u-sup'), 30000, 'the same person in the second tab');
+  await go(u, 'me');
+  await u.press('[data-act="meSignOut"]', 'Sign out, in the second tab');
+  await u.waitFor('!!document.querySelector("dialog.ov-confirm[open]")', 6000, 'the sign-out question');
+  await u.press('dialog.ov-confirm .ov-yes', 'Sign out, yes');
+  await u.waitFor('!!document.querySelector(\'[data-act="role"]\')', 15000, 'the sign-in screen in the second tab');
+  await t.send('Page.bringToFront');
+  await t.waitFor('!!document.querySelector(\'[data-act="role"]\')', 20000, 'the first tab following the device to the sign-in screen');
+  await signIn(t, 'supervisor', 'u-sup', { goto: false });
+  await sleep(800);
+  const first = await route(t);
+  assert(first && first.id === 'today', 'signed in again after a sign-out, the supervisor came back to ' + JSON.stringify(first) + ' (the screen before the sign-out), not their first screen');
+  await t.back();
+  let left = false;
+  const end = Date.now() + 5000;
+  while (Date.now() < end && !left) { left = (await url(t)) === 'about:blank'; if (!left) await sleep(200); }
+  assert(left, 'one Back from the first screen after signing in again reached ' + JSON.stringify(await route(t).catch(() => null)) + ': something from before the sign-out');
+});
+
 /* Three sheets, something typed in each: Esc, a press outside and Back each ask, and Keep entering keeps every letter. */
 const SHEETS = [
   { name: 'a card\'s away-for-repair sheet', open: async (t) => {
