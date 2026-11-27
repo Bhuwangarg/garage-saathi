@@ -55,6 +55,12 @@ async function fitNew(t, kind, o) {
   // The odometer is left blank, as the sheet allows.
   assert((await t.eval('(' + inSheet('[data-field="odometer"]') + ' || {}).value || ""')) === '', 'the reading was not blank');
   await t.waitFor('!' + inSheet('[data-act="ftSaveFit"]') + '.hasAttribute("aria-disabled")', 4000, 'Fit pressable');
+  /* CHANGED ON PURPOSE, round 5 returned: the fit is pressed once the note of the fit before it has gone. The same
+   * note said again while it is still on screen is the same note, kept longer (v2/ui/overlay.js, TOASTS), and the
+   * recorder counts notes as they appear: under the whole suite's load the battery came less than four seconds after
+   * the tyre, the one "Fitted" stayed up, and the check said the battery's was never said (the suite, 27 Nov, runs 1
+   * and 2; alone it passed: evidence/round5/returned/diag). Each fit must still be said once. */
+  await t.waitFor('!Array.prototype.some.call(document.querySelectorAll("dialog.ov-toast"), function(x){ return /Fitted/.test(x.textContent || ""); })', 12000, 'the note of the fit before this one to have gone');
   const n0 = (await t.notes()).length;
   await t.press('dialog.ov-sheet[open] [data-act="ftSaveFit"]', 'Fit');
   await noteSaid(t, /^Fitted$/, n0, 'the fit of the ' + kind);
