@@ -1135,6 +1135,15 @@
 [data-v2] .photo .badge {
   max-width: 100%;
   white-space: normal;
+  /* Round 3, returned twice (small thing 2): beside its 16 px mark a word had about 18 px of a 56 px desk tile, so a
+   * word of five letters lost its last ones; a tile is a button, and Chrome clips what a button holds to it. In a
+   * tile the mark and the words take their own lines, with the tile's width (less 4 px a side) to share; a word
+   * still wider than that breaks rather than loses letters. */
+  flex-wrap: wrap;
+  justify-content: center;
+  padding-left: var(--s1);
+  padding-right: var(--s1);
+  overflow-wrap: anywhere;
 }
 
 [data-v2] .photos-hint {

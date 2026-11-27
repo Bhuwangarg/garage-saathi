@@ -305,10 +305,14 @@
       onStoreFail: function () { redraw(); },
       /* Round 3, returned (audit point 1): the photos waiting to be sent. 'full': the phone would not keep their list;
        * they are still sent while the page is open, and the person is told once, in words, by the frame. 'refused': the
-       * server will never take one; the screen is drawn again so that its tile says so. */
+       * server will never take one; the screen is drawn again so that its tile says so.
+       * 'sent' (round 3, returned twice, small thing 1): the card in this device's database holds the photo's link now,
+       * and a screen draws from S.cache, which still holds the bytes, so a redraw alone would say "Sending" again. It is
+       * read first (refresh), and drawn through redraw(): never under a field with the cursor, nor an open camera. */
       onPhotos: function (what) {
         const sh = shell();
         if (what === 'full' && sh && typeof sh.photosFull === 'function') { try { sh.photosFull(); } catch (e) { /* the photos still go */ } }
+        if (what === 'sent') { refresh().catch(function () {}); return; }
         redraw();
       },
       onNoSession: function () { reconnect(); },

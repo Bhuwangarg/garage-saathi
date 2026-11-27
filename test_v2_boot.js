@@ -318,6 +318,16 @@ async function main() {
   check('…and exactly those six, no seventh callback',
         Object.keys(opts).sort().join() === 'onApplied,onNoSession,onPhotos,onRefused,onStatus,onStoreFail');
 
+  /* Round 3, returned twice (RETURN-ORDER-2, small thing 1): a photo sent puts its link on the card in this device's
+   * database, and the screen draws from S.cache. So 'sent' reads the stores again before it draws: a redraw from the
+   * memory alone drew the bytes again, and the tile said "Sending" until something else drew the card. */
+  const sentB = await bootWith({ cacheLoad: (S) => { S.cache = Object.assign({}, S.cache, { jobcards: [{ id: 'j1', updatedAt: 2 }] }); } });
+  const sentLoads = sentB.loads(), sentMounts = sentB.mounted.length;
+  sentB.syncOpts.onPhotos('sent');
+  await new Promise((r) => setTimeout(r, 400));
+  check('a photo sent: the stores are read again, then the screen is drawn',
+        sentB.loads() > sentLoads && sentB.mounted.length > sentMounts);
+
   /* ---- 4. density ------------------------------------------------------- */
 
   // Both clauses, each for a reason: width alone puts a desk rail on a tablet in
@@ -553,13 +563,14 @@ async function bootWith(o) {
   ctx.Sync = { start(opts) { syncOpts = opts; }, info: () => info, tokenUser: () => 'u1' };
   ctx.Caps = { screensFor: () => ['today', 'me'] };
   ctx.Router = { go: () => true, onChange() {}, current: () => ({ id: 'today', params: null }) };
-  ctx.Cache = { load: async () => ({}), prune: async () => 0 };
+  let loads = 0;
+  ctx.Cache = { load: async () => { loads++; if (o.cacheLoad) o.cacheLoad(ctx.S); return {}; }, prune: async () => 0 };
   ctx.PullApply = { FIRST_STORES: ['buses'], replicaState: require('./v2/pullapply.js').replicaState };
   ctx.Shell = { mount(id) { mounted.push(id); } };
   runFile(ctx, 'boot.js');
   await ctx.Boot.start();
   return { Boot: ctx.Boot, S: ctx.S, syncOpts, listeners, mounted, densityAttr,
-           evals: () => Math.floor(evals / 2) };
+           evals: () => Math.floor(evals / 2), loads: () => loads };
 }
 
 async function densityFor(width, pointer) {

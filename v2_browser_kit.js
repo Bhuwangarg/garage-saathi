@@ -227,6 +227,12 @@ srv.serve_forever()
       if (m.method === 'Runtime.exceptionThrown') t.errors.push(((m.params.exceptionDetails.exception && m.params.exceptionDetails.exception.description) || m.params.exceptionDetails.text || '').split('\n')[0]);
       else if (m.method === 'Page.fileChooserOpened') t.chooser = m.params;
       else if (m.method === 'Page.javascriptDialogOpening') b.send('Page.handleJavaScriptDialog', { accept: false }, sessionId).catch(() => {});
+      // t.dropUploads: an upload is reset on the way, as a weak signal does; every other request is let through.
+      else if (m.method === 'Fetch.requestPaused') {
+        const drop = t.dropping && /\/upload(\?|$)/.test(String(m.params.request && m.params.request.url || ''));
+        b.send(drop ? 'Fetch.failRequest' : 'Fetch.continueRequest', drop ? { requestId: m.params.requestId, errorReason: 'ConnectionReset' } : { requestId: m.params.requestId }, sessionId).catch(() => {});
+        if (drop) t.dropped = (t.dropped || 0) + 1;
+      }
     });
     await t.send('Page.enable'); await t.send('Runtime.enable'); await t.send('DOM.enable');
     await t.send('Page.addScriptToEvaluateOnNewDocument', { source: RECORDER });
@@ -363,6 +369,18 @@ srv.serve_forever()
       await sleep(250);
     };
     t.throttle = (rate) => t.send('Emulation.setCPUThrottlingRate', { rate });
+    /* Uploads dropped on the way (the connection reset) while every other request gets through, and let through again:
+     * the weak signal of the audit's round-3 second return, road 2. Only the upload of a photo is touched. */
+    t.dropUploads = async (on) => {
+      t.dropping = !!on;
+      if (on) await t.send('Fetch.enable', { patterns: [{ urlPattern: '*/upload*', requestStage: 'Request' }] });
+      else await t.send('Fetch.disable').catch(() => {});
+    };
+    /* The page at a phone's width for a while (and back with no argument): what a person at 390 x 844 sees. */
+    t.viewport = async (w, h) => {
+      if (!w) { await t.send('Emulation.clearDeviceMetricsOverride'); return; }
+      await t.send('Emulation.setDeviceMetricsOverride', { width: w, height: h || 844, deviceScaleFactor: 1, mobile: w < 768 });
+    };
     /* A press outside an open sheet: on the dimmed page above its panel. */
     t.pressOutside = async () => {
       const p = await t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); if (!d) return null; var r = d.querySelector(".ov-panel").getBoundingClientRect();'

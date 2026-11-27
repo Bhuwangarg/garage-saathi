@@ -90,6 +90,9 @@
     phOnPhone: { en: 'On this phone only', hi: '' },
     // Round 3, returned (audit point 1.4): a photo the server will not take, said on its own tile.
     phRefused: { en: 'The server did not take this photo', hi: 'सर्वर ने यह फोटो नहीं ली' },
+    // Round 3, returned twice: the tile is 56 px wide at a desk, and the sentence above was cut off inside it. The tile
+    // says the short form; the sentence is said once under the photos, where it reads in full at any width.
+    phRefusedShort: { en: 'Not taken', hi: 'नहीं ली' },
     phWifi: { en: 'Sends when there is wifi', hi: '' }
   });
 
@@ -114,7 +117,7 @@
    * act on; the other two are quieter notes. Each carries a word AND a mark. */
   function stateNote(p) {
     if (refused(p)) {
-      return '<span class="badge badge-bad">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phRefused')) + '</span>';
+      return '<span class="badge badge-bad">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phRefusedShort')) + '</span>';
     }
     if (p.failed) {
       return '<span class="badge badge-bad">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phNotSent')) + '</span>';
@@ -214,15 +217,17 @@
     var items = (list && typeof list.length === 'number') ? list : [];
     var max = (typeof opts.max === 'number' && isFinite(opts.max) && opts.max >= 0) ? Math.floor(opts.max) : null;
     var shown = (max === null || items.length <= max) ? items.length : max;
-    var cells = '', anyLocal = false, i;
+    var cells = '', anyLocal = false, anyRefused = false, i;
     for (i = 0; i < shown; i++) {
       cells += tile(items[i]);
       if (items[i] && items[i].local) anyLocal = true;
+      if (items[i] && refused(typeof items[i] === 'string' ? { url: items[i] } : items[i])) anyRefused = true;
     }
     if (opts.capture && (max === null || shown < max)) cells += photoCapture(opts.label, opts.name);
     /* The honest half of the 20 MB case: say when it sends, and do not tell the person to do anything
      * else. The manual already tells them to upload on wifi, and that is the whole of what we know. */
     var hint = anyLocal ? '<p class="photos-hint">' + esc(say('phWifi')) + '</p>' : '';
+    if (anyRefused) hint += '<p class="photos-hint photos-refused">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phRefused')) + '</p>';
     return '<div class="photos">' + cells + '</div>' + hint;
   }
 

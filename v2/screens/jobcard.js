@@ -455,7 +455,7 @@
   function gateReady(card, passes) {
     if (!card) return false;
     if (isOut(card)) return outside().gateMet(card, passes || []);
-    var b = (card.beforePhotos || []).length, a = (card.afterPhotos || []).length;
+    var b = photoN(card.beforePhotos), a = photoN(card.afterPhotos);
     return b >= PHOTOS_NEEDED && a >= PHOTOS_NEEDED;
   }
 
@@ -771,7 +771,7 @@
 
   /* What a greyed Close says when it is pressed: the photos still missing, each side counted. */
   function stillNeeded(c) {
-    var b = (c && c.beforePhotos || []).length, a = (c && c.afterPhotos || []).length;
+    var b = photoN(c && c.beforePhotos), a = photoN(c && c.afterPhotos);
     return { before: Math.max(PHOTOS_NEEDED - b, 0), after: Math.max(PHOTOS_NEEDED - a, 0) };
   }
 
@@ -806,7 +806,7 @@
     var c = v.card;
     if (isOut(c)) return v.mayOutside ? outsideGate(v) : '';
     if (isClosed(c)) return '';
-    var b = (c.beforePhotos || []).length, a = (c.afterPhotos || []).length;
+    var b = photoN(c.beforePhotos), a = photoN(c.afterPhotos);
     if (gateReady(c)) {
       return row({ cls: 'jc-gate', lead: draw('ok', 20), t: say('jcGateReady'), sub: say('jcGateReadySub'), tone: 'ok' });
     }
@@ -1059,10 +1059,22 @@
    * A data: URL is a photo that has not reached the server yet. While there is signal it is on its way -- the
    * sync engine uploads it before its next send -- and says "Sending", which is what screens-work.md 3.14 asks the
    * new tile to say; without signal it says "On this phone only", the 20 MB case (UI 3.3). */
+  /* HOW MANY PHOTOS A LIST HOLDS: different photos, not entries (round 3, returned twice: the audit's point 1). The
+   * server joins photo lists by value, and a list could hold one photo twice -- "Before (6)" and "Ready to close" for
+   * two photos. An entry is a photo's address, or a tile holding one. */
+  function photoKeyOf(p) { return p && typeof p === 'object' ? String(p.url || '') : String(p || ''); }
+  function photoN(list) {
+    var seen = [], i, k;
+    for (i = 0; i < (list || []).length; i++) { k = photoKeyOf(list[i]); if (k !== '' && seen.indexOf(k) < 0) seen.push(k); }
+    return seen.length;
+  }
   function photoTiles(list, offline) {
-    var out = [], i;
+    var out = [], seen = [], i;
     for (i = 0; i < (list || []).length; i++) {
       var p = list[i];
+      var key = photoKeyOf(p);
+      if (key === '' || seen.indexOf(key) >= 0) continue;          // each photo once (photoN)
+      seen.push(key);
       if (p && typeof p === 'object') { out.push(p); continue; }
       var u = String(p || '');
       if (u === '') continue;
@@ -1072,7 +1084,7 @@
     return out;
   }
 
-  function billRoom(c) { return (c.billPhotos || []).length < BILL_MAX; }
+  function billRoom(c) { return photoN(c.billPhotos) < BILL_MAX; }
 
   /* photoCapture() is the one capture control; this only gives it the primary fill the next-step row
    * asks for. The input stays .sr-only inside the label, never display:none. */

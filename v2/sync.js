@@ -1873,6 +1873,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // A copy with private fields removed must never be written back: the
       // server would store the gaps as the record.
       if (rec.data && rec.data._redacted) { dropKey(key); saveOutbox(); continue; }
+      rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)
       // Measure before adding. A single record over the budget still goes on
       // its own, because dropping it would wedge the outbox forever — better
       // one oversized request that may fail than a row that is never tried.
@@ -1973,8 +1974,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // something is actually wrong.
     for (const key of byKey.values()) {
       readAt.set(key, writeSeq.get(key) || 0);
-      const rec = await recordForKey(key);
-      if (!rec) { dropKey(key); saveOutbox(); continue; }
+      const read1 = await recordForKey(key);
+      if (!read1) { dropKey(key); saveOutbox(); continue; }
+      const rec = outgoing(read1);               // the same copy the batch sent: links only, each once
       let one;
       if (!token) throw noTokenNow();
       const sent1 = token;
@@ -2003,6 +2005,57 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       }
       throw httpError('push', one.status);    // lock/5xx → stop, retry later
     }
+  }
+
+  /* PHOTO LISTS THE SERVER JOINS BY VALUE (sync_server.py _MERGE_UNION_BY / _union_by): it keeps the list it is sent,
+   * as it is sent, and then every entry it held before that the list lacks -- nothing is ever let go. So bytes that
+   * reached it once stayed beside the photo's link for good, on every device that pulled the record, and one more
+   * entry came with every later save (round 3, returned twice: the audit's point 1, by two roads -- a send that came
+   * due while a picture was being made small, and uploads failing while the sends got through).
+   * NO PUSH CARRIES A PHOTO'S BYTES IN ONE OF THESE LISTS, AND NONE CARRIES AN ENTRY TWICE (outgoing). A record goes
+   * with its links, each once; a photo's bytes stay on this device, on the waiting list (photoQ), which is the photo's
+   * keeper until its upload works, and then its link is put on the record (swapOne) and goes. A pull keeps a waiting
+   * photo's bytes on this device's copy (withWaiting), so another device's change never takes it off the screen. */
+  const JOINED = { jobcards: ['beforePhotos', 'afterPhotos', 'billPhotos'], buses: ['photos'] };
+  const isBytes = (p) => typeof p === 'string' && p.slice(0, 5) === 'data:';
+  function once(list) {
+    const out = [];
+    for (const p of list) if (out.indexOf(p) < 0) out.push(p);
+    return out;
+  }
+  // The copy of a record that goes to the server: its joined photo lists with no bytes and no entry twice.
+  function outgoing(rec) {
+    const fields = rec && JOINED[rec.store];
+    if (!fields || !rec.data) return rec;
+    let data = null;
+    for (const f of fields) {
+      const v = rec.data[f];
+      if (!Array.isArray(v)) continue;
+      const w = once(v.filter((p) => !isBytes(p)));
+      if (w.length === v.length) continue;
+      if (!data) data = Object.assign({}, rec.data);
+      data[f] = w;
+    }
+    return data ? Object.assign({}, rec, { data: data }) : rec;
+  }
+  // A record as a pull brings it, with this device's waiting photos put back where they were taken (not sent yet,
+  // so the server cannot have them).
+  function withWaiting(store, id, data) {
+    const fields = JOINED[store];
+    if (!fields || !data) return data;
+    const pre = store + '|' + id + '|';
+    let out = null;
+    for (const qk of Object.keys(photoQ)) {
+      if (qk.indexOf(pre) !== 0) continue;
+      const f = qk.split('|')[2], p = photoQ[qk];
+      if (fields.indexOf(f) < 0 || !isBytes(p)) continue;
+      const cur = (out || data)[f];
+      const list = Array.isArray(cur) ? cur : [];
+      if (list.indexOf(p) >= 0) continue;
+      if (!out) out = Object.assign({}, data);
+      out[f] = list.concat([p]);
+    }
+    return out || data;
   }
 
   // ---- Offline photo queue --------------------------------------------------
@@ -2055,6 +2108,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   /* True when every photo that was waiting has its hosted URL now (or nothing was waiting); false when an upload
    * did not go (no signal, no session, the server cannot store photos) and the photos stay queued. push() reads it. */
   async function flushPhotos() {
+    /* A photo sent, its link on the record: the screen is told, so its tile stops saying "Sending" without a press
+     * (round 3, returned twice: the swap changed the record and nothing drew the screen). boot.js reads the stores
+     * again and draws through redraw(), which waits while a field has the cursor: never under an open camera. */
+    const sent = { any: false };
+    try { return await flushEach(sent); } finally {
+      if (sent.any && cbPhotos) { try { cbPhotos('sent'); } catch (e) { /* the next drawing says it */ } }
+    }
+  }
+  async function flushEach(sent) {
     const keys = Object.keys(photoQ);
     if (!keys.length) return true;
     if (!token) return false;
@@ -2087,6 +2149,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         if (rec && swapOne(rec, field, dataUrl, url)) await DB.put(store, rec);   // dirties → pushes the URL out
       }
       delete photoQ[qk]; savePhotoQ();
+      sent.any = true;
     }
     return true;
   }
@@ -2102,12 +2165,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     photoQ[qk] = small; savePhotoQ();
     return small;
   }
-  // `dataUrl` swapped for its hosted `url` in rec[field], a list or one photo. False when there is nothing to swap.
+  /* `dataUrl` swapped for its hosted `url` in rec[field], a list or one photo. False when there is nothing to change.
+   * In a list the link is there once, whatever was there before (round 3, returned twice), and it is put there even
+   * when a save or a pull took the bytes off the record meanwhile: the waiting list was the photo's keeper. */
   function swapOne(rec, field, dataUrl, url) {
     const v = rec[field];
     if (Array.isArray(v)) {
-      if (v.indexOf(dataUrl) < 0) return false;
-      rec[field] = v.map((p) => (p === dataUrl ? url : p));
+      const has = v.indexOf(dataUrl) >= 0;
+      if (!has && v.indexOf(url) >= 0 && once(v).length === v.length) return false;
+      rec[field] = once(has ? v.map((p) => (p === dataUrl ? url : p)) : v.concat([url]));
       return true;
     }
     if (v === dataUrl || v == null) { rec[field] = url; return true; }
@@ -2156,7 +2222,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     Object.keys(rec).forEach((f) => {
       const v = rec[f];
       const was = n;
-      const w = Array.isArray(v) ? v.map(one) : one(v);
+      const w = Array.isArray(v) ? once(v.map(one)) : one(v);     // a link already beside its bytes: once
       if (n > was) rec[f] = w;
     });
     return n > 0;
@@ -2232,7 +2298,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
        * only ever taken when something has already gone wrong. And the base is the
        * server's copy either way, because that is what the next push is measured
        * against; the winner still carries a change the server has not got. */
-      try { await DB.putRaw(r.store, d.winners[0].data, r.data, dg); onStored(r); }
+      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), r.data, dg); onStored(r); }   // waiting photos kept
       catch (e) { if (g0 !== copyGen) throw staleCopy(); onFailed(r, e); }
     }
   }
@@ -2409,7 +2475,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
       try {
-        await DB.bulkPutRaw(store, d.winners.map((r) => r.data), dg);
+        await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg);   // waiting photos kept
         /* bulkPutRaw takes each row it wrote as that row's new base, which is right
          * for an ordinary pull and wrong for a pending key: the row just written
          * carries this device's change back on top, and a base taken from it would

@@ -600,6 +600,7 @@ function syncPage(o) {
       if (u.indexOf('/upload') >= 0) {
         const n = ++server.uploads;
         if (server.gate) { const g = server.gate; server.gate = null; await g(); }
+        if (server.uploadDrops > 0) { server.uploadDrops--; throw new TypeError('Failed to fetch'); }   // dropped on the way
         const data = (() => { try { return JSON.parse(opts.body).data; } catch (e) { return ''; } })();
         server.sent.push(data);
         const a = server.answer ? server.answer(data, n) : null;
@@ -610,9 +611,21 @@ function syncPage(o) {
         const b = JSON.parse(opts.body);
         if (server.pushGate) await server.pushGate(b.records);       // the gate takes itself off when it has fired
         server.pushes.push(clone(b.records));
+        /* server.keep: the server's own copy of each record, its photo lists joined BY VALUE as sync_server.py
+         * _union_by joins them -- the incoming list as it came, then every entry it held that the incoming lacks.
+         * Nothing is ever let go (round 3, returned twice: the audit's point 1). */
+        if (server.keep) {
+          for (const r of b.records) {
+            const k = r.store + '|' + r.id, old = server.keep.get(k), d = clone(r.data);
+            for (const f of ['beforePhotos', 'afterPhotos', 'billPhotos', 'photos']) {
+              if (old && (Array.isArray(old[f]) || Array.isArray(d[f]))) { const inc = d[f] || []; d[f] = inc.concat((old[f] || []).filter((x) => inc.indexOf(x) < 0)); }
+            }
+            server.keep.set(k, d);
+          }
+        }
         return res(200, { ok: true, applied: b.records.length, rejected: 0, refused: [], maxRev: 0 });
       }
-      if (u.indexOf('/pull') >= 0) return res(200, { records: [], maxRev: 1, more: false, tableMax: 1 });
+      if (u.indexOf('/pull') >= 0) return res(200, server.pull ? server.pull() : { records: [], maxRev: 1, more: false, tableMax: 1 });
       return res(200, { ok: true });
     },
   };
@@ -778,6 +791,153 @@ test('Q6 DB.patch reads and writes a record in ONE transaction, takes the base a
   h.stop();
 });
 
+/* ======================================================================== ROUND 3, RETURNED TWICE: A PHOTO TWICE
+ * The audit's hand check of fa8606d (evidence/round3-check/RETURN-ORDER-2.md, point 1): a photo could end up on a card
+ * as its link AND its bytes, on the device and on the server, by two roads; the server joins photo lists by value and
+ * never lets an entry go, so bytes that reached it once stayed for good. T1-T5 hold "the photo once, wherever it is
+ * looked at", against a server here that joins lists as the real one does; the real-browser proof is in
+ * test_v2_phone_photos_browser.js. */
+const photosIn = (list) => (list || []).filter((p) => typeof p === 'string' && p !== '');
+const bytesIn = (list) => photosIn(list).filter((p) => p.indexOf('data:') === 0);
+function oncePlaces(h, here, field, want) {
+  const srv = h.server.keep.get('jobcards|j1');
+  const pushed = [].concat.apply([], h.server.pushes).filter((r) => r.id === 'j1');
+  const carried = pushed.filter((r) => bytesIn(r.data[field]).length);
+  assert.deepStrictEqual(carried.length, 0, 'the card went to the server with a photo\'s bytes ' + carried.length + ' times: ' + shown(carried[0] && carried[0].data[field]));
+  assert(srv, 'the card never reached the server');
+  assert.deepStrictEqual(clone(srv[field]), want, 'the server holds ' + shown(srv[field]));
+  assert.deepStrictEqual(clone(here[field]), want, 'the device holds ' + shown(here[field]));
+}
+
+test('T1 road 1: a send that comes due after the bytes are on the card and before the photo is on the waiting list takes no bytes; the photo is on the card once, on the device and on the server', async () => {
+  const h = await syncing();
+  h.server.keep = new Map();
+  await h.DB.put('jobcards', card({ beforePhotos: [] }));
+  await ticks(h, 3);                                         // the new card, sent
+  // addPhoto's order (jobcard.js): the bytes go on the card, then the photo is listed. A tick falls between the two.
+  await h.DB.patch('jobcards', 'j1', (c) => { c.beforePhotos = c.beforePhotos.concat([PHOTO_A]); });
+  if (h.Sync.tick) await h.Sync.tick();
+  h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A);
+  await ticks(h, 30);
+  const here = await h.DB.get('jobcards', 'j1');
+  h.stop();
+  oncePlaces(h, here, 'beforePhotos', ['/uploads/p1.jpg']);
+});
+
+test('T2 road 2: uploads dropped while every other request gets through, then working, then the card saved again: the server never holds the bytes, and every list holds each photo once', async () => {
+  const h = await syncing();
+  h.server.keep = new Map();
+  await h.DB.put('jobcards', card({ beforePhotos: [] }));
+  await ticks(h, 3);
+  h.server.uploadDrops = 2;                                  // two uploads reset on the way, then they go
+  await h.DB.patch('jobcards', 'j1', (c) => { c.beforePhotos = c.beforePhotos.concat([PHOTO_A]); });
+  h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A);
+  await ticks(h, 30);
+  await h.DB.patch('jobcards', 'j1', (c) => { c.problem = 'Brake noise, front left'; });          // a later save
+  await ticks(h, 10);
+  await h.DB.patch('jobcards', 'j1', (c) => { c.afterPhotos = (c.afterPhotos || []).concat([PHOTO_B]); });
+  h.Sync.queuePhoto('jobcards', 'j1', 'afterPhotos', PHOTO_B);
+  await ticks(h, 30);
+  const here = await h.DB.get('jobcards', 'j1');
+  h.stop();
+  assert(h.server.uploads >= 3, 'the drops were never reached: ' + h.server.uploads + ' uploads');
+  oncePlaces(h, here, 'beforePhotos', ['/uploads/p3.jpg']);
+  oncePlaces(h, here, 'afterPhotos', ['/uploads/p4.jpg']);
+});
+
+test('T3 a card pulled from another device while its photo waits keeps the photo on this device, and once it is sent the card holds it once', async () => {
+  const h = await syncing();
+  h.server.keep = new Map();
+  await h.DB.put('jobcards', card({ beforePhotos: [] }));
+  await ticks(h, 3);
+  h.server.uploadDrops = 1000;                               // the signal will not carry an upload
+  await h.DB.patch('jobcards', 'j1', (c) => { c.beforePhotos = c.beforePhotos.concat([PHOTO_A]); });
+  h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A);
+  await ticks(h, 6);
+  // Another device changes the card meanwhile: the server's copy, newer, comes down on the next pull.
+  const theirs = Object.assign(clone(h.server.keep.get('jobcards|j1')), { remark: 'From the other phone', updatedAt: Date.now() + 1000 });
+  h.server.keep.set('jobcards|j1', theirs);
+  let given = false;
+  h.server.pull = () => { if (given) return { records: [], maxRev: 9, more: false, tableMax: 9 }; given = true; return { records: [{ store: 'jobcards', id: 'j1', rev: 9, data: clone(theirs) }], maxRev: 9, more: false, tableMax: 9 }; };
+  let here;
+  try {                                                      // the sync's timers stop whatever this check finds
+    await ticks(h, 6);
+    const mid = await h.DB.get('jobcards', 'j1');
+    assert.strictEqual(mid.remark, 'From the other phone', 'the other device\'s change never came down (the check did not run what it names)');
+    assert.deepStrictEqual(bytesIn(mid.beforePhotos).length, 1, 'the photo waiting to be sent is gone from the card on this device: ' + shown(mid.beforePhotos));
+    h.server.uploadDrops = 0;
+    await ticks(h, 30);
+    here = await h.DB.get('jobcards', 'j1');
+  } finally { h.stop(); }
+  const n = h.server.uploads;
+  oncePlaces(h, here, 'beforePhotos', ['/uploads/p' + n + '.jpg']);
+});
+
+test('T4 a photo whose link is already on the card is not written there a second time when its bytes come back', async () => {
+  const h = await syncing();
+  h.server.keep = new Map();
+  await h.DB.put('jobcards', card({ beforePhotos: [] }));
+  await h.DB.patch('jobcards', 'j1', (c) => { c.beforePhotos = [PHOTO_A]; });
+  h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A);
+  await ticks(h, 20);
+  // A save that read the card with its bytes and the link already beside them (a list joined elsewhere) writes it back.
+  await h.DB.patch('jobcards', 'j1', (c) => { c.beforePhotos = ['/uploads/p1.jpg', PHOTO_A]; });
+  await ticks(h, 20);
+  const here = await h.DB.get('jobcards', 'j1');
+  h.stop();
+  oncePlaces(h, here, 'beforePhotos', ['/uploads/p1.jpg']);
+});
+
+test('T4b a save written over the card from a copy read before the photo was on it, while the photo waits: once the photo is sent its link is on the card, once', async () => {
+  const h = await syncing();
+  h.server.keep = new Map();
+  await h.DB.put('jobcards', card({ beforePhotos: [] }));
+  await ticks(h, 3);
+  const older = await h.DB.get('jobcards', 'j1');            // a screen holds the card as it was
+  h.server.uploadDrops = 3;
+  await h.DB.patch('jobcards', 'j1', (c) => { c.beforePhotos = c.beforePhotos.concat([PHOTO_A]); });
+  h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A);
+  await ticks(h, 2);
+  older.problem = 'Brake noise, written from the older copy';
+  await h.DB.put('jobcards', older);                         // ...and writes it back: the bytes are off the card
+  await ticks(h, 30);
+  const here = await h.DB.get('jobcards', 'j1');
+  h.stop();
+  oncePlaces(h, here, 'beforePhotos', ['/uploads/p4.jpg']);
+});
+
+test('T5 a photo that has been sent says so on its tile without a press: the screen is told (onPhotos, which boot draws through redraw)', async () => {
+  const told = [];
+  const h = syncPage({ store: SIGNED_IN() });
+  if (typeof h.Sync.settleOwn === 'function') await h.Sync.settleOwn();
+  h.Sync.start({ onPhotos: (what) => told.push(what) });
+  await sleep(60);
+  await h.DB.put('jobcards', card({ beforePhotos: [PHOTO_A] }));
+  h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A);
+  await ticks(h, 20);
+  const here = await h.DB.get('jobcards', 'j1');
+  h.stop();
+  assert.deepStrictEqual(clone(here.beforePhotos), ['/uploads/p1.jpg'], 'the photo was not sent: ' + shown(here.beforePhotos));
+  assert(told.indexOf('sent') >= 0, 'nothing told the screen the photo was sent, so its tile kept saying "Sending": ' + JSON.stringify(told));
+});
+
+test('T6 the Close rule counts different photos: a link held twice, or a link and its own bytes, is one photo', async () => {
+  const l = load({ role: 'supervisor', user: 'u-sup' });
+  const J = l.win.Jobcard;
+  const two = card({ beforePhotos: ['/uploads/a.jpg', '/uploads/a.jpg'], afterPhotos: ['/uploads/b.jpg', '/uploads/c.jpg'] });
+  assert.strictEqual(J.gateReady(two, []), false, 'a card with ONE before photo held twice passed the photo rule');
+  const four = card({ beforePhotos: ['/uploads/a.jpg', '/uploads/d.jpg', '/uploads/a.jpg'], afterPhotos: ['/uploads/b.jpg', '/uploads/c.jpg'] });
+  assert.strictEqual(J.gateReady(four, []), true, 'a card with two different before photos, one held twice, did not pass');
+});
+
+test('T7 a file that is not a picture, read through shrinkDataUrl, is answered with nothing in well under a second (not when the 20 s run out)', async () => {
+  const P = photosOnly({ realTimers: true });
+  const t0 = Date.now();
+  const got = await Promise.race([P.V2.shrinkDataUrl('data:image/png;base64,bm90IGEgcGljdHVyZQ==#broken', 900), sleep(1500).then(() => 'still waiting')]);
+  assert.strictEqual(got, '', 'an unreadable picture was answered with ' + JSON.stringify(got) + ' after ' + (Date.now() - t0) + ' ms');
+  assert(Date.now() - t0 < 1000, 'an unreadable picture took ' + (Date.now() - t0) + ' ms to be answered');
+});
+
 /* ===================================================================================================== MUTANTS */
 /* ======================================================================== ROUND 3, RETURNED: A PHONE'S PHOTO
  * The audit's hand check (evidence/round3-check/RETURN-ORDER.md, point 1): a phone camera's picture of 1 to 5 MB could
@@ -785,7 +945,8 @@ test('Q6 DB.patch reads and writes a record in ONE transaction, takes the base a
  * test_v2_phone_photos_browser.js. */
 
 // photos.js alone, with a clock that lets 20 s pass at once, and pictures whose size or trouble the src names.
-function photosOnly() {
+function photosOnly(opts) {
+  const real = !!(opts && opts.realTimers);                  // T7: the browser's own clock, the 20 s fallback as it is
   const canvases = [];
   function Img() {
     const img = this; let src = '';
@@ -804,7 +965,7 @@ function photosOnly() {
       toDataURL: (type, q) => { cv.args = [type, q]; return 'data:image/jpeg;base64,small' + cv.width + 'x' + cv.height; } }; canvases.push(cv); return cv; } },
     Image: Img,
     FileReader: function () { const r = this; r.readAsDataURL = (f) => setTimeout(() => { if (f.fail) { if (r.onerror) r.onerror(); return; } r.result = f.data; if (r.onload) r.onload(); }, 0); },
-    setTimeout: (fn, ms) => setTimeout(fn, ms >= 20000 ? 5 : ms), clearTimeout,
+    setTimeout: (fn, ms) => setTimeout(fn, !real && ms >= 20000 ? 5 : ms), clearTimeout,
   };
   sandbox.window = sandbox;
   vm.runInContext(PATCH['ui/photos.js'] || read(V2('ui/photos.js')), vm.createContext(sandbox), { filename: 'ui/photos.js' });
@@ -912,6 +1073,14 @@ test('P7 a photo goes onto the card in one step with the read, and who may add i
 });
 
 const MUTANTS = [
+  // Round 3, returned twice (RETURN-ORDER-2.md point 1, small things 1 and 2, break 02).
+  ['sync.js', 'a push carries a photo\'s bytes in a joined list again', '      rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)', '', /^T[123]/],
+  ['sync.js', 'a pull lets a waiting photo go from this device\'s card', 'await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg);', 'await DB.bulkPutRaw(store, d.winners.map((r) => r.data), dg);', /^T3/],
+  ['sync.js', 'a link already beside its bytes is written a second time', "      const w = Array.isArray(v) ? once(v.map(one)) : one(v);     // a link already beside its bytes: once", '      const w = Array.isArray(v) ? v.map(one) : one(v);', /^T4 /],
+  ['sync.js', 'the link of a photo whose bytes a save took off is never put on the card', "      rec[field] = once(has ? v.map((p) => (p === dataUrl ? url : p)) : v.concat([url]));", "      if (!has) return false;\n      rec[field] = v.map((p) => (p === dataUrl ? url : p));", /^T4b/],
+  ['sync.js', 'nothing tells the screen a photo was sent', "      if (sent.any && cbPhotos) { try { cbPhotos('sent'); } catch (e) { /* the next drawing says it */ } }", '', /^T5/],
+  ['jobcard.js', 'the Close rule counts entries, not photos', 'var b = photoN(card.beforePhotos), a = photoN(card.afterPhotos);', 'var b = (card.beforePhotos || []).length, a = (card.afterPhotos || []).length;', /^T6/],
+  ['ui/photos.js', 'an unreadable picture is answered only when the 20 s run out (the audit\'s break 02)', "        img.onerror = function () { finish(''); };", '', /^T7/],
   ['jobcard.js', 'only the bill photo is listened for (audit D1)', 'var field = PHOTO_FIELD[t.getAttribute(\'name\')];', 'var field = t.getAttribute(\'name\') === \'bill\' ? \'billPhotos\' : null;', /^1a/],
   ['jobcard.js', 'a mechanic may add photos', "return role !== 'mechanic' && role !== 'store';", 'return true;', /^1b/],
   ['jobcard.js', 'the photo lists go to the grid as strings again', 'var items = photoTiles(list, v.offline);', 'var items = list || [];', /^1c/],

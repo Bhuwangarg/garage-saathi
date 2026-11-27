@@ -10,6 +10,11 @@
  *      told in words, once, when it does; with signal all thirty reach the server.
  *   4. A photo the server refuses (one queued as a build before this one queued it: not a JPEG): the next photo still
  *      uploads, the refused one is not tried again, and its tile says so.
+ *   ROUND 3, RETURNED TWICE (evidence/round3-check/RETURN-ORDER-2.md): a photo could end up on a card twice, as its
+ *   link and its bytes, on the device and on the server, by two roads. 5. A new card saved and its before photo chosen
+ *   at once (road 1). 6. Uploads dropped while every other request gets through, then let through (road 2). Each: the
+ *   photo once, as its link, on the device, on the server and in the tiles, and no tile left saying "Sending".
+ *   7. A refused photo's words read in full at 1366 and at 390. Each was red on fa8606d.
  * The pictures are made by the page's own canvas in the run's folder (v2_browser_kit.js bigPhoto), never kept here.
  *
  * EVERY TOUCH IS REAL INPUT (mouse presses, the page's own file chooser); the page is READ from script, except in 4,
@@ -34,6 +39,14 @@ for k, bus in (("on", 2), ("off", 3), ("many", 4), ("ref", 5)):
         "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": ""}], "enterAt": now - 7200000, "startAt": now - 5400000,
         "completeAt": None, "beforePhotos": [], "afterPhotos": [], "partsUsed": [], "partRequests": [], "coreReturns": [],
         "createdAt": now - 7200000})
+# Round 3, returned twice: three buses with no card for road 1's new cards, and a card of its own for road 2.
+for i in range(6, 10):
+    rec("buses", "b-p-%02d" % i, {"regNo": "RJ14 PH %04d" % (1000 + i), "routeLabel": "Jaipur - Delhi", "status": "active",
+                                  "odometer": 362000 + i, "serviceIntervalKm": 10000})
+rec("jobcards", "j-p-flaky", {"busId": "b-p-09", "problem": "Photos flaky", "priority": "medium", "status": "in-progress",
+    "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": ""}], "enterAt": now - 7200000, "startAt": now - 5400000,
+    "completeAt": None, "beforePhotos": [], "afterPhotos": [], "partsUsed": [], "partRequests": [], "coreReturns": [],
+    "createdAt": now - 7200000})
 `;
 
 const K = kit({ prefix: 'V2PHOTO', tag: 'photo', root: __dirname, pinUsers: ['u-owner', 'u-sup'], fixture: FIXTURE,
@@ -157,6 +170,101 @@ check('a photo the server refuses: the next photo still uploads, the refused one
   await sees(t, 'The server did not take this photo', 10000, 'the refused photo\'s tile saying so');
   await sleep(6000);
   assert(await t.eval('Sync.info().photosPending === 0'), 'the refused photo went back on the waiting list');
+});
+
+const show = (list) => JSON.stringify((list || []).map((p) => (/^data:/.test(String(p)) ? 'BYTES(' + String(p).length + ')' : String(p).replace(/^.*\/uploads\//, '/uploads/'))));
+const devPhotos = (t, id) => t.eval('DB.get("jobcards", ' + JSON.stringify(id) + ').then(function (c) { return c ? { b: c.beforePhotos || [], a: c.afterPhotos || [] } : null; })');
+const tileWords = (t, which) => t.eval('(function(){ var g = document.querySelectorAll(".jc-photos .photos")[' + which + ']; return g ? (g.innerText || "") : ""; })()');
+
+check('road 1: a new card saved and its before photo chosen at once, three times with a different picture each: each card holds the photo once, as its link, on the device and on the server, and its tile stops saying "Sending"', async () => {
+  const t = D.sup;
+  const bad = [];
+  for (let i = 0; i < 3; i++) {
+    const pic = await K.bigPhoto(t, 1.2 * 1024 * 1024);
+    await go(t, 'jobs');
+    await t.pressFor('[data-act="jobNew"]', K.inSheet('[data-sheet="newjob"]'), 'New job card');
+    await t.choose(K.inSheet('[data-field="busId"]'), 'RJ14 PH 100' + (i + 6), 'the bus');
+    await t.fill(K.inSheet('[data-field="problem"]'), 'Photo once ' + (i + 1), 'the fault');
+    await t.press('[data-act="jobNewSave"]', 'Save');
+    await t.waitFor('Router.current().id === "jobcard" && !!document.querySelector(\'.jc-photos input[name="before"]\')', 10000, 'the new card, drawn with its Take photo');
+    const id = await t.eval('Router.current().params.id');
+    // Straight after Save, at an office PC's pace: the send Save asked for falls due while the picture is made small.
+    await t.throttle(4);
+    try { await photo(t, 'before', 1, pic.file); } finally { await t.throttle(1); }
+    await K.srvWait('card ' + (i + 1) + ' on the server with its link', () => { const c = K.srvRec('jobcards', id); return c && hosted({ beforePhotos: c.beforePhotos }).length >= 1 ? c : null; }, 60000);
+    await t.waitFor('Sync.info().photosPending === 0 && Sync.info().pending === 0', 30000, 'nothing left to send');
+    await sleep(3000);
+    const srv = K.srvRec('jobcards', id), dev = await devPhotos(t, id), n = await tiles(t, 0), words = await tileWords(t, 0);
+    const right = srv.beforePhotos.length === 1 && hosted({ beforePhotos: srv.beforePhotos }).length === 1
+      && dev.b.length === 1 && !/^data:/.test(String(dev.b[0])) && n === 1 && !/Sending/.test(words);
+    if (!right) bad.push('card ' + (i + 1) + ': server ' + show(srv.beforePhotos) + ', device ' + show(dev.b) + ', ' + n + ' tile(s)' + (/Sending/.test(words) ? ', one saying "Sending"' : ''));
+  }
+  assert(!bad.length, bad.join('\n'));
+});
+
+check('road 2: uploads dropped on the way while every other request gets through, then let through; a second before photo; two after photos: the server never takes the bytes, and the card holds each photo once at every step, on the device, on the server and in its tiles', async () => {
+  const t = D.sup;
+  await openCard(t, 'j-p-flaky');
+  const bad = [];
+  // One step's state: the device's lists, the server's, the tiles, and any tile still saying "Sending".
+  const step = async (what, nb, na) => {
+    await t.waitFor('Sync.info().photosPending === 0 && Sync.info().pending === 0', 40000, what + ': everything sent');
+    await sleep(3000);                                        // a pull and the redraw after it
+    const srv = K.srvRec('jobcards', 'j-p-flaky'), dev = await devPhotos(t, 'j-p-flaky');
+    const tb = await tiles(t, 0), ta = await tiles(t, 1), words = (await tileWords(t, 0)) + (await tileWords(t, 1));
+    const sb = srv.beforePhotos || [], sa = srv.afterPhotos || [];
+    const right = sb.length === nb && hosted({ beforePhotos: sb }).length === nb && sa.length === na && hosted({ afterPhotos: sa }).length === na
+      && dev.b.length === nb && dev.a.length === na && ![].concat(dev.b, dev.a).some((p) => /^data:/.test(String(p)))
+      && tb === nb && ta === na && !/Sending/.test(words);
+    if (!right) bad.push(what + ': server before ' + show(sb) + ' after ' + show(sa) + '; device before ' + show(dev.b) + ' after ' + show(dev.a)
+      + '; tiles ' + tb + ' and ' + ta + (/Sending/.test(words) ? '; a tile says "Sending"' : ''));
+  };
+  await t.dropUploads(true);
+  let mid;
+  try {
+    await photo(t, 'before', 1, K.pic());
+    await sleep(10000);                                       // the card's sends get through meanwhile
+    mid = K.srvRec('jobcards', 'j-p-flaky');
+    // Meanwhile the photo is still on the card, once: a pull of the card the server holds does not take it away.
+    const devMid = await devPhotos(t, 'j-p-flaky'), tilesMid = await tiles(t, 0);
+    if (!(devMid.b.length === 1 && tilesMid === 1)) bad.push('while its upload waited, the photo was not on the card once: device before ' + show(devMid.b) + ', ' + tilesMid + ' tile(s)');
+  } finally { await t.dropUploads(false); }
+  assert(t.dropped >= 1, 'no upload was dropped: the check did not run what it names');
+  if ((mid && mid.beforePhotos || []).some((p) => /^data:/.test(String(p)))) bad.push('while uploads were dropped the server took the photo\'s bytes: ' + show(mid.beforePhotos));
+  await step('the first before photo, once uploads go', 1, 0);
+  await photo(t, 'before', 2, K.pic());
+  await step('a second before photo', 2, 0);
+  await photo(t, 'after', 1, K.pic());
+  await photo(t, 'after', 2, K.pic());
+  await step('two after photos', 2, 2);
+  console.log('        ' + t.dropped + ' upload(s) dropped on the way');
+  assert(!bad.length, bad.join('\n'));
+});
+
+check('the words of a refused photo can be read in full, at 1366 and at 390', async () => {
+  const t = D.sup;
+  await openCard(t, 'j-p-ref');
+  const bad = [];
+  try {
+    for (const [w, h] of [[1366, 900], [390, 844]]) {
+      await t.viewport(w, h);
+      await sleep(800);                                       // the density follows the width (boot's resize, debounced)
+      /* Each state line's text against the box that clips it: a tile is a button, and Chrome clips what a button holds
+       * to the button. A word wider than that box loses its last letters (RETURN-ORDER-2, small thing 2). */
+      const r = await t.eval('(function(){ var g = document.querySelector(".jc-photos"); if (!g) return null; var cut = [];'
+        + ' Array.prototype.forEach.call(g.querySelectorAll(".badge, .photos-hint, .photo-note"), function (e) {'
+        + '   var box = (e.closest("button") || e.closest(".jc-photos")).getBoundingClientRect(), rg = document.createRange(); rg.selectNodeContents(e);'
+        + '   var rs = rg.getClientRects(), i, out = e.scrollWidth > e.clientWidth + 1;'
+        + '   for (i = 0; i < rs.length; i++) { if (rs[i].width && (rs[i].left < box.left - 0.5 || rs[i].right > box.right + 0.5 || rs[i].right > innerWidth + 0.5 || rs[i].left < -0.5)) out = true; }'
+        + '   if (out) cut.push((e.innerText || "").replace(/\\s+/g, " ").trim()); });'
+        + ' var e = g.querySelector(".photos-refused");'
+        + ' return { said: !!e && (e.innerText || "").indexOf("The server did not take this photo") >= 0, cut: cut,'
+        + '   tile: document.documentElement.getAttribute("data-density") + " " + ((g.querySelector("button.photo") || {}).offsetWidth || 0) + " px" }; })()');
+      if (!r || !r.said || r.cut.length) bad.push(w + ' wide (' + (r ? r.tile : 'no photos') + '): ' + (!r ? 'no photo block' : (!r.said ? 'the sentence is not said in full anywhere; ' : '') + (r.cut.length ? 'cut off: ' + JSON.stringify(r.cut) : '')));
+      else console.log('        ' + w + ' wide (' + r.tile + '): every word inside its box');
+    }
+  } finally { await t.viewport(); }
+  assert(!bad.length, 'the refused photo\'s words are not all readable: ' + bad.join('; '));
 });
 
 K.run({ independent: true });
