@@ -12,12 +12,13 @@
  *      uploads, the refused one is not tried again, and its tile says so.
  *   ROUND 3, RETURNED TWICE (evidence/round3-check/RETURN-ORDER-2.md): a photo could end up on a card twice, as its
  *   link and its bytes, on the device and on the server, by two roads. 5. A new card saved and its before photo chosen
- *   at once (road 1). 6. Uploads dropped while every other request gets through, then let through (road 2). Each: the
- *   photo once, as its link, on the device, on the server and in the tiles, and no tile left saying "Sending".
+ *   at once (road 1). 6. Uploads dropped while every other request gets through, then let through (road 2), with the
+ *   owner's device saving the card's odometer meanwhile and, at the end, holding the card too. Each: the photo once, as
+ *   its link, on the device, on the server, on the other device and in the tiles, and no tile left saying "Sending".
  *   7. A refused photo's words read in full at 1366 and at 390. Each was red on fa8606d.
  * The pictures are made by the page's own canvas in the run's folder (v2_browser_kit.js bigPhoto), never kept here.
  *
- * EVERY TOUCH IS REAL INPUT (mouse presses, the page's own file chooser); the page is READ from script, except in 4,
+ * EVERY TOUCH IS REAL INPUT (mouse presses, keys, the page's own file chooser); the page is READ from script, except in 4,
  * where the refused photo is put on the card and the waiting list from script, as an older build left it.
  *
  * RED ON THE COMMIT THIS STARTED FROM: git archive 098fe5b | tar -x -C <dir> && V2PHOTO_ROOT=<dir> V2PHOTO_KEEPGOING=1
@@ -225,9 +226,18 @@ check('road 2: uploads dropped on the way while every other request gets through
     await photo(t, 'before', 1, K.pic());
     await sleep(10000);                                       // the card's sends get through meanwhile
     mid = K.srvRec('jobcards', 'j-p-flaky');
-    // Meanwhile the photo is still on the card, once: a pull of the card the server holds does not take it away.
+    /* Another device changes the card meanwhile: the owner saves its odometer. This phone pulls the newer copy, which
+     * the server holds without the photo (it never had it), and keeps its waiting photo on the card, once. */
+    const o = D.own = await device('own');
+    await signIn(o, 'owner', 'u-owner');
+    await openCard(o, 'j-p-flaky');
+    await o.pressFor('[data-act="jobOdo"]', K.inSheet('[data-sheet="odo"]'), 'the odometer Change, on the owner\'s device');
+    await o.fill(K.inSheet('[data-field="odometer"]'), '362100', 'the odometer, on the owner\'s device');
+    await o.press('[data-act="jobOdoSave"]', 'Save on the odometer sheet, on the owner\'s device');
+    await t.waitFor('DB.get("jobcards", "j-p-flaky").then(function (c) { return !!c && Number(c.odometer) === 362100; })', 40000, 'the owner\'s odometer pulled on this phone');
+    await sleep(2500);                                        // the redraw after the pull
     const devMid = await devPhotos(t, 'j-p-flaky'), tilesMid = await tiles(t, 0);
-    if (!(devMid.b.length === 1 && tilesMid === 1)) bad.push('while its upload waited, the photo was not on the card once: device before ' + show(devMid.b) + ', ' + tilesMid + ' tile(s)');
+    if (!(devMid.b.length === 1 && tilesMid === 1)) bad.push('while its upload waited, the photo was not on the card once after a pull of the owner\'s change: device before ' + show(devMid.b) + ', ' + tilesMid + ' tile(s)');
   } finally { await t.dropUploads(false); }
   assert(t.dropped >= 1, 'no upload was dropped: the check did not run what it names');
   if ((mid && mid.beforePhotos || []).some((p) => /^data:/.test(String(p)))) bad.push('while uploads were dropped the server took the photo\'s bytes: ' + show(mid.beforePhotos));
@@ -237,6 +247,15 @@ check('road 2: uploads dropped on the way while every other request gets through
   await photo(t, 'after', 1, K.pic());
   await photo(t, 'after', 2, K.pic());
   await step('two after photos', 2, 2);
+  // Another device that pulls the card: the owner's holds and shows each photo once, as its link.
+  const o = D.own;
+  await o.waitFor('DB.get("jobcards", "j-p-flaky").then(function (c) { return !!c && (c.afterPhotos || []).length >= 2; })', 40000, 'the after photos pulled on the owner\'s device');
+  await sleep(2500);
+  const od = await devPhotos(o, 'j-p-flaky'), ob = await tiles(o, 0), oa = await tiles(o, 1);
+  const whole = (l) => l.length === new Set(l.map(String)).size && !l.some((p) => /^data:/.test(String(p)));
+  if (!(od.b.length === 2 && od.a.length === 2 && whole(od.b) && whole(od.a) && ob === 2 && oa === 2)) {
+    bad.push('on the owner\'s device: before ' + show(od.b) + ' after ' + show(od.a) + '; tiles ' + ob + ' and ' + oa);
+  }
   console.log('        ' + t.dropped + ' upload(s) dropped on the way');
   assert(!bad.length, bad.join('\n'));
 });
@@ -249,19 +268,24 @@ check('the words of a refused photo can be read in full, at 1366 and at 390', as
     for (const [w, h] of [[1366, 900], [390, 844]]) {
       await t.viewport(w, h);
       await sleep(800);                                       // the density follows the width (boot's resize, debounced)
-      /* Each state line's text against the box that clips it: a tile is a button, and Chrome clips what a button holds
-       * to the button. A word wider than that box loses its last letters (RETURN-ORDER-2, small thing 2). */
+      /* Each word of each state line, against the box that clips it: a tile is a button, and Chrome clips what a button
+       * holds to the button. A word wider than that box loses its last letters (RETURN-ORDER-2, small thing 2), and a
+       * word broken across two lines is not read whole either: each word must be on one line, inside its box. */
       const r = await t.eval('(function(){ var g = document.querySelector(".jc-photos"); if (!g) return null; var cut = [];'
         + ' Array.prototype.forEach.call(g.querySelectorAll(".badge, .photos-hint, .photo-note"), function (e) {'
-        + '   var box = (e.closest("button") || e.closest(".jc-photos")).getBoundingClientRect(), rg = document.createRange(); rg.selectNodeContents(e);'
-        + '   var rs = rg.getClientRects(), i, out = e.scrollWidth > e.clientWidth + 1;'
-        + '   for (i = 0; i < rs.length; i++) { if (rs[i].width && (rs[i].left < box.left - 0.5 || rs[i].right > box.right + 0.5 || rs[i].right > innerWidth + 0.5 || rs[i].left < -0.5)) out = true; }'
+        + '   var box = (e.closest("button") || e.closest(".jc-photos")).getBoundingClientRect(), out = e.scrollWidth > e.clientWidth + 1;'
+        + '   var tw = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), n, m, re, rg, rs, i, k;'
+        + '   while ((n = tw.nextNode())) { re = /\\S+/g; while ((m = re.exec(n.nodeValue))) {'
+        + '     rg = document.createRange(); rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length); rs = rg.getClientRects();'
+        + '     for (k = 0, i = 0; i < rs.length; i++) { if (!rs[i].width) continue; k++;'
+        + '       if (rs[i].left < box.left - 0.5 || rs[i].right > box.right + 0.5 || rs[i].right > innerWidth + 0.5 || rs[i].left < -0.5) out = true; }'
+        + '     if (k > 1) out = true; } }'
         + '   if (out) cut.push((e.innerText || "").replace(/\\s+/g, " ").trim()); });'
         + ' var e = g.querySelector(".photos-refused");'
         + ' return { said: !!e && (e.innerText || "").indexOf("The server did not take this photo") >= 0, cut: cut,'
         + '   tile: document.documentElement.getAttribute("data-density") + " " + ((g.querySelector("button.photo") || {}).offsetWidth || 0) + " px" }; })()');
       if (!r || !r.said || r.cut.length) bad.push(w + ' wide (' + (r ? r.tile : 'no photos') + '): ' + (!r ? 'no photo block' : (!r.said ? 'the sentence is not said in full anywhere; ' : '') + (r.cut.length ? 'cut off: ' + JSON.stringify(r.cut) : '')));
-      else console.log('        ' + w + ' wide (' + r.tile + '): every word inside its box');
+      else console.log('        ' + w + ' wide (' + r.tile + '): every word whole, on one line, inside its box');
     }
   } finally { await t.viewport(); }
   assert(!bad.length, 'the refused photo\'s words are not all readable: ' + bad.join('; '));
