@@ -309,23 +309,6 @@
     rec.timer = window.setTimeout(function () { finish(rec); }, ms + SLACK_MS);
   }
 
-  /* A dialog the browser closed itself (its `open` went, and not on its way out by our hand). A question is a "no"
-   * (finish runs its `after`). A sheet that a close request closed while something was entered in it is shown again as
-   * it was -- on the next turn, once the browser has done with the request -- and anything else is tidied up. */
-  function gone(rec) {
-    if (rec.done || rec.closing || rec.dlg.open || rec.reshowing) return;
-    if (rec.isSheet && rec.forcedAt && Date.now() - rec.forcedAt < 2000 && holds(rec)) {
-      rec.reshowing = true;
-      window.setTimeout(function () {
-        rec.reshowing = false;
-        if (rec.done || rec.closing || rec.dlg.open) return;
-        if (!rec.dlg.isConnected || !again(rec)) finish(rec);
-      }, 0);
-      return;
-    }
-    finish(rec);
-  }
-
   function finish(rec) {
     if (rec.done) return;
     rec.done = true;
@@ -341,6 +324,23 @@
     if (rec.restore !== false) restoreFocus(rec.opener);
     if (typeof rec.after === 'function') rec.after();
     if (rec.isSheet) tell(rec.replaced ? 'replace' : 'close', rec.how || 'app');
+  }
+
+  /* A dialog the browser closed itself (its `open` went, and not on its way out by our hand). A question is a "no"
+   * (finish runs its `after`). A sheet that a close request closed while something was entered in it is shown again as
+   * it was -- on the next turn, once the browser has done with the request -- and anything else is tidied up. */
+  function gone(rec) {
+    if (rec.done || rec.closing || rec.dlg.open || rec.reshowing) return;
+    if (rec.isSheet && rec.forcedAt && Date.now() - rec.forcedAt < 2000 && holds(rec)) {
+      rec.reshowing = true;
+      window.setTimeout(function () {
+        rec.reshowing = false;
+        if (rec.done || rec.closing || rec.dlg.open) return;
+        if (!rec.dlg.isConnected || !again(rec)) finish(rec);
+      }, 0);
+      return;
+    }
+    finish(rec);
   }
 
   /* ---------- a sheet that holds something entered (round 5, audit D6) ----------
