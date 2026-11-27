@@ -1757,18 +1757,18 @@
   function onChange(ev) {
     const t = ev && ev.target;
     if (!t || t.type !== 'file' || !t.files || !t.files[0]) return;
-    const reader = root && root.FileReader ? new root.FileReader() : null;
-    if (!reader) return;
-    reader.onload = function () {
-      const data = String(reader.result || '');
+    // Made small first, the old app's way (v2/ui/photos.js shrinkPhoto; round 3, returned).
+    const V2 = root.V2;
+    if (!V2 || typeof V2.shrinkPhoto !== 'function') return;
+    V2.shrinkPhoto(t.files[0], 900).then(function (data) {
+      if (!data) return;
       pendingPhoto = data;
       const s = sync();
       if (!s || typeof s.uploadPhoto !== 'function') return;
       Promise.resolve(s.uploadPhoto(data)).then(function (url) {
         if (url) pendingPhoto = url;
       }, function () { /* the data URL stands: the photograph is not lost */ });
-    };
-    try { reader.readAsDataURL(t.files[0]); } catch (e) { /* nothing to read */ }
+    });
   }
 
   /* A document's photograph, on an explicit tap and never before it. The URL

@@ -57,6 +57,21 @@ function el(tag, attrs) {
   return e;
 }
 
+/* ROUND 3, RETURNED (27 Nov 2026): a photo goes through v2/ui/photos.js's shrinkPhoto, which draws the picture on a
+ * canvas 900 px on its longest side and keeps the JPEG it gives (the old app's fileToThumb). These fakes let the real
+ * function run in this page: every picture is 4000 x 3000, and the canvas hands back a small JPEG that names its own
+ * size and the picture it was drawn from -- so a check sees the photo kept is the one made small. */
+function FakeImage() {
+  const img = this; let src = '';
+  Object.defineProperty(img, 'src', { get: () => src, set: (v) => { src = String(v); img.naturalWidth = 4000; img.naturalHeight = 3000; setTimeout(() => { if (img.onload) img.onload(); }, 0); } });
+}
+function fakeCanvas() {
+  const cv = { width: 0, height: 0, drawn: '', getContext: () => ({ drawImage: (img) => { cv.drawn = img.src; } }),
+    toDataURL: () => 'data:image/jpeg;base64,small' + cv.width + 'x' + cv.height + '-' + cv.drawn.slice(-8) };
+  return cv;
+}
+const smallOf = (src) => 'data:image/jpeg;base64,small900x675-' + String(src).slice(-8);
+
 function fakeDB(seed) {
   const data = {};
   Object.keys(seed || {}).forEach((s) => { data[s] = {}; (seed[s] || []).forEach((r) => { data[s][r.id] = clone(r); }); });
@@ -73,6 +88,14 @@ function fakeDB(seed) {
     row(store, id) { const v = (data[store] || {})[id]; return v ? clone(v) : null; },
     setRow(store, obj) { (data[store] || (data[store] = {}))[obj.id] = clone(obj); },
     markDirty() {}, dirtySnapshot() { return new Set(); }, clearDirty() {},
+    // Round 3, returned: a photo is added in one step with the read (DB.patch), as v2/db.js does it.
+    async patch(store, id, fn) {
+      const row = (data[store] || {})[id] ? clone(data[store][id]) : null;
+      if (!row || row._deleted || fn(row) === false) return null;
+      row.updatedAt = Date.now();
+      data[store][id] = clone(row); this.puts.push({ store, obj: clone(row) });
+      return row;
+    },
   };
 }
 
@@ -92,11 +115,12 @@ function load(o) {
       addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
       removeEventListener: (type, fn) => { listeners[type] = (listeners[type] || []).filter((f) => f !== fn); },
       querySelector: (s) => (Object.prototype.hasOwnProperty.call(sel, s) ? sel[s] : null),
-      querySelectorAll: () => [], getElementById: () => null, createElement: (t) => el(t),
+      querySelectorAll: () => [], getElementById: () => null, createElement: (t) => (t === 'canvas' ? fakeCanvas() : el(t)),
       head: { appendChild() {} }, body: null, activeElement: null,
     },
     CustomEvent: function (type, init) { this.type = type; this.detail = init && init.detail; },
     FileReader: function () { const r = this; r.readAsDataURL = (f) => setTimeout(() => { r.result = f && f.data; if (r.onload) r.onload(); }, 0); },
+    Image: FakeImage,
     setTimeout, clearTimeout, setInterval, clearInterval, Promise, Object, Array, JSON, Math, Date, Number, String,
     S: { user: o.me || null, route: null, cache: o.cache || {} },
     DB: db,
@@ -550,9 +574,13 @@ function newIDB() {
 function syncPage(o) {
   o = o || {};
   const store = Object.assign({}, o.store || {});
-  const ls = { getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+  // o.lsFull(name): the browser refuses that write, as a full localStorage does (round 3, returned).
+  const ls = { getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { if (o.lsFull && o.lsFull(k)) { const e = new Error('Setting the value of \'' + k + '\' exceeded the quota.'); e.name = 'QuotaExceededError'; throw e; } store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; } };
   const timers = new Set();
-  const server = { pushes: [], uploads: 0, uploadOk: o.uploadOk !== false, gate: null, pushGate: null };
+  // server.answer(dataUrl, n): the upload's own answer, { status, body }, or null for the usual one (round 3, returned).
+  const server = { pushes: [], uploads: 0, uploadOk: o.uploadOk !== false, gate: null, pushGate: null, answer: o.answer || null, sent: [] };
   const res = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, clone: () => ({ json: async () => body }), headers: { get: () => null } });
   const idb = newIDB();
   const sandbox = {
@@ -562,11 +590,16 @@ function syncPage(o) {
     setInterval: (fn, ms) => { const id = setInterval(fn, ms); timers.add(id); return id; }, clearInterval: (id) => { timers.delete(id); clearInterval(id); },
     location: { hostname: 'localhost', protocol: 'http:', origin: 'http://localhost' }, AbortController: undefined,
     PullApply: require('./v2/pullapply.js'),
+    V2: o.v2 || undefined,
     async fetch(url, opts) {
       const u = String(url);
       if (u.indexOf('/upload') >= 0) {
         const n = ++server.uploads;
         if (server.gate) { const g = server.gate; server.gate = null; await g(); }
+        const data = (() => { try { return JSON.parse(opts.body).data; } catch (e) { return ''; } })();
+        server.sent.push(data);
+        const a = server.answer ? server.answer(data, n) : null;
+        if (a) return res(a.status, a.body || {});
         return server.uploadOk ? res(200, { url: '/uploads/p' + n + '.jpg' }) : res(503, { error: 'storage' });
       }
       if (u.indexOf('/push') >= 0) {
@@ -742,6 +775,138 @@ test('Q6 DB.patch reads and writes a record in ONE transaction, takes the base a
 });
 
 /* ===================================================================================================== MUTANTS */
+/* ======================================================================== ROUND 3, RETURNED: A PHONE'S PHOTO
+ * The audit's hand check (evidence/round3-check/RETURN-ORDER.md, point 1): a phone camera's picture of 1 to 5 MB could
+ * not be put on a card. P1-P7 hold the five things it asked for; the real-browser proof is
+ * test_v2_phone_photos_browser.js. */
+
+// photos.js alone, with a clock that lets 20 s pass at once, and pictures whose size or trouble the src names.
+function photosOnly() {
+  const canvases = [];
+  function Img() {
+    const img = this; let src = '';
+    Object.defineProperty(img, 'src', { get: () => src, set: (v) => {
+      src = String(v);
+      const m = /#(\d+)x(\d+)$/.exec(src);
+      img.naturalWidth = m ? Number(m[1]) : 4000; img.naturalHeight = m ? Number(m[2]) : 3000;
+      if (/#never$/.test(src)) return;                       // the browser never answers
+      setTimeout(() => { if (/#broken$/.test(src)) { if (img.onerror) img.onerror(); } else if (img.onload) img.onload(); }, 0);
+    } });
+  }
+  const sandbox = {
+    console: { log() {}, warn() {}, error() {}, info() {} },
+    document: { addEventListener() {}, createElement: () => { const cv = { width: 0, height: 0, args: null,
+      getContext: () => ({ drawImage() {} }),
+      toDataURL: (type, q) => { cv.args = [type, q]; return 'data:image/jpeg;base64,small' + cv.width + 'x' + cv.height; } }; canvases.push(cv); return cv; } },
+    Image: Img,
+    FileReader: function () { const r = this; r.readAsDataURL = (f) => setTimeout(() => { if (f.fail) { if (r.onerror) r.onerror(); return; } r.result = f.data; if (r.onload) r.onload(); }, 0); },
+    setTimeout: (fn, ms) => setTimeout(fn, ms >= 20000 ? 5 : ms), clearTimeout,
+  };
+  sandbox.window = sandbox;
+  vm.runInContext(PATCH['ui/photos.js'] || read(V2('ui/photos.js')), vm.createContext(sandbox), { filename: 'ui/photos.js' });
+  return { V2: sandbox.V2, canvases };
+}
+
+test('P1 a chosen picture is made small the old app\'s way: 900 px on its longest side, JPEG at 0.72; a small one keeps its size; a document 1400 px', async () => {
+  const h = photosOnly();
+  assert.strictEqual(typeof (h.V2 && h.V2.shrinkPhoto), 'function', 'there is no V2.shrinkPhoto');
+  assert.strictEqual(await h.V2.shrinkPhoto({ data: 'data:image/jpeg;base64,A#4000x3000' }, 900), 'data:image/jpeg;base64,small900x675');
+  assert.deepStrictEqual(clone(h.canvases[0].args), ['image/jpeg', 0.72], 'not a JPEG at 0.72: ' + JSON.stringify(h.canvases[0].args));
+  assert.strictEqual(await h.V2.shrinkPhoto({ data: 'data:image/jpeg;base64,B#3000x4000' }, 900), 'data:image/jpeg;base64,small675x900');
+  assert.strictEqual(await h.V2.shrinkPhoto({ data: 'data:image/jpeg;base64,C#600x400' }, 900), 'data:image/jpeg;base64,small600x400');
+  assert.strictEqual(await h.V2.shrinkPhoto({ data: 'data:image/jpeg;base64,D#4000x3000' }, 1400), 'data:image/jpeg;base64,small1400x1050', 'a document is not 1400 px');
+});
+
+test('P2 it settles exactly once, with nothing, for a file it cannot read, a picture that will not draw, and one that never answers in 20 s', async () => {
+  const h = photosOnly();
+  assert.strictEqual(await h.V2.shrinkPhoto({ fail: true }), '', 'an unreadable file gave something');
+  assert.strictEqual(await h.V2.shrinkPhoto({ data: 'data:image/jpeg;base64,E#broken' }), '', 'a picture that will not draw gave something');
+  const never = await Promise.race([h.V2.shrinkPhoto({ data: 'data:image/jpeg;base64,F#never' }), new Promise((r) => setTimeout(() => r('still waiting'), 500))]);
+  assert.strictEqual(never, '', 'a picture that never answered left the caller waiting: ' + never);
+});
+
+test('P3 every photo input reads its picture through V2.shrinkPhoto, documents at 1400 px; no screen reads a picture whole', () => {
+  const FILES = { 'screens/jobcard.js': 900, 'screens/buses.js': 900, 'screens/store.js': 900, 'screens/gate.js': 900, 'screens/me.js': 900, 'ui/passes.js': 900, 'screens/people.js': 1400 };
+  for (const f of Object.keys(FILES)) {
+    const src = (PATCH[f] || read(V2(...f.split('/')))).replace(/\/\*[\s\S]*?\*\//g, '');
+    assert(new RegExp('shrinkPhoto\\([^)]*' + FILES[f] + '\\)').test(src), f + ' does not read its picture through shrinkPhoto at ' + FILES[f] + ' px');
+    const whole = (src.match(/readAsDataURL/g) || []).length;
+    assert(whole === (f === 'screens/people.js' ? 1 : 0), f + ' reads a file whole ' + whole + ' time(s)');
+  }
+  // people.js's one whole read is a PDF's, and only a PDF's.
+  assert(/pdf[\s\S]{0,80}whole\(file\)/i.test(PATCH['screens/people.js'] || read(V2('screens', 'people.js'))), 'people.js reads a picture whole, not only a PDF');
+});
+
+test('P4 the waiting list can never break a save: the phone refuses to keep it, the photo is still sent, and the person is told once', async () => {
+  const h = syncPage({ store: SIGNED_IN(), lsFull: (k) => k === 'v2PhotoQueue' });
+  if (typeof h.Sync.settleOwn === 'function') await h.Sync.settleOwn();
+  let told = 0, kept = null, threw = '';
+  try {
+    h.Sync.start({ onPhotos: (what) => { if (what === 'full') told++; } });
+    await sleep(60);
+    await h.DB.put('jobcards', card({ beforePhotos: [PHOTO_A, PHOTO_B] }));
+    try { kept = [h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A), h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_B)]; }
+    catch (e) { threw = e.message; }
+    if (!threw) await ticks(h, 30);
+  } finally { h.stop(); }                                // the harness's timers never outlive the check
+  assert(!threw, 'queuePhoto threw: ' + threw);
+  assert.deepStrictEqual(kept, [false, false], 'queuePhoto said the phone kept the list: ' + JSON.stringify(kept));
+  assert.strictEqual(told, 1, 'the person was told ' + told + ' times');
+  const here = await h.DB.get('jobcards', 'j1');
+  assert(!JSON.stringify(here.beforePhotos).includes('data:'), 'a photo was not sent from the list in memory: ' + shown(here.beforePhotos));
+});
+
+test('P5 a photo the server will never take does not hold up the next: skipped, remembered as refused, and not tried again', async () => {
+  const h = syncPage({ store: SIGNED_IN(), answer: (data) => (data === PHOTO_A ? { status: 400, body: { error: 'only JPEG, PNG or PDF files can be uploaded' } } : null) });
+  if (typeof h.Sync.settleOwn === 'function') await h.Sync.settleOwn();
+  let drawn = 0;
+  try {
+    h.Sync.start({ onPhotos: (what) => { if (what === 'refused') drawn++; } });
+    await sleep(60);
+    await h.DB.put('jobcards', card({ beforePhotos: [PHOTO_A, PHOTO_B] }));
+    h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_A);
+    h.Sync.queuePhoto('jobcards', 'j1', 'beforePhotos', PHOTO_B);
+    await ticks(h, 30);
+  } finally { h.stop(); }
+  const here = await h.DB.get('jobcards', 'j1');
+  assert(here.beforePhotos[1] && here.beforePhotos[1].indexOf('/uploads/') === 0, 'the photo behind the refused one was held up: ' + shown(here.beforePhotos));
+  assert(typeof h.Sync.photoRefused === 'function' && h.Sync.photoRefused(PHOTO_A), 'the refused photo is not remembered as refused');
+  const tries = h.server.sent.filter((d) => d === PHOTO_A).length;
+  assert.strictEqual(tries, 1, 'the refused photo was tried ' + tries + ' times');
+  assert(drawn >= 1, 'the screen was not told to draw the refused photo\'s tile again');
+});
+
+test('P6 a picture the server calls too big is made small once and sent; nothing is refused', async () => {
+  const BIG = 'data:image/jpeg;base64,' + 'B'.repeat(400), SMALL = 'data:image/jpeg;base64,SMALL';
+  const h = syncPage({ store: SIGNED_IN(), answer: (data) => (data.length > 200 ? { status: 413, body: { error: 'too big' } } : null),
+    v2: { shrinkDataUrl: async (d, max) => (d === BIG && max === 900 ? SMALL : '') } });
+  if (typeof h.Sync.settleOwn === 'function') await h.Sync.settleOwn();
+  try {
+    h.Sync.start({});
+    await sleep(60);
+    await h.DB.put('jobcards', card({ afterPhotos: [BIG] }));
+    h.Sync.queuePhoto('jobcards', 'j1', 'afterPhotos', BIG);
+    await ticks(h, 30);
+  } finally { h.stop(); }
+  const here = await h.DB.get('jobcards', 'j1');
+  assert(here.afterPhotos.length === 1 && here.afterPhotos[0].indexOf('/uploads/') === 0, 'the too-big picture did not reach the server made small: ' + shown(here.afterPhotos));
+  assert(!(h.Sync.photoRefused && (h.Sync.photoRefused(BIG) || h.Sync.photoRefused(SMALL))), 'a picture that could be made small was marked refused');
+});
+
+test('P7 a photo goes onto the card in one step with the read, and who may add it is decided there, on the card as it is then', async () => {
+  const l = load({ db: { jobcards: [card()] }, me: me('u-sup'), route: { id: 'jobcard', params: { id: 'j1' } } });
+  l.win.S.cache = cacheOf([card()]);
+  let gets = 0;
+  const get = l.db.get.bind(l.db);
+  l.db.get = async (s, id) => { gets++; return get(s, id); };
+  // The card as it is at the moment of the write is closed: nothing is added and nothing is queued.
+  l.db.patch = async (s, id, fn) => { const row = card({ status: 'done' }); return fn(row) === false ? null : row; };
+  const none = await l.win.Jobcard.addPhoto('j1', 'afterPhotos', PHOTO_A);
+  assert.strictEqual(none, null, 'a photo was added to a card closed by the time it was written');
+  assert.strictEqual(l.queued.length, 0, 'a photo for a closed card was queued');
+  assert.strictEqual(gets, 0, 'addPhoto read the card apart from its write');
+});
+
 const MUTANTS = [
   ['jobcard.js', 'only the bill photo is listened for (audit D1)', 'var field = PHOTO_FIELD[t.getAttribute(\'name\')];', 'var field = t.getAttribute(\'name\') === \'bill\' ? \'billPhotos\' : null;', /^1a/],
   ['jobcard.js', 'a mechanic may add photos', "return role !== 'mechanic' && role !== 'store';", 'return true;', /^1b/],
@@ -780,6 +945,17 @@ const MUTANTS = [
   ['db.js', 'DB.patch reads in one transaction and writes in another',
     ["          if (before) t.objectStore(BASE_STORE).put(before);\n          t.objectStore(store).put(row);\n          wrote = row;", "      if (wrote) {\n        _markDirty(store);"],
     ["          wrote = row;", "      if (wrote) {\n        await this._write(store, wrote, false, undefined, gen);\n        _markDirty(store);"], /^Q[46]/],
+  // Round 3, returned: a phone's photo (P1-P7).
+  ['ui/photos.js', 'a picture is kept at the size the camera wrote', "if (w > h && w > side) { h = h * side / w; w = side; } else if (h > side) { w = w * side / h; h = side; }", '', /^P1/],
+  ['ui/photos.js', 'a picture that never answers keeps the caller waiting', "timer = window.setTimeout(function () { finish(''); }, SHRINK_MS);", '', /^P2/],
+  ['jobcard.js', 'the card reads its picture whole again', "return V2 && typeof V2.shrinkPhoto === 'function' ? V2.shrinkPhoto(file, 900) : Promise.resolve('');", "return new Promise(function (res) { var fr = new root.FileReader(); fr.onload = function () { res(String(fr.result || '')); }; fr.readAsDataURL(file); });", /^P3/],
+  ['people.js', 'a document is made as small as a photo', 'V2.shrinkPhoto(file, 1400)', 'V2.shrinkPhoto(file, 900)', /^P3/],
+  ['sync.js', 'a refused write of the waiting list throws again', "    try { ls.setItem('photoQueue', JSON.stringify(photoQ)); return true; } catch (e) {", "    ls.setItem('photoQueue', JSON.stringify(photoQ)); return true; {", /^P4/],
+  ['sync.js', 'the person is not told the phone is full', "if (!photosFullSaid && cbPhotos) { photosFullSaid = true; try { cbPhotos('full'); } catch (er) { /* the next one says it */ } }", '', /^P4/],
+  ['sync.js', 'a refused photo\'s tile is not drawn again', "    if (cbPhotos) { try { cbPhotos('refused'); } catch (e) { /* the next drawing says it */ } }\n", '', /^P5/],
+  ['sync.js', 'a photo the server refuses holds up the ones behind it', "      if (!url && neverTaken(lastUploadStatus)) { refusePhoto(qk, dataUrl, lastUploadError); continue; }\n", '', /^P5/],
+  ['sync.js', 'a too-big picture is not made small', "        if (small) { dataUrl = small; url = await uploadPhoto(dataUrl); if (gen !== copyGen) return false; }", '', /^P6/],
+  ['jobcard.js', 'who may add a photo is decided apart from the write', "          if (!mayAddPhoto(row, me, field)) return false;\n", '', /^P7/],
 ];
 
 async function runQueue(filter) {
@@ -798,7 +974,7 @@ async function runQueue(filter) {
 async function main() {
   await runQueue(null);
   for (const [file, what, from, to, which] of MUTANTS) {
-    const key = file === 'cache.js' || file === 'sync.js' || file === 'db.js' ? file : 'screens/' + file;
+    const key = file === 'cache.js' || file === 'sync.js' || file === 'db.js' || file.indexOf('ui/') === 0 ? file : 'screens/' + file;
     const real = read(V2(...key.split('/')));
     // A mutant is one replacement, or several made together (two lists of the same length).
     const froms = Array.isArray(from) ? from : [from], tos = Array.isArray(to) ? to : [to];

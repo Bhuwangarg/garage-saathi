@@ -1,0 +1,556 @@
+/* Garage Saathi v2 -- the kit the round-5 real-browser checks share: the REAL server (sync_server.py from the tree, on a
+ * temp database, with a fleet pushed through its own push()), a REAL Chrome over the DevTools protocol, and input as a
+ * person makes it. Not a check itself (no `test_` prefix, so scripts/run-tests.py does not run it).
+ *
+ * Taken from test_v2_daily_work_browser.js (round 3), whose helpers it repeats, with what round 5 adds:
+ *   t.back()       the browser's own Back (Page.navigateToHistoryEntry: what the Back button and a phone's Back key do)
+ *   t.wheel(dy)    a mouse-wheel turn over the page (a person scrolling)
+ *   t.throttle(n)  the CPU slowed n times (Emulation.setCPUThrottlingRate), for an office PC
+ *   typeTogether() one key at a time into several tabs, so ten letters one every 2 s in each box take 20 s in all
+ *
+ * EVERY TOUCH IS REAL INPUT: Input.dispatchMouseEvent and Input.dispatchKeyEvent, a select chosen by typing its first
+ * letters, each photo through the page's own file chooser. The page is only READ from script.
+ *
+ * No PIN is written anywhere: the accounts a check signs in are given random PINs when the server first starts, read
+ * from a file in the temp folder when they are typed, and never printed. The server listens on the port the suite gives
+ * it (<PREFIX>_PORT; never 8766, never 8800-8919) or one the system picks. */
+'use strict';
+const { spawn, execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function fail(msg) { throw new Error(msg); }
+function assert(cond, msg) { if (!cond) fail(msg); }
+function unmeasurable(why) { const e = new Error(why); e.unmeasurable = true; return e; }
+
+/* o: { prefix: 'V2FIND', tag: 'find', root, pinUsers: [...demo ids], fixture: python lines (see TEMPLATE) }
+ * For a hand run on a fleet that already exists (the audit's): o.db, a database file to start from (copied, never
+ * written), and o.pin(uid), where each sign-in's PIN is read when it is typed (never printed). */
+module.exports = function kit(o) {
+  const PREFIX = o.prefix;
+  const ROOT = path.resolve(process.env[PREFIX + '_ROOT'] || o.root);
+  const ONLY = process.env[PREFIX + '_ONLY'] || '';
+  const KEEPGOING = !!process.env[PREFIX + '_KEEPGOING'];
+  let PORT = Number(process.env[PREFIX + '_PORT'] || 0);
+  const PY = process.env.PYTHON || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3');
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2' + o.tag + '-'));
+  const DBFILE = path.join(DATA, 'sync.db');
+  const PINFILE = path.join(DATA, 'pins.json');
+  let SERVER = null;
+
+  /* THE FIXTURE runs inside the server's own process, after bootstrap() and before the port opens. It has:
+   *   rec(store, id, data, at=None)   a record to push (updatedAt = at or now)
+   *   make_user(key, name, role)      a login the demo set does not have (crew manager, office); its id is in IDS[key]
+   *   now                              ms
+   * and sets nothing else. Every record goes through S.push as the owner, exactly as a device would send it. */
+  const TEMPLATE = `
+import json, os, secrets, sys, time
+root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, root)
+os.chdir(root)
+import sync_server as S
+from http.server import ThreadingHTTPServer
+S.db().close()
+S.bootstrap()
+def row(uid):
+    c = S.db(); r = c.execute("SELECT id,name,role FROM users WHERE id=?", (uid,)).fetchone(); c.close(); return r
+def new_pin(uid, role):
+    while True:
+        p = "%04d" % secrets.randbelow(10000)
+        if len(set(p)) > 1 and not S.pin_refusal(uid, role, p):
+            return p
+IDS = {}
+def make_user(key, name, role):
+    u = S.create_user(name, role, new_pin("u-new", role))
+    IDS[key] = u["id"]
+    return u["id"]
+now = int(time.time() * 1000)
+recs = []
+def rec(store, rid, data, at=None):
+    d = dict(data); d["id"] = rid; d["updatedAt"] = at or now
+    recs.append({"store": store, "id": rid, "data": d, "updatedAt": at or now})
+${o.fixture}
+pins = {}
+for uid in ${JSON.stringify(o.pinUsers || [])} + list(IDS.values()):
+    r = row(uid)
+    p = new_pin(uid, r[2])
+    S.set_pin(uid, p)
+    pins[uid] = p
+json.dump({"pins": pins, "ids": IDS}, open(pinfile, "w"))
+owner = row("u-owner")
+actor = {"id": owner[0], "name": owner[1], "role": owner[2]}
+res = S.push(recs, actor) if recs else {"applied": 0, "refused": []}
+${o.after || ''}
+class H(S.Handler):
+    def log_message(self, *a):
+        pass
+class Srv(ThreadingHTTPServer):
+    request_queue_size = 128
+    daemon_threads = True
+srv = Srv(("127.0.0.1", port), H)
+print(json.dumps({"ready": True, "port": srv.server_address[1], "pushed": res.get("applied"), "refused": res.get("refused")}), flush=True)
+srv.serve_forever()
+`;
+
+  function startServer() {
+    if (o.db) fs.copyFileSync(o.db, DBFILE);
+    const env = Object.assign({}, process.env, { DB_PATH: DBFILE, UPLOADS_DIR: path.join(DATA, 'uploads'), ENABLE_DEMO_SEED: '1',
+      VERCEL_GIT_COMMIT_SHA: (o.tag + Math.random().toString(16).slice(2) + '0000000000000000000000000000000000000000').slice(0, 40) });
+    ['DATABASE_URL', 'TURSO_URL', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN', 'VERCEL', 'SESSION_TTL_SEC', 'ALLOWED_ORIGIN',
+     'ANTHROPIC_API_KEY', 'ECHALLAN_API_KEY'].forEach((k) => { delete env[k]; });
+    Object.assign(env, o.env || {});              // e.g. MAX_UPLOAD_MB as the live site has it
+    const proc = spawn(PY, ['-c', TEMPLATE, ROOT, String(PORT), PINFILE], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    return new Promise((resolve, reject) => {
+      let out = '', err = '';
+      const timer = setTimeout(() => reject(new Error('the server did not start in 90 s: ' + err.slice(-800))), 90000);
+      proc.stdout.on('data', (d) => {
+        out += d;
+        const ready = out.split('\n').find((l) => l.indexOf('{"ready"') === 0);
+        if (ready && !SERVER) {
+          clearTimeout(timer);
+          const info = JSON.parse(ready);
+          PORT = Number(info.port);
+          SERVER = { proc, info };
+          resolve(SERVER);
+        }
+      });
+      proc.stderr.on('data', (d) => { err = (err + d).slice(-20000); });
+      proc.on('exit', (code) => { clearTimeout(timer); if (!SERVER) reject(new Error('the server exited (' + code + '): ' + err.slice(-800))); });
+    });
+  }
+  async function stopServer() {
+    if (!SERVER) return;
+    const s = SERVER; SERVER = null;
+    const gone = new Promise((r) => s.proc.once('exit', r));
+    s.proc.kill();
+    await gone;
+  }
+  const pinFile = () => JSON.parse(fs.readFileSync(PINFILE, 'utf8'));
+  /* The PIN of a test account, read when it is typed and never printed. */
+  const pinOf = (uid) => (o.pin ? o.pin(uid) : pinFile().pins[uid]);
+  // The id of a login the fixture made (crew manager, office).
+  const idOf = (key) => pinFile().ids[key];
+
+  /* Read-only look at the server's database: what reached the server, record by record. */
+  function sql(q, args) {
+    const out = execFileSync(PY, ['-I', '-c', 'import sqlite3, json, sys\nc = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)\n'
+      + 'print(json.dumps([list(r) for r in c.execute(sys.argv[2], json.loads(sys.argv[3]))]))', DBFILE, q, JSON.stringify(args || [])],
+      { maxBuffer: 64 * 1024 * 1024 });
+    return JSON.parse(out.toString());
+  }
+  const srvRec = (store, id) => { const r = sql('SELECT data FROM records WHERE store=? AND id=?', [store, id])[0]; return r ? JSON.parse(r[0]) : null; };
+  const srvRows = (store) => sql('SELECT data FROM records WHERE store=?', [store]).map((r) => JSON.parse(r[0]));
+  async function srvWait(what, fn, ms) {
+    const end = Date.now() + (ms || 40000);
+    let last;
+    for (;;) {
+      last = fn();
+      if (last) return last;
+      if (Date.now() > end) fail('waited ' + (ms || 40000) + ' ms for the server to hold ' + what);
+      await sleep(500);
+    }
+  }
+
+  /* ---------- Chrome over the DevTools protocol (node's built-in WebSocket) ---------- */
+  function chromePath() {
+    const c = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+    return c.find((p) => p && fs.existsSync(p)) || null;
+  }
+  let browserPromise = null;
+  function browser() {
+    if (!browserPromise) browserPromise = launchChrome().catch((e) => { throw unmeasurable('the browser never started: ' + String((e && e.message) || e)); });
+    return browserPromise;
+  }
+  async function launchChrome() {
+    const exe = chromePath();
+    if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
+    if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2' + o.tag + '-chrome-'));
+    const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+      '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+      '--window-size=' + (o.window || '1366,900'), '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const url = await new Promise((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
+      proc.stderr.on('data', (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) { clearTimeout(timer); resolve(m[1]); } });
+      proc.on('error', (e) => { clearTimeout(timer); reject(e); });
+      proc.on('exit', () => { clearTimeout(timer); reject(new Error('Chrome exited early: ' + buf.slice(0, 300))); });
+    });
+    proc.stderr.removeAllListeners('data'); proc.stderr.destroy();
+    const ws = new WebSocket(url);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('could not open the DevTools socket')); });
+    const b = { proc, ws, dir, id: 0, pending: new Map(), listeners: new Set() };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && b.pending.has(m.id)) { const { res, rej } = b.pending.get(m.id); b.pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
+      else if (m.method) b.listeners.forEach((l) => l(m));
+    };
+    b.send = (method, params, sessionId) => new Promise((res, rej) => { const id = ++b.id; b.pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params: params || {}, sessionId })); });
+    return b;
+  }
+  async function closeBrowser() {
+    if (!browserPromise) return;
+    const b = await browserPromise.catch(() => null);
+    if (!b) return;
+    try { b.ws.close(); } catch (e) { /* already closed */ }
+    const gone = new Promise((res) => b.proc.once('exit', res));
+    b.proc.kill();
+    const t = setTimeout(() => b.proc.kill('SIGKILL'), 3000);
+    await gone; clearTimeout(t);
+    try { fs.rmSync(b.dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ }
+  }
+
+  /* Every note the page shows and every question it asks, recorded by the page itself from its first script on, across
+   * reloads: what a person would have seen, counted. Read only. */
+  const RECORDER = '(function(){ if (window.__dw) return; window.__dw = { toasts: [], asks: [] }; var seen = new WeakSet();'
+    + ' var look = function(){ var t = document.querySelectorAll("dialog.ov-toast"); for (var i = 0; i < t.length; i++) { if (seen.has(t[i])) continue;'
+    + ' var x = (t[i].querySelector(".ov-toast-text") || t[i]).textContent || ""; if (!x.trim()) continue; seen.add(t[i]); window.__dw.toasts.push(x.replace(/\\s+/g, " ").trim()); }'
+    + ' var c = document.querySelectorAll("dialog.ov-confirm"); for (var j = 0; j < c.length; j++) { if (seen.has(c[j])) continue; seen.add(c[j]); window.__dw.asks.push((c[j].textContent || "").replace(/\\s+/g, " ").trim().slice(0, 160)); } };'
+    + ' var start = function(){ new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] }); };'
+    + ' if (document.documentElement) start(); else document.addEventListener("DOMContentLoaded", start); })();';
+
+  let seq = 0;
+  const tabs = [];
+  const RETRIES = [];
+  async function tabOn(origin, tag) {
+    const b = await browser();
+    const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
+    const t = { origin, tag, targetId, errors: [], chooser: null };
+    t.send = (m, p) => b.send(m, p, sessionId);
+    b.listeners.add((m) => {
+      if (m.sessionId !== sessionId) return;
+      if (m.method === 'Runtime.exceptionThrown') t.errors.push(((m.params.exceptionDetails.exception && m.params.exceptionDetails.exception.description) || m.params.exceptionDetails.text || '').split('\n')[0]);
+      else if (m.method === 'Page.fileChooserOpened') t.chooser = m.params;
+      else if (m.method === 'Page.javascriptDialogOpening') b.send('Page.handleJavaScriptDialog', { accept: false }, sessionId).catch(() => {});
+    });
+    await t.send('Page.enable'); await t.send('Runtime.enable'); await t.send('DOM.enable');
+    await t.send('Page.addScriptToEvaluateOnNewDocument', { source: RECORDER });
+    await t.send('Page.setInterceptFileChooserDialog', { enabled: true });
+    t.eval = async (expr) => {
+      const r = await t.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) fail('the page threw: ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text));
+      return r.result.value;
+    };
+    t.waitFor = async (expr, ms, what) => {
+      const end = Date.now() + ms;
+      for (;;) {
+        let v; try { v = await t.eval(expr); } catch (e) { v = undefined; }
+        if (v) return v;
+        if (Date.now() > end) fail('[' + tag + '] waited ' + ms + ' ms for ' + (what || expr));
+        await sleep(150);
+      }
+    };
+    t.goto = async (p) => {
+      await t.send('Page.navigate', { url: origin + p });
+      await t.waitFor('document.readyState === "complete" && location.href.indexOf(' + JSON.stringify(origin) + ') === 0', 30000, 'the page at ' + p);
+    };
+    t.reload = async () => {
+      await t.send('Page.reload', { ignoreCache: false });
+      await sleep(500);
+      await t.waitFor('document.readyState === "complete" && !!window.__dw', 30000, 'the page after a reload');
+    };
+    /* THE BROWSER'S OWN BACK: one step back in this tab's history, as the Back button and a phone's Back key do.
+     * Returns the address it went to; '' when there was nothing behind. */
+    t.history = () => t.send('Page.getNavigationHistory');
+    t.back = async () => {
+      const h = await t.history();
+      if (h.currentIndex <= 0) return '';
+      const to = h.entries[h.currentIndex - 1];
+      await t.send('Page.navigateToHistoryEntry', { entryId: to.id });
+      await sleep(700);
+      return to.url;
+    };
+    /* The middle of an element, after scrolling it into view: `expr` is a JS expression giving the element. */
+    t.at = async (expr, what) => {
+      const at = await t.eval('(function(){ var e = (' + expr + '); if (!e) return null; e.scrollIntoView({ block: "center", behavior: "instant" });'
+        + ' var r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return null; return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
+      if (!at) fail('[' + tag + '] nothing on screen to press: ' + (what || expr));
+      return at;
+    };
+    t.pressAt = async (p) => {
+      await t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+      await t.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
+      await t.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 });
+      await sleep(120);
+    };
+    /* What a finger at the middle of the element would land on: '' for the element itself, else what is over it. */
+    t.covered = (expr) => t.eval('(function(){ var e = (' + expr + '); if (!e) return "absent"; var r = e.getBoundingClientRect();'
+      + ' var h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (!h || h === e || e.contains(h) || (h.contains && h.contains(e) && h.tagName === "LABEL")) return "";'
+      + ' return (h.tagName || "") + "." + String(h.className || "").split(" ")[0]; })()');
+    /* A press as a person makes it. `opts.wait` false: press at once even if something is over it (a check that the
+     * press lands is the caller's). Otherwise, as in round 3, wait for whatever sits over it to move, and say so. */
+    t.pressEl = async (expr, what, opts) => {
+      await t.send('Page.bringToFront');
+      let p = await t.at(expr, what);
+      if (!opts || opts.wait !== false) {
+        let over = await t.covered(expr), waited = 0;
+        while (over && over !== 'absent' && waited < 12000) { await sleep(250); waited += 250; p = await t.at(expr, what); over = await t.covered(expr); }
+        if (waited) RETRIES.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for ' + (over || 'something') + ' to move off it');
+      }
+      await t.pressAt(p);
+    };
+    t.press = (sel, what, opts) => t.pressEl('document.querySelector(' + JSON.stringify(sel) + ')', what || sel, opts);
+    /* A press whose effect is a sheet or a screen, pressed again (at most three times, each written down) when the
+     * screen moved under the pointer between aiming and pressing. */
+    t.pressFor = async (sel, okExpr, what, opts) => {
+      for (let i = 1; i <= 3; i++) {
+        await t.press(sel, what, opts);
+        const end = Date.now() + 3000;
+        while (Date.now() < end) { let ok = false; try { ok = await t.eval(okExpr); } catch (e) { ok = false; } if (ok) return i; await sleep(150); }
+        RETRIES.push('[' + tag + '] ' + (what || sel) + ': press ' + i + ' had no effect');
+      }
+      fail('[' + tag + '] three presses on ' + (what || sel) + ' had no effect');
+    };
+    t.keyOf = (ch) => {
+      const digit = /^[0-9]$/.test(ch), letter = /^[a-zA-Z]$/.test(ch);
+      const code = digit ? 'Digit' + ch : letter ? 'Key' + ch.toUpperCase() : ch === ' ' ? 'Space' : ch === '-' ? 'Minus' : '';
+      const vk = digit || letter ? ch.toUpperCase().charCodeAt(0) : ch === ' ' ? 32 : ch === '-' ? 189 : 0;
+      return { key: ch, code, vk };
+    };
+    t.typeOne = async (ch) => {
+      const k = t.keyOf(ch);
+      await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k.key, code: k.code, text: ch, unmodifiedText: ch, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
+      await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
+    };
+    /* Typed keys into whatever has the cursor. `gap` is the pause between two keys. */
+    t.type = async (text, gap) => { for (const ch of String(text)) { await t.typeOne(ch); await sleep(gap == null ? 30 : gap); } };
+    t.key = async (key, code, vk, mods) => {
+      await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: mods || 0 });
+      await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: mods || 0 });
+      await sleep(80);
+    };
+    t.esc = () => t.key('Escape', 'Escape', 27);
+    t.tab = () => t.key('Tab', 'Tab', 9);
+    // Enter with its character: Chrome presses a focused button on the keypress that the text makes.
+    t.enter = async () => {
+      await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await sleep(80);
+    };
+    t.down = () => t.key('ArrowDown', 'ArrowDown', 40);
+    t.fill = async (expr, text, what) => { await t.pressEl(expr, what); await t.type(text); };
+    /* A select, chosen as at an office PC: its label pressed, then the first letters of the option typed. */
+    t.choose = async (selectExpr, letters, what) => {
+      await t.pressEl('(function(){ var s = (' + selectExpr + '); var l = s && s.closest("label"); return l ? (l.querySelector(".num-l") || l) : s; })()', what);
+      const focused = await t.eval('document.activeElement === (' + selectExpr + ')');
+      if (!focused) await t.pressEl(selectExpr, what);
+      await t.type(letters, 60);
+      await sleep(150);
+    };
+    t.photo = async (labelExpr, file, what) => {
+      t.chooser = null;
+      await t.pressEl(labelExpr, what);
+      const end = Date.now() + 8000;
+      while (!t.chooser && Date.now() < end) await sleep(100);
+      if (!t.chooser) fail('[' + tag + '] pressing ' + what + ' opened no file chooser');
+      await t.send('DOM.setFileInputFiles', { files: [file], backendNodeId: t.chooser.backendNodeId });
+      t.chooser = null;
+    };
+    /* No signal, and signal again: the browser's own offline (navigator.onLine false, every request failing). */
+    t.offline = async (on) => {
+      await t.send('Network.enable').catch(() => {});
+      await t.send('Network.emulateNetworkConditions', { offline: !!on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    };
+    /* A turn of the mouse wheel over the middle of the page: a person scrolling. */
+    t.wheel = async (dy) => {
+      const vp = await t.eval('({ w: innerWidth, h: innerHeight })');
+      await t.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: vp.w / 2, y: vp.h / 2, deltaX: 0, deltaY: dy });
+      await sleep(250);
+    };
+    t.throttle = (rate) => t.send('Emulation.setCPUThrottlingRate', { rate });
+    /* A press outside an open sheet: on the dimmed page above its panel. */
+    t.pressOutside = async () => {
+      const p = await t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); if (!d) return null; var r = d.querySelector(".ov-panel").getBoundingClientRect();'
+        + ' if (r.top < 24) return null; return { x: Math.round(innerWidth / 2), y: Math.round(r.top / 2) }; })()');
+      if (!p) fail('[' + tag + '] no open sheet with room above it to press outside');
+      await t.pressAt(p);
+    };
+    t.notes = () => t.eval('window.__dw ? window.__dw.toasts.slice() : []');
+    t.asks = () => t.eval('window.__dw ? window.__dw.asks.slice() : []');
+    t.text = () => t.eval('(document.getElementById("app") || document.body).innerText');
+    t.sheet = () => t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); return d ? d.innerText : null; })()');
+    t.close = () => b.send('Target.closeTarget', { targetId }).catch(() => {});
+    tabs.push(t);
+    return t;
+  }
+  /* A device: its own origin, so its own storage and sign-in. Two tabs of one device share both. */
+  async function device(tag) {
+    await browser();
+    return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag);
+  }
+  async function sameDevice(t, tag) { return tabOn(t.origin, tag || t.tag + '+'); }
+
+  /* One key at a time into several tabs, each into the box it has the cursor in: `list` is [{ t, text }]. */
+  async function typeTogether(list, gap) {
+    const n = Math.max.apply(null, list.map((x) => String(x.text).length));
+    for (let i = 0; i < n; i++) {
+      const t0 = Date.now();
+      for (const x of list) { const ch = String(x.text)[i]; if (ch === undefined) continue; await x.t.send('Page.bringToFront'); await x.t.typeOne(ch); if (x.after) await x.after(i); }
+      const left = gap - (Date.now() - t0);
+      if (left > 0) await sleep(left);
+    }
+  }
+
+  /* ---------- a picture the size a phone camera gives ----------
+   * 4000 x 3000 (12 megapixels), a soft gradient with grain, as a JPEG over `minBytes`, made by the page's own canvas
+   * and written to the run's folder: nothing kept in the repo. Its grain is what makes it big; drawn 900 px wide it
+   * averages away, as a real photo's detail does not quite. Returns the file's path and size. */
+  let bigN = 0;
+  async function bigPhoto(t, minBytes, size) {
+    const want = minBytes || 4.2 * 1024 * 1024;
+    const W = (size && size.w) || 4000, Hh = (size && size.h) || 3000;
+    for (const [grain, q] of [[70, 0.92], [110, 0.95], [160, 0.98]]) {
+      const n = ++bigN;
+      const len = await t.eval('(function(){ var w = ' + W + ', h = ' + Hh + ', cv = document.createElement("canvas"); cv.width = w; cv.height = h; var g = cv.getContext("2d");'
+        + ' var gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, "rgb(' + (50 + n * 7 % 60) + ',90,120)"); gr.addColorStop(1, "rgb(170,140,' + (80 + n * 11 % 70) + ')"); g.fillStyle = gr; g.fillRect(0, 0, w, h);'
+        + ' var im = g.getImageData(0, 0, w, h), d = im.data, s = ' + (12345 + n * 7919) + ';'
+        + ' for (var i = 0; i < d.length; i += 4) { s = (s * 1103515245 + 12345) & 0x7fffffff; var k = ((s >> 16) % ' + grain + ') - ' + (grain >> 1) + '; d[i] += k; d[i + 1] += k; d[i + 2] += k; }'
+        + ' g.putImageData(im, 0, 0); window.__big = cv.toDataURL("image/jpeg", ' + q + '); return window.__big.length; })()');
+      let b64 = '';
+      for (let i = 0; i < len; i += 1000000) b64 += await t.eval('window.__big.slice(' + i + ', ' + (i + 1000000) + ')');
+      await t.eval('window.__big = null; 0');
+      const buf = Buffer.from(b64.slice(b64.indexOf(',') + 1), 'base64');
+      if (buf.length >= want) {
+        const file = path.join(DATA, 'phone-' + n + '.jpg');
+        fs.writeFileSync(file, buf);
+        return { file, bytes: buf.length };
+      }
+    }
+    throw new Error('could not make a picture over ' + want + ' bytes');
+  }
+  /* The width and height a JPEG says it has (its start-of-frame marker). */
+  function jpegSize(buf) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xFF) { i++; continue; }
+      const m = buf[i + 1];
+      if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+      if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+      i += 2 + buf.readUInt16BE(i + 2);
+    }
+    return null;
+  }
+
+  /* ---------- small real pictures, each one different ---------- */
+  function png(file, s) {
+    const w = 64, h = 64; const raw = Buffer.alloc((w * 3 + 1) * h);
+    for (let y = 0; y < h; y++) { raw[y * (w * 3 + 1)] = 0; for (let x = 0; x < w; x++) { const q = y * (w * 3 + 1) + 1 + x * 3; raw[q] = (x * 4 + s * 37) & 255; raw[q + 1] = (y * 4 + s * 53) & 255; raw[q + 2] = (s * 91) & 255; } }
+    const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+    const crc = (buf) => { let c = 0xffffffff; for (const v of buf) c = crcT[(c ^ v) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+    fs.writeFileSync(file, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+    return file;
+  }
+  let picSeq = 0;
+  const pic = () => png(path.join(DATA, 'photo-' + (++picSeq) + '.png'), picSeq);
+
+  /* ---------- the app's own screens ---------- */
+  const SIGNED_IN = (uid) => '!!(window.S && S.user && S.user.id === ' + JSON.stringify(uid) + ')';
+  const SYNCED = '(function(){ var i = Sync.info(); return i.complete === true && i.status === "synced" && i.pending === 0; })()';
+  async function signIn(t, role, uid, opts) {
+    if (!opts || opts.goto !== false) await t.goto('/');
+    await t.waitFor('!!document.querySelector(\'[data-act="role"][data-role="' + role + '"]\')', 60000, 'the ' + role + ' row on the sign-in screen');
+    await t.press('[data-act="role"][data-role="' + role + '"]', 'the ' + role + ' row');
+    await t.waitFor('!!document.querySelector(\'[data-act="who"][data-who="' + uid + '"]\')', 10000, uid + ' on the name list');
+    await t.press('[data-act="who"][data-who="' + uid + '"]', uid + ' on the name list');
+    await t.waitFor('!!document.querySelector(\'[data-k="1"]\')', 8000, 'the PIN pad');
+    await t.send('Page.bringToFront');
+    await t.type(pinOf(uid), 80);
+    await t.waitFor(SIGNED_IN(uid), 20000, uid + ' signed in');
+    await t.waitFor(SYNCED, 180000, uid + '\'s copy filled');
+  }
+  /* A screen through the nav, or through More when it is there. */
+  async function go(t, id) {
+    // The nav is drawn a moment after the sign-in settles: wait for it (the entry, or More), then decide which.
+    const navNow = '(function(){ var e = document.querySelector(\'[data-nav="' + id + '"]\'); var m = document.querySelector(\'[data-nav="more"]\');'
+      + ' var on = function(x){ if (!x) return false; var r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !x.closest("dialog"); };'
+      + ' return on(e) ? "bar" : (on(m) ? "more" : ""); })()';
+    let where = '';
+    const end = Date.now() + 10000;
+    while (!where && Date.now() < end) { where = await t.eval(navNow); if (!where) await sleep(200); }
+    if (!where) {
+      const seen = await t.eval('JSON.stringify({ route: window.Router && Router.current(), dialogs: Array.prototype.map.call(document.querySelectorAll("dialog[open]"), function(d){ return d.className; }), nav: Array.prototype.map.call(document.querySelectorAll("[data-nav]"), function(e){ return e.getAttribute("data-nav"); }) })');
+      fail('[' + t.tag + '] no ' + id + ' entry and no More on screen: ' + seen);
+    }
+    if (where === 'bar') await t.press('[data-nav="' + id + '"]', 'the ' + id + ' entry on the nav');
+    else {
+      await t.press('[data-nav="more"]', 'More on the nav');
+      await t.waitFor('!!document.querySelector(\'dialog.ov-sheet[open] [data-nav="' + id + '"]\')', 8000, id + ' under More');
+      await t.press('dialog.ov-sheet[open] [data-nav="' + id + '"]', id + ' under More');
+    }
+    await t.waitFor('window.Router && Router.current() && Router.current().id === ' + JSON.stringify(id), 10000, 'the ' + id + ' screen');
+    await sleep(400);
+  }
+  const onScreen = (t, s) => t.eval('(document.getElementById("app") || document.body).innerText.indexOf(' + JSON.stringify(s) + ') >= 0');
+  async function sees(t, s, ms, what) { await t.waitFor('(document.getElementById("app") || document.body).innerText.indexOf(' + JSON.stringify(s) + ') >= 0', ms || 10000, what || JSON.stringify(s) + ' on the screen'); }
+  const SHEET = 'document.querySelector("dialog.ov-sheet[open]")';
+  const inSheet = (sel) => 'document.querySelector("dialog.ov-sheet[open] ' + sel.replace(/"/g, '\\"') + '")';
+  async function noteSaid(t, re, before, what) {
+    const end = Date.now() + 8000;
+    let all;
+    for (;;) {
+      all = (await t.notes()).slice(before);
+      const hits = all.filter((x) => re.test(x));
+      if (hits.length) { await sleep(600); const again = (await t.notes()).slice(before).filter((x) => re.test(x)); assert(again.length === 1, '[' + t.tag + '] ' + what + ' was said ' + again.length + ' times: ' + JSON.stringify(again)); return; }
+      if (Date.now() > end) fail('[' + t.tag + '] ' + what + ' was never said; the notes were ' + JSON.stringify(all));
+      await sleep(150);
+    }
+  }
+  async function noAsk(t, before, what) {
+    const asks = (await t.asks()).slice(before);
+    assert(!asks.some((a) => /changed this card/i.test(a)), '[' + t.tag + '] ' + what + ' asked "' + asks.join(' | ') + '"');
+  }
+
+  /* ---------- the run ---------- */
+  const CHECKS = [];
+  function check(name, fn) { CHECKS.push({ name, fn }); }
+  async function main(opts) {
+    opts = opts || {};
+    try { await startServer(); } catch (e) { console.log('FAIL  the server did not start: ' + e.message); process.exitCode = 1; return; }
+    if (SERVER.info.refused && SERVER.info.refused.length) console.log('note: the server refused ' + SERVER.info.refused.length + ' seed record(s): ' + JSON.stringify(SERVER.info.refused.slice(0, 3)));
+    let failed = 0, ran = 0, broken = false;
+    try { await browser(); } catch (e) {
+      if (e && e.unmeasurable) { console.log('NOT MEASURED  every check: ' + e.message); await stopServer(); return; }
+      throw e;
+    }
+    let done = false;
+    for (const c of CHECKS) {
+      if (done) break;
+      if (ONLY && c.name.indexOf(ONLY) >= 0) done = true;
+      if (broken && !KEEPGOING && !opts.independent) { console.log(' SKIP ' + c.name + '  (an earlier check it builds on failed)'); failed++; continue; }
+      const t0 = Date.now();
+      if (broken) { for (const t of tabs) { for (let i = 0; i < 2; i++) await t.esc().catch(() => {}); } }
+      try {
+        await c.fn();
+        ran++;
+        console.log('  ok  ' + c.name + '  (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+      } catch (e) {
+        if (e && e.unmeasurable) { console.log('NOT MEASURED  ' + c.name + ': ' + e.message); continue; }
+        failed++;
+        broken = true;
+        console.log(' FAIL ' + c.name + '\n        ' + String((e && e.message) || e).split('\n').join('\n        '));
+        for (const t of tabs) if (t.errors.length) console.log('        [' + t.tag + '] page errors: ' + JSON.stringify(t.errors.slice(-5)));
+      }
+    }
+    for (const t of tabs) if (t.errors.length && !failed) { console.log(' FAIL the pages threw: [' + t.tag + '] ' + JSON.stringify(t.errors.slice(-5))); failed++; }
+    await closeBrowser();
+    await stopServer();
+    try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* the server may still hold its database */ }
+    if (RETRIES.length) console.log('note: presses repeated or waited for: ' + JSON.stringify(RETRIES));
+    console.log(failed ? '\n' + failed + ' FAILED' : '\nall ' + ran + ' checks passed');
+    if (failed) process.exitCode = 1;
+  }
+  function run(opts) {
+    main(opts).catch(async (e) => { console.log('FAIL  ' + (e && e.stack || e)); process.exitCode = 1; await closeBrowser().catch(() => {}); await stopServer().catch(() => {}); });
+  }
+
+  return { ROOT, DATA, sleep, fail, assert, unmeasurable, pinOf, idOf, sql, srvRec, srvRows, srvWait, device, sameDevice, typeTogether,
+           pic, bigPhoto, jpegSize, signIn, go, onScreen, sees, SHEET, inSheet, noteSaid, noAsk, SIGNED_IN, SYNCED, RETRIES, tabs, check, run,
+           port: () => PORT };
+};

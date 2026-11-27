@@ -710,9 +710,26 @@
     return null;
   }
 
+  /* THE PIECE JUST FITTED IS IN FRONT OF THE PERSON (round 3, returned: audit point 2). The list is ordered by state,
+   * kind and label and draws 200 -- of 375 on the audit's fleet -- so a tyre fitted at RR, "Tyre RR", was past the
+   * 200th and never drawn after "Fitted" (one fitted at FL was). A piece changed in the last day comes first, the
+   * newest first, and is still first after a reload; the rest keep the register's order. (A search over every piece,
+   * nothing out of reach, is round 5's.) */
+  var RECENT_MS = 24 * 3600000;
+  function changedLately(c, now) {
+    var e = lastEvent(c);
+    return e && isNum(e.at) && isNum(now) && now - e.at <= RECENT_MS ? e.at : null;
+  }
+
   function pieceRows(components, bmap, passes, now) {
     var all = live(components);
     all.sort(function (a, b) {
+      var ra = changedLately(a, now), rb = changedLately(b, now);
+      if (ra !== null || rb !== null) {
+        if (ra === null) return 1;
+        if (rb === null) return -1;
+        if (rb !== ra) return rb - ra;
+      }
       var x = STATE_ORDER[a.state], y = STATE_ORDER[b.state];
       x = x === undefined ? 9 : x;
       y = y === undefined ? 9 : y;
@@ -1374,10 +1391,9 @@
     return String(pos).toLowerCase().indexOf(String(name).toLowerCase()) === 0 ? String(pos) : name + ' ' + pos;
   }
 
-  function newPiece(kind, o, at) {
+  function newPiece(kind, o, at, odoValue) {
     var k = NEW_KIND[kind] || NEW_KIND.tyre;
     var name = recordWord(k.name);
-    var odoValue = o.vals.odo === null ? 0 : o.vals.odo;
     return {
       id: 'cmp-' + at.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
       kind: kind, label: posLabel(name, o.vals.position), serial: o.vals.serial,
@@ -1391,16 +1407,28 @@
     };
   }
 
+  /* FITTED AT THE BUS'S OWN READING when none is typed (round 3, returned: audit point 3), as the old app fits a piece
+   * (saveFitTyres, app.js:5407: `odo = bus ? (bus.odometer || 0) : 0`); 0 only when the bus has none. It wrote 0, which
+   * this app reads as "not known" and the old app -- live beside it -- reads as a reading: a tyre fitted that morning
+   * on a bus at 3,62,063 km showed there as "100% worn, 0 km left". A reading that was typed is kept as typed. */
+  async function fitOdo(o) {
+    if (o.vals.odo !== null && o.vals.odo !== undefined) return o.vals.odo;
+    var bus = null;
+    try { bus = await db().get('buses', o.busId); } catch (e) { bus = null; }
+    var n = bus ? Number(bus.odometer) : 0;
+    return isFinite(n) && n > 0 ? Math.round(n) : 0;
+  }
+
   async function writeFit(o) {
+    var odoValue = await fitOdo(o);
     if (o.pieceId === NEW_PIECE) {
-      var made = newPiece(o.kind, o, nowMs());
+      var made = newPiece(o.kind, o, nowMs(), odoValue);
       await db().put('components', made);
       return { ok: true, rec: made };
     }
     var c = await loadPiece(o.pieceId, ['removed', 'refurbished']);
     if (!c) return { ok: false, reason: 'changed', message: say('ftChanged') };
     var at = nowMs();
-    var odoValue = o.vals.odo === null ? 0 : o.vals.odo;
     var next = Object.assign({}, c, {
       busId: o.busId, position: o.vals.position, state: 'in-service', installedAt: at, installedOdo: odoValue,
       history: (c.history || []).concat([{ type: 'install', at: at, odo: odoValue, busId: o.busId, position: o.vals.position }])

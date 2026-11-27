@@ -89,6 +89,10 @@ PORT_VARS = {
     # Round 3: the garage's own day in a real browser -- a card made, two mechanics, a part issued, photos through a
     # real file chooser, the close; a part asked for; stock received; a tyre fitted; a service logged.
     "test_v2_daily_work_browser.js": "V2DW_PORT",
+    # Round 3, returned: a phone camera's picture onto a card with the live upload limit, and a tyre fitted with the old
+    # app reading it, in a real browser (v2_browser_kit.js reads <PREFIX>_PORT).
+    "test_v2_phone_photos_browser.js": "V2PHOTO_PORT",
+    "test_v2_fit_browser.js": "V2FIT_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
@@ -96,7 +100,7 @@ PORT_VARS = {
 # from the same pre-push hook. GS_TEST_PORT_BASE overrides it, which is how the
 # delivery of these variables is verified -- set it to 1 and every suite in
 # PORT_VARS must fail to bind.
-PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * 8))
+PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * 16))   # 12 suites take one now
 
 
 def port_env(name):

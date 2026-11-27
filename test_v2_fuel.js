@@ -1457,6 +1457,77 @@ test('13.6 the stylesheet respects the floor: hsl via tokens, px only in borders
   assert(!/^\s*[^{}\n]*\{/m.test(css.split('\n').filter((l) => /^[^\s/@}]/.test(l) && !/^\[data-v2\]/.test(l)).join('\n')), 'a selector not scoped to [data-v2]');
 });
 
+/* ===================================================================================================
+ * 14. ROUND 3, RETURNED (evidence/round3-check/RETURN-ORDER.md, points 2 and 3): the piece just fitted is in front of
+ * the person, whatever its label; a piece fitted with no reading typed is fitted at the bus's own reading.
+ * =================================================================================================== */
+
+// 210 alternators sort before batteries and tyres: past the 200 drawn unless what changed lately comes first.
+function crowdedCache(extra) {
+  const many = [];
+  for (let i = 1; i <= 210; i++) {
+    many.push(component('alt' + i, { kind: 'alternator', label: 'Alternator ' + String(i).padStart(3, '0'), state: 'in-service', busId: 'b1',
+      position: 'Engine', history: [{ type: 'install', at: T - 30 * DAY, odo: 30000, busId: 'b1', position: 'Engine' }] }));
+  }
+  return Object.assign(cacheOf(), { components: many.concat(extra || []) });
+}
+const piecesOf = (l, cache) => { l.Fuel._reset(); l.Fuel.tab('pieces'); return strip(l.Fuel.render(shell({ cache: cache }))); };
+function rule141(l) {
+  const rr = component('rr', { label: 'Tyre RR', state: 'in-service', busId: 'b1', position: 'RR', history: [{ type: 'install', at: T - 60000, odo: 40400, busId: 'b1', position: 'RR' }] });
+  const bat = component('bat', { kind: 'battery', label: 'Battery Main', state: 'in-service', busId: 'b1', position: 'Main', history: [{ type: 'install', at: T - 120000, odo: 40400, busId: 'b1', position: 'Main' }] });
+  const t = piecesOf(l, crowdedCache([rr, bat]));
+  const iRR = t.indexOf('Tyre RR · S-rr'), iBat = t.indexOf('Battery Main · S-bat'), iAlt = t.indexOf('Alternator 001');
+  assert(iRR >= 0, 'the tyre just fitted at RR is not on the list');
+  assert(iBat >= 0, 'the battery just fitted is not on the list');
+  assert(iRR < iBat && iBat < iAlt, 'what changed lately is not first, newest first: RR at ' + iRR + ', the battery at ' + iBat + ', the first alternator at ' + iAlt);
+  // A piece changed two days ago keeps the register's order (after the alternators, past the 200 drawn).
+  const old = component('old', { label: 'Tyre RL', state: 'in-service', busId: 'b1', position: 'RL', history: [{ type: 'install', at: T - 2 * DAY, odo: 40000, busId: 'b1', position: 'RL' }] });
+  assert(piecesOf(l, crowdedCache([old])).indexOf('Tyre RL · S-old') < 0, 'a piece changed two days ago was brought forward');
+}
+test('14.1 the tyre just fitted at RR and the battery just fitted are first on the Pieces list, newest first; the rest keep the register order', () => {
+  rule141(load());
+});
+async function rule142(l) {
+  const V = l.Fuel.validateFit;
+  // A piece from the register, no reading typed: the bus's own reading (b1 stands at 40,400 km), in the record and the line.
+  const blank = V({ pieceId: 'c3', busId: 'b1', position: 'RR', odometer: '' }, { lastKm: 40400 });
+  assert(blank.ok && blank.odo === null);
+  await l.Fuel.writeFit({ pieceId: 'c3', busId: 'b1', vals: blank });
+  const c = l.db.row('components', 'c3');
+  assert.strictEqual(c.installedOdo, 40400, 'a piece from the register was fitted at ' + c.installedOdo + ', not at the bus\'s 40,400 km');
+  assert.strictEqual(c.history[c.history.length - 1].odo, 40400, 'its Fitted line says ' + c.history[c.history.length - 1].odo);
+  // A new tyre, no reading typed.
+  const fresh = V({ pieceId: '__new', busId: 'b1', position: 'RR', odometer: '', serial: 'AUD TYRE 7781' }, { lastKm: 40400 });
+  assert(fresh.ok, 'a new tyre with no reading was refused: ' + fresh.reason);
+  const made = (await l.Fuel.writeFit({ pieceId: '__new', busId: 'b1', vals: fresh, kind: 'tyre', cost: '17500' })).rec;
+  assert.strictEqual(made.installedOdo, 40400, 'a new tyre was fitted at ' + made.installedOdo + ', not at the bus\'s 40,400 km');
+  assert.strictEqual(made.history[0].odo, 40400, 'its Fitted line says ' + made.history[0].odo);
+  // A reading that was typed is kept as typed; a bus with no reading of its own gives 0.
+  const typed = V({ pieceId: '__new', busId: 'b1', position: 'RL', odometer: '40500', serial: 'AUD TYRE 7782' }, { lastKm: 40400 });
+  assert.strictEqual((await l.Fuel.writeFit({ pieceId: '__new', busId: 'b1', vals: typed, kind: 'tyre' })).rec.installedOdo, 40500, 'a typed reading was not kept');
+  const none = V({ pieceId: '__new', busId: 'b2', position: 'FL', odometer: '', serial: 'AUD TYRE 7783' }, {});
+  assert.strictEqual((await l.Fuel.writeFit({ pieceId: '__new', busId: 'b2', vals: none, kind: 'tyre' })).rec.installedOdo, 0, 'a bus with no reading gave something other than 0');
+}
+test('14.2 a piece fitted with no reading typed is fitted at the bus\'s own reading, new or from the register; a typed reading stays; 0 only for a bus with none', async () => {
+  await rule142(load({ db: { buses: fleet().buses, components: [component('c3', { state: 'removed' })] } }));
+});
+// Each broken once: a check that cannot fail is decoration.
+async function mustRedAsync(name, from, to, rule, seed) {
+  test(name, async () => {
+    const real = read(SCREEN);
+    assert(real.indexOf(from) >= 0, 'the mutation\'s text is not in the screen: it proves nothing');
+    let red = false;
+    try { await rule(load(Object.assign({ src: real.replace(from, to) }, seed || {}))); } catch (e) { red = true; }
+    assert(red, 'the check stayed GREEN with the mutation applied -- it is decoration');
+  });
+}
+mustRedAsync('14.3 MUTANT: nothing changed lately comes first turns 14.1 red',
+  'return e && isNum(e.at) && isNum(now) && now - e.at <= RECENT_MS ? e.at : null;', 'return null;', rule141);
+mustRedAsync('14.4 MUTANT: every piece in order of its last change (no day) turns 14.1 red',
+  'return e && isNum(e.at) && isNum(now) && now - e.at <= RECENT_MS ? e.at : null;', 'return e && isNum(e.at) ? e.at : null;', rule141);
+mustRedAsync('14.5 MUTANT: a blank reading fitted at 0 again turns 14.2 red',
+  'var n = bus ? Number(bus.odometer) : 0;', 'var n = 0;', rule142, { db: { buses: fleet().buses, components: [component('c3', { state: 'removed' })] } });
+
 /* =================================================================================================== */
 
 runAll().then(() => {

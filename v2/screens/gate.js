@@ -913,14 +913,9 @@
    * screen: in a local variable, on its way to the upload. Nothing writes one
    * into a record (note 5 at the top). */
   function readFile(file) {
-    return new Promise(function (res) {
-      const R = root.FileReader;
-      if (!R) { res(''); return; }
-      const fr = new R();
-      fr.onload = function () { res(String(fr.result || '')); };
-      fr.onerror = function () { res(''); };
-      fr.readAsDataURL(file);
-    });
+    // Made small first, the old app's way (v2/ui/photos.js shrinkPhoto; round 3, returned): '' when it cannot be read.
+    const V2 = root.V2;
+    return V2 && typeof V2.shrinkPhoto === 'function' ? V2.shrinkPhoto(file, 900) : Promise.resolve('');
   }
 
   async function upload(dataUrl) {

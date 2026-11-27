@@ -1858,18 +1858,31 @@
    * away because the network was not there. */
   function takePhoto(t) {
     if (!t.files || !t.files[0]) return;
-    var reader = root && root.FileReader ? new root.FileReader() : null;
-    if (!reader) return;
-    reader.onload = function () {
-      var data = String(reader.result || '');
+    var file = t.files[0];
+    /* A document's picture is made small first, at 1400 px as the old app makes a document (uploadDocFile,
+     * app.js:862; round 3, returned). A PDF, if one is ever taken here, stays as it is: the capture takes images. */
+    var V2 = root.V2;
+    var read = /pdf/i.test(String(file.type || '')) ? whole(file)
+      : (V2 && typeof V2.shrinkPhoto === 'function' ? V2.shrinkPhoto(file, 1400) : Promise.resolve(''));
+    read.then(function (data) {
+      if (!data) return;
       pendingPhoto = data;
       var s = sync();
       if (!s || typeof s.uploadPhoto !== 'function') return;
       Promise.resolve(s.uploadPhoto(data)).then(function (url) {
         if (url) pendingPhoto = url;
       }, function () { /* the data URL stands: the photograph is not lost */ });
-    };
-    try { reader.readAsDataURL(t.files[0]); } catch (e) { /* nothing to read */ }
+    });
+  }
+  function whole(file) {
+    return new Promise(function (res) {
+      try {
+        var fr = new root.FileReader();
+        fr.onload = function () { res(String(fr.result || '')); };
+        fr.onerror = function () { res(''); };
+        fr.readAsDataURL(file);
+      } catch (e) { res(''); }
+    });
   }
 
   function saveDoc(el) {

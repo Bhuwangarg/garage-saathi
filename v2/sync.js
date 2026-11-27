@@ -123,7 +123,7 @@ const Sync = (function () {
    * `:<their id>` after it for everybody else (`ns`, set by useCopy() below). The session, the server's clock, the
    * flags, the back-off and the one-time jobs stay the device's: one person signed in at a time, one device. */
   const PER_COPY = ['outbox', 'outboxBy', 'quarantine', 'photoQueue', 'lastRev', 'lastRevDeferred', 'tableMax',
-                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch'];
+                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch', 'v2PhotoRefused'];
   let ns = '';
   const own = (k) => {
     const base = Object.prototype.hasOwnProperty.call(OWN, k) ? OWN[k] : k;
@@ -406,6 +406,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // Photos captured offline (no server URL yet): map of "store|id|field" -> dataUrl.
   // Re-uploaded when the network returns, then the record is patched to the URL.
   let photoQ = JSON.parse(ls.getItem('photoQueue') || '{}');
+  let refusedPhotos = null;                  // fingerprint -> why, of photos the server will never take (photoRefused)
   // Poison quarantine: keys the server keeps rejecting (e.g. malformed record).
   // Skipped on push so one bad record can't wedge the whole outbox.
   let quarantine = JSON.parse(ls.getItem('quarantine') || '{}');
@@ -527,7 +528,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // A pull asked for while a tick was already running (a sign-in can land
   // mid-tick): run it as soon as that tick ends rather than four seconds later.
   let pullAfter = false;
-  let cbStatus = null, cbApplied = null, cbConflict = null, cbStoreFail = null, cbRefused = null;
+  let cbStatus = null, cbApplied = null, cbConflict = null, cbStoreFail = null, cbRefused = null, cbPhotos = null;
   // Asked on every tick while somebody is signed in with no session at all (see tick()).
   let cbNoSession = null;
 
@@ -558,7 +559,20 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const exp = p.length === 3 ? Number(p[1]) : NaN;
     return isFinite(exp) && exp > 0 ? exp * 1000 : 0;
   };
-  const savePhotoQ = () => ls.setItem('photoQueue', JSON.stringify(photoQ));
+  /* THE WAITING LIST CAN NEVER BREAK A SAVE (round 3, returned: audit point 1.3). It is written whole to localStorage,
+   * which holds about five million characters for everything, and a fourth phone photo taken with no signal was
+   * refused there (QuotaExceededError), unhandled: the card held the photo but was never drawn again, and Close said a
+   * photo was missing. The list in memory is the one that is sent, so a refused write loses nothing while the page is
+   * open: the photo is kept, sent, and the list written again once there is room. The person is told once, in words
+   * (onPhotos('full'), said by the frame). Photos are small now (v2/ui/photos.js), so this is the last line, not the
+   * usual path. */
+  let photosFullSaid = false;
+  const savePhotoQ = () => {
+    try { ls.setItem('photoQueue', JSON.stringify(photoQ)); return true; } catch (e) {
+      if (!photosFullSaid && cbPhotos) { photosFullSaid = true; try { cbPhotos('full'); } catch (er) { /* the next one says it */ } }
+      return false;
+    }
+  };
   const saveQuarantine = () => ls.setItem('quarantine', JSON.stringify(quarantine));
 
   /* Stores to read again from the start, one at a time, behind the cursor: [{ store, rev }]. A change its author
@@ -585,6 +599,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     outbox = new Set(Array.isArray(list) ? list : []);
     outboxBy = parseJson(ls.getItem('outboxBy'), {}) || {};
     photoQ = parseJson(ls.getItem('photoQueue'), {}) || {};
+    refusedPhotos = null;                    // this copy's refused photos, read when first asked (photoRefused)
     quarantine = parseJson(ls.getItem('quarantine'), {}) || {};
     staleRounds = parseJson(ls.getItem('staleRounds'), {}) || {};
     pullSkips = parseJson(ls.getItem('pullSkips'), {}) || {};
@@ -1536,14 +1551,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // system was stored inline because this returned a bare null: offline, a dead
   // session and a server that cannot store photos at all were indistinguishable,
   // so nobody knew there was anything to fix.
-  let lastUploadError = '';
+  let lastUploadError = '', lastUploadStatus = 0;
   async function uploadPhoto(dataUrl) {
+    lastUploadStatus = 0;
     try {
       const res = await fetch(baseUrl() + '/upload', {
         method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ data: dataUrl }),
       });
       if (!res.ok) {
+        lastUploadStatus = res.status;
         let j = {}; try { j = await res.json(); } catch (e) { /* ignore */ }
         lastUploadError = res.status === 401 ? 'signedout'
           : res.status === 503 ? 'storage'
@@ -1998,15 +2015,43 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * that already holds a DIFFERENT waiting photo now gets `store|id|field|2`, `|3`, ... The same photo queued twice
    * is still one entry. Every reader takes the field as the third part alone (fields never hold a '|'), and an
    * entry from before this round, `store|id|field`, reads exactly as it did. */
+  // Returns false when the phone could not keep the list (the photo is still sent while the page is open).
   function queuePhoto(store, id, field, dataUrl) {
-    if (!dataUrl) return;
+    if (!dataUrl) return true;
     const base = store + '|' + id + '|' + field;
     let qk = base, n = 1;
     while (photoQ[qk] !== undefined && photoQ[qk] !== dataUrl) qk = base + '|' + (++n);
     photoQ[qk] = dataUrl;
-    savePhotoQ();
+    const kept = savePhotoQ();
     kick();
+    return kept;
   }
+  /* A PHOTO THE SERVER WILL NEVER TAKE DOES NOT HOLD UP THE OTHERS (round 3, returned: audit point 1.4). flushPhotos
+   * stopped at the first upload that failed, which is right for no signal, a dead session or storage down; but for
+   * "too big" (413) and a file the server refuses (400) the same photo was tried every few seconds for ever, and every
+   * photo behind it waited. A picture refused as too big is made small once (one taken before photos were made small
+   * on this phone) and tried again; one still refused, or not a picture, is taken off the list, remembered here by
+   * its fingerprint so it is never sent again, and its tile says so (v2/ui/photos.js). */
+  function refusedMap() {
+    if (!refusedPhotos) refusedPhotos = parseJson(ls.getItem('v2PhotoRefused'), {}) || {};
+    return refusedPhotos;
+  }
+  function photoRefused(dataUrl) {
+    if (typeof dataUrl !== 'string' || dataUrl.slice(0, 5) !== 'data:') return '';
+    const m = refusedMap();
+    return Object.keys(m).length ? (m[printOf(dataUrl)] || '') : '';
+  }
+  function refusePhoto(qk, dataUrl, why) {
+    const m = refusedMap();
+    m[printOf(dataUrl)] = why || 'refused';
+    const keys = Object.keys(m);
+    if (keys.length > 200) delete m[keys[0]];          // a long-lived device keeps the newest 200
+    try { ls.setItem('v2PhotoRefused', JSON.stringify(m)); } catch (e) { /* kept in memory for this page */ }
+    delete photoQ[qk]; savePhotoQ();
+    // The record did not change, so nothing else draws the screen again: the tile says it now (onPhotos('refused')).
+    if (cbPhotos) { try { cbPhotos('refused'); } catch (e) { /* the next drawing says it */ } }
+  }
+  const neverTaken = (status) => status === 413 || status === 400;
   /* True when every photo that was waiting has its hosted URL now (or nothing was waiting); false when an upload
    * did not go (no signal, no session, the server cannot store photos) and the photos stay queued. push() reads it. */
   async function flushPhotos() {
@@ -2017,10 +2062,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     for (const qk of keys) {
       const parts = qk.split('|');
       const store = parts[0], id = parts[1], field = parts[2];      // a fourth part only tells two photos apart
-      const dataUrl = photoQ[qk];
+      let dataUrl = photoQ[qk];
       if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) { delete photoQ[qk]; savePhotoQ(); continue; }
-      const url = await uploadPhoto(dataUrl);
+      let url = await uploadPhoto(dataUrl);
       if (gen !== copyGen) return false;         // another person's copy is open now: theirs stays queued on theirs
+      if (!url && lastUploadStatus === 413 && /^data:image\//i.test(dataUrl)) {
+        const small = await smaller(store, id, field, qk, dataUrl);
+        if (gen !== copyGen) return false;
+        if (small) { dataUrl = small; url = await uploadPhoto(dataUrl); if (gen !== copyGen) return false; }
+      }
+      if (!url && neverTaken(lastUploadStatus)) { refusePhoto(qk, dataUrl, lastUploadError); continue; }
       if (!url) return false;                    // still offline → try again later
       hostedFor().set(dataUrl, url);             // known from now on, whatever puts the bytes back (push)
       // Patch the record: swap the inline data URL for the hosted URL. Supports a
@@ -2038,6 +2089,18 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       delete photoQ[qk]; savePhotoQ();
     }
     return true;
+  }
+  /* A picture the server called too big, made small (v2/ui/photos.js) and put in its place: on the record, in one step
+   * with the read, and on the waiting list. '' when it cannot be made small here. */
+  async function smaller(store, id, field, qk, dataUrl) {
+    const V = window.V2;
+    if (!V || typeof V.shrinkDataUrl !== 'function' || typeof DB.patch !== 'function') return '';
+    let small = '';
+    try { small = await V.shrinkDataUrl(dataUrl, 900); } catch (e) { small = ''; }
+    if (!small || small.length >= dataUrl.length) return '';
+    try { await DB.patch(store, id, (rec) => swapOne(rec, field, dataUrl, small)); } catch (e) { return ''; }
+    photoQ[qk] = small; savePhotoQ();
+    return small;
   }
   // `dataUrl` swapped for its hosted `url` in rec[field], a list or one photo. False when there is nothing to swap.
   function swapOne(rec, field, dataUrl, url) {
@@ -2484,6 +2547,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     cbStatus = opts.onStatus; cbApplied = opts.onApplied; cbConflict = opts.onConflict;
     cbStoreFail = opts.onStoreFail || null;
     cbRefused = opts.onRefused || null;
+    cbPhotos = opts.onPhotos || null;
     cbNoSession = opts.onNoSession || null;
     DB.onChange = markDirty;                 // wire the outbox to local writes
     window.addEventListener('online', onOnline);
@@ -2623,7 +2687,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   return { start, tick, kick, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
-           queuePhoto, uploadError, remove, clearQuarantine, settleOwn,
+           queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.
            useCopy, copies, copyNote, settleCopies, evictCopies, removeCopy, deleteDoomed, refused, retry, discard,

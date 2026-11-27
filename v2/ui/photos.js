@@ -88,6 +88,8 @@
     phSending: { en: 'Sending', hi: '' },
     phNotSent: { en: 'Not sent', hi: '' },
     phOnPhone: { en: 'On this phone only', hi: '' },
+    // Round 3, returned (audit point 1.4): a photo the server will not take, said on its own tile.
+    phRefused: { en: 'The server did not take this photo', hi: 'सर्वर ने यह फोटो नहीं ली' },
     phWifi: { en: 'Sends when there is wifi', hi: '' }
   });
 
@@ -111,6 +113,9 @@
    * on-this-phone-only must never look alike. Failed is a badge because it is a refusal the person has to
    * act on; the other two are quieter notes. Each carries a word AND a mark. */
   function stateNote(p) {
+    if (refused(p)) {
+      return '<span class="badge badge-bad">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phRefused')) + '</span>';
+    }
     if (p.failed) {
       return '<span class="badge badge-bad">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phNotSent')) + '</span>';
     }
@@ -136,6 +141,58 @@
     return '<button type="button" class="photo" data-photo-src="' + esc(src) + '"'
       + ' data-photo-caption="' + esc(blank(cap) ? '' : cap) + '">'
       + name + stateNote(p) + picture + '</button>';
+  }
+
+  // A photo still held as bytes that the server refused (v2/sync.js, photoRefused): it will not be sent again.
+  function refused(p) {
+    var u = p && p.url != null ? String(p.url) : '';
+    var S = window.Sync;
+    return u.slice(0, 5) === 'data:' && !!(S && typeof S.photoRefused === 'function' && S.photoRefused(u));
+  }
+
+  /* MAKE A PICTURE SMALL, THE OLD APP'S WAY (round 3, returned: audit point 1). A phone camera writes 1 to 5 MB; the
+   * new app kept the file whole, so four photos taken with no signal overflowed the waiting list's storage, a 4 MB one
+   * was refused by the live server, and a card could not be closed on a phone. The old app makes every capture small
+   * before it keeps it (fileToThumb, app.js:766): longest side 900 px, JPEG at 0.72, about 60 KB. This is that, and
+   * it settles exactly once: a file the browser cannot read, or 20 s without an answer, gives '' -- and the caller says
+   * the photo could not be read. `max` is 1400 for a document (uploadDocFile, app.js:862). */
+  var SHRINK_MS = 20000;
+  function shrinkDataUrl(src, max) {
+    var side = Number(max) > 0 ? Number(max) : 900;
+    return new Promise(function (resolve) {
+      var done = false, timer = null;
+      var finish = function (v) { if (done) return; done = true; window.clearTimeout(timer); resolve(v || ''); };
+      timer = window.setTimeout(function () { finish(''); }, SHRINK_MS);
+      try {
+        var img = new window.Image();
+        img.onerror = function () { finish(''); };
+        img.onload = function () {
+          try {
+            var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+            if (!w || !h) { finish(''); return; }
+            if (w > h && w > side) { h = h * side / w; w = side; } else if (h > side) { w = w * side / h; h = side; }
+            var cv = window.document.createElement('canvas');
+            cv.width = Math.round(w); cv.height = Math.round(h);
+            cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+            finish(cv.toDataURL('image/jpeg', 0.72));
+          } catch (e) { finish(''); }              // a canvas can throw on a huge picture
+        };
+        img.src = String(src || '');
+      } catch (e) { finish(''); }
+    });
+  }
+  function shrinkPhoto(file, max) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var finish = function (v) { if (!done) { done = true; resolve(v || ''); } };
+      try {
+        var fr = new window.FileReader();
+        fr.onerror = function () { finish(''); };
+        fr.onabort = function () { finish(''); };
+        fr.onload = function () { shrinkDataUrl(String(fr.result || ''), max).then(finish, function () { finish(''); }); };
+        fr.readAsDataURL(file);
+      } catch (e) { finish(''); }
+    });
   }
 
   /* The capture control. `label` is the words on it; `name` is the input's form name, so a screen that
@@ -197,4 +254,6 @@
   // Added to the existing V2 object, never assigned over it: overlay.js owns the other four names.
   window.V2 = window.V2 || {};
   window.V2.openPhoto = openPhoto;
+  window.V2.shrinkPhoto = shrinkPhoto;
+  window.V2.shrinkDataUrl = shrinkDataUrl;
 })(window);

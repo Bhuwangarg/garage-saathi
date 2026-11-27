@@ -145,6 +145,8 @@
     shUnreadScope: { en: 'This device could not tell whose records to open, so it shows none of them.', hi: 'यह डिवाइस तय नहीं कर पाया कि किसके रिकॉर्ड खोले, इसलिए कोई भी नहीं दिखा रहा।' },  // NEW
     shUnreadFix: { en: 'Close any other tab of this app and reload the page. If it stays, tell the owner.', hi: 'इस ऐप का कोई दूसरा टैब बंद करके पेज दोबारा खोलिए। फिर भी रहे तो मालिक को बताइए।' },  // NEW
     /* Audit D17: a refusal is said when it happens, not left as a silent "Me (1)". {0} is the server's own reason. */
+    // Round 3, returned (audit point 1.3): said once, when the phone will not keep the list of photos waiting.
+    shPhotosFull: { en: 'This phone cannot store more photos until some have been sent. Keep the app open: the new ones go when there is signal.', hi: 'इस फ़ोन में और फोटो तब तक नहीं रखी जा सकतीं जब तक कुछ भेजी न जाएँ। ऐप खुला रखिए: नई फोटो सिग्नल आने पर चली जाएँगी।' },
     shRefusedNow: { en: 'The server did not take a change: {0}. It is on Me, to fix or discard.', hi: 'सर्वर ने एक बदलाव नहीं लिया: {0}। यह "मैं" पर है — ठीक कीजिए या हटाइए।' },  // NEW
     /* Round 2b. The sealed notice above, when the reason is that this page's files are from two builds (an update
      * reaching the device file by file, through a worker from before round 2b): it is an update, not a fault. */
@@ -663,6 +665,14 @@
     refusalToast = V.toast(String(say('shRefusedNow')).replace('{0}', why), { kind: 'warn' }) || null;
     return true;
   }
+  /* The phone would not keep the list of photos waiting to be sent (v2/sync.js savePhotoQ). Said once per page by
+   * sync itself; a warn note, so it stays long enough to read. */
+  function photosFull() {
+    const V = root.V2;
+    if (!V || typeof V.toast !== 'function') return false;
+    V.toast(say('shPhotosFull'), { kind: 'warn' });
+    return true;
+  }
   /* A sign-out, or a session that ended: what was said to the person who was here is not left up for the next one.
    * The toast's own Close does it, so it leaves the way every toast leaves. */
   function forgetSaid() {
@@ -1090,6 +1100,7 @@
     isOffline: isOffline,
     // A refusal from the server, said when it happens (boot.js onRefused), and taken down at a sign-out.
     refusedNow: refusedNow,
+    photosFull: photosFull,
     forgetSaid: forgetSaid,
     // Round 2b: the note while a page waits to move (and why), and a page the worker had to reload.
     updateNotice: updateNotice,

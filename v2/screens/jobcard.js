@@ -2223,15 +2223,10 @@
    * tile says "On this phone only" until it does, which is the word photoGrid draws for a data: URL.
    * Capped at four: a fifth is refused, not silently dropped, and the capture control is already absent
    * at four. */
+  // Made small first, the old app's way (v2/ui/photos.js shrinkPhoto; round 3, returned): '' when it cannot be read.
   function readFile(file) {
-    return new Promise(function (res) {
-      try {
-        var fr = new root.FileReader();
-        fr.onload = function () { res(String(fr.result || '')); };
-        fr.onerror = function () { res(''); };
-        fr.readAsDataURL(file);
-      } catch (e) { res(''); }
-    });
+    var V2 = root.V2;
+    return V2 && typeof V2.shrinkPhoto === 'function' ? V2.shrinkPhoto(file, 900) : Promise.resolve('');
   }
 
   /* THE THREE PHOTO INPUTS, ONE PATH (round 3, item 1; audit D1). The card draws capture controls named `before`,
@@ -2265,14 +2260,25 @@
     return role !== 'mechanic' && role !== 'store';
   }
 
+  /* IN ONE STEP WITH THE READ (round 3, returned: audit point 1.5). It read the card and then wrote it, so a link
+   * swapped in or a Close landing between the two was written over. DB.patch reads and writes in one transaction, and
+   * who may add the photo is decided there, on the card as it is then. The screen is drawn again whatever happened:
+   * a photo the phone could not list for sending is still on the card and still sent (v2/sync.js queuePhoto). */
   async function addPhoto(id, field, data) {
-    var c = await stored(id), me = who();
-    if (!mayAddPhoto(c, me, field)) return null;
-    c[field] = (c[field] || []).concat([data]);
-    c.updatedAt = Date.now();
-    try { await db().put('jobcards', c); } catch (e) { return null; }
-    var S = root.Sync;
-    if (S && typeof S.queuePhoto === 'function') S.queuePhoto('jobcards', id, field, data);
+    var me = who(), D = db(), c = null;
+    try {
+      c = typeof D.patch === 'function'
+        ? await D.patch('jobcards', id, function (row) {
+          if (!mayAddPhoto(row, me, field)) return false;
+          row[field] = (row[field] || []).concat([data]);
+          return true;
+        })
+        : null;
+    } catch (e) { c = null; }
+    if (c) {
+      var S = root.Sync;
+      if (S && typeof S.queuePhoto === 'function') { try { S.queuePhoto('jobcards', id, field, data); } catch (e) { /* still on the card */ } }
+    }
     refresh();
     return c;
   }

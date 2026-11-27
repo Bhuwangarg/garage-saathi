@@ -303,6 +303,14 @@
         redraw();
       },
       onStoreFail: function () { redraw(); },
+      /* Round 3, returned (audit point 1): the photos waiting to be sent. 'full': the phone would not keep their list;
+       * they are still sent while the page is open, and the person is told once, in words, by the frame. 'refused': the
+       * server will never take one; the screen is drawn again so that its tile says so. */
+      onPhotos: function (what) {
+        const sh = shell();
+        if (what === 'full' && sh && typeof sh.photosFull === 'function') { try { sh.photosFull(); } catch (e) { /* the photos still go */ } }
+        redraw();
+      },
       onNoSession: function () { reconnect(); },
     });
     return true;

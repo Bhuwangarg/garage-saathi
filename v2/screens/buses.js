@@ -1591,15 +1591,10 @@
 
   var SERVICE_INPUT = { serviceBefore: 'before', serviceAfter: 'after', serviceBill: 'bill' };
 
+  // Made small first, the old app's way (v2/ui/photos.js shrinkPhoto; round 3, returned): '' when it cannot be read.
   function readFile(file) {
-    return new Promise(function (res) {
-      try {
-        var fr = new root.FileReader();
-        fr.onload = function () { res(String(fr.result || '')); };
-        fr.onerror = function () { res(''); };
-        fr.readAsDataURL(file);
-      } catch (e) { res(''); }
-    });
+    var V2 = root.V2;
+    return V2 && typeof V2.shrinkPhoto === 'function' ? V2.shrinkPhoto(file, 900) : Promise.resolve('');
   }
 
   // A photo chosen on the service sheet: read, held by the sheet, shown at once.
