@@ -103,6 +103,13 @@
     jcNotSignedOff: { en: 'Not signed off. The card is still closed and still waiting.', hi: '' },
     jcClose: { en: 'Close this card', hi: '' },
     jcClosing: { en: 'Closing...', hi: '' },
+    // Round 6, item 3: the close asks for the labour hours, as the old app does (its words and Hindi, i18n-hi.js:157-158;
+    // the last three are new, drafted for the owner to correct).
+    jcHoursTitle: { en: 'Labour hours worked', hi: 'काम के घंटे' },
+    jcHoursHint: { en: 'Confirm the hours you worked, then close.', hi: 'काम के घंटे पक्के करें, फिर बंद करें।' },
+    jcHoursLess: { en: 'Half an hour less', hi: 'आधा घंटा कम' },
+    jcHoursMore: { en: 'Half an hour more', hi: 'आधा घंटा ज़्यादा' },
+    jcHoursValue: { en: '{n} hours', hi: '{n} घंटे' },
     jcIssuePart: { en: 'Issue the part', hi: '' },
     jcSaving: { en: 'Saving...', hi: '' },
 
@@ -1426,6 +1433,9 @@
       if (!isOut(c) || reason === '') return null;
       c.closeNoBillReason = reason.slice(0, REASON_MAX);
     }
+    // The labour hours the close sheet asked for (round 6, item 3), in the same put as the close.
+    var hrs = opts && typeof opts.labourHours === 'number' ? opts.labourHours : NaN;
+    if (isFinite(hrs) && hrs >= HOURS_MIN) c.labourHours = hrs;
     c.status = 'done';
     c.closedAt = Date.now();
     c.updatedAt = Date.now();
@@ -1808,6 +1818,62 @@
       + '</div>';
   }
 
+  /* CLOSING A CARD ASKS FOR THE LABOUR HOURS (round 6, item 3; docs/v2/plan/round6-close-labour-hours.md), as the old
+   * app's sheetCloseJob does (app.js:9191-9224): a stepper in half hours that starts at the card's own hours, or 2, and
+   * never goes below half an hour (hrsStep, app.js:9225-9230); the close writes them in the same save as the close
+   * (confirmCloseJob, app.js:9231-9256). The figure is also in a text box the sheet's "something entered" print reads
+   * (ui/overlay.js sheetPrint skips a hidden one): left as it opened, the sheet closes without a question; changed by a
+   * press, it asks, as any sheet with something entered does (round 5). */
+  var HOURS_START = 2, HOURS_STEP = 0.5, HOURS_MIN = 0.5;
+  function hoursOf(c) { var h = Number(c && c.labourHours); return isFinite(h) && h > 0 ? h : HOURS_START; }
+  function fmtHours(n) { return String(Math.round(n * 2) / 2); }
+  function hoursWords(n) { return say('jcHoursValue', { n: fmtHours(n) }); }
+  function hoursSheet(card) {
+    var c = card || {}, n = hoursOf(c);
+    return '<div class="jc-sheet" data-sheet="closehours" data-card="' + esc(c.id || '') + '">'
+      + '<p class="num-l" id="jc-hours-l">' + esc(say('jcHoursTitle')) + '</p>'
+      + '<div class="jc-stepper" role="group" aria-labelledby="jc-hours-l">'
+      + '<button type="button" class="btn btn-quiet jc-step" data-act="jobHoursLess" aria-label="' + esc(say('jcHoursLess')) + '"'
+      + (n <= HOURS_MIN ? ' aria-disabled="true"' : '') + '>&minus;</button>'
+      + '<output class="jc-hours" aria-live="polite">' + esc(hoursWords(n)) + '</output>'
+      + '<button type="button" class="btn btn-quiet jc-step" data-act="jobHoursMore" aria-label="' + esc(say('jcHoursMore')) + '">+</button>'
+      + '</div>'
+      + '<input class="sr-only" type="text" tabindex="-1" aria-hidden="true" data-field="labourHours" value="' + esc(fmtHours(n)) + '">'
+      + '<p class="oj-why">' + esc(say('jcHoursHint')) + '</p>'
+      + btn({ act: 'jobCloseHours', cls: 'btn-primary jc-wide', mark: 'ok', label: say('jcClose') })
+      + '</div>';
+  }
+  // A press on the stepper: the figure, its words and the minus button change in place, so the cursor stays on the
+  // button pressed.
+  function stepHours(d) {
+    var node = sheetNode('closehours');
+    var box = node && node.querySelector ? node.querySelector('[data-field="labourHours"]') : null;
+    if (!box) return;
+    var n = Number(box.value);
+    if (!isFinite(n) || n <= 0) n = HOURS_START;
+    n = Math.max(HOURS_MIN, Math.round((n + d) * 2) / 2);
+    box.value = fmtHours(n);
+    var out = node.querySelector('.jc-hours');
+    if (out) out.textContent = hoursWords(n);
+    var less = node.querySelector('[data-act="jobHoursLess"]');
+    if (less) { if (n <= HOURS_MIN) less.setAttribute('aria-disabled', 'true'); else less.removeAttribute('aria-disabled'); }
+  }
+  async function closeWithHours(el) {
+    if (el.getAttribute('aria-disabled') === 'true') return;
+    var node = sheetNode('closehours');
+    var box = node && node.querySelector ? node.querySelector('[data-field="labourHours"]') : null;
+    var n = box ? Number(box.value) : NaN, id = node ? node.getAttribute('data-card') : null, me = who();
+    if (!id || !me || !(isFinite(n) && n >= HOURS_MIN)) return;
+    var label = el.textContent;
+    el.setAttribute('aria-disabled', 'true');
+    if ('textContent' in el) el.textContent = say('jcClosing');
+    var c = await close(id, me, { labourHours: n });
+    if (!c) { el.removeAttribute('aria-disabled'); if ('textContent' in el) el.textContent = label; return; }
+    if (V() && V().closeSheet) V().closeSheet();
+    toast(say('jcClosedDone'), 'ok', 'jc-close:' + id);
+    refresh();
+  }
+
   /* "Close without the bill". The reason is required; an empty one fails the FIELD, in words and with
    * aria-invalid, and the button stays pressable. */
   function noBillSheet(card) {
@@ -1931,6 +1997,9 @@
     if (act === 'jobDone') return tap(el, 'completeAt');
     if (act === 'jobVerify') return signOff(el);
     if (act === 'jobClose') return closeCard(el);
+    if (act === 'jobHoursLess') return stepHours(-HOURS_STEP);
+    if (act === 'jobHoursMore') return stepHours(HOURS_STEP);
+    if (act === 'jobCloseHours') return closeWithHours(el);
     if (act === 'jobDelete') return askDelete(el);
     if (act === 'jobDeleteGo') return doDelete(el);
     if (act === 'jobTime') return openTime(el);
@@ -2577,6 +2646,13 @@
     var cur = await stored(id);
     if (cur && isOut(cur) && !isClosed(cur) && !gateReady(cur, await storedPasses())) {
       sheet(say('jcClose'), closeAskSheet(cur));
+      return;
+    }
+    /* A card done in the garage asks for the labour hours first (round 6, item 3), and only for a press that would
+     * close: whatever stops a close today (the photos, a card already closed, a role that may not) stops it first.
+     * An outside card's labour is in its bill: it keeps its own way through and is not asked. */
+    if (cur && !isOut(cur) && !isClosed(cur) && mayClose(me.role) && gateReady(cur, await storedPasses())) {
+      sheet(say('jcClose'), hoursSheet(cur));
       return;
     }
     var label = el.textContent;

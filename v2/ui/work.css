@@ -253,6 +253,27 @@
   min-height: var(--tap);
 }
 
+/* Round 6, item 3: the close sheet's labour hours, as the old app's stepper: minus, the figure, plus. */
+[data-v2] .jc-stepper {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+[data-v2] .jc-step {
+  min-width: var(--tap);
+  min-height: var(--tap);
+  font-size: var(--t3);
+  font-weight: 700;
+}
+
+[data-v2] .jc-hours {
+  min-width: 6em;
+  text-align: center;
+  font-size: var(--t4);
+  font-weight: 700;
+}
+
 [data-v2] .jb-sheet,
 [data-v2] .jc-sheet {
   display: flex;
