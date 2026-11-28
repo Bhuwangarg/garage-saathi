@@ -280,6 +280,71 @@ test('the face is round, cropped to fill, and sized where it stands (screens.css
   assert(/\[data-v2\] \.v2row > \.lead img\.face \{ width: 24px; height: 24px; \}/.test(SCREENS_CSS), 'the row face is not 24px');
 });
 
+/* ---------- the frame's redraw the answer goes through (round 6b returned, point 2) ----------
+ * Boot.redraw (v2/boot.js) is the frame's BACKGROUND redraw, the one every sync tick goes through: it never lands under
+ * a field of the screen that has the cursor -- it waits for the field to let go, then draws the screen the person is
+ * on, with its params -- and two asked together are one. Loaded for real into a page of its own: a document whose
+ * focused element and focusout the case moves, a Router on People with params, a Shell that records each mount. */
+const BOOT_JS = read(V2('boot.js'));
+function frame(src) {
+  const listeners = {}, mounts = [];
+  const field = { tagName: 'INPUT', closest: (sel) => (sel === '#screen' ? {} : null) };       // the screen's search box
+  const inSheet = { tagName: 'TEXTAREA', closest: () => null };                              // a sheet's field
+  const body = { tagName: 'BODY', closest: () => null };
+  const doc = {
+    activeElement: body,
+    documentElement: { getAttribute() { return null; }, setAttribute() {}, removeAttribute() {}, dataset: {}, style: {} },
+    querySelector() { return null; }, querySelectorAll() { return []; }, getElementById() { return null; },
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    removeEventListener(type, fn) { listeners[type] = (listeners[type] || []).filter((f) => f !== fn); },
+    createElement() { return { style: {}, setAttribute() {}, appendChild() {}, classList: { add() {}, remove() {} } }; },
+    head: { appendChild() {} }, body: null,
+  };
+  const store = () => ({ getItem() { return null; }, setItem() {}, removeItem() {} });
+  const w = {
+    Math, JSON, Promise, Object, Array, String, Number, Boolean, Error, RegExp, Date, console,
+    document: doc, navigator: { onLine: true, userAgent: 'node', language: 'en' },
+    location: { href: 'http://localhost/v2/', origin: 'http://localhost', pathname: '/v2/', reload() {} },
+    sessionStorage: store(), localStorage: store(),
+    addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
+    Router: { current: () => ({ id: 'people', params: { list: 'talk' } }), onChange() {} },
+    Shell: { mount(id, p) { mounts.push([id, p]); } },
+  };
+  w.window = w; w.self = w;
+  vm.createContext(w);
+  vm.runInContext(src || BOOT_JS, w, { filename: 'boot.js' });
+  w.Boot.S.user = { id: 'u-office', role: 'office' };
+  return { w, doc, field, inSheet, body, mounts,
+           leave() { doc.activeElement = body; (listeners.focusout || []).slice().forEach((f) => f({})); } };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const FRAME_CHECKS = [];
+function frameRule(name, fn) { FRAME_CHECKS.push({ name, fn }); test(name, () => fn(null)); }
+
+frameRule('the frame\'s redraw the answer goes through waits while a field of the screen has the cursor, then draws the screen once, with its params', async (src) => {
+  const f = frame(src);
+  assert.equal(typeof f.w.Boot.redraw, 'function', 'the frame offers no background redraw');
+  f.doc.activeElement = f.field;                     // somebody typing in the screen's search box
+  f.w.Boot.redraw();
+  await sleep(400);
+  assert.deepEqual(f.mounts, [], 'the screen was drawn under the field with the cursor');
+  f.leave();                                         // the box lets go
+  await sleep(400);
+  assert.deepEqual(f.mounts, [['people', { list: 'talk' }]], 'the screen was not drawn once, with its params, when the field let go: ' + JSON.stringify(f.mounts));
+  f.mounts.length = 0;
+  f.w.Boot.redraw(); f.w.Boot.redraw();               // nobody typing: drawn, and two asked together are one
+  await sleep(400);
+  assert.deepEqual(f.mounts, [['people', { list: 'talk' }]], 'two redraws asked together were not one draw of the screen: ' + JSON.stringify(f.mounts));
+});
+frameRule('a field in a sheet is not the screen\'s: the screen under it is drawn, and the sheet is not the frame\'s to draw', async (src) => {
+  const f = frame(src);
+  f.doc.activeElement = f.inSheet;
+  f.w.Boot.redraw();
+  await sleep(400);
+  assert.deepEqual(f.mounts, [['people', { list: 'talk' }]], 'the screen under an open sheet was not drawn: ' + JSON.stringify(f.mounts));
+});
+
 /* ---------- each rule, broken once ---------- */
 const MUTANTS = [
   [CHECKS, CREWRV_JS, 'two questions at once', '    if (st.busy) return st.busy;\n    if (!force', '    if (!force', 'one question at a time'],
@@ -293,12 +358,23 @@ const MUTANTS = [
    * person's id, and the next read forgets it (mine(), which the check above breaks); the two are one rule, kept
    * twice, and no read can tell them apart. */
   [CHECKS, CREWRV_JS, 'kept in Local Storage', "        st.body = r.body; st.at = Date.now(); st.uid = u; st.state = 'ready';", "        st.body = r.body; st.at = Date.now(); st.uid = u; st.state = 'ready'; root.localStorage.setItem('crewrv', '1');", 'not kept on the device'],
+  /* Round 6b returned (point 2): the answer drawing the screen itself, at once, as 465a085 did. */
+  [CHECKS, CREWRV_JS, 'the answer mounts the screen itself again',
+   "    var b = root.Boot;\n    if (b && typeof b.redraw === 'function') {\n      try { b.redraw(); } catch (e) { /* the screen draws again on the next tick */ }\n    }",
+   "    var r = root.Router, s = root.Shell;\n    var c = r && typeof r.current === 'function' ? r.current() : null;\n    if (c && c.id && s && typeof s.mount === 'function') {\n      try { s.mount(c.id, c.params || null); } catch (e) { /* the screen draws again on the next tick */ }\n    }",
+   'one question at a time'],
   [CHECKS, CREWRV_JS, 'a person in the wrong order', '    for (i = 0; i < (e.ids || []).length; i++) if (ix[String(e.ids[i])]) out.push(ix[String(e.ids[i])]);', '    for (i = (e.ids || []).length - 1; i >= 0; i--) if (ix[String(e.ids[i])]) out.push(ix[String(e.ids[i])]);', 'a person'],
   [SYNC_CHECKS, SYNC_JS, 'the answer kept by the browser', "      const res = await fetch(ownAnswer('/crew/reviews'), { headers: authHeaders(), cache: 'no-store' });", "      const res = await fetch(ownAnswer('/crew/reviews'), { headers: authHeaders() });", 'Sync.crewReviews asks'],
   [SYNC_CHECKS, SYNC_JS, 'a refusal read as no connection', '      if (!res.ok) return { failed: res.status };', '      if (!res.ok) return { offline: true };', 'Sync.crewReviews: no connection'],
   [FACE_CHECKS, PHOTOS_JS, 'the document before the joining photo', '    var pick = d.photo || doc;', '    var pick = doc || d.photo;', 'the face is the joining photo'],
   [FACE_CHECKS, PHOTOS_JS, 'a PDF is a face', "    return (typeof pick === 'string' && pick !== '' && !isPdfSrc(pick)) ? pick : '';", "    return (typeof pick === 'string' && pick !== '') ? pick : '';", 'the face is the joining photo'],
   [FACE_CHECKS, PHOTOS_JS, 'the face sends its referrer', "      + '\" loading=\"lazy\" referrerpolicy=\"no-referrer\">';", "      + '\" loading=\"lazy\">';", 'the face is an <img>'],
+  /* Round 6b returned (point 2): the frame's redraw the answer goes through, broken in boot.js. */
+  [FRAME_CHECKS, BOOT_JS, 'the answer\'s redraw is a route redraw, which never waits', '    redraw: function () { redraw(); },', '    redraw: function () { redraw({ route: true }); },',
+   'the frame\'s redraw the answer goes through'],
+  [FRAME_CHECKS, BOOT_JS, 'the frame offers the answer no redraw', '    redraw: function () { redraw(); },', '', 'the frame\'s redraw the answer goes through'],
+  [FRAME_CHECKS, BOOT_JS, 'the waiting redraw never comes when the field lets go', '        waitingForBlur = false;\n        redraw();', '        waitingForBlur = false;',
+   'the frame\'s redraw the answer goes through'],
 ];
 for (const [set, base, what, from, to, which] of MUTANTS) {
   test('MUTANT must fail: ' + what, async () => {

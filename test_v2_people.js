@@ -1690,6 +1690,68 @@ test('R6R MUTANT must fail: the found count goes in as a value again', () => {
   assert(red, 'the check stayed green with the count blanked');
 });
 
+/* ROUND 6B RETURNED, point 2 (evidence/round6b-check/RETURN-ORDER.md): the audit typed "Test Review" into "Find a
+ * person" while the server's answer was on its way, and when it arrived the box was empty and the list whole again.
+ * The answer now goes through the frame's own redraw, which waits for the box to let go -- and then draws the screen
+ * again. So the screen keeps what was typed for the arrival it was typed on, and a redraw draws the box with the words
+ * and the people they found. Another arrival, or another login, starts with an empty box. The kept words pressed out
+ * of the box (the `change` a press on a found row brings) draw nothing again, as round 6's one-press rule asks. */
+function r6brKept(src) {
+  const l = load({ role: 'owner', cache: r6Crew(), src: src });
+  let arrival = 'k-1';
+  l.win.GsHistory = { arrival: () => arrival };
+  l.People.render(mdl(l));
+  l.People.mount();
+  let draws = 0, last = '';
+  const host = { set innerHTML(v) { draws++; last = v; }, get innerHTML() { return last; } };
+  l.win.document.querySelector = (sel) => (sel === '.pe-list' ? host : null);
+  const box = { value: 'Ms Exp', closest: (sel) => (sel === '.pe-find' ? {} : null) };
+  l.inputs.forEach((fn) => fn({ target: box }));                  // typed
+  assert(/data-person="d-ms"/.test(last), 'the person typed was not found');
+  // The frame draws the screen again (the answer arrived, the box let go): the same arrival.
+  const again = l.People.render(mdl(l));
+  assert(/<input class="field num-in" type="search"[^>]* value="Ms Exp">/.test(again), 'the box was drawn without the words typed in it');
+  const list = (again.split('<div class="pe-list"')[1] || '');
+  assert(/^ data-pe-q="ms exp">/.test(list), 'the list does not say the words it was drawn for: ' + list.slice(0, 40));
+  assert(/data-person="d-ms"/.test(list) && !/data-person="d-arch"|data-person="d-self"/.test(list) && /1 found for Ms Exp\./.test(list),
+         'the list drawn again is not the people the words found: ' + list.slice(0, 300));
+  // That list -- a new element, as the redraw made it -- pressed out of the box with the same words: nothing drawn again
+  // under the press.
+  let drawn2 = 0, last2 = '';
+  const host2 = { set innerHTML(v) { drawn2++; last2 = v; }, get innerHTML() { return last2; },
+                  getAttribute: (k) => (k === 'data-pe-q' ? 'ms exp' : null) };
+  l.win.document.querySelector = (sel) => (sel === '.pe-list' ? host2 : null);
+  l.changes.forEach((fn) => fn({ target: box }));
+  assert.strictEqual(drawn2, 0, 'the kept words drew the found rows again under the press: ' + drawn2 + ' draws');
+  void draws;
+  // Another arrival: an empty box and the whole list.
+  arrival = 'k-2';
+  const other = l.People.render(mdl(l));
+  assert(!/ value="Ms Exp"/.test(other) && /<div class="pe-list" data-pe-q="">/.test(other), 'another arrival kept the words');
+  // Another login on the page, on the first arrival's place: an empty box.
+  arrival = 'k-1';
+  l.win.S.user = { id: 'u-other', role: 'owner', name: 'Another' };
+  const next = l.People.render(mdl(l));
+  assert(!/ value="Ms Exp"/.test(next) && /<div class="pe-list" data-pe-q="">/.test(next), 'another login was given the words the last one typed');
+}
+test('R6BR "Find a person" keeps its words and the people they found through a redraw of the same arrival; another arrival or login starts empty', () => {
+  r6brKept();
+});
+[
+  ['the box drawn empty again', "    return header(m, v) + findBox(typed)", "    return header(m, v) + findBox('')"],
+  ['the whole list drawn under the words', "      + (raw ? foundHtml(m, v, raw) : crewList(m, v)) + '</div>';", "      + crewList(m, v) + '</div>';"],
+  ['the words kept for every arrival', "typedFor.user === String(u.id) && typedFor.at === openingNow()", "typedFor.user === String(u.id)"],
+  ['the words kept for another login', "typedFor && u && typedFor.user === String(u.id) && typedFor.at", "typedFor && u && typedFor.at"],
+  ['the list drawn with the words forgets what it was drawn for', "      if (host.__peQ === undefined && typeof host.getAttribute === 'function') host.__peQ = host.getAttribute('data-pe-q');\n", ''],
+].forEach(([what, from, to]) => {
+  test('R6BR MUTANT must fail: ' + what, () => {
+    assert.equal(PE_JS.split(from).length - 1, 1, 'the mutation target is not in people.js exactly once: ' + from);
+    let red = false;
+    try { r6brKept(PE_JS.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green: it cannot fail');
+  });
+});
+
 test('MUTANT must fail: archived crew are current crew again', () => {
   const from = "  function gone(d) { return d.status === 'left' || d.status === 'archived'; }";
   assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
