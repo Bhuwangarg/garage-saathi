@@ -1383,9 +1383,12 @@ test('R11 opened with a list, Jobs draws exactly the rows listCards gives, under
   assert.deepEqual(drawn, want, 'the rows drawn are not the list the count counted: ' + JSON.stringify(drawn));
   assert(/data-jb-listname="waiting">Waiting for someone else \(2\)</.test(html), 'the list is not named as the count is');
   assert.strictEqual(l.win.Jobs.model(m).query, '', 'the search a person left was not cleared');
-  // A redraw of the same arrival does not clear what is typed afterwards.
+  /* A redraw of the same arrival does not clear what is typed afterwards. CHANGED ON PURPOSE (round 6 returned twice,
+   * the audit's correction about break h31): the redraw is drawn as the app draws one, from a NEW copy of the same
+   * params (Router.current() hands back a copy each time). Handed the same object again, this check passed on 239db24,
+   * which compared the params object, while the screen cleared the search on every redraw in the browser. */
   l.win.Jobs.setQuery('w');
-  assert.strictEqual(l.win.Jobs.model(m).query, 'w', 'the search was cleared again on a redraw');
+  assert.strictEqual(l.win.Jobs.model(listOpened(l, 'waiting')).query, 'w', 'the search was cleared again on a redraw');
 });
 
 test('R11 the Open list is the Open tab; parts waiting are the cards with a part asked for and not issued', () => {
