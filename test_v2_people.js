@@ -1636,6 +1636,9 @@ const R6R_AADHAAR = [
   ['a login that may not show it sees it whole', "    return !!(shownFull && shownFull.key === key && mayReveal(m) && u && shownFull.user === String(u.id)",
    "    return !!(shownFull && shownFull.key === key && u && shownFull.user === String(u.id)"],
   ['another screen keeps it whole', "    shownFull = null;                // another screen masks a number shown whole again (round 6 returned, point 2)\n", ''],
+  // Round 6 returned twice: the audit's break h16, the button's own lock (step 4 above holds it).
+  ['"Show full number" offered to every login that sees the documents (the audit\'s h16)',
+   "      if (def.key === 'aadhaar' && num && mayReveal(m)) {", "      if (def.key === 'aadhaar' && num) {"],
 ];
 for (const [what, from, to] of R6R_AADHAAR) {
   test('R6R MUTANT must fail: ' + what, () => {

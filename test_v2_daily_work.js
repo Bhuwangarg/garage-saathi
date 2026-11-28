@@ -1830,6 +1830,39 @@ test('R6c deleting a card puts its issued parts back through the ledger, and the
   assert.strictEqual(l.db.row('jobcards', 'j1')._deleted, true, 'the card was not deleted');
 });
 
+/* ROUND 6 RETURNED TWICE (evidence/round6-check/RETURN-ORDER-2.md, "My breaks"): two second locks behind controls that
+ * are not drawn, which no check held. A press can still reach one: a screen drawn before the change arrived, a double
+ * tap, a stale page. Each check presses the control as if it were drawn. */
+async function pressOn(c, who, act) {
+  const l = load({ db: { jobcards: [c] }, me: me(who), route: { id: 'jobcard', params: { id: c.id } } });
+  l.win.S.cache = cacheOf([c]);
+  l.win.Jobcard.mount();
+  const btn = el('button', { 'data-act': act });
+  btn.closest = (q) => (q === '[data-act]' ? btn : null);
+  await l.fire('click', { target: btn, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 20));
+  return l.db.row('jobcards', c.id);
+}
+test('H04 a press on "I have started" or "I am done" that reaches a closed card writes no time on it (the audit\'s break h04)', async () => {
+  for (const [status, act] of [['done', 'jobStart'], ['verified', 'jobStart'], ['done', 'jobDone'], ['verified', 'jobDone']]) {
+    const row = await pressOn(card({ status: status, closedAt: NOW - 3600000, closedBy: 'u-sup' }), 'u-m1', act);
+    assert(row.startAt == null && row.completeAt == null, 'a press on ' + act + ' wrote a time on a ' + status + ' card: '
+      + JSON.stringify({ startAt: row.startAt, completeAt: row.completeAt }));
+  }
+  // The same press on an open card does write: so this check can see a write.
+  const open = await pressOn(card(), 'u-m1', 'jobStart');
+  assert(typeof open.startAt === 'number', 'the press on an open card wrote nothing either: this check sees no write');
+});
+test('H23 a press on the delete sheet\'s Delete that reaches anyone but the owner deletes nothing (the audit\'s break h23)', async () => {
+  for (const who of ['u-sup', 'u-m1', 'u-store']) {
+    const row = await pressOn(card(), who, 'jobDeleteGo');
+    assert(row && !row._deleted, 'a ' + me(who).role + '\'s press deleted the card');
+  }
+  // The owner's press does delete: so this check can see a delete.
+  const own = await pressOn(card(), 'u-own', 'jobDeleteGo');
+  assert(own && own._deleted === true, 'the owner\'s press deleted nothing either: this check sees no delete');
+});
+
 const MUTANTS = [
   // Round 3, returned twice (RETURN-ORDER-2.md point 1, small things 1 and 2, break 02).
   ['sync.js', 'a push carries a photo\'s bytes in a joined list again', '      rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)', '', /^T[123]/],
@@ -1841,6 +1874,9 @@ const MUTANTS = [
   ['ui/photos.js', 'an unreadable picture is answered only when the 20 s run out (the audit\'s break 02)', "        img.onerror = function () { finish(''); };", '', /^T7/],
   ['jobcard.js', 'only the bill photo is listened for (audit D1)', 'var field = PHOTO_FIELD[t.getAttribute(\'name\')];', 'var field = t.getAttribute(\'name\') === \'bill\' ? \'billPhotos\' : null;', /^1a/],
   ['jobcard.js', 'a mechanic may add photos', "return role !== 'mechanic' && role !== 'store';", 'return true;', /^1b/],
+  // Round 6 returned twice: the audit's breaks h04 and h23, caught by nothing before.
+  ['jobcard.js', 'a press on a closed card writes its time (the audit\'s h04)', "    if (isClosed(c)) return null;                          // a closed card's times are not written (round 6, item 1)\n", '', /^H04/],
+  ['jobcard.js', 'the delete is not the owner\'s alone (the audit\'s h23)', "    if (String(me.role) !== 'owner') return;                       // the owner's alone; the server refuses anyone else\n", '', /^H23/],
   // CHANGED ON PURPOSE, round 3 returned a third time: photoTiles is told whose card and field the photos are (point 5).
   ['jobcard.js', 'the photo lists go to the grid as strings again', 'var items = photoTiles(list, v.offline, c, PHOTO_FIELD[name]);', 'var items = list || [];', /^1c/],
   ['jobcard.js', 'a greyed Close says nothing', "if (el.getAttribute('data-why') === 'photos') explainClose();", '', /^1d/],

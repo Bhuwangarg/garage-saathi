@@ -305,6 +305,25 @@ test('B10 a sign-out in one tab drops the DEVICE\'s mark: another tab of the dev
   assert.strictEqual(at, null, 'after a sign-out in another tab, this tab came back to ' + JSON.stringify(at) + ': the same person signing in again here would be on the screen from before the sign-out, with its trail behind it');
 });
 
+test('B11 round 6 returned twice: a count pressed again after Back is a NEW arrival, though it is made at the position the first one had; a tab pressed inside the list (in place) and Back to the list keep their arrival', async () => {
+  const p = started();
+  p.press('jobs', { list: 'standing' });               // the count, from Today
+  const first = p.H.arrival();
+  assert(first, 'the list has no arrival');
+  p.H.inPlace(); p.press('jobs', { list: 'standing', filter: 'done' });   // a tab pressed inside it: in place
+  assert.strictEqual(p.H.arrival(), first, 'a tab pressed inside the list made a new arrival: the count would be applied again over the person\'s tab');
+  p.press('jobcard', { id: 'j7' });                    // a card from the list
+  await p.back();
+  assert.strictEqual(p.route(), 'jobs');
+  assert.strictEqual(p.H.arrival(), first, 'Back to the list did not find its own arrival: it would be opened as the count again');
+  await p.back();
+  assert.strictEqual(p.route(), 'today');
+  const pos = p.here().pos;
+  p.press('jobs', { list: 'standing' });               // the same count, pressed again
+  assert.strictEqual(p.here().pos, pos + 1, 'the new step is not where the first list was: this check no longer tests the case');
+  assert.notStrictEqual(p.H.arrival(), first, 'the count pressed again after Back is the SAME arrival as the first (' + p.H.arrival() + '), so the list keeps the tab or search the person left there');
+});
+
 /* ===================================================================================================== MUTANTS */
 const MUTANTS = [
   ['Back that keeps a sheet pushes its entry back (round 5 as the audit found it)',
@@ -320,6 +339,8 @@ const MUTANTS = [
   ['Forward onto a closed sheet\'s entry stays there', '    if (ours(st) && st.sheet) { offSheet(); return; }', '', /^B8/],
   ['the person\'s Back keeps the touch', '    touched = false;\n    var V = overlay();', '    var V = overlay();', /^B6/],
   ['a sign-out keeps the device\'s mark (the audit\'s break 02)', '  function signedOut() {\n    dropMark();', '  function signedOut() {', /^B10/],
+  ['a place is named by its sign-in and position again (round 6 returned twice)', '      if (here.key) return String(here.key);\n', '', /^B11/],
+  ['a tab pressed in place makes a new place', '      var keep = inPlaceNext && !here.sheet ? here.key : null;', '      var keep = null;', /^B11/],
 ];
 
 let fails = 0;

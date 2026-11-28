@@ -14,13 +14,17 @@
  *   5. Point 3: the owner's "Repair cost, 30 days" is parts, labour and outside work on the cards of the 30 days, from
  *      the records, and not the running cost (diesel and all).
  *   6. Small point 1: "Find a person" says how many it found.
+ *   7 to 10. Sent back a second time (evidence/round6-check/RETURN-ORDER-2.md): the count pressed again after the
+ *      browser's own Back opens the count's list, whatever the person left there -- Jobs after a tab (7) and after a
+ *      search (8), Attention after a tab (9), Store after a search (10). Red on 0c43280, where the second press made a
+ *      new step at the position of the first, and the place was known by its position.
  *
  * ANOTHER DEVICE'S CHANGE is a record written through the test server's own push (S.push, its rules) as the owner, the
  * way another device's push arrives; this file asks for it with a small file in the run's folder, and waits until the
  * device under test has pulled it before it looks again. EVERY TOUCH ON THE DEVICE UNDER TEST IS REAL INPUT; the page
  * is only read. The server's database is read read-only.
  *
- * RED ON THE COMMIT ROUND 6 FIRST ENDED AT: git -C <worktree> archive 239db24 | tar -x -C <dir>, then from the worktree
+ * RED ON THE COMMIT ROUND 6 FIRST ENDED AT (1 to 6; for 7 to 10, the first return's 0c43280): git -C <worktree> archive 239db24 | tar -x -C <dir>, then from the worktree
  * V2R6R_ROOT=<dir> V2R6R_KEEPGOING=1 node test_v2_round6_return_browser.js. Knobs: V2R6R_PORT (8965 unless said: the
  * records' photo addresses carry the port; never 8766, never 8800-8919), V2R6R_ROOT, V2R6R_ONLY, V2R6R_KEEPGOING,
  * CHROME_BIN, PYTHON. No PIN is printed or kept (v2_browser_kit.js). Every heavy run goes through
@@ -210,6 +214,79 @@ check('3. point 1, Attention from "What needs you: See all": Safety pressed stay
   await elsewhere(t, newCard('j-r6r-3', 'Test fault: seat torn'), inCopy('jobcards', 'j-r6r-3'), '#app .att-tabs');
   const on = await t.eval('(function(){ var e = document.querySelector(\'#app .att-tabs [aria-selected="true"]\'); return e ? e.getAttribute("data-f") : null; })()');
   assert(on === 'safety', '[own] another device\'s change put Attention back on ' + JSON.stringify(on) + ' after Safety was pressed');
+});
+
+/* ---------- sent back a second time: Back, and the same count pressed again (7 to 10) ----------
+ * Each: the count pressed on Today, what its list is then (the tab, the search box, the rows); the person changes it
+ * (a tab, or a search typed); the BROWSER'S OWN Back (t.back: chrome.tabs.goBack, the Back button's own call) to
+ * Today; the same count pressed again: the list must be the count's again, as it was the first time. */
+async function backToToday(t) {
+  const said = await t.back();
+  await t.waitFor('window.Router && Router.current().id === "today"', 8000, 'Today after the browser\'s Back (it said ' + JSON.stringify(said) + ')');
+  await sleep(600);
+}
+const jobsView = (t) => t.eval('(function(){ var on = document.querySelector(\'#app .jb-tabs [aria-selected="true"]\'); var box = document.querySelector("#app input[data-jb-find]");'
+  + ' return { tab: on ? on.getAttribute("data-filter") : null, box: box ? box.value : null, rows: document.querySelectorAll("#app .jb-list [data-card]").length }; })()');
+
+check('7. sent back twice, Jobs: the count, Completed pressed, the browser\'s Back, the count again: the count\'s own list', async () => {
+  const t = await dev('sup');
+  await fromCount(t, 'Standing in the yard', 'jobs');
+  await settle(t, pf(function () { var l = document.querySelectorAll('#app .jb-list [data-card]'); return l.length ? l.length : null; }), 'the list the count opened');
+  const first = await jobsView(t);
+  await t.pressFor('#app [data-filter="done"]', '!!document.querySelector(\'#app [data-filter="done"][aria-selected="true"]\')', 'Completed');
+  await backToToday(t);
+  await fromCount(t, 'Standing in the yard', 'jobs');
+  const again = await settle(t, '(function(){ var on = document.querySelector(\'#app .jb-tabs [aria-selected="true"]\'); var box = document.querySelector("#app input[data-jb-find]");'
+    + ' return { tab: on ? on.getAttribute("data-filter") : null, box: box ? box.value : null, rows: document.querySelectorAll("#app .jb-list [data-card]").length }; })()', 'the list the count opened again');
+  assert(again.tab === first.tab && again.rows === first.rows,
+    '[sup] the count pressed again after Back opened ' + JSON.stringify(again) + '; the first time it opened ' + JSON.stringify(first) + ' (the tab the person left there came back)');
+});
+
+check('8. sent back twice, Jobs: the count, a search typed, the browser\'s Back, the count again: the count\'s own list, the box empty', async () => {
+  const t = await dev('sup');
+  await fromCount(t, 'Standing in the yard', 'jobs');
+  await settle(t, pf(function () { var l = document.querySelectorAll('#app .jb-list [data-card]'); return l.length ? l.length : null; }), 'the list the count opened');
+  const first = await jobsView(t);
+  await typeInto(t, '#app input[data-jb-find]', 'clutch');
+  const typed = await jobsView(t);
+  assert(typed.box === 'clutch' && typed.rows < first.rows, '[sup] the search did not narrow the list (' + JSON.stringify(typed) + '): nothing to measure');
+  await backToToday(t);
+  await fromCount(t, 'Standing in the yard', 'jobs');
+  const again = await settle(t, '(function(){ var on = document.querySelector(\'#app .jb-tabs [aria-selected="true"]\'); var box = document.querySelector("#app input[data-jb-find]");'
+    + ' return { tab: on ? on.getAttribute("data-filter") : null, box: box ? box.value : null, rows: document.querySelectorAll("#app .jb-list [data-card]").length }; })()', 'the list the count opened again');
+  assert(again.box === '' && again.tab === first.tab && again.rows === first.rows,
+    '[sup] the count pressed again after Back opened ' + JSON.stringify(again) + '; the first time ' + JSON.stringify(first) + ' (the search the person left there came back)');
+});
+
+check('9. sent back twice, Attention: the count, Safety pressed, the browser\'s Back, the count again: the count\'s own tab', async () => {
+  const t = await dev('own');
+  await fromCount(t, 'What needs you', 'attention');
+  const tabNow = () => t.eval('(function(){ var e = document.querySelector(\'#app .att-tabs [aria-selected="true"]\'); return e ? e.getAttribute("data-f") : null; })()');
+  const first = await settle(t, '(function(){ var e = document.querySelector(\'#app .att-tabs [aria-selected="true"]\'); return e ? e.getAttribute("data-f") : null; })()', 'Attention\'s tab');
+  assert(first !== 'safety', '[own] the count already opened Safety: nothing to measure');
+  await t.pressFor('#app [data-act="filter"][data-f="safety"]', '!!document.querySelector(\'#app [data-f="safety"][aria-selected="true"]\')', 'Safety');
+  await backToToday(t);
+  await fromCount(t, 'What needs you', 'attention');
+  await sleep(600);
+  const again = await tabNow();
+  assert(again === first, '[own] the count pressed again after Back opened Attention on ' + JSON.stringify(again) + '; the first time on ' + JSON.stringify(first));
+});
+
+check('10. sent back twice, Store: the count, a search typed, the browser\'s Back, the count again: the count\'s own list, named, the box empty', async () => {
+  const t = await dev('st');
+  const n = await fromCount(t, 'Order these soon', 'store');
+  const view = '(function(){ var h = document.querySelector("#app h3.st-listh"); var box = document.querySelector("#app input[data-field=stSearch]");'
+    + ' return { head: h ? h.textContent.trim() : null, box: box ? box.value : null, rows: document.querySelectorAll("#app a.st-row").length }; })()';
+  const first = await settle(t, view, 'the list the count opened');
+  assert(first.head === 'Order these soon (' + n + ')', '[st] the list is named ' + JSON.stringify(first.head) + ': nothing to measure');
+  await typeInto(t, '#app input[data-field="stSearch"]', 'Wiper');
+  const typed = await t.eval(view);
+  assert(typed.box === 'Wiper' && typed.rows < first.rows, '[st] the search did not narrow the list (' + JSON.stringify(typed) + '): nothing to measure');
+  await backToToday(t);
+  await fromCount(t, 'Order these soon', 'store');
+  const again = await settle(t, view, 'the list the count opened again');
+  assert(again.head === first.head && again.box === '' && again.rows === first.rows,
+    '[st] the count pressed again after Back opened ' + JSON.stringify(again) + '; the first time ' + JSON.stringify(first) + ' (the search the person left there came back)');
 });
 
 const AAD_WHOLE = R.aadhaar, AAD_MASKED = 'XXXX XXXX ' + R.aadhaar.replace(/\D/g, '').slice(-4);
