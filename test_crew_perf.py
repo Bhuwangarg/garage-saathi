@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Round 6b: the server's trace of every review (GET /crew/reviews, asked at /v2/data/crew/reviews), and the office's
-journey date (one setting, off). evidence/round6b-check/ORDER.md items 1 and 2; docs/v2/plan/round6b-office-reviews-*.md.
+"""Round 6b: the server's trace of every review (GET /crew/reviews, asked at /v2/data/crew/reviews), with the day of
+each review's journey for all four logins alike. evidence/round6b-check/ORDER.md item 1, ORDER-CORRECTION.md (item 2,
+corrected) and RETURN-ORDER.md point 1; docs/v2/plan/round6b-office-reviews-*.md.
 
     /usr/bin/python3 test_crew_perf.py
 
@@ -9,11 +10,16 @@ What is held, each in the style of test_office.py / test_thief.py:
      reviews through it (their only way to their own is /my/reviews, test_crew_reviews.py).
   B. The figures, by the one written rule: 90 days; a review counts against a driver (conductor) unless Claude's reading
      puts the fault elsewhere; at least 10 that count before a score; a talk below 60; a disagreement names nobody.
-  C. The same figures for the office and the owner; the office's rows carry no date, the owner's carry the day.
+  C. The same figures for the office and the owner, and the same day of the journey on every row: the day, never
+     the time.
   D. Nothing that is stripped for anybody today: no PNR, ticket, seat, fare, amount, boarding time or date of journey
      anywhere in any login's answer; a long number in the words is masked.
-  E. The setting on: the office's rows and pulled reviews carry the day of the journey, never the time.
-  F. The digest of what the office may read moves with the setting, and nobody else's does.
+  E. What the office pulls is what the live server sends it: every review and complaint the owner pulls, with the
+     journey's date and time exactly as the server holds them, and still no PNR, ticket, seat, fare or amount.
+CHANGED ON PURPOSE (round 6b returned, point 1; ORDER-CORRECTION.md): C held that the office's rows carry no date, and
+E and F held the server's setting that sent the office the day (OFFICE_JOURNEY_DATE). The setting is gone: the office's
+pulled records carry the journey's date and time as the live server sends them, which the old app's office screens
+are worked out from, and the answer gives the office the day as it gives the other three.
 Then each rule broken once, in memory, to see its check go red.
 No PIN is printed: the logins get random PINs in this process only, on a throw-away database.
 """
@@ -29,7 +35,6 @@ import urllib.request
 
 os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
 os.environ["ENABLE_DEMO_SEED"] = "1"
-os.environ.pop("OFFICE_JOURNEY_DATE", None)
 for _k in ("DATABASE_URL", "TURSO_URL", "TURSO_DATABASE_URL"):
     os.environ.pop(_k, None)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -189,7 +194,6 @@ def battery(say=True):
         if not cond:
             out.append(name)
 
-    os.environ.pop("OFFICE_JOURNEY_DATE", None)
     # A. roles, over HTTP, at the path the new app asks
     for role in ROLES:
         st, body, hdr = call("/v2/data/crew/reviews", token=TOKENS[role])
@@ -236,49 +240,37 @@ def battery(say=True):
     ck("C the office gets the same figures for the same people", off.get("crew") == own.get("crew"))
     ck("C …and the same fleet figures", off.get("fleet") == own.get("fleet") and (off.get("fleet") or {}).get("n30") == 15
        and (off.get("fleet") or {}).get("n7") == 5)
-    ck("C the office's rows carry no date, and the answer says so", off.get("dates") is False
-       and not any("date" in r for r in off.get("reviews", [])))
-    ck("C the owner's carry the day of the journey", own.get("dates") is True
-       and r0.get("date") == CT.day_key(CT.parse_local(ist(dep_at(2, 21) + 2 * H))))
+    o0 = {r["id"]: r for r in off.get("reviews", [])}.get("rv-a-0") or {}
+    ck("C the office's rows carry the day of the journey, the owner's day",
+       o0.get("date") == r0.get("date") == CT.day_key(CT.parse_local(ist(dep_at(2, 21) + 2 * H)))
+       and [(r["id"], r.get("date")) for r in off.get("reviews", [])]
+       == [(r["id"], r.get("date")) for r in own.get("reviews", [])])
+    ck("C …the day, never the time, on every row: every review here has a journey time the server can read",
+       all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r.get("date"))) for r in off.get("reviews", []))
+       and len(off.get("reviews", [])) == 12 + 9 + 3)
     # D. nothing stripped for anybody
     for role in sorted(PERF):
         st, body = answer(role)
         ck("D %s's answer holds no PNR, ticket, seat, fare, amount, boarding time or date of journey" % role,
            not (keys_in(body) & set(FORBIDDEN_KEYS)))
         ck("D …and a phone number in the words is masked", not re.search(r"9829012345", json.dumps(body)))
-    # E. the setting on
-    os.environ["OFFICE_JOURNEY_DATE"] = "day"
-    try:
-        st, on = answer("office")
-        ck("E the setting on: the office's rows carry the day, never the time", on.get("dates") is True and all(
-            re.fullmatch(r"\d{4}-\d{2}-\d{2}", r["date"]) for r in on.get("reviews", []) if "date" in r)
-           and any("date" in r for r in on.get("reviews", [])))
-        ck("E …and still nothing else", not (keys_in(on) & set(FORBIDDEN_KEYS)))
-        pulled = [r["data"] for r in S.pull(0, actor={"id": "u-office", "role": "office"}).get("records", [])
-                  if r["store"] in ("rbreviews", "rbcomplaints")]
-        ck("E the office's pulled reviews and complaints carry the day of the journey, never the time", pulled and all(
-            all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(p[f])) for f in ("boardAt", "doj") if f in p) for p in pulled)
-           and any("boardAt" in p for p in pulled))
-        dig_on = v2_perms.read_scope_digest("office")
-    finally:
-        os.environ.pop("OFFICE_JOURNEY_DATE", None)
-    pulled = [r["data"] for r in S.pull(0, actor={"id": "u-office", "role": "office"}).get("records", [])
-              if r["store"] in ("rbreviews", "rbcomplaints")]
-    ck("E the setting off: the office's pulled reviews and complaints carry no journey date at all",
-       pulled and not any(("boardAt" in p or "doj" in p) for p in pulled))
-    ownp = [r["data"] for r in S.pull(0, actor={"id": "u-owner", "role": "owner"}).get("records", [])
-            if r["store"] == "rbreviews" and r["id"] == "rv-a-0"]
-    ck("E the owner's pulled review is whole, as before", ownp and ownp[0].get("boardAt") and ownp[0].get("pnr"))
-    # F. the digest
-    ck("F the office's read digest moves with the setting", v2_perms.read_scope_digest("office") != dig_on)
-    os.environ["OFFICE_JOURNEY_DATE"] = "day"
-    others_on = {r: v2_perms.read_scope_digest(r) for r in ROLES if r != "office"}
-    os.environ.pop("OFFICE_JOURNEY_DATE", None)
-    ck("F …and nobody else's", others_on == {r: v2_perms.read_scope_digest(r) for r in ROLES if r != "office"})
+    # E. what the office pulls: what the live server sends it
+    def pulled_as(role, uid):
+        return {(r["store"], r["id"]): r["data"] for r in S.pull(0, actor={"id": uid, "role": role}).get("records", [])
+                if r["store"] in ("rbreviews", "rbcomplaints")}
+    offp, ownp = pulled_as("office", "u-office"), pulled_as("owner", "u-owner")
+    ck("E the office pulls every review and complaint the owner pulls", bool(offp) and set(offp) == set(ownp))
+    ck("E …with the journey's date and time exactly as the server holds them, as the live server sends them",
+       all(offp[k].get(f) == ownp[k].get(f) for k in offp for f in ("boardAt", "doj"))
+       and any(len(str(p.get("boardAt") or "")) > 10 for p in offp.values()))
+    ck("E …and still no PNR, ticket, seat, fare or amount",
+       not any(f in p for p in offp.values() for f in v2_perms.FIELD_REDACT["rbreviews"]))
+    whole = ownp.get(("rbreviews", "rv-a-0")) or {}
+    ck("E the owner's pulled review is whole, as before", bool(whole.get("boardAt") and whole.get("pnr")))
     return out
 
 
-print("The server's trace of every review, and the office's journey date")
+print("The server's trace of every review, and the day of each journey, for all four logins")
 battery(True)
 
 
@@ -296,17 +288,21 @@ def mutated(module, fn_name, old, new):
 BREAKS = [
     ("the role gate let a driver in", lambda: setattr(S, "CREW_PERF_ROLES", frozenset(ROLES)),
      lambda: setattr(S, "CREW_PERF_ROLES", v2_perms.REVIEWERS)),
-    ("the office was sent the date with the setting off", lambda: setattr(S, "PII_ROLES", S.PII_ROLES + ("office",)),
-     lambda: setattr(S, "PII_ROLES", tuple(r for r in S.PII_ROLES if r != "office"))),
     ("every review counted against everybody, Claude's reading ignored",
      lambda: setattr(S, "_rv_counts_for", lambda f, r: True), None),
     ("a score from fewer than ten reviews", lambda: setattr(S, "RV_MIN_SAMPLE", 0),
      lambda: setattr(S, "RV_MIN_SAMPLE", 10)),
     ("a disagreement given its crew", ("crew_perf_answer", 'cp["crew"] = [] if conflict else', 'cp["crew"] = [] if False else'), None),
-    ("the office's pulled review kept its journey date",
-     ("redact_for", "        if not day:\n            drop = drop + v2_perms.JOURNEY_DATE_FIELDS\n", ""), None),
-    ("the office's digest ignored the setting",
-     ("read_scope_digest", 'redact.append("journeyDate=" + ("day" if office_journey_day() else "off"))', "pass"), v2_perms),
+    # CHANGED ON PURPOSE (round 6b returned, point 1): the three breaks of the setting went with it; these break the day
+    # the office is now sent, in the answer and in what it pulls.
+    ("the office's rows lost the day of the journey",
+     ("crew_perf_answer", '        if at is not None:\n            cp["date"]',
+      '        if at is not None and role != "office":\n            cp["date"]'), None),
+    ("a row's day sent with its time",
+     ("crew_perf_answer", 'cp["date"] = crew_trace.day_key(at)', 'cp["date"] = str(rv.get("boardAt"))'), None),
+    ("the office's pulled review lost its journey date",
+     ("redact_for", '        drop = v2_perms.FIELD_REDACT[st]\n    elif st == "drivers"',
+      '        drop = v2_perms.FIELD_REDACT[st] + ("boardAt", "doj")\n    elif st == "drivers"'), None),
 ]
 for what, brk, undo in BREAKS:
     saved = {}

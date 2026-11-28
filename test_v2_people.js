@@ -1741,19 +1741,20 @@ test('MUTANT must fail: people.css sizing the desk panel with a px literal', () 
  * ===================================================================================================== */
 
 /* The server's answer for d-ravi (sync_server.crew_perf_answer's shape): 12 reviews in 90 days, 11 that count, average
- * 2.0, score 25. `dates` false is the office's (the setting off), true the owner's. */
+ * 2.0, score 25. CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): every login is sent
+ * the day, the office as the owner, so there is no `dates: false` answer and no `dates` field. */
 function rvAnswer(o) {
   o = o || {};
-  const n = o.n == null ? 12 : o.n, dates = o.dates !== false, reviews = [], ids = [];
+  const n = o.n == null ? 12 : o.n, reviews = [], ids = [];
   for (let i = 0; i < n; i++) {
     const id = 'rv-p-' + i;
     ids.push(id);
     reviews.push(Object.assign({ id: id, stars: i % 2 ? 1 : 3, comment: i === 0 ? LONG_WORDS : 'Test review number ' + i,
       tags: [], source: 'Jaipur', dest: 'Indore', regNo: 'RJ09PA6126', busId: 'b1', confidence: 'high',
-      crew: [{ crewId: 'd-ravi', role: 'driver', vias: ['gate', 'duty'] }] }, dates ? { date: '2026-11-' + String(20 - (i % 15)).padStart(2, '0') } : {}));
+      crew: [{ crewId: 'd-ravi', role: 'driver', vias: ['gate', 'duty'] }], date: '2026-11-' + String(20 - (i % 15)).padStart(2, '0') }));
   }
   const counted = o.counted == null ? 11 : o.counted;
-  return { state: 'ready', at: Date.now(), body: { asOf: Date.now(), days: 90, dates: dates, rule: { minReviews: 10, below: 60 },
+  return { state: 'ready', at: Date.now(), body: { asOf: Date.now(), days: 90, rule: { minReviews: 10, below: 60 },
     fleet: { n7: 3, n30: 9, avg30: 2.4, low30: 5 }, reviews: reviews,
     crew: { 'd-ravi': { n7: 3, n30: 9, n90: n, low30: 5, counted: counted, avg: 2, score: counted >= 10 ? 25 : null,
                         needsTalk: counted >= 10, ids: ids } } } };
@@ -1772,7 +1773,7 @@ function r6bP(name, fn) { R6B_P.push({ name: name, fn: fn }); test(name, () => f
 
 r6bP('R6B Their reviews: the server\'s reviews of this person, the words in full, the bus and how each was traced', (src) => {
   const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
-  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ dates: false }) }));
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer() }));
   const card = theirReviews(html);
   assert(card, 'no Their reviews card');
   assert(!/Reviews are traced on the server/.test(html), 'the fixed line is still there');
@@ -1780,13 +1781,19 @@ r6bP('R6B Their reviews: the server\'s reviews of this person, the words in full
   assert.equal((card.match(/class="v2row pe-rv"/g) || []).length, 12, 'not one row per review');
   assert(card.indexOf(LONG_WORDS) >= 0, 'the passenger\'s words are not there in full');
   assert(/Bus RJ09PA6126 · Gate check, Duty board/.test(card), 'a row does not name the bus and how it was traced');
-  assert(/Dates are not shown to this login\./.test(card), 'the office is not told once that dates are not shown');
-  assert(!/\d{2}\/\d{2}\/\d{4}|—/.test(card), 'a row of a login with no dates carries a date or a dash');
+  /* CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md). This held that the office is told once
+   * that dates are not shown, and that its rows carry no day. The office is sent the day as the owner is: every row of
+   * the office's carries it, the same as the owner's, and nothing says otherwise. */
+  assert(!/Dates are not shown/.test(card), 'the office is told it is not shown dates');
+  assert.equal((card.match(/Bus RJ09PA6126 · Gate check, Duty board · \d{2}\/11\/2026</g) || []).length, 12,
+               'a row of the office\'s does not carry the journey day');
   assert(/data-act="peRvAll" data-person="d-ravi"/.test(card), 'no "See them in Reviews"');
   const own = load({ role: 'owner', cache: fullCache(), src: src });
   const oh = theirReviews(own.People.render(mdl(own, { params: { id: 'd-ravi' }, crewRv: rvAnswer() })));
+  const subs = (h) => (h.match(/<span class="sub">[^<]*<\/span>/g) || []);
   assert(/Bus RJ09PA6126 · Gate check, Duty board · \d{2}\/11\/2026/.test(oh) && !/Dates are not shown/.test(oh),
          'the owner\'s rows do not carry the journey day');
+  assert.deepEqual(subs(card), subs(oh), 'the office\'s rows are not the owner\'s');
 });
 
 r6bP('R6B Their reviews draws the newest twenty and says the rest are in Reviews; nobody\'s reviews say so', (src) => {
@@ -1903,10 +1910,12 @@ const R6B_P_MUTANTS = [
   ['Their reviews drawn from nothing again', "    var p = rv && rv.body && C ? C.personOf(rv.body, d.id) : null;\n    if (!p) {\n      if (rv && rv.state === 'offline') return card(say('peReviews')",
    "    var p = null;\n    if (!p) {\n      if (rv && rv.state === 'offline') return card(say('peReviews')", 'R6B Their reviews: the server'],
   ['the passenger\'s words left out', "      + '<span class=\"t\">' + esc(words) + '</span>'", "      + '<span class=\"t\">' + esc(words.slice(0, 40)) + '</span>'", 'R6B Their reviews: the server'],
-  ['a login with no dates gets a dash', "                 dates && r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \\u00b7 ');",
-   "                 dates && r.date ? dayWords(r.date) : '\\u2014'].filter(Boolean).join(' \\u00b7 ');", 'R6B Their reviews: the server'],
-  ['no cap on the rows', '    for (i = 0; i < p.reviews.length && i < RV_CAP; i++) body += rvRow(p.reviews[i], d.id, dates);',
-   '    for (i = 0; i < p.reviews.length; i++) body += rvRow(p.reviews[i], d.id, dates);', 'R6B Their reviews draws the newest twenty'],
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the dash break went with the office's
+  // dateless rows; this takes the day off every row. The cap's break is the same, on the line as it is now.
+  ['a row loses the day of its journey', "                 r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \\u00b7 ');",
+   "                 ''].filter(Boolean).join(' \\u00b7 ');", 'R6B Their reviews: the server'],
+  ['no cap on the rows', '    for (i = 0; i < p.reviews.length && i < RV_CAP; i++) body += rvRow(p.reviews[i], d.id);',
+   '    for (i = 0; i < p.reviews.length; i++) body += rvRow(p.reviews[i], d.id);', 'R6B Their reviews draws the newest twenty'],
   ['no connection drawn as on its way', "      if (rv && rv.state === 'offline') return card(say('peReviews'), '<p class=\"pe-hidden\">' + esc(say('peNeedsNet')) + '</p>');",
    '', 'R6B Their reviews, not on the device'],
   ['the reviews part read from nothing', '    parts.push(rvPart(m, d));', "    parts.push({ mark: 'star', label: say('pePartRv'), value: null, reason: say('peRvAsking') });",

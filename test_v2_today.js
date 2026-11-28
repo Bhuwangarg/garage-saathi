@@ -1557,10 +1557,11 @@ test('R6R MUTANT must fail: Cost.subtotal counts a part it was not asked for', (
  * ===================================================================================================== */
 
 /* The server's answer (sync_server.crew_perf_answer's shape): Mohan (d1) and Kiran (d2) marked, both at 25 -- Kiran
- * has more 1 or 2 star reviews in 30 days, so Kiran first -- and Free (d3) not marked. */
+ * has more 1 or 2 star reviews in 30 days, so Kiran first -- and Free (d3) not marked. CHANGED ON PURPOSE, round 6b
+ * returned (point 1): the server's shape has no `dates` flag now. */
 function crewAns(o) {
   o = o || {};
-  return { state: 'ready', at: NOW - 60000, body: { asOf: NOW, days: 90, dates: false, rule: { minReviews: 10, below: 60 },
+  return { state: 'ready', at: NOW - 60000, body: { asOf: NOW, days: 90, rule: { minReviews: 10, below: 60 },
     fleet: { n7: 4, n30: 17, avg30: 3.41, low30: 6 }, reviews: [],
     crew: Object.assign({
       d1: { n7: 2, n30: 8, n90: 12, low30: 5, counted: 11, avg: 2, score: 25, needsTalk: true, ids: [] },

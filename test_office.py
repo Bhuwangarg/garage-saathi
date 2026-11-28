@@ -140,14 +140,25 @@ check("  the passenger lookup store does NOT", not _off.get("itslookup"))
 _rv = next((r["data"] for r in S.pull(0, actor=OFFICE).get("records", []) if r["id"] == "rv-9"), None)
 check("  the office receives the review itself", bool(_rv))
 if _rv:
+    # `boardAt` is NOT in this list any more, and that is the point of the fix.
+    # Every office figure -- "last N days", the scorecard, the trace -- is
+    # computed from boarding time, so stripping it made all of them read zero.
+    # A date is not a booking credential; the PNR, seat, fare and ticket id are,
+    # and those still go. See DECISIONS.md section 18.
+    #
+    # CHANGED ON PURPOSE, and back (round 6b returned, point 1; the audit's
+    # ORDER-CORRECTION.md). Round 6b changed this check to hold that the journey's
+    # date GOES from the office, behind a server setting, on an order that said
+    # the live server strips it. It does not: the live server has sent the office
+    # `boardAt` since 4 and 5 Nov, and the old app's office home and Reviews are
+    # worked out from it -- on round 6b's server they read "-- /5" and "Last 7
+    # days 0", every row "--". So this holds what is live again, word for word as
+    # round 6 had it. Whether the office should be sent the date at all is the
+    # owner's question (DECISIONS.md section 18), not this check's.
     for _f in ("pnr", "tin", "seats", "fare", "amount"):
         check("    %s is stripped from it" % _f, not _rv.get(_f))
-    # CHANGED ON PURPOSE, round 6b (item 2; DECISIONS.md section 18). This held that the boarding time SURVIVES for the
-    # office, an edit on this branch that widened what a live login receives without the owner's decision (production
-    # strips it). The office's figures no longer need the date on its device: the server counts by date and sends
-    # them (/crew/reviews). The date is one setting on the server, OFFICE_JOURNEY_DATE, off: so it goes, and so does
-    # the date of journey; with the setting on, the office gets the day (test_readscope.py, test_crew_perf.py).
-    check("    and the journey's date goes too, the server's setting off", "boardAt" not in _rv and "doj" not in _rv)
+    check("    but the BOARDING TIME survives, or every office figure reads zero",
+          bool(_rv.get("boardAt")))
     check("    but the stars survive", _rv.get("stars") == 1)
     check("    and what the passenger wrote", "rashly" in (_rv.get("comment") or ""))
     check("    and it is marked partial", _rv.get("_redacted") is True)

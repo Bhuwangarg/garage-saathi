@@ -594,24 +594,26 @@ check("…while another driver does not",
       not [x for x in S.pull(0, actor=DRV)["records"]
            if x["store"] == "gatechecks" and x["id"] == "gc-live"])
 
-print("\nThe office gets a review's journey date only as the server's one setting says")
-# CHANGED ON PURPOSE, round 6b (item 2; DECISIONS.md section 18). These two held that the office RECEIVES the boarding
-# time and the date of journey: an edit on this branch that widened what a live login receives without the owner's
-# decision (production strips both from the office, and has since the login existed). The office's figures no longer
-# need the date on its device: the server counts by date and sends them (/crew/reviews, test_crew_perf.py). The date
-# itself is one setting on the server, OFFICE_JOURNEY_DATE, off; on, it is the day, never the time.
+print("\nThe office keeps the one field its screen is computed from")
+# `rvBoard()` in app.js is `parseLocal(r.boardAt || r.doj)`, and every "last N
+# days" filter, every crew scorecard and the review trace are computed from it.
+# Stripping both left the office — the only login whose entire purpose is this
+# screen — reading "Last 7 days 0, — average" with every review dated "—".
+#
+# CHANGED ON PURPOSE, and back (round 6b returned, point 1; the audit's
+# ORDER-CORRECTION.md). Round 6b changed these to hold that the office does NOT
+# receive the boarding time or the date of journey unless a server setting sends
+# the day, on an order that said the live server strips them. It does not, and
+# the old app's office screens went blank on round 6b's server with the setting
+# off and on. So they hold what is live again, as round 6 had them; the setting
+# is gone. Whether the office should be sent the date at all is the owner's
+# question (DECISIONS.md section 18).
 _rv = rec("rbreviews", "rv-1", pnr="PNR123", tin="T1", seats=["1A"], fare=900,
           amount=900, boardAt="2026-11-01 21:30", doj="2026-11-01",
           rating=1, comment="late", source="Jaipur", dest="Delhi")
-os.environ.pop("OFFICE_JOURNEY_DATE", None)
 _off = (S.redact_for(OFF, _rv) or {}).get("data") or {}
-check("the office does not receive the boarding time, the setting off", "boardAt" not in _off)
-check("…nor the date of journey", "doj" not in _off)
-os.environ["OFFICE_JOURNEY_DATE"] = "day"
-_on = (S.redact_for(OFF, _rv) or {}).get("data") or {}
-os.environ.pop("OFFICE_JOURNEY_DATE", None)
-check("the setting on: the day of the boarding, never the time", _on.get("boardAt") == "2026-11-01")
-check("…and the date of journey, the day", _on.get("doj") == "2026-11-01")
+check("the office receives the boarding time", _off.get("boardAt") == "2026-11-01 21:30")
+check("…and the date of journey", _off.get("doj") == "2026-11-01")
 check("…and the rating and the words, which is the screen", _off.get("rating") == 1)
 for _f in ("pnr", "tin", "seats", "fare", "amount"):
     check("but not the %-6s — the PNR is the booking credential, not the date" % _f,

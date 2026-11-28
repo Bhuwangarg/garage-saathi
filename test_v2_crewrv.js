@@ -38,7 +38,7 @@ const tick = async (n) => { for (let i = 0; i < (n || 5); i++) await new Promise
  * DB, localStorage, sessionStorage and indexedDB are there only to say if they are. */
 function holder(o) {
   o = o || {};
-  const asked = [], mounts = [], touched = [], online = [];
+  const asked = [], mounts = [], redraws = [], touched = [], online = [];
   const clock = { now: o.now || 1800000000000 };
   const deny = (what) => new Proxy({}, { get: (t, k) => { touched.push(what + '.' + String(k)); return () => null; } });
   const sb = {
@@ -49,15 +49,17 @@ function holder(o) {
     Sync: { crewReviews: function () { asked.push(clock.now); return Promise.resolve(o.answer ? o.answer(asked.length) : { ok: true, body: { crew: {}, reviews: [] } }); } },
     Router: { current: function () { return { id: 'today', params: { a: 1 } }; } },
     Shell: { mount: function (id, p) { mounts.push([id, p]); } },
+    Boot: { redraw: function () { redraws.push(clock.now); } },
     addEventListener: function (type, fn) { if (type === 'online') online.push(fn); },
     DB: deny('DB'), localStorage: deny('localStorage'), sessionStorage: deny('sessionStorage'), indexedDB: deny('indexedDB')
   };
   sb.window = sb;
   vm.createContext(sb);
   vm.runInContext(o.src || CREWRV_JS, sb, { filename: 'crewrv.js' });
-  return { C: sb.CrewRv, sb, asked, mounts, touched, online, clock };
+  return { C: sb.CrewRv, sb, asked, mounts, redraws, touched, online, clock };
 }
-const BODY = (tag) => ({ asOf: 1, dates: false, fleet: {}, tag: tag,
+// CHANGED ON PURPOSE, round 6b returned (point 1): the server's shape, which has no `dates` flag now.
+const BODY = (tag) => ({ asOf: 1, fleet: {}, tag: tag,
   reviews: [{ id: 'rv-a', stars: 1 }, { id: 'rv-b', stars: 2 }, { id: 'rv-c', stars: 5 }],
   crew: { 'c-1': { n7: 1, n30: 2, n90: 2, low30: 2, counted: 2, avg: 1.5, score: null, needsTalk: false, ids: ['rv-b', 'rv-a'] } } });
 
@@ -75,7 +77,12 @@ rule('one question at a time: a second ask while the first is out is the same qu
   const body = await p1;
   assert.equal(body.tag, 'x');
   assert.equal(h.C.state().state, 'ready');
-  assert.deepEqual(h.mounts, [['today', { a: 1 }]], 'the screen on the page was not drawn again with its params');
+  /* CHANGED ON PURPOSE (round 6b returned, point 2: the audit measured the answer arriving while somebody typed: People's
+   * "Find a person" emptied, the cursor out of Reviews' search). This held that the answer mounts the screen itself,
+   * at once, with its params. It asks THE FRAME to draw it again instead (Boot.redraw: the background redraw every
+   * sync tick goes through, which keeps the params and waits while a field has the cursor), and mounts nothing. */
+  assert.equal(h.redraws.length, 1, 'the answer did not ask the frame to draw the screen again: ' + h.redraws.length);
+  assert.deepEqual(h.mounts, [], 'the answer mounted the screen itself, under whoever is typing');
 });
 
 rule('at most once a minute: a fresh answer is not asked again; a minute old, it is', async (src) => {

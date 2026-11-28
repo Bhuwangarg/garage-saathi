@@ -11,18 +11,22 @@
  *
  *    1. Office, a device never used before: Today's "Needs a talk" lists the people the server's answer marks, by name,
  *       lowest figure first, each with its figure and how many reviews it stands on; the four tiles are the answer's.
- *    2. Office: the person's page (pressed from that row): "Their reviews" with the passenger's words in full, the bus
- *       and how each was traced, no dates and one line saying so; the score's reviews part from the same answer; the
- *       face from the record; the conversation log's note in full.
- *    3. Office: each row of Reviews names the bus, the crew and the first words; every review is reached by scrolling
- *       the list with the mouse wheel; the search finds by bus, by name and by a word.
+ *    2. Office: the person's page (pressed from that row): "Their reviews" with the passenger's words in full, the bus,
+ *       how each was traced and the day of the journey; the score's reviews part from the same answer; the face from
+ *       the record; the conversation log's note in full.
+ *    3. Office: each row of Reviews names the day, the bus, the crew and the first words; every review is reached by
+ *       scrolling the list with the mouse wheel; the search finds by bus, by name and by a word.
  *    4. Office: "See them in Reviews" from the person's page: the same count as Today and the person's page.
  *    5. Office: an opened review names the bus by its number; "Write what was said" asks which of the two people,
  *       saves, shows under the review and on the person's page at once, and both after a reload.
- *    6. Office: the device holds no PNR, ticket number, seat, fare, amount or journey date, and keeps no copy of the
- *       server's crew answer (IndexedDB, Local and Session Storage, the service worker's cache).
+ *    6. Office: the device holds no PNR, ticket number, seat, fare or amount; the journey's date and time exactly as the
+ *       server holds them, as the live server sends them; and no copy of the server's crew answer (IndexedDB, Local and
+ *       Session Storage, the service worker's cache).
  *    7. Owner, a device never used before: the same figures for the same person, on the person's page and in Reviews,
- *       with the journey days the owner is sent.
+ *       and the same journey days as the office.
+ *   CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md) for 1, 2, 3, 6 and 7: they held
+ *   round 6b's office with no journey date (a server setting, off). The office is sent what the live server sends it,
+ *   and the answer gives it the day as it gives the other three.
  *    8. Crew manager, a device never used before: the same figures again.
  *    9. Owner: "Look up in ITS" on two reviews traced to nobody: the one ITS knows names the crew member, on the review
  *       and on its row; the one it does not says "ITS had nothing for this booking." (ITS faked at the server's edge.)
@@ -377,7 +381,9 @@ check('1. office, a device never used before: Today lists who needs a talk, by n
   const card = await talkRows(t);
   const ans = await t.eval(ANSWER);
   assert(ans && ans.crew, '[off] the server gave the office no crew answer: ' + JSON.stringify(ans).slice(0, 200));
-  assert(ans.dates === false, '[off] the office was sent journey dates with the setting off');
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the office is sent the day of every journey.
+  assert(ans.reviews.length > 0 && ans.reviews.every((r) => /^\d{4}-\d{2}-\d{2}$/.test(String(r.date))),
+    '[off] a review in the office\'s answer has no day of its journey: ' + JSON.stringify(ans.reviews.find((r) => !/^\d{4}-\d{2}-\d{2}$/.test(String(r.date)))));
   const marked = Object.keys(ans.crew).filter((k) => ans.crew[k].needsTalk === true)
     .sort((a, b) => ans.crew[a].score - ans.crew[b].score || ans.crew[b].low30 - ans.crew[a].low30 || (a < b ? -1 : 1));
   assert(marked.length === 2 && marked.indexOf(D1) >= 0 && marked.indexOf(C1) >= 0,
@@ -421,11 +427,12 @@ check('2. office: the person\'s page shows their reviews with the passenger\'s w
   assert(p.face && p.face.loaded && p.face.data && p.face.ref === 'no-referrer', '[off] the header has no face: ' + JSON.stringify(p.face));
   assert(p.their.label === WANT.d1.n90 + ' reviews in the last 90 days', '[off] Their reviews says "' + p.their.label + '"');
   assert(p.their.rows.length === WANT.d1.n90, '[off] Their reviews lists ' + p.their.rows.length + ' rows for ' + WANT.d1.n90 + ' reviews');
-  assert(/Dates are not shown to this login\./.test(p.their.text), '[off] no line says dates are not shown to this login');
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): every row carries its day, and nothing says otherwise.
+  assert(!/Dates are not shown/.test(p.their.text), '[off] the office is told it is not shown dates');
   for (const r of p.their.rows) {
     assert(r.sub.indexOf('Bus ' + REG5) === 0, '[off] a review row does not name the bus by its number: "' + r.sub + '"');
     assert(/Gate check/.test(r.sub) && /Duty board/.test(r.sub), '[off] a review row does not say how it was traced: "' + r.sub + '"');
-    assert(!new RegExp('\\b(' + MON.join('|') + ')\\b|\\d{2}/\\d{2}/\\d{4}|—').test(r.sub), '[off] a row carries a date or a dash where one would be: "' + r.sub + '"');
+    assert(/ · \d{2}\/\d{2}\/\d{4}$/.test(r.sub), '[off] a review row does not carry the day of its journey: "' + r.sub + '"');
   }
   const long = 'Test: the driver was on the phone while driving';
   const seen = await t.eval(pf(phraseSeen, '#app .pe-detail', long));
@@ -452,8 +459,10 @@ check('3. office: each row of Reviews names the bus, the crew and the first word
     '[off] a review of bus 0105 does not name the bus, the crew and its first words: ' + JSON.stringify(d1row));
   const none = v.rows.find((r) => /Test: comfortable trip/.test(r.t));
   assert(none && /Nobody traced yet/.test(none.t), '[off] an untraced review does not say so: ' + JSON.stringify(none));
-  assert(!v.rows.some((r) => /—/.test(r.t)), '[off] a row leaves a dash where a date would be');
-  assert(v.notes.filter((n) => n.indexOf('Dates are not shown to this login.') >= 0).length === 1, '[off] the list does not say once that dates are not shown: ' + JSON.stringify(v.notes));
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): every row carries the day of its journey (the fixture dates every review), and nothing says otherwise.
+  const dayRe = new RegExp(' · \\d{1,2} (' + MON.join('|') + ') · ');
+  assert(v.rows.length > 0 && v.rows.every((r) => dayRe.test(r.t)), '[off] a row of Reviews has no day: ' + JSON.stringify(v.rows.find((r) => !dayRe.test(r.t))));
+  assert(!v.notes.some((n) => /Dates are not shown/.test(n)), '[off] the list says dates are not shown: ' + JSON.stringify(v.notes));
   // Every review, by the wheel. Each turn moves less than the list shows, so no row can be skipped over.
   const seen = new Set();
   let still = 0, turns = 0;
@@ -540,7 +549,7 @@ check('5. office: an opened review names the bus by its number; "Write what was 
   assert(o2.notes.indexOf(NOTE_WORDS) >= 0, '[off] after a reload the note is not under the review: ' + JSON.stringify(o2.notes));
 });
 
-check('6. office: the device holds no PNR, ticket, seat, fare, amount or journey date, and keeps no copy of the crew answer', async () => {
+check('6. office: the device holds no PNR, ticket, seat, fare or amount, the journey\'s date as the server holds it, and no copy of the crew answer', async () => {
   const t = await dev('off');
   const held = await t.eval(`(async function () {
     var db = await new Promise(function (ok, no) { var r = indexedDB.open('garage-saathi-v2'); r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; });
@@ -549,7 +558,8 @@ check('6. office: the device holds no PNR, ticket, seat, fare, amount or journey
     var out = { stores: names, fields: {}, answerLike: [], rv: 0 };
     var rv = await read('rbreviews');
     out.rv = rv.length;
-    ['pnr', 'tin', 'seats', 'fare', 'amount', 'boardAt', 'doj'].forEach(function (f) { out.fields[f] = rv.filter(function (r) { var d = r && r.data ? r.data : r; return d && d[f] !== undefined; }).length; });
+    ['pnr', 'tin', 'seats', 'fare', 'amount'].forEach(function (f) { out.fields[f] = rv.filter(function (r) { var d = r && r.data ? r.data : r; return d && d[f] !== undefined; }).length; });
+    out.dates = {}; rv.forEach(function (r) { var d = r && r.data ? r.data : r; if (d && d.id) out.dates[d.id] = [d.boardAt === undefined ? null : d.boardAt, d.doj === undefined ? null : d.doj]; });
     for (var i = 0; i < names.length; i++) {
       var rows = await read(names[i]);
       if (rows.some(function (r) { var s = JSON.stringify(r); return /"needsTalk"|"confidence":"(high|medium|none|conflict)"|"vias"/.test(s); })) out.answerLike.push(names[i]);
@@ -567,6 +577,11 @@ check('6. office: the device holds no PNR, ticket, seat, fare, amount or journey
   })()`);
   assert(held.db.rv > 0, '[off] the office holds no reviews at all, so this check would prove nothing');
   for (const f of Object.keys(held.db.fields)) assert(held.db.fields[f] === 0, '[off] ' + held.db.fields[f] + ' of ' + held.db.rv + ' reviews on the office\'s device carry ' + f);
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the journey's date and time, exactly as the server holds them.
+  const srvRv = K.srvRows('rbreviews').filter((r) => !r._deleted);
+  const differ = srvRv.filter((r) => JSON.stringify(held.db.dates[r.id]) !== JSON.stringify([r.boardAt === undefined ? null : r.boardAt, r.doj === undefined ? null : r.doj]));
+  assert(srvRv.length === held.db.rv && !differ.length && srvRv.some((r) => String(r.boardAt || '').length > 10),
+    '[off] the office\'s device does not hold the journey dates the server holds: ' + differ.length + ' of ' + srvRv.length + ' differ, the first ' + JSON.stringify(differ[0] && { id: differ[0].id, server: [differ[0].boardAt, differ[0].doj], device: held.db.dates[differ[0].id] }));
   assert(!held.db.answerLike.length, '[off] the crew answer is kept on the device in ' + JSON.stringify(held.db.answerLike));
   assert(!held.ls.length && !held.ss.length, '[off] the crew answer is kept in storage: ' + JSON.stringify(held.ls.concat(held.ss)));
   assert(!held.cached.length, '[off] the service worker cached the crew answer: ' + JSON.stringify(held.cached));
@@ -575,7 +590,9 @@ check('6. office: the device holds no PNR, ticket, seat, fare, amount or journey
 check('7. owner, a device never used before: the same figures for the same person, with the journey days', async () => {
   const t = await dev('own');
   const ans = await t.eval(ANSWER);
-  assert(ans && ans.dates === true, '[own] the owner was not sent the journey days: ' + JSON.stringify(ans && ans.dates));
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the owner's days are the office's.
+  const days = (a) => JSON.stringify((a.reviews || []).map((r) => [r.id, r.date || null]));
+  assert(ans && ans.reviews && days(ans) === days(TALK.ans), '[own] the owner\'s journey days are not the office\'s');
   for (const k of ['n7', 'n30', 'n90', 'low30', 'counted', 'avg', 'score', 'needsTalk']) {
     assert(JSON.stringify(ans.crew[D1][k]) === JSON.stringify(TALK.ans.crew[D1][k]), '[own] the owner\'s ' + k + ' for the driver is ' + ans.crew[D1][k] + ', the office\'s ' + TALK.ans.crew[D1][k]);
   }

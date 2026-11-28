@@ -219,10 +219,11 @@ test('no label on this screen names a PNR, a ticket id, a seat, a fare or a boar
 
 test('and no journey field is read off any record except the boarding time §18 is about', () => {
   /* The server strips five of §3.2's seven journey fields from the office; `boardAt`
-   * and `doj` too unless the owner turns the journey day on (round 6b, item 2). So
-   * the screen reading them is the only thing standing between a login and a
-   * passenger's travel record: it reads `boardAt`, which is what §18 is a decision
-   * about, and nothing else. A complaint's date is the CASE's `createdAt`.
+   * and `doj` it sends whole, as the live server does (round 6b returned, point 1:
+   * round 6b took them off behind a setting, and the old app's office screens went
+   * blank). So the screen reading them is the only thing standing between a login
+   * and a passenger's travel record: it reads `boardAt`, which is what §18 is a
+   * decision about, and nothing else. A complaint's date is the CASE's `createdAt`.
    *
    * CHANGED ON PURPOSE, round 6b (item 7): "Look up in ITS" sends a booking's
    * reference to our own server, which asks ITS. So `.pnr` is read in exactly one
@@ -561,12 +562,11 @@ function S(role, o) {
 
 /* THE SERVER'S ANSWER for the fixture (round 6b; sync_server.crew_perf_answer's shape, docs/v2/plan/
  * round6b-office-reviews-ui.md): rv-1 traced to Brijesh (redBus name) and Anil (duty board), rv-2 to Brijesh alone,
- * rv-3 to nobody, rv-4 the sources disagree. `dates` false is the office's (no journey day sent). */
-function answerFor(o) {
-  o = o || {};
-  const dates = o.dates !== false;
+ * rv-3 to nobody, rv-4 the sources disagree. CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): every
+ * login is sent the day, the office as the other three, so there is no `dates: false` answer and no `dates` field. */
+function answerFor() {
   const copy = (id, stars, extra) => Object.assign({ id: id, stars: stars, comment: 'Driver drove rashly and we left late',
-    tags: ['staff'], source: 'Jaipur', dest: 'Indore' }, dates ? { date: '2026-11-02' } : {}, extra);
+    tags: ['staff'], source: 'Jaipur', dest: 'Indore', date: '2026-11-02' }, extra);
   const reviews = [
     copy('rv-1', 1, { regNo: REG, busId: 'b-1', confidence: 'high',
       crew: [{ crewId: 'd-brij', role: 'driver', vias: ['redpro'] }, { crewId: 'd-anil', role: 'conductor', vias: ['duty'] }] }),
@@ -574,7 +574,7 @@ function answerFor(o) {
     copy('rv-3', 2, { regNo: '', busId: null, confidence: 'none', crew: [] }),
     copy('rv-4', 5, { regNo: '', busId: null, confidence: 'conflict', crew: [] })
   ];
-  return { state: 'ready', at: T, body: { asOf: T, days: 90, dates: dates, rule: { minReviews: 10, below: 60 },
+  return { state: 'ready', at: T, body: { asOf: T, days: 90, rule: { minReviews: 10, below: 60 },
     fleet: { n7: 0, n30: 4, avg30: 2.5, low30: 3 }, reviews: reviews,
     crew: { 'd-brij': { n7: 0, n30: 2, n90: 2, low30: 2, counted: 2, avg: 1.5, score: null, needsTalk: false, ids: ['rv-1', 'rv-2'] },
             'd-anil': { n7: 0, n30: 1, n90: 1, low30: 1, counted: 1, avg: 1, score: null, needsTalk: false, ids: ['rv-1'] } } } };
@@ -739,20 +739,21 @@ test('changing tab closes the desk panel: the open review is not on the complain
  * 4. DECISIONS.md §18 — A MISSING DATE IS A SENTENCE, NEVER A ZERO
  * =================================================================================================== */
 
-test('THE §18 CHECK: with boardAt absent the screen SAYS the dates are not available instead of drawing a number', () => {
+test('THE §18 CHECK: with boardAt absent nothing reads as zero: every row keeps its dash, and the reviews all arrive', () => {
   const { Reviews } = load();
   const m = Reviews.model(S('office', { withDates: false }));
-  assert.equal(m.dateless, true, 'the screen did not notice that no review carries a date');
   const html = Reviews.render(S('office', { withDates: false }));
-  /* CHANGED ON PURPOSE, round 6b (item 2): "A row shows no date and does not leave a '—' where one would be; the
-   * screen says once, in plain words, that dates are not shown to this login." The sentence was about the date
-   * filters and the trace as well; both are the server's now, so it says the one thing still true. */
-  assert(/Dates are not shown to this login\./.test(html), 'a login with no dates is shown no sentence saying so');
-  assert.equal((html.match(/Dates are not shown to this login/g) || []).length, 1, 'the sentence is said more than once');
+  /* CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md). Round 6b made this hold its own
+   * sentence, "Dates are not shown to this login.", and rows with no dash, for an office its server sent no dates. The
+   * office is sent the journey's date as the live server sends it, so the sentence is gone, and with it the screen's
+   * reading of a holding with no dates as a statement about the login: nothing here is counted from a date on the
+   * device any more (the trace and its two filters are the server's, next check). What stays true from §18, as round
+   * 6 had it: a missing date never reads as zero, and an unknown date is the dash. */
+  assert(!/Dates are not shown|Review dates are not available/.test(html), 'a sentence about this login\'s dates is drawn');
   // A permanent zero reads as "no complaints", and that is the defect.
   assert(!/data-state="zero"/.test(html), 'a figure computed from a date it does not hold reads as zero');
   const rows = html.split('class="v2row rv-row"').slice(1).map((r) => r.slice(0, r.indexOf('</button>')));
-  assert(rows.length === 4 && rows.every((r) => r.indexOf('\u2014') < 0), 'a row of a login with no dates leaves a dash where a date would be');
+  assert(rows.length === 4 && rows.every((r) => r.indexOf('\u2014') >= 0), 'an unknown date does not read as a dash in its row');
   assert.equal(m.reviewTotal, 4, 'the reviews themselves must still arrive');
 });
 
@@ -774,7 +775,7 @@ test('THE PAIR: the same data WITH a boarding time draws real dates, the four fi
   /* CHANGED ON PURPOSE, round 6b (items 1 and 5): Conflict and Untraced are the server's findings, so the four
    * filters are offered with the server's answer here (handed in), and only then. */
   const m = Reviews.model(S('crewmanager', { crewRv: answerFor() }));
-  assert.equal(m.dateless, false);
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the model's `dateless` is gone with the sentence.
   assert.deepEqual(m.filters, ['all', 'low', 'conflict', 'untraced']);
   const html = Reviews.render(S('crewmanager', { crewRv: answerFor() }));
   assert(!/Dates are not shown/.test(html), 'a login that HAS the dates is told it has not');
@@ -785,10 +786,9 @@ test('one review missing its date is a dash, not a sentence: unknown per record 
   const { Reviews } = load();
   const cache = fixture();
   delete cache.rbreviews[0].boardAt;         // one of four
-  const m = Reviews.model(S('crewmanager', { cache: cache }));
-  assert.equal(m.dateless, false, 'one unknown date was read as a login-wide absence');
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the model's `dateless` is gone with the sentence.
   const html = Reviews.render(S('crewmanager', { cache: cache }));
-  assert(!/Review dates are not available/.test(html));
+  assert(!/Dates are not shown|Review dates are not available/.test(html));
   assert(/\u2014/.test(html), 'the one dateless row lost its dash');
 });
 
@@ -809,7 +809,7 @@ test('a dateless review is not counted as Untraced: "we were not sent the date" 
    * count of untraced); with it, exactly the reviews the server traced to nobody, whatever this login's dates. */
   assert.deepEqual(Reviews.model(S('office', { withDates: false })).filters, ['all', 'low'],
                    'Untraced is offered with no answer from the server to count it by');
-  const m = Reviews.model(S('office', { withDates: false, crewRv: answerFor({ dates: false }) }));
+  const m = Reviews.model(S('office', { withDates: false, crewRv: answerFor() }));
   assert.deepEqual(m.rows.map((r) => r.id), ['rv-3'], 'Untraced with the answer is not the one review the server traced to nobody');
   Reviews.filter('all');
 });
@@ -1479,17 +1479,21 @@ r6b('R6B the Retry under "could not be fetched" asks the server again', async (l
   assert(asked >= 1, 'the Retry did not ask the server');
 });
 
-r6b('R6B a login the server sends no dates (the office, the setting off) draws no date and no dash, and says so once', async (load) => {
-  const { Reviews } = load();
-  // The office's records with its answer: no boarding time on the device, `dates: false` in the answer.
-  const html = Reviews.render(S('office', { withDates: false, crewRv: answerFor({ dates: false }) }));
-  const t = rowTitles(html);
-  assert.equal(t._order.length, 4);
-  for (const id of t._order) assert(!/\u2014| Nov\b/.test(t[id]), id + ' carries a date or a dash: ' + t[id]);
-  assert.equal((html.match(/Dates are not shown to this login\./g) || []).length, 1, 'the sentence is not said exactly once');
-  // The same answer to a login that is sent dates draws them.
-  const owner = rowTitles(Reviews.render(S('owner', { crewRv: answerFor() })));
-  assert(/ \u00b7 2 Nov \u00b7 /.test(owner['rv-1']), 'the owner\'s row lost its day: ' + owner['rv-1']);
+r6b('R6B the office\'s rows and its opened review carry the day of the journey, as the owner\'s do, and nothing says otherwise', async (load) => {
+  /* CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md). This held round 6b's office with no dates:
+   * no day and no dash on a row, and one sentence saying so. The office's device holds the journey's date as the live
+   * server sends it, and the answer gives it the day as it gives the other three. */
+  const { Reviews, win, sheets } = load();
+  const html = Reviews.render(S('office', { crewRv: answerFor() }));
+  const office = rowTitles(html), owner = rowTitles(Reviews.render(S('owner', { crewRv: answerFor() })));
+  assert.equal(office._order.length, 4);
+  assert(/ \u00b7 2 Nov \u00b7 /.test(office['rv-1']), 'the office\'s row lost its day: ' + office['rv-1']);
+  for (const id of owner._order) assert.equal(office[id], owner[id], id + ': the office\'s row is not the owner\'s');
+  assert(!/Dates are not shown/.test(html), 'the office is told it is not shown dates');
+  win.S = S('office', { crewRv: answerFor() });
+  sheets.length = 0;
+  callReviewOpen(win, 'rv-1');
+  assert(sheets.length === 1 && /2 Nov/.test(sheets[0].title), 'the office\'s opened review lost its day: ' + (sheets[0] && sheets[0].title));
 });
 
 r6b('R6B Conflict and Untraced are the server\'s findings, and a review the answer does not hold is neither', async (load) => {
@@ -1565,7 +1569,7 @@ function noteForm(o) {
 
 r6b('R6B "Write what was said" asks which of two people, saves the note about the review, and draws the review again', async (load) => {
   const { win, sheets, db, toasts, Reviews } = load();
-  win.S = S('office', { crewRv: answerFor({ dates: false }) });
+  win.S = S('office', { crewRv: answerFor() });
   callReviewOpen(win, 'rv-1');
   sheets.length = 0;
   await clickEl(win, fakeEl({ 'data-act': 'rvNote' }));
@@ -1600,7 +1604,7 @@ r6b('R6B the notes written about a review are listed under it, in full', async (
   const cache = fixture();
   cache.crewnotes = [{ id: 'cn-1', crewId: 'd-brij', reviewId: 'rv-1', text: 'He agreed to leave on time from now on', at: T - 3600000, by: 'u-sup' },
                      { id: 'cn-2', crewId: 'd-brij', reviewId: 'rv-2', text: 'Not about this one', at: T - 7200000, by: 'u-sup' }];
-  win.S = S('office', { cache: cache, crewRv: answerFor({ dates: false }) });
+  win.S = S('office', { cache: cache, crewRv: answerFor() });
   callReviewOpen(win, 'rv-1');
   const b = unesc(sheets[0].body);
   assert(/Written about this review/.test(b) && /He agreed to leave on time from now on/.test(b), 'the note is not under its review');
@@ -1712,7 +1716,8 @@ r6b('R6B the list keeps its place: a window move draws the rows inside the scrol
   Reviews.search('');
 });
 
-r6b('R6B a day alone ("2026-11-02") is a date: what the office is sent when the owner turns the journey day on', async (load) => {
+// CHANGED ON PURPOSE, round 6b returned (point 1): the name said the setting that is gone; the day is the answer's.
+r6b('R6B a day alone ("2026-11-02") is a date: the day the server\'s answer carries', async (load) => {
   const { Reviews } = load();
   assert.equal(Reviews.parseLocal('2026-11-02'), new Date(2026, 10, 2).getTime());
   assert.equal(Reviews.parseLocal('2026-11-02 21:30:00'), new Date(2026, 10, 2, 21, 30, 0).getTime());
@@ -1741,7 +1746,10 @@ const R6B_MUTANTS = [
   ['the trace filters offered with no answer', "    var offered = traceHeld ? FILTERS : undated(FILTERS);", '    var offered = FILTERS;',
    'R6B with no answer'],
   ['a person\'s list is every review', '      if (them) {', '      if (false) {', 'R6B Reviews of one person'],
-  ['a dateless login\'s rows keep the dash', "               v.dateless ? null : (r.date || '—'),", "               r.date || '—',", 'R6B a login the server sends no dates'],
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the break of the office's dateless rows went
+  // with them; these take the day off the office's rows and its opened review.
+  ['the office\'s rows lose the day', "               r.date || '—',", "               v.role === 'office' ? null : (r.date || '—'),", 'R6B the office\'s rows'],
+  ['the office\'s opened review loses the day', "        + (at === null ? '' : ' · ' + dateWords(at)),", "        + (at === null || role === 'office' ? '' : ' · ' + dateWords(at)),", 'R6B the office\'s rows'],
   ['the opened review names the service again', "    var body2 = '<p class=\"drow\">' + esc(rv.reg ? say('rvHead', { reg: rv.reg, route: rv.route || '' })",
    "    var body2 = '<p class=\"drow\">service s-4471 ' + esc(rv.reg ? say('rvHead', { reg: rv.reg, route: rv.route || '' })", 'R6B an opened review'],
   ['the note sheet chooses the first person', "        pickOne += '<label class=\"rv-who-o\"><input type=\"radio\" name=\"rv-who\" data-field=\"who\" value=\"'",
