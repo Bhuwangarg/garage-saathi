@@ -2,9 +2,10 @@
  * Spec: docs/v2/plan/round5-back-and-sheets-ui.md section 1. Plain script, ES5, no module system.
  *
  * NO ADDRESSES PER SCREEN (v2-ux.md 2.1 stands): the address stays `/`. Each history entry carries its place as
- * `history.state`: { gs2: 1, mark, user, n, pos, id, params, sheet?, y? }. `n` is 0 for the first place of a sign-in
- * and one more per step; `pos` is the entry's position in this sign-in's trail, one more per entry added (a sheet's
- * entry too); `mark` is the sign-in it belongs to.
+ * `history.state`: { gs2: 1, mark, user, n, pos, key, id, params, sheet?, y? }. `n` is 0 for the first place of a
+ * sign-in and one more per step; `pos` is the entry's position in this sign-in's trail, one more per entry added (a
+ * sheet's entry too); `mark` is the sign-in it belongs to; `key` is the place's own, made once when the place is (see
+ * arrival() below).
  *
  * WHY IT IS THE BROWSER'S HISTORY AND NOT A LIST OF ITS OWN. The phone's Back key, the browser's Back and a reload are
  * the browser's: a list kept in a variable dies with the page and cannot hear the key. Measured in Chrome (27 Nov,
@@ -53,6 +54,7 @@
   var bare = false;         // the open sheet has no entry of its own (it opened with no touch since a Back)
   var started = false;
   var listening = false;
+  var seq = 0;              // for newKey(): places made by this page, in order
 
   function hist() { return root.history || null; }
   function store() { try { return root.localStorage || null; } catch (e) { return null; } }
@@ -88,9 +90,14 @@
   // Where an entry stands in the trail; null for one written before positions were kept (a tab moved by an update).
   function posOf(st) { return st && typeof st.pos === 'number' && isFinite(st.pos) ? st.pos : null; }
   function next(st) { var p = posOf(st); return p === null ? null : p + 1; }
-  function placeFor(route, n, pos) {
+  /* A place's own key: made once, when the place is made, and kept in its entry's state. A POSITION IS NOT ONE (round 6
+   * returned twice): after Back, the next step is made at the position the left one had, so a key of mark and position
+   * named the new place as the old one, and a list opened from a count again kept what the person had left there. */
+  function newKey() { seq += 1; return Date.now().toString(36) + '-' + seq.toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
+  function placeFor(route, n, pos, key) {
     var m = markNow();
-    return { gs2: 1, mark: m ? m.mark : null, user: m ? m.user : null, n: n, pos: pos, id: route.id, params: route.params == null ? null : copy(route.params) };
+    return { gs2: 1, mark: m ? m.mark : null, user: m ? m.user : null, n: n, pos: pos, key: key || newKey(), id: route.id,
+             params: route.params == null ? null : copy(route.params) };
   }
   function write(kind, st) {
     var h = hist();
@@ -144,8 +151,11 @@
     if (here.sheet || inPlaceNext || !touched) {
       var n = here.n;
       var top = !!here.sheet || !inPlaceNext;
+      /* A move a screen marks in place (a tab inside it) is the same place, so the same key: the count it was opened
+       * from is not applied again over the person's tab. Any other move written over the entry is a new place. */
+      var keep = inPlaceNext && !here.sheet ? here.key : null;
       inPlaceNext = false;
-      write('replace', placeFor(snap, n, posOf(here)));
+      write('replace', placeFor(snap, n, posOf(here), keep));
       if (top) want(0); else pendingY = null;
       return;
     }
@@ -348,12 +358,19 @@
     start: start, signedIn: signedIn, signedOut: signedOut, inPlace: inPlace, land: land, up: up, drawn: drawn, onSheet: onSheet,
     // Read only, for checks and for boot's move: the entry the tab is on.
     here: function () { return here ? copy(here) : null; },
-    /* WHICH ARRIVAL A SCREEN IS DRAWING (round 6 returned, point 1): the entry the tab stands on -- a new one for each
-     * step, the same one through every redraw, and the same one again on Back. A list opened from a count applies the
-     * count's tab, filter and empty search once per arrival by this key: `Router.current()` hands back a new copy of
-     * the params on every redraw, so a screen that compared the params object applied them again on every redraw and
-     * the person's search and tab were undone by anybody else's change. null before there is an entry. */
-    arrival: function () { return here && here.pos != null ? String(here.mark) + ':' + String(here.pos) : null; },
+    /* WHICH ARRIVAL A SCREEN IS DRAWING (round 6 returned, point 1): the place the tab stands on -- its own key, made
+     * when the place was: a new one for each step (also a step made again at a position Back left: round 6 returned
+     * twice), the same one through every redraw and every move the screen marks in place, and the same one again on
+     * Back to it. A list opened from a count applies the count's tab, filter and empty search once per arrival by this
+     * key: `Router.current()` hands back a new copy of the params on every redraw, so a screen that compared the params
+     * object applied them again on every redraw and the person's search and tab were undone by anybody else's change.
+     * An entry written before places had keys (a tab an update moved) is named by its sign-in and position, as before.
+     * null before there is an entry. */
+    arrival: function () {
+      if (!here) return null;
+      if (here.key) return String(here.key);
+      return here.pos != null ? String(here.mark) + ':' + String(here.pos) : null;
+    },
     ours: ours,
     // Test seam only: a node suite runs several pages through one module.
     _reset: function () { here = null; expect = null; landing = false; inPlaceNext = false; pendingY = null; queued = null; touched = false; sheetAt = null; bare = false; started = false; },
