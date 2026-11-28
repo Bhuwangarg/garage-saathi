@@ -1114,9 +1114,9 @@
       var act = desk ? fig(r.odo, { unit: 'km', format: group }) + badgeHtml(r.badge) : badgeHtml(r.badge);
       out += '<a class="v2row bs-row" href="#" data-bs-open="' + esc(r.id) + '">'
         + '<span class="lead">' + draw('bus', desk ? 16 : 20) + '</span>'
-        + '<span class="t">' + esc(r.reg) + '</span>'
-        + (desk ? '' : '<span class="sub">' + esc(r.sub) + '</span>')
-        + '<span class="act">' + act + '</span></a>';
+        + '<div class="txt"><div class="t">' + esc(r.reg) + '</div>'
+        + (desk ? '' : '<div class="sub">' + esc(r.sub) + '</div>') + '</div>'
+        + '<div class="act">' + act + '</div></a>';
     }
     if (v.unranked.length) {
       out += '<p class="bs-unranked">' + esc(say('bsSortUnranked')) + '</p>';
@@ -1124,9 +1124,9 @@
         var u = v.unranked[i];
         out += '<a class="v2row bs-row" href="#" data-bs-open="' + esc(u.id) + '">'
           + '<span class="lead">' + draw('bus', desk ? 16 : 20) + '</span>'
-          + '<span class="t">' + esc(u.reg) + '</span>'
-          + (desk ? '' : '<span class="sub">' + esc(u.sub) + '</span>')
-          + '<span class="act">' + badgeHtml(u.badge) + '</span></a>';
+          + '<div class="txt"><div class="t">' + esc(u.reg) + '</div>'
+          + (desk ? '' : '<div class="sub">' + esc(u.sub) + '</div>') + '</div>'
+          + '<div class="act">' + badgeHtml(u.badge) + '</div></a>';
       }
     }
     return out;
@@ -1234,9 +1234,9 @@
       var p = v.papers[i];
       out += '<div class="v2row bs-paper">'
         + '<span class="lead bs-' + PAPER_TONE[p.state] + '">' + draw('doc', 20) + '</span>'
-        + '<span class="t">' + esc(say(p.word)) + '</span>'
-        + '<span class="sub">' + esc((p.number || say('bsPaperNoNum')) + ' · ' + paperWords(p)) + '</span>'
-        + '<span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(say(p.word)) + '</div>'
+        + '<div class="sub">' + esc((p.number || say('bsPaperNoNum')) + ' · ' + paperWords(p)) + '</div></div>'
+        + '<div class="act"></div></div>';
     }
     return card('bs-c3', say('bsCardPapers'), out);
   }
@@ -1274,7 +1274,9 @@
    * as complete, and a part that could not be read is never drawn as 0. */
   function cardCost(v) {
     var c = v.cost;
-    if (!c) return card('bs-c5', say('bsCardCost'), '', true);
+    // Not a full-width card since round 7: at a desk the cards flow down two balanced columns (buses.css), and a
+    // card that spans both splits the flow into short sets that pair a short card with a tall one again.
+    if (!c) return card('bs-c5', say('bsCardCost'), '', false);
     if (c.error) {
       return card('bs-c5', say('bsCardCost'),
                   typeof root.errorState === 'function' ? root.errorState(say('bsErrBus')) : '', true);
@@ -1308,7 +1310,7 @@
     if (!c.sums && r.why === 'mismatch' && typeof root.errorState === 'function') {
       body += root.errorState(say('bsCostMismatch'));
     }
-    return card('bs-c5', say('bsCardCost'), body, true);
+    return card('bs-c5', say('bsCardCost'), body, false);
   }
 
   /* CARD 6. The whole card is ABSENT without `challans` — not an empty card. */
@@ -1356,9 +1358,9 @@
       out += '<div class="v2row bs-fit">'
         + '<span class="lead' + (f.position === null ? ' bs-warn' : '') + '">'
         + draw(KIND_MARK[f.kind] || 'part', 20) + '</span>'
-        + '<span class="t">' + esc(f.position || say('bsNoPosition')) + '</span>'
-        + '<span class="sub">' + esc(f.label) + '</span>'
-        + '<span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(f.position || say('bsNoPosition')) + '</div>'
+        + '<div class="sub">' + esc(f.label) + '</div></div>'
+        + '<div class="act"></div></div>';
     }
     return card('bs-c7', say('bsCardFitted'), out);
   }
@@ -1379,9 +1381,9 @@
       }
       out += '<div class="v2row bs-seat">'
         + '<span class="lead' + (s.name === null ? ' bs-dim' : '') + '">' + (s.face || draw('seat', 20)) + '</span>'
-        + '<span class="t">' + esc(say(s.word) + ' · ' + (s.name || say('bsSeatEmpty'))) + '</span>'
-        + (sub === '' ? '' : '<span class="sub">' + esc(sub) + '</span>')
-        + '<span class="act">' + tail + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(say(s.word) + ' · ' + (s.name || say('bsSeatEmpty'))) + '</div>'
+        + (sub === '' ? '' : '<div class="sub">' + esc(sub) + '</div>') + '</div>'
+        + '<div class="act">' + tail + '</div></div>';
     }
     /* Filling a seat is NOT done here — it is Duty board's (#9), and the
      * seat-clearing bug is one write path too many already. The link is there
@@ -1455,9 +1457,9 @@
            + esc(say('bsServiceTag')) + '</span>' : '');
       out += '<a class="v2row bs-job" href="#" data-act="busJob" data-bs-job="' + esc(c.id) + '">'
         + '<span class="lead">' + draw('job', 20) + '</span>'
-        + '<span class="t">' + esc((c.isService ? say('bsServiceTag') + ' · ' : '') + c.t) + '</span>'
-        + '<span class="sub">' + esc(dateName(c.at) || say('bsNotRecorded')) + '</span>'
-        + '<span class="act">' + tag + '</span></a>';
+        + '<div class="txt"><div class="t">' + esc((c.isService ? say('bsServiceTag') + ' · ' : '') + c.t) + '</div>'
+        + '<div class="sub">' + esc(dateName(c.at) || say('bsNotRecorded')) + '</div></div>'
+        + '<div class="act">' + tag + '</div></a>';
     }
     if (h.capped) {
       out += '<p class="bs-note">' + esc(say('bsHistoryMore', { shown: h.rows.length, total: h.total })) + '</p>';
@@ -1501,8 +1503,8 @@
     for (i = 0; i < opts.length; i++) {
       out += '<button type="button" class="v2row" data-bs-sort="' + opts[i][0] + '">'
         + '<span class="lead">' + draw('filter', 20) + '</span>'
-        + '<span class="t">' + esc(say(opts[i][1])) + '</span>'
-        + '<span class="act">' + (sort === opts[i][0] ? draw('ok', 16) : '') + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(say(opts[i][1])) + '</div></div>'
+        + '<div class="act">' + (sort === opts[i][0] ? draw('ok', 16) : '') + '</div></button>';
     }
     return '<div class="bs-sheet">' + out + '</div>';
   }

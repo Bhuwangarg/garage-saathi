@@ -941,18 +941,29 @@
     return '';
   }
 
+  /* The row's one badge: a negative book, then low (below its reorder level), then out of stock, then not counted
+   * (round 7). "Out of stock" and "Not counted yet" were words on the row's
+   * second line, which the catalogue no longer draws (catRowHtml): a real zero and a zero nobody ever counted must
+   * still read differently on the row itself, at both densities. */
   function catBadge(r) {
+    if (r.state === 'negative') {
+      return '<span class="badge badge-bad">' + draw('count', 14) + ' ' + esc(say('stCountThis')) + '</span>';
+    }
     if (r.low) {
       return '<span class="badge badge-warn">' + draw('warn', 14) + ' ' + esc(say('stLow')) + '</span>';
     }
-    if (r.state === 'negative') {
-      return '<span class="badge badge-bad">' + draw('count', 14) + ' ' + esc(say('stCountThis')) + '</span>';
+    if (r.state === 'out') {
+      return '<span class="badge badge-warn">' + draw('warn', 14) + ' ' + esc(say('stOutOfStock')) + '</span>';
+    }
+    if (r.state === 'never') {
+      return '<span class="badge">' + draw('count', 14) + ' ' + esc(say('stNeverCounted')) + '</span>';
     }
     return '';
   }
 
-  /* The row. Two lines at yard, ONE at desk — a windowed list may only use the
-   * one-line row, because the window's arithmetic has exactly one row height.
+  /* The row. One fixed height at each density -- a windowed list may only use
+   * one row height, because the window's arithmetic has exactly one -- holding
+   * the part's name on two lines at yard and one at desk (round 7).
    * No `at` on the figure: a list states its freshness once, in its header. */
   function catRowHtml(r, v) {
     var desk = v.density === 'desk';
@@ -961,10 +972,11 @@
       act += '<span class="btn btn-quiet st-issue-row" data-act="stIssuePart" data-part="' + esc(r.id) + '">'
         + esc(say('stIssueRow')) + '</span>';
     }
-    var sub = desk ? '' : '<div class="sub">'
-      + esc((r.partNo || say('stNoPartNo'))
-        + ' · ' + (r.level == null ? say('stNoLevel') : say('stReorderAt', { v: group(r.level) }))
-        + (stateWords(r) ? ' · ' + stateWords(r) : '')) + '</div>';
+    /* No second line at either density (round 7, the order's item 4). At yard the row's two lines are the part's
+     * name (store.css): cut to one, "Brake Pad Set (front LH) -" read the same for a dozen parts. The number, the
+     * reorder level and the count state are in the part's sheet, as at desk; the quantity and the Low and Count
+     * badges stay on the row. */
+    var sub = '';
     return '<a class="v2row st-row" href="#" data-open-part="' + esc(r.id) + '">'
       + '<span class="lead">' + draw('part', desk ? 16 : 20) + '</span>'
       + '<div class="txt"><div class="t">' + esc(r.name) + '</div>' + sub + '</div>'
@@ -1654,10 +1666,10 @@
     var p = l.partId ? byId(arr(parts), l.partId) : null;
     if (p) {
       return '<div class="v2row st-line-part"><span class="lead">' + draw('part', 20) + '</span>'
-        + '<span class="t">' + esc(String(p.name == null ? p.id : p.name)) + '</span>'
-        + '<span class="sub">' + esc(p.partNo || say('stNoPartNo')) + '</span>'
-        + '<span class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
-        + esc(say('stLineChange')) + '</button></span></div>';
+        + '<div class="txt"><div class="t">' + esc(String(p.name == null ? p.id : p.name)) + '</div>'
+        + '<div class="sub">' + esc(p.partNo || say('stNoPartNo')) + '</div></div>'
+        + '<div class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
+        + esc(say('stLineChange')) + '</button></div></div>';
     }
     if (l.newName) {
       var opts = '', i;
@@ -1665,10 +1677,10 @@
         opts += '<option value="' + esc(UNITS[i]) + '"' + (UNITS[i] === l.unit ? ' selected' : '') + '>' + esc(UNITS[i]) + '</option>';
       }
       return '<div class="v2row st-line-part"><span class="lead">' + draw('add', 20) + '</span>'
-        + '<span class="t">' + esc(l.newName) + '</span>'
-        + '<span class="sub"><span class="badge badge-warn">' + esc(say('stNewPartTag')) + '</span></span>'
-        + '<span class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
-        + esc(say('stLineChange')) + '</button></span></div>'
+        + '<div class="txt"><div class="t">' + esc(l.newName) + '</div>'
+        + '<div class="sub"><span class="badge badge-warn">' + esc(say('stNewPartTag')) + '</span></div></div>'
+        + '<div class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
+        + esc(say('stLineChange')) + '</button></div></div>'
         + '<label class="num"><span class="num-l">' + esc(say('stNewPartUnit')) + '</span>'
         + '<select class="select" data-line-unit data-line="' + esc(l.key) + '">' + opts + '</select></label>';
     }
@@ -1678,7 +1690,7 @@
     P.source(LINE_PICK + key, function () { return pickItems(rowsOf(state(), 'parts'), {}); }, function (q) {
       return '<button type="button" class="v2row st-newpart" data-act="stLineNew" data-line="' + esc(key) + '" data-q="' + esc(q) + '">'
         + '<span class="lead">' + draw('add', 20) + '</span>'
-        + '<span class="t">' + esc(say('stNewPart', { q: '“' + q + '”' })) + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(say('stNewPart', { q: '“' + q + '”' })) + '</div></div></button>';
     });
     return P.html({ name: LINE_PICK + key, label: say('stSearchLabel') });
   }

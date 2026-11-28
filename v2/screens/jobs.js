@@ -571,9 +571,9 @@
       }
       out += '<button class="v2row" type="button" data-card="' + esc(r.id) + '">'
         + '<span class="lead jb-' + r.tone + '">' + draw(r.away ? 'map' : 'job', desk ? 16 : 20) + '</span>'
-        + '<span class="t">' + esc(r.reg + ' — ' + r.fault) + '</span>'
-        + (desk ? '' : '<span class="sub">' + esc(r.sub) + '</span>')
-        + '<span class="act' + (r.away ? ' jb-' + r.daysTone : '') + '">' + act + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(r.reg + ' — ' + r.fault) + '</div>'
+        + (desk ? '' : '<div class="sub">' + esc(r.sub) + '</div>') + '</div>'
+        + '<div class="act' + (r.away ? ' jb-' + r.daysTone : '') + '">' + act + '</div></button>';
     }
     return out;
   }
@@ -604,10 +604,10 @@
       var e = v.workload[i];
       out += '<button class="v2row" type="button" data-act="jobsMechanic" data-who="' + esc(e.id) + '">'
         + '<span class="lead">' + draw('person', 20) + '</span>'
-        + '<span class="t">' + esc(e.name) + '</span>'
-        + '<span class="sub">' + esc(say('jbWorkSub', { open: e.open, rework: e.rework,
-                                                        days: e.days == null ? '—' : e.days })) + '</span>'
-        + '<span class="act">' + fig(e.open) + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(e.name) + '</div>'
+        + '<div class="sub">' + esc(say('jbWorkSub', { open: e.open, rework: e.rework,
+                                                        days: e.days == null ? '—' : e.days })) + '</div></div>'
+        + '<div class="act">' + fig(e.open) + '</div></button>';
     }
     return out;
   }

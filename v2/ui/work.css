@@ -162,13 +162,6 @@
   gap: var(--s3);
 }
 
-[data-v2] .jc-col {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  min-width: 0;
-}
-
 [data-v2] .jc-block {
   display: flex;
   flex-direction: column;
@@ -378,11 +371,19 @@
  * (which 000c3dd says happens) must keep one column.
  */
 @media (min-width: 1024px) {
+  /* Round 7 (round7-desk-layout-ui.md section 6): two BALANCED columns the
+   * blocks flow down, each kept whole, in the order they read on a phone. Two
+   * fixed columns ended 414 px apart on an away card at 1366. */
   [data-v2][data-density="desk"] .jc-cols {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--s4);
-    align-items: start;
+    display: block;
+    columns: 2;
+    column-gap: var(--s4);
+  }
+
+  [data-v2][data-density="desk"] .jc-cols > * {
+    break-inside: avoid;
+    margin-top: 0;
+    margin-bottom: var(--s4);
   }
 
   [data-v2][data-density="desk"] .jc-actions {
@@ -404,23 +405,12 @@
     max-width: var(--read-w);
   }
 
-  /* Block 13 at desk: a row is one line. The .sub that sat under the title on a
-   * phone moves into the column beside the .act, and the .act drops its second
-   * row. */
-  [data-v2][data-density="desk"] .jc-out .v2row {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-  }
-
-  [data-v2][data-density="desk"] .jc-out .v2row > .sub {
-    grid-column: 3;
-    grid-row: 1;
-    margin-inline-start: var(--s3);
-  }
-
-  [data-v2][data-density="desk"] .jc-out .v2row > .act {
-    grid-column: 4;
-    grid-row: 1;
-  }
+  /* Block 13 at desk: no longer one line (round 7). Its second line used to sit
+   * beside the title in a column of its own, and the title -- the workshop's
+   * name, the pass number -- was squeezed beside it: "Gate..." and 0 px of 88
+   * for the name under "who is doing the work" (desk2/findings.md S11). These
+   * rows are never windowed, so they are two-line rows like any other, the
+   * title the row's full width (components.css gives a desk pair room). */
 
   /* The four times keep TWO lines at desk, which is the one exception to the
    * one-line desk row. It is legal — that rule exists to keep windowing's row

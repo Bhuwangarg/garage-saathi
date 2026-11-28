@@ -126,12 +126,29 @@
   min-width: 0;
 }
 
-/* THE ROW HEIGHT RULE. One line, clipped, at both densities. A row that wraps
- * breaks the arithmetic above; see the header. */
+/* THE ROW HEIGHT RULE. One height per density, clipped: a row taller than the
+ * window counts breaks the arithmetic above; see the header. */
 [data-v2] .rv-row .t,
 [data-v2] .rv-q .t {
   min-width: 0;
   overflow: hidden;
+}
+
+/* Round 7: one line at a desk, where the row is 32 px. On a phone the row is 56 px, which holds two lines of title
+ * (16 px type: 44.8 px in English, 54.4 px in Hindi), so there the title takes the component's two lines and every row
+ * is still the one 56 px the window counts: cut to one line, "4 stars - 7 Sep - XX00 RR 01..." read the same for two
+ * different buses (the round's sweep, "name"). */
+/* At the small size on a phone (--t6, 15 px): two Hindi lines are 51 px of the 56, with room above and below. */
+[data-v2]:not([data-density="desk"]) .rv-row .t,
+[data-v2]:not([data-density="desk"]) .rv-q .t {
+  font-size: var(--t6);
+}
+
+[data-v2][data-density="desk"] .rv-row .t,
+[data-v2] [data-density="desk"] .rv-row .t,
+[data-v2][data-density="desk"] .rv-q .t,
+[data-v2] [data-density="desk"] .rv-q .t {
+  display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -224,14 +241,17 @@
  * shell.css and components.css exactly: desk density AND at least 1024px, so a
  * tablet in landscape and a desk-density page on a phone are both left alone.
  *
- * 360 + 504 = 864, which is the content width a 1024px office screen has left
- * once the rail takes --rail-w. The two columns are written as a fraction of
- * that rather than as two literals, because a px literal here is the rule at
- * the top of this file.
+ * 504 + 360 = 864, which is the content width a 1024px office screen has left
+ * once the rail takes --rail-w (the list the wider since round 7). The two
+ * columns are written as a fraction of that rather than as two literals,
+ * because a px literal here is the rule at the top of this file.
  */
 @media (min-width: 1024px) {
+  /* Round 7: the list is the wider column (7 to 5; it was 5 to 7). At 1366 a row's title -- stars, day, bus, the crew
+   * named, the first words -- cut the crew's names at 375 of the 401 px they need, and the office tester's note was
+   * that the list used 40% of the width (desk2/findings.md O2). The review opened beside it reads well at 5/12. */
   [data-v2][data-density="desk"] .rv {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
     align-items: start;
     column-gap: var(--s5);
   }

@@ -803,11 +803,11 @@
     return '<label class="v2row dt-pick" data-night="' + st + '">'
       + '<span class="lead dt-night-' + st + '" data-night-mark="' + NIGHT_MARK[st] + '">'
       + draw(NIGHT_MARK[st], 20) + '</span>'
-      + '<span class="dt-pick-main"><span class="t">' + esc(p.bus.regNo || p.bus.id) + '</span>'
-      + '<span class="sub">' + esc(p.bus.routeLabel || '') + ' · ' + esc(say(NIGHT_WORD[st]))
-      + '</span></span>'
-      + '<span class="act"><input type="checkbox" class="dt-tick" data-bus="'
-      + esc(p.bus.id) + '"' + checked + (p.prev ? ' data-prev="yes"' : '') + ' aria-label="' + esc(p.bus.regNo || p.bus.id) + '"></span>'
+      + '<div class="txt dt-pick-main"><div class="t">' + esc(p.bus.regNo || p.bus.id) + '</div>'
+      + '<div class="sub">' + esc(p.bus.routeLabel || '') + ' · ' + esc(say(NIGHT_WORD[st]))
+      + '</div></div>'
+      + '<div class="act"><input type="checkbox" class="dt-tick" data-bus="'
+      + esc(p.bus.id) + '"' + checked + (p.prev ? ' data-prev="yes"' : '') + ' aria-label="' + esc(p.bus.regNo || p.bus.id) + '"></div>'
       + '</label>';
   }
 
@@ -831,9 +831,9 @@
       if (n > 0) {
         out += '<button type="button" class="v2row dt-same" data-act="sameAsLast">'
           + '<span class="lead">' + draw('count', 20) + '</span>'
-          + '<span><span class="t">' + esc(say('dtSameAsLast', n)) + '</span>'
-          + '<span class="sub">' + esc(say('dtSameHint')) + '</span></span>'
-          + '<span class="act">' + draw('add', 20) + '</span></button>';
+          + '<div class="txt"><div class="t">' + esc(say('dtSameAsLast', n)) + '</div>'
+          + '<div class="sub">' + esc(say('dtSameHint')) + '</div></div>'
+          + '<div class="act">' + draw('add', 20) + '</div></button>';
       }
     }
 
@@ -883,9 +883,9 @@
       : esc(say('dtEntryNoBy'));
     return '<button type="button" class="v2row dt-entry" data-act="entry">'
       + '<span class="lead">' + draw('edit', 20) + '</span>'
-      + '<span><span class="t">' + esc(say('dtEntryRow', n)) + '</span>'
-      + '<span class="sub">' + sub + '</span></span>'
-      + '<span class="act">' + draw('more', 20) + '</span></button>';
+      + '<div class="txt"><div class="t">' + esc(say('dtEntryRow', n)) + '</div>'
+      + '<div class="sub">' + sub + '</div></div>'
+      + '<div class="act">' + draw('more', 20) + '</div></button>';
   }
 
   /* One seat. A filled seat is pressable (it opens the sheet, and its `.act`
@@ -903,9 +903,9 @@
     return '<button type="button" class="v2row dt-seat' + (warn ? ' dt-seat-warn' : '') + '"'
       + ' data-act="seat" data-bus="' + esc(card.bus.id) + '" data-seat="' + key + '">'
       + '<span class="lead' + (warn ? ' dt-warn' : '') + '">' + ((s && s.face) || draw('seat', 20)) + '</span>'
-      + '<span><span class="t">' + esc(t) + '</span><span class="sub">' + esc(sub) + '</span></span>'
-      + '<span class="act">' + (s ? '<span class="btn btn-quiet dt-chg">' + esc(say('dtChange'))
-        + '</span>' : '') + '</span></button>';
+      + '<div class="txt"><div class="t">' + esc(t) + '</div><div class="sub">' + esc(sub) + '</div></div>'
+      + '<div class="act">' + (s ? '<span class="btn btn-quiet dt-chg">' + esc(say('dtChange'))
+        + '</span>' : '') + '</div></button>';
   }
 
   /* The gate state, and it is a `div.v2row` for EVERYBODY. See the header: the
@@ -944,7 +944,7 @@
     }
     var inner = '<span class="lead dt-' + def.tone + '" data-gate-mark="' + def.mark + '">'
       + draw(def.mark, 20) + '</span>'
-      + '<span><span class="t">' + esc(t) + '</span><span class="sub">' + esc(sub) + '</span></span>';
+      + '<div class="txt"><div class="t">' + esc(t) + '</div><div class="sub">' + esc(sub) + '</div></div>';
     /* The ONE place the gate is pressable on this screen, and it is a route and
      * not an action: the lookup's read-only link into screen #13, drawn only for
      * a holder of gateCheck. 01 §1.3 records this exact row as a reachability
@@ -961,9 +961,9 @@
        * param; the gate checks that no screen reads it. */
       return '<button type="button" class="v2row dt-gate" data-act="gate"'
         + ' data-check="' + esc(c.id) + '" data-to="' + esc(opts.navTo) + '">' + inner
-        + '<span class="act">' + draw('back', 20) + '</span></button>';
+        + '<div class="act">' + draw('back', 20) + '</div></button>';
     }
-    return '<div class="v2row dt-gate" data-gate="' + st + '">' + inner + '<span class="act"></span></div>';
+    return '<div class="v2row dt-gate" data-gate="' + st + '">' + inner + '<div class="act"></div></div>';
   }
 
   function busCard(v, card) {
@@ -1033,8 +1033,8 @@
                      : fill(say('dtLogSubNoBy'), [hhmm(r.at), r.reason || '']);
       return '<div class="v2row dt-log">'
         + '<span class="lead">' + draw('person', 20) + '</span>'
-        + '<span><span class="t">' + esc(fill(say('dtLogRow'), [r.crewName || '', seat])) + '</span>'
-        + '<span class="sub">' + esc(sub) + '</span></span><span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(fill(say('dtLogRow'), [r.crewName || '', seat])) + '</div>'
+        + '<div class="sub">' + esc(sub) + '</div></div><div class="act"></div></div>';
     }).join('') + '</div>';
     if (L.hidden) out += moreLine(L.shown, L.shown + L.hidden, true);
     if (L.gate) {
@@ -1166,8 +1166,8 @@
       var sub = free ? say('dtFree', p.nights)
         : fill(say('dtOnBus'), [p.whereReg, say(SEAT_WORD[p.where.seat])]);
       var inner = '<span class="lead">' + draw('person', 20) + '</span>'
-        + '<span><span class="t">' + esc(p.name) + '</span>'
-        + '<span class="sub">' + esc(sub) + '</span></span><span class="act"></span>';
+        + '<div class="txt"><div class="t">' + esc(p.name) + '</div>'
+        + '<div class="sub">' + esc(sub) + '</div></div><div class="act"></div>';
       /* A person already seated elsewhere is DRAWN and unpressable, never
        * hidden: the reader can then see why somebody is not offered rather than
        * wondering where they went. */

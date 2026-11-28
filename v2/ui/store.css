@@ -187,6 +187,23 @@
   font-weight: 600;
 }
 
+/* Round 7 (the order's item 4; phone/findings.md #38 and #46): the windowed catalogue keeps its one row height. At
+ * desk that is one line, and the part's name has the room for it. At yard the row is two lines, and BOTH are the
+ * name's (store.js catRowHtml draws no second line there): a part's name cut to one line at 360 px read the same as
+ * the next one's, "Brake Pad Set (front LH) -". Its number and its reorder level are in the part's own sheet. */
+[data-v2][data-density="desk"] .st-win .v2row .t,
+[data-v2] [data-density="desk"] .st-win .v2row .t {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Two lines of name in a 56 px row, with room: at the small size (--t6, 15 px), two Hindi lines are 51 px; at the
+ * body size they were 54.4, 0.8 px from each edge (the round's sweep, "lines"). */
+[data-v2]:not([data-density="desk"]) .st-row .t {
+  font-size: var(--t6);
+}
+
 /* ---- the filter control ------------------------------------------------ */
 [data-v2] .st-filter {
   margin: var(--s2) var(--pad);

@@ -116,6 +116,15 @@
 [data-v2],
 [data-v2][data-density="yard"],
 [data-v2] [data-density="yard"] {
+  /* Round 7 (round7-desk-layout-ui.md, sections 1 and 2): at a desk a button is as wide as what it holds and a
+   * one-line text field as wide as what is typed into it, each up to these. They are read only by desk rules
+   * (components.css), and stated here, outside the density blocks, because a sheet at desk WIDTH carries the
+   * density of the place it was opened from, which can be yard (Fuel's actions). 320px holds the longest Hindi
+   * action label on two lines; 480px is about fifty letters of a name, a bus number or a part, longer than
+   * anything the garage types into one box. Measured before: "New job card" 1,198px and Store's search 1,182px
+   * at 1366. */
+  --btn-max: 320px;
+  --field-max: 480px;
   --tap: 48px;
   --row-h: 56px;
   --pad: var(--s4);
@@ -127,10 +136,14 @@
   --t6: 15px; /* small: captions, table heads. Still floored at 15. */
 
   /* Nav bar height. Stacked item: icon 20 + --s1 4 + label --t6 15 x 1.7 (Hindi
-   * line-height) = 25.5, so 49.5 of content inside 56. A literal height in a
-   * component would fail test_ui_components.js (px only in border/outline/shadow),
-   * so the bar and its scroll container's bottom padding both read this. */
-  --nav-h: 56px;
+   * line-height) = 25.5 a line. Round 7: TWO lines of label, 51, so 75 of content
+   * inside 76 (it was one line inside 56, and on a phone six labels of 15px do not
+   * fit 360px on one line each: "Atte...", "Fuel & ..." -- the round's sweep and
+   * the audit's phone/findings.md #42 and #54). A label takes the second line only
+   * at a space; Material's own bar is 80dp. A literal height in a component would
+   * fail test_ui_components.js (px only in border/outline/shadow), so the bar and
+   * its scroll container's bottom padding both read this. */
+  --nav-h: 76px;
   /* Photo tile. Four across at the 360px phone: 4 x 72 + 3 x --s2 = 312 <= 328. */
   --thumb: 72px;
 }

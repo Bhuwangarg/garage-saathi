@@ -123,8 +123,8 @@
   function rowHtml(it) {
     return '<button type="button" class="v2row pk-row" data-pk-id="' + esc(it.id) + '">'
       + '<span class="lead">' + draw(it.mark || 'part', 20) + '</span>'
-      + '<span class="t">' + esc(it.label == null ? it.id : it.label) + '</span>'
-      + (it.sub ? '<span class="sub">' + esc(it.sub) + '</span>' : '')
+      + '<div class="txt"><div class="t">' + esc(it.label == null ? it.id : it.label) + '</div>'
+      + (it.sub ? '<div class="sub">' + esc(it.sub) + '</div>' : '') + '</div>'
       + '</button>';
   }
 
@@ -156,9 +156,9 @@
 
   function chosenHtml(it) {
     return '<div class="v2row pk-chosen"><span class="lead">' + draw(it.mark || 'part', 20) + '</span>'
-      + '<span class="t"><span class="sr-only">' + esc(say('pkChosen')) + ' </span>' + esc(it.label == null ? it.id : it.label) + '</span>'
-      + (it.sub ? '<span class="sub">' + esc(it.sub) + '</span>' : '')
-      + '<span class="act"><button type="button" class="btn btn-quiet" data-pk-change>' + esc(say('pkChange')) + '</button></span></div>';
+      + '<div class="txt"><div class="t"><span class="sr-only">' + esc(say('pkChosen')) + ' </span>' + esc(it.label == null ? it.id : it.label) + '</div>'
+      + (it.sub ? '<div class="sub">' + esc(it.sub) + '</div>' : '') + '</div>'
+      + '<div class="act"><button type="button" class="btn btn-quiet" data-pk-change>' + esc(say('pkChange')) + '</button></div></div>';
   }
 
   function findHtml(name, opts) {

@@ -1108,9 +1108,9 @@
     if (reg) head.push(reg);
     return '<a class="v2row pe-person" href="#" data-person="' + esc(d.id) + '">'
       + '<span class="lead">' + (face(m, d, FACE_ROW) || draw('person', MARK)) + '</span>'
-      + '<span class="t">' + esc(head.join(' · ')) + '</span>'
-      + '<span class="sub">' + esc(rowSub(m, d, sc)) + '</span>'
-      + '<span class="act">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</span></a>';
+      + '<div class="txt"><div class="t">' + esc(head.join(' · ')) + '</div>'
+      + '<div class="sub">' + esc(rowSub(m, d, sc)) + '</div></div>'
+      + '<div class="act">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</div></a>';
   }
 
   function crewList(m, v) {
@@ -1153,13 +1153,15 @@
    * satisfy instead. */
   function header(m, v) {
     var at = lastSyncAt();
+    // "361 Crew" and its age on one line (round 7): the word was written after the figure, so it landed after the
+    // figure's age note, which is a block -- "361", then "Updated just now Crew" under it. It is the figure's unit.
     var head = v.loading ? fig(null, null)
-      : fig(v.total, { at: m.offline ? null : at, stale: m.stale,
+      : fig(v.total, { at: m.offline ? null : at, stale: m.stale, unit: say('peTabCrew'),
                        format: function (n) { return group(n); } });
     var off = m.offline
       ? ' <span class="pe-off">' + draw('offline', 14) + ' '
         + esc(clock(at) ? say('peOffSince', { time: clock(at) }) : say('peOffEver')) + '</span>' : '';
-    return '<p class="pe-fresh">' + head + ' ' + esc(say('peTabCrew')) + off + '</p>';
+    return '<p class="pe-fresh">' + head + off + '</p>';
   }
 
   function tabBar(ids, cur, attr, labels) {
@@ -1253,6 +1255,14 @@
   }
 
   function crewPane(m) {
+    var counted = countList(m);
+    if (counted !== null) return counted;
+    var parts = crewParts(m);
+    return parts.head + parts.list;
+  }
+
+  // A list opened from a count (Today's "Needs a talk (n)", "Coaching notes to approve (n)"), or null for the crew list.
+  function countList(m) {
     // Opened from the office's "Needs a talk (n)": exactly the people the answer marks (round 6b).
     if (m && m.params && m.params.list === 'talk' && can(m, 'crewPerf')) {
       var talk = talkList(m), rv = rvOf(m);
@@ -1279,6 +1289,16 @@
         + btn('peListAll', say('peListAll'), 'pe-wide')
         + '<div class="pe-list">' + (rowsOut || empty(say('peCoachNone'), 'star')) + '</div>';
     }
+    return null;
+  }
+
+  /* The crew list in two parts: what sits above it (the count, Find a person, the views, Add a person) and the list
+   * itself. At a desk, beside a person, the first part runs across both columns and the list column holds only the
+   * list (round 7, round7-desk-layout-ui.md section 6): stacked in a 320 px column, the four of them pushed the first
+   * name 355 px down and cut the views to "Left A...". The two lists opened from a count keep their own heading. */
+  function crewParts(m) {
+    var counted = countList(m);
+    if (counted !== null) return { head: '', list: counted };
     var v = crewModel(m);
     lastCrew = { m: m, v: v };
     var add = can(m, 'manageDrivers')
@@ -1286,10 +1306,10 @@
     // The words this arrival's box was given, and the people they found (round 6b returned, point 2). `data-pe-q` is
     // what the list was drawn for, so the same words typed again draw nothing again (filterRows).
     var typed = v.all ? typedNow(m) : '', raw = trimmed(typed);
-    return header(m, v) + findBox(typed)
-      + tabBar(viewsFor(m), v.view, 'view', VIEW_WORD) + add
-      + '<div class="pe-list" data-pe-q="' + esc(raw.toLowerCase()) + '">'
-      + (raw ? foundHtml(m, v, raw) : crewList(m, v)) + '</div>';
+    return {
+      head: '<div class="pe-top">' + header(m, v) + findBox(typed) + tabBar(viewsFor(m), v.view, 'view', VIEW_WORD) + add + '</div>',
+      list: '<div class="pe-list" data-pe-q="' + esc(raw.toLowerCase()) + '">' + (raw ? foundHtml(m, v, raw) : crewList(m, v)) + '</div>',
+    };
   }
 
   /* ---------- the person ------------------------------------------------- */
@@ -1419,9 +1439,9 @@
           var kind = (INCIDENT[r.type] || INCIDENT.other).word;
           var sub = [dateWords(r.at), r.note].filter(Boolean).join(' · ');
           body += '<div class="v2row"><span class="lead">' + draw('warn', MARK) + '</span>'
-            + '<span class="t">' + esc(say(kind)) + '</span>'
-            + '<span class="sub">' + esc(sub) + '</span>'
-            + '<span class="act">' + (r.cost ? esc(f ? f.rupees(Number(r.cost)) : r.cost) : '') + '</span></div>';
+            + '<div class="txt"><div class="t">' + esc(say(kind)) + '</div>'
+            + '<div class="sub">' + esc(sub) + '</div></div>'
+            + '<div class="act">' + (r.cost ? esc(f ? f.rupees(Number(r.cost)) : r.cost) : '') + '</div></div>';
         }
       }
     }
@@ -1477,9 +1497,9 @@
                  r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \u00b7 ');
     var words = r.comment ? String(r.comment) : say('peRvNoWords');
     return '<div class="v2row pe-rv" data-rv="' + esc(r.id) + '"><span class="lead">' + draw('star', MARK) + '</span>'
-      + '<span class="t">' + esc(words) + '</span>'
-      + '<span class="sub">' + esc(under) + '</span>'
-      + '<span class="act">' + fig(typeof r.stars === 'number' ? r.stars : null, null) + '</span></div>';
+      + '<div class="txt"><div class="t">' + esc(words) + '</div>'
+      + '<div class="sub">' + esc(under) + '</div></div>'
+      + '<div class="act">' + fig(typeof r.stars === 'number' ? r.stars : null, null) + '</div></div>';
   }
 
   // A journey's day as the answer gives it, "YYYY-MM-DD", drawn in this screen's digits.
@@ -1584,8 +1604,8 @@
           var who = [dateWords(r.at), nameOfUser(m, r.by)].filter(Boolean).join(' · ');
           // The note in full, wrapping (round 6b, item 4): a row's second line is cut to one line everywhere else.
           body += '<div class="v2row pe-note"><span class="lead">' + draw('review', MARK) + '</span>'
-            + '<span class="t">' + esc(say(kindWord) + ' · ' + who) + '</span>'
-            + '<span class="sub">' + esc(r.text || '') + '</span></div>';
+            + '<div class="txt"><div class="t">' + esc(say(kindWord) + ' · ' + who) + '</div>'
+            + '<div class="sub">' + esc(r.text || '') + '</div></div></div>';
         }
       }
     }
@@ -1678,9 +1698,9 @@
     for (i = 0; i < buses.length; i++) {
       var crew = crewOnBus(m, buses[i].id);
       out += '<div class="v2row"><span class="lead">' + draw('bus', MARK) + '</span>'
-        + '<span class="t">' + esc(buses[i].regNo || buses[i].id) + '</span>'
-        + '<span class="sub">' + esc(crew.length ? crewNames(crew) : say('pePinsNoCrew')) + '</span>'
-        + '<span class="act">' + count(crew.length) + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(buses[i].regNo || buses[i].id) + '</div>'
+        + '<div class="sub">' + esc(crew.length ? crewNames(crew) : say('pePinsNoCrew')) + '</div></div>'
+        + '<div class="act">' + count(crew.length) + '</div></div>';
       /* Minting needs the network (`POST /auth/register-roster`), so the row
        * says so BEFORE it is pressed rather than after, and offline the control
        * is absent. */
@@ -1737,9 +1757,9 @@
         : (ownRow && String(m.role) === 'owner'
           ? '<span class="pe-hint">' + esc(say('peStaffNoSelf')) + '</span>' : '');
       out += '<div class="v2row"><span class="lead">' + draw('person', MARK) + '</span>'
-        + '<span class="t">' + esc(u.name || u.id) + '</span>'
-        + '<span class="sub">' + esc(say(roleWord(u.role))) + '</span>'
-        + '<span class="act">' + del + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(u.name || u.id) + '</div>'
+        + '<div class="sub">' + esc(say(roleWord(u.role))) + '</div></div>'
+        + '<div class="act">' + del + '</div></div>';
     }
     return out;
   }
@@ -1764,14 +1784,10 @@
     else if (id) {
       /* Master–detail at desk: the list stays beside the person (§2.2). At yard
        * the person replaces the list — one screen's width, one thing on it. */
-      body = desk
-        ? '<div class="pe-split"><div class="pe-master">' + crewPane(mo) + '</div>'
-          + '<div class="pe-slave">' + personPane(mo, id) + '</div></div>'
-        : personPane(mo, id);
+      body = desk ? split(mo, personPane(mo, id)) : personPane(mo, id);
     } else if (!unread(store) && desk && live(store).length === 1) {
       // One person at desk opens that person rather than an empty right pane.
-      body = '<div class="pe-split"><div class="pe-master">' + crewPane(mo) + '</div>'
-        + '<div class="pe-slave">' + personPane(mo, live(store)[0].id) + '</div></div>';
+      body = split(mo, personPane(mo, live(store)[0].id));
     } else {
       body = crewPane(mo);
     }
@@ -1781,6 +1797,13 @@
      * lie about there being somewhere else to go. */
     var bar = allowed.length > 1 ? tabBar(allowed, cur, 'tab', TAB_WORD) : '';
     return '<div class="pe">' + bar + body + '</div>';
+  }
+
+  // The desk's list beside a person: the list's heading across both columns, then the list and the person.
+  function split(mo, person) {
+    var parts = crewParts(mo);
+    return parts.head + '<div class="pe-split"><div class="pe-master">' + parts.list + '</div>'
+      + '<div class="pe-slave">' + person + '</div></div>';
   }
 
   /* ---------- the one delegated listener --------------------------------- */
@@ -2332,12 +2355,12 @@
       if (d.status === 'left') bits.push(canDocs(m, d) && dateWords(d.leftAt)
         ? say('peLeftOn', { date: dateWords(d.leftAt) }) : say('peLeftAlready'));
       out += '<div class="v2row"><span class="lead">' + draw('person', MARK) + '</span>'
-        + '<span class="t">' + esc(bits.join(' · ')) + '</span>'
-        + '<span class="act">'
+        + '<div class="txt"><div class="t">' + esc(bits.join(' · ')) + '</div></div>'
+        + '<div class="act">'
         + (d.status === 'left'
           ? btn('peRehireDo', say('peDupBack'), 'btn-quiet', { person: d.id })
           : btn('peDupOpen', say('peDupOpen'), 'btn-quiet', { person: d.id }))
-        + '</span></div>';
+        + '</div></div>';
     }
     /* "Add anyway" is always available and is NEVER the default: 107 drivers and
      * 57 conductors share first names heavily, so a name-only match is a

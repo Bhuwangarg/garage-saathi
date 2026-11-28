@@ -1018,9 +1018,11 @@
           + errorBox(why || say(p.err));
         continue;
       }
+      // Written the way the total above them is (round 7, round7-desk-layout-ui.md section 7): the six lines were
+      // bare digits, "6701288" under a total of "₹75,32,723".
       body += '<div class="drow"><span class="drow-i">' + draw(p.mark, 16) + '</span>'
         + '<span class="drow-l">' + esc(other(p.word)) + '</span>'
-        + '<span class="drow-v">' + fig(p.value, { aggregate: true }, v.stale) + '</span></div>';
+        + '<span class="drow-v">' + fig(p.value, { aggregate: true, format: rupees }, v.stale) + '</span></div>';
     }
     var tail = '';
     if (held) {
@@ -1082,9 +1084,9 @@
       else if (t.change < 0) sub = say('moTrendDown', { amount: grouped(-t.change) });
       else sub = say('moTrendSame');
       out += '<div class="v2row"><span class="lead">' + draw('clock', 20) + '</span>'
-        + '<span class="t">' + esc(t.label) + '</span>'
-        + (sub ? '<span class="sub">' + esc(sub) + '</span>' : '')
-        + '<span class="act">' + fig(t.total, { format: rupees }) + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(t.label) + '</div>'
+        + (sub ? '<div class="sub">' + esc(sub) + '</div>' : '') + '</div>'
+        + '<div class="act">' + fig(t.total, { format: rupees }) + '</div></div>';
     }
     return '<div class="card"><h3>' + esc(say('moTrend')) + '</h3>' + out + '</div>';
   }
@@ -1114,9 +1116,9 @@
   function pitRow(r, sub, value, opts) {
     return '<a class="v2row v2row-why" href="#" data-bus="' + esc(r.busId) + '">'
       + '<span class="lead tone-warn">' + draw('bus', 20) + '</span>'
-      + '<span class="t">' + esc(r.reg) + '</span>'
-      + '<span class="sub">' + esc(sub) + '</span>'
-      + '<span class="act">' + fig(value, opts) + '</span></a>';
+      + '<div class="txt"><div class="t">' + esc(r.reg) + '</div>'
+      + '<div class="sub">' + esc(sub) + '</div></div>'
+      + '<div class="act">' + fig(value, opts) + '</div></a>';
   }
 
   function pitCard(v) {
@@ -1189,10 +1191,10 @@
     for (i = 0; i < v.toCheck.length; i++) {
       var c = v.toCheck[i];
       out += '<div class="v2row"><span class="lead tone-warn">' + draw('warn', 20) + '</span>'
-        + '<span class="t">' + esc(c.reg) + '</span>'
-        + (c.why ? '<span class="sub">' + esc(c.why) + '</span>' : '')
-        + '<span class="act"><span class="badge badge-warn">' + draw('warn', 14) + ' '
-        + esc(say('moNoKm')) + '</span>' + fig(null) + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(c.reg) + '</div>'
+        + (c.why ? '<div class="sub">' + esc(c.why) + '</div>' : '') + '</div>'
+        + '<div class="act"><span class="badge badge-warn">' + draw('warn', 14) + ' '
+        + esc(say('moNoKm')) + '</span>' + fig(null) + '</div></div>';
     }
     return '<p class="mo-head">' + esc(say('moNoKmHead', { n: v.toCheck.length }, v.toCheck.length))
       + '</p>' + out;
@@ -1243,9 +1245,9 @@
       }
       out += '<div class="v2row"><span class="lead ' + tone + '">'
         + draw(r.open ? 'clock' : 'ok', 20) + '</span>'
-        + '<span class="t">' + esc(r.reg) + '</span>'
-        + '<span class="sub">' + esc(sub) + '</span>'
-        + '<span class="act">' + fig(value, { format: rupees }) + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(r.reg) + '</div>'
+        + '<div class="sub">' + esc(sub) + '</div></div>'
+        + '<div class="act">' + fig(value, { format: rupees }) + '</div></div>';
     }
     if (!out) out = emptyBox(say('moTripNone'), 'money', say('moEmptyHint'));
     var all = t.total > t.rows.length
@@ -1285,12 +1287,12 @@
           var r = d.rows[i];
           body += '<div class="v2row"><span class="lead' + (r.age > OLD_DUE_DAYS ? ' tone-bad' : '') + '">'
             + draw('doc', 20) + '</span>'
-            + '<span class="t">' + esc(r.name) + '</span>'
-            + '<span class="sub">' + esc(r.age === null ? '' : say('moBillAge', { n: r.age }, r.age)) + '</span>'
-            + '<span class="act">'
+            + '<div class="txt"><div class="t">' + esc(r.name) + '</div>'
+            + '<div class="sub">' + esc(r.age === null ? '' : say('moBillAge', { n: r.age }, r.age)) + '</div></div>'
+            + '<div class="act">'
             + (r.age !== null && r.age > OLD_DUE_DAYS
                ? '<span class="badge badge-bad">' + draw('warn', 14) + ' ' + esc(say('moOverDue')) + '</span>' : '')
-            + fig(r.amount, { format: rupees }) + '</span></div>';
+            + fig(r.amount, { format: rupees }) + '</div></div>';
         }
         body += '<button type="button" class="btn btn-quiet mo-all" data-act="moBills">'
           + esc(say('moOpenBills')) + '</button>';
@@ -1385,11 +1387,12 @@
       return '<div class="mo" data-density="' + esc(v.density) + '">' + tabs(v)
         + totalCard(v) + pitCard(v) + tripCard(v) + '</div>';
     }
+    /* Round 7 (round7-desk-layout-ui.md section 6): no column wrappers. At a desk the cards flow down two balanced
+     * columns (money.css), because two fixed wrappers left the left column blank for 1,500 px at 1366 while every
+     * other card queued in the right one, cutting the suppliers' names; on a phone they read in this same order. */
     return '<div class="mo" data-density="' + esc(v.density) + '">' + tabs(v)
       + '<div class="mo-cols">'
-      + '<div class="mo-left">' + totalCard(v) + trendCard(v) + '</div>'
-      + '<div class="mo-right">' + perKmCard(v) + pitCard(v) + tripCard(v) + oweCard(v)
-      + reportCard(v) + '</div>'
+      + totalCard(v) + trendCard(v) + perKmCard(v) + pitCard(v) + tripCard(v) + oweCard(v) + reportCard(v)
       + busTable(v)
       + '</div></div>';
   }

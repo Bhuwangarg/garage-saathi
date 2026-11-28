@@ -1007,9 +1007,11 @@
                   t: cardTitle(q, j),
                   sub: st === null ? fill('openedAgo', agoFrom(q.now, cardAt(j))) + ' ' + notStartedWords(j)
                                    : fill('youStartedAt', hhmm(st)),
-                  act: unsent(q, j) ? { badge: 'warn', label: say('notSentYet') }
-                     : st === null ? { badge: 'warn', label: say('stepStart') }
-                                   : { badge: 'ok', label: say('stepDone') } });
+                  /* No "Start" or "Done" pill (round 7, phone/findings.md #24): it looked like a button and was a
+                   * label, and the line under the title already says it ("not started", "you started at 10:15").
+                   * The row is the press; the start and the finish are on the card. Its width goes to the job's
+                   * own line, which was cut to a few letters. A change not yet sent still says so. */
+                  act: unsent(q, j) ? { badge: 'warn', label: say('notSentYet') } : null });
     }
     return { kind: 'card', id: 'yourjobs', title: say('cardYourJobs'), rows: rows,
              seeAll: { screen: 'jobs', n: mine.length, params: { list: 'open' } } };

@@ -846,15 +846,20 @@
        * comes second so the cut at the end of the line never takes it, for every login alike (round 6b returned: the
        * office is sent the day as the other three are). Who it is about is the server's answer: "Nobody traced yet"
        * and "The sources disagree" are its findings, drawn only when it is here. */
-      t = esc([r.stars === null ? null : say('rvStars', null, r.stars),
-               r.date || '—',
-               r.reg || null,
+      /* Round 7: the stars are no longer written at the head of the line: they are the row's figure, on its right,
+       * and the words "1 star" spent 60 px of a one-line desk row that the crew's names needed (the round's sweep,
+       * "name": a conductor's name cut at 571 of 607 px). The day still leads. */
+      /* Round 7: who it is about comes before the bus. On a phone the row is one fixed height with two lines of title
+       * (it is windowed), and the crew's names after the day and the bus fell on a third line, out of sight
+       * ("Test Review Conductor One": the round's sweep, "name"); the bus's number is twelve letters. */
+      t = esc([r.date || '—',
                r.who || (r.known ? say(r.conflict ? 'rvDisagree' : 'rvNobody') : null),
+               r.reg || null,
                firstWords(r.comment) || null].filter(function (x) { return x; }).join(' · '));
       out += '<button class="v2row rv-row" type="button" data-review="' + esc(r.id) + '">'
         + '<span class="lead">' + draw('star', v.density === 'desk' ? 16 : 20) + '</span>'
-        + '<span class="t">' + t + '</span>'
-        + '<span class="act">' + fig(r.stars, { unit: say('rvStarUnit') }) + '</span></button>';
+        + '<div class="txt"><div class="t">' + t + '</div></div>'
+        + '<div class="act">' + fig(r.stars, { unit: say('rvStarUnit') }) + '</div></button>';
     }
     return out;
   }
@@ -865,10 +870,10 @@
       r = v.rows[i];
       out += '<button class="v2row rv-row" type="button" data-case="' + esc(r.id) + '">'
         + '<span class="lead">' + draw('review', v.density === 'desk' ? 16 : 20) + '</span>'
-        + '<span class="t">' + esc(r.caseNumber + ' · ' + (r.date || '—')
-          + (r.issue ? ' · ' + r.issue : '')) + '</span>'
-        + '<span class="act"><span class="badge badge-warn">' + draw('alert', 14) + ' '
-        + esc(r.status || '') + '</span></span></button>';
+        + '<div class="txt"><div class="t">' + esc(r.caseNumber + ' · ' + (r.date || '—')
+          + (r.issue ? ' · ' + r.issue : '')) + '</div></div>'
+        + '<div class="act"><span class="badge badge-warn">' + draw('alert', 14) + ' '
+        + esc(r.status || '') + '</span></div></button>';
     }
     return out;
   }
@@ -890,10 +895,10 @@
         : (r.reason || '');
       out += '<div class="v2row rv-q" data-pair="' + esc(r.id) + '">'
         + '<span class="lead">' + draw('person', v.density === 'desk' ? 16 : 20) + '</span>'
-        + '<span class="t">' + esc('"' + r.typed + '"  ·  ' + r.reg + '  ·  '
-          + say(r.role === 'conductor' ? 'rvSeatConductor' : 'rvSeatDriver')) + '</span>'
-        + (oneLine || !sub ? '' : '<span class="sub">' + esc(sub) + '</span>')
-        + '<span class="act">'
+        + '<div class="txt"><div class="t">' + esc('"' + r.typed + '"  ·  ' + r.reg + '  ·  '
+          + say(r.role === 'conductor' ? 'rvSeatConductor' : 'rvSeatDriver')) + '</div>'
+        + (oneLine || !sub ? '' : '<div class="sub">' + esc(sub) + '</div>') + '</div>'
+        + '<div class="act">'
         + (r.byClaude ? '<span class="badge badge-warn">' + draw('alert', 14) + ' '
             + esc(say('rvByClaude')) + '</span>' : '')
         + '<button type="button" class="btn btn-primary" data-act="rvConfirm"'
@@ -901,7 +906,7 @@
         + '<button type="button" class="btn" data-act="rvElse">' + esc(say('rvSomeoneElse')) + '</button>'
         + '<button type="button" class="btn btn-quiet" data-act="rvGeneric">'
         + esc(say('rvNotPerson')) + '</button>'
-        + '</span></div>';
+        + '</div></div>';
     }
     return out;
   }
@@ -1210,13 +1215,13 @@
       seen[onBus[i]] = true;
       out += '<button type="button" class="v2row" data-act="rvPickCrew" data-pair="' + esc(pairId) + '"'
         + ' data-crew="' + esc(onBus[i]) + '"><span class="lead">' + draw('bus', 20) + '</span>'
-        + '<span class="t">' + esc(nameOf(crewBank, onBus[i]) || onBus[i]) + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(nameOf(crewBank, onBus[i]) || onBus[i]) + '</div></div></button>';
     }
     for (i = 0; i < (crewBank || []).length; i++) {
       if (!crewBank[i] || crewBank[i]._deleted || seen[crewBank[i].id]) continue;
       out += '<button type="button" class="v2row" data-act="rvPickCrew" data-pair="' + esc(pairId) + '"'
         + ' data-crew="' + esc(crewBank[i].id) + '"><span class="lead">' + draw('person', 20) + '</span>'
-        + '<span class="t">' + esc(crewBank[i].name || crewBank[i].id) + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(crewBank[i].name || crewBank[i].id) + '</div></div></button>';
     }
     return '<div class="rv-choose">' + out + '</div>';
   }

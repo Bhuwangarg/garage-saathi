@@ -259,14 +259,16 @@
  * padded for the rail as well would pad twice.
  */
 @media (min-width: 1024px) {
+  /* Round 7 (round7-desk-layout-ui.md section 6): two BALANCED columns the cards flow down, each kept whole, instead
+   * of a grid that paired the cards in rows -- a 154 px box beside a 334 px one with the gap left blank. The bus's
+   * own card and what it needs still run across both columns at the top. */
   [data-density="desk"] .bs-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--s4);
-    align-items: start;
+    display: block;
+    columns: 2;
+    column-gap: var(--s4);
   }
-  [data-density="desk"] .bs-grid > .bs-card { margin-bottom: 0; }
-  [data-density="desk"] .bs-grid > .bs-wide { grid-column: 1 / -1; }
+  [data-density="desk"] .bs-grid > .bs-card { break-inside: avoid; margin-top: 0; margin-bottom: var(--s4); }
+  [data-density="desk"] .bs-grid > .bs-wide { column-span: all; }
   /* Card 1's plate and its back control fit on one line once there is room. */
   [data-density="desk"] .bs-top {
     grid-template-columns: auto minmax(0, 1fr);

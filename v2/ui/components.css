@@ -253,34 +253,8 @@
   min-width: 0;
 }
 
-/* A SECOND LINE WRITTEN AS A SIBLING GETS ITS OWN ROW, and the rule above is why it needs one.
- *
- * `> *` puts EVERY direct child in column 2, row 1. The markup contract at the top of this file wraps
- * the two lines in `div.txt`, so the wrapper is the one child in that cell and the lines stack inside it.
- * Four screens -- money, people, jobs and buses -- write them as siblings instead:
- *
- *     <a class="v2row"><span class="lead">..</span><span class="t">..</span><span class="sub">..</span><span class="act">..</span></a>
- *
- * Both then land in the SAME CELL and are drawn one on top of the other. Not touching, not clipped:
- * superimposed, full width, at the same y. Measured at 1366px before this rule: People drew
- * "Geeta Devi - Driver - RJ45 CC 8890" and "Score 77 - 2 incidents - Documents missing" both at
- * x=200, 1085px wide, one pixel apart vertically -- 27 rows of it on People, 18 on Money, 7 on the
- * job card, where two of them are the instructions a mechanic has to act on. The second line was not
- * missing. It was underneath.
- *
- * `span 2` and not `1 / -1`: with no `grid-template-rows` there is no explicit grid, so `-1` resolves
- * to line 1 and the span collapses -- the mark then sits on the title's line instead of centred
- * against both. Measured: 45 rows off-centre with `1 / -1`, none with `span 2`.
- *
- * A row with no sibling `.sub` keeps one line and its 32px: the second track is implicit and empty, so
- * it has no height. Measured: Store and Reviews unchanged at 32px either way. */
-[data-v2] .v2row > .sub {
-  grid-row: 2;
-}
-
 [data-v2] .v2row > .lead {
   grid-column: 1;
-  grid-row: 1 / span 2;
   display: flex;
   align-items: center;
   margin-inline-end: var(--s3);
@@ -289,7 +263,6 @@
 
 [data-v2] .v2row > .act {
   grid-column: 3;
-  grid-row: 1 / span 2;
   display: flex;
   align-items: center;
   gap: var(--s2);
@@ -297,22 +270,16 @@
   white-space: nowrap;
 }
 
-/* `display: block` IS LOAD-BEARING, and it is the whole of a defect that shipped.
- *
- * The markup contract at the top of this file writes the two lines as DIVS inside `div.txt`, and a div is
- * already block, so for three screens this rule changed nothing and nobody noticed it was missing. Nine
- * screens write them as SPANS instead -- `<span><span class="t">..</span><span class="sub">..</span></span>`
- * -- and a span is inline, which breaks both things the three declarations below are for:
- *   - two inline boxes sit on ONE line with no gap, so the title and the second line run together:
- *     measured on the duty board, "Driver 1 - Suresh Chand MeenaOn this bus since 2026-10-29";
- *   - `overflow`/`text-overflow` DO NOTHING on a non-replaced inline box, so the title never truncated. It
- *     ran straight out of the grid's middle track and printed on top of `.act`: measured at 375px, the
- *     name and the word "Change" drawn over each other, which is what a person reported.
- * The grid's `minmax(0, 1fr)` middle column is sized right either way; it is the TEXT that would not stay
- * inside it. So this is not styling. It is the one declaration that makes the ellipsis in the three lines
- * below reachable, and without it they are decoration. */
+/* ONE MARKUP, NO TOLERANCE (round 7, the audit's F1). Every screen writes the row the way the contract at the top of
+ * this file says: span.lead, ONE div.txt holding div.t and an optional div.sub, div.act. The grid then has one row,
+ * and `align-items: center` centres the title, the mark and the badge against each other. Two patches of 8 Nov made
+ * this file put up with two other markups -- the lines as spans (f073c6b gave them `display: block`) and the lines
+ * as loose siblings of the mark (8520c54 gave the second line a grid row of its own and the mark and the action
+ * `grid-row: 1 / span 2`). The second made a second grid row in EVERY row, with a second line or without, and the
+ * title sat centred in the top part only: 4.9 to 7.4 px above the row's centre at desk, 10.6 px on a phone
+ * (REPORT.md F1). Both are gone; the round's sweep (test_v2_layout_*_browser.js) fails on a row of any other shape,
+ * and on a one-line title more than 1 px off its row's centre. */
 [data-v2] .v2row .t {
-  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -321,12 +288,105 @@
 }
 
 [data-v2] .v2row .sub {
-  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-dim);
   font-size: var(--t6);
+}
+
+/* A ROW WITH A SECOND LINE AT DESK HAS ROOM ABOVE AND BELOW IT (round 7, the audit's F4: on a bus's page, on People
+ * and on Bills, two-line rows of 40.6 px with nothing above or below, beside 56.6 px rows). A desk row is one line by
+ * rule (v2-foundation-ui.md 2.1); a list that is never windowed may still carry a second line, and then the pair gets
+ * --s1 above and below. A windowed list uses one-line rows only (2.3, rule 6), so no window's arithmetic sees this.
+ * On a phone the row's 56 px already holds the pair with room (16 + 15 px lines; in Hindi 52.7 of 56, 2.1). */
+[data-v2][data-density="desk"] .v2row:has(> .txt > .sub),
+[data-v2] [data-density="desk"] .v2row:has(> .txt > .sub) {
+  padding-block: var(--s1);
+}
+
+/* A ROW'S LINES ARE NOT CUT WHERE THE ROW CAN GROW (round 7, the order's item 4: "a bus number, a person's name and a
+ * part's name are never cut while there is room on the row, and never cut so short that two different ones read the
+ * same. Where there is no room, the row takes a second line"). On a phone the title was cut to "AR06 A ..." on Fuel,
+ * to "Driver 1 - Dev..." on the Duty board and to about twelve letters of a part in Issue a part. A first version
+ * held a title to two lines, on the reasoning that a title starts with its name; many do not ("Driver 2 - Test Seat
+ * Driver Two", a person's row ending in their bus, a part with its model), and the round's sweep, looking downwards
+ * as well as sideways, found 627 names hidden on a third line at 360. So a row's title, and its second line below,
+ * wrap in full: the row grows. At a desk a row stays one line (2.1), except in a column of a two-column page (below).
+ * Written as a second rule after the one above, not in place of it: this file only adds to ui/components.css. */
+[data-v2] .v2row .t {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A WINDOWED list keeps one fixed row height (v2-foundation-ui.md 2.3, rule 6): Store's catalogue, Reviews and its
+ * names to confirm. On a phone that height holds two lines of title, and the title is held to them (at a desk, one:
+ * store.css, reviews.css). There a name may be cut, but never so short that two different ones read the same. */
+[data-v2] :is(.st-row, .rv-row, .rv-q) .t {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ...and their rows are exactly that height. The window places its rows by arithmetic (calc(var(--row-h) * n)) and
+ * never measures one, so a row taller than --row-h puts every row below it in the wrong place. Measured on 465a085 by
+ * the round's sweep: at a desk in Hindi every catalogue row was 35.5 px of the 32 counted, and Reviews drew 2,468 of
+ * its 5,816 desk rows 38.4 px. */
+[data-v2] :is(.st-row, .rv-row) {
+  height: var(--row-h);
+  overflow: hidden;
+  align-content: center;    /* content taller than the row (Hindi) is cut evenly, so the title stays in the middle */
+}
+
+/* On a phone, outside a windowed list, a row may now hold more than its 56 px (a title on more than one line, and a
+ * second line): then it grows, and it gets --s1 above and below its lines rather than none (the round's sweep,
+ * "lines": rows of 65.8 px with 0 px above and below). A one-line row, and a title with its second line in English,
+ * stay 56 px; the Hindi pair grows by 4.7 px. Its second line wraps in full as the title does: a bill's items name the
+ * parts bought. A windowed list's rows (Store's catalogue, Reviews) keep their one height, a ranked row its own room,
+ * and a row read in full (People's notes) its own lines. */
+[data-v2]:not([data-density="desk"]) .v2row:not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) {
+  padding-top: var(--s1);
+  padding-bottom: var(--s1);
+}
+
+[data-v2]:not([data-density="desk"]) .v2row:not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) .sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A ranked row's reason wraps rather than truncates (3.4), and was held to two lines; a reason can end in a name
+ * ("Signed off by Bhuwan (Owner)", its last letter under the "..." at 360: the round's sweep, "name"). It wraps in
+ * full. Written heavier than the 3.4 rule further down this file, which would otherwise win on order. */
+[data-v2] .v2row.v2row-why .sub {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* At a desk a row is one line (v2-foundation-ui.md 2.1), and there the row has the room for a name: the end of a long
+ * title (a job's fault, a review's words) is what is cut, never its name. */
+[data-v2][data-density="desk"] .v2row .t,
+[data-v2] [data-density="desk"] .v2row .t {
+  display: block;
+  white-space: nowrap;
+}
+
+/* Except in a COLUMN of a two-column desk page (round 7, the order's item 4: "where there is no room, the row takes a
+ * second line"). A column has about half the window: at 1024 a crew seat on a bus's page gave "Rajendra Prasad Gurjar"
+ * 232 of the 254 px it needs, and a part's row on a job card 272 of 377 (the round's sweep, "name"). There the title
+ * wraps, as on a phone, and a title on more than one line gets --s1 above and below it. The room is put on the text,
+ * not the row, so a one-line row, and one holding a 32 px button, stays 32 px. These pages are never windowed.
+ * The pages are named in :where(), which adds nothing to the weight of the rule: a row a screen draws its own way (a
+ * person's reviews, read in full, people.css) keeps its own rule. With :is() this one outweighed it, clamped the
+ * passenger's words to two lines with their overflow still visible, and drew them over the bus under them (the
+ * round's sweep, "overlap", at 1024 in Hindi). */
+[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail) .v2row .t {
+  display: block;
+  white-space: normal;
+}
+
+[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail) .v2row:not(:has(> .txt > .sub)) > .txt {
+  margin-block: var(--s1);
 }
 
 [data-v2] button.v2row,
@@ -409,6 +469,17 @@
   padding: 0;
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
+}
+
+/* A strip of tabs WRAPS (round 7, the audit's F4: on a phone Store's "Bills" and "Counts" were off the right edge,
+ * and the strip snapped back every few seconds, so a tap on Bills opened Pieces). The order's rule for a strip: all
+ * of it can be reached, it shows that there is more, and it stays where the person left it. A strip that wraps shows
+ * every tab, so there is nothing more to hint at and no scroll position to lose; at a desk every strip fits one
+ * line, so nothing there changes. A second rule, after the one above: this file only adds to ui/components.css. */
+[data-v2] .tabs {
+  flex-wrap: wrap;
+  gap: 0 var(--s1);
+  overflow-x: visible;
 }
 
 [data-v2] .tabs [role="tab"] {
@@ -1154,17 +1225,25 @@
   line-height: var(--lh);
 }
 
-/* The capture cell: a .btn shaped like a tile, so the grid stays a grid. */
+/* The capture cell: a .btn shaped like a tile, so the grid stays a grid. Round 7 (the audit's F4: "Photograph the
+ * bill" and "Add a document" stuck out of their 56 px tiles, a 67 px word in a 56 px box): in a grid of photos it
+ * takes two cells, which holds the longest of its words; anywhere else -- a row's action column, the job card's next
+ * step -- it is as wide as its words and never narrower than a tile. */
 [data-v2] .photo-add {
   flex-direction: column;
   gap: var(--s1);
-  width: var(--thumb);
-  min-width: 0;
+  width: fit-content;
+  min-width: var(--thumb);
   min-height: var(--thumb);
   padding: var(--s1);
   font-size: var(--t6);
   text-align: center;
   white-space: normal;
+}
+
+[data-v2] .photos > .photo-add {
+  grid-column: span 2;
+  width: auto;
 }
 
 [data-v2] .photo-add:focus-within {
@@ -1216,13 +1295,13 @@
 }
 
 [data-v2] .nav-i {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: var(--s1);
-  min-width: 0;
+  min-width: min-content;
   padding: 0 var(--s1);
   background: transparent;
   color: var(--ink-dim);
@@ -1242,12 +1321,18 @@
   justify-content: center;
 }
 
+/* Round 7: a slot is as wide as its label's longest word ("Attention" was cut to "Atte..." in an equal sixth of 360px),
+ * the space left over is shared, and a label of more than one word takes a second line at a space ("Fuel & / tyres").
+ * --nav-h holds two Hindi lines (tokens.css). Two lines at most; a word is never broken. */
 [data-v2] .nav-l {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: normal;
+  text-align: center;
 }
 
 [data-v2] .nav-i[aria-current="page"] {
@@ -1309,6 +1394,140 @@
   [data-v2][data-density="desk"] .nav-l,
   [data-v2] [data-density="desk"] .nav-l {
     text-align: left;
+  }
+}
+
+/* ---------- a form in a sheet: its controls one under another, with room between (round 7) ----------
+ * A sheet's body holds whatever a screen puts in it; a screen that put its fields, its photo tile and its buttons
+ * straight in stacked them touching (phone/findings.md #14: the driver's problem sheet, five controls with 0 px
+ * between them; #9: the check-in photo tile on the button). Wrapped in .v2form they are a column with --s3 between
+ * each, the column's full width. A button in it keeps its own width rule (full on a phone, its words at a desk). */
+[data-v2] .v2form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  justify-items: stretch;
+}
+
+[data-v2] .v2form > .btn {
+  justify-self: start;
+}
+
+/* The same room in any sheet, without the wrapper: one control under another in a sheet's body -- a field, a select,
+ * a box, a photo grid, a picker, a button -- gets --s3 above it (the round's sweep, "gap": People's "Add a person"
+ * stacked its name box on its role choice with 0 px between, "Write what was said" its kind on its words). Rows
+ * (.v2row) keep their hairlines and no gap, and two buttons side by side keep one line. */
+[data-v2] .ov-body > :is(label, .field, .num, .photos, .select, textarea, .pk, .v2form, .btn)
+  + :is(label, .field, .num, .photos, .select, textarea, .pk, .v2form),
+[data-v2] .ov-body > :is(label, .field, .num, .photos, .select, textarea, .pk, .v2form) + .btn {
+  margin-top: var(--s3);
+}
+
+/* ---------- a row's action column on a phone: at most three taps wide, its words wrapping (round 7) ----------
+ * The column is as wide as what it holds and does not wrap, so a badge or a button with long words took the row: on
+ * a bus's page the repair history drew its fault in 11 px beside "Waiting for sign-off" (a Hindi fault 448 px tall),
+ * and the last-seen line in 88 px beside a button; Store's catalogue gave a part's name 80 px beside its count and its
+ * badge (the round's sweep, from the text cut at each stop, 360 px). On a phone the column is at most three taps wide
+ * and a badge's or a button's words wrap inside it. Not in a windowed list (Store's catalogue, Reviews and its names
+ * to confirm): a badge on two lines made 12 catalogue rows 61 px of the 56 its window counts (the round's sweep); there
+ * the title gives way instead, and is never cut so short that two names read the same. People's hint in the column
+ * has its own, narrower rule (people.css). */
+[data-v2]:not([data-density="desk"]) .v2row:not(.rv-q):not(.st-row):not(.rv-row) > .act {
+  max-width: calc(var(--tap) * 3);
+}
+
+[data-v2]:not([data-density="desk"]) .v2row:not(.rv-q):not(.st-row):not(.rv-row) > .act > :is(.badge, .btn, span) {
+  white-space: normal;
+}
+
+/* ---------- a search box written as the field's box with its input inside (round 7) ----------
+ * Jobs, Fuel's fills and pieces, Buses and the Duty board write label.field > input[type="search"]: the label is the
+ * box. Jobs' and Fuel's inputs drew a second, white box inside it -- about 150 px of an 856 px box at a desk, its words
+ * cut ("Find a bus, a name or"), and as small on a phone. Buses and the Duty board had a rule of their own for theirs,
+ * which left the words at the top of the box (phone/findings.md #60: "input 294x22 strip in a 296x48 box, hint
+ * top-left"). The box is the label's for all of them: the input draws nothing of its own, fills the box's width and
+ * sits in the middle of its height, and the box shows the focus ring when the input has it. */
+[data-v2] label.field:has(> input[type="search"]) {
+  display: flex;
+  align-items: center;
+}
+
+[data-v2] label.field > input[type="search"]:not(.field) {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font: inherit;
+}
+
+[data-v2] label.field:has(> input[type="search"]:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- desk: a badge inside a row is no taller than the row (round 7) ----------
+ * The desk row is 32 px and a windowed list's arithmetic has exactly that one height (v2-foundation-ui.md 2.3, rule 6).
+ * A badge is 14 px type with Hindi's 1.7 line height and --s1 above and below: 33.8 px, so in Hindi every Store row with
+ * a "Low" badge was 33.8 px among rows of 32 (the round's sweep, "heights"). In a desk row the badge loses its padding
+ * above and below; its border and its words stay. */
+[data-v2][data-density="desk"] .v2row .badge,
+[data-v2] [data-density="desk"] .v2row .badge {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* ---------- desk: a button is as wide as what it holds, a box as wide as what is typed (round 7) ----------
+ * round7-desk-layout-ui.md sections 1 and 2; the owner, 9 Sep: "view according to desktop, not phone". On a phone a
+ * full-width button is a thumb's target, so the screens' own classes (.jc-wide, .pe-wide, .bs-wideb and the like)
+ * say `width: 100%`; at a desk that drew "New job card" and "Sign off" 1,198 px wide on a 1366 px monitor.
+ * `fit-content`, not `auto`: an auto-width item is stretched by a grid cell or a flex column, fit-content is not.
+ * The specificity (0,5,0) is what lets this beat every screen's full-width rule without !important. The PIN pad's
+ * keys ([data-k]) are a grid of targets and keep their cells, and a photo capture cell (.photo-add) its tile. A label longer than the limit wraps inside the
+ * button. A one-line field outside a sheet stops at --field-max; inside a sheet the dialog bounds it. */
+@media (min-width: 1024px) {
+  [data-v2][data-density="desk"] .btn:not([data-k]):not(.photo-add),
+  [data-v2] [data-density="desk"] .btn:not([data-k]):not(.photo-add) {
+    width: fit-content;
+    max-width: min(100%, var(--btn-max));
+    white-space: normal;
+  }
+
+  [data-v2][data-density="desk"] #app input.field:not([type="checkbox"]):not([type="radio"]),
+  [data-v2][data-density="desk"] #app input[type="search"],
+  [data-v2][data-density="desk"] #app label.field:has(> input[type="search"]) {
+    max-width: var(--field-max);
+  }
+}
+
+/* ---------- desk: a sheet is a dialog in the middle of the window (round 7) ----------
+ * round7-desk-layout-ui.md section 3 and v2-foundation-ui.md 3.2: at 1366x768 a sheet was a 600 px panel glued to
+ * the bottom edge with a 582 px Save button. At desk width -- boot.js's own definition, 1024 px and a mouse -- it is
+ * centred both ways, rounded and bordered all round, and no taller than the window less --s8 above and below; its
+ * body scrolls. The width query and not the sheet's density: a sheet takes the density of the place it was opened
+ * from, and Fuel's actions are yard on purpose at a desk (one hand at a pump), yet their sheets are still at a desk.
+ * Its buttons are as wide as what they hold, for the same reason. Nothing in overlay.js changes, so round 5's rules
+ * hold as they were: something typed is not thrown away by a stray click outside, Esc or Back. On a phone the sheet
+ * stays the bottom panel it is. */
+@media (min-width: 1024px) and (pointer: fine) {
+  [data-v2].ov-sheet[open] {
+    align-items: center;
+  }
+
+  [data-v2].ov-sheet .ov-panel {
+    max-height: calc(100% - 2 * var(--s8));
+    border-bottom: 1px solid var(--line);
+    border-radius: 12px;
+  }
+
+  [data-v2].ov-sheet .btn:not([data-k]):not(.photo-add) {
+    width: fit-content;
+    max-width: min(100%, var(--btn-max));
+    white-space: normal;
   }
 }
 

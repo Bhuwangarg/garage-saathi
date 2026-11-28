@@ -1297,7 +1297,12 @@
     if (!index) return tabs(null) + (typeof root.skeleton === 'function' ? root.skeleton(6) : '');
     const use = FILTERS.indexOf(f) === -1 ? filter : f;
     const rows = narrow(index.rows, use);
-    let out = tabs(index.counts) + fresh(index, opts.offline === true);
+    /* The advisor sits ABOVE the list, under the filter strip (round 7, round7-desk-layout-ui.md section 5: "an
+     * action is not under its list"). It used to come last, after the ranked list, because the list is what the
+     * person came for -- which put the question box 118 rows and 7,000 px down at 1366, where nobody found it. At a
+     * desk it is one line (the box and its button side by side, attention.css), so the list still starts near the
+     * top; on a phone it is the card it was. What it does is unchanged. */
+    let out = tabs(index.counts) + fresh(index, opts.offline === true) + ask(opts.offline === true);
 
     if (!rows.length) {
       out += use === 'all'
@@ -1330,9 +1335,7 @@
         + '</h2><div class="att-list">' + list + '</div>';
     }
 
-    // Last, not first: the advisor is the most expensive path in the product
-    // and the ranked list is what the person came for.
-    return out + ask(opts.offline === true);
+    return out;
   }
 
   function empty(text, icon) {

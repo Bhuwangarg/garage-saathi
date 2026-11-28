@@ -649,9 +649,9 @@
     const open = r.press ? ' type="button" data-act="open" data-bus="' + esc(r.id) + '"' : '';
     return '<' + tag + ' class="v2row"' + open + '>'
       + '<span class="lead" data-gate="' + st.tone + '">' + draw(st.mark) + '</span>'
-      + '<span class="txt"><span class="t">' + esc(r.regNo || r.id) + ' · ' + esc(st.t) + '</span>'
-      + '<span class="sub">' + esc(st.sub) + '</span></span>'
-      + '<span class="act"></span>'
+      + '<div class="txt"><div class="t">' + esc(r.regNo || r.id) + ' · ' + esc(st.t) + '</div>'
+      + '<div class="sub">' + esc(st.sub) + '</div></div>'
+      + '<div class="act"></div>'
       + '</' + tag + '>';
   }
 
@@ -737,11 +737,11 @@
     const slot = d && d.driverSlot ? ' · ' + fill('gateDriverN', d.driverSlot) : '';
     const who = '<div class="v2row">'
       + '<span class="lead">' + draw('person') + '</span>'
-      + '<span class="txt"><span class="t">' + esc((d && d.name) || '') + esc(slot) + '</span>'
-      + '<span class="sub">' + esc(say('gateWhoTakes')) + '</span></span>'
-      + '<span class="act">' + (p.crew.length > 1
+      + '<div class="txt"><div class="t">' + esc((d && d.name) || '') + esc(slot) + '</div>'
+      + '<div class="sub">' + esc(say('gateWhoTakes')) + '</div></div>'
+      + '<div class="act">' + (p.crew.length > 1
         ? '<button type="button" class="btn btn-quiet" data-act="pickDriver">' + esc(say('gateSomebodyElse')) + '</button>'
-        : '') + '</span></div>';
+        : '') + '</div></div>';
 
     /* The photo, through the one component that owns an upload URL. A tile is a
      * button whose words come before its picture, the <img> carries
@@ -821,8 +821,8 @@
 
     return '<div class="card gate-item"' + (p.firstOpen === spec.k ? ' data-first="' + esc(spec.k) + '"' : '') + '>'
       + '<div class="gate-item-h"><span class="lead" data-gate="' + mark.tone + '">' + draw(mark.m) + '</span>'
-      + '<span class="txt"><span class="t">' + esc(say(spec.name)) + '</span>'
-      + '<span class="sub">' + esc(say(spec.what)) + '</span></span></div>'
+      + '<div class="txt"><div class="t">' + esc(say(spec.name)) + '</div>'
+      + '<div class="sub">' + esc(say(spec.what)) + '</div></div></div>'
       + (before ? '<p class="gate-why">' + esc(say('gateFailedBefore')) + '</p>' : '')
       + photos + answers + '</div>';
   }
@@ -859,24 +859,24 @@
     const s = p.status;
     if (s === 'awaiting') {
       return '<div class="v2row v2row-why"><span class="lead" data-gate="warn">' + draw('gate') + '</span>'
-        + '<span class="txt"><span class="t">' + esc(say('gateWaiting')) + '</span>'
-        + '<span class="sub">' + esc(fill('gateWaitingPanel', hhmm(p.check.sentAt || p.check.updatedAt)))
-        + (p.mine ? ' ' + esc(say('gateYouRanIt')) : '') + '</span></span>'
-        + '<span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(say('gateWaiting')) + '</div>'
+        + '<div class="sub">' + esc(fill('gateWaitingPanel', hhmm(p.check.sentAt || p.check.updatedAt)))
+        + (p.mine ? ' ' + esc(say('gateYouRanIt')) : '') + '</div></div>'
+        + '<div class="act"></div></div>';
     }
     if (s === 'held' || s === 'approved') {
       const word = s === 'held' ? 'gateHeldReason' : 'gateApprovedReason';
       return '<div class="v2row v2row-why"><span class="lead" data-gate="' + (s === 'held' ? 'bad' : 'ok') + '">'
         + draw(s === 'held' ? 'bad' : 'ok') + '</span>'
-        + '<span class="txt"><span class="t">' + esc(say(s === 'held' ? 'gateHeld' : 'gateApproved').replace('{0}', hhmm(decAt(p.check)))) + '</span>'
-        + '<span class="sub">' + esc(fill(word, hhmm(decAt(p.check)), decReason(p.check))) + '</span></span>'
-        + '<span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(say(s === 'held' ? 'gateHeld' : 'gateApproved').replace('{0}', hhmm(decAt(p.check)))) + '</div>'
+        + '<div class="sub">' + esc(fill(word, hhmm(decAt(p.check)), decReason(p.check))) + '</div></div>'
+        + '<div class="act"></div></div>';
     }
     if (s === 'released') {
       return '<div class="v2row"><span class="lead" data-gate="ok">' + draw('ok') + '</span>'
-        + '<span class="txt"><span class="t">' + esc(fill('gateReleased', hhmm(p.check.releasedAt || p.check.updatedAt))) + '</span>'
-        + '<span class="sub">' + esc(say('gateReleasedSub') + dot(p.check.driverName)) + '</span></span>'
-        + '<span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(fill('gateReleased', hhmm(p.check.releasedAt || p.check.updatedAt))) + '</div>'
+        + '<div class="sub">' + esc(say('gateReleasedSub') + dot(p.check.driverName)) + '</div></div>'
+        + '<div class="act"></div></div>';
     }
     return '';
   }
@@ -893,8 +893,8 @@
       ? '<div class="gate-photo">' + root.photoGrid([{ url: p.check.selfie, caption: say('gatePhotoDriver') }], {}) + '</div>'
       : '';
     const who = '<div class="v2row"><span class="lead">' + draw('person') + '</span>'
-      + '<span class="txt"><span class="t">' + esc(p.check.driverName || '') + '</span>'
-      + '<span class="sub">' + esc(say('gateWhoTakes')) + '</span></span><span class="act"></span></div>';
+      + '<div class="txt"><div class="t">' + esc(p.check.driverName || '') + '</div>'
+      + '<div class="sub">' + esc(say('gateWhoTakes')) + '</div></div><div class="act"></div></div>';
     const items = GATE_ITEMS.map(function (spec) { return itemCard(p, spec); }).join('');
     return panelHead(p, '<span class="gate-prog">' + progress(p) + '</span>')
       + '<div class="gate-panel">' + started + who + selfie + outcomeRow(p) + items + ending(p) + '</div>';
@@ -1070,8 +1070,8 @@
       const slot = d.driverSlot ? ' · ' + fill('gateDriverN', d.driverSlot) : '';
       return '<button type="button" class="v2row" data-act="setDriver" data-driver="' + esc(d.id) + '">'
         + '<span class="lead">' + draw('person') + '</span>'
-        + '<span class="txt"><span class="t">' + esc(d.name || '') + esc(slot) + '</span></span>'
-        + '<span class="act"></span></button>';
+        + '<div class="txt"><div class="t">' + esc(d.name || '') + esc(slot) + '</div></div>'
+        + '<div class="act"></div></button>';
     }).join('');
     v.openSheet(say('gatePickDriver'), body);
   }

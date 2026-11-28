@@ -159,9 +159,9 @@
   function row(lead, t, sub, act, cls) {
     return '<div class="v2row' + (cls ? ' ' + cls : '') + '">'
       + (lead ? '<span class="lead">' + lead + '</span>' : '')
-      + '<span class="t">' + t + '</span>'
-      + (sub ? '<span class="sub">' + sub + '</span>' : '')
-      + (act ? '<span class="act">' + act + '</span>' : '') + '</div>';
+      + '<div class="txt"><div class="t">' + t + '</div>'
+      + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>'
+      + (act ? '<div class="act">' + act + '</div>' : '') + '</div>';
   }
 
   function badge(kind, mark, text) {

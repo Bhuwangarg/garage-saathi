@@ -168,6 +168,15 @@
   text-align: center;
 }
 [data-v2] .dt-save-b { width: 100%; }
+/* Round 7 (phone/findings.md #61, desk2 S18: the Save "half under the bottom bar"): sticky to the bottom of what the
+ * person can see, which on a phone is the top of the bottom bar, not the bottom of the window under it. In a sheet
+ * (outside #app) and at a desk, where the rail takes the side, the bottom of the window is right. */
+[data-v2][data-frame="bar"]:not(.lg) #app .dt-save {
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
+}
+[data-v2][data-density="desk"][data-frame="bar"]:not(.lg) #app .dt-save {
+  bottom: 0;      /* the page's own density is desk only at 1024 px and wider (boot.js), where the bar is the rail */
+}
 /* The reason a disabled Save is disabled, in words, beside it. */
 [data-v2] .dt-why {
   display: block;

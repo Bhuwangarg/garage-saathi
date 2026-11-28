@@ -1619,14 +1619,15 @@
       + esc(say('meSpeak')) + '</button>' : '';
     const cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('meFace'), 'mePhoto') : '';
     pendingPhoto = '';
+    // One .v2form (round 7, phone/findings.md #14: the five controls touched, 0 px between them).
     sheet(say('meBusWrong'),
-      '<label class="field"><span class="num-l">' + esc(say('meReportArea')) + '</span>'
+      '<div class="v2form"><label class="field"><span class="num-l">' + esc(say('meReportArea')) + '</span>'
       + '<select class="select" id="me-area">' + opts + '</select></label>'
       + '<label class="field"><span class="num-l">' + esc(say('meReportWhat')) + '</span>'
       + '<textarea class="field" id="me-what"></textarea></label>'
       + '<div class="photos">' + cap + '</div>' + voice
       + '<button type="button" class="btn btn-primary me-wide" data-act="meSend">'
-      + esc(say('meReportSend')) + '</button>');
+      + esc(say('meReportSend')) + '</button></div>');
   }
 
   function speech() {
@@ -1705,10 +1706,11 @@
     const kind = (el && el.getAttribute && el.getAttribute('data-kind')) === 'out' ? 'out' : 'in';
     const cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('meFace'), 'meSelfie') : '';
     pendingPhoto = '';
+    // One .v2form (round 7, phone/findings.md #9: the photo tile touched the Check in button).
     sheet(say(kind === 'out' ? 'meCheckOut' : 'meCheckIn'),
-      '<div class="photos">' + cap + '</div>'
+      '<div class="v2form"><div class="photos">' + cap + '</div>'
       + '<button type="button" class="btn btn-primary me-wide" data-act="meCheckSave"'
-      + ' data-kind="' + kind + '">' + esc(say(kind === 'out' ? 'meCheckOut' : 'meCheckIn')) + '</button>');
+      + ' data-kind="' + kind + '">' + esc(say(kind === 'out' ? 'meCheckOut' : 'meCheckIn')) + '</button></div>');
   }
 
   function geo() {

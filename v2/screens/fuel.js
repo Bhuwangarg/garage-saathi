@@ -952,9 +952,12 @@
     var age = agoWords(f.at);
     if (age) sub += ' · ' + esc(age);
     var act = '';
+    /* "Full tank" or "Part fill" leads the second line, not the action column (round 7, phone/findings.md #52: on a
+     * phone the badge and Edit took 170 px of the row and left the title 85, so "RJ14 PF 1150 · 14.0 L · ₹697" was
+     * drawn "RJ14 PF / 1150 · ..." -- the litres and the rupees gone). It is the same badge, with its word. */
     if (!isDef) {
-      act += '<span class="badge ' + (f.full === true ? 'badge-ok' : 'badge-warn') + '">'
-        + esc(say(f.full === true ? 'ftFull' : 'ftPart')) + '</span>';
+      sub = '<span class="badge ' + (f.full === true ? 'badge-ok' : 'badge-warn') + '">'
+        + esc(say(f.full === true ? 'ftFull' : 'ftPart')) + '</span> ' + sub;
     }
     // A fill cannot be edited by the person who made it: fuel and def are
     // append-only for non-managers (02 section 4.4), so there is no control —
@@ -1232,14 +1235,14 @@
       var note = asks(b) ? '' : refusalText(odo().mileage(b, []));
       var pf = lastFillOf(ofBus[b.id] || []), us = odo().usual ? odo().usual(ofBus[b.id] || []) : null;
       out += '<label class="v2row ft-pick"><span class="lead">' + draw('bus', 20) + '</span>'
-        + '<span class="ft-pick-main"><span class="t">' + esc(b.regNo || b.id) + '</span></span>'
-        + '<span class="act"><input type="radio" class="ft-bus-r" name="ft-bus" value="' + esc(b.id) + '"'
+        + '<div class="txt ft-pick-main"><div class="t">' + esc(b.regNo || b.id) + '</div></div>'
+        + '<div class="act"><input type="radio" class="ft-bus-r" name="ft-bus" value="' + esc(b.id) + '"'
         + ' data-last="' + (last ? last.km : '') + '" data-hint="' + esc(hintOf(last)) + '"'
         + ' data-broken="' + esc(note) + '"'
         + (pf ? ' data-fill-km="' + pf.odometer + '" data-fill-at="' + (isNum(pf.at) ? pf.at : '') + '"'
           + ' data-fill-litres="' + (isNum(pf.litres) ? pf.litres : '') + '" data-fill-pump="' + esc(pf.pump || '') + '"' : '')
         + (us ? ' data-usual="' + us.kmpl + '"' : '')
-        + ' aria-label="' + esc(b.regNo || b.id) + '"></span></label>';
+        + ' aria-label="' + esc(b.regNo || b.id) + '"></div></label>';
     }
     return '<div class="ft-find-box">' + textField(say('ftFindBus'), 'find').replace('class="num ft-num"', 'class="num ft-num ft-find"')
       + '</div><div class="ft-picklist" role="radiogroup" aria-label="' + esc(say('ftBus')) + '">' + out + '</div>';

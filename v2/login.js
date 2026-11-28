@@ -695,15 +695,15 @@
       : draw('person', MARK);
     return '<a class="v2row" href="#" data-act="recent" data-who="' + esc(u.id) + '">'
       + '<span class="lead">' + lead + '</span>'
-      + '<span><span class="t">' + esc(firstName(u.name || u.id)) + '</span>'
-      + '<span class="sub">' + esc(roleName(u.role)) + '</span></span></a>';
+      + '<div class="txt"><div class="t">' + esc(firstName(u.name || u.id)) + '</div>'
+      + '<div class="sub">' + esc(roleName(u.role)) + '</div></div></a>';
   }
 
   function rowRole(r, n) {
     return '<a class="v2row" href="#" data-act="role" data-role="' + esc(r) + '">'
       + '<span class="lead">' + draw('person', MARK) + '</span>'
-      + '<span><span class="t">' + esc(roleName(r)) + '</span></span>'
-      + '<span class="act"><span class="badge">' + esc(String(n)) + '</span></span></a>';
+      + '<div class="txt"><div class="t">' + esc(roleName(r)) + '</div></div>'
+      + '<div class="act"><span class="badge">' + esc(String(n)) + '</span></div></a>';
   }
 
   function roleName(r) {
@@ -782,10 +782,10 @@
 
   function rowWho(u, seen) {
     var k = String(u.name || '').toLowerCase().trim();
-    var sub = seen[k] > 1 ? '<span class="sub">' + esc(u.id) + '</span>' : '';
+    var sub = seen[k] > 1 ? '<div class="sub">' + esc(u.id) + '</div>' : '';
     return '<a class="v2row" href="#" data-act="who" data-who="' + esc(u.id) + '">'
       + '<span class="lead">' + draw('person', MARK) + '</span>'
-      + '<span><span class="t">' + esc(u.name || u.id) + '</span>' + sub + '</span></a>';
+      + '<div class="txt"><div class="t">' + esc(u.name || u.id) + '</div>' + sub + '</div></a>';
   }
 
   /* The back control and the crumb. `.lg-top-back` spreads them; `.lg-crumb`
@@ -856,8 +856,11 @@
     var out = keys.map(function (n) {
       return '<button type="button" class="btn" data-act="key" data-k="' + n + '">' + n + '</button>';
     }).join('');
+    /* Delete a digit: the circled cross, not the back arrow (round 7; phone/findings.md #3: "the delete-a-digit key
+     * looks exactly like the Back arrow" above the pad). The set has no backspace mark and a 35th is the owner's
+     * call (v2-foundation-ui.md 4.4), so the existing mark for "clear" is used. */
     out += '<button type="button" class="btn btn-quiet" data-act="key" data-k="back"'
-      + ' aria-label="' + esc(say('lgPadBack')) + '">' + draw('back', 22) + '</button>';
+      + ' aria-label="' + esc(say('lgPadBack')) + '">' + draw('bad', 22) + '</button>';
     out += '<button type="button" class="btn" data-act="key" data-k="0">0</button>';
     out += '<button type="button" class="btn btn-primary" data-act="key" data-k="ok"'
       + ' aria-label="' + esc(say('lgEnterPin')) + '">' + draw('ok', 22) + '</button>';

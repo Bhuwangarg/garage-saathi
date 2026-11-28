@@ -649,9 +649,9 @@
     var cls = 'v2row' + (o.why ? ' v2row-why' : '') + (o.tone ? ' ' + o.tone : '') + (o.cls ? ' ' + o.cls : '');
     return '<' + tag + ' class="' + cls + '"' + attrs + '>'
       + (o.lead ? '<span class="lead">' + o.lead + '</span>' : '')
-      + '<span class="t">' + (o.rawT ? o.t : esc(o.t)) + '</span>'
-      + (o.sub ? '<span class="sub">' + (o.rawSub ? o.sub : esc(o.sub)) + '</span>' : '')
-      + (o.trail ? '<span class="act">' + o.trail + '</span>' : '')
+      + '<div class="txt"><div class="t">' + (o.rawT ? o.t : esc(o.t)) + '</div>'
+      + (o.sub ? '<div class="sub">' + (o.rawSub ? o.sub : esc(o.sub)) + '</div>' : '') + '</div>'
+      + (o.trail ? '<div class="act">' + o.trail + '</div>' : '')
       + '</' + tag + '>';
   }
 
@@ -776,8 +776,12 @@
       case 'photos':
         return slot(row({ why: true, tone: 'warn', lead: draw('camera', 20), t: say('jcAddAfter'),
                           sub: say('jcAddAfterSub'), act: 'jobToPhotos' }));
+      /* ONE ACTION, ONE PLACE (round 7, round7-desk-layout-ui.md section 4): "Close this card" and "Sign off" are
+       * drawn once, in the card's list of actions (block 14), at every width. This slot says the step in words and
+       * draws no second button. A card ready to close says so in its own gate line just below ("Ready to close"),
+       * so the slot is empty then. */
       case 'close':
-        return slot(closeBtn(c, v, 'btn-primary jc-big'));
+        return '';
       /* THE AWAY CARD'S THREE STEPS (UI 3.4). The first is a pressable row that opens the one-time sheet
        * with its label switched to "Reached the workshop"; the second holds the camera itself, a label
        * wrapping a file input, so it is a div and not a button (a label inside a button is invalid and
@@ -793,8 +797,7 @@
                           trail: v.mayCapture && billRoom(c) ? billCapture(say('jcNextBillBtn'), true) : '' }));
       case 'awayReady':
         return slot(row({ why: true, tone: 'ok', lead: draw('ok', 20), t: say('jcGateReady'),
-                          sub: say('jcAwayReadyWhy'),
-                          trail: btn({ act: 'jobClose', cls: 'btn-primary', mark: 'ok', label: say('jcClose') }) }));
+                          sub: say('jcAwayReadyWhy') }));
       /* Issuing is Store's (#6) flow — v2-ux.md section 3.1 step 5 writes the
        * ledger, then the stock, then `partsUsed`, in that order, and this
        * screen owns none of those three. So the control HANDS OVER, carrying
@@ -811,7 +814,7 @@
         return slot(row({ why: true, tone: 'warn', lead: draw('clock', 20), t: say('jobWaitingSignoff'),
                           sub: say('jobYouClosedIt') }));
       case 'verify':
-        return slot(btn({ act: 'jobVerify', cls: 'btn-primary jc-big', mark: 'ok', label: say('jcSignOff') }));
+        return slot(row({ why: true, tone: 'warn', lead: draw('clock', 20), t: say('jobWaitingSignoff') }));
       case 'waitOther':
         return slot(row({ why: true, tone: 'warn', lead: draw('clock', 20), t: say('jobWaitingSignoff'),
                           sub: say('jcWaitOther') }));
@@ -1270,13 +1273,17 @@
     return d.getDate() + ' ' + mon + ', ' + hhmm(ms);
   }
 
-  /* Block 14. The card's own actions. Every control ABSENT when not held — and
-   * "Sign off" is here as well as in slot 3 for the eligible second person,
-   * because block 14 is where a reader who scrolled the whole card ends up. It
-   * is the SAME control, absent under the same condition. For the closer, block
-   * 14 has no verify entry at all: no row, no greyed button, nothing. */
+  /* Block 14. The card's own actions. Every control ABSENT when not held. Since
+   * round 7 "Sign off" is here only, not also in slot 3 (one action, one place);
+   * slot 3 says "Waiting for sign-off" in words. For the closer, block 14 has no
+   * verify entry at all: no row, no greyed button, nothing. */
   function blockActions(v) {
     var c = v.card, out = '';
+    /* ONE ACTION, ONE PLACE (round 7, round7-desk-layout-ui.md section 4). "Close this card" and "Sign off" were
+     * drawn twice: in the next-step slot at the top and again here. This one stays, at every width: it is the card's
+     * one list of actions (away or back, send a unit out, close, sign off, move, delete), the same place on every
+     * card; and round 5's real-browser checks, which must pass unchanged, close a card here. The slot says the step
+     * in words. At a desk this list is below the fold of a 768 px screen: one scroll. */
     /* Away or back first (it is the state of the bus), then the pass, both above "Close this card" and
      * none of them on a closed or verified card: that record is finished. Each is ABSENT when not held. */
     if (v.mayOutside && !isClosed(c)) {
@@ -1390,10 +1397,11 @@
 
     // One string, one insert. Two columns at desk is CSS's; the markup is one
     // shape, so a supervisor opening the desk screen on a 360px phone keeps one
-    // column and the bottom bar.
+    // column and the bottom bar. Round 7: no column wrappers -- the blocks flow
+    // down two balanced columns at desk (work.css), because two fixed ones ended
+    // 414 px apart on an away card at 1366, one column blank beside the other.
     return '<div class="jc" data-role="' + esc(v.role) + '">' + top
-      + '<div class="jc-cols"><div class="jc-col">' + left + '</div>'
-      + '<div class="jc-col">' + right + '</div></div>' + actions + '</div>';
+      + '<div class="jc-cols">' + left + right + '</div>' + actions + '</div>';
   }
 
   /* ====================================================================== *
