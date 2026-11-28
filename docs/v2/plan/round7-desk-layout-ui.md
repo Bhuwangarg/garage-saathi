@@ -9,9 +9,10 @@ The owner, 9 Sep: "view according to desktop, not phone". The office PC is 1024Ã
 109. "Desk" below means what the app already means by it: `data-density="desk"`, which `boot.js` sets at 1024 px and
 wider with a fine pointer (a mouse). A phone, and a desk-density page narrower than 1024 px, keep everything as it is.
 
-Every "before" figure is measured on `465a085` (round 6b, where this round starts) by the round's own sweep at 1366
-(`test_v2_layout_1366_browser.js`), except where it says "the audit" (its 22 Nov figures, which the sweep has no rule
-to repeat). Each "after" is the rule the sweep now holds.
+Every "before" figure here was measured on `465a085` (round 6b as it stood when this note was written) by the round's
+own sweep at 1366 (now the five `test_v2_layout_1366_*_browser.js` files), except where it says "the audit" (its 22 Nov
+figures, which the sweep has no rule to repeat). Each "after" is the rule the sweep now holds. Round 7 now starts from
+round 6b's return (`fb420fb`); the sweep's before measured there is in the owner's note, ROUND-7-FIXES.md.
 
 ## 1. A button is as wide as what it holds
 

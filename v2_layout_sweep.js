@@ -1,6 +1,11 @@
 /* Garage Saathi v2 -- round 7, item 0: the layout sweep (evidence/round7-check/ORDER.md, "Measure first" and item 0).
- * Not a check itself (no `test_` prefix): test_v2_layout_360_browser.js, _1024_ and _1366_ each run it at one width,
- * so a run that fails says which width and no one file holds the heavy lock for the whole sweep.
+ * Not a check itself (no `test_` prefix). FIFTEEN check files run it, five at each width (360, 1024, 1366): the owner in
+ * English, the owner in Hindi, the supervisor in English, the supervisor in Hindi, and the six other logins in both
+ * (test_v2_layout_<width>_<part>_browser.js). So a run that fails says which width and which logins, and no one run
+ * holds the heavy lock for long: one width's whole sweep held it for minutes, with other sessions' runs waiting (the
+ * audit, 28 Nov: "split it, by login, say"). The owner's and the supervisor's are split by language too: each is
+ * twice as long as the other six together (157 s and 154 s at 360 against 73 s for the longest of the rest), and in
+ * the whole suite the 360 file took 243 to 274 s of the 300 s a file is given.
  *
  * WHAT IT DOES. In a REAL Chrome against the REAL server, on round 6's real-shaped records (test_v2_real_records_browser.js:
  * long names, Hindi names, archived crew, old-style photos, the states the invented fleet does not reach) and the
@@ -33,10 +38,11 @@
  * on purpose: the sweep opens sheets and closes them with their Close, and never presses Save.
  *
  * Knobs: <PREFIX>_PORT, <PREFIX>_ROOT (an export of another commit: its server and app, with this file, the kit, the
- * stops and the records from here), <PREFIX>_ONLY (a login's name: stop after it), V2LAYOUT_LOGINS (a comma list of
- * logins to run, all when unset), V2LAYOUT_SCREENS (a comma list of screen ids to visit, all when unset: for a short run
- * on one or two screens; the sign-in screen is always measured), V2LAYOUT_LANGS ("en", "hi" or both), V2LAYOUT_OUT (a folder: every fault of the run
- * as JSON, one file per login), V2LAYOUT_SHOTS (a folder: a screenshot at each stop the stops list names for the
+ * stops and the records from here; V2LAYOUT_ROOT says it once for every file), <PREFIX>_ONLY (a login's name: stop
+ * after it), V2LAYOUT_LOGINS (a comma list of logins: of the file's, only these), V2LAYOUT_SCREENS (a comma list of
+ * screen ids to visit, all when unset: for a short run on one or two screens; the sign-in screen is always measured),
+ * V2LAYOUT_LANGS ("en", "hi": of the file's languages, only these), V2LAYOUT_OUT (a folder: every fault of the run as
+ * JSON, one file per login, or per login and language where a file measures one), V2LAYOUT_SHOTS (a folder: a screenshot at each stop the stops list names for the
  * owner's before-and-after pictures), V2LAYOUT_CUTS=1 (every cut text at every stop, into the JSON: the note's figures
  * after, not a rule). No PIN is printed or kept: the accounts get random PINs when the server starts
  * (v2_browser_kit.js). Every heavy run goes through ~/Downloads/garage-saathi-audit-2026-11-22/tools/heavy.sh. */
@@ -61,13 +67,26 @@ const SEARCH_MAX = 480;
 module.exports = function sweep(o) {
   const PREFIX = o.prefix;
   process.env[PREFIX + '_PORT'] = process.env[PREFIX + '_PORT'] || String(o.port);
+  // One knob for every file of the sweep: an export of another commit to serve (a file's own <PREFIX>_ROOT wins).
+  if (process.env.V2LAYOUT_ROOT && !process.env[PREFIX + '_ROOT']) process.env[PREFIX + '_ROOT'] = process.env.V2LAYOUT_ROOT;
+  const W = o.width, H = o.height;
+  /* This file's logins and languages (o.logins, o.langs: all eight, both, when it names none), narrowed by the knobs
+   * V2LAYOUT_LOGINS and V2LAYOUT_LANGS for a short run. A file the knobs leave nothing of starts no server. */
+  const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const FILE_LANGS = o.langs || ['en', 'hi'];
+  const LANGS = process.env.V2LAYOUT_LANGS ? FILE_LANGS.filter((l) => list(process.env.V2LAYOUT_LANGS).indexOf(l) >= 0) : FILE_LANGS;
+  const ONLY_LOGINS = list(process.env.V2LAYOUT_LOGINS);
+  const logins = STOPS.LOGINS.filter((L) => (!o.logins || o.logins.indexOf(L.key) >= 0)
+    && (!ONLY_LOGINS.length || ONLY_LOGINS.indexOf(L.key) >= 0));
+  if (!logins.length || !LANGS.length) {
+    console.log('NOT RUN  ' + W + 'x' + H + ' ' + (o.logins || ['every login']).join(', ') + ' in ' + FILE_LANGS.join(' and ')
+      + ': V2LAYOUT_LOGINS / V2LAYOUT_LANGS leave none of them');
+    return;
+  }
   const kit = require('./v2_browser_kit.js');
   const K = kit({ prefix: PREFIX, tag: o.tag, root: __dirname, pinUsers: ['u-owner', 'u-sup', 'u-store', 'u-m2', 'u-d1'],
                   fixture: ROUND6.FIXTURE + FLEET, after: ROUND6.AFTER });
   const { check, device, sleep, fail } = K;
-  const W = o.width, H = o.height;
-  const LANGS = (process.env.V2LAYOUT_LANGS || 'en,hi').split(',').map((s) => s.trim()).filter(Boolean);
-  const ONLY_LOGINS = (process.env.V2LAYOUT_LOGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
   const OUT = process.env.V2LAYOUT_OUT || '';
   const SHOTS = process.env.V2LAYOUT_SHOTS || '';
   if (OUT) fs.mkdirSync(OUT, { recursive: true });
@@ -157,7 +176,7 @@ module.exports = function sweep(o) {
     return lines;
   }
 
-  /* One check per width, the logins FOUR AT A TIME, each on a device (an origin, a tab) of its own: the suite gives a
+  /* One check per file, its logins FOUR AT A TIME, each on a device (an origin, a tab) of its own: the suite gives a
    * file 300 s, and the eight one after another took 15 minutes at 1366. Each login's faults stay its own and are
    * written down under its name; one login's trouble does not stop the others. */
   const POOL = Number(process.env.V2LAYOUT_POOL || 4);
@@ -181,13 +200,13 @@ module.exports = function sweep(o) {
       await STOPS.signOut(api, L);                         // and the sign-in screen after signing out
     } catch (e) { threw = String((e && e.message) || e); }
     await t.close();
-    if (OUT) fs.writeFileSync(path.join(OUT, W + '-' + L.key + '.json'), JSON.stringify({ width: W, height: H, login: L.key,
+    // A login measured in one language (the owner's and the supervisor's files) is written under it: "360-owner-en".
+    if (OUT) fs.writeFileSync(path.join(OUT, W + '-' + L.key + (LANGS.length === 1 ? '-' + LANGS[0] : '') + '.json'), JSON.stringify({ width: W, height: H, login: L.key, langs: LANGS,
       stops: ctx.stops, rows: ctx.rows, seconds: Math.round((Date.now() - ctx.began) / 1000), visited: ctx.visited,
       skipped: ctx.skipped, threw: threw, faults: ctx.faults }, null, 1));
     return { L, ctx, threw };
   }
 
-  const logins = STOPS.LOGINS.filter((L) => !ONLY_LOGINS.length || ONLY_LOGINS.indexOf(L.key) >= 0);
   check(W + 'x' + H + ': ' + logins.map((L) => L.key).join(', ') + ' -- every screen, tab, opened row and sheet, in ' + LANGS.join(' and '), async () => {
     const queue = logins.slice(), done = [];
     async function worker() { while (queue.length) done.push(await oneLogin(queue.shift())); }
