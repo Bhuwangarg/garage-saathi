@@ -49,18 +49,20 @@ person. The server already traces
    driver, the conductor, the mechanic and the store are refused: `/my/reviews` stays a crew member's only way to their
    own.
 4. **Nothing wider than today.** What was said and about which trip, never who said it: no PNR, ticket number, seat,
-   fare or amount, for anybody; a long number in the words (a phone) is masked. The office gets no journey date unless
-   the owner turns it on (below).
-5. **The journey date, for the office: one setting on the server, off.** Off: the office's devices get no journey date
-   at all, in the review records it is sent or in this answer; the server counts by date and sends the figures. A row
-   shows no date and leaves no dash where one would be; the screen says once that dates are not shown to this login.
-   On: the office gets the day of the journey, never the time. Turning it on widens what the office receives, which is
-   the owner's decision; it ships off. **Measured on 27 Nov:** the live server (e010c2f) sends the office both
-   `boardAt` and `doj` today (an earlier v2 change stopped stripping them without the owner's decision; DECISIONS.md
-   §18 is still unanswered), so "off" takes them back off the office's devices; the old app's server never sent them.
+   fare or amount, for anybody; a long number in the words (a phone) is masked.
+5. **The journey date, for the office: exactly what it is sent today.** The live server sends the office each review's
+   journey date and time (`boardAt`, `doj`) in the records it pulls, and has since 4 and 5 Nov (`0c221c3`, `d26fa65`;
+   the comment at `FIELD_REDACT` in `v2_perms.py`); the old app's office home and Reviews are worked out from them, and
+   read "—" and zero without them. This round changes nothing in what those records carry, and this answer gives the
+   office the day of the journey, as it gives the other three. Every row shows its day. Whether the office should be
+   sent the journey's date at all is the owner's question (DECISIONS.md §18); while the old app is live, taking it
+   away blanks the old app's office screens. (Round 6b first took the date off the office behind a setting, off; the
+   audit's hand check found the old app's office screens blank on that server, and sent it back.)
 6. **Not kept on the device.** The answer lives in the page's memory only. With no connection the screens say "Needs a
    connection"; while it is on its way, a skeleton; if the request really failed, the error with a Retry that asks
-   again. Nothing reads as zero.
+   again. Nothing reads as zero. **And it never takes anything from a person who is typing:** when it arrives, the
+   screen is drawn again the frame's own way, which waits for the box to let go; the words, the cursor and the rows a
+   search found stay, and an open sheet being typed in is not touched.
 7. **A note says who it is about.** "Write what was said" is offered on a review that traces to somebody; with two
    people on that trip, the writer picks one. The note carries the review, so the review shows it.
 

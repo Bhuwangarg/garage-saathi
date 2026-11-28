@@ -5,13 +5,13 @@ Builds to `round6b-office-reviews-ux.md`. The floor holds: Chrome 109, no framew
 ## The server's answer: `GET /crew/reviews`, asked at `/v2/data/crew/reviews` through `v2/sync.js`
 
 ```
-{ asOf, days: 90, dates: true|false,
+{ asOf, days: 90,
   rule: { minReviews: 10, below: 60 },
   fleet: { n7, n30, avg30, low30 },                          // every review, traced or not
   reviews: [ { id, stars, comment, tags, source, dest,         // newest journey first
                regNo, busId, confidence,                       // "high" | "medium" | "conflict" | "none"
                crew: [ { crewId, role, vias } ],               // vias: "gate" | "duty" | "redpro" | "its"
-               date?,                                          // the journey's day, "YYYY-MM-DD", only when sent
+               date?,                                          // the journey's day, "YYYY-MM-DD", for every login
                ai? } ],                                        // Claude's reading: faults, topics, en, hi
   crew: { <crewId>: { n7, n30, n90, low30, counted, avg, score, needsTalk, ids: [review ids, newest first] } } }
 ```
@@ -19,7 +19,13 @@ Builds to `round6b-office-reviews-ux.md`. The floor holds: Chrome 109, no framew
 401 without a session, 403 for a login without `crewPerf`. `Cache-Control: no-store`, like every answer under
 `/v2/data/`. `Sync.crewReviews()` returns `{ ok, body }`, `{ offline: true }` or `{ failed: status }`; nothing is written
 to IndexedDB. One page-wide holder, `v2/crewrv.js` (`CrewRv.get(force)`, `CrewRv.state()`), asks at most once a minute
-unless pressed, and Today, People and Reviews read it.
+unless pressed, and Today, People and Reviews read it. When an answer arrives, the screen showing is drawn again by the
+frame's own background redraw (`Boot.redraw`), which waits while somebody is typing in it (round 6b returned, point 2).
+
+`date` is the day of the journey, sent to all four logins alike: a review with no journey time the server can read has
+none. The office is sent the day as the other three are, because its own copy of every review already carries the
+journey's date and time (`boardAt`, `doj`), as the live server sends them, and the old app's office screens are worked
+out from them (round 6b returned, point 1; DECISIONS.md section 18 stays the owner's question).
 
 ## Today, the office's home
 
@@ -39,20 +45,22 @@ unless pressed, and Today, People and Reviews read it.
   now.
 - **A person's page:** the face in the header. **Their reviews** replaces "Reviews are traced on the server": "{n}
   reviews in the last 90 days" and one row per review, newest first: the stars as a figure, the passenger's words (the
-  whole text), and under them the bus and how it was traced ("Gate check", "Duty board", "redBus name", "ITS driver"),
-  and the day when the answer carries it. With no dates sent, one line under the heading: "Dates are not shown to this
-  login." "See them in Reviews" opens Reviews filtered to this person.
+  whole text), and under them the bus, how it was traced ("Gate check", "Duty board", "redBus name", "ITS driver")
+  and the day of the journey. "See them in Reviews" opens Reviews filtered to this person.
 - **The score's reviews part:** "{counted} reviews count · average {avg}", the passenger score as its 0 to 100
   contribution. Under 10: "Fewer than 10 reviews count", the dash, and the score says it was worked out from fewer parts.
 - **The conversation log:** each note's text in full, wrapping, never cut to one line.
 
 ## Reviews
 
-- **A row:** the stars, the bus number, the crew's names, and the first words of what was said (one line, cut with an
-  ellipsis); the day when sent. Untraced: "Nobody traced yet". A disagreement: "The sources disagree".
+- **A row:** the stars, the day of the journey (the dash when it cannot be read), the bus number, the crew's names, and
+  the first words of what was said (one line, cut with an ellipsis). Untraced: "Nobody traced yet". A disagreement:
+  "The sources disagree".
 - **Every review reachable:** the list is drawn a window at a time as it scrolls, over all of them; the count line says
   how many.
-- **Search:** by bus number, crew name or a word of the review.
+- **Search:** by bus number, crew name or a word of the review. A search box keeps its words, its cursor and the rows it
+  found while the server's answer arrives; People's "Find a person" keeps them through every redraw of the same
+  arrival (round 6b returned, point 2).
 - **Filtered to one person** (from their page): only that person's reviews of the last 90 days, the count the same as
   on their page and on the office's home.
 - **An opened review:** "Bus {reg}" by its number, never an internal id. **Write what was said** is offered when the

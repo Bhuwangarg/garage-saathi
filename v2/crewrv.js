@@ -36,11 +36,16 @@
     return u;
   }
 
+  /* The answer arrived (or did not): the screen showing is drawn again by THE FRAME'S OWN background redraw
+   * (Boot.redraw, v2/boot.js), the one every sync tick goes through. It is coalesced, and it never lands under a field
+   * that has the cursor: it waits for the field to let go (the audit's A4). Round 6b, returned (point 2): this called
+   * Shell.mount itself, at once, so the answer arriving while somebody typed emptied People's "Find a person" box and
+   * took the cursor out of Reviews' search. Never Shell.mount from here; with no frame on the page (a check that loads
+   * this file alone), nothing is drawn, and the screen reads the answer on its next draw. */
   function redrawCurrent() {
-    var r = root.Router, s = root.Shell;
-    var c = r && typeof r.current === 'function' ? r.current() : null;
-    if (c && c.id && s && typeof s.mount === 'function') {
-      try { s.mount(c.id, c.params || null); } catch (e) { /* the screen draws again on the next tick */ }
+    var b = root.Boot;
+    if (b && typeof b.redraw === 'function') {
+      try { b.redraw(); } catch (e) { /* the screen draws again on the next tick */ }
     }
   }
 

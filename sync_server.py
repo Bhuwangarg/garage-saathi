@@ -1678,14 +1678,16 @@ def crew_perf_answer(actor):
     """(status, body) for GET /crew/reviews. Shape and rules: docs/v2/plan/round6b-office-reviews-ui.md.
 
     A review's copy is crew_trace.crew_copy: what was said and about which trip, never who said it (no PNR, ticket,
-    seat, fare or amount, a long number in the words masked). Its journey day is sent to the three logins that hold
-    the review's full record anyway, and to the office only when the server is set to (v2_perms.office_journey_day).
-    A review whose sources disagree on the bus names nobody, as in index_by_crew."""
+    seat, fare or amount, a long number in the words masked), with the day of its journey, for all four logins alike.
+    The office is sent the day as the other three are (round 6b, returned): its own copy of every review carries the
+    journey's date and time (`boardAt`, `doj`), as the live server sends them, and the old app's office home and
+    Reviews are worked out from them. Whether the office should be sent the journey's date at all is the owner's
+    question (DECISIONS.md section 18), not this answer's. A review whose sources disagree on the bus names nobody, as
+    in index_by_crew."""
     import crew_trace
     role = (actor or {}).get("role")
     if role not in CREW_PERF_ROLES:
         return 403, {"error": "this login does not read crew performance"}
-    dates = role in PII_ROLES or v2_perms.office_journey_day()
     now = now_ms()
     with _lock:
         c = db()
@@ -1702,7 +1704,7 @@ def crew_perf_answer(actor):
         conflict = tr["confidence"] == "conflict"
         cp = crew_trace.crew_copy(rv, tr, ai)
         cp.pop("date", None)
-        if dates and at is not None:
+        if at is not None:
             cp["date"] = crew_trace.day_key(at)
         bus = tr.get("bus") or {}
         cp["regNo"] = "" if conflict else (bus.get("regNo") or "")
@@ -1741,7 +1743,7 @@ def crew_perf_answer(actor):
         e["avg"] = round(avg, 2) if avg is not None else None
         e["score"] = _js_round((avg - 1) / 4 * 100) if avg is not None and e["counted"] >= RV_MIN_SAMPLE else None
         e["needsTalk"] = e["score"] is not None and e["score"] < RV_TALK_BELOW
-    return 200, {"asOf": now, "days": CREW_REVIEW_DAYS, "dates": dates,
+    return 200, {"asOf": now, "days": CREW_REVIEW_DAYS,
                  "rule": {"minReviews": RV_MIN_SAMPLE, "below": RV_TALK_BELOW},
                  "fleet": {"n7": f7, "n30": f30, "avg30": round(fsum / fn, 2) if fn else None, "low30": flow},
                  "reviews": reviews, "crew": crew}
@@ -4772,25 +4774,7 @@ def redact_for(actor, rec):
         # withholding one and not the other was a rule that only looked strict. A
         # PNR plus a date is a booking-lookup credential on our own portal; the
         # leaderboard needs the stars, the words, the route and whose trip it was.
-        #
-        # And the journey's date (`boardAt`, `doj`), unless the server is set to
-        # send the office the day of it, never the time (round 6b, item 2;
-        # v2_perms.office_journey_day). Off by default, as the old app's server
-        # always was (the live server has sent the office both since e010c2f,
-        # without the owner's decision: see v2_perms): the office's figures come
-        # from the server's own count instead (/crew/reviews).
         drop = v2_perms.FIELD_REDACT[st]
-        day = v2_perms.office_journey_day()
-        if not day:
-            drop = drop + v2_perms.JOURNEY_DATE_FIELDS
-        kept = {k: v for k, v in d.items() if k not in drop}
-        if day:
-            for f in v2_perms.JOURNEY_DATE_FIELDS:
-                if kept.get(f) is not None:
-                    kept[f] = str(kept[f])[:10]
-        if kept == d:
-            return rec
-        return dict(rec, data=dict(kept, _redacted=True))
     elif st == "drivers" and d.get("userId") != actor.get("id"):
         drop = _DRIVER_PRIVATE
     elif st == "buses":

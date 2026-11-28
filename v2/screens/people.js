@@ -283,7 +283,6 @@
     peReviews: { en: 'Their reviews', hi: 'उनके रिव्यू' },  // round 6b: रिव्यू from the glossary
     peRvCount: { en: '{n} reviews in the last 90 days', hi: 'पिछले 90 दिन में {n} रिव्यू' },  // NEW
     peRvNone: { en: 'No reviews in the last 90 days', hi: 'पिछले 90 दिन में कोई रिव्यू नहीं' },  // NEW
-    peRvNoDates: { en: 'Dates are not shown to this login.', hi: 'इस लॉगिन को तारीख़ें नहीं दिखाई जातीं।' },  // NEW
     peRvSeeAll: { en: 'See them in Reviews', hi: 'रिव्यू में देखें' },  // NEW
     peRvNoWords: { en: 'Stars only, nothing written', hi: 'सिर्फ़ स्टार, कुछ लिखा नहीं' },  // NEW
     peRvBus: { en: 'Bus {reg}', hi: 'बस {reg}' },  // NEW: बस from the glossary
@@ -1178,10 +1177,42 @@
   /* A `label.num`, which is in the one selector the delegated handler returns
    * early on — so a tap on the search box belongs to the box and can never
    * reach a row's handler. The mark is inside the label beside the words. */
-  function findBox() {
+  function findBox(typed) {
     return '<label class="num pe-find"><span class="num-l">' + draw('search', DMARK) + ' '
       + esc(say('peFind')) + '</span>'
-      + '<input class="field num-in" type="search" autocomplete="off" enterkeyhint="search"></label>';
+      + '<input class="field num-in" type="search" autocomplete="off" enterkeyhint="search"'
+      + (typed ? ' value="' + esc(typed) + '"' : '') + '></label>';
+  }
+
+  /* WHAT WAS TYPED IN "FIND A PERSON", KEPT FOR THE ARRIVAL IT WAS TYPED ON (round 6b returned, point 2). The box is
+   * never drawn again while it has the cursor: the search writes the list below it (filterRows), and the frame's
+   * background redraw waits for the box to let go (audit A4). But the screen IS drawn again then, and it drew the box
+   * empty and the whole list: the server's answer arriving while somebody typed took their search the moment they
+   * left the box, or pressed one of the people it had found. So the words are kept with the arrival they were typed on
+   * (the history entry the tab stands on, GsHistory.arrival: the same through every redraw and on Back, a new one for
+   * each step; else this opening, in a check with no history) and with the login that typed them, and a redraw draws
+   * the box with them and the list they found. Another arrival, or another login, starts with an empty box. */
+  var typedFor = null;             // { at: '<this arrival>', user: '<login id>', typed: '<the box's value>' } or null
+  function typedNow(m) {
+    var u = user(m);
+    return typedFor && u && typedFor.user === String(u.id) && typedFor.at === openingNow() ? typedFor.typed : '';
+  }
+  function trimmed(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+
+  /* The rows of the people the words find, from everybody in the filter (round 6, item 4), and the count line under
+   * them: what the box writes into the list as it is typed in, and what a redraw draws for the words it kept. */
+  function foundHtml(m, v, raw) {
+    var q = raw.toLowerCase(), hits = [], k;
+    for (k = 0; k < v.all.length; k++) if (personText(m, v.all[k]).indexOf(q) >= 0) hits.push(v.all[k]);
+    var html = '';
+    for (k = 0; k < hits.length && k < CREW_CAP; k++) html += crewRow(m, hits[k], v.scores[hits[k].id]);
+    html += '<p class="pe-count">' + esc(!hits.length ? say('peFindNone', { q: raw })
+        /* The count goes in as the count (round 6 returned, small point 1): words.js fills {n} from the count argument
+         * and empties it when there is none, before the values are put in, so "{n} found for {q}." read "found for
+         * X." with its number gone. */
+        : hits.length > CREW_CAP ? say('peFoundCap', { q: raw, shown: group(CREW_CAP) }, group(hits.length))
+          : say('peFound', { q: raw }, group(hits.length))) + '</p>';
+    return html;
   }
 
   /* What the Find box looks through: everybody in the filter, not the 200 rows drawn (round 6, item 4; REPORT.md
@@ -1252,9 +1283,13 @@
     lastCrew = { m: m, v: v };
     var add = can(m, 'manageDrivers')
       ? btn('peAdd', say('peAdd'), 'btn-primary pe-wide') : '';
-    return header(m, v) + findBox()
+    // The words this arrival's box was given, and the people they found (round 6b returned, point 2). `data-pe-q` is
+    // what the list was drawn for, so the same words typed again draw nothing again (filterRows).
+    var typed = v.all ? typedNow(m) : '', raw = trimmed(typed);
+    return header(m, v) + findBox(typed)
       + tabBar(viewsFor(m), v.view, 'view', VIEW_WORD) + add
-      + '<div class="pe-list">' + crewList(m, v) + '</div>';
+      + '<div class="pe-list" data-pe-q="' + esc(raw.toLowerCase()) + '">'
+      + (raw ? foundHtml(m, v, raw) : crewList(m, v)) + '</div>';
   }
 
   /* ---------- the person ------------------------------------------------- */
@@ -1418,11 +1453,9 @@
       return card(say('peReviews'), skel(3));
     }
     var n = typeof p.n90 === 'number' ? p.n90 : p.reviews.length;
-    var dates = rv.body.dates === true;
     var body = '<p class="pe-label">' + esc(n ? say('peRvCount', null, group(n)) : say('peRvNone')) + '</p>';
-    if (n && !dates) body += '<p class="pe-hint">' + esc(say('peRvNoDates')) + '</p>';
     var i;
-    for (i = 0; i < p.reviews.length && i < RV_CAP; i++) body += rvRow(p.reviews[i], d.id, dates);
+    for (i = 0; i < p.reviews.length && i < RV_CAP; i++) body += rvRow(p.reviews[i], d.id);
     if (p.reviews.length > RV_CAP) {
       body += '<p class="pe-hint">' + esc(say('peRvShown', { shown: RV_CAP }, group(n))) + '</p>';
     }
@@ -1430,7 +1463,10 @@
     return card(say('peReviews'), body);
   }
 
-  function rvRow(r, crewId, dates) {
+  /* The day of each review's journey, for every login that reads them: the office is sent it as the other three are
+   * (round 6b returned, point 1). A review in a person's 90 days always has one: the server counts no review it cannot
+   * place in time. */
+  function rvRow(r, crewId) {
     var how = [], i, j, c;
     for (i = 0; i < (r.crew || []).length; i++) {
       c = r.crew[i];
@@ -1438,7 +1474,7 @@
       for (j = 0; j < (c.vias || []).length; j++) if (VIA_WORD[c.vias[j]]) how.push(say(VIA_WORD[c.vias[j]]));
     }
     var under = [r.regNo ? say('peRvBus', { reg: r.regNo }) : '', how.join(', '),
-                 dates && r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \u00b7 ');
+                 r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \u00b7 ');
     var words = r.comment ? String(r.comment) : say('peRvNoWords');
     return '<div class="v2row pe-rv" data-rv="' + esc(r.id) + '"><span class="lead">' + draw('star', MARK) + '</span>'
       + '<span class="t">' + esc(words) + '</span>'
@@ -1907,29 +1943,24 @@
   function filterRows(input) {
     var d = doc();
     if (!d || !d.querySelectorAll) return;
-    var raw = String(input.value == null ? '' : input.value).replace(/^\s+|\s+$/g, '');
+    var typed = String(input.value == null ? '' : input.value);
+    var raw = trimmed(typed);
     var q = raw.toLowerCase();
     var host = d.querySelector ? d.querySelector('.pe-list') : null;
     if (host && lastCrew && lastCrew.v && lastCrew.v.all) {
+      var u = user(lastCrew.m);
+      typedFor = typed && u ? { at: openingNow(), user: String(u.id), typed: typed } : null;
       /* The same words draw nothing again. `change` comes again when a press on a found row takes the cursor out of
        * the box, between the press going down and coming up; rows drawn again then are new rows under the finger, and
        * the press reached none of them (round 6's real-browser check 5: "press 1 on Zz Test Lastrow's row opened
-       * nothing"). The list drawn by the screen itself is a new element, so the first words typed always draw. */
+       * nothing"). A list the screen drew says what it was drawn for (`data-pe-q`, round 6b returned): nothing for
+       * the whole list, the kept words for the people a redraw found with them. So the first words typed always draw,
+       * and the kept words pressed out of the box draw nothing again. */
+      if (host.__peQ === undefined && typeof host.getAttribute === 'function') host.__peQ = host.getAttribute('data-pe-q');
       if (host.__peQ === q) return;
       host.__peQ = q;
       var v = lastCrew.v, m = lastCrew.m;
-      if (!q) { host.innerHTML = crewList(m, v); return; }
-      var hits = [], k;
-      for (k = 0; k < v.all.length; k++) if (personText(m, v.all[k]).indexOf(q) >= 0) hits.push(v.all[k]);
-      var html = '';
-      for (k = 0; k < hits.length && k < CREW_CAP; k++) html += crewRow(m, hits[k], v.scores[hits[k].id]);
-      html += '<p class="pe-count">' + esc(!hits.length ? say('peFindNone', { q: raw })
-        /* The count goes in as the count (round 6 returned, small point 1): words.js fills {n} from the count argument
-         * and empties it when there is none, before the values are put in, so "{n} found for {q}." read "found for
-         * X." with its number gone. */
-        : hits.length > CREW_CAP ? say('peFoundCap', { q: raw, shown: group(CREW_CAP) }, group(hits.length))
-          : say('peFound', { q: raw }, group(hits.length))) + '</p>';
-      host.innerHTML = html;
+      host.innerHTML = q ? foundHtml(m, v, raw) : crewList(m, v);
       return;
     }
     var list2 = d.querySelectorAll('.pe-person'), i, shown = 0;

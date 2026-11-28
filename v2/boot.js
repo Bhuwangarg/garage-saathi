@@ -1189,6 +1189,10 @@
     // `start()` stays self-guarded; neither of these touches that guard.
     enter: enter,
     signOut: signOut,
+    /* A BACKGROUND redraw, for a part of the page that holds data of its own and is told when it changed: the server's
+     * trace of every review (v2/crewrv.js, round 6b returned). The frame's own redraw, never a route change: coalesced,
+     * and never under a field that has the cursor (audit A4). It takes nothing, so nobody can ask it for a move. */
+    redraw: function () { redraw(); },
     // Test seam only (round 2b), the shape of `Shell._reset`: the page's half of a move to a new build, without the
     // rest of the boot. Nothing in the app reads either.
     _watchBuild: watchBuild,

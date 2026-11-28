@@ -18,15 +18,20 @@
  *            scorecard and the trace itself are computed from. "Last 7 days 0"
  *            reads as "no complaints". That is the defect, not the dash.
  *
- * SO THIS SCREEN NEVER DRAWS A ZERO IT CANNOT STAND BEHIND. `dateless` below
- * is the whole mechanism: when the reviews this login holds carry no readable
- * boarding time, the screen says the dates are not available to it, in a
- * sentence, once — and the two filters that are computed from a date are
- * ABSENT rather than drawn as nought. See `DECISIONS.md §18`: that decision is
- * PENDING THE OWNER and either answer leaves this screen correct. As of this
- * writing `v2_perms.py`'s FIELD_REDACT no longer strips `boardAt`/`doj` and
- * `test_office.py` asserts the boarding time survives, so the live path is the
- * dated one; if the owner reverses it, nothing here changes.
+ * SO THIS SCREEN NEVER DRAWS A ZERO IT CANNOT STAND BEHIND. Nothing on it is
+ * counted from a date on the device any more: who a review is about, the
+ * Conflict and Untraced filters and every person's figures are the server's
+ * trace (round 6b, GET /crew/reviews), ABSENT while it is on its way rather
+ * than drawn as nought. A row's date is the review's own boarding time, else
+ * the day the server's answer gives; a review whose date cannot be read shows
+ * the dash, because unknown is the value. Every login that reads this screen
+ * is sent the journey's date: the office's copies carry `boardAt` and `doj` as
+ * the live server sends them (`v2_perms.py` FIELD_REDACT; `test_office.py`
+ * holds it), and the old app's office home and Reviews are worked out from
+ * them. Round 6b took them off the office once and blanked those screens; the
+ * audit sent it back (round 6b returned, point 1). Whether the office should be
+ * sent the date at all is `DECISIONS.md §18`, the owner's question, and while
+ * the old app is live it cannot be taken away.
  *
  * AND IT NEVER NAMES A JOURNEY. No PNR, no ticket id, no seat, no fare, no
  * board point, no date of journey, for ANY role — §3.1's review sheet has no
@@ -152,9 +157,6 @@
     rvNotSavedYet: { en: 'Not saved until you press Save', hi: '' },
 
     rvOfficeLine: { en: 'Passenger ticket details are not part of this screen.', hi: '' },
-    /* §18, in a sentence, once. Round 6b (item 2): the trace and its two filters are the server's now, so the only
-     * thing a login without dates lacks is the date itself, and its rows leave no dash where one would be. */
-    rvNoDates: { en: 'Dates are not shown to this login.', hi: 'इस लॉगिन को तारीख़ें नहीं दिखाई जातीं।' },  // CHANGED
 
     /* Round 6b: who each review is about is the server's answer (GET /crew/reviews, v2/crewrv.js). Hindi: drafts for
      * the owner, from hindi/HINDI-WORDS.md where the word is there (रिव्यू, बस, स्टाफ़, गेट चेक, ड्यूटी बोर्ड, कनेक्शन). */
@@ -304,8 +306,7 @@
   /* "2026-10-07 06:15:00" (IST wall clock) -> epoch ms, as `trace.js`
    * parseLocal. A boarding time that cannot be read is NULL and not now: a
    * review with an unreadable date is unknown, which is the whole of §18. */
-  /* And the day alone, "2026-10-07" -> that day's local midnight (round 6b): what the office is sent when the owner
-   * turns the journey day on (v2_perms.office_journey_day), and what the server's answer carries. */
+  /* And the day alone, "2026-10-07" -> that day's local midnight (round 6b): what the server's answer carries. */
   function parseLocal(s) {
     var m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?(?![\d:])/.exec(String(s || ''));
     if (!m) return null;
@@ -480,7 +481,7 @@
    * `known` is whether the server's trace is here at all: "nobody traced" is a finding only when it is. */
   function viewRow(rv, tr, crewBank, rank) {
     var at = parseLocal(rv.boardAt);
-    if (at === null && rv.date) at = parseLocal(rv.date);      // an answer's copy carries the day, when it is sent
+    if (at === null && rv.date) at = parseLocal(rv.date);      // an answer's copy carries the day of the journey
     var crew = tr && Array.isArray(tr.crew) ? tr.crew : [], who = '', ids = [], i;
     for (i = 0; i < crew.length; i++) {
       ids.push(String(crew[i].crewId));
@@ -653,7 +654,7 @@
     var q = String(m && m.q !== undefined && m.q !== null ? search(m.q) : query).toLowerCase();
     var crewBank = rowsOf(m, 'drivers');
     var ix = { route: {}, assign: {}, alias: {} };
-    var rows = [], queue = [], complaints = [], dateless = false, reviews = [], i;
+    var rows = [], queue = [], complaints = [], reviews = [], i;
     // The server's answer (who each review is about) and, from a person's page, the one person it is narrowed to.
     var ans = crewAnswer(m), traceHeld = held(ans), rk = ranks(ans);
     var person = m && m.params && m.params.crew != null && m.params.crew !== '' ? String(m.params.crew) : null;
@@ -676,17 +677,6 @@
           reviews.push(viewRow(raw[i], traceOf(ans, raw[i].id), crewBank, rk[String(raw[i].id)]));
         }
       }
-      /* THE §18 TEST. With the server's answer here, the answer says whether this login is sent dates (round 6b,
-       * item 2: the office is not, unless the owner turns it on). Without it, it is deliberately "no review has a
-       * date" rather than "this one has none": one review missing its boarding time is one unknown figure; EVERY
-       * review missing it is a statement about the login, and the difference is a dash against a sentence. An
-       * empty holding says nothing either way, so it is not dateless. */
-      if (traceHeld) dateless = ans.body.dates !== true;
-      else {
-        dateless = reviews.length > 0;
-        for (i = 0; i < reviews.length; i++) if (reviews[i].at !== null) { dateless = false; break; }
-      }
-
       var cps = rowsOf(m, 'rbcomplaints');
       for (i = 0; i < cps.length; i++) {
         if (!cps[i] || cps[i]._deleted) continue;
@@ -727,7 +717,6 @@
       offline: !!(m && m.offline), stale: !!(m && m.stale), at: lastSyncAt(),
       // The shell passes this when the device could not read the stores at all.
       error: !!(m && m.error),
-      dateless: dateless,
       // A tab a person may not use is ABSENT, never disabled (§3.7).
       tabs: can(role, 'manageDrivers') ? TABS : TABS.slice(0, 2),
       /* Conflict and Untraced are the server's trace (round 6b), so without its answer they are absent rather than
@@ -835,10 +824,7 @@
       ? ' <span class="rv-off">' + draw('offline', 14) + ' '
         + esc(when === '' ? say('rvNoNewEver') : say('rvNoNew', { time: when })) + '</span>'
       : '';
-    var dates = v.dateless
-      ? '<p class="rv-note">' + draw('alert', 16) + ' ' + esc(say('rvNoDates')) + '</p>'
-      : '';
-    return '<p class="rv-fresh">' + count + tail + '</p>' + dates;
+    return '<p class="rv-fresh">' + count + tail + '</p>';
   }
 
   /* THE ONE-LINE ROW, and it is one line at BOTH densities because that is what
@@ -857,11 +843,11 @@
        * nothing. A dangling separator reads as a value that failed to load, and this row already has
        * little enough on it. The date keeps its em dash when it is unknown: that IS the value. */
       /* Round 6b (item 5): the stars, the day, the bus, the crew and the first words of what was said. The day
-       * comes second so the cut at the end of the line never takes it. A login that is not sent dates gets no day
-       * and no dash (item 2; the header says so once). Who it is about is the server's answer: "Nobody traced yet"
+       * comes second so the cut at the end of the line never takes it, for every login alike (round 6b returned: the
+       * office is sent the day as the other three are). Who it is about is the server's answer: "Nobody traced yet"
        * and "The sources disagree" are its findings, drawn only when it is here. */
       t = esc([r.stars === null ? null : say('rvStars', null, r.stars),
-               v.dateless ? null : (r.date || '—'),
+               r.date || '—',
                r.reg || null,
                r.who || (r.known ? say(r.conflict ? 'rvDisagree' : 'rvNobody') : null),
                firstWords(r.comment) || null].filter(function (x) { return x; }).join(' · '));
@@ -1569,14 +1555,13 @@
     var role = m && m.user ? String(m.user.role) : null;
     var at = parseLocal(rec.boardAt);
     if (at === null && rec.date) at = parseLocal(rec.date);
-    var dates = held(ans) ? ans.body.dates === true : at !== null;
     var reg = tr ? (tr.regNo || '') : '';
     return {
       id: id,
       crew: people,
       busId: (tr && tr.busId) || busIdIn(rowsOf(m, 'buses'), reg),
       title: (isNum(rec.stars) ? say('rvStars', null, rec.stars) : '')
-        + (at === null || !dates ? '' : ' · ' + dateWords(at)),
+        + (at === null ? '' : ' · ' + dateWords(at)),
       html: reviewSheet({ reg: reg, route: routeWords(rec), comment: rec.comment }, ai, crewWords(tr, ans, crewBank), {
         // A note is about somebody: offered when the server traced the review to at least one person.
         mayNote: can(role, 'crewNote') && people.length > 0, mayIncident: can(role, 'logIncident') && people.length > 0,
