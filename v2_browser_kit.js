@@ -200,7 +200,8 @@ srv.serve_forever()
       const timer = setTimeout(() => reject(new Error('the server did not start in 90 s: ' + err.slice(-800))), 90000);
       proc.stdout.on('data', (d) => {
         out += d;
-        const ready = out.split('\n').find((l) => l.indexOf('{"ready"') === 0);
+        // Whole lines only: a long line (a fixture's refusals) arrives in more than one piece.
+        const ready = out.split('\n').slice(0, -1).find((l) => l.indexOf('{"ready"') === 0);
         if (ready && !SERVER) {
           clearTimeout(timer);
           const info = JSON.parse(ready);
@@ -350,9 +351,11 @@ srv.serve_forever()
   const tabs = [];
   const RETRIES = [];       // presses made again because the one before had no effect
   const WAITS = [];         // presses that waited for their target to be drawn
-  async function tabOn(origin, tag) {
+  // `own` (round 7's layout sweep, which drives several devices at once): the tab in a window of its own, so it is the
+  // shown tab of its window and draws frames; a tab behind another in one window gets none, and a frame wait stalls.
+  async function tabOn(origin, tag, own) {
     const b = await browser();
-    const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
+    const { targetId } = await b.send('Target.createTarget', own ? { url: 'about:blank', newWindow: true } : { url: 'about:blank' });
     const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
     const t = { origin, tag, targetId, errors: [], chooser: null };
     t.send = (m, p) => b.send(m, p, sessionId);
@@ -428,7 +431,8 @@ srv.serve_forever()
      * before, without waiting for the first to land: [0] is two Backs at once. Returns what the browser answered
      * ("went back", or its refusal when there is nothing behind that it would go to), one per press. */
     t.history = () => t.send('Page.getNavigationHistory');
-    t.back = async (gaps) => {
+    // `quick` (round 7's layout sweep, which waits for the route itself): no 700 ms pause after the press.
+    t.back = async (gaps, quick) => {
       const b = await browser();
       if (!b.ext) fail('[' + tag + '] no Back presser in this Chrome (' + (b.extWhy || 'not loaded') + '): a Back check without the browser\'s own Back proves nothing');
       if (t.tabId == null) {
@@ -447,6 +451,7 @@ srv.serve_forever()
         if (i) await sleep(gaps[groups[i][0] - 2]);
         await fire(groups[i]);
       }
+      if (quick) return ['(not waited for)'];
       await sleep(700);
       const said = await b.ext('window.__said.slice().sort()');
       return said.length ? said : ['(no answer yet)'];
@@ -596,9 +601,9 @@ srv.serve_forever()
     return t;
   }
   /* A device: its own origin, so its own storage and sign-in. Two tabs of one device share both. */
-  async function device(tag) {
+  async function device(tag, own) {
     await browser();
-    return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag);
+    return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag, own);
   }
   async function sameDevice(t, tag) { return tabOn(t.origin, tag || t.tag + '+'); }
 

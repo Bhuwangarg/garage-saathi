@@ -403,6 +403,30 @@ test('no v2 file writes a row\'s lines as spans or beside the mark: every row is
   assert.deepEqual(bad, []);
 });
 
+/* A second line that is drawn only sometimes must close the text wrapper OUTSIDE its condition. Written inside it --
+ * `(sub ? '<div class="sub">' + s + '</div></div>' : '')` -- a row without a second line never closes div.txt, and
+ * every row after it is drawn inside it, on top of the one before (round 7: Money's "cannot work out cost per km"
+ * rows and a bus's seat rows, found by the sweep's overlap and markup rules). */
+const WRAP_IN_CONDITION = /'<div class="sub">'[^;\n]*?<\/div><\/div>'\s*(?::\s*''\s*)?\)/;
+function wrapperInCondition(src) {
+  const out = [];
+  for (const line of src.split('\n')) if (WRAP_IN_CONDITION.test(line) && /\?/.test(line)) out.push(line.trim());
+  return out;
+}
+
+test('the condition detector catches a wrapper closed inside a condition, either way round, and passes one closed outside', () => {
+  assert.strictEqual(wrapperInCondition("+ (sub ? '<div class=\"sub\">' + esc(sub) + '</div></div>' : '')").length, 1);
+  assert.strictEqual(wrapperInCondition("+ (desk ? '' : '<div class=\"sub\">' + esc(r.sub) + '</div></div>')").length, 1);
+  assert.deepEqual(wrapperInCondition("+ (sub ? '<div class=\"sub\">' + esc(sub) + '</div>' : '') + '</div>'"), []);
+  assert.deepEqual(wrapperInCondition("+ (desk ? '' : '<div class=\"sub\">' + esc(r.sub) + '</div>') + '</div>'"), []);
+});
+
+test('no v2 file closes a row\'s text wrapper inside the condition of its second line', () => {
+  const bad = [];
+  for (const f of v2Files()) for (const l of wrapperInCondition(read(f))) bad.push(path.relative(ROOT, f) + ': ' + l.slice(0, 120));
+  assert.deepEqual(bad, []);
+});
+
 function rowGridFailures(css) {
   const out = [];
   for (const r of rulesOf(css)) {

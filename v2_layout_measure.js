@@ -1,0 +1,547 @@
+/* Garage Saathi v2 -- round 7, item 0: the sweep's own measures, beside the audit's probe (v2_audit_probe.js, a byte
+ * copy of ~/Downloads/garage-saathi-audit-2026-11-22/repro/audit-probe.js). Not a check (no `test_` prefix).
+ *
+ * PAGE() is injected into the page as a string and defines window.__layout(). Everything is read from real boxes on the
+ * page; nothing is changed. It measures what the round's order names, one entry per rule, each with where it was seen:
+ *
+ *   centre    a list row (.v2row) with one line of text: the centre of its title (.t) against the centre of the row.
+ *             More than 1 px apart is a fault (section 7's row; the audit's F1).
+ *   markup    a .v2row whose children are not the one documented markup: an optional span.lead, ONE div.txt holding a
+ *             div.t and an optional div.sub, an optional div.act (components.css, MARKUP CONTRACT; the order's item 1).
+ *   lines     a row with a second line: the title and the second line share a line box; or the pair is not in the
+ *             middle of the row (more than 1 px off); or it has less than 4 px of the row above or below it at desk
+ *             (the audit's "two-line rows squeezed to 40.6 px", desk/findings.md), 1 px on a phone, where a Hindi
+ *             pair takes 52.7 of 56 px by the foundation's own budget (v2-foundation-ui.md 2.1).
+ *   heights   one list (rows with one parent) whose one-line rows are not all one height (Buses: 35.8 and 32 px); and
+ *             a row of a windowed list (Store's catalogue, Reviews) not the --row-h its window counts.
+ *   textout   a button, a tab, a photo tile or a nav entry whose text runs outside its own box ("Photograph the bill"
+ *             sticks out of its tile; "Fuel & ..." on the bottom bar is cut, which the probe's cut list also names).
+ *   under     at the end of the page, a control that the bottom bar still covers ("Save half under the bottom bar").
+ *   wide      at desk width (1024 and over): a button or a search box wider than the limit of the round's UI note
+ *             (docs/v2/plan/round7-desk-layout-ui.md), and a sheet that is not a dialog in the middle of the window.
+ *   tabs      a tab strip that does not show all of its tabs: a tab outside the strip's box or the window.
+ *   columns   at desk, a two-column page that leaves one column blank beside the other: two cards side by side
+ *             more than 120 px apart in height (a bus's page: 154 beside 334), or two column stacks more than 400 px
+ *             apart (Money's left column blank for 1,500 px beside its right).
+ *   name      a bus number, a person's name or a part's name cut by its box (window.__names, read by the sweep from
+ *             the server): its last letter lands past the box's edge. Item 4: "never cut while there is room on the
+ *             row, and never cut so short that two different ones read the same. Where there is no room, the row
+ *             takes a second line." Each is written down with what it showed and needed, and whether it reads the
+ *             same as another cut one.
+ *   toast     a note (a toast) lying over a control of the open sheet (phone/findings.md #20: Change PIN's warning on
+ *             its own button). Over the page behind it is round 5's design: notes at the top edge, presses through.
+ *   gap       in a sheet, two controls one under the other with less than 4 px between them (phone/findings.md #14:
+ *             the driver's problem sheet, five controls with 0 px between; #9: the photo tile on the button).
+ *   twice     the same action drawn twice: two visible buttons with the same data-act and the same data, not one in
+ *             each item of a list (the job card's "Sign off" at its top and again at its bottom; the order's "one
+ *             action, one place").
+ *
+ * The limits of `wide` are the UI note's, passed in by the sweep (opts.btnMax, opts.searchMax); the other rules have no
+ * number but the order's own (1 px, and 4 px for the room around two lines). */
+'use strict';
+
+const PAGE = String.raw`(function () {
+  // Visible: nothing on the way up is display none, hidden or fully transparent. Remembered for the length of one
+  // measure (VIS is reset each call): every ancestor was walked again for every element, which on a 200-row page under
+  // four tabs at once was most of the sweep's time.
+  var VIS = null;
+  function vis(el) {
+    if (!el || el.nodeType !== 1) return true;
+    if (VIS && VIS.has(el)) return VIS.get(el);
+    var cs = getComputedStyle(el);
+    var v = !(cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) && vis(el.parentElement);
+    if (VIS) VIS.set(el, v);
+    return v;
+  }
+  function box(el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; }
+  function txt(el) { return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60); }
+  function rnd(n) { return Math.round(n * 10) / 10; }
+  function tag(el) {
+    if (!el || !el.tagName) return '';
+    var s = el.tagName.toLowerCase(), a = el.getAttribute('data-act'), c = (el.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+    if (c) s += '.' + c;
+    if (a) s += '[data-act=' + a + ']';
+    return s;
+  }
+  function where(el) {
+    var out = [];
+    for (var e = el, i = 0; e && e.nodeType === 1 && i < 3; e = e.parentElement, i++) out.unshift(tag(e));
+    return out.join(' > ');
+  }
+  // The open sheet, if any: the measures of a stop with a sheet open are of the sheet only.
+  function scope() {
+    var d = document.querySelector('dialog.ov-sheet[open]') || document.querySelector('dialog.ov-confirm[open]');
+    return d || document.getElementById('app') || document.body;
+  }
+  // The text of 'el' as drawn: each line box, cut to whatever clips it between the text and 'el' (an overflow that
+  // hides, or the screen-reader-only clip). Text nobody can see is not text outside its box.
+  function textRects(el) {
+    var out = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), n;
+    while ((n = w.nextNode())) {
+      if (!n.nodeValue.trim()) continue;
+      var p = n.parentElement;
+      if (!p || !vis(p) || p.closest('.sr-only')) continue;
+      var r = document.createRange();
+      r.selectNodeContents(n);
+      var rs = r.getClientRects();
+      for (var i = 0; i < rs.length; i++) {
+        var x1 = rs[i].left, y1 = rs[i].top, x2 = rs[i].right, y2 = rs[i].bottom;
+        for (var a = p; a && a !== el; a = a.parentElement) {
+          var acs = getComputedStyle(a);
+          if (/(hidden|clip|auto|scroll)/.test(acs.overflowX + acs.overflowY) || acs.clip !== 'auto') {
+            var ab = a.getBoundingClientRect();
+            x1 = Math.max(x1, ab.left); x2 = Math.min(x2, ab.right); y1 = Math.max(y1, ab.top); y2 = Math.min(y2, ab.bottom);
+          }
+        }
+        if (x2 - x1 > 0.5 && y2 - y1 > 0.5) out.push({ left: x1, top: y1, right: x2, bottom: y2 });
+      }
+    }
+    return out;
+  }
+
+  window.__layout = function (opts) {
+    opts = opts || {};
+    VIS = new Map();
+    var T0 = performance.now(), TT = {};
+    var lap = function (k) { var n = performance.now(); TT[k] = Math.round(n - T0); T0 = n; };
+    var vw = window.innerWidth, vh = window.innerHeight, root = scope();
+    var res = { vw: vw, vh: vh, rows: 0, oneLine: 0, twoLine: 0, centre: [], markup: [], lines: [], heights: [], textout: [],
+                under: [], wide: [], tabs: [], twice: [], columns: [], name: [], gap: [], toast: [], sheet: null,
+                facts: { maxOff: 0, minRoom: null, widestBtn: 0, widestSearch: 0 } };
+
+    // ---- rows ----
+    var rows = root.querySelectorAll('.v2row'), groups = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!vis(r)) continue;
+      var rb = box(r);
+      if (!rb) continue;
+      res.rows++;
+      // A windowed list's rows have one height (2.3, rule 6; the order: "Do not let this change a row's height; measure
+      // it before and after"): each height seen, by kind, is written down for the note.
+      var wk = r.classList.contains('st-row') ? 'st-row' : r.classList.contains('rv-row') ? 'rv-row' : r.classList.contains('rv-q') ? 'rv-q' : null;
+      if (wk) {
+        res.facts.winRowH = res.facts.winRowH || {}; var whk = wk + ' ' + rnd(rb.height); res.facts.winRowH[whk] = (res.facts.winRowH[whk] || 0) + 1;
+        // ...and it must be the height the window counts (--row-h): taller or shorter, every row after it is out of
+        // place. The one-line comparison below cannot see it: these rows hold two lines on a phone.
+        var wantH = parseFloat(getComputedStyle(r).getPropertyValue('--row-h'));
+        if (wantH && Math.abs(rb.height - wantH) > 0.5 && res.heights.length < 20)
+          res.heights.push({ heights: rnd(rb.height) + ' px in a windowed list that counts ' + wantH + ' px a row', text: txt(r), at: where(r) });
+      }
+      var kids = r.children, lead = 0, tx = null, act = 0, bad = [];
+      for (var k = 0; k < kids.length; k++) {
+        var c = kids[k], cl = c.classList;
+        if (cl.contains('lead') && !tx && !act && !lead) lead++;
+        else if (cl.contains('txt') && !tx && !act && c.tagName === 'DIV') tx = c;
+        else if (cl.contains('act') && tx && !act && c.tagName === 'DIV') act++;
+        else bad.push(tag(c));
+      }
+      var t = tx ? tx.querySelector('.t') : null, sub = tx ? tx.querySelector('.sub') : null;
+      if (!tx) bad.push('no div.txt');
+      else {
+        if (!t || t.tagName !== 'DIV' || t.parentElement !== tx) bad.push('the title is not a div.t inside div.txt');
+        if (sub && (sub.tagName !== 'DIV' || sub.parentElement !== tx)) bad.push('the second line is not a div.sub inside div.txt');
+      }
+      if (bad.length && res.markup.length < 40) res.markup.push({ text: txt(r), why: bad.join(', '), at: where(r) });
+      var title = t || (tx && tx.firstElementChild) || null;
+      if (!title || !vis(title)) continue;
+      var tb = box(title);
+      if (!tb) continue;
+      var second = sub && vis(sub) && box(sub) && txt(sub) ? sub : null;
+      // A title that wraps onto a second line (the row's title may take two where the list is not windowed) is two
+      // lines of text: it is not held to the one-line centre and height rules, and its pair is measured as two lines.
+      var lh = parseFloat(getComputedStyle(title).lineHeight) || tb.height;
+      var titleLines = Math.round(tb.height / lh);
+      if (!second && titleLines >= 2) {
+        res.twoLine++;
+        var above3 = tb.top - rb.top, below3 = rb.bottom - tb.bottom, room3 = vw >= 1024 ? 4 : 1;
+        if ((above3 < room3 || below3 < room3 || Math.abs(above3 - below3) > 2) && res.lines.length < 40)
+          res.lines.push({ text: txt(title), second: '(the title on ' + titleLines + ' lines)', shared: false, above: rnd(above3), below: rnd(below3), rowH: rnd(rb.height), at: where(r) });
+        continue;
+      }
+      if (!second) {
+        res.oneLine++;
+        var off = (tb.top + tb.height / 2) - (rb.top + rb.height / 2);
+        if (Math.abs(off) > res.facts.maxOff) res.facts.maxOff = rnd(Math.abs(off));
+        if (Math.abs(off) > 1 && res.centre.length < 40) res.centre.push({ text: txt(title), off: rnd(off), rowH: rnd(rb.height), at: where(r) });
+        var g = null;
+        for (var q = 0; q < groups.length; q++) if (groups[q].p === r.parentElement) { g = groups[q]; break; }
+        if (!g) { g = { p: r.parentElement, h: {}, sample: {} }; groups.push(g); }
+        var hk = String(rnd(rb.height));
+        g.h[hk] = (g.h[hk] || 0) + 1;
+        if (!g.sample[hk]) g.sample[hk] = txt(title);
+      } else {
+        var sb = box(second);
+        // A second line set BESIDE the title (the job card's outside rows at desk) is one line of text: it is
+        // measured as one, by its title. One drawn over the title is the fault the 8 Nov patch was for.
+        if (sb.left >= tb.right - 0.5 && sb.top < tb.bottom && sb.bottom > tb.top) {
+          res.oneLine++;
+          var off2 = (tb.top + tb.height / 2) - (rb.top + rb.height / 2);
+          if (Math.abs(off2) > 1 && res.centre.length < 40) res.centre.push({ text: txt(title), off: rnd(off2), rowH: rnd(rb.height), at: where(r) });
+          continue;
+        }
+        res.twoLine++;
+        var shared = sb.top < tb.bottom - 0.5;
+        // The room is measured around the whole text block (div.txt): a ranked row can carry more than one second line.
+        var xb = box(tx) || tb;
+        var above = xb.top - rb.top, below = rb.bottom - xb.bottom;
+        if (res.facts.minRoom === null || Math.min(above, below) < res.facts.minRoom) res.facts.minRoom = rnd(Math.min(above, below));
+        // Room around the two lines: 4 px at desk, where the audit measured rows of 40.6 px with nothing above or
+        // below; on a phone a Hindi pair of lines takes 52.7 of the row's 56 px by the foundation's own budget
+        // (v2-foundation-ui.md 2.1), so 1 px there. At both, the pair sits in the middle of its row (within 1 px).
+        var room = vw >= 1024 ? 4 : 1;
+        if ((shared || above < room || below < room || Math.abs(above - below) > 2) && res.lines.length < 40)
+          res.lines.push({ text: txt(title), second: txt(second), shared: shared, above: rnd(above), below: rnd(below), rowH: rnd(rb.height), at: where(r) });
+      }
+    }
+    for (var gi = 0; gi < groups.length; gi++) {
+      var ks = Object.keys(groups[gi].h);
+      if (ks.length > 1 && res.heights.length < 20) {
+        var seenH = ks.map(function (h) { return h + ' px x' + groups[gi].h[h] + ' ("' + groups[gi].sample[h] + '")'; });
+        res.heights.push({ heights: seenH.join(', '), at: where(groups[gi].p) });
+      }
+    }
+
+    lap('rows');
+    // ---- text outside its own box: buttons, tabs, photo tiles, nav entries ----
+    var boxes = root.querySelectorAll('button, a.btn, [role="tab"], .photo, .nav-i, label.btn');
+    for (var b = 0; b < boxes.length; b++) {
+      var el = boxes[b];
+      if (el.classList.contains('v2row') || !vis(el)) continue;
+      var eb = box(el);
+      if (!eb) continue;
+      var cs = getComputedStyle(el);
+      var clipX = /(hidden|clip)/.test(cs.overflowX), clipY = /(hidden|clip)/.test(cs.overflowY);
+      var rects = textRects(el), worst = 0;
+      for (var x = 0; x < rects.length; x++) {
+        var tr = rects[x];
+        var out = Math.max(eb.left - tr.left, tr.right - eb.right, eb.top - tr.top, tr.bottom - eb.bottom, 0);
+        if (out > worst) worst = out;
+      }
+      // Clipped text is not drawn outside; it is cut, which shows as an element narrower than its text.
+      var cut = (clipX && el.scrollWidth > el.clientWidth + 1) || (clipY && el.scrollHeight > el.clientHeight + 1);
+      var sticks = !clipX && !clipY && worst > 1;
+      var inner = el.querySelector('.nav-l, .photo-l, .btn-l');
+      var innerCut = inner && inner.scrollWidth > inner.clientWidth + 1 && /(hidden|clip)/.test(getComputedStyle(inner).overflowX);
+      if ((sticks || cut || innerCut) && res.textout.length < 30)
+        res.textout.push({ text: txt(el), how: sticks ? 'outside by ' + rnd(worst) + ' px' : 'cut', w: rnd(eb.width), at: where(el) });
+    }
+
+    lap('textout');
+    // ---- at the end of the page, nothing under the bottom bar ----
+    var nav = document.querySelector('.nav');
+    var nb = nav && vis(nav) ? box(nav) : null;
+    // Only where the page really is at its end: a stop asked for at the end but not there is not judged (it is said).
+    var atEndNow = (window.scrollY + vh) >= document.documentElement.scrollHeight - 1;
+    if (opts.atEnd && !atEndNow) res.facts.notAtEnd = true;
+    // At the end of the page every control is judged. Anywhere else only one that stays put on the screen -- sticky
+    // or fixed, as Duty's and Fuel's Save bars are -- because a control scrolled under the bar mid-page is just not
+    // in view yet; a pinned one is under it for as long as the page is open (phone/findings.md #61, "Save half under
+    // the bottom bar": a sticky Save is in its own place at the page's end, so the first version, judging only there,
+    // could not see it).
+    var allOfIt = !!(opts.atEnd && atEndNow);
+    if (nb && !document.querySelector('dialog.ov-modal[open]') && nb.width > vw / 2 && (allOfIt || !opts.atEnd)) {
+      var ctl = document.querySelectorAll('#app button, #app input, #app select, #app textarea, #app a[href], #app [data-act]');
+      for (var u = 0; u < ctl.length; u++) {
+        var ce = ctl[u];
+        if (nav.contains(ce) || !vis(ce)) continue;
+        var cb = box(ce);
+        if (!cb) continue;
+        if (!allOfIt) {
+          if (cb.bottom <= nb.top + 1 || cb.top >= vh) continue;          // clear of the bar, or below the window
+          var pinned = false;
+          for (var pa = ce; pa && pa !== document.body; pa = pa.parentElement) {
+            var ppos = getComputedStyle(pa).position;
+            if (ppos === 'sticky' || ppos === 'fixed') { pinned = true; break; }
+          }
+          if (!pinned) continue;
+        }
+        // What of it can be seen: cut to every box that scrolls or clips around it (a row scrolled out of Store's own
+        // list box is not under the bar; it is out of view).
+        var top = cb.top, bot = cb.bottom;
+        for (var sa = ce.parentElement; sa && sa !== document.body; sa = sa.parentElement) {
+          var scs = getComputedStyle(sa);
+          if (/(auto|scroll|hidden|clip)/.test(scs.overflowY)) { var sb2 = sa.getBoundingClientRect(); top = Math.max(top, sb2.top); bot = Math.min(bot, sb2.bottom); }
+        }
+        if (bot - top <= 1) continue;
+        // The figure after, for the note: how far above the bar the lowest control ends (negative: under it).
+        if (top < vh && (res.facts.barClear == null || nb.top - bot < res.facts.barClear)) res.facts.barClear = rnd(nb.top - bot);
+        var overlap = Math.min(bot, nb.bottom) - Math.max(top, nb.top);
+        if (overlap > 1 && top < vh && res.under.length < 12) res.under.push({ text: txt(ce), covered: rnd(Math.min(overlap, bot - top)) + ' of ' + rnd(bot - top) + ' px', at: where(ce),
+          page: { scrollY: rnd(window.scrollY), innerHeight: vh, scrollHeight: document.documentElement.scrollHeight, barTop: rnd(nb.top), bodyPadBottom: getComputedStyle(document.body).paddingBottom } });
+      }
+    }
+
+    lap('under');
+    // ---- desk: widths, and the sheet's place ----
+    if (vw >= 1024) {
+      var btnMax = opts.btnMax || 0, searchMax = opts.searchMax || 0;
+      var all = root.querySelectorAll('.btn, button.btn, input.field, input[type="search"], .search input');
+      for (var w2 = 0; w2 < all.length; w2++) {
+        var be = all[w2];
+        if (!vis(be)) continue;
+        // A search box written as label.field > input: the label is the box a person sees, so it is what is measured
+        // (Jobs' was an 856 px box around a 154 px input at 1024, and the first version of this rule read the input).
+        var seenBox = be.tagName === 'INPUT' && be.parentElement && be.parentElement.matches('label.field') ? be.parentElement : be;
+        var bb = box(seenBox);
+        if (!bb) continue;
+        var isSearch = be.tagName === 'INPUT' && (be.type === 'search' || /search|find/i.test(be.getAttribute('placeholder') || '') || /search/i.test(be.getAttribute('data-act') || '') || !!be.closest('.search'));
+        // A field in a sheet is bounded by the dialog's own width (the UI note, section 2); a button in one is not.
+        var inDialog = !!be.closest('dialog');
+        var lim = be.tagName === 'INPUT' ? (isSearch && !inDialog ? searchMax : 0) : btnMax;
+        if (be.tagName === 'INPUT') { if (isSearch && !inDialog && bb.width > res.facts.widestSearch) res.facts.widestSearch = rnd(bb.width); }
+        else if (bb.width > res.facts.widestBtn) res.facts.widestBtn = rnd(bb.width);
+        if (lim && bb.width > lim + 0.5 && res.wide.length < 20) res.wide.push({ text: txt(be) || be.getAttribute('placeholder') || '', w: rnd(bb.width), limit: lim, at: where(be) });
+      }
+      var sh = document.querySelector('dialog.ov-sheet[open] .ov-panel');
+      if (sh) {
+        var pb = box(sh);
+        if (pb) {
+          var dx = (pb.left + pb.width / 2) - vw / 2, gapB = vh - pb.bottom, gapT = pb.top;
+          res.sheet = { w: rnd(pb.width), h: rnd(pb.height), dx: rnd(dx), top: rnd(gapT), bottom: rnd(gapB) };
+          if ((Math.abs(dx) > 1 || gapB < 16 || Math.abs(gapB - gapT) > 1 && gapT > 16) && res.wide.length < 20)
+            res.wide.push({ text: 'the sheet "' + txt(sh.querySelector('.ov-title') || sh) + '"', w: rnd(pb.width), limit: 'a dialog in the middle',
+                            at: 'centre ' + rnd(dx) + ' px off; ' + rnd(gapT) + ' px above it, ' + rnd(gapB) + ' px below' });
+        }
+      }
+    }
+
+    lap('tabs');
+    // ---- desk: a two-column page fills its columns ----
+    // Every grid of exactly two tracks: two CARDS side by side differ in height by no more than 120 px (a bus's page
+    // paired a 154 px box with a 334 px one); two COLUMN WRAPPERS (each a stack of cards) differ by no more than
+    // 400 px, about half a 768 px window (Money's left column was blank for 1,500 px beside its right).
+    if (vw >= 1024 && !document.querySelector('dialog.ov-modal[open]')) {
+      var grids = [], gw = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, { acceptNode: function (n) {
+        // A row's insides and an icon's are never a page's columns: skipped whole.
+        return n.classList && n.classList.contains('v2row') || n.tagName === 'svg' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; } }), gn;
+      while ((gn = gw.nextNode())) grids.push(gn);
+      for (var gq = 0; gq < grids.length && res.columns.length < 10; gq++) {
+        var ge = grids[gq], gcs = getComputedStyle(ge);
+        if (gcs.display !== 'grid') continue;
+        var tracks = gcs.gridTemplateColumns.split(' ').filter(Boolean);
+        if (tracks.length !== 2 || !vis(ge)) continue;
+        var kids2 = [], scrolls = false;
+        for (var kq = 0; kq < ge.children.length; kq++) {
+          var kb = box(ge.children[kq]);
+          if (/(auto|scroll)/.test(getComputedStyle(ge.children[kq]).overflowY)) scrolls = true;
+          if (kb && vis(ge.children[kq]) && kb.width < box(ge).width * 0.75) kids2.push({ el: ge.children[kq], b: kb });
+        }
+        // A list beside a record that scrolls in its own panel (People's list beside a person) is a window, not a
+        // column of the page: its height is the panel's, by design.
+        if (scrolls) continue;
+        for (var p1 = 0; p1 < kids2.length; p1++) {
+          for (var p2 = p1 + 1; p2 < kids2.length; p2++) {
+            var A1 = kids2[p1], B1 = kids2[p2];
+            if (Math.abs(A1.b.top - B1.b.top) > 2 || Math.abs(A1.b.left - B1.b.left) < 2) continue;
+            var cards = A1.el.classList.contains('card') || B1.el.classList.contains('card') || A1.el.tagName === 'SECTION';
+            var gapH = Math.abs(A1.b.height - B1.b.height), lim = cards ? 120 : 400;
+            if (gapH > lim && res.columns.length < 10)
+              res.columns.push({ blank: rnd(gapH), limit: lim, beside: txt(A1.b.height < B1.b.height ? A1.el : B1.el).slice(0, 40), at: where(ge) });
+          }
+        }
+      }
+    }
+
+    lap('columns');
+    // ---- names are never cut (item 4) ----
+    // A text box that clips and holds one of the fleet's names (window.__names: bus numbers, people, parts): is every
+    // letter of the name drawn? A box clips one of two ways. SIDEWAYS (one line, overflow hidden or clip): a letter
+    // past the box's right edge, or under its "...", is cut. DOWNWARDS (a title held to two lines, -webkit-line-clamp,
+    // since round 7): a letter on a line below the box is cut, and so is one under the "..." at the end of the last line
+    // shown -- the first version of this rule looked only sideways and passed "Test Seat Driver Tw..." on the Duty board.
+    // Two cut ones that show the same letters are the order's "two different ones read the same".
+    var NM = window.__names || [];
+    if (NM.length) {
+      var shownAs = {};
+      var cand = root.querySelectorAll('*');
+      // The rect of the letter at index 'idx' of the box's text with its white space folded and trimmed (as 'full' is):
+      // a run of white space counts once, a leading one not at all. A letter that is not laid out has no size: it is
+      // returned as { zero: true }, and is not drawn.
+      var letterRect = function (el, idx) {
+        var walker2 = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), tn, n = 0, prevSpace = true;
+        while ((tn = walker2.nextNode())) {
+          var raw = tn.nodeValue;
+          for (var k = 0; k < raw.length; k++) {
+            var sp = /\s/.test(raw[k]);
+            if (sp && prevSpace) continue;
+            if (n === idx) {
+              var rg = document.createRange();
+              rg.setStart(tn, k); rg.setEnd(tn, k + 1);
+              var lb = rg.getBoundingClientRect();
+              return lb.width > 0 || lb.height > 0 ? lb : { zero: true };
+            }
+            n++; prevSpace = sp;
+          }
+        }
+        return null;
+      };
+      for (var ci = 0; ci < cand.length && res.name.length < 30; ci++) {
+        var ce2 = cand[ci];
+        if (ce2.children.length > 3 || ce2.clientWidth <= 6) continue;
+        var wide2 = ce2.scrollWidth > ce2.clientWidth + 1, tall2 = ce2.scrollHeight > ce2.clientHeight + 1;
+        if (!wide2 && !tall2) continue;
+        var ccs = getComputedStyle(ce2);
+        var clipX = wide2 && /(hidden|clip)/.test(ccs.overflowX), clipY = tall2 && /(hidden|clip)/.test(ccs.overflowY);
+        if ((!clipX && !clipY) || !vis(ce2)) continue;
+        var full = (ce2.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!full) continue;
+        var cb2 = ce2.getBoundingClientRect();
+        var padR = parseFloat(ccs.paddingRight) || 0;
+        var edge = cb2.right - padR - (ccs.textOverflow === 'ellipsis' ? 10 : 0);
+        var bottomEdge = cb2.bottom - (parseFloat(ccs.paddingBottom) || 0);
+        var lh2 = parseFloat(ccs.lineHeight) || 16;
+        var hiddenAt = function (rr) {
+          if (!rr) return false;
+          if (rr.zero) return true;
+          if (clipX && rr.right > edge + 0.5) return true;
+          if (clipY) {
+            if (rr.top >= bottomEdge - 0.5) return true;                                          // a line the clamp hides
+            if (rr.bottom > bottomEdge - lh2 + 0.5 && rr.right > cb2.right - padR - 12) return true;  // under the "..."
+          }
+          return false;
+        };
+        for (var ni = 0; ni < NM.length; ni++) {
+          var nmv = NM[ni], pos = full.indexOf(nmv);
+          if (pos < 0) continue;
+          var lastR = letterRect(ce2, pos + nmv.length - 1);
+          if (!hiddenAt(lastR)) continue;
+          // Cut: how much of it shows -- the letters before the first one that is not drawn.
+          var visibleChars = 0;
+          for (var li = 0; li < nmv.length; li++) { if (hiddenAt(letterRect(ce2, pos + li))) break; visibleChars = li + 1; }
+          var shownTxt = nmv.slice(0, visibleChars);
+          var same = shownAs[shownTxt] && shownAs[shownTxt] !== nmv;
+          shownAs[shownTxt] = nmv;
+          // A row of a WINDOWED list has one fixed height (v2-foundation-ui.md 2.3, rule 6) and so no room for more
+          // lines: there a name may be cut, but never so short that two different ones read the same. So is a row
+          // its own screen holds to one height whether or not this list is long enough to window: Reviews' and
+          // Store's rows, two lines on a phone and one at a desk (components.css, reviews.css, store.css).
+          var windowed = !!(ce2.closest && ce2.closest('.st-win, .rv-win, .rv-row, .rv-q, .st-row'));
+          if (!windowed || same)
+            res.name.push({ name: nmv.slice(0, 50), shows: shownTxt.slice(0, 50), how: clipY && !clipX ? 'held to its lines' : 'cut at the side',
+                            shown: rnd(Math.max(0, edge - cb2.left)), needs: lastR ? rnd(lastR.right - cb2.left) : null, readsSame: !!same, windowed: windowed, at: where(ce2) });
+          break;
+        }
+      }
+    }
+
+    lap('name');
+    // ---- a note does not lie over a control (phone/findings.md #20: Change PIN's warning on top of its button) ----
+    var toasts = document.querySelectorAll('dialog.ov-toast[open]');
+    if (toasts.length) {
+      // The controls of the task in hand: the open sheet's (phone/findings.md #20, Change PIN's warning on its own
+      // button). A note over the page behind is round 5's design -- notes sit at the top edge and let presses through.
+      var ctls = document.querySelectorAll('dialog.ov-sheet[open] button, dialog.ov-sheet[open] input, dialog.ov-sheet[open] select, dialog.ov-sheet[open] textarea');
+      for (var tq = 0; tq < toasts.length && res.toast.length < 6; tq++) {
+        var tbx = box(toasts[tq]);
+        if (!tbx || !vis(toasts[tq])) continue;
+        for (var cq = 0; cq < ctls.length && res.toast.length < 6; cq++) {
+          var cbx = box(ctls[cq]);
+          if (!cbx || !vis(ctls[cq]) || toasts[tq].contains(ctls[cq])) continue;
+          var ox = Math.min(tbx.right, cbx.right) - Math.max(tbx.left, cbx.left), oy = Math.min(tbx.bottom, cbx.bottom) - Math.max(tbx.top, cbx.top);
+          if (ox > 2 && oy > 2) res.toast.push({ note: txt(toasts[tq]).slice(0, 40), over: txt(ctls[cq]) || tag(ctls[cq]), px: rnd(ox) + 'x' + rnd(oy) });
+        }
+      }
+    }
+
+    // ---- a sheet's controls do not touch: 4 px at least between two stacked one under the other ----
+    var sheetBody = document.querySelector('dialog.ov-sheet[open] .ov-body');
+    if (sheetBody) {
+      var cands = sheetBody.querySelectorAll('label.field, .field, select, textarea, input:not([type="hidden"]), .photos, .btn, .num');
+      var outer = [];
+      for (var oc = 0; oc < cands.length; oc++) {
+        var ocEl = cands[oc];
+        if (!vis(ocEl) || !box(ocEl) || ocEl.classList.contains('sr-only')) continue;
+        var inside = false;
+        for (var op = 0; op < cands.length; op++) if (cands[op] !== ocEl && cands[op].contains(ocEl)) { inside = true; break; }
+        if (!inside) outer.push(ocEl);
+      }
+      for (var oq = 0; oq + 1 < outer.length && res.gap.length < 10; oq++) {
+        var ga = box(outer[oq]), gb = box(outer[oq + 1]);
+        var overlapX = Math.min(ga.right, gb.right) - Math.max(ga.left, gb.left);
+        if (overlapX < Math.min(ga.width, gb.width) * 0.5) continue;
+        if (gb.top < ga.bottom - 1) continue;              // side by side, or not one under the other
+        var gpx = gb.top - ga.bottom;
+        if (res.facts.minGap == null || gpx < res.facts.minGap) res.facts.minGap = rnd(gpx);   // the figure after, for the note
+        if (gpx < 4) res.gap.push({ between: (txt(outer[oq]) || tag(outer[oq])).slice(0, 30) + ' / ' + (txt(outer[oq + 1]) || tag(outer[oq + 1])).slice(0, 30), px: rnd(gpx), at: where(outer[oq + 1]) });
+      }
+    }
+
+    // ---- one action, one place: no two visible controls with the same action and the same data ----
+    // Buttons only: a list's row that opens its own field (a missing time on a job card) is that record's affordance,
+    // not a second copy of a command. The order's case is "Sign off" and "Close this card", at the top and the bottom.
+    var acts = root.querySelectorAll('button.btn[data-act], a.btn[data-act]'), seenAct = {};
+    for (var ai = 0; ai < acts.length; ai++) {
+      var ae = acts[ai];
+      if (!vis(ae) || !box(ae)) continue;
+      var key = [];
+      for (var at2 = 0; at2 < ae.attributes.length; at2++) {
+        var nm = ae.attributes[at2].name;
+        if (nm.indexOf('data-') === 0) key.push(nm + '=' + ae.attributes[at2].value);
+      }
+      key = key.sort().join('&');
+      if (seenAct[key] && res.twice.length < 10) {
+        // The same control in each of a list's items (a "Remove" on every crew row) is one per item, not one action
+        // drawn twice: the two sit in sibling items of the same kind under their nearest common ancestor.
+        var first = seenAct[key].el, lca = first.parentElement;
+        while (lca && !lca.contains(ae)) lca = lca.parentElement;
+        var ia = first, ib = ae;
+        while (ia && ia.parentElement !== lca) ia = ia.parentElement;
+        while (ib && ib.parentElement !== lca) ib = ib.parentElement;
+        var same = ia && ib && ia !== ib && ia.tagName === ib.tagName && (ia.getAttribute('class') || '') === (ib.getAttribute('class') || '');
+        if (!same) res.twice.push({ act: ae.getAttribute('data-act'), text: txt(ae), first: seenAct[key].text, at: where(ae) });
+      } else if (!seenAct[key]) seenAct[key] = { text: txt(ae) || ae.getAttribute('data-act'), el: ae };
+    }
+
+    lap('wide');
+    // ---- tab strips: every tab shown, inside the strip and the window ----
+    var strips = root.querySelectorAll('[role="tablist"], .tabs');
+    for (var s = 0; s < strips.length; s++) {
+      var st = strips[s];
+      if (!vis(st)) continue;
+      var sbx = box(st);
+      if (!sbx) continue;
+      var tabs = st.querySelectorAll('[role="tab"]'), hidden = [];
+      for (var ti = 0; ti < tabs.length; ti++) {
+        var tb2 = box(tabs[ti]);
+        if (!tb2) continue;
+        if (tb2.right > Math.min(sbx.right, vw) + 1 || tb2.left < Math.max(sbx.left, 0) - 1) hidden.push(txt(tabs[ti]));
+      }
+      if (hidden.length && res.tabs.length < 10) res.tabs.push({ hidden: hidden.join(' | '), of: tabs.length, at: where(st) });
+    }
+    // ---- evidence only (opts.cuts, V2LAYOUT_CUTS): every text cut inside its own box, sideways or by its line clamp ----
+    // Not a rule: what the round's note reports for each row of the findings files ("its measure after"). The probe's
+    // own list of cut text looks sideways only, so it cannot see a title held to two lines.
+    if (opts.cuts) {
+      var cutList = [], cands2 = root.querySelectorAll('*');
+      for (var cq = 0; cq < cands2.length && cutList.length < 40; cq++) {
+        var e4 = cands2[cq];
+        if (e4.children.length > 3 || e4.clientWidth <= 6) continue;
+        var wx = e4.scrollWidth > e4.clientWidth + 1, hy = e4.scrollHeight > e4.clientHeight + 1;
+        if (!wx && !hy) continue;
+        var cs4 = getComputedStyle(e4);
+        var cx = wx && /(hidden|clip)/.test(cs4.overflowX), cy = hy && /(hidden|clip)/.test(cs4.overflowY);
+        if ((!cx && !cy) || !vis(e4)) continue;
+        var t4 = (e4.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!t4 || t4.length > 200) continue;
+        cutList.push({ text: t4.slice(0, 80), how: cx ? 'side' : 'lines', w: rnd(e4.clientWidth), needsW: rnd(e4.scrollWidth), h: rnd(e4.clientHeight), needsH: rnd(e4.scrollHeight), at: where(e4) });
+      }
+      res.facts.cuts = cutList;
+    }
+    lap('rest');
+    res.facts.ms = TT;
+    VIS = null;
+    res.facts.sheet = res.sheet;
+    res.facts.namesCut = res.name.length;
+    res.facts.tabsHidden = res.tabs.length;
+    // The window as the page sees it, for the sweep's side-scroll rule: a phone ZOOMS OUT a page wider than itself, and
+    // then window.innerWidth -- the probe's width -- grows with the page, so the probe reads no side scroll at all.
+    var de = document.documentElement, vv = window.visualViewport;
+    res.facts.view = { iw: window.innerWidth, cw: de.clientWidth, sw: de.scrollWidth,
+                       scale: vv ? Math.round(vv.scale * 1000) / 1000 : null };
+    return res;
+  };
+  window.__layoutReady = true;
+})();`;
+
+module.exports = { PAGE };
