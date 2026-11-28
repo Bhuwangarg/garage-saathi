@@ -174,16 +174,30 @@ test('reviews.css pins nothing to any edge: no position declaration, so the list
 });
 
 /* THE ROW-HEIGHT RULE. The screen computes the spacing above and below the
- * window as `calc(var(--row-h) * n)` and never measures a row, so a row that
- * wraps to two lines puts every row below it in the wrong place. nowrap +
- * ellipsis is load-bearing here, not decoration. */
-test('reviews.css keeps every list row to one line: the title column is nowrap and clipped, which is what rows x --row-h assumes', () => {
-  const t = rulesOf(CSS).filter((r) => /\.rv-row \.t|\.rv-q \.t/.test(r.selector));
-  assert(t.length >= 1, 'no rule sizes the row title column');
-  const d = t[0].decls;
-  assert.equal(d['white-space'], 'nowrap', 'the row title may wrap, which breaks the window arithmetic');
-  assert.equal(d['text-overflow'], 'ellipsis');
-  assert.equal(d.overflow, 'hidden');
+ * window as `calc(var(--row-h) * n)` and never measures a row, so a row taller
+ * than --row-h puts every row below it in the wrong place.
+ *
+ * Changed on purpose in round 7. This check said every row is ONE line at both
+ * densities. At a desk that still holds: the row is 32 px. On a phone the row
+ * is 56 px, which holds two lines of 16 px title (54.4 px in Hindi), and there
+ * one line cut the bus number so short that two buses read the same
+ * ("4 stars - 7 Sep - XX00 RR 01..."). So: at desk, nowrap and clipped; at yard,
+ * clipped at two lines (the row component's own clamp), which still fits --row-h. */
+test('reviews.css keeps every list row to one row height: one clipped line at desk, two clipped lines inside a yard row', () => {
+  const desk = rulesOf(CSS).filter((r) => /\.rv-row \.t|\.rv-q \.t/.test(r.selector) && /data-density="desk"/.test(r.selector) && !/:not\(/.test(r.selector));
+  assert(desk.length >= 1, 'no desk rule holds the row title to one line');
+  assert.equal(desk[0].decls['white-space'], 'nowrap', 'a desk row title may wrap, which breaks the window arithmetic');
+  assert.equal(desk[0].decls['text-overflow'], 'ellipsis');
+  const any = rulesOf(CSS).filter((r) => /\.rv-row \.t|\.rv-q \.t/.test(r.selector) && !/data-density/.test(r.selector));
+  assert(any.length >= 1 && any[0].decls.overflow === 'hidden', 'the row title is not clipped');
+  // Yard: two lines, at the small size here; two lines of it fit the yard row, in Hindi too. The clamp is the
+  // component's rule for the windowed rows (round 7: a row that can grow is no longer clamped at all, so the rule names
+  // these rows; changed on purpose).
+  const comp = fs.readFileSync(path.join(ROOT, 'v2', 'ui', 'components.css'), 'utf8');
+  assert(/:is\([^)]*\.rv-row[^)]*\.rv-q[^)]*\) \.t \{[^}]*-webkit-line-clamp: 2;/.test(comp), 'the review row title is no longer clamped at two lines');
+  const yard = rulesOf(CSS).filter((r) => /\.rv-row \.t/.test(r.selector) && /:not\(\[data-density="desk"\]\)/.test(r.selector));
+  assert(yard.length >= 1 && yard[0].decls['font-size'] === 'var(--t6)', 'a yard row title is not at the small size');
+  assert(2 * 15 * 1.7 + 2 <= 56, 'two Hindi lines of 15 px no longer fit a 56 px yard row with a pixel above and below');
 });
 
 test('reviews.css gives the list a scroll container whose height is counted in rows, not in pixels', () => {
@@ -890,7 +904,7 @@ test('NO `at` ON A FIGURE INSIDE A ROW: the list states its freshness once, in i
 test('a review row carries exactly one thing in its action column, and it is the stars', () => {
   const { Reviews } = load();
   const html = Reviews.render(S('crewmanager'));
-  const act = /<span class="act">([\s\S]*?)<\/span><\/button>/.exec(html);
+  const act = /<div class="act">([\s\S]*?)<\/div><\/button>/.exec(html);     // round 7: div.act (changed on purpose)
   assert(act, 'no action column');
   assert.equal((act[1].match(/class="figure"/g) || []).length, 1);
   assert(!/badge|btn/.test(act[1]), 'the review row grew a second thing in .act');
@@ -910,7 +924,7 @@ test('a high-confidence pick is PRE-FILLED INTO THE LABEL and nothing is selecte
    * pre-selection written before data-pair is exactly the one a check anchored
    * on data-pair cannot see. */
   const qrows = html.split('<div class="v2row rv-q').slice(1)
-    .map((s) => '<div class="v2row rv-q' + s.slice(0, s.indexOf('</div>') + 6));
+    .map((s) => wholeRow('<div class="v2row rv-q' + s, 0));
   assert(qrows.length >= 3, 'only ' + qrows.length + ' queue rows to check');
   for (const qrow of qrows) {
     assert(!/\bchecked\b|<option[^>]*\bselected\b|aria-selected="true"|aria-pressed="true"|\bdata-selected\b/.test(qrow),
@@ -924,7 +938,7 @@ test('a medium-confidence suggestion is NOT in the primary button: it says "Choo
   const { Reviews } = load();
   Reviews.tab('names');
   const html = Reviews.render(S('crewmanager', { density: 'yard' }));
-  const row = /data-pair="al-RJ09PA6126-kesar_dvr"[\s\S]*?<\/div>/.exec(html);
+  const row = rowWith(html, 'data-pair="al-RJ09PA6126-kesar_dvr"');
   assert(row, 'the medium-confidence row is missing');
   assert(/Choose the crew member/.test(row[0]),
          'a medium-confidence guess is one tap from being accepted: ' + row[0].slice(0, 300));
@@ -938,7 +952,7 @@ test('the queue offers the three buttons in one order, and the row itself does n
   const { Reviews } = load();
   Reviews.tab('names');
   const html = Reviews.render(S('crewmanager'));
-  const row = /data-pair="al-RJ09PA6126-brijesh_k"[\s\S]*?<\/div>/.exec(html)[0];
+  const row = rowWith(html, 'data-pair="al-RJ09PA6126-brijesh_k"')[0];
   const order = ['rvConfirm', 'rvElse', 'rvGeneric'].map((a) => row.indexOf('data-act="' + a + '"'));
   assert(order.every((i) => i >= 0), 'a queue button is missing: ' + order.join(','));
   assert(order[0] < order[1] && order[1] < order[2], 'the three buttons are in a different order');
@@ -955,7 +969,7 @@ test("CLAUDE'S OWN AUTO-CONFIRMS STAY VISIBLE AND KEEP THE THREE BUTTONS: that i
   ] });
   Reviews.tab('names');
   const html = Reviews.render(S('crewmanager', { cache: cache }));
-  const row = /data-pair="al-RJ09PA6126-brijesh_k"[\s\S]*?<\/div>/.exec(html);
+  const row = rowWith(html, 'data-pair="al-RJ09PA6126-brijesh_k"');
   assert(row, "Claude's own auto-confirm vanished from the queue, so there is no way back from it");
   assert(/Decided by Claude/.test(row[0]), 'the row does not say who decided it');
   for (const a of ['rvConfirm', 'rvElse', 'rvGeneric']) {
@@ -1428,10 +1442,30 @@ function r6b(name, fn) {
   test(name, () => fn(load));
 }
 
+/* A whole row, from its opening tag to the </div> that closes IT (round 7, changed on purpose): the row is the one
+ * markup now, div.txt holding div.t and div.sub, so its first </div> closes the title, not the row, and the slices
+ * these checks took ended there. wholeRow(html, at) reads from the tag at `at`; rowWith(html, attr) finds the row
+ * carrying `attr` and returns [row] like the regex exec it replaces, or null. */
+function wholeRow(html, at) {
+  const re = /<(\/?)div\b[^>]*>/g;
+  re.lastIndex = at;
+  let depth = 0, m;
+  while ((m = re.exec(html))) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return html.slice(at, m.index + m[0].length);
+  }
+  return html.slice(at);
+}
+function rowWith(html, attr) {
+  const i = html.indexOf(attr);
+  if (i < 0) return null;
+  return [wholeRow(html, html.lastIndexOf('<div', i))];
+}
+
 // Each review row's id and title, in the order drawn.
 function rowTitles(html) {
   const out = {}, order = [];
-  const re = /data-review="([^"]+)">[\s\S]*?<span class="t">([^<]*)<\/span>/g;
+  const re = /data-review="([^"]+)">[\s\S]*?<div class="t">([^<]*)<\/div>/g;   // round 7: div.t (changed on purpose)
   let m;
   while ((m = re.exec(String(html)))) { out[m[1]] = m[2]; order.push(m[1]); }
   out._order = order;
@@ -1444,7 +1478,10 @@ r6b('R6B a row names the bus, the crew and the first words, and says what the se
   const t = rowTitles(Reviews.render(S('crewmanager', { crewRv: answerFor() })));
   assert(t['rv-1'].indexOf(REG) >= 0 && /Brijesh, Anil Jhansi/.test(t['rv-1']) && /Driver drove rashly/.test(t['rv-1']),
          'rv-1 does not name the bus, both crew and the first words: ' + t['rv-1']);
-  assert(/\d (star|stars) · 2 Nov · /.test(t['rv-1']), 'the stars and the day do not lead the row: ' + t['rv-1']);
+  // Changed on purpose in round 7: the stars are the row's figure on its right, no longer also the head of its line, so
+  // that the crew's names fit a one-line desk row. The day leads.
+  assert(/^2 Nov · /.test(t['rv-1']), 'the day does not lead the row: ' + t['rv-1']);
+  assert(!/\d (star|stars) · /.test(t['rv-1']), 'the stars are written into the line again: ' + t['rv-1']);
   assert(/Nobody traced yet/.test(t['rv-3']) && t['rv-3'].indexOf(REG) < 0, 'rv-3 (traced to nobody) reads ' + t['rv-3']);
   assert(/The sources disagree/.test(t['rv-4']) && !/Brijesh/.test(t['rv-4']), 'rv-4 (a disagreement) reads ' + t['rv-4']);
   assert(!/Nobody traced yet/.test(t['rv-1']), 'a traced row says nobody was traced');
@@ -1487,7 +1524,7 @@ r6b('R6B the office\'s rows and its opened review carry the day of the journey, 
   const html = Reviews.render(S('office', { crewRv: answerFor() }));
   const office = rowTitles(html), owner = rowTitles(Reviews.render(S('owner', { crewRv: answerFor() })));
   assert.equal(office._order.length, 4);
-  assert(/ \u00b7 2 Nov \u00b7 /.test(office['rv-1']), 'the office\'s row lost its day: ' + office['rv-1']);
+  assert(/^2 Nov \u00b7 /.test(office['rv-1']), 'the office\'s row lost its day: ' + office['rv-1']);   // round 7: the day leads (on purpose)
   for (const id of owner._order) assert.equal(office[id], owner[id], id + ': the office\'s row is not the owner\'s');
   assert(!/Dates are not shown/.test(html), 'the office is told it is not shown dates');
   win.S = S('office', { crewRv: answerFor() });
@@ -1747,8 +1784,9 @@ const R6B_MUTANTS = [
    'R6B with no answer'],
   ['a person\'s list is every review', '      if (them) {', '      if (false) {', 'R6B Reviews of one person'],
   // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the break of the office's dateless rows went
-  // with them; these take the day off the office's rows and its opened review.
-  ['the office\'s rows lose the day', "               r.date || '—',", "               v.role === 'office' ? null : (r.date || '—'),", 'R6B the office\'s rows'],
+  // with them; these take the day off the office's rows and its opened review. Round 7: the day leads the line now, so
+  // the row's anchor is the line's first part (changed on purpose).
+  ['the office\'s rows lose the day', "      t = esc([r.date || '—',", "      t = esc([v.role === 'office' ? null : (r.date || '—'),", 'R6B the office\'s rows'],
   ['the office\'s opened review loses the day', "        + (at === null ? '' : ' · ' + dateWords(at)),", "        + (at === null || role === 'office' ? '' : ' · ' + dateWords(at)),", 'R6B the office\'s rows'],
   ['the opened review names the service again', "    var body2 = '<p class=\"drow\">' + esc(rv.reg ? say('rvHead', { reg: rv.reg, route: rv.route || '' })",
    "    var body2 = '<p class=\"drow\">service s-4471 ' + esc(rv.reg ? say('rvHead', { reg: rv.reg, route: rv.route || '' })", 'R6B an opened review'],

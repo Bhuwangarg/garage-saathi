@@ -1272,10 +1272,14 @@ test('the advisor has no spinner and no animation, and says what it costs before
   assert(/Ask about the business/.test(html));
   assert(/This takes up to a minute\./.test(html), 'the wait is not priced before the press');
   assert(/data-act="ask"/.test(html));
+  const adv = (/<div class="card att-ask">[\s\S]*?<\/div>/.exec(html) || [''])[0];
+  assert(adv, 'the advisor is not on the screen');
   for (const re of [/spinner/i, /class="[^"]*loading/i, /aria-busy/])
-    assert(!re.test(html.split('att-ask')[1] || ''), 'the advisor grew a moving thing: ' + re);
-  // The field is the last thing on the screen, after the ranked list.
-  assert(html.indexOf('att-ask') > html.lastIndexOf('v2row-why'), 'the advisor is above the list');
+    assert(!re.test(adv), 'the advisor grew a moving thing: ' + re);
+  // Changed on purpose in round 7 (round7-desk-layout-ui.md section 5, "an action is not under its list"): the
+  // field was the last thing on the screen, after the ranked list -- 118 rows and 7,000 px down at 1366. It is now
+  // the first thing under the filter strip, above the list.
+  assert(html.indexOf('att-ask') < html.indexOf('v2row-why'), 'the advisor is under the list');
 });
 
 test('every class the screen renders has a rule in attention.css, components.css or screens.css', () => {

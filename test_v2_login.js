@@ -717,9 +717,10 @@ test('every class drawn is one v2/ui/login.css actually defines', () => {
   [...html.matchAll(/class="([^"]+)"/g)].forEach(function (m) {
     m[1].split(/\s+/).forEach(function (c) { if (c) used.add(c); });
   });
-  // The system's own component classes live in components.css and states.css.
+  // The system's own component classes live in components.css and states.css. `txt` is the row's one text wrapper
+  // (components.css, MARKUP CONTRACT), on every row since round 7: changed on purpose.
   const system = new Set(['v2row', 'btn', 'btn-primary', 'btn-quiet', 'badge', 'field',
-                          'lead', 't', 'sub', 'act', 'state', 'empty', 'state-text',
+                          'lead', 'txt', 't', 'sub', 'act', 'state', 'empty', 'state-text',
                           'state-hint', 'skeleton', 'skeleton-row', 'skeleton-bar',
                           'skeleton-bar-short', 'skeleton-label']);
   const orphans = [...used].filter(function (c) {
@@ -846,7 +847,7 @@ test('every word this screen draws is an id, and every role has one', () => {
        * an empty `.t` — eight identical, unlabelled, unpickable rows, which is
        * what this check found on the first run of it. */
       const row = new RegExp('data-role="' + r + '"[\\s\\S]*?<\\/a>').exec(html)[0];
-      const label = /<span class="t">([^<]*)<\/span>/.exec(row);
+      const label = /<div class="t">([^<]*)<\/div>/.exec(row);      // round 7: the title is div.t (changed on purpose)
       assert(label && label[1].trim() !== '', r + ' has an unlabelled row: ' + row);
     });
   // Registered through W, so test_v2_words.js's parity scan reads this table the

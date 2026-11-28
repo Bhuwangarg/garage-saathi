@@ -585,10 +585,15 @@ test("a mechanic's Today holds his own cards and nothing else in the business", 
   assert(html.indexOf('Bus 14') < 0, 'a card nobody assigned to him leaked');
 });
 
-test("and his next step is a BADGE, not a button: no write is one tap from a list row", () => {
+/* Changed on purpose in round 7 (phone/findings.md #24): the next step was a badge reading "Start" or "Done", which
+ * looked like a button and was a label, and the line under each title already said the same. The badge is gone; what
+ * this check guards is kept -- no write is one tap from a list row -- and it now also says the row tells where the
+ * job stands, in words. */
+test("his rows say where each job stands in words, with no pill that looks like a button, and no write is one tap from a row", () => {
   const l = load({ role: 'mechanic' });
   const card = /Your jobs<\/h3>([\s\S]*?)<\/section>/.exec(l.Today.render(frame('mechanic')))[1];
-  assert(/<span class="badge badge-(ok|warn)">/.test(card), 'the next step is not a badge');
+  assert(!/<span class="badge badge-(ok|warn)">(Start|Done)<\/span>/.test(card), 'a Start or Done pill is on a row again');
+  assert(/Not started|Being worked on|You started at/.test(card), 'a row does not say where its job stands');
   assert(card.indexOf('<button') < 0, 'a one-tap write from a list row is how a part gets charged to the wrong bus');
   assert(card.indexOf('btn-primary') < 0, 'an accent-filled button on a list row');
 });

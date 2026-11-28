@@ -459,11 +459,19 @@ for (const [roleId, role] of [['u-sup', 'supervisor'], ['u-own', 'owner']]) {
   });
 }
 
-test('a second eligible person sees the control, in slot 3 AND in block 14, and it is the same action', () => {
+/* Changed on purpose in round 7 (round7-desk-layout-ui.md section 4, the order's "one action, one place"): this
+ * check used to require the control twice, in slot 3 and again in block 14 -- the duplicate the audit measured at
+ * 1366 as a 1,198 px "Sign off" bar at the top of the card and again at the bottom. It is now drawn once, in the
+ * card's list of actions (block 14), at every width; slot 3 says "Waiting for sign-off" in words. */
+test('a second eligible person sees the control once, in the card\'s list of actions, and the slot says the step', () => {
   const l = asRole('u-own', { cards: [closedBy('u-sup')] });
   const html = l.win.Jobcard.render(model(l, { params: { id: 'j-mine' } }));
   const n = (html.match(/data-act="jobVerify"/g) || []).length;
-  assert.strictEqual(n, 2, 'slot 3 and block 14 must carry the same control, not one or three: got ' + n);
+  assert.strictEqual(n, 1, 'Sign off must be drawn once, not twice: got ' + n);
+  const listAt = html.indexOf('class="jc-actions"'), at = html.indexOf('data-act="jobVerify"');
+  assert(listAt >= 0 && at > listAt, 'Sign off is not in the card\'s list of actions');
+  const slot = html.slice(html.indexOf('class="jc-next"'), html.indexOf('class="jc-cols"'));
+  assert(/Waiting for sign-off/.test(slot), 'the next-step slot does not say the step: ' + slot.slice(0, 200));
   assert(/Sign off/.test(html));
 });
 

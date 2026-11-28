@@ -160,7 +160,8 @@ test('--nav-h and --thumb are declared in BOTH density blocks, and yard is the r
     assert(d.decls[t], t + ' is missing from the desk block');
     assert(px(y.decls[t]) > px(d.decls[t]), t + ' should be larger in yard than at a desk');
   }
-  assert.strictEqual(px(y.decls['--nav-h']), 56);
+  // Changed on purpose in round 7: two lines of label at yard (tokens.css carries the arithmetic), so 76, not 56.
+  assert.strictEqual(px(y.decls['--nav-h']), 76);
   assert.strictEqual(px(d.decls['--nav-h']), 44);
   assert.strictEqual(px(y.decls['--thumb']), 72);
   assert.strictEqual(px(d.decls['--thumb']), 56);
@@ -351,55 +352,22 @@ test('the rail needs desk density AND at least 1024px: both clauses, each for a 
 
 // load({sheets, document, icons, words}) -> the sandbox, plus what it recorded.
 /* ---------------------------------------------------------------------------------------------------
- * THE ROW'S TWO LINES MUST BE BLOCKS. A defect that reached the office and was reported by a person.
+ * ONE ROW, DRAWN ONE WAY (round 7, the audit's F1). CHANGED ON PURPOSE.
  *
- * components.css's markup contract writes them as DIVS inside div.txt, and a div is already block, so
- * the missing declaration changed nothing for the files that follow the contract and nobody saw it.
- * Nine of the thirteen screens write them as SPANS instead --
- * <span><span class="t">..</span><span class="sub">..</span></span> -- and an inline box breaks both of
- * the things .t and .sub are declared for:
- *   - two inline boxes share ONE line with no gap, so on the duty board the title and the second line
- *     ran together: "Driver 1 - Suresh Chand MeenaOn this bus since 2026-10-29";
- *   - overflow and text-overflow DO NOTHING on a non-replaced inline box, so the title never truncated.
- *     Measured at 375px it ran out of the grid's middle track and printed on top of .act: the crew
- *     name and the word "Change" drawn over each other, which is what was reported.
- * The grid and its minmax(0, 1fr) middle track were right the whole time; only the TEXT left the box.
- * That is why nothing else here could see it, and why display: block is pinned.
+ * The checks that stood here guarded two patches of 8 Nov: f073c6b (a row's lines written as SPANS need
+ * `display: block`, or they neither stack nor truncate) and 8520c54 (lines written as SIBLINGS of the mark
+ * need a grid row of their own, and the mark and the action `grid-row: 1 / span 2`). Each said it guarded
+ * something only while a screen wrote that form, and to move or go once none did. Round 7 moves every
+ * screen to the contract's one markup -- span.lead, ONE div.txt holding div.t and div.sub, div.act -- and
+ * deletes both patches, because the second made a second grid row in EVERY row and put every one-line
+ * title above its row's centre (REPORT.md F1: 4.9 to 7.4 px at desk, 10.6 px on a phone). What is guarded
+ * now is the one markup and the one grid row:
+ *   - no v2 file writes a row's lines as spans, or a title straight after the mark (the static half; the
+ *     drawn rows are checked in a real browser at three widths by test_v2_layout_*_browser.js);
+ *   - components.css gives no row part a second grid row, so `align-items: center` centres the title.
  * ------------------------------------------------------------------------------------------------- */
 
-function rowLineFailures(css) {
-  const out = [];
-  const rules = rulesOf(css);
-  for (const want of ['.v2row .t', '.v2row .sub']) {
-    const hit = rules.filter((r) => selectors(r).some((s) => s.replace('[data-v2] ', '') === want));
-    if (!hit.length) { out.push(want + ' has no rule at all'); continue; }
-    const display = hit.map((r) => r.decls.display).filter(Boolean).pop();
-    if (display !== 'block') {
-      out.push(want + ' declares display: ' + (display || '(nothing, which is inline for a span)')
-        + ' -- an inline line box cannot truncate and will not stack');
-    }
-  }
-  return out;
-}
-
-test('the row-line detector rejects a missing display and an inline one, and accepts block', () => {
-  assert.deepEqual(rowLineFailures('[data-v2] .v2row .t { display: block; }\n'
-    + '[data-v2] .v2row .sub { display: block; }'), []);
-  assert.strictEqual(rowLineFailures('[data-v2] .v2row .t { overflow: hidden; }\n'
-    + '[data-v2] .v2row .sub { display: block; }').length, 1);
-  assert.strictEqual(rowLineFailures('[data-v2] .v2row .t { display: inline; }\n'
-    + '[data-v2] .v2row .sub { display: inline-block; }').length, 2);
-  assert.strictEqual(rowLineFailures('').length, 2);
-});
-
-test("the row's title and second line are blocks, so a long name truncates instead of printing over .act", () => {
-  assert.deepEqual(rowLineFailures(COMP_V2), []);
-});
-
-/* The rule above only guards something while screens write the two lines as spans. If they all move to
- * the div.txt form the contract documents, this stops guarding anything -- so it says so out loud
- * instead of sitting there green and meaning nothing. */
-test('the span form is still in use, so the block rule above is guarding something real', () => {
+function v2Files() {
   const files = [];
   (function walk(d) {
     for (const n of fs.readdirSync(d)) {
@@ -408,81 +376,56 @@ test('the span form is still in use, so the block rule above is guarding somethi
       else if (/\.js$/.test(n)) files.push(p);
     }
   })(path.join(ROOT, 'v2'));
-  const users = files.filter((f) => /<span class="t">/.test(read(f)));
-  assert(users.length > 0,
-    'no v2 file writes <span class="t"> any more: move this check to the div form, or delete it');
-  console.log('        ' + users.length + " v2 files write the row's lines as spans: "
-    + users.map((f) => path.basename(f)).join(', '));
-});
-
-/* ---------------------------------------------------------------------------------------------------
- * A SECOND LINE WRITTEN AS A SIBLING NEEDS ITS OWN GRID ROW. The other half of the same defect.
- *
- * `[data-v2] .v2row > *` puts every direct child in column 2, row 1. Where the two lines are siblings
- * of `.lead` rather than wrapped in `div.txt`, they land in ONE cell and are drawn on top of each
- * other -- superimposed, full width, same y. Measured at 1366px: 27 rows on People, 18 on Money, 7 on
- * the job card, two of which are the instructions a mechanic acts on.
- *
- * `span 2` and not `1 / -1`: with no `grid-template-rows` there is no explicit grid, `-1` resolves to
- * line 1, and the span collapses -- the mark then sits on the title's line. Measured: 45 rows
- * off-centre with `1 / -1`, none with `span 2`. So the span is pinned here as written, not just as
- * "some grid-row".
- * ------------------------------------------------------------------------------------------------- */
-
-function declOf(css, sel) {
-  const hit = rulesOf(css).filter((r) => selectors(r).some((s) => s.replace('[data-v2] ', '') === sel));
-  return Object.assign({}, ...hit.map((r) => r.decls));
+  return files;
 }
 
-function siblingRowFailures(css) {
+// A row's line written as a span; a title written straight after the mark, with no div.txt opened between them.
+const SPAN_LINE = /<span class="(?:t|sub)">/;
+const SIBLING = /<span class="lead"[^>]*>[\s\S]{0,400}?<\/span>'?\s*\+?\s*'?\s*\+?\s*[^<]{0,80}'<(?:span|div) class="t">/;
+function rowMarkupFailures(src) {
   const out = [];
-  const sub = declOf(css, '.v2row > .sub');
-  if (sub['grid-row'] !== '2') {
-    out.push('.v2row > .sub declares grid-row: ' + (sub['grid-row'] || '(nothing, so row 1 with the title)')
-      + ' -- a sibling second line then shares the title\'s cell and is drawn on top of it');
-  }
-  for (const sel of ['.v2row > .lead', '.v2row > .act']) {
-    const d = declOf(css, sel);
-    if (d['grid-row'] !== '1 / span 2') {
-      out.push(sel + ' declares grid-row: ' + (d['grid-row'] || '(nothing)')
-        + ' -- it must be "1 / span 2" or the mark sits on the title\'s line instead of centred against both');
+  if (SPAN_LINE.test(src)) out.push('a line written as a span: ' + SPAN_LINE.exec(src)[0]);
+  if (SIBLING.test(src)) out.push('a title written beside the mark, outside div.txt');
+  return out;
+}
+
+test('the row-markup detector rejects a span line and a title beside the mark, and accepts the contract', () => {
+  assert.deepEqual(rowMarkupFailures("'<span class=\"lead\">' + m + '</span>' + '<div class=\"txt\"><div class=\"t\">' + t + '</div>'"
+    + " + '<div class=\"sub\">' + s + '</div></div>' + '<div class=\"act\">' + a + '</div>'"), []);
+  assert.strictEqual(rowMarkupFailures("'<span><span class=\"t\">' + t + '</span><span class=\"sub\">' + s + '</span></span>'").length, 1);
+  assert(rowMarkupFailures("'<span class=\"lead\">' + m + '</span>'\n      + '<span class=\"t\">' + t + '</span>'").length >= 1);
+  assert.strictEqual(rowMarkupFailures("'<span class=\"lead\">' + m + '</span>'\n      + '<div class=\"t\">' + t + '</div>'").length, 1);
+});
+
+test('no v2 file writes a row\'s lines as spans or beside the mark: every row is the one markup', () => {
+  const bad = [];
+  for (const f of v2Files()) for (const why of rowMarkupFailures(read(f))) bad.push(path.relative(ROOT, f) + ': ' + why);
+  assert.deepEqual(bad, []);
+});
+
+function rowGridFailures(css) {
+  const out = [];
+  for (const r of rulesOf(css)) {
+    for (const s of selectors(r)) {
+      const sel = s.replace('[data-v2] ', '');
+      if (!/^\.v2row > \.(lead|act|sub|txt|t)$/.test(sel)) continue;
+      const gr = r.decls['grid-row'];
+      if (gr != null && gr !== '1') out.push(sel + ' declares grid-row: ' + gr + ' -- a second grid row, so a one-line title sits off centre');
+      if (sel === '.v2row > .sub') out.push('.v2row > .sub has a rule: the second line is inside div.txt, never a child of the row');
     }
   }
   return out;
 }
 
-test('the sibling-row detector rejects a shared cell, a collapsed span and a missing rule', () => {
-  const good = '[data-v2] .v2row > .sub { grid-row: 2; }\n'
-    + '[data-v2] .v2row > .lead { grid-row: 1 / span 2; }\n'
-    + '[data-v2] .v2row > .act { grid-row: 1 / span 2; }';
-  assert.deepEqual(siblingRowFailures(good), []);
-  assert.strictEqual(siblingRowFailures(good.replace('.sub { grid-row: 2; }', '.sub { color: red; }')).length, 1);
-  assert.strictEqual(siblingRowFailures(good.split('1 / span 2').join('1 / -1')).length, 2);
-  assert.strictEqual(siblingRowFailures('').length, 3);
+test('the row-grid detector rejects a second grid row for the mark, the action or a loose second line', () => {
+  assert.deepEqual(rowGridFailures('[data-v2] .v2row > * { grid-column: 2; grid-row: 1; }\n[data-v2] .v2row > .lead { grid-column: 1; }'), []);
+  assert.strictEqual(rowGridFailures('[data-v2] .v2row > .lead { grid-row: 1 / span 2; }').length, 1);
+  assert.strictEqual(rowGridFailures('[data-v2] .v2row > .act { grid-row: 1 / -1; }').length, 1);
+  assert(rowGridFailures('[data-v2] .v2row > .sub { grid-row: 2; }').length >= 1);
 });
 
-test("a second line written beside the title gets its own row, instead of being drawn under it", () => {
-  assert.deepEqual(siblingRowFailures(COMP_V2), []);
-});
-
-/* As with the block rule: this guards nothing once every screen wraps its two lines, so it says which
- * files still write them as siblings and fails if none do. */
-test('the sibling form is still in use, so the row rules above are guarding something real', () => {
-  const files = [];
-  (function walk(d) {
-    for (const n of fs.readdirSync(d)) {
-      const p = path.join(d, n);
-      if (fs.statSync(p).isDirectory()) walk(p);
-      else if (/\.js$/.test(n)) files.push(p);
-    }
-  })(path.join(ROOT, 'v2'));
-  // `<span class="lead">` ... `</span>` then `<span class="t">` with no wrapper opened between them.
-  const SIBLING = /<span class="lead"[^>]*>[\s\S]{0,400}?<\/span>'?\s*\+?\s*'?\s*\+?\s*[^<]{0,80}'<span class="t">/;
-  const users = files.filter((f) => SIBLING.test(read(f)));
-  assert(users.length > 0,
-    'no v2 file writes the two lines as siblings any more: move this check, or delete it');
-  console.log('        ' + users.length + ' v2 files write the two lines as siblings of .lead: '
-    + users.map((f) => path.basename(f)).join(', '));
+test('no row part asks for a second grid row, so the title is centred against the mark and the action', () => {
+  assert.deepEqual(rowGridFailures(COMP_V2), []);
 });
 
 function load(o) {

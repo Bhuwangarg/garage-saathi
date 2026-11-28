@@ -1864,7 +1864,7 @@ async function checkLayout(env, o) {
   const label = (o.live ? 'with the live styles.css, ' : '') + o.width + 'x' + o.height + ': ';
   return withPage(env, { live: o.live, width: o.width, height: o.height }, async (p) => {
     const r = await p.eval(`(async function(){
-      var vw = innerWidth, vh = innerHeight, out = { vw: vw, vh: vh };
+      var vw = innerWidth, vh = innerHeight, out = { vw: vw, vh: vh, fine: matchMedia('(pointer: fine)').matches };
       V2.openSheet('Tall', '<div style="height:3000px">tall</div>'); await H.settled();
       var panel = H.sheet().querySelector('.ov-panel'), body = H.sheet().querySelector('.ov-body'), pr = panel.getBoundingClientRect(), cr = H.sheet().querySelector('.ov-close').getBoundingClientRect(), bcs = getComputedStyle(body);
       out.sheet = { l: pr.left, r: pr.right, t: pr.top, b: pr.bottom, h: pr.height, w: pr.width, scrolls: body.scrollHeight > body.clientHeight + 10, overflowY: bcs.overflowY, closeTop: cr.top, closeBottom: cr.bottom, closeRight: cr.right,
@@ -1879,7 +1879,14 @@ async function checkLayout(env, o) {
       return out;
     })()`);
     const f = [], s = r.sheet, c = r.confirm, t = r.toast;
-    if (Math.abs(s.b - r.vh) > 1.5) f.push(label + 'the sheet bottom is at ' + s.b + ', not at the viewport bottom ' + r.vh
+    /* Changed on purpose in round 7 (round7-desk-layout-ui.md section 3; v2-foundation-ui.md 3.2): at a desk -- 1024 px
+     * and wider with a mouse, boot.js's own definition -- a sheet is a dialog in the middle of the window, with the same
+     * room above and below it; it was a panel glued to the bottom edge of the monitor. On a phone it is still the
+     * bottom panel, and that is still checked here at 360. */
+    if (r.vw >= 1024 && r.fine) {
+      if (Math.abs((s.t + s.b) / 2 - r.vh / 2) > 1.5 || s.t < 16) f.push(label + 'the sheet is not a dialog in the middle of the window (top ' + s.t + ', bottom ' + s.b
+        + ' of ' + r.vh + '; panel transform ' + s.tf + ', ' + s.anims + ' animation(s) still on it)');
+    } else if (Math.abs(s.b - r.vh) > 1.5) f.push(label + 'the sheet bottom is at ' + s.b + ', not at the viewport bottom ' + r.vh
       + ' (panel transform ' + s.tf + ', ' + s.anims + ' animation(s) still on it, dialog ' + s.dlg + 'px tall, window ' + s.iw + 'x' + s.ih + ')');
     if (s.h > r.vh * 0.9 + 1.5) f.push(label + 'the sheet is ' + s.h + 'px tall, over 90% of the ' + r.vh + 'px viewport');
     if (s.w > 640 + 1) f.push(label + 'the sheet is ' + s.w + 'px wide, over 40rem');
@@ -1896,7 +1903,7 @@ async function checkLayout(env, o) {
 }
 const LAYOUTS = [{ width: 1024, height: 768 }, { width: 360, height: 640 }];
 for (const live of [false, true]) for (const l of LAYOUTS) {
-  test('at ' + l.width + 'x' + l.height + (live ? ' with the live styles.css loaded as well' : '') + ', a tall sheet sits on the bottom edge no taller than 90% and scrolls inside, a confirmation is centred, and a long toast stays inside the viewport', async () => {
+  test('at ' + l.width + 'x' + l.height + (live ? ' with the live styles.css loaded as well' : '') + ', a tall sheet sits on the bottom edge on a phone and in the middle at a desk, no taller than 90%, and scrolls inside, a confirmation is centred, and a long toast stays inside the viewport', async () => {
     none(await checkLayout(needEnv(REAL), Object.assign({ live }, l)));
   }, { browser: true });
 }
@@ -2265,17 +2272,23 @@ test('the re-render checker goes red when the dialog is appended inside the app\
   ]);
 }, { browser: true });
 
-test('the layout checker goes red for a sheet with no height limit, one that does not scroll, one that is not on the bottom edge or is too wide, a confirmation that is not centred, a sheet or a confirmation that cannot shrink to a phone, and a toast whose text is not bounded', async () => {
+test('the layout checker goes red for a sheet with no height limit, one that does not scroll, one glued to the bottom edge at a desk or off it on a phone, one too wide, a confirmation that is not centred, a sheet or a confirmation that cannot shrink to a phone, and a toast whose text is not bounded', async () => {
   const L = { live: false, width: 1024, height: 768 };
   await redAll((env) => checkLayout(env, L), [
-    ['no max-height on the sheet', mCss('  max-width: 40rem;\n  max-height: 90%;', '  max-width: 40rem;')],
+    /* Changed on purpose in round 7: at a desk the sheet's height limit is the desk rule's (the window less room above
+     * and below), so that is the desk's break; the phone's 90% is tried at 360 below. */
+    ['no max-height on the desk sheet', { js: REAL.js, css: mutate(mutate(REAL.css, '    max-height: calc(100% - 2 * var(--s8));\n', ''), '  max-width: 40rem;\n  max-height: 90%;', '  max-width: 40rem;') }],
     ['the sheet body does not scroll', mCss('  overflow: auto;\n  overscroll-behavior: contain;\n}\n\n[data-v2] .ov-text', '  overscroll-behavior: contain;\n}\n\n[data-v2] .ov-text')],
-    ['the sheet is not on the bottom edge', mCss('[data-v2].ov-sheet[open] {\n  align-items: flex-end;', '[data-v2].ov-sheet[open] {\n  align-items: center;')],
+    /* Changed on purpose in round 7: at a desk the sheet is a dialog in the middle, so the desk's break is the sheet
+     * glued to the bottom edge again; a phone's break, a sheet lifted off the bottom edge, is tried at 360 below. */
+    ['the desk sheet is glued to the bottom edge again', mCss('  [data-v2].ov-sheet[open] {\n    align-items: center;\n  }', '  [data-v2].ov-sheet[open] {\n    align-items: flex-end;\n  }')],
     ['the sheet is wider than 40rem', mCss('max-width: 40rem;', 'max-width: 60rem;')],
     ['the dialog is not centred', mCss('  display: flex;\n  align-items: center;\n  justify-content: center;\n}', '  display: flex;\n  align-items: flex-start;\n  justify-content: flex-start;\n}')],
     ['the toast text is not bounded', mCss('  max-height: calc(var(--t5) * var(--lh) * 6);\n', '')],
   ]);
   const P = { live: false, width: 360, height: 640 };
+  await red((env) => checkLayout(env, P), 'no max-height on the sheet (a phone)', mCss('  max-width: 40rem;\n  max-height: 90%;', '  max-width: 40rem;'));
+  await red((env) => checkLayout(env, P), 'the sheet is not on the bottom edge (a phone)', mCss('[data-v2].ov-sheet[open] {\n  align-items: flex-end;', '[data-v2].ov-sheet[open] {\n  align-items: center;'));
   await red((env) => checkLayout(env, P), 'a sheet with a minimum width wider than a phone', mCss('  width: 100%;\n  max-width: 40rem;', '  width: 100%;\n  min-width: 30rem;\n  max-width: 40rem;'));
   await red((env) => checkLayout(env, P), 'a confirmation with a minimum width wider than a phone', mCss('width: min(28rem, calc(100% - var(--s8)));', 'width: min(28rem, calc(100% - var(--s8)));\n  min-width: 24rem;'));
 }, { browser: true });

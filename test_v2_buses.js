@@ -1054,7 +1054,8 @@ test('E4 no emergency or reference contact and no crew photo, for ANY role', () 
 function r6bFaceCheck(src) {
   const cache = crewCache({ photo: 'data:image/png;base64,iVBORw0KGgo=' });
   const html = load({ cache, src: src || undefined }).Buses.render(oneBus({ cache }));
-  assert(/<div class="v2row bs-seat"><span class="lead"><img class="face" src="data:image\/png;base64,iVBORw0KGgo=" [^>]*><\/span><span class="t">Driver 1 · Ramesh/.test(html),
+  // Changed on purpose in round 7: the row is the one documented markup, so the title is div.t inside div.txt.
+  assert(/<div class="v2row bs-seat"><span class="lead"><img class="face" src="data:image\/png;base64,iVBORw0KGgo=" [^>]*><\/span><div class="txt"><div class="t">Driver 1 · Ramesh/.test(html),
          'the driver\'s face is not on his seat: ' + (/bs-seat[\s\S]{0,300}/.exec(html) || [''])[0]);
   const bare = crewCache({ photo: '' });
   const b = load({ cache: bare, src: src || undefined }).Buses.render(oneBus({ cache: bare }));

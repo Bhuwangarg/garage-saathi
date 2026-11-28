@@ -135,10 +135,14 @@ test('money.css names every colour: no hex, no hsl(), no rgb() of its own', () =
     'a colour literal does not switch with the theme, and dark mode is a token swap');
 });
 
-test('§1.3 desk columns: a two-column grid in BOTH selector shapes, because data-density sits in two places', () => {
-  const cols = rulesOf(MONEY_CSS).filter((r) => /\.mo-cols\b/.test(r.selector)
-    && r.list.some(([p, v]) => p === 'grid-template-columns' && /fr/.test(v)));
-  assert(cols.length === 1, 'expected one grid rule for .mo-cols, got ' + cols.length);
+/* Changed on purpose in round 7 (round7-desk-layout-ui.md section 6): the desk columns were a grid of two fixed
+ * wrappers, and at 1366 the left one stood blank for 1,500 px beside the right. They are now two balanced columns
+ * (`columns: 2`) that the cards flow down, each kept whole. What this check guards is unchanged: one rule, in both
+ * selector shapes. */
+test('§1.3 desk columns: two balanced columns in BOTH selector shapes, because data-density sits in two places', () => {
+  const cols = rulesOf(MONEY_CSS).filter((r) => /\.mo-cols\b/.test(r.selector) && !r.ctx.some((c) => /^@media print/.test(c))
+    && r.list.some(([p, v]) => p === 'columns' && v === '2'));
+  assert(cols.length === 1, 'expected one two-column rule for .mo-cols, got ' + cols.length);
   assert(/\[data-v2\]\[data-density="desk"\]/.test(cols[0].selector)
     && /\[data-v2\] \[data-density="desk"\]/.test(cols[0].selector),
   'the app puts data-density on <html> and the gallery puts it on a wrapper: both or neither');

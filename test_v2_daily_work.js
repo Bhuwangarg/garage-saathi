@@ -1219,6 +1219,9 @@ test('K3 whoever closed a card on this device is not offered Sign off, nor is an
   assert.strictEqual(J.mayVerify(row, me('u-sup')), false, 'the closer is offered Sign off on their own close');
   assert.strictEqual(J.mayVerify(row, me('u-own')), false, 'somebody else on this device is offered Sign off before the server has the close');
   assert(!/data-act="jobVerify"/.test(J.render(jobcardModel(l, row, 'u-sup'))), 'the card draws Sign off for the closer');
+  /* Changed on purpose in round 7 (one action, one place): the next-step slot no longer draws a Sign off button, so
+   * the step it shows on a close made here is checked by its words -- the closer reads that somebody else checks it. */
+  assert(/You closed it\./.test(J.render(jobcardModel(l, row, 'u-sup'))), 'the next step for the closer is not "You closed it."');
   const theirs = Object.assign({}, row, { closedBy: 'u-sup' });
   delete theirs._closedHere;                                 // the server's own copy: its closedBy, no mark
   assert.strictEqual(J.mayVerify(theirs, me('u-sup')), false, 'the closer is offered Sign off on the server\'s copy');

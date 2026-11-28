@@ -1477,8 +1477,9 @@ test('MUTANT must fail: the score rebuilt on every render', () => {
 });
 
 test('MUTANT must fail: an age put on a figure inside a row', () => {
-  const src = mutate("      + '<span class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</span></a>';",
-    "      + '<span class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100', at: Date.now() }) + '</span></a>';");
+  // Round 7: the row is the one markup (div.act), so the anchor moved with it (changed on purpose).
+  const src = mutate("      + '<div class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</div></a>';",
+    "      + '<div class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100', at: Date.now() }) + '</div></a>';");
   const e = red(src, function () {
     const l = load({ role: 'owner', cache: fullCache(), src: src });
     const html = l.People.render(mdl(l, {}));
@@ -1738,8 +1739,10 @@ test('R6BR "Find a person" keeps its words and the people they found through a r
   r6brKept();
 });
 [
-  ['the box drawn empty again', "    return header(m, v) + findBox(typed)", "    return header(m, v) + findBox('')"],
-  ['the whole list drawn under the words', "      + (raw ? foundHtml(m, v, raw) : crewList(m, v)) + '</div>';", "      + crewList(m, v) + '</div>';"],
+  // Round 7: the crew pane is drawn in two parts, the head and the list, so the breaks aim at the same code in its new
+  // place (changed on purpose).
+  ['the box drawn empty again', "+ header(m, v) + findBox(typed) + tabBar(", "+ header(m, v) + findBox('') + tabBar("],
+  ['the whole list drawn under the words', "+ (raw ? foundHtml(m, v, raw) : crewList(m, v)) + '</div>',", "+ crewList(m, v) + '</div>',"],
   ['the words kept for every arrival', "typedFor.user === String(u.id) && typedFor.at === openingNow()", "typedFor.user === String(u.id)"],
   ['the words kept for another login', "typedFor && u && typedFor.user === String(u.id) && typedFor.at", "typedFor && u && typedFor.at"],
   ['the list drawn with the words forgets what it was drawn for', "      if (host.__peQ === undefined && typeof host.getAttribute === 'function') host.__peQ = host.getAttribute('data-pe-q');\n", ''],
@@ -1792,7 +1795,8 @@ test('MUTANT must fail: people.css pinning something to an edge', () => {
 });
 
 test('MUTANT must fail: people.css sizing the desk panel with a px literal', () => {
-  const css = PE_CSS.replace('grid-template-columns: calc(var(--rail-w) * 2) minmax(0, 1fr);',
+  // Round 7: the list column is two fifths of the page, no longer twice the rail (changed on purpose).
+  const css = PE_CSS.replace('grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);',
                              'grid-template-columns: 320px minmax(0, 1fr);');
   assert(css !== PE_CSS, 'the mutation did not take');
   assert(magicPx(css).length > 0, 'the magic-px check did not notice a 320px panel');
@@ -1852,9 +1856,11 @@ r6bP('R6B Their reviews: the server\'s reviews of this person, the words in full
   assert(/data-act="peRvAll" data-person="d-ravi"/.test(card), 'no "See them in Reviews"');
   const own = load({ role: 'owner', cache: fullCache(), src: src });
   const oh = theirReviews(own.People.render(mdl(own, { params: { id: 'd-ravi' }, crewRv: rvAnswer() })));
-  const subs = (h) => (h.match(/<span class="sub">[^<]*<\/span>/g) || []);
+  // Round 7: a row's second line is a <div class="sub"> in the one row markup (changed on purpose).
+  const subs = (h) => (h.match(/<div class="sub">[^<]*<\/div>/g) || []);
   assert(/Bus RJ09PA6126 · Gate check, Duty board · \d{2}\/11\/2026/.test(oh) && !/Dates are not shown/.test(oh),
          'the owner\'s rows do not carry the journey day');
+  assert.equal(subs(card).length, 12, 'the office\'s rows were not read: ' + subs(card).length);
   assert.deepEqual(subs(card), subs(oh), 'the office\'s rows are not the owner\'s');
 });
 
@@ -1936,7 +1942,8 @@ r6bP('R6B a PDF is not a face', (src) => {
 r6bP('R6B the conversation log shows a note in full, on a row that wraps', (src) => {
   const l = load({ role: 'owner', cache: fullCache(), src: src });
   const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
-  assert(/<div class="v2row pe-note">[\s\S]*?<span class="sub">He was warned about the night running<\/span>/.test(html), 'the note is not on a full-text row');
+  // Round 7: the second line is div.sub inside div.txt (changed on purpose).
+  assert(/<div class="v2row pe-note">[\s\S]*?<div class="sub">He was warned about the night running<\/div>/.test(html), 'the note is not on a full-text row');
   assert(/\.v2row\.pe-note \.sub,[\s\S]*?white-space: pre-wrap;[\s\S]*?overflow: visible;/.test(PE_CSS), 'people.css does not let the note wrap');
 });
 
@@ -1971,7 +1978,8 @@ r6bP('R6B the list "Needs a talk (n)" opens is exactly the people the answer mar
 const R6B_P_MUTANTS = [
   ['Their reviews drawn from nothing again', "    var p = rv && rv.body && C ? C.personOf(rv.body, d.id) : null;\n    if (!p) {\n      if (rv && rv.state === 'offline') return card(say('peReviews')",
    "    var p = null;\n    if (!p) {\n      if (rv && rv.state === 'offline') return card(say('peReviews')", 'R6B Their reviews: the server'],
-  ['the passenger\'s words left out', "      + '<span class=\"t\">' + esc(words) + '</span>'", "      + '<span class=\"t\">' + esc(words.slice(0, 40)) + '</span>'", 'R6B Their reviews: the server'],
+  // Round 7: the anchor follows the one row markup (changed on purpose).
+  ['the passenger\'s words left out', "      + '<div class=\"txt\"><div class=\"t\">' + esc(words) + '</div>'", "      + '<div class=\"txt\"><div class=\"t\">' + esc(words.slice(0, 40)) + '</div>'", 'R6B Their reviews: the server'],
   // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the dash break went with the office's
   // dateless rows; this takes the day off every row. The cap's break is the same, on the line as it is now.
   ['a row loses the day of its journey', "                 r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \\u00b7 ');",

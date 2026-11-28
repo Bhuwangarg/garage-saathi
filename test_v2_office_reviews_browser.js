@@ -460,7 +460,8 @@ check('3. office: each row of Reviews names the bus, the crew and the first word
   const none = v.rows.find((r) => /Test: comfortable trip/.test(r.t));
   assert(none && /Nobody traced yet/.test(none.t), '[off] an untraced review does not say so: ' + JSON.stringify(none));
   // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): every row carries the day of its journey (the fixture dates every review), and nothing says otherwise.
-  const dayRe = new RegExp(' · \\d{1,2} (' + MON.join('|') + ') · ');
+  // Round 7: the day leads the row's line (the stars are its figure), so the day is first or after a separator.
+  const dayRe = new RegExp('(^| · )\\d{1,2} (' + MON.join('|') + ') · ');
   assert(v.rows.length > 0 && v.rows.every((r) => dayRe.test(r.t)), '[off] a row of Reviews has no day: ' + JSON.stringify(v.rows.find((r) => !dayRe.test(r.t))));
   assert(!v.notes.some((n) => /Dates are not shown/.test(n)), '[off] the list says dates are not shown: ' + JSON.stringify(v.notes));
   // Every review, by the wheel. Each turn moves less than the list shows, so no row can be skipped over.
