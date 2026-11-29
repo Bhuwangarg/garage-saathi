@@ -2033,13 +2033,17 @@ test('the repeated-close checker goes red for onClose twice, a closeSheet() that
   ]);
 }, { browser: true, solo: true });
 
+/* CHANGED ON PURPOSE, round 9 (30 Nov 2026, item 8): a question's no -- its Cancel and Escape -- is one function now,
+ * asNo, which also gives the cursor to opts.focusOnNo; so the two breaks below that took the old one-line handlers
+ * apart take asNo's lines apart instead. What each breaks is unchanged: Escape and the backdrop read as yes; Cancel
+ * does nothing. */
 const CONFIRM_MUTANTS = [
-  ['Escape and the backdrop read as yes', mJs('rec.onCancel = function () { decide(false); dismiss(rec); };\n      rec.after', 'rec.onCancel = function () { decide(true); dismiss(rec); };\n      rec.after'), ['Escape', 'a click on the backdrop']],
+  ['Escape and the backdrop read as yes', mJs('      rec.onCancel = asNo;\n      rec.after', '      rec.onCancel = function () { decide(true); dismiss(rec); };\n      rec.after'), ['Escape', 'a click on the backdrop']],
   ['focus starts on Confirm', mJs("dlg.querySelector('.ov-no').focus();", "dlg.querySelector('.ov-yes').focus();"), ['Enter pressed the moment it opens (the reflex)']],
   ['a close() with no answer hangs the caller', mJs('rec.after = function () { decide(false); };', 'rec.after = function () {};'), ['a script calling close()', 'a script calling close("confirm")']],
   ['a close() resolves undefined', { js: mutate(mutate(REAL.js, 'rec.after = function () { decide(false); };', 'rec.after = function () { decide(); };'), 'resolve(answer === true);', 'resolve(answer);'), css: REAL.css }, ['a script calling close()']],
   ['close("confirm") reads the returnValue as yes', mJs('rec.after = function () { decide(false); };', 'rec.after = function () { decide(dlg.returnValue === "confirm"); };'), ['a script calling close("confirm")']],
-  ['Cancel does nothing', mJs("dlg.querySelector('.ov-no').addEventListener('click', function () { decide(false); dismiss(rec); });", ''), ['the Cancel button']],
+  ['Cancel does nothing', mJs("dlg.querySelector('.ov-no').addEventListener('click', asNo);", ''), ['the Cancel button']],
   ['Confirm resolves false', mJs("dlg.querySelector('.ov-yes').addEventListener('click', function () { decide(true); dismiss(rec); });", "dlg.querySelector('.ov-yes').addEventListener('click', function () { decide(false); dismiss(rec); });"), ['the Confirm button']],
   ['the dialog is not modal', SHEET_SHOW[1], ['the Confirm button', 'Escape']],
   ['focus is not restored', NO_RESTORE[1], ['the Confirm button', 'Escape', 'the Cancel button']],
