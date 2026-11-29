@@ -101,7 +101,9 @@
   color: var(--ink-dim);
 }
 [data-v2] .dt-more { margin-top: var(--s2); text-align: center; }
-[data-v2] .dt-find { margin: 0 0 var(--s3); padding: 0; }
+/* Round 7 returned (the audit's smaller ones): `padding: 0` here undid the box's own padding (`.field`), and the words
+ * of "Search a bus number" started 1 px from the box's edge at all three widths. The box keeps its padding. */
+[data-v2] .dt-find { margin: 0 0 var(--s3); }
 /* `.field` is the box; the search input inside it must not draw a second one. */
 [data-v2] .dt-find input {
   display: block;

@@ -379,13 +379,16 @@
  * The pages are named in :where(), which adds nothing to the weight of the rule: a row a screen draws its own way (a
  * person's reviews, read in full, people.css) keeps its own rule. With :is() this one outweighed it, clamped the
  * passenger's words to two lines with their overflow still visible, and drew them over the bus under them (the
- * round's sweep, "overlap", at 1024 in Hindi). */
-[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail) .v2row .t {
+ * round's sweep, "overlap", at 1024 in Hindi). And a bill's line in "Receive stock" (round 7 returned): at a desk the
+ * line is the part, how many, the price and Remove side by side, so the part's picker has half the sheet, and its
+ * results gave "Release Bearing (front LH" of "Release Bearing (front LH) — Ashok Leyland Viking", 20 names cut to about
+ * half at 1024 (the sweep, typing into it once the bill is typed by hand: "name"). */
+[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail, .st-line) .v2row .t {
   display: block;
   white-space: normal;
 }
 
-[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail) .v2row:not(:has(> .txt > .sub)) > .txt {
+[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail, .st-line) .v2row:not(:has(> .txt > .sub)) > .txt {
   margin-block: var(--s1);
 }
 
@@ -1592,8 +1595,10 @@
 /* ---------- round 5: a row marked hidden is hidden ----------
  * `.v2row` is `display: grid`, which beats the browser's own `[hidden] { display: none }`, so a search that hid the
  * rows it did not match (Duty's two boxes, People's) left every one on screen: 102 of 102 buses still listed (audit
- * D4). One rule, for every row that carries the attribute. */
-[data-v2] .v2row[hidden] {
+ * D4). One rule, for every row that carries the attribute. And a `.drow` line the same (round 7 returned): Reviews'
+ * note sheet draws its "choose who" line hidden until it is needed, and `.drow`'s display showed it from the start. */
+[data-v2] .v2row[hidden],
+[data-v2] .drow[hidden] {
   display: none;
 }
 
@@ -1622,4 +1627,81 @@
   [data-v2] .ov-toast {
     transform: translateY(calc(var(--s2) * -1));
   }
+}
+
+/* ====================================================================================================================
+ * ROUND 7 RETURNED: four faults the audit saw on its own before the round was reported (29 Nov 2026,
+ * evidence/round7-check/SEEN-BEFORE-THE-REPORT.md). Each is held by a rule of the layout sweep that went red on 4b111b1.
+ * ==================================================================================================================== */
+
+/* 1. A PICKER'S ROWS KEEP THEIR HEIGHT. The list is a flex column with a fixed most-height, and a row's min-height is
+ * --row-h (32 px at a desk, 56 on a phone): with more rows than fit, the column shrank every row to that height, and a
+ * part's second line ("LUB-9912 · 11 L in stock") lay on the next result's name -- 5 per search at 1024 and 1366, 24
+ * in Hindi at 360 (the audit's probe, "Coolant" and "Bearing" typed in Issue a part). The rows keep their own height
+ * and the list scrolls. */
+[data-v2] .pk-list > * {
+  flex-shrink: 0;
+}
+
+/* 2. ON A PHONE, A ROW'S WORDS NEVER GET LESS ROOM THAN THEIR LONGEST WORD. A row is a grid of three columns, and its
+ * words' column could shrink to nothing (minmax(0, 1fr)) while their lines broke anywhere: a bus's repair history gave
+ * a fault 42 px of a 262 px row beside "Waiting for sign-off" ("Dies / el / leak", "28 / Septe / mber / 2026"), and
+ * Money's unpaid bills gave a supplier 74 px ("Electrical / s") and drew the badge as an oval of three lines ("Over / 30
+ * / days"): 70 rows in English and 55 in Hindi over the audit's 183 and 181 stops. On a phone a row with an action
+ * wraps instead: the words keep at least their longest word, the action keeps its own width, and when it leaves less
+ * room than that it goes under the words, at the right. A word breaks only when it is wider than the whole row. A
+ * windowed list's rows (Store's catalogue, Reviews) keep their one height and their grid, a ranked row its own layout,
+ * and a row read in full (People's notes) its own lines. At a desk a row is one line (v2-foundation-ui.md 2.1).
+ * A row marked hidden is left out (:not([hidden])): this rule outweighs round 5's `.v2row[hidden] { display: none }`,
+ * and with it a search's hidden rows were drawn again on a phone (Duty's tonight's buses, Fuel's bus finder). */
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+}
+
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) > .lead {
+  flex: none;
+}
+
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) > .txt {
+  flex: 1 1 0%;
+  min-width: min-content;
+}
+
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) > .act {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* ...and their lines break between words: "anywhere" also made each letter a place where the column could shrink to,
+ * which is what let a badge take the room. "break-word" still breaks a word wider than the whole row. The second
+ * line's rule is written as heavy as the one that set "anywhere" for it (above, "a row may now hold more than its
+ * 56 px"), which otherwise won: written as light as the title's, it was not applied, and the sweep found a bus's repair
+ * history still giving "24 November 2026" a column narrower than "November" beside "Waiting for sign-off" (360, owner
+ * and supervisor, both languages: the "words" rule). */
+[data-v2]:not([data-density="desk"]) .v2row .t,
+[data-v2]:not([data-density="desk"]) .v2row .sub,
+[data-v2]:not([data-density="desk"]) .v2row:not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) .sub {
+  overflow-wrap: break-word;
+}
+
+/* 3. NO SLOT OF THE BOTTOM BAR IS NARROWER THAN A TAP. A slot is as wide as its label's longest word (round 7, so that
+ * "Attention" is not cut), and the room left over is shared; the crew manager's six slots left "Me" 30 px wide at 360
+ * (the audit's probe, a tap target under 36 px at each of his 19 stops; the audit asks for 44 at least). The mark's box
+ * is at least a tap less the slot's own --s1 either side, so no slot is narrower than --tap (48 px on a phone, where
+ * the bar is), and a label's longest word still sets a wider one. */
+[data-v2]:not([data-density="desk"]) .nav-i > .nav-ic {
+  min-width: calc(var(--tap) - var(--s1) * 2);
+}
+
+/* SMALLER: IN A COLUMN OF A TWO-COLUMN DESK PAGE A ROW'S SECOND LINE WRAPS TOO, as its title already does (round 7,
+ * item 4). A person's incident lines were cut sideways at a desk ("Repeated harsh braking flagged…", 117 to 269 px
+ * shown of the 284 to 295 they need). The same pages, by the same :where() as the title's rule, so a row a screen
+ * draws its own way keeps its own rule. */
+[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail, .st-line) .v2row .sub {
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-overflow: clip;
 }

@@ -127,6 +127,9 @@
   gap: var(--s2);
   color: var(--ink);
 }
+/* `display: flex` below beats the browser's [hidden] (round 7 returned): a bill's "entered already" line is drawn hidden
+ * when the bill is not a duplicate, and was shown anyway, an empty band with its padding, in every bill typed by hand. */
+[data-v2] .st-warn[hidden] { display: none; }
 [data-v2] .st-note svg,
 [data-v2] .st-warn svg {
   flex: 0 0 auto;
@@ -208,6 +211,22 @@
 [data-v2] .st-filter {
   margin: var(--s2) var(--pad);
   min-height: var(--tap);
+}
+
+/* Round 7 returned (the audit's fault 4): Filter sits beside the search box, in the head, so that between a search and
+ * what it found there is only the tab strip (the no-level notice and the hint are not drawn while a search is typed). */
+[data-v2] .st-findrow {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+[data-v2] .st-findrow > .st-find {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+[data-v2] .st-findrow > .st-filter {
+  flex: none;
+  margin: 0;
 }
 
 /* ---- the counts view --------------------------------------------------- */

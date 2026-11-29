@@ -916,8 +916,23 @@
       + '<span class="st-find-m">' + draw('search', 20) + '</span>'
       + '<input class="field" type="search" autocomplete="off" data-field="stSearch"'
       + ' placeholder="' + esc(say('stSearchLabel')) + '" value="' + esc(v.search) + '"></label>';
+    /* Round 7 returned (the audit's fault 4): on a phone what a search found started 367 px under the box, the first
+     * result's last 4 px under the bar -- the tab strip, the no-level notice, "Set a level", the "search is the only
+     * way" hint and Filter stood between. Filter is now beside the box, on the catalogue's tab, and the notice and the
+     * hint are not drawn while a search is typed (catalogue(), below). */
+    var filt = v.tab === 'catalogue' ? filterBtn(v) : '';
     return '<div class="st-head">' + facts
-      + (acts ? '<div class="st-acts">' + acts + '</div>' : '') + search + '</div>';
+      + (acts ? '<div class="st-acts">' + acts + '</div>' : '')
+      + (filt ? '<div class="st-findrow">' + search + filt + '</div>' : search) + '</div>';
+  }
+
+  // On the whole catalogue, not on what a search found: the head is not drawn again while a search is typed.
+  function filterBtn(v) {
+    return v.cat && v.cat.all > 1
+      ? '<button type="button" class="btn btn-quiet st-filter" data-act="stFilterSheet">'
+        + draw('filter', 20) + ' ' + esc(say('stFilter'))
+        + (v.catFilter === 'all' ? '' : ' · ' + esc(filterLabel(v.catFilter))) + '</button>'
+      : '';
   }
 
   function tabStrip(v) {
@@ -1008,8 +1023,9 @@
     var head = '';
     /* The 2,384 with no reorder level are ONE line with a way to fix them, not
      * 2,384 red rows. This is the count that could never reach zero, stated as
-     * what it is. */
-    if (v.counts.noLevel) {
+     * what it is. Not while a search is typed: then nothing stands between the
+     * search and what it found (round 7 returned, the audit's fault 4). */
+    if (v.counts.noLevel && !v.search) {
       head += '<p class="st-note">' + draw('warn', 14) + ' '
         + esc(say('stNoLevels', { v: group(v.counts.noLevel) }))
         + ' <button type="button" class="btn btn-quiet" data-act="stSetNoLevel">'
@@ -1019,15 +1035,11 @@
       head += '<p class="st-note">' + draw('clock', 14) + ' '
         + esc(say('stHealing', null, v.healing)) + '</p>';
     }
-    if (v.cat.windowed) {
+    if (v.cat.windowed && !v.search) {
       head += '<p class="st-sub">' + esc(say('stSearchOnly', { v: group(v.cat.all) })) + '</p>';
     }
-    var filt = v.cat.total > 1
-      ? '<button type="button" class="btn btn-quiet st-filter" data-act="stFilterSheet">'
-        + draw('filter', 20) + ' ' + esc(say('stFilter'))
-        + (v.catFilter === 'all' ? '' : ' · ' + esc(filterLabel(v.catFilter))) + '</button>'
-      : '';
-    return head + filt
+    // Filter is drawn beside the search box (header(), round 7 returned).
+    return head
       + '<div class="st-cat" data-cat-scroll tabindex="0">' + windowHtml(v) + '</div>'
       + '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.cat.rows.length), total: group(v.cat.total) })) + '</p>';
   }
@@ -2014,6 +2026,7 @@
       return;                                   // no redraw: the caret stays where it is
     }
     var f = t.getAttribute('data-field');
+    // On a phone the first letter also brings the box to the top of the screen: boot.js searchToTop, for every page.
     if (f === 'stSearch') { query = String(t.value == null ? '' : t.value); first = 0; return refilter(); }
     /* A `change` that changes nothing redraws nothing. Pressing Issue takes the cursor out of the quantity box, the
      * box fires `change` as it loses it, and redrawing the foot then replaced the Issue button under the mouse

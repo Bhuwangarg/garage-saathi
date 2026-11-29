@@ -109,8 +109,17 @@
     grid-column: 1 / -1;
   }
 
+  /* Round 7 returned (the audit's smaller ones): the four views had the middle column beside the box and "Add a
+   * person", and at 1024 they wrapped to three lines there. They take a line of their own, under the box and the
+   * button, the width of the list. */
+  [data-v2][data-density="desk"] .pe-top > .tabs {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
   [data-v2][data-density="desk"] .pe-top > .pe-wide {
     margin-top: 0;
+    grid-column: 3;          /* its own column, the last, now that the views are not in the middle one */
   }
 }
 

@@ -758,6 +758,27 @@
     if (insideSheet(t)) return;
     move.held = routeKey();
   }
+  /* A PAGE'S SEARCH GOES TO THE TOP ON A PHONE (round 7 returned, the audit's fault 4 -- Store's search -- and then every
+   * page's): the first letter typed into a search box of the page, not of a sheet, brings the box to the top of the
+   * screen, so that what it finds starts in the top half and stays above a phone's keyboard. The layout sweep, typing
+   * into each, found the first result below the middle of a 740 px phone on Jobs (425 px), People (454) and Fuel's
+   * pieces (406) and fills (370), as Store's was (649) before this. Only on the first letter, so the
+   * screen does not move while the person types on; after the screen's own handlers (a microtask), so a list drawn
+   * again under the box does not undo it. The header is not fixed (shell.css), so the box goes to the very top. */
+  function searchToTop(e) {
+    const t = e && e.target;
+    if (!t || String(t.tagName || '') !== 'INPUT' || String(t.type || '').toLowerCase() !== 'search') return;
+    if (insideSheet(t) || density() === 'desk') return;
+    // What the box held before this letter: kept on the box, or what it was drawn with when a screen drew it again.
+    const before = t.__gsSearchWas !== undefined ? t.__gsSearchWas : String(t.defaultValue || '');
+    const now = String(t.value == null ? '' : t.value);
+    t.__gsSearchWas = now;
+    if (before || !now || typeof Promise !== 'function') return;
+    Promise.resolve().then(function () {
+      const box = (typeof t.closest === 'function' && t.closest('label')) || t;
+      if (box.isConnected !== false && typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'start' });
+    });
+  }
   function onScreenFileClick(e) {
     const t = e && e.target;
     if (!t || String(t.tagName || '') !== 'INPUT' || String(t.type || '').toLowerCase() !== 'file') return;
@@ -901,6 +922,7 @@
     const d0 = root.document;
     if (d0 && typeof d0.addEventListener === 'function') {
       d0.addEventListener('input', onScreenInput, true);
+      d0.addEventListener('input', searchToTop);
       d0.addEventListener('change', onScreenInput, true);
       d0.addEventListener('click', onScreenFileClick, true);
     }

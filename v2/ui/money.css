@@ -260,3 +260,9 @@
     display: none;
   }
 }
+
+/* Round 7 returned (the audit's smaller ones): on a phone the first card started on the tab strip's rule. Room under
+ * the strip, as every other screen has under its own. */
+[data-v2] .mo-tabs {
+  margin-bottom: var(--s3);
+}
