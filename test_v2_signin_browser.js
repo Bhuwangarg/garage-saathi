@@ -53,6 +53,7 @@ const ONLY = process.env.V2E2E_ONLY || '';
 const COMMIT = ('e2e' + Math.random().toString(16).slice(2) + '00000000').slice(0, 40);
 const SHORT = COMMIT.slice(0, 7);
 const TTL_SEC = 12 * 3600;                 // the server's default session; nothing here changes it
+const twoParts = (t) => String(t).split('.').slice(0, 2).join('.');   // a session's person and end: never its signature
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function fail(msg) { throw new Error(msg); }
@@ -569,20 +570,42 @@ check('A2 a sign-in on the PIN kept on this phone while the server is down says 
   /* Sign out WHILE a sync is on the wire, and have it come back 401: the race found by hand on 23 Nov 2026. That
    * answer refused nobody -- nobody is signed in by then -- and must not be taken for a refused session, which is
    * what turned the sign-in below back into the silent one. */
-  let held = null;
-  d.onPaused = (p) => { if (!held) held = p.requestId; else d.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}); };
+  let held = null, carried = '';
+  d.onPaused = (p) => {
+    if (held) { d.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}); return; }
+    held = p.requestId;
+    const h = (p.request && p.request.headers) || {};
+    carried = String(h.Authorization || h.authorization || '').replace(/^Bearer /, '');   // the session it carries
+  };
   await d.send('Fetch.enable', { patterns: [{ urlPattern: '*/pull?*', requestStage: 'Request' }] });
   const caught = Date.now() + 8000;
   while (!held && Date.now() < caught) await sleep(100);
   assert(held, 'no sync request was caught to hold across the sign-out, so this check would prove nothing');
+  assert(carried.split('.').length === 3, 'the held request carries no session, so this check would prove nothing');
   await d.eval('Boot.signOut(); true');
   /* Since round 2 a sign-out the person chose also takes their kept PIN off the phone, as the old app's does, so his
    * next sign-in needs the server. He signs in again, and only THEN does the held request come back 401: it was sent
    * on the session before and refuses nobody's session now (v2/sync.js sessionDead). A new sign-in clears a refusal
    * on its own, so a 401 landing before it would prove nothing. */
   assert(!(await d.eval(KEEPS('u-store'))), 'the storekeeper\'s PIN is still kept on the phone after a sign-out he chose');
+  /* The audit's point 14 (30 Nov 2026). A session is the person, the second it ends and a signature of the two
+   * (sync_server.py _make_token: exp = int(time.time() + SESSION_TTL)), so his two sign-ins in one second are given
+   * the same string: the held request then carries THIS session, the app is right to take its 401 for this one
+   * (sessionDead compares the two strings), and the check failed now and then for that alone. So his second sign-in
+   * lands in a later second than his first: the first one's end, less the session's length, is the second it was
+   * issued in, and the clock passes it first. Then the two sessions must differ before the 401 is given. */
+  const issued = Number(carried.split('.')[1]) - TTL_SEC;
+  assert(Math.abs(Date.now() / 1000 - issued) < 300, 'the session the held request carries (' + twoParts(carried) + ') does not end '
+    + TTL_SEC + ' s after a second of the last five minutes, so this check cannot tell the second it was issued in');
+  const waited = Math.max(0, (issued + 1) * 1000 - Date.now());
+  while (Date.now() < (issued + 1) * 1000) await sleep((issued + 1) * 1000 - Date.now());
   await signIn(d, 'store', 'u-store');
   await signedInAs(d, 'u-store');
+  const again = await d.eval('localStorage.v2Token || ""');
+  assert(again && again !== carried, 'his new session is ' + (again ? 'the same string as the one the held request carries (' + twoParts(again) + ')' : 'not on the phone')
+    + ', so this check would prove nothing');
+  console.log('        the held request carries ' + twoParts(carried) + ', his new session is ' + twoParts(again)
+    + (waited ? ' (his second sign-in waited ' + waited + ' ms for the second to pass)' : ' (no wait: the second had passed)'));
   await d.send('Fetch.fulfillRequest', { requestId: held, responseCode: 401,
     responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
     body: Buffer.from('{"error":"unauthorized"}').toString('base64') });
