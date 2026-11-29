@@ -387,6 +387,15 @@ check('5. item 9, as the store: a pass made from Pieces is found again, printed 
   const paper = squash(await t.eval('document.querySelector("dialog.ov-sheet[open] [data-gp-paper]").innerText'));
   for (const w of TEN) assert(paper.indexOf(w) >= 0, 'the paper does not hold "' + w + '": ' + paper);
   for (const v of [pass.no, P8.vendor, P8.altSerial, R.regs.b1, P8.remark]) assert(paper.indexOf(v) >= 0, 'the paper does not hold ' + J(v) + ': ' + paper);
+  // The vendor's name on a line of its own, as wide as the paper: its three words on ONE line (the audit's look of 29
+  // Nov: beside the date its field was narrow and they went onto three lines).
+  const vend = JSON.parse(await t.eval('(function(){ var p = document.querySelector("dialog.ov-sheet[open] [data-gp-paper]"); var vs = p ? p.querySelectorAll(".gp-val") : [];'
+    + ' for (var i = 0; i < vs.length; i++) { if (vs[i].textContent !== ' + J(P8.vendor) + ') continue; var r = document.createRange(); r.selectNodeContents(vs[i]); var tops = {};'
+    + ' Array.prototype.forEach.call(r.getClientRects(), function (q) { if (q.width > 0) tops[Math.round(q.top)] = true; });'
+    + ' return JSON.stringify({ lines: Object.keys(tops).length, field: Math.round(vs[i].getBoundingClientRect().width), paper: Math.round(p.getBoundingClientRect().width) }); }'
+    + ' return "null"; })()'));
+  assert(vend, 'no line of the paper holds the vendor\'s name ' + J(P8.vendor));
+  assert(vend.lines === 1, 'the vendor\'s name ' + J(P8.vendor) + ' goes onto ' + vend.lines + ' lines on the paper (its field ' + vend.field + ' px wide, the paper ' + vend.paper + ' px)');
   // Printed: the call recorded, the page read under print media and kept as a PDF.
   await t.eval('window.__r8prints = 0; window.print = function () { window.__r8prints++; };');
   await t.press('dialog.ov-sheet[open] [data-act="ojPrint"]', 'Print');

@@ -12,7 +12,7 @@
  *   Buses         the bus           People   the person
  *   Reviews       the review (a sheet; at desk, the panel beside the list)
  *   Fuel & tyres  Pieces: a found piece's own first button, its sheet (the rows there are not buttons; the fills open
- *                 nothing and are not pressed)
+ *                 nothing and are not pressed); Gate passes (round 8): a found pass, its paper
  *   Duty          a seat's name list: a found name put in the seat (the sheet goes); tonight's list: a found bus ticked
  * A first press that does nothing is pressed again once, only to say which it was: a press lost (the second opens it)
  * or a row that does not open at all. Either way the stop fails.
@@ -76,6 +76,12 @@ for k in range(1, 9):
 for k in range(1, 13):
     rec("fuel", "fl-p-%02d" % k, {"busId": "b-p-%02d" % k, "litres": 120, "cost": 11000, "odometer": 50000 + k * 300,
         "at": now - k * 1800000, "pump": "HP Ajmer Road", "place": "Jaipur", "full": True, "by": "u-sup"})
+for k in range(1, 7):
+    # Fuel & tyres, Gate passes (round 8): passes out with two vendors, so a vendor's name finds some and not all.
+    rec("gatepasses", "gp-p-%02d" % k, {"no": "OJ-261129-P%03d" % k, "status": "out",
+        "vendorName": "CoolAir Jaipur" if k % 2 == 0 else "Sharma Auto Electricals", "busId": "b-p-%02d" % k,
+        "regNo": "RJ14 PB %04d" % (1000 + k), "unitName": "Alternator", "unitSerial": "ALT-%03d" % k,
+        "issuedAt": now - k * 3600000})
 REVIEWS = []
 for k in range(1, 11):
     REVIEWS.append(("rv-p-%02d" % k, {"id": "rv-p-%02d" % k, "stars": 2 if k % 2 == 0 else 4,
@@ -144,6 +150,9 @@ const STOPS = [
   { name: 'Fuel & tyres, Pieces (a found piece\'s own button)', page: 'fuel', box: '[data-ft-piecefind]', words: 'MRF 7700',
     rows: '.ft-piece .ft-pacts button',
     ready: { press: '[data-act="ftTab"][data-tab="pieces"]', ok: '!!document.querySelector("[data-ft-piecefind]")', what: 'Pieces' },
+    ok: (w) => !!w.sheet },
+  { name: 'Fuel & tyres, Gate passes (a found pass)', page: 'fuel', box: '[data-ft-passfind]', words: 'CoolAir', rows: '.ft-passrow',
+    ready: { press: '[data-act="ftTab"][data-tab="passes"]', ok: '!!document.querySelector("[data-ft-passfind]")', what: 'Gate passes' },
     ok: (w) => !!w.sheet },
   { name: 'Duty, a seat\'s name list', page: 'duty', box: 'dialog.ov-sheet[open] .dt-sheet-search', words: 'Imranullah',
     rows: 'dialog.ov-sheet[open] .dt-person[data-free="yes"]',
