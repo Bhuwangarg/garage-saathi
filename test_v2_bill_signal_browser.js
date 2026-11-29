@@ -13,10 +13,12 @@
  *
  * In a REAL Chrome against the REAL server, as the storekeeper, with the device's own sync answers refused for a while
  * (v2_browser_kit.js t.signal, as when the signal goes; uploads and the app's files go through):
- *   1. offline, the receive sheet opened and a bill photographed: its tile on the sheet, the sheet saying it is
- *      offline, no reading offered -- the audit's moment; the signal back, the sheet open: "Read the bill" comes and the
- *      offline line goes; the signal gone again, the sheet still open: the offline line comes back and the reading goes.
- * Nothing is pressed after the photo: no reading is asked of anyone.
+ *   1. offline, the receive sheet opened and a bill photographed: its tile on the sheet with "On this phone only", the
+ *      sheet saying it is offline, no reading offered -- the audit's moment; the bill typed by hand and its supplier
+ *      typed, the cursor left in that box; the signal back, the sheet open: "Read the bill" comes, "No signal" and
+ *      "On this phone only" go, the photo stays, and the supplier's words and the cursor are where they were; the
+ *      signal gone again: the offline line and the photo's words come back and the reading goes, the typing untouched.
+ * "Read the bill" is never pressed: no reading is asked of anyone, and nothing is saved.
  *
  * RED ON d0b090b: git -C <worktree> archive d0b090b | tar -x -C <dir>, then from the worktree
  * V2BSIG_ROOT=<dir> node test_v2_bill_signal_browser.js. Knobs: V2BSIG_PORT (asked of the OS unless said), V2BSIG_ROOT,
@@ -29,10 +31,20 @@ const K = kit({ prefix: 'V2BSIG', tag: 'bsig', root: __dirname, pinUsers: ['u-st
 const { check, device, signIn, go, sleep, assert, inSheet } = K;
 
 const READ = '!!document.querySelector(\'dialog.ov-sheet[open] [data-act="stReadBill"]\')';
-const WARN = '!!document.querySelector("dialog.ov-sheet[open] [data-sheet=\\"receive\\"] .st-warn")';
+// The sheet's offline line: its one .st-warn that is not the bill's "entered already" line (drawn, hidden, with a bill typed by
+// hand), so that it reads the same on d0b090b, where the line is the sheet's first child, and here, in its own box.
+const WARN = '!!document.querySelector("dialog.ov-sheet[open] [data-sheet=\\"receive\\"] .st-warn:not([data-dup-bill])")';
 const STATUS = '(window.Sync && Sync.info ? String(Sync.info().status) : "")';
 
-check('1. point 7: a bill photographed while the device counts itself offline -- no reading offered; the signal back, "Read the bill" comes and the offline line goes; the signal gone again, they swap back', async () => {
+const HELD = '!!document.querySelector("dialog.ov-sheet[open] [data-receive-photo] .photos-hint:not(.photos-refused)")';
+const PHOTO = '!!document.querySelector("dialog.ov-sheet[open] [data-receive-photo] button.photo")';
+const FIELD = 'document.querySelector(\'dialog.ov-sheet[open] [data-field="stBillSupplier"]\')';
+// The supplier's box as it was typed into: the same element, its words, the cursor in it and where in it.
+const KEPT = '(function(){ var f = window.__gsField, a = document.activeElement; return JSON.stringify({ same: !!f && f.isConnected && f === ' + FIELD + ','
+  + ' value: f ? f.value : null, focused: !!f && a === f, caret: f ? f.selectionStart : null }); })()';
+const TYPED = 'Sharma Auto';
+
+check('1. point 7: a bill photographed while the device counts itself offline, and the bill typed by hand -- the sheet says so; the signal back, the open sheet offers "Read the bill" and drops "No signal" and "On this phone only", the words typed and the cursor untouched; the signal gone again, they come back', async () => {
   const t = await device('store');
   await signIn(t, 'store', 'u-store');
   await go(t, 'store');
@@ -41,18 +53,31 @@ check('1. point 7: a bill photographed while the device counts itself offline --
   await t.pressFor('[data-act="stReceive"]', inSheet('[data-sheet="receive"]'), 'Receive stock');
   await t.waitFor(WARN, 8000, 'the sheet saying it is offline');
   await t.photo('document.querySelector(\'dialog.ov-sheet[open] input[name="bill"]\').closest("label")', K.pic(), 'Take photo');
-  await t.waitFor('!!document.querySelector("dialog.ov-sheet[open] [data-receive-photo] button.photo")', 8000, 'the photo on the sheet');
+  await t.waitFor(PHOTO, 8000, 'the photo on the sheet');
   await sleep(600);
   assert(!(await t.eval(READ)), 'offline, the sheet offers a reading it cannot make');
+  assert(await t.eval(HELD), 'offline, the photo does not say it is on this phone only');
+  // The bill typed by hand, the supplier's box typed into with real keys; the cursor stays in it from here on.
+  await t.pressFor('dialog.ov-sheet[open] [data-act="stHandBill"]', '!!' + FIELD, 'Enter the bill by hand');
+  await t.fill(FIELD, TYPED, 'the supplier');
+  await t.eval('window.__gsField = ' + FIELD + '; true');
+  let kept = JSON.parse(await t.eval(KEPT));
+  assert(kept.same && kept.value === TYPED && kept.focused && kept.caret === TYPED.length, 'the supplier was not typed as the check expects: ' + JSON.stringify(kept));
   await t.signal(true);
   await t.waitFor(STATUS + ' !== "offline"', 40000, 'the device online again');
   await t.waitFor(READ, 10000, '"Read the bill" on the open sheet, once the signal is back');
+  await t.waitFor('!' + HELD, 5000, 'the photo no longer saying it is on this phone only, once the signal is back');
   assert(!(await t.eval(WARN)), 'the signal is back and the sheet still says it is offline');
-  assert(await t.eval('!!document.querySelector("dialog.ov-sheet[open] [data-receive-photo] button.photo")'), 'the photo went from the sheet');
-  // And the other way, the sheet still open: the signal goes, the offline line comes back and the reading goes.
+  assert(await t.eval(PHOTO), 'the photo went from the sheet');
+  kept = JSON.parse(await t.eval(KEPT));
+  assert(kept.same && kept.value === TYPED && kept.focused && kept.caret === TYPED.length, 'the signal coming back moved what was typed or the cursor: ' + JSON.stringify(kept));
+  // And the other way, the sheet still open: the signal goes, the offline line and the photo's words come back and the
+  // reading goes, the typing again untouched.
   await t.signal(false);
   await t.waitFor(STATUS + ' === "offline"', 30000, 'the device offline again');
-  await t.waitFor(WARN + ' && !' + READ, 10000, 'the open sheet saying it is offline again, with no reading offered');
+  await t.waitFor(WARN + ' && !' + READ + ' && ' + HELD, 10000, 'the open sheet saying it is offline again, with no reading offered');
+  kept = JSON.parse(await t.eval(KEPT));
+  assert(kept.same && kept.value === TYPED && kept.focused && kept.caret === TYPED.length, 'the signal going moved what was typed or the cursor: ' + JSON.stringify(kept));
   await t.signal(true);
 });
 

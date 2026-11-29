@@ -1516,16 +1516,7 @@
   function receiveSheet(m) {
     var r = receive || { photos: [], draft: null, reading: false };
     var offline = !!(m && m.offline);
-    var tiles = [], i;
-    for (i = 0; i < arr(r.photos).length; i++) {
-      var ph = r.photos[i];
-      tiles.push(typeof ph === 'string' ? { url: ph, pending: false, local: /^data:/i.test(ph) && offline } : ph);
-    }
-    /* ONE photo: a purchase bill record has one `billPhoto` (app.js:6626), and a field the old app does not write
-     * is erased the next time it writes the record. */
-    var grid = typeof root.photoGrid === 'function'
-      ? root.photoGrid(tiles, { capture: true, max: 1, label: say('stTakePhoto'), name: 'bill' })
-      : '';
+    var grid = gridHtml(offline);
     // The offline line and "Read the bill" live in two boxes of their own, so that followSignal() can draw them again
     // when the signal goes or comes back, and nothing else (round 6b, the audit's list of 29 Nov, point 7).
     var head = '<div data-receive-signal>' + signalHtml(offline) + '</div>';
@@ -1547,6 +1538,20 @@
       + esc(r.working ? say('stSaving') : say('stSave')) + '</button></div>';
   }
 
+  /* The bill's photo: its tile, and while the device counts itself offline "On this phone only" on it and "Sends when
+   * there is wifi" under it. ONE photo: a purchase bill record has one `billPhoto` (app.js:6626), and a field the old
+   * app does not write is erased the next time it writes the record. */
+  function gridHtml(offline) {
+    var r = receive || { photos: [] }, tiles = [], i;
+    for (i = 0; i < arr(r.photos).length; i++) {
+      var ph = r.photos[i];
+      tiles.push(typeof ph === 'string' ? { url: ph, pending: false, local: /^data:/i.test(ph) && offline } : ph);
+    }
+    return typeof root.photoGrid === 'function'
+      ? root.photoGrid(tiles, { capture: true, max: 1, label: say('stTakePhoto'), name: 'bill' })
+      : '';
+  }
+
   function signalHtml(offline) {
     return offline ? '<p class="st-warn">' + draw('offline', 14) + ' ' + esc(say('stReceiveOffline')) + '</p>' : '';
   }
@@ -1565,8 +1570,9 @@
    * for good, though the signal was back seconds later
    * (the audit's pre-push run on d0b090b at 15:36: the photo's tile drawn, the button never). The frame draws this
    * screen again when the signal goes or comes back (boot.js statusChanged, Shell.status); after it does, an open
-   * receive sheet's offline line and "Read the bill" are drawn again from what is true now, in their own boxes, and
-   * nothing else on the sheet is touched: a box being typed in keeps its words and its cursor. */
+   * receive sheet's offline line, its "Read the bill" and its photo's "On this phone only" are drawn again from what is
+   * true now, in their own boxes, and nothing else on the sheet is touched: a box being typed in keeps its words and
+   * its cursor. */
   function followSignal() {
     if (!receive || receive.reading || receive.working) return;
     var d = doc();
@@ -1574,9 +1580,13 @@
     if (!sheet) return;
     var m = state(), offline = !!(m && m.offline), read = readHtml(m);
     var sig = sheet.querySelector('[data-receive-signal]'), rd = sheet.querySelector('[data-receive-read]');
+    var pho = sheet.querySelector('[data-receive-photo]');
+    // The photo's "On this phone only" and "Sends when there is wifi" follow it too (the audit's look of 29 Nov 16:20).
+    var held = offline && arr(receive.photos).some(function (p) { return typeof p === 'string' && /^data:/i.test(p); });
     // Drawn again only when what it says has changed: a button replaced under a press loses the press.
     if (sig && !!sig.querySelector('.st-warn') !== offline) sig.innerHTML = signalHtml(offline);
     if (rd && !!rd.querySelector('[data-act="stReadBill"]') !== (read !== '')) rd.innerHTML = read;
+    if (pho && !!pho.querySelector('.photos-hint:not(.photos-refused)') !== held) pho.innerHTML = gridHtml(offline);
   }
 
   // After the frame has put this render's markup in: a microtask, before the next paint.
