@@ -34,6 +34,17 @@ function unmeasurable(why) { const e = new Error(why); e.unmeasurable = true; re
 /* o: { prefix: 'V2FIND', tag: 'find', root, pinUsers: [...demo ids], fixture: python lines (see TEMPLATE) }
  * For a hand run on a fleet that already exists (the audit's): o.db, a database file to start from (copied, never
  * written), and o.pin(uid), where each sign-in's PIN is read when it is typed (never printed). */
+/* After a failed check, before the next: Escape, at most twice, on each tab while a modal dialog is open there, and on
+ * no other tab (round 6b, FAIL 5: see main() below). Outside kit() so that test_v2_kit_recover.js can hold it. */
+async function recoverTabs(list) {
+  for (const t of list) {
+    for (let i = 0; i < 2; i++) {
+      if (!(await t.eval('!!document.querySelector("dialog:modal")').catch(() => false))) break;
+      await t.esc().catch(() => {});
+    }
+  }
+}
+
 module.exports = function kit(o) {
   const PREFIX = o.prefix;
   const ROOT = path.resolve(process.env[PREFIX + '_ROOT'] || o.root);
@@ -634,7 +645,14 @@ srv.serve_forever()
       if (ONLY && c.name.indexOf(ONLY) >= 0) done = true;
       if (broken && !KEEPGOING && !opts.independent) { console.log(' SKIP ' + c.name + '  (an earlier check it builds on failed)'); failed++; continue; }
       const t0 = Date.now();
-      if (broken) { for (const t of tabs) { for (let i = 0; i < 2; i++) await t.esc().catch(() => {}); } }
+      /* After a failure, what the failed check left open is closed before the next check: Escape, at most twice, on a
+       * tab while a modal dialog (a sheet, a confirmation) is open there -- and on no other tab. Round 6b (the audit's
+       * list of 29 Nov, FAIL 5): the two Escapes went to every tab, and on a tab whose search box had the cursor and no
+       * dialog was open, Escape is Chrome's own "empty this search box". So after check 1 of
+       * test_v2_round6b_return_browser.js failed, check 5 found Reviews' search emptied under it -- the whole list back
+       * -- and waited for the one review "brake" finds. The old app's sheets are not dialogs and never closed on Escape,
+       * so nothing that this closed before is left open now. */
+      if (broken) await recoverTabs(tabs);
       try {
         await c.fn();
         ran++;
@@ -665,3 +683,4 @@ srv.serve_forever()
            pic, bigPhoto, jpegSize, signIn, go, onScreen, sees, SHEET, inSheet, noteSaid, noAsk, SIGNED_IN, SYNCED, RETRIES, WAITS, tabs, check, run,
            port: () => PORT };
 };
+module.exports.recoverTabs = recoverTabs;
