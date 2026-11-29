@@ -271,7 +271,33 @@ srv.serve_forever()
     + ' var x = (t[i].querySelector(".ov-toast-text") || t[i]).textContent || ""; if (!x.trim()) continue; seen.add(t[i]); window.__dw.toasts.push(x.replace(/\\s+/g, " ").trim()); }'
     + ' var c = document.querySelectorAll("dialog.ov-confirm"); for (var j = 0; j < c.length; j++) { if (seen.has(c[j])) continue; seen.add(c[j]); window.__dw.asks.push((c[j].textContent || "").replace(/\\s+/g, " ").trim().slice(0, 160)); } };'
     + ' var start = function(){ new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] }); };'
-    + ' if (document.documentElement) start(); else document.addEventListener("DOMContentLoaded", start); })();';
+    + ' if (document.documentElement) start(); else document.addEventListener("DOMContentLoaded", start);'
+    /* Round 6b (the audit's list of 29 Nov, point 2): what a timed-out wait reports about the page. Which load of
+     * the page this is (a reload makes a new one); the page's long tasks (a busy page answers late, and that is not
+     * the same failure as a page that answered with the wrong thing); and each time a part of the screen was drawn
+     * again, with the route then. Read only by a wait that failed (t.state). */
+    + ' window.__dw.load = Date.now().toString(36) + Math.random().toString(36).slice(2, 7); window.__dw.long = []; window.__dw.draws = [];'
+    + ' window.__dw.longIn = function (l) { l.forEach(function (e) { window.__dw.long.push([Math.round(performance.timeOrigin + e.startTime), Math.round(e.duration)]); if (window.__dw.long.length > 60) window.__dw.long.shift(); }); };'
+    + ' try { window.__dw.lo = new PerformanceObserver(function (l) { window.__dw.longIn(l.getEntries()); }); window.__dw.lo.observe({ type: "longtask", buffered: true }); } catch (e) {}'
+    + ' var drawn = function (ms) { var app = document.getElementById("app"); if (!app) return; for (var i = 0; i < ms.length; i++) { var m = ms[i], t = m.target;'
+    + '   if (m.type !== "childList" || !m.addedNodes.length || !t || t.nodeType !== 1 || !(t === app || app.contains(t))) continue;'
+    + '   var name = t === app ? "#app" : t.nodeName.toLowerCase() + (typeof t.className === "string" && t.className ? "." + t.className.split(/\\s+/)[0] : "");'
+    + '   var data = ""; for (var k = 0; t.attributes && k < t.attributes.length; k++) if (/^data-/.test(t.attributes[k].name)) { data = "[" + t.attributes[k].name + "]"; break; }'
+    + '   if (t !== app && !data && t.parentNode !== app) continue;'
+    + '   var r = window.Router && Router.current ? Router.current() : null;'
+    + '   window.__dw.draws.push([Date.now(), name + data, r ? r.id : null]); if (window.__dw.draws.length > 40) window.__dw.draws.shift(); } };'
+    + ' var start2 = function () { new MutationObserver(drawn).observe(document.documentElement, { childList: true, subtree: true }); };'
+    + ' if (document.documentElement) start2(); else document.addEventListener("DOMContentLoaded", start2);'
+    /* Where the cursor went (a field let go of is when a waiting redraw lands), and the page's own moves: Back or a
+     * hash, and the page being left. Each with the time and the route then. */
+    + ' window.__dw.moves = []; var moved = function (what) { var r = window.Router && Router.current ? Router.current() : null;'
+    + '   window.__dw.moves.push([Date.now(), what, r ? r.id : null]); if (window.__dw.moves.length > 40) window.__dw.moves.shift(); };'
+    + ' var named = function (e) { return !e || !e.tagName ? String(e && e.nodeName || e) : e.tagName.toLowerCase() + (typeof e.className === "string" && e.className ? "." + e.className.split(/\\s+/)[0] : ""); };'
+    + ' document.addEventListener("focusin", function (e) { moved("focus " + named(e.target)); }, true);'
+    + ' document.addEventListener("focusout", function (e) { moved("let go " + named(e.target)); }, true);'
+    + ' window.addEventListener("popstate", function () { moved("popstate " + location.pathname + location.hash); });'
+    + ' window.addEventListener("hashchange", function () { moved("hash " + location.hash); });'
+    + ' window.addEventListener("pagehide", function () { moved("pagehide"); }); })();';
 
   let seq = 0;
   const tabs = [];
@@ -304,13 +330,51 @@ srv.serve_forever()
       return r.result.value;
     };
     t.waitFor = async (expr, ms, what) => {
-      const end = Date.now() + ms;
+      const t0 = Date.now(), end = t0 + ms;
+      const load0 = await t.eval('window.__dw ? window.__dw.load : null').catch(() => null);
+      /* How the page answered while it was asked: a page that answered "not yet" every time is not a page that could
+       * not be asked (a reload under way, a page that went away), and the failure says which. */
+      let asked = 0, no = 0, errs = 0, lastErr = '';
       for (;;) {
-        let v; try { v = await t.eval(expr); } catch (e) { v = undefined; }
+        let v; asked++;
+        try { v = await t.eval(expr); if (!v) no++; } catch (e) { v = undefined; errs++; lastErr = String(e && e.message || e).slice(0, 160); }
         if (v) return v;
-        if (Date.now() > end) fail('[' + tag + '] waited ' + ms + ' ms for ' + (what || expr));
+        if (Date.now() > end) {
+          fail('[' + tag + '] waited ' + ms + ' ms for ' + (what || expr) + '\n        asked ' + asked + ' times: ' + no + ' answered no, '
+            + errs + ' could not be asked' + (errs ? ' (the last: ' + lastErr + ')' : '') + await t.state(t0, load0));
+        }
         await sleep(150);
       }
+    };
+    /* WHAT THE PAGE SHOWED when a wait ran out (round 6b, the audit's list of 29 Nov, point 2): a file that fails once
+     * in fourteen has to explain itself the one time it does. The address and whether it is the same load as when the
+     * wait began; who is signed in; the route; the first 200 characters on the screen; the rows of the lists the
+     * checks count; the open dialogs and what has the focus; whether the page is visible and focused; how long the page
+     * took to answer this question (a page that does not answer within 5 s is said to be busy, not wrong); its long
+     * tasks since the wait began; and each time a part of the screen was drawn again since 2 s before it. Read only. */
+    t.state = async (since, load0) => {
+      const asked = Date.now();
+      const q = '(function(){ var r = window.Router && Router.current ? Router.current() : null; var app = document.getElementById("app") || document.body; var dw = window.__dw || {};'
+        + ' var ae = document.activeElement, rows = {}; try { if (dw.lo && dw.longIn) dw.longIn(dw.lo.takeRecords()); } catch (e) {}'
+        + ' ["[data-review]", "[data-person]", "[data-card]", "[data-pass]", ".v2row", ".skeleton"].forEach(function (s) { rows[s] = app && app.querySelectorAll ? app.querySelectorAll(s).length : 0; });'
+        + ' return JSON.stringify({ href: location.href, load: dw.load || null, user: window.S && S.user ? S.user.id + " (" + S.user.role + ")" : null,'
+        + '   route: r ? { id: r.id, params: r.params || null } : null, screen: String((app && app.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 200), rows: rows,'
+        + '   dialogs: Array.prototype.map.call(document.querySelectorAll("dialog[open]"), function (d) { return String(d.className || ""); }),'
+        + '   focus: ae && ae !== document.body ? ae.tagName.toLowerCase() + (ae.className ? "." + String(ae.className).split(" ")[0] : "") + (ae.getAttribute && ae.getAttribute("type") ? "[type=" + ae.getAttribute("type") + "]" : "")'
+        + '     + (ae.value === undefined ? "" : ae.type === "search" ? " holding " + JSON.stringify(String(ae.value)) : " holding " + String(ae.value).length + " characters") : "body",'
+        + '   visible: document.visibilityState, hasFocus: document.hasFocus(),'
+        + '   longTasks: (dw.long || []).filter(function (x) { return x[0] + x[1] >= ' + since + '; }).map(function (x) { return [x[0] - ' + since + ', x[1]]; }),'
+        + '   draws: (dw.draws || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }),'
+        + '   moves: (dw.moves || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }) }); })()';
+      let got = null;
+      try { got = await Promise.race([t.eval(q), sleep(5000).then(() => '__busy__')]); } catch (e) { got = null; }
+      const took = Date.now() - asked;
+      if (got === '__busy__') return '\n        the page was asked what it showed and did not answer within ' + took + ' ms: it was busy';
+      if (!got) return '\n        the page could not be asked what it showed (' + took + ' ms)';
+      const o = JSON.parse(got);
+      o.sameLoad = load0 == null ? 'unknown (no mark when the wait began)' : o.load === load0;
+      o.answeredIn = took + ' ms';
+      return '\n        what the page showed: ' + JSON.stringify(o);
     };
     t.goto = async (p) => {
       await t.send('Page.navigate', { url: origin + p });
@@ -363,7 +427,7 @@ srv.serve_forever()
           if (waited >= 300) WAITS.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for it to be on screen');
           return at;
         }
-        if (Date.now() - t0 > limit) fail('[' + tag + '] waited ' + limit + ' ms for something on screen to press: ' + (what || expr));
+        if (Date.now() - t0 > limit) fail('[' + tag + '] waited ' + limit + ' ms for something on screen to press: ' + (what || expr) + await t.state(t0, null));
         await sleep(150);
       }
     };
@@ -399,7 +463,7 @@ srv.serve_forever()
         while (Date.now() < end) { let ok = false; try { ok = await t.eval(okExpr); } catch (e) { ok = false; } if (ok) return i; await sleep(150); }
         RETRIES.push('[' + tag + '] ' + (what || sel) + ': press ' + i + ' had no effect');
       }
-      fail('[' + tag + '] three presses on ' + (what || sel) + ' had no effect');
+      fail('[' + tag + '] three presses on ' + (what || sel) + ' had no effect' + await t.state(Date.now() - 9500, null));
     };
     t.keyOf = (ch) => {
       const digit = /^[0-9]$/.test(ch), letter = /^[a-zA-Z]$/.test(ch);
