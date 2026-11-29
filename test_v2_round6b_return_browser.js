@@ -155,22 +155,12 @@ function fromRecords() {
 }
 
 /* ---------- the old app, signed in through its own screens ---------- */
-const OLD_READY = '(!!document.querySelector("[data-role]") || (typeof S !== "undefined" && S && S.user))';
 async function oldAppAsOffice() {
   const t = await device('v1office');
-  await t.goto('/index.html');
-  await t.waitFor(OLD_READY, 60000, 'the old app');
-  // It reloads itself once when its worker takes the page: wait for the worker, then for the page to settle again.
-  await t.eval('Promise.race([navigator.serviceWorker ? navigator.serviceWorker.ready.then(function(){ return true; }) : Promise.resolve(true), new Promise(function(r){ setTimeout(function(){ r(false); }, 8000); })])').catch(() => {});
-  await sleep(2500);
-  await t.waitFor('document.readyState === "complete" && ' + OLD_READY, 60000, 'the old app, settled');
-  const uid = K.idOf('office');
-  await t.press('[data-role="office"]', 'the old app\'s office row');
-  await t.waitFor('!!document.querySelector(\'[data-login="' + uid + '"]\')', 15000, 'the office on the old app\'s name list');
-  await t.press('[data-login="' + uid + '"]', 'the office on the old app\'s name list');
-  await t.waitFor('!!document.querySelector(\'[data-k="1"]\')', 8000, 'the old app\'s PIN pad');
-  for (const ch of String(K.pinOf(uid))) { await t.press('[data-k="' + ch + '"]', 'a key of the old app\'s PIN pad'); await sleep(90); }
-  await t.waitFor('typeof S !== "undefined" && S && S.user && S.user.id === ' + J(uid), 40000, 'the office signed in to the old app');
+  /* The kit's sign-in to the old app (round 6b, the audit's list of 29 Nov, point 3): it pressed the office row once,
+   * and one run in fourteen the press was lost to the old app's own reload or a roster not yet drawn ("waited 15000 ms
+   * for the office on the old app's name list"). Now it looks at the screen and presses again, as a person does. */
+  await K.oldSignIn(t, 'office', K.idOf('office'));
   return t;
 }
 

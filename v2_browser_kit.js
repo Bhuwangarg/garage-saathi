@@ -636,6 +636,61 @@ srv.serve_forever()
     await t.waitFor(SIGNED_IN(uid), 20000, uid + ' signed in');
     await t.waitFor(SYNCED, 180000, uid + '\'s copy filled');
   }
+  /* THE OLD APP, SIGNED IN THROUGH ITS OWN SCREENS AS A PERSON DOES IT: look, and press again (round 6b, the audit's
+   * list of 29 Nov, point 3). The old app takes its page over with its own worker once and reloads, and it draws its
+   * name list from the roster when that arrives; a press made just before either is lost, and a check that pressed
+   * once and waited then failed one run in fourteen ("waited 15000 ms for the office on the old app's name list").
+   * So: wait for the reload as before, then each step looks at what the screen shows -- signed in, the PIN pad, the
+   * name, the role -- and presses what is there, up to three tries, each one written down. Every key is a press on
+   * the old app's own pad; the PIN is read from the run's file as it is pressed and never printed. `opts.upTo: 'name'`
+   * stops once the person is on the name list (a check of the list itself); `opts.pin` is where the PIN comes from
+   * when it is not the run's file's (a PIN a check set), a function read as it is pressed, never printed either. */
+  const OLD_READY = '(!!document.querySelector("[data-role]") || (typeof S !== "undefined" && S && S.user))';
+  async function oldSignIn(t, role, uid, opts) {
+    if (!opts || opts.goto !== false) await t.goto('/index.html');
+    await t.waitFor(OLD_READY, 60000, 'the old app');
+    await t.eval('Promise.race([navigator.serviceWorker ? navigator.serviceWorker.ready.then(function(){ return true; }) : Promise.resolve(true), new Promise(function(r){ setTimeout(function(){ r(false); }, 8000); })])').catch(() => {});
+    await sleep(2500);
+    await t.waitFor('document.readyState === "complete" && ' + OLD_READY, 60000, 'the old app, settled');
+    const inNow = 'typeof S !== "undefined" && S && S.user && S.user.id === ' + JSON.stringify(uid);
+    const roleSel = '[data-role="' + role + '"]', nameSel = '[data-login="' + uid + '"]';
+    const look = '(function(){ if (' + inNow + ') return "in"; if (document.querySelector(\'[data-k="1"]\')) return "pad";'
+      + ' if (document.querySelector(' + JSON.stringify(nameSel) + ')) return "name"; if (document.querySelector(' + JSON.stringify(roleSel) + ')) return "role"; return ""; })()';
+    const until = async (want, ms) => {
+      const end = Date.now() + ms;
+      let st = '';
+      for (;;) {
+        st = await t.eval(look).catch(() => '');
+        if (want.indexOf(st) >= 0 || Date.now() > end) return st;
+        await sleep(200);
+      }
+    };
+    const t0 = Date.now(), upTo = opts && opts.upTo, pin = (opts && opts.pin) || (() => pinOf(uid));
+    let st = '';
+    const loadNow = () => t.eval('window.__dw ? window.__dw.load : null').catch(() => null);
+    const why = async (load0) => { const l = await loadNow(); return l && load0 && l !== load0 ? ' (the old app\'s page had loaded again since)' : ' (the same page)'; };
+    for (let i = 1; i <= 3; i++) {
+      const load0 = await loadNow();
+      st = await until(['in', 'pad', 'name', 'role'], 20000);
+      if (upTo === 'name') {
+        if (st === 'role') { await t.press(roleSel, 'the old app\'s ' + role + ' row'); st = await until(['name'], 15000); }
+        if (st === 'name') return i;
+        RETRIES.push('[' + t.tag + '] the old app\'s name list, try ' + i + ': the screen showed "' + (st || 'neither the role nor the name') + '"' + await why(load0));
+        continue;
+      }
+      if (st === 'in') return i;
+      if (st === 'role') { await t.press(roleSel, 'the old app\'s ' + role + ' row'); st = await until(['in', 'pad', 'name'], 15000); }
+      if (st === 'name') { await t.press(nameSel, uid + ' on the old app\'s name list'); st = await until(['in', 'pad'], 8000); }
+      if (st === 'pad') {
+        for (const ch of String(pin())) { await t.press('[data-k="' + ch + '"]', 'a key of the old app\'s PIN pad'); await sleep(90); }
+        st = await until(['in'], 40000);
+      }
+      if (st === 'in') return i;
+      RETRIES.push('[' + t.tag + '] the old app\'s sign-in, try ' + i + ': the screen showed "' + (st || 'none of the role, the name or the pad') + '"' + await why(load0));
+    }
+    fail('[' + t.tag + '] three tries did not ' + (upTo === 'name' ? 'show ' + uid + ' on the old app\'s name list' : 'sign ' + uid + ' in to the old app') + '; the last showed "' + (st || 'none of the role, the name or the pad') + '"' + await t.state(t0, null));
+  }
+
   /* A screen through the nav, or through More when it is there. THE ONE go() of every real-browser check (the audit's
    * item 5: test_v2_daily_work_browser.js had an older one of its own that did not wait for the nav). A press that
    * moved nothing -- the screen was redrawn under the pointer between aiming and pressing -- is made again, at most
@@ -744,6 +799,7 @@ srv.serve_forever()
   }
 
   return { ROOT, DATA, sleep, fail, assert, unmeasurable, pinOf, idOf, sql, srvRec, srvRows, srvWait, device, sameDevice, typeTogether,
+           oldSignIn, OLD_READY,
            pic, bigPhoto, jpegSize, signIn, go, onScreen, sees, SHEET, inSheet, noteSaid, noAsk, SIGNED_IN, SYNCED, RETRIES, WAITS, tabs, check, run,
            port: () => PORT };
 };

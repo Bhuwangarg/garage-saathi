@@ -704,9 +704,25 @@ check('C1 held: a sign-out chosen in this app takes only that person\'s kept PIN
     + ' || { id: ' + JSON.stringify(uid) + ', name: ' + JSON.stringify(uid) + ', role: ' + JSON.stringify(role) + ' };'
     + ' await attemptLogin(u, ' + JSON.stringify(PINS[uid]) + ', function(){});'
     + ' return (typeof S !== "undefined" && S.user) ? S.user.id : null; })()';
-  const store = await d.eval(TRY('u-store', 'store'));
+  /* Asked on a settled page, and asked again on the page that comes back if the old app's own reload cut the question
+   * (round 6b, the audit's list of 29 Nov, point 3): its index.html reloads itself on `controllerchange` when its
+   * worker takes "/" from this app's, which can land after `bootDone`. Static files are still served here (only the
+   * server's answers are refused), so the old app's worker can take over at any moment of this check. A sign-in the
+   * reload cut may come back signed in: on a second asking, "already" that person is that person let in. */
+  const ask = async (uid, role) => {
+    let last = null;
+    for (let i = 0; i < 3; i++) {
+      await d.waitFor('document.readyState === "complete" && typeof bootDone !== "undefined" && bootDone === true && typeof attemptLogin === "function"',
+        60000, 'the old app settled, to ask its sign-in for ' + uid);
+      let got;
+      try { got = await d.eval(TRY(uid, role)); } catch (e) { last = e; await sleep(1500); continue; }
+      return i > 0 && got === 'already ' + uid ? uid : got;
+    }
+    return fail('the old app\'s sign-in for ' + uid + ' was cut by its own reload three times: ' + (last && last.message));
+  };
+  const store = await ask('u-store', 'store');
   assert(store === null, 'with no server the old app let the storekeeper in after he signed out in this app: ' + store);
-  const mech = await d.eval(TRY('u-m1', 'mechanic'));
+  const mech = await ask('u-m1', 'mechanic');
   assert(mech === 'u-m1', 'with no server the old app no longer lets the mechanic in: ' + mech);
 });
 

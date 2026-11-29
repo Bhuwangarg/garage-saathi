@@ -91,30 +91,8 @@ check('a new tyre at RR and a new battery, fitted with no reading typed, are eac
 
 check('the old app, signed in on another device, shows that tyre on its bus\'s page as 0% worn', async () => {
   const v = await device('v1');
-  await v.goto('/index.html');
-  const ready = '(!!document.querySelector("[data-role]") || (typeof S !== "undefined" && S && S.user))';
-  await v.waitFor(ready, 60000, 'the old app');
-  // It takes the page over with its own worker once and reloads: wait for that, then for the page to settle.
-  await v.eval('Promise.race([navigator.serviceWorker ? navigator.serviceWorker.ready.then(function(){ return true; }) : Promise.resolve(true), new Promise(function(r){ setTimeout(function(){ r(false); }, 8000); })])').catch(() => {});
-  await sleep(2500);
-  await v.waitFor('document.readyState === "complete" && ' + ready, 60000, 'the old app, settled');
-  let last = null;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      await v.waitFor('!!document.querySelector(\'[data-role="supervisor"]\')', 30000, 'the old app\'s supervisor tile');
-      await v.press('[data-role="supervisor"]', 'the supervisor tile');
-      await v.waitFor('!!document.querySelector(\'[data-login="u-sup"]\')', 15000, 'the supervisor in the old app\'s list');
-      await v.press('[data-login="u-sup"]', 'the supervisor');
-      for (const ch of String(K.pinOf('u-sup'))) {
-        await v.waitFor('!!document.querySelector(\'[data-k="' + ch + '"]\')', 6000, 'the old app\'s PIN pad');
-        await v.press('[data-k="' + ch + '"]', 'a key of the PIN pad');
-        await sleep(90);
-      }
-      last = null; break;
-    } catch (e) { last = e; await sleep(1500); }            // the page reloaded under the presses: again
-  }
-  if (last) throw last;
-  await v.waitFor('typeof S !== "undefined" && S && S.user && S.user.id === "u-sup"', 40000, 'the supervisor signed in to the old app');
+  // The kit's one sign-in to the old app (round 6b, the audit's list of 29 Nov, point 3): it looks and presses again.
+  await K.oldSignIn(v, 'supervisor', 'u-sup');
   await v.waitFor('(S.cache.components || []).some(function(c){ return c.serial === "AUD TYRE 7781"; })', 120000, 'the new tyre in the old app');
   await v.eval('navTab("buses")'); await sleep(600);
   await v.eval('push({ name: "buses", id: "b-t-01" })'); await sleep(1800);
