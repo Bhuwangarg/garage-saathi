@@ -1224,17 +1224,28 @@ check('C1 held: the old app and this one, used in turn on one PC, lose no unsent
   const V1_UP = 'typeof bootDone !== "undefined" && bootDone === true && typeof attemptLogin === "function"'
     + ' && !!navigator.serviceWorker.controller && /\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL)'
     + ' && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)';
+  /* ...and asked again on the same page when, 15 s after it was asked, the owner is still not in: at most three times
+   * on one page (round 6b, the audit's list of 29 Nov, point 3: look, and press again). It was asked once a page and
+   * then waited, and in round 7's first full suite run it waited out its 45 s at step 6 with the old app up and holding
+   * a session ("tried": true). The old app's sign-in waits up to 60 s on the server for the owner, who keeps no PIN on
+   * the device, and nothing stops a second one. Each try is kept on the page (when it was asked, how long its answer
+   * took, null while it is on its way, and what came of it), so a failure says whether a sign-in was still out. */
   const v1SignedIn = async (step) => {
     const end = Date.now() + 45000;
     let st = null;
     for (;;) {
       // The old app's `S` and `Sync` are script globals, not properties of window.
       st = await d.eval('JSON.stringify({ up: ' + V1_UP + ', me: !!(typeof S !== "undefined" && S.user && S.user.id === "u-owner"),'
-        + ' authed: !!(typeof Sync !== "undefined" && Sync.info().authed), tried: !!window.__tried })').then(JSON.parse).catch(() => null);
+        + ' authed: !!(typeof Sync !== "undefined" && Sync.info().authed),'
+        + ' tries: (window.__tries || []).map(function (x) { return [Date.now() - x[0], x[1] == null ? null : x[1] - x[0], x[2]]; }) })').then(JSON.parse).catch(() => null);
       if (st && st.up && st.me && st.authed) return;
-      if (st && st.up && !st.me && !st.tried) {
-        await d.eval('(function(){ window.__tried = true; var u = (S.cache.users || []).find(function(x){ return x.id === "u-owner"; })'
-          + ' || { id: "u-owner", name: "Owner", role: "owner" }; attemptLogin(u, ' + JSON.stringify(PINS['u-owner']) + ', function(){}); return true; })()').catch(() => {});
+      const tries = (st && st.tries) || [];
+      if (st && st.up && !st.me && (!tries.length || (tries.length < 3 && tries[tries.length - 1][0] > 15000))) {
+        await d.eval('(function(){ var t = [Date.now(), null, "on its way"]; (window.__tries = window.__tries || []).push(t);'
+          + ' var u = (S.cache.users || []).find(function(x){ return x.id === "u-owner"; }) || { id: "u-owner", name: "Owner", role: "owner" };'
+          + ' Promise.resolve(attemptLogin(u, ' + JSON.stringify(PINS['u-owner']) + ', function(){})).then(function () { t[1] = Date.now();'
+          + ' t[2] = (typeof S !== "undefined" && S.user && S.user.id === "u-owner") ? "in" : "answered, not in"; },'
+          + ' function (e) { t[1] = Date.now(); t[2] = "threw: " + String(e && e.message || e).slice(0, 80); }); return true; })()').catch(() => {});
       }
       if (Date.now() > end) {
         fail('waited 45000 ms for the owner signed in on the old app (step ' + step + '): ' + JSON.stringify(st)
