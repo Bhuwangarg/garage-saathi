@@ -21,6 +21,10 @@ E and F held the server's setting that sent the office the day (OFFICE_JOURNEY_D
 pulled records carry the journey's date and time as the live server sends them, which the old app's office screens
 are worked out from, and the answer gives the office the day as it gives the other three.
 Then each rule broken once, in memory, to see its check go red.
+  F. "Needs a talk" at its edges (round 6b, the audit's list of 29 Nov, point 4): a person at 59 is marked, one at
+     exactly 60 is not, and ten reviews of which nine count give no score however bad. The battery's one marked driver
+     scores 25, so the line could move from 60 to 40 (the audit's break b05) with every check above still green. Three
+     people of their own, added after the battery so that no figure above moves; each edge broken once.
 No PIN is printed: the logins get random PINs in this process only, on a throw-away database.
 """
 import inspect
@@ -326,6 +330,85 @@ for what, brk, undo in BREAKS:
             setattr(S, n, v)
     S._RV_ALL_MEMO.update(key=None, rows=None)
     check("MUTANT must fail: %s" % what, bool(red))
+
+
+# ---- F. "needs a talk" at its edges (round 6b, the audit's list of 29 Nov, point 4) --------------------------------
+# Each person on a bus and a service of their own, every trip gate-checked with them, no night within a day of the 7-,
+# 30- or 90-day edge:
+#   d-59: 14 trips, five 4-star and nine 3-star: average 47/14 = 3.357, score (3.357 - 1) / 4 x 100 = 58.9, rounded 59;
+#   d-60: 10 trips, four 4-star and six 3-star: average 3.4, score 60, exactly the line; and ten that count is a score;
+#   d-9:  10 trips, all one star, and Claude puts one of them on the bus: nine count, so no score and no talk.
+EDGE_DAYS = [3, 9, 13, 17, 22, 26, 34, 38, 42, 47, 52, 57, 63, 70]
+EDGE = (("d-59", "XX00ZZ0059", [4] * 5 + [3] * 9, None),
+        ("d-60", "XX00ZZ0060", [4] * 4 + [3] * 6, None),
+        ("d-9", "XX00ZZ0009", [1] * 10, 3))          # the trip Claude's reading puts on the bus
+for n, (cid, reg, stars, on_bus) in enumerate(EDGE):
+    bus, svc, route = "bus-" + cid, "s-" + cid, "r-" + cid
+    put("buses", {"id": bus, "regNo": reg})
+    put("drivers", {"id": cid, "name": "Test Edge " + cid, "busId": bus, "crewRole": "driver"})
+    put("dutylog", {"id": "dl-" + cid, "at": now - 120 * DAY, "crewId": cid, "role": "driver", "busId": bus})
+    put("rbservices", {"id": svc, "routeIds": [route], "startTime": "21:00"})
+    for i, st in enumerate(stars):
+        dep = dep_at(EDGE_DAYS[i], 21)
+        put("gatechecks", {"id": "gc-%s-%d" % (cid, i), "serviceId": svc, "startedAt": dep - H, "busId": bus,
+                           "regNo": reg, "driverId": cid})
+        rid = "rv-%s-%d" % (cid, i)
+        put("rbreviews", {"id": rid, "pnr": "556%d%03d" % (n, i), "routeId": route, "boardAt": ist(dep + 2 * H),
+                          "stars": st, "comment": "Test edge %s %d" % (cid, i), "source": "Test A", "dest": "Test D"})
+        if i == on_bus:
+            put("rbreviewai", {"id": "ai-" + rid, "faults": ["bus"], "topics": ["ac"]})
+
+
+def edges(say=True):
+    out = []
+
+    def ck(name, cond):
+        if say:
+            check(name, cond)
+        if not cond:
+            out.append(name)
+
+    S._RV_ALL_MEMO.update(key=None, rows=None)
+    st, own = answer("owner")
+    crew = own.get("crew", {})
+    e59, e60, e9 = crew.get("d-59") or {}, crew.get("d-60") or {}, crew.get("d-9") or {}
+    ck("F the answer states the rule it applies: ten that count, a talk below 60",
+       own.get("rule") == {"minReviews": 10, "below": 60})
+    ck("F a score of 59 (fourteen that count, average 47/14): needs a talk",
+       e59.get("counted") == 14 and e59.get("score") == 59 and e59.get("needsTalk") is True)
+    ck("F a score of exactly 60 (ten that count, average 3.4): no talk; and ten that count is a score",
+       e60.get("counted") == 10 and e60.get("score") == 60 and e60.get("needsTalk") is False)
+    ck("F ten reviews, all one star, nine that count (Claude put one on the bus): no score and no talk",
+       e9.get("n90") == 10 and e9.get("counted") == 9 and e9.get("score") is None and e9.get("needsTalk") is False)
+    st, off = answer("office")
+    ck("F the office's answer marks the same people (its \"Needs a talk\" lists the ones marked: test_v2_today.js)",
+       {k: (off.get("crew", {}).get(k) or {}).get("needsTalk") for k in ("d-59", "d-60", "d-9")}
+       == {"d-59": True, "d-60": False, "d-9": False})
+    return out
+
+
+print("\nF. \"Needs a talk\" at its edges")
+edges(True)
+EDGE_BREAKS = [
+    ("the line moved to 40 (the audit's b05)", "RV_TALK_BELOW", 40, None),
+    ("a talk at 60 as well (<= for <)", None, None, ('e["score"] < RV_TALK_BELOW', 'e["score"] <= RV_TALK_BELOW')),
+    ("a score from nine that count", "RV_MIN_SAMPLE", 9, None),
+    ("the ten counted over every review, not over the ones that count",
+     None, None, ('e["counted"] >= RV_MIN_SAMPLE', 'e["n90"] >= RV_MIN_SAMPLE')),
+]
+for what, name, value, text in EDGE_BREAKS:
+    saved = {n: getattr(S, n) for n in ("RV_TALK_BELOW", "RV_MIN_SAMPLE", "crew_perf_answer")}
+    if name:
+        setattr(S, name, value)
+    elif mutated(S, "crew_perf_answer", text[0], text[1]) is None:
+        check("MUTANT %s: its text is not in crew_perf_answer, so it proves nothing" % what, False)
+        continue
+    red = edges(False)
+    for n, v in saved.items():
+        setattr(S, n, v)
+    S._RV_ALL_MEMO.update(key=None, rows=None)
+    check("MUTANT must fail: %s" % what, bool(red))
+check("F every edge holds again after the breaks", not edges(False))
 
 srv.shutdown()
 print("\nRESULT: " + ("ALL PASS" if not fails else "%d FAILED -> %s" % (len(fails), fails)))
