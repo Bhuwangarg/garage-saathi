@@ -728,7 +728,21 @@ srv.serve_forever()
       if (st === 'role') { await t.press(roleSel, 'the old app\'s ' + role + ' row'); st = await until(['in', 'pad', 'name'], 15000); }
       if (st === 'name') { await t.press(nameSel, uid + ' on the old app\'s name list'); st = await until(['in', 'pad'], 8000); }
       if (st === 'pad') {
-        for (const ch of String(pin())) { await t.press('[data-k="' + ch + '"]', 'a key of the old app\'s PIN pad'); await sleep(90); }
+        /* The pad can go while it is typed in (round 6b, point 8's shape): on a busy Mac the old app drew its sign-in
+         * screen again from the start, the role list, as its own data arrived (fit8 stress, 29 Nov: "Who are you?" on
+         * screen when a key was looked for). The digits go with that pad, so this try ends and the next one looks
+         * again, as a person starts again. */
+        let gone = null;
+        for (const ch of String(pin())) {
+          try { await t.press('[data-k="' + ch + '"]', 'a key of the old app\'s PIN pad'); } catch (e) { gone = String(e && e.message || e).split('\n')[0]; break; }
+          await sleep(90);
+        }
+        if (gone) {
+          st = await t.eval(look).catch(() => '');
+          RETRIES.push('[' + t.tag + '] the old app\'s sign-in, try ' + i + ': its PIN pad went while it was typed in, the screen then showing "' + (st || 'none of the role, the name or the pad') + '"' + await why(load0));
+          if (st === 'in') return i;
+          continue;
+        }
         st = await until(['in'], 40000);
       }
       if (st === 'in') return i;
