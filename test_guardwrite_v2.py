@@ -603,6 +603,78 @@ check("buses.regNo is refused as stale rather than quietly merged",
 check("…and the winner's registration still stands",
       (stored("buses", "m-r") or {}).get("regNo") == "RJ14 AA 4444")
 
+print("\nA bus's paper removed holds (round 9's branch, item 1: the audit's decision of 29 Nov)")
+# A removal is a MARK on the paper (removedAt, removedBy) and a counter, `ver`, raised by removing and by adding again
+# (docs/v2/plan/round9-change-and-refuse-ux.md section 1; sync_server._union_papers).
+DAY = 86400000
+INS = {"type": "Insurance", "number": "I-1", "expiry": now + 30 * DAY, "photo": ""}
+PUC = {"type": "PUC", "number": "P-1", "expiry": now + 90 * DAY, "photo": ""}
+
+
+def paper(rec, kind):
+    got = [d for d in (rec or {}).get("docs") or [] if d.get("type") == kind]
+    return got
+
+
+def removed_then_stale(rid, reg):
+    """Removed on A; then B, holding the bus from before A, writes its odometer, with an older and a newer stamp."""
+    base = {"id": rid, "regNo": reg, "odometer": 100000, "odometerAt": now, "lastServiceOdo": 90000,
+            "docs": [dict(INS), dict(PUC)], "photos": []}
+    t = tick()
+    push(OWNER, "buses", base, t)
+    push(SUP, "buses", dict(base, docs=[dict(INS, ver=1, removedAt=t + 2000, removedBy="u-sup"), dict(PUC)]), t + 2000)
+    r1 = push(OWNER, "buses", dict(base, odometer=101000), t + 1000)
+    r2 = push(OWNER, "buses", dict(base, odometer=102000), t + 3000)
+    return r1, r2, stored("buses", rid), t
+
+
+r1, r2, rec, t0 = removed_then_stale("pp-1", "RJ14 PP 0001")
+ins = paper(rec, "Insurance")
+check("papers     removed on A, then a stale B writes the odometer, older and newer: both writes land",
+      r1["applied"] == 1 and r2["applied"] == 1 and rec.get("odometer") == 102000)
+check("papers     ...and the paper is still removed, once, with who and when (nothing destroyed)",
+      len(ins) == 1 and ins[0].get("removedAt") and ins[0].get("removedBy") == "u-sup" and ins[0].get("ver") == 1)
+# The old app writes the bus: its saveDoc builds the paper it changed as a new object, with no counter and no mark.
+push(OWNER, "buses", dict(rec, docs=[dict(INS, expiry=now + 400 * DAY), dict(PUC)]), tick() + 5000)
+rec = stored("buses", "pp-1")
+ins = paper(rec, "Insurance")
+check("papers     the old app writes that bus, the paper rebuilt without the mark: still removed",
+      len(ins) == 1 and ins[0].get("removedAt") and ins[0].get("expiry") == INS["expiry"])
+st, body = S.agent_bus_papers("RJ14 PP 0001")
+check("papers     the server's own answer about the bus's papers leaves the removed one out",
+      st == 200 and [d["type"] for d in body["docs"]] == ["PUC"])
+# Added again on purpose: the new app writes it unmarked, its counter one above the removed one's.
+push(SUP, "buses", dict(rec, docs=[dict(INS, ver=2, expiry=now + 365 * DAY), dict(PUC)]), tick() + 6000)
+rec = stored("buses", "pp-1")
+ins = paper(rec, "Insurance")
+check("papers     added again on purpose: back, once, with its new date",
+      len(ins) == 1 and not ins[0].get("removedAt") and ins[0].get("ver") == 2 and ins[0].get("expiry") == now + 365 * DAY)
+stale_removed = dict(INS, ver=1, removedAt=t0 + 2000, removedBy="u-sup")
+push(OWNER, "buses", dict(rec, docs=[stale_removed, dict(PUC)]), tick() + 7000)
+rec = stored("buses", "pp-1")
+ins = paper(rec, "Insurance")
+check("papers     a device still holding the removed copy writes after that: it stays added",
+      len(ins) == 1 and not ins[0].get("removedAt") and ins[0].get("ver") == 2)
+push(OWNER, "buses", dict(rec, docs=[dict(INS, expiry=now + 500 * DAY), dict(PUC)]), tick() + 8000)
+rec = stored("buses", "pp-1")
+ins = paper(rec, "Insurance")
+check("papers     the old app changes that paper's date after: its change holds, the counter kept",
+      len(ins) == 1 and ins[0].get("expiry") == now + 500 * DAY and ins[0].get("ver") == 2 and not ins[0].get("removedAt"))
+r, rec = two_devices("buses", dict(BUSM, docs=[dict(PUC)]), {"docs": [dict(PUC), {"type": "Fitness", "number": "F-9", "expiry": now}]},
+                     {"docs": [dict(PUC), {"type": "Permit", "number": "PE-9", "expiry": now}]}, "pp-2")
+check("papers     two different papers added on two devices at once: both there",
+      {(d["type"], d["number"]) for d in rec.get("docs") or []} == {("PUC", "P-1"), ("Fitness", "F-9"), ("Permit", "PE-9")})
+# Broken once, here: without the rule (the plain union for buses.docs), a stale write brings the removed paper back.
+_saved = dict(S._MERGE_UNION_FN)
+S._MERGE_UNION_FN.clear()
+try:
+    _r1, _r2, _rec, _t0 = removed_then_stale("pp-3", "RJ14 PP 0003")
+finally:
+    S._MERGE_UNION_FN.update(_saved)
+_ins = paper(_rec, "Insurance")
+check("papers     MUTANT must fail: without the rule a stale write brings it back (so the check above can fail)",
+      not (len(_ins) == 1 and _ins[0].get("removedAt")))
+
 print("\nAnd `parts.qty` is deliberately NOT fixed — v2 must not look as though it is")
 # Two storekeepers can both decrement it offline and the server cannot tell a
 # correction from a second issue. `ledger` is the authority and is append-only;

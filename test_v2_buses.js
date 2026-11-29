@@ -1476,7 +1476,18 @@ test('H2 no Hindi was guessed, and every id this file draws is registered', () =
   const ROUND3 = ['bsBeforePhoto', 'bsAfterPhoto', 'bsBillPhoto', 'bsNeedBoth', 'bsNeedBill', 'bsServiceSaved', 'bsAdded', 'bsNeedReg'];
   const r3 = new RegExp('^\\s*(?:' + ROUND3.join('|') + '):\\s*\\{[^\\n]*\\n', 'gm');
   assert.strictEqual((SCREEN.match(r3) || []).length, ROUND3.length, 'the round-3 words are not where this check looks for them');
-  assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '')), 'no Devanagari — the Hindi is the owner\'s to supply');
+  /* CHANGED ON PURPOSE, round 9 (29 Nov 2026), the same way: round 9's order says "every new label ships with its
+   * Hindi; the old app's own where it has the words" (evidence/round9-check/ORDER.md). Items 1's and 5's words are named
+   * here: three are the old app's own (cbExpiryDate, cbTakeDocPhoto, histSearch), one v2's own (bsMore, as jbMore), the
+   * rest drafts listed for the owner. An entry may take two
+   * lines, its English and then its Hindi, so this list's pattern runs to the entry's closing brace. */
+  const ROUND9 = ['bsPaperAdd', 'bsPaperChange', 'bsPaperNumber', 'bsPaperExpiry', 'bsPaperPhoto', 'bsPaperNeedsExpiry',
+                  'bsPaperRemove', 'bsPaperRemoveAsk', 'bsPaperKeep', 'bsPapersRemoved', 'bsPapersRemovedHead',
+                  'bsPaperRemovedBy', 'bsPaperSaved', 'bsPaperGone', 'bsPaperPhotoSending', 'bsPaperPhotoFailed',
+                  'bsMore', 'bsHistorySearch', 'bsHistoryNoMatch'];
+  const r9 = new RegExp('^\\s*(?:' + ROUND9.join('|') + '):\\s*\\{[\\s\\S]*?\\},[^\\n]*\\n', 'gm');
+  assert.strictEqual((SCREEN.match(r9) || []).length, ROUND9.length, 'the round-9 words are not where this check looks for them');
+  assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '').replace(r9, '')), 'no Devanagari — the Hindi is the owner\'s to supply');
   const ids = Object.keys(l.Buses.render ? {} : {});
   assert(l.win.W.pending().length > 0, 'the pending count is the owner\'s list and it is printed below');
   void ids;
@@ -1498,6 +1509,107 @@ test('I1 every mark this screen draws is one of the 34, and no icon was added', 
     'the icon set is at its cap: ' + unknown.join(', '));
   assert.strictEqual(known.length, 34, 'the set is 34 marks and this slice spent none of a 35th');
 });
+
+/* ===================================================================================================
+ * R9. ROUND 9, ITEM 1: A BUS'S PAPERS ADDED, CHANGED AND REMOVED (round9-change-and-refuse-ui.md section 1)
+ * =================================================================================================== */
+
+// The cases both screens read: three Insurance papers (an old one, the one in force, one removed that runs out later
+// still), a Road tax spelled in lowercase, and a paper of another type. Attention's checks read the same cases.
+const R9_DOCS = () => [
+  { type: 'Insurance', number: 'I-0', expiry: T - 10 * DAY, photo: '' },
+  { type: 'Insurance', number: 'I-1', expiry: T + 300 * DAY, photo: '' },
+  { type: 'Insurance', number: 'I-2', expiry: T + 900 * DAY, photo: '', ver: 1, removedAt: T - DAY, removedBy: 'u-sup' },
+  { type: 'road tax', number: 'RT-1', expiry: T + 40 * DAY, photo: '' },
+  { type: 'Registration', number: 'RG-1', expiry: T + 5000 * DAY, photo: '' },
+];
+function r9InForce(src) {
+  const l = load({ src: src || undefined });
+  const docs = R9_DOCS();
+  const ins = l.Buses.paperInForce(docs, 'bsPaperIns');
+  assert(ins && ins.number === 'I-1', 'the Insurance in force is the one that runs out last and is not removed: ' + JSON.stringify(ins));
+  const tax = l.Buses.paperInForce(docs, 'bsPaperTax');
+  assert(tax && tax.number === 'RT-1', 'a "road tax" spelled in lowercase is Road tax');
+  const ps = l.Buses.papersOf({ docs: docs }, T);
+  const byWord = {};
+  ps.forEach((p) => { byWord[p.word] = p; });
+  assert(byWord.bsPaperIns.state === 'valid' && byWord.bsPaperIns.number === 'I-1', 'the Papers card reads the paper in force');
+  assert(byWord.bsPaperTax.state !== 'none', 'Road tax is recorded');
+}
+test('R9.1 the paper in force for a type is the one that runs out last; a removed one is not there; types read case-blind', () => r9InForce());
+function r9Mutant(from, to, check) {
+  assert(SCREEN.split(from).length === 2, 'the mutation target is not in buses.js exactly once: ' + from.slice(0, 60));
+  let red = false;
+  try { check(SCREEN.replace(from, to)); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the rule taken out');
+}
+test('R9.1b MUTANT must fail: the first paper of a type, not the one that runs out last', () =>
+  r9Mutant("      if (a !== null && (b === null || a > b)) best = d;\n", '', r9InForce));
+test('R9.1c MUTANT must fail: a removed paper read as there', () =>
+  r9Mutant("      if (!d || paperRemoved(d) || paperId(d.type) !== word) continue;", "      if (!d || paperId(d.type) !== word) continue;", r9InForce));
+test('R9.1d MUTANT must fail: types read as spelled', () =>
+  r9Mutant("    switch (String(type == null ? '' : type).replace(/^\\s+|\\s+$/g, '').toLowerCase()) {", "    switch (String(type == null ? '' : type).replace(/^\\s+|\\s+$/g, '')) {", r9InForce));
+
+// The lists a paper's writes make: a change keeps its counter; a new number marks the old copy; a removed number comes
+// back once, its counter one above; a new paper takes the old app's spelling of its type; a removal marks and raises.
+function r9Writes(src) {
+  const l = load({ src: src || undefined });
+  const B = l.Buses;
+  const base = [{ type: 'Insurance', number: 'I-1', expiry: T + 300 * DAY, photo: 'https://x/p.jpg', ver: 2 }];
+  const same = B.paperDocsSaved(base, { word: 'bsPaperIns', oldNumber: 'I-1', had: true, number: 'I-1', expiry: T + 700 * DAY, photo: 'https://x/q.jpg', who: 'u-own', now: T });
+  assert(same.length === 1 && same[0].ver === 2 && same[0].expiry === T + 700 * DAY && same[0].photo === 'https://x/q.jpg' && !same[0].removedAt,
+    'a change of the same number: ' + JSON.stringify(same));
+  const renum = B.paperDocsSaved(base, { word: 'bsPaperIns', oldNumber: 'I-1', had: true, number: 'I-9', expiry: T + 700 * DAY, photo: '', who: 'u-own', now: T });
+  const old = renum.filter((d) => d.number === 'I-1')[0], neu = renum.filter((d) => d.number === 'I-9')[0];
+  assert(old && old.removedAt === T && old.removedBy === 'u-own' && old.ver === 3, 'a new number leaves the old copy marked removed: ' + JSON.stringify(old));
+  assert(neu && !neu.removedAt && neu.type === 'Insurance' && neu.expiry === T + 700 * DAY, 'and writes the new one: ' + JSON.stringify(neu));
+  const removed = B.paperDocsRemoved(base, { word: 'bsPaperIns', number: 'I-1', who: 'u-sup', now: T });
+  assert(removed.length === 1 && removed[0].removedAt === T && removed[0].removedBy === 'u-sup' && removed[0].ver === 3,
+    'a removal marks the paper and raises its counter, and keeps it: ' + JSON.stringify(removed));
+  assert.strictEqual(B.paperDocsRemoved(base, { word: 'bsPaperFit', number: 'F-1', who: 'u-sup', now: T }), null, 'a paper not there is not removed');
+  const back = B.paperDocsSaved(removed, { word: 'bsPaperIns', oldNumber: '', had: false, number: 'I-1', expiry: T + 800 * DAY, photo: '', who: 'u-own', now: T });
+  assert(back.length === 1 && !back[0].removedAt && !back[0].removedBy && back[0].ver === 4 && back[0].expiry === T + 800 * DAY,
+    'added again on purpose: back, once, its counter one above: ' + JSON.stringify(back));
+  const puc = B.paperDocsSaved([], { word: 'bsPaperPuc', oldNumber: '', had: false, number: 'P-1', expiry: T, photo: '', who: 'u-own', now: T });
+  const tax = B.paperDocsSaved([], { word: 'bsPaperTax', oldNumber: '', had: false, number: '', expiry: T, photo: '', who: 'u-own', now: T });
+  assert(puc[0].type === 'PUC' && tax[0].type === 'Road tax' && !('ver' in puc[0]), 'a new paper is written as the old app spells its type: ' + puc[0].type + ', ' + tax[0].type);
+}
+test('R9.2 a paper\'s writes: change, new number, removal and adding again, each as the server\'s rule needs', () => r9Writes());
+test('R9.2b MUTANT must fail: a removal that raises no counter', () =>
+  r9Mutant("    out.ver = paperVer(d) + 1;\n", "    out.ver = paperVer(d);\n", r9Writes));
+test('R9.2c MUTANT must fail: added again, still marked', () =>
+  r9Mutant(" && k !== 'removedAt' && k !== 'removedBy') again[k] = docs[back][k];", ") again[k] = docs[back][k];", r9Writes));
+test('R9.2d MUTANT must fail: a new number leaves the old copy beside it', () =>
+  r9Mutant("    if (at >= 0) docs[at] = markRemoved(docs[at], o.who, o.now);\n", '', r9Writes));
+
+// The page: each paper a press for the owner and the supervisor, and nothing for the office; the sheet asks the
+// expiry; the removed ones on request, with who and when.
+function r9Page(src) {
+  const bus = Object.assign(seedBus(26), { docs: R9_DOCS() });
+  const cache = freshCache([bus]);
+  cache.users = [{ id: 'u-sup', name: 'Mohan', role: 'supervisor' }];
+  const l = load({ cache, src: src || undefined });
+  for (const role of ['owner', 'supervisor']) {
+    const html = l.Buses.render(oneBus({ cache, role, user: { id: 'u-' + role, role } }));
+    assert.strictEqual(count(html, /data-act="busPaper" data-bs-type="/g), 5, role + ': the five papers are not each a press');
+    assert(/data-act="busPapersRemoved"/.test(html) && /Removed papers \(1\)/.test(html), role + ': the removed paper is not offered on request');
+  }
+  const office = l.Buses.render(oneBus({ cache, role: 'office', user: { id: 'u-of', role: 'office' } }));
+  assert(!/data-act="busPaper"/.test(office) && !/aria-disabled/.test(office), 'the office is given a paper control');
+  const blank = l.Buses.paperSheet(bus, 'bsPaperFit');
+  assert(/aria-disabled="true"[^>]*data-act="busPaperSave"/.test(blank) && /A paper needs its expiry date\./.test(blank), 'a paper with no expiry can be saved');
+  assert(!/data-act="busPaperRemove"/.test(blank), 'a paper not recorded offers Remove');
+  const had = l.Buses.paperSheet(bus, 'bsPaperIns');
+  assert(/value="I-1"/.test(had) && /data-act="busPaperRemove"/.test(had) && !/aria-disabled="true"[^>]*data-act="busPaperSave"/.test(had),
+    'the Insurance in force is not the sheet\'s, or cannot be saved or removed');
+  const gone = l.Buses.removedSheet(bus);
+  assert(/I-2/.test(gone) && /Removed by Mohan, /.test(gone) && !/I-1/.test(gone), 'the removed papers sheet: ' + gone.replace(/<[^>]*>/g, ' ').slice(0, 200));
+}
+test('R9.3 the owner and the supervisor change a paper from its row, the office cannot; the expiry is asked; removed ones shown on request', () => r9Page());
+test('R9.3b MUTANT must fail: the rows drawn as presses for everyone', () =>
+  r9Mutant("      out += (v.mayLink ? '<button type=\"button\" class=\"v2row bs-paper\"", "      out += (true ? '<button type=\"button\" class=\"v2row bs-paper\"", r9Page));
+test('R9.3c MUTANT must fail: no expiry, and Save pressable', () =>
+  r9Mutant("    var need = exp === null ? 'bsPaperNeedsExpiry' : null;\n", "    var need = null;\n", r9Page));
 
 /* =================================================================================================== */
 

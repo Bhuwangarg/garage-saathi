@@ -462,11 +462,52 @@ for (const role of ROLES) {
     assert.strictEqual(/data-act="meUsage"/.test(html), owner, role + ' and the who-opened-what row disagree');
     if (!owner) {
       assert(!/data-act="meImport"/.test(html), role + ' was given the import row');
-      assert(!/data-act="meSetup"/.test(html), role + ' was given the garage setup row');
     }
+    /* CHANGED ON PURPOSE, round 9 (29 Nov 2026, item 2): Garage setup is drawn for `garageSetup` alone, the server's
+     * writers of meta/garage, the owner and the supervisor. It was a row of the owner's block, so the supervisor, who may
+     * write the row, never saw it (round9-change-and-refuse-ui.md section 2). Every other login still has none. */
+    assert.strictEqual(/data-act="meSetup"/.test(html), l.win.Caps.can(role, 'garageSetup'), role + ' and the garage setup row disagree');
     // A control the person may not use is ABSENT, never greyed: aria-disabled is
     // only ever a write in flight, and no render emits one.
     assert(!/aria-disabled/.test(html), 'a control was drawn disabled rather than absent');
+  });
+}
+
+/* Round 9, item 2: the old app's Garage setup, for the owner and the supervisor (round9-change-and-refuse-ui.md 2). The
+ * sheet holds the old app's fields with the row's values; a field that is wrong keeps Save waiting with its reason (the
+ * old app kept the old value silently); the write changes only the fields the sheet drew. */
+function r9Setup(src) {
+  const l = load({ role: 'supervisor', src: src || undefined });
+  const M = l.Me || l.win.Me;
+  const g = { key: 'garage', name: 'Mahalaxmi Garage, Jaipur', biz: 'Mahalaxmi Travels', lat: 26.9, lng: 75.8, locSet: true,
+              radiusM: 150, lateCutoff: '09:30', labourRate: 250, latePenalty: 50, lateGraceDays: 2, latePenaltyCap: 500, extra: 'kept' };
+  const html = M.setupHtml(g);
+  for (const v of ['Mahalaxmi Travels', 'Mahalaxmi Garage, Jaipur', '150', '09:30', '250', '50', '500']) assert(html.indexOf('value="' + v + '"') >= 0, 'the sheet does not hold ' + v);
+  assert(/Labour rate \(₹ an hour\)/.test(html) && /Set at 26\.90000, 75\.80000/.test(html) && !/aria-disabled/.test(html), 'the sheet: ' + html.replace(/<[^>]*>/g, ' ').slice(0, 200));
+  assert.strictEqual(M.setupNeed({ radiusM: '150', lateCutoff: '09:30', labourRate: '0' }), 'meGRateNeeded', 'a labour rate of 0 is taken');
+  assert.strictEqual(M.setupNeed({ radiusM: '150', lateCutoff: '9.30', labourRate: '300' }), 'meGLateBad', 'a late time not HH:MM is taken');
+  assert.strictEqual(M.setupNeed({ radiusM: '', lateCutoff: '09:30', labourRate: '300' }), 'meGRadiusNeeded', 'a blank distance is taken');
+  assert.strictEqual(M.setupNeed({ radiusM: '150', lateCutoff: '25:10', labourRate: '300' }), 'meGLateBad', 'an hour past 23 is taken');
+  assert.strictEqual(M.setupNeed({ radiusM: '150', lateCutoff: '09:45', labourRate: '300' }), null, 'a right sheet waits');
+  const rec = M.setupRecord(g, { biz: '', name: 'Garage 2', radiusM: '180', lateCutoff: '10:00', labourRate: '300', latePenalty: '', lateGraceDays: '3', latePenaltyCap: '0' }, null);
+  assert(rec.labourRate === 300 && rec.radiusM === 180 && rec.lateCutoff === '10:00' && rec.name === 'Garage 2' && rec.biz === 'Mahalaxmi Travels'
+         && rec.lat === 26.9 && rec.locSet === true && rec.latePenalty === 0 && rec.lateGraceDays === 3 && rec.extra === 'kept' && rec.key === 'garage',
+         'the row written: ' + JSON.stringify(rec));
+  const moved = M.setupRecord(g, { biz: 'B', name: 'N', radiusM: '1', lateCutoff: '09:30', labourRate: '1', latePenalty: '0', lateGraceDays: '0', latePenaltyCap: '0' }, { lat: 26.95, lng: 75.85 });
+  assert(moved.lat === 26.95 && moved.lng === 75.85 && moved.locSet === true, 'the position the button took is not written');
+}
+test('round 9, item 2: Garage setup holds the old app\'s fields, waits on a wrong one with its reason, and writes only what it drew', () => r9Setup());
+for (const [name, from, to] of [
+  ['a labour rate of 0 saved', "    if (!(Number(v.labourRate) > 0)) return 'meGRateNeeded';\n", ''],
+  ['a late time not checked', "    if (!hm || Number(hm[1]) > 23 || Number(hm[2]) > 59) return 'meGLateBad';\n", ''],
+  ['the row written as the sheet alone, the other fields dropped', "    for (const k in (cur || {})) if (has(cur, k)) g[k] = cur[k];\n", ''],
+]) {
+  test('round 9 MUTANT must fail: ' + name, () => {
+    const src = fs.readFileSync(path.join(ROOT, 'v2', 'screens', 'me.js'), 'utf8');
+    assert(src.split(from).length === 2, 'the mutation target is not in me.js exactly once: ' + from.slice(0, 60));
+    let red = false;
+    try { r9Setup(src.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + name);
   });
 }
 

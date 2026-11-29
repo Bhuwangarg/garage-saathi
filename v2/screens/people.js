@@ -208,6 +208,8 @@
     peLicGone: { en: 'licence expired', hi: '' },
     peCount: { en: '{total} people. {shown} shown.', hi: '' },
     peCountCap: { en: '{total} people. {shown} shown. Use the search or a filter.', hi: '' },
+    // Round 9, item 5 (round9-change-and-refuse-ui.md section 5): past the cap, the rest are a press away.
+    peMore: { en: 'Show {n} more', hi: '{n} और दिखाएँ' },  // v2's own Hindi for these words (jbMore, ftPiecesMore)
     // Round 6, item 4: the search looks through everybody in the filter, not only the rows drawn.
     peFound: { en: '{n} found for {q}.', hi: '{q} के लिए {n} मिले।' },
     peFoundCap: { en: '{n} found for {q}. The first {shown} are shown: type more of it.', hi: '{q} के लिए {n} मिले। पहले {shown} दिख रहे हैं: थोड़ा और लिखिए।' },
@@ -1008,6 +1010,9 @@
   // through filters.
   var tab = 'crew';
   var view = 'worst';
+  /* PAST THE CAP, THE REST ARE A PRESS AWAY (round 9, item 5), under the list and under what the box found: each
+   * press draws CREW_CAP more; another view, or other words in the box, start again at the first 200. */
+  var crewLimit = CREW_CAP;
 
   function tabsFor(m) {
     var out = ['crew'];
@@ -1030,6 +1035,7 @@
   }
 
   function setView(id) {
+    if (VIEWS.indexOf(String(id)) >= 0 && view !== String(id)) crewLimit = CREW_CAP;
     if (VIEWS.indexOf(String(id)) >= 0) view = String(id);
     return view;
   }
@@ -1106,7 +1112,7 @@
     var scores = scoreIndex(m);
     picked.sort(byWorst(scores));
     return { loading: false, view: which, scores: scores, total: picked.length,
-             shown: picked.slice(0, CREW_CAP), all: picked, anyCrew: all.length > 0 };
+             shown: picked.slice(0, crewLimit), all: picked, anyCrew: all.length > 0 };
   }
 
   /* WHERE A PERSON SITS, from the one seat rule (v2/seats.js; round 6, item 11, the audit's D11): the Driver 1 the
@@ -1158,9 +1164,10 @@
     }
     // One item draws no count line (§2.10).
     if (v.total > 1) {
-      var id = v.total > CREW_CAP ? 'peCountCap' : 'peCount';
+      var id = v.total > v.shown.length ? 'peCountCap' : 'peCount';
       out += '<p class="pe-count">' + esc(say(id, { total: group(v.total), shown: group(v.shown.length) })) + '</p>';
     }
+    if (v.total > v.shown.length) out += moreBtn(v.total - v.shown.length);
     return out;
   }
 
@@ -1223,17 +1230,23 @@
 
   /* The rows of the people the words find, from everybody in the filter (round 6, item 4), and the count line under
    * them: what the box writes into the list as it is typed in, and what a redraw draws for the words it kept. */
+  // "Show {n} more" under a capped list: n is the cap, or what is left when less (round 9, item 5).
+  function moreBtn(left) {
+    return '<button type="button" class="btn pe-more" data-act="peMore">' + esc(say('peMore', { n: group(Math.min(CREW_CAP, left)) })) + '</button>';
+  }
+
   function foundHtml(m, v, raw) {
     var q = raw.toLowerCase(), hits = [], k;
     for (k = 0; k < v.all.length; k++) if (personText(m, v.all[k]).indexOf(q) >= 0) hits.push(v.all[k]);
     var html = '';
-    for (k = 0; k < hits.length && k < CREW_CAP; k++) html += crewRow(m, hits[k], v.scores[hits[k].id]);
+    for (k = 0; k < hits.length && k < crewLimit; k++) html += crewRow(m, hits[k], v.scores[hits[k].id]);
     html += '<p class="pe-count">' + esc(!hits.length ? say('peFindNone', { q: raw })
         /* The count goes in as the count (round 6 returned, small point 1): words.js fills {n} from the count argument
          * and empties it when there is none, before the values are put in, so "{n} found for {q}." read "found for
          * X." with its number gone. */
-        : hits.length > CREW_CAP ? say('peFoundCap', { q: raw, shown: group(CREW_CAP) }, group(hits.length))
+        : hits.length > crewLimit ? say('peFoundCap', { q: raw, shown: group(crewLimit) }, group(hits.length))
           : say('peFound', { q: raw }, group(hits.length))) + '</p>';
+    if (hits.length > crewLimit) html += moreBtn(hits.length - crewLimit);
     return html;
   }
 
@@ -1242,6 +1255,18 @@
    * the last four of the Aadhaar and the bus (app.js:11437-11439); the document numbers only for a login that may
    * see documents. */
   var lastCrew = null;
+  /* "Show {n} more" pressed (round 9, item 5): the list, or what the box found, drawn again in place with CREW_CAP more.
+   * The box keeps its words and its cursor: only the list under it is written. */
+  function moreCrew() {
+    crewLimit += CREW_CAP;
+    var d = doc(), host = d && d.querySelector ? d.querySelector('.pe-list') : null;
+    if (!host || !lastCrew) return redraw();
+    var m = lastCrew.m, v = crewModel(m);
+    lastCrew.v = v;
+    var box = d.querySelector('.pe-find input');
+    var raw = trimmed(box ? box.value : '');
+    host.innerHTML = raw ? foundHtml(m, v, raw) : crewList(m, v);
+  }
   function personText(m, d) {
     var bits = [d.name, d.phone, d.busId ? regOf(m, d.busId) : ''];
     if (canDocs(m, d)) {
@@ -2165,6 +2190,7 @@
       if (host.__peQ === undefined && typeof host.getAttribute === 'function') host.__peQ = host.getAttribute('data-pe-q');
       if (host.__peQ === q) return;
       host.__peQ = q;
+      crewLimit = CREW_CAP;
       var v = lastCrew.v, m = lastCrew.m;
       host.innerHTML = q ? foundHtml(m, v, raw) : crewList(m, v);
       return;
@@ -2851,6 +2877,7 @@
     peLeave: leaveSheet,
     peLeaveSave: saveLeaver,
     peDocAdd: docSheet,
+    peMore: moreCrew,
     peShowNum: toggleNum,
     peDocSave: saveDoc,
     peIncLog: incidentSheet,

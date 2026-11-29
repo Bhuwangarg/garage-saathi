@@ -671,10 +671,12 @@ test('a search that matches nothing says so, and names what was typed', () => {
   assert.strictEqual(rowCount(html), 0);
 });
 
-test('the header says search is the only way through a catalogue this size', () => {
+/* CHANGED ON PURPOSE, round 9 (29 Nov 2026, item 5): "the only way" was not true -- the box scrolls to every row of the
+ * catalogue -- so the header says search is the quickest way (round9-change-and-refuse-ui.md section 5). */
+test('the header says search is the quickest way through a catalogue this size', () => {
   const l = asRole('u-store');
   const html = l.win.Store.render(model(l));
-  assert(/Search is the only way through 2,38[0-9] parts\./.test(html), 'the size is not stated');
+  assert(/Search is the quickest way through 2,38[0-9] parts\./.test(html), 'the size is not stated');
   const total = SEED.length + STOCKED.length;
   assert(html.indexOf(l.win.fmt.groupIndian(total) + ' parts') >= 0,
     'the header count is not grouped the Indian way: a lakh read in thousands is a decimal place out');

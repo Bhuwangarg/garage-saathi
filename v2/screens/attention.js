@@ -721,12 +721,31 @@
    * that belongs is Buses' five fixed paper rows, where a missing paper is
    * visible as missing.
    */
+  /* THE PAPER IN FORCE for each type of a bus's papers (round 9, item 1): the one that runs out last, and a paper marked
+   * removed is not there. The server keeps a bus's papers by type and number, so a renewal under a new number leaves
+   * the old paper on the record: a row for each paper counted a renewed paper still "Expired", and the count did not
+   * fall. The same rule as Buses' paperInForce (v2/screens/buses.js), held on the same kind of cases in test_v2_buses.js
+   * (R9.1) and test_v2_attention.js (round 9). Types are matched case-blind, in the order they first appear. */
+  function papersInForce(docs) {
+    const by = {}, order = [];
+    for (let j = 0; j < docs.length; j++) {
+      const d = docs[j];
+      if (!d || d.removedAt) continue;
+      const k = String(d.type == null ? '' : d.type).replace(/^\s+|\s+$/g, '').toLowerCase();
+      const cur = by[k];
+      if (!cur) { by[k] = d; order.push(k); continue; }
+      const a = whenMs(d.expiry), b = whenMs(cur.expiry);
+      if (a !== null && (b === null || a > b)) by[k] = d;
+    }
+    return order.map((k) => by[k]);
+  }
+
   function busPaperRows(read, me, now) {
     const buses = live(read('buses'));
     const out = [], bad = [];
     for (let i = 0; i < buses.length; i++) {
       const b = buses[i];
-      const docs = b.docs || EMPTY;
+      const docs = papersInForce(b.docs || EMPTY);
       if (!docs.length) continue;
       for (let j = 0; j < docs.length; j++) {
         const d = docs[j];

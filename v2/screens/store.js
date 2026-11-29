@@ -81,7 +81,8 @@
     stIssueBtn: { en: 'Issue part', hi: '' },
     stReceiveBtn: { en: 'Receive stock', hi: '' },
     stSearchLabel: { en: 'Search a part', hi: '' },
-    stSearchOnly: { en: 'Search is the only way through {v} parts.', hi: '' },
+    // Round 9, item 5: the box scrolls to every row, so search is not the only way (round9-change-and-refuse-ui.md 5).
+    stSearchOnly: { en: 'Search is the quickest way through {v} parts.', hi: '' },
 
     stTabCatalogue: { en: 'Catalogue', hi: '' },
     stTabPieces: { en: 'Pieces', hi: '' },
@@ -99,6 +100,11 @@
     stLow: { en: 'Low', hi: '' },
     stIssueRow: { en: 'Issue', hi: '' },
     stCapLine: { en: '{shown} of {total} shown', hi: '' },
+    // Round 9, item 5: lists that go on, and the catalogue's caption (round9-change-and-refuse-ui.md section 5).
+    stMore: { en: 'Show {n} more', hi: '{n} और दिखाएँ' },  // v2's own Hindi for these words (jbMore, ftPiecesMore)
+    stCatCount: { en: '{total} parts in this list', hi: 'इस सूची में {total} पुर्जे' },  // NEW (draft)
+    stCatCountOf: { en: '{total} of {all} parts in this list', hi: '{all} में से {total} पुर्जे इस सूची में' },  // NEW (draft)
+    stSearchBills: { en: 'Search supplier, item or bill number', hi: 'सप्लायर, सामान या बिल नंबर खोजें' },  // NEW (draft)
     stHealing: { en: { one: '{n} issue is still being matched to its card',
                        other: '{n} issues are still being matched to their cards' }, hi: '' },
 
@@ -501,6 +507,10 @@
   var TABS = ['catalogue', 'pieces', 'requests', 'bills', 'counts'];
   var tab = 'catalogue';
   var query = '';
+  /* PAST THE CAP, THE REST ARE A PRESS AWAY (round 9, item 5), as Jobs' Completed: each list grows by LIST_CAP on
+   * "Show {n} more"; a new search or another tab starts them again at the first 200. */
+  var listLimit = { pieces: LIST_CAP, requests: LIST_CAP, bills: LIST_CAP };
+  function resetLimits() { listLimit = { pieces: LIST_CAP, requests: LIST_CAP, bills: LIST_CAP }; }
   var catFilter = 'all';
   var first = 0;                 // the window's first row
   var openVendor = null;         // the vendor card, when one is open
@@ -528,6 +538,7 @@
       tab = String(id);
       first = 0;
       openVendor = null;
+      resetLimits();
     }
     if (allowed.indexOf(tab) < 0) tab = allowed[0] || 'catalogue';
     return tab;
@@ -815,7 +826,7 @@
       hits.push({ c: pc, reg: preg });
     }
     var pieceRows = [];
-    for (i = 0; i < hits.length && pieceRows.length < LIST_CAP; i++) {
+    for (i = 0; i < hits.length && pieceRows.length < listLimit.pieces; i++) {
       var c = hits[i].c;
       pieceRows.push({
         id: c.id, kind: String(c.kind || ''), label: String(c.label || c.id),
@@ -825,16 +836,29 @@
         warranty: pieceWarranty(c, now)
       });
     }
-    base.pieces = { rows: pieceRows, total: hits.length, all: pieces.length, capped: hits.length > LIST_CAP };
+    base.pieces = { rows: pieceRows, total: hits.length, all: pieces.length, capped: hits.length > pieceRows.length };
 
-    base.requests = { rows: reqs.slice(0, LIST_CAP), total: reqs.length,
-                      capped: reqs.length > LIST_CAP, now: now };
+    base.requests = { rows: reqs.slice(0, listLimit.requests), total: reqs.length,
+                      capped: reqs.length > listLimit.requests, now: now };
 
-    var billRows = [];
-    for (i = 0; i < bills.length; i++) if (bills[i] && !bills[i]._deleted) billRows.push(bills[i]);
+    /* A BILL IS FOUND BY ITS SUPPLIER, WHAT WAS BOUGHT, OR ITS NUMBER (round 9, item 5), over every bill, before the
+     * cap: the words of the bill and the names of the parts on its lines, case ignored, anywhere in them. */
+    var billRows = [], bq = tab === 'bills' ? String(query || '').toLowerCase().trim() : '';
+    var partNames = {};
+    for (i = 0; i < parts.length; i++) if (parts[i] && parts[i].id != null) partNames[String(parts[i].id)] = String(parts[i].name || '');
+    for (i = 0; i < bills.length; i++) {
+      var bl = bills[i];
+      if (!bl || bl._deleted) continue;
+      if (bq) {
+        var said = [bl.supplier, bl.items, bl.billNo];
+        for (var li = 0; li < arr(bl.lines).length; li++) said.push(partNames[String(bl.lines[li] && bl.lines[li].partId)] || '');
+        if (said.join(' ').toLowerCase().indexOf(bq) < 0) continue;
+      }
+      billRows.push(bl);
+    }
     billRows.sort(function (a, b) { return (Number(b.at) || 0) - (Number(a.at) || 0); });
     base.bills = {
-      rows: billRows.slice(0, LIST_CAP), total: billRows.length, capped: billRows.length > LIST_CAP,
+      rows: billRows.slice(0, listLimit.bills), total: billRows.length, capped: billRows.length > listLimit.bills, query: bq,
       vendor: null
     };
     if (openVendor) {
@@ -920,7 +944,7 @@
     var search = '<label class="num st-find"><span class="sr-only">' + esc(say('stSearchLabel')) + '</span>'
       + '<span class="st-find-m">' + draw('search', 20) + '</span>'
       + '<input class="field" type="search" autocomplete="off" data-field="stSearch"'
-      + ' placeholder="' + esc(say('stSearchLabel')) + '" value="' + esc(v.search) + '"></label>';
+      + ' placeholder="' + esc(say(v.tab === 'bills' ? 'stSearchBills' : 'stSearchLabel')) + '" value="' + esc(v.search) + '"></label>';
     /* Round 7 returned (the audit's fault 4): on a phone what a search found started 367 px under the box, the first
      * result's last 4 px under the bar -- the tab strip, the no-level notice, "Set a level", the "search is the only
      * way" hint and Filter stood between. Filter is now beside the box, on the catalogue's tab, and the notice and the
@@ -1046,7 +1070,10 @@
     // Filter is drawn beside the search box (header(), round 7 returned).
     return head
       + '<div class="st-cat" data-cat-scroll tabindex="0">' + windowHtml(v) + '</div>'
-      + '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.cat.rows.length), total: group(v.cat.total) })) + '</p>';
+      // What the list holds, not what the window drew (round 9, item 5): the box scrolls to every row of it.
+      + '<p class="st-cap">' + esc(v.cat.total === v.cat.all
+        ? say('stCatCount', { total: group(v.cat.total) })
+        : say('stCatCountOf', { total: group(v.cat.total), all: group(v.cat.all) })) + '</p>';
   }
 
   function filterLabel(f) {
@@ -1101,7 +1128,7 @@
     for (i = 0; i < v.pieces.rows.length; i++) out += pieceRowHtml(v.pieces.rows[i]);
     if (v.pieces.capped) {
       out += '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.pieces.rows.length),
-                                                           total: group(v.pieces.total) })) + '</p>';
+                                                           total: group(v.pieces.total) })) + '</p>' + moreBtn('pieces', v.pieces);
     }
     return out;
   }
@@ -1123,7 +1150,7 @@
     }
     if (v.requests.capped) {
       out += '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.requests.rows.length),
-                                                           total: group(v.requests.total) })) + '</p>';
+                                                           total: group(v.requests.total) })) + '</p>' + moreBtn('requests', v.requests);
     }
     return out;
   }
@@ -1131,6 +1158,12 @@
   /* A bill says who it is from and what was bought, as the old app's list does (app.js:6794, :7402: the supplier,
    * then the `items` text and the date). The bill number is a detail: shown when there is one, and "No bill number"
    * only on the bill itself, never as every row's heading (round 6, item 7; REPORT.md E6). */
+  // "Show {n} more" under a capped list's line: n is the cap, or what is left when less (round 9, item 5).
+  function moreBtn(list, part) {
+    return '<button type="button" class="btn st-more" data-act="stListMore" data-list="' + esc(list) + '">'
+      + esc(say('stMore', { n: group(Math.min(LIST_CAP, part.total - part.rows.length)) })) + '</button>';
+  }
+
   function billRowHtml(b) {
     var paid = b.paymentStatus === 'paid';
     var items = String(b.items || '').replace(/^\s+|\s+$/g, '');
@@ -1185,7 +1218,7 @@
     for (i = 0; i < v.bills.rows.length; i++) out += billRowHtml(v.bills.rows[i]);
     if (v.bills.capped) {
       out += '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.bills.rows.length),
-                                                           total: group(v.bills.total) })) + '</p>';
+                                                           total: group(v.bills.total) })) + '</p>' + moreBtn('bills', v.bills);
     }
     return out;
   }
@@ -2027,6 +2060,11 @@
       return null;
     }
     if (what === 'stListAll') { fromCount = null; catFilter = 'all'; first = 0; return redraw(); }
+    if (what === 'stListMore') {
+      var which = el && el.getAttribute ? el.getAttribute('data-list') : null;
+      if (which && Object.prototype.hasOwnProperty.call(listLimit, which)) { listLimit[which] += LIST_CAP; return refilter(); }
+      return;
+    }
     if (what === 'stIssuePart') return openIssue({ partId: el.getAttribute('data-part') });
     if (what === 'stReceive') return openReceive();
     if (what === 'stFilterSheet') return openSheetFor(filterSheet(lastView || { catFilter: catFilter }), say('stFilter'));
@@ -2087,7 +2125,7 @@
     if (f === 'stSearch') {
       var typed = String(t.value == null ? '' : t.value);
       if (typed === query) return;
-      query = typed; first = 0; return refilter();
+      query = typed; first = 0; resetLimits(); return refilter();
     }
     /* A `change` that changes nothing redraws nothing. Pressing Issue takes the cursor out of the quantity box, the
      * box fires `change` as it loses it, and redrawing the foot then replaced the Issue button under the mouse

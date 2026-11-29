@@ -1763,6 +1763,44 @@ test('R8.11 item 11: a card with no hours recorded says so, not "Labour (0 hr)"'
 r8red('R8.11b MUTANT: no hours drawn as "0 hr" turns R8.11 red',
   { jobcard: r8mutant('jobcard.js', "r.hours === 0 ? say('jcCostLabourNone') : ", '') }, ruleR811);
 
+// R9.4 round 9, item 4: the old app's edit of a card, for the owner and the supervisor on a card not signed off; the
+// notes drawn for everyone who sees the card; hours that only go up, here and in round 6's close sheet.
+function ruleR94(o) {
+  o = o || {};
+  const done = card({ status: 'done', closedAt: NOW, closedBy: 'u-m1', labourHours: 3, notes: 'Check the left drum again', problem: 'Brake noise' });
+  const signed = card({ id: 'j-signed', status: 'verified', closedAt: NOW, closedBy: 'u-m1', verifiedBy: 'u-own', verifiedAt: NOW });
+  const words = (h) => h.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  for (const who of ['u-own', 'u-sup']) {
+    const l = asRole(who, { cards: [done, signed], jobcard: o.jobcard });
+    const html = l.win.Jobcard.render(model(l, { params: { id: 'j-mine' }, cards: [done, signed] }));
+    assert(/data-act="jobEdit"/.test(html), who + ' has no Edit on a card not signed off');
+    const sig = l.win.Jobcard.render(model(l, { params: { id: 'j-signed' }, cards: [done, signed] }));
+    assert(!/data-act="jobEdit"/.test(sig), who + ' is offered Edit on a signed-off card');
+  }
+  const m = asRole('u-m1', { cards: [done], jobcard: o.jobcard });
+  const mine = m.win.Jobcard.render(model(m, { params: { id: 'j-mine' }, cards: [done] }));
+  assert(!/data-act="jobEdit"/.test(mine) && /Notes Check the left drum again/.test(words(mine)), 'the mechanic: an Edit, or no notes');
+  const l = asRole('u-sup', { cards: [done], jobcard: o.jobcard });
+  const sheet = l.win.Jobcard.editSheet(done);
+  assert(/Brake noise/.test(sheet) && /value="high" selected/.test(sheet) && /Check the left drum again/.test(sheet), 'the sheet does not hold the card');
+  assert(/data-floor="3"/.test(sheet) && /aria-label="Half an hour less" aria-disabled="true"/.test(sheet.replace(/"\s+aria-disabled/g, '" aria-disabled'))
+         && /Hours can only be raised: the card holds 3\./.test(words(sheet)), 'the minus goes below the card\'s 3 hours, or does not say why');
+  const close = l.win.Jobcard.hoursSheet(card({ labourHours: 4 }));
+  assert(/data-floor="4"/.test(close) && /Hours can only be raised: the card holds 4\./.test(words(close)), 'round 6\'s close sheet goes below the card\'s hours');
+  const was = { problem: 'Brake noise', priority: 'high', notes: 'Check the left drum again', labourHours: 3 };
+  const patch = l.win.Jobcard.editPatch(was, { problem: ' Brake noise and pull ', priority: 'medium', notes: 'Check the left drum again', labourHours: '3.5' }, 3);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(patch)), { problem: 'Brake noise and pull', priority: 'medium', labourHours: 3.5 }, 'only the changed keys: ' + JSON.stringify(patch));
+  const lower = l.win.Jobcard.editPatch(was, { problem: 'Brake noise', priority: 'high', notes: 'Check the left drum again', labourHours: '2' }, 3);
+  assert(!('labourHours' in lower), 'hours below the card\'s are written');
+}
+test('R9.4 item 4: the owner and the supervisor edit a card not signed off; the notes are drawn; hours only go up', () => ruleR94());
+r8red('R9.4b MUTANT: Edit offered on a signed-off card turns R9.4 red',
+  { jobcard: r8mutant('jobcard.js', "if (v.mayCrew && c.status !== 'verified') out += btn({ act: 'jobEdit'", "if (v.mayCrew) out += btn({ act: 'jobEdit'") }, ruleR94);
+r8red('R9.4c MUTANT: the notes drawn nowhere turns R9.4 red',
+  { jobcard: r8mutant('jobcard.js', "return card_('', '<p class=\"jc-fault\">' + esc(c.problem || '') + '</p><p class=\"jc-prio\">' + p + '</p>' + notes);", "return card_('', '<p class=\"jc-fault\">' + esc(c.problem || '') + '</p><p class=\"jc-prio\">' + p + '</p>');") }, ruleR94);
+r8red('R9.4d MUTANT: the floor at half an hour whatever the card holds turns R9.4 red',
+  { jobcard: r8mutant('jobcard.js', "function hoursFloor(c) { var h = Number(c && c.labourHours); return isFinite(h) && h > HOURS_MIN ? h : HOURS_MIN; }", "function hoursFloor(c) { return HOURS_MIN; }") }, ruleR94);
+
 // R8.7 item 9: past the newest three, the rest of a card's passes are one press away.
 function ruleR87(o) {
   o = o || {};

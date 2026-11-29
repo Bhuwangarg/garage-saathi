@@ -335,6 +335,30 @@
     meSetup: { en: 'Garage setup', hi: 'गैराज सेटिंग' },  // NEW
     // v1's own sub for the same row, transcribed rather than invented.
     meSetupHint: { en: 'Location, geofence and shift time.', hi: 'जगह, जियोफ़ेंस और शिफ्ट का समय।' },  // NEW
+    // Round 9, item 2 (round9-change-and-refuse-ui.md section 2): the old app's Garage setup sheet, for the owner and the
+    // supervisor. The old app has none of these in Hindi but the location's three; the rest are drafts for the owner.
+    meGBiz: { en: 'Business name (shown to staff)', hi: 'व्यवसाय का नाम (स्टाफ़ को दिखता है)' },  // NEW (draft)
+    meGName: { en: 'Garage full name', hi: 'गैराज का पूरा नाम' },  // NEW (draft)
+    meGAreaWhy: { en: 'Staff must be within this distance of the garage to check in.',
+                  hi: 'हाज़िरी लगाने के लिए स्टाफ़ को गैराज से इतनी दूरी के अंदर होना चाहिए।' },  // NEW (draft)
+    meGAreaSet: { en: 'Set at {0}, {1}', hi: '{0}, {1} पर तय है' },  // NEW (draft)
+    meGAreaNone: { en: 'Not set: stand in the garage and press the button below, or the check-in distance means nothing.',
+                   hi: 'तय नहीं: गैराज में खड़े होकर नीचे का बटन दबाइए, वरना हाज़िरी की दूरी का कोई मतलब नहीं।' },  // NEW (draft)
+    meGUseHere: { en: 'Use my location as the garage', hi: 'मेरी लोकेशन को गैराज मानिए' },  // NEW (draft; the old app's fuHere मेरी लोकेशन लीजिए)
+    meGLocGot: { en: 'Location captured', hi: 'लोकेशन ले ली' },  // FROM i18n-hi.js line 64 (fuLocGot)
+    meGLocFail: { en: 'Could not get the location — check GPS permission', hi: 'लोकेशन नहीं मिली — GPS की अनुमति देखिए' },  // FROM i18n-hi.js line 64 (fuLocFail)
+    meGRadius: { en: 'Distance allowed (m)', hi: 'छूट की दूरी (मीटर)' },  // NEW (draft)
+    meGLate: { en: 'Late after (HH:MM)', hi: 'इसके बाद देर (HH:MM)' },  // NEW (draft)
+    meGRate: { en: 'Labour rate (₹ an hour)', hi: 'मज़दूरी दर (₹ प्रति घंटा)' },  // NEW (draft; the glossary's मज़दूरी)
+    meGPenalty: { en: 'Mechanic late penalty (0 for none)', hi: 'मैकेनिक की देरी पर जुर्माना (0 = कोई नहीं)' },  // NEW (draft)
+    meGPenEach: { en: '₹ a late', hi: '₹ हर देरी पर' },  // NEW (draft)
+    meGPenGrace: { en: 'Free lates a month', hi: 'महीने में छूट वाली देरी' },  // NEW (draft)
+    meGPenCap: { en: 'Monthly cap (₹, 0 for none)', hi: 'महीने की हद (₹, 0 = कोई नहीं)' },  // NEW (draft)
+    meGRadiusNeeded: { en: 'The distance must be more than 0.', hi: 'दूरी 0 से ज़्यादा होनी चाहिए।' },  // NEW (draft)
+    meGLateBad: { en: 'Write the time as 09:30.', hi: 'समय 09:30 की तरह लिखिए।' },  // NEW (draft)
+    meGRateNeeded: { en: 'The labour rate must be more than 0.', hi: 'मज़दूरी दर 0 से ज़्यादा होनी चाहिए।' },  // NEW (draft)
+    meGSaved: { en: 'Garage settings saved', hi: 'गैराज सेटिंग सेव हुई' },  // NEW (draft; the old app's toast)
+    meGSave: { en: 'Save', hi: 'सेव' },  // FROM i18n-hi.js line 17 (save)
 
     // ---- block 9, sign out --------------------------------------------
     meSignOut: { en: 'Sign out', hi: 'लॉगआउट' },                  // FROM i18n-hi.js line 17 (logout)
@@ -1177,10 +1201,14 @@
     if (can(model, 'addPurchase')) {
       body += row('meImport', 'add', say('meImport'), say('meImportHint'), null);
     }
-    if (can(model, 'garageSetup')) {
-      body += row('meSetup', 'edit', say('meSetup'), null, null);
-    }
     return body === '' ? '' : card(say('meOwnerOnly'), body);
+  }
+
+  /* Garage setup, for `garageSetup` alone: the owner and the supervisor, the server's writers of meta/garage (round 9,
+   * item 2). It was a row of the owner's block, so the supervisor, who may write the row, never saw it. */
+  function garageBlock(model) {
+    if (!can(model, 'garageSetup')) return '';
+    return card(say('meSetup'), row('meSetup', 'edit', say('meSetup'), say('meSetupHint'), null));
   }
 
   /* ---------- block 9: sign out ----------------------------------------- */
@@ -1448,6 +1476,7 @@
     body += guarded(yoursBlock, m, say('meYours'));
     body += guarded(phoneBlock, m, say('mePhone'));
     body += guarded(settingsBlock, m, say('meSettings'));
+    if (!crew) body += guarded(garageBlock, m, say('meSetup'));
     if (!crew) body += guarded(ownerBlock, m, say('meOwnerOnly'));
     body += guarded(signOutBlock, m, null);
     body += guarded(versionLine, m, null);
@@ -1520,6 +1549,8 @@
      * as a `change`, and the click on that label must NOT be intercepted — which
      * is exactly what the first line of onClick guarantees. */
     d.addEventListener('change', onChange);
+    // Garage setup's refusals, said as the fields are typed (round 9, item 2): the reason line and Save, nothing redrawn.
+    d.addEventListener('input', onSetupInput);
     return true;
   }
 
@@ -1537,6 +1568,7 @@
     if (listening && d && typeof d.removeEventListener === 'function') {
       d.removeEventListener('click', onClick);
       d.removeEventListener('change', onChange);
+      d.removeEventListener('input', onSetupInput);
     }
     listening = false;
     return true;
@@ -2028,6 +2060,130 @@
     });
   }
 
+  /* GARAGE SETUP (round 9, item 2; round9-change-and-refuse-ui.md section 2): the old app's sheetGarageSetup and
+   * saveGarage, for the owner and the supervisor. The old app kept an old value silently when a field was wrong, which
+   * reads as saved; here Save waits, with the first reason under the fields. Not drawn: "Start fresh" and "Import from
+   * Excel" (the order). The position is taken once, only on the button. */
+  let setupAt = null;                 // {lat, lng} the button took, kept until Save
+  const SETUP_FIELDS = ['biz', 'name', 'radiusM', 'lateCutoff', 'labourRate', 'latePenalty', 'lateGraceDays', 'latePenaltyCap'];
+  function setupForm() {
+    const d = doc();
+    return d && d.querySelector ? d.querySelector('[data-sheet="mesetup"]') : null;
+  }
+  function setupVals(form) {
+    const out = {};
+    for (let i = 0; i < SETUP_FIELDS.length; i++) {
+      const el = form && form.querySelector ? form.querySelector('[data-g="' + SETUP_FIELDS[i] + '"]') : null;
+      out[SETUP_FIELDS[i]] = el && el.value != null ? String(el.value).trim() : '';
+    }
+    return out;
+  }
+  // The first reason Save waits for, in the order the fields are drawn; null when it may save.
+  function setupNeed(v) {
+    if (!(Number(v.radiusM) > 0)) return 'meGRadiusNeeded';
+    const hm = /^(\d{1,2}):(\d{2})$/.exec(v.lateCutoff || '');
+    if (!hm || Number(hm[1]) > 23 || Number(hm[2]) > 59) return 'meGLateBad';
+    if (!(Number(v.labourRate) > 0)) return 'meGRateNeeded';
+    return null;
+  }
+  function setupField(label, key, value, numeric) {
+    return '<label class="num"><span class="num-l">' + esc(label) + '</span>'
+      + '<input class="field" type="text" autocomplete="off"' + (numeric ? ' inputmode="numeric"' : '')
+      + ' data-g="' + key + '" value="' + esc(value == null ? '' : value) + '"></label>';
+  }
+  function setupHtml(g) {
+    const set = g.locSet === true && typeof g.lat === 'number' && typeof g.lng === 'number';
+    const need = setupNeed({ radiusM: g.radiusM == null ? 200 : g.radiusM, lateCutoff: g.lateCutoff || '09:30', labourRate: g.labourRate });
+    return '<form class="me-setup" data-sheet="mesetup">'
+      + setupField(say('meGBiz'), 'biz', g.biz || g.name || '')
+      + setupField(say('meGName'), 'name', g.name || '')
+      + '<p class="me-note">' + esc(say('meGAreaWhy')) + '</p>'
+      + '<p class="me-note" data-g-area>' + esc(set ? fill('meGAreaSet', g.lat.toFixed(5), g.lng.toFixed(5)) : say('meGAreaNone')) + '</p>'
+      + '<button type="button" class="btn me-wide" data-act="meSetupHere">' + draw('map', MARK) + ' ' + esc(say('meGUseHere')) + '</button>'
+      + setupField(say('meGRadius'), 'radiusM', g.radiusM == null ? 200 : g.radiusM, true)
+      + setupField(say('meGLate'), 'lateCutoff', g.lateCutoff || '09:30', false)
+      + setupField(say('meGRate'), 'labourRate', g.labourRate == null ? '' : g.labourRate, true)
+      + '<p class="me-note">' + esc(say('meGPenalty')) + '</p>'
+      + setupField(say('meGPenEach'), 'latePenalty', g.latePenalty || 0, true)
+      + setupField(say('meGPenGrace'), 'lateGraceDays', g.lateGraceDays || 0, true)
+      + setupField(say('meGPenCap'), 'latePenaltyCap', g.latePenaltyCap || 0, true)
+      + '<p class="me-note" data-g-why>' + (need ? esc(say(need)) : '') + '</p>'
+      + '<button type="button" class="btn btn-primary me-wide" data-act="meSetupSave"' + (need ? ' aria-disabled="true"' : '') + '>'
+      + esc(say('meGSave')) + '</button></form>';
+  }
+  function setupSheet() {
+    const m = model();
+    if (m.offline) { toast(say('mePinOffline'), 'warn'); return; }
+    if (!can(m, 'garageSetup')) return;
+    const g = garageRecord(m) || { key: 'garage' };
+    // A copy the server sent without its money fields is never written back (the server refuses it): not drawn over.
+    if (g._redacted) { sheet(say('meSetup'), empty(say('meSetupHint'), 'edit')); return; }
+    setupAt = null;
+    sheet(say('meSetup'), setupHtml(g));
+  }
+  function onSetupInput(ev) {
+    const t = ev && ev.target;
+    if (!t || typeof t.closest !== 'function' || !t.closest('[data-sheet="mesetup"]')) return;
+    recheckSetup();
+  }
+  function recheckSetup() {
+    const form = setupForm();
+    if (!form) return;
+    const need = setupNeed(setupVals(form));
+    const why = form.querySelector('[data-g-why]'), b = form.querySelector('[data-act="meSetupSave"]');
+    if (why) why.textContent = need ? say(need) : '';
+    if (b && b.getAttribute('data-busy') !== 'true') { if (need) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
+  }
+  function setupHere() {
+    geo().then(function (p) {
+      const form = setupForm();
+      const area = form && form.querySelector ? form.querySelector('[data-g-area]') : null;
+      if (!p || !p.coords) { toast(say('meGLocFail'), 'warn'); return; }
+      setupAt = { lat: Number(p.coords.latitude), lng: Number(p.coords.longitude) };
+      if (area) area.textContent = fill('meGAreaSet', setupAt.lat.toFixed(5), setupAt.lng.toFixed(5));
+      toast(say('meGLocGot'), 'ok');
+    });
+  }
+  // The row read again, only the fields the sheet drew changed, written back whole (the old app's saveGarage).
+  function setupRecord(cur, v, at) {
+    const g = {};
+    for (const k in (cur || {})) if (has(cur, k)) g[k] = cur[k];
+    g.key = 'garage';
+    g.name = v.name || g.name || '';
+    g.biz = v.biz || g.biz || g.name;
+    if (at) { g.lat = at.lat; g.lng = at.lng; g.locSet = true; }
+    g.radiusM = Number(v.radiusM);
+    g.lateCutoff = v.lateCutoff;
+    g.labourRate = Number(v.labourRate);
+    g.latePenalty = Number(v.latePenalty) || 0;
+    g.lateGraceDays = Number(v.lateGraceDays) || 0;
+    g.latePenaltyCap = Number(v.latePenaltyCap) || 0;
+    return g;
+  }
+  async function saveSetup(el) {
+    const form = setupForm(), m = model(), D = db();
+    if (!form || !el || el.getAttribute('data-busy') === 'true' || !can(m, 'garageSetup') || !D || typeof D.get !== 'function') return;
+    const v = setupVals(form);
+    if (setupNeed(v)) { recheckSetup(); return; }
+    el.setAttribute('data-busy', 'true');
+    working(el, say('meSending'));
+    try {
+      const cur = await D.get('meta', 'garage');
+      if (cur && cur._redacted) throw new Error('a copy without its money fields');
+      await D.put('meta', setupRecord(cur || { key: 'garage' }, v, setupAt));
+    } catch (e) {
+      el.removeAttribute('data-busy');
+      el.removeAttribute('aria-disabled');
+      el.textContent = say('meGSave');
+      toast(say('meSaveFailed'), 'bad');
+      return;
+    }
+    setupAt = null;
+    const V = overlay();
+    if (V && typeof V.closeSheet === 'function') V.closeSheet();
+    toast(say('meGSaved'), 'ok');
+  }
+
   const ACTS = {
     meCheck: checkSheet,
     meCheckSave: saveCheck,
@@ -2055,13 +2211,17 @@
     meUsage: openUsage,
     meUsageDays: setUsageDays,
     meImport: needsNetwork('meImport', 'meImportHint', 'add'),
-    meSetup: needsNetwork('meSetup', 'meSetupHint', 'edit'),
+    meSetup: setupSheet,
+    meSetupHere: setupHere,
+    meSetupSave: saveSetup,
     meSignOut: signOut
   };
 
   const api = {
     render: render,
     deviceSheet: deviceSheet,
+    // Round 9, item 2: Garage setup's sheet, its refusals and the row it writes.
+    setupHtml: setupHtml, setupNeed: setupNeed, setupRecord: setupRecord,
     mount: mount,
     unmount: unmount,
     // Test seams only, the shape of Router._reset and Shell._reset: a node

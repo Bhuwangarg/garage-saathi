@@ -117,6 +117,17 @@
     jcHoursLess: { en: 'Half an hour less', hi: 'आधा घंटा कम' },
     jcHoursMore: { en: 'Half an hour more', hi: 'आधा घंटा ज़्यादा' },
     jcHoursValue: { en: '{n} hours', hi: '{n} घंटे' },
+    // Round 9, item 4 (round9-change-and-refuse-ui.md section 4): the old app's sheetEditJob, for the owner and the
+    // supervisor, on a card not signed off; and hours that only go up, here and in round 6's close sheet.
+    jcEditCard: { en: 'Edit the card', hi: 'कार्ड बदलें' },  // NEW (draft)
+    jcEditProblem: { en: 'Problem reported', hi: 'बताई गई समस्या' },  // NEW (draft)
+    jcEditUrgent: { en: 'How urgent?', hi: 'कितना ज़रूरी?' },  // NEW (draft)
+    jcEditNotes: { en: 'Notes (optional)', hi: 'नोट (ज़रूरी नहीं)' },  // NEW (draft)
+    jcEditNotesPh: { en: 'Any extra detail for the mechanic', hi: 'मैकेनिक के लिए कोई और बात' },  // NEW (draft; the old app's placeholder)
+    jcNeedProblem: { en: 'Describe the problem', hi: 'समस्या बताएं' },  // FROM i18n-hi.js (describeProblem)
+    jcNotes: { en: 'Notes', hi: 'नोट' },  // NEW (draft)
+    jcHoursFloor: { en: 'Hours can only be raised: the card holds {h}.', hi: 'घंटे सिर्फ़ बढ़ाए जा सकते हैं: कार्ड पर {h} हैं।' },  // NEW (draft)
+    jcEditSaved: { en: 'Card saved', hi: 'कार्ड सेव हुआ' },  // NEW (draft)
     jcIssuePart: { en: 'Issue the part', hi: '' },
     jcSaving: { en: 'Saving...', hi: '' },
 
@@ -969,7 +980,11 @@
     var p = c.priority === 'high' ? badge('bad', 'warn', say('jcPrioHigh'))
       : c.priority === 'low' ? badge('ok', 'ok', say('jcPrioLow'))
         : badge('warn', 'clock', say('jcPrioMedium'));
-    return card_('', '<p class="jc-fault">' + esc(c.problem || '') + '</p><p class="jc-prio">' + p + '</p>');
+    // The card's notes, for everyone who sees the card, the mechanic included: written in the old app's edit sheet, and
+    // drawn nowhere until round 9 (item 4).
+    var notes = typeof c.notes === 'string' && c.notes.replace(/^\s+|\s+$/g, '') !== ''
+      ? '<p class="jc-notes"><b>' + esc(say('jcNotes')) + '</b> ' + esc(c.notes) + '</p>' : '';
+    return card_('', '<p class="jc-fault">' + esc(c.problem || '') + '</p><p class="jc-prio">' + p + '</p>' + notes);
   }
 
   /* Block 6. Crew and their tasks: one row per mechanic, the task under the name (round 3, item 2).
@@ -1400,6 +1415,8 @@
       out += closeBtn(c, v, 'jc-wide');
     }
     if (v.mayVerify) out += btn({ act: 'jobVerify', cls: 'btn-primary jc-wide', mark: 'ok', label: say('jcSignOff') });
+    // The old app's edit, for the owner and the supervisor, on a card not signed off (round 9, item 4).
+    if (v.mayCrew && c.status !== 'verified') out += btn({ act: 'jobEdit', cls: 'jc-wide', mark: 'edit', label: say('jcEditCard') });
     // Not signed off: the owner and the supervisor; signed off: the owner alone (mayMove, round 8).
     if (v.mayMove) out += btn({ act: 'jobMove', cls: 'jc-wide', mark: 'bus', label: say('jcMoveBus') });
     if (v.mayDelete) out += btn({ act: 'jobDelete', cls: 'btn-danger jc-wide', mark: 'bad', label: say('jcDeleteCard') });
@@ -2001,17 +2018,26 @@
   function hoursOf(c) { var h = Number(c && c.labourHours); return isFinite(h) && h > 0 ? h : HOURS_START; }
   function fmtHours(n) { return String(Math.round(n * 2) / 2); }
   function hoursWords(n) { return say('jcHoursValue', { n: fmtHours(n) }); }
-  function hoursSheet(card) {
-    var c = card || {}, n = hoursOf(c);
-    return '<div class="jc-sheet" data-sheet="closehours" data-card="' + esc(c.id || '') + '">'
-      + '<p class="num-l" id="jc-hours-l">' + esc(say('jcHoursTitle')) + '</p>'
-      + '<div class="jc-stepper" role="group" aria-labelledby="jc-hours-l">'
+  /* HOURS ONLY GO UP (round 9, item 4). The server keeps the larger of the stored and the sent hours (_MERGE_NONNULL_MAX),
+   * so a lower figure would be accepted and then come back up at the next pull, unsaid: the minus stops at the hours
+   * the card holds, and says why. A card with none stops at half an hour, as round 6's close sheet always did. */
+  function hoursFloor(c) { var h = Number(c && c.labourHours); return isFinite(h) && h > HOURS_MIN ? h : HOURS_MIN; }
+  function stepper(c, n) {
+    var floor = hoursFloor(c), held = Number(c && c.labourHours);
+    return '<p class="num-l" id="jc-hours-l">' + esc(say('jcHoursTitle')) + '</p>'
+      + '<div class="jc-stepper" role="group" aria-labelledby="jc-hours-l" data-floor="' + esc(String(floor)) + '">'
       + '<button type="button" class="btn btn-quiet jc-step" data-act="jobHoursLess" aria-label="' + esc(say('jcHoursLess')) + '"'
-      + (n <= HOURS_MIN ? ' aria-disabled="true"' : '') + '>&minus;</button>'
+      + (n <= floor ? ' aria-disabled="true"' : '') + '>&minus;</button>'
       + '<output class="jc-hours" aria-live="polite">' + esc(hoursWords(n)) + '</output>'
       + '<button type="button" class="btn btn-quiet jc-step" data-act="jobHoursMore" aria-label="' + esc(say('jcHoursMore')) + '">+</button>'
       + '</div>'
       + '<input class="sr-only" type="text" tabindex="-1" aria-hidden="true" data-field="labourHours" value="' + esc(fmtHours(n)) + '">'
+      + (isFinite(held) && held > 0 ? '<p class="oj-why" data-hours-floor>' + esc(say('jcHoursFloor', { h: fmtHours(held) })) + '</p>' : '');
+  }
+  function hoursSheet(card) {
+    var c = card || {}, n = hoursOf(c);
+    return '<div class="jc-sheet" data-sheet="closehours" data-card="' + esc(c.id || '') + '">'
+      + stepper(c, n)
       + '<p class="oj-why">' + esc(say('jcHoursHint')) + '</p>'
       + btn({ act: 'jobCloseHours', cls: 'btn-primary jc-wide', mark: 'ok', label: say('jcClose') })
       + '</div>';
@@ -2019,17 +2045,20 @@
   // A press on the stepper: the figure, its words and the minus button change in place, so the cursor stays on the
   // button pressed.
   function stepHours(d) {
-    var node = sheetNode('closehours');
+    var node = sheetNode('closehours') || sheetNode('editcard');
     var box = node && node.querySelector ? node.querySelector('[data-field="labourHours"]') : null;
     if (!box) return;
+    var group = node.querySelector('.jc-stepper');
+    var floor = Number(group && group.getAttribute('data-floor'));
+    if (!isFinite(floor) || floor < HOURS_MIN) floor = HOURS_MIN;
     var n = Number(box.value);
     if (!isFinite(n) || n <= 0) n = HOURS_START;
-    n = Math.max(HOURS_MIN, Math.round((n + d) * 2) / 2);
+    n = Math.max(floor, Math.round((n + d) * 2) / 2);
     box.value = fmtHours(n);
     var out = node.querySelector('.jc-hours');
     if (out) out.textContent = hoursWords(n);
     var less = node.querySelector('[data-act="jobHoursLess"]');
-    if (less) { if (n <= HOURS_MIN) less.setAttribute('aria-disabled', 'true'); else less.removeAttribute('aria-disabled'); }
+    if (less) { if (n <= floor) less.setAttribute('aria-disabled', 'true'); else less.removeAttribute('aria-disabled'); }
   }
   async function closeWithHours(el) {
     if (el.getAttribute('aria-disabled') === 'true') return;
@@ -2044,6 +2073,71 @@
     if (!c) { el.removeAttribute('aria-disabled'); if ('textContent' in el) el.textContent = label; return; }
     if (V() && V().closeSheet) V().closeSheet();
     toast(say('jcClosedDone'), 'ok', 'jc-close:' + id);
+    refresh();
+  }
+
+  /* EDIT THE CARD (round 9, item 4; the old app's sheetEditJob and saveEditJob): the problem, how urgent, the notes and
+   * the hours, for the owner and the supervisor, on a card not signed off. The bus and the crew keep their own
+   * controls. An empty problem is refused at the field, as this card's other sheets refuse (the button is not greyed). */
+  var PRIOS = ['high', 'medium', 'low'];
+  var PRIO_WORD = { high: 'jcPrioHigh', medium: 'jcPrioMedium', low: 'jcPrioLow' };
+  function editSheet(card) {
+    var c = card || {}, held = Number(c.labourHours);
+    var n = isFinite(held) && held > 0 ? held : HOURS_START, opts = '', i;
+    for (i = 0; i < PRIOS.length; i++) {
+      opts += '<option value="' + PRIOS[i] + '"' + ((c.priority || 'medium') === PRIOS[i] ? ' selected' : '') + '>'
+        + esc(say(PRIO_WORD[PRIOS[i]])) + '</option>';
+    }
+    return '<div class="jc-sheet" data-sheet="editcard" data-card="' + esc(c.id || '') + '" data-opened="' + esc(String(c.updatedAt == null ? '' : c.updatedAt)) + '">'
+      + '<label class="num"><span class="num-l">' + esc(say('jcEditProblem')) + '</span>'
+      + '<textarea class="field" rows="3" data-field="problem" aria-invalid="false">' + esc(c.problem || '') + '</textarea>'
+      + errLine('problem') + '</label>'
+      + '<label class="num"><span class="num-l">' + esc(say('jcEditUrgent')) + '</span>'
+      + '<select class="select" data-field="priority">' + opts + '</select></label>'
+      + '<label class="num"><span class="num-l">' + esc(say('jcEditNotes')) + '</span>'
+      + '<textarea class="field" rows="2" data-field="notes" placeholder="' + esc(say('jcEditNotesPh')) + '">' + esc(typeof c.notes === 'string' ? c.notes : '') + '</textarea></label>'
+      + stepper(c, n)
+      + btn({ act: 'jobEditSave', cls: 'btn-primary jc-wide', mark: 'ok', label: say('jcSave') })
+      + '</div>';
+  }
+  function openEdit() {
+    var c = currentCard(), me = who();
+    if (!c || !me || !can(me.role, 'addJob') || c.status === 'verified') return;
+    editWas = { problem: c.problem || '', priority: c.priority || 'medium', notes: typeof c.notes === 'string' ? c.notes : '',
+                labourHours: c.labourHours == null ? null : c.labourHours };
+    sheet(say('jcEditCard'), editSheet(c));
+  }
+  var editWas = null;
+  // What the sheet changes: only the keys whose value differs from the card's as the sheet opened (pure).
+  function editPatch(was, vals, floor) {
+    var patch = {}, problem = String(vals.problem == null ? '' : vals.problem).replace(/^\s+|\s+$/g, '');
+    if (problem !== was.problem) patch.problem = problem;
+    if (PRIOS.indexOf(vals.priority) >= 0 && vals.priority !== was.priority) patch.priority = vals.priority;
+    var notes = String(vals.notes == null ? '' : vals.notes);
+    if (notes.replace(/^\s+|\s+$/g, '') !== String(was.notes).replace(/^\s+|\s+$/g, '')) patch.notes = notes;
+    var h = Number(vals.labourHours);
+    if (isFinite(h) && h >= floor && h !== Number(was.labourHours)) patch.labourHours = h;
+    return patch;
+  }
+  async function saveEdit(el) {
+    if (el.getAttribute('data-busy') === 'true') return;
+    var node = sheetNode('editcard'), me = who();
+    if (!node || !me || !can(me.role, 'addJob') || !editWas) return;
+    var get = function (f) { var x = node.querySelector('[data-field="' + f + '"]'); return x ? x.value : ''; };
+    var vals = { problem: get('problem'), priority: get('priority'), notes: get('notes'), labourHours: get('labourHours') };
+    if (String(vals.problem).replace(/^\s+|\s+$/g, '') === '') { flag(node, 'problem', say('jcNeedProblem')); return; }
+    flag(node, 'problem', '');
+    var group = node.querySelector('.jc-stepper'), floor = Number(group && group.getAttribute('data-floor'));
+    var patch = editPatch(editWas, vals, isFinite(floor) ? floor : HOURS_MIN);
+    var id = node.getAttribute('data-card'), opened = Number(node.getAttribute('data-opened'));
+    if (!Object.keys(patch).length) { if (V() && V().closeSheet) V().closeSheet(); return; }
+    var label = el.textContent;
+    busy(el, say('jcSaving'));
+    var c = await saveFields(id, patch, isFinite(opened) ? opened : null, editWas);
+    if (!c) { unbusy(el, label); return; }
+    editWas = null;
+    if (V() && V().closeSheet) V().closeSheet();
+    toast(say('jcEditSaved'), 'ok', 'jc-edit:' + id);
     refresh();
   }
 
@@ -2179,6 +2273,8 @@
     if (act === 'jobHoursLess') return stepHours(-HOURS_STEP);
     if (act === 'jobHoursMore') return stepHours(HOURS_STEP);
     if (act === 'jobCloseHours') return closeWithHours(el);
+    if (act === 'jobEdit') return openEdit();
+    if (act === 'jobEditSave') return saveEdit(el);
     if (act === 'jobDelete') return askDelete(el);
     if (act === 'jobDeleteGo') return doDelete(el);
     if (act === 'jobTime') return openTime(el);
@@ -2986,6 +3082,8 @@
     crewSheet: crewSheet, moveSheet: moveSheet, ledgerSheet: ledgerSheet,
     // Round 8: the move and who may make it (item 1), the cost block (item 11), a reused line's words (item 3).
     moveWrite: moveWrite, mayMove: mayMove, blockCost: blockCost, lineSub: lineSub,
+    // Round 9, item 4: the edit sheet, what it changes, and the close sheet with its floor.
+    editSheet: editSheet, editPatch: editPatch, hoursSheet: hoursSheet,
     awaySheet: awaySheet, backConfirm: backConfirm, noBillSheet: noBillSheet, closeAskSheet: closeAskSheet,
     saveFields: saveFields,
     // Exported for the same reason `saveFields` is: so the re-read after a

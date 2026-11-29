@@ -861,8 +861,11 @@ test('each band has exactly one basis and its own direction — and no two bands
 test('band 4 reads nearest to today first: a paper long run out comes after one about to run out, and stays a row', () => {
   const l = load({ role: 'owner' });
   const data = seed();
-  // A paper that ran out 400 days ago, beside the seed's expired and expiring ones.
-  data.buses[0].docs.push({ type: 'Permit', expiry: NOW - 400 * DAY });
+  // A paper that ran out 400 days ago, beside the seed's expired and expiring ones. CHANGED ON PURPOSE, round 9 (29 Nov
+  // 2026): it was a Permit, and this bus has a Permit that runs out in 9 days. Attention now reads the paper in force
+  // for each type, the one that runs out last (round 9, item 1: a renewal leaves the old paper on the record), so the
+  // old Permit is rightly not a row; a paper long run out with nothing newer of its kind is Road tax here.
+  data.buses[0].docs.push({ type: 'Road tax', expiry: NOW - 400 * DAY });
   const papers = l.win.Attention.index(data, me('owner'), NOW).rows.filter((r) => r.band === 4 && /Paper/.test(r.kind));
   assert(papers.length >= 3, 'only ' + papers.length + ' paper rows');
   for (let i = 1; i < papers.length; i++) assert(Math.abs(papers[i - 1].basis) <= Math.abs(papers[i].basis), 'a paper further from today sits above a nearer one: ' + JSON.stringify(papers.map((r) => r.basis)));
@@ -873,6 +876,50 @@ test('band 4 reads nearest to today first: a paper long run out comes after one 
   const soon = papers.filter((r) => r.basis > 0)[0];
   assert(soon && papers.indexOf(soon) < papers.indexOf(old), 'a paper about to run out does not come before one long run out');
   assert.strictEqual(soon.tone, 'warn', 'an expiring paper is not --warn');
+});
+
+/* Round 9, item 1: Attention reads the paper in force for each type of a bus's papers, as the bus's page does (Buses'
+ * paperInForce; test_v2_buses.js R9.1 holds that one on the same kind of cases): the one that runs out last, a paper
+ * marked removed not there. So a renewal, under the same number or a new one, takes its row away, and so does a
+ * removal; one row per bus and type. */
+function r9Attention(src) {
+  const l = load({ role: 'owner', attention: src || undefined });
+  const data = seed();
+  data.buses = [
+    { id: 'p1', regNo: 'RJ14 PP 0001', docs: [{ type: 'Insurance', number: 'I-0', expiry: NOW - 10 * DAY },
+                                            { type: 'Insurance', number: 'I-1', expiry: NOW + 20 * DAY },
+                                            { type: 'insurance', number: 'I-2', expiry: NOW + 25 * DAY, ver: 1, removedAt: NOW - DAY, removedBy: 'u-sup' }] },
+    { id: 'p2', regNo: 'RJ14 PP 0002', docs: [{ type: 'PUC', number: 'P-1', expiry: NOW - 5 * DAY }] },
+    { id: 'p3', regNo: 'RJ14 PP 0003', docs: [{ type: 'Fitness', number: 'F-1', expiry: NOW - 6 * DAY }] },
+  ];
+  const papers = (d) => l.win.Attention.index(d, me('owner'), NOW).rows.filter((r) => r.kind === 'busPaper');
+  const before = papers(data);
+  const ins = before.filter((r) => r.id.indexOf('busPaper:p1/') === 0);
+  assert(ins.length === 1 && ins[0].basis === 20, 'bus p1: one Insurance row, the paper in force (20 days); the paper rows: '
+    + JSON.stringify(before.map((r) => [r.id, r.basis])) + '; every kind: ' + JSON.stringify(l.win.Attention.index(data, me('owner'), NOW).rows.map((r) => r.kind)));
+  assert.strictEqual(before.length, 3, 'one row per bus and type: ' + JSON.stringify(before.map((r) => r.id)));
+  // The PUC removed (marked, kept), and the Fitness renewed under a new number: two rows fewer.
+  data.buses[1].docs[0] = Object.assign({}, data.buses[1].docs[0], { ver: 1, removedAt: NOW, removedBy: 'u-own' });
+  data.buses[2].docs.push({ type: 'Fitness', number: 'F-2', expiry: NOW + 400 * DAY });
+  const after = papers(data);
+  assert.strictEqual(after.length, 1, 'a removal and a renewal each take their row away: ' + JSON.stringify(after.map((r) => r.id)));
+}
+test('round 9, item 1: Attention reads the paper in force per type; a removal and a renewal each take a row away', () => r9Attention());
+test('round 9 MUTANT must fail: Attention reads every paper again', () => {
+  const src = read(V2('screens', 'attention.js'));
+  const from = "      const docs = papersInForce(b.docs || EMPTY);\n";
+  assert(src.split(from).length === 2, 'the mutation target is not in attention.js exactly once');
+  let red = false;
+  try { r9Attention(src.replace(from, "      const docs = b.docs || EMPTY;\n")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with every paper read again');
+});
+test('round 9 MUTANT must fail: Attention reads a removed paper as there', () => {
+  const src = read(V2('screens', 'attention.js'));
+  const from = "      if (!d || d.removedAt) continue;\n";
+  assert(src.split(from).length === 2, 'the mutation target is not in attention.js exactly once');
+  let red = false;
+  try { r9Attention(src.replace(from, "      if (!d) continue;\n")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with a removed paper read');
 });
 
 /* Round 8, item 10, the other half: today's work before papers. With twelve papers long run out, every row of work

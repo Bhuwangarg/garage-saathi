@@ -801,7 +801,11 @@
   /* THE FILLS SEARCH (order item 1): over every fill, not only the 200 drawn -- the bus, the pump and the place a row
    * shows, case ignored, anywhere in it. Kept in the page, never in the route, like the tab. */
   var fillQuery = '';
-  function setFillQuery(q) { fillQuery = q == null ? '' : String(q); return fillQuery; }
+  /* PAST THE CAP, THE REST ARE A PRESS AWAY (round 9, item 5: "lists that stop"), as Pieces and Jobs' Completed: a new
+   * search starts again at the first 200. */
+  var fillLimit = FILLS_CAP;
+  function setFillQuery(q) { fillQuery = q == null ? '' : String(q); fillLimit = FILLS_CAP; return fillQuery; }
+  function moreFills() { fillLimit += FILLS_CAP; return fillLimit; }
   function fillHit(rec, reg, q) {
     return !q || [reg, rec.pump, rec.place, rec.busId].join(' ').toLowerCase().indexOf(q) >= 0;
   }
@@ -819,7 +823,7 @@
       return y - x || cmpText(a.rec.id, b.rec.id);
     });
     var total = all.length, out = [];
-    for (i = 0; i < all.length && i < FILLS_CAP; i++) {
+    for (i = 0; i < all.length && i < fillLimit; i++) {
       f = all[i];
       out.push({ store: f.store, rec: f.rec, reg: regOf(bmap, f.rec.busId), bus: bmap[f.rec.busId] || null });
     }
@@ -1137,7 +1141,9 @@
     var out = '', i;
     for (i = 0; i < v.fills.rows.length; i++) out += fillRow(v.fills.rows[i], v);
     if (v.fills.total > v.fills.rows.length) {
-      out += '<p class="ft-cap">' + esc(say('ftCapLine', { shown: v.fills.rows.length, total: v.fills.total })) + '</p>';
+      out += '<p class="ft-cap">' + esc(say('ftCapLine', { shown: v.fills.rows.length, total: v.fills.total })) + '</p>'
+        + '<button type="button" class="btn ft-more" data-act="ftFillsMore">'
+        + esc(say('ftPiecesMore', { n: Math.min(FILLS_CAP, v.fills.total - v.fills.rows.length) })) + '</button>';
     }
     return out;
   }
@@ -2258,6 +2264,7 @@
 
     if (act === 'ftTab') { tab(el.getAttribute('data-tab')); redraw(); return; }
     if (act === 'ftPiecesMore') { morePieces(); repaintPieces(); return; }
+    if (act === 'ftFillsMore') { moreFills(); repaintFills(); return; }
     if (act === 'ftPassesMore') { morePasses(); repaintPasses(); return; }
     if (act === 'ftPass') {
       if (root.Passes && typeof root.Passes.openPass === 'function') root.Passes.openPass(el.getAttribute('data-pass'), { onSaved: refresh });
@@ -2815,7 +2822,7 @@
     FALL_MIN_SPANS: FALL_MIN_SPANS,
     // Test seam only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case.
-    _reset: function () { memo = null; current = 'fills'; failed = false; loading = false; bound = false; watching = false; pieceQuery = ''; pieceLimit = PIECES_CAP;
+    _reset: function () { memo = null; current = 'fills'; failed = false; loading = false; bound = false; watching = false; pieceQuery = ''; pieceLimit = PIECES_CAP; fillLimit = FILLS_CAP;
                           passQuery = ''; passLimit = PASSES_CAP; tabArrived = null; pendingPass = null; },
     _recheck: recheck
   };

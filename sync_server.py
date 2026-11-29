@@ -3662,7 +3662,9 @@ def agent_bus_papers(reg):
     docs = bus.get("docs")
     today = (now_ms() + AGENT_IST_MS) // 86400000
     return 200, {"reg": plate,
-                 "docs": [agent_doc(d, today) for d in docs if isinstance(d, dict)] if isinstance(docs, list) else [],
+                 # A paper marked removed is not there (round 9's branch, item 1: see _union_papers).
+                 "docs": [agent_doc(d, today) for d in docs if isinstance(d, dict) and not d.get("removedAt")]
+                 if isinstance(docs, list) else [],
                  "challans": agent_challans(snap)}
 
 
@@ -3973,6 +3975,55 @@ def _union_by(old_list, new_list, fields):
     return merged
 
 
+# A BUS'S PAPER REMOVED HOLDS (round 9's branch, item 1: the audit's decision of 29 Nov, under the owner's "you decide
+# what is right" of 24 Nov, and his to reverse; docs/v2/plan/round9-change-and-refuse-ux.md section 1). `_union_by`
+# keeps every stored paper the incoming list does not have, so a paper removed on one phone came back with the next
+# write of that bus from any device still holding it -- a phone that had not pulled, the old app -- and the old app's
+# own "Remove document" has come back that way since 4 Nov. A removal is therefore a MARK on the paper, kept, never a
+# paper left out: `removedAt` and `removedBy`, and a counter, `ver` (missing counts as 0), which removing and adding
+# the paper again each raise by one. For two copies of one paper (the same type and number), when their counters
+# differ and either copy is marked removed, the higher counter wins; otherwise the incoming copy wins, as _union_by.
+# The winner keeps the higher counter, so a counter never goes back. No clock decides anything. Not "the higher counter
+# always wins": the old app writes a paper it changed as a new object with no counter, and every later change it made
+# to a paper once removed and added again would be thrown away without a word. A paper only one side has is kept, as
+# _union_by keeps it, so two people adding two papers at once both keep theirs. `buses.docs` only.
+def _paper_ver(paper):
+    v = paper.get("ver") if isinstance(paper, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+def _paper_removed(paper):
+    return isinstance(paper, dict) and bool(paper.get("removedAt"))
+
+
+def _union_papers(old_list, new_list, fields=("type", "number")):
+    """`_union_by` for a bus's papers, with the rule above for two copies of one paper."""
+    stored = {}
+    for el in old_list or []:
+        stored.setdefault(_elem_key(el, fields), el)
+    merged, seen = [], set()
+    for el in new_list or []:
+        k = _elem_key(el, fields)
+        seen.add(k)
+        old = stored.get(k)
+        if isinstance(el, dict) and isinstance(old, dict):
+            vo, vn = _paper_ver(old), _paper_ver(el)
+            win = old if (vo != vn and (_paper_removed(old) or _paper_removed(el)) and vo > vn) else el
+            top = max(vo, vn)
+            if top and _paper_ver(win) != top:
+                win = dict(win, ver=top)
+            el = win
+        merged.append(el)
+    for el in old_list or []:
+        if _elem_key(el, fields) not in seen:
+            merged.append(el)
+    return merged
+
+
+# The array fields merged by a rule of their own, not _union_by (the key is still _MERGE_UNION_BY's).
+_MERGE_UNION_FN = {("buses", "docs"): _union_papers}
+
+
 def _merge_usage(old, data):
     """A usage row's counters, merged per key.
 
@@ -4029,7 +4080,8 @@ def _merge_stale_fields(store, data, old):
         return                       # a delete is not a partial write to merge into
     for field, fields in (_MERGE_UNION_BY.get(store) or {}).items():
         if isinstance(old.get(field), list) or isinstance(data.get(field), list):
-            data[field] = _union_by(old.get(field), data.get(field), fields)
+            union = _MERGE_UNION_FN.get((store, field), _union_by)
+            data[field] = union(old.get(field), data.get(field), fields)
     if store == "jobcards":
         # Two devices each holding 3 bill photos would union to 6, and the next
         # write of that card would then be refused for carrying more than 4 -- a

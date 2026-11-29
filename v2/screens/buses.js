@@ -148,6 +148,25 @@
     bsPaperExpIn:   { en: 'Expires in {count} days', hi: '' },
     bsPaperExpired: { en: 'Expired {date}', hi: '' },
     bsPaperNoExp:   { en: 'Expiry not recorded', hi: '' },
+    // Round 9, item 1 (round9-change-and-refuse-ui.md section 1): a paper added, changed and removed, as the old app.
+    bsPaperAdd:       { en: 'Add {paper}', hi: '{paper} जोड़ें' },                  // NEW (draft)
+    bsPaperChange:    { en: 'Change {paper}', hi: '{paper} बदलें' },                // NEW (draft)
+    bsPaperNumber:    { en: 'Paper number', hi: 'कागज़ का नंबर' },                   // NEW (draft: the old app's कागज़ and नंबर)
+    bsPaperExpiry:    { en: 'Expiry date', hi: 'खत्म होने की तारीख़' },              // the old app's cbExpiryDate
+    bsPaperPhoto:     { en: 'Take photo of document', hi: 'कागज़ की फोटो लें' },      // the old app's cbTakeDocPhoto
+    bsPaperNeedsExpiry: { en: 'A paper needs its expiry date.', hi: 'कागज़ की खत्म होने की तारीख़ डालें।' },  // NEW (draft)
+    bsPaperRemove:    { en: 'Remove this paper', hi: 'यह कागज़ हटाएं' },              // NEW (draft)
+    bsPaperRemoveAsk: { en: 'Remove {paper} {number}? The new app stops showing it. The old app will still list it.',
+                        hi: '{paper} {number} हटाएं? नया ऐप इसे दिखाना बंद कर देगा। पुराना ऐप इसे दिखाता रहेगा।' },  // NEW (draft)
+    bsPaperKeep:      { en: 'Keep it', hi: 'रहने दें' },                             // NEW (draft)
+    bsPapersRemoved:  { en: 'Removed papers ({n})', hi: 'हटाए गए कागज़ ({n})' },     // NEW (draft)
+    bsPapersRemovedHead: { en: 'Removed papers', hi: 'हटाए गए कागज़' },             // NEW (draft)
+    bsPaperRemovedBy: { en: 'Removed by {name}, {date}', hi: '{name} ने हटाया, {date}' },  // NEW (draft)
+    bsPaperSaved:     { en: 'Paper saved', hi: 'कागज़ सेव हुआ' },                    // NEW (draft)
+    bsPaperGone:      { en: 'Paper removed', hi: 'कागज़ हटाया गया' },               // NEW (draft)
+    bsPaperPhotoSending: { en: 'The photo is still being sent.', hi: 'फोटो अभी भेजी जा रही है।' },  // NEW (draft)
+    bsPaperPhotoFailed: { en: 'The photo could not be sent. Save without it, or take it again.',
+                          hi: 'फोटो नहीं भेजी जा सकी। इसके बिना सेव करें, या फिर से लें।' },  // NEW (draft)
     bsSubNoPapers:  { en: 'No papers recorded', hi: '' },
     bsSubExpired:   { en: '{paper} expired', hi: '' },
     bsSubExpiring:  { en: '{paper} expires in {count} days', hi: '' },
@@ -215,6 +234,10 @@
     bsWaitingSign:  { en: 'Waiting for sign-off', hi: '' },
     bsServiceTag:   { en: 'Service', hi: '' },
     bsHistoryMore:  { en: '{shown} of {total} shown, newest first.', hi: '' },
+    // Round 9, item 5 (round9-change-and-refuse-ui.md section 5): the history goes on, and is searched.
+    bsMore:         { en: 'Show {n} more', hi: '{n} और दिखाएँ' },                  // v2's own Hindi (jbMore, ftPiecesMore)
+    bsHistorySearch: { en: 'Search problem or mechanic…', hi: 'समस्या या मैकेनिक खोजें…' },  // the old app's histSearch
+    bsHistoryNoMatch: { en: 'Nothing matched {q}', hi: '{q} से कुछ नहीं मिला' },     // NEW (draft, from peFindNone)
 
     bsNeedPapers:   { en: 'Finish this bus — add its papers', hi: '' },
     bsNeedPapersWhy:{ en: 'No paper has a number or an expiry yet', hi: '' },
@@ -411,25 +434,53 @@
    * reads, and test_v2_words.js's literal scan is right to insist on the
    * difference — a capitalised English word in a file that draws is a word
    * nobody can translate. */
+  /* Read case-blind (round 9, item 1): a bundled "Road Tax" is Road tax, not "Not recorded". */
   function paperId(type) {
-    switch (String(type)) {
-      case 'Insurance': return 'bsPaperIns';
-      case 'Fitness': return 'bsPaperFit';
-      case 'PUC': return 'bsPaperPuc';
-      case 'Permit': return 'bsPaperPermit';
-      case 'Road tax': return 'bsPaperTax';
+    switch (String(type == null ? '' : type).replace(/^\s+|\s+$/g, '').toLowerCase()) {
+      case 'insurance': return 'bsPaperIns';
+      case 'fitness': return 'bsPaperFit';
+      case 'puc': return 'bsPaperPuc';
+      case 'permit': return 'bsPaperPermit';
+      case 'road tax': return 'bsPaperTax';
       default: return null;
     }
+  }
+  /* The type a NEW paper is written under: the old app's spelling (DOC_TYPES, app.js), which its sheet compares. Made
+   * from lowercase so no English word sits in this drawing file outside the word table (test_v2_words.js rule 5): a
+   * stored value the old app compares, not a word anybody reads. A paper changed keeps the type it was stored under. */
+  var PAPER_STORED = { bsPaperIns: 'insurance', bsPaperFit: 'fitness', bsPaperPuc: 'puc', bsPaperPermit: 'permit',
+                       bsPaperTax: 'road tax' };
+  function storedType(word) {
+    var v = PAPER_STORED[word] || '';
+    return word === 'bsPaperPuc' ? v.toUpperCase() : v.charAt(0).toUpperCase() + v.slice(1);
+  }
+  /* A paper REMOVED is marked, never left out (round 9, item 1: the audit's decision; the server's _union_papers):
+   * `removedAt`, `removedBy`, and a counter, `ver`, that removing and adding again each raise. Every reader here treats
+   * a marked paper as not there. */
+  function paperRemoved(d) { return !!(d && d.removedAt); }
+  function paperVer(d) {
+    var v = d && d.ver;
+    return typeof v === 'number' && isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  }
+  /* THE PAPER IN FORCE for a type: the one that runs out last, not the first in the list. The server keeps a bus's
+   * papers by type and number, so a renewal under a new number leaves the old paper on the record (round 9, item 1). */
+  function paperInForce(docs, word) {
+    var best = null, i;
+    for (i = 0; i < (docs || []).length; i++) {
+      var d = docs[i];
+      if (!d || paperRemoved(d) || paperId(d.type) !== word) continue;
+      if (!best) { best = d; continue; }
+      var a = whenMs(d.expiry), b = whenMs(best.expiry);
+      if (a !== null && (b === null || a > b)) best = d;
+    }
+    return best;
   }
 
   function papersOf(bus, now) {
     var docs = (bus && bus.docs && typeof bus.docs.length === 'number') ? bus.docs : [];
-    var out = [], i, j;
+    var out = [], i;
     for (i = 0; i < PAPERS.length; i++) {
-      var word = PAPERS[i], found = null;
-      for (j = 0; j < docs.length; j++) {
-        if (docs[j] && paperId(docs[j].type) === word) { found = docs[j]; break; }
-      }
+      var word = PAPERS[i], found = paperInForce(docs, word);
       var number = found ? text(found.number) : null;
       var exp = found ? whenMs(found.expiry) : null;
       var state = 'none', days = null;
@@ -440,13 +491,19 @@
         state = 'noexpiry';
       }
       out.push({ word: word, number: number, expiry: exp, days: days,
-                 state: state, photo: (found && text(found.photo)) || null });
+                 state: state, photo: (found && text(found.photo)) || null, doc: found });
     }
     return out;
   }
   function anyPaper(papers) {
     for (var i = 0; i < papers.length; i++) if (papers[i].state !== 'none') return true;
     return false;
+  }
+  // The papers marked removed, kept on the bus, shown on request (round 9, item 1).
+  function removedOf(bus) {
+    var docs = (bus && bus.docs && typeof bus.docs.length === 'number') ? bus.docs : [], out = [], i;
+    for (i = 0; i < docs.length; i++) if (paperRemoved(docs[i])) out.push(docs[i]);
+    return out;
   }
 
   /* §1.3's SERVICE DUE — five states, never a sixth. If this rule were skipped
@@ -795,6 +852,7 @@
       odo: reading(bus.odometer), odoAt: num(bus.odometerAt),
       odoBroken: bus.odoBroken === true,
       papers: papers, anyPaper: anyPaper(papers),
+      removedPapers: removedOf(bus),
       service: service,
       cost: costOf(bus, m, now),
       challan: snap, challanState: challanState(snap),
@@ -802,7 +860,7 @@
       crew: crew,
       seen: seen,
       reports: reportRows(reports, ctx.reportai),
-      history: historyOf(ctx.cards, bus.id),
+      history: historyOf(ctx.cards, bus.id, rowsOf(m, 'users')),
       needs: needRows(bus, papers, service, snap, reports, seen, ctx, role),
       mayService: can(role, 'logService'),
       mayChallans: ctx.mayChallans,
@@ -947,16 +1005,37 @@
     return out;
   }
 
-  function historyOf(cards, busId) {
-    var mine = [], i;
-    for (i = 0; i < cards.length; i++) if (String(cards[i].busId) === String(busId)) mine.push(cards[i]);
+  /* THE HISTORY GOES ON, AND IS SEARCHED (round 9, item 5): past HISTORY_CAP the rest are a press away, and a search
+   * looks through the problem and the mechanics of every card of the bus, before the cap. Another bus, or other
+   * words, start again at the first 50. The mechanics' names come from `users` (sent to every login). */
+  var historyLimit = HISTORY_CAP, historyQuery = '', historyBus = null;
+  function crewNames(c, users) {
+    var raw = (c && c.assignees && c.assignees.length) ? c.assignees : (c && c.assignedTo ? [{ userId: c.assignedTo }] : []);
+    var out = [], i;
+    for (i = 0; i < raw.length; i++) {
+      var u = raw[i] && byId(users || [], raw[i].userId);
+      var n = u ? text(u.name) : null;
+      if (n && out.indexOf(n) < 0) out.push(n);
+    }
+    return out;
+  }
+  function historyOf(cards, busId, users) {
+    if (historyBus !== String(busId)) { historyBus = String(busId); historyLimit = HISTORY_CAP; historyQuery = ''; }
+    var q = historyQuery.toLowerCase().replace(/^\s+|\s+$/g, '');
+    var mine = [], all = 0, i;
+    for (i = 0; i < cards.length; i++) {
+      if (String(cards[i].busId) !== String(busId)) continue;
+      all++;
+      if (q && [text(cards[i].problem) || '', crewNames(cards[i], users).join(' ')].join(' ').toLowerCase().indexOf(q) < 0) continue;
+      mine.push(cards[i]);
+    }
     mine.sort(function (a, b) {
       var x = num(a.closedAt) || whenMs(a.jobDate) || num(a.enterAt) || num(a.createdAt) || 0;
       var y = num(b.closedAt) || whenMs(b.jobDate) || num(b.enterAt) || num(b.createdAt) || 0;
       return y - x || String(a.id).localeCompare(String(b.id));
     });
     var out = [];
-    for (i = 0; i < mine.length && i < HISTORY_CAP; i++) {
+    for (i = 0; i < mine.length && i < historyLimit; i++) {
       var c = mine[i];
       /* A service log is a card whose `problem` OPENS with the word this screen
        * writes there — which is the only marker there is, because no record
@@ -967,9 +1046,10 @@
        * logged from a repair somebody typed. */
       out.push({ id: c.id, t: text(c.problem) || String(c.id), status: String(c.status || ''),
                  at: num(c.closedAt) || whenMs(c.jobDate) || num(c.createdAt),
-                 isService: String(c.problem || '').indexOf(say('bsServiceTag')) === 0 });
+                 isService: String(c.problem || '').indexOf(say('bsServiceTag')) === 0,
+                 crew: crewNames(c, users) });
     }
-    return { rows: out, total: mine.length, capped: mine.length > HISTORY_CAP };
+    return { rows: out, total: mine.length, capped: mine.length > out.length, left: mine.length - out.length, all: all, query: historyQuery };
   }
 
   /* CARD 2. The SAME ROW KINDS as Attention (#2), each declaring its own
@@ -999,7 +1079,9 @@
       // A bus created with a registration and nothing else is a REAL row, not a
       // draft (4f0691e), so this is the one row that says what it still needs.
       if (!anyPaper(papers)) {
-        out.push({ mark: 'doc', tone: 'dim', t: say('bsNeedPapers'), sub: say('bsNeedPapersWhy') });
+        // A press for the owner and the supervisor: the first paper not recorded, added (round 9, item 1).
+        out.push({ mark: 'doc', tone: 'dim', t: say('bsNeedPapers'), sub: say('bsNeedPapersWhy'),
+                   act: can(role, 'addBus') ? 'busPaperFirst' : null, actWord: say('bsPaperAdd', { paper: say(PAPERS[0]) }) });
       }
     }
     if (ctx.mayChallans) {
@@ -1232,11 +1314,19 @@
     var out = v.anyPaper ? '' : '<p class="bs-note">' + esc(say('bsPaperNone')) + '</p>';
     for (var i = 0; i < v.papers.length; i++) {
       var p = v.papers[i];
-      out += '<div class="v2row bs-paper">'
+      /* For the owner and the supervisor each row is a press: "Change {paper}", or "Add {paper}" when nothing is
+       * recorded (round 9, item 1). For every other login the row is drawn as before: no control, not a greyed one. */
+      out += (v.mayLink ? '<button type="button" class="v2row bs-paper" data-act="busPaper" data-bs-type="' + esc(p.word) + '">'
+                        : '<div class="v2row bs-paper">')
         + '<span class="lead bs-' + PAPER_TONE[p.state] + '">' + draw('doc', 20) + '</span>'
         + '<div class="txt"><div class="t">' + esc(say(p.word)) + '</div>'
         + '<div class="sub">' + esc((p.number || say('bsPaperNoNum')) + ' · ' + paperWords(p)) + '</div></div>'
-        + '<div class="act"></div></div>';
+        + '<div class="act"></div>' + (v.mayLink ? '</button>' : '</div>');
+    }
+    // The papers marked removed, on request: kept on the bus, not counted anywhere (round 9, item 1).
+    if (v.removedPapers && v.removedPapers.length) {
+      out += '<button type="button" class="btn btn-quiet bs-removed" data-act="busPapersRemoved">'
+        + esc(say('bsPapersRemoved', null, v.removedPapers.length)) + '</button>';
     }
     return card('bs-c3', say('bsCardPapers'), out);
   }
@@ -1441,11 +1531,18 @@
 
   function cardHistory(v) {
     var h = v.history;
-    if (!h.rows.length) {
+    if (!h.all) {
       return card('bs-c11', say('bsCardHistory'),
                   typeof root.emptyState === 'function'
                     ? root.emptyState(say('bsHistoryNone'), { icon: 'job' }) : '');
     }
+    // The box, then the list it narrows, written in place as it is typed in (round 9, item 5).
+    var box = '<label class="field bs-histfind"><span class="sr-only">' + esc(say('bsHistorySearch')) + '</span>'
+      + '<input type="search" autocomplete="off" data-bs-histfind value="' + esc(h.query) + '" placeholder="' + esc(say('bsHistorySearch')) + '"></label>';
+    return card('bs-c11', say('bsCardHistory'), box + '<div data-bs-history>' + historyRows(h) + '</div>');
+  }
+  function historyRows(h) {
+    if (!h.rows.length) return '<p class="bs-note">' + esc(say('bsHistoryNoMatch', { q: '"' + String(h.query).replace(/^\s+|\s+$/g, '') + '"' })) + '</p>';
     var out = '', i;
     for (i = 0; i < h.rows.length; i++) {
       var c = h.rows[i];
@@ -1458,13 +1555,23 @@
       out += '<a class="v2row bs-job" href="#" data-act="busJob" data-bs-job="' + esc(c.id) + '">'
         + '<span class="lead">' + draw('job', 20) + '</span>'
         + '<div class="txt"><div class="t">' + esc((c.isService ? say('bsServiceTag') + ' · ' : '') + c.t) + '</div>'
-        + '<div class="sub">' + esc(dateName(c.at) || say('bsNotRecorded')) + '</div></div>'
+        + '<div class="sub">' + esc([dateName(c.at) || say('bsNotRecorded')].concat(c.crew && c.crew.length ? [c.crew.join(', ')] : []).join(' · ')) + '</div></div>'
         + '<div class="act">' + tag + '</div></a>';
     }
     if (h.capped) {
-      out += '<p class="bs-note">' + esc(say('bsHistoryMore', { shown: h.rows.length, total: h.total })) + '</p>';
+      out += '<p class="bs-note">' + esc(say('bsHistoryMore', { shown: h.rows.length, total: h.total })) + '</p>'
+        + '<button type="button" class="btn bs-more" data-act="busHistoryMore">'
+        + esc(say('bsMore', { n: Math.min(HISTORY_CAP, h.left) })) + '</button>';
     }
-    return card('bs-c11', say('bsCardHistory'), out);
+    return out;
+  }
+  // The history's list written again in place, the box untouched (its cursor and its words stay).
+  function repaintHistory() {
+    var Sh = root.Shell, bus = currentBus();
+    var c = root.Router && root.Router.current ? root.Router.current() : null;
+    if (!bus || !Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function') { remount(); return; }
+    var m = Sh.model(ID, c ? c.params : null);
+    if (!Sh.into('[data-bs-history]', historyRows(historyOf(live(rowsOf(m, 'jobcards')), bus.id, rowsOf(m, 'users'))))) remount();
   }
 
   function renderBus(m, id) {
@@ -1632,6 +1739,7 @@
   async function onChange(ev) {
     var t = ev && ev.target;
     if (!t || typeof t.getAttribute !== 'function') return;
+    if (t.getAttribute('name') === 'paperPhoto' && typeof t.closest === 'function' && t.closest('[data-sheet="paper"]')) return takePaperPhoto(t);
     var slot = SERVICE_INPUT[t.getAttribute('name')];
     if (!slot || !Object.prototype.hasOwnProperty.call(SERVICE_INPUT, t.getAttribute('name')) || !service) return;
     var file = t.files && t.files[0];
@@ -1808,6 +1916,12 @@
     if (act === 'busMakeJob') return openJob(el.getAttribute('data-bs-report'));
     if (act === 'busJobSave') return saveJob(el);
     if (act === 'busLinkGps') return openGps();
+    if (act === 'busHistoryMore') { historyLimit += HISTORY_CAP; return repaintHistory(); }
+    if (act === 'busPaper') return openPaper(el.getAttribute('data-bs-type'));
+    if (act === 'busPaperFirst') return openPaperFirst();
+    if (act === 'busPapersRemoved') return openRemoved();
+    if (act === 'busPaperSave') return savePaper(el);
+    if (act === 'busPaperRemove') return removePaper(el);
     if (act === 'busGpsSave') return saveGps(el);
     if (act === 'busJob') {
       if (ev.preventDefault) ev.preventDefault();
@@ -1828,6 +1942,8 @@
       return;
     }
     if (t.getAttribute('data-field') === 'odometer') showOdoRefusal(t);
+    if (typeof t.closest === 'function' && t.closest('[data-sheet="paper"]')) repaintPaper();
+    if (t.getAttribute('data-bs-histfind') !== null) { historyQuery = String(t.value || ''); historyLimit = HISTORY_CAP; repaintHistory(); }
     if (t.getAttribute('data-field') === 'externalVendor' && typeof t.closest === 'function'
         && t.closest('[data-sheet="service"]')) repaintService();
   }
@@ -1888,6 +2004,106 @@
     var draft = byId(live(s.cache.reportai || []), 'ra-' + reportId);
     sheet(say('bsSheetJob'), jobSheet(b, r, draft));
   }
+
+  /* (e) A BUS'S PAPERS (round 9, item 1; round9-change-and-refuse-ui.md section 1): add, change and remove, as the old
+   * app's sheetAddDoc, saveDoc and deleteDoc, for the owner and the supervisor. The expiry is asked, as there; the
+   * number and the photo may be empty, as there. The photo is sent before the paper is saved and the paper keeps its
+   * link: never the picture itself, which would travel to every login (every login is sent buses). */
+  var paperPhoto = null;       // {bus, word, url, state: '' | 'sending' | 'failed'}
+
+  function dayValue(ms) {
+    if (ms === null) return '';
+    var d = new Date(ms), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  }
+  function paperNeed(form) {
+    var exp = form ? String(valsOf(form).expiry || '') : '';
+    if (!exp) return 'bsPaperNeedsExpiry';
+    if (paperPhoto && paperPhoto.state === 'sending') return 'bsPaperPhotoSending';
+    return null;
+  }
+  function paperPhotoBox(word) {
+    var url = paperPhoto && paperPhoto.url;
+    var grid = typeof root.photoGrid === 'function'
+      ? root.photoGrid(url ? [{ url: url }] : [], { capture: true, max: 1, label: say('bsPaperPhoto'), name: 'paperPhoto' }) : '';
+    var failed = paperPhoto && paperPhoto.state === 'failed' ? '<p class="bs-why">' + esc(say('bsPaperPhotoFailed')) + '</p>' : '';
+    return grid + failed;
+  }
+  function paperSheet(bus, word) {
+    var cur = paperInForce(bus && bus.docs, word);
+    var exp = cur ? whenMs(cur.expiry) : null;
+    paperPhoto = { bus: bus.id, word: word, url: (cur && text(cur.photo)) || '', state: '' };
+    var need = exp === null ? 'bsPaperNeedsExpiry' : null;
+    return '<form class="bs-sheet" data-sheet="paper" data-bs-bus="' + esc(bus.id) + '" data-bs-type="' + esc(word) + '"'
+      + ' data-bs-number="' + esc(cur ? text(cur.number) || '' : '') + '" data-bs-had="' + (cur ? 'true' : '') + '">'
+      + '<label class="num"><span class="num-l">' + esc(say('bsPaperNumber')) + '</span>'
+      + '<input class="field" type="text" autocomplete="off" data-field="number" value="' + esc(cur ? text(cur.number) || '' : '') + '"></label>'
+      + '<label class="num"><span class="num-l">' + esc(say('bsPaperExpiry')) + '</span>'
+      + '<input class="field" type="date" data-field="expiry" value="' + esc(dayValue(exp)) + '"></label>'
+      + '<div data-bs-paperphoto>' + paperPhotoBox(word) + '</div>'
+      + '<p class="bs-why" data-bs-need>' + (need ? esc(say(need)) : '') + '</p>'
+      + '<button type="button" class="btn btn-primary bs-wideb"' + (need ? ' aria-disabled="true"' : '')
+      + ' data-act="busPaperSave">' + esc(say('bsSave')) + '</button>'
+      + (cur ? '<button type="button" class="btn bs-wideb" data-act="busPaperRemove">' + draw('delete', 20) + ' '
+        + esc(say('bsPaperRemove')) + '</button>' : '')
+      + '</form>';
+  }
+  function repaintPaper() {
+    var form = formOf('paper');
+    if (!form) return;
+    var box = form.querySelector('[data-bs-paperphoto]');
+    if (box) box.innerHTML = paperPhotoBox(form.getAttribute('data-bs-type'));
+    var need = paperNeed(form);
+    var why = form.querySelector('[data-bs-need]'), b = form.querySelector('[data-act="busPaperSave"]');
+    if (why) why.textContent = need ? say(need) : '';
+    if (b && b.getAttribute('data-busy') !== 'true') {
+      if (need) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+    }
+  }
+  // A paper's photo, chosen: made small as the old app makes a document (1400 px), sent at once, its link kept.
+  async function takePaperPhoto(input) {
+    var file = input.files && input.files[0];
+    if (!file || !paperPhoto) return;
+    var V2 = root.V2;
+    var data = V2 && typeof V2.shrinkPhoto === 'function' ? await V2.shrinkPhoto(file, 1400) : '';
+    if (!data || !paperPhoto) return;
+    var mine = paperPhoto;
+    mine.state = 'sending';
+    repaintPaper();
+    var url = '';
+    try { url = root.Sync && typeof root.Sync.uploadPhoto === 'function' ? await root.Sync.uploadPhoto(data) : ''; } catch (e) { url = ''; }
+    if (paperPhoto !== mine) return;           // the sheet was closed or opened again meanwhile
+    if (url && /^https?:|^\/uploads\//.test(String(url))) { mine.url = String(url); mine.state = ''; }
+    else mine.state = 'failed';
+    repaintPaper();
+  }
+  function removedSheet(bus) {
+    var list = removedOf(bus), out = '', i, users = (root.S && root.S.cache && root.S.cache.users) || [];
+    for (i = 0; i < list.length; i++) {
+      var d = list[i], who = byId(users, d.removedBy);
+      var exp = whenMs(d.expiry);
+      out += '<div class="v2row bs-paper">'
+        + '<span class="lead bs-dim">' + draw('doc', 20) + '</span>'
+        + '<div class="txt"><div class="t">' + esc(paperId(d.type) ? say(paperId(d.type)) : (text(d.type) || '')) + (text(d.number) ? ' · ' + esc(text(d.number)) : '') + '</div>'
+        + '<div class="sub">' + esc((exp === null ? say('bsPaperNoExp') : say('bsPaperExpOn', { date: dateName(exp) })) + ' · '
+          + say('bsPaperRemovedBy', { name: (who && who.name) || text(d.removedBy) || '', date: dateName(whenMs(d.removedAt)) })) + '</div></div>'
+        + '<div class="act"></div></div>';
+    }
+    return '<div class="bs-sheet" data-sheet="removedpapers">' + out + '</div>';
+  }
+  function openPaper(word) {
+    var b = currentBus();
+    if (!b || PAPERS.indexOf(word) < 0) return;
+    var had = paperInForce(b.docs, word);
+    sheet(say(had ? 'bsPaperChange' : 'bsPaperAdd', { paper: say(word) }), paperSheet(b, word));
+  }
+  function openPaperFirst() {
+    var b = currentBus(), i;
+    if (!b) return;
+    for (i = 0; i < PAPERS.length; i++) if (!paperInForce(b.docs, PAPERS[i])) return openPaper(PAPERS[i]);
+    return openPaper(PAPERS[0]);
+  }
+  function openRemoved() { var b = currentBus(); if (b) sheet(say('bsPapersRemovedHead'), removedSheet(b)); }
 
   /* ====================================================================== *
    * THE WRITES. No new field on any record, no new store: v1 runs against the
@@ -2090,6 +2306,124 @@
     await db.put('buses', row);
   }
 
+  /* A PAPER'S WRITES (round 9, item 1). The bus read again, the one paper changed, every other paper and field written
+   * back as read. A paper is found by its type and number, as the server keys it. */
+  function sameNumber(a, b) { return String(a == null ? '' : a).replace(/^\s+|\s+$/g, '').toLowerCase() === String(b == null ? '' : b).replace(/^\s+|\s+$/g, '').toLowerCase(); }
+  function paperIndex(docs, word, number, alsoRemoved) {
+    for (var i = 0; i < docs.length; i++) {
+      var d = docs[i];
+      if (d && paperId(d.type) === word && sameNumber(text(d.number) || '', number) && (alsoRemoved || !paperRemoved(d))) return i;
+    }
+    return -1;
+  }
+  function markRemoved(d, who, at) {
+    var out = {}, k;
+    for (k in d) if (Object.prototype.hasOwnProperty.call(d, k)) out[k] = d[k];
+    out.ver = paperVer(d) + 1;
+    out.removedAt = at;
+    out.removedBy = who;
+    return out;
+  }
+  function busyButton(el, on) {
+    if (!el) return;
+    if (on) { el.setAttribute('aria-disabled', 'true'); el.setAttribute('data-busy', 'true'); }
+    else { el.removeAttribute('aria-disabled'); el.removeAttribute('data-busy'); }
+  }
+  /* The list a save writes (pure: the bus's papers in, the new list out). A change of the paper the sheet opened, with
+   * its number as it was, keeps its counter; a new number marks the old copy removed and writes the new one; a number
+   * a removed copy has brings that copy back, unmarked, its counter one above; anything else is a new paper, under the
+   * old app's spelling of its type. */
+  function paperDocsSaved(list, o) {
+    var docs = (list || []).slice(), k;
+    var at = o.had ? paperIndex(docs, o.word, o.oldNumber, false) : -1;
+    if (at >= 0 && sameNumber(o.number, o.oldNumber)) {
+      var kept = {};
+      for (k in docs[at]) if (Object.prototype.hasOwnProperty.call(docs[at], k)) kept[k] = docs[at][k];
+      kept.number = o.number; kept.expiry = o.expiry; kept.photo = o.photo;
+      docs[at] = kept;
+      return docs;
+    }
+    if (at >= 0) docs[at] = markRemoved(docs[at], o.who, o.now);
+    var back = paperIndex(docs, o.word, o.number, true);
+    if (back >= 0) {
+      var again = {};
+      for (k in docs[back]) {
+        if (Object.prototype.hasOwnProperty.call(docs[back], k) && k !== 'removedAt' && k !== 'removedBy') again[k] = docs[back][k];
+      }
+      again.number = o.number; again.expiry = o.expiry; again.photo = o.photo;
+      if (paperRemoved(docs[back])) again.ver = paperVer(docs[back]) + 1;
+      docs[back] = again;
+      return docs;
+    }
+    docs.push({ type: storedType(o.word), number: o.number, expiry: o.expiry, photo: o.photo });
+    return docs;
+  }
+  // The list a removal writes: the paper marked, kept (pure). null when the paper is not there to remove.
+  function paperDocsRemoved(list, o) {
+    var docs = (list || []).slice(), at = paperIndex(docs, o.word, o.number, false);
+    if (at < 0) return null;
+    docs[at] = markRemoved(docs[at], o.who, o.now);
+    return docs;
+  }
+  async function savePaper(el) {
+    var form = formOf('paper');
+    if (!form || !el || el.getAttribute('data-busy') === 'true' || paperNeed(form)) return;
+    var db = root.DB, me = root.S && root.S.user;
+    if (!db || typeof db.get !== 'function' || !me || !can(me.role, 'addBus')) return;
+    var vals = valsOf(form), word = form.getAttribute('data-bs-type');
+    var oldNumber = form.getAttribute('data-bs-number') || '', had = form.getAttribute('data-bs-had') === 'true';
+    var number = String(vals.number == null ? '' : vals.number).replace(/^\s+|\s+$/g, '');
+    var expiry = new Date(String(vals.expiry) + 'T00:00:00').getTime();      // local midnight, as the old app keeps it
+    if (!isFinite(expiry)) return;
+    busyButton(el, true);
+    try {
+      var row = await db.get('buses', form.getAttribute('data-bs-bus'));
+      if (!row) throw new Error('no bus');
+      var now = Date.now();
+      var docs = paperDocsSaved(row.docs, { word: word, oldNumber: oldNumber, had: had, number: number, expiry: expiry,
+                                             photo: (paperPhoto && paperPhoto.url) || '', who: String(me.id), now: now });
+      row.docs = docs;
+      row.updatedAt = now;
+      await db.put('buses', row);
+    } catch (e) {
+      busyButton(el, false);
+      if (root.V2 && root.V2.toast) root.V2.toast(say('bsSaveFailed'), { kind: 'warn' });
+      return;
+    }
+    paperPhoto = null;
+    if (root.V2 && root.V2.closeSheet) root.V2.closeSheet();
+    if (root.V2 && root.V2.toast) root.V2.toast(say('bsPaperSaved'), { kind: 'ok' });
+    refresh();
+  }
+  async function removePaper(el) {
+    var form = formOf('paper');
+    if (!form || !el || el.getAttribute('data-busy') === 'true') return;
+    var db = root.DB, me = root.S && root.S.user, V2 = root.V2;
+    if (!db || typeof db.get !== 'function' || !me || !can(me.role, 'addBus') || !V2 || typeof V2.confirmDialog !== 'function') return;
+    var word = form.getAttribute('data-bs-type'), number = form.getAttribute('data-bs-number') || '';
+    var yes = await V2.confirmDialog(say('bsPaperRemoveAsk', { paper: say(word), number: number }),
+                                     { yes: say('bsPaperRemove'), no: say('bsPaperKeep'), danger: true });
+    if (!yes) return;
+    busyButton(el, true);
+    try {
+      var row = await db.get('buses', form.getAttribute('data-bs-bus'));
+      if (!row) throw new Error('no bus');
+      var docs = paperDocsRemoved(row.docs, { word: word, number: number, who: String(me.id), now: Date.now() });
+      if (!docs) throw new Error('no paper');
+      row.docs = docs;
+      row.updatedAt = Date.now();
+      await db.put('buses', row);
+    } catch (e) {
+      busyButton(el, false);
+      if (V2.toast) V2.toast(say('bsSaveFailed'), { kind: 'warn' });
+      return;
+    }
+    paperPhoto = null;
+    if (V2.closeSheet) V2.closeSheet();
+    if (V2.toast) V2.toast(say('bsPaperGone'), { kind: 'ok' });
+    refresh();
+  }
+
   function jobFromReport(busId, reportId, fields, draft, who) {
     var f = fields || {};
     var now = Date.now();
@@ -2239,6 +2573,9 @@
     render: render, model: registerModel, busModel: busModel, mount: mount, unmount: unmount,
     search: setSearch, sort: setSort,
     papersOf: papersOf, serviceOf: serviceOf, crewOf: crewOf,
+    // Round 9, item 1: the paper in force, the two lists a paper's writes make, and its two sheets.
+    paperInForce: paperInForce, paperDocsSaved: paperDocsSaved, paperDocsRemoved: paperDocsRemoved,
+    paperSheet: paperSheet, removedSheet: removedSheet,
     addSheet: addSheet, serviceSheet: serviceSheet, jobSheet: jobSheet, sortSheet: sortSheet,
     createBus: createBus, serviceCard: serviceCard, jobFromReport: jobFromReport,
     // Test seam only, the shape of Router._reset: a node suite cannot reload a

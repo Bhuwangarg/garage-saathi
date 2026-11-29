@@ -1986,7 +1986,9 @@ const MUTANTS = [
   ['buses.js', 'the service card\'s photos are not marked as this phone\'s', "    eachPhoto(function (list, u) { if (S2 && typeof S2.markTaken === 'function') S2.markTaken(card, list, u); });\n", '', /^S1/],
   // Round 6, item 3: the labour hours at close.
   ['jobcard.js', 'the close does not write the hours it asked for', '    if (isFinite(hrs) && hrs >= HOURS_MIN) c.labourHours = hrs;\n', '', /^H3/],
-  ['jobcard.js', 'the stepper goes below half an hour', '    n = Math.max(HOURS_MIN, Math.round((n + d) * 2) / 2);', '    n = Math.round((n + d) * 2) / 2;', /^H2/],
+  // CHANGED ON PURPOSE, round 9 (item 4): the minus stops at the card's own hours, or half an hour for a card with none
+  // (the server keeps the larger of two hours), so the line this broke reads `floor` now; H2 still holds half an hour.
+  ['jobcard.js', 'the stepper goes below half an hour', '    n = Math.max(floor, Math.round((n + d) * 2) / 2);', '    n = Math.round((n + d) * 2) / 2;', /^H2/],
   ['jobcard.js', 'an outside card is asked for the hours', '    if (cur && !isOut(cur) && !isClosed(cur) && mayClose(me.role) && gateReady(cur, await storedPasses())) {',
     '    if (cur && !isClosed(cur) && mayClose(me.role) && gateReady(cur, await storedPasses())) {', /^H4/],
   ['jobcard.js', 'the hours are asked before the photos are there', '    if (cur && !isOut(cur) && !isClosed(cur) && mayClose(me.role) && gateReady(cur, await storedPasses())) {',
