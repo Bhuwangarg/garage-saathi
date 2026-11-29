@@ -1167,7 +1167,7 @@ test('Away is the bus being elsewhere, not a vendor name: each tab holds the rig
   assert(!/j-away/.test(open), 'a bus away in another town is still counted as standing in the yard');
 });
 
-test('Mechanic workload is three numbers, never one score, and at desk it is a table', () => {
+test('Mechanic workload is its numbers side by side, never one score, and at desk it is a table', () => {
   const l = asRole('u-sup', { cards: [card({ outAt: NOW, enterAt: NOW - 2 * 86400000 }), theirs()] });
   l.win.Jobs.filter('workload');
   const yard = l.win.Jobs.render(model(l, { route: 'jobs', params: null }));
@@ -1177,8 +1177,13 @@ test('Mechanic workload is three numbers, never one score, and at desk it is a t
   const desk = l.win.Jobs.render(model(l, { route: 'jobs', params: null, density: 'desk' }));
   assert(/<table class="table jb-work">/.test(desk), 'at desk the workload is not a table');
   const figs = (desk.match(/class="fig"/g) || []).length;
-  assert(figs >= 6 && figs % 3 === 0,
-    'the table does not right-align exactly three numbers per mechanic plus its three heads: ' + figs);
+  /* Four numbers per mechanic now, each its own column, never blended into one score: open, away for repair, rework,
+   * days (round 8's branch, the audit's early look at 02c4504: his cards away for repair were counted in "open" and
+   * were not in the list it opens, so they are a column of their own). Checked as four per row plus four heads: with
+   * two mechanics four columns make 12, which the old "% 3" also passed. */
+  const rowsN = (desk.match(/<tr class="jb-work-r"/g) || []).length;
+  assert(rowsN >= 2 && figs === 4 * (rowsN + 1),
+    'the table does not right-align exactly four numbers per mechanic plus its four heads: ' + figs + ' for ' + rowsN + ' rows');
   l.win.Jobs.filter('open');
 });
 

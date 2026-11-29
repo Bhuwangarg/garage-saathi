@@ -460,7 +460,10 @@ check('7. item 4, as the supervisor: each mechanic\'s row opens exactly his open
   for (const m of ['u-m1', 'u-m2']) {
     // Out of a mechanic's own list, the way the screen offers: "Show every job" (its tabs come back).
     if (await t.eval(present('[data-act="jobListAll"]'))) await t.pressFor('[data-act="jobListAll"]', present('[data-filter="workload"]'), 'Show every job');
-    const want = cards.filter((j) => !closed(j) && crewOf(j).indexOf(m) >= 0).map((j) => j.id).sort();
+    /* His row opens the cards standing in the yard: not closed, and not away for repair (round 8's branch, the audit's
+     * early look at 02c4504). This wanted his cards away too, which his list never draws (the Open list's own rule),
+     * so on records where a mechanic has one away it would have failed the screen for being right. */
+    const want = cards.filter((j) => !closed(j) && !j.outside && crewOf(j).indexOf(m) >= 0).map((j) => j.id).sort();
     const hasClosed = cards.some((j) => closed(j) && crewOf(j).indexOf(m) >= 0);
     assert(want.length && hasClosed, 'the records do not give ' + m + ' an open card and a closed one, so this proves nothing');
     await t.pressFor('[data-filter="workload"]', present('[data-act="jobsMechanic"][data-who="' + m + '"]'), 'the mechanics\' page with ' + m);
