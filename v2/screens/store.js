@@ -155,7 +155,12 @@
     stChangeCard: { en: 'Choose a different card', hi: '' },
     stStepPart: { en: 'Choose the part', hi: '' },
     stStepQty: { en: 'How many?', hi: '' },
-    stReused: { en: 'Reused part', hi: '' },
+    // Round 8, item 3 (round8-old-app-features-ui.md section 3): the old app's tick, worth and hint (isReused,
+    // isReusedCost, isReusedHint, app.js and i18n-hi.js), for every part.
+    stReused: { en: 'Reused / second-hand part', hi: 'पुराना / सेकंड-हैंड पुर्जा' },  // CHANGED round 8, the old app's
+    stReusedWorth: { en: 'What it is worth', hi: 'इसकी असली कीमत' },  // NEW, the old app's
+    stReusedHint: { en: 'Charge what the used part is actually worth, not the price of a new one — otherwise every cost-per-km figure for this bus is wrong, and it flatters whoever fitted it. Zero is a fine answer for something off the scrap shelf.',
+                    hi: 'पुराने पुर्जे की जो असली कीमत है वही लिखिए, नए के दाम नहीं — वरना इस बस का प्रति किमी खर्च गलत निकलेगा, और लगाने वाले का हिसाब अच्छा दिखेगा। रद्दी से उठाए पुर्जे के लिए शून्य लिखना भी ठीक है।' },  // NEW, the old app's
     stInStock: { en: 'in stock', hi: '' },
     stIssueConfirm: { en: 'Issue {qty} {unit} {name} to {bus}, card {card}. The book goes from {from} to {to}.', hi: '' },
     stIssueNeedCard: { en: 'Choose a card first.', hi: '' },
@@ -1374,9 +1379,12 @@
     return out;
   }
 
+  /* The tick is for EVERY part (round 8, item 3), as the old app's (sheetIssue): it was drawn only for a part the
+   * catalogue flags `reusable`, which the old Excel import set on six passenger amenities, so it never appeared on a
+   * mechanical part. Ticked, the worth box opens (0 to begin with), and the price is what was typed. */
   function qtyStep(parts) {
     var p = issue && issue.partId ? byId(arr(parts), issue.partId) : null;
-    var reusable = !!(p && p.reusable);
+    var reused = !!(issue && issue.reused);
     // Blank, never a pre-filled 1, and no stepper: every number on this screen
     // is a reading or a count.
     return '<div class="st-step"><p class="st-step-h">' + esc(say('stStepQty')) + '</p>'
@@ -1384,10 +1392,15 @@
       + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
       + ' enterkeyhint="done" data-kind="whole" data-field="stIssueQty"'
       + ' value="' + esc(issue && issue.qty != null ? issue.qty : '') + '"></label>'
-      + (reusable
-        ? '<label class="num"><input type="checkbox" data-field="stIssueReused"'
-          + (issue && issue.reused ? ' checked' : '') + '> '
+      + (p
+        ? '<label class="num"><input type="checkbox" data-field="stIssueReused"' + (reused ? ' checked' : '') + '> '
           + esc(say('stReused')) + '</label>'
+          + '<div class="st-worth" data-st-worth' + (reused ? '' : ' hidden') + '>'
+          + '<label class="num"><span class="num-l">\u20b9 ' + esc(say('stReusedWorth')) + '</span>'
+          + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
+          + ' enterkeyhint="done" data-kind="whole" data-field="stIssueWorth"'
+          + ' value="' + esc(issue && issue.worth != null ? issue.worth : '0') + '"></label>'
+          + '<p class="st-dim">' + esc(say('stReusedHint')) + '</p></div>'
         : '') + '</div>';
   }
 
@@ -1829,7 +1842,9 @@
     catch (e) { return String(ms); }
   }
 
-  function histRow(e, HIST, passes, money, stillOut) {
+  /* `mayPass` (round 8, item 9): a line about a gate pass opens that pass's paper (Passes.openPass) for whoever holds
+   * `gatePass`; for anybody else it stays the plain line it was. */
+  function histRow(e, HIST, passes, money, stillOut, mayPass) {
     e = e || {};
     var outside = e.type === 'send-out' || e.type === 'return';
     var pass = outside && e.passId ? byId(passes, e.passId) : null;
@@ -1853,10 +1868,12 @@
     } else if (money && !pass && isNum(Number(e.cost)) && Number(e.cost) > 0) {
       act = fig(Number(e.cost), { format: rupees });
     }
-    return '<div class="v2row' + (wrap ? ' v2row-why' : '') + '"><span class="lead">' + draw('clock', 20) + '</span>'
+    var press = !!(mayPass && pass);
+    return (press ? '<button type="button" class="v2row' + (wrap ? ' v2row-why' : '') + '" data-act="stPass" data-pass="' + esc(pass.id) + '">'
+                  : '<div class="v2row' + (wrap ? ' v2row-why' : '') + '">') + '<span class="lead">' + draw('clock', 20) + '</span>'
       + '<div class="txt"><div class="t">' + esc(title) + '</div>'
       + '<div class="sub">' + esc(sub) + '</div></div>'
-      + '<div class="act">' + act + '</div></div>';
+      + '<div class="act">' + act + '</div>' + (press ? '</button>' : '</div>');
   }
 
   function pieceSheet(m, id) {
@@ -1898,7 +1915,7 @@
     for (i = 0; i < h.length; i++) if (h[i] && h[i].type === 'send-out') lastOut = i;
     if (h.length) out += '<p class="st-step-h">' + esc(say('stPieceLife')) + '</p>';
     for (i = h.length - 1; i >= 0; i--) {
-      out += histRow(h[i], HIST, passes, money, c.state === 'sent-out' && i === lastOut);
+      out += histRow(h[i], HIST, passes, money, c.state === 'sent-out' && i === lastOut, can(m.role, 'gatePass'));
     }
     return out + '</div>';
   }
@@ -2005,6 +2022,10 @@
 
   function act(what, el) {
     if (what === 'stIssue') return openIssue(null);
+    if (what === 'stPass') {
+      if (root.Passes && typeof root.Passes.openPass === 'function') root.Passes.openPass(el.getAttribute('data-pass'), { onSaved: redraw });
+      return null;
+    }
     if (what === 'stListAll') { fromCount = null; catFilter = 'all'; first = 0; return redraw(); }
     if (what === 'stIssuePart') return openIssue({ partId: el.getAttribute('data-part') });
     if (what === 'stReceive') return openReceive();
@@ -2017,8 +2038,9 @@
     }
     if (what === 'stPickCard') { if (issue) { issue.cardId = el.getAttribute('data-card'); } return repaintIssue(); }
     if (what === 'stClearCard') { if (issue) { issue.cardId = null; issue.fromRoute = false; } return repaintIssue(); }
-    if (what === 'stPickPart') { if (issue) { issue.partId = el.getAttribute('data-part'); } return repaintIssue(); }
-    if (what === 'stClearPart') { if (issue) { issue.partId = null; } return repaintIssue(); }
+    // Another part, or none: the reused tick and its worth go with the part they were about (round 8, item 3).
+    if (what === 'stPickPart') { if (issue) { issue.partId = el.getAttribute('data-part'); issue.reused = false; issue.worth = null; } return repaintIssue(); }
+    if (what === 'stClearPart') { if (issue) { issue.partId = null; issue.reused = false; issue.worth = null; } return repaintIssue(); }
     if (what === 'stIssueSave') return saveIssue(el);
     if (what === 'stFulfil') return openFulfil(el.getAttribute('data-req'));
     if (what === 'stStartCount') return openSheetFor(countSheet(state()), say('stStartCount'));
@@ -2076,7 +2098,16 @@
     }
     if (f === 'stIssueReused') {
       if (!issue || issue.reused === !!t.checked) return;
-      issue.reused = !!t.checked; return repaintIssueFoot();
+      issue.reused = !!t.checked;
+      if (!issue.reused) issue.worth = null;
+      // The worth box opens and shuts in place: the step is not drawn again under the person's press.
+      var wb = doc() && doc().querySelector ? doc().querySelector('[data-sheet="issue"] [data-st-worth]') : null;
+      if (wb) wb.hidden = !issue.reused;
+      return repaintIssueFoot();
+    }
+    if (f === 'stIssueWorth') {
+      if (!issue || issue.worth === String(t.value || '')) return;
+      issue.worth = String(t.value || ''); return repaintIssueFoot();
     }
     if (f === 'stCountMode' && session) { session.mode = t.value === 'full' ? 'full' : 'blind'; return; }
     if (!receive) return;
@@ -2112,6 +2143,7 @@
     }
     if (dt.name === ISSUE_PICK) {
       if (!issue) return;
+      if (String(issue.partId || '') !== String(dt.id || '')) { issue.reused = false; issue.worth = null; }
       issue.partId = dt.id || null;
       repaintIssue();
       var d = doc(), q = d && d.querySelector ? d.querySelector('[data-sheet="issue"] [data-field="stIssueQty"]') : null;
@@ -2301,8 +2333,9 @@
    * negative book is a visible problem; an unrecorded issue is an invisible
    * one.
    */
-  function issueWrites(part, card, qty, reused, who, now) {
-    var unit = reused ? 0 : (Number(part.unitCost) || 0);
+  /* A reused part's price is what it is worth, typed (round 8, item 3; the old app's issuePart): it was forced to 0. */
+  function issueWrites(part, card, qty, reused, who, now, worth) {
+    var unit = reused ? Math.max(0, Number(worth) || 0) : (Number(part.unitCost) || 0);
     var cost = qty * unit;
     var ledger = {
       id: 'l-' + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
@@ -2359,7 +2392,7 @@
     var part = byId(parts, issue.partId), card = byId(cards, issue.cardId);
     issue.working = true;
     if (el && 'textContent' in el) el.textContent = say('stIssuing');
-    var w = issueWrites(part, card, ready.qty, issue.reused, m.user, Date.now());
+    var w = issueWrites(part, card, ready.qty, issue.reused, m.user, Date.now(), issue.worth);
     try {
       await root.DB.put('ledger', w.ledger);
       await root.DB.put('parts', w.part);

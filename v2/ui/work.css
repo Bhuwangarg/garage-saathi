@@ -456,6 +456,91 @@
   }
 }
 
+/* ---------- round 8, item 9: the gate pass paper ---------- *
+ * The owner's layout of 12 Sep, as the old app's .gp-sheet drew it (styles.css): black on white in every theme, on
+ * purpose -- it is paper -- the heading centred over a rule, the number on the right, labels bold, values on a dotted
+ * line to write on, and a ruled line to sign. One column on a narrow phone. */
+[data-v2] .gp-paper {
+  display: block;
+  max-width: 40rem;
+  margin: 0 0 var(--s4);
+  padding: var(--s4);
+  border: 1px solid var(--paper-ink);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--paper-ink);
+  font-size: var(--t5);
+  line-height: 1.4;
+}
+[data-v2] .gp-head {
+  text-align: center;
+  padding: 0 0 var(--s2);
+  border-bottom: 2px solid var(--paper-ink);
+}
+[data-v2] .gp-title { font-size: var(--t3); font-weight: 800; }
+[data-v2] .gp-biz { font-size: var(--t5); }
+[data-v2] .gp-no { margin: var(--s2) 0; text-align: right; font-family: monospace; }
+[data-v2] .gp-two { display: flex; gap: var(--s4); }
+[data-v2] .gp-two .gp-row { flex: 1 1 0; min-width: 0; }
+[data-v2] .gp-row { display: flex; gap: var(--s2); align-items: baseline; margin: var(--s2) 0; }
+[data-v2] .gp-lbl { flex: 0 0 9.5rem; font-weight: 700; }
+[data-v2] .gp-val {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 1.4em;
+  border-bottom: 1px dotted var(--paper-ink);
+  overflow-wrap: anywhere;
+}
+[data-v2] .gp-sig { width: 12rem; margin: var(--s6) 0 0 auto; text-align: center; }
+[data-v2] .gp-sigline { height: 2.5rem; border-bottom: 1px solid var(--paper-ink); }
+[data-v2] .gp-sigcap { margin: var(--s1) 0 0; font-size: var(--t6); }
+@media (max-width: 32.5em) {
+  [data-v2] .gp-two { display: block; }
+  [data-v2] .gp-lbl { flex-basis: 7.5rem; }
+}
+
+/* ONLY THE PAPER PRINTS (round 8, item 9). passes.js marks the root (`data-print="gp"`) for a gate pass's print, so a
+ * print of anything else -- Money's -- is not touched. With the mark: no sheet title, no state, no buttons, no note,
+ * and no panel or dialog height that would cut a long paper off (the sheet's own max-height is 90%, and a modal dialog
+ * is fixed and capped by the browser). */
+@media print {
+  [data-v2][data-print="gp"] .ov-head,
+  [data-v2][data-print="gp"] .gp-screen,
+  [data-v2][data-print="gp"] .ov-toasts,
+  [data-v2][data-print="gp"] .ov-close {
+    display: none;
+  }
+  /* The open sheet is a full-height flex box that sets its panel at the bottom (a bottom sheet): on paper that put
+   * the pass in the lower half of the page with the upper half blank. A plain block of its own height, at the top. */
+  [data-v2][data-print="gp"] [data-v2].ov-sheet,
+  [data-v2][data-print="gp"] .ov-sheet {
+    display: block;
+    height: auto;
+    position: static;
+    inset: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    background: none;
+  }
+  [data-v2][data-print="gp"] [data-v2].ov-sheet .ov-panel,
+  [data-v2][data-print="gp"] .ov-panel {
+    position: static;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    transform: none;
+    border: 0;
+    box-shadow: none;
+    background: none;
+  }
+  [data-v2][data-print="gp"] .ov-body { overflow: visible; padding: 0; }
+  [data-v2][data-print="gp"] .gp-paper { max-width: none; margin: 0; border: 0; }
+}
+
 /* ---------- round 5: the Jobs search and the rest of a long list (order item 1) ---------- */
 [data-v2] .jb-find {
   display: block;

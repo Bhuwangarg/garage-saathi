@@ -65,7 +65,8 @@
    * the first non-data closest() against the first data-act one. */
   var FIELDS = 'input, select, textarea, label, .num';
 
-  var STORES = ['buses', 'fuel', 'def', 'components', 'users', 'gatepasses'];
+  // `meta` since round 8 (item 9): the garage's record names the garage on the gate pass paper.
+  var STORES = ['buses', 'fuel', 'def', 'components', 'users', 'gatepasses', 'meta'];
 
   /* The display caps. Sized against a PLACEHOLDER set on a developer's Mac; the
    * office PC (Windows 7, Chrome 109, Core 2 Duo) has not been measured and
@@ -111,8 +112,8 @@
     ftNoFills: { en: 'No fills yet', hi: '' },
     ftLogDiesel: { en: 'Log diesel', hi: '' },
     ftLogDef: { en: 'Log AdBlue', hi: '' },
-    ftFitTyre: { en: 'Fit tyre', hi: '' },
-    ftFitBattery: { en: 'Fit battery', hi: '' },
+    ftFitTyre: { en: 'Fit tyres to a bus', hi: 'बस पर टायर लगाएँ' },  // CHANGED round 8 (item 6): the old app's tyFit
+    ftFitBattery: { en: 'Fit batteries to a bus', hi: 'बस पर बैटरी लगाएँ' },  // CHANGED round 8 (item 6): the old app's btFit
     ftTabFills: { en: 'Fills', hi: '' },
     ftTabMileage: { en: 'Mileage', hi: '' },
     ftTabPieces: { en: 'Pieces', hi: '' },
@@ -175,6 +176,13 @@
     ftLitresHint: { en: 'As printed on the pump slip', hi: '' },
     ftRupees: { en: 'Rupees', hi: '' },
     ftOdoNow: { en: 'Odometer now', hi: '' },
+    // Round 8, item 2 (round8-old-app-features-ui.md section 2): the old app's tick and its sentence (odoBroken and
+    // fuOdoOff, app.js and i18n-hi.js), and the line for a login that logs fuel but may not write a bus.
+    ftOdoNotWorking: { en: 'Odometer not working on this bus', hi: 'इस बस का ओडोमीटर काम नहीं कर रहा' },  // NEW, the old app's
+    ftOdoMarkedOff: { en: 'Odometer marked not working — no run or km/l for this fill.',
+                      hi: 'ओडोमीटर खराब बताया है — इस फ़िल की दूरी या km/l नहीं बनेगी।' },  // NEW, the old app's
+    ftOdoAskSup: { en: "If this bus's odometer is not working, ask the supervisor to mark it.",
+                   hi: 'अगर इस बस का ओडोमीटर काम नहीं कर रहा, तो सुपरवाइज़र से निशान लगवाइए।' },  // NEW (draft)
     ftLastReading: { en: 'Last reading {km} km, {date}', hi: '' },
     // Round 6, item 6: the fuel form says what the old one said (fuelOdoPanel, app.js:8238-8262), in the old app's
     // own words and Hindi (app.js:75-78, i18n-hi.js:67-70).
@@ -189,8 +197,16 @@
     ftLastReadingNoDate: { en: 'Last reading {km} km', hi: '' },
     ftFillKind: { en: 'Full tank or part fill', hi: '' },
     ftChoose: { en: 'Choose', hi: '' },
-    ftPump: { en: 'Pump', hi: '' },
-    ftPlace: { en: 'Place', hi: '' },
+    // Round 8, item 5 (round8-old-app-features-ui.md section 5): the old app's pump and place, word for word
+    // (fuPump, fuWhere, fuHere and the rest, app.js and i18n-hi.js).
+    ftPump: { en: 'Pump / filling station', hi: 'पंप / फ़िलिंग स्टेशन' },  // CHANGED round 8 (was "Pump")
+    ftPlace: { en: 'Where (optional)', hi: 'कहाँ (ज़रूरी नहीं)' },  // CHANGED round 8 (was "Place")
+    ftPumpPh: { en: 'e.g. Jio-bp, Ajmer Road', hi: 'जैसे जियो-बीपी, अजमेर रोड' },  // NEW, the old app's
+    ftPlacePh: { en: 'paste a Google Maps link, or 26.9124, 75.7873', hi: 'गूगल मैप्स लिंक चिपकाइए, या 26.9124, 75.7873' },  // NEW, the old app's
+    ftHere: { en: 'Use my location', hi: 'मेरी लोकेशन लीजिए' },  // NEW, the old app's
+    ftLocGetting: { en: 'Getting location…', hi: 'लोकेशन ली जा रही है…' },  // NEW (the old app's English; Hindi draft)
+    ftLocGot: { en: 'Location captured', hi: 'लोकेशन ले ली' },  // NEW, the old app's
+    ftLocFail: { en: 'Could not get the location — check GPS permission', hi: 'लोकेशन नहीं मिली — GPS की अनुमति देखिए' },  // NEW, the old app's
     ftSave: { en: 'Save', hi: '' },
     ftSaving: { en: 'Saving...', hi: '' },
     ftNeedBus: { en: 'Choose the bus', hi: '' },
@@ -228,7 +244,72 @@
      * drawn into a record. */
     ftRecTyre: { en: 'Tyre', hi: 'टायर' },
     ftRecBattery: { en: 'Battery', hi: 'बैटरी' },
-    ftRecFitted: { en: 'Fitted', hi: 'लगाया' }
+    ftRecFitted: { en: 'Fitted', hi: 'लगाया' },
+
+    /* ---- ROUND 8, items 6 and 7 (round8-old-app-features-ui.md sections 6 and 7): the old app's sheet for several
+     * tyres or batteries at once with the one coming off (sheetFitPieces), every kind of piece (sheetAddComponent) and
+     * scrap (scrapComp), in its words (app.js tyFit and the rest, i18n-hi.js) where it had them. ---- */
+    ftRowTyre: { en: 'Tyre {n}', hi: 'टायर {n}' },  // NEW, the old app's tyRow and the number
+    ftRowBattery: { en: 'Battery {n}', hi: 'बैटरी {n}' },  // NEW, the old app's btRow
+    ftNewTyreNo: { en: 'New tyre number', hi: 'नए टायर का नंबर' },  // NEW, the old app's tyNew
+    ftNewBatteryNo: { en: 'New battery number', hi: 'नई बैटरी का नंबर' },  // NEW, the old app's btNew
+    ftOldTyre: { en: 'Old tyre coming off', hi: 'जो पुराना टायर उतरा' },  // NEW, the old app's tyOld
+    ftOldBattery: { en: 'Old battery coming off', hi: 'जो पुरानी बैटरी उतरी' },  // NEW, the old app's btOld
+    ftOldNone: { en: '— none / first fitting —', hi: '— कोई नहीं / पहली बार —' },  // NEW, the old app's tyOldNone
+    ftOldOther: { en: 'Not tracked — type the number', hi: 'दर्ज नहीं है — नंबर लिखिए' },  // NEW, the old app's tyOldOther
+    ftOldTyreNo: { en: 'Old tyre number', hi: 'पुराने टायर का नंबर' },  // NEW, the old app's tyOldTyped
+    ftOldBatteryNo: { en: 'Old battery number', hi: 'पुरानी बैटरी का नंबर' },  // NEW, the old app's btOldTyped
+    ftAddTyreRow: { en: '+ Add another tyre', hi: '+ एक और टायर' },  // NEW, the old app's tyAddRow
+    ftAddBatteryRow: { en: '+ Add another battery', hi: '+ एक और बैटरी' },  // NEW, the old app's btAddRow
+    ftDropRow: { en: 'Remove', hi: 'हटाएँ' },  // NEW, the old app's tyRemoveRow (ftActRemove takes a piece off a bus)
+    ftNeedOneTyre: { en: 'Fill in at least one tyre number', hi: 'कम से कम एक टायर नंबर भरिए' },  // NEW, the old app's tyNeedOne
+    ftNeedOneBattery: { en: 'Fill in at least one battery number', hi: 'कम से कम एक बैटरी नंबर भरिए' },  // NEW, the old app's btNeedOne
+    ftRowNeedPosition: { en: '{row}: say which position', hi: '{row}: जगह बताइए' },  // NEW (draft Hindi)
+    ftOldTwice: { en: 'The same old piece is chosen in two rows', hi: 'एक ही पुराना पुर्जा दो लाइनों में चुना है' },  // NEW (draft Hindi)
+    ftNewTwice: { en: 'Two rows have the same new number', hi: 'दो लाइनों में एक ही नया नंबर है' },  // NEW (draft Hindi)
+    ftFittedTyres: { en: { one: '1 tyre fitted', other: '{n} tyres fitted' }, hi: '{n} टायर लगे' },  // NEW, the old app's tyFitted, counted
+    ftFittedBatteries: { en: { one: '1 battery fitted', other: '{n} batteries fitted' }, hi: '{n} बैटरी लगीं' },  // NEW, btFitted
+    ftStoredTyres: { en: { one: '1 old tyre moved to the store', other: '{n} old tyres moved to the store' }, hi: '{n} पुराने टायर स्टोर में गए' },  // NEW, tyOldStored
+    ftStoredBatteries: { en: { one: '1 old battery moved to the store', other: '{n} old batteries moved to the store' }, hi: '{n} पुरानी बैटरी स्टोर में गईं' },  // NEW, btOldStored
+    ftAddPiece: { en: 'Add a piece', hi: 'पुर्जा जोड़ें' },  // NEW (the old app's "Add component")
+    ftKind: { en: 'What kind of piece', hi: 'किस तरह का पुर्जा' },  // NEW (draft Hindi)
+    ftNeedPieceKind: { en: 'Choose the kind of piece', hi: 'पुर्जे की तरह चुनिए' },  // NEW (draft Hindi)
+    ftKindTyre: { en: 'Tyre', hi: 'टायर' },  // NEW, the old app's COMP_KINDS names
+    ftKindBattery: { en: 'Battery', hi: 'बैटरी' },
+    ftKindAlternator: { en: 'Alternator', hi: 'अल्टरनेटर' },
+    ftKindStarter: { en: 'Starter', hi: 'सेल्फ़ स्टार्टर' },  // (draft Hindi)
+    ftKindInjector: { en: 'Injector', hi: 'इंजेक्टर' },
+    ftKindOther: { en: 'Other piece', hi: 'दूसरा पुर्जा' },  // the old app's "Component"
+    ftWhereNow: { en: 'Where it goes now', hi: 'अभी कहाँ जाएगा' },  // NEW (draft Hindi)
+    ftKeepStore: { en: 'Keep it in the store', hi: 'स्टोर में रखें' },  // NEW, the old app's "— keep in store —"
+    ftFitNow: { en: 'Fit it to a bus now', hi: 'अभी बस पर लगाएँ' },  // NEW, the old app's "Fit to bus now?"
+    ftSerialTwiceAny: { en: 'A piece of this kind with this number is already on the register.', hi: 'इस तरह का इस नंबर वाला पुर्जा पहले से रजिस्टर में है।' },  // NEW (draft Hindi)
+    ftPieceAdded: { en: 'Added', hi: 'जोड़ा गया' },  // NEW, the old app's "Component added"
+    ftStInStore: { en: 'In the store', hi: 'स्टोर में' },  // NEW: a piece never fitted, not "Removed"
+    ftEvAdded: { en: 'Added to the store {date}', hi: 'स्टोर में जोड़ा {date}' },  // NEW
+    ftActScrap: { en: 'Scrap', hi: 'स्क्रैप' },  // NEW, the old app's
+    ftScrapAsk: { en: 'Scrap this piece? It will be marked end-of-life.', hi: 'यह पुर्जा स्क्रैप करें? इसे बेकार मान लिया जाएगा।' },  // NEW, the old app's English (draft Hindi)
+    ftScrapOffBus: { en: 'It comes off {reg}.', hi: 'यह {reg} से उतर जाएगा।' },  // NEW (draft Hindi)
+    ftScrapDone: { en: 'Scrapped', hi: 'स्क्रैप' },  // NEW, the old app's; Hindi the glossary's "Scrapped"
+    // Round 8, item 9 (round8-old-app-features-ui.md section 9): every pass in one list, and a unit's pass opened again.
+    ftTabPasses: { en: 'Gate passes', hi: 'गेट पास' },  // NEW, the glossary's गेट पास
+    ftSeePass: { en: 'See the gate pass', hi: '' },  // NEW, pending
+    ftPassesCap: { en: 'Showing {shown} of {total} gate passes.', hi: '' },  // NEW, pending
+    ftErrPasses: { en: 'Could not read the gate passes', hi: '' },  // NEW, pending
+    // RECORD VALUES of round 8, written as the old app writes them (read as `.en`, like ftRecFitted above).
+    ftRecAlternator: { en: 'Alternator', hi: 'अल्टरनेटर' },
+    ftRecStarter: { en: 'Starter', hi: 'सेल्फ़ स्टार्टर' },
+    ftRecInjector: { en: 'Injector', hi: 'इंजेक्टर' },
+    ftRecOther: { en: 'Component', hi: 'पुर्जा' },
+    ftRecFittedFor: { en: 'Fitted, replacing {old}', hi: 'लगाया, {old} की जगह' },
+    ftRecReplacedBy: { en: 'Replaced by {new}', hi: '{new} से बदला' },
+    ftRecAddedFitted: { en: 'Added & fitted', hi: 'जोड़ा और लगाया' },
+    ftRecAddedStore: { en: 'Added to store', hi: 'स्टोर में जोड़ा' },
+    ftRecScrapped: { en: 'Scrapped', hi: 'स्क्रैप किया' },
+    // The old app's positions (TYRE_POSITIONS, BATTERY_POSITIONS), written into a record as offered: record values.
+    ftPosSpare: { en: 'Spare', hi: 'स्पेयर' },
+    ftPosBattery1: { en: 'Battery 1', hi: 'बैटरी 1' },
+    ftPosBattery2: { en: 'Battery 2', hi: 'बैटरी 2' }
   };
 
   var registered = false;
@@ -685,15 +766,18 @@
     var out = [];
     if (c.fuel) out.push('fills', 'mileage');
     if (c.comp) out.push('pieces');
+    // Round 8, item 9: every gate pass, for the four logins that make them (`gatePass`), all of whom have this screen.
+    if (c.pass) out.push('passes');
     return out;
   }
 
   function tab(id) {
-    if (id === 'fills' || id === 'mileage' || id === 'pieces') current = id;
+    if (id === 'fills' || id === 'mileage' || id === 'pieces' || id === 'passes') current = id;
     return current;
   }
 
-  var NEEDS = { fills: ['fuel', 'def', 'buses'], mileage: ['fuel', 'buses'], pieces: ['components', 'buses'] };
+  var NEEDS = { fills: ['fuel', 'def', 'buses'], mileage: ['fuel', 'buses'], pieces: ['components', 'buses'],
+                passes: ['gatepasses', 'buses'] };
 
   function notLoaded(m, which) {
     var need = NEEDS[which], i;
@@ -832,8 +916,10 @@
       comp: can(role, 'manageComponents'),
       fleet: can(role, 'fleet'),
       store: can(role, 'viewStore'),
-      manager: can(role, EDIT_FILL_CAP)
+      manager: can(role, EDIT_FILL_CAP),
+      pass: can(role, 'gatePass')
     };
+    takeArrival(m && m.params);
     var tabs = tabsFor(c);
     var which = tabs.indexOf(current) >= 0 ? current : tabs[0];
     var buses = live(rowsOf(m, 'buses')), bmap = busesById(buses);
@@ -842,7 +928,7 @@
       density: (m && m.density) || 'yard',
       offline: !!(m && m.offline), stale: !!(m && m.stale),
       loading: !which || notLoaded(m, which), failed: failed,
-      last: undefined, fills: null, mileage: null, pieces: null
+      last: undefined, fills: null, mileage: null, pieces: null, passes: null, bmap: bmap
     };
     if (c.fuel && m && m.cache && m.cache.fuel !== undefined) {
       var nf = newestFill(live(rowsOf(m, 'fuel')), live(rowsOf(m, 'def')));
@@ -856,8 +942,64 @@
       v.mileage = mileageIndex(rowsOf(m, 'buses'), rowsOf(m, 'fuel'));
     } else if (which === 'pieces') {
       v.pieces = pieceRows(rowsOf(m, 'components'), bmap, rowsOf(m, 'gatepasses'), nowMs());
+    } else if (which === 'passes') {
+      v.passes = passRows(rowsOf(m, 'gatepasses'), bmap, nowMs());
     }
     return v;
+  }
+
+  /* ---- Gate passes (round 8, item 9; the old app's viewGatePasses) ----------------------------------------------- *
+   * Three counts, a search over EVERY pass (the old app searched the returned ones only), then the passes at a vendor,
+   * longest out first, and the passes back, newest first. A row opens the paper (Passes.openPass). */
+  var PASSES_CAP = 50, passQuery = '', passLimit = PASSES_CAP;
+  function setPassQuery(q) { passQuery = q == null ? '' : String(q); passLimit = PASSES_CAP; return passQuery; }
+  function morePasses() { passLimit += PASSES_CAP; return passLimit; }
+  function passHit(p, reg, q) {
+    return !q || [p.no, p.vendorName, p.unitName, p.unitSerial, p.returnSerial, reg].join(' ').toLowerCase().indexOf(q) >= 0;
+  }
+
+  function passRows(passes, bmap, now) {
+    var all = live(passes), O = root.Outside, out = [], back = [], late = 0, i;
+    var limit = O && isNum(O.OVERDUE_DAYS) ? O.OVERDUE_DAYS : 14;
+    var q = passQuery.toLowerCase().replace(/^\s+|\s+$/g, '');
+    for (i = 0; i < all.length; i++) {
+      var p = all[i], d = O && isNum(now) ? O.daysOut(p, now) : null;
+      var r = { rec: p, days: isNum(d) ? Math.floor(d) : null, reg: p.regNo || (p.busId ? regOf(bmap, p.busId) : '') };
+      if (p.status === 'returned') back.push(r);
+      else { out.push(r); if (r.days !== null && r.days >= limit) late++; }
+    }
+    var at = function (v) { return isNum(v) ? v : -Infinity; };
+    out.sort(function (a, b) { return at(a.rec.issuedAt) - at(b.rec.issuedAt) || cmpText(a.rec.no || '', b.rec.no || ''); });
+    back.sort(function (a, b) { return at(b.rec.returnedAt) - at(a.rec.returnedAt) || cmpText(a.rec.no || '', b.rec.no || ''); });
+    var list = out.concat(back).filter(function (r) { return passHit(r.rec, r.reg, q); });
+    return { counts: { out: out.length, late: late, back: back.length }, rows: list.slice(0, passLimit),
+             total: list.length, all: all.length, limit: limit };
+  }
+
+  // The pass table's own words, said by passes.js so its table is registered first.
+  function pw(id, vals) { return root.Passes && typeof root.Passes.say === 'function' ? root.Passes.say(id, vals) : id; }
+
+  /* ARRIVED FOR A TAB OR A PASS, ONCE PER ARRIVAL (round 8, item 9): Attention's overdue unit opens this screen on Gate
+   * passes with that pass's paper open. The arrival is GsHistory's (the way Attention takes a filter); a tab pressed
+   * afterwards is the person's own. The paper opens once the passes are read (openPending, after each draw). */
+  var tabArrived = null, pendingPass = null, visits = 0;
+  function arrivalOf(params) {
+    var H = root.GsHistory, k = H && typeof H.arrival === 'function' ? H.arrival() : null;
+    return k !== null && k !== undefined ? 'h' + k : 'v' + visits + ':' + JSON.stringify(params == null ? null : params);
+  }
+  function takeArrival(params) {
+    if (!params || (!params.tab && !params.pass) || arrivalOf(params) === tabArrived) return;
+    tabArrived = arrivalOf(params);
+    if (params.tab) tab(String(params.tab));
+    if (params.pass) pendingPass = String(params.pass);
+  }
+  function openPending() {
+    if (!pendingPass) return;
+    var c = dataNow();
+    if (c.gatepasses === undefined) return;
+    var id = pendingPass;
+    pendingPass = null;
+    if (root.Passes && typeof root.Passes.openPass === 'function') root.Passes.openPass(id, { onSaved: refresh });
   }
 
   /* ====================================================================== *
@@ -905,16 +1047,19 @@
         + esc(say('ftLogDef')) + '</button>';
     }
     if (v.can.comp) {
-      out += '<button type="button" class="btn" data-act="ftFit" data-kind="tyre">'
+      // Round 8 (items 6 and 7): several tyres or batteries in one save, with what each replaces; and a piece of any kind.
+      out += '<button type="button" class="btn" data-act="ftFitMany" data-kind="tyre">'
         + draw('tyre', 20) + ' ' + esc(say('ftFitTyre')) + '</button>'
-        + '<button type="button" class="btn" data-act="ftFit" data-kind="battery">'
-        + draw('battery', 20) + ' ' + esc(say('ftFitBattery')) + '</button>';
+        + '<button type="button" class="btn" data-act="ftFitMany" data-kind="battery">'
+        + draw('battery', 20) + ' ' + esc(say('ftFitBattery')) + '</button>'
+        + '<button type="button" class="btn" data-act="ftAddPiece">'
+        + draw('part', 20) + ' ' + esc(say('ftAddPiece')) + '</button>';
     }
     return out ? '<div class="ft-top" data-density="yard">' + out + '</div>' : '';
   }
 
   function tabStrip(v) {
-    var label = { fills: 'ftTabFills', mileage: 'ftTabMileage', pieces: 'ftTabPieces' };
+    var label = { fills: 'ftTabFills', mileage: 'ftTabMileage', pieces: 'ftTabPieces', passes: 'ftTabPasses' };
     var out = '', i;
     for (i = 0; i < v.tabs.length; i++) {
       var id = v.tabs[i], on = id === v.tab;
@@ -1072,6 +1217,18 @@
 
   function stateWord(s) { return say(STATE_WORD[s] || 'ftStUnknown'); }
 
+  /* A piece put in the store new and never fitted (round 8, item 7) is `removed` with no bus, as the old app writes it,
+   * and says "In the store", not "Removed": nothing was ever taken off a bus. */
+  function neverFitted(c) {
+    var h = (c && c.history) || [], i;
+    // Known, not guessed: the first entry is the old app's "Added to store" (an install with no bus), and nothing since
+    // put it on a bus or took it off one. A piece with no history keeps "Removed".
+    if (!h.length || !h[0] || h[0].type !== 'install' || h[0].busId) return false;
+    for (i = 0; i < h.length; i++) if (h[i] && (h[i].type === 'remove' || h[i].busId)) return false;
+    return true;
+  }
+  function stateWordOf(c) { return c && c.state === 'removed' && neverFitted(c) ? say('ftStInStore') : stateWord(c && c.state); }
+
   function fittable(c) { return c.state === 'removed' || c.state === 'refurbished'; }
 
   function pieceRow(row, v) {
@@ -1091,7 +1248,9 @@
     var ev = '';
     if (row.last && EVENT_WORD[row.last.type]) {
       var day = dayLabel(row.last.at);
-      if (day) ev = '<div class="sub">' + esc(say(EVENT_WORD[row.last.type], { date: day })) + '</div>';
+      // The old app's "Added to store" is an install entry with no bus (saveComponent): it was never fitted.
+      var evWord = row.last.type === 'install' && !row.last.busId ? 'ftEvAdded' : EVENT_WORD[row.last.type];
+      if (day) ev = '<div class="sub">' + esc(say(evWord, { date: day })) + '</div>';
     }
     var acts = '';
     if (fittable(c)) {
@@ -1106,7 +1265,18 @@
       acts += '<button type="button" class="btn" data-act="ftSend" data-id="' + esc(c.id) + '">'
         + esc(say('ftActSend')) + '</button>';
     }
+    /* Scrap (round 8, item 7; the old app's scrapComp): any piece not scrapped already and not at a vendor -- the pass
+     * is still out there, and recording it back puts the piece back in service, so it is recorded back first. */
+    if (c.state !== 'scrapped' && c.state !== 'sent-out') {
+      acts += '<button type="button" class="btn btn-quiet" data-act="ftScrap" data-id="' + esc(c.id) + '">'
+        + esc(say('ftActScrap')) + '</button>';
+    }
     if (c.state === 'sent-out') {
+      // Round 8, item 9: its pass opens again here, to print or to read, beside recording it back.
+      if (row.pass && v.can.pass) {
+        acts += '<button type="button" class="btn" data-act="ftPass" data-pass="' + esc(row.pass.id) + '">'
+          + esc(say('ftSeePass')) + '</button>';
+      }
       acts += '<button type="button" class="btn" data-act="ftReturn" data-id="' + esc(c.id) + '">'
         + esc(say('ftActReturn')) + '</button>';
       if (row.days != null) {
@@ -1119,7 +1289,7 @@
       + '<div class="v2row v2row-why ft-pc">'
       + '<span class="lead">' + draw(kindMark(c.kind), 20) + '</span>'
       + '<div class="txt"><div class="t">' + esc(title) + '</div><div class="sub">' + where + '</div>' + ev + '</div>'
-      + '<div class="act"><span class="badge ' + (STATE_BADGE[c.state] || '') + '">' + esc(stateWord(c.state)) + '</span></div>'
+      + '<div class="act"><span class="badge ' + (STATE_BADGE[c.state] || '') + '">' + esc(stateWordOf(c)) + '</span></div>'
       + '</div>'
       + (acts && v.can.comp ? '<div class="ft-pacts" data-density="yard">' + acts + '</div>' : '')
       + '</div>';
@@ -1161,12 +1331,61 @@
 
   function retry() { reload(); }
 
+  function passesBody(v) {
+    var c = v.passes.counts;
+    var tile = function (label, n, bad) {
+      return '<div class="ft-pc"><span class="ft-pc-l">' + esc(label) + '</span><span class="ft-pc-n' + (bad ? ' jb-bad' : '') + '">'
+        + esc(String(n)) + '</span></div>';
+    };
+    return '<p class="ft-dim ft-passsub">' + esc(pw('ojSub')) + '</p>'
+      + '<div class="ft-passcounts">' + tile(pw('ojAtVendor'), c.out, false) + tile(pw('ojOverdue'), c.late, c.late > 0)
+      + tile(pw('ojBack'), c.back, false) + '</div>'
+      + '<label class="field ft-passfind"><span class="sr-only">' + esc(pw('ojSearch')) + '</span>'
+      + '<input type="search" autocomplete="off" data-ft-passfind value="' + esc(passQuery) + '" placeholder="'
+      + esc(pw('ojSearch')) + '"></label><div class="ft-passes" data-ft-passes>' + passesList(v) + '</div>';
+  }
+
+  function passRowHtml(r) {
+    var p = r.rec, back = p.status === 'returned', tone = '', word;
+    var sub = [p.no || '', r.reg, p.unitSerial ? '#' + p.unitSerial : '', dayLabel(p.issuedAt) || ''].filter(function (x) { return !!x; }).join(' · ');
+    if (back) { tone = p.serialMismatch ? 'badge-bad' : 'badge-ok'; word = pw(p.serialMismatch ? 'ojMismatch' : 'ojBack'); }
+    else {
+      tone = r.days !== null && r.days >= 14 ? 'badge-bad' : (r.days !== null && r.days >= 7 ? 'badge-warn' : '');
+      word = (r.days === null ? '' : r.days + 'd ') + pw('ojOutFor');     // the old app's "12d out"
+    }
+    return '<button type="button" class="v2row ft-passrow" data-act="ftPass" data-pass="' + esc(p.id) + '">'
+      + '<span class="lead">' + draw('doc', 20) + '</span>'
+      + '<div class="txt"><div class="t">' + esc(String(p.unitName || '') + ' — ' + String(p.vendorName || '')) + '</div>'
+      + '<div class="sub">' + esc(sub) + '</div></div>'
+      + '<div class="act"><span class="badge ' + tone + '">' + esc(word) + '</span></div></button>';
+  }
+
+  function passesList(v) {
+    var out = '', i;
+    if (!v.passes.all) return root.emptyState(pw('ojNone'), { icon: 'doc' });
+    if (!v.passes.rows.length) return root.emptyState(pw('ojNoMatch', { q: '"' + passQuery.replace(/^\s+|\s+$/g, '') + '"' }), { icon: 'search' });
+    for (i = 0; i < v.passes.rows.length; i++) out += passRowHtml(v.passes.rows[i]);
+    if (v.passes.total > v.passes.rows.length) {
+      out += '<p class="ft-cap">' + esc(say('ftPassesCap', { shown: v.passes.rows.length, total: v.passes.total })) + '</p>'
+        + '<button type="button" class="btn ft-more" data-act="ftPassesMore">'
+        + esc(say('ftPiecesMore', { n: Math.min(PASSES_CAP, v.passes.total - v.passes.rows.length) })) + '</button>';
+    }
+    return out;
+  }
+
+  function repaintPasses() {
+    var Sh = root.Shell;
+    var c = root.Router && root.Router.current ? root.Router.current() : null;
+    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function' || !Sh.into('[data-ft-passes]', passesList(model(Sh.model(ID, c ? c.params : null))))) redraw();
+  }
+
   function viewBody(v) {
     if (v.failed) {
-      var err = v.tab === 'mileage' ? 'ftErrMileage' : (v.tab === 'pieces' ? 'ftErrPieces' : 'ftErrFills');
+      var err = v.tab === 'mileage' ? 'ftErrMileage' : (v.tab === 'pieces' ? 'ftErrPieces' : (v.tab === 'passes' ? 'ftErrPasses' : 'ftErrFills'));
       return root.errorState(say(err), retry);
     }
-    if (v.loading) return root.skeleton(v.tab === 'pieces' ? 6 : (v.tab === 'mileage' ? 6 : 8));
+    if (v.loading) return root.skeleton(v.tab === 'pieces' || v.tab === 'passes' ? 6 : (v.tab === 'mileage' ? 6 : 8));
+    if (v.tab === 'passes') return passesBody(v);
     if (v.tab === 'fills') {
       // The box sits above the list it narrows and is never part of what a letter draws again (fillsList).
       return '<label class="field ft-fillfind"><span class="sr-only">' + esc(say('ftFillSearch')) + '</span>'
@@ -1196,6 +1415,57 @@
       + ' data-kind="' + kind + '" data-field="' + field + '" aria-invalid="false">'
       + (hint ? '<span class="num-h" data-hint>' + esc(hint) + '</span>' : '<span class="num-h" data-hint></span>')
       + '<span class="num-h ft-err" data-err hidden></span></label>';
+  }
+
+  /* The pumps already used, newest first, each once whatever its case (the newest spelling kept), at most 40: the
+   * old app's knownPumps (round 8, item 5). Diesel is bought from the same few places. */
+  function knownPumps(fills) {
+    // A fill with no time sorts last; no `|| 0` (check 0.2: a defaulted number is how a denominator goes wrong).
+    var at = function (f) { return f && isNum(f.at) ? f.at : -Infinity; };
+    var list = (fills || []).slice().sort(function (a, b) { return at(b) > at(a) ? 1 : (at(b) < at(a) ? -1 : 0); });
+    var seen = {}, out = [], i;
+    for (i = 0; i < list.length && out.length < 40; i++) {
+      var n = String((list[i] && list[i].pump) || '').replace(/\s+/g, ' ').trim();
+      if (!n || seen[n.toLowerCase()]) continue;
+      seen[n.toLowerCase()] = true;
+      out.push(n);
+    }
+    return out;
+  }
+
+  /* A position from what was typed or pasted: the old app's parseLatLng, its four shapes -- ?q= / ll= / daddr= /
+   * center= in a link, /@lat,lng, !3d..!4d.. in a place link, and a typed "lat, lng" -- in range or not at all. */
+  function parseLatLng(text) {
+    var str = String(text || ''), i, m;
+    var pairs = [/[?&](?:q|ll|daddr|center)=(-?\d{1,3}\.\d+)[,%2C\s]+(-?\d{1,3}\.\d+)/i, /@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)/,
+                 /!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/, /^\s*(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/];
+    for (i = 0; i < pairs.length; i++) {
+      m = str.match(pairs[i]);
+      if (m) {
+        var lat = Number(m[1]), lng = Number(m[2]);
+        if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat: lat, lng: lng };
+      }
+    }
+    return null;
+  }
+
+  /* "Use my location" (round 8, item 5; the old app's captureFuelLocation): the phone's position, high accuracy,
+   * 8 s, written into Where as "26.91240, 75.78730" and kept for this sheet. Refused, timed out or not there: said in
+   * words, and the fill still saves without one. */
+  function takeHere() {
+    var sheet = sheetEl(), nav = root.navigator;
+    if (!sheet) return;
+    var geo = nav && nav.geolocation;
+    if (!geo || typeof geo.getCurrentPosition !== 'function') { toast(say('ftLocFail'), 'warn'); return; }
+    toast(say('ftLocGetting'));
+    geo.getCurrentPosition(function (pos) {
+      var lat = Number(pos && pos.coords && pos.coords.latitude), lng = Number(pos && pos.coords && pos.coords.longitude);
+      if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) { toast(say('ftLocFail'), 'warn'); return; }
+      sheet.__here = { lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) };  // five places, as written in the box
+      var box = sheet.querySelector('[data-field="place"]');
+      if (box) box.value = lat.toFixed(5) + ', ' + lng.toFixed(5);
+      toast(say('ftLocGot'), 'ok');
+    }, function () { toast(say('ftLocFail'), 'warn'); }, { enableHighAccuracy: true, timeout: 8000 });
   }
 
   function textField(label, field) {
@@ -1290,6 +1560,15 @@
     }
     body += litres + rupees;
     body += odoBlock(hint, brokenNote, rec && isReading(rec.odometer) ? String(rec.odometer) : '');
+    /* "Odometer not working on this bus" (round 8, item 2): for the logins that write a bus, a tick that follows the
+     * chosen bus's mark and sets or clears it on save; for the store and the crew manager, who log fuel but may not
+     * write a bus (the server refuses it), one line instead. Both wait for a bus to be chosen. */
+    if (kind === 'fuel' && !edit) {
+      body += o.mayMark
+        ? '<label class="num ft-odotick" data-odo-tick-row hidden><input type="checkbox" data-odo-tick> '
+          + esc(say('ftOdoNotWorking')) + '</label>'
+        : '<p class="ft-dim ft-odoask" data-odo-ask hidden>' + esc(say('ftOdoAskSup')) + '</p>';
+    }
     // The live panel (round 6, item 6): drawn once a bus is chosen, again on every key (recheck).
     if (kind === 'fuel' && !edit) body += '<div class="ft-panel" data-panel aria-live="polite"></div>';
     if (kind === 'fuel') {
@@ -1303,10 +1582,21 @@
         + '<option value="full"' + (sel === 'full' ? ' selected' : '') + '>' + esc(say('ftFull')) + '</option>'
         + '<option value="part"' + (sel === 'part' ? ' selected' : '') + '>' + esc(say('ftPart')) + '</option>'
         + '</select></label>';
-      var pump = textField(say('ftPump'), 'pump'), place = textField(say('ftPlace'), 'place');
+      /* Round 8, item 5: the pumps of earlier fills offered as you type (a datalist works offline and in Chrome 109),
+       * the place read as a position when it is a map link or "lat, lng", and "Use my location", which sits beside the
+       * box and outside its label (a press inside a label is the field's, and this screen's handler leaves it alone). */
+      var pump = textField(say('ftPump'), 'pump')
+        .replace('data-field="pump"', 'data-field="pump" list="ft-pumps" placeholder="' + esc(say('ftPumpPh')) + '"');
+      var place = textField(say('ftPlace'), 'place')
+        .replace('data-field="place"', 'data-field="place" placeholder="' + esc(say('ftPlacePh')) + '"');
       if (rec && rec.pump) pump = pump.replace('data-field="pump"', 'data-field="pump" value="' + esc(rec.pump) + '"');
       if (rec && rec.place) place = place.replace('data-field="place"', 'data-field="place" value="' + esc(rec.place) + '"');
-      body += pump + place.replace('data-field="place"', 'data-field="place" maxlength="500"');
+      var pumps = knownPumps(o.fills), opts = '', pi;
+      for (pi = 0; pi < pumps.length; pi++) opts += '<option value="' + esc(pumps[pi]) + '">';
+      body += pump + '<datalist id="ft-pumps">' + opts + '</datalist>'
+        + place.replace('data-field="place"', 'data-field="place" maxlength="500"')
+        + '<button type="button" class="btn btn-quiet ft-here" data-act="ftHere">' + draw('map', 16) + ' '
+        + esc(say('ftHere')) + '</button>';
     }
     return '<div class="ft-sheet" data-sheet="fill" data-kind="' + kind + '"'
       + (edit ? ' data-edit="' + esc(rec.id) + '" data-store="' + esc(edit.store) + '"' : '') + '>'
@@ -1316,7 +1606,7 @@
   function pieceLabel(c) { return (c.label || c.id) + (c.serial ? ' · ' + c.serial : ''); }
 
   function ageLine(c) {
-    return say('ftStateAge', { state: stateWord(c.state), age: agoWords(c.updatedAt) || chrome('timeUnknown') });
+    return say('ftStateAge', { state: stateWordOf(c), age: agoWords(c.updatedAt) || chrome('timeUnknown') });
   }
 
   /* A TYRE OR A BATTERY THAT IS NOT ON THE LIST YET (round 3, item 5; audit D2, second half). "Fit tyre" and
@@ -1373,9 +1663,189 @@
       + '<select class="select" data-field="pieceId">' + opts + '</select></label>'
       + fresh
       + busPicker(o.buses, o.fills, o.meId)
-      + textField(say('ftPosition'), 'position')
+      + posField(o.kind)
       + odoBlock('', '', '')
       + saveBar('ftSaveFit', say('ftActFit')) + '</div>';
+  }
+
+  /* THE OLD APP'S POSITIONS (TYRE_POSITIONS, BATTERY_POSITIONS, app.js), offered as you type; any other is typed. */
+  var POSITIONS = { tyre: ['FR', 'FL', 'RR-outer', 'RR-inner', 'RL-outer', 'RL-inner', recordWord('ftPosSpare')],
+                    battery: [recordWord('ftPosBattery1'), recordWord('ftPosBattery2'), recordWord('ftPosSpare')] };
+
+  function posList(kind) {
+    var list = POSITIONS[kind], out, i;
+    if (!list) return '';
+    out = '<datalist id="ft-pos-' + kind + '">';
+    for (i = 0; i < list.length; i++) out += '<option value="' + esc(list[i]) + '">';
+    return out + '</datalist>';
+  }
+
+  function posField(kind) {
+    var f = textField(say('ftPosition'), 'position');
+    return POSITIONS[kind] ? f.replace('data-field="position"', 'data-field="position" list="ft-pos-' + kind + '"') + posList(kind) : f;
+  }
+
+  /* ---- several at once (round 8, item 6; the old app's sheetFitPieces) ---------------------------------------- *
+   * Four rows for tyres, two for batteries, more to ten. A row's fields are `data-row-field`, never `data-field`, so
+   * readSheet's one flat read of the sheet does not mix them; readRows reads them row by row. */
+  var FIT_ROWS = { tyre: 4, battery: 2 }, FIT_ROWS_MAX = 10, OLD_OTHER = '__other__';
+
+  // The chosen bus's pieces of this kind in service: what can come off it.
+  function onBusOf(kind, busId, components) {
+    var out = [], i;
+    if (!busId) return out;
+    for (i = 0; i < (components || []).length; i++) {
+      var c = components[i];
+      if (c && !c._deleted && c.state === 'in-service' && String(c.busId) === String(busId) && (c.kind || 'other') === kind) out.push(c);
+    }
+    out.sort(function (a, b) { return cmpText(a.position || '', b.position || '') || cmpText(a.serial || a.id, b.serial || b.id); });
+    return out;
+  }
+
+  function oldOptions(kind, busId, components, picked) {
+    var list = onBusOf(kind, busId, components), keep = picked === OLD_OTHER, i;
+    for (i = 0; i < list.length; i++) if (list[i].id === picked) keep = true;
+    var out = '<option value=""' + (keep ? '' : ' selected') + '>' + esc(say('ftOldNone')) + '</option>';
+    for (i = 0; i < list.length; i++) {
+      var c = list[i];
+      out += '<option value="' + esc(c.id) + '"' + (keep && picked === c.id ? ' selected' : '') + '>'
+        + esc(String(c.serial || c.label || c.id) + (c.position ? ' · ' + c.position : '')) + '</option>';
+    }
+    return out + '<option value="' + OLD_OTHER + '"' + (picked === OLD_OTHER ? ' selected' : '') + '>' + esc(say('ftOldOther')) + '</option>';
+  }
+
+  function rowText(label, field, extra) {
+    return '<label class="num ft-num"><span class="num-l">' + esc(label) + '</span>'
+      + '<input class="field" type="text" autocomplete="off" enterkeyhint="next" data-row-field="' + field + '"' + (extra || '') + '></label>';
+  }
+
+  function rowNum(label, field) {
+    return '<label class="num ft-num"><span class="num-l">' + esc(label) + '</span>'
+      + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next"'
+      + ' data-row-field="' + field + '"></label>';
+  }
+
+  function fitRow(kind, n, o) {
+    var bat = kind === 'battery';
+    return '<div class="ft-fitrow" role="group" data-fit-row>'
+      + '<div class="ft-fitrow-h"><span class="ft-fitrow-t" data-row-title>' + esc(sayN(bat ? 'ftRowBattery' : 'ftRowTyre', n)) + '</span>'
+      + '<button type="button" class="btn btn-quiet" data-act="ftDropRow">' + esc(say('ftDropRow')) + '</button></div>'
+      + rowText(say(bat ? 'ftNewBatteryNo' : 'ftNewTyreNo'), 'serial', ' maxlength="40" spellcheck="false"')
+      + '<p class="ft-dim" data-row-twice hidden></p>'
+      + rowText(say('ftPosition'), 'position', ' maxlength="40" list="ft-pos-' + kind + '"')
+      + '<label class="num ft-num"><span class="num-l">' + esc(say(bat ? 'ftOldBattery' : 'ftOldTyre')) + '</span>'
+      + '<select class="select" data-row-field="old">' + oldOptions(kind, o.busId, o.components, '') + '</select></label>'
+      + '<div data-row-oldtyped hidden>' + rowText(say(bat ? 'ftOldBatteryNo' : 'ftOldTyreNo'), 'oldTyped', ' maxlength="40" spellcheck="false"') + '</div>'
+      + rowNum(say('ftNewCost'), 'cost')
+      + (bat ? rowNum(say('ftNewWarranty'), 'warranty') : '')
+      + '</div>';
+  }
+
+  function fitManySheet(o) {
+    var kind = o.kind === 'battery' ? 'battery' : 'tyre', rows = '', i;
+    for (i = 1; i <= FIT_ROWS[kind]; i++) rows += fitRow(kind, i, o);
+    return '<div class="ft-sheet" data-sheet="fitmany" data-kind="' + kind + '">'
+      + busPicker(o.buses, o.fills, o.meId)
+      + odoBlock('', '', '')
+      + posList(kind)
+      + '<div class="ft-fitrows" data-fit-rows>' + rows + '</div>'
+      + '<button type="button" class="btn btn-quiet ft-addrow" data-act="ftAddRow">'
+      + esc(say(kind === 'battery' ? 'ftAddBatteryRow' : 'ftAddTyreRow')) + '</button>'
+      + saveBar('ftSaveFitMany', say('ftActFit')) + '</div>';
+  }
+
+  function readRows(sheet) {
+    var out = [], nodes = sheet.querySelectorAll ? sheet.querySelectorAll('[data-fit-row]') : [], i, j;
+    for (i = 0; i < nodes.length; i++) {
+      var o = { el: nodes[i], n: i + 1 }, f = nodes[i].querySelectorAll('[data-row-field]');
+      for (j = 0; j < f.length; j++) o[f[j].getAttribute('data-row-field')] = f[j].value;
+      out.push(o);
+    }
+    return out;
+  }
+
+  /* ALL ROWS OR NONE, decided before anything is written. A row with no new number is not a row. `ctx.onBus` is the
+   * chosen bus's pieces in service by id: a piece coming off that is not among them changed under the sheet. */
+  function validateFitMany(v, ctx) {
+    var c = ctx || {};
+    var out = { ok: false, reason: '', odoError: null, odo: null, rows: [] };
+    var oc = c.broken ? { blank: true, odo: null, error: null } : checkOdo(v.odometer, c.lastKm, false);
+    out.odoError = oc.error;
+    var kind = v.kind === 'battery' ? 'battery' : 'tyre';
+    if (!v.busId) { out.reason = say('ftNeedBus'); return out; }
+    var seenOld = {}, seenNew = {}, rows = v.rows || [], i;
+    for (i = 0; i < rows.length; i++) {
+      var r = rows[i] || {};
+      var serial = String(r.serial == null ? '' : r.serial).replace(/\s+/g, ' ').trim();
+      if (!serial) continue;
+      var position = String(r.position == null ? '' : r.position).replace(/\s+/g, ' ').trim();
+      if (!position) {
+        out.reason = say('ftRowNeedPosition', { row: sayN(kind === 'battery' ? 'ftRowBattery' : 'ftRowTyre', r.n || i + 1) });
+        return out;
+      }
+      var key = serial.replace(/\s+/g, '').toLowerCase();
+      if (seenNew[key]) { out.reason = say('ftNewTwice'); return out; }
+      seenNew[key] = true;
+      var oldId = r.old && r.old !== OLD_OTHER ? String(r.old) : null;
+      if (oldId) {
+        if (seenOld[oldId]) { out.reason = say('ftOldTwice'); return out; }
+        seenOld[oldId] = true;
+        if (c.onBus && !c.onBus[oldId]) { out.reason = say('ftChanged'); return out; }
+      }
+      var typed = r.old === OLD_OTHER ? String(r.oldTyped == null ? '' : r.oldTyped).replace(/\s+/g, ' ').trim() : '';
+      out.rows.push({ serial: serial, position: position, oldId: oldId, oldTyped: typed,
+                      cost: r.cost, warranty: kind === 'battery' ? r.warranty : null });
+    }
+    if (!out.rows.length) { out.reason = say(kind === 'battery' ? 'ftNeedOneBattery' : 'ftNeedOneTyre'); return out; }
+    if (oc.error) { out.reason = oc.error; return out; }
+    out.ok = true;
+    out.odo = oc.odo;
+    return out;
+  }
+
+  /* ---- a piece of any kind (round 8, item 7; the old app's sheetAddComponent) ---------------------------------- */
+  var ADD_KINDS = ['tyre', 'battery', 'alternator', 'starter', 'injector', 'other'];
+  var KIND_WORD = { tyre: 'ftKindTyre', battery: 'ftKindBattery', alternator: 'ftKindAlternator', starter: 'ftKindStarter',
+                    injector: 'ftKindInjector', other: 'ftKindOther' };
+
+  function addPieceSheet(o) {
+    var opts = '<option value="" selected>' + esc(say('ftChoose')) + '</option>', i;
+    for (i = 0; i < ADD_KINDS.length; i++) opts += '<option value="' + ADD_KINDS[i] + '">' + esc(say(KIND_WORD[ADD_KINDS[i]])) + '</option>';
+    /* Plain fields above the odometer, not numField(): recheck() reads the FIRST [data-err] as the odometer's. */
+    return '<div class="ft-sheet" data-sheet="addpiece">'
+      + '<label class="num ft-num"><span class="num-l">' + esc(say('ftKind')) + '</span>'
+      + '<select class="select" data-field="kind">' + opts + '</select></label>'
+      + '<label class="num ft-num"><span class="num-l">' + esc(say('ftNewSerial')) + '</span>'
+      + '<input class="field" type="text" autocomplete="off" enterkeyhint="next" maxlength="40" spellcheck="false" data-field="serial"></label>'
+      + '<p class="ft-dim" data-serial-twice hidden></p>'
+      + '<label class="num ft-num"><span class="num-l">' + esc(say('ftNewCost')) + '</span>'
+      + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next" data-field="cost"></label>'
+      + '<label class="num ft-num"><span class="num-l">' + esc(say('ftNewWarranty')) + '</span>'
+      + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next" data-field="warranty"></label>'
+      + '<label class="num ft-num"><span class="num-l">' + esc(say('ftWhereNow')) + '</span><select class="select" data-field="where">'
+      + '<option value="store" selected>' + esc(say('ftKeepStore')) + '</option>'
+      + '<option value="bus">' + esc(say('ftFitNow')) + '</option></select></label>'
+      + '<div data-add-bus hidden>' + busPicker(o.buses, o.fills, o.meId)
+      + textField(say('ftPosition'), 'position') + posList('tyre') + posList('battery') + odoBlock('', '', '') + '</div>'
+      + saveBar('ftSaveAdd', say('ftAddPiece')) + '</div>';
+  }
+
+  function validateAddPiece(v, ctx) {
+    var c = ctx || {};
+    var out = { ok: false, reason: '', odoError: null, odo: null, position: '', serial: '' };
+    if (ADD_KINDS.indexOf(String(v.kind || '')) < 0) { out.reason = say('ftNeedPieceKind'); return out; }
+    out.serial = String(v.serial == null ? '' : v.serial).replace(/\s+/g, ' ').trim();
+    if (!out.serial) { out.reason = say('ftNeedSerial'); return out; }
+    if (v.where !== 'bus') { out.ok = true; return out; }
+    var oc = c.broken ? { blank: true, odo: null, error: null } : checkOdo(v.odometer, c.lastKm, false);
+    out.odoError = oc.error;
+    if (!v.busId) { out.reason = say('ftNeedBus'); return out; }
+    out.position = String(v.position == null ? '' : v.position).replace(/\s+/g, ' ').trim();
+    if (!out.position) { out.reason = say('ftNeedPosition'); return out; }
+    if (oc.error) { out.reason = oc.error; return out; }
+    out.ok = true;
+    out.odo = oc.odo;
+    return out;
   }
 
   // Is a number already on the register for this kind? Said, not refused: two makers can print the same number.
@@ -1473,15 +1943,28 @@
       var place = String(o.place == null ? '' : o.place).trim().slice(0, 500);
       if (pump) rec.pump = pump; else if (o.edit) delete rec.pump;
       if (place) rec.place = place; else if (o.edit) delete rec.place;
+      // `lat` and `lng` only when there is a position, as the old app writes them: a fill without one keeps the keys
+      // it always had (round 8, item 5).
+      if (o.point && isNum(o.point.lat) && isNum(o.point.lng)) { rec.lat = o.point.lat; rec.lng = o.point.lng; }
     }
     await D.put(kind, rec);
 
     var busWritten = false;
-    if (kind === 'fuel' && !o.edit && odoValue !== null && mayWriteBus(o.me && o.me.role)) {
+    if (kind === 'fuel' && !o.edit && mayWriteBus(o.me && o.me.role) && (odoValue !== null || typeof o.mark === 'boolean')) {
       var fresh = await D.get('buses', o.busId);            // immediately before the put
-      if (fresh && asks(fresh) && odoValue > (isReading(fresh.odometer) ? fresh.odometer : 0)) {
+      var changed = false;
+      // Round 8, item 2: the tick marks the bus with the time, or clears both; an unchanged tick writes nothing.
+      if (fresh && typeof o.mark === 'boolean' && (fresh.odoBroken === true) !== o.mark) {
+        fresh.odoBroken = o.mark;
+        fresh.odoBrokenAt = o.mark ? at : null;
+        changed = true;
+      }
+      if (fresh && odoValue !== null && asks(fresh) && odoValue > (isReading(fresh.odometer) ? fresh.odometer : 0)) {
         fresh.odometer = odoValue;
         fresh.odometerAt = at;
+        changed = true;
+      }
+      if (changed) {
         await D.put('buses', fresh);
         busWritten = true;
       }
@@ -1503,7 +1986,13 @@
    * (COMP_KINDS, app.js:5079: a tyre is good for 60,000 km and 2 remoulds; a battery for 36 months and 2
    * reconditionings). One "Fitted" history entry; the server derives `refurbCount` from the history. */
   var NEW_KIND = { tyre: { name: 'ftRecTyre', lifeKm: 60000, maxRefurb: 2, lifeMonths: 0 },
-                   battery: { name: 'ftRecBattery', lifeKm: 0, maxRefurb: 2, lifeMonths: 36 } };
+                   battery: { name: 'ftRecBattery', lifeKm: 0, maxRefurb: 2, lifeMonths: 36 },
+                   // Round 8, item 7: the old app's other four (COMP_KINDS: an alternator 5 rewinds, a starter 4
+                   // repairs, an injector 3, any other 3; none counted in km or months).
+                   alternator: { name: 'ftRecAlternator', lifeKm: 0, maxRefurb: 5, lifeMonths: 0 },
+                   starter: { name: 'ftRecStarter', lifeKm: 0, maxRefurb: 4, lifeMonths: 0 },
+                   injector: { name: 'ftRecInjector', lifeKm: 0, maxRefurb: 3, lifeMonths: 0 },
+                   other: { name: 'ftRecOther', lifeKm: 0, maxRefurb: 3, lifeMonths: 0 } };
 
   function recordWord(id) { return WORDS[id].en; }
 
@@ -1523,7 +2012,8 @@
       state: 'in-service', installedAt: at, installedOdo: odoValue,
       lifeKm: k.lifeKm, maxRefurb: k.maxRefurb, lifeMonths: k.lifeMonths, refurbCount: 0,
       cost: Number(o.cost) > 0 ? Math.round(Number(o.cost)) : 0,
-      boughtAt: at, warrantyMonths: kind === 'battery' && Number(o.warranty) > 0 ? Math.round(Number(o.warranty)) : 0,
+      // A warranty for a battery on the fit sheets, and for any kind on "Add a piece" (the old app's add sheet).
+      boughtAt: at, warrantyMonths: (kind === 'battery' || o.anyWarranty) && Number(o.warranty) > 0 ? Math.round(Number(o.warranty)) : 0,
       history: [{ type: 'install', at: at, odo: odoValue, busId: o.busId, position: o.vals.position, note: recordWord('ftRecFitted') }],
       createdAt: at, updatedAt: at
     };
@@ -1572,6 +2062,81 @@
     return { ok: true, rec: next };
   }
 
+  /* SEVERAL AT ONCE, ONE TRANSACTION (round 8, item 6). Every piece coming off is read again first, and one that is no
+   * longer in service on this bus stops the whole save: nothing is written. Each new piece is newPiece's (the old app's
+   * shape) with `replacedId` / `replacedSerial` and "Fitted, replacing {number}"; each piece coming off goes to the
+   * store as Remove leaves it (`state: 'removed'`, `busId: null`, a remove entry) with `replacedById` and the note
+   * "Replaced by {number}" (saveFitTyres). A typed old number touches no record. */
+  async function writeFitMany(o) {
+    var at = nowMs(), i, olds = {};
+    for (i = 0; i < o.rows.length; i++) {
+      var id = o.rows[i].oldId;
+      if (!id) continue;
+      var got = await loadPiece(id, ['in-service']);
+      if (!got || String(got.busId) !== String(o.busId) || (got.kind || 'other') !== o.kind) {
+        return { ok: false, reason: 'changed', message: say('ftChanged') };
+      }
+      olds[id] = got;
+    }
+    var odoValue = await fitOdo({ vals: { odo: o.odo }, busId: o.busId });
+    var entries = [], fitted = 0, stored = 0;
+    for (i = 0; i < o.rows.length; i++) {
+      var r = o.rows[i];
+      var made = newPiece(o.kind, { vals: { serial: r.serial, position: r.position }, busId: o.busId,
+                                    cost: r.cost, warranty: r.warranty }, at, odoValue);
+      made.id = 'cmp-' + at.toString(36) + '-' + i + '-' + Math.floor(Math.random() * 1e6).toString(36);
+      var old = r.oldId ? olds[r.oldId] : null;
+      var oldLabel = old ? String(old.serial || old.label || old.id) : r.oldTyped;
+      if (old) made.replacedId = old.id;
+      if (oldLabel) {
+        made.replacedSerial = oldLabel;
+        made.history[0].note = recordWord('ftRecFittedFor').replace('{old}', oldLabel);
+      }
+      entries.push({ store: 'components', obj: made });
+      fitted++;
+      if (old) {
+        entries.push({ store: 'components', obj: Object.assign({}, old, {
+          state: 'removed', busId: null, replacedById: made.id,
+          history: (old.history || []).concat([{ type: 'remove', at: at, odo: odoValue, busId: old.busId, position: old.position,
+                                                 note: recordWord('ftRecReplacedBy').replace('{new}', made.serial) }])
+        }) });
+        stored++;
+      }
+    }
+    var d = db();
+    if (typeof d.putMany === 'function') await d.putMany(entries);
+    else for (i = 0; i < entries.length; i++) await d.put(entries[i].store, entries[i].obj);
+    return { ok: true, fitted: fitted, stored: stored, recs: entries.map(function (e) { return e.obj; }) };
+  }
+
+  /* A NEW PIECE OF ANY KIND (round 8, item 7; the old app's saveComponent): fitted now, with "Added & fitted", or kept
+   * in the store, `state: 'removed'` with no bus and "Added to store", exactly as the old app writes it. */
+  async function writeAddPiece(o) {
+    var at = nowMs(), toBus = o.where === 'bus';
+    var odoValue = toBus ? await fitOdo({ vals: { odo: o.odo }, busId: o.busId }) : 0;
+    var made = newPiece(o.kind, { vals: { serial: o.serial, position: toBus ? o.position : '' }, busId: toBus ? o.busId : null,
+                                  cost: o.cost, warranty: o.warranty, anyWarranty: true }, at, odoValue);
+    if (toBus) {
+      made.history[0].note = recordWord('ftRecAddedFitted');
+    } else {
+      made.state = 'removed'; made.position = ''; made.installedAt = null; made.installedOdo = 0;
+      made.history = [{ type: 'install', at: at, note: recordWord('ftRecAddedStore') }];
+    }
+    await db().put('components', made);
+    return { ok: true, rec: made };
+  }
+
+  // Scrap (the old app's scrapComp): off any bus, end of life, and a history line. Not from a vendor (pieceRow).
+  async function writeScrap(id) {
+    var c = await loadPiece(id, ['in-service', 'removed', 'refurbished']);
+    if (!c) return { ok: false, reason: 'changed', message: say('ftChanged') };
+    var at = nowMs();
+    var next = Object.assign({}, c, { state: 'scrapped', busId: null, position: '',
+      history: (c.history || []).concat([{ type: 'scrap', at: at, note: recordWord('ftRecScrapped') }]) });
+    await db().put('components', next);
+    return { ok: true, rec: next };
+  }
+
   /* ====================================================================== *
    * THE WIRING. Nothing below is reached by render().
    * ====================================================================== */
@@ -1605,6 +2170,7 @@
     var cur = r && r.current ? r.current() : null;
     if (!cur || cur.id !== ID || !sh || typeof sh.mount !== 'function') return;
     sh.mount(ID, cur.params);
+    openPending();
   }
 
   function onRoute(cur) {
@@ -1628,6 +2194,7 @@
       watching = true;
       rt.onChange(onRoute);
     }
+    visits++;
     loadStores();
     return true;
   }
@@ -1685,6 +2252,11 @@
 
     if (act === 'ftTab') { tab(el.getAttribute('data-tab')); redraw(); return; }
     if (act === 'ftPiecesMore') { morePieces(); repaintPieces(); return; }
+    if (act === 'ftPassesMore') { morePasses(); repaintPasses(); return; }
+    if (act === 'ftPass') {
+      if (root.Passes && typeof root.Passes.openPass === 'function') root.Passes.openPass(el.getAttribute('data-pass'), { onSaved: refresh });
+      return;
+    }
     if (act === 'ftOpenBus') {
       var r = router();
       if (r && typeof r.go === 'function') r.go('buses', { busId: el.getAttribute('data-bus') });
@@ -1693,9 +2265,17 @@
     if (act === 'ftLog') return openFill(el.getAttribute('data-kind'), null);
     if (act === 'ftEditFill') return openFill(null, { store: el.getAttribute('data-store'), id: el.getAttribute('data-id') });
     if (act === 'ftFit') return openFit(el.getAttribute('data-kind'), el.getAttribute('data-id'));
+    if (act === 'ftFitMany') return openFitMany(el.getAttribute('data-kind'));
+    if (act === 'ftAddRow') return addFitRow();
+    if (act === 'ftDropRow') return dropFitRow(el);
+    if (act === 'ftSaveFitMany') return saveFitMany(el);
+    if (act === 'ftAddPiece') return openAddPiece();
+    if (act === 'ftSaveAdd') return saveAddPiece(el);
+    if (act === 'ftScrap') return openScrap(el.getAttribute('data-id'));
     if (act === 'ftRemove') return openRemove(el.getAttribute('data-id'));
     if (act === 'ftSend') return openSend(el.getAttribute('data-id'));
     if (act === 'ftReturn') return openReturn(el.getAttribute('data-id'));
+    if (act === 'ftHere') return takeHere();
     if (act === 'ftSaveFill') return saveFill(el);
     if (act === 'ftSaveFit') return saveFit(el);
     if (act === 'ftSaveRemove') return saveRemove(el);
@@ -1706,6 +2286,7 @@
     if (!t || typeof t.closest !== 'function') return;
     if (t.getAttribute && t.getAttribute('data-ft-fillfind') !== null) { if (ev.type === 'input') { setFillQuery(t.value); repaintFills(); } return; }
     if (t.getAttribute && t.getAttribute('data-ft-piecefind') !== null) { if (ev.type === 'input') { setPieceQuery(t.value); repaintPieces(); } return; }
+    if (t.getAttribute && t.getAttribute('data-ft-passfind') !== null) { if (ev.type === 'input') { setPassQuery(t.value); repaintPasses(); } return; }
     if (t.closest('.ft-find')) { findBus(t); return; }
     if (t.closest('.ft-sheet')) recheck();
   }
@@ -1772,12 +2353,19 @@
     var result;
     var brokenNow = !!vals.broken;
 
-    if (kind === 'fill' || kind === 'fit') {
+    if (kind === 'fill' || kind === 'fit' || kind === 'fitmany' || kind === 'addpiece') {
       var block = sheet.querySelector('[data-odo]'), note = sheet.querySelector('[data-broken-note]');
       if (!sheet.getAttribute('data-edit')) {
+        // Round 8, item 2: a new bus chosen puts its mark on the tick; the tick then decides the swap.
+        var tick = sheet.querySelector('[data-odo-tick]'), tickRow = sheet.querySelector('[data-odo-tick-row]');
+        var ask = sheet.querySelector('[data-odo-ask]');
+        if (tick && String(vals.busId || '') !== String(sheet.__odoBus || '')) { sheet.__odoBus = vals.busId || ''; tick.checked = !!vals.broken; }
+        if (tickRow) tickRow.hidden = !vals.busId;
+        if (ask) ask.hidden = !vals.busId || !!vals.broken;
+        if (tick) brokenNow = !!tick.checked;
         if (block) block.hidden = brokenNow;
         if (note) note.hidden = !brokenNow;
-        setText(sheet.querySelector('[data-broken-text]'), vals.broken || '');
+        setText(sheet.querySelector('[data-broken-text]'), tick && tick.checked && !vals.broken ? say('ftOdoMarkedOff') : (vals.broken || ''));
         setText(sheet.querySelector('[data-odo] [data-hint]'), vals.hint || '');
       } else {
         brokenNow = !!(note && !note.hidden);
@@ -1806,6 +2394,10 @@
         { lastKm: lastKmOf(vals.last), broken: brokenNow });
     } else if (kind === 'remove') {
       result = validateRemove({ odometer: vals.odometer }, { lastKm: lastKmOf(sheet.getAttribute('data-last')), broken: brokenNow });
+    } else if (kind === 'fitmany') {
+      result = recheckFitMany(sheet, vals, brokenNow);
+    } else if (kind === 'addpiece') {
+      result = recheckAddPiece(sheet, vals, brokenNow);
     } else return;
 
     var odoIn = fieldOf(sheet, 'odometer'), err = sheet.querySelector('[data-err]');
@@ -1839,7 +2431,8 @@
         edit: { rec: rec, store: edit.store, bus: bus }, fills: fills }));
     } else {
       openSheet(say(kind === 'def' ? 'ftLogDef' : 'ftLogDiesel'),
-        fillSheet({ kind: kind, buses: buses, fills: fills, meId: me() ? me().id : null }));
+        fillSheet({ kind: kind, buses: buses, fills: fills, meId: me() ? me().id : null,
+                    mayMark: kind === 'fuel' && !!me() && mayWriteBus(me().role) }));
     }
     recheck();
   }
@@ -1847,10 +2440,167 @@
   function openFit(kind, pieceId) {
     var c = dataNow();
     var fits = { tyre: 'ftFitTyre', battery: 'ftFitBattery' };
-    openSheet(say(fits[kind] || 'ftActFit'), fitSheet({
+    // One named piece's own Fit is "Fit"; "Fit tyres to a bus" is the several-at-once sheet's (round 8).
+    openSheet(say(pieceId ? 'ftActFit' : (fits[kind] || 'ftActFit')), fitSheet({
       kind: kind, pieceId: pieceId || null, components: c.components || [],
       buses: live(c.buses || []), fills: live(c.fuel || []), meId: me() ? me().id : null }));
     recheck();
+  }
+
+  function openFitMany(kind) {
+    var c = dataNow(), k = kind === 'battery' ? 'battery' : 'tyre';
+    openSheet(say(k === 'battery' ? 'ftFitBattery' : 'ftFitTyre'), fitManySheet({
+      kind: k, components: live(c.components || []), busId: null,
+      buses: live(c.buses || []), fills: live(c.fuel || []), meId: me() ? me().id : null }));
+    recheck();
+  }
+
+  function openAddPiece() {
+    var c = dataNow();
+    openSheet(say('ftAddPiece'), addPieceSheet({ buses: live(c.buses || []), fills: live(c.fuel || []), meId: me() ? me().id : null }));
+    recheck();
+  }
+
+  function renumberRows(sheet) {
+    var kind = sheet.getAttribute('data-kind'), rows = sheet.querySelectorAll('[data-fit-row]'), i;
+    for (i = 0; i < rows.length; i++) setText(rows[i].querySelector('[data-row-title]'), sayN(kind === 'battery' ? 'ftRowBattery' : 'ftRowTyre', i + 1));
+    var add = sheet.querySelector('[data-act="ftAddRow"]');
+    if (add) add.hidden = rows.length >= FIT_ROWS_MAX;
+  }
+
+  function addFitRow() {
+    var sheet = sheetEl();
+    if (!sheet || sheet.getAttribute('data-sheet') !== 'fitmany') return;
+    var box = sheet.querySelector('[data-fit-rows]');
+    var n = box ? box.querySelectorAll('[data-fit-row]').length : 0;
+    if (!box || n >= FIT_ROWS_MAX) return;
+    box.insertAdjacentHTML('beforeend', fitRow(sheet.getAttribute('data-kind'), n + 1,
+      { busId: readSheet(sheet).busId || null, components: live(dataNow().components || []) }));
+    renumberRows(sheet);
+    recheck();
+  }
+
+  function dropFitRow(el) {
+    var sheet = sheetEl(), row = el && el.closest ? el.closest('[data-fit-row]') : null;
+    if (!sheet || !row || !row.parentNode) return;
+    row.parentNode.removeChild(row);
+    renumberRows(sheet);
+    recheck();
+  }
+
+  /* The several-at-once sheet's live part: a new bus redraws each row's "coming off" list for it (a piece not on it goes
+   * back to "none"; what was typed stays); "Not tracked" opens the typed box; a piece chosen to come off fills an empty
+   * position with its own, once per choice; a number on the register already is said. Then validateFitMany. */
+  function recheckFitMany(sheet, vals, brokenNow) {
+    var kind = sheet.getAttribute('data-kind'), comps = live(dataNow().components || []);
+    var rows = readRows(sheet), i;
+    if (String(vals.busId || '') !== String(sheet.__fitBus || '')) {
+      sheet.__fitBus = vals.busId || '';
+      for (i = 0; i < rows.length; i++) {
+        var sel = rows[i].el.querySelector('[data-row-field="old"]');
+        if (sel) { sel.innerHTML = oldOptions(kind, vals.busId, comps, rows[i].old); rows[i].old = sel.value; }
+      }
+    }
+    var onBus = {}, list = onBusOf(kind, vals.busId, comps);
+    for (i = 0; i < list.length; i++) onBus[list[i].id] = list[i];
+    for (i = 0; i < rows.length; i++) {
+      var r = rows[i], el = r.el;
+      var typedBox = el.querySelector('[data-row-oldtyped]');
+      if (typedBox) typedBox.hidden = r.old !== OLD_OTHER;
+      /* The position follows the piece chosen to come off while the position is the one this filled in (or empty):
+       * a keyboard passes through other pieces on its way to the one it wants (a select's type-ahead), and a person
+       * may change their mind. A position typed by hand is never overwritten. */
+      if (r.old !== el.__old) {
+        el.__old = r.old;
+        var piece = onBus[r.old], pos = el.querySelector('[data-row-field="position"]');
+        var typed = pos ? String(pos.value || '').trim() : '';
+        if (pos && (typed === '' || typed === el.__autoPos)) {
+          var next = piece && piece.position ? String(piece.position) : '';
+          pos.value = next; r.position = next; el.__autoPos = next;
+        }
+      }
+      var tw = el.querySelector('[data-row-twice]');
+      if (tw) {
+        var twice = serialTaken(comps, kind, r.serial);
+        tw.hidden = !twice;
+        setText(tw, twice ? say(kind === 'battery' ? 'ftSerialTwiceBattery' : 'ftSerialTwiceTyre') : '');
+      }
+    }
+    return validateFitMany({ kind: kind, busId: vals.busId, odometer: vals.odometer, rows: rows },
+                           { lastKm: lastKmOf(vals.last), broken: brokenNow, onBus: onBus });
+  }
+
+  function recheckAddPiece(sheet, vals, brokenNow) {
+    var busBox = sheet.querySelector('[data-add-bus]');
+    if (busBox) busBox.hidden = vals.where !== 'bus';
+    var pos = fieldOf(sheet, 'position');
+    if (pos) { if (POSITIONS[vals.kind]) pos.setAttribute('list', 'ft-pos-' + vals.kind); else pos.removeAttribute('list'); }
+    var tw = sheet.querySelector('[data-serial-twice]');
+    if (tw) {
+      var twice = !!vals.kind && serialTaken(dataNow().components || [], vals.kind, vals.serial);
+      tw.hidden = !twice;
+      setText(tw, twice ? say(vals.kind === 'battery' ? 'ftSerialTwiceBattery' : vals.kind === 'tyre' ? 'ftSerialTwiceTyre' : 'ftSerialTwiceAny') : '');
+    }
+    return validateAddPiece({ kind: vals.kind, serial: vals.serial, where: vals.where, busId: vals.busId,
+                              position: vals.position, odometer: vals.odometer },
+                            { lastKm: lastKmOf(vals.last), broken: brokenNow });
+  }
+
+  async function saveFitMany(btn) {
+    var sheet = sheetEl();
+    if (!sheet) return;
+    var vals = readSheet(sheet), kind = sheet.getAttribute('data-kind'), bat = kind === 'battery';
+    var v = recheckFitMany(sheet, vals, !!vals.broken);
+    if (!v.ok) { recheck(); return; }
+    busy(btn, true);
+    var res;
+    try { res = await writeFitMany({ kind: kind, busId: vals.busId, odo: v.odo, rows: v.rows }); } catch (e) {
+      busy(btn, false, say('ftActFit'));
+      toast(say('ftSaveLost'), 'bad');
+      return;
+    }
+    if (!res.ok) { busy(btn, false, say('ftActFit')); toast(res.message, 'bad'); finished(); return; }
+    toast(sayN(bat ? 'ftFittedBatteries' : 'ftFittedTyres', res.fitted)
+      + (res.stored ? ' · ' + sayN(bat ? 'ftStoredBatteries' : 'ftStoredTyres', res.stored) : ''));
+    if (offlineNow()) toast(say('ftNotSent'), 'warn');
+    finished();
+  }
+
+  async function saveAddPiece(btn) {
+    var sheet = sheetEl();
+    if (!sheet) return;
+    var vals = readSheet(sheet);
+    var v = recheckAddPiece(sheet, vals, !!vals.broken);
+    if (!v.ok) { recheck(); return; }
+    busy(btn, true);
+    var res;
+    try {
+      res = await writeAddPiece({ kind: vals.kind, serial: v.serial, where: vals.where, busId: vals.busId,
+                                  position: v.position, odo: v.odo, cost: vals.cost, warranty: vals.warranty });
+    } catch (e) {
+      busy(btn, false, say('ftAddPiece'));
+      toast(say('ftSaveLost'), 'bad');
+      return;
+    }
+    toast(say('ftPieceAdded'));
+    if (offlineNow()) toast(say('ftNotSent'), 'warn');
+    finished();
+  }
+
+  function openScrap(id) {
+    var c = pieceById(id), V = ov();
+    if (!c || c.state === 'scrapped' || c.state === 'sent-out' || !V || typeof V.confirmDialog !== 'function') return;
+    var reg = c.state === 'in-service' && c.busId ? regOf(busesById(live(dataNow().buses || [])), c.busId) : '';
+    V.confirmDialog(say('ftScrapAsk') + (reg ? ' ' + say('ftScrapOffBus', { reg: reg }) : ''),
+                    { title: say('ftActScrap'), yes: say('ftActScrap'), danger: true })
+      .then(function (yes) {
+        if (!yes) return null;
+        return writeScrap(id).then(function (res) {
+          if (!res.ok) toast(res.message, 'bad');
+          else { toast(say('ftScrapDone')); if (offlineNow()) toast(say('ftNotSent'), 'warn'); }
+          finished();
+        }, function () { toast(say('ftSaveLost'), 'bad'); });
+      });
   }
 
   function pieceById(id) {
@@ -1936,6 +2686,8 @@
     var edit = sheet.getAttribute('data-edit');
     var vals = readSheet(sheet);
     var broken = !!vals.broken || (edit && sheet.querySelector('[data-broken-note]') && !sheet.querySelector('[data-broken-note]').hidden);
+    var tick = edit ? null : sheet.querySelector('[data-odo-tick]');
+    if (tick) broken = !!tick.checked;                       // round 8, item 2: the tick, for a login that writes a bus
     var v = validateFill({ kind: kind, busId: vals.busId, litres: vals.litres, cost: vals.cost,
       odometer: vals.odometer, full: vals.full }, { lastKm: lastKmOf(vals.last), broken: !!broken, edit: !!edit });
     if (!v.ok) { recheck(); return; }
@@ -1947,7 +2699,11 @@
         existing = await db().get(sheet.getAttribute('data-store'), edit);
         if (!existing) throw new Error('gone');
       }
-      res = await writeFill({ kind: kind, edit: existing, vals: v, busId: vals.busId, pump: vals.pump, place: vals.place, me: u });
+      // The position (round 8, item 5): a map link or "lat, lng" typed or pasted in Where, else what "Use my
+      // location" took for this sheet; none, no position.
+      var point = kind === 'fuel' ? (parseLatLng(vals.place) || sheet.__here || null) : null;
+      res = await writeFill({ kind: kind, edit: existing, vals: v, busId: vals.busId, pump: vals.pump, place: vals.place, me: u,
+                              mark: tick ? !!tick.checked : undefined, point: point });
     } catch (e) {
       busy(btn, false, say('ftSave'));
       toast(say('ftSaveLost'), 'bad');
@@ -2042,11 +2798,17 @@
     FILLS_CAP: FILLS_CAP,
     PIECES_CAP: PIECES_CAP,
     pieceRows: pieceRows, setPieceQuery: setPieceQuery, morePieces: morePieces,
+    // Round 8 (items 2, 5, 6, 7, 9): the new decisions and writes, pure or through DB, for the tests.
+    fitManySheet: fitManySheet, validateFitMany: validateFitMany, writeFitMany: writeFitMany,
+    addPieceSheet: addPieceSheet, validateAddPiece: validateAddPiece, writeAddPiece: writeAddPiece, writeScrap: writeScrap,
+    oldOptions: oldOptions, onBusOf: onBusOf, POSITIONS: POSITIONS, knownPumps: knownPumps, parseLatLng: parseLatLng,
+    passRows: passRows, setPassQuery: setPassQuery, stateWordOf: stateWordOf,
     FALL_RATIO: FALL_RATIO,
     FALL_MIN_SPANS: FALL_MIN_SPANS,
     // Test seam only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case.
-    _reset: function () { memo = null; current = 'fills'; failed = false; loading = false; bound = false; watching = false; pieceQuery = ''; pieceLimit = PIECES_CAP; },
+    _reset: function () { memo = null; current = 'fills'; failed = false; loading = false; bound = false; watching = false; pieceQuery = ''; pieceLimit = PIECES_CAP;
+                          passQuery = ''; passLimit = PASSES_CAP; tabArrived = null; pendingPass = null; },
     _recheck: recheck
   };
 

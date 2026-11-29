@@ -127,6 +127,67 @@
     else add(a, money);
   }
 
+  /* THREE OF forBus's PARTS, LIFTED OUT WORD FOR WORD (round 8, item 11) so that one card's cost (forCard) is
+   * worked out by the same rules as a bus's: the parts of these cards healed from the ledger, their labour at the
+   * garage's rate, and their outside cost. `a` is that part's accumulator. */
+  function partsOf(cards, rows, a) {
+    const ids = {};
+    cards.forEach(function (j) { ids[String(j.id)] = true; });
+    const want = {};                       // jobId -> key -> {qty, cost, unknown}
+    rows.ledger.forEach(function (l) {
+      if (!live(l) || l.type !== 'out' || l.jobId == null || !ids[String(l.jobId)]) return;
+      const qty = Number(l.qty);
+      if (!(qty > 0)) return;
+      const key = String(l.partId) + '|' + (l.reused ? 'r' : 'n');
+      const m = want[l.jobId] || (want[l.jobId] = {});
+      const c = m[key] || (m[key] = { qty: 0, cost: 0, unknown: false });
+      c.qty += qty;
+      // A ledger row older than the price column has no unitCost; v1 falls back
+      // to the part's current price. We hold no parts table, so it has no price
+      // here — and only matters if the card does not already cover that quantity.
+      if (isNum(l.unitCost)) c.cost += qty * l.unitCost; else c.unknown = true;
+    });
+    cards.forEach(function (j) {
+      const got = {};
+      (j.partsUsed || []).forEach(function (line) {
+        const key = String(line.partId) + '|' + (line.reused ? 'r' : 'n');
+        if (!isNum(line.cost) || optional(line.qty) === null) { leave(a, 'no-price'); return; }
+        const g = got[key] || (got[key] = { qty: 0, cost: 0 });
+        g.qty += line.qty == null ? 0 : line.qty; g.cost += line.cost;
+        add(a, line.cost);
+      });
+      const w = want[j.id] || {};
+      Object.keys(w).forEach(function (key) {
+        const g = got[key] || { qty: 0, cost: 0 };
+        if (w[key].qty - g.qty > 1e-9) {          // the ledger saw more leave than the card shows
+          if (w[key].unknown) leave(a, 'no-price');
+          else add(a, Math.max(0, w[key].cost - g.cost));
+        }
+      });
+    });
+  }
+
+  function labourOf(cards, rows, a) {
+    let hours = 0, withHours = 0, bad = 0;
+    cards.forEach(function (j) {
+      const h = optional(j.labourHours);
+      if (h === null) bad++; else { hours += h; if (h > 0) withHours++; }
+      a.n++;
+    });
+    if (bad) leave(a, 'bad-hours', null, bad);
+    const rate = rows.garage && rows.garage.labourRate;
+    if (hours === 0) a.sum = 0;
+    else if (isNum(rate) && rate > 0) a.sum = hours * rate;
+    else { a.noRate = true; leave(a, 'no-rate', null, withHours); }
+  }
+
+  function cardsOutsideOf(cards, a) {
+    cards.forEach(function (j) {
+      const v = optional(j.externalCost);
+      if (v === null) leave(a, 'no-amount'); else add(a, v);
+    });
+  }
+
   function forBus(busId, days, rows, now) {
     if (!isNum(days) || days <= 0) throw new TypeError('Cost.forBus needs a positive number of days');
     if (!isNum(now)) throw new TypeError('Cost.forBus needs `now` as an argument — the module reads no clock');
@@ -181,69 +242,19 @@
      * ("3 part issues with no price not counted"); the priced ones still count.
      * The ledger not read: the part is unknown, as the card alone may be short. */
     if (!A.parts.unread && !have('ledger')) A.parts.unread = true;
-    if (!A.parts.unread) {
-      const ids = {};
-      cards.forEach(function (j) { ids[String(j.id)] = true; });
-      const want = {};                       // jobId -> key -> {qty, cost, unknown}
-      rows.ledger.forEach(function (l) {
-        if (!live(l) || l.type !== 'out' || l.jobId == null || !ids[String(l.jobId)]) return;
-        const qty = Number(l.qty);
-        if (!(qty > 0)) return;
-        const key = String(l.partId) + '|' + (l.reused ? 'r' : 'n');
-        const m = want[l.jobId] || (want[l.jobId] = {});
-        const c = m[key] || (m[key] = { qty: 0, cost: 0, unknown: false });
-        c.qty += qty;
-        // A ledger row older than the price column has no unitCost; v1 falls back
-        // to the part's current price. We hold no parts table, so it has no price
-        // here — and only matters if the card does not already cover that quantity.
-        if (isNum(l.unitCost)) c.cost += qty * l.unitCost; else c.unknown = true;
-      });
-      cards.forEach(function (j) {
-        const got = {};
-        (j.partsUsed || []).forEach(function (line) {
-          const key = String(line.partId) + '|' + (line.reused ? 'r' : 'n');
-          if (!isNum(line.cost) || optional(line.qty) === null) { leave(A.parts, 'no-price'); return; }
-          const g = got[key] || (got[key] = { qty: 0, cost: 0 });
-          g.qty += line.qty == null ? 0 : line.qty; g.cost += line.cost;
-          add(A.parts, line.cost);
-        });
-        const w = want[j.id] || {};
-        Object.keys(w).forEach(function (key) {
-          const g = got[key] || { qty: 0, cost: 0 };
-          if (w[key].qty - g.qty > 1e-9) {          // the ledger saw more leave than the card shows
-            if (w[key].unknown) leave(A.parts, 'no-price');
-            else add(A.parts, Math.max(0, w[key].cost - g.cost));
-          }
-        });
-      });
-    }
+    if (!A.parts.unread) partsOf(cards, rows, A.parts);
 
     /* Labour — hours on the same cards x the garage rate. Hours with no rate set:
      * no labour rupee can be worked out, so the part is unknown and says on how
      * many cards ("Labour on 4 cards not counted: no rate set"); v1's silent 250
      * is not used. A card whose hours are not a number is left out and named. */
-    if (!A.labour.unread) {
-      let hours = 0, withHours = 0, bad = 0;
-      cards.forEach(function (j) {
-        const h = optional(j.labourHours);
-        if (h === null) bad++; else { hours += h; if (h > 0) withHours++; }
-        A.labour.n++;
-      });
-      if (bad) leave(A.labour, 'bad-hours', null, bad);
-      const rate = rows.garage && rows.garage.labourRate;
-      if (hours === 0) A.labour.sum = 0;
-      else if (isNum(rate) && rate > 0) A.labour.sum = hours * rate;
-      else { A.labour.noRate = true; leave(A.labour, 'no-rate', null, withHours); }
-    }
+    if (!A.labour.unread) labourOf(cards, rows, A.labour);
 
     /* Outside work — card externalCost, plus rotables sent out or returned, which
      * carry a cost and no card. */
     if (!A.outside.unread && !have('components')) A.outside.unread = true;
     if (!A.outside.unread) {
-      cards.forEach(function (j) {
-        const v = optional(j.externalCost);
-        if (v === null) leave(A.outside, 'no-amount'); else add(A.outside, v);
-      });
+      cardsOutsideOf(cards, A.outside);
       rows.components.forEach(function (c) {
         if (!live(c)) return;
         (c.history || []).forEach(function (h) {
@@ -306,6 +317,42 @@
                   notIn: NOT_IN.slice() };
     // The second path. If a future edit lets the parts and the total drift, the
     // total is withheld here, not drawn.
+    if (total !== null && !reconciles(out)) { out.total = null; out.complete = false; out.why = 'mismatch'; }
+    return out;
+  }
+
+  /* ONE CARD'S REPAIR COST (round 8, item 11): the old app's jobCost -- parts, labour, outside -- on forBus's own
+   * rules (the helpers above): the card's parts healed from the ledger, its labour at the garage's rate (hours with no
+   * rate set are not counted, and that is said), its outside cost. The shape of forBus's result over the three repair
+   * parts: `total` is what could be read, and `complete` only when nothing was left out. `hours` is the card's own. */
+  function forCard(card, rows) {
+    rows = rows || {};
+    const A = { parts: acc(), labour: acc(), outside: acc() };
+    const cards = card && live(card) ? [card] : [];
+    if (!Array.isArray(rows.ledger)) A.parts.unread = true;
+    else partsOf(cards, rows, A.parts);
+    labourOf(cards, rows, A.labour);
+    cardsOutsideOf(cards, A.outside);
+    const left = [];
+    const parts = PARTS.filter(function (p) { return REPAIR.indexOf(p[0]) >= 0; }).map(function (p) {
+      const a = A[p[0]];
+      const value = a.unread || a.noRate ? null : Math.round(a.sum);
+      const mine = a.unread ? [{ part: p[0], why: 'unread', store: null, n: 1 }]
+        : Object.keys(a.left).map(function (k) {
+          const i = k.indexOf('|');
+          return { part: p[0], why: k.slice(0, i), store: k.slice(i + 1) || null, n: a.left[k] };
+        });
+      mine.forEach(function (x) { left.push(x); });
+      return { id: p[0], label: COPY[p[1]].en, value: value, n: a.n, left: mine };
+    });
+    let total = null;
+    for (let i = 0; i < parts.length; i++) if (parts[i].value !== null) total = (total || 0) + parts[i].value;
+    const complete = total !== null && left.length === 0;
+    const hours = card ? optional(card.labourHours) : 0;
+    const out = { cardId: card ? card.id : null, hours: hours === null ? null : hours, total: total,
+                  complete: complete, parts: parts, left: left,
+                  why: complete ? null : (total === null ? 'unknown' : 'incomplete') };
+    // forBus's second path, for the same reason: parts and total that drift apart withhold the total.
     if (total !== null && !reconciles(out)) { out.total = null; out.complete = false; out.why = 'mismatch'; }
     return out;
   }
@@ -430,7 +477,7 @@
     return { total: total, complete: total !== null && readAll && left.length === 0, left: left, parts: want.slice() };
   }
 
-  const api = { forBus: forBus, reconciles: reconciles, rankPerKm: rankPerKm,
+  const api = { forBus: forBus, forCard: forCard, reconciles: reconciles, rankPerKm: rankPerKm,
                 fleetPerKm: fleetPerKm, garageOf: garageOf, mergeLeft: mergeLeft, leftWords: leftWords,
                 subtotal: subtotal, REPAIR: REPAIR, COPY: COPY, NOT_IN: NOT_IN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

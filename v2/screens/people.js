@@ -396,6 +396,26 @@
     peStaffSaved: { en: 'Saved. {name} can sign in now.', hi: 'सेव हो गया। {name} अब साइन इन कर सकते हैं।' },
     peChooseRole: { en: 'Choose the role', hi: 'भूमिका चुनिए' },
     peNeedsNet: { en: 'Needs a connection', hi: 'कनेक्शन चाहिए' },  // round 6b: FROM hindi/HINDI-WORDS.md
+    // Round 8, item 8 (round8-old-app-features-ui.md section 8): the old app's New PIN and Rename, its words where it
+    // had them (renameBtn and the rest, app.js and i18n-hi.js); "New PIN" and its sentences were English only there.
+    peNewPin: { en: 'New PIN', hi: 'नया पिन' },  // NEW (me.js has mePinNew for one's own)
+    pePinAsk: { en: 'Give {name} ({post}) a new PIN? Their current PIN stops working at once, and they are signed out on every phone.',
+                hi: '{name} ({post}) को नया पिन दें? उनका अभी का पिन तुरंत बंद हो जाएगा, और वे हर फ़ोन से साइन आउट हो जाएँगे।' },  // NEW, the old app's English (draft Hindi)
+    pePinFor: { en: 'New PIN for {name}', hi: '{name} का नया पिन' },  // NEW, the old app's
+    pePinGive: { en: 'Give it to {name} now — it is not saved on this phone. Their old PIN no longer works.',
+                 hi: '{name} को अभी दे दीजिए — यह इस फ़ोन पर सेव नहीं है। उनका पुराना पिन अब काम नहीं करेगा।' },  // NEW, the old app's English (draft Hindi)
+    pePinDone: { en: 'Done', hi: 'हो गया' },  // NEW
+    pePinRefused: { en: 'Not allowed to reset this account', hi: 'इस खाते का पिन बदलने की अनुमति नहीं' },  // NEW, the old app's English (draft Hindi)
+    pePinFailed: { en: 'Could not reset — check you are online', hi: 'पिन नहीं बदला — इंटरनेट देखिए' },  // NEW, the old app's English (draft Hindi)
+    peRename: { en: 'Rename', hi: 'नाम बदलें' },  // NEW, the old app's renameBtn
+    peRenameTitle: { en: 'New name for this login', hi: 'इस लॉगिन का नया नाम' },  // NEW, the old app's renamePrompt
+    peRenameNote: { en: 'The PIN does not change. If this is a different person, give them a New PIN as well.',
+                    hi: 'पिन नहीं बदलता। अगर आदमी बदला है तो नया पिन भी दीजिए।' },  // NEW, the old app's renamePinNote
+    peRenamed: { en: 'Renamed to {name}', hi: 'नाम बदला: {name}' },  // NEW, the old app's renamedOk and the name
+    peRenameSame: { en: 'That is already the name', hi: 'यही नाम पहले से है' },  // NEW, the old app's renameSame
+    peRenameNeed: { en: 'Type a name', hi: 'नाम लिखिए' },  // NEW, the old app's renameNeed
+    peLoginHead: { en: 'Signing in', hi: 'साइन इन' },  // NEW (draft): the crew page's card for their login
+    peLoginAs: { en: 'Signs in as {name}', hi: '{name} के नाम से साइन इन' },  // NEW (draft)
     peOffSince: { en: 'No connection since {time}.', hi: '' },
     /* AND THE SAME SENTENCE WITH NO TIME IN IT, because a phone that has never
      * sent anything has no "since". REV-FLOW F6 was `lastSyncAt` seeded to 0
@@ -1673,6 +1693,7 @@
     body += guarded(incidentsCard, m, d, say('peIncidents'));
     if (can(m, 'crewPerf')) body += guarded(reviewsCard, m, d, say('peReviews'));
     if (canLog(m, d)) body += guarded(logCard, m, d, say('peLog'));
+    body += guarded(loginCard, m, d, say('peLoginHead'));
     body += guarded(rollCard, m, d, say('peRoll'));
     return '<div class="pe-detail">' + body + '</div>';
   }
@@ -1756,12 +1777,171 @@
         ? btn('peStaffDel', say('peStaffDelete'), 'btn-quiet', { who: u.id })
         : (ownRow && String(m.role) === 'owner'
           ? '<span class="pe-hint">' + esc(say('peStaffNoSelf')) + '</span>' : '');
+      /* Round 8: a login can carry three controls now (Rename, New PIN, Delete), which do not fit beside a name on a
+       * 360 px phone; they go on their own line under the row and wrap there, as a piece's actions do (fuel.css). */
+      var acts = loginActs(m, u) + del;
       out += '<div class="v2row"><span class="lead">' + draw('person', MARK) + '</span>'
         + '<div class="txt"><div class="t">' + esc(u.name || u.id) + '</div>'
-        + '<div class="sub">' + esc(say(roleWord(u.role))) + '</div></div>'
-        + '<div class="act">' + del + '</div></div>';
+        + '<div class="sub">' + esc(say(roleWord(u.role))) + '</div></div></div>'
+        + (acts ? '<div class="pe-acts">' + acts + '</div>' : '');
     }
     return out;
+  }
+
+  /* ---------- a new PIN and a new name (round 8, item 8) ------------------ */
+
+  /* THE SERVER'S TWO RULES, mirrored only to choose what to draw; the server decides. A new PIN is `may_manage`
+   * (/auth/setpin): the owner for any login, the supervisor for the store, mechanics, drivers and conductors, and never
+   * one's own here (Me changes it, typed twice). A new name is /auth/users/rename's own rule, which is not may_manage:
+   * the owner or the supervisor, an owner's login by the owner only. */
+  function mayNewPin(m, u) {
+    var me = user(m) || {};
+    if (!u || !u.id || u.id === me.id) return false;
+    var role = String(m.role);
+    if (role === 'owner') return true;
+    return role === 'supervisor' && SUPERVISOR_MANAGES.indexOf(String(u.role)) !== -1;
+  }
+
+  function mayRename(m, u) {
+    if (!u || !u.id) return false;
+    var role = String(m.role);
+    if (role === 'owner') return true;
+    return role === 'supervisor' && String(u.role) !== 'owner';
+  }
+
+  // A staff row's two controls, each present only where the server takes it; offline, one line in their place.
+  function loginActs(m, u) {
+    var pin = mayNewPin(m, u), name = mayRename(m, u);
+    if (!pin && !name) return '';
+    if (m.offline) return '<span class="pe-hint">' + esc(say('peNeedsNet')) + '</span>';
+    return (name ? btn('peRename', say('peRename'), 'btn-quiet', { who: u.id }) : '')
+      + (pin ? btn('peNewPin', say('peNewPin'), 'btn-quiet', { who: u.id }) : '');
+  }
+
+  /* THE OLD APP'S freshPin (app.js): four random digits, never one of the easy ones and never one digit four times. The
+   * server refuses a published demo PIN and the old shared crew PIN with "choose a different PIN"; newPinFor makes
+   * another then. */
+  var EASY_PINS = ['0001', '0002', '0003', '0010', '0123', '1234', '2345', '3456', '4567', '5678', '6789', '9876', '4321'];
+  function freshPin() {
+    var c = root.crypto, a = [0], i, pin;
+    for (i = 0; i < 50; i++) {
+      if (c && typeof c.getRandomValues === 'function') { a = new Uint32Array(1); c.getRandomValues(a); }
+      else a = [Math.floor(Math.random() * 4294967296)];
+      pin = String(a[0] % 10000);
+      while (pin.length < 4) pin = '0' + pin;
+      if (EASY_PINS.indexOf(pin) === -1 && !/^(\d)\1{3}$/.test(pin)) return pin;
+    }
+    return null;
+  }
+
+  function newPinFor(el) {
+    var m = model();
+    var s = sync();
+    var who = el && el.getAttribute ? el.getAttribute('data-who') : null;
+    var u = who ? byId(live(list(m, 'users')), who) : null;
+    if (!u || !mayNewPin(m, u) || writing) return;
+    if (m.offline) { toast(say('peNeedsNet'), 'warn'); return; }
+    if (!s || typeof s.setPin !== 'function') return;
+    var name = String(u.name || u.id);
+    confirmDialog(say('pePinAsk', { name: name, post: say(roleWord(u.role)) }),
+                  { title: say('peNewPin'), yes: say('peNewPin') })
+      .then(function (yes) {
+        if (!yes || writing) return;
+        working(el, say('peSaving'));
+        writing = true;
+        // The server's 400 to a made PIN is "choose a different PIN" (a demo or the old shared one): make another.
+        var attempt = function (left) {
+          var made = freshPin();
+          if (!made) return Promise.reject(new Error('setPin 400'));
+          return Promise.resolve(s.setPin(u.id, made)).then(function () { return made; }, function (e) {
+            if (left > 1 && /setPin 400/.test(String(e && e.message))) return attempt(left - 1);
+            throw e;
+          });
+        };
+        attempt(3).then(function (made) {
+          writing = false;
+          newPin = { name: name, pin: made };
+          newPinSheet();
+        }, function (e) {
+          writing = false;
+          redraw();
+          toast(say(/setPin 403/.test(String(e && e.message)) ? 'pePinRefused' : 'pePinFailed'), 'bad');
+        });
+      });
+  }
+
+  /* The one place the new PIN is drawn: its sheet's text, once. Closing it any way at all -- Done, the sheet's own
+   * Close, Esc, Back -- drops it (the overlay's onClose), and nothing else ever held it. */
+  function newPinSheet() {
+    var p = newPin;
+    if (!p) return;
+    var body = '<p class="pe-label">' + esc(say('pePinGive', { name: p.name })) + '</p>'
+      + '<div class="drow"><span class="drow-i">' + draw('person', DMARK) + '</span>'
+      + '<span class="drow-l">' + esc(p.name) + '</span>'
+      + '<span class="drow-v pe-pin">' + esc(p.pin) + '</span></div>'
+      + btn('pePinDone', say('pePinDone'), 'btn-primary pe-wide');
+    sheet(say('pePinFor', { name: p.name }), body, { onClose: function () { newPin = null; } });
+  }
+
+  function closeNewPin() {
+    newPin = null;
+    closeSheet();
+    redraw();
+  }
+
+  function renameSheet(el) {
+    var m = model();
+    var who = el && el.getAttribute ? el.getAttribute('data-who') : null;
+    var u = who ? byId(live(list(m, 'users')), who) : null;
+    if (!u || !mayRename(m, u)) return;
+    if (m.offline) { toast(say('peNeedsNet'), 'warn'); return; }
+    sheet(say('peRenameTitle'),
+      '<label class="field"><span class="num-l">' + esc(say('peStaffName')) + '</span>'
+      + '<input class="field" id="pe-rename-name" type="text" autocomplete="off" maxlength="60" value="'
+      + esc(u.name || '') + '"></label>'
+      + '<p class="pe-hint">' + esc(say('peRenameNote')) + '</p>'
+      + btn('peRenameSave', say('peLogSave'), 'btn-primary pe-wide', { who: u.id }));
+  }
+
+  function saveRename(el) {
+    var m = model();
+    var s = sync();
+    var who = el && el.getAttribute ? el.getAttribute('data-who') : null;
+    var u = who ? byId(live(list(m, 'users')), who) : null;
+    if (!u || !mayRename(m, u) || writing || !s || typeof s.renameStaff !== 'function') return;
+    // Spaces collapsed, as the server does it; the server also cuts at 60.
+    var want = field('pe-rename-name').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    if (!want) { toast(say('peRenameNeed'), 'warn'); return; }
+    if (want === String(u.name || '')) { toast(say('peRenameSame'), 'warn'); return; }
+    working(el, say('peSaving'));
+    writing = true;
+    Promise.resolve(s.renameStaff(u.id, want)).then(function (r) {
+      writing = false;
+      closeSheet();
+      var shown = (r && r.user && r.user.name) || want;
+      // As a new login: the server holds the name now, the next fetch brings this device's copy, then it is said.
+      var tk = s && typeof s.tick === 'function' ? s.tick() : null;
+      var said = function () { toast(say('peRenamed', { name: shown }), 'ok'); };
+      Promise.resolve(tk).then(afresh, afresh).then(said, said);
+    }, function (e) {
+      writing = false;
+      var msg = String((e && e.message) || '');
+      // The server's own words when it gave them ("only the owner can rename an owner account"); else the plain one.
+      toast(msg && !/^renameStaff \d+$/.test(msg) ? msg : say('peSaveFailed'), 'bad');
+      var b = doc() && doc().querySelector ? doc().querySelector('[data-act="peRenameSave"]') : null;
+      if (b && b.removeAttribute) { b.removeAttribute('aria-disabled'); b.textContent = say('peLogSave'); }
+    });
+  }
+
+  /* A driver's or a conductor's own page: their login, and a new PIN for it, where they have one on this device. */
+  function loginCard(m, d) {
+    var u = d && d.userId ? byId(live(list(m, 'users')), d.userId) : null;
+    if (!u || !mayNewPin(m, u)) return '';
+    var body = drow('person', say('peLoginAs', { name: u.name || u.id }), '');
+    body += m.offline
+      ? '<p class="pe-hint">' + esc(say('peNeedsNet')) + '</p>'
+      : btn('peNewPin', say('peNewPin'), 'pe-wide', { who: u.id });
+    return card(say('peLoginHead'), body);
   }
 
   /* ---------- render ----------------------------------------------------- */
@@ -1816,6 +1996,9 @@
    * never a note, never `usage`, and never localStorage — which is where v1
    * kept them. */
   var mintedPins = null;
+  /* Round 8, item 8: ONE new PIN, {name, pin}, for the life of its sheet, by the same rule: never a row, a toast, a note,
+   * an attribute, `usage` or storage. Done and the sheet's own close both drop it. */
+  var newPin = null;
 
   /* THE STORES THIS SCREEN READS, MINUS ONE. `dutylog` (where a crew member has
    * been) and `coachai` (the coaching drafts) are in no other load list in all
@@ -2044,9 +2227,9 @@
                          || (root.navigator && root.navigator.onLine === false)) };
   }
 
-  function sheet(title, html) {
+  function sheet(title, html, opts) {
     var V = overlay();
-    if (V && typeof V.openSheet === 'function') V.openSheet(title, html);
+    if (V && typeof V.openSheet === 'function') V.openSheet(title, html, opts);
   }
 
   function closeSheet() {
@@ -2680,7 +2863,11 @@
     pePinsDone: closePins,
     peStaffNew: staffSheet,
     peStaffSave: saveStaff,
-    peStaffDel: deleteStaff
+    peStaffDel: deleteStaff,
+    peNewPin: newPinFor,
+    pePinDone: closeNewPin,
+    peRename: renameSheet,
+    peRenameSave: saveRename
   };
 
   /* ---------- registration ---------------------------------------------- */
@@ -2712,7 +2899,7 @@
     // suite cannot reload a classic script per case.
     _reset: function () {
       tab = 'crew'; view = 'worst'; writing = false; pendingPhoto = '';
-      dupSeen = false; mintedPins = null; shownFull = null; openings = 0;
+      dupSeen = false; mintedPins = null; newPin = null; shownFull = null; openings = 0;
       scoreMemo = { key: null, map: null }; stats.scoreBuilds = 0;
     },
     _stats: function () { return { scoreBuilds: stats.scoreBuilds }; }

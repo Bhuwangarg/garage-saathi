@@ -83,6 +83,19 @@
     jcPassReceivedBy: { en: 'Received by {name}, {date}', hi: '' },
     jcPassMaking: { en: 'Making the pass...', hi: '' },
     jcPassWork: { en: 'For', hi: '' },
+    /* ROUND 8, item 9 (round8-old-app-features-ui.md section 9): the paper in the owner's layout of 12 Sep and the list
+     * of passes, in the old app's words and Hindi (app.js:205-218, i18n-hi.js:197-210). `ojEngine` and `ojChassis`
+     * are taken here by the slip's short words, so the paper's "Engine no." and "Chassis no." have their own ids. */
+    ojTitle: { en: 'Outside job', hi: 'बाहर का काम' },  // the old app's
+    ojSub: { en: 'The slip that goes out with a unit, and what it is checked against coming back', hi: 'जो पर्ची सामान के साथ बाहर जाती है, और वापसी पर उसी से मिलान होता है' },  // the old app's
+    ojDate: { en: 'Date', hi: 'तारीख़' },  // the old app's
+    ojReg: { en: 'Registration no.', hi: 'रजिस्ट्रेशन नं.' },  // the old app's
+    ojEngineNo: { en: 'Engine no.', hi: 'इंजन नं.' },  // the old app's ojEngine
+    ojChassisNo: { en: 'Chassis no.', hi: 'चेसिस नं.' },  // the old app's ojChassis
+    ojAuthSig: { en: 'Auth. Sig', hi: 'अधि. हस्ताक्षर' },  // the old app's
+    ojSearch: { en: 'Search vendor, unit, serial or bus…', hi: 'वेंडर, यूनिट, सीरियल या बस खोजें…' },  // the old app's
+    ojNone: { en: 'Nothing has been sent out yet.', hi: 'अभी कुछ बाहर नहीं भेजा गया।' },  // the old app's
+    ojNoMatch: { en: 'No gate pass matched {q}', hi: '' },  // NEW, pending
     ftReturnAge: { en: 'Read from this phone {ago}', hi: '' },
     ftReturnNoPass: { en: 'This piece went out before gate passes were kept. There is nothing to check the serial against.', hi: '' },
     ftReturnFitBack: { en: 'Back on {reg}', hi: '' },
@@ -229,15 +242,59 @@
       + '</div>';
   }
 
+  /* THE PAPER (round 8, item 9): the owner's layout of 12 Sep, as the old app's viewGatePass drew it -- "Outside job"
+   * and the garage's name, the pass number, the vendor and the date side by side, then one labelled line each for the
+   * registration, engine, chassis, unit serial, unit name and remark, and a ruled line "Auth. Sig" to sign in ink. A
+   * value not recorded is a blank line to write on. The PASS'S OWN bus (round 8, item 1): its number, engine and
+   * chassis are frozen when it is made (v2_outside.py FROZEN), so a card moved later keeps the pass as printed. This is
+   * the only part of the slip that prints (printPaper, work.css). */
+  function paperHtml(p, bus, garage) {
+    var line = function (label, value) {
+      return '<div class="gp-row"><span class="gp-lbl">' + esc(label) + '</span><span class="gp-val">' + esc(value == null ? '' : value) + '</span></div>';
+    };
+    return '<div class="gp-paper" data-gp-paper>'
+      + '<div class="gp-head"><div class="gp-title">' + esc(say('ojTitle')) + '</div><div class="gp-biz">' + esc(garage) + '</div></div>'
+      + '<div class="gp-no">' + esc(p.no || '') + '</div>'
+      + '<div class="gp-two">' + line(say('ojVendor'), p.vendorName) + line(say('ojDate'), paperDate(p.issuedAt)) + '</div>'
+      + line(say('ojReg'), p.regNo || (bus && bus.regNo) || '')
+      + line(say('ojEngineNo'), p.engineNo) + line(say('ojChassisNo'), p.chassisNo)
+      + line(say('ojSerial'), p.unitSerial) + line(say('ojUnitName'), p.unitName) + line(say('ojRemark'), p.remark)
+      + '<div class="gp-sig"><div class="gp-sigline"></div><div class="gp-sigcap">' + esc(say('ojAuthSig')) + '</div></div>'
+      + '</div>';
+  }
+
+  // "29 Nov 2026": a paper keeps its year.
+  function paperDate(ms) {
+    var d = new Date(Number(ms));
+    if (ms == null || isNaN(d.getTime())) return '';
+    try { return d.toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' }); }
+    catch (e) { return d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear(); }
+  }
+
+  /* The garage's own name (its settings record, Cost.garageOf: the business name, else the garage's), as the sign-in
+   * screen and Me read it; the app's title when there is none. */
+  function garageName() {
+    var C = root.Cost, cache = (root.S && root.S.cache) || null;
+    var g = C && typeof C.garageOf === 'function' ? C.garageOf(cache) : null;
+    var n = g ? str(g.biz || g.name).replace(/^\s+|\s+$/g, '') : '';
+    if (n) return n;
+    try { return root.w('appTitle'); } catch (e) { return ''; }     // the frame's own title word (shell.js)
+  }
+
+  /* Store reads every store on its list before it draws, so the garage's record is not on it: a pass opened there
+   * asks for it once, and the open paper's heading takes the name when it lands. */
+  function ensureGarage() {
+    var c = root.S && root.S.cache, C = root.Cache;
+    if (!c || c.meta !== undefined || !C || typeof C.load !== 'function') return;
+    Promise.resolve(C.load(['meta'])).then(function () {
+      var d = root.document, els = d && d.querySelectorAll ? d.querySelectorAll('[data-gp-paper] .gp-biz') : [], i;
+      for (i = 0; i < els.length; i++) els[i].textContent = garageName();
+    }, function () { /* the title word stays */ });
+  }
+
   function slipSheet(o) {
     o = o || {};
     var p = o.pass || {}, bus = o.bus || {}, back = p.status === 'returned';
-    var rows = '';
-    rows += row(draw('person', 20), esc(p.vendorName));
-    rows += row(draw('bus', 20), esc(bus.regNo || p.regNo || p.busId),
-      esc((p.chassisNo ? say('ojChassis') + ' ' + p.chassisNo : '') + (p.chassisNo && p.engineNo ? ' · ' : '') + (p.engineNo ? say('ojEngine') + ' ' + p.engineNo : '')));
-    rows += row(draw('part', 20), esc(p.unitName), p.unitSerial ? esc(say('ojSerialNo') + ' ' + p.unitSerial) : '');
-    if (p.remark) rows += row(draw('doc', 20), esc(p.remark), esc(say('jcPassWork')));
     var by = '<p class="jc-pass-by">' + esc(say('jcPassIssuedBy', { name: userName(p.issuedBy), date: when(p.issuedAt, true) })) + '</p>';
     var ret = '';
     if (back) {
@@ -250,14 +307,67 @@
       if (p.billPhoto && typeof root.photoGrid === 'function') ret += root.photoGrid([{ url: p.billPhoto }], { max: 1 });
       ret += '<p class="jc-pass-by">' + esc(say('jcPassReceivedBy', { name: userName(p.returnedBy), date: when(p.returnedAt, true) })) + '</p>';
     }
-    return '<div class="oj-sheet jc-pass" data-sheet="slip" data-pid="' + esc(p.id) + '">'
-      + '<p class="jc-pass-no">' + esc(p.no) + '</p>'
+    // Under the paper, on the screen only: its state, who issued it, what came back, and the two buttons.
+    return '<div class="oj-sheet jc-pass" data-sheet="slip" data-pid="' + esc(p.id) + '"' + (o.standalone ? ' data-standalone="1"' : '') + '>'
+      + paperHtml(p, bus, o.garage || garageName())
+      + '<div class="gp-screen">'
       + '<p>' + (back ? badge('ok', 'ok', say('ojBack')) : badge('warn', 'clock', say('ojAtVendor'))) + '</p>'
-      + rows + by + ret
+      + by + ret
       + '<button type="button" class="btn btn-quiet" data-act="ojPrint">' + draw('doc', 18) + ' ' + esc(say('ojPrint')) + '</button>'
       + (o.mayReceive && !back
         ? '<button type="button" class="btn btn-primary jc-wide" data-act="ojReceiveOpen" data-pid="' + esc(p.id) + '">' + esc(say('ojMarkBack')) + '</button>' : '')
-      + '</div>';
+      + '</div></div>';
+  }
+
+  /* ONE WAY TO OPEN ANY PASS AGAIN (round 8, item 9), for the screens that show a unit without a card around it: Fuel &
+   * tyres (its Pieces and its list of passes) and Store's pieces. The pass, its bus and its piece come from the device's
+   * copy; whoever holds `gatePass` opens it, and records it back while it is out. The job card keeps its own opener. */
+  var standaloneSaved = null;
+  function cacheRows(name) { var c = root.S && root.S.cache; return c && Array.isArray(c[name]) ? c[name] : []; }
+  function byIdIn(rows, id) { for (var i = 0; i < rows.length; i++) if (rows[i] && !rows[i]._deleted && rows[i].id === id) return rows[i]; return null; }
+  function holdsPass() {
+    var u = root.S && root.S.user, C = root.Caps;
+    return !!(u && C && typeof C.can === 'function' && C.can(u.role, 'gatePass'));
+  }
+
+  function openPass(id, o) {
+    o = o || {};
+    var V = overlay(), pass = byIdIn(cacheRows('gatepasses'), id);
+    if (!pass || !V || typeof V.openSheet !== 'function' || !holdsPass()) return false;
+    standaloneSaved = typeof o.onSaved === 'function' ? o.onSaved : null;
+    ensureGarage();
+    V.openSheet(pass.no || say('ojTitle'), slipSheet({ pass: pass, bus: byIdIn(cacheRows('buses'), pass.busId) || {},
+                                                      mayReceive: pass.status !== 'returned', standalone: true }));
+    return true;
+  }
+
+  function openReturnFor(pid) {
+    var V = overlay(), pass = byIdIn(cacheRows('gatepasses'), pid);
+    if (!pass || !V || typeof V.openSheet !== 'function' || !holdsPass() || pass.status === 'returned') return;
+    var piece = pass.componentId ? byIdIn(cacheRows('components'), pass.componentId) : null;
+    V.openSheet(say('ojReceive'), returnSheet({ pass: pass, piece: piece, bus: byIdIn(cacheRows('buses'), pass.busId) || null,
+                                               me: (root.S && root.S.user) || null, onSaved: standaloneSaved }));
+  }
+
+  /* ONLY THE PAPER PRINTS (round 8, item 9). Print marks the page (`data-print="gp"` on the root) and work.css's print
+   * rules then hide all but `.gp-paper`: the sheet's title, the state, the buttons, the app. The browser's own Print
+   * does the same while a slip is open (beforeprint); afterprint takes the mark off. Money's print has no mark. */
+  function printPaper() {
+    var d = root.document, el = d && d.documentElement;
+    if (el && el.setAttribute) el.setAttribute('data-print', 'gp');
+    if (typeof root.print === 'function') root.print();
+  }
+
+  function printMarks() {
+    if (typeof root.addEventListener !== 'function') return;
+    root.addEventListener('beforeprint', function () {
+      var d = root.document;
+      if (d && d.querySelector && d.querySelector('[data-gp-paper]') && d.documentElement) d.documentElement.setAttribute('data-print', 'gp');
+    });
+    root.addEventListener('afterprint', function () {
+      var d = root.document;
+      if (d && d.documentElement && d.documentElement.removeAttribute) d.documentElement.removeAttribute('data-print');
+    });
   }
 
   function lastSend(piece) {
@@ -554,6 +664,7 @@
     var d = root.document;
     if (wired || !d || typeof d.addEventListener !== 'function') return;
     wired = true;
+    printMarks();
     d.addEventListener('click', function (ev) {
       var t = ev.target && ev.target.closest ? ev.target.closest('[data-act],[data-fit]') : null;
       if (!t || !t.closest('.oj-sheet')) return;
@@ -561,7 +672,9 @@
       var act = t.getAttribute('data-act');
       if (act === 'ojSavePass') savePass(t);
       else if (act === 'ojSaveReturn') saveReturn(t);
-      else if (act === 'ojPrint') { if (typeof root.print === 'function') root.print(); }
+      else if (act === 'ojPrint') printPaper();
+      // A slip opened by openPass records itself back; a job card's slip is the job card's (jobcard.js openReturn).
+      else if (act === 'ojReceiveOpen' && t.closest('[data-standalone]')) openReturnFor(t.getAttribute('data-pid'));
       else if (t.getAttribute('data-fit')) {
         var tabs = t.parentNode.querySelectorAll('[role="tab"]'), i;
         for (i = 0; i < tabs.length; i++) tabs[i].setAttribute('aria-selected', tabs[i] === t ? 'true' : 'false');
@@ -589,7 +702,9 @@
   wire();
 
   var api = { issueSheet: issueSheet, slipSheet: slipSheet, returnSheet: returnSheet, issueWrite: issueWrite,
-              returnWrite: returnWrite, vals: vals, WORDS: WORDS };
+              returnWrite: returnWrite, vals: vals, WORDS: WORDS,
+              // Round 8, item 9: the paper, the one opener for a pass shown without its card, and this table's words.
+              paperHtml: paperHtml, garageName: garageName, openPass: openPass, say: say, print: printPaper };
   root.Passes = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : this);

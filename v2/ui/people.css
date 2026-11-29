@@ -64,6 +64,17 @@
   color: var(--ink-dim);
 }
 
+/* Round 8: a staff login's controls (Rename, New PIN, Delete) on their own line under its row, wrapping. */
+[data-v2] .pe-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--pad) var(--s3);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+[data-v2] .pe-acts .btn { min-height: var(--tap); max-width: 100%; }
+
 [data-v2] .pe-count,
 [data-v2] .pe-parts {
   padding-top: var(--s2);

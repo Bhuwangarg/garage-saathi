@@ -105,6 +105,25 @@
 
 /* ---- the sheets --------------------------------------------------------- */
 [data-v2] .ft-sheet { display: block; }
+/* Round 8, item 6: several tyres or batteries in one sheet, one block per row with its number and its Remove. */
+[data-v2] .ft-fitrow {
+  display: block;
+  margin: var(--s3) 0 0;
+  padding: var(--s2) 0 0;
+  box-shadow: inset 0 1px 0 var(--line);
+}
+[data-v2] .ft-fitrow-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+[data-v2] .ft-fitrow-t { font-weight: 650; color: var(--ink); }
+[data-v2] .ft-fitrow-h .btn { min-height: var(--tap); }
+/* ...and the title line, with its Remove, keeps below it the room a field keeps below itself here (.ft-num, --s3):
+ * the layout sweep found "Remove" on the row's first box, "New tyre number", 0 px apart, at every width. */
+[data-v2] .ft-fitrow-h { margin: 0 0 var(--s3); }
+[data-v2] .ft-addrow { margin: var(--s3) 0 0; min-height: var(--tap); }
 /* `.num` sets display:block, which beats the user agent's [hidden] rule, so the
  * odometer block, its message and a filtered bus row would stay on screen
  * without this. */
@@ -184,4 +203,18 @@
 /* round 5: the fills search (order item 1) */
 [data-v2] .ft-fillfind { display: block; margin: 0 0 var(--s3); }
 [data-v2] .ft-piecefind { display: block; margin: 0 0 var(--s3); }
+/* Round 8, item 9: Gate passes -- the old app's three counts over a search and the rows. */
+[data-v2] .ft-passsub { margin: 0 0 var(--s2); font-size: var(--t6); }
+[data-v2] .ft-passcounts { display: flex; gap: var(--s2); margin: 0 0 var(--s3); }
+[data-v2] .ft-pc {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--s2);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+[data-v2] .ft-pc-l { display: block; font-size: var(--t6); color: var(--ink-dim); }
+[data-v2] .ft-pc-n { display: block; font-size: var(--t3); font-weight: 700; color: var(--ink); }
+[data-v2] .ft-pc-n.jb-bad { color: var(--bad); }
+[data-v2] .ft-passfind { display: block; margin: 0 0 var(--s3); }
 [data-v2] .ft-more { width: 100%; margin-top: var(--s3); }

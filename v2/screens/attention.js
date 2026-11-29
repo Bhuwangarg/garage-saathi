@@ -66,6 +66,9 @@
  * The ranking is §3.3's, exactly, and the ORDER OF THE BANDS is the spec
  * author's judgement rather than arithmetic — a gate hold against ninety
  * thousand rupees of unexplained stock is not a sum. Nothing is invented here.
+ * Round 8 (item 10) corrected that judgement where it failed in use: work waiting
+ * on a person is band 3 and the papers band 4, nearest date first
+ * (round8-old-app-features-ux.md section 10).
  *
  * The desk layout is this screen's one exception to the one-line desk row: the
  * reason IS the content, so `v2row-why` keeps its wrapped reason at both
@@ -322,24 +325,27 @@
       stores: ['ledger', 'users'], build: pilferRows },
     { key: 'challan', cap: 'challans', band: 2, mark: 'challan', tone: 'crit',
       stores: ['challans', 'buses'], build: challanRows },
-    { key: 'busPaper', cap: 'fleet', band: 3, mark: 'doc', tone: 'warn',
+    /* ROUND 8 (item 10): papers and units at a vendor are band 4 and today's work band 3, swapped, so a hundred papers
+     * long run out no longer push every sign-off and tonight's empty seat off "What needs you" (round8-old-app-
+     * features-ux.md section 10). */
+    { key: 'busPaper', cap: 'fleet', band: 4, mark: 'doc', tone: 'warn',
       stores: ['buses'], build: busPaperRows },
     /* The other half of kind 3, and the reason the count is ten. A crew
      * document is `manageDrivers` and is permission-or-self (`02 §4.3`); it
      * leaked once already (`02 §6.2`). It shares a mark with the bus paper
      * above and shares no store, no reader and no query with it. */
-    { key: 'crewPaper', cap: 'manageDrivers', band: 3, mark: 'doc', tone: 'warn',
+    { key: 'crewPaper', cap: 'manageDrivers', band: 4, mark: 'doc', tone: 'warn',
       stores: ['drivers'], build: crewPaperRows },
-    { key: 'verifyJob', cap: 'verifyJob', band: 4, mark: 'ok', tone: 'ok',
+    { key: 'verifyJob', cap: 'verifyJob', band: 3, mark: 'ok', tone: 'ok',
       stores: ['jobcards', 'buses', 'users'], identity: 'closedBy', build: verifyRows },
-    { key: 'breakdown', cap: 'logIncident', band: 4, mark: 'bus', tone: 'warn',
+    { key: 'breakdown', cap: 'logIncident', band: 3, mark: 'bus', tone: 'warn',
       stores: ['breakdowns', 'buses'], build: breakdownRows },
-    { key: 'seat', cap: 'assignDriver', band: 4, mark: 'seat', tone: 'warn',
+    { key: 'seat', cap: 'assignDriver', band: 3, mark: 'seat', tone: 'warn',
       stores: ['nightlist', 'drivers', 'dutylog', 'buses'], build: seatRows },
     /* Outside repair: a unit out at a vendor past the limit. Declared on `outsideJob` and NOT on
      * `gatePass`: a storekeeper may issue and receive a slip and still has no business being told
      * which vendor is holding a unit. Last in the table so the builders' KINDS[n] indexes hold. */
-    { key: 'outsideUnit', cap: 'outsideJob', band: 3, mark: 'doc', tone: 'warn',
+    { key: 'outsideUnit', cap: 'outsideJob', band: 4, mark: 'doc', tone: 'warn',
       stores: ['gatepasses', 'buses'], build: outsideUnitRows },
     /* Round 6 (item 11; the audit's D11: "Attention says Money 0 while Money lists 32 supplier bills over 30 days
      * old"): a supplier bill unpaid for more than 30 days, one row each, by Money's own rule (Money.oldBills), so this
@@ -349,12 +355,13 @@
       stores: ['purchases'], build: oldBillRows },
   ];
 
-  // The four bands, in the bands' own order, with the tab that selects each.
+  // The four bands, in the bands' own order, with the tab that selects each. Round 8: work waiting on a person (3)
+  // before the papers (4).
   const BANDS = [
     { filter: 'safety', band: 1, word: 'attSafety' },
     { filter: 'money', band: 2, word: 'attMoney' },
-    { filter: 'papers', band: 3, word: 'attPapers' },
-    { filter: 'waiting', band: 4, word: 'attWaiting' },
+    { filter: 'waiting', band: 3, word: 'attWaiting' },
+    { filter: 'papers', band: 4, word: 'attPapers' },
   ];
 
   function kindOf(key) {
@@ -457,9 +464,12 @@
       to: o.to,
       params: o.params || null,
       basis: basis,
-      // Bands 1 and 4 read longest-standing first; band 2 reads biggest money
-      // first; band 3 reads most overdue first, and overdue is negative.
-      rank: basis === null ? null : (kind.band === 3 ? basis : -basis),
+      // Bands 1 and 3 read longest-standing first; band 2 reads biggest money first. Band 4, the papers and the units
+      // at a vendor, reads NEAREST TO TODAY first, on either side of it (round 8, item 10): its basis is days to the
+      // date that matters, negative once it has passed, so a paper that ran out yesterday and one that runs out
+      // tomorrow come before one that ran out a year ago. It was "most overdue first" (basis), which put a hundred
+      // papers long run out above every sign-off.
+      rank: basis === null ? null : (kind.band === 4 ? Math.abs(basis) : -basis),
     };
   }
 
@@ -834,9 +844,9 @@
       if (d === null) continue;                        // no issue date: nothing to count from
       const days = Math.floor(d);
       if (days < limit) continue;
-      const tap = p.jobId
-        ? { to: 'jobcard', params: { id: p.jobId, pass: p.id } }
-        : { to: 'store', params: { pieceId: p.componentId } };
+      /* Round 8, item 9: the pass itself, on Fuel & tyres -> Gate passes with its paper open. It went to the job card or
+       * to Store with a `pass` / `pieceId` that neither screen read, so the press landed a screen away from the pass. */
+      const tap = { to: 'fuel', params: { tab: 'passes', pass: p.id } };
       out.push(row(KINDS[10], {
         id: p.id,
         basis: limit - days,

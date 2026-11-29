@@ -61,6 +61,11 @@
   --warn: hsl(38 93% 28%);
   --bad: hsl(5 67% 43%);
 
+  /* Round 8, item 9: the gate pass is PAPER, black on white in every theme, as the old app's was; so these two are
+   * defined here only and never in a dark block. */
+  --paper: hsl(0 0% 100%);
+  --paper-ink: hsl(0 0% 7%);
+
   --font: -apple-system, "Segoe UI", Roboto, system-ui, Arial, sans-serif;
   --font-hi: "Nirmala UI", "Segoe UI", Mangal, sans-serif;
 

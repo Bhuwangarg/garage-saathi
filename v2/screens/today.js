@@ -170,6 +170,8 @@
     /* row text */
     seeAll: { en: 'See all ({0})', hi: '' },
     standingFor: { en: 'Standing {0}.', hi: '' },
+    // Round 8, item 10: past two days the yard list says days, as Jobs and Store do ("Standing 39 days.").
+    standingDays: { en: { one: '1 day', other: '{n} days' }, hi: '{n} दिन' },  // NEW (the glossary's दिन)
     notStarted: { en: 'Not started.', hi: '' },
     beingWorked: { en: 'Being worked on.', hi: 'चालू।' },  // round 6, item 1: the stage from `status` (Jobcard.stage)
     startedAgo: { en: 'Started {0}.', hi: '' },
@@ -847,16 +849,23 @@
     return a - b;
   }
 
+  /* PAST TWO DAYS, DAYS (round 8, item 10; the audit's D14 "Standing 940.6 h"): under 48 hours the hours as before,
+   * one decimal; from 48 hours whole days, the turn Jobs (`idleWords`) and Store (`ageWords`) already make at 48. */
+  var STANDING_DAYS_FROM_H = 48;
+
   function standingRow(q, j) {
     var at = cardAt(j), st = startedAt(j);
     var hours = at === null ? null : (q.now - at) / HOUR;
-    var sub = (hours === null ? '' : fill('standingFor', hoursWord(hours)) + ' ')
+    var days = hours !== null && hours >= STANDING_DAYS_FROM_H ? Math.floor(hours / 24) : null;
+    var long = days === null ? '' : say('standingDays', days).replace('{n}', String(days));
+    var sub = (hours === null ? '' : fill('standingFor', days === null ? hoursWord(hours) : long) + ' ')
       + (st === null ? notStartedWords(j) : fill('startedAgo', agoFrom(q.now, st)));
     return { press: true, screen: 'jobcard', params: { id: j.id }, mark: 'bus',
              t: cardTitle(q, j), sub: sub,
              // NO `at` on this figure. The screen said its age once, at the top.
              act: unsent(q, j) ? { badge: 'warn', label: say('notSentYet') }
-                               : { figure: hours, unit: 'h', format: oneDecimal } };
+                               : (days === null ? { figure: hours, unit: 'h', format: oneDecimal }
+                                                : { figure: days, unit: 'd' }) };
   }
 
   /* ---- supervisor, block 2: going out tonight (§2.3) ----

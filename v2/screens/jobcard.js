@@ -42,6 +42,7 @@
   var HOUR = 3600000;
   var BILL_MAX = 4;                    // jobcards.billPhotos is capped at 4 (contract 4.2); a fifth tile is refused
   var PASS_SHOWN = 3;                  // pass rows in the outside block before "3 of 7 gate passes shown"
+  var allPassesOf = null;              // round 8, item 9: the card whose every pass is drawn (its "Show all")
   var REASON_MAX = 500;                // jobcards.closeNoBillReason is <= 500 characters (contract 4.2)
 
   /* Closing and moving are ROLE rules with no capability behind them, and that
@@ -55,9 +56,15 @@
    * owner may move a verified job card to another bus" (sync_server.py). The
    * missing capability names are reported to the lead rather than minted here —
    * Caps.PERMS is F1's file and a grant invented in a screen is a grant nobody
-   * reviewed. */
+   * reviewed.
+   *
+   * CHANGING THE BUS has two lists since round 8 (item 1; round8-old-app-features-ux.md section 1), the old app's
+   * two ways by the card's state (actionsForJob, app.js): a card not signed off, the owner and the supervisor ("Edit /
+   * reassign"); a signed-off card, the owner alone ("Change the bus"), and the sheet asks why. Both record the move.
+   * The server refuses a signed-off card's move to everybody but the owner, and has no rule for an open card. */
   var CLOSE_ROLES = ['owner', 'supervisor'];
-  var MOVE_ROLES = ['owner'];
+  var MOVE_OPEN_ROLES = ['owner', 'supervisor'];
+  var MOVE_SIGNED_ROLES = ['owner'];
 
   /* ---------------------------------------------------------------------- *
    * WORDS. Every fixed word this screen draws, with its Hindi half beside it.
@@ -178,6 +185,7 @@
     jcPartsHead: { en: 'Parts, as of {age}', hi: '' },
     jcNoParts: { en: 'No parts issued against this card', hi: '' },
     jcIssuedBy: { en: 'Issued by {who} {time}', hi: '' },
+    jcReused: { en: 'reused', hi: 'पुराना' },  // NEW round 8, item 3: the old app's isReusedShort
     jcLedgerNote: { en: 'The store’s ledger is what this is counted from.', hi: '' },
     jcRequestsHead: { en: 'Part requests', hi: '' },
     jcNoRequests: { en: 'Nobody has asked for a part', hi: '' },
@@ -195,8 +203,29 @@
     jcTakePhoto: { en: 'Take photo', hi: '' },
 
 
-    jcMoveBus: { en: 'Move to another bus', hi: '' },
+    // Round 8, item 1 (round8-old-app-features-ui.md section 1): the old app's own words for it (jbChangeBus and the
+    // rest, app.js and i18n-hi.js), so the two apps say the same thing about the same move.
+    jcMoveBus: { en: 'Change the bus', hi: 'बस बदलें' },  // CHANGED round 8 (was "Move to another bus")
     jcFindBus: { en: 'Type the bus number', hi: 'बस नंबर लिखिए' },          // round 5, order item 2
+    jcMoveTitle: { en: 'Correct the bus on this job card', hi: 'इस जॉब कार्ड की बस ठीक कीजिए' },  // NEW, the old app's
+    jcMoveWarn: { en: 'Everything on this card — parts, labour, outside work — moves to the bus you pick.',
+                  hi: 'इस कार्ड का सब कुछ — पुर्जे, मज़दूरी, बाहर का काम — उसी बस पर चला जाएगा जो आप चुनेंगे।' },  // NEW
+    jcMoveWarnSigned: { en: 'Everything on this card — parts, labour, outside work — moves to the bus you pick. Nothing else on a verified card changes.',
+                        hi: 'इस कार्ड का सब कुछ — पुर्जे, मज़दूरी, बाहर का काम — उसी बस पर चला जाएगा जो आप चुनेंगे। जाँचे हुए कार्ड में और कुछ नहीं बदलता।' },  // NEW, the old app's
+    jcMovePass: { en: 'This card has a gate pass for {reg}. The pass stays as it was printed.',
+                  hi: 'इस कार्ड पर {reg} का गेट पास है। गेट पास जैसा छपा था वैसा ही रहेगा।' },  // NEW (draft)
+    jcMoveWhy: { en: 'Why (optional)', hi: 'वजह (ज़रूरी नहीं)' },  // NEW, the old app's
+    jcMoveWhyPh: { en: 'e.g. logged against the wrong bus', hi: 'जैसे ग़लत बस पर लिख दिया था' },  // NEW, the old app's
+    jcMoved: { en: 'Moved to {reg}', hi: 'भेजा गया {reg}' },  // NEW, the old app's jbMoved and the bus
+    jcMoveLine: { en: 'Bus corrected from {bus}', hi: 'बस ठीक की गई — {bus} से' },  // NEW, the old app's jbCorrected
+    // Round 8, item 11 (round8-old-app-features-ui.md section 11): the old card's "Cost & impact" lines (app.js
+    // viewJobDetail), in the glossary's words: पुर्जे, मज़दूरी, बाहर का काम, and Today's मरम्मत खर्च.
+    jcCostHead: { en: 'Cost', hi: 'खर्च' },  // NEW (the old app's heading was "Cost & impact"; the impact is not here)
+    jcCostParts: { en: 'Parts', hi: 'पुर्जे' },  // NEW, the old app's
+    jcCostLabour: { en: 'Labour ({h} hr)', hi: 'मज़दूरी ({h} घंटे)' },  // NEW, the old app's
+    jcCostLabourBare: { en: 'Labour', hi: 'मज़दूरी' },  // NEW: hours that are not a number have no "(h hr)"
+    jcCostOutside: { en: 'Outside work', hi: 'बाहर का काम' },  // NEW (the old app's "Outside")
+    jcCostTotal: { en: 'Repair cost', hi: 'मरम्मत खर्च' },  // NEW, the old app's; Hindi as Today's kpiRepair30
     jcDeleteCard: { en: 'Delete this card', hi: '' },
     // Round 6, item 10: the old app's delete sheet, its words and its Hindi (app.js:196-202, i18n-hi.js:187-194).
     jcDjTitle: { en: 'Delete this job card', hi: 'यह जॉब कार्ड मिटाएँ' },
@@ -319,6 +348,7 @@
     jcPassBack: { en: 'Back {date} · serial matched', hi: '' },
     jcPassBackBad: { en: 'Back {date} · serial did not match', hi: '' },
     jcPassCap: { en: '{shown} of {total} gate passes shown, newest first.', hi: '' },
+    jcPassAll: { en: 'Show all {total} gate passes', hi: '' },  // NEW round 8, item 9 (pending): the rest, in place
     /* THREE WORDS THE SPEC'S TABLE USES BUT UI 11.2 DOES NOT LIST. A row needs a name and the sheet needs
      * a month, and a screen may not draw an English literal; reported as PENDING with the rest. */
     jcOutsideCost: { en: 'Outside cost', hi: '' },
@@ -513,7 +543,10 @@
   }
 
   function mayClose(role) { return CLOSE_ROLES.indexOf(String(role)) !== -1; }
-  function mayMove(role) { return MOVE_ROLES.indexOf(String(role)) !== -1; }
+  function mayMove(role, card) {
+    if (!card || card._deleted) return false;
+    return (card.status === 'verified' ? MOVE_SIGNED_ROLES : MOVE_OPEN_ROLES).indexOf(String(role)) !== -1;
+  }
 
   /* ====================================================================== *
    * small readers
@@ -685,7 +718,24 @@
   // instead, with the badge beside it.
   function blockId(v) {
     return '<p class="jc-id"><span class="jc-reg">' + esc(regOf(v.buses, v.card.busId)) + '</span>'
-      + statusBadge(v.card) + '</p>' + closedReason(v);
+      + statusBadge(v.card) + '</p>' + busMovesLines(v) + closedReason(v);
+  }
+
+  /* THE CARD'S MOVES (round 8, item 1): one quiet line each under its bus, oldest first, as the old app's card draws
+   * them (app.js, jbCorrected): "Bus corrected from RJ14 PB 1234 · Supervisor · 29 Nov, 10:15 · why". */
+  function busMovesLines(v) {
+    var moves = Array.isArray(v.card.busMoves) ? v.card.busMoves.slice() : [], out = '', i, mv, bits;
+    moves.sort(function (a, b) { return (Number(a && a.at) || 0) - (Number(b && b.at) || 0); });
+    for (i = 0; i < moves.length; i++) {
+      mv = moves[i];
+      if (!mv) continue;
+      bits = [say('jcMoveLine', { bus: regOf(v.buses, mv.from) || String(mv.from || '—') })];
+      if (mv.by) bits.push(nameOf(v.users, mv.by) || String(mv.by));
+      if (mv.at) bits.push(whenWords(mv.at));
+      if (mv.reason) bits.push(String(mv.reason));
+      out += '<p class="jc-note jc-moved">' + esc(bits.join(' · ')) + '</p>';
+    }
+    return out;
   }
 
   /* THE REASON, WHEREVER THE CARD IS READ (UI 3.2, decision 1: "not a silent override"). A card that
@@ -1019,18 +1069,22 @@
    * place that is the honest word: the server freezes it and the reason is the
    * card's state, not this person's role. Absent says "not for you"; disabled
    * with the card's badge beside it says "not any more". */
+  /* "Odometer is broken" comes from THE BUS's mark (round 8, item 2), never from the card's reading being 0: the old
+   * app writes 0 for a card made with no reading, so a 0 is no reading, and a bus whose odometer works read "0 km ·
+   * Odometer is broken" (the audit, by hand). */
   function blockOdo(v) {
-    var c = v.card, known = c.odometer != null;
+    var c = v.card, known = typeof c.odometer === 'number' && isFinite(c.odometer) && c.odometer > 0;
+    var bus = byId(v.buses, c.busId), broken = !!(bus && bus.odoBroken === true);
     var trail = '<button type="button" class="btn btn-quiet" data-act="jobOdo"'
       + (c.status === 'verified' ? ' aria-disabled="true"' : '') + '>'
       + draw('edit', 14) + ' ' + esc(say('jcChange')) + '</button>';
     var body = known
       ? row({ lead: draw('count', 20), t: root.fmt.km(c.odometer),
-              sub: c.odometer === 0 ? say('jcOdoBroken') : say('jcOdoWhen'), trail: trail })
+              sub: broken ? say('jcOdoBroken') : say('jcOdoWhen'), trail: trail })
       // The dash itself, through figure(): an unknown reading and a real 0 must
       // never look alike, and formatting first is how the second becomes the first.
       : row({ lead: draw('count', 20), t: fig(null), rawT: true,
-              sub: say('jcOdoNotRead'), trail: trail });
+              sub: broken ? say('jcOdoBroken') : say('jcOdoNotRead'), trail: trail });
     return card_(esc(say('jcOdoHead')), body);
   }
 
@@ -1055,12 +1109,21 @@
     for (i = 0; i < n; i++) {
       var p = used[i];
       out += row({ lead: draw('part', 20), t: partName(v.parts, p.partId) + ' x' + (p.qty == null ? '' : p.qty),
-                   sub: p.by ? say('jcIssuedBy', { who: nameOf(v.users, p.by), time: hhmm(p.at) }) : '',
+                   sub: lineSub(v.users, p),
                    trail: fig(p.cost, { format: root.fmt.rupees, stale: v.stale }),
-                   act: 'jobLedger', extra: ' data-part="' + esc(p.partId) + '"' });
+                   act: 'jobLedger', extra: ' data-part="' + esc(p.partId) + '"' + (p.reused ? ' data-reused="1"' : '') });
     }
     if (used.length > n) out += row({ t: say('jcSeeAll', { shown: n, total: used.length }), act: 'jobAllParts' });
     return card_(head, out);
+  }
+
+  /* A part line's second line: "reused" for a reused or second-hand line (round 8, item 3; the old card's mark), then
+   * who issued it where the line says. A reused line is its own, beside the new line of the same part. */
+  function lineSub(users, p) {
+    var bits = [];
+    if (p && p.reused) bits.push(say('jcReused'));
+    if (p && p.by) bits.push(say('jcIssuedBy', { who: nameOf(users, p.by), time: hhmm(p.at) }));
+    return bits.join(' \u00b7 ');
   }
 
   // Block 10. Part requests, and the mechanic's third control.
@@ -1239,16 +1302,49 @@
     if (v.passesFailed && typeof root.errorState === 'function') {
       body += root.errorState('');
     } else {
-      var shown = passes.slice(0, PASS_SHOWN), i;
+      // Round 8, item 9: past the newest three, the rest are one press away, in place -- every pass opens again.
+      var every = allPassesOf === String(c.id), shown = every ? passes : passes.slice(0, PASS_SHOWN), i;
       for (i = 0; i < shown.length; i++) body += passRow(shown[i], now);
-      if (passes.length > PASS_SHOWN) {
-        body += '<p class="jc-out-cap">' + esc(say('jcPassCap', { shown: PASS_SHOWN, total: passes.length })) + '</p>';
+      if (passes.length > PASS_SHOWN && !every) {
+        body += '<p class="jc-out-cap">' + esc(say('jcPassCap', { shown: PASS_SHOWN, total: passes.length })) + '</p>'
+          + row({ act: 'jobAllPasses', t: say('jcPassAll', { total: passes.length }) });
       }
     }
     if (isClosed(c)) body += '<p class="jc-note">' + esc(say('jcPhotoFixed')) + '</p>';
     var head = (c.outside ? draw('map', 16) + ' ' : '') + esc(say(c.outside ? 'jcAwayHead' : 'jcOutsideHead'));
     return card_(head, body, 'jc-out');
   }
+
+  /* Block 13b. What the job cost (round 8, item 11): the old card's lines -- "Parts", "Labour (3.5 hr)", "Outside
+   * work" when there is any, and "Repair cost" under a rule -- without its downtime and "Total impact", which rest on
+   * a guessed daily revenue. Every figure is Cost.forCard's; nothing is added up here. A part it could not count
+   * (no labour rate set, a part issue with no price, the ledger not read on this device) makes the total "Not
+   * complete" with the module's own reasons, the lines the bus's page and Today say. */
+  function blockCost(v) {
+    var r = v.cost;
+    if (!r || !r.parts) return '';
+    var money = { format: root.fmt.rupees, stale: v.stale };
+    var by = {}, i;
+    for (i = 0; i < r.parts.length; i++) by[r.parts[i].id] = r.parts[i];
+    var val = function (id) { return by[id] ? by[id].value : null; };
+    var body = row({ t: say('jcCostParts'), trail: fig(val('parts'), money), cls: 'jc-cost-r', extra: ' data-cost="parts"' });
+    body += row({ t: r.hours == null ? say('jcCostLabourBare') : say('jcCostLabour', { h: hoursShown(r.hours) }),
+                  trail: fig(val('labour'), money), cls: 'jc-cost-r', extra: ' data-cost="labour"' });
+    if (val('outside') !== 0) {
+      body += row({ t: say('jcCostOutside'), trail: fig(val('outside'), money), cls: 'jc-cost-r', extra: ' data-cost="outside"' });
+    }
+    body += row({ t: say('jcCostTotal'), trail: fig(r.total, money), cls: 'jc-cost-r jc-cost-total', extra: ' data-cost="total"' });
+    if (!r.complete) {
+      body += '<p class="jc-note" data-cost="left">' + badge('warn', 'clock', say('costNotComplete')) + '</p>';
+      var why = root.Cost && typeof root.Cost.leftWords === 'function' ? root.Cost.leftWords(r.left, root.w) : [];
+      for (i = 0; i < why.length; i++) body += '<p class="jc-note" data-cost="why">' + esc(why[i]) + '</p>';
+    }
+    return card_(esc(say('jcCostHead')), body, 'jc-cost');
+  }
+
+  // The card's hours as written, to two places at most ("3.5", "2.25"): not rounded to the close's half-hour steps,
+  // so a v1 card's 2.25 hours is not shown as 2.5 beside the money worked out from 2.25.
+  function hoursShown(h) { return String(Math.round(Number(h) * 100) / 100); }
 
   /* A pass row is a button.v2row and opens the slip. It is the only pressable row in the block, and a
    * RETURNED pass is still pressable: reading the paper is not an action. */
@@ -1298,10 +1394,8 @@
       out += closeBtn(c, v, 'jc-wide');
     }
     if (v.mayVerify) out += btn({ act: 'jobVerify', cls: 'btn-primary jc-wide', mark: 'ok', label: say('jcSignOff') });
-    // The server only lets the owner move a VERIFIED card.
-    if (v.mayMove && c.status === 'verified') {
-      out += btn({ act: 'jobMove', cls: 'jc-wide', mark: 'bus', label: say('jcMoveBus') });
-    }
+    // Not signed off: the owner and the supervisor; signed off: the owner alone (mayMove, round 8).
+    if (v.mayMove) out += btn({ act: 'jobMove', cls: 'jc-wide', mark: 'bus', label: say('jcMoveBus') });
     if (v.mayDelete) out += btn({ act: 'jobDelete', cls: 'btn-danger jc-wide', mark: 'bad', label: say('jcDeleteCard') });
     return out ? '<div class="jc-actions">' + out + '</div>' : '';
   }
@@ -1353,9 +1447,25 @@
       mayPass: can(role, 'outsideJob') && can(role, 'gatePass'),
       mayClose: mayClose(role),
       mayVerify: mayVerify(c, me),
-      mayMove: mayMove(role),
-      mayDelete: can(role, 'deleteJob')
+      mayMove: mayMove(role, c),
+      mayDelete: can(role, 'deleteJob'),
+      // What the job cost (round 8, item 11): not for a mechanic, who is shown no labour hours (screens-work.md
+      // section 3.2). The owner, the supervisor and the store are the other logins that open a card (caps.js). The
+      // flag is the ONE statement of that absence (render's rule above): the figure is worked out for every card.
+      mayCost: !isMech,
+      cost: costOf(c, m)
     };
+  }
+
+  /* One card's cost from the one cost module (Cost.forCard): its parts healed from the ledger, its hours at the
+   * garage's labour rate (the `meta` row, Cost.garageOf), its outside cost. A ledger not read on this device leaves
+   * the parts unknown, and says so, as on the bus's page. */
+  function costOf(c, m) {
+    var C = root.Cost;
+    if (!C || typeof C.forCard !== 'function') return null;
+    var cache = (m && m.cache) || {};
+    return C.forCard(c, { ledger: cache.ledger,
+                          garage: typeof C.garageOf === 'function' ? C.garageOf(cache) : null });
   }
 
   function refusal(v) {
@@ -1392,7 +1502,7 @@
     var top = blockId(v) + blockFresh(v) + blockRefused(v) + blockNext(v) + (v.mayGate ? blockGate(v) : '');
     var left = blockFault(v) + blockCrew(v) + blockTimes(v) + (v.mayOdo ? blockOdo(v) : '');
     var right = blockParts(v) + blockRequests(v) + (v.mayCores ? blockCores(v) : '')
-      + blockPhotos(v) + blockOutside(v);
+      + blockPhotos(v) + blockOutside(v) + (v.mayCost ? blockCost(v) : '');
     var actions = blockActions(v);
 
     // One string, one insert. Two columns at desk is CSS's; the markup is one
@@ -1777,18 +1887,35 @@
   /* THE OTHER BUS IS THE TYPE-TO-SEARCH PICKER (round 5, order item 2): it was a drop-down of about 99 buses whose
    * first bus was chosen already (the disabled prompt had no `selected`). It opens with nothing chosen. */
   var MOVE_PICK = 'jcMoveTo';
-  function moveSheet(card, buses) {
-    var P = root.Picker, items = [], i;
+  /* Round 8, item 1: the old app's sheet (sheetChangeJobBus): what moves with the card, the gate pass that does not,
+   * the bus, and on a signed-off card why. `passReg` is the bus of this card's pass still out, when there is one. */
+  var MOVE_WHY_MAX = 200;
+  function moveSheet(card, buses, passReg) {
+    var P = root.Picker, items = [], i, signed = !!(card && card.status === 'verified');
     for (i = 0; i < (buses || []).length; i++) {
       if (!buses[i] || buses[i]._deleted || buses[i].id === (card && card.busId)) continue;
       items.push({ id: String(buses[i].id), label: String(buses[i].regNo || buses[i].id), find: String(buses[i].id) });
     }
     if (P && typeof P.source === 'function') P.source(MOVE_PICK, items);
     return '<form class="jc-sheet" data-sheet="move" data-card="' + esc(card ? card.id : '') + '">'
+      + '<p class="jc-note">' + esc(say(signed ? 'jcMoveWarnSigned' : 'jcMoveWarn')) + '</p>'
+      + (passReg ? '<p class="jc-note jc-move-pass">' + esc(say('jcMovePass', { reg: passReg })) + '</p>' : '')
       + '<div class="num"><span class="num-l">' + esc(say('jcMoveBus')) + '</span>'
       + (P && typeof P.html === 'function' ? P.html({ name: MOVE_PICK, label: say('jcFindBus') }) : '') + '</div>'
+      + (signed ? '<label class="field"><span class="num-l">' + esc(say('jcMoveWhy')) + '</span>'
+          + '<input class="field" type="text" data-field="reason" maxlength="' + MOVE_WHY_MAX + '" autocomplete="off" placeholder="'
+          + esc(say('jcMoveWhyPh')) + '"></label>' : '')
       + btn({ act: 'jobMoveSave', cls: 'btn-primary jc-wide', label: say('jcSave') })
       + '</form>';
+  }
+
+  // The bus of this card's newest gate pass that is still out (not back), as the pass names it; '' when none.
+  function passOutReg(c) {
+    var list = outside().passesFor(c, cached('gatepasses')), i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i] && list[i].status !== 'returned') return String(list[i].regNo || regOf(cached('buses'), list[i].busId) || '');
+    }
+    return '';
   }
 
   /* ---------------------------------------------------------------------- *
@@ -1937,9 +2064,14 @@
     for (i = 0; i < (ledger || []).length; i++) {
       var L = ledger[i];
       if (!L || L.jobId !== (card && card.id) || L.partId !== line.partId) continue;
+      if (line.reused != null && !!L.reused !== !!line.reused) continue;   // the reused line's rows, or the new one's
+      /* The row's money is its quantity at its price (a ledger row carries `unitCost`, not `cost`: this was always the
+       * dash), and who issued it by name (round 8, item 3). */
+      var money = typeof L.unitCost === 'number' && typeof L.qty === 'number' ? L.unitCost * L.qty : null;
       out += row({ lead: draw('part', 20), t: partName(parts, L.partId) + ' x' + (L.qty == null ? '' : L.qty),
-                   sub: say('jcIssuedBy', { who: L.by || '', time: hhmm(L.at) }),
-                   trail: fig(L.cost, { format: root.fmt.rupees }) });
+                   sub: (L.reused ? say('jcReused') + ' \u00b7 ' : '')
+                     + say('jcIssuedBy', { who: nameOf(cached('users'), L.by) || L.by || '', time: hhmm(L.at) }),
+                   trail: fig(money, { format: root.fmt.rupees }) });
     }
     return '<div class="jc-sheet">' + (out || emptyLine(say('jcNoParts')))
       + '<p class="jc-note">' + esc(say('jcLedgerNote')) + '</p></div>';
@@ -1960,7 +2092,8 @@
    * The read happens on every mount even when nothing is missing, for the
    * reason `jobs.js`'s list gives: a rule that holds for all thirteen screens
    * is checkable, and `Cache.load` skips a store that cannot have changed. */
-  var STORES = ['jobcards', 'buses', 'parts', 'users', 'ledger', 'gatepasses', 'vendors', 'components'];
+  // `meta` since round 8 (item 11): the garage's row holds the labour rate the card's cost is worked out at.
+  var STORES = ['jobcards', 'buses', 'parts', 'users', 'ledger', 'gatepasses', 'vendors', 'components', 'meta'];
 
   var loading = false;
 
@@ -2053,6 +2186,7 @@
     if (act === 'jobCorePhoto') return openCorePhoto(el);
     if (act === 'jobToPhotos') return toPhotos();
     if (act === 'jobPass') return openSlip(el);
+    if (act === 'jobAllPasses') { var cc = currentCard(); allPassesOf = cc ? String(cc.id) : null; return refresh(); }
     if (act === 'ojReceiveOpen') return openReturn(el);
     if (act === 'jobAway') return openAway(el);
     if (act === 'jobBack') return askBack(el);
@@ -2136,7 +2270,7 @@
 
   function openMove() {
     var c = currentCard();
-    if (c) sheet(say('jcMoveBus'), moveSheet(c, cached('buses')));
+    if (c) sheet(say('jcMoveTitle'), moveSheet(c, cached('buses'), passOutReg(c)));
   }
 
   // Store (#6) owns the write; this carries the card so the store's own sheet
@@ -2152,6 +2286,7 @@
     for (i = 0; i < used.length; i++) {
       out += row({ lead: draw('part', 20),
                    t: partName(cached('parts'), used[i].partId) + ' x' + (used[i].qty == null ? '' : used[i].qty),
+                   sub: lineSub(cached('users'), used[i]),
                    trail: fig(used[i].cost, { format: root.fmt.rupees }) });
     }
     sheet(say('jcPartsHead', { age: ageWords(lastSyncAt()) }), '<div class="jc-sheet">' + out + '</div>');
@@ -2223,6 +2358,20 @@
 
   /* Behind a confirmation naming BOTH buses, because the cost of a repair moves
    * with the card and the person has to see which two records change. */
+  /* THE MOVE ITSELF (round 8, item 1): one write of the card, read again first -- `busMoves` gains {from, to, by, at,
+   * reason} and `busId` becomes the new bus. Refused (null) when this login may not move it now or the bus is the same.
+   * The reason is kept on a signed-off card only, the one whose sheet asks it (the old app's "Why (optional)"). */
+  async function moveWrite(id, to, me, reason) {
+    var c = await stored(id);
+    if (!c || !me || !mayMove(me.role, c) || !to || String(to) === String(c.busId)) return null;
+    var why = c.status === 'verified' ? String(reason == null ? '' : reason).replace(/\s+/g, ' ').trim().slice(0, MOVE_WHY_MAX) : '';
+    c.busMoves = (c.busMoves || []).concat([{ from: c.busId, to: String(to), by: me.id, at: Date.now(), reason: why }]);
+    c.busId = String(to);
+    c.updatedAt = Date.now();
+    await db().put('jobcards', c);
+    return c;
+  }
+
   async function saveMove(el) {
     var v = vals('move');
     var P = root.Picker, d = root.document;
@@ -2230,27 +2379,25 @@
     if (v) v.busId = P && pk ? P.value(pk) : '';
     if (!v || !v._card || !v.busId) return;
     var c = await stored(v._card), me = who();
-    if (!c || !me || !mayMove(me.role) || c.status !== 'verified') return;
+    if (!c || !me || !mayMove(me.role, c) || String(v.busId) === String(c.busId)) return;
     var from = regOf(cached('buses'), c.busId), to = regOf(cached('buses'), v.busId);
     var ov = V();
     var ok = ov && typeof ov.confirmDialog === 'function'
-      ? await ov.confirmDialog(from + ' \u2192 ' + to, { title: say('jcMoveBus'), yes: say('jcSave') })
+      ? await ov.confirmDialog(from + ' \u2192 ' + to, { title: say('jcMoveTitle'), yes: say('jcSave') })
       : false;
     if (!ok) return;
-    c.busMoves = (c.busMoves || []).concat([{ from: c.busId, to: String(v.busId), by: me.id,
-                                              at: Date.now(), reason: '' }]);
-    c.busId = String(v.busId);
-    c.updatedAt = Date.now();
-    try { await db().put('jobcards', c); } catch (e) { return; }
+    try { if (!(await moveWrite(v._card, v.busId, me, v.reason))) return; } catch (e) { return; }
     if (ov && ov.closeSheet) ov.closeSheet();
+    toast(say('jcMoved', { reg: to }), 'ok');
     refresh();
   }
 
   function openLedger(el) {
     var c = currentCard(), pid = el.getAttribute('data-part');
     if (!c || !pid) return;
+    var reused = el.getAttribute('data-reused') === '1';
     sheet(partName(cached('parts'), pid),
-          ledgerSheet({ partId: pid }, c, cached('ledger'), cached('parts')));
+          ledgerSheet({ partId: pid, reused: reused }, c, cached('ledger'), cached('parts')));
   }
 
   /* ---------------------------------------------------------------------- *
@@ -2377,7 +2524,8 @@
     var c = currentCard(), P = passesApi(), me = who();
     var pass = byId(cached('gatepasses'), el.getAttribute('data-pass'));
     if (!c || !P || !pass || !me || !can(me.role, 'outsideJob')) return;
-    sheet(pass.no || '', P.slipSheet({ pass: pass, bus: byId(cached('buses'), c.busId) || {},
+    // The pass's own bus, which is not the card's once the card has been moved (round 8, item 1).
+    sheet(pass.no || '', P.slipSheet({ pass: pass, bus: byId(cached('buses'), pass.busId || c.busId) || {},
                                       mayReceive: can(me.role, 'gatePass') && pass.status !== 'returned' }));
   }
 
@@ -2830,6 +2978,8 @@
     stamp: stamp, verify: verify, close: close, saveField: saveField,
     timeSheet: timeSheet, odoSheet: odoSheet, requestSheet: requestSheet,
     crewSheet: crewSheet, moveSheet: moveSheet, ledgerSheet: ledgerSheet,
+    // Round 8: the move and who may make it (item 1), the cost block (item 11), a reused line's words (item 3).
+    moveWrite: moveWrite, mayMove: mayMove, blockCost: blockCost, lineSub: lineSub,
     awaySheet: awaySheet, backConfirm: backConfirm, noBillSheet: noBillSheet, closeAskSheet: closeAskSheet,
     saveFields: saveFields,
     // Exported for the same reason `saveFields` is: so the re-read after a
