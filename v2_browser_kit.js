@@ -642,23 +642,35 @@ srv.serve_forever()
   }
 
   /* ---------- a picture the size a phone camera gives ----------
-   * 4000 x 3000 (12 megapixels), a soft gradient with grain, as a JPEG over `minBytes`, made by the page's own canvas
-   * and written to the run's folder: nothing kept in the repo. Its grain is what makes it big; drawn 900 px wide it
-   * averages away, as a real photo's detail does not quite. Returns the file's path and size. */
-  let bigN = 0;
+   * 4000 x 3000 (12 megapixels), a soft gradient with grain, as a JPEG over `minBytes`, made by a canvas and written to
+   * the run's folder: nothing kept in the repo. Its grain is what makes it big; drawn 900 px wide it averages away, as a
+   * real photo's detail does not quite. Returns the file's path and size.
+   * MADE IN A TAB OF ITS OWN, NOT ON THE APP'S PAGE (round 7's branch, the audit's point 13 of 30 Nov). Making one holds
+   * its page's main thread for seconds (48 million values and a JPEG), and a v2 page that cannot answer its worker's
+   * "which build?" within 1.5 s at the worker's first-ever activation on a device is reloaded (v2/sw.js moveWindows,
+   * ASK_MS): the photo checks met that as "Inspected target navigated or closed" in the middle of their own steps when
+   * the worker happened to activate while a picture was being made (measured: the audit folder's
+   * evidence/round7/returned/p13/). So the canvas is a blank page's on the kit's server, a page that loads no app and
+   * has no worker, and the app's page is left free to answer. `t` is kept for the callers; it is not used. */
+  let bigN = 0, pictureTab = null;
+  async function pictureSide() {
+    if (!pictureTab) { pictureTab = await device('pictures'); await pictureTab.goto('/kit-pictures-not-the-app'); }
+    return pictureTab;
+  }
   async function bigPhoto(t, minBytes, size) {
+    const pt = await pictureSide();
     const want = minBytes || 4.2 * 1024 * 1024;
     const W = (size && size.w) || 4000, Hh = (size && size.h) || 3000;
     for (const [grain, q] of [[70, 0.92], [110, 0.95], [160, 0.98]]) {
       const n = ++bigN;
-      const len = await t.eval('(function(){ var w = ' + W + ', h = ' + Hh + ', cv = document.createElement("canvas"); cv.width = w; cv.height = h; var g = cv.getContext("2d");'
+      const len = await pt.eval('(function(){ var w = ' + W + ', h = ' + Hh + ', cv = document.createElement("canvas"); cv.width = w; cv.height = h; var g = cv.getContext("2d");'
         + ' var gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, "rgb(' + (50 + n * 7 % 60) + ',90,120)"); gr.addColorStop(1, "rgb(170,140,' + (80 + n * 11 % 70) + ')"); g.fillStyle = gr; g.fillRect(0, 0, w, h);'
         + ' var im = g.getImageData(0, 0, w, h), d = im.data, s = ' + (12345 + n * 7919) + ';'
         + ' for (var i = 0; i < d.length; i += 4) { s = (s * 1103515245 + 12345) & 0x7fffffff; var k = ((s >> 16) % ' + grain + ') - ' + (grain >> 1) + '; d[i] += k; d[i + 1] += k; d[i + 2] += k; }'
         + ' g.putImageData(im, 0, 0); window.__big = cv.toDataURL("image/jpeg", ' + q + '); return window.__big.length; })()');
       let b64 = '';
-      for (let i = 0; i < len; i += 1000000) b64 += await t.eval('window.__big.slice(' + i + ', ' + (i + 1000000) + ')');
-      await t.eval('window.__big = null; 0');
+      for (let i = 0; i < len; i += 1000000) b64 += await pt.eval('window.__big.slice(' + i + ', ' + (i + 1000000) + ')');
+      await pt.eval('window.__big = null; 0');
       const buf = Buffer.from(b64.slice(b64.indexOf(',') + 1), 'base64');
       if (buf.length >= want) {
         const file = path.join(DATA, 'phone-' + n + '.jpg');
