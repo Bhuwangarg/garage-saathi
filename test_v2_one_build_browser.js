@@ -18,6 +18,12 @@
  *
  * If no Chrome can be started the checks are reported NOT MEASURED and the suite exits 0 saying so, the stance
  * test_v2_signin_browser.js takes. A server that will not start is a FAILURE.
+ *
+ * TWO FILES (round 7's branch, the audit's point 10 of 29 Nov: no check file above about half of the suite's 300 s on
+ * this Mac under the suite's own load; this one ran at 194 to 205 s). This file runs checks 1 to 4, and
+ * test_v2_one_build_2_browser.js runs checks 5 to 12 from this same file, each with its own server, database and
+ * Chrome, side by side in the suite. Every check sets up its own build and its own devices, so none depends on another.
+ * The second file's knobs are V2OB2_PORT, V2OB2_ROOT, V2OB2_ONLY and V2OB2_ROUND2.
  */
 'use strict';
 process.env.TZ = process.env.TZ || 'UTC';
@@ -31,9 +37,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const ROOT = path.resolve(process.env.V2OB_ROOT || __dirname);
-const ONLY = process.env.V2OB_ONLY || '';
-let PORT = Number(process.env.V2OB_PORT || 0);
+// Which file runs this: 1 (this one, checks 1 to 4) or 2 (test_v2_one_build_2_browser.js, checks 5 to 12), and its knobs.
+const PART = global.__V2OB_PART === 2 ? 2 : 1;
+const P = PART === 2 ? 'V2OB2' : 'V2OB';
+const ROOT = path.resolve(process.env[P + '_ROOT'] || __dirname);
+const ONLY = process.env[P + '_ONLY'] || '';
+let PORT = Number(process.env[P + '_PORT'] || 0);
 const sha = (c) => (c + Math.random().toString(16).slice(2) + '0000000000000000000000000000000000000000').slice(0, 40);
 const A = sha('aa');
 const B = sha('bb');
@@ -390,7 +399,9 @@ const sync = (t, since) => t.requests.slice(since).filter((r) => /\/(pull|push)(
 
 /* ===================================================================================================== */
 const checks = [];
-function check(name, fn) { checks.push({ name, fn }); }
+// Checks 1 to 4 here, 5 to 12 in the second file, in their order (point 10). `named` counts every check this file names.
+let named = 0;
+function check(name, fn) { named++; if (PART === 1 ? named <= 4 : named >= 5) checks.push({ name, fn }); }
 
 check('a deploy moves an open page onto the new build when nobody is using it, back to the same screen, still signed in', async () => {
   await deploy(A);
@@ -684,13 +695,13 @@ check('the old app open in another tab while the new worker takes over: every pa
 });
 
 check('a page of round 2\'s build, which cannot be asked, is reloaded onto this build at once and says it was updated while it was open', async () => {
-  let old = process.env.V2OB_ROUND2 || null;
+  let old = process.env[P + '_ROUND2'] || null;
   if (!old) {
     try {
       old = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2ob-r2-'));
       const tar = execFileSync('git', ['archive', '1234fde'], { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
       execFileSync('tar', ['-x', '-C', old], { input: tar });
-    } catch (e) { throw unmeasurable('round 2\'s tree (1234fde) could not be exported: set V2OB_ROUND2'); }
+    } catch (e) { throw unmeasurable('round 2\'s tree (1234fde) could not be exported: set ' + P + '_ROUND2'); }
   }
   await stopServer();
   await startServer(old, R2);
