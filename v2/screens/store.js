@@ -1613,6 +1613,15 @@
     if (pho && !!pho.querySelector('.photos-hint:not(.photos-refused)') !== held) pho.innerHTML = gridHtml(offline);
   }
 
+  /* AND THE DEVICE'S OWN WORD (round 7's branch, the audit's point 9 of 29 Nov). The sheet is drawn from two facts --
+   * the browser's navigator.onLine and Sync's status (offlineNow) -- and followSignal ran only when the frame drew this
+   * screen again, which it does when Sync's status changes. A gap shorter than Sync's four-second look moves only the
+   * first: the audit's hand on e12ad68, the network cut just after one of the app's looks and back 110 ms later with a
+   * bill's photo landing in it, left the open sheet on "No signal", no "Read the bill" and "On this phone only" for good
+   * (Sync "synced" throughout). The browser says when its own word changes ('online', 'offline'): the sheet follows
+   * that too. */
+  function onNet() { later(followSignal); }
+
   // After the frame has put this render's markup in: a microtask, before the next paint.
   function later(fn) { if (typeof Promise === 'function') Promise.resolve().then(fn, function () {}); }
 
@@ -1914,6 +1923,11 @@
     d.addEventListener('change', onField);
     d.addEventListener('picker-change', onPick);
     d.addEventListener('scroll', onScroll, true);
+    // The device's own word on the network, as well as Sync's: an open receive sheet follows both (onNet, below).
+    if (root && typeof root.addEventListener === 'function') {
+      root.addEventListener('online', onNet);
+      root.addEventListener('offline', onNet);
+    }
     return true;
   }
 
@@ -1937,6 +1951,10 @@
        * and a removal that leaves the third argument off is matching a
        * different listener: it removes nothing and reports nothing. */
       d.removeEventListener('scroll', onScroll, true);
+    }
+    if (bound && root && typeof root.removeEventListener === 'function') {
+      root.removeEventListener('online', onNet);
+      root.removeEventListener('offline', onNet);
     }
     bound = false;
     visits++;                        // the next time the screen is drawn is another visit (round 6 returned)

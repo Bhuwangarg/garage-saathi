@@ -81,4 +81,61 @@ check('1. point 7: a bill photographed while the device counts itself offline, a
   await t.signal(true);
 });
 
+/* Round 7's branch, the audit's point 9 of 29 Nov: A GAP SHORTER THAN THE APP'S OWN LOOK. The sheet is drawn from two
+ * facts, the browser's navigator.onLine and Sync's status; the frame draws Store again only when Sync's status changes.
+ * The audit's hand on e12ad68: the camera open, just after one of the app's looks the network cut (navigator.onLine
+ * false too), the photo handed over at once, the network back 110 ms later -- the sheet stayed on "No signal" with no
+ * "Read the bill" and "On this phone only" for good, Sync "synced" throughout. Here: the same, the gap kept short of
+ * the app's next look, and what Sync said watched every 20 ms; a try in which Sync did say "offline", or the sheet was
+ * not drawn offline, proves nothing and is made again on a fresh sheet, at most three. */
+const LAST = '(window.Sync && Sync.info ? Number(Sync.info().lastSyncAt || 0) : 0)';
+const WATCH = '(function(){ window.__gsSaid = []; var last = null; clearInterval(window.__gsWatch); window.__gsWatch = setInterval(function () {'
+  + ' try { var s = String(Sync.info().status); if (s !== last) { window.__gsSaid.push(s); last = s; } } catch (e) {} }, 20); return true; })()';
+const LABEL = 'document.querySelector(\'dialog.ov-sheet[open] input[name="bill"]\').closest("label")';
+
+check('2. point 9: the network gone for less than one of the app\'s looks, a bill photographed in that gap, Sync never saying "offline" -- once it is back the open sheet offers "Read the bill" and drops "No signal" and "On this phone only" within a few seconds', async () => {
+  const t = await device('gap');
+  await signIn(t, 'store', 'u-store');
+  await go(t, 'store');
+  let proved = null;
+  for (let tries = 1; tries <= 3 && !proved; tries++) {
+    await t.pressFor('[data-act="stReceive"]', inSheet('[data-sheet="receive"]'), 'Receive stock');
+    t.chooser = null;
+    await t.pressEl(LABEL, 'Take photo');                       // the camera open, the chooser held
+    const end = Date.now() + 8000;
+    while (!t.chooser && Date.now() < end) await sleep(50);
+    assert(t.chooser, 'pressing Take photo opened no file chooser');
+    const chooser = t.chooser; t.chooser = null;
+    const l0 = await t.eval(LAST);
+    await t.waitFor(LAST + ' !== ' + l0, 10000, 'one of the app\'s looks');   // just after one: the next is ~4 s away
+    await t.eval(WATCH);
+    await t.offline(true);
+    const cut = Date.now();
+    await t.send('DOM.setFileInputFiles', { files: [K.pic()], backendNodeId: chooser.backendNodeId });
+    // Drawn in the gap, or this try proves nothing: a photo slower than 2.5 s to draw is let through and made again.
+    let drawn = true;
+    try { await t.waitFor(PHOTO, 2500, 'the photo on the sheet, in the gap'); } catch (e) { drawn = false; }
+    const inGap = JSON.parse(await t.eval('JSON.stringify({ warn: ' + WARN + ', read: ' + READ + ', held: ' + HELD + ' })'));
+    await t.offline(false);
+    const gap = Date.now() - cut;
+    const said = await t.eval('JSON.stringify(window.__gsSaid)');
+    const fair = drawn && inGap.warn && !inGap.read && inGap.held && gap < 3500 && !/offline/.test(said);
+    if (!fair) {
+      console.log('        try ' + tries + ' proves nothing (' + JSON.stringify({ inGap, gap, said: JSON.parse(said) }) + '): made again');
+      await t.press('dialog.ov-sheet[open] .ov-close', 'Close the receive sheet');
+      await sleep(400);
+      // A sheet holding a photo asks first ("Close it" / "Keep entering"): what was entered is let go, nothing saved.
+      if (await t.eval('!!document.querySelector("dialog.ov-confirm[open] .ov-yes")')) await t.press('dialog.ov-confirm[open] .ov-yes', 'Close it');
+      await t.waitFor('!document.querySelector("dialog.ov-modal[open]")', 5000, 'the receive sheet closed');
+      continue;
+    }
+    proved = { tries, gap };
+  }
+  assert(proved, 'three tries and none was a gap Sync did not see with the photo drawn offline: this check could not be made');
+  await t.waitFor(READ + ' && !' + WARN + ' && !' + HELD, 6000, '"Read the bill" offered, and "No signal" and "On this phone only" gone, once the network is back (gap ' + proved.gap + ' ms)');
+  const after = await t.eval('JSON.stringify(window.__gsSaid)');
+  assert(!/offline/.test(after), 'Sync said "offline" after the gap, so the sheet may have followed Sync and not the network: ' + after);
+  assert(await t.eval(PHOTO), 'the photo went from the sheet');
+});
+
 K.run();
