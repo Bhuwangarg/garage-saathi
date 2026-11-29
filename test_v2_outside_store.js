@@ -63,14 +63,20 @@ function sheet(role, c, passes, mutate) {
   const m = { role: role, cache: { components: [c], buses: [], gatepasses: passes } };
   return w.Store.pieceSheet(m, 'c1');
 }
-/* The .act of each timeline row, newest first, and the row's own markup. */
+/* The .act of each timeline row, newest first, and the row's own markup. CHANGED ON PURPOSE, round 8 (29 Nov 2026), item
+ * 9: a line about a gate pass is a pressable row (a <button>, data-act="stPass") for whoever holds `gatePass`, so a row
+ * is either shape; `press` says which. */
 function rows(html) {
-  return html.replace(/<\/div>$/, '').split('<div class="v2row').slice(1).map((r) => ({
-    html: r,
-    t: (/<div class="t">([^<]*)</.exec(r) || [])[1],
-    sub: (/<div class="sub">([^<]*)</.exec(r) || [])[1],
-    act: (/<div class="act">([\s\S]*)<\/div><\/div>$/.exec(r) || [])[1]
-  }));
+  return html.replace(/<\/div>$/, '').split(/<(?=(?:div|button type="button") class="v2row)/).slice(1).map((r) => {
+    const press = /^button/.test(r);
+    const body = r.replace(/^(?:div|button type="button") class="v2row/, '');
+    return {
+      html: body, press: press,
+      t: (/<div class="t">([^<]*)</.exec(body) || [])[1],
+      sub: (/<div class="sub">([^<]*)</.exec(body) || [])[1],
+      act: (/<div class="act">([\s\S]*)<\/div><\/(?:div|button)>$/.exec(body) || [])[1]
+    };
+  });
 }
 
 const SEND = { id: 'h1', type: 'send-out', at: SENT, vendor: 'Sharma Auto Electricals', passId: 'g1' };

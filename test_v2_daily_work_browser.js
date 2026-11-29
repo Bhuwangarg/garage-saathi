@@ -351,18 +351,19 @@ check('a tyre that is not on the register is fitted: on the bus and in Pieces at
   const t = D.sup;
   await go(t, 'fuel');
   await t.press('[data-tab="pieces"], [data-act="ftTab"][data-tab="pieces"]', 'the Pieces tab');
-  await t.pressFor('[data-act="ftFit"][data-kind="tyre"]', inSheet('[data-sheet="fit"]'), 'Fit tyre');
-  await t.choose(inSheet('[data-field="pieceId"]'), 'A new', 'the new tyre');
-  assert((await t.eval(inSheet('[data-field="pieceId"]') + '.value')) === '__new', 'typing did not choose the new tyre');
-  await t.waitFor('!' + inSheet('[data-newpiece]') + '.hidden', 4000, 'the new tyre\'s fields');
-  await t.fill(inSheet('[data-field="serial"]'), 'MRF 4471', 'the number on it');
-  await t.fill(inSheet('[data-field="cost"]'), '18500', 'what it cost');
+  /* CHANGED ON PURPOSE, round 8 (item 6): "Fit tyre" is now "Fit tyres to a bus", one sheet for several at once, as
+   * the old app's; the new tyre is its first row, the bus chosen once above the rows, and it says how many it fitted.
+   * What this check holds is unchanged. */
+  const row = (f) => 'document.querySelector("dialog.ov-sheet[open] [data-fit-row]").querySelector("[data-row-field=\\"' + f + '\\"]")';
+  await t.pressFor('[data-act="ftFitMany"][data-kind="tyre"]', inSheet('[data-sheet="fitmany"] [data-fit-row]'), 'Fit tyres to a bus');
   await t.pressEl('Array.prototype.filter.call(document.querySelectorAll("dialog.ov-sheet[open] .ft-pick"), function(r){ return /RJ14 PB 1004/.test(r.textContent); })[0]', 'the bus RJ14 PB 1004');
-  await t.fill(inSheet('[data-field="position"]'), 'FL', 'the position');
-  await t.waitFor('!' + inSheet('[data-act="ftSaveFit"]') + '.hasAttribute("aria-disabled")', 4000, 'Fit pressable');
+  await t.fill(row('serial'), 'MRF 4471', 'row 1: the number on it');
+  await t.fill(row('position'), 'FL', 'row 1: the position');
+  await t.fill(row('cost'), '18500', 'row 1: what it cost');
+  await t.waitFor('!' + inSheet('[data-act="ftSaveFitMany"]') + '.hasAttribute("aria-disabled")', 4000, 'Fit pressable');
   const n0 = (await t.notes()).length;
-  await t.press('dialog.ov-sheet[open] [data-act="ftSaveFit"]', 'Fit');
-  await noteSaid(t, /^Fitted$/, n0, 'the fit');
+  await t.press('dialog.ov-sheet[open] [data-act="ftSaveFitMany"]', 'Fit');
+  await noteSaid(t, /^1 tyre fitted$/, n0, 'the fit');
   await sees(t, 'MRF 4471', 8000, 'the new tyre in Pieces at once');
   const srv = await srvWait('the new tyre on the server', () => srvRows('components').filter((c) => c.serial === 'MRF 4471')[0]);
   assert(srv.kind === 'tyre' && srv.busId === 'b-dw-04' && srv.position === 'FL' && srv.state === 'in-service' && srv.label === 'Tyre FL'

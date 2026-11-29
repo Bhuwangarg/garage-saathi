@@ -812,8 +812,10 @@ test('5.8 the states: loading, empty, error, offline', () => {
   const l = load();
   const loading = l.Fuel.render(shell({ cache: { buses: [], components: [] } }));
   assert(/class="skeleton"/.test(loading), 'no skeleton while the fuel store has not loaded');
-  assert(/data-act="ftLog" data-kind="fuel"/.test(loading), 'the four buttons wait for a store');
-  assert.strictEqual(count(loading, /class="btn[^"]*"[^>]*data-act="ft(Log|Fit)"/g), 4);
+  assert(/data-act="ftLog" data-kind="fuel"/.test(loading), 'the five buttons wait for a store');
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), items 6 and 7: the two Fit buttons open the old app's several-at-once
+   * sheet (ftFitMany), and "Add a piece" is the fifth; none of the five waits for a store. */
+  assert.strictEqual(count(loading, /class="btn[^"]*"[^>]*data-act="ft(Log|FitMany|AddPiece)"/g), 5);
   const empty = l.Fuel.render(shell({ cache: { buses: [], fuel: [], def: [], components: [] } }));
   assert(/No fills recorded yet/.test(empty) && /Log the first diesel fill\./.test(empty));
   const off = l.Fuel.render(shell({ cache: cacheOf(), offline: true }));
@@ -836,12 +838,16 @@ test('5.9 a failed read draws errorState with a Retry, and the retry reloads', a
  * 6. BUTTONS AND TABS BY CAPABILITY
  * =================================================================================================== */
 
-test('6.1 the four buttons, "Log diesel" the only primary', () => {
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), items 6 and 7: "Fit tyres to a bus" and "Fit batteries to a bus" (the old
+ * app's tyFit and btFit, its several-at-once sheet) and "Add a piece" (any kind, fitted or kept in the store). Still
+ * one primary, "Log diesel". */
+test('6.1 the five buttons, "Log diesel" the only primary', () => {
   ['owner', 'supervisor', 'store', 'crewmanager'].forEach((role) => {
     const html = html5(load(), { role: role });
     assert.strictEqual(count(html, /btn btn-primary/g), 1, role);
     assert(/btn btn-primary" data-act="ftLog" data-kind="fuel"/.test(html), role);
-    ['Log diesel', 'Log AdBlue', 'Fit tyre', 'Fit battery'].forEach((w) => assert(strip(html).indexOf(w) >= 0, role + ' lacks ' + w));
+    ['Log diesel', 'Log AdBlue', 'Fit tyres to a bus', 'Fit batteries to a bus', 'Add a piece'].forEach((w) => assert(strip(html).indexOf(w) >= 0, role + ' lacks ' + w));
+    assert(/data-act="ftFitMany" data-kind="tyre"/.test(html) && /data-act="ftFitMany" data-kind="battery"/.test(html) && /data-act="ftAddPiece"/.test(html), role + ': the buttons do not open the round-8 sheets');
     assert(/data-density="yard"/.test(html), 'the buttons lost their 48px at desk');
   });
 });
@@ -964,10 +970,12 @@ test('8.3 the register link is present for viewStore and ABSENT for a crew manag
 test('8.4 actions follow state: Fit for removed/refurbished, Remove for in-service, Send out for either, Back for sent-out', () => {
   const html = pieces(load());
   const acts = (id) => (html.match(new RegExp('data-act="(ft[A-Za-z]+)"[^>]*data-id="' + id + '"', 'g')) || []).map((s) => s.match(/ft[A-Za-z]+/)[0]);
-  assert.deepStrictEqual(acts('c1'), ['ftRemove', 'ftSend']);
-  assert.deepStrictEqual(acts('c3'), ['ftFit', 'ftSend']);
-  assert.deepStrictEqual(acts('c4'), ['ftReturn']);      // the missing half of the one-way door
-  assert.deepStrictEqual(acts('c5'), ['ftFit']);
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 7: Scrap (the old app's scrapComp) on every piece that is not
+   * scrapped already and not at a vendor (its pass is still out, and recording it back puts the piece in service). */
+  assert.deepStrictEqual(acts('c1'), ['ftRemove', 'ftSend', 'ftScrap']);
+  assert.deepStrictEqual(acts('c3'), ['ftFit', 'ftSend', 'ftScrap']);
+  assert.deepStrictEqual(acts('c4'), ['ftReturn']);      // the missing half of the one-way door; no Scrap while out
+  assert.deepStrictEqual(acts('c5'), ['ftFit', 'ftScrap']);
   assert.deepStrictEqual(acts('c6'), []);
 });
 
@@ -1413,12 +1421,20 @@ test('13.1 every id this file registers has a Hindi KEY (empty = pending) and no
                   'ftFillSearch', 'ftFillNoMatch', 'ftPieceSearch', 'ftPieceNoMatch', 'ftPiecesMore',
                   'ftPanelLast', 'ftPanelSince', 'ftPanelTank', 'ftPanelUsual', 'ftPanelTypeOdo', 'ftPanelTypeLitres',
                   'ftPanelBack', 'ftPanelFirst'];
+  /* CHANGED ON PURPOSE again, round 8 (29 Nov 2026), the same way: the round-8 order says "every new label ships with
+   * its Hindi; the old app's own where it has the words (i18n-hi.js)". Round 8's words of items 2, 5, 6, 7 and 9 are
+   * named here; those the old app or the glossary did not have are the builder's drafts, listed for the owner in
+   * ROUND-8-FIXES.md. Every other id must still be pending. */
+  const ROUND8 = ["ftFittedTyres", "ftFittedBatteries", "ftStoredTyres", "ftStoredBatteries", "ftActScrap", "ftAddBatteryRow", "ftAddPiece", "ftAddTyreRow", "ftDropRow", "ftEvAdded", "ftFitBattery", "ftFitNow", "ftFitTyre", "ftHere", "ftKeepStore", "ftKind", "ftKindAlternator", "ftKindBattery", "ftKindInjector", "ftKindOther", "ftKindStarter", "ftKindTyre", "ftLocFail", "ftLocGetting", "ftLocGot", "ftNeedOneBattery", "ftNeedOneTyre", "ftNeedPieceKind", "ftNewBatteryNo", "ftNewTwice", "ftNewTyreNo", "ftOdoAskSup", "ftOdoMarkedOff", "ftOdoNotWorking", "ftOldBattery", "ftOldBatteryNo", "ftOldNone", "ftOldOther", "ftOldTwice", "ftOldTyre", "ftOldTyreNo", "ftPieceAdded", "ftPlace", "ftPlacePh", "ftPosBattery1", "ftPosBattery2", "ftPosSpare", "ftPump", "ftPumpPh", "ftRecAddedFitted", "ftRecAddedStore", "ftRecAlternator", "ftRecFittedFor", "ftRecInjector", "ftRecOther", "ftRecReplacedBy", "ftRecScrapped", "ftRecStarter", "ftRowBattery", "ftRowNeedPosition", "ftRowTyre", "ftScrapAsk", "ftScrapDone", "ftScrapOffBus", "ftSerialTwiceAny", "ftStInStore", "ftTabPasses", "ftWhereNow"];
   const noHi = table.split('\n').filter((l) => /^\s+ft[A-Za-z]+:/.test(l) && !/hi: ''/.test(l)
-    && ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) < 0);
+    && ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) < 0 && ROUND8.indexOf((/^\s+(ft[A-Za-z0-9]+):/.exec(l) || [])[1]) < 0);
   assert.deepStrictEqual(noHi, [], 'a word with a Hindi value written by a builder, or no Hindi key');
   const r3 = table.split('\n').filter((l) => ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) >= 0);
   assert.strictEqual(r3.length, ROUND3.length, 'a round-3 word is missing from the table');
   assert.deepStrictEqual(r3.filter((l) => /hi: ''/.test(l)), [], 'a round-3 word shipped without its Hindi');
+  const r8 = table.split('\n').filter((l) => ROUND8.indexOf((/^\s+(ft[A-Za-z0-9]+):/.exec(l) || [])[1]) >= 0);
+  assert.strictEqual(r8.length, ROUND8.length, 'a round-8 word is missing from the table');
+  assert.deepStrictEqual(r8.filter((l) => /hi: ''/.test(l)), [], 'a round-8 word shipped without its Hindi');
 });
 
 test('13.2 every say("…") in the file is an id the table holds (w() throws on an unregistered id)', () => {
@@ -1437,9 +1453,13 @@ test('13.2 every say("…") in the file is an id the table holds (w() throws on 
 test('13.3 in Hindi mode every fixed word the screen draws is a pending id with its mark', () => {
   const l = load({ lang: 'hi' });
   const html = l.Fuel.render(shell({ cache: cacheOf() }));
-  ['ftLogDiesel', 'ftLogDef', 'ftFitTyre', 'ftFitBattery', 'ftTabFills', 'ftTabMileage', 'ftTabPieces', 'ftFull'].forEach((id) => {
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026): ftFitTyre and ftFitBattery ship with the old app's Hindi now (tyFit,
+   * btFit), so they are drawn in it, unmarked; the rest are still pending, with their mark. */
+  ['ftLogDiesel', 'ftLogDef', 'ftTabFills', 'ftTabMileage', 'ftTabPieces', 'ftFull'].forEach((id) => {
     assert(html.indexOf('[' + id + ']') >= 0, id + ' did not come from the table');
   });
+  assert(html.indexOf('बस पर टायर लगाएँ') >= 0 && html.indexOf('बस पर बैटरी लगाएँ') >= 0 && html.indexOf('[ftFitTyre]') < 0,
+    'the two Fit buttons are not drawn in the old app\'s Hindi');
 });
 
 test('13.4 the screen registers with the Router under its own id and declares both capabilities', () => {

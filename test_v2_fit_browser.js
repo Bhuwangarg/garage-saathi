@@ -43,27 +43,30 @@ async function piecesTab(t) {
 }
 const firstPieces = (t, n) => t.eval('Array.prototype.slice.call(document.querySelectorAll(".ft-piece"), 0, ' + n + ').map(function(e){ return (e.innerText || "").replace(/\\s+/g, " ").trim(); })');
 
+/* CHANGED ON PURPOSE, round 8 (item 6): Fuel's "Fit tyre" and "Fit battery" are now "Fit tyres to a bus" and "Fit
+ * batteries to a bus", one sheet for several at once, as the old app's. A new piece is a row of that sheet, its number,
+ * position and cost typed in the first row; the bus is chosen once, above the rows, and the reading is still left blank,
+ * as the sheet allows. What this check holds is unchanged. */
+const ROW = (f) => 'document.querySelector("dialog.ov-sheet[open] [data-fit-row]").querySelector("[data-row-field=\\"' + f + '\\"]")';
 async function fitNew(t, kind, o) {
-  await t.pressFor('[data-act="ftFit"][data-kind="' + kind + '"]', '!!' + inSheet('[data-sheet="fit"]'), 'Fit ' + kind);
-  await t.choose(inSheet('[data-field="pieceId"]'), 'A new', 'the new ' + kind);
-  assert((await t.eval(inSheet('[data-field="pieceId"]') + '.value')) === '__new', 'typing did not choose the new ' + kind);
-  await t.waitFor('!' + inSheet('[data-newpiece]') + '.hidden', 4000, 'the new ' + kind + '\'s fields');
-  await t.fill(inSheet('[data-field="serial"]'), o.serial, 'the number on it');
-  await t.fill(inSheet('[data-field="cost"]'), o.cost, 'what it cost');
+  await t.pressFor('[data-act="ftFitMany"][data-kind="' + kind + '"]', '!!' + inSheet('[data-sheet="fitmany"] [data-fit-row]'), kind === 'battery' ? 'Fit batteries to a bus' : 'Fit tyres to a bus');
   await t.pressEl('Array.prototype.filter.call(document.querySelectorAll("dialog.ov-sheet[open] .ft-pick"), function(r){ return /' + o.reg + '/.test(r.textContent); })[0]', 'the bus ' + o.reg);
-  await t.fill(inSheet('[data-field="position"]'), o.pos, 'the position');
+  await t.fill(ROW('serial'), o.serial, 'row 1: the number on it');
+  await t.fill(ROW('position'), o.pos, 'row 1: the position');
+  await t.fill(ROW('cost'), o.cost, 'row 1: what it cost');
   // The odometer is left blank, as the sheet allows.
   assert((await t.eval('(' + inSheet('[data-field="odometer"]') + ' || {}).value || ""')) === '', 'the reading was not blank');
-  await t.waitFor('!' + inSheet('[data-act="ftSaveFit"]') + '.hasAttribute("aria-disabled")', 4000, 'Fit pressable');
+  await t.waitFor('!' + inSheet('[data-act="ftSaveFitMany"]') + '.hasAttribute("aria-disabled")', 4000, 'Fit pressable');
   /* CHANGED ON PURPOSE, round 5 returned: the fit is pressed once the note of the fit before it has gone. The same
    * note said again while it is still on screen is the same note, kept longer (v2/ui/overlay.js, TOASTS), and the
    * recorder counts notes as they appear: under the whole suite's load the battery came less than four seconds after
    * the tyre, the one "Fitted" stayed up, and the check said the battery's was never said (the suite, 27 Nov, runs 1
    * and 2; alone it passed: evidence/round5/returned/diag). Each fit must still be said once. */
-  await t.waitFor('!Array.prototype.some.call(document.querySelectorAll("dialog.ov-toast"), function(x){ return /Fitted/.test(x.textContent || ""); })', 12000, 'the note of the fit before this one to have gone');
+  await t.waitFor('!Array.prototype.some.call(document.querySelectorAll("dialog.ov-toast"), function(x){ return /fitted/i.test(x.textContent || ""); })', 12000, 'the note of the fit before this one to have gone');
   const n0 = (await t.notes()).length;
-  await t.press('dialog.ov-sheet[open] [data-act="ftSaveFit"]', 'Fit');
-  await noteSaid(t, /^Fitted$/, n0, 'the fit of the ' + kind);
+  await t.press('dialog.ov-sheet[open] [data-act="ftSaveFitMany"]', 'Fit');
+  // Round 8: the several-at-once sheet says how many it fitted, as the old app's ("1 tyre fitted").
+  await noteSaid(t, kind === 'battery' ? /^1 battery fitted$/ : /^1 tyre fitted$/, n0, 'the fit of the ' + kind);
   await sleep(600);
 }
 

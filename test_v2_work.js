@@ -985,16 +985,28 @@ test('a negative gap is a finding in words, not a reorder and not a refusal to d
  * 8. THE ODOMETER, THE PARTS AND THE VENDOR BLOCK
  * ===================================================================================================== */
 
-test('an unknown odometer is a dash and "Not read yet"; a real 0 is "0 km" and "Odometer is broken"', () => {
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 2 (round8-old-app-features-ux.md section 2). This held "a real 0 is
+ * '0 km' and 'Odometer is broken'". A 0 is what the old app writes for a card made with no reading (the audit's [HAND]
+ * check: "0 km · Odometer is broken" on a bus whose odometer works), so a 0 is no reading now, the dash and "Not read
+ * yet" as for none; and "Odometer is broken" is the BUS's mark, never a reading. Both halves are held here, each with
+ * the other's case, so neither rule can stand in for the other. */
+test('an unknown odometer and a 0 are a dash and "Not read yet"; "Odometer is broken" is the bus\'s mark, not a reading', () => {
   const a = asRole('u-sup', { cards: [card({ odometer: null })] });
   const h1 = a.win.Jobcard.render(model(a, { params: { id: 'j-mine' } }));
   assert(/Not read yet/.test(h1));
   assert(/data-state="unknown"/.test(h1));
   const b = asRole('u-sup', { cards: [card({ odometer: 0 })] });
   const h2 = b.win.Jobcard.render(model(b, { params: { id: 'j-mine' } }));
-  assert(/Odometer is broken/.test(h2));
-  assert(/0 km/.test(h2), 'a real zero reading was drawn as unknown');
-  assert(!/data-state="unknown"/.test(h2.slice(h2.indexOf('Odometer'))));
+  assert(/Not read yet/.test(h2) && /data-state="unknown"/.test(h2), 'a 0 the old app wrote for no reading was drawn as a reading');
+  assert(!/Odometer is broken/.test(h2), 'a 0 on a bus that is not marked said "Odometer is broken"');
+  assert(!/>0 km</.test(h2), 'a 0 was drawn as "0 km"');
+  const c = asRole('u-sup', { cards: [card({ odometer: 48210 })] });
+  const m3 = model(c, { params: { id: 'j-mine' } });
+  m3.cache.buses = B.map((x) => x.id === 'b1' ? Object.assign({}, x, { odoBroken: true, odoBrokenAt: NOW - 3 * DAY }) : x);
+  const h3 = c.win.Jobcard.render(m3);
+  assert(/Odometer is broken/.test(h3), 'a card on a bus marked broken did not say so');
+  const d = asRole('u-sup', { cards: [card({ odometer: 48210 })] });
+  assert(!/Odometer is broken/.test(d.win.Jobcard.render(model(d, { params: { id: 'j-mine' } }))), 'an unmarked bus said "Odometer is broken"');
 });
 
 test('the odometer sheet is never pre-filled with 0, and refuses a reading below the last one by naming it', () => {
@@ -1168,17 +1180,24 @@ test('Mechanic workload is three numbers, never one score, and at desk it is a t
   l.win.Jobs.filter('open');
 });
 
-test('"Move to another bus" is absent for anybody but the owner, and absent on an unverified card', () => {
-  const verified = () => Object.assign(closedBy('u-sup'), { status: 'verified', verifiedBy: 'u-own',
-                                                            verifiedAt: NOW });
-  const own = asRole('u-own', { cards: [verified()] });
-  assert(/data-act="jobMove"/.test(own.win.Jobcard.render(model(own, { params: { id: 'j-mine' } }))));
-  const sup = asRole('u-sup', { cards: [verified()] });
-  assert(!/data-act="jobMove"/.test(sup.win.Jobcard.render(model(sup, { params: { id: 'j-mine' } }))),
-    'a supervisor was offered a move the server refuses');
-  const open = asRole('u-own');
-  assert(!/data-act="jobMove"/.test(open.win.Jobcard.render(model(open, { params: { id: 'j-mine' } }))),
-    'an unverified card offered a move: the server only lets the owner move a verified one');
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 1 (round8-old-app-features-ux.md section 1; it replaces the line
+ * on the Move button in screens-work.md and widens DECISIONS.md section 23 ruling 2). This held "the owner only, a
+ * signed-off card only", and so the case the owner asked about on 5 Oct -- "by mistake the supervisor put the wrong
+ * bus" on a fresh card -- could be put right by nobody. Now, as the old app: not signed off, the owner and the
+ * supervisor; signed off, the owner alone. The store and a mechanic are never offered it (the server would let them
+ * on an open card; that is permission policy, the owner's call). Every case of both halves is held. */
+test('"Change the bus": the owner and the supervisor before sign-off, the owner alone after, and nobody else', () => {
+  const verified = () => Object.assign(closedBy('u-sup'), { status: 'verified', verifiedBy: 'u-own', verifiedAt: NOW });
+  const offered = (who, c) => { const l = asRole(who, { cards: [c] }); return /data-act="jobMove"/.test(l.win.Jobcard.render(model(l, { params: { id: 'j-mine' } }))); };
+  assert(offered('u-own', verified()), 'the owner was not offered a move on a signed-off card');
+  assert(!offered('u-sup', verified()), 'a supervisor was offered a move on a signed-off card: the server refuses it');
+  assert(offered('u-own', card()), 'the owner was not offered a move on an open card');
+  assert(offered('u-sup', card()), 'the supervisor was not offered a move on an open card -- the owner\'s 5 Oct case');
+  assert(offered('u-sup', closedBy('u-m1')), 'the supervisor was not offered a move on a closed card waiting for sign-off');
+  assert(!offered('u-store', card()), 'the store was offered a move');
+  assert(!offered('u-m1', card()), 'a mechanic was offered a move');
+  const l = asRole('u-sup', { cards: [card()] });
+  assert(/Change the bus/.test(l.win.Jobcard.render(model(l, { params: { id: 'j-mine' } }))), 'the control is not the old app\'s "Change the bus"');
 });
 
 /* CHANGED ON PURPOSE, round 3 (27 Nov 2026), order item 2. This held the crew sheet to "one select, one value",
@@ -1424,7 +1443,9 @@ test('R11 "{n} standing" counts the buses the Open list stands for, one each, as
 
 test('R11 MUTANT must fail: opened with a list, Jobs draws its tab instead', () => {
   const src = read(V2('screens', 'jobs.js'));
-  const from = "    var named = list && list !== 'open' ? list : null;";
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 4: the line also names a mechanic's own list now ("who"), so the
+   * target is that line; the break is the same, every list name dropped. */
+  const from = "    var named = list && list !== 'open' ? list : (who ? 'mech' : null);";
   assert(src.indexOf(from) >= 0, 'the mutation target is not in jobs.js');
   const l = load({ me: U[0], cards: R11(), jobs: src.replace(from, '    var named = null;') });
   l.win.S.user = U[0];

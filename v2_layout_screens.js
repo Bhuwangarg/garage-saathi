@@ -58,13 +58,13 @@ const CARD_SHEETS = [
   { name: 'send a unit out', press: ['[data-act="jobSendOut"]'], sheet: true, roles: [OWN, SUP] },         // :1288, passes.js
   { name: 'a gate pass', press: ['button.v2row[data-act="jobPass"]'], sheet: true, roles: [OWN, SUP],      // :1259, :2368
     inner: [{ name: 'record it back', press: ['[data-act="ojReceiveOpen"]'], sheet: true }] },             // passes.js:259
-  { name: 'move to another bus', press: ['[data-act="jobMove"]'], sheet: true, roles: [OWN] },             // :1295
+  { name: 'change the bus', press: ['[data-act="jobMove"]'], sheet: true, roles: [OWN, SUP] },           // round 8, item 1
   { name: 'delete the card', press: ['[data-act="jobDelete"]'], sheet: true, roles: [OWN] },               // :1298 (its Delete is never pressed)
 ];
 // On an open card only, the card's two pickers typed into (round 7 returned).
 const CARD_SHEETS_TYPED = CARD_SHEETS.map((p) =>
   p.name === 'ask for a part' ? Object.assign({}, p, { type: pick('jcPart', 'the part picker', PART) })
-    : p.name === 'move to another bus' ? Object.assign({}, p, { type: pick('jcMoveTo', 'the bus picker', BUS) }) : p);
+    : p.name === 'change the bus' ? Object.assign({}, p, { type: pick('jcMoveTo', 'the bus picker', BUS) }) : p);
 
 const SCREENS = [
   /* ---------------- Today: every login with a menu lands here (today.js) ---------------- */
@@ -216,8 +216,9 @@ const SCREENS = [
       // Fuel's own bus finder (busPicker: the same in every Fuel sheet that asks for a bus), typed into.
       type: { what: 'the bus finder', into: '.ft-find input', text: BUS, found: 'label.v2row.ft-pick:not([hidden])' } },
     { name: 'log AdBlue', press: [tab('data-tab', 'fills'), '[data-act="ftLog"][data-kind="def"]'], sheet: true },
-    { name: 'fit a tyre', press: [tab('data-tab', 'fills'), '[data-act="ftFit"][data-kind="tyre"]'], sheet: true },  // :908
-    { name: 'fit a battery', press: [tab('data-tab', 'fills'), '[data-act="ftFit"][data-kind="battery"]'], sheet: true },
+    // Round 8 (item 6): the two Fit buttons open the old app's several-at-once sheet.
+    { name: 'fit tyres to a bus', press: [tab('data-tab', 'fills'), '[data-act="ftFitMany"][data-kind="tyre"]'], sheet: true },
+    { name: 'fit batteries to a bus', press: [tab('data-tab', 'fills'), '[data-act="ftFitMany"][data-kind="battery"]'], sheet: true },
     { name: 'correct a fill', press: [tab('data-tab', 'fills'), '[data-act="ftEditFill"]'], sheet: true, roles: [OWN, SUP] },   // :963
     { name: 'take a piece off', press: [tab('data-tab', 'pieces'), '[data-act="ftRemove"]'], sheet: true },  // :1099
     { name: 'send a piece out', press: [tab('data-tab', 'pieces'), '[data-act="ftSend"]'], sheet: true },    // :1103

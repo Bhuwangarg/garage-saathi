@@ -549,12 +549,13 @@ test('a kind the reader lacks contributes nothing to any filter count and nothin
   const all = idx(l, 'owner');
   const some = idx(l, 'crewmanager');
   assert(all.counts.all > some.counts.all, 'the owner must see more than a crew manager on the same device');
-  // A crew manager's rows are kinds 3b (band 3) and 9 (band 4) and nothing else.
+  // A crew manager's rows are kinds 3b (band 4 since round 8) and 9 (band 3 since round 8) and nothing else.
   assert.strictEqual(some.counts.safety, 0, 'a crew manager has no safety rows and a count said so');
   assert.strictEqual(some.counts.money, 0, 'a crew manager has no money rows and a count said so');
   assert.strictEqual(some.counts.papers + some.counts.waiting, some.counts.all);
-  // Every count is the real number of held rows in that band, summed back.
-  const bands = { safety: 1, money: 2, papers: 3, waiting: 4 };
+  // Every count is the real number of held rows in that band, summed back. CHANGED ON PURPOSE, round 8 (29 Nov 2026,
+  // item 10): work waiting on a person is band 3 and the papers band 4.
+  const bands = { safety: 1, money: 2, waiting: 3, papers: 4 };
   for (const f of Object.keys(bands)) {
     const n = all.rows.filter((r) => r.band === bands[f]).length;
     assert.strictEqual(all.counts[f], n, f + ' count disagrees with the rows in its band');
@@ -812,8 +813,11 @@ test('four bands in §3.3\'s order, each kind in the band the spec gives it', ()
     gateDecide: 1, unsafe: 1,                        // somebody standing still or unsafe
     stock: 2, pilferage: 2, challan: 2,              // money is leaving
     oldBill: 2,                                      // CHANGED ON PURPOSE, round 6 (item 11): a bill owed, in rupees
-    busPaper: 3, crewPaper: 3, outsideUnit: 3,       // a clock ending in a fine or a stopped bus
-    verifyJob: 4, breakdown: 4, seat: 4,             // work waiting on a person
+    /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 10 (round8-old-app-features-ux.md section 10): today's work
+     * before papers. The tester's supervisor saw a hundred papers long run out and none of his garage work; the plan
+     * called the order of the bands "a judgement ... cheap to correct" (screens-shell.md). */
+    verifyJob: 3, breakdown: 3, seat: 3,             // work waiting on a person
+    busPaper: 4, crewPaper: 4, outsideUnit: 4,       // a clock ending in a fine or a stopped bus
   });
   assert.deepEqual(l.win.Attention.BANDS.map((b) => b.band), [1, 2, 3, 4], 'the tabs are not in the bands\' own order');
 });
@@ -833,11 +837,14 @@ test('the list is band ascending, and a row of a lower band is never below one o
 test('each band has exactly one basis and its own direction — and no two bands are ever compared on it', () => {
   const l = load({ role: 'owner' });
   const rows = idx(l, 'owner').rows;
-  const dir = { 1: 'desc', 2: 'desc', 3: 'asc', 4: 'desc' };
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 10: band 4 (the papers and the units at a vendor) reads NEAREST TO
+   * TODAY first, either side of it: its basis is days to the date that matters, so it reads by |basis|, lowest first.
+   * Bands 1 to 3 read highest first. */
+  const dir = { 1: 'desc', 2: 'desc', 3: 'desc', 4: 'near' };
   for (let i = 1; i < rows.length; i++) {
     const a = rows[i - 1], b = rows[i];
     if (a.band !== b.band) continue;
-    if (dir[a.band] === 'asc') assert(a.basis <= b.basis, 'band ' + a.band + ' must read lowest first');
+    if (dir[a.band] === 'near') assert(Math.abs(a.basis) <= Math.abs(b.basis), 'band ' + a.band + ' must read nearest to today first');
     else assert(a.basis >= b.basis, 'band ' + a.band + ' must read highest first');
   }
   // The comparator decides on `band` FIRST, so two rows of different bands are
@@ -847,16 +854,24 @@ test('each band has exactly one basis and its own direction — and no two bands
   assert(l.win.Attention.compare(hi, lo) < 0, 'a band-4 row with a bigger basis outranked a band-1 row');
 });
 
-/* Band 3 is days until expiry ASCENDING, and expired is negative, so most
- * overdue is first. The seed has one expired paper and one expiring one. */
-test('band 3 reads most overdue first: an expired paper is a negative number of days and leads', () => {
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 10. This was "band 3 reads most overdue first: an expired paper is a
+ * negative number of days and leads" -- which is how a hundred papers long run out came to fill the supervisor's
+ * "What needs you". The papers are band 4 now and read nearest to today first: a paper that ran out a year ago comes
+ * after one that runs out tomorrow, and both stay rows (an expired one is still --bad, an expiring one --warn). */
+test('band 4 reads nearest to today first: a paper long run out comes after one about to run out, and stays a row', () => {
   const l = load({ role: 'owner' });
-  const papers = idx(l, 'owner').rows.filter((r) => r.band === 3);
-  assert(papers.length >= 2, 'only ' + papers.length + ' paper rows');
-  assert(papers[0].basis < 0, 'the most overdue paper is not first');
-  for (let i = 1; i < papers.length; i++) assert(papers[i - 1].basis <= papers[i].basis);
-  assert.strictEqual(papers[0].tone, 'crit', 'an expired paper is not --bad');
+  const data = seed();
+  // A paper that ran out 400 days ago, beside the seed's expired and expiring ones.
+  data.buses[0].docs.push({ type: 'Permit', expiry: NOW - 400 * DAY });
+  const papers = l.win.Attention.index(data, me('owner'), NOW).rows.filter((r) => r.band === 4 && /Paper/.test(r.kind));
+  assert(papers.length >= 3, 'only ' + papers.length + ' paper rows');
+  for (let i = 1; i < papers.length; i++) assert(Math.abs(papers[i - 1].basis) <= Math.abs(papers[i].basis), 'a paper further from today sits above a nearer one: ' + JSON.stringify(papers.map((r) => r.basis)));
+  const old = papers.filter((r) => r.basis <= -399)[0];
+  assert(old, 'the paper run out 400 days ago is not a row');
+  assert.strictEqual(papers[papers.length - 1].id, old.id, 'the paper long run out is not last');
+  assert.strictEqual(old.tone, 'crit', 'an expired paper is not --bad');
   const soon = papers.filter((r) => r.basis > 0)[0];
+  assert(soon && papers.indexOf(soon) < papers.indexOf(old), 'a paper about to run out does not come before one long run out');
   assert.strictEqual(soon.tone, 'warn', 'an expiring paper is not --warn');
 });
 
@@ -908,7 +923,8 @@ test('a row with no basis is DROPPED from the ranking and listed under its own c
  * MUTATION: emit a row when `expiry` is absent. */
 test('a paper with no recorded expiry is not a row, and neither is one outside the 30-day window', () => {
   const l = load({ role: 'owner' });
-  const rows = idx(l, 'owner').rows.concat(idx(l, 'owner').unranked).filter((r) => r.band === 3);
+  // The papers are band 4 since round 8 (item 10).
+  const rows = idx(l, 'owner').rows.concat(idx(l, 'owner').unranked).filter((r) => r.band === 4);
   const ids = rows.map((r) => r.id);
   assert.strictEqual(ids.indexOf('busPaper:b1/PUC'), -1, 'a paper nobody has entered became an alert');
   assert.strictEqual(ids.indexOf('busPaper:b2/Insurance'), -1, 'a paper 200 days out became an alert');
