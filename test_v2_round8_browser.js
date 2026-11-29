@@ -469,6 +469,10 @@ check('7. item 4, as the supervisor: each mechanic\'s row opens exactly his open
     await t.pressFor('[data-filter="workload"]', present('[data-act="jobsMechanic"][data-who="' + m + '"]'), 'the mechanics\' page with ' + m);
     const row = squash(await t.eval('(document.querySelector(\'[data-act="jobsMechanic"][data-who="' + m + '"]\') || {}).innerText'));
     assert(/\d+(\.\d)? days?/.test(row) || /\b\d+\.\d\b/.test(row), m + '\'s row gives Days no figure: ' + row);
+    // ...and the figure his row shows is the count of the list it opens (the audit's early look: "Vijay 11" opened 9).
+    const shown = squash(await t.eval('(function(){ var r = document.querySelector(\'[data-act="jobsMechanic"][data-who="' + m + '"]\');'
+      + ' var f = r && (r.querySelector(".act") || r.querySelector("td.fig")); return f ? f.innerText : ""; })()'));
+    assert(shown === String(want.length), m + '\'s row says ' + shown + ', and the list it opens holds ' + want.length);
     await t.press('[data-act="jobsMechanic"][data-who="' + m + '"]', m + '\'s row');
     await t.waitFor(present('[data-jb-listname="mech"]'), 8000, m + '\'s own list');
     await sleep(600);

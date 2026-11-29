@@ -1850,6 +1850,27 @@ test('16.6 ROUND 8 item 2: "Odometer not working" on the fuel form for the super
 mustRedAsync('16.6b MUTANT: the mark is written without its time turns 16.6 red',
   { db: r8db(), src: mutant('fresh.odoBrokenAt = o.mark ? at : null;', 'fresh.odoBrokenAt = null;') }, rule166);
 
+// 16.6c item 2, the audit's early look at 02c4504: a login that may not mark a bus (the store) is told, on a bus already
+// marked, who can take the mark off; on one not marked, who can put it on. One of the two lines, by the chosen bus.
+function rule166c(l) {
+  const fl = cacheOf();
+  const st = l.Fuel.fillSheet({ kind: 'fuel', buses: fl.buses, fills: fl.fuel, meId: 'u-store', mayMark: false });
+  assert(/data-odo-ask-clear/.test(st) && /ask the supervisor to take the mark off/.test(strip(st)), 'the store has no line for a marked bus');
+  const s = fakeSheet(); withSheet(l, s);
+  const ask = el(), clear = el(); ask.hidden = true; clear.hidden = true;
+  const q = s.sheet.querySelector;
+  s.sheet.querySelector = (sel) => (sel === '[data-odo-ask]' ? ask : sel === '[data-odo-ask-clear]' ? clear : q(sel));
+  s.pick({ value: 'b1', 'data-last': '40400', 'data-hint': '', 'data-broken': '' });
+  l.Fuel._recheck();
+  assert(!ask.hidden && clear.hidden, 'a bus not marked (ask, clear hidden): ' + JSON.stringify([ask.hidden, clear.hidden]));
+  s.pick({ value: 'b2', 'data-last': '', 'data-hint': '', 'data-broken': 'Odometer marked not working since 12 November' });
+  l.Fuel._recheck();
+  assert(ask.hidden && !clear.hidden, 'a bus marked (ask, clear hidden): ' + JSON.stringify([ask.hidden, clear.hidden]));
+}
+test('16.6c ROUND 8 item 2, the audit\'s early look: the store is told who can take a bus\'s odometer mark off', () => rule166c(load({ db: r8db() })));
+mustRedWith('16.6d MUTANT: the line for a marked bus never shown turns 16.6c red',
+  { db: r8db(), src: mutant('if (askClear) askClear.hidden = !vals.busId || !vals.broken;', 'if (askClear) askClear.hidden = true;') }, rule166c);
+
 // 16.7 item 5: the pumps of earlier fills, newest first, once each; a place read as a position in the old app's four shapes.
 function rule167(l) {
   const F = l.Fuel;

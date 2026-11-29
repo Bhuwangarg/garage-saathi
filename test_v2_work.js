@@ -1706,6 +1706,63 @@ r8red('R8.6c MUTANT: the mechanic\'s list draws the workload when opened from it
 r8red('R8.6b MUTANT: the mechanic\'s list is the whole Open list turns R8.6 red',
   { jobs: r8mutant('jobs.js', "var named = list && list !== 'open' ? list : (who ? 'mech' : null);", "var named = list && list !== 'open' ? list : null;") }, ruleR86);
 
+// R8.10 item 4, the audit's early look at 02c4504 ("Vijay 11" opened "Open cards of Vijay (9)"): a mechanic's row
+// counts what it opens, the cards standing in the yard; his cards away for repair are counted apart and said on his
+// row, in the desk table and under his list's name; and his list's own line is the yard's count, not "No data".
+function ruleR810(o) {
+  o = o || {};
+  const away = { vendor: 'Sharma Motors', city: 'Noida', at: NOW - 2 * DAY };
+  const cards = [card({ id: 'y1' }), card({ id: 'w1', busId: 'b2', outside: away }), card({ id: 'w2', busId: 'b2', outside: away }),
+                 card({ id: 'c1', status: 'done', closedAt: NOW, closedBy: 'u-m1' }), theirs()];
+  const l = asRole('u-sup', { cards: cards, jobs: o.jobs });
+  const w = l.win.Jobs.workload(cards, U);
+  const m1 = w.filter((e) => e.id === 'u-m1')[0];
+  assert(m1 && m1.open === 1 && m1.away === 2, 'Ramesh in the yard and away: ' + JSON.stringify(m1));
+  const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  l.win.Jobs.filter('workload');
+  const yard = l.win.Jobs.render(model(l, { route: 'jobs', params: null, cards: cards }));
+  const row = words((yard.match(/data-act="jobsMechanic" data-who="u-m1">[\s\S]*?<\/button>/) || [''])[0]);
+  assert(/1 open · 2 away for repair · /.test(row), 'his row does not say the two away apart: ' + row);
+  const desk = l.win.Jobs.render(model(l, { route: 'jobs', params: null, cards: cards, density: 'desk' }));
+  assert(/<th class="fig">Away for repair<\/th>/.test(desk), 'the desk table has no column for them');
+  const drow = (desk.match(/data-act="jobsMechanic" data-who="u-m1" tabindex="0">[\s\S]*?<\/tr>/) || [''])[0];
+  const cells = (drow.match(/<td class="fig">[\s\S]*?<\/td>/g) || []).map((x) => words(x).trim());
+  assert(cells[0] === '1' && cells[1] === '2', 'his desk row, open and away: ' + JSON.stringify(cells));
+  const list = l.win.Jobs.render(model(l, { route: 'jobs', params: { list: 'open', who: 'u-m1' }, cards: cards }));
+  l.win.Jobs.filter('open');
+  const drawn = (list.match(/data-card="([^"]+)"/g) || []).map((x) => x.slice(11, -1)).sort();
+  assert.deepStrictEqual(drawn, ['y1'], 'his list');
+  const text = words(list);
+  assert(/Open cards of Ramesh Kumar \(1\)/.test(text), 'his list\'s count is not his row\'s: ' + text.slice(0, 200));
+  assert(/Not in this list: 2 more of Ramesh Kumar(?:'|&#39;)s cards, away for repair\./.test(text), 'his list does not say the two away: ' + text.slice(0, 300));
+  assert(/standing/.test(text) && !/No data/.test(text), 'his list\'s own line: ' + text.slice(0, 160));
+}
+test('R8.10 item 4, the audit\'s early look: a mechanic\'s row counts what it opens; his cards away for repair are said apart', () => ruleR810());
+r8red('R8.10b MUTANT: the row counts his cards away for repair as open turns R8.10 red',
+  { jobs: r8mutant('jobs.js', "if (matches(cards[i], 'open')) by[k].open++;", "if (!closed(cards[i])) by[k].open++;") }, ruleR810);
+r8red('R8.10c MUTANT: his list does not say the ones away turns R8.10 red',
+  { jobs: r8mutant('jobs.js', "+ (v.list === 'mech' && v.whoAway ?", "+ (false ?") }, ruleR810);
+r8red('R8.10d MUTANT: the desk table without the column turns R8.10 red',
+  { jobs: r8mutant('jobs.js', "        + '<td class=\"fig\">' + fig(e.away) + '</td>'\n", '') }, ruleR810);
+r8red('R8.10e MUTANT: his list\'s "{n} standing" written over by his cards (the slip found here) turns R8.10 red',
+  { jobs: r8mutant('jobs.js', "var g = jc(), inYard = loading ? [] : listCards('open', m), k;", "var g = jc(), inYard = loading ? [] : listCards('open', m), k; open = inYard;") }, ruleR810);
+
+// R8.11 item 11, the builder's call on the audit's early look: a card with no hours recorded says so, not "0 hr"; its
+// figure is still the ₹0 the totals count, as the old app's.
+function ruleR811(o) {
+  o = o || {};
+  const meta = [{ key: 'garage', labourRate: 300 }];
+  const none = card({ status: 'done', closedAt: NOW, closedBy: 'u-m1', labourHours: 0, partsUsed: [{ partId: 'p1', qty: 2, cost: 900 }] });
+  const l = asRole('u-own', { cards: [none], jobcard: o.jobcard });
+  const html = l.win.Jobcard.render(model(l, { params: { id: 'j-mine' }, cache: { meta: meta } }));
+  const i = html.indexOf('jc-cost');
+  const b = i < 0 ? '' : html.slice(i, html.indexOf('</section>', i)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert(/Labour \(hours not recorded\) ₹0/.test(b) && !/0 hr/.test(b) && /Repair cost ₹900/.test(b), 'a card with no hours: ' + b);
+}
+test('R8.11 item 11: a card with no hours recorded says so, not "Labour (0 hr)"', () => ruleR811());
+r8red('R8.11b MUTANT: no hours drawn as "0 hr" turns R8.11 red',
+  { jobcard: r8mutant('jobcard.js', "r.hours === 0 ? say('jcCostLabourNone') : ", '') }, ruleR811);
+
 // R8.7 item 9: past the newest three, the rest of a card's passes are one press away.
 function ruleR87(o) {
   o = o || {};
