@@ -167,6 +167,16 @@ const PAGE = String.raw`(function () {
         var g = null;
         for (var q = 0; q < groups.length; q++) if (groups[q].p === r.parentElement) { g = groups[q]; break; }
         if (!g) { g = { p: r.parentElement, h: {}, sample: {} }; groups.push(g); }
+      // A row whose action has gone under its words holds two lines, the words and then the action: measured as a pair,
+      // in the middle of the row with room above and below, not by the one-line rules (round 7 returned).
+      var ae2 = r.querySelector(':scope > .act'), ab2 = ae2 && vis(ae2) ? box(ae2) : null, xb2 = tx ? box(tx) : null;
+      if (ab2 && xb2 && ab2.top >= xb2.bottom - 1) {
+        res.twoLine++;
+        var aboveS = xb2.top - rb.top, belowS = rb.bottom - ab2.bottom, roomS = vw >= 1024 ? 4 : 1;
+        if ((aboveS < roomS || belowS < roomS || Math.abs(aboveS - belowS) > 2) && res.lines.length < 40)
+          res.lines.push({ text: txt(title), second: '(the action, under the words)', shared: false, above: rnd(aboveS), below: rnd(belowS), rowH: rnd(rb.height), at: where(r) });
+        continue;
+      }
         var hk = String(rnd(rb.height));
         g.h[hk] = (g.h[hk] || 0) + 1;
         if (!g.sample[hk]) g.sample[hk] = txt(title);
