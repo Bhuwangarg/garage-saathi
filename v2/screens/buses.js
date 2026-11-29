@@ -2233,6 +2233,25 @@
     };
   }
 
+  /* ROUND 9, item 8: a reading far above the bus's own last reading (its odometer, its day from `odometerAt`, often
+   * none) is asked about once, before anything is written (Odo.far). A lower one stays the sentence it was, saved as
+   * before. -> true to go on; "Change it" writes nothing and puts the cursor back in the reading. */
+  async function farOk(form, busId, km) {
+    var O = root.Odo, s = root.S;
+    if (km == null || !O || typeof O.far !== 'function') return true;
+    var bus = byId(live((s && s.cache && s.cache.buses) || []), busId);
+    if (!bus || bus.odoBroken === true) return true;
+    var f = O.far(reading(bus.odometer), bus.odometerAt == null ? null : bus.odometerAt, km, Date.now());
+    if (!f) return true;
+    var yes = root.V2 && typeof root.V2.confirmDialog === 'function'
+      ? await root.V2.confirmDialog(O.farText(f), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo') }) : false;
+    if (!yes) {
+      var inp = form && form.querySelector ? form.querySelector('[data-field="odometer"]') : null;
+      if (inp && typeof inp.focus === 'function') inp.focus();
+    }
+    return !!yes;
+  }
+
   async function saveService(el) {
     if (el.getAttribute('aria-disabled') === 'true') return;
     var form = formOf('service');
@@ -2240,6 +2259,7 @@
     var vals = valsOf(form);
     if (!busId || !vals || !root.DB) return;
     if (needOf(service, vals.externalVendor)) { repaintService(); return; }
+    if (!(await farOk(form, busId, reading(wholeNum(vals.odometer))))) return;
     var me = (root.S && root.S.user) || null;
     var card = serviceCard(busId, Object.assign({}, vals, { before: service.before, after: service.after, bill: service.bill }), me);
     el.setAttribute('aria-disabled', 'true');
@@ -2455,6 +2475,7 @@
     var draft = reportId && s && s.cache ? byId(live(s.cache.reportai || []), 'ra-' + reportId) : null;
     var card = jobFromReport(busId, reportId, vals, draft, (s && s.user) || null);
     if (!text(card.problem)) return;
+    if (!(await farOk(form, busId, card.odometer))) return;
     el.setAttribute('aria-disabled', 'true');
     if ('textContent' in el) el.textContent = say('bsSaving');
     try {
@@ -2578,6 +2599,8 @@
     paperSheet: paperSheet, removedSheet: removedSheet,
     addSheet: addSheet, serviceSheet: serviceSheet, jobSheet: jobSheet, sortSheet: sortSheet,
     createBus: createBus, serviceCard: serviceCard, jobFromReport: jobFromReport,
+    // Round 9, item 8: the far-above question, asked before Make a job and Log service write.
+    farOk: farOk,
     // Test seam only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case.
     _reset: function () {

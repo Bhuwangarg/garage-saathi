@@ -82,7 +82,20 @@
     odoSpanOne:      { en: 'Only one reading since {date}', hi: '' },
     odoSpanBack:     { en: 'Readings go backwards — {from} km then {to} km', hi: '' },
     odoSpanClose:    { en: 'Readings {km} km apart — too close to divide', hi: '' },
+    /* Round 9, item 8 (round9-change-and-refuse-ui.md section 8): a reading far above the last one, asked about once
+     * before it is saved. New words, with drafts (not the empty `hi` above): the order ships every new label with its
+     * Hindi, and the drafts are on the round's list for the owner. */
+    odoFarAsk:       { en: 'This reading, {next} km, is {more} km more than the last one, {last} km on {date}. Save it anyway?',
+                       hi: 'यह रीडिंग, {next} किमी, पिछली रीडिंग ({date} को {last} किमी) से {more} किमी ज़्यादा है। फिर भी सेव करें?' },
+    odoFarAskNoDay:  { en: 'This reading, {next} km, is {more} km more than the last one, {last} km. Save it anyway?',
+                       hi: 'यह रीडिंग, {next} किमी, पिछली रीडिंग ({last} किमी) से {more} किमी ज़्यादा है। फिर भी सेव करें?' },
+    odoFarYes:       { en: 'Save it', hi: 'सेव करें' },
+    odoFarNo:        { en: 'Change it', hi: 'बदलें' },
   };
+  /* "Far" (the UX note's): more than this many km for each day since the last reading, the day of the last reading
+   * counting as day one. It is the server's own limit for a WhatsApp reading (sync_server.py ODO_MAX_DAILY_KM), so the
+   * two apps' doubt and the server's agree; the real-shaped fills run about 240 km a day. */
+  const FAR_KM_A_DAY = 1600;
   if (root.W && typeof root.W.register === 'function') root.W.register(COPY);
 
   // en-IN grouping through Intl: this file must not depend on fmt.js (the three
@@ -131,6 +144,33 @@
     const params = { km: num(prevKm) };
     return { reason: 'lower', message: say('odoLower', params), params: params, prevKm: prevKm };
   }
+
+  /* FAR ABOVE THE LAST (round 9, item 8): null, or what to ask before the reading is saved. The last reading's day
+   * counts as day one, in the device's own days; with no day for the last, one day. A reading at or below the last
+   * is `check`'s, not this. A broken odometer is never asked about (the caller does not ask for a reading then). */
+  function far(lastKm, lastAt, nextKm, now) {
+    if (!isReading(nextKm) || !isReading(lastKm) || nextKm <= lastKm) return null;
+    const at = lastAt == null || lastAt === '' ? NaN : new Date(typeof lastAt === 'number' ? lastAt : String(lastAt)).getTime();
+    let days = 1;
+    if (isFinite(at) && now != null && isFinite(Number(now))) {
+      const a = new Date(at), b = new Date(Number(now));
+      const d0 = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate()), d1 = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+      days = Math.max(1, Math.round((d1 - d0) / 86400000) + 1);
+    }
+    const more = nextKm - lastKm;
+    if (more <= FAR_KM_A_DAY * days) return null;
+    const date = isFinite(at) ? dayLabel(at) : null;
+    const id = date ? 'odoFarAsk' : 'odoFarAskNoDay';
+    const params = { next: num(nextKm), more: num(more), last: num(lastKm), date: date || '' };
+    return { reason: 'far', id: id, more: more, days: days, params: params, message: say(id, params) };
+  }
+  // The question in the reader's language (W's table), its numbers filled in.
+  function farText(f) {
+    if (!f) return '';
+    const t = typeof root.w === 'function' ? root.w(f.id) : COPY[f.id].en;
+    return String(t).replace(/\{(\w+)\}/g, function (_, k) { return f.params[k] == null ? '' : f.params[k]; });
+  }
+  function farWord(id) { return typeof root.w === 'function' ? root.w(id) : COPY[id].en; }
 
   /* Should the screen ask for a reading at all? Not when the instrument is
    * broken (case 2): asking is how a wrong number gets typed. */
@@ -306,7 +346,8 @@
   }
 
   const api = { check: check, mayAsk: mayAsk, mileage: mileage, rankMileage: rankMileage, usual: usual, tank: tank,
-                kmOver: kmOver, BAND: BAND, MIN_SPAN_KM: MIN_SPAN_KM, COPY: COPY };
+                kmOver: kmOver, BAND: BAND, MIN_SPAN_KM: MIN_SPAN_KM, COPY: COPY,
+                far: far, farText: farText, farWord: farWord, FAR_KM_A_DAY: FAR_KM_A_DAY };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Odo = api;
 })(typeof window !== 'undefined' ? window : this);

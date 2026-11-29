@@ -898,10 +898,12 @@ by a palm brushing a screen in the dark. The release button is **absent** until 
 are answered — not disabled — because the thing to do before then is answer an item, and
 the sticky header already says how many are left.
 
-**The go/hold decision is not on this screen.** It is an Attention row for
-`gateDecide`, with a mandatory reason, where the decider already looks
-(`v2-ux.md §4.1` row 9: it must **not** be here). This screen shows the outcome once it
-exists: "Held at 22:40 — brake warning light, reason recorded by the owner."
+**The go/hold decision is on this screen** (round 9, item 10: DECISIONS.md §15 keeps the
+hold decision on the Gate round, and a recorded decision wins over this plan, which said it
+was an Attention row). Go or Hold with a mandatory reason, for a login holding
+`gateDecide`, on a waiting check it did not run; Attention's row opens this panel on that
+check. The outcome once it exists: "Held at 22:40 — brake warning light, reason recorded by
+the office."
 
 **Per-bus gate row on the board:**
 

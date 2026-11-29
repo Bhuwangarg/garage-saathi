@@ -256,6 +256,7 @@ function load(o) {
   html.setAttribute('data-density', o.density || 'yard');
 
   const clicks = [];
+  const inputs = [], changes = [];             // round 9, item 5: the trips' search listens to `input` alone
   const logs = { warn: [], error: [] };
   const sheets = [];
   const toasts = [];
@@ -275,7 +276,7 @@ function load(o) {
     document: {
       documentElement: html,
       title: '',
-      addEventListener: function (type, fn) { if (type === 'click') clicks.push(fn); },
+      addEventListener: function (type, fn) { if (type === 'click') clicks.push(fn); if (type === 'input') inputs.push(fn); if (type === 'change') changes.push(fn); },
       removeEventListener: function () {},
       getElementById: function () { return null; },
       querySelector: function (sel) { return forms[sel] || null; },
@@ -325,7 +326,7 @@ function load(o) {
    * out, and a screen's load registers and nothing more. This line stands where
    * the frame's call stands. The checks below are unchanged. */
   if (sandbox.Money && typeof sandbox.Money.mount === 'function') sandbox.Money.mount();
-  return { win: sandbox, db: db, root: html, clicks: clicks, logs: logs, sheets: sheets,
+  return { win: sandbox, db: db, root: html, clicks: clicks, inputs: inputs, changes: changes, logs: logs, sheets: sheets,
            toasts: toasts, confirms: confirms, routes: routes, prints: prints, forms: forms };
 }
 
@@ -1117,6 +1118,102 @@ test('§1.8 while this device is still filling, every aggregate carries `stale` 
  * 8. THE MUTANTS. A check that cannot fail is decoration, and this repo has shipped a bug behind one.
  * ===================================================================================================== */
 
+/* ---- ROUND 9, item 5 (D8): "All trips" opens the trips, a page at a time, and "Find a bus" covers every one -------- */
+// 450 trips this month: 449 on the three buses, closed one after another this morning and back, and the OLDEST one, on
+// a bus of its own, the last row of "All trips" -- so it is past the first 200 drawn and past the card's six.
+const R9_LAST_BUS = { id: 'b-last', regNo: 'AR06 KA 4499' };
+function r9Trips() {
+  const out = [];
+  for (let k = 0; k < 449; k++) {
+    const at = NOW - (k + 1) * 40 * 60000;
+    out.push({ id: 't9-' + k, busId: ['b1', 'b2', 'b3'][k % 3], startedAt: at, closedAt: at + 30 * 60000, status: 'closed',
+               allowance: 1000, expenses: [{ id: 'e9-' + k, amount: 100, cat: 'food', mode: 'cash' }] });
+  }
+  out.push({ id: 't9-last', busId: 'b-last', startedAt: D(1) + 3600000, closedAt: D(1) + 2 * 3600000, status: 'closed',
+             allowance: 1000, expenses: [{ id: 'e9-last', amount: 500, cat: 'food', mode: 'cash' }] });
+  return out;
+}
+const r9Money = (o) => asRole('u-own', Object.assign({ cache: fleet({ trips: r9Trips(), buses: BUSES.concat([R9_LAST_BUS]) }) }, o || {}));
+const r9Press = (l, act) => l.clicks[0]({ target: { closest: (x) => (x === '[data-act]' ? actBtn(act) : null) }, preventDefault: () => {} });
+const r9Type = (l, text, type) => (type === 'change' ? l.changes : l.inputs).forEach((fn) => fn({ type: type || 'input',
+  target: { getAttribute: (a) => (a === 'data-mo-tripfind' ? '' : null), value: text } }));
+// The rows inside the trips' own container (its divs balanced), and nothing of the cards after it.
+function r9Trip(html) {
+  const h = String(html), at = h.indexOf('data-mo-trips');
+  if (at < 0) return [];
+  let i = h.indexOf('>', at) + 1, depth = 1;
+  const start = i;
+  while (depth > 0 && i < h.length) {
+    const open = h.indexOf('<div', i), close = h.indexOf('</div>', i);
+    if (close < 0) break;
+    if (open >= 0 && open < close) { depth++; i = open + 4; } else { depth--; i = close + 6; }
+  }
+  return h.slice(start, i).split('class="v2row"').slice(1);
+}
+
+test('R9.5m-1 "All trips, 450 in this period" opens the trips in the card, 200 at a time, and not the per-bus table', () => {
+  const l = r9Money();
+  const before = l.win.Money.render(l.model);
+  assert(spoken(before).includes('All trips, 450 in this period'), 'the card does not offer all 450: ' + spoken(before).slice(0, 300));
+  r9Press(l, 'moAllTrips');
+  const html = l.win.Money.render(l.model);
+  assert(/data-mo-trips/.test(html), '"All trips" opened no list of the trips');
+  assert(!/mo-bus-t/.test(html), '"All trips" opened the per-bus table (they shared one flag)');
+  assert.strictEqual(r9Trip(html).length, 200, 'the trips drawn');
+  assert(spoken(html).includes('Show 200 more'), 'no "Show 200 more" under the first 200');
+  assert(/data-mo-tripfind/.test(html) && spoken(html.replace(/placeholder="([^"]*)"/, '> $1 <')).includes('Find a bus'), 'no "Find a bus" box');
+  // "See all" still opens its table, and only it.
+  const l2 = r9Money({ density: 'desk' });
+  r9Press(l2, 'moSeeAll');
+  const h2 = l2.win.Money.render(l2.model);
+  assert(/mo-bus-t/.test(h2) && !/data-mo-trips/.test(h2), '"See all" no longer opens the per-bus table alone');
+});
+
+test('R9.5m-2 the last trip of the period is reached by pressing: Show 200 more, Show 50 more, and no button after', () => {
+  const l = r9Money();
+  r9Press(l, 'moAllTrips');
+  r9Press(l, 'moTripsMore');
+  let html = l.win.Money.render(l.model);
+  assert.strictEqual(r9Trip(html).length, 400, 'after one "Show more"');
+  assert(spoken(html).includes('Show 50 more'), 'the second button does not say what is left');
+  r9Press(l, 'moTripsMore');
+  html = l.win.Money.render(l.model);
+  const rows = r9Trip(html);
+  assert.strictEqual(rows.length, 450, 'after the second "Show more"');
+  assert(/AR06 KA 4499/.test(rows[rows.length - 1]), 'the last row is not the oldest trip: ' + spoken(rows[rows.length - 1]).slice(0, 80));
+  assert(!/data-act="moTripsMore"/.test(html), 'a "Show more" with nothing left to show');
+});
+
+test('R9.5m-3 "Find a bus" looks through every trip of the period, not the rows drawn, and says when nothing matches', () => {
+  const l = r9Money();
+  r9Press(l, 'moAllTrips');
+  r9Type(l, 'ar06ka 4499');
+  let html = l.win.Money.render(l.model);
+  let rows = r9Trip(html);
+  assert.strictEqual(rows.length, 1, 'the trips found for "ar06ka 4499"');
+  assert(/AR06 KA 4499/.test(rows[0]), 'the oldest trip, past the first 200, was not found');
+  r9Type(l, 'RJ14PA');
+  html = l.win.Money.render(l.model);
+  assert.strictEqual(r9Trip(html).length, 150, 'the trips of RJ14PA1023: 150, all of them on one page');
+  r9Type(l, 'HR55');
+  html = l.win.Money.render(l.model);
+  assert(spoken(html).includes('Nothing matched "HR55"'), 'nothing matched, and nothing said: ' + spoken(html).slice(-200));
+});
+
+test('R9.5m-4 the trips\' search takes nothing from `change`: the box losing the cursor draws nothing again', () => {
+  const l = r9Money();
+  r9Press(l, 'moAllTrips');
+  r9Type(l, 'RJ19');
+  const found = r9Trip(l.win.Money.render(l.model)).length;
+  assert.strictEqual(found, 149, 'the trips of RJ19PA7788 (449 trips over three buses: 150, 150 and 149)');
+  let mounts = 0;
+  const was = l.win.Shell.mount;
+  l.win.Shell.mount = function (id) { mounts++; return was(id); };
+  r9Type(l, 'something else', 'change');
+  assert.strictEqual(mounts, 0, 'a `change` from the box drew the screen again (' + mounts + ')');
+  assert.strictEqual(r9Trip(l.win.Money.render(l.model)).length, found, 'a `change` changed what the search found');
+});
+
 function mutate(from, to) {
   assert(MONEY_JS.includes(from), 'the mutant target is no longer in the file: ' + from);
   return MONEY_JS.replace(from, to);
@@ -1239,6 +1336,45 @@ test('MUTANT must fail: the year\'s trend is six months again (round 6, item 11)
     assert.strictEqual(v.trend.reduce((a, t) => a + (t.total || 0), 0), v.agg.total, 'the months do not add up to the year');
   });
   assert(why !== null, 'a six-month trend under This year went unnoticed');
+});
+
+test('MUTANT must fail: "All trips" opens the per-bus table again (round 9, item 5)', async () => {
+  const src = mutate("if (act === 'moAllTrips') { tripsShown = true; tripLimit = TRIPS_PAGE; tripQuery = ''; redraw(); return; }",
+                     "if (act === 'moAllTrips') { showAll = true; redraw(); return; }");
+  const why = await underMutant(src, (s) => {
+    const l = r9Money({ src: s });
+    r9Press(l, 'moAllTrips');
+    const html = l.win.Money.render(l.model);
+    assert(/data-mo-trips/.test(html) && !/mo-bus-t/.test(html), '"All trips" opened the table');
+  });
+  assert(why !== null, '"All trips" opening the per-bus table went unnoticed');
+});
+
+test('MUTANT must fail: "Find a bus" looks through the card\'s six only (round 9, item 5)', async () => {
+  const src = mutate('var found = tripsFound(t.all || t.rows, v.tripQuery)', 'var found = tripsFound(t.rows, v.tripQuery)');
+  const why = await underMutant(src, (s) => {
+    const l = r9Money({ src: s });
+    r9Press(l, 'moAllTrips');
+    r9Type(l, 'ar06ka 4499');
+    assert.strictEqual(r9Trip(l.win.Money.render(l.model)).length, 1, 'the oldest trip found');
+  });
+  assert(why !== null, 'a search over the rows drawn went unnoticed');
+});
+
+test('MUTANT must fail: the trips\' search listens to `change` too (round 9, item 5)', async () => {
+  const src = mutate("      root.document.addEventListener('input', onInput);",
+                     "      root.document.addEventListener('input', onInput);\n      root.document.addEventListener('change', onInput);");
+  const why = await underMutant(src, (s) => {
+    const l = r9Money({ src: s });
+    r9Press(l, 'moAllTrips');
+    r9Type(l, 'RJ19');
+    let mounts = 0;
+    const was = l.win.Shell.mount;
+    l.win.Shell.mount = function (id) { mounts++; return was(id); };
+    r9Type(l, 'something else', 'change');
+    assert.strictEqual(mounts, 0, 'redrawn on `change`');
+  });
+  assert(why !== null, 'a search that redraws on `change` went unnoticed');
 });
 
 /* ===================================================================================================== */

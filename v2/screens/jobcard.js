@@ -1737,9 +1737,9 @@
    * on an odometer is a wrong reading nobody typed, and 0 is a real value here.
    * type="text" with inputmode, never type="number" — a number input changes
    * its value when the mouse wheel rolls over it. */
-  function odoSheet(card, last) {
+  function odoSheet(card, last, lastAt) {
     return '<form class="jc-sheet" data-sheet="odo" data-card="' + esc(card ? card.id : '') + '"'
-      + ' data-last="' + esc(last == null ? '' : last) + '"'
+      + ' data-last="' + esc(last == null ? '' : last) + '" data-last-at="' + esc(lastAt == null ? '' : lastAt) + '"'
       + ' data-opened="' + esc(card && card.updatedAt != null ? card.updatedAt : '') + '"' + wasAttr(card, ['odometer']) + '>'
       + '<label class="num"><span class="num-l">' + esc(say('jcOdoLabel')) + '</span>'
       + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
@@ -2343,7 +2343,7 @@
   function openOdo(el) {
     if (el.getAttribute('aria-disabled') === 'true') return;
     var c = currentCard();
-    if (c) sheet(say('jcOdoHead'), odoSheet(c, lastOdo(c)));
+    if (c) sheet(say('jcOdoHead'), odoSheet(c, lastOdo(c), lastOdoAt(c)));
   }
 
   /* The forward-only floor: the newest odometer reading this phone holds for
@@ -2358,6 +2358,21 @@
       if (best == null || Number(j.odometer) > best) best = Number(j.odometer);
     }
     return best;
+  }
+  /* The day of that reading, for round 9's "far above" question (item 8): the bus's own `odometerAt`, or the card that
+   * carried it (its `enterAt`, else `createdAt`). null when nothing says. */
+  function lastOdoAt(c) {
+    var b = byId(cached('buses'), c.busId), best = lastOdo(c);
+    if (best == null) return null;
+    if (b && b.odometer != null && Number(b.odometer) === best && b.odometerAt != null) return b.odometerAt;
+    var cards = cached('jobcards'), i;
+    for (i = 0; i < cards.length; i++) {
+      var j = cards[i];
+      if (j && j.busId === c.busId && j.id !== c.id && j.odometer != null && Number(j.odometer) === best) {
+        return j.enterAt != null ? j.enterAt : (j.createdAt != null ? j.createdAt : null);
+      }
+    }
+    return null;
   }
 
   function openRequest() {
@@ -2751,6 +2766,7 @@
     out._card = form.getAttribute('data-card');
     out._opened = form.getAttribute('data-opened');
     out._last = form.getAttribute('data-last');
+    out._lastAt = form.getAttribute('data-last-at');
     var was = form.getAttribute('data-was');
     try { out._was = was ? JSON.parse(was) : null; } catch (e) { out._was = null; }
     return out;
@@ -2788,6 +2804,22 @@
     refresh();
   }
 
+  /* ROUND 9, item 8: Odo.far's question, once, before the reading is saved. -> true to go on; "Change it" writes
+   * nothing and puts the cursor back in the odometer sheet's reading. */
+  async function farAsk(lastKm, lastAt, n) {
+    var O = root.Odo;
+    var far = O && typeof O.far === 'function' && lastKm != null ? O.far(lastKm, lastAt, n, Date.now()) : null;
+    if (!far) return true;
+    var ov = V();
+    var yes = ov && typeof ov.confirmDialog === 'function'
+      ? await ov.confirmDialog(O.farText(far), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo') }) : false;
+    if (!yes) {
+      var form = sheetNode('odo'), inp = form && form.querySelector ? form.querySelector('[data-field="odometer"]') : null;
+      if (inp && typeof inp.focus === 'function') inp.focus();
+    }
+    return !!yes;
+  }
+
   async function saveOdo(el) {
     if (el.getAttribute('aria-disabled') === 'true') return;
     var v = vals('odo');
@@ -2797,6 +2829,9 @@
     if (!isFinite(n) || n < 0) return;
     var err = odoError(n, v._last === '' ? null : Number(v._last));
     if (err) { toast(err, 'bad'); return; }
+    // Round 9, item 8: a reading far above the last one is asked about once, before it is saved.
+    if (!(await farAsk(v._last === '' || v._last == null ? null : Number(v._last),
+                       v._lastAt === '' || v._lastAt == null ? null : Number(v._lastAt), n))) return;
     el.setAttribute('aria-disabled', 'true');
     if ('textContent' in el) el.textContent = say('jcSaving');
     var out = await saveField(v._card, 'odometer', n, v._opened === '' ? null : Number(v._opened), v._was);
@@ -3076,7 +3111,7 @@
     render: render, model: model, mount: mount, unmount: unmount,
     // THE RULE, and the two server mirrors beside it.
     crew: crew, onJob: onJob, guard: guard, waitingOnOther: waitingOnOther, gateReady: gateReady, mayVerify: mayVerify, stage: stage,
-    nextStep: nextStep, stampedRow: stampedRow, odoError: odoError,
+    nextStep: nextStep, stampedRow: stampedRow, odoError: odoError, farAsk: farAsk, lastOdoAt: lastOdoAt,
     stamp: stamp, verify: verify, close: close, saveField: saveField,
     timeSheet: timeSheet, odoSheet: odoSheet, requestSheet: requestSheet,
     crewSheet: crewSheet, moveSheet: moveSheet, ledgerSheet: ledgerSheet,

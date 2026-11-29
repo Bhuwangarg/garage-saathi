@@ -1942,6 +1942,82 @@ test('16.9 ROUND 8 item 9: a unit at a vendor opens its pass, and an arrival for
 mustRedWith('16.9b MUTANT: an arrival is taken on every draw turns 16.9 red',
   { src: mutant("if (!params || (!params.tab && !params.pass) || arrivalOf(params) === tabArrived) return;", "if (!params || (!params.tab && !params.pass)) return;") }, rule169);
 
+/* ===================================================================================================
+ * ROUND 9, item 8 (D10): a reading far above the last one is asked about once, before it is saved
+ * (round9-change-and-refuse-ux.md section 8: more than 1,600 km for each day since the last reading, the day of the
+ * last counting as day one; with no day for the last, one day).
+ * =================================================================================================== */
+const r9Day = (m, d, h) => new Date(2026, m, d, h == null ? 10 : h).getTime();
+function r9FarRule(l) {
+  const O = l.win.Odo;
+  const f = O.far(15240, r9Day(10, 26), 195240, r9Day(10, 29));
+  assert(f, 'a reading 1,80,000 km above the last was not asked about');
+  assert.strictEqual(f.message, 'This reading, 1,95,240 km, is 1,80,000 km more than the last one, 15,240 km on 26 Nov. Save it anyway?');
+  assert.strictEqual(f.days, 4, 'the day of the last reading does not count as day one');
+  assert.strictEqual(O.far(15240, r9Day(10, 29, 8), 16840, r9Day(10, 29, 20)), null, '1,600 km on the same day was asked about');
+  assert(O.far(15240, r9Day(10, 29, 8), 16841, r9Day(10, 29, 20)), '1,601 km on the same day was not asked about');
+  assert.strictEqual(O.far(15240, r9Day(10, 26), 15240 + 6400, r9Day(10, 29)), null, 'four days of 1,600 km were asked about');
+  assert(O.far(15240, r9Day(10, 26), 15240 + 6401, r9Day(10, 29)), 'more than four days of 1,600 km was not asked about');
+  assert(/than the last one, 15,240 km\. Save it anyway\?$/.test((O.far(15240, null, 17000, r9Day(10, 29)) || {}).message || ''),
+         'with no day for the last, the question does not say so');
+  assert.strictEqual(O.far(15240, null, 16840, r9Day(10, 29)), null, 'with no day, 1,600 km was asked about');
+  assert.strictEqual(O.far(15240, r9Day(10, 26), 15000, r9Day(10, 29)), null, 'a lower reading is the refusal\'s, not this question\'s');
+  assert.strictEqual(O.far(0, r9Day(10, 26), 900000, r9Day(10, 29)), null, 'no last reading, nothing to be far from');
+}
+test('R9.8a Odo.far: more than 1,600 km a day since the last reading, its day as day one; the words name both readings and the day', () => {
+  r9FarRule(load());
+  assert.strictEqual(load().win.Odo.FAR_KM_A_DAY, 1600);
+  // The server's own limit for a WhatsApp reading is the same number, so the two apps' doubt and the server's agree.
+  assert(/ODO_MAX_DAILY_KM = float\(os\.environ\.get\("ODO_MAX_DAILY_KM", "1600"\)\)/.test(read(path.join(ROOT, 'sync_server.py'))),
+         'the server\'s daily limit is no longer 1,600 km: the two rules have drifted');
+});
+test('MUTANT must fail: the day of the last reading not counted (round 9, item 8)', () => {
+  const src = odoMutant('days = Math.max(1, Math.round((d1 - d0) / 86400000) + 1);', 'days = Math.max(1, Math.round((d1 - d0) / 86400000));');
+  let e = null;
+  try { r9FarRule(load({ odo: src })); } catch (x) { e = x; }
+  assert(e, 'a day count one short went unnoticed');
+});
+
+async function r9FarFill(confirm, odoKm) {
+  const f = fleet();
+  const l = load({ db: { buses: f.buses, fuel: f.fuel }, user: { id: 'u-crewmanager', role: 'crewmanager' }, confirm: confirm });
+  l.win.S.cache = cacheOf();
+  l.Fuel.mount();
+  const s = fakeSheet(); withSheet(l, s);
+  s.sheet.setAttribute('data-kind', 'fuel');
+  s.pick({ value: 'b1', 'data-last': '40400', 'data-last-at': String(T - DAY), 'data-hint': '', 'data-broken': '' });
+  s.f.litres.value = '50'; s.f.cost.value = '4000'; s.f.full.value = 'part'; s.f.odometer.value = String(odoKm);
+  const btn = s.parts.btn; btn.removeAttribute('aria-disabled');
+  l.clicks[0]({ target: { closest: (sel) => (sel === '[data-act]' ? Object.assign(btn, { _a: Object.assign(btn._a, { 'data-act': 'ftSaveFill' }) }) : null) }, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 20));
+  return l;
+}
+async function r9FarFillRule() {
+  const no = await r9FarFill(false, 240400);
+  const ask = no.confirms[0];
+  assert(ask && /^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(ask.text)
+         && ask.opts.yes === 'Save it' && ask.opts.no === 'Change it', 'the fuel form did not ask, in those words: ' + JSON.stringify(ask));
+  assert.strictEqual(no.db.rows('fuel').length, fleet().fuel.length, '"Change it" wrote the fill');
+  const yes = await r9FarFill(true, 240400);
+  assert.strictEqual(yes.db.rows('fuel').length, fleet().fuel.length + 1, '"Save it" did not write it');
+  const near = await r9FarFill(false, 40700);
+  assert.strictEqual(near.confirms.length, 0, '300 km after a day was asked about');
+  assert.strictEqual(near.db.rows('fuel').length, fleet().fuel.length + 1, '300 km after a day was not saved');
+}
+test('R9.8b the fuel form asks about a reading far above the last, with both readings and its day; "Change it" writes nothing', () => r9FarFillRule());
+test('MUTANT must fail: the fuel form saves a far reading without asking (round 9, item 8)', async () => {
+  const from = "    if (!edit && !broken && !(await farOk(sheet, v.odo, lastKmOf(vals.last), lastAtOf(vals.lastAt)))) return;\n";
+  const src0 = read(SCREEN);
+  assert(src0.indexOf(from) >= 0, 'the mutant target is gone');
+  const was = load;
+  let e = null;
+  try {
+    load = (o) => was(Object.assign({}, o || {}, { src: src0.replace(from, '') }));   // eslint-disable-line no-global-assign
+    await r9FarFillRule();
+  } catch (x) { e = x; } finally { load = was; }                                    // eslint-disable-line no-global-assign
+  assert(e, 'a far reading saved without a question went unnoticed');
+});
+
 /* =================================================================================================== */
 
 runAll().then(() => {

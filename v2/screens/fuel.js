@@ -1516,7 +1516,7 @@
       out += '<label class="v2row ft-pick"><span class="lead">' + draw('bus', 20) + '</span>'
         + '<div class="txt ft-pick-main"><div class="t">' + esc(b.regNo || b.id) + '</div></div>'
         + '<div class="act"><input type="radio" class="ft-bus-r" name="ft-bus" value="' + esc(b.id) + '"'
-        + ' data-last="' + (last ? last.km : '') + '" data-hint="' + esc(hintOf(last)) + '"'
+        + ' data-last="' + (last ? last.km : '') + '" data-last-at="' + (last && isNum(last.at) ? last.at : '') + '" data-hint="' + esc(hintOf(last)) + '"'
         + ' data-broken="' + esc(note) + '"'
         + (pf ? ' data-fill-km="' + pf.odometer + '" data-fill-at="' + (isNum(pf.at) ? pf.at : '') + '"'
           + ' data-fill-litres="' + (isNum(pf.litres) ? pf.litres : '') + '" data-fill-pump="' + esc(pf.pump || '') + '"' : '')
@@ -1557,7 +1557,7 @@
       brokenNote = bus && !asks(bus) ? refusalText(odo().mileage(bus, [])) : '';
       body += '<p class="ft-fixed">' + draw('bus', 20) + ' <b>' + esc(bus ? (bus.regNo || bus.id) : rec.busId) + '</b>'
         + '<input type="hidden" data-field="busId" value="' + esc(rec.busId) + '"'
-        + ' data-last="' + (last ? last.km : '') + '"></p>';
+        + ' data-last="' + (last ? last.km : '') + '" data-last-at="' + (last && isNum(last.at) ? last.at : '') + '"></p>';
     } else {
       body += busPicker(o.buses, o.fills, o.meId);
     }
@@ -1876,7 +1876,7 @@
     var last = busReading(bus, readingsByBus(o.fills));
     var brokenNote = bus && !asks(bus) ? refusalText(odo().mileage(bus, [])) : '';
     return '<div class="ft-sheet" data-sheet="remove" data-id="' + esc(c.id) + '"'
-      + ' data-last="' + (last ? last.km : '') + '">'
+      + ' data-last="' + (last ? last.km : '') + '" data-last-at="' + (last && isNum(last.at) ? last.at : '') + '">'
       + '<p class="ft-fixed">' + draw(kindMark(c.kind), 20) + ' <b>' + esc(pieceLabel(c)) + '</b></p>'
       + '<p class="ft-age">' + esc(ageLine(c)) + '</p>'
       + odoBlock(hintOf(last), brokenNote, '')
@@ -2333,6 +2333,7 @@
     if (picked) {
       out.busId = picked.value;
       out.last = picked.getAttribute('data-last');
+      out.lastAt = picked.getAttribute('data-last-at');
       out.hint = picked.getAttribute('data-hint');
       out.broken = picked.getAttribute('data-broken');
       var fk = picked.getAttribute('data-fill-km'), us = picked.getAttribute('data-usual');
@@ -2343,6 +2344,7 @@
     } else if (out.busId !== undefined) {
       var hid = fieldOf(sheet, 'busId');
       out.last = hid ? hid.getAttribute('data-last') : '';
+      out.lastAt = hid ? hid.getAttribute('data-last-at') : '';
     }
     return out;
   }
@@ -2567,6 +2569,7 @@
     var vals = readSheet(sheet), kind = sheet.getAttribute('data-kind'), bat = kind === 'battery';
     var v = recheckFitMany(sheet, vals, !!vals.broken);
     if (!v.ok) { recheck(); return; }
+    if (!vals.broken && !(await farOk(sheet, v.odo, lastKmOf(vals.last), lastAtOf(vals.lastAt)))) return;
     busy(btn, true);
     var res;
     try { res = await writeFitMany({ kind: kind, busId: vals.busId, odo: v.odo, rows: v.rows }); } catch (e) {
@@ -2587,6 +2590,7 @@
     var vals = readSheet(sheet);
     var v = recheckAddPiece(sheet, vals, !!vals.broken);
     if (!v.ok) { recheck(); return; }
+    if (!vals.broken && vals.where === 'bus' && !(await farOk(sheet, v.odo, lastKmOf(vals.last), lastAtOf(vals.lastAt)))) return;
     busy(btn, true);
     var res;
     try {
@@ -2694,6 +2698,25 @@
     return !!(nav && nav.onLine === false);
   }
 
+  /* ROUND 9, item 8: a reading far above the last one is asked about once, before anything is written, in Odo's words
+   * (Odo.far: more than 1,600 km for each day since the last reading). -> true to go on. "Change it" writes nothing
+   * and puts the cursor back in the reading. Asked against the last reading the sheet already holds for "lower", so
+   * the two never disagree on one sheet. The write's own re-check stays the "lower" one: a question needs a person. */
+  function lastAtOf(text) { var n = Number(text); return text != null && text !== '' && isNum(n) ? n : null; }
+  async function farOk(sheet, km, lastKm, lastAt) {
+    var O = odo();
+    if (!O || typeof O.far !== 'function' || km == null) return true;
+    var f = O.far(lastKm, lastAt, km, nowMs());
+    if (!f) return true;
+    var V = root.V2;
+    if (!V || typeof V.confirmDialog !== 'function') return false;
+    var yes = await V.confirmDialog(O.farText(f), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo') });
+    if (yes) return true;
+    var inp = sheet && sheet.querySelector ? sheet.querySelector('[data-field="odometer"]') : null;
+    if (inp && typeof inp.focus === 'function') inp.focus();
+    return false;
+  }
+
   async function saveFill(btn) {
     var sheet = sheetEl();
     if (!sheet) return;
@@ -2706,6 +2729,7 @@
     var v = validateFill({ kind: kind, busId: vals.busId, litres: vals.litres, cost: vals.cost,
       odometer: vals.odometer, full: vals.full }, { lastKm: lastKmOf(vals.last), broken: !!broken, edit: !!edit });
     if (!v.ok) { recheck(); return; }
+    if (!edit && !broken && !(await farOk(sheet, v.odo, lastKmOf(vals.last), lastAtOf(vals.lastAt)))) return;
     busy(btn, true);
     var u = me(), res;
     try {
@@ -2743,6 +2767,7 @@
                           serial: vals.serial },
       { lastKm: lastKmOf(vals.last), broken: !!vals.broken });
     if (!v.ok) { recheck(); return; }
+    if (!vals.broken && !(await farOk(sheet, v.odo, lastKmOf(vals.last), lastAtOf(vals.lastAt)))) return;
     busy(btn, true);
     var res;
     try {
@@ -2767,6 +2792,7 @@
     var v = validateRemove({ odometer: vals.odometer },
       { lastKm: lastKmOf(sheet.getAttribute('data-last')), broken: !!(noteEl && !noteEl.hidden) });
     if (!v.ok) { recheck(); return; }
+    if (!(noteEl && !noteEl.hidden) && !(await farOk(sheet, v.odo, lastKmOf(sheet.getAttribute('data-last')), lastAtOf(sheet.getAttribute('data-last-at'))))) return;
     busy(btn, true);
     var res;
     try { res = await writeRemove({ pieceId: sheet.getAttribute('data-id'), vals: v }); } catch (e) {
@@ -2797,6 +2823,7 @@
     validateFill: validateFill,
     validateFit: validateFit,
     validateRemove: validateRemove,
+    farOk: farOk,
     lastReading: lastReading,
     mileageIndex: mileageIndex,
     spansOf: spansOf,

@@ -1611,6 +1611,38 @@ test('R9.3b MUTANT must fail: the rows drawn as presses for everyone', () =>
 test('R9.3c MUTANT must fail: no expiry, and Save pressable', () =>
   r9Mutant("    var need = exp === null ? 'bsPaperNeedsExpiry' : null;\n", "    var need = null;\n", r9Page));
 
+/* ---- ROUND 9, item 8 (D10): Make a job and Log service ask about a reading far above the bus's own last ---------- */
+async function r9BusFarRule(o) {
+  const l = load(Object.assign({ cache: { buses: [
+    { id: 'b1', regNo: 'RJ14PA0001', odometer: 40400, odometerAt: T - DAY },
+    { id: 'b2', regNo: 'RJ14PA0002', odometer: 40400, odoBroken: true }] } }, o || {}));
+  const B = l.Buses;
+  assert(typeof B.farOk === 'function', 'Buses does not expose its question');
+  assert.strictEqual(await B.farOk(null, 'b1', 240400), false, '"Change it" went on to save');
+  assert(/^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(l.confirms[0] || ''), 'no question: ' + JSON.stringify(l.confirms));
+  assert.strictEqual(await B.farOk(null, 'b1', 40700), true, '300 km after a day was stopped');
+  assert.strictEqual(await B.farOk(null, 'b2', 240400), true, 'a bus whose odometer is marked broken was asked about');
+  assert.strictEqual(l.confirms.length, 1, 'asked more than once');
+  const yes = load({ confirm: true, cache: { buses: [{ id: 'b1', regNo: 'RJ14PA0001', odometer: 40400, odometerAt: T - DAY }] } });
+  assert.strictEqual(await yes.Buses.farOk(null, 'b1', 240400), true, '"Save it" did not go on');
+}
+test('R9.8e Buses, Make a job and Log service: a reading far above the bus\'s own last is asked about once; a broken odometer is not', () => r9BusFarRule());
+test('R9.8e both sheets ask before they write the card', () => {
+  const src = read(V2('screens', 'buses.js')).replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const fn of ['async function saveJob(', 'async function saveService(']) {
+    const body = src.slice(src.indexOf(fn));
+    assert(body.indexOf('farOk(') > 0 && body.indexOf('farOk(') < body.indexOf("root.DB.put('jobcards'"), fn + ' writes before it asks');
+  }
+});
+test('MUTANT must fail: Buses asks about every reading, far or not (round 9, item 8)', async () => {
+  const src0 = read(V2('screens', 'buses.js'));
+  const from = '    if (!f) return true;\n    var yes = root.V2';
+  assert(src0.indexOf(from) >= 0, 'the mutant target is gone');
+  let e = null;
+  try { await r9BusFarRule({ src: src0.replace(from, '    var yes = root.V2') }); } catch (x) { e = x; }
+  assert(e, 'a question about a near reading went unnoticed');
+});
+
 /* =================================================================================================== */
 
 Promise.all(waiting).then(() => {

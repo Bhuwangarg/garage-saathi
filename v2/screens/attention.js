@@ -175,7 +175,9 @@
     attEmptyFilter: { en: 'Nothing under {0}.', hi: '' },
     attMore: { en: '{0} shown. {1} more. Use the filters above.', hi: '' },
     attUnranked: { en: 'Could not be ranked ({0})', hi: '' },
-    attHeld: { en: 'Bus {0} held at the gate', hi: '' },
+    /* Round 9, item 10: the row says what the check is -- waiting for go or hold -- where it said "held", which it is
+     * not yet; its press opens that check on the Gate round, where the owner or a supervisor decides it. */
+    attGateWaits: { en: 'Bus {0} waits for go or hold', hi: '' },  // NEW, pending with its row's other words (draft on the list)
     attHeldWhy: { en: '{0} failed the {1} check. Nobody has decided.', hi: '' },
     attStanding: { en: { one: 'Standing {n} hour.', other: 'Standing {n} hours.' }, hi: '' },
     // Never the word "verified" on a card nobody has verified.
@@ -493,7 +495,7 @@
       const r = row(KINDS[0], {
         id: g.id,
         basis: hours,
-        t: fill('attHeld', [busName(buses, g.busId)]),
+        t: fill('attGateWaits', [busName(buses, g.busId)]),
         sub: fill('attHeldWhy', [failed, at]) + ' '
           + say('attStanding', hours === null ? 0 : Math.round(hours)),
         act: figureOf(hours, 'attUnitH'),

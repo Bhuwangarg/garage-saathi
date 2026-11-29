@@ -1395,7 +1395,9 @@ test('every id §3.9 names is registered, with an English value and a Hindi key'
   const l = load({ role: 'owner' });
   const need = ['attTitle', 'attAll', 'attSafety', 'attMoney', 'attPapers', 'attWaiting',
                 'attEmpty', 'attEmptyHint', 'attEmptyFilter', 'attMore', 'attUnranked',
-                'attHeld', 'attSecondSig', 'attNotHere', 'attExpired', 'attExpires',
+                // CHANGED ON PURPOSE (round 9, item 10): attHeld, 'Bus {0} held at the gate', is attGateWaits: the
+                // check waits for go or hold, it is not held yet.
+                'attGateWaits', 'attSecondSig', 'attNotHere', 'attExpired', 'attExpires',
                 'attAskTitle', 'attAskPlaceholder', 'attAsk', 'attAsking', 'attAskSlow', 'attAskOffline'];
   const ids = l.win.W.ids();
   assert.deepEqual(need.filter((id) => ids.indexOf(id) === -1), [], 'an id from §3.9 is not registered');

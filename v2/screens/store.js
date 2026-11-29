@@ -227,6 +227,11 @@
     stUnpaid: { en: 'Unpaid', hi: '' },
     stPaid: { en: 'Paid', hi: '' },
     stMarkPaid: { en: 'Mark paid', hi: '' },
+    /* Round 9, item 9 (round9-change-and-refuse-ui.md section 9): asked first, naming the supplier and the amount. The
+     * old app asked nothing and said "Marked paid" in English only: new, with drafts listed in the round's note. */
+    stPaidAsk: { en: 'Mark the bill from {supplier}, {amount}, paid?', hi: '{supplier} का {amount} का बिल चुकाया दर्ज करें?' },  // NEW (draft)
+    stPaidAskNoSupplier: { en: 'Mark this bill, {amount}, paid?', hi: 'यह {amount} का बिल चुकाया दर्ज करें?' },  // NEW (draft)
+    stPaidFailed: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। दोबारा कोशिश कीजिए।' },  // NEW (draft)
     stNoBillNo: { en: 'No bill number', hi: '' },
     stNoSupplier: { en: 'Supplier not recorded', hi: 'सप्लायर दर्ज नहीं' },  // round 6, item 7
     stItemsL: { en: 'What was bought', hi: 'क्या खरीदा' },                  // round 6, item 7
@@ -2556,6 +2561,15 @@
     if (!can(m.role, 'bills') || !id || !root.DB) return;
     var b = byId(rowsOf(m, 'purchases'), id);
     if (!b) return;
+    /* Round 9, item 9: one question first, naming the supplier and the amount; Cancel writes nothing and leaves the
+     * sheet open. Nothing in either app takes a payment back. */
+    var amount = rupees(Number(b.amount) || 0), who = String(b.supplier || '').replace(/^\s+|\s+$/g, '');
+    var V = root.V2;
+    var yes = V && typeof V.confirmDialog === 'function'
+      ? await V.confirmDialog(who ? say('stPaidAsk', { supplier: who, amount: amount }) : say('stPaidAskNoSupplier', { amount: amount }),
+                              { title: say('stMarkPaid'), yes: say('stMarkPaid') })
+      : false;
+    if (!yes) return;
     var now = Date.now(), next = {}, k;
     for (k in b) if (Object.prototype.hasOwnProperty.call(b, k)) next[k] = b[k];
     // The only three fields a non-manager may change after entry (02 §4.4).
@@ -2563,8 +2577,14 @@
     next.paidAt = now;
     next.paidBy = m.user && m.user.id ? m.user.id : null;
     next.updatedAt = now;
+    var label = el && 'textContent' in el ? el.textContent : null;
     if (el && 'textContent' in el) el.textContent = say('stSaving');
-    try { await root.DB.put('purchases', next); } catch (e) { return; }
+    // A write that fails says so and puts the button back (it read "Saving..." and said nothing).
+    try { await root.DB.put('purchases', next); } catch (e) {
+      if (label !== null) el.textContent = label;
+      toast(say('stPaidFailed'), 'bad');
+      return;
+    }
     closeSheet();
     load();
     redraw();

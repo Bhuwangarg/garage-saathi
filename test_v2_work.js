@@ -1830,6 +1830,72 @@ test('R8.8 item 2: "Odometer not working" on a new card for the owner and the su
 r8red('R8.8b MUTANT: a ticked card keeps the reading turns R8.8 red',
   { jobs: r8mutant('jobs.js', "odometer: f.odoBroken === true || f.odometer === '' || f.odometer == null ? null : Number(f.odometer),", "odometer: f.odometer === '' || f.odometer == null ? null : Number(f.odometer),") }, ruleR88);
 
+/* =====================================================================================================
+ * ROUND 9, item 8 (D10): Jobs -> New job card checks its reading as the fuel form does (refused below the bus's last
+ * reading, the fuel form's own; asked about once far above it), and the job card's odometer sheet asks the same.
+ * ===================================================================================================== */
+function r9OdoLoad(o) {
+  const l = asRole('u-sup', o);
+  vm.runInContext(read(V2('odo.js')), l.win, { filename: V2('odo.js') });   // the rule itself, as the app loads it
+  model(l, {});
+  // The fuel form's last reading for b1: 40,400 km a day ago (Fuel.lastReading, which the new card asks).
+  l.win.Fuel = { lastReading: (bus) => (bus && bus.id === 'b1' ? { km: 40400, at: NOW - DAY } : null) };
+  return l;
+}
+async function r9JobsRule(o) {
+  const l = r9OdoLoad(o);
+  const J = l.win.Jobs;
+  assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '40000' }), false, 'a reading below the bus\'s last was let through');
+  assert(l.toasts.some((t) => /Lower than the last reading, 40,400 km/.test(t.text)), 'the refusal does not name the reading to beat: ' + JSON.stringify(l.toasts));
+  assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '240400' }), false, '"Change it" went on to save');
+  const ask = l.confirms[0];
+  assert(ask && /^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(ask.text) && ask.opts.yes === 'Save it',
+         'no question, or not in those words: ' + JSON.stringify(ask));
+  assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '40700' }), true, '300 km after a day was stopped');
+  assert.strictEqual(l.confirms.length, 1, '300 km after a day was asked about');
+  assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '' }), true, 'a card with no reading was stopped');
+  assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '10', odoBroken: true }), true, 'a broken odometer was checked');
+}
+test('R9.8c Jobs, New job card: below the bus\'s last reading, refused; far above, asked once; 300 km after a day, neither', () => r9JobsRule());
+test('R9.8c the new card asks before it writes anything (its reading is checked before the card is put)', () => {
+  const src = stripComments(read(V2('screens', 'jobs.js')));
+  const save = src.slice(src.indexOf('async function saveNew('));
+  assert(save.indexOf('readingOk(vals)') > 0 && save.indexOf('readingOk(vals)') < save.indexOf("root.DB.put('jobcards'"),
+         'saveNew does not ask about the reading before it writes the card');
+});
+test('MUTANT must fail: the new card lets a lower reading through again (round 9, item 8)', async () => {
+  const from = "    if (low) {\n      if (root.V2 && root.V2.toast) root.V2.toast(odoWords('odoLower', low.params), { kind: 'warn' });";
+  const src = read(V2('screens', 'jobs.js'));
+  assert(src.indexOf(from) >= 0, 'the mutant target is gone');
+  let e = null;
+  try { await r9JobsRule({ jobs: src.replace(from, "    if (false) {\n      if (root.V2 && root.V2.toast) root.V2.toast(odoWords('odoLower', low.params), { kind: 'warn' });") }); } catch (x) { e = x; }
+  assert(e, 'a lower reading let through went unnoticed');
+});
+async function r9CardRule(o) {
+  const l = r9OdoLoad(o);
+  const C = l.win.JobCard || l.win.Jobcard;
+  assert(C && typeof C.farAsk === 'function', 'the job card does not expose its question');
+  assert.strictEqual(await C.farAsk(40400, NOW - DAY, 240400), false, '"Change it" went on to save');
+  assert(l.confirms[0] && /^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(l.confirms[0].text), 'no question: ' + JSON.stringify(l.confirms));
+  assert.strictEqual(await C.farAsk(40400, NOW - DAY, 40700), true, '300 km after a day was stopped');
+  assert.strictEqual(await C.farAsk(null, null, 240400), true, 'with no last reading, something was asked');
+  assert.strictEqual(l.confirms.length, 1, 'asked more than once');
+}
+test('R9.8d the job card\'s odometer sheet asks about a reading far above the bus\'s last, before it saves', () => r9CardRule());
+test('R9.8d the odometer sheet asks before it saves (the question comes before saveField)', () => {
+  const src = stripComments(read(V2('screens', 'jobcard.js')));
+  const save = src.slice(src.indexOf('async function saveOdo('));
+  assert(save.indexOf('farAsk(') > 0 && save.indexOf('farAsk(') < save.indexOf("saveField(v._card, 'odometer'"), 'saveOdo saves before it asks');
+});
+test('MUTANT must fail: the odometer sheet\'s question never asked (round 9, item 8)', async () => {
+  const from = '    if (!far) return true;\n    var ov = V();';
+  const src = read(V2('screens', 'jobcard.js'));
+  assert(src.indexOf(from) >= 0, 'the mutant target is gone');
+  let e = null;
+  try { await r9CardRule({ jobcard: src.replace(from, '    return true;\n    var ov = V();') }); } catch (x) { e = x; }
+  assert(e, 'a far reading saved without a question went unnoticed');
+});
+
 (async function () {
   await runAll();
   console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok');

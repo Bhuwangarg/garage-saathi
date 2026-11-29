@@ -214,10 +214,14 @@
   /* The capture control. `label` is the words on it; `name` is the input's form name, so a screen that
    * posts more than one of these can tell them apart. capture="environment" asks for the rear camera and
    * is ignored on a desktop, which then opens a file picker -- the office PC path. */
-  function photoCapture(label, name) {
+  /* opts.facing 'user' asks the phone for its FRONT camera (round 9, item 6: a check-in's face, as the old app's
+   * doAttendance took it); anything else, the rear one, as before. A desk browser ignores `capture` and lets a file
+   * be chosen: that is the browser's. */
+  function photoCapture(label, name, opts) {
     var text = blank(label) ? say('phAdd') : label;
+    var facing = opts && opts.facing === 'user' ? 'user' : 'environment';
     return '<label class="btn photo-add">'
-      + '<input type="file" accept="image/*" capture="environment" class="sr-only"'
+      + '<input type="file" accept="image/*" capture="' + facing + '" class="sr-only"'
       + (blank(name) ? '' : ' name="' + esc(name) + '"') + '>'
       + draw('camera', ADD_MARK_SIZE) + ' ' + esc(text) + '</label>';
   }

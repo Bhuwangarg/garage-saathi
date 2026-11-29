@@ -538,17 +538,22 @@ myCrewId`), and a client rule has been walked around six times in this codebase
 
 ### 2.7 Add a joiner, with duplicate detection
 
-A sheet, and the person is created on the **first** save with the minimum that makes a
-real record — name, driver or conductor, phone — so an interruption leaves a person on
-the roll rather than a draft on one phone (the job-card rule, `v2-ux.md §6`). Documents,
-seat and salary are added to a record that already exists.
+A sheet, and the person is created on the **first** save, so an interruption leaves a
+person on the roll rather than a draft on one phone (the job-card rule, `v2-ux.md §6`).
+Round 9 (item 3): the sheet is the old app's joining form, in its order, and the record
+its shape (`commitNewCrew`): name, driver or conductor, phones, licence and its expiry,
+Aadhaar, joining date, birth, bus, address, blood group, salary (with `money` only), the
+emergency contact and the reference; name and phone are needed, and a driver's licence.
+A bus chosen seats him through the Duty board's writer. Document photos are added later.
 
 **Duplicate detection runs before the save, not after**, and it is a local read — it
 works offline:
 
 - normalised name (case-folded, spaces collapsed) against every `drivers` record **in
   every status**, `active`, `left` and `archived`;
-- `phone` and `altPhone` exact match on the last 10 digits.
+- `phone` and `altPhone` exact match on the last 10 digits;
+- round 9: the Aadhaar (8 digits or more) and the licence (5 characters or more), the old
+  app's other two.
 
 A hit opens, inside the same sheet, a short list of what matched:
 

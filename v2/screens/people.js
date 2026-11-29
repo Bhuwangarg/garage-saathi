@@ -433,7 +433,73 @@
     peEmptyDocs: { en: 'Nobody with a document missing', hi: '' },
     peError: { en: 'Could not read the crew list', hi: '' },
     peCardFailed: { en: 'This part could not be drawn.', hi: '' },
-    peGone: { en: 'That person is not on this device', hi: '' }
+    peGone: { en: 'That person is not on this device', hi: '' },
+
+    /* Round 9, item 3 (round9-change-and-refuse-ui.md section 3): a crew member's record changed again, the old app's
+     * sheets. Its words with its Hindi (i18n-hi.js, the cb* keys named beside each); a sentence the old app said in
+     * English only, or did not say, has a draft (NEW, draft), listed in the round's note. */
+    peEditDetails: { en: 'Edit details', hi: 'जानकारी बदलें' },                       // FROM i18n-hi.js (cbEditDetails)
+    peArchive: { en: 'Archive this record', hi: 'रिकॉर्ड पुराना करें' },               // FROM i18n-hi.js (cbArchiveBtn)
+    peRestore: { en: 'Bring back', hi: 'वापस लाएं' },                                  // FROM i18n-hi.js (cbRestoreBtn)
+    peFullName: { en: 'Full name', hi: 'पूरा नाम' },                                   // FROM i18n-hi.js (cbFullName)
+    pePhoneField: { en: 'Phone', hi: 'फ़ोन' },                                         // FROM i18n-hi.js (cbPhone)
+    peAltPhoneField: { en: 'Alternate phone', hi: 'दूसरा फ़ोन' },                      // FROM i18n-hi.js (cbAltPhone)
+    peJoinDate: { en: 'Joining date', hi: 'भर्ती की तारीख़' },                          // FROM i18n-hi.js (cbJoinDate)
+    peDob: { en: 'Date of birth', hi: 'जन्म तारीख़' },                                 // FROM i18n-hi.js (cbDob)
+    peAddress: { en: 'Address (village / town)', hi: 'पता (गाँव / शहर)' },             // FROM i18n-hi.js (cbAddress)
+    peBlood: { en: 'Blood group', hi: 'ब्लड ग्रुप' },                                  // FROM i18n-hi.js (cbBlood)
+    peSalaryField: { en: 'Monthly salary ₹', hi: 'महीने की तनख्वाह ₹' },               // FROM i18n-hi.js (cbSalary)
+    peEmgName: { en: 'Emergency contact', hi: 'आपात संपर्क' },                         // FROM i18n-hi.js (cbEmgName)
+    peEmgPhone: { en: 'Their phone', hi: 'उनका फ़ोन' },                                // FROM i18n-hi.js (cbEmgPhone)
+    peEmgRel: { en: 'Relation', hi: 'रिश्ता' },                                         // FROM i18n-hi.js (cbEmgRel)
+    peRefName: { en: 'Reference (who vouches)', hi: 'सिफ़ारिश (कौन जानता है)' },        // FROM i18n-hi.js (cbRefName)
+    peRefPhone: { en: 'Reference phone', hi: 'सिफ़ारिश का फ़ोन' },                     // FROM i18n-hi.js (cbRefPhone)
+    peSave: { en: 'Save', hi: 'सेव' },                                                  // FROM i18n-hi.js (save)
+    peNeedNameNotEmpty: { en: 'Name cannot be empty', hi: 'नाम खाली नहीं हो सकता' },   // FROM i18n-hi.js (cbNeedNameNotEmpty)
+    peDupPhoneOn: { en: 'That phone is already on:', hi: 'यह फ़ोन पहले से इन पर है:' }, // FROM i18n-hi.js (cbDupPhoneOn)
+    peSaveAnyway: { en: 'Save anyway?', hi: 'फिर भी सेव करें?' },                       // FROM i18n-hi.js (cbSaveAnyway)
+    peDetailsSaved: { en: 'Details saved', hi: 'जानकारी सेव हुई' },                     // FROM i18n-hi.js (cbSaved)
+    peArchivedToast: { en: '{name} archived — still searchable', hi: '{name} पुराना कर दिया — खोजने पर मिलेगा' },  // FROM i18n-hi.js (cbArchivedToast)
+    peRestoredToast: { en: '{name} is back on the roster', hi: '{name} दोबारा काम पर' },  // FROM i18n-hi.js (cbRestoredToast)
+    peArchiveLogin: { en: 'His login stops until he is brought back.', hi: 'वापस लाए जाने तक उसका लॉगिन बंद रहेगा।' },  // NEW (draft)
+    peArchiveAsk: { en: '{name} still has: {open}. Archiving takes him off every working list — settle this first, or it stays open with nobody watching it. Archive anyway?',
+                    hi: '{name} के नाम अभी यह बाकी है: {open}। पुराना करने पर वह हर काम की सूची से हट जाएगा — पहले इसे निपटाइए, वरना यह खुला रहेगा और कोई नहीं देखेगा। फिर भी पुराना करें?' },  // NEW (draft): the old app's, English only
+    peOpenTrip: { en: 'an open trip — {allowance} allowance, {spent} spent, not closed', hi: 'एक खुली ट्रिप — {allowance} भत्ता, {spent} खर्च, बंद नहीं' },  // NEW (draft)
+    peOpenJobs: { en: { one: '1 job card still assigned', other: '{n} job cards still assigned' },
+                  hi: { one: '1 जॉब कार्ड अभी उसके नाम', other: '{n} जॉब कार्ड अभी उसके नाम' } },  // NEW (draft)
+    peSeatD1: { en: 'Driver 1', hi: 'ड्राइवर 1' },                                      // FROM i18n-hi.js (asDriverN), as Duty's dtSeatDriver1
+    peSeatD2: { en: 'Driver 2', hi: 'ड्राइवर 2' },                                      // FROM i18n-hi.js (asDriverN)
+    peSeatCon: { en: 'Conductor', hi: 'कंडक्टर' },                                      // FROM i18n-hi.js (roleConductor)
+    peRestoreSeatAsk: { en: '{seat} on {bus} is {other}\'s now. Bring {name} back to it? {other} comes off it.',
+                        hi: '{bus} पर {seat} अब {other} की है। {name} को वापस उस पर लाएं? {other} उससे हट जाएगा।' },  // NEW (draft)
+    peJoinSeatAsk: { en: '{seat} on {bus} is {other}\'s now. Put {name} in it? {other} comes off it.',
+                     hi: '{bus} पर {seat} अब {other} की है। {name} को उस पर रखें? {other} उससे हट जाएगा।' },  // NEW (draft)
+    peNumberOf: { en: '{doc} number', hi: '{doc} नंबर' },                               // FROM i18n-hi.js (cbNumberWord)
+    peEnterIt: { en: 'Type it in', hi: 'डालें' },                                       // FROM i18n-hi.js (cbEnterOrScan, without the scan)
+    peExpiryDate: { en: 'Expiry date', hi: 'खत्म होने की तारीख़' },                     // FROM i18n-hi.js (cbExpiryDate)
+    peChange: { en: 'Change', hi: 'बदलें' },                                            // FROM i18n-hi.js (cbChangeWord)
+    peDocNeedPhoto: { en: 'Take a photo of the document', hi: 'कागज़ की फोटो लें' },   // FROM i18n-hi.js (cbDocNeedPhoto)
+    peSaveDoc: { en: 'Save document', hi: 'कागज़ सेव करें' },                          // FROM i18n-hi.js (cbSaveDoc)
+    peDocSaved: { en: 'Document saved', hi: 'कागज़ सेव हुआ' },                          // FROM i18n-hi.js (cbDocSaved)
+    peNewJoining: { en: 'New joining', hi: 'नई भर्ती' },                                // FROM i18n-hi.js (cbNewJoining)
+    peAddToBank: { en: 'Add to the bank', hi: 'रजिस्टर में जोड़ें' },                   // FROM i18n-hi.js (cbAddBtn)
+    peDocsLater: { en: 'Document photos (licence, Aadhaar, police verification) are added afterwards from his Documents screen.',
+                   hi: 'कागज़ों की फोटो (लाइसेंस, आधार, पुलिस वेरिफिकेशन) बाद में उसकी कागज़ात स्क्रीन से जोड़ें।' },  // FROM i18n-hi.js (cbDocsLater)
+    peNeedName: { en: 'Enter his name', hi: 'उसका नाम डालें' },                         // FROM i18n-hi.js (cbNeedName)
+    peNeedPhone10: { en: 'Enter a 10-digit phone number', hi: '10 अंकों का फ़ोन नंबर डालें' },  // FROM i18n-hi.js (cbNeedPhone)
+    peNeedLicence: { en: 'A driver needs a licence number', hi: 'ड्राइवर का लाइसेंस नंबर ज़रूरी है' },  // FROM i18n-hi.js (cbNeedLicence)
+    peNeedAadhaar12: { en: 'Aadhaar must be 12 digits', hi: 'आधार 12 अंकों का होना चाहिए' },  // FROM i18n-hi.js (cbNeedAadhaar12)
+    peLicenceNo: { en: 'Licence no.', hi: 'लाइसेंस नंबर' },                             // FROM i18n-hi.js (cbLicenceNo)
+    peLicenceExp: { en: 'Licence expiry', hi: 'लाइसेंस वैधता' },                       // FROM i18n-hi.js (cbLicenceExp)
+    peAadhaarNo: { en: 'Aadhaar no.', hi: 'आधार नंबर' },                                // FROM i18n-hi.js (cbAadhaarNo)
+    peAssignBus: { en: 'Assign to bus', hi: 'बस दें' },                                 // FROM i18n-hi.js (cbAssignBus)
+    peUnassigned: { en: '— unassigned —', hi: '— कोई बस नहीं —' },                      // FROM i18n-hi.js (cbUnassigned)
+    peTakePhoto: { en: 'Take his photo', hi: 'फोटो लें' },                              // FROM i18n-hi.js (cbTakePhoto)
+    peEmgHint: { en: 'Who do we call if something happens to him on the road?', hi: 'रास्ते में कुछ हो जाए तो किसे फ़ोन करें?' },  // FROM i18n-hi.js (cbEmgHint)
+    peNamePh: { en: 'e.g. Ramesh Kumar', hi: 'जैसे रमेश कुमार' },                       // FROM i18n-hi.js (cbNamePh)
+    pePh10: { en: '10 digits', hi: '10 अंक' },                                          // FROM i18n-hi.js (cbPh10)
+    pePh12: { en: '12 digits', hi: '12 अंक' },                                          // FROM i18n-hi.js (cbPh12)
+    peRelPh: { en: 'e.g. brother, wife', hi: 'जैसे भाई, पत्नी' },                       // FROM i18n-hi.js (cbRelPh)
   };
 
   var registered = false;
@@ -1684,7 +1750,12 @@
     }
     // Absent without manageDrivers, and absent on somebody already left.
     if (!can(m, 'manageDrivers')) return '';
-    return card(say('peRoll'), btn('peLeave', say('peMarkLeft'), 'btn-danger pe-wide', { person: d.id }));
+    /* Round 9, item 3: an archived record is brought back, not marked as left (it offered "Mark as left"); an active
+     * one is edited and archived beside it, as the old app's crew record. */
+    if (d.status === 'archived') return card(say('peRoll'), btn('peRestore', say('peRestore'), 'btn-primary pe-wide', { person: d.id }));
+    return card(say('peRoll'), btn('peEdit', say('peEditDetails'), 'pe-wide', { person: d.id })
+      + btn('peArchive', say('peArchive'), 'pe-wide', { person: d.id })
+      + btn('peLeave', say('peMarkLeft'), 'btn-danger pe-wide', { person: d.id }));
   }
 
   /* Each card inside its own guard: one card failing inside a person does not
@@ -2169,6 +2240,8 @@
     if (!t || typeof t.closest !== 'function') return;
     if (t.closest('.pe-find')) { filterRows(t); return; }
     if (t.type === 'file') { takePhoto(t); return; }
+    // Round 9, item 3: a `change` on the kind select (not a search box), so the press that made it is done.
+    if (ev.type === 'change' && t.id === 'pe-doc-kind') { repaintDocFields(); return; }
   }
 
   function filterRows(input) {
@@ -2441,11 +2514,59 @@
     if (!d || !canDocs(m, d)) return;
     if (m.offline) { toast(say('peNeedsNet'), 'warn'); return; }
     pendingPhoto = '';
+    var kind = (el && el.getAttribute && el.getAttribute('data-kind')) || 'license';
     var cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('peDocAdd'), 'peDoc') : '';
     sheet(say('peDocAdd'),
-      labelled('peDocs', selectOf('pe-doc-kind', DOCS, 'license'))
-      + '<div class="photos">' + cap + '</div>'
-      + btn('peDocSave', say('peLogSave'), 'btn-primary pe-wide', { person: d.id }));
+      '<div data-pe-doc="' + esc(d.id) + '">'
+      + labelled('peDocs', selectOf('pe-doc-kind', DOCS, kind))
+      + '<div class="photos">' + cap + '</div>' + errLine('pe-doc-photo')
+      + '<div data-pe-docfields>' + docFields(m, d, kind) + '</div>'
+      + btn('peDocSave', say('peSaveDoc'), 'btn-primary pe-wide', { person: d.id })
+      + '</div>');
+  }
+
+  /* Round 9, item 3: the number and the expiry, for the kinds that carry them (the old app's DRIVER_DOCS), filled
+   * from what is on the record. A stored Aadhaar opens masked and read-only, with "Show full number" for the logins
+   * that may see it whole (mayReveal) and "Change" (the old app's revealDocNum and editDocNum). */
+  var docNumCur = '';
+  function docFields(m, d, kind) {
+    var cur = ((d && d.docs) || {})[kind] || {}, out = '';
+    var num = cur.number ? String(cur.number) : '';
+    docNumCur = num;
+    if (DOC_NUM[kind]) {
+      var masked = kind === 'aadhaar' && !!num;
+      out += textBox('pe-doc-num', say('peNumberOf', { doc: say(docWord(kind)) }), masked ? maskAadhaar(num) : num,
+                     ' placeholder="' + esc(say('peEnterIt')) + '"' + (masked ? ' readonly' : ''));
+      if (masked) {
+        out += '<div class="pe-docnum">' + (mayReveal(m) ? btn('peDocNumShow', say('peShowNum'), 'btn-quiet', { person: d.id }) : '')
+          + btn('peDocNumChange', say('peChange'), 'btn-quiet', { person: d.id }) + '</div>';
+      }
+    }
+    if (DOC_EXP[kind]) out += dateBox('pe-doc-exp', say('peExpiryDate'), cur.expiry ? utcDay(cur.expiry) : '');
+    return out;
+  }
+  function repaintDocFields() {
+    var m = model(), d0 = doc();
+    var box = d0 && d0.querySelector ? d0.querySelector('[data-pe-doc]') : null;
+    var host = box && box.querySelector ? box.querySelector('[data-pe-docfields]') : null;
+    if (!host) return;
+    var person = byId(live(list(m, 'drivers')), box.getAttribute('data-pe-doc'));
+    host.innerHTML = docFields(m, person, field('pe-doc-kind') || 'license');
+  }
+  function docNumShow() {
+    var m = model(), d0 = doc();
+    if (!mayReveal(m)) return;
+    var inp = d0 && d0.getElementById ? d0.getElementById('pe-doc-num') : null;
+    if (inp) inp.value = docNumCur;
+  }
+  function docNumChange() {
+    var d0 = doc();
+    var inp = d0 && d0.getElementById ? d0.getElementById('pe-doc-num') : null;
+    if (!inp) return;
+    inp.value = '';
+    if (inp.removeAttribute) inp.removeAttribute('readonly');
+    if (typeof inp.focus === 'function') inp.focus();
+    docNumCur = '';
   }
 
   /* A capture's bytes. The upload is attempted and the DATA URL is the fallback
@@ -2480,31 +2601,347 @@
     });
   }
 
+  /* The document is replaced WHOLE, as the old app's saveDriverDoc writes it and as the server's keyed map keeps it:
+   * its photo (a new one, else the one it has), the back if it has one, who and when, the number and the expiry. A new
+   * document needs its photo (the old app's cbDocNeedPhoto); one that has a photo takes its number and expiry alone. */
+  function docEntry(prev, photo, numTyped, expTyped, by) {
+    var entry = { photo: photo, at: stamp(), by: by || null };
+    if (prev && prev.photoBack) entry.photoBack = prev.photoBack;
+    if (numTyped !== null) {
+      var v = trimmed(numTyped);
+      // A masked field nobody touched still reads "XXXX XXXX 1234": saving that would put the mask over the number.
+      entry.number = (/^X{4}/i.test(v) || (!v && docNumCur)) ? docNumCur : v;
+    }
+    if (expTyped) entry.expiry = utcMidnight(expTyped);
+    return entry;
+  }
+
   function saveDoc(el) {
     var m = model();
     var D = db();
     var d = personOf(el);
-    if (!d || !canDocs(m, d) || !D || writing || !pendingPhoto) return;
+    if (!d || !canDocs(m, d) || !D || writing) return;
     var key = field('pe-doc-kind') || 'license';
+    var prev = ((d.docs || {})[key]) || null;
+    var photo = pendingPhoto || (prev && prev.photo) || '';
+    if (!flagField('pe-doc-photo', photo ? '' : say('peDocNeedPhoto'))) return;
+    var d0 = doc();
+    var numEl = DOC_NUM[key] && d0 && d0.getElementById ? d0.getElementById('pe-doc-num') : null;
+    var entry = docEntry(prev, photo, numEl ? String(numEl.value == null ? '' : numEl.value) : null,
+                         DOC_EXP[key] ? field('pe-doc-exp') : '', (user(m) || {}).id);
     working(el, say('peSaving'));
     writing = true;
-    var docs = {}, k;
-    for (k in (d.docs || {})) if (has(d.docs, k)) docs[k] = d.docs[k];
-    var cur = {};
-    for (k in (docs[key] || {})) if (has(docs[key], k)) cur[k] = docs[key][k];
-    cur.photo = pendingPhoto;
-    docs[key] = cur;
-    // The whole record, with one field changed: the store is whole-record
-    // last-write-wins and a partial put is a record with holes in it.
-    var rec = {};
-    for (k in d) if (has(d, k)) rec[k] = d[k];
-    rec.docs = docs;
-    rec.updatedAt = stamp();
-    Promise.resolve(D.put('drivers', rec)).then(function () {
+    fresh(d).then(function (cur) {
+      var docs = {}, k;
+      for (k in (cur.docs || {})) if (has(cur.docs, k)) docs[k] = cur.docs[k];
+      docs[key] = entry;
+      // The whole record, with one field changed: the store is whole-record
+      // last-write-wins and a partial put is a record with holes in it.
+      var rec = copyOf(cur);
+      rec.docs = docs;
+      rec.updatedAt = stamp();
+      return D.put('drivers', rec);
+    }).then(function () {
       writing = false;
       pendingPhoto = '';
       closeSheet();
-      redraw();
+      afresh().then(function () { redraw(); toast(say('peDocSaved'), 'ok'); });
+    }, function () {
+      writing = false;
+      toast(say('peSaveFailed'), 'bad');
+    });
+  }
+
+  /* ---------- round 9, item 3: a crew member's record, changed again (the old app's sheets) ------------------
+   * Edit details (sheetCrewProfile, saveCrewProfile), Archive and Bring back (archiveCrew, restoreCrew), a
+   * document's number and expiry (sheetDriverDoc, saveDriverDoc) and the joining form (sheetAddCrew, saveCrew,
+   * commitNewCrew), for the three logins that write a crew record (manageDrivers). Salary only with `money`. A field
+   * a login is not sent is not drawn for it, and a field not drawn is never written: every write is the record read
+   * again, copied key by key, with only the drawn fields changed. */
+
+  // The old app's nine blood groups (app.js BLOOD), the empty one first.
+  var BLOOD = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+  // Which documents carry a number, and which an expiry: the old app's DRIVER_DOCS.
+  var DOC_NUM = { license: true, aadhaar: true, pan: true };
+  var DOC_EXP = { license: true, police: true, medical: true };
+  var SEAT_WORDS = { d1: 'peSeatD1', d2: 'peSeatD2', con: 'peSeatCon' };
+
+  function titleCase(s) {
+    return String(s == null ? '' : s).toLowerCase().replace(/\b([a-z])/g, function (x, c) { return c.toUpperCase(); });
+  }
+  function digitsOf(s) { return String(s == null ? '' : s).replace(/\D/g, ''); }
+  function phoneKey(s) { var d = digitsOf(s); return d.length >= 10 ? d.slice(-10) : ''; }
+  function idKey(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function licenceNo(d) {
+    return trimmed(d && d.license) || trimmed(((d && d.docs && d.docs.license) || {}).number);
+  }
+  function aadhaarNo(d) { return trimmed(((d && d.docs && d.docs.aadhaar) || {}).number); }
+  function docWord(key) { for (var i = 0; i < DOCS.length; i++) if (DOCS[i].key === key) return DOCS[i].word; return 'peDocs'; }
+
+  /* A date as a record holds it: a stamp, or a day written as text (an imported roster's "1988-04-02"). Read either
+   * way, as the old app reads them (new Date(v)), so a sheet saved untouched loses neither. */
+  function asDate(v) {
+    if (v == null || v === '') return null;
+    var t = new Date(typeof v === 'number' ? v : String(v));
+    return isNaN(t.getTime()) ? null : t;
+  }
+  // A date's LOCAL day as a date box holds it, and back to local midnight, as the old app keeps joining and birth.
+  function dayBox(v) {
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    var t = asDate(v);
+    return t ? t.getFullYear() + '-' + pad2(t.getMonth() + 1) + '-' + pad2(t.getDate()) : '';
+  }
+  function localMidnight(v) { var t = Date.parse(String(v) + 'T00:00:00'); return t === t ? t : null; }
+  // A document's expiry as the old app's document sheet keeps and shows it: the day's UTC midnight.
+  function utcDay(v) { var t = asDate(v); return t ? t.toISOString().slice(0, 10) : ''; }
+  function utcMidnight(v) { var t = Date.parse(String(v)); return t === t ? t : null; }
+
+  function textBox(id, label, value, extra) {
+    return '<label class="field"><span class="num-l">' + esc(label) + '</span>'
+      + '<input class="field" id="' + esc(id) + '" type="text" autocomplete="off" value="' + esc(value == null ? '' : value) + '"'
+      + (extra || '') + ' aria-invalid="false"></label>';
+  }
+  function dateBox(id, label, value) {
+    return '<label class="field"><span class="num-l">' + esc(label) + '</span>'
+      + '<input class="field" id="' + esc(id) + '" type="date" value="' + esc(value || '') + '"></label>';
+  }
+  function bloodBox(id, cur) {
+    var out = '', i;
+    for (i = 0; i < BLOOD.length; i++) {
+      out += '<option value="' + esc(BLOOD[i]) + '"' + (BLOOD[i] === String(cur || '') ? ' selected' : '') + '>' + esc(BLOOD[i]) + '</option>';
+    }
+    return '<label class="field"><span class="num-l">' + esc(say('peBlood')) + '</span><select class="select" id="' + esc(id) + '">'
+      + out + '</select></label>';
+  }
+  // A field that is refused says so in words under it, with aria-invalid (the --bad border), never by colour alone.
+  function errLine(id) { return '<span class="pe-err" data-err="' + esc(id) + '" role="alert" hidden></span>'; }
+  function flagField(id, message) {
+    var d = doc();
+    var inp = d && d.getElementById ? d.getElementById(id) : null;
+    var er = d && d.querySelector ? d.querySelector('[data-err="' + id + '"]') : null;
+    if (inp && inp.setAttribute) {
+      inp.setAttribute('aria-invalid', message ? 'true' : 'false');
+      if (message && typeof inp.focus === 'function') inp.focus();
+    }
+    if (er) {
+      er.textContent = message || '';
+      if (message) er.removeAttribute('hidden'); else er.setAttribute('hidden', '');
+    }
+    return !message;
+  }
+  function copyOf(d) { var rec = {}, k; for (k in d) if (has(d, k)) rec[k] = d[k]; return rec; }
+  // The record as it is now in the database (another device's write may have come in), else the one in hand.
+  function fresh(d) {
+    var D = db();
+    return Promise.resolve(D && typeof D.get === 'function' ? D.get('drivers', String(d.id)) : null)
+      .then(function (cur) { return cur || d; }, function () { return d; });
+  }
+  function dutyApi() { return (root && root.Duty) || null; }
+  function dutyRow(d, busId, reason) {
+    var at = stamp();
+    // No `by`: the server stamps it from the token (04 §4.4), as the Duty board's own rows.
+    return { id: 'dl-' + at.toString(36) + '-' + String(d.id) + '-' + Math.random().toString(36).slice(2, 6),
+             at: at, crewId: String(d.id), crewName: d.name || '', role: crewRoleOf(d),
+             busId: busId == null ? null : String(busId), regNo: '', reason: reason };
+  }
+
+  /* EDIT DETAILS: the old app's fields in its order. Not in it, as there: licence, Aadhaar, bus, role, photo. */
+  function editSheet(el) {
+    var m = model();
+    var d = personOf(el);
+    if (!d || !can(m, 'manageDrivers') || gone(d)) return;
+    sheet(say('peEditDetails') + ' — ' + (d.name || ''),
+      textBox('pe-e-name', say('peFullName'), d.name) + errLine('pe-e-name')
+      + textBox('pe-e-phone', say('pePhoneField'), d.phone, ' inputmode="tel"')
+      + textBox('pe-e-phone2', say('peAltPhoneField'), d.altPhone, ' inputmode="tel"')
+      + dateBox('pe-e-joined', say('peJoinDate'), dayBox(d.joinedAt))
+      + dateBox('pe-e-dob', say('peDob'), dayBox(d.dob))
+      + textBox('pe-e-addr', say('peAddress'), d.address)
+      + bloodBox('pe-e-blood', d.bloodGroup)
+      + (canSalary(m) ? textBox('pe-e-sal', say('peSalaryField'), d.salaryMonthly ? String(d.salaryMonthly) : '', ' inputmode="numeric"') : '')
+      + textBox('pe-e-emg', say('peEmgName'), d.emgName)
+      + textBox('pe-e-emgph', say('peEmgPhone'), d.emgPhone, ' inputmode="tel"')
+      + textBox('pe-e-emgrel', say('peEmgRel'), d.emgRelation)
+      + textBox('pe-e-ref', say('peRefName'), d.refName)
+      + textBox('pe-e-refph', say('peRefPhone'), d.refPhone, ' inputmode="tel"')
+      + btn('peEditSave', say('peSave'), 'btn-primary pe-wide', { person: d.id }));
+  }
+
+  function dupLine(m, x) {
+    return [x.name || x.id, say(crewRoleOf(x) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver'),
+            x.busId ? regOf(m, x.busId) : ''].filter(Boolean).join(' · ');
+  }
+
+  function saveEdit(el) {
+    var m = model();
+    var d = personOf(el);
+    if (!d || !can(m, 'manageDrivers') || gone(d) || !db() || writing) return;
+    var name = titleCase(trimmed(field('pe-e-name'))).replace(/\s+/g, ' ');
+    if (!flagField('pe-e-name', name ? '' : say('peNeedNameNotEmpty'))) return;
+    var phone = trimmed(field('pe-e-phone'));
+    // A phone already on another active record asks once, as the old app (crewDuplicates, active ones only).
+    var others = phoneKey(phone) ? live(list(m, 'drivers')).filter(function (x) {
+      return String(x.id) !== String(d.id) && !gone(x) && (phoneKey(x.phone) === phoneKey(phone));
+    }) : [];
+    var vals = {
+      name: name, phone: phone, altPhone: trimmed(field('pe-e-phone2')), joined: field('pe-e-joined'), dob: field('pe-e-dob'),
+      address: trimmed(field('pe-e-addr')), bloodGroup: field('pe-e-blood'), salary: canSalary(m) ? field('pe-e-sal') : null,
+      emgName: trimmed(field('pe-e-emg')), emgPhone: trimmed(field('pe-e-emgph')), emgRelation: trimmed(field('pe-e-emgrel')),
+      refName: trimmed(field('pe-e-ref')), refPhone: trimmed(field('pe-e-refph'))
+    };
+    if (!others.length) return writeEdit(el, d, vals);
+    confirmDialog(say('peDupPhoneOn') + ' ' + others.map(function (x) { return dupLine(m, x); }).join('; ') + '. ' + say('peSaveAnyway'),
+      { title: say('peEditDetails'), yes: say('peSave') }).then(function (yes) { if (yes) writeEdit(el, d, vals); });
+  }
+
+  // The fields of the sheet onto the record read again; a date left as it was shown keeps the stamp it had.
+  function editPatch(d, vals) {
+    var rec = copyOf(d);
+    rec.name = vals.name;
+    rec.phone = vals.phone;
+    rec.altPhone = vals.altPhone;
+    if (vals.joined && vals.joined !== dayBox(d.joinedAt)) rec.joinedAt = localMidnight(vals.joined);
+    rec.dob = !vals.dob ? null : (vals.dob === dayBox(d.dob) ? d.dob : localMidnight(vals.dob));
+    rec.address = vals.address;
+    rec.bloodGroup = vals.bloodGroup;
+    if (vals.salary !== null && vals.salary !== undefined) rec.salaryMonthly = Number(digitsOf(vals.salary)) || 0;
+    rec.emgName = vals.emgName;
+    rec.emgPhone = vals.emgPhone;
+    rec.emgRelation = vals.emgRelation;
+    rec.refName = vals.refName;
+    rec.refPhone = vals.refPhone;
+    rec.updatedAt = stamp();
+    return rec;
+  }
+
+  function writeEdit(el, d, vals) {
+    var D = db();
+    working(el, say('peSaving'));
+    writing = true;
+    fresh(d).then(function (cur) { return D.put('drivers', editPatch(cur, vals)); }).then(function () {
+      writing = false;
+      closeSheet();
+      afresh().then(function () { redraw(); toast(say('peDetailsSaved'), 'ok'); });
+    }, function () {
+      writing = false;
+      toast(say('peSaveFailed'), 'bad');
+    });
+  }
+
+  /* ARCHIVE: not a departure -- no reason, no rehire flag, and his bus stays on the record, so bringing him back
+   * restores what he drove (the old app's archiveCrew). What is still open in his name is said first (crewOpenWork):
+   * his open trip, and the open job cards his login is on. The server stops an archived person's login
+   * (`_sync_disabled_login`), and the question and the note say so. */
+  function onCardOf(c, uid) {
+    var a = Array.isArray(c.assignees) && c.assignees.length ? c.assignees : (c.assignedTo ? [{ userId: c.assignedTo }] : []), i;
+    for (i = 0; i < a.length; i++) if (a[i] && a[i].userId === uid) return true;
+    return false;
+  }
+  function openWorkOf(d, trips, cards) {
+    var out = [], f = fmtOf(), i;
+    var money = function (v) { return f && typeof f.rupees === 'function' ? f.rupees(v) : String(v); };
+    for (i = 0; i < (trips || []).length; i++) {
+      var t = trips[i];
+      if (!t || t._deleted || String(t.driverId) !== String(d.id) || t.status !== 'active') continue;
+      var spent = 0, e = Array.isArray(t.expenses) ? t.expenses : [], j;
+      for (j = 0; j < e.length; j++) spent += Number(e[j] && e[j].amount) || 0;
+      out.push(say('peOpenTrip', { allowance: money(Number(t.allowance) || 0), spent: money(spent) }));
+      break;
+    }
+    if (d.userId) {
+      var n = 0;
+      for (i = 0; i < (cards || []).length; i++) {
+        var c = cards[i];
+        if (c && !c._deleted && (c.status === 'open' || c.status === 'in-progress') && onCardOf(c, d.userId)) n++;
+      }
+      if (n) out.push(say('peOpenJobs', { n: n }, n));
+    }
+    return out;
+  }
+  function archive(el) {
+    var m = model();
+    var D = db();
+    var d = personOf(el);
+    if (!d || !can(m, 'manageDrivers') || gone(d) || !D || writing) return;
+    var all = function (store) { return Promise.resolve(typeof D.all === 'function' ? D.all(store) : []).then(null, function () { return []; }); };
+    return Promise.all([all('trips'), all('jobcards')]).then(function (r) {
+      var open = openWorkOf(d, r[0], r[1]);
+      if (!open.length) return writeArchive(el, d, m);
+      return confirmDialog(say('peArchiveAsk', { name: d.name || '', open: open.join('; ') }) + ' ' + say('peArchiveLogin'),
+        { title: say('peArchive'), yes: say('peArchive'), danger: true })
+        .then(function (yes) { if (yes) return writeArchive(el, d, m); });
+    });
+  }
+  function writeArchive(el, d0, m) {
+    var D = db();
+    var at = seatOf(m, d0);                       // the seat he held, by the one seat rule
+    working(el, say('peSaving'));
+    writing = true;
+    return fresh(d0).then(function (cur) {
+      var rec = copyOf(cur);
+      rec.status = 'archived';
+      rec.archivedAt = stamp();
+      rec.updatedAt = stamp();
+      return Promise.resolve(D.put('drivers', rec)).then(function () {
+        // His seat is empty from now: one duty row, as the old app's putCrew writes when his duty bus changes.
+        if (at && cur.busId) return D.put('dutylog', dutyRow(cur, null, 'archived'));
+      });
+    }).then(function () {
+      writing = false;
+      afresh().then(function () { redraw(); toast(say('peArchivedToast', { name: d0.name || '' }) + ' ' + say('peArchiveLogin'), 'ok'); });
+    }, function () {
+      writing = false;
+      toast(say('peSaveFailed'), 'bad');
+    });
+  }
+
+  /* BRING BACK: active again, and back in his seat as the old app's _takeSeat, written by the Duty board's own seat
+   * writer (Duty.seat: the record's seat, the duty row, the bus's old-app field), so the board, People and the old app
+   * read one seat. A seat that is someone else's now is asked about first, naming him; Cancel writes nothing. */
+  function seatFor(m, d, busId) {
+    if (!busId) return null;
+    if (crewRoleOf(d) === 'conductor') return 'con';
+    if (d.driverSlot === 1 || d.driverSlot === 2) return d.driverSlot === 2 ? 'd2' : 'd1';
+    var s = seatsOf(m), on = s && typeof s.bus === 'function' ? s.bus(String(busId)) : null;
+    return !on || !on.d1 ? 'd1' : (!on.d2 ? 'd2' : 'd1');
+  }
+  function holderOf(m, busId, key, notId) {
+    var s = seatsOf(m), on = busId && s && typeof s.bus === 'function' ? s.bus(String(busId)) : null;
+    var h = on && key ? on[key] : null;
+    return h && String(h.id) !== String(notId) ? h : null;
+  }
+  function restore(el) {
+    var m = model();
+    var d = personOf(el);
+    if (!d || !can(m, 'manageDrivers') || d.status !== 'archived' || !db() || writing) return;
+    var busId = d.busId ? String(d.busId) : null;
+    var key = seatFor(m, d, busId);
+    var other = holderOf(m, busId, key, d.id);
+    if (!other) return writeRestore(el, d, busId, key, null);
+    return confirmDialog(say('peRestoreSeatAsk', { seat: say(SEAT_WORDS[key]), bus: regOf(m, busId), other: other.name || '', name: d.name || '' }),
+      { title: say('peRestore'), yes: say('peRestore') })
+      .then(function (yes) { if (yes) return writeRestore(el, d, busId, key, other); });
+  }
+  function writeRestore(el, d0, busId, key, other) {
+    var D = db(), Duty = dutyApi();
+    working(el, say('peSaving'));
+    writing = true;
+    var p = Promise.resolve(true);
+    if (other && Duty && typeof Duty.unseat === 'function') {
+      p = Promise.resolve(Duty.unseat(busId, key, other.id)).then(function (ok) { if (ok === false) throw new Error('people: the seat was not emptied'); });
+    }
+    return p.then(function () { return fresh(d0); }).then(function (cur) {
+      var rec = copyOf(cur);
+      rec.status = 'active';
+      rec.archivedAt = null;
+      rec.rejoinedAt = stamp();
+      rec.updatedAt = stamp();
+      return D.put('drivers', rec);
+    }).then(function () {
+      if (busId && key && Duty && typeof Duty.seat === 'function') return Duty.seat(busId, key, d0.id);
+    }).then(function () {
+      writing = false;
+      afresh().then(function () { redraw(); toast(say('peRestoredToast', { name: d0.name || '' }), 'ok'); });
     }, function () {
       writing = false;
       toast(say('peSaveFailed'), 'bad');
@@ -2513,19 +2950,44 @@
 
   /* ---------- add a joiner, with duplicate detection (§2.7) -------------- */
 
+  /* NEW JOINING (round 9, item 3): the old app's form in its order (sheetAddCrew). Name, phone and, for a driver,
+   * the licence are needed, each refused under its own field; an Aadhaar is twelve digits. */
   function joinSheet() {
     var m = model();
     if (!can(m, 'manageDrivers')) return;
     dupSeen = false;
-    sheet(say('peAdd'),
-      '<label class="field"><span class="num-l">' + esc(say('peJoinName')) + '</span>'
-      + '<input class="field" id="pe-name" type="text" autocomplete="off"></label>'
-      + labelled('peJoinRole', selectOf('pe-crew-role',
+    pendingPhoto = '';
+    var buses = live(list(m, 'buses')).slice().sort(function (a, b) {
+      var x = String(a.regNo || a.id), y = String(b.regNo || b.id); return x < y ? -1 : x > y ? 1 : 0;
+    });
+    var opts = '<option value="">' + esc(say('peUnassigned')) + '</option>', i;
+    for (i = 0; i < buses.length; i++) opts += '<option value="' + esc(buses[i].id) + '">' + esc(buses[i].regNo || buses[i].id) + '</option>';
+    var cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('peTakePhoto'), 'peFace') : '';
+    sheet(say('peNewJoining'),
+      labelled('peJoinRole', selectOf('pe-crew-role',
           [{ key: 'driver', word: 'peRoleDriver' }, { key: 'conductor', word: 'peRoleConductor' }], 'driver'))
-      + '<label class="num"><span class="num-l">' + esc(say('peJoinPhone')) + '</span>'
-      + '<input class="field num-in" id="pe-phone" type="text" inputmode="tel" autocomplete="off"></label>'
+      + '<div class="photos">' + cap + '</div>'
+      + textBox('pe-name', say('peFullName') + ' *', '', ' placeholder="' + esc(say('peNamePh')) + '"') + errLine('pe-name')
+      + textBox('pe-phone', say('pePhoneField') + ' *', '', ' inputmode="tel" placeholder="' + esc(say('pePh10')) + '"') + errLine('pe-phone')
+      + textBox('pe-j-phone2', say('peAltPhoneField'), '', ' inputmode="tel"')
+      + textBox('pe-j-lic', say('peLicenceNo'), '') + errLine('pe-j-lic')
+      + dateBox('pe-j-licexp', say('peLicenceExp'), '')
+      + textBox('pe-j-aadhaar', say('peAadhaarNo'), '', ' inputmode="numeric" placeholder="' + esc(say('pePh12')) + '"') + errLine('pe-j-aadhaar')
+      + dateBox('pe-j-joined', say('peJoinDate'), dayBox(stamp()))
+      + dateBox('pe-j-dob', say('peDob'), '')
+      + '<label class="field"><span class="num-l">' + esc(say('peAssignBus')) + '</span><select class="select" id="pe-j-bus">' + opts + '</select></label>'
+      + textBox('pe-j-addr', say('peAddress'), '')
+      + bloodBox('pe-j-blood', '')
+      + (canSalary(m) ? textBox('pe-j-sal', say('peSalaryField'), '', ' inputmode="numeric"') : '')
+      + '<p class="pe-hint">' + esc(say('peEmgHint')) + '</p>'
+      + textBox('pe-j-emg', say('peEmgName'), '', ' placeholder="' + esc(say('peFullName')) + '"')
+      + textBox('pe-j-emgph', say('peEmgPhone'), '', ' inputmode="tel"')
+      + textBox('pe-j-emgrel', say('peEmgRel'), '', ' placeholder="' + esc(say('peRelPh')) + '"')
+      + textBox('pe-j-ref', say('peRefName'), '', ' placeholder="' + esc(say('peFullName')) + '"')
+      + textBox('pe-j-refph', say('peRefPhone'), '', ' inputmode="tel"')
       + '<div class="pe-dup"></div>'
-      + btn('peJoinSave', say('peJoinSave'), 'btn-primary pe-wide'));
+      + btn('peJoinSave', say('peAddToBank'), 'btn-primary pe-wide')
+      + '<p class="pe-hint">' + esc(say('peDocsLater')) + '</p>');
   }
 
   function foldName(s) {
@@ -2541,15 +3003,19 @@
    * — so it works offline. Every status is searched, `active`, `left` and
    * `archived`, because the record the office is about to retype is most often
    * one that left. */
-  function duplicates(m, name, phone) {
+  function duplicates(m, name, phone, aadhaar, licence) {
     var all = live(list(m, 'drivers'));
     var n = foldName(name), p = last10(phone);
+    // Round 9, item 3: the old app's crewDuplicates also matches the Aadhaar (8 digits or more) and the licence (5 or more).
+    var aa = digitsOf(aadhaar), li = idKey(licence);
     var out = [], i;
     for (i = 0; i < all.length; i++) {
       var d = all[i];
       var hitName = n && foldName(d.name) === n;
       var hitPhone = p && (last10(d.phone) === p || last10(d.altPhone) === p);
-      if (hitName || hitPhone) out.push({ d: d, byPhone: !!hitPhone });
+      var hitAadhaar = aa.length >= 8 && digitsOf(aadhaarNo(d)) === aa;
+      var hitLicence = li.length >= 5 && idKey(licenceNo(d)) === li;
+      if (hitName || hitPhone || hitAadhaar || hitLicence) out.push({ d: d, byPhone: !!hitPhone, byAadhaar: hitAadhaar, byLicence: hitLicence });
     }
     return out;
   }
@@ -2582,12 +3048,18 @@
     var m = model();
     var D = db();
     if (!can(m, 'manageDrivers') || !D || writing) return;
-    var name = field('pe-name').replace(/^\s+|\s+$/g, '');
-    var phone = field('pe-phone').replace(/^\s+|\s+$/g, '');
-    if (!name || !phone) { toast(say('peNeedNamePhone'), 'warn'); return; }
+    var role = field('pe-crew-role') === 'conductor' ? 'conductor' : 'driver';
+    var name = titleCase(trimmed(field('pe-name'))).replace(/\s+/g, ' ');
+    var phone = trimmed(field('pe-phone')), lic = trimmed(field('pe-j-lic')), aadhaar = trimmed(field('pe-j-aadhaar'));
+    // Each refusal under its own field, all of them at once (the old app said the first, in a toast).
+    var ok = flagField('pe-name', name ? '' : say('peNeedName'));
+    ok = flagField('pe-phone', phoneKey(phone) ? '' : say('peNeedPhone10')) && ok;
+    ok = flagField('pe-j-lic', role === 'driver' && !lic ? say('peNeedLicence') : '') && ok;
+    ok = flagField('pe-j-aadhaar', aadhaar && digitsOf(aadhaar).length !== 12 ? say('peNeedAadhaar12') : '') && ok;
+    if (!ok) return;
     var force = (el && el.getAttribute && el.getAttribute('data-force')) === 'yes';
     if (!force && !dupSeen) {
-      var hits = duplicates(m, name, phone);
+      var hits = duplicates(m, name, phone, aadhaar, lic);
       if (hits.length) {
         dupSeen = true;
         var d = doc();
@@ -2596,24 +3068,52 @@
         return;
       }
     }
+    var rec = joinerRecord(m, role, name, phone, lic, aadhaar);
+    var busId = field('pe-j-bus') || null;
+    var key = seatFor(m, rec, busId), other = holderOf(m, busId, key, rec.id);
+    if (!other) return writeJoiner(el, rec, busId, key, null);
+    confirmDialog(say('peJoinSeatAsk', { seat: say(SEAT_WORDS[key]), bus: regOf(m, busId), other: other.name || '', name: name }),
+      { title: say('peNewJoining'), yes: say('peAddToBank') }).then(function (yes) { if (yes) writeJoiner(el, rec, busId, key, other); });
+  }
+
+  /* The record in the old app's shape (commitNewCrew): the numbers typed at joining go into the document vault at
+   * once, so the licence's expiry is watched from today and the card's photo can follow. Created with no seat; a bus
+   * chosen seats him through the Duty board's writer once the record exists. */
+  function joinerRecord(m, role, name, phone, lic, aadhaar) {
+    var now = stamp(), by = (user(m) || {}).id || null;
+    var docs = {};
+    if (lic) docs.license = { number: lic, at: now, by: by, expiry: field('pe-j-licexp') ? localMidnight(field('pe-j-licexp')) : null };
+    if (aadhaar) docs.aadhaar = { number: digitsOf(aadhaar), at: now, by: by };
+    var joined = field('pe-j-joined'), dob = field('pe-j-dob');
+    var rec = { id: uid('crew-'), name: name, crewRole: role, phone: phone, altPhone: trimmed(field('pe-j-phone2')),
+                license: lic, busId: null, driverSlot: null, userId: null, status: 'active',
+                joinedAt: joined ? localMidnight(joined) : now, dob: dob ? localMidnight(dob) : null,
+                address: trimmed(field('pe-j-addr')), bloodGroup: field('pe-j-blood'),
+                emgName: trimmed(field('pe-j-emg')), emgPhone: trimmed(field('pe-j-emgph')), emgRelation: trimmed(field('pe-j-emgrel')),
+                refName: trimmed(field('pe-j-ref')), refPhone: trimmed(field('pe-j-refph')),
+                tripsLogged: 0, salaryMonthly: 0, docs: docs, photo: pendingPhoto || '', source: 'v2-people',
+                createdAt: now, updatedAt: now };
+    if (canSalary(m)) rec.salaryMonthly = Number(digitsOf(field('pe-j-sal'))) || 0;
+    if (rec.joinedAt === null) rec.joinedAt = now;
+    return rec;
+  }
+
+  function writeJoiner(el, rec, busId, key, other) {
+    var D = db(), Duty = dutyApi();
     working(el, say('peSaving'));
     writing = true;
-    var now = stamp();
-    /* Created on the FIRST save with the minimum that makes a real record, so
-     * an interruption leaves a person on the roll rather than a draft on one
-     * phone. Documents, seat and salary are added to a record that exists. */
-    var rec = { id: uid('crew-'), name: name, crewRole: field('pe-crew-role') || 'driver',
-                phone: phone, altPhone: '', busId: null, driverSlot: null, userId: null,
-                status: 'active', joinedAt: now, tripsLogged: 0, salaryMonthly: 0,
-                docs: {}, photo: '', source: 'v2-people',
-                createdAt: now, updatedAt: now };
     Promise.resolve(D.put('drivers', rec)).then(function () {
+      if (!busId || !key || !Duty) return true;
+      return Promise.resolve(other && typeof Duty.unseat === 'function' ? Duty.unseat(busId, key, other.id) : true)
+        .then(function () { return typeof Duty.seat === 'function' ? Duty.seat(busId, key, rec.id) : true; });
+    }).then(function () {
       writing = false;
+      pendingPhoto = '';
       closeSheet();
       /* AUDIT D5: the person page opened on the copy from before the save and said "That person is not on this
        * device", with no word of the save, until a reload. The copy is read again first; then their page; then it
        * is said once. */
-      afresh().then(function () { go(rec.id); toast(say('peCrewSaved', { name: name }), 'ok'); });
+      afresh().then(function () { go(rec.id); toast(say('peCrewSaved', { name: rec.name }), 'ok'); });
     }, function () {
       writing = false;
       toast(say('peSaveFailed'), 'bad');
@@ -2880,6 +3380,13 @@
     peMore: moreCrew,
     peShowNum: toggleNum,
     peDocSave: saveDoc,
+    // Round 9, item 3: the record changed again.
+    peEdit: editSheet,
+    peEditSave: saveEdit,
+    peArchive: archive,
+    peRestore: restore,
+    peDocNumShow: docNumShow,
+    peDocNumChange: docNumChange,
     peIncLog: incidentSheet,
     peIncSave: saveIncident,
     peLogNew: noteSheet,
@@ -2913,6 +3420,8 @@
     canLog: canLog,
     canSalary: canSalary,
     duplicates: duplicates,
+    // Round 9, item 3: the pure halves of the writes, so the suite tests the record and not only the markup.
+    editPatch: editPatch, docEntry: docEntry, openWorkOf: openWorkOf, seatFor: seatFor, dayBox: dayBox,
     scoreIndex: scoreIndex,
     /* `People.crewIndex` IS DELIBERATELY ABSENT, and the reason is written out
      * in full beside the score above: the attribution is a seven-store server

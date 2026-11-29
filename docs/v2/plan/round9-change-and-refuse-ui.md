@@ -125,8 +125,8 @@ Who sees which field: the UX note's table. Every word below is the old app's, wi
   placeholder `cbEnterOrScan` without the scan) and "Expiry date" (`cbExpiryDate`). A stored Aadhaar opens masked and
   read-only with "Show full number" (`cbShowFull`, for `mayReveal`: owner and supervisor; the crew manager's is the
   open owner question) and "Change" (`cbChangeWord`). A new document needs its photo, as the old app
-  (`cbDocNeedPhoto`); a document that has one takes its number and expiry without a new one (the order asks for them;
-  the old app demanded a photo again). The expiry is kept as the old app's document sheet keeps it (the day's UTC
+  (`cbDocNeedPhoto`); a document that has one takes its number and expiry without a new one (as the old app's sheet,
+  which opens holding the photo the document has). The expiry is kept as the old app's document sheet keeps it (the day's UTC
   midnight), so its sheet reads back the same day. The write replaces that one document whole, as the server's keyed
   map does.
 - **Joining** ("New joining", `cbNewJoining` नई भर्ती): the old app's form in its order -- driver or conductor, his
@@ -134,8 +134,9 @@ Who sees which field: the UX note's table. Every word below is the old app's, wi
   expiry, Aadhaar no. (12 digits), Joining date (today), Date of birth, Assign to bus, Address, Blood group, Monthly
   salary ₹ (with `canSalary` only), the emergency contact's three and the reference's two; "Add to the bank"
   (`cbAddBtn`); the note `cbDocsLater`. Refusals as the old app (`cbNeedName`, `cbNeedPhone`, `cbNeedLicence`,
-  `cbNeedAadhaar12`), each under its field. Duplicates by phone, Aadhaar or licence over every status (the old app's
-  three; v2's `duplicates` checks name and phone today). A bus chosen seats him through the same writer (a driver in
+  `cbNeedAadhaar12`), each under its field, all at once. Duplicates by phone, Aadhaar (8 digits or more) or licence
+  (5 characters or more) over every status, the old app's three, beside v2's own name match, which stays: a name
+  alone is a question, never a block. A bus chosen seats him through the same writer (a driver in
   the first free driver seat, as `_takeSeat`), and a seat held asks as Bring back does. The record has the old app's
   shape (`commitNewCrew`), `docs.license` and `docs.aadhaar` included. `screens-money-people.md` §2.7 ("created on the
   first save with the minimum") changes to the order, and `test_v2_people.js` 1033-1051's `known` field list grows to
@@ -271,7 +272,8 @@ one), or more than 1,600 km when the last reading has no day.
 
 | Place | The last reading | Lower |
 |---|---|---|
-| Fuel -> fill (and the write's re-check) | `lastReading(bus, fills)` | refused, as today |
+| Fuel -> fill (asked on the sheet; the write's own re-check stays the lower one: a question needs a person) | `lastReading(bus, fills)`, its day from the sheet's `data-last-at` | refused, as today |
+| Fuel -> several at once, Add a piece (fitted now) | the sheet's `data-last` and `data-last-at` | refused, as today |
 | Fuel -> fit / remove a piece | the sheet's `data-last` | refused, as today |
 | The job card's odometer sheet | `lastOdo(c)` | refused, as today |
 | **Jobs -> New job card** | **the fuel form's `lastReading`** (the order: "the same check as the fuel form"); Jobs reads the bus's fills when the sheet opens, not at mount | **refused, new** (as the fuel form) |
@@ -294,7 +296,8 @@ supervisor, store), as the old app's `togglePaid` for `addPurchase`.
 - **A question that names the supplier and the amount**, in v2's question, before anything is written: "Mark the bill
   from {supplier}, {amount}, paid?" (`stPaidAsk`, [HI DRAFT] "{supplier} का {amount} का बिल चुकाया दर्ज करें?"), with
   the amount in rupees as the sheet writes it; a bill with no supplier says "Mark this bill, {amount}, paid?"
-  (`stPaidAskNoSupplier`, [HI DRAFT]). Buttons "Mark paid" (`stMarkPaid`, the glossary's चुकाया दर्ज करें) and
+  (`stPaidAskNoSupplier`, [HI DRAFT]). Buttons "Mark paid" (`stMarkPaid`, pending as it was: the glossary has no word
+  for it, its `stPayment` being "चुकाया या नहीं") and
   "Cancel" (chrome `cancel`). Yes writes as today (`paymentStatus`, `paidAt`, `paidBy`, the three fields the server
   lets the store change); Cancel writes nothing and leaves the sheet open.
 - **A write that fails says so** ("Not saved. Try again.", the screen's own failure words) and puts the button back;
@@ -320,14 +323,18 @@ Where: the UX note (the Gate round's panel for that check, §15; Attention's row
   लिखें), under the box, the button aria-disabled.
 - **The write:** the check read again; `status: 'approved' | 'held'` and `decision: { reason }`, every other field as
   read (the server refuses a decision that changes the check, and stamps who, the role, when and the verdict). A
-  refusal is said in the server's own words in the sheet, which stays open with the reason kept ("Not saved: {why}",
-  `gateDecideRefused`, [HI DRAFT]).
+  refusal is said in the server's own words on the check's panel ("Not saved: {why}", `gateDecideRefused`, [HI
+  DRAFT]), as the job card says its own (its block 2b): the decision is written on the phone first and sent after, as
+  every write is, so the server's answer comes with the next send, after the sheet has closed.
 - **After:** the panel shows the outcome as today (`gateHeldReason`, `gateApprovedReason`); the toast "Saved. {bus} is
   held." / "Saved. {bus} may go." (`gateDecidedHold`, `gateDecidedGo`, [HI DRAFT]); the old app's "Decision sent to
   the driver" is not used (there is no driver in this round's check, §16).
-- **Who decided, said truly.** The board row says "The owner said hold" whoever decided (`gateHeldSub`,
-  `gateApprovedSub`); with supervisors deciding it becomes the old app's "Office says hold" / "Office says go"
-  (`gcHeld` ऑफिस: रुको, `gcApproved` ऑफिस: चलो), and the panel names the person from `decision.by`.
+- **Who decided, said truly.** The board row said "The owner said hold" whoever decided (`gateHeldSub`,
+  `gateApprovedSub`); with supervisors deciding it is the old app's "Office says hold" / "Office says go" now, in the
+  same two ids, pending as the row's other words are, so the row is never half one language (the old app's Hindi,
+  `gcHeld` ऑफिस: रुको and `gcApproved` ऑफिस: चलो, is on the round's list); and the panel names the person from
+  `decision.by` ("Decided by {0}.", `gateDecidedBy`, pending with its line). Attention's "Bus {0} waits for go or
+  hold" (`attGateWaits`) is pending for the same reason.
 - **Attention's row** says what it is: "Bus {0} waits for go or hold" (`attGateWaits`, [HI DRAFT]) in place of "Bus
   {0} held at the gate", which it is not yet. It goes to `gate` with `{ busId, checkId }`, and the Gate round opens
   that check's panel from those params (today `gate.js` reads only `list`). A waiting check from an earlier night,
@@ -369,7 +376,8 @@ Where: the UX note (the Gate round's panel for that check, §15; Attention's row
   app's; `onend` puts the button back.
 - **The documents row and its sheet agree:** both count a document on his record when it has a photo, a number or an
   expiry (the old app's `docHeld`), and both say an expiry the same way. The sheet says, per document, "On your
-  record" (`meDocHeld`) with "Expires in {n} days" / "Expired {date}" beside it, or "Not on your record"; `meNoDocs`
+  record" (`meDocHeld`) with "Expires in {n} days" inside a month (the row's own words, `meDocExpiresIn`), "Expires
+  {date}" beyond it and "Ran out {date}" once it has passed, or "Not on your record"; `meNoDocs`
   only when none is held. The sheet still draws no number (rule 3).
 - **Proves it** (mine; the order gives none): driver u-d1 signs in: Me names his bus and seat; a report he sends is
   listed "Sent to the office", and "Taken up" after the office makes a job from it; with the microphone refused (the

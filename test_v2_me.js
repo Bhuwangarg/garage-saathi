@@ -868,10 +868,19 @@ test('a row holding a field is a div and never a pressable button (the other hal
   assert(!/<button[^>]*class="v2row"[^>]*>[\s\S]*?<input/.test(s.body), 'a field sits inside a pressable row');
 });
 
-test('a tap writes attendance with the fields the server stamps and nothing invented', () => {
+/* Round 9, item 6: a photo is taken first and a check-in with no position is asked about first, so a press takes both
+ * now (r9Photo; the question answered yes), where it once wrote at once with neither. CHANGED ON PURPOSE: the fields
+ * the record carries, the rule of this check, are as they were. */
+function r9Photo(l) {
+  l.win.V2.shrinkPhoto = () => Promise.resolve('data:image/jpeg;base64,QUJD');
+  l.changes.forEach((fn) => fn({ target: { type: 'file', files: [{ name: 'face.jpg' }] } }));
+  return new Promise((res) => setTimeout(res, 0));
+}
+test('a tap writes attendance with the fields the server stamps and nothing invented', async () => {
   const l = load({ role: 'driver', cache: fullCache('driver') });
   l.Me.mount();
   clickAct(l, 'meCheck', { kind: 'in' });
+  await r9Photo(l);
   clickAct(l, 'meCheckSave', { kind: 'in' });
   return new Promise((res) => setTimeout(res, 10)).then(() => {
     const w = l.written.filter((x) => x && x.store === 'attendance')[0];
@@ -1039,10 +1048,14 @@ test('a driver\'s coaching note, asked of the server, draws what went well, what
 
 /* Round 6, item 5 (REPORT.md E9). The old app stores a document's expiry as milliseconds (app.js:11356), and
  * Date.parse of a number gives nothing: a licence entered there read "Expires 1765..." and never ran out. */
+/* CHANGED ON PURPOSE (round 9, item 11): inside a month the sheet says an expiry the way the row does, "Expires in
+ * 10 days", so the row and its sheet agree; the date is said beyond a month and once it has passed. So the date case
+ * is 60 days off now (it was 10), and the 10-day case says its days. The rule held is the same: a stamp stored as
+ * milliseconds is read as a date, never drawn raw. */
 function ruleExpiryMs(src) {
   const now = Date.now();
   const words = (t) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-  [[now + 10 * DAY, 'Expires '], [now - 3 * DAY, 'Ran out ']].forEach(([when, lead]) => {
+  [[now + 10 * DAY, 'Expires in ', '10 days'], [now + 60 * DAY, 'Expires '], [now - 3 * DAY, 'Ran out ']].forEach(([when, lead, days]) => {
     const cache = fullCache('driver');
     cache.drivers[0].docs = { license: { photo: UPLOAD2, expiry: when } };
     const l = load({ role: 'driver', cache: cache, src: src });
@@ -1050,7 +1063,8 @@ function ruleExpiryMs(src) {
     l.win.S.cache = cache;
     clickAct(l, 'meDocs');
     const body = l.sheets[l.sheets.length - 1].body;
-    assert(body.indexOf(lead + words(when)) >= 0, 'a licence stored as milliseconds does not read "' + lead + words(when) + '"');
+    const want = lead + (days || words(when));
+    assert(body.indexOf(want) >= 0, 'a licence stored as milliseconds does not read "' + want + '"');
     assert(!/\b1[0-9]{12}\b/.test(body), 'the expiry was drawn as a raw number of milliseconds');
   });
 }
@@ -1395,6 +1409,214 @@ test('MUTANT must fail: an expiry in milliseconds read with Date.parse again', (
 });
 
 /* ===================================================================================================== */
+/* ---- ROUND 9, item 6 (D10): check-in needs its photo, from the front camera, and asks first with no position ---- */
+async function r9CheckIn(o) {
+  const l = load(Object.assign({ role: 'driver', cache: fullCache('driver') }, o.load || {}));
+  if (o.answer === false) l.win.V2.confirmDialog = function (text, opts) { l.sheets.push({ confirm: text, opts: opts }); return Promise.resolve(false); };
+  if (o.where) l.win.navigator.geolocation = { getCurrentPosition: (ok) => ok({ coords: { latitude: 26.91, longitude: 75.78 } }) };
+  l.Me.mount();
+  clickAct(l, 'meCheck', { kind: 'in' });
+  if (o.photo) await r9Photo(l);
+  clickAct(l, 'meCheckSave', { kind: 'in' });
+  await new Promise((res) => setTimeout(res, 10));
+  return l;
+}
+test('R9.6a the check-in sheet asks the FRONT camera and holds Check in, with its reason, until the photo is taken', async () => {
+  const l = await r9CheckIn({});
+  const s = l.sheets.filter((x) => x.title === 'Check in')[0];
+  assert(s && /capture="user"/.test(s.body), 'the capture does not ask the front camera: ' + (s && s.body));
+  assert(/data-act="meCheckSave"[^>]*aria-disabled="true"/.test(s.body), 'Check in is not held until the photo');
+  assert(/Your photo is needed first/.test(s.body), 'the reason is not under it');
+  assert.deepEqual(l.written.filter((x) => x && x.store === 'attendance'), [], 'a check-in with no photo was written');
+  assert.strictEqual(l.sheets.filter((x) => x.confirm).length, 0, 'asked anything before the photo');
+});
+test('R9.6b no position: asked first; Cancel writes nothing; "Save without it" writes it flagged, with the photo', async () => {
+  const no = await r9CheckIn({ photo: true, answer: false });
+  const ask = no.sheets.filter((x) => x.confirm)[0];
+  assert(ask && /Your location could not be found\. Save this without it\?/.test(ask.confirm) && ask.opts.yes === 'Save without it', 'no question: ' + JSON.stringify(ask));
+  assert.deepEqual(no.written.filter((x) => x && x.store === 'attendance'), [], 'Cancel wrote the check-in');
+  const yes = await r9CheckIn({ photo: true });
+  const w = yes.written.filter((x) => x && x.store === 'attendance')[0];
+  assert(w && w.rec.lat === null && w.rec.flagged === true && /^data:image/.test(w.rec.selfie), 'not written flagged with the photo: ' + JSON.stringify(w && w.rec));
+});
+test('R9.6c with a position the check-in is not asked about, and carries it', async () => {
+  const l = await r9CheckIn({ photo: true, where: true });
+  assert.strictEqual(l.sheets.filter((x) => x.confirm).length, 0, 'asked although the position was found');
+  const w = l.written.filter((x) => x && x.store === 'attendance')[0];
+  assert(w && w.rec.lat === 26.91 && w.rec.lng === 75.78, 'the position: ' + JSON.stringify(w && w.rec));
+});
+test('MUTANT must fail: a check-in with no photo is written again (round 9, item 6)', async () => {
+  const src = ME_JS.replace('    if (!pendingPhoto) return;\n', '');
+  assert(src !== ME_JS, 'the mutant target is gone');
+  let e = null;
+  try {
+    const l = await r9CheckIn({ load: { src: src } });
+    assert.deepEqual(l.written.filter((x) => x && x.store === 'attendance'), [], 'written');
+  } catch (x) { e = x; }
+  assert(e, 'a check-in with no photo went unnoticed');
+});
+test('MUTANT must fail: no position, saved without asking (round 9, item 6)', async () => {
+  const from = "      if (p && p.coords) return p;\n";
+  assert(ME_JS.includes(from), 'the mutant target is gone');
+  const src = ME_JS.replace(from, '      return p;\n');
+  let e = null;
+  try {
+    const l = await r9CheckIn({ photo: true, answer: false, load: { src: src } });
+    assert.deepEqual(l.written.filter((x) => x && x.store === 'attendance'), [], 'written');
+  } catch (x) { e = x; }
+  assert(e, 'a check-in saved with no position and no question went unnoticed');
+});
+
+/* ---- ROUND 9, item 7 (D10): "Change my PIN" asks it twice. The PINs here are throw-away digits made for the run,
+ * never printed. ---- */
+function r9Digits(not) { let p = ''; while (p.length !== 4 || p === not) p = String(Math.floor(1000 + Math.random() * 9000)); return p; }
+async function r9Pin(src, same) {
+  const l = load({ role: 'driver', cache: fullCache('driver'), src: src || undefined });
+  const sent = [];
+  l.win.Sync.setPin = function (id, pin) { sent.push({ id: id, four: /^\d{4}$/.test(pin) }); return Promise.resolve(true); };
+  const a = r9Digits(), b = same ? a : r9Digits(a);
+  const boxes = { 'me-pin': { value: a, setAttribute: function () {} }, 'me-pin2': { value: b, attrs: {}, setAttribute: function (k, v) { this.attrs[k] = v; } } };
+  l.win.document.getElementById = (id) => boxes[id] || null;
+  l.Me.mount();
+  clickAct(l, 'mePin');
+  clickAct(l, 'mePinSave');
+  await new Promise((res) => setTimeout(res, 10));
+  return { l: l, sent: sent, second: boxes['me-pin2'] };
+}
+test('R9.7a "Change my PIN" has two four-digit boxes, New PIN and Confirm PIN, the second with its refusal line', () => {
+  const l = load({ role: 'driver', cache: fullCache('driver') });
+  l.Me.mount();
+  clickAct(l, 'mePin');
+  const s = l.sheets[l.sheets.length - 1];
+  assert(/New PIN/.test(s.body) && /Confirm PIN/.test(s.body), 'the two boxes are not named');
+  assert.strictEqual((s.body.match(/maxlength="4"/g) || []).length, 2, 'not two four-digit boxes');
+  assert(/id="me-pin2"/.test(s.body) && /data-err="me-pin2"/.test(s.body), 'the second box has no refusal line');
+});
+test('R9.7b two PINs that are not the same send nothing and say so under the second; the same PIN twice is sent once', async () => {
+  const bad = await r9Pin(null, false);
+  assert.deepEqual(bad.sent, [], 'a PIN was sent although the two were not the same');
+  assert.strictEqual(bad.second.attrs['aria-invalid'], 'true', 'the second box is not marked');
+  const good = await r9Pin(null, true);
+  assert.deepEqual(good.sent, [{ id: 'u1', four: true }], 'the same PIN twice was not sent once');
+  assert(good.l.toasts.some((t) => t.kind === 'ok'), 'nothing said after the PIN was sent');
+});
+test('MUTANT must fail: two different PINs sent anyway (round 9, item 7)', async () => {
+  const from = "    if (field('me-pin2') !== pin) { pinMismatch(true); return; }   // nothing sent\n";
+  assert(ME_JS.includes(from), 'the mutant target is gone');
+  let e = null;
+  try { const r = await r9Pin(ME_JS.replace(from, ''), false); assert.deepEqual(r.sent, [], 'sent'); } catch (x) { e = x; }
+  assert(e, 'two different PINs sent went unnoticed');
+});
+
+/* ---- ROUND 9, item 11 (D15): the driver's and the conductor's page -------------------------------------------- */
+// The words a reader sees, the markup taken out.
+const spoken = (html) => String(html).replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'")
+  .replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+function r9Driver(o) {
+  o = o || {};
+  const cache = fullCache('driver');
+  cache.buses = [{ id: 'b1', regNo: 'RJ14PB1001' }];
+  Object.assign(cache.drivers[0], o.crew || { busId: 'b1', driverSlot: 2, crewRole: 'driver', status: 'active' });
+  if (o.reports) cache.driverreports = o.reports;
+  const l = load({ role: o.role || 'driver', cache: cache, src: o.src || undefined });
+  vm.runInContext(read(V2('seats.js')), l.win, { filename: V2('seats.js') });   // the one seat rule, as the app loads it
+  return { l: l, html: l.Me.render(Object.assign(mdl(l, {}), { cache: cache })), cache: cache };
+}
+test('R9.11a his page names his bus and his seat, from the one seat rule; with no bus, the old app\'s sentence', () => {
+  const a = r9Driver();
+  assert(/My bus: RJ14PB1001/.test(a.html) && /Driver 2/.test(a.html), 'his bus and seat are not named: ' + spoken(a.html).slice(0, 200));
+  const c = r9Driver({ role: 'conductor', crew: { busId: 'b1', driverSlot: null, crewRole: 'conductor', status: 'active' } });
+  assert(/My bus: RJ14PB1001/.test(c.html) && /Conductor/.test(c.html), 'a conductor\'s seat is not named');
+  const none = r9Driver({ crew: { busId: null, driverSlot: null, status: 'active' } });
+  assert(/No bus assigned yet\. Ask your supervisor\./.test(none.html), 'no bus, and nothing said');
+});
+function r9ReportsRule(src) {
+  const now = Date.now();
+  const reports = [
+    { id: 'r1', by: 'u1', driverId: 'd1', category: 'Brakes', problem: 'Brakes squeal', at: now - 3 * DAY, status: 'open', jobId: null },
+    { id: 'r2', by: 'u1', driverId: 'd1', category: 'AC', problem: 'AC not cooling', at: now - DAY, status: 'addressed', jobId: 'j-9' },
+    { id: 'r3', by: 'u1', driverId: 'd1', category: 'Other', problem: 'Seat torn', at: now - 2 * DAY, status: 'cancelled' },
+    { id: 'r4', by: 'u7', driverId: 'd7', category: 'Engine', problem: 'Somebody else\'s', at: now, status: 'open' }
+  ];
+  const a = r9Driver({ reports: reports, src: src });
+  const words = spoken(a.html);
+  assert(/My reports/.test(words), 'no "My reports"');
+  const at = (t) => words.indexOf(t);
+  assert(at('AC not cooling') >= 0 && at('Seat torn') > at('AC not cooling') && at('Brakes squeal') > at('Seat torn'), 'not newest first: ' + words);
+  assert(/AC not cooling AC · [^ ]+ [^ ]+ [0-9]{4} Taken up: a job is made/.test(words), 'a report with a job does not say it was taken up: ' + words);
+  assert(/Brakes squeal Brakes · [^ ]+ [^ ]+ [0-9]{4} Sent to the office/.test(words), 'an open report does not say it was sent');
+  assert(/Seat torn Other · [^ ]+ [^ ]+ [0-9]{4} Cancelled/.test(words), 'a cancelled report does not say so');
+  assert(!/Somebody else/.test(words), 'somebody else\'s report is on his page');
+}
+test('R9.11b his reports, newest first, each with its area, its day and its state in words', () => r9ReportsRule(null));
+test('MUTANT must fail: a report taken up still says "Sent to the office" (round 9, item 11)', () => {
+  const from = "    if (r.jobId || String(r.status || '') === 'addressed') return say('meRepTaken');\n";
+  assert(ME_JS.includes(from), 'the mutant target is gone');
+  let e = null;
+  try { r9ReportsRule(ME_JS.replace(from, '')); } catch (x) { e = x; }
+  assert(e, 'a report taken up said "Sent" and nothing noticed');
+});
+function r9Speak(src, error) {
+  const a = r9Driver({ src: src });
+  const l = a.l;
+  const made = [];
+  l.win.SpeechRecognition = function () { const r = this; made.push(r); r.start = function () { r.started = true; }; r.stop = function () { r.stopped = true; if (r.onend) r.onend(); }; };
+  const note = { textContent: '', attrs: { hidden: '' }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+  const button = { textContent: 'Speak' };
+  const box = { value: '' };
+  l.win.document.querySelector = (sel) => (sel === '[data-me-speak]' ? note : (sel === '[data-act="meSpeak"]' ? button : null));
+  l.win.document.getElementById = (id) => (id === 'me-what' ? box : null);
+  l.Me.mount();
+  clickAct(l, 'meSpeak');
+  assert.strictEqual(made.length, 1, 'no recogniser started');
+  assert.strictEqual(button.textContent, 'Listening. Press to stop.', 'the button does not say it listens');
+  // The recogniser says what went wrong through its own handler; a page that set none hears nothing.
+  if (error && typeof made[0].onerror === 'function') made[0].onerror({ error: error });
+  return { l: l, made: made, note: note, button: button };
+}
+function r9SpeakRule(src) {
+  const denied = r9Speak(src, 'not-allowed');
+  assert.strictEqual(denied.note.textContent, 'The phone did not allow the microphone. Allow it in the phone\'s settings, or type it.', 'a refused microphone said nothing');
+  assert(!('hidden' in denied.note.attrs), 'the words are hidden');
+  assert.strictEqual(r9Speak(src, 'no-speech').note.textContent, 'Nothing was heard. Press Speak and talk.');
+  assert.strictEqual(r9Speak(src, 'network').note.textContent, 'Speaking did not work. Type it instead.');
+  const twice = r9Speak(src, null);
+  clickAct(twice.l, 'meSpeak');
+  assert(twice.made[0].stopped && twice.made.length === 1, 'a second press did not stop it');
+  assert.strictEqual(twice.button.textContent, 'Speak', 'the button did not come back');
+}
+test('R9.11c Speak says in words, under the box, when the microphone is refused or nothing is heard; a second press stops it', () => r9SpeakRule(null));
+test('MUTANT must fail: Speak silent when the microphone is refused (round 9, item 11)', () => {
+  const from = '    rec.onerror = function (e) {';
+  assert(ME_JS.includes(from), 'the mutant target is gone');
+  let e = null;
+  try { r9SpeakRule(ME_JS.replace(from, '    rec.onerrorX = function (e) {')); } catch (x) { e = x; }
+  assert(e, 'a silent Speak went unnoticed');
+});
+function r9DocsRule(src) {
+  const now = Date.now();
+  const a = r9Driver({ src: src });
+  a.cache.drivers[0].docs = { license: { number: 'RJ14-2011-0012', expiry: now + 10 * DAY } };   // no photo
+  const l = load({ role: 'driver', cache: a.cache, src: src || undefined });
+  l.Me.mount();
+  l.win.S.cache = a.cache;
+  const row = spoken(l.Me.render(Object.assign(mdl(l, {}), { cache: a.cache })));
+  assert(/Driving licence expires in 10 days/.test(row), 'the row does not say the licence expires: ' + row.slice(0, 300));
+  clickAct(l, 'meDocs');
+  const sheet = spoken(l.sheets[l.sheets.length - 1].body);
+  assert(!/No documents on your record/.test(sheet), 'the sheet says no documents while the row says one expires');
+  assert(/Driving licence On your record · Expires in 10 days/.test(sheet), 'the sheet does not say it as the row does: ' + sheet);
+  assert(!/RJ14-2011-0012/.test(sheet), 'the sheet drew the number');
+}
+test('R9.11d the documents row and its sheet agree: a licence with a number and an expiry and no photo is on his record in both', () => r9DocsRule(null));
+test('MUTANT must fail: the sheet counts photos only again (round 9, item 11)', () => {
+  const from = '      if (d.has) held++;';
+  assert(ME_JS.includes(from), 'the mutant target is gone');
+  let e = null;
+  try { r9DocsRule(ME_JS.replace(from, '      if (d.url) held++;')); } catch (x) { e = x; }
+  assert(e, 'a sheet that counts photos only went unnoticed');
+});
+
 Promise.all(later.map((t) => t.p.then(function () { note(t.name, null); },
                                       function (e) { note(t.name, e); })))
   .then(function () {

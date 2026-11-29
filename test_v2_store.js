@@ -1736,6 +1736,52 @@ test('R8 item 3: the issue sheet offers "Reused / second-hand" for every part, a
 mustRedStore('R8 MUTANT must fail: the worth box is drawn before the tick',
   "+ '<div class=\"st-worth\" data-st-worth' + (reused ? '' : ' hidden') + '>'", "+ '<div class=\"st-worth\" data-st-worth>'", ruleST82);
 
+/* ---- ROUND 9, item 9 (D10): "Mark paid" asks first, naming the supplier and the amount ------------------------ */
+async function r9PaidRule(l, opts) {
+  opts = opts || {};
+  if (opts.no) l.win.V2.confirmDialog = function (text, o) { l.confirms.push({ text: text, opts: o }); return Promise.resolve(false); };
+  const before = l.db.puts.length;
+  await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-1' } }), preventDefault: function () {} });
+  await new Promise((r) => setTimeout(r, 0));
+  const ask = l.confirms[l.confirms.length - 1];
+  assert(ask && ask.text === 'Mark the bill from MIDAS TYRE, ₹28,400, paid?' && ask.opts.yes === 'Mark paid',
+         'the question does not name the supplier and the amount: ' + JSON.stringify(ask));
+  assert.strictEqual(l.db.puts.length - before, opts.no ? 0 : 1, opts.no ? 'Cancel wrote the payment' : 'Mark paid did not write it');
+}
+test('R9.9a "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; yes writes it', async () => {
+  await r9PaidRule(asRole('u-store'), { no: true });
+  await r9PaidRule(asRole('u-store'));
+});
+test('R9.9b a bill with no supplier is asked about by its amount alone', async () => {
+  const l = asRole('u-store', { cache: { purchases: [{ id: 'pur-9', supplier: '', billNo: 'X1', amount: 1500, paymentStatus: 'pending', at: Date.now() }] } });
+  await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-9' } }), preventDefault: function () {} });
+  await new Promise((r) => setTimeout(r, 0));
+  const ask = l.confirms[l.confirms.length - 1];
+  assert(ask && ask.text === 'Mark this bill, ₹1,500, paid?', 'the question: ' + JSON.stringify(ask));
+});
+test('R9.9c a "Mark paid" that is not saved says so', async () => {
+  const l = asRole('u-store');
+  l.win.DB.put = function () { return Promise.reject(new Error('the disk said no')); };
+  await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-1' } }), preventDefault: function () {} });
+  await new Promise((r) => setTimeout(r, 0));
+  assert(l.toasts.some((t) => t.text === 'Not saved. Try again.' && t.kind === 'bad'), 'a failed save said nothing: ' + JSON.stringify(l.toasts));
+});
+test('MUTANT must fail: "Mark paid" writes without asking (round 9, item 9)', async () => {
+  const src = read(V2('screens', 'store.js'));
+  const from = '    if (!yes) return;\n    var now = Date.now(), next = {}, k;';
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in store.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'v2store-'));
+  const f = path.join(dir, 'store.js');
+  fs.writeFileSync(f, src.replace(from, '    var now = Date.now(), next = {}, k;'));
+  let red = false;
+  try {
+    const l = load({ me: USERS.filter((u) => u.id === 'u-store')[0], screen: f });
+    l.me = USERS.filter((u) => u.id === 'u-store')[0]; l.win.S.user = l.me; l.win.S.cache = cacheOf();
+    try { await r9PaidRule(l, { no: true }); } catch (e) { red = true; }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert(red, 'a payment written although the question was answered no went unnoticed');
+});
+
 /* ===================================================================================================== */
 
 runAll().then(() => {

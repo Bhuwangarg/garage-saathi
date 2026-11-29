@@ -974,9 +974,50 @@
     }
   }
 
+  /* ROUND 9, item 8: the new card's reading is checked as the fuel form checks a fill's -- refused below the bus's last
+   * reading, asked about once far above it -- against the fuel form's own last reading (Fuel.lastReading over the
+   * bus's fills), read when the sheet opens. */
+  var newFills = null;
+  function lastFor(busId) {
+    var F = root.Fuel, cache = (root.S && root.S.cache) || {};
+    var bus = (cache.buses || []).filter(function (b) { return b && String(b.id) === String(busId); })[0];
+    if (!bus || !F || typeof F.lastReading !== 'function') return null;
+    return F.lastReading(bus, newFills || cache.fuel || []);
+  }
+  function odoWords(id, params) {
+    var O = root.Odo, t = typeof root.w === 'function' ? root.w(id) : (O && O.COPY && O.COPY[id] ? O.COPY[id].en : '');
+    return String(t).replace(/\{(\w+)\}/g, function (_, k) { return params && params[k] != null ? params[k] : ''; });
+  }
+  function focusOdo() {
+    var d = root.document, f = d && d.querySelector ? d.querySelector('[data-sheet="newjob"] [data-field="odometer"]') : null;
+    if (f && typeof f.focus === 'function') f.focus();
+  }
+  // -> true to go on: no reading, a broken odometer, or a reading the person stands by.
+  async function readingOk(vals) {
+    if (!vals || vals.odoBroken === true || vals.odometer === '' || vals.odometer == null) return true;
+    var n = Number(vals.odometer), O = root.Odo, last = lastFor(vals.busId);
+    if (!isFinite(n) || !last || !O) return true;
+    var low = typeof O.check === 'function' ? O.check(last.km, n, Date.now()) : null;
+    if (low) {
+      if (root.V2 && root.V2.toast) root.V2.toast(odoWords('odoLower', low.params), { kind: 'warn' });
+      focusOdo();
+      return false;
+    }
+    var far = typeof O.far === 'function' ? O.far(last.km, last.at, n, Date.now()) : null;
+    if (!far) return true;
+    var yes = root.V2 && typeof root.V2.confirmDialog === 'function'
+      ? await root.V2.confirmDialog(O.farText(far), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo') }) : false;
+    if (!yes) focusOdo();
+    return !!yes;
+  }
+
   function openNew() {
     var v = root.V2, s = root.S;
     if (!v || typeof v.openSheet !== 'function') return;
+    newFills = null;
+    if (root.DB && typeof root.DB.all === 'function') {
+      Promise.resolve(root.DB.all('fuel')).then(function (rows) { newFills = rows || []; }, function () { newFills = null; });
+    }
     var cache = (s && s.cache) || {};
     var role = root.S && root.S.user ? root.S.user.role : null;
     v.openSheet(say('jbSheetTitle'), newSheet(cache.buses || [], cache.users || [], can(role, 'writeBusOdometer')));
@@ -1042,6 +1083,7 @@
       if (f && typeof f.focus === 'function') f.focus();
       return;
     }
+    if (!(await readingOk(vals))) return;
     var rec = create(vals, (root.S && root.S.user) || null);
     if (!rec || !root.DB) return;
     el.setAttribute('aria-disabled', 'true');
@@ -1068,7 +1110,7 @@
   register();
 
   var api = { render: render, model: model, mount: mount, unmount: unmount, filter: filter, setQuery: setQuery,
-              newSheet: newSheet, create: create, idleWords: idleWords,
+              newSheet: newSheet, create: create, idleWords: idleWords, readingOk: readingOk,
               // Round 8, item 4: the mechanics' figures and the turnaround they average.
               workload: workload, turnaround: turnaround,
               // Round 6 (item 11): the rows each count on Today opens, for Today to count with.

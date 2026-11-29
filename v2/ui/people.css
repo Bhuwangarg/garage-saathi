@@ -268,3 +268,17 @@
   justify-self: start;
   gap: var(--s2);
 }
+
+/* Round 9, item 3: a field the sheet refuses says why under it, in words (the --bad border comes from
+ * aria-invalid); the line is absent until then. "Show full number" and "Change" sit together under a masked number. */
+[data-v2] .pe-err {
+  display: block;
+  color: var(--bad);
+  font-size: var(--t6);
+}
+[data-v2] .pe-err[hidden] { display: none; }
+[data-v2] .pe-docnum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
