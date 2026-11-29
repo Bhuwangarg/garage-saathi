@@ -343,7 +343,9 @@ srv.serve_forever()
       else if (m.method === 'Page.javascriptDialogOpening') b.send('Page.handleJavaScriptDialog', { accept: false }, sessionId).catch(() => {});
       // t.dropUploads: an upload is reset on the way, as a weak signal does; every other request is let through.
       else if (m.method === 'Fetch.requestPaused') {
-        const drop = t.dropping && /\/upload(\?|$)/.test(String(m.params.request && m.params.request.url || ''));
+        const url = String(m.params.request && m.params.request.url || '');
+        // ...and t.signal(false): the server's sync answers refused, as when the signal goes (round 6b, point 7).
+        const drop = (t.dropping && /\/upload(\?|$)/.test(url)) || (t.cut && /\/(pull|push)(\?|$)/.test(url));
         b.send(drop ? 'Fetch.failRequest' : 'Fetch.continueRequest', drop ? { requestId: m.params.requestId, errorReason: 'ConnectionReset' } : { requestId: m.params.requestId }, sessionId).catch(() => {});
         if (drop) t.dropped = (t.dropped || 0) + 1;
       }
@@ -390,6 +392,8 @@ srv.serve_forever()
         + '   focus: ae && ae !== document.body ? ae.tagName.toLowerCase() + (ae.className ? "." + String(ae.className).split(" ")[0] : "") + (ae.getAttribute && ae.getAttribute("type") ? "[type=" + ae.getAttribute("type") + "]" : "")'
         + '     + (ae.value === undefined ? "" : ae.type === "search" ? " holding " + JSON.stringify(String(ae.value)) : " holding " + String(ae.value).length + " characters") : "body",'
         + '   visible: document.visibilityState, hasFocus: document.hasFocus(),'
+        + '   sync: (function () { try { var i = window.Sync && Sync.info ? Sync.info() : null; return i ? String(i.status) + (i.authed ? "" : ", no session") : null; } catch (e) { return null; } })(),'
+        + '   sheet: (function () { var d = document.querySelector("dialog.ov-sheet[open], dialog.ov-confirm[open]"); return d ? String(d.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200) : null; })(),'
         + '   longTasks: (dw.long || []).filter(function (x) { return x[0] + x[1] >= ' + since + '; }).map(function (x) { return [x[0] - ' + since + ', x[1]]; }),'
         + '   draws: (dw.draws || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }),'
         + '   moves: (dw.moves || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }) }); })()';
@@ -554,6 +558,14 @@ srv.serve_forever()
     t.dropUploads = async (on) => {
       t.dropping = !!on;
       if (on) await t.send('Fetch.enable', { patterns: [{ urlPattern: '*/upload*', requestStage: 'Request' }] });
+      else await t.send('Fetch.disable').catch(() => {});
+    };
+    /* The signal, for this device only: t.signal(false) refuses the server's sync answers (/pull, /push), so the device
+     * finds itself offline at its next sync as it would with no signal; t.signal(true) lets them through again
+     * (round 6b, the audit's list of 29 Nov, point 7). Uploads and the page's own files are not touched. */
+    t.signal = async (on) => {
+      t.cut = !on;
+      if (!on) await t.send('Fetch.enable', { patterns: [{ urlPattern: '*/pull*', requestStage: 'Request' }, { urlPattern: '*/push*', requestStage: 'Request' }] });
       else await t.send('Fetch.disable').catch(() => {});
     };
     /* The page at a phone's width for a while (and back with no argument): what a person at 390 x 844 sees. */

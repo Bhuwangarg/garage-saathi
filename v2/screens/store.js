@@ -1242,6 +1242,7 @@
   function render(m) {
     var v = model(m);
     lastView = v;
+    if (receive) later(followSignal);
     return '<div class="st" data-screen="store">' + header(v) + tabStrip(v) + countHead(v)
       + '<div class="st-view"' + (v.density === 'desk' ? ' data-density="desk"' : '') + '>'
       + body(v) + '</div></div>';
@@ -1525,20 +1526,19 @@
     var grid = typeof root.photoGrid === 'function'
       ? root.photoGrid(tiles, { capture: true, max: 1, label: say('stTakePhoto'), name: 'bill' })
       : '';
-    var head = offline ? '<p class="st-warn">' + draw('offline', 14) + ' '
-      + esc(say('stReceiveOffline')) + '</p>' : '';
+    // The offline line and "Read the bill" live in two boxes of their own, so that followSignal() can draw them again
+    // when the signal goes or comes back, and nothing else (round 6b, the audit's list of 29 Nov, point 7).
+    var head = '<div data-receive-signal>' + signalHtml(offline) + '</div>';
     var read = '';
-    var mayRead = !offline && arr(r.photos).length && canRead();
     if (r.reading) {
       read = '<p class="st-sub">' + esc(say('stReading')) + '</p>'
         + (typeof root.skeleton === 'function' ? root.skeleton(4) : '');
     } else if (!r.draft) {
       read = '<p class="st-sub">' + esc(say('stNotSavedYet')) + '</p>'
-        + (mayRead ? '<button type="button" class="btn" data-act="stReadBill">' + esc(say('stReadBill')) + '</button>' : '')
+        + '<span data-receive-read>' + readHtml(m) + '</span>'
         + '<button type="button" class="btn" data-act="stHandBill">' + esc(say('stHandBill')) + '</button>';
     } else {
-      read = (mayRead && !r.draft.model
-        ? '<button type="button" class="btn" data-act="stReadBill">' + esc(say('stReadBill')) + '</button>' : '')
+      read = '<span data-receive-read>' + readHtml(m) + '</span>'
         + draftHtml(r.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), rowsOf(m, 'purchases'));
     }
     return '<div class="st-sheet" data-sheet="receive">' + head + '<div data-receive-photo>' + grid + '</div>' + read
@@ -1546,6 +1546,41 @@
       + (r.draft && !r.working ? '' : ' aria-disabled="true"') + '>'
       + esc(r.working ? say('stSaving') : say('stSave')) + '</button></div>';
   }
+
+  function signalHtml(offline) {
+    return offline ? '<p class="st-warn">' + draw('offline', 14) + ' ' + esc(say('stReceiveOffline')) + '</p>' : '';
+  }
+
+  // "Read the bill": with a photo, with the signal, before a reading has filled the sheet.
+  function readHtml(m) {
+    var r = receive || { photos: [], draft: null };
+    var may = !(m && m.offline) && arr(r.photos).length && canRead() && !(r.draft && r.draft.model);
+    return may ? '<button type="button" class="btn" data-act="stReadBill">' + esc(say('stReadBill')) + '</button>' : '';
+  }
+
+  /* THE RECEIVE SHEET FOLLOWS THE SIGNAL (round 6b, the audit's list of 29 Nov, point 7). "Read the bill" needs the
+   * signal and is drawn only with it, but the sheet was drawn when its photo came and not again: a photo taken while
+   * the device counted itself offline for a moment -- a sync that got no answer, a push or a pull past its time limit
+   * or a dropped connection (under the suite's load: inferred, not measured) -- left the sheet with no "Read the bill"
+   * for good, though the signal was back seconds later
+   * (the audit's pre-push run on d0b090b at 15:36: the photo's tile drawn, the button never). The frame draws this
+   * screen again when the signal goes or comes back (boot.js statusChanged, Shell.status); after it does, an open
+   * receive sheet's offline line and "Read the bill" are drawn again from what is true now, in their own boxes, and
+   * nothing else on the sheet is touched: a box being typed in keeps its words and its cursor. */
+  function followSignal() {
+    if (!receive || receive.reading || receive.working) return;
+    var d = doc();
+    var sheet = d && d.querySelector ? d.querySelector('dialog.ov-sheet[open] [data-sheet="receive"]') : null;
+    if (!sheet) return;
+    var m = state(), offline = !!(m && m.offline), read = readHtml(m);
+    var sig = sheet.querySelector('[data-receive-signal]'), rd = sheet.querySelector('[data-receive-read]');
+    // Drawn again only when what it says has changed: a button replaced under a press loses the press.
+    if (sig && !!sig.querySelector('.st-warn') !== offline) sig.innerHTML = signalHtml(offline);
+    if (rd && !!rd.querySelector('[data-act="stReadBill"]') !== (read !== '')) rd.innerHTML = read;
+  }
+
+  // After the frame has put this render's markup in: a microtask, before the next paint.
+  function later(fn) { if (typeof Promise === 'function') Promise.resolve().then(fn, function () {}); }
 
   function vendorOf(vendors, name) {
     var want = String(name || '').replace(/^\s+|\s+$/g, '').toLowerCase(), i;
