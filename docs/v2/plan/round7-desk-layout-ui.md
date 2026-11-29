@@ -111,6 +111,24 @@ person sees and four smaller ones. Each is now held by a rule of the layout swee
 | People's four views at 1024 | three lines, in the column between the box and "Add a person" | a line of their own under the box and the button. |
 | Money on a phone | the first card on the tab strip's rule | room under the strip. |
 
+## 9. Seen by the audit on the return (29 Nov), and put right
+
+The audit's own look at the return (`evidence/round7-check/SEEN-ON-THE-RETURN.md`), on the records the old app itself
+wrote, found two of section 8's faults put right only in part, and four more things. Each is now held by a rule of the
+layout sweep that is red on `35ba9ac`.
+
+| What | Was | Now |
+|---|---|---|
+| A row's words beside its button or badge, on a phone | a bus's "What this bus needs" and "Driver reports" are ranked rows, and kept their old columns: "Radiator overheating on highway after 200 km" had 75 px beside "Make a job" ("overheati / ng"); where the words kept their longest word they could still take four lines ("This bus is / not / matched to / a tracker" beside "Link GPS") | beside a button or a badge the words keep one line each; when they would take more, the button or badge goes under them, at the right, and they have the row's width. A ranked row is in the rule. The audit asked for at most two lines beside; one is what CSS can hold without measuring, and it is stricter: a title that would take two lines beside its button now has the button under it |
+| A page's search that leaves one or two rows, on a phone | the page grew shorter than the screen and fell back with the box: the first result at 443 px on Jobs, 454 on People, 368 on the Duty board, 335 on Buses, of 740 | while the search holds letters the screen keeps the height that holds the box at the top; emptied, or left for another screen, it is its own height again |
+| A page's search box | drawn three ways: the input in Buses', Jobs', the Duty board's and Fuel's boxes kept the browser's own ring inside the box's orange one; People's letters started at the right, 293 px into 328 | one ring, the box's; the letters from the left |
+| Store's catalogue on a phone | a part's quantity and its badge side by side: beside "Not counted yet" its name had two lines of the five it needed (42 px high of 105), "Coolant (LH) —…" | the badge under the quantity, so the name has the width the wider of the two leaves; and the badge, which is what gives first in a catalogue row (`screens-assets.md` §2.5), 4 px at its sides, not 8, and 8 px from the name, not 12: the audit's part reads "Coolant (LH) — / Volvo 9600…" (113 px; with the badge under the quantity alone, 101 px, "Coolant (LH) / — Volvo 96…"). The badge keeps its edge, its mark and its word, and the row its mark |
+| People's list beside an open person, at a desk | a row's second line cut: "licence expires in 10 days · Score 67 · 3 incidents · D…" | it wraps |
+| A row's words and its button, on a phone | touching: "Kesar Jangid9882168672" | --s3 between them |
+
+Seen, not changed: Jobs' four tabs take three lines at 360, and the first card starts at 443 px. Every tab is shown,
+which is the rule; a shorter shape is shorter words, which are round 10's.
+
 ## Not in this round
 
 The words "this phone" on a PC are round 10's (words). Who sees Money, People and Reviews is the owner's decision
