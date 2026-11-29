@@ -795,14 +795,21 @@ srv.serve_forever()
   async function sees(t, s, ms, what) { await t.waitFor('(document.getElementById("app") || document.body).innerText.indexOf(' + JSON.stringify(s) + ') >= 0', ms || 10000, what || JSON.stringify(s) + ' on the screen'); }
   const SHEET = 'document.querySelector("dialog.ov-sheet[open]")';
   const inSheet = (sel) => 'document.querySelector("dialog.ov-sheet[open] ' + sel.replace(/"/g, '\\"') + '")';
+  /* A note that never came says what the page showed and did while it was waited for (round 7's branch, 29 Nov): the
+   * page's report, as a wait's is (t.state: the open sheet's words, Sync, the page's long tasks, its redraws, and
+   * whether it is the same load of the page). Once in round 7's suite (2e6273c, 17:43) the close of
+   * test_v2_phone_photos_browser.js's check 2 was never said within 8 s and the notes were [], and nothing said why:
+   * a press that missed, a page that was busy, a page loaded again, or a close that did not happen. Its limit is as
+   * it was. */
   async function noteSaid(t, re, before, what) {
-    const end = Date.now() + 8000;
+    const t0 = Date.now(), end = t0 + 8000;
+    const load0 = await t.eval('window.__dw ? window.__dw.load : null').catch(() => null);
     let all;
     for (;;) {
       all = (await t.notes()).slice(before);
       const hits = all.filter((x) => re.test(x));
       if (hits.length) { await sleep(600); const again = (await t.notes()).slice(before).filter((x) => re.test(x)); assert(again.length === 1, '[' + t.tag + '] ' + what + ' was said ' + again.length + ' times: ' + JSON.stringify(again)); return; }
-      if (Date.now() > end) fail('[' + t.tag + '] ' + what + ' was never said; the notes were ' + JSON.stringify(all));
+      if (Date.now() > end) fail('[' + t.tag + '] ' + what + ' was never said; the notes were ' + JSON.stringify(all) + await t.state(t0, load0));
       await sleep(150);
     }
   }
