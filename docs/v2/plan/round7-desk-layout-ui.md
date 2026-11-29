@@ -92,6 +92,24 @@ at 1366. It moves above the list, under the filter strip, at every width. What i
 "6701288" under a total written "₹75,32,723". Each of the six lines is written the way the total is (`fmt.js`'s
 rupee figure: the sign and the Indian grouping).
 
+## 8. Seen by the audit before the report (29 Nov), and put right
+
+The audit's own look at the round's work (`evidence/round7-check/SEEN-BEFORE-THE-REPORT.md`) found four faults a
+person sees and four smaller ones. Each is now held by a rule of the layout sweep that was red on `4b111b1`.
+
+| What | Was | Now |
+|---|---|---|
+| A picker's results ("Issue a part", and every other picker: a job card, a bus, a person, a trip) | a result's second line lay on the next result's name, at every width (its rows were squeezed to the row height in a list of fixed height) | a result keeps its own height and the list scrolls. The sweep types into every picker. |
+| A row's words on a phone, beside a badge or a button | given what the badge left, down to 42 px of a 262 px row, the words broken inside the word ("Dies / el / leak") and a badge drawn as an oval of three lines | the words never get less room than their longest word; when the badge or button leaves less, it goes under the words, at the right. A word breaks only when it is wider than the whole row. |
+| The bottom bar | a short label's slot as narrow as its word: the crew manager's "Me" 30 px at 360 | no slot narrower than a tap (48 px on a phone; the audit asks for 44 at least), for any login, in either language; a label's longest word still sets a wider one. |
+| Store's search on a phone | what it found started 367 px under the box, behind the tab strip, the no-level notice, "Set a level", the "search is the only way" hint and Filter | Filter is beside the box, the notice and the hint are not drawn while a search is typed, and the first letter brings the box to the top of the screen (the header is not fixed): once a search is typed, its first result starts in the top half of the screen, under only the tab strip. |
+| Every other page's own search on a phone (found below the middle: Jobs, People, Fuel's pieces and fills) | what it found started below the middle too (Jobs 425 px of 740, People 454, Fuel 406 and 370), found once the sweep typed into every search | the first letter typed into a page's search box (not a sheet's) brings the box to the top of the screen, as Store's does, only on the first letter. |
+| A bill's line in "Receive stock", at a desk | its part picker has half the sheet (the line is part, how many, price and Remove side by side), and its results cut a part's name to about half ("Release Bearing (front LH") | its results wrap, as a row does in a column of a two-column page. |
+| Duty board's "Search a bus number" | its words 1 px from the box's edge | the box's own padding. |
+| A person's incident lines at a desk | cut sideways in a column of the two-column page | a row's second line wraps there, as its title already did. |
+| People's four views at 1024 | three lines, in the column between the box and "Add a person" | a line of their own under the box and the button. |
+| Money on a phone | the first card on the tab strip's rule | room under the strip. |
+
 ## Not in this round
 
 The words "this phone" on a PC are round 10's (words). Who sees Money, People and Reviews is the owner's decision
