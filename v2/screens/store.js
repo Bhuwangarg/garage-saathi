@@ -1979,6 +1979,14 @@
       setTab(state().role, el.getAttribute('data-tab'));
       return redraw();
     }
+    /* A control inside a part's row answers for itself, before the row does: the row's Issue (desk) opens Issue for
+     * that part, and a press on the rest of the row opens the part (round 7's branch, the audit's look of 29 Nov). The
+     * row was asked first, so Issue on a row opened the part's sheet, in the live version too. */
+    el = t.closest('[data-act]');
+    if (el && t.closest('[data-open-part]') && t.closest('[data-open-part]').contains(el)) {
+      if (ev.preventDefault) ev.preventDefault();
+      return act(el.getAttribute('data-act'), el);
+    }
     el = t.closest('[data-open-part]');
     if (el) {
       if (ev.preventDefault) ev.preventDefault();
@@ -2050,7 +2058,15 @@
     }
     var f = t.getAttribute('data-field');
     // On a phone the first letter also brings the box to the top of the screen: boot.js searchToTop, for every page.
-    if (f === 'stSearch') { query = String(t.value == null ? '' : t.value); first = 0; return refilter(); }
+    /* ...and a `change` that changes nothing redraws nothing, as for the quantity box below (round 7's branch, the
+     * audit's look of 29 Nov; in the live version too). The box fires `change` as a press on a found row takes the
+     * cursor out of it, between the press going down and coming up: the list was drawn again under the press, and the
+     * first press on a found part opened nothing, the second opened its sheet. Every letter has come as `input`. */
+    if (f === 'stSearch') {
+      var typed = String(t.value == null ? '' : t.value);
+      if (typed === query) return;
+      query = typed; first = 0; return refilter();
+    }
     /* A `change` that changes nothing redraws nothing. Pressing Issue takes the cursor out of the quantity box, the
      * box fires `change` as it loses it, and redrawing the foot then replaced the Issue button under the mouse
      * between its press and its release: the click never happened (measured, round 3's browser check). */
