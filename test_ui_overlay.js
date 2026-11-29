@@ -2080,9 +2080,11 @@ test('the confirmation-markup checker goes red for text inserted as markup, a mi
   ]);
 }, { browser: true });
 
+/* CHANGED ON PURPOSE, round 9 (30 Nov 2026, item 8): Escape on a question is asNo now (it also gives the cursor to
+ * opts.focusOnNo), so this break makes asNo close the sheet beneath as well; what it breaks is unchanged. */
 test('the confirmation-over-sheet checker goes red when Escape also closes the sheet beneath, and when focus does not go back into the sheet', async () => {
   await redAll(checkConfirmOverSheet, [
-    ['the confirmation also closes the sheet', mJs('rec.onCancel = function () { decide(false); dismiss(rec); };\n      rec.after', 'rec.onCancel = function () { decide(false); dismiss(rec); closeSheet(); };\n      rec.after')],
+    ['the confirmation also closes the sheet', mJs('      function asNo() { if (noTo) rec.opener = noTo; decide(false); dismiss(rec); }', '      function asNo() { if (noTo) rec.opener = noTo; decide(false); dismiss(rec); closeSheet(); }')],
     NO_RESTORE,
   ]);
 }, { browser: true });
