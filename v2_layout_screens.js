@@ -30,6 +30,17 @@ const OWN = 'owner', SUP = 'supervisor', CRM = 'crewmanager', OFF = 'office', ST
 const ALL = [OWN, SUP, CRM, OFF, STO, MEC, 'driver', 'conductor'];
 const tab = (attr, id) => '[role="tab"][' + attr + '="' + id + '"]';
 
+/* TYPED INTO (round 7 returned, the audit's faults 1 and 4): every picker the app has -- a part, a job card, a bus, a
+ * person, a trip -- given words that find several of the fleet's rows (v2_layout_fleet.py: 2,400 parts with "Bearing"
+ * in many, buses numbered "RJ14 ...", crew named "... Kumar"), and Store's search, whose first result must start in the
+ * top half of the screen (`search`). v2_layout_stops.js `typed` says what is done. */
+const pick = (name, what, text) => ({ what, into: '[data-picker="' + name + '"] [data-pk-q]', text, found: '[data-picker="' + name + '"] .pk-row' });
+const PART = 'Bearing', BUS = 'RJ14', PERSON = 'Kumar';
+/* ...and every search box that narrows a page's own list (Jobs, Buses, People, Reviews, Duty's tonight's buses, Fuel's
+ * fills and pieces), whose first result must start in the top half of the screen as Store's must (`found`), and the
+ * two that narrow a sheet's list: Duty's seat sheet's name search and Fuel's bus finder. `hidden` rows are the ones a search has put away (duty.js, fuel.js). */
+const find = (what, into, text, found) => ({ what, into, text, found, search: true });
+
 /* The places of a job card (jobcard.js; who sees each control is gated in its model, :1335-1350). */
 const CARD_SHEETS = [
   { name: 'a time', press: ['[data-act="jobTime"]'], sheet: true, roles: [OWN, SUP] },                     // :986, :2090
@@ -44,6 +55,10 @@ const CARD_SHEETS = [
   { name: 'move to another bus', press: ['[data-act="jobMove"]'], sheet: true, roles: [OWN] },             // :1295
   { name: 'delete the card', press: ['[data-act="jobDelete"]'], sheet: true, roles: [OWN] },               // :1298 (its Delete is never pressed)
 ];
+// On an open card only, the card's two pickers typed into (round 7 returned).
+const CARD_SHEETS_TYPED = CARD_SHEETS.map((p) =>
+  p.name === 'ask for a part' ? Object.assign({}, p, { type: pick('jcPart', 'the part picker', PART) })
+    : p.name === 'move to another bus' ? Object.assign({}, p, { type: pick('jcMoveTo', 'the bus picker', BUS) }) : p);
 
 const SCREENS = [
   /* ---------------- Today: every login with a menu lands here (today.js) ---------------- */
@@ -66,13 +81,15 @@ const SCREENS = [
 
   /* ---------------- Jobs and the job card (jobs.js, jobcard.js) ---------------- */
   { id: 'jobs', roles: [OWN, SUP, STO, MEC], shot: 'jobs', places: () => [
-    { name: 'tab open', press: [tab('data-filter', 'open')] },                                              // :511
+    { name: 'tab open', press: [tab('data-filter', 'open')],                                               // :511
+      type: find('Jobs\' search', '[data-jb-find]', BUS, 'button.v2row[data-card]') },
     { name: 'tab done', press: [tab('data-filter', 'done')] },
     { name: 'tab away', press: [tab('data-filter', 'away')], roles: [OWN, SUP] },
     { name: 'tab workload', press: [tab('data-filter', 'workload')], roles: [OWN, SUP, STO] },
-    { name: 'new job card', press: ['button.jb-new[data-act="jobNew"]'], sheet: true, roles: [OWN, SUP], shot: 'sheet-newjob' },   // :664
+    { name: 'new job card', press: ['button.jb-new[data-act="jobNew"]'], sheet: true, roles: [OWN, SUP], shot: 'sheet-newjob',   // :664
+      type: pick('jbBus', 'the bus picker', BUS) },
     { name: 'an open card', press: [tab('data-filter', 'open'), 'button.v2row[data-card]'], screen: 'jobcard', shot: 'jobcard',      // :572
-      then: CARD_SHEETS },
+      then: CARD_SHEETS_TYPED },
     { name: 'the card with its photos', press: [tab('data-filter', 'open'), 'button.v2row[data-card="j-r-hours"]'], screen: 'jobcard',
       then: [{ name: 'close it: the hours', press: ['[data-act="jobClose"]:not([aria-disabled="true"])'], sheet: true, roles: [OWN, SUP] }] },   // :1863
     { name: 'a finished card', press: [tab('data-filter', 'done'), 'button.v2row[data-card]'], screen: 'jobcard', then: CARD_SHEETS },
@@ -82,6 +99,7 @@ const SCREENS = [
 
   /* ---------------- Buses and a bus's page (buses.js) ---------------- */
   { id: 'buses', roles: [OWN, SUP], places: () => [
+    { name: 'its search', press: [], type: find('the bus search', '[data-bs-find]', BUS, 'a.v2row.bs-row[data-bs-open]') },
     { name: 'sort', press: ['[data-act="busSort"]'], sheet: true },                                         // :1096
     { name: 'add a bus', press: ['[data-act="busAdd"]'], sheet: true },                                      // :1100
     { name: 'a bus\'s page', press: ['a.v2row.bs-row[data-bs-open]'], ready: '.bs-one', back: 'button.bs-back[data-act="busBack"]', shot: 'bus',   // :1115, :1183
@@ -95,6 +113,8 @@ const SCREENS = [
   /* ---------------- Store (store.js) ---------------- */
   { id: 'store', roles: [OWN, SUP, STO, MEC], shot: 'store', places: () => [
     { name: 'tab catalogue', press: [tab('data-tab', 'catalogue')] },                                       // :923
+    { name: 'its search', press: [tab('data-tab', 'catalogue')], shot: 'store-search',
+      type: { what: 'Store\'s search', into: '[data-field="stSearch"]', text: PART, found: '.st-cat a.v2row.st-row', search: true } },
     { name: 'tab pieces', press: [tab('data-tab', 'pieces')] },
     { name: 'tab requests', press: [tab('data-tab', 'requests')], roles: [OWN, SUP, STO] },
     { name: 'tab counts', press: [tab('data-tab', 'counts')], roles: [OWN, SUP, STO] },
@@ -105,8 +125,11 @@ const SCREENS = [
     { name: 'a request', press: [tab('data-tab', 'requests'), 'button.v2row[data-act="stFulfil"]'], sheet: true },    // :1087
     { name: 'a bill', press: [tab('data-tab', 'bills'), 'button.v2row[data-act="stOpenBill"]'], sheet: true },        // :1109
     { name: 'start a count', press: [tab('data-tab', 'counts'), '[data-act="stStartCount"]'], sheet: true },          // :1203
-    { name: 'issue a part', press: [tab('data-tab', 'catalogue'), '[data-act="stIssue"]'], sheet: true, shot: 'sheet-issue' },   // :908
-    { name: 'receive stock', press: [tab('data-tab', 'catalogue'), '[data-act="stReceive"]'], sheet: true },          // :912
+    { name: 'issue a part', press: [tab('data-tab', 'catalogue'), '[data-act="stIssue"]'], sheet: true, shot: 'sheet-issue',   // :908
+      type: [pick('stIssueCard', 'the job card picker', BUS), Object.assign(pick('stIssuePart', 'the part picker', PART), { shot: 'issue-picker' })] },
+    { name: 'receive stock', press: [tab('data-tab', 'catalogue'), '[data-act="stReceive"]'], sheet: true,          // :912
+      // A bill's line has its picker once the bill is typed by hand ("Type it by hand"; nothing is saved).
+      type: { what: 'a bill line\'s part picker', pre: '[data-act="stHandBill"]', into: '[data-picker^="stLine:"] [data-pk-q]', text: PART, found: '[data-picker^="stLine:"] .pk-row' } },
     { name: 'filter', press: [tab('data-tab', 'catalogue'), '[data-act="stFilterSheet"]'], sheet: true },             // :1014
   ] },
 
@@ -117,8 +140,9 @@ const SCREENS = [
     { name: 'the year', press: [tab('data-period', 'year')] },
     { name: 'per km', press: [tab('data-period', 'this'), tab('data-pit', 'perkm')] },                      // :1123
     { name: 'dates', press: ['[role="tab"][data-act="moDates"]'], sheet: true },                             // :962
-    { name: 'give allowance', press: ['[data-act="moGive"]'], sheet: true },                                 // :1212
-    { name: 'trip back', press: ['[data-act="moBack"]'], sheet: true },                                      // :1214
+    { name: 'give allowance', press: ['[data-act="moGive"]'], sheet: true,                                   // :1212
+      type: [pick('moBus', 'the bus picker', BUS), pick('moDriver', 'the person picker', PERSON)] },
+    { name: 'trip back', press: ['[data-act="moBack"]'], sheet: true, type: pick('moTrip', 'the trip picker', BUS) },   // :1214
     { name: 'a bus from the pit', press: [tab('data-pit', 'total'), 'a.v2row[data-bus]'], ready: '.bs-one' }, // :1115
   ] },
 
@@ -126,7 +150,8 @@ const SCREENS = [
   { id: 'people', roles: [OWN, SUP, CRM, OFF], shot: 'people', places: () => [
     { name: 'tab staff', press: [tab('data-tab', 'staff')], roles: [OWN, SUP] },                            // :993
     { name: 'tab crew PINs', press: [tab('data-tab', 'pins')], roles: [OWN, SUP] },
-    { name: 'view worst', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'worst')] },                    // :1000
+    { name: 'view worst', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'worst')],                     // :1000
+      type: find('Find a person', '.pe-find input', PERSON, 'a.v2row.pe-person[data-person]') },
     { name: 'view documents', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'docs')], roles: [OWN, SUP, CRM] },
     { name: 'view left', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'left')] },
     { name: 'view archived', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'archived')] },
@@ -143,8 +168,9 @@ const SCREENS = [
 
   /* ---------------- Duty board (duty.js) ---------------- */
   { id: 'duty', roles: [OWN, SUP, CRM], shot: 'duty', places: () => [
-    { name: 'tab look up', press: [tab('data-tab', 'lookup')] },                                            // :760
-    { name: 'a seat', press: [tab('data-tab', 'tonight'), 'button.dt-seat[data-act="seat"]'], sheet: true },  // :903, :1596
+    { name: 'tab look up', press: [tab('data-tab', 'lookup')], type: pick('dtLookBus', 'the bus picker', BUS) },   // :760
+    { name: 'a seat', press: [tab('data-tab', 'tonight'), 'button.dt-seat[data-act="seat"]'], sheet: true,  // :903, :1596
+      type: { what: 'the seat\'s name search', into: 'input.dt-sheet-search', text: PERSON, found: '.v2row.dt-person:not([hidden])' } },
     // Tonight's buses, picked again: the list of every bus with its tick and the sticky Save (phone/findings.md #61,
     // "Save half under the bottom bar"). The Save is drawn only here, so without this stop no rule ever saw it. Last
     // in the list: Back returns to the board, and the next screen is reached through the nav either way.
@@ -152,7 +178,8 @@ const SCREENS = [
     // GsHistory.inPlace, a view is not a step), so Back would leave the Duty board altogether; the way back to the
     // board is its own Tonight tab, drawn over every view (duty.js render).
     { name: "tonight's buses, picked again", press: ['button.dt-entry[data-act="entry"]'], changed: true,
-      back: '[role="tab"][data-tab="tonight"]' },                                                            // :884, :1431, :1071
+      back: '[role="tab"][data-tab="tonight"]',                                                              // :884, :1431, :1071
+      then: [{ name: 'its search', press: [], type: find('the bus search', 'input.dt-search', BUS, 'label.v2row.dt-pick:not([hidden])') }] },
   ] },
 
   /* ---------------- Gate (gate.js) ---------------- */
@@ -164,8 +191,12 @@ const SCREENS = [
   /* ---------------- Fuel & tyres (fuel.js) ---------------- */
   { id: 'fuel', roles: [OWN, SUP, STO, CRM], shot: 'fuel', places: () => [
     { name: 'tab mileage', press: [tab('data-tab', 'mileage')] },                                           // :916
-    { name: 'tab pieces', press: [tab('data-tab', 'pieces')] },
-    { name: 'log diesel', press: [tab('data-tab', 'fills'), '[data-act="ftLog"][data-kind="fuel"]'], sheet: true },   // :902
+    { name: 'tab pieces', press: [tab('data-tab', 'pieces')],
+      type: find('Find a piece', '[data-ft-piecefind]', 'Tyre', '.ft-piece:not([hidden])') },
+    { name: 'its fill search', press: [tab('data-tab', 'fills')], type: find('the fill search', '[data-ft-fillfind]', BUS, '.ft-fill:not([hidden])') },
+    { name: 'log diesel', press: [tab('data-tab', 'fills'), '[data-act="ftLog"][data-kind="fuel"]'], sheet: true,    // :902
+      // Fuel's own bus finder (busPicker: the same in every Fuel sheet that asks for a bus), typed into.
+      type: { what: 'the bus finder', into: '.ft-find input', text: BUS, found: 'label.v2row.ft-pick:not([hidden])' } },
     { name: 'log AdBlue', press: [tab('data-tab', 'fills'), '[data-act="ftLog"][data-kind="def"]'], sheet: true },
     { name: 'fit a tyre', press: [tab('data-tab', 'fills'), '[data-act="ftFit"][data-kind="tyre"]'], sheet: true },  // :908
     { name: 'fit a battery', press: [tab('data-tab', 'fills'), '[data-act="ftFit"][data-kind="battery"]'], sheet: true },
@@ -178,6 +209,9 @@ const SCREENS = [
 
   /* ---------------- Reviews (reviews.js) ---------------- */
   { id: 'reviews', roles: [OWN, SUP, CRM, OFF], shot: 'reviews', places: () => [
+    { name: 'its search', press: [tab('data-tab', 'reviews'), tab('data-filter', 'all')],
+      // The fleet's reviews are not yet traced to a bus: their route and words are searched ("Jaipur").
+      type: find('the review search', '[data-rv-find]', 'Jaipur', 'button.rv-row[data-review]') },
     { name: 'filter low', press: [tab('data-tab', 'reviews'), tab('data-filter', 'low')] },                  // :802
     { name: 'filter conflict', press: [tab('data-tab', 'reviews'), tab('data-filter', 'conflict')] },
     { name: 'filter untraced', press: [tab('data-tab', 'reviews'), tab('data-filter', 'untraced')] },

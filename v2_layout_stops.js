@@ -195,13 +195,52 @@ async function atEnd(api, name) {
 
 async function closeSheet(api, what) {
   const { t, K } = api;
+  /* A question a stop's own press opened ("Delete the card?") is answered No. The one that Close (or Escape) asks over a
+   * sheet that holds something entered -- overlay.js askCloseSheet, "Close it" / "Keep entering": a bill typed by hand
+   * to reach its line's picker (round 7 returned) -- is answered "Close it": what was entered is let go, not saved. */
+  let asked = false;
   for (let i = 0; i < 3 && await t.eval(ANY_OPEN); i++) {
-    if (await t.eval(shown('dialog.ov-confirm[open] .ov-no'))) await tap(api, 'dialog.ov-confirm[open] .ov-no', 'No in the question over ' + what);
-    else if (await t.eval(shown('dialog.ov-sheet[open] .ov-close'))) await tap(api, 'dialog.ov-sheet[open] .ov-close', 'Close on ' + what);
-    else await t.esc();
+    if (await t.eval(shown('dialog.ov-confirm[open] .ov-no'))) {
+      if (asked) await tap(api, 'dialog.ov-confirm[open] .ov-yes', '"Close it" in the question Close asked over ' + what);
+      else await tap(api, 'dialog.ov-confirm[open] .ov-no', 'No in the question over ' + what);
+      asked = false;
+    } else if (await t.eval(shown('dialog.ov-sheet[open] .ov-close'))) { await tap(api, 'dialog.ov-sheet[open] .ov-close', 'Close on ' + what); asked = true; }
+    else { await t.esc(); asked = true; }
     await until(t, '!(' + ANY_OPEN + ')', 1500);
   }
-  if (await t.eval(ANY_OPEN)) K.fail('[' + t.tag + '] ' + what + ' did not close');
+  if (await t.eval(ANY_OPEN)) {
+    // What is still open, so that the failure says it by itself (round 7 returned).
+    const left = await t.eval('Array.prototype.map.call(document.querySelectorAll("dialog[open]"), function (d) { return String(d.className) + ": " + String(d.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 140); })').catch(() => null);
+    K.fail('[' + t.tag + '] ' + what + ' did not close; open: ' + JSON.stringify(left));
+  }
+}
+
+/* TYPED INTO (round 7 returned, the audit's faults 1 and 4: the sweep had never typed, so it never saw a picker's
+ * results lie on each other, nor where a search's first result starts). A place's `type` is one box or a list of them:
+ * { what, into, text, found, search, pre }. The box is pressed with the browser's own mouse events and given real keys
+ * (v2_browser_kit.js t.type), what it found is waited for, the page (or the open sheet) is measured -- for a page's
+ * search with `found`, where its first result starts -- and the box is emptied again with Backspace, so the next stop
+ * sees the list as it was. Nothing is chosen and nothing is saved. */
+async function typed(api, name, spec, inSheet) {
+  const { t, ctx } = api;
+  const at = (sel) => (inSheet ? 'dialog.ov-sheet[open] ' : '') + sel;
+  const stop = name + ' > "' + spec.text + '" typed in ' + spec.what;
+  // `pre`: a control pressed first, where the box is drawn only after it (a bill's line, once the bill is typed by hand).
+  if (spec.pre) {
+    if (!await until(t, shown(at(spec.pre)), 3000)) { ctx.skipped.push(stop + ' (nothing to press first)'); return false; }
+    await tap(api, at(spec.pre), stop + ', first');
+  }
+  if (!await until(t, shown(at(spec.into)), 3000)) { ctx.skipped.push(stop + ' (no box to type into)'); return false; }
+  await tap(api, at(spec.into), stop);
+  await t.type(spec.text, 10);
+  if (!await until(t, shown(at(spec.found)), 5000)) ctx.skipped.push(stop + ' (nothing found)');
+  else await api.measure(stop, { shot: spec.shot, found: spec.search ? at(spec.found) : null, foundBox: spec.search ? at(spec.into) : null });
+  for (let i = 0; i < Array.from(spec.text).length + 2; i++) {
+    await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
+    await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
+  }
+  await until(t, '(function(){ var e = document.querySelector(' + q(at(spec.into)) + '); return !e || e.value === ""; })()', 2000);
+  return true;
 }
 
 /* One place: press what leads there (each a selector, pressed in turn), measure, go deeper, and come back. */
@@ -232,6 +271,7 @@ async function place(api, scr, p) {
     const cond = p.sheetOr ? '(' + SHEET_OPEN + ' || ' + shown(p.sheetOr) + ')' : SHEET_OPEN;
     if (!await until(t, cond, 8000)) { ctx.skipped.push(name + ' (nothing opened)'); return false; }
     await api.measure(name, { shot: p.shot });
+    for (const spec of [].concat(p.type || [])) await typed(api, name, spec, true);
     const isSheet = await t.eval(SHEET_OPEN);
     if (isSheet) await closeSheet(api, name);
     for (const ip of p.inner || []) {
@@ -276,6 +316,7 @@ async function place(api, scr, p) {
     return true;
   }
   await api.measure(name, { shot: p.shot });
+  for (const spec of [].concat(p.type || [])) await typed(api, name, spec, false);
   return true;
 }
 

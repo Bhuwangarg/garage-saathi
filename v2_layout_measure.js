@@ -36,6 +36,25 @@
  *             each item of a list (the job card's "Sign off" at its top and again at its bottom; the order's "one
  *             action, one place").
  *
+ * Round 7 returned (the audit's list of 29 Nov, evidence/round7-check/SEEN-BEFORE-THE-REPORT.md), each red on 4b111b1:
+ *   words     a word of a row's title or second line broken across two lines ("Dies / el / leak" beside "Waiting for
+ *             sign-off", 42 px of a 262 px row on a phone). A word wider than the whole row must break, and is not
+ *             counted; a line may still end at a hyphen or a slash.
+ *   barslot   a slot of the bottom bar narrower than 44 px (the crew manager's "Me", 30 px at 360).
+ *   found     at a stop where a search was typed (opts.found, from the stops): its first result starts below the middle
+ *             of the screen (Store at 360: 367 px under the box, the first result's last 4 px under the bar).
+ *   inset     a box's words that start less than 6 px inside its edge (Duty's "Search a bus number", 1 px).
+ *   cut2      at a desk, in a column of a two-column page, a row's title or second line cut sideways (a person's
+ *             incident lines, 117 to 269 px shown of the 284 to 295 they need).
+ *   wrap      at a desk, a tab strip on more than one line (People's four views on three lines at 1024).
+ *   room      on a phone, a card that starts on the rule of the tab strip above it (Money's first card).
+ * And one red on the return's own first form, not on 4b111b1:
+ *   hidden    an element the page has marked hidden that is still drawn: a search's hidden rows must leave the screen
+ *             (the return's phone row rule outweighed round 5's `.v2row[hidden]`, and Duty's tonight's buses kept every
+ *             bus on screen while "RJ14" was typed).
+ * And a row whose action has gone under its words (a phone row with an action wraps, components.css) is two lines: it
+ * is measured as a pair, with room above and below, and not by the one-line rules.
+ *
  * The limits of `wide` are the UI note's, passed in by the sweep (opts.btnMax, opts.searchMax); the other rules have no
  * number but the order's own (1 px, and 4 px for the room around two lines). */
 'use strict';
@@ -107,6 +126,7 @@ const PAGE = String.raw`(function () {
     var vw = window.innerWidth, vh = window.innerHeight, root = scope();
     var res = { vw: vw, vh: vh, rows: 0, oneLine: 0, twoLine: 0, centre: [], markup: [], lines: [], heights: [], textout: [],
                 under: [], wide: [], tabs: [], twice: [], columns: [], name: [], gap: [], toast: [], sheet: null,
+                words: [], barslot: [], found: [], inset: [], cut2: [], wrap: [], room: [], hidden: [],
                 facts: { maxOff: 0, minRoom: null, widestBtn: 0, widestSearch: 0 } };
 
     // ---- rows ----
@@ -147,6 +167,16 @@ const PAGE = String.raw`(function () {
       if (!title || !vis(title)) continue;
       var tb = box(title);
       if (!tb) continue;
+      // A row whose action has gone under its words holds two lines, the words and then the action: measured as a pair,
+      // in the middle of the row with room above and below, not by the one-line rules (round 7 returned).
+      var ae2 = r.querySelector(':scope > .act'), ab2 = ae2 && vis(ae2) ? box(ae2) : null, xb2 = tx ? box(tx) : null;
+      if (ab2 && xb2 && ab2.top >= xb2.bottom - 1) {
+        res.twoLine++;
+        var aboveS = xb2.top - rb.top, belowS = rb.bottom - ab2.bottom, roomS = vw >= 1024 ? 4 : 1;
+        if ((aboveS < roomS || belowS < roomS || Math.abs(aboveS - belowS) > 2) && res.lines.length < 40)
+          res.lines.push({ text: txt(title), second: '(the action, under the words)', shared: false, above: rnd(aboveS), below: rnd(belowS), rowH: rnd(rb.height), at: where(r) });
+        continue;
+      }
       var second = sub && vis(sub) && box(sub) && txt(sub) ? sub : null;
       // A title that wraps onto a second line (the row's title may take two where the list is not windowed) is two
       // lines of text: it is not held to the one-line centre and height rules, and its pair is measured as two lines.
@@ -167,16 +197,6 @@ const PAGE = String.raw`(function () {
         var g = null;
         for (var q = 0; q < groups.length; q++) if (groups[q].p === r.parentElement) { g = groups[q]; break; }
         if (!g) { g = { p: r.parentElement, h: {}, sample: {} }; groups.push(g); }
-      // A row whose action has gone under its words holds two lines, the words and then the action: measured as a pair,
-      // in the middle of the row with room above and below, not by the one-line rules (round 7 returned).
-      var ae2 = r.querySelector(':scope > .act'), ab2 = ae2 && vis(ae2) ? box(ae2) : null, xb2 = tx ? box(tx) : null;
-      if (ab2 && xb2 && ab2.top >= xb2.bottom - 1) {
-        res.twoLine++;
-        var aboveS = xb2.top - rb.top, belowS = rb.bottom - ab2.bottom, roomS = vw >= 1024 ? 4 : 1;
-        if ((aboveS < roomS || belowS < roomS || Math.abs(aboveS - belowS) > 2) && res.lines.length < 40)
-          res.lines.push({ text: txt(title), second: '(the action, under the words)', shared: false, above: rnd(aboveS), below: rnd(belowS), rowH: rnd(rb.height), at: where(r) });
-        continue;
-      }
         var hk = String(rnd(rb.height));
         g.h[hk] = (g.h[hk] || 0) + 1;
         if (!g.sample[hk]) g.sample[hk] = txt(title);
@@ -519,6 +539,133 @@ const PAGE = String.raw`(function () {
       }
       if (hidden.length && res.tabs.length < 10) res.tabs.push({ hidden: hidden.join(' | '), of: tabs.length, at: where(st) });
     }
+    // ==== round 7 returned: the audit's list of 29 Nov ====
+    // ---- words: no word of a row's title or second line is broken across two lines (fault 2) ----
+    var WORD = /[^\s\-\/]+[\-\/]?/g;
+    for (var wi = 0; wi < rows.length && res.words.length < 40; wi++) {
+      var wr = rows[wi];
+      if (!vis(wr)) continue;
+      var wrb = box(wr);
+      if (!wrb) continue;
+      var wcs = getComputedStyle(wr), wlead = wr.querySelector(':scope > .lead'), wlb = wlead && vis(wlead) ? box(wlead) : null;
+      var inner = wrb.width - (parseFloat(wcs.paddingLeft) || 0) - (parseFloat(wcs.paddingRight) || 0) - (wlb ? wlb.width : 0);
+      var lines3 = wr.querySelectorAll(':scope > .txt > .t, :scope > .txt > .sub');
+      for (var pj = 0; pj < lines3.length && res.words.length < 40; pj++) {
+        var pe3 = lines3[pj];
+        if (!vis(pe3)) continue;
+        var lh3 = parseFloat(getComputedStyle(pe3).lineHeight) || 16;
+        var tw3 = document.createTreeWalker(pe3, NodeFilter.SHOW_TEXT, null), tn3, done3 = false;
+        while (!done3 && (tn3 = tw3.nextNode())) {
+          if (!tn3.parentElement || tn3.parentElement.closest('.sr-only')) continue;
+          var sv3 = tn3.nodeValue, mm3;
+          WORD.lastIndex = 0;
+          while ((mm3 = WORD.exec(sv3))) {
+            if (mm3[0].length < 2) continue;
+            var rg3 = document.createRange();
+            rg3.setStart(tn3, mm3.index);
+            rg3.setEnd(tn3, mm3.index + mm3[0].length);
+            var rr3 = rg3.getClientRects(), tops3 = [], ww3 = 0;
+            for (var ri3 = 0; ri3 < rr3.length; ri3++) {
+              var q3 = rr3[ri3];
+              // Only what is drawn inside the row: a line clamp's hidden lines are not a word on two lines.
+              if (q3.width < 0.5 || q3.top >= wrb.bottom - 1 || q3.bottom <= wrb.top + 1) continue;
+              ww3 += q3.width;
+              if (!tops3.some(function (x) { return Math.abs(x - q3.top) < lh3 / 2; })) tops3.push(q3.top);
+            }
+            if (tops3.length < 2 || ww3 > inner) continue;
+            res.words.push({ word: mm3[0], lines: tops3.length, wordW: rnd(ww3), room: rnd(inner), row: txt(wr), at: where(pe3) });
+            done3 = true;
+            break;
+          }
+        }
+      }
+    }
+    // ---- barslot: no slot of the bottom bar is narrower than 44 px (fault 3); measured with no sheet over it ----
+    if (vw < 1024 && root === document.getElementById('app')) {
+      var slots4 = document.querySelectorAll('.nav .nav-i');
+      for (var bi4 = 0; bi4 < slots4.length; bi4++) {
+        var sb4 = vis(slots4[bi4]) ? box(slots4[bi4]) : null;
+        if (sb4 && sb4.width < 43.5 && res.barslot.length < 12) res.barslot.push({ slot: txt(slots4[bi4]), width: rnd(sb4.width), at: where(slots4[bi4]) });
+      }
+    }
+    // ---- found: once a search is typed, its first result starts in the top half of the screen (fault 4) ----
+    if (opts.found) {
+      var fl5 = document.querySelectorAll(opts.found), fe5 = null, fb5 = null;
+      for (var fi5 = 0; fi5 < fl5.length; fi5++) { if (vis(fl5[fi5]) && box(fl5[fi5])) { fe5 = fl5[fi5]; fb5 = box(fe5); break; } }
+      res.facts.found = fb5 ? rnd(fb5.top) : null;
+      // ...with where the box itself is and how far the page is scrolled, so a fault says why (round 7 returned).
+      var bx5 = opts.foundBox ? document.querySelector(opts.foundBox) : null, bb5 = bx5 && box(bx5);
+      var se5 = document.scrollingElement || document.documentElement;
+      res.facts.foundBox = bb5 ? rnd(bb5.top) : null;
+      res.facts.scrolled = se5 ? rnd(se5.scrollTop) : null;
+      if (!fb5) res.found.push({ why: 'nothing the search found is drawn', selector: opts.found });
+      else if (fb5.top >= vh / 2) res.found.push({ first: txt(fe5), top: rnd(fb5.top), half: rnd(vh / 2), box: res.facts.foundBox, scrolled: res.facts.scrolled, at: where(fe5) });
+    }
+    // ---- hidden: an element marked hidden is not drawn (round 7 returned) ----
+    var hd7 = root.querySelectorAll('[hidden]');
+    for (var hi7 = 0; hi7 < hd7.length && res.hidden.length < 20; hi7++) {
+      var he7 = hd7[hi7], hb7 = he7.getBoundingClientRect();
+      if (hb7.width > 0 && hb7.height > 0 && getComputedStyle(he7).display !== 'none') {
+        res.hidden.push({ el: txt(he7) || tag(he7), w: rnd(hb7.width), h: rnd(hb7.height), at: where(he7) });
+      }
+    }
+    // ---- inset: a box's words start at least 6 px inside its edge (Duty's "Search a bus number": 1 px) ----
+    var ins6 = root.querySelectorAll('input, textarea');
+    for (var ii6 = 0; ii6 < ins6.length && res.inset.length < 12; ii6++) {
+      var ie6 = ins6[ii6], ty6 = (ie6.getAttribute('type') || 'text').toLowerCase();
+      if (ie6.tagName !== 'TEXTAREA' && !/^(text|search|number|tel|email)$/.test(ty6)) continue;
+      if (!vis(ie6) || ie6.closest('.sr-only')) continue;
+      var ib6 = box(ie6);
+      if (!ib6 || ib6.width < 20) continue;
+      var ics6 = getComputedStyle(ie6), bg6 = ics6.backgroundColor;
+      // The box a person sees: the input's own when it draws a border or a background, else the field that draws it.
+      var own6 = (parseFloat(ics6.borderLeftWidth) || 0) > 0 || (bg6 && bg6 !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(bg6));
+      var bx6 = own6 ? ie6 : (ie6.closest('.field') || ie6), bb6 = box(bx6);
+      if (!bb6) continue;
+      var in6 = ib6.left + (parseFloat(ics6.borderLeftWidth) || 0) + (parseFloat(ics6.paddingLeft) || 0) - bb6.left;
+      if (in6 < 6) res.inset.push({ box: ie6.getAttribute('placeholder') || ie6.getAttribute('aria-label') || txt(bx6), inset: rnd(in6), at: where(ie6) });
+    }
+    // ---- cut2: at a desk, in a column of a two-column page, a row's lines are not cut sideways ----
+    if (vw >= 1024) {
+      var cr7 = root.querySelectorAll('.jc-cols .v2row, .bs-grid .v2row, .mo-cols .v2row, .pe-detail .v2row');
+      for (var ci7 = 0; ci7 < cr7.length && res.cut2.length < 20; ci7++) {
+        if (!vis(cr7[ci7])) continue;
+        var ls7 = cr7[ci7].querySelectorAll(':scope > .txt > .t, :scope > .txt > .sub');
+        for (var li7 = 0; li7 < ls7.length; li7++) {
+          var le7 = ls7[li7];
+          if (!vis(le7) || le7.clientWidth <= 6) continue;
+          if (le7.scrollWidth > le7.clientWidth + 1) res.cut2.push({ text: txt(le7), shown: rnd(le7.clientWidth), needs: rnd(le7.scrollWidth), at: where(le7) });
+        }
+      }
+    }
+    // ---- wrap: at a desk a tab strip is one line ----
+    if (vw >= 1024) {
+      var st8 = root.querySelectorAll('.tabs');
+      for (var si8 = 0; si8 < st8.length && res.wrap.length < 10; si8++) {
+        if (!vis(st8[si8])) continue;
+        var ts8 = st8[si8].querySelectorAll('[role="tab"]'), tops8 = [];
+        for (var tj8 = 0; tj8 < ts8.length; tj8++) {
+          var b8 = box(ts8[tj8]);
+          if (b8 && !tops8.some(function (x) { return Math.abs(x - b8.top) < 4; })) tops8.push(b8.top);
+        }
+        if (tops8.length > 1) res.wrap.push({ lines: tops8.length, tabs: ts8.length, strip: txt(st8[si8]), at: where(st8[si8]) });
+      }
+    }
+    // ---- room: on a phone, a card under a tab strip starts below the strip's rule, with room ----
+    if (vw < 1024) {
+      var st9 = root.querySelectorAll('.tabs');
+      for (var sk9 = 0; sk9 < st9.length && res.room.length < 10; sk9++) {
+        var sb9 = vis(st9[sk9]) ? box(st9[sk9]) : null;
+        if (!sb9) continue;
+        var nx9 = st9[sk9].nextElementSibling;
+        while (nx9 && !(vis(nx9) && box(nx9))) nx9 = nx9.nextElementSibling;
+        if (!nx9) continue;
+        var cd9 = nx9.classList.contains('card') ? nx9 : (nx9.firstElementChild && nx9.firstElementChild.classList.contains('card') ? nx9.firstElementChild : null);
+        var cb9 = cd9 && vis(cd9) ? box(cd9) : null;
+        if (cb9 && cb9.top - sb9.bottom < 4) res.room.push({ card: txt(cd9), gap: rnd(cb9.top - sb9.bottom), at: where(cd9) });
+      }
+    }
+    lap('returned');
     // ---- evidence only (opts.cuts, V2LAYOUT_CUTS): every text cut inside its own box, sideways or by its line clamp ----
     // Not a rule: what the round's note reports for each row of the findings files ("its measure after"). The probe's
     // own list of cut text looks sideways only, so it cannot see a title held to two lines.
