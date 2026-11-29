@@ -243,9 +243,11 @@
   }
 
   /* THE PAPER (round 8, item 9): the owner's layout of 12 Sep, as the old app's viewGatePass drew it -- "Outside job"
-   * and the garage's name, the pass number, the vendor and the date side by side, then one labelled line each for the
-   * registration, engine, chassis, unit serial, unit name and remark, and a ruled line "Auth. Sig" to sign in ink. A
-   * value not recorded is a blank line to write on. The PASS'S OWN bus (round 8, item 1): its number, engine and
+   * and the garage's name, the pass number, then one labelled line each for the vendor, the date, the registration,
+   * engine, chassis, unit serial, unit name and remark, and a ruled line "Auth. Sig" to sign in ink. A value not
+   * recorded is a blank line to write on. The vendor's name has a line of its own, as wide as the paper (the audit's
+   * look of 29 Nov): beside the date, as the old paper had it, its field was narrow and three words went onto three
+   * lines. The PASS'S OWN bus (round 8, item 1): its number, engine and
    * chassis are frozen when it is made (v2_outside.py FROZEN), so a card moved later keeps the pass as printed. This is
    * the only part of the slip that prints (printPaper, work.css). */
   function paperHtml(p, bus, garage) {
@@ -255,7 +257,7 @@
     return '<div class="gp-paper" data-gp-paper>'
       + '<div class="gp-head"><div class="gp-title">' + esc(say('ojTitle')) + '</div><div class="gp-biz">' + esc(garage) + '</div></div>'
       + '<div class="gp-no">' + esc(p.no || '') + '</div>'
-      + '<div class="gp-two">' + line(say('ojVendor'), p.vendorName) + line(say('ojDate'), paperDate(p.issuedAt)) + '</div>'
+      + line(say('ojVendor'), p.vendorName) + line(say('ojDate'), paperDate(p.issuedAt))
       + line(say('ojReg'), p.regNo || (bus && bus.regNo) || '')
       + line(say('ojEngineNo'), p.engineNo) + line(say('ojChassisNo'), p.chassisNo)
       + line(say('ojSerial'), p.unitSerial) + line(say('ojUnitName'), p.unitName) + line(say('ojRemark'), p.remark)

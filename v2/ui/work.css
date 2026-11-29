@@ -459,7 +459,8 @@
 /* ---------- round 8, item 9: the gate pass paper ---------- *
  * The owner's layout of 12 Sep, as the old app's .gp-sheet drew it (styles.css): black on white in every theme, on
  * purpose -- it is paper -- the heading centred over a rule, the number on the right, labels bold, values on a dotted
- * line to write on, and a ruled line to sign. One column on a narrow phone. */
+ * line to write on, and a ruled line to sign. One labelled line each, the vendor's name too (the audit's look of 29
+ * Nov: beside the date its field was narrow and three words went onto three lines); a narrower label on a phone. */
 [data-v2] .gp-paper {
   display: block;
   max-width: 40rem;
@@ -480,8 +481,6 @@
 [data-v2] .gp-title { font-size: var(--t3); font-weight: 800; }
 [data-v2] .gp-biz { font-size: var(--t5); }
 [data-v2] .gp-no { margin: var(--s2) 0; text-align: right; font-family: monospace; }
-[data-v2] .gp-two { display: flex; gap: var(--s4); }
-[data-v2] .gp-two .gp-row { flex: 1 1 0; min-width: 0; }
 [data-v2] .gp-row { display: flex; gap: var(--s2); align-items: baseline; margin: var(--s2) 0; }
 [data-v2] .gp-lbl { flex: 0 0 9.5rem; font-weight: 700; }
 [data-v2] .gp-val {
@@ -495,7 +494,6 @@
 [data-v2] .gp-sigline { height: 2.5rem; border-bottom: 1px solid var(--paper-ink); }
 [data-v2] .gp-sigcap { margin: var(--s1) 0 0; font-size: var(--t6); }
 @media (max-width: 32.5em) {
-  [data-v2] .gp-two { display: block; }
   [data-v2] .gp-lbl { flex-basis: 7.5rem; }
 }
 

@@ -155,9 +155,10 @@ v2 is never registered again (`v2/ui/words.js` throws), so an old key that clash
 ## 9. The gate pass paper and the list of passes (`v2/ui/passes.js`, `v2/screens/fuel.js`, `work.css`)
 
 - **The paper** (`.gp-paper`, the first thing in the slip): "Outside job — {garage}" / "बाहर का काम — {garage}"
-  (`ojTitle`) with the pass number on its right; then two lines side by side, "Vendor name" and "Date" (`ojDate`
-  "Date" / "तारीख़", the day it was issued); then one labelled line each: "Registration no." / "रजिस्ट्रेशन नं."
-  (`ojReg`), "Engine no." / "इंजन नं." (`ojEngineNo`), "Chassis no." / "चेसिस नं." (`ojChassisNo`; `ojChassis` and
+  (`ojTitle`) with the pass number on its right; then one labelled line each: "Vendor name", a line of its own as
+  wide as the paper (the audit's look of 29 Nov: beside the date, as the old paper had it, its field was narrow and
+  three words went onto three lines), "Date" (`ojDate` "Date" / "तारीख़", the day it was issued),
+  "Registration no." / "रजिस्ट्रेशन नं." (`ojReg`), "Engine no." / "इंजन नं." (`ojEngineNo`), "Chassis no." / "चेसिस नं." (`ojChassisNo`; `ojChassis` and
   `ojEngine` are taken by the slip's short words), "Unit serial no." (`ojSerial`), "Unit name" (`ojUnitName`),
   "Remark" (`ojRemark`); a value not recorded is a line left blank to write on. At the foot, a ruled line and "Auth.
   Sig" / "अधि. हस्ताक्षर" (`ojAuthSig`). Black on white in every theme, labels bold, values on a dotted line; one column

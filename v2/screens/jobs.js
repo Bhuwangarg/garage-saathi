@@ -759,6 +759,15 @@
     setQuery(t.value);
     repaintList();
   }
+  /* `change` is for the tick alone (round 8's branch, the audit's look of 29 Nov). The search box fires `change` too,
+   * as it loses the cursor, and it loses it at the very press on a card it found (the button going down): drawing the
+   * list again then put a new row under the press before it came up, and the first press after a search opened
+   * nothing. Every letter has come as `input` already, so the search takes nothing from `change`. */
+  function onChange(ev) {
+    var t = ev && ev.target;
+    if (!t || typeof t.getAttribute !== 'function') return;
+    if (t.getAttribute('data-jb-odotick') !== null) odoShown();
+  }
 
   /* Round 8, item 2: the new card sheet's reading is not asked while "Odometer not working" is ticked. */
   function odoShown() {
@@ -892,7 +901,7 @@
     if (root.document && typeof root.document.addEventListener === 'function') {
       root.document.addEventListener('click', handler);
       root.document.addEventListener('input', onInput);
-      root.document.addEventListener('change', onInput);
+      root.document.addEventListener('change', onChange);
       root.document.addEventListener('picker-change', onPick);
     }
     return handler;
@@ -911,7 +920,7 @@
     if (handler && root.document && typeof root.document.removeEventListener === 'function') {
       root.document.removeEventListener('click', handler);
       root.document.removeEventListener('input', onInput);
-      root.document.removeEventListener('change', onInput);
+      root.document.removeEventListener('change', onChange);
       root.document.removeEventListener('picker-change', onPick);
     }
     handler = null;
