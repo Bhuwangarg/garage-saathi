@@ -1598,6 +1598,11 @@
    * true now, in their own boxes, and nothing else on the sheet is touched: a box being typed in keeps its words and
    * its cursor. */
   function followSignal() {
+    /* Not while a reading or a save is under way (round 7's branch, the audit's point 11, its break p09): each ends by
+     * drawing the whole sheet again, or closing it, from what is true then. Drawn in between, a bill typed by hand with
+     * no signal and being saved would offer "Read the bill" beside "Saving" once the signal came back, and a press
+     * would start a reading of a bill being saved, its answer thrown away when the save closes the sheet
+     * (test_v2_store.js, point 11 p09). */
     if (!receive || receive.reading || receive.working) return;
     var d = doc();
     var sheet = d && d.querySelector ? d.querySelector('dialog.ov-sheet[open] [data-sheet="receive"]') : null;

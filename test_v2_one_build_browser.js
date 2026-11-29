@@ -613,10 +613,11 @@ check('an install that fails leaves the build in charge whole, nothing of the ne
 });
 
 /* Round 6b, the audit's list of 29 Nov, point 8: the patient wait (t.patient) is a rule of this file's own, so it is
- * held both ways. A page that has stopped -- the sign-in screen, idle, waited on for something that will never come --
- * fails as soon as its limit passes with nothing it depends on changed; and a page still getting somewhere -- answers
- * coming to requests it keeps making -- is waited for past its limit, until what it was waited for comes. */
-check('GUARD a precondition\'s wait fails a page that has stopped as soon as its limit passes, and waits for one still getting somewhere', async () => {
+ * held every way. A page that has stopped -- the sign-in screen, idle, waited on for something that will never come --
+ * fails as soon as its limit passes with nothing it depends on changed; a page still getting somewhere -- answers
+ * coming to requests it keeps making -- is waited for past its limit, until what it was waited for comes; and one that
+ * keeps getting somewhere and never gets there fails at three times its limit (round 7's branch, point 11, q03). */
+check('GUARD a precondition\'s wait fails a page that has stopped as soon as its limit passes, waits for one still getting somewhere, and fails one that never gets there at three times its limit', async () => {
   await deploy(A);
   const t = await device('patient');
   await t.goto('/');
@@ -635,6 +636,21 @@ check('GUARD a precondition\'s wait fails a page that has stopped as soon as its
   await t.patient('window.__came === 1', 5000, 'what comes after 8 s while the page keeps asking');
   const waited = Date.now() - s0;
   assert(waited > 6500, 'the wait did not wait past its limit (' + waited + ' ms), so this check proves nothing');
+  /* Getting somewhere and never there (round 7's branch, the audit's point 11 of 29 Nov, its break q03: the cap taken
+   * out, and nothing caught it). A request answered every second and nothing it waits for ever comes: failed at three
+   * times its limit, saying so. With no cap it is waited on until the suite's own 300 s end the file with no word of
+   * why; this check's own clock, 30 s, ends it first and says that. */
+  await t.eval('window.__tick2 = setInterval(function () { fetch("/health?patient=" + Date.now()).catch(function () {}); }, 1000); true');
+  s0 = Date.now();
+  const capped = t.patient('window.__never2 === 1', 5000, 'what never comes while the page keeps asking')
+    .then(() => 'it came', (e) => String((e && e.message) || e));
+  why = await Promise.race([capped, sleep(30000).then(() => null)]);
+  const ended = Date.now() - s0;
+  await t.eval('clearInterval(window.__tick2); true').catch(() => {});
+  assert(why !== null, 'a page that keeps asking was waited on ' + ended + ' ms, six times its 5000 ms, and the wait had not ended');
+  assert(/three times its 5000 ms, the page still getting somewhere/.test(why),
+    'the wait did not end saying it had reached three times its limit: ' + JSON.stringify(why.slice(0, 300)));
+  assert(ended >= 14500 && ended < 24000, 'a page that keeps asking was failed after ' + ended + ' ms, not at three times its 5000 ms');
 });
 
 check('GUARD with no signal the app opens, whole, from the build on the device', async () => {

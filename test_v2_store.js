@@ -212,6 +212,8 @@ function load(o) {
   const sheets = [], toasts = [], confirms = [], mounts = [], loaded = [];
   const db = fakeDB();
   const sheetBody = el('div');
+  // An open receive sheet on the page, for the checks that need one (point 11, below): none unless a check puts it.
+  const dom = { receive: null };
 
   const sandbox = {
     navigator: { onLine: o.offline ? false : true, userAgent: 'node', language: 'en' },
@@ -226,7 +228,11 @@ function load(o) {
       },
       removeEventListener: function () {},
       getElementById: function () { return null; },
-      querySelector: function (sel) { return sel === 'dialog.ov-sheet .ov-body' ? sheetBody : null; },
+      querySelector: function (sel) {
+        if (sel === 'dialog.ov-sheet .ov-body') return sheetBody;
+        if (sel === 'dialog.ov-sheet[open] [data-sheet="receive"]') return dom.receive;
+        return null;
+      },
       querySelectorAll: function () { return []; },
       createElement: function () { return el('div'); },
       head: { appendChild: function () {} }, body: null
@@ -270,7 +276,7 @@ function load(o) {
   if (sandbox.Store && typeof sandbox.Store.mount === 'function') sandbox.Store.mount();
   return { win: sandbox, db: db, root: html, clicks: clicks, inputs: inputs, scrolls: scrolls,
            logs: logs, sheets: sheets, toasts: toasts, confirms: confirms, mounts: mounts,
-           loaded: loaded, sheetBody: sheetBody };
+           loaded: loaded, sheetBody: sheetBody, dom: dom };
 }
 
 /* ---- the fixtures ---------------------------------------------------------
@@ -1165,6 +1171,154 @@ test('when Sync grows a bill reader, the screen uses it and names the model that
   await new Promise((r) => setTimeout(r, 0));
   assert(/Read by claude-y\. Check every line\./.test(l.win.Store.receiveSheet(model(l))));
 });
+
+/* =====================================================================================================
+ * THE OPEN RECEIVE SHEET ON THE PAGE (round 7's branch, the audit's point 11 of 29 Nov: its breaks p06, p08 and p09
+ * of round 6b's point 7 were caught by no check, here or in test_v2_bill_signal_browser.js). followSignal() draws a
+ * sheet's three boxes again -- the offline line, "Read the bill", the photo -- and only a sheet on the page shows what
+ * it does, so the page holds one here: its three boxes cut from the screen's own markup, each counting the times it is
+ * drawn again (el().inserts). A box answers the one question followSignal asks of it, and no other.
+ * ===================================================================================================== */
+const PHOTO = 'data:image/jpeg;base64,AAAA';
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function box(html) {
+  const b = el('div');
+  b.html = html;                                   // as the sheet drew it: not a redraw
+  b.find = (sel) => {
+    if (sel === '.st-warn') return /class="st-warn"/.test(b.html) ? el('p') : null;
+    if (sel === '[data-act="stReadBill"]') return /data-act="stReadBill"/.test(b.html) ? el('button') : null;
+    if (sel === '.photos-hint:not(.photos-refused)') {
+      return (b.html.match(/class="photos-hint[^"]*"/g) || []).some((c) => !/photos-refused/.test(c)) ? el('p') : null;
+    }
+    throw new Error('a box of the receive sheet was asked for ' + sel + ', which this page does not answer');
+  };
+  return b;
+}
+function receiveBoxes(sheet) {
+  const cut = (open, ends) => {
+    const a = sheet.indexOf(open);
+    if (a < 0) return null;
+    const from = a + open.length;
+    const b = Math.min.apply(null, ends.map((e) => sheet.indexOf(e, from)).filter((i) => i >= 0));
+    return sheet.slice(from, b);
+  };
+  const signal = cut('<div data-receive-signal>', ['</div><div data-receive-photo>']);
+  const photo = cut('<div data-receive-photo>', ['</div><p class="st-sub">', '</div><span data-receive-read>']);
+  const read = cut('<span data-receive-read>', ['</span>']);
+  assert(signal !== null && photo !== null, 'the sheet has not got its boxes: ' + sheet.slice(0, 300));
+  const out = { signal: box(signal), photo: box(photo), read: read === null ? null : box(read) };
+  out.sheet = el('div');
+  out.sheet.find = (sel) => ({ '[data-receive-signal]': out.signal, '[data-receive-read]': out.read,
+                               '[data-receive-photo]': out.photo })[sel] || null;
+  return out;
+}
+// The sheet drawn as it is now, put on the page, and the screen drawn again (render, which runs followSignal).
+async function onPage(l, offline) {
+  const b = receiveBoxes(l.win.Store.receiveSheet(model(l, { offline: offline })));
+  l.dom.receive = b.sheet;
+  return b;
+}
+async function redraw(l, offline) { l.win.navigator.onLine = !offline; l.win.Store.render(model(l, { offline: offline })); await tick(); }
+const drawn = (b) => ({ line: b.signal.inserts, read: b.read ? b.read.inserts : null, photo: b.photo.inserts });
+
+// p06: "Read the bill" is not offered again once a reading has filled the sheet, and the signal coming back does not
+// put it back.
+async function readingFilled(o) {
+  const l = asRole('u-store', o);
+  l.win.Sync.aiBill = async () => ({ ok: false });
+  l.win.Store._receive({ photos: [PHOTO], reading: false, working: false,
+                         draft: { supplier: 'MIDAS TYRE', billNo: 'MT-1', total: 650, model: 'claude-x', lines: [] } });
+  const sheet = l.win.Store.receiveSheet(model(l));
+  assert.strictEqual(countOf(sheet, /data-act="stReadBill"/g), 0, 'a sheet a reading has filled offers "Read the bill" again');
+  l.win.navigator.onLine = false;
+  const b = await onPage(l, true);                 // drawn with no signal: no reading offered
+  await redraw(l, false);                          // the signal back
+  assert(!/data-act="stReadBill"/.test(b.read.html), 'the signal back put "Read the bill" on a sheet a reading has filled');
+}
+// p08: each box is drawn again only when what it says changes; a redraw with nothing changed leaves the three as they
+// were (a button replaced under a press loses the press), and the signal going draws all three again.
+async function onlyWhenChanged(o) {
+  const l = asRole('u-store', o);
+  l.win.Sync.aiBill = async () => ({ ok: false });
+  const states = [
+    ['the signal, a photo, no reading yet', false, { photos: [PHOTO], draft: null, reading: false, working: false }],
+    ['no signal, the photo on this phone', true, { photos: [PHOTO], draft: null, reading: false, working: false }],
+    ['a bill typed by hand, the signal', false, { photos: [PHOTO], draft: 'hand', reading: false, working: false }]
+  ];
+  for (const [name, offline, r] of states) {
+    l.win.navigator.onLine = !offline;
+    l.win.Store._receive(Object.assign({}, r, { draft: null }));
+    if (r.draft === 'hand') l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stHandBill' } }), preventDefault: function () {} });
+    const b = await onPage(l, offline);
+    await redraw(l, offline);
+    const d = drawn(b);
+    assert(!d.line && !d.read && !d.photo, name + ': drawn again with nothing changed: ' + JSON.stringify(d));
+  }
+  // And it does follow the signal: with it gone, the line, "Read the bill" and the photo's words are each drawn again.
+  l.win.navigator.onLine = true;
+  l.win.Store._receive({ photos: [PHOTO], draft: null, reading: false, working: false });
+  const b = await onPage(l, false);
+  await redraw(l, true);
+  const d = drawn(b);
+  assert(d.line === 1 && d.read === 1 && d.photo === 1, 'the signal gone did not draw each box again once: ' + JSON.stringify(d));
+  assert(/class="st-warn"/.test(b.signal.html) && !/stReadBill/.test(b.read.html), 'drawn again, but not with what is true now');
+}
+// p09: while a save is under way the sheet is left as it is. A bill typed by hand with no signal is being saved (a
+// save is a local write, so it can be made with no signal) and the signal comes back: drawn again, the sheet would
+// offer "Read the bill" beside "Saving", and a press would start a reading of a bill being saved, its answer thrown
+// away when the save closes the sheet.
+async function notWhileSaving(o) {
+  const l = asRole('u-store', o);
+  l.win.Sync.aiBill = async () => ({ ok: false });
+  l.win.navigator.onLine = false;
+  l.win.Store._receive({ photos: [PHOTO], draft: null, reading: false, working: false });
+  l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stHandBill' } }), preventDefault: function () {} });
+  const r = l.win.Store._receive();
+  r.working = true;                                // Save pressed: "Saving"
+  const b = await onPage(l, true);
+  assert(/Saving/.test(l.win.Store.receiveSheet(model(l, { offline: true }))), 'the sheet does not say it is saving');
+  await redraw(l, false);                          // the signal back while it saves
+  const d = drawn(b);
+  assert(!d.line && !d.read && !d.photo && !/stReadBill/.test(b.read.html),
+    'the sheet was drawn again while it was being saved, and offers "Read the bill" beside "Saving": ' + JSON.stringify(d));
+}
+
+test('point 11 (p06): "Read the bill" is not offered once a reading has filled the sheet, and the signal back does not put it back', () => readingFilled());
+test('point 11 (p08): a redraw with nothing changed draws none of the sheet\'s three boxes again; the signal going draws each', () => onlyWhenChanged());
+test('point 11 (p09): a sheet being saved is not drawn again when the signal comes back, so it offers no reading beside "Saving"', () => notWhileSaving());
+
+// Each rule broken once, in a copy of the screen in its own context: the check must fail on it.
+function breakOnce(name, find, now, check) {
+  test('MUTANT must fail: ' + name, async () => {
+    const src = read(V2('screens', 'store.js'));
+    assert.strictEqual(src.split(find).length, 2, 'the text this break changes is not in store.js once, so it proves nothing');
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'v2store-'));
+    const f = path.join(dir, 'store.js');
+    fs.writeFileSync(f, src.replace(find, now));
+    let failed = null;
+    try { await check({ screen: f }); } catch (e) { failed = String(e.message || e); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    assert(failed && !/proves nothing|this page does not answer|has not got its boxes/.test(failed),
+      'the broken screen still passed the check' + (failed ? ' (it failed for the wrong reason: ' + failed + ')' : ''));
+    console.log('        it fails at: ' + failed.split('\n')[0].slice(0, 170));
+  });
+}
+breakOnce('p06, "Read the bill" offered again after a reading has filled the sheet',
+  ' && !(r.draft && r.draft.model)', '', readingFilled);
+breakOnce('p08, "Read the bill" drawn again at every redraw',
+  "if (rd && !!rd.querySelector('[data-act=\"stReadBill\"]') !== (read !== '')) rd.innerHTML = read;",
+  'if (rd) rd.innerHTML = read;', onlyWhenChanged);
+breakOnce('p08, the offline line drawn again at every redraw',
+  "if (sig && !!sig.querySelector('.st-warn') !== offline) sig.innerHTML = signalHtml(offline);",
+  'if (sig) sig.innerHTML = signalHtml(offline);', onlyWhenChanged);
+breakOnce('p08, the photo drawn again at every redraw',
+  "if (pho && !!pho.querySelector('.photos-hint:not(.photos-refused)') !== held) pho.innerHTML = gridHtml(offline);",
+  'if (pho) pho.innerHTML = gridHtml(offline);', onlyWhenChanged);
+breakOnce('p08, the sheet not following the signal at all',
+  '    if (!receive || receive.reading || receive.working) return;\n    var d = doc();',
+  '    if (!receive || receive.reading || receive.working || true) return;\n    var d = doc();', onlyWhenChanged);
+breakOnce('p09, the sheet drawn again while it is being saved',
+  '    if (!receive || receive.reading || receive.working) return;\n    var d = doc();',
+  '    if (!receive) return;\n    var d = doc();', notWhileSaving);
 
 test('receiving writes vendors (only when new), purchases, then parts and ledger — and re-averages the price', () => {
   const S = asRole('u-store').win.Store;
