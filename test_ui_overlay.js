@@ -42,6 +42,8 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { spawn } = require('child_process');
+// Round 6b, the audit's list of 29 Nov, point 6: what this check starts does not outlive it (v2_proc_guard.js).
+const GUARD = require('./v2_proc_guard.js');
 
 /* THE FILE THE APP SERVES, which until now was not the file this suite read.
  *
@@ -230,6 +232,7 @@ async function launchChrome() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-chrome-'));
   const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
     '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  GUARD.watchAfterMe(proc.pid, '--user-data-dir=' + dir);   // its Chrome has no debugging pipe
   const url = await new Promise((resolve, reject) => {
     let buf = '';
     const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);

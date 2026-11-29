@@ -32,7 +32,9 @@ import subprocess
 import sys
 import time
 
-TIMEOUT = 300
+# A suite's time limit. GS_TEST_TIMEOUT shortens it, for one thing only: cutting a run off on purpose, to show that
+# what it started does not live on (round 6b, the audit's list of 29 Nov, point 6). The hook never sets it.
+TIMEOUT = int(os.environ.get("GS_TEST_TIMEOUT") or 300)
 SLOW_S = 20            # anything over this is reported, so slowness stays visible
 
 # Suites too slow to sit in a pre-push hook, with the measured time and the

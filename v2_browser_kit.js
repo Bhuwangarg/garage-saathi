@@ -21,6 +21,7 @@
  * it (<PREFIX>_PORT; never 8766, never 8800-8919) or one the system picks. */
 'use strict';
 const { spawn, execFileSync } = require('child_process');
+const GUARD = require('./v2_proc_guard.js');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -63,19 +64,12 @@ module.exports = function kit(o) {
    *   now                              ms
    * and sets nothing else. Every record goes through S.push as the owner, exactly as a device would send it. */
   const TEMPLATE = `
-import json, os, secrets, sys, threading, time
+import json, os, secrets, sys, time
 root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 # NEVER OUTLIVES ITS CHECK (round 6b, the audit's list of 29 Nov, point 6): a check killed at the suite's time limit
 # left this server alive with no parent, holding its fixed port, and every later run's server was then refused
 # ("Address already in use"). When the node process that started it is gone, so is the server, within a second.
-_parent = os.getppid()
-def _watch():
-    while True:
-        time.sleep(1)
-        if os.getppid() != _parent:
-            os._exit(0)
-threading.Thread(target=_watch, daemon=True).start()
-sys.path.insert(0, root)
+${GUARD.PY_PARENT_WATCH}sys.path.insert(0, root)
 os.chdir(root)
 import sync_server as S
 from http.server import ThreadingHTTPServer
@@ -234,6 +228,10 @@ srv.serve_forever()
       '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
       '--window-size=' + (o.window || '1366,900'), '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+    /* ...NOR DOES ITS CHROME (round 6b, the audit's list of 29 Nov, point 6: "however that check ends"): started with the
+     * debugging pipe, it ends when the pipe closes, which is when this process ends however it ends -- measured, killed
+     * outright, gone within 5 s (test_v2_proc_guard_browser.js). The Chromes left running after round 8's suite run was
+     * cut off were started without the pipe, by three files of their own (v2_proc_guard.js names them). */
     // The pipe (fds 3 and 4, NUL-delimited JSON): used for one question, loading the Back presser.
     const pipeOut = proc.stdio[3], pipeIn = proc.stdio[4];
     let pbuf = Buffer.alloc(0), pid = 0;
@@ -832,6 +830,7 @@ srv.serve_forever()
            pic, bigPhoto, jpegSize, signIn, go, onScreen, sees, SHEET, inSheet, noteSaid, noAsk, SIGNED_IN, SYNCED, RETRIES, WAITS, tabs, check, run,
            port: () => PORT,
            // The server alone, for test_v2_kit_server.js (round 6b, point 6): started, stopped, and its process.
-           startServer, stopServer, serverPid: () => (SERVER ? SERVER.proc.pid : null) };
+           startServer, stopServer, serverPid: () => (SERVER ? SERVER.proc.pid : null),
+           chromePid: async () => (await browser()).proc.pid, closeBrowser };
 };
 module.exports.recoverTabs = recoverTabs;

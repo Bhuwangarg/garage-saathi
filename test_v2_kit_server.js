@@ -11,9 +11,12 @@
  *      holder's pid (here, this check's own listener) -- and starts no server;
  *   2. the kit's server, its node process killed outright (as the runner's time limit kills it), stops itself within
  *      a few seconds;
- *   3. the suite runner's kill_tree (scripts/run-tests.py), given a process that started a child, kills both.
+ *   3. the suite runner's kill_tree (scripts/run-tests.py), given a process that started a child, kills both;
+ *   4. every file that starts a test server or a Chrome of its own puts the guard on it (v2_proc_guard.js): a server's
+ *      launcher holds PY_PARENT_WATCH, and a Chrome started without the debugging pipe is given watchAfterMe.
  * Then each broken once, from a copy with one text changed: the port check left out (1 goes red), the server's watch on
- * its parent left out (2), kill_tree killing only the process it is given (3). Nothing is left running either way.
+ * its parent left out (2), kill_tree killing only the process it is given (3), one file's Chrome left unguarded (4).
+ * Nothing is left running either way. test_v2_proc_guard_browser.js holds the Chromes themselves.
  * Run: node test_v2_kit_server.js     Exits non-zero on any failure. Light: no browser, no lock. */
 'use strict';
 const fs = require('fs');
@@ -107,8 +110,34 @@ function copyWith(file, old, now, name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-kitsrv-'));
   const out = path.join(dir, name);
   fs.writeFileSync(out, src.replace(old, now));
+  fs.copyFileSync(path.join(HERE, 'v2_proc_guard.js'), path.join(dir, 'v2_proc_guard.js'));   // the kit requires it
   return out;
 }
+
+/* 4. Every file here that starts a Python server or a Chrome of its own guards it. A launcher is `spawn(py|PY, ['-c',
+ * NAME` and its NAME string must hold `${GUARD.PY_PARENT_WATCH}`; a Chrome is `spawn(exe, [...]` and, unless it is
+ * started with the debugging pipe, must be followed by GUARD.watchAfterMe. */
+function guarded(files) {
+  const bad = [];
+  for (const f of files) {
+    const src = fs.readFileSync(f, 'utf8'), name = path.basename(f);
+    let m;
+    const py = /spawn\((?:py|PY), \['-c', ([A-Z_]+)/g;
+    while ((m = py.exec(src))) {
+      const def = new RegExp('const ' + m[1] + ' = `([\\s\\S]*?)`;').exec(src);
+      if (!def || def[1].indexOf('${GUARD.PY_PARENT_WATCH}') < 0) bad.push(name + ': the server launched with ' + m[1] + ' is not guarded');
+    }
+    const ch = /const (\w+) = spawn\(exe, \[([\s\S]*?)\]\s*,\s*\{[^;]*?\}\);/g;
+    while ((m = ch.exec(src))) {
+      if (m[2].indexOf('--remote-debugging-pipe') >= 0) continue;
+      const after = src.slice(m.index + m[0].length, m.index + m[0].length + 200);
+      if (after.indexOf('GUARD.watchAfterMe(' + m[1] + '.pid') < 0) bad.push(name + ': a Chrome started without the pipe is not watched');
+    }
+  }
+  return bad.length ? bad.join('; ') : null;
+}
+const LAUNCHERS = () => fs.readdirSync(HERE).filter((f) => /^(test_.*|v2_.*)\.js$/.test(f)).map((f) => path.join(HERE, f))
+  .filter((f) => /spawn\((?:py|PY|exe), /.test(fs.readFileSync(f, 'utf8')));
 
 (async () => {
   let failed = 0;
@@ -120,11 +149,16 @@ function copyWith(file, old, now, name) {
   say(!why, '2. the server stops itself when its node process is killed outright', why);
   why = killTree(RUNNER);
   say(!why, '3. the suite runner\'s kill_tree kills a process and the child it started', why);
+  const files = LAUNCHERS();
+  why = files.length >= 5 ? guarded(files) : 'only ' + files.length + ' file(s) start a server or a Chrome here, so this looked at too little';
+  say(!why, '4. every file that starts a test server or a Chrome guards it (' + files.map((f) => path.basename(f)).join(', ') + ')', why);
 
   const BREAKS = [
     ['the port check left out', KIT, '    const held = heldBy(PORT);', '    const held = null;', 'v2_browser_kit.js', heldPort],
-    ['the server\'s watch on its parent left out', KIT, 'threading.Thread(target=_watch, daemon=True).start()', 'pass', 'v2_browser_kit.js', outlives],
+    ['the server\'s watch on its parent left out', KIT, '${GUARD.PY_PARENT_WATCH}', '', 'v2_browser_kit.js', outlives],
     ['kill_tree killing only the process it is given', RUNNER, '            todo.extend(kids.get(q, []))\n', '', 'run-tests.py', (f) => killTree(f)],
+    ['one file\'s Chrome left unguarded', path.join(HERE, 'test_ui_overlay.js'), "  GUARD.watchAfterMe(proc.pid, '--user-data-dir=' + dir);   // its Chrome has no debugging pipe\n", '',
+     'test_ui_overlay.js', (f) => guarded([f])],
   ];
   for (const [what, file, old, now, name, fn] of BREAKS) {
     const copy = copyWith(file, old, now, name);

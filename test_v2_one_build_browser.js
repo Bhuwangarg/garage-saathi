@@ -22,6 +22,8 @@
 'use strict';
 process.env.TZ = process.env.TZ || 'UTC';
 const { spawn, execFileSync } = require('child_process');
+// Round 6b, the audit's list of 29 Nov, point 6: what this check starts does not outlive it (v2_proc_guard.js).
+const GUARD = require('./v2_proc_guard.js');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -44,7 +46,7 @@ function unmeasurable(why) { const e = new Error(why); e.unmeasurable = true; re
  * ===================================================================================================== */
 const LAUNCHER = `
 import json, os, secrets, sys, threading
-root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+${GUARD.PY_PARENT_WATCH}root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 sys.path.insert(0, root)
 os.chdir(root)
 import sync_server as S
@@ -161,6 +163,7 @@ async function launchChrome() {
   const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
     '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--window-size=1366,768', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  GUARD.watchAfterMe(proc.pid, '--user-data-dir=' + dir);   // its Chrome has no debugging pipe
   const url = await new Promise((resolve, reject) => {
     let buf = '';
     const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
