@@ -224,6 +224,11 @@
     jcCostParts: { en: 'Parts', hi: 'पुर्जे' },  // NEW, the old app's
     jcCostLabour: { en: 'Labour ({h} hr)', hi: 'मज़दूरी ({h} घंटे)' },  // NEW, the old app's
     jcCostLabourBare: { en: 'Labour', hi: 'मज़दूरी' },  // NEW: hours that are not a number have no "(h hr)"
+    // No hours on the card (0, or none: a card not closed yet, an old app's close, or one away for repair; a close in
+    // the garage records at least half an hour since round 6), said as such, not as "0 hr" (round 8's branch, the
+    // builder's call on the audit's early look at 02c4504). The figure and the totals are unchanged: they count it as
+    // 0, as the old app does.
+    jcCostLabourNone: { en: 'Labour (hours not recorded)', hi: 'मज़दूरी (घंटे दर्ज नहीं)' },  // NEW (draft: मज़दूरी the old app's, दर्ज नहीं HINDI-WORDS.md's)
     jcCostOutside: { en: 'Outside work', hi: 'बाहर का काम' },  // NEW (the old app's "Outside")
     jcCostTotal: { en: 'Repair cost', hi: 'मरम्मत खर्च' },  // NEW, the old app's; Hindi as Today's kpiRepair30
     jcDeleteCard: { en: 'Delete this card', hi: '' },
@@ -1328,7 +1333,8 @@
     for (i = 0; i < r.parts.length; i++) by[r.parts[i].id] = r.parts[i];
     var val = function (id) { return by[id] ? by[id].value : null; };
     var body = row({ t: say('jcCostParts'), trail: fig(val('parts'), money), cls: 'jc-cost-r', extra: ' data-cost="parts"' });
-    body += row({ t: r.hours == null ? say('jcCostLabourBare') : say('jcCostLabour', { h: hoursShown(r.hours) }),
+    body += row({ t: r.hours == null ? say('jcCostLabourBare')
+                  : r.hours === 0 ? say('jcCostLabourNone') : say('jcCostLabour', { h: hoursShown(r.hours) }),
                   trail: fig(val('labour'), money), cls: 'jc-cost-r', extra: ' data-cost="labour"' });
     if (val('outside') !== 0) {
       body += row({ t: say('jcCostOutside'), trail: fig(val('outside'), money), cls: 'jc-cost-r', extra: ' data-cost="outside"' });

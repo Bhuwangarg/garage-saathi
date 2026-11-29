@@ -183,6 +183,9 @@
                       hi: 'ओडोमीटर खराब बताया है — इस फ़िल की दूरी या km/l नहीं बनेगी।' },  // NEW, the old app's
     ftOdoAskSup: { en: "If this bus's odometer is not working, ask the supervisor to mark it.",
                    hi: 'अगर इस बस का ओडोमीटर काम नहीं कर रहा, तो सुपरवाइज़र से निशान लगवाइए।' },  // NEW (draft)
+    // ...and on a bus already marked, who can take the mark off (round 8's branch, the audit's early look at 02c4504).
+    ftOdoAskSupClear: { en: "If this bus's odometer works again, ask the supervisor to take the mark off.",
+                        hi: 'अगर इस बस का ओडोमीटर फिर से काम करने लगे, तो सुपरवाइज़र से निशान हटवाइए।' },  // NEW (draft)
     ftLastReading: { en: 'Last reading {km} km, {date}', hi: '' },
     // Round 6, item 6: the fuel form says what the old one said (fuelOdoPanel, app.js:8238-8262), in the old app's
     // own words and Hindi (app.js:75-78, i18n-hi.js:67-70).
@@ -1567,7 +1570,10 @@
       body += o.mayMark
         ? '<label class="num ft-odotick" data-odo-tick-row hidden><input type="checkbox" data-odo-tick> '
           + esc(say('ftOdoNotWorking')) + '</label>'
-        : '<p class="ft-dim ft-odoask" data-odo-ask hidden>' + esc(say('ftOdoAskSup')) + '</p>';
+        : '<p class="ft-dim ft-odoask" data-odo-ask hidden>' + esc(say('ftOdoAskSup')) + '</p>'
+          /* The same login on a bus already marked: it cannot untick the mark, and the line says who can (the audit's
+           * early look at 02c4504: "nothing says who can"). One of the two lines at a time, by the chosen bus. */
+          + '<p class="ft-dim ft-odoask" data-odo-ask-clear hidden>' + esc(say('ftOdoAskSupClear')) + '</p>';
     }
     // The live panel (round 6, item 6): drawn once a bus is chosen, again on every key (recheck).
     if (kind === 'fuel' && !edit) body += '<div class="ft-panel" data-panel aria-live="polite"></div>';
@@ -2362,6 +2368,8 @@
         if (tick && String(vals.busId || '') !== String(sheet.__odoBus || '')) { sheet.__odoBus = vals.busId || ''; tick.checked = !!vals.broken; }
         if (tickRow) tickRow.hidden = !vals.busId;
         if (ask) ask.hidden = !vals.busId || !!vals.broken;
+        var askClear = sheet.querySelector('[data-odo-ask-clear]');
+        if (askClear) askClear.hidden = !vals.busId || !vals.broken;
         if (tick) brokenNow = !!tick.checked;
         if (block) block.hidden = brokenNow;
         if (note) note.hidden = !brokenNow;

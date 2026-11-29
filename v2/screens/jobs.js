@@ -94,8 +94,13 @@
     jbHoursShort: { en: '{h} h', hi: '' },
     jbDaysShort: { en: '{d} d', hi: '' },
     jbWorkSub: { en: '{open} open · {rework} rework · {days} days average turnaround', hi: '' },
+    // Round 8's branch, the audit's early look at 02c4504 (item 4): a mechanic's cards away for repair are not in his
+    // list (the Open list is what stands in the yard), so they are counted apart and said where his count is.
+    jbWorkSubAway: { en: '{open} open · {away} away for repair · {rework} rework · {days} days average turnaround', hi: '' },
     // Round 8, item 4 (round8-old-app-features-ui.md section 4).
     jbListMech: { en: 'Open cards of {name}', hi: '{name} के खुले कार्ड' },  // NEW (draft)
+    jbListMechAway: { en: 'Not in this list: {n} more of {name}\'s cards, away for repair.',
+                      hi: 'इस सूची में नहीं: {name} के {n} और कार्ड, बाहर मरम्मत पर।' },  // NEW (draft; बाहर मरम्मत पर is the old app's owAway)
     jbDaysUnknown: { en: 'Days could not be worked out for {n} closed cards: no time they came in or were closed.',
                      hi: '{n} बंद कार्ड के दिन नहीं निकल सके: उनके आने या बंद होने का समय नहीं है।' },  // NEW (draft)
 
@@ -125,7 +130,8 @@
     jbThMechanic: { en: 'Mechanic', hi: '' },
     jbThOpen: { en: 'Open', hi: '' },
     jbThRework: { en: 'Rework', hi: '' },
-    jbThDays: { en: 'Days', hi: '' }
+    jbThDays: { en: 'Days', hi: '' },
+    jbThAway: { en: 'Away for repair', hi: 'बाहर मरम्मत पर' }  // NEW, the old app's owAway (i18n-hi.js)
   };
 
   var registered = false;
@@ -450,10 +456,16 @@
 
     var picked = [];
     var q = query.toLowerCase().replace(/^\s+|\s+$/g, '');
+    var whoAway = 0;
     if (named === 'mech') {
-      var g = jc(), open = loading ? [] : listCards('open', m), k;
-      for (k = 0; k < open.length; k++) if (g && typeof g.onJob === 'function' && g.onJob(open[k], who)) picked.push(open[k]);
+      /* Not `open`: that name is the function's own count above, "{n} standing", and a `var` here wrote this array
+       * over it, so his list's line read "— No data" (round 8's branch, found fixing the audit's item 4). */
+      var g = jc(), inYard = loading ? [] : listCards('open', m), k;
+      for (k = 0; k < inYard.length; k++) if (g && typeof g.onJob === 'function' && g.onJob(inYard[k], who)) picked.push(inYard[k]);
       picked.sort(byEnter);
+      // ...and his cards away for repair, not in it: said once, under the list's name (the audit's early look, item 4).
+      var gone = loading ? [] : listCards('away', m);
+      for (k = 0; k < gone.length; k++) if (g && typeof g.onJob === 'function' && g.onJob(gone[k], who)) whoAway++;
     } else if (named) {
       picked = loading ? [] : listCards(named, m);
       picked.sort(named === 'waiting' ? byClosedNewest : byEnter);
@@ -473,7 +485,7 @@
 
     return {
       loading: loading, filter: which, role: role, me: me, list: named, who: who,
-      whoName: who ? nameOf(users, who) : '',
+      whoName: who ? nameOf(users, who) : '', whoAway: whoAway,
       density: (m && m.density) || 'yard',
       offline: !!(m && m.offline), stale: !!(m && m.stale),
       at: lastSyncAt(),
@@ -510,8 +522,12 @@
       var crew = g ? g.crew(cards[i]) : [];
       for (j = 0; j < crew.length; j++) {
         var k = crew[j].userId;
-        if (!by[k]) by[k] = { id: k, name: nameOf(users, k), open: 0, rework: 0, spanMs: 0, spans: 0 };
-        if (!closed(cards[i])) by[k].open++;
+        if (!by[k]) by[k] = { id: k, name: nameOf(users, k), open: 0, away: 0, rework: 0, spanMs: 0, spans: 0 };
+        /* OPEN IS WHAT HIS ROW OPENS (round 8's branch, the audit's early look at 02c4504, item 4): "Vijay 11" opened
+         * "Open cards of Vijay (9)"; the two were his cards away for repair, which the Open list leaves out by its own
+         * rule (standing in the yard). They are counted apart, and said beside his count, never in it. */
+        if (matches(cards[i], 'open')) by[k].open++;
+        else if (matches(cards[i], 'away')) by[k].away++;
         // Rework is the old app's own count of times a card was sent back (rejectJob writes reworkCount, round 8).
         var rw = Number(cards[i].reworkCount);
         if (isFinite(rw) && rw > 0) by[k].rework += rw;
@@ -612,6 +628,7 @@
   function workloadTable(v) {
     var out = '<tr><th>' + esc(say('jbThMechanic')) + '</th>'
       + '<th class="fig">' + esc(say('jbThOpen')) + '</th>'
+      + '<th class="fig">' + esc(say('jbThAway')) + '</th>'
       + '<th class="fig">' + esc(say('jbThRework')) + '</th>'
       + '<th class="fig">' + esc(say('jbThDays')) + '</th></tr>';
     for (var i = 0; i < v.workload.length; i++) {
@@ -620,6 +637,7 @@
       out += '<tr class="jb-work-r" data-act="jobsMechanic" data-who="' + esc(e.id) + '" tabindex="0">'
         + '<td>' + esc(e.name) + '</td>'
         + '<td class="fig">' + fig(e.open) + '</td>'
+        + '<td class="fig">' + fig(e.away) + '</td>'
         + '<td class="fig">' + fig(e.rework) + '</td>'
         + '<td class="fig">' + fig(e.days, { format: oneDecimalOf }) + '</td></tr>';
     }
@@ -641,7 +659,7 @@
       out += '<button class="v2row" type="button" data-act="jobsMechanic" data-who="' + esc(e.id) + '">'
         + '<span class="lead">' + draw('person', 20) + '</span>'
         + '<div class="txt"><div class="t">' + esc(e.name) + '</div>'
-        + '<div class="sub">' + esc(say('jbWorkSub', { open: e.open, rework: e.rework,
+        + '<div class="sub">' + esc(say(e.away ? 'jbWorkSubAway' : 'jbWorkSub', { open: e.open, away: e.away, rework: e.rework,
                                                         days: e.days == null ? '—' : oneDecimalOf(e.days) })) + '</div></div>'
         + '<div class="act">' + fig(e.open) + '</div></button>';
     }
@@ -709,6 +727,8 @@
         + '<h3 class="jb-listh" data-jb-listname="' + esc(v.list) + '">'
         + esc(v.list === 'mech' ? say('jbListMech', { name: v.whoName || v.who }) : say(LIST_WORD[v.list]))
         + ' (' + esc(String(v.total)) + ')</h3>'
+        + (v.list === 'mech' && v.whoAway ? '<p class="jb-dim" data-jb-away>'
+          + esc(say('jbListMechAway', { name: v.whoName || v.who }, v.whoAway)) + '</p>' : '')
         + '<button type="button" class="btn btn-quiet" data-act="jobListAll">' + esc(say('jbListAll')) + '</button>'
         + '<div class="jb-list" data-jb-list>' + body(v) + '</div></div>';
     }
