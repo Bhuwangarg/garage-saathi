@@ -46,6 +46,59 @@ async function recoverTabs(list) {
   }
 }
 
+/* Round 6b, the audit's list of 29 Nov (points 2 and 8): what a page records for a wait that runs out, and the question
+ * that reads it back -- at module level, so that a check with a browser of its own (test_v2_one_build_browser.js) puts
+ * the same recorder on its pages and prints the same report. The kit itself uses both as before. */
+const RECORDER = '(function(){ if (window.__dw) return; window.__dw = { toasts: [], asks: [] }; var seen = new WeakSet();'
+  + ' var look = function(){ var t = document.querySelectorAll("dialog.ov-toast"); for (var i = 0; i < t.length; i++) { if (seen.has(t[i])) continue;'
+  + ' var x = (t[i].querySelector(".ov-toast-text") || t[i]).textContent || ""; if (!x.trim()) continue; seen.add(t[i]); window.__dw.toasts.push(x.replace(/\\s+/g, " ").trim()); }'
+  + ' var c = document.querySelectorAll("dialog.ov-confirm"); for (var j = 0; j < c.length; j++) { if (seen.has(c[j])) continue; seen.add(c[j]); window.__dw.asks.push((c[j].textContent || "").replace(/\\s+/g, " ").trim().slice(0, 160)); } };'
+  + ' var start = function(){ new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] }); };'
+  + ' if (document.documentElement) start(); else document.addEventListener("DOMContentLoaded", start);'
+  /* Round 6b (the audit's list of 29 Nov, point 2): what a timed-out wait reports about the page. Which load of
+   * the page this is (a reload makes a new one); the page's long tasks (a busy page answers late, and that is not
+   * the same failure as a page that answered with the wrong thing); and each time a part of the screen was drawn
+   * again, with the route then. Read only by a wait that failed (t.state). */
+  + ' window.__dw.load = Date.now().toString(36) + Math.random().toString(36).slice(2, 7); window.__dw.long = []; window.__dw.draws = [];'
+  + ' window.__dw.longIn = function (l) { l.forEach(function (e) { window.__dw.long.push([Math.round(performance.timeOrigin + e.startTime), Math.round(e.duration)]); if (window.__dw.long.length > 60) window.__dw.long.shift(); }); };'
+  + ' try { window.__dw.lo = new PerformanceObserver(function (l) { window.__dw.longIn(l.getEntries()); }); window.__dw.lo.observe({ type: "longtask", buffered: true }); } catch (e) {}'
+  + ' var drawn = function (ms) { var app = document.getElementById("app"); if (!app) return; for (var i = 0; i < ms.length; i++) { var m = ms[i], t = m.target;'
+  + '   if (m.type !== "childList" || !m.addedNodes.length || !t || t.nodeType !== 1 || !(t === app || app.contains(t))) continue;'
+  + '   var name = t === app ? "#app" : t.nodeName.toLowerCase() + (typeof t.className === "string" && t.className ? "." + t.className.split(/\\s+/)[0] : "");'
+  + '   var data = ""; for (var k = 0; t.attributes && k < t.attributes.length; k++) if (/^data-/.test(t.attributes[k].name)) { data = "[" + t.attributes[k].name + "]"; break; }'
+  + '   if (t !== app && !data && t.parentNode !== app) continue;'
+  + '   var r = window.Router && Router.current ? Router.current() : null;'
+  + '   window.__dw.draws.push([Date.now(), name + data, r ? r.id : null]); if (window.__dw.draws.length > 40) window.__dw.draws.shift(); } };'
+  + ' var start2 = function () { new MutationObserver(drawn).observe(document.documentElement, { childList: true, subtree: true }); };'
+  + ' if (document.documentElement) start2(); else document.addEventListener("DOMContentLoaded", start2);'
+  /* Where the cursor went (a field let go of is when a waiting redraw lands), and the page's own moves: Back or a
+   * hash, and the page being left. Each with the time and the route then. */
+  + ' window.__dw.moves = []; var moved = function (what) { var r = window.Router && Router.current ? Router.current() : null;'
+  + '   window.__dw.moves.push([Date.now(), what, r ? r.id : null]); if (window.__dw.moves.length > 40) window.__dw.moves.shift(); };'
+  + ' var named = function (e) { return !e || !e.tagName ? String(e && e.nodeName || e) : e.tagName.toLowerCase() + (typeof e.className === "string" && e.className ? "." + e.className.split(/\\s+/)[0] : ""); };'
+  + ' document.addEventListener("focusin", function (e) { moved("focus " + named(e.target)); }, true);'
+  + ' document.addEventListener("focusout", function (e) { moved("let go " + named(e.target)); }, true);'
+  + ' window.addEventListener("popstate", function () { moved("popstate " + location.pathname + location.hash); });'
+  + ' window.addEventListener("hashchange", function () { moved("hash " + location.hash); });'
+  + ' window.addEventListener("pagehide", function () { moved("pagehide"); }); })();';
+
+function stateExpr(since) {
+  return '(function(){ var r = window.Router && Router.current ? Router.current() : null; var app = document.getElementById("app") || document.body; var dw = window.__dw || {};'
+  + ' var ae = document.activeElement, rows = {}; try { if (dw.lo && dw.longIn) dw.longIn(dw.lo.takeRecords()); } catch (e) {}'
+  + ' ["[data-review]", "[data-person]", "[data-card]", "[data-pass]", ".v2row", ".skeleton"].forEach(function (s) { rows[s] = app && app.querySelectorAll ? app.querySelectorAll(s).length : 0; });'
+  + ' return JSON.stringify({ href: location.href, load: dw.load || null, user: window.S && S.user ? S.user.id + " (" + S.user.role + ")" : null,'
+  + '   route: r ? { id: r.id, params: r.params || null } : null, screen: String((app && app.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 200), rows: rows,'
+  + '   dialogs: Array.prototype.map.call(document.querySelectorAll("dialog[open]"), function (d) { return String(d.className || ""); }),'
+  + '   focus: ae && ae !== document.body ? ae.tagName.toLowerCase() + (ae.className ? "." + String(ae.className).split(" ")[0] : "") + (ae.getAttribute && ae.getAttribute("type") ? "[type=" + ae.getAttribute("type") + "]" : "")'
+  + '     + (ae.value === undefined ? "" : ae.type === "search" ? " holding " + JSON.stringify(String(ae.value)) : " holding " + String(ae.value).length + " characters") : "body",'
+  + '   visible: document.visibilityState, hasFocus: document.hasFocus(),'
+  + '   sync: (function () { try { var i = window.Sync && Sync.info ? Sync.info() : null; return i ? String(i.status) + (i.authed ? "" : ", no session") : null; } catch (e) { return null; } })(),'
+  + '   sheet: (function () { var d = document.querySelector("dialog.ov-sheet[open], dialog.ov-confirm[open]"); return d ? String(d.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200) : null; })(),'
+  + '   longTasks: (dw.long || []).filter(function (x) { return x[0] + x[1] >= ' + since + '; }).map(function (x) { return [x[0] - ' + since + ', x[1]]; }),'
+  + '   draws: (dw.draws || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }),'
+  + '   moves: (dw.moves || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }) }); })()';
+}
+
 module.exports = function kit(o) {
   const PREFIX = o.prefix;
   const ROOT = path.resolve(process.env[PREFIX + '_ROOT'] || o.root);
@@ -293,39 +346,6 @@ srv.serve_forever()
 
   /* Every note the page shows and every question it asks, recorded by the page itself from its first script on, across
    * reloads: what a person would have seen, counted. Read only. */
-  const RECORDER = '(function(){ if (window.__dw) return; window.__dw = { toasts: [], asks: [] }; var seen = new WeakSet();'
-    + ' var look = function(){ var t = document.querySelectorAll("dialog.ov-toast"); for (var i = 0; i < t.length; i++) { if (seen.has(t[i])) continue;'
-    + ' var x = (t[i].querySelector(".ov-toast-text") || t[i]).textContent || ""; if (!x.trim()) continue; seen.add(t[i]); window.__dw.toasts.push(x.replace(/\\s+/g, " ").trim()); }'
-    + ' var c = document.querySelectorAll("dialog.ov-confirm"); for (var j = 0; j < c.length; j++) { if (seen.has(c[j])) continue; seen.add(c[j]); window.__dw.asks.push((c[j].textContent || "").replace(/\\s+/g, " ").trim().slice(0, 160)); } };'
-    + ' var start = function(){ new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] }); };'
-    + ' if (document.documentElement) start(); else document.addEventListener("DOMContentLoaded", start);'
-    /* Round 6b (the audit's list of 29 Nov, point 2): what a timed-out wait reports about the page. Which load of
-     * the page this is (a reload makes a new one); the page's long tasks (a busy page answers late, and that is not
-     * the same failure as a page that answered with the wrong thing); and each time a part of the screen was drawn
-     * again, with the route then. Read only by a wait that failed (t.state). */
-    + ' window.__dw.load = Date.now().toString(36) + Math.random().toString(36).slice(2, 7); window.__dw.long = []; window.__dw.draws = [];'
-    + ' window.__dw.longIn = function (l) { l.forEach(function (e) { window.__dw.long.push([Math.round(performance.timeOrigin + e.startTime), Math.round(e.duration)]); if (window.__dw.long.length > 60) window.__dw.long.shift(); }); };'
-    + ' try { window.__dw.lo = new PerformanceObserver(function (l) { window.__dw.longIn(l.getEntries()); }); window.__dw.lo.observe({ type: "longtask", buffered: true }); } catch (e) {}'
-    + ' var drawn = function (ms) { var app = document.getElementById("app"); if (!app) return; for (var i = 0; i < ms.length; i++) { var m = ms[i], t = m.target;'
-    + '   if (m.type !== "childList" || !m.addedNodes.length || !t || t.nodeType !== 1 || !(t === app || app.contains(t))) continue;'
-    + '   var name = t === app ? "#app" : t.nodeName.toLowerCase() + (typeof t.className === "string" && t.className ? "." + t.className.split(/\\s+/)[0] : "");'
-    + '   var data = ""; for (var k = 0; t.attributes && k < t.attributes.length; k++) if (/^data-/.test(t.attributes[k].name)) { data = "[" + t.attributes[k].name + "]"; break; }'
-    + '   if (t !== app && !data && t.parentNode !== app) continue;'
-    + '   var r = window.Router && Router.current ? Router.current() : null;'
-    + '   window.__dw.draws.push([Date.now(), name + data, r ? r.id : null]); if (window.__dw.draws.length > 40) window.__dw.draws.shift(); } };'
-    + ' var start2 = function () { new MutationObserver(drawn).observe(document.documentElement, { childList: true, subtree: true }); };'
-    + ' if (document.documentElement) start2(); else document.addEventListener("DOMContentLoaded", start2);'
-    /* Where the cursor went (a field let go of is when a waiting redraw lands), and the page's own moves: Back or a
-     * hash, and the page being left. Each with the time and the route then. */
-    + ' window.__dw.moves = []; var moved = function (what) { var r = window.Router && Router.current ? Router.current() : null;'
-    + '   window.__dw.moves.push([Date.now(), what, r ? r.id : null]); if (window.__dw.moves.length > 40) window.__dw.moves.shift(); };'
-    + ' var named = function (e) { return !e || !e.tagName ? String(e && e.nodeName || e) : e.tagName.toLowerCase() + (typeof e.className === "string" && e.className ? "." + e.className.split(/\\s+/)[0] : ""); };'
-    + ' document.addEventListener("focusin", function (e) { moved("focus " + named(e.target)); }, true);'
-    + ' document.addEventListener("focusout", function (e) { moved("let go " + named(e.target)); }, true);'
-    + ' window.addEventListener("popstate", function () { moved("popstate " + location.pathname + location.hash); });'
-    + ' window.addEventListener("hashchange", function () { moved("hash " + location.hash); });'
-    + ' window.addEventListener("pagehide", function () { moved("pagehide"); }); })();';
-
   let seq = 0;
   const tabs = [];
   const RETRIES = [];       // presses made again because the one before had no effect
@@ -383,20 +403,7 @@ srv.serve_forever()
      * tasks since the wait began; and each time a part of the screen was drawn again since 2 s before it. Read only. */
     t.state = async (since, load0) => {
       const asked = Date.now();
-      const q = '(function(){ var r = window.Router && Router.current ? Router.current() : null; var app = document.getElementById("app") || document.body; var dw = window.__dw || {};'
-        + ' var ae = document.activeElement, rows = {}; try { if (dw.lo && dw.longIn) dw.longIn(dw.lo.takeRecords()); } catch (e) {}'
-        + ' ["[data-review]", "[data-person]", "[data-card]", "[data-pass]", ".v2row", ".skeleton"].forEach(function (s) { rows[s] = app && app.querySelectorAll ? app.querySelectorAll(s).length : 0; });'
-        + ' return JSON.stringify({ href: location.href, load: dw.load || null, user: window.S && S.user ? S.user.id + " (" + S.user.role + ")" : null,'
-        + '   route: r ? { id: r.id, params: r.params || null } : null, screen: String((app && app.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 200), rows: rows,'
-        + '   dialogs: Array.prototype.map.call(document.querySelectorAll("dialog[open]"), function (d) { return String(d.className || ""); }),'
-        + '   focus: ae && ae !== document.body ? ae.tagName.toLowerCase() + (ae.className ? "." + String(ae.className).split(" ")[0] : "") + (ae.getAttribute && ae.getAttribute("type") ? "[type=" + ae.getAttribute("type") + "]" : "")'
-        + '     + (ae.value === undefined ? "" : ae.type === "search" ? " holding " + JSON.stringify(String(ae.value)) : " holding " + String(ae.value).length + " characters") : "body",'
-        + '   visible: document.visibilityState, hasFocus: document.hasFocus(),'
-        + '   sync: (function () { try { var i = window.Sync && Sync.info ? Sync.info() : null; return i ? String(i.status) + (i.authed ? "" : ", no session") : null; } catch (e) { return null; } })(),'
-        + '   sheet: (function () { var d = document.querySelector("dialog.ov-sheet[open], dialog.ov-confirm[open]"); return d ? String(d.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200) : null; })(),'
-        + '   longTasks: (dw.long || []).filter(function (x) { return x[0] + x[1] >= ' + since + '; }).map(function (x) { return [x[0] - ' + since + ', x[1]]; }),'
-        + '   draws: (dw.draws || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }),'
-        + '   moves: (dw.moves || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }) }); })()';
+      const q = stateExpr(since);
       let got = null;
       try { got = await Promise.race([t.eval(q), sleep(5000).then(() => '__busy__')]); } catch (e) { got = null; }
       const took = Date.now() - asked;
@@ -846,3 +853,5 @@ srv.serve_forever()
            chromePid: async () => (await browser()).proc.pid, closeBrowser };
 };
 module.exports.recoverTabs = recoverTabs;
+module.exports.RECORDER = RECORDER;
+module.exports.stateExpr = stateExpr;
