@@ -118,7 +118,7 @@ rec("jobcards", "${P9.editCard}", {"busId": "${P9.editBus}", "problem": "Test fa
     "partsUsed": [], "partRequests": [], "coreReturns": [], "createdAt": now - DAY}, at=now - HOUR)
 # item 7: a throw-away login whose PIN the check changes
 make_user("pin9", "Test Pin Nine", "mechanic")
-# item 4: a card signed off -- written closed here and signed off by the owner after the push (AFTER9): the server refuses a
+# item 4: a card signed off -- written closed here and signed off by the supervisor after the push (AFTER9): the server refuses a
 # card that arrives signed off without having been closed (v2_real_records' two signed-off cards are refused so)
 SIGNED = {"busId": "${P9.editBus}", "problem": "Test fault: signed off already", "priority": "low", "status": "done",
           "reportedBy": "u-sup", "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": "Body"}],
@@ -142,9 +142,12 @@ rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
 S._upsert_record(c, "gatechecks", gc["id"], gc, now, rev)
 c.commit()
 c.close()
-# item 4: the closed card signed off by the owner, as the server takes a second signature
-signed = dict(SIGNED, id="${P9.signedCard}", status="verified", verifiedBy="u-owner", verifiedAt=now - DAY, updatedAt=now)
-sres = S.push([{"store": "jobcards", "id": "${P9.signedCard}", "data": signed, "updatedAt": now}], actor)
+# item 4: the closed card signed off by the supervisor: the fixture's push, made as the owner, is the close as the server
+# counts it, and the server takes a second signature only from somebody else ("you closed this job")
+_sup = row("u-sup")
+signed = dict(SIGNED, id="${P9.signedCard}", status="verified", verifiedBy="u-sup", verifiedAt=now - DAY, updatedAt=now)
+sres = S.push([{"store": "jobcards", "id": "${P9.signedCard}", "data": signed, "updatedAt": now}],
+              {"id": _sup[0], "name": _sup[1], "role": _sup[2]})
 assert not sres.get("refused"), "the signed-off card was refused: %r" % (sres.get("refused"),)
 `;
 const kit = require('./v2_browser_kit.js');
