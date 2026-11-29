@@ -410,13 +410,32 @@ check('A4 thirteen seconds on People touching nothing rebuilds nothing', async (
   await nav(d, 'people', '/^People/');
   await d.waitFor('Sync.info().complete === true', 10000, 'a complete copy');
   await sleep(1500);
-  await d.eval('(function(){ window.__rb = 0; var see = function(r){ r.forEach(function(x){ if (x.removedNodes.length) window.__rb++; }); };'
+  /* The audit's point 15 (30 Nov 2026): this failed once in six whole runs and was not seen in 36 with a probe, so a
+   * rebuild it counts says what had changed by then, from the page itself: each of S.cache's stores that is another
+   * array than at the start (its name, length before and after), any store new since, Sync.info()'s status, failKind,
+   * lastRev, complete and behind, and the route -- with the same read of the start beside it. Nothing it counts or
+   * asks is changed: the next sighting explains itself. */
+  await d.eval('(function(){ window.__rb = 0; window.__rbWhy = [];'
+    + ' var snap = {}; Object.keys(S.cache || {}).forEach(function(k){ snap[k] = S.cache[k]; });'
+    + ' var len = function(a){ return Array.isArray(a) ? a.length : a === undefined ? "none" : typeof a; };'
+    + ' var now = function(){ var i = {}, r = null; try { i = Sync.info(); } catch (e) { i = { status: "Sync.info() threw: " + e.message }; }'
+    + '   try { r = Router.current(); } catch (e) { r = "Router.current() threw: " + e.message; }'
+    + '   return { status: i.status, failKind: i.failKind, lastRev: i.lastRev, complete: i.complete, behind: i.behind, route: r }; };'
+    + ' window.__rbStart = now();'
+    + ' var see = function(r){ r.forEach(function(x){ if (!x.removedNodes.length) return; window.__rb++; if (window.__rbWhy.length >= 6) return;'
+    + '   var c = S.cache || {}, w = now();'
+    + '   w.atMs = Math.round(performance.now()); w.on = x.target.id; w.removed = x.removedNodes.length; w.added = x.addedNodes.length;'
+    + '   w.storesChanged = Object.keys(snap).filter(function(k){ return c[k] !== snap[k]; }).map(function(k){ return k + " " + len(snap[k]) + ">" + len(c[k]); });'
+    + '   w.newStores = Object.keys(c).filter(function(k){ return !(k in snap); }).map(function(k){ return k + " " + len(c[k]); });'
+    + '   window.__rbWhy.push(w); }); };'
     + ' new MutationObserver(see).observe(document.getElementById("screen"), { childList: true });'
     + ' new MutationObserver(see).observe(document.getElementById("app"), { childList: true });'
     + ' window.__first = document.getElementById("screen").firstElementChild; return true; })()');
   await sleep(13000);
   const rb = await d.eval('window.__rb');
-  assert(rb === 0, 'the screen was thrown away and rebuilt ' + rb + ' time(s) in 13 s with nothing touched');
+  const why = rb === 0 ? '' : '; what had changed when it was rebuilt (the first six times), with the start beside it: '
+    + await d.eval('JSON.stringify({ start: window.__rbStart, rebuilt: window.__rbWhy })').catch((e) => 'not readable from the page (' + e.message + ')');
+  assert(rb === 0, 'the screen was thrown away and rebuilt ' + rb + ' time(s) in 13 s with nothing touched' + why);
   assert(await d.eval('!!document.getElementById("screen") && document.getElementById("screen").firstElementChild === window.__first'), 'the screen is not the one that was drawn 13 s ago');
 }, { group: 'quiet' });
 
