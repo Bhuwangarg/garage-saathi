@@ -166,8 +166,10 @@ function el(tag) {
 /* outside.js and ui/passes.js are loaded because the card now ASKS them: whether a card is an outside one
  * and whether its gate is met (Outside), and the slip and the other two gate-pass sheets (Passes). */
 // Round 5: ui/picker.js too, because the new-card sheet's bus is the type-to-search picker (changed on purpose).
+// Round 8 (item 11): cost.js too, because the card shows its hours and its cost from the one cost module (Cost.forCard),
+// loaded before the card as index.html loads it (changed on purpose: a module the card now asks, as round 5's picker).
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'ui/picker.js',
-             'fmt.js', 'caps.js', 'router.js', 'outside.js', 'ui/passes.js', 'screens/jobcard.js', 'screens/jobs.js'];
+             'fmt.js', 'caps.js', 'router.js', 'outside.js', 'cost.js', 'ui/passes.js', 'screens/jobcard.js', 'screens/jobs.js'];
 
 /* A fake IndexedDB of one store. The two taps and the sign-off are LOCAL writes,
  * so the assertion that matters is what landed in the record — not that a
@@ -1553,6 +1555,181 @@ test('R6R MUTANT must fail: Jobs forgets the visit when it is left', () => {
 /* =====================================================================================================
  * run
  * ===================================================================================================== */
+/* =====================================================================================================
+ * ROUND 8 (evidence/round8-check/ORDER.md): items 1, 2, 3, 4, 9 and 11 on the job card and on Jobs. Each rule is held
+ * here, and each is broken once below (a MUTANT that must turn it red), as the order asks.
+ * ===================================================================================================== */
+const userOf = (id) => U.filter((u) => u.id === id)[0];
+const signed = () => Object.assign(closedBy('u-sup'), { status: 'verified', verifiedBy: 'u-own', verifiedAt: NOW });
+function r8mutant(file, from, to) {
+  const src = read(V2('screens', file));
+  if (src.indexOf(from) < 0) throw new Error('the mutant\'s target is no longer in ' + file + ': ' + from);
+  return src.split(from).join(to);
+}
+function r8red(name, o, rule) {
+  test(name, async () => {
+    let red = false;
+    try { await rule(o); } catch (e) { red = true; }
+    assert(red, 'the check stayed GREEN with the mutation applied -- it is decoration');
+  });
+}
+
+// R8.1 item 1: one write of the card; every move kept, from, to, who, when; a reason only where the sheet asks it.
+async function ruleR81(o) {
+  o = o || {};
+  const a = asRole('u-sup', { cards: [card()], jobcard: o.jobcard });
+  const m1 = await a.win.Jobcard.moveWrite('j-mine', 'b2', userOf('u-sup'), 'not asked, not kept');
+  assert(m1 && m1.busId === 'b2' && (m1.busMoves || []).length === 1, 'the supervisor could not move an open card: ' + JSON.stringify(m1));
+  const mv = m1.busMoves[0];
+  assert(mv.from === 'b1' && mv.to === 'b2' && mv.by === 'u-sup' && typeof mv.at === 'number' && mv.reason === '', 'the move kept: ' + JSON.stringify(mv));
+  const kept = a.db._row('j-mine');
+  assert(kept.busId === 'b2' && kept.busMoves.length === 1, 'the stored card does not hold the move');
+  assert.strictEqual(await a.win.Jobcard.moveWrite('j-mine', 'b2', userOf('u-sup'), ''), null, 'a move to the bus it is on was written');
+  const b = asRole('u-own', { cards: [signed()], jobcard: o.jobcard });
+  const m2 = await b.win.Jobcard.moveWrite('j-mine', 'b2', userOf('u-own'), '  logged against   the wrong bus ');
+  assert(m2 && m2.busMoves[0].reason === 'logged against the wrong bus', 'the owner\'s reason on a signed-off card: ' + JSON.stringify(m2 && m2.busMoves));
+  const c = asRole('u-sup', { cards: [signed()], jobcard: o.jobcard });
+  assert.strictEqual(await c.win.Jobcard.moveWrite('j-mine', 'b2', userOf('u-sup'), ''), null, 'the supervisor moved a signed-off card');
+  const d = asRole('u-store', { cards: [card()], jobcard: o.jobcard });
+  assert.strictEqual(await d.win.Jobcard.moveWrite('j-mine', 'b2', userOf('u-store'), ''), null, 'the store moved a card');
+}
+test('R8.1 item 1: a move is one write of the card that keeps every move, and a reason only where it is asked', () => ruleR81());
+r8red('R8.1b MUTANT: the move is not kept on the card turns R8.1 red',
+  { jobcard: r8mutant('jobcard.js', "c.busMoves = (c.busMoves || []).concat([{ from: c.busId, to: String(to), by: me.id, at: Date.now(), reason: why }]);", '') }, ruleR81);
+r8red('R8.1c MUTANT: the supervisor may move a signed-off card turns R8.1 red',
+  { jobcard: r8mutant('jobcard.js', "var MOVE_SIGNED_ROLES = ['owner'];", "var MOVE_SIGNED_ROLES = ['owner', 'supervisor'];") }, ruleR81);
+
+// R8.2 item 1: the card shows its moves under its bus, oldest first; the sheet warns of a pass and asks why when signed.
+function ruleR82(o) {
+  o = o || {};
+  const moves = [{ from: 'b1', to: 'b2', by: 'u-sup', at: NOW - 2 * DAY, reason: '' }, { from: 'b2', to: 'b1', by: 'u-own', at: NOW - DAY, reason: 'typed on the wrong card' }];
+  const a = asRole('u-sup', { cards: [card({ busMoves: moves })], jobcard: o.jobcard });
+  const t = a.win.Jobcard.render(model(a, { params: { id: 'j-mine' } })).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  const one = t.indexOf('Bus corrected from RJ09PA6126 · Mohan'), two = t.indexOf('Bus corrected from RJ14PA1023 · Owner');
+  assert(one >= 0 && two > one, 'the two moves are not drawn, oldest first: ' + t.slice(0, 400));
+  assert(/Bus corrected from RJ14PA1023 · Owner · [^·]+ · typed on the wrong card/.test(t), 'the reason is not drawn with its move');
+  const sheetOpen = a.win.Jobcard.moveSheet(card(), B, '');
+  const sheetSigned = a.win.Jobcard.moveSheet(signed(), B, 'RJ09PA6126');
+  assert(!/data-field="reason"/.test(sheetOpen) && /data-field="reason"/.test(sheetSigned), 'why is asked on a card not signed off, or not on a signed one');
+  assert(/This card has a gate pass for RJ09PA6126\. The pass stays as it was printed\./.test(sheetSigned) && !/gate pass for/.test(sheetOpen), 'the pass is not said before the move');
+}
+test('R8.2 item 1: the card shows its moves, and the sheet says what a move does to a pass and asks why when signed', () => ruleR82());
+r8red('R8.2b MUTANT: the moves are not drawn turns R8.2 red',
+  { jobcard: r8mutant('jobcard.js', "      bits = [say('jcMoveLine', { bus: regOf(v.buses, mv.from) || String(mv.from || '—') })];", "      bits = [];") }, ruleR82);
+
+// R8.3 item 3: a reused line is its own line, marked "reused", beside the new line of the same part.
+function ruleR83(o) {
+  o = o || {};
+  const used = [{ partId: 'p1', qty: 1, cost: 450, by: 'u-store', at: NOW - HOUR }, { partId: 'p1', qty: 1, cost: 100, reused: true, by: 'u-store', at: NOW - HOUR }];
+  const a = asRole('u-sup', { cards: [card({ partsUsed: used })], jobcard: o.jobcard });
+  const html = a.win.Jobcard.render(model(a, { params: { id: 'j-mine' } }));
+  const rows = html.split('data-act="jobLedger"').slice(1);
+  assert.strictEqual(rows.length, 2, 'the two lines of the same part are not two lines');
+  assert(!/reused/.test(rows[0].slice(0, rows[0].indexOf('</button>'))) && /data-reused="1"/.test(rows[1]) && />reused/.test(rows[1]), 'the reused line is not marked, or the new one is');
+  const ledger = [{ id: 'l1', partId: 'p1', type: 'out', qty: 1, unitCost: 450, jobId: 'j-mine', by: 'u-store', at: NOW - HOUR },
+                  { id: 'l2', partId: 'p1', type: 'out', qty: 1, unitCost: 100, reused: true, jobId: 'j-mine', by: 'u-store', at: NOW - HOUR }];
+  const sheet = a.win.Jobcard.ledgerSheet({ partId: 'p1', reused: true }, card({ partsUsed: used }), ledger, P);
+  assert(/₹100/.test(sheet) && !/₹450/.test(sheet) && /Store/.test(sheet), 'the reused line\'s ledger does not show its own row, its money and who: ' + sheet.slice(0, 300));
+}
+test('R8.3 item 3: a reused line is its own, marked, and its ledger shows its own money and who', () => ruleR83());
+r8red('R8.3b MUTANT: a reused line is not marked turns R8.3 red',
+  { jobcard: r8mutant('jobcard.js', "if (p && p.reused) bits.push(say('jcReused'));", '') }, ruleR83);
+
+// R8.4 item 11: the card's hours and cost, from Cost.forCard, for every login but a mechanic.
+function ruleR84(o) {
+  o = o || {};
+  const meta = [{ key: 'garage', labourRate: 300 }];
+  const done = card({ status: 'done', closedAt: NOW, closedBy: 'u-m1', labourHours: 3.5, partsUsed: [{ partId: 'p1', qty: 2, cost: 900 }] });
+  const see = (who, cache) => { const l = asRole(who, { cards: [done], jobcard: o.jobcard }); return l.win.Jobcard.render(model(l, { params: { id: 'j-mine' }, cache: cache })); };
+  const block = (html) => { const i = html.indexOf('jc-cost'); return i < 0 ? null : html.slice(i, html.indexOf('</section>', i)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '); };
+  for (const who of ['u-own', 'u-sup', 'u-store']) {
+    const b = block(see(who, { meta: meta }));
+    assert(b && /Labour \(3\.5 hr\) ₹1,050/.test(b) && /Parts ₹900/.test(b) && /Repair cost ₹1,950/.test(b) && !/Not complete/.test(b), who + ': ' + b);
+  }
+  assert.strictEqual(block(see('u-m1', { meta: meta })), null, 'a mechanic was shown the labour hours and the cost');
+  const noRate = block(see('u-own', {}));
+  assert(noRate && /Not complete/.test(noRate) && /Labour on 1 card not counted: no rate set/.test(noRate) && /Repair cost ₹900/.test(noRate), 'with no rate: ' + noRate);
+}
+test('R8.4 item 11: the card shows "Labour (3.5 hr)" at the garage\'s rate and the repair cost, says what it could not count, and not to a mechanic', () => ruleR84());
+r8red('R8.4b MUTANT: a mechanic is shown the cost turns R8.4 red',
+  { jobcard: r8mutant('jobcard.js', 'mayCost: !isMech,', 'mayCost: true,') }, ruleR84);
+r8red('R8.4c MUTANT: labour is drawn without its hours turns R8.4 red',
+  { jobcard: r8mutant('jobcard.js', "say('jcCostLabour', { h: hoursShown(r.hours) })", "say('jcCostLabourBare')") }, ruleR84);
+
+// R8.5 item 4: each mechanic's rework and days, worked out as the old app's, and the cards nobody can date said once.
+function ruleR85(o) {
+  o = o || {};
+  const crew1 = [{ userId: 'u-m1', task: '' }];
+  const cards = [card({ id: 'k1', assignees: crew1, assignedTo: 'u-m1', status: 'verified', enterAt: NOW - 10 * DAY, outAt: NOW - 8 * DAY, closedAt: NOW - 8 * DAY, reworkCount: 1 }),
+                 card({ id: 'k2', assignees: crew1, assignedTo: 'u-m1', status: 'done', enterAt: null, outAt: null, createdAt: NOW - 7 * DAY, closedAt: NOW - 4 * DAY, reworkCount: 2 }),
+                 card({ id: 'k3', assignees: crew1, assignedTo: 'u-m1', status: 'open' }),
+                 card({ id: 'k4', assignees: [{ userId: 'u-m2', task: '' }], assignedTo: 'u-m2', status: 'done', enterAt: null, outAt: null, createdAt: null, closedAt: null })];
+  const l = load({ me: U[0], cards: cards, jobs: o.jobs });
+  const w = l.win.Jobs.workload(cards, U);
+  const m1 = w.filter((e) => e.id === 'u-m1')[0];
+  assert(m1 && m1.open === 1 && m1.rework === 3 && m1.days === 2.5, 'Ramesh: ' + JSON.stringify(m1));
+  assert.strictEqual(w.unknownDays, 1, 'the closed card nobody can date is not counted once');
+  const m2 = w.filter((e) => e.id === 'u-m2')[0];
+  assert(m2 && m2.days === null, 'a mechanic whose closed card has no times got a figure');
+}
+test('R8.5 item 4: rework is the old app\'s count, days its turnaround per closed card, one decimal', () => ruleR85());
+r8red('R8.5b MUTANT: days from closed minus created only turns R8.5 red',
+  { jobs: r8mutant('jobs.js', 'if (enter !== null && out !== null && out >= enter) return out - enter;', '') }, ruleR85);
+
+// R8.6 item 4: a mechanic's row opens his own open cards, named for him.
+function ruleR86(o) {
+  o = o || {};
+  const cards = [card({ id: 'a1' }), card({ id: 'a2', assignees: [{ userId: 'u-m2', task: '' }], assignedTo: 'u-m2' }),
+                 card({ id: 'a3', status: 'done', closedAt: NOW, closedBy: 'u-m1' })];
+  const l = load({ me: U[0], cards: cards, jobs: o.jobs });
+  l.win.S.user = U[0];
+  // Opened FROM the Workload tab, as a person opens it (it stays the current tab): the browser check found the list
+  // drawing the workload again there.
+  l.win.Jobs.filter('workload');
+  const html = l.win.Jobs.render(model(l, { route: 'jobs', params: { list: 'open', who: 'u-m1' }, me: U[0], cards: cards }));
+  const drawn = (html.match(/data-card="([^"]+)"/g) || []).map((x) => x.slice(11, -1)).sort();
+  assert.deepStrictEqual(drawn, ['a1'], 'his row does not open exactly his open cards: ' + JSON.stringify(drawn));
+  assert(/Open cards of Ramesh Kumar/.test(html), 'the list is not named for him');
+  l.win.Jobs.filter('workload');
+  const tab = l.win.Jobs.render(model(l, { route: 'jobs', params: null, me: U[0], cards: cards }));
+  l.win.Jobs.filter('open');
+  assert(/data-act="jobsMechanic" data-who="u-m1"/.test(tab), 'a mechanic\'s workload row is not a press that opens his cards: ' + tab.slice(0, 300));
+}
+test('R8.6 item 4: a mechanic\'s row opens his own open cards, named for him', () => ruleR86());
+r8red('R8.6c MUTANT: the mechanic\'s list draws the workload when opened from it turns R8.6 red',
+  { jobs: r8mutant('jobs.js', "if (v.filter === 'workload' && !v.list) return", "if (v.filter === 'workload') return") }, ruleR86);
+r8red('R8.6b MUTANT: the mechanic\'s list is the whole Open list turns R8.6 red',
+  { jobs: r8mutant('jobs.js', "var named = list && list !== 'open' ? list : (who ? 'mech' : null);", "var named = list && list !== 'open' ? list : null;") }, ruleR86);
+
+// R8.7 item 9: past the newest three, the rest of a card's passes are one press away.
+function ruleR87(o) {
+  o = o || {};
+  const passes = [1, 2, 3, 4, 5].map((n) => ({ id: 'gp' + n, no: 'OJ-' + n, jobId: 'j-mine', busId: 'b1', status: 'out', issuedAt: NOW - n * DAY, unitName: 'Unit ' + n, vendorName: 'V' }));
+  const a = asRole('u-sup', { cards: [card({ externalVendor: 'V' })], jobcard: o.jobcard });
+  const html = a.win.Jobcard.render(model(a, { params: { id: 'j-mine' }, cache: { gatepasses: passes } }));
+  assert.strictEqual((html.match(/data-act="jobPass"/g) || []).length, 3, 'not the newest three');
+  assert(/data-act="jobAllPasses"/.test(html) && /Show all 5 gate passes/.test(html), 'the rest are out of reach');
+}
+test('R8.7 item 9: past the newest three gate passes, "Show all" brings the rest within reach', () => ruleR87());
+r8red('R8.7b MUTANT: no "Show all" turns R8.7 red',
+  { jobcard: r8mutant('jobcard.js', "          + row({ act: 'jobAllPasses', t: say('jcPassAll', { total: passes.length }) });", ';') }, ruleR87);
+
+// R8.8 item 2: a new card's "Odometer not working" for the logins that write a bus; ticked, no reading is kept.
+function ruleR88(o) {
+  o = o || {};
+  const l = load({ me: U[0], cards: [], jobs: o.jobs });
+  const withTick = l.win.Jobs.newSheet(B, U, true), without = l.win.Jobs.newSheet(B, U, false);
+  assert(/data-jb-odotick/.test(withTick) && /Odometer not working on this bus/.test(withTick), 'no tick for a login that writes a bus');
+  assert(!/data-jb-odotick/.test(without), 'a tick for a login that may not write a bus');
+  const r = l.win.Jobs.create({ busId: 'b1', problem: 'Test: odometer cable', odometer: '48210', odoBroken: true }, U[0]);
+  assert(r && r.odometer === null, 'a card made with the tick kept a reading: ' + (r && r.odometer));
+  const r2 = l.win.Jobs.create({ busId: 'b1', problem: 'Test: horn', odometer: '48210', odoBroken: false }, U[0]);
+  assert(r2 && r2.odometer === 48210, 'an unticked card lost its reading');
+}
+test('R8.8 item 2: "Odometer not working" on a new card for the owner and the supervisor, and a ticked card keeps no reading', () => ruleR88());
+r8red('R8.8b MUTANT: a ticked card keeps the reading turns R8.8 red',
+  { jobs: r8mutant('jobs.js', "odometer: f.odoBroken === true || f.odometer === '' || f.odometer == null ? null : Number(f.odometer),", "odometer: f.odometer === '' || f.odometer == null ? null : Number(f.odometer),") }, ruleR88);
+
 (async function () {
   await runAll();
   console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok');

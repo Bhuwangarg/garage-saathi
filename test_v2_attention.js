@@ -875,6 +875,24 @@ test('band 4 reads nearest to today first: a paper long run out comes after one 
   assert.strictEqual(soon.tone, 'warn', 'an expiring paper is not --warn');
 });
 
+/* Round 8, item 10, the other half: today's work before papers. With twelve papers long run out, every row of work
+ * waiting on a person -- the sign-off, the breakdown pattern, tonight's empty seats -- sits above every paper, and the
+ * first row after the safety and money bands is work, not a paper. */
+test('round 8: with twelve papers run out, every work row ranks above every paper, a sign-off among them', () => {
+  const l = load({ role: 'owner' });
+  const data = seed();
+  for (let i = 0; i < 12; i++) data.buses[0].docs.push({ type: 'Old paper ' + i, expiry: NOW - (100 + i) * DAY });
+  const rows = l.win.Attention.index(data, me('owner'), NOW).rows;
+  const work = rows.filter((r) => ['verifyJob', 'breakdown', 'seat'].indexOf(r.kind) >= 0);
+  const papers = rows.filter((r) => r.kind === 'busPaper' || r.kind === 'crewPaper');
+  assert(work.some((r) => r.kind === 'verifyJob') && papers.length >= 12, 'the seed does not give a sign-off and the twelve papers, so this proves nothing');
+  const lastWork = Math.max.apply(null, work.map((r) => rows.indexOf(r)));
+  const firstPaper = Math.min.apply(null, papers.map((r) => rows.indexOf(r)));
+  assert(lastWork < firstPaper, 'a paper ranks above work waiting on a person: ' + JSON.stringify(rows.map((r) => r.id)));
+  const afterMoney = rows.filter((r) => r.band > 2)[0];
+  assert(afterMoney && afterMoney.band === 3, 'the first row after safety and money is not work: ' + (afterMoney && afterMoney.id));
+});
+
 /* `id` ascending, so a tie is stable and the list does not shuffle between two
  * draws of the same data.
  * MUTATION: drop the id key from compare(). */

@@ -1697,6 +1697,43 @@ test('MUTANT must fail: the field guard is moved below the data-act read', () =>
   assert(act > 0);
 });
 
+/* =====================================================================================================
+ * ROUND 8, item 3 (round8-old-app-features-ui.md section 3): "Reused / second-hand" when a part is issued -- the old app's
+ * tick for every part, what it is worth, and its own line and ledger row. Each rule broken once below.
+ * ===================================================================================================== */
+function ruleST81(l) {
+  const S = l.win.Store;
+  const part = { id: 'p-ok', name: 'Air Filter', unit: 'pc', qty: 9, unitCost: 650 };
+  const open = card({ partsUsed: [{ partId: 'p-ok', qty: 1, cost: 650, reused: false }] });
+  const r = S.issueWrites(part, open, 2, true, { id: 'u-store' }, NOW, '120');
+  assert(r.ledger.reused === true && r.ledger.unitCost === 120 && r.ledger.reason === 'Issued to job (reused)', 'the ledger row: ' + JSON.stringify(r.ledger));
+  const lines = r.card.partsUsed;
+  assert.strictEqual(lines.length, 2, 'the reused line shares the new line');
+  assert(lines[0].reused === false && lines[0].cost === 650 && lines[1].reused === true && lines[1].qty === 2 && lines[1].cost === 240, 'each line\'s own money: ' + JSON.stringify(lines));
+  const n = S.issueWrites(part, open, 1, false, { id: 'u-store' }, NOW, '120');
+  assert(n.ledger.unitCost === 650 && !n.ledger.reused, 'a new part took the worth typed for a reused one');
+  const z = S.issueWrites(part, open, 1, true, { id: 'u-store' }, NOW, '');
+  assert(z.ledger.unitCost === 0 && z.card.partsUsed[1].cost === 0, 'a reused part with no worth typed is not 0 (the old app\'s "0 is fine for a scrap-pile part")');
+}
+test('R8 item 3: a reused part is issued at what it is worth, on its own line and its own ledger row', () => ruleST81(asRole('u-store')));
+mustRedStore('R8 MUTANT must fail: a reused part is issued at the new price again',
+  "var unit = reused ? Math.max(0, Number(worth) || 0) : (Number(part.unitCost) || 0);", "var unit = Number(part.unitCost) || 0;", ruleST81);
+
+function ruleST82(l) {
+  const S = l.win.Store;
+  S._issue({ cardId: 'j-4f2', partId: 'p-ok', search: '', qty: '1', reused: false });
+  const off = S.issueSheet(model(l));
+  assert(/data-field="stIssueReused"/.test(off) && /Reused \/ second-hand part/.test(off), 'no tick for this part');
+  assert(/data-st-worth hidden/.test(off) && /data-field="stIssueWorth"[^>]*value="0"/.test(off), 'the worth is not hidden and 0 until ticked');
+  S._issue({ cardId: 'j-4f2', partId: 'p-ok', search: '', qty: '1', reused: true, worth: '75' });
+  const on = S.issueSheet(model(l));
+  assert(/data-field="stIssueReused" checked/.test(on) && !/data-st-worth hidden/.test(on) && /data-field="stIssueWorth"[^>]*value="75"/.test(on), 'ticked: the worth box');
+  assert(/new-part price/i.test(on) || /real worth|असली कीमत|actually worth/i.test(on), 'the old app\'s hint under the worth is missing');
+}
+test('R8 item 3: the issue sheet offers "Reused / second-hand" for every part, and its worth once ticked', () => ruleST82(asRole('u-store')));
+mustRedStore('R8 MUTANT must fail: the worth box is drawn before the tick',
+  "+ '<div class=\"st-worth\" data-st-worth' + (reused ? '' : ' hidden') + '>'", "+ '<div class=\"st-worth\" data-st-worth>'", ruleST82);
+
 /* ===================================================================================================== */
 
 runAll().then(() => {

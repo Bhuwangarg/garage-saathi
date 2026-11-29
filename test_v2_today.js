@@ -539,6 +539,24 @@ test('a card capped at five rows says how many there are, and draws five', () =>
   assert(dcard.indexOf('class="sub"') < 0, 'a desk row drew its second line: a desk row is one line and 32px');
 });
 
+/* ROUND 8, item 10 (the audit's D14, "Standing 940.6 h"): up to two days the hours, one decimal, as before; from 48
+ * hours whole days, the turn Jobs and Store already make at 48 -- in the words and in the row's figure. */
+function standingCard(l, enteredHoursAgo) {
+  const yard = l.Today.render(frame('supervisor', { cache: { jobcards: [{ id: 'jd', busId: 'b1', problem: 'x', status: 'open', enterAt: NOW - enteredHoursAgo * HOUR }] } }));
+  return (/Standing in the yard<\/h3>([\s\S]*?)<\/section>/.exec(yard) || [])[1] || '';
+}
+function ruleT81(l) {
+  const short = standingCard(l, 6.5).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert(/Standing 6\.5 h\./.test(short) && /6\.5 h/.test(short), 'under two days, not the hours: ' + short);
+  const long = standingCard(l, 940.6).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert(/Standing 39 days\./.test(long), 'past two days, not days: ' + long);
+  assert(!/940/.test(long), 'the hours are still drawn past two days: ' + long);
+  assert(/\b39 d\b/.test(long), 'the row\'s figure is not in days: ' + long);
+  const edge = standingCard(l, 48.2).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert(/Standing 2 days\./.test(edge), 'at two days, not "2 days": ' + edge);
+}
+test('R8 item 10: standing time is hours up to two days, then days', () => ruleT81(load({ role: 'supervisor' })));
+
 /* =====================================================================================================
  * 6. THE SUPERVISOR'S BLOCK 3 — only his own closes, and it does not press
  * ===================================================================================================== */
@@ -1695,6 +1713,13 @@ for (const [what, from, to, which] of R6B_T_MUTANTS) {
     assert(reds > 0, 'the mutant passed "' + which + '": the check cannot fail');
   });
 }
+
+test('MUTANT must fail: R8 item 10, the days turn at 48 hours taken out', () => {
+  const l = load({ role: 'supervisor', today: swap('var days = hours !== null && hours >= STANDING_DAYS_FROM_H ? Math.floor(hours / 24) : null;', 'var days = null;') });
+  let threw = false;
+  try { ruleT81(l); } catch (e) { threw = true; }
+  assert(threw, 'the check stayed green with the days taken out');
+});
 
 /* ===================================================================================================== */
 console.log(fails ? '\n' + fails + ' check(s) failed' : '\nTODAY: every check passed');

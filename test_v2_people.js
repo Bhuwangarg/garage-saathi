@@ -2015,6 +2015,154 @@ for (const [what, from, to, which] of R6B_P_MUTANTS) {
 }
 
 /* ===================================================================================================== */
+/* =====================================================================================================
+ * ROUND 8, item 8 (round8-old-app-features-ui.md section 8): a new PIN for somebody else, and a new name on a login,
+ * offered by the server's own rules; the PIN made by the app, shown once, kept nowhere. NO PIN IS PRINTED HERE: what is
+ * asserted is its shape and where it went, never its digits.
+ * ===================================================================================================== */
+function r8cache() {
+  const c = fullCache();
+  c.users = c.users.concat([{ id: 'u-store', name: 'स्टोर', role: 'store' }, { id: 'u-mech', name: 'मिस्त्री', role: 'mechanic' },
+                            { id: 'u-sup2', name: 'दूसरा सुपरवाइज़र', role: 'supervisor' }, { id: 'u-own2', name: 'दूसरा मालिक', role: 'owner' }]);
+  return c;
+}
+// The controls a staff row carries, by row.
+function staffActs(l) {
+  l.People.tab('staff');
+  const html = l.People.render(mdl(l, {}));
+  l.People.tab('crew');
+  const out = {};
+  html.split('<div class="v2row">').slice(1).forEach((r) => {
+    const who = (/data-who="([^"]+)"/.exec(r) || [])[1];
+    const acts = (r.match(/data-act="(pe(?:Rename|NewPin))" data-who="([^"]+)"/g) || []).map((m) => m.split('"')[1]);
+    if (who) out[who] = acts.sort();
+  });
+  return out;
+}
+function ruleP81(src) {
+  const own = staffActs(load({ role: 'owner', cache: r8cache(), src: src }));
+  assert.deepStrictEqual(plainOf(own['u-store']), ['peNewPin', 'peRename'], 'the owner on the store: ' + JSON.stringify(own['u-store']));
+  assert.deepStrictEqual(plainOf(own['u-own2']), ['peNewPin', 'peRename'], 'the owner on another owner (may_manage lets him)');
+  const sup = staffActs(load({ role: 'supervisor', user: 'u-sup', cache: r8cache(), src: src }));
+  assert.deepStrictEqual(plainOf(sup['u-store']), ['peNewPin', 'peRename'], 'the supervisor on the store');
+  assert.deepStrictEqual(plainOf(sup['u-mech']), ['peNewPin', 'peRename'], 'the supervisor on a mechanic');
+  assert.deepStrictEqual(plainOf(sup['u-office']), ['peRename'], 'the supervisor on the office: the server renames it and gives it no PIN from him');
+  assert.deepStrictEqual(plainOf(sup['u-sup2']), ['peRename'], 'the supervisor on another supervisor');
+  assert.deepStrictEqual(plainOf(sup['u-own2'] || []), [], 'the supervisor was offered a control on an owner\'s login');
+}
+const plainOf = (x) => JSON.parse(JSON.stringify(x || []));
+test('R8 item 8: New PIN and Rename are offered exactly where the server takes them', () => ruleP81(null));
+test('R8 MUTANT must fail: the supervisor may give a PIN to any login', () => {
+  let e = null;
+  try { ruleP81(mutate("return role === 'supervisor' && SUPERVISOR_MANAGES.indexOf(String(u.role)) !== -1;", "return role === 'supervisor';")); } catch (x) { e = x; }
+  assert(e, 'the rule check did not notice a supervisor giving the office a PIN');
+});
+test('R8 MUTANT must fail: the supervisor may rename an owner', () => {
+  let e = null;
+  try { ruleP81(mutate("return role === 'supervisor' && String(u.role) !== 'owner';", "return role === 'supervisor';")); } catch (x) { e = x; }
+  assert(e, 'the rule check did not notice a supervisor renaming an owner');
+});
+test('R8 item 8: never on one\'s own row (Me changes one\'s own PIN), and offline the row says so instead', () => {
+  const own = staffActs(load({ role: 'owner', cache: r8cache() }));
+  assert.deepStrictEqual(plainOf(own['u-boss']), ['peRename'], 'the owner was offered a new PIN for himself');
+  const off = load({ role: 'owner', cache: r8cache(), offline: true });
+  off.People.tab('staff');
+  const html = off.People.render(mdl(off, { offline: true }));
+  assert(!/data-act="peNewPin"/.test(html) && !/data-act="peRename"/.test(html) && /Needs a connection/.test(html), 'offline: the controls, or no line');
+});
+
+async function newPinRun(o) {
+  const l = load({ role: 'owner', cache: r8cache(), src: o && o.src });
+  const sent = [], stored = [];
+  let refuse = (o && o.refuse) || [];
+  l.win.Sync.setPin = function (id, pin) {
+    sent.push({ id: id, pin: pin });
+    const r = refuse.shift();
+    return r ? Promise.reject(new Error('setPin ' + r)) : Promise.resolve(true);
+  };
+  l.win.localStorage.setItem = function (k, v) { stored.push(String(k) + '=' + String(v)); };
+  l.People.mount();
+  clickAct(l, 'peNewPin', { 'data-who': 'u-store' });
+  for (let i = 0; i < 20 && !l.sheets.some((x) => x.title === 'New PIN for स्टोर') && !l.toasts.length; i++) await new Promise((r) => setTimeout(r, 5));
+  return { l: l, sent: sent, stored: stored };
+}
+test('R8 item 8: a new PIN is asked first, made by the app, sent once, and shown once in its own sheet -- and nowhere else', async () => {
+  const { l, sent, stored } = await newPinRun();
+  const ask = l.sheets.filter((x) => x.confirm)[0];
+  assert(ask && /Give स्टोर \(Storekeeper\) a new PIN\? Their current PIN stops working at once, and they are signed out on every phone\./.test(ask.confirm), 'not asked first, naming the person and the post: ' + JSON.stringify(ask));
+  assert.strictEqual(sent.length, 1, 'the PIN was not sent once');
+  const pin = sent[0].pin;
+  assert(sent[0].id === 'u-store' && /^\d{4}$/.test(pin) && !/^(\d)\1{3}$/.test(pin) && ['1234', '4321', '0123', '2345', '3456', '4567', '5678', '6789', '9876', '0001', '0002', '0003', '0010'].indexOf(pin) < 0, 'not a four-digit PIN that is not an easy one');
+  const shown = l.sheets.filter((x) => x.title === 'New PIN for स्टोर');
+  assert.strictEqual(shown.length, 1, 'the PIN was not shown once, in its own sheet');
+  assert(shown[0].body.indexOf('>' + pin + '<') >= 0 && /it is not saved on this phone/.test(shown[0].body), 'the sheet does not show it, with the old app\'s words');
+  assert(!new RegExp('data-[a-z-]+="[^"]*' + pin).test(shown[0].body), 'the PIN is in an attribute');
+  assert(!l.toasts.some((t) => String(t.text).indexOf(pin) >= 0), 'the PIN was in a passing note');
+  assert(!stored.some((x) => x.indexOf(pin) >= 0) && !l.written.some((w) => JSON.stringify(w).indexOf(pin) >= 0) && !l.logs.warn.concat(l.logs.error).some((m) => m.indexOf(pin) >= 0), 'the PIN was stored, written or logged');
+  const others = l.sheets.filter((x) => x.body && x.title !== 'New PIN for स्टोर' && x.body.indexOf(pin) >= 0);
+  assert.strictEqual(others.length, 0, 'the PIN is in another sheet');
+});
+test('R8 item 8: the server\'s "choose a different PIN" makes another; a refusal says so and shows nothing', async () => {
+  const a = await newPinRun({ refuse: ['400'] });
+  assert.strictEqual(a.sent.length, 2, 'a 400 did not make another PIN');
+  assert(a.l.sheets.some((x) => x.title === 'New PIN for स्टोर' && x.body.indexOf('>' + a.sent[1].pin + '<') >= 0), 'the PIN the server took is not the one shown');
+  const b = await newPinRun({ refuse: ['403'] });
+  assert(b.l.toasts.some((t) => /Not allowed to reset this account/.test(t.text)) && !b.l.sheets.some((x) => x.title === 'New PIN for स्टोर'), 'a refusal: ' + JSON.stringify(b.l.toasts));
+});
+test('R8 MUTANT must fail: the new PIN is put in a passing note', async () => {
+  let e = null;
+  try {
+    const { l, sent } = await newPinRun({ src: mutate("          newPin = { name: name, pin: made };\n          newPinSheet();", "          newPin = { name: name, pin: made };\n          toast(made, 'ok');\n          newPinSheet();") });
+    assert(!l.toasts.some((t) => String(t.text).indexOf(sent[0].pin) >= 0), 'the PIN was in a passing note');
+  } catch (x) { e = x; }
+  assert(e, 'the check did not notice the PIN in a note');
+});
+
+async function renameRun(name, src) {
+  const l = load({ role: 'supervisor', user: 'u-sup', cache: r8cache(), fields: { 'pe-rename-name': name }, src: src });
+  const asked = [];
+  l.win.Sync.renameStaff = function (id, n) { asked.push({ id: id, name: n }); return Promise.resolve({ ok: true, user: { id: id, name: n } }); };
+  l.win.Sync.tick = function () { return Promise.resolve(); };
+  l.People.mount();
+  clickAct(l, 'peRename', { 'data-who': 'u-store' });
+  clickAct(l, 'peRenameSave', { 'data-who': 'u-store' });
+  for (let i = 0; i < 20 && !l.toasts.length; i++) await new Promise((r) => setTimeout(r, 5));
+  return { l: l, asked: asked };
+}
+test('R8 item 8: Rename keeps the PIN, collapses the spaces, and refuses an empty or unchanged name', async () => {
+  const a = await renameRun('  Test   New   Storekeeper ');
+  assert.deepStrictEqual(plainOf(a.asked), [{ id: 'u-store', name: 'Test New Storekeeper' }], 'the name sent: ' + JSON.stringify(a.asked));
+  const sheet = a.l.sheets.filter((x) => x.title === 'New name for this login')[0];
+  assert(sheet && /The PIN does not change\. If this is a different person, give them a New PIN as well\./.test(sheet.body) && /value="स्टोर"/.test(sheet.body), 'the sheet: the name as it is, and the old app\'s line');
+  assert(a.l.toasts.some((t) => /Renamed to Test New Storekeeper/.test(t.text)), 'not said: ' + JSON.stringify(a.l.toasts));
+  const b = await renameRun('   ');
+  assert(b.asked.length === 0 && b.l.toasts.some((t) => /Type a name/.test(t.text)), 'an empty name');
+  const c = await renameRun('स्टोर');
+  assert(c.asked.length === 0 && c.l.toasts.some((t) => /That is already the name/.test(t.text)), 'the same name');
+});
+
+test('R8 item 8: a driver with a login gets "New PIN" on his own page, for the owner and the supervisor', () => {
+  for (const role of ['owner', 'supervisor']) {
+    const l = load({ role: role, user: role === 'owner' ? 'u-boss' : 'u-sup', cache: r8cache() });
+    const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+    assert(/data-act="peNewPin" data-who="u-ravi"/.test(html), role + ': no New PIN on the driver\'s page');
+  }
+  const l = load({ role: 'owner', cache: r8cache() });
+  assert(!/data-act="peNewPin"/.test(l.People.render(mdl(l, { params: { id: 'd-gone' } }))), 'a crew member with no login was offered a PIN');
+});
+
+/* Round 8, returned: a new rule written INSIDE the selector list of People's quiet lines made them take its flex, padding
+ * and rule, and lose their small dim type (found reading the diff; nothing held it). Each of the three lines is named by
+ * a rule that gives it --t6 and --ink-dim, and by none that makes it a flex line or gives it a rule. */
+test('R8 returned: People\'s quiet lines keep their small dim type, and none is the staff controls\' line', () => {
+  const rules = rulesOf(PE_CSS);
+  for (const sel of ['[data-v2] .pe-fresh', '[data-v2] .pe-count', '[data-v2] .pe-parts']) {
+    const mine = rules.filter((r) => !r.ctx.length && r.selector.split(',').map((x) => x.trim()).indexOf(sel) >= 0);
+    assert(mine.some((r) => r.decls['font-size'] === 'var(--t6)' && r.decls.color === 'var(--ink-dim)'), sel + ' is not small and dim: ' + JSON.stringify(mine.map((r) => r.decls)));
+    assert(!mine.some((r) => r.decls.display === 'flex' || 'box-shadow' in r.decls), sel + ' takes the staff controls\' line: ' + JSON.stringify(mine.map((r) => r.selector)));
+  }
+});
+
 Promise.all(later.map((t) => t.p.then(function () { note(t.name, null); },
                                       function (e) { note(t.name, e); })))
   .then(function () {

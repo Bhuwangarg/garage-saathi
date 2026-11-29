@@ -23,7 +23,8 @@
  * problem, send and the hold; ftSave*; rvConfirm, rvGeneric, rvGroup, rvPickCrew, rvAsk*, rvLookup (ITS), rvTraceRetry;
  * Attention's Ask (a server AI call); meLang and meTheme (the sweep switches the language itself, once), mePinSave
  * with a PIN typed (with nothing typed it is pressed once, to see where its note lands: it writes nothing),
- * meCheckSave, meSend, meSignOut (pressed once, at the very end). */
+ * meCheckSave, meSend, meSignOut (pressed once, at the very end). Round 8: peNewPin (asks, then makes a PIN on the
+ * server), pePinDone, peRenameSave, jobMoveSave, ftScrap (asks, then writes), ftSaveFitMany, ftSaveAdd. */
 'use strict';
 
 const OWN = 'owner', SUP = 'supervisor', CRM = 'crewmanager', OFF = 'office', STO = 'store', MEC = 'mechanic';
@@ -173,6 +174,7 @@ const SCREENS = [
     { name: 'view archived', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'archived')] },
     { name: 'add a person', press: ['?' + tab('data-tab', 'crew'), '[data-act="peAdd"]'], sheet: true, roles: [OWN, SUP, CRM] },   // :1253
     { name: 'add a staff login', press: [tab('data-tab', 'staff'), '[data-act="peStaffNew"]'], sheet: true, roles: [OWN, SUP] },  // :1684
+    { name: 'rename a login', press: [tab('data-tab', 'staff'), '[data-act="peRename"]'], sheet: true, roles: [OWN, SUP] },   // round 8, item 8
     { name: 'a person', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'worst'), 'a.v2row.pe-person[data-person]'], ready: '.pe-detail',   // :1110
       shot: 'person', then: [
         { name: 'add a document', press: ['[data-act="peDocAdd"]'], sheet: true },                           // :1365
@@ -216,9 +218,16 @@ const SCREENS = [
       // Fuel's own bus finder (busPicker: the same in every Fuel sheet that asks for a bus), typed into.
       type: { what: 'the bus finder', into: '.ft-find input', text: BUS, found: 'label.v2row.ft-pick:not([hidden])' } },
     { name: 'log AdBlue', press: [tab('data-tab', 'fills'), '[data-act="ftLog"][data-kind="def"]'], sheet: true },
-    // Round 8 (item 6): the two Fit buttons open the old app's several-at-once sheet.
+    /* Round 8 (items 6, 7, 9): the two Fit buttons open the old app's several-at-once sheet; "Add a piece"; a piece
+     * fitted from its own row; a unit's gate pass; the Gate passes tab and a pass opened from it, with Record it back. */
     { name: 'fit tyres to a bus', press: [tab('data-tab', 'fills'), '[data-act="ftFitMany"][data-kind="tyre"]'], sheet: true },
     { name: 'fit batteries to a bus', press: [tab('data-tab', 'fills'), '[data-act="ftFitMany"][data-kind="battery"]'], sheet: true },
+    { name: 'add a piece', press: [tab('data-tab', 'fills'), '[data-act="ftAddPiece"]'], sheet: true },
+    { name: 'fit a piece from the shelf', press: [tab('data-tab', 'pieces'), '[data-act="ftFit"]'], sheet: true },
+    { name: 'a unit\'s gate pass', press: [tab('data-tab', 'pieces'), '[data-act="ftPass"]'], sheet: true },
+    { name: 'tab gate passes', press: [tab('data-tab', 'passes')] },
+    { name: 'a gate pass from the list', press: [tab('data-tab', 'passes'), 'button.v2row.ft-passrow[data-act="ftPass"]'], sheet: true,
+      inner: [{ name: 'record it back', press: ['[data-act="ojReceiveOpen"]'], sheet: true }] },
     { name: 'correct a fill', press: [tab('data-tab', 'fills'), '[data-act="ftEditFill"]'], sheet: true, roles: [OWN, SUP] },   // :963
     { name: 'take a piece off', press: [tab('data-tab', 'pieces'), '[data-act="ftRemove"]'], sheet: true },  // :1099
     { name: 'send a piece out', press: [tab('data-tab', 'pieces'), '[data-act="ftSend"]'], sheet: true },    // :1103

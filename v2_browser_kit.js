@@ -620,6 +620,9 @@ srv.serve_forever()
     t.text = () => t.eval('(document.getElementById("app") || document.body).innerText');
     t.sheet = () => t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); return d ? d.innerText : null; })()');
     t.close = () => b.send('Target.closeTarget', { targetId }).catch(() => {});
+    // Round 8: a permission (geolocation, say) granted to this device's own origin, at the browser, as a person's
+    // "Allow" would; a page session cannot grant one.
+    t.grant = (permissions) => b.send('Browser.grantPermissions', { origin: origin, permissions: permissions });
     tabs.push(t);
     return t;
   }

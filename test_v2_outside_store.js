@@ -100,6 +100,20 @@ test('a send-out names its pass, and while the piece is out carries the days in 
     'no days figure in .act: ' + r.act);
 });
 
+/* Round 8, item 9: every pass opens again from wherever its unit is shown. In Store's piece history the line of a pass
+ * is a press that opens its paper (Passes.openPass) for a login holding `gatePass`; a mechanic has Store and not passes,
+ * and keeps the plain line. A line with no pass is never a press. */
+test('round 8: a pass line opens its paper for the store, the owner and the supervisor, and stays a plain line for a mechanic', () => {
+  for (const role of ['store', 'owner', 'supervisor']) {
+    const r = rows(sheet(role, piece([SEND]), [PASS]))[0];
+    assert(r.press && /data-act="stPass" data-pass="g1"/.test(r.html), role + ': the pass line is not a press that opens the pass: ' + r.html.slice(0, 160));
+  }
+  const m = rows(sheet('mechanic', piece([SEND]), [PASS]))[0];
+  assert(m && !m.press && !/stPass/.test(m.html), 'a mechanic was handed a pass to open');
+  const leg = rows(sheet('store', piece([LEG_SEND]), []))[0];
+  assert(leg && !leg.press, 'a line with no pass became a press');
+});
+
 test('a send-out whose piece is back carries no days', () => {
   const html = sheet('store', piece([SEND, RET], 'in-service'), [PASS_BACK]);
   const send = rows(html)[1];
