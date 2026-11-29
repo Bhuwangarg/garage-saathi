@@ -773,11 +773,39 @@
     const before = t.__gsSearchWas !== undefined ? t.__gsSearchWas : String(t.defaultValue || '');
     const now = String(t.value == null ? '' : t.value);
     t.__gsSearchWas = now;
+    if (before && !now) { releaseSearch(); return; }        // the box emptied: the page is its own height again
     if (before || !now || typeof Promise !== 'function') return;
     Promise.resolve().then(function () {
       const box = (typeof t.closest === 'function' && t.closest('label')) || t;
-      if (box.isConnected !== false && typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'start' });
+      if (box.isConnected === false) return;
+      holdForSearch(box);
+      if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'start' });
     });
+  }
+  /* ...AND STAYS THERE HOWEVER FEW ROWS IT LEAVES (round 7's branch, the audit's look at 5b65063, SEEN-ON-THE-RETURN.md
+   * B). With few rows left the page was shorter than the screen, the browser scrolled it back, and the box was where it
+   * began: at 360 x 740 the first result was at 443 px on Jobs ("NL01 B 4822", 2 rows), 454 on People ("Shankar Lal
+   * Shar", 1), 368 on the Duty board and 335 on Buses; Store's, whose list is a box of a fixed height, at 157. So the
+   * screen is held at least as tall as the box's place in it and one screen more, before the box is brought up, and
+   * for as long as the search holds letters: when the box is emptied, or the person goes to another screen, it is its
+   * own height again. A min-height on the screen's own element (#screen, the body's one scrolling child's content),
+   * which a new screen's frame replaces. */
+  const searchHeld = { key: null };
+  function holdForSearch(box) {
+    const d = root.document;
+    const sc = d && typeof d.getElementById === 'function' ? d.getElementById('screen') : null;
+    if (!sc || !sc.style || typeof sc.getBoundingClientRect !== 'function' || typeof box.getBoundingClientRect !== 'function') return;
+    const tall = Math.ceil(box.getBoundingClientRect().top - sc.getBoundingClientRect().top + (Number(root.innerHeight) || 0));
+    if (!(tall > 0)) return;
+    sc.style.minHeight = tall + 'px';
+    searchHeld.key = routeKey();
+  }
+  function releaseSearch() {
+    if (searchHeld.key === null) return;
+    searchHeld.key = null;
+    const d = root.document;
+    const sc = d && typeof d.getElementById === 'function' ? d.getElementById('screen') : null;
+    if (sc && sc.style) sc.style.minHeight = '';
   }
   function onScreenFileClick(e) {
     const t = e && e.target;
@@ -928,7 +956,10 @@
     }
     const r = router();
     if (r && typeof r.onChange === 'function') {
-      r.onChange(function () { if (move.held !== null && move.held !== routeKey()) move.held = null; });
+      r.onChange(function () {
+        if (move.held !== null && move.held !== routeKey()) move.held = null;
+        if (searchHeld.key !== null && searchHeld.key !== routeKey()) releaseSearch();     // another screen: its own height
+      });
     }
     // Who put this page together.
     const ctl = c.controller;

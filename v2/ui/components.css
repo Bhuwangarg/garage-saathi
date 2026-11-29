@@ -1473,6 +1473,20 @@
   outline-offset: 2px;
 }
 
+/* ...and the input inside draws no ring of its own: the box's ring is the one (round 7's branch, the audit's look at
+ * 5b65063, SEEN-ON-THE-RETURN.md C). On Buses, Jobs, the Duty board and Fuel the input kept the browser's own focus
+ * ring, "1px auto rgb(0, 95, 204)", a blue box inside the orange one. */
+[data-v2] label.field > input[type="search"]:not(.field):focus-visible {
+  outline: none;
+}
+
+/* A search box's letters start at its left, as every page's do: People's box is a field with the class a number's box
+ * has (.num-in, right-aligned for a column of figures), and its letters began 293 px into a 328 px box, against the
+ * cross. Older than round 7. */
+[data-v2] input[type="search"].num-in {
+  text-align: left;
+}
+
 /* ---------- desk: a badge inside a row is no taller than the row (round 7) ----------
  * The desk row is 32 px and a windowed list's arithmetic has exactly that one height (v2-foundation-ui.md 2.3, rule 6).
  * A badge is 14 px type with Hindi's 1.7 line height and --s1 above and below: 33.8 px, so in Hindi every Store row with
@@ -1654,23 +1668,45 @@
  * and a row read in full (People's notes) its own lines. At a desk a row is one line (v2-foundation-ui.md 2.1).
  * A row marked hidden is left out (:not([hidden])): this rule outweighs round 5's `.v2row[hidden] { display: none }`,
  * and with it a search's hidden rows were drawn again on a phone (Duty's tonight's buses, Fuel's bus finder). */
-[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) {
+/* ...AND BESIDE THE ACTION THE WORDS KEEP ONE LINE EACH, ELSE THE ACTION GOES UNDER THEM (round 7's branch, the audit's
+ * look at 5b65063, SEEN-ON-THE-RETURN.md A and F). Kept to their longest word, the words still took four lines beside an
+ * action ("This bus is / not / matched to / a tracker" beside "Link GPS"); and a ranked row was left out of this rule,
+ * so a bus's "Driver reports" kept its old columns and gave "Radiator overheating on highway after 200 km" 75 px of a
+ * 262 px row beside "Make a job": "overheati / ng". The audit asks that beside a button or a badge a row's title take
+ * at most two lines, and that the button or badge go under the words when they would take more there and fewer at the
+ * row's full width. A line count cannot be written in CSS: the words' own one-line width can. So the words are sized
+ * to that width (width: max-content), at most the row less its lead; when they and the action do not fit side by side
+ * on one line the action wraps under them, at the right, and the words have the row's width. Beside an action a title
+ * therefore takes one line, never two: stricter than asked, and a title that would have taken two lines beside its
+ * button now has the button under it. A ranked row is in the rule now; Store's catalogue, Reviews and People's notes
+ * still keep their own. The words and the action keep --s3 between them on a line ("Kesar Jangid9882168672" touched on
+ * a bus's crew: the action's auto margin is 0 when the words fill their room), and the lead's own --s3 is that gap. */
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   align-content: center;
+  column-gap: var(--s3);
 }
 
-[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) > .lead {
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .lead {
   flex: none;
+  margin-inline-end: 0;
 }
 
-[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) > .txt {
-  flex: 1 1 0%;
-  min-width: min-content;
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt {
+  flex: 1 1 auto;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
 }
 
-[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.v2row-why):not(.pe-note) > .act {
+/* A lead is at most --s6 (a crew member's face; a mark is 16 or 20 px), and --s3 apart from the words. */
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt {
+  max-width: calc(100% - var(--s6) - var(--s3));
+}
+
+[data-v2]:not([data-density="desk"]) .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .act {
   flex: none;
   margin-inline-start: auto;
 }

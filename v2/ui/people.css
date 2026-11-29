@@ -203,6 +203,16 @@
     white-space: normal;
   }
 
+  /* ...and so may its second line (round 7's branch, the audit's look at 5b65063, SEEN-ON-THE-RETURN.md E): beside an
+   * open person a row read "licence expires in 10 days · Score 67 · 3 incidents · D…", 359 px of the 457 it needs, and
+   * "Documents missing" was what was cut. It wraps, as the person's incident lines beside it do. */
+  [data-v2][data-density="desk"] .pe-master .v2row .sub {
+    display: block;
+    white-space: normal;
+    overflow-wrap: break-word;
+    text-overflow: clip;
+  }
+
   [data-v2][data-density="desk"] .pe-master {
     max-height: calc(100vh - var(--nav-h) - var(--s8));
     overflow-y: auto;
