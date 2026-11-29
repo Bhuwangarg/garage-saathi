@@ -43,6 +43,16 @@ const FIELD = 'document.querySelector(\'dialog.ov-sheet[open] [data-field="stBil
 const KEPT = '(function(){ var f = window.__gsField, a = document.activeElement; return JSON.stringify({ same: !!f && f.isConnected && f === ' + FIELD + ','
   + ' value: f ? f.value : null, focused: !!f && a === f, caret: f ? f.selectionStart : null }); })()';
 const TYPED = 'Sharma Auto';
+/* Round 7 returned (the audit's note of 29 Nov): words drawn one to a line in a photo's tile ("On this phone only" above a
+ * 56 px picture). Each text of two words or more that a tile draws (not one read only by a screen reader), its lines
+ * counted; one to a line is a fault. */
+const ONE_A_LINE = '(function(){ var out = []; Array.prototype.forEach.call(document.querySelectorAll("dialog.ov-sheet[open] .photo"), function (tile) {'
+  + ' var w = document.createTreeWalker(tile, NodeFilter.SHOW_TEXT, null), n; while ((n = w.nextNode())) { var p = n.parentElement;'
+  + ' if (!p || p.closest(".sr-only")) continue; var words = n.nodeValue.trim().split(/\\s+/).filter(Boolean); if (words.length < 2) continue;'
+  + ' var r = document.createRange(); r.selectNodeContents(n); var tops = [];'
+  + ' Array.prototype.forEach.call(r.getClientRects(), function (q) { if (q.width > 0.5 && !tops.some(function (x) { return Math.abs(x - q.top) < 4; })) tops.push(q.top); });'
+  + ' if (tops.length >= words.length) out.push({ text: n.nodeValue.trim(), lines: tops.length, tile: Math.round(tile.getBoundingClientRect().width) }); } });'
+  + ' return JSON.stringify(out); })()';
 
 check('1. point 7: a bill photographed while the device counts itself offline, and the bill typed by hand -- the sheet says so; the signal back, the open sheet offers "Read the bill" and drops "No signal" and "On this phone only", the words typed and the cursor untouched; the signal gone again, they come back', async () => {
   const t = await device('store');
@@ -57,6 +67,15 @@ check('1. point 7: a bill photographed while the device counts itself offline, a
   await sleep(600);
   assert(!(await t.eval(READ)), 'offline, the sheet offers a reading it cannot make');
   assert(await t.eval(HELD), 'offline, the photo does not say it is on this phone only');
+  // Round 7 returned: no words in the photo's tile one to a line, at a desk (56 px) and on a phone (72 px).
+  for (const w of [0, 390]) {
+    if (w) await t.viewport(w, 844);
+    await sleep(400);
+    const one = JSON.parse(await t.eval(ONE_A_LINE));
+    assert(!one.length, 'words in the photo\'s tile one to a line' + (w ? ' at ' + w : ' at a desk') + ': ' + JSON.stringify(one));
+  }
+  await t.viewport();
+  await sleep(400);
   // The bill typed by hand, the supplier's box typed into with real keys; the cursor stays in it from here on.
   await t.pressFor('dialog.ov-sheet[open] [data-act="stHandBill"]', '!!' + FIELD, 'Enter the bill by hand');
   await t.fill(FIELD, TYPED, 'the supplier');

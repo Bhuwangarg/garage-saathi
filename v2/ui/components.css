@@ -1705,3 +1705,27 @@
   overflow-wrap: break-word;
   text-overflow: clip;
 }
+
+/* THE MARK OF A PHOTO HELD ON THIS PHONE (round 7 returned, the audit's note of 29 Nov). "On this phone only" was the
+ * tile's own line above a 56 px picture (72 on a phone): four words, one to a line. The tile now carries the mark alone,
+ * over its picture's bottom corner, its words read for a reader (photos.js stateNote), and the grid says them once, in
+ * full, under the tiles (photoGrid, .photos-local). */
+[data-v2] .photo {
+  position: relative;
+}
+
+[data-v2] .photo-mark {
+  position: absolute;
+  right: var(--s1);
+  bottom: var(--s1);
+  display: flex;
+  padding: calc(var(--s1) / 2);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--warn);
+  line-height: 0;
+}
+
+[data-v2] .photos-local svg {
+  color: var(--warn);
+}

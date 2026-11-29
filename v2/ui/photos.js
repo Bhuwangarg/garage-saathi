@@ -125,9 +125,10 @@
       return '<span class="badge badge-bad">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phNotSent')) + '</span>';
     }
     if (p.pending) return '<span class="photo-note">' + esc(say('phSending')) + '</span>';
-    if (p.local) {
-      return '<span class="photo-note">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phOnPhone')) + '</span>';
-    }
+    /* Round 7 returned (the audit's note of 29 Nov): "On this phone only" in a 56 px tile was one word to a line above
+     * the picture. On the tile it is now the mark alone, over the picture's corner (localMark), and the words read here,
+     * before the picture, for a reader; the grid says them once in full, under the tiles (photoGrid). */
+    if (p.local) return '<span class="sr-only">' + esc(say('phOnPhone')) + '</span>';
     return '';
   }
 
@@ -149,7 +150,13 @@
       : '<img class="photo-img" src="' + esc(src) + '" alt="" referrerpolicy="no-referrer">';
     return '<button type="button" class="photo" data-photo-src="' + esc(src) + '"'
       + ' data-photo-caption="' + esc(blank(cap) ? '' : cap) + '">'
-      + name + stateNote(p) + picture + '</button>';
+      + name + stateNote(p) + picture + localMark(p) + '</button>';
+  }
+
+  // The mark of a photo held on this phone, over its picture's corner; its words are the tile's own (stateNote).
+  function localMark(p) {
+    return p && p.local && !refused(p) && !p.failed && !p.pending
+      ? '<span class="photo-mark" aria-hidden="true">' + draw('offline', MARK_SIZE) + '</span>' : '';
   }
 
   // A photo still held as bytes that the server refused (v2/sync.js, photoRefused): it will not be sent again.
@@ -232,7 +239,9 @@
     if (opts.capture && (max === null || shown < max)) cells += photoCapture(opts.label, opts.name);
     /* The honest half of the 20 MB case: say when it sends, and do not tell the person to do anything
      * else. The manual already tells them to upload on wifi, and that is the whole of what we know. */
-    var hint = anyLocal ? '<p class="photos-hint">' + esc(say('phWifi')) + '</p>' : '';
+    // A photo held on this phone: the mark and its words once for the grid, in full, then when it sends.
+    var hint = anyLocal ? '<p class="photos-hint photos-local">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phOnPhone')) + '</p>'
+      + '<p class="photos-hint">' + esc(say('phWifi')) + '</p>' : '';
     if (anyRefused) hint += '<p class="photos-hint photos-refused">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phRefused')) + '</p>';
     return '<div class="photos">' + cells + '</div>' + hint;
   }
