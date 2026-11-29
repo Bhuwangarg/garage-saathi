@@ -63,8 +63,18 @@ module.exports = function kit(o) {
    *   now                              ms
    * and sets nothing else. Every record goes through S.push as the owner, exactly as a device would send it. */
   const TEMPLATE = `
-import json, os, secrets, sys, time
+import json, os, secrets, sys, threading, time
 root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+# NEVER OUTLIVES ITS CHECK (round 6b, the audit's list of 29 Nov, point 6): a check killed at the suite's time limit
+# left this server alive with no parent, holding its fixed port, and every later run's server was then refused
+# ("Address already in use"). When the node process that started it is gone, so is the server, within a second.
+_parent = os.getppid()
+def _watch():
+    while True:
+        time.sleep(1)
+        if os.getppid() != _parent:
+            os._exit(0)
+threading.Thread(target=_watch, daemon=True).start()
 sys.path.insert(0, root)
 os.chdir(root)
 import sync_server as S
@@ -111,7 +121,26 @@ print(json.dumps({"ready": True, "port": srv.server_address[1], "pushed": res.ge
 srv.serve_forever()
 `;
 
+  /* A FIXED PORT ALREADY HELD SAYS SO IN ONE LINE (round 6b, the audit's list of 29 Nov, point 6), naming what holds
+   * it: before, the server's own traceback ended "Address already in use" and said nothing of whose. */
+  function heldBy(port) {
+    if (!(port > 0)) return null;
+    let pid = '';
+    try { pid = execFileSync('lsof', ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-t'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split('\n')[0]; }
+    catch (e) { return null; }                  // lsof finds nothing listening (or is not there): the port is free
+    if (!/^\d+$/.test(pid)) return null;
+    const ask = (args) => { try { return execFileSync('ps', args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch (e) { return ''; } };
+    let cwd = '';
+    try { cwd = (execFileSync('lsof', ['-a', '-p', pid, '-d', 'cwd', '-Fn'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().split('\n').find((l) => l[0] === 'n') || '').slice(1); }
+    catch (e) { cwd = ''; }
+    const ppid = ask(['-o', 'ppid=', '-p', pid]);
+    return 'port ' + port + ' is already held by pid ' + pid + ' (' + path.basename(ask(['-o', 'comm=', '-p', pid]) || '?') + ', started '
+      + (ask(['-o', 'lstart=', '-p', pid]) || '?') + (cwd ? ', its folder ' + cwd : '') + (ppid === '1' ? ', with no parent: left by a run that was cut off' : '') + ')';
+  }
+
   function startServer() {
+    const held = heldBy(PORT);
+    if (held) return Promise.reject(new Error(held));
     if (o.db) fs.copyFileSync(o.db, DBFILE);
     const env = Object.assign({}, process.env, { DB_PATH: DBFILE, UPLOADS_DIR: path.join(DATA, 'uploads'), ENABLE_DEMO_SEED: '1',
       VERCEL_GIT_COMMIT_SHA: (o.tag + Math.random().toString(16).slice(2) + '0000000000000000000000000000000000000000').slice(0, 40) });
@@ -801,6 +830,8 @@ srv.serve_forever()
   return { ROOT, DATA, sleep, fail, assert, unmeasurable, pinOf, idOf, sql, srvRec, srvRows, srvWait, device, sameDevice, typeTogether,
            oldSignIn, OLD_READY,
            pic, bigPhoto, jpegSize, signIn, go, onScreen, sees, SHEET, inSheet, noteSaid, noAsk, SIGNED_IN, SYNCED, RETRIES, WAITS, tabs, check, run,
-           port: () => PORT };
+           port: () => PORT,
+           // The server alone, for test_v2_kit_server.js (round 6b, point 6): started, stopped, and its process.
+           startServer, stopServer, serverPid: () => (SERVER ? SERVER.proc.pid : null) };
 };
 module.exports.recoverTabs = recoverTabs;
