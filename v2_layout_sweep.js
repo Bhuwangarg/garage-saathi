@@ -95,10 +95,13 @@ module.exports = function sweep(o) {
   const CUTS = !!process.env.V2LAYOUT_CUTS;
 
   /* ---------- measuring a stop ---------- */
-  // The page's measures come after the probe's three; the last two are measured by the stops (v2_layout_stops.js).
-  // Round 7 returned added the seven after 'toast' (v2_layout_measure.js says what each holds).
+  // The page's measures come after the probe's three; 'pinpad', 'scroll' and 'held' are measured by the stops
+  // (v2_layout_stops.js). Round 7 returned added the seven after 'toast' (v2_layout_measure.js says what each holds), and
+  // the audit's look at 5b65063 (round 7's branch, 29 Nov) the six after 'scroll': beside2, touch, searchbox, catstack
+  // and catname on the page, and held by the stops.
   const RULES = ['overlap', 'sidescroll', 'offright', 'centre', 'markup', 'lines', 'heights', 'textout', 'under', 'wide', 'tabs', 'twice', 'columns', 'name', 'gap', 'toast',
-                 'words', 'barslot', 'found', 'inset', 'cut2', 'wrap', 'room', 'hidden', 'pinpad', 'scroll'];
+                 'words', 'barslot', 'found', 'inset', 'cut2', 'wrap', 'room', 'hidden', 'pinpad', 'scroll',
+                 'beside2', 'touch', 'searchbox', 'catstack', 'catname', 'held'];
   async function measure(t, ctx, stop, opts) {
     opts = opts || {};
     const t0 = Date.now();
@@ -107,7 +110,7 @@ module.exports = function sweep(o) {
     await t.eval('new Promise(function(r){ requestAnimationFrame(function(){ requestAnimationFrame(function(){ r(1); }); }); })').catch(() => {});
     await sleep(opts.settle == null ? 60 : opts.settle);
     const raw = await t.eval('(function(){ var p0 = performance.now(); var a = window.__audit ? window.__audit({ max: 8, maxCut: 0 }) : null;'
-      + ' var p1 = performance.now(); var l = window.__layout ? window.__layout(' + JSON.stringify({ btnMax: BTN_MAX, searchMax: SEARCH_MAX, atEnd: !!opts.atEnd, cuts: CUTS, found: opts.found || null, foundBox: opts.foundBox || null }) + ') : null;'
+      + ' var p1 = performance.now(); var l = window.__layout ? window.__layout(' + JSON.stringify({ btnMax: BTN_MAX, searchMax: SEARCH_MAX, atEnd: !!opts.atEnd, cuts: CUTS, found: opts.found || null, foundBox: opts.foundBox || null, shows: opts.shows || null }) + ') : null;'
       + ' if (l && l.facts && l.facts.ms) l.facts.ms.probe = Math.round(p1 - p0); return JSON.stringify({ a: a, l: l }); })()');
     const m = JSON.parse(raw);
     if (!m.a || !m.l) fail('[' + t.tag + '] the probe was not on the page at ' + stop);

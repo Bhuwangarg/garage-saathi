@@ -234,12 +234,19 @@ async function typed(api, name, spec, inSheet) {
   await tap(api, at(spec.into), stop);
   await t.type(spec.text, 10);
   if (!await until(t, shown(at(spec.found)), 5000)) ctx.skipped.push(stop + ' (nothing found)');
-  else await api.measure(stop, { shot: spec.shot, found: spec.search ? at(spec.found) : null, foundBox: spec.search ? at(spec.into) : null });
+  else await api.measure(stop, { shot: spec.shot, found: spec.search ? at(spec.found) : null, foundBox: spec.search ? at(spec.into) : null, shows: spec.shows || null });
   for (let i = 0; i < Array.from(spec.text).length + 2; i++) {
     await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
     await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 });
   }
   await until(t, '(function(){ var e = document.querySelector(' + q(at(spec.into)) + '); return !e || e.value === ""; })()', 2000);
+  // ...and, the box emptied, the screen is its own height again (round 7's branch, the audit's look at 5b65063, B:
+  // while a page's search has letters the screen is held tall enough to keep the box at the top; boot.js holdForSearch).
+  if (spec.search && !inSheet) {
+    const held = await t.eval('(function(){ var s = document.getElementById("screen"); return s && s.style ? s.style.minHeight : ""; })()');
+    if (held) ctx.faults.push({ width: api.W, lang: ctx.lang, login: ctx.login, stop, rule: 'held',
+      what: { why: 'the search was emptied and the screen kept the height it was held at for it', minHeight: held } });
+  }
   return true;
 }
 
@@ -257,7 +264,10 @@ async function pressAll(api, name, press, markLast) {
     // before them had not drawn its strip yet.
     if (!(i === 0 ? await t.eval(shown(sel)) : await until(t, shown(sel), 3000))) { if (optional) continue; ctx.skipped.push(name); return false; }
     // The body is marked just before the press that leaves it (a tab pressed first redraws the body itself).
-    if (markLast && i === press.length - 1) await t.eval(MARK_OLD);
+    if (markLast && i === press.length - 1) {
+      await t.eval(MARK_OLD);
+      await t.eval('(function(){ var e = document.querySelector(' + q(sel) + '); if (e) e.__sweepPressed = 1; return true; })()');   // read if it does not open
+    }
     await tap(api, sel, name);
   }
   return true;
@@ -299,7 +309,16 @@ async function place(api, scr, p) {
     const cond = p.screen ? 'window.Router && Router.current() && Router.current().id === ' + q(p.screen)
       : p.ready ? p.ready.split(',').map((x) => shown(x.trim())).join(' || ')
       : ROUTE + ' !== ' + q(home);
-    if (!await until(t, cond, 10000)) { ctx.skipped.push(name + ' (did not open)'); return false; }
+    if (!await until(t, cond, 10000)) {
+      // What was there instead (a sheet, or nothing at all), so a place that goes missing says why: at 1366 Today's
+      // first row was once written down as not opened, with nothing to say what the press had done.
+      const last = (p.press || []).slice(-1)[0];
+      const was = !last ? '' : await t.eval('(function(){ var s = document.querySelector("dialog[open] .ov-title"); var e = document.querySelector(' + q(last.replace(/^\?/, '')) + ');'
+        + ' var b = document.getElementById("screen"), again = !!b && !!b.firstElementChild && !b.firstElementChild.__sweepOld;'
+        + ' return "; " + (s ? "a sheet open, " + JSON.stringify(s.textContent.trim().slice(0, 40)) : "no sheet") + "; the row " + (e ? JSON.stringify((e.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 50)) + (e.__sweepPressed ? ", the one pressed" : ", drawn again since the press") : "gone")'
+        + ' + (again ? "; the screen drawn again" : ""); })()');
+      ctx.skipped.push(name + ' (did not open' + (was || '') + ')'); return false;
+    }
     if ((p.screen || p.changed) && !await until(t, NEW_DRAWN, 8000)) { ctx.skipped.push(name + ' (its body was never drawn)'); return false; }
     const here = await t.eval(ROUTE);
     await api.measure(name, { shot: p.shot });

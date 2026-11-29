@@ -351,3 +351,30 @@ try:
     _c.commit()
 finally:
     _c.close()
+
+# ------------------------------------- round 7's branch, the audit's look at 5b65063 (29 Nov, SEEN-ON-THE-RETURN.md)
+# Written last and with no draw of `rng`, so every record above is as it was.
+#  A: the register's first bus (the sweep's "a bus's page" opens it: the register is by registration) has an open
+#     driver's report as long as the one the audit saw broken, "overheati / ng", beside "Make a job";
+#  B: one row each for a page's search to narrow to: a job card with a fault no other card has ("Speedometer"), a person
+#     nobody else is named as ("Bhanwar Lal"), and a diesel fill at a place no other fill has ("Kishangarh"); Buses and
+#     the Duty board are typed the first bus's own registration (v2_layout_screens.js, ONE_*).
+FIRST_BUS = min(buses, key=lambda b: b[1])
+put("driverreports", {"id": "dr-long", "driverId": drv[0][0], "busId": FIRST_BUS[0], "category": "Engine",
+                      "problem": "Radiator overheating on highway after 200 km", "at": NOW - HOUR, "status": "open",
+                      "jobId": None, "resolvedAt": None}, at=NOW - HOUR)
+put("jobcards", {"id": "j-one", "busId": FIRST_BUS[0], "problem": "Speedometer cable snapped at the gearbox end",
+                 "priority": "medium", "status": "open", "reportedBy": sups[0], "assignedTo": mechs[0], "beforePhotos": [],
+                 "afterPhotos": [], "partsUsed": [], "labourHours": 0, "notes": "", "externalVendor": "", "externalCost": 0,
+                 "billPhotos": [], "createdAt": NOW - 2 * HOUR, "closedAt": None, "verifiedBy": None}, at=NOW - 2 * HOUR)
+put("drivers", {"id": "d-one", "name": "Bhanwar Lal Jangid", "crewRole": "driver", "busId": None, "driverSlot": None,
+                "userId": None, "status": "active", "joinedAt": NOW - 90 * DAY, "phone": "9800000001", "altPhone": "",
+                "salaryMonthly": 14000, "emgName": "", "emgPhone": "", "photo": "", "address": "Jaipur", "tripsLogged": 0,
+                "license": "", "docs": {}, "createdAt": NOW - 90 * DAY}, at=NOW - 90 * DAY)
+put("fuel", {"id": "f-one", "busId": FIRST_BUS[0], "litres": 150.0, "cost": 13800, "odometer": odo[FIRST_BUS[0]] + 300,
+             "at": NOW - 60000, "by": stores[0], "pump": "", "place": "Kishangarh toll plaza"}, at=NOW - 60000)   # its newest
+#  D: the part the audit saw cut in Store's catalogue on a phone, "Coolant (LH) — Volvo 9600 Sleeper", never counted, so
+#     its badge is "Not counted yet", the longest of a catalogue row's badges (no other part of the fleet has this name: the
+#     others are "(front LH)", "(rear axle, LH)" and the like). Store's search is typed its first words.
+put("parts", {"id": "p-cool", "name": "Coolant (LH) — Volvo 9600 Sleeper", "partNo": "LUB-0001", "category": "Lubricants",
+              "qty": 0, "unit": "L", "reorderLevel": 0, "unitCost": 210}, at=NOW - 30 * DAY)

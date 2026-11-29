@@ -40,6 +40,12 @@ const PART = 'Bearing', BUS = 'RJ14', PERSON = 'Kumar';
  * fills and pieces), whose first result must start in the top half of the screen as Store's must (`found`), and the
  * two that narrow a sheet's list: Duty's seat sheet's name search and Fuel's bus finder. `hidden` rows are the ones a search has put away (duty.js, fuel.js). */
 const find = (what, into, text, found) => ({ what, into, text, found, search: true });
+/* ...and each again with words that leave one row (round 7's branch, the audit's look at 5b65063, SEEN-ON-THE-RETURN.md
+ * B): with few rows left the page was shorter than the screen and fell back, and the first result with it. The fleet's
+ * own rows for it (v2_layout_fleet.py, the end): the register's first bus, a job card's fault, a person and a fill's place
+ * that no other has. */
+const ONE_BUS = 'AR06 A 2257', ONE_JOB = 'Speedometer', ONE_PERSON = 'Bhanwar Lal', ONE_FILL = 'Kishangarh';
+const ONE_PART = 'Coolant (LH)';
 
 /* The places of a job card (jobcard.js; who sees each control is gated in its model, :1335-1350). */
 const CARD_SHEETS = [
@@ -83,6 +89,8 @@ const SCREENS = [
   { id: 'jobs', roles: [OWN, SUP, STO, MEC], shot: 'jobs', places: () => [
     { name: 'tab open', press: [tab('data-filter', 'open')],                                               // :511
       type: find('Jobs\' search', '[data-jb-find]', BUS, 'button.v2row[data-card]') },
+    { name: 'tab open, one card', press: [tab('data-filter', 'open')],
+      type: find('Jobs\' search', '[data-jb-find]', ONE_JOB, 'button.v2row[data-card]') },
     { name: 'tab done', press: [tab('data-filter', 'done')] },
     { name: 'tab away', press: [tab('data-filter', 'away')], roles: [OWN, SUP] },
     { name: 'tab workload', press: [tab('data-filter', 'workload')], roles: [OWN, SUP, STO] },
@@ -100,6 +108,7 @@ const SCREENS = [
   /* ---------------- Buses and a bus's page (buses.js) ---------------- */
   { id: 'buses', roles: [OWN, SUP], places: () => [
     { name: 'its search', press: [], type: find('the bus search', '[data-bs-find]', BUS, 'a.v2row.bs-row[data-bs-open]') },
+    { name: 'its search, one bus', press: [], type: find('the bus search', '[data-bs-find]', ONE_BUS, 'a.v2row.bs-row[data-bs-open]') },
     { name: 'sort', press: ['[data-act="busSort"]'], sheet: true },                                         // :1096
     { name: 'add a bus', press: ['[data-act="busAdd"]'], sheet: true },                                      // :1100
     { name: 'a bus\'s page', press: ['a.v2row.bs-row[data-bs-open]'], ready: '.bs-one', back: 'button.bs-back[data-act="busBack"]', shot: 'bus',   // :1115, :1183
@@ -115,6 +124,11 @@ const SCREENS = [
     { name: 'tab catalogue', press: [tab('data-tab', 'catalogue')] },                                       // :923
     { name: 'its search', press: [tab('data-tab', 'catalogue')], shot: 'store-search',
       type: { what: 'Store\'s search', into: '[data-field="stSearch"]', text: PART, found: '.st-cat a.v2row.st-row', search: true } },
+    // The part the audit saw cut beside "Not counted yet" (SEEN-ON-THE-RETURN.md D; the fleet's last record): its two
+    // lines show at least "Coolant (LH) — Volvo 9600" (`catname`), as the audit asked.
+    { name: 'its search, the audit\'s part', press: [tab('data-tab', 'catalogue')], shot: 'store-coolant',
+      type: { what: 'Store\'s search', into: '[data-field="stSearch"]', text: ONE_PART, found: '.st-cat a.v2row.st-row', search: true,
+              shows: 'Coolant (LH) \u2014 Volvo 9600', shot: 'store-coolant-typed' } },
     { name: 'tab pieces', press: [tab('data-tab', 'pieces')] },
     { name: 'tab requests', press: [tab('data-tab', 'requests')], roles: [OWN, SUP, STO] },
     { name: 'tab counts', press: [tab('data-tab', 'counts')], roles: [OWN, SUP, STO] },
@@ -152,6 +166,8 @@ const SCREENS = [
     { name: 'tab crew PINs', press: [tab('data-tab', 'pins')], roles: [OWN, SUP] },
     { name: 'view worst', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'worst')],                     // :1000
       type: find('Find a person', '.pe-find input', PERSON, 'a.v2row.pe-person[data-person]') },
+    { name: 'view worst, one person', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'worst')],
+      type: find('Find a person', '.pe-find input', ONE_PERSON, 'a.v2row.pe-person[data-person]') },
     { name: 'view documents', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'docs')], roles: [OWN, SUP, CRM] },
     { name: 'view left', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'left')] },
     { name: 'view archived', press: ['?' + tab('data-tab', 'crew'), tab('data-view', 'archived')] },
@@ -179,7 +195,8 @@ const SCREENS = [
     // board is its own Tonight tab, drawn over every view (duty.js render).
     { name: "tonight's buses, picked again", press: ['button.dt-entry[data-act="entry"]'], changed: true,
       back: '[role="tab"][data-tab="tonight"]',                                                              // :884, :1431, :1071
-      then: [{ name: 'its search', press: [], type: find('the bus search', 'input.dt-search', BUS, 'label.v2row.dt-pick:not([hidden])') }] },
+      then: [{ name: 'its search', press: [], type: find('the bus search', 'input.dt-search', BUS, 'label.v2row.dt-pick:not([hidden])') },
+             { name: 'its search, one bus', press: [], type: find('the bus search', 'input.dt-search', ONE_BUS, 'label.v2row.dt-pick:not([hidden])') }] },
   ] },
 
   /* ---------------- Gate (gate.js) ---------------- */
@@ -194,6 +211,7 @@ const SCREENS = [
     { name: 'tab pieces', press: [tab('data-tab', 'pieces')],
       type: find('Find a piece', '[data-ft-piecefind]', 'Tyre', '.ft-piece:not([hidden])') },
     { name: 'its fill search', press: [tab('data-tab', 'fills')], type: find('the fill search', '[data-ft-fillfind]', BUS, '.ft-fill:not([hidden])') },
+    { name: 'its fill search, one fill', press: [tab('data-tab', 'fills')], type: find('the fill search', '[data-ft-fillfind]', ONE_FILL, '.ft-fill:not([hidden])') },
     { name: 'log diesel', press: [tab('data-tab', 'fills'), '[data-act="ftLog"][data-kind="fuel"]'], sheet: true,    // :902
       // Fuel's own bus finder (busPicker: the same in every Fuel sheet that asks for a bus), typed into.
       type: { what: 'the bus finder', into: '.ft-find input', text: BUS, found: 'label.v2row.ft-pick:not([hidden])' } },

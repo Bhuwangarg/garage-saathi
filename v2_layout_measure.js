@@ -127,6 +127,7 @@ const PAGE = String.raw`(function () {
     var res = { vw: vw, vh: vh, rows: 0, oneLine: 0, twoLine: 0, centre: [], markup: [], lines: [], heights: [], textout: [],
                 under: [], wide: [], tabs: [], twice: [], columns: [], name: [], gap: [], toast: [], sheet: null,
                 words: [], barslot: [], found: [], inset: [], cut2: [], wrap: [], room: [], hidden: [],
+                beside2: [], touch: [], searchbox: [], catstack: [], catname: [],
                 facts: { maxOff: 0, minRoom: null, widestBtn: 0, widestSearch: 0 } };
 
     // ---- rows ----
@@ -580,6 +581,130 @@ const PAGE = String.raw`(function () {
         }
       }
     }
+    /* ---- beside2 and touch (round 7's branch, the audit's look at 5b65063, SEEN-ON-THE-RETURN.md A and F): on a phone,
+     * beside a row's action -- a button or a badge on the same line as its words -- the title takes at most two lines
+     * ("This bus is / not / matched to / a tracker" beside "Link GPS" took four), and the words that share a line with the
+     * action end at least 4 px before it ("Kesar Jangid9882168672"). An empty action is nothing beside the words. ---- */
+    if (vw < 1024) {
+      for (var bi1 = 0; bi1 < rows.length && (res.beside2.length < 30 || res.touch.length < 30); bi1++) {
+        var br1 = rows[bi1];
+        if (!vis(br1)) continue;
+        var ba1 = br1.querySelector(':scope > .act'), bx1 = br1.querySelector(':scope > .txt');
+        if (!ba1 || !bx1 || !vis(ba1) || !vis(bx1)) continue;
+        if (!ba1.textContent.trim() && !ba1.querySelector('svg, img, input, button, select')) continue;
+        var bab1 = box(ba1), bxb1 = box(bx1);
+        if (!bab1 || !bxb1 || bab1.width < 1) continue;
+        if (!(bab1.top < bxb1.bottom - 2 && bab1.bottom > bxb1.top + 2 && bab1.left >= bxb1.left + 1)) continue;   // not beside
+        var bt1 = bx1.querySelector(':scope > .t');
+        if (bt1 && vis(bt1) && res.beside2.length < 30) {
+          var blh1 = parseFloat(getComputedStyle(bt1).lineHeight) || 16, bb1 = box(bt1), tops1 = [];
+          var tw1 = document.createTreeWalker(bt1, NodeFilter.SHOW_TEXT, null), tn1;
+          while ((tn1 = tw1.nextNode())) {
+            if (!tn1.nodeValue.trim() || !tn1.parentElement || tn1.parentElement.closest('.sr-only')) continue;
+            var rg1 = document.createRange(); rg1.selectNodeContents(tn1);
+            var rr1 = rg1.getClientRects();
+            for (var ri1 = 0; ri1 < rr1.length; ri1++) {
+              var q1 = rr1[ri1];
+              // Only lines drawn inside the title's own box: a line clamp's hidden lines are not lines beside the action.
+              if (q1.width < 0.5 || (bb1 && (q1.top >= bb1.bottom - 1 || q1.bottom <= bb1.top + 1))) continue;
+              if (!tops1.some(function (x) { return Math.abs(x - q1.top) < blh1 / 2; })) tops1.push(q1.top);
+            }
+          }
+          if (tops1.length > 2) res.beside2.push({ title: txt(bt1), lines: tops1.length, act: txt(ba1), titleW: rnd(bb1 ? bb1.width : 0), at: where(bt1) });
+        }
+        if (res.touch.length < 30) {
+          var rt1 = null, tw2 = document.createTreeWalker(bx1, NodeFilter.SHOW_TEXT, null), tn2;
+          while ((tn2 = tw2.nextNode())) {
+            if (!tn2.nodeValue.trim() || !tn2.parentElement || tn2.parentElement.closest('.sr-only') || !vis(tn2.parentElement)) continue;
+            var rg2 = document.createRange(); rg2.selectNodeContents(tn2);
+            var rr2 = rg2.getClientRects();
+            for (var ri2 = 0; ri2 < rr2.length; ri2++) {
+              var q2 = rr2[ri2];
+              if (q2.width < 0.5 || q2.bottom <= bab1.top + 1 || q2.top >= bab1.bottom - 1) continue;   // not on the action's lines
+              if (rt1 === null || q2.right > rt1) rt1 = q2.right;
+            }
+          }
+          if (rt1 !== null && bab1.left - rt1 < 4) res.touch.push({ words: txt(bx1), gap: rnd(bab1.left - rt1), act: txt(ba1), at: where(bx1) });
+        }
+      }
+    }
+    /* ---- searchbox (round 7's branch, the audit's look at 5b65063, C): with the cursor in a page's own search, the box
+     * has one ring -- the input inside a box it does not draw itself (label.field) draws none of its own -- and its
+     * letters start at its left ("People": right-aligned, 293 px into a 328 px box). ---- */
+    if (opts.foundBox) {
+      var se1 = document.activeElement;
+      res.facts.searchFocus = se1 ? tag(se1) : null;
+      if (se1 && se1.tagName === 'INPUT' && String(se1.type || '').toLowerCase() === 'search') {
+        var sc1 = getComputedStyle(se1), sbx1 = se1.classList.contains('field') ? se1 : (se1.closest('.field') || se1);
+        var ring1 = sc1.outlineStyle !== 'none' && (parseFloat(sc1.outlineWidth) || 0) > 0;
+        if (sbx1 !== se1 && ring1) {
+          res.searchbox.push({ why: 'a second ring inside the box', ring: sc1.outlineStyle + ' ' + sc1.outlineWidth + ' ' + sc1.outlineColor,
+                               box: se1.getAttribute('placeholder') || txt(sbx1), at: where(se1) });
+        }
+        var al1 = sc1.textAlign, rtl1 = sc1.direction === 'rtl';
+        var right1 = al1 === 'right' || al1 === 'center' || (al1 === 'end' && !rtl1) || (al1 === 'start' && rtl1);
+        if (right1) res.searchbox.push({ why: 'its letters start in the right half of the box', align: al1, box: se1.getAttribute('placeholder') || txt(sbx1), at: where(se1) });
+      }
+    }
+    /* What a name in a row shows, read as a person sees it: the letters whose box is inside the name's. A name cut at
+     * its last line ends in the clamp's "…", which covers the letters under it (they keep their boxes): on that line a
+     * letter counts only where it ends before the "…" can start, the name's right edge less the width of a "…" in its
+     * own font, and the "…" is written after them. */
+    function shows(el) {
+      var nb = el.getBoundingClientRect(), out = '', tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), tn, rg = document.createRange();
+      var cut = el.scrollHeight > el.clientHeight + 2, ell = 0, last = -1, ls = [];
+      if (cut) { var cv = document.createElement('canvas').getContext('2d'); cv.font = getComputedStyle(el).font; ell = cv.measureText('\u2026').width; }
+      while ((tn = tw.nextNode())) {
+        for (var li = 0; li < tn.nodeValue.length; li++) {
+          rg.setStart(tn, li); rg.setEnd(tn, li + 1);
+          var lr = rg.getBoundingClientRect();
+          if (lr.width === 0 && lr.height === 0) { ls.push({ c: tn.nodeValue[li], top: null, right: 0 }); continue; }
+          if (lr.bottom <= nb.bottom + 1 && lr.right <= nb.right + 1) { ls.push({ c: tn.nodeValue[li], top: lr.top, right: lr.right }); if (lr.top > last) last = lr.top; }
+        }
+      }
+      for (var lk = 0; lk < ls.length; lk++) {
+        if (cut && ls[lk].top !== null && Math.abs(ls[lk].top - last) < 2 && ls[lk].right > nb.right - ell + 0.5) continue;
+        out += ls[lk].c;
+      }
+      out = out.replace(/\s+/g, ' ').trim();
+      return cut ? out + '\u2026' : out;
+    }
+    /* ---- catstack (round 7's branch, the audit's look at 5b65063, D): on a phone, in Store's catalogue, a part's badge
+     * stands under its quantity, not beside it, so the name has the width the wider of the two leaves ("Coolant (LH) —…",
+     * two lines of the five it needed, beside "Not counted yet"). The narrowest name is a fact. ---- */
+    if (vw < 1024) {
+      var cs1 = root.querySelectorAll('.st-cat .st-row'), nm1 = null, ne1 = null;
+      for (var ci1 = 0; ci1 < cs1.length && res.catstack.length < 12; ci1++) {
+        if (!vis(cs1[ci1])) continue;
+        var ca1 = cs1[ci1].querySelector(':scope > .act'), ct1 = cs1[ci1].querySelector(':scope > .txt > .t');
+        var tb1 = ct1 && vis(ct1) ? box(ct1) : null;
+        if (tb1 && (nm1 === null || tb1.width < nm1)) { nm1 = tb1.width; ne1 = ct1; }
+        if (!ca1) continue;
+        var kids1 = Array.prototype.filter.call(ca1.children, function (k) { return vis(k) && box(k); });
+        for (var kj1 = 1; kj1 < kids1.length; kj1++) {
+          var k0 = box(kids1[kj1 - 1]), k1 = box(kids1[kj1]);
+          if (k1.top < k0.bottom - 2 && k1.bottom > k0.top + 2) {   // on one line: side by side
+            res.catstack.push({ name: ct1 ? txt(ct1) : '', nameW: rnd(tb1 ? tb1.width : 0), beside: txt(kids1[kj1 - 1]) + ' | ' + txt(kids1[kj1]), at: where(ca1) });
+            break;
+          }
+        }
+      }
+      if (nm1 !== null) res.facts.catNameMin = rnd(nm1);
+      // ...and what that narrowest name shows (D: "so that the two lines show at least 'Coolant (LH) — Volvo 9600…'").
+      if (ne1) res.facts.catNarrow = { name: txt(ne1).slice(0, 60), shows: shows(ne1), w: rnd(nm1), h: rnd(ne1.getBoundingClientRect().height) };
+      // ---- catname (D): a stop that names the words a part's name must show ("shows", the audit's part) finds the
+      // catalogue row whose name begins with them, and its two lines show them whole ----
+      if (opts.shows) {
+        for (var cn1 = 0; cn1 < cs1.length; cn1++) {
+          var cnt1 = vis(cs1[cn1]) ? cs1[cn1].querySelector(':scope > .txt > .t') : null;
+          if (!cnt1 || (cnt1.textContent || '').replace(/\s+/g, ' ').trim().indexOf(opts.shows) !== 0) continue;
+          var cns1 = shows(cnt1);
+          if (cns1.replace(/\u2026$/, '').indexOf(opts.shows) !== 0)
+            res.catname.push({ name: txt(cnt1).slice(0, 60), shows: cns1, wanted: opts.shows + '\u2026', nameW: rnd(box(cnt1).width), at: where(cnt1) });
+          break;
+        }
+      }
+    }
     // ---- barslot: no slot of the bottom bar is narrower than 44 px (fault 3); measured with no sheet over it ----
     if (vw < 1024 && root === document.getElementById('app')) {
       var slots4 = document.querySelectorAll('.nav .nav-i');
@@ -627,7 +752,8 @@ const PAGE = String.raw`(function () {
     }
     // ---- cut2: at a desk, in a column of a two-column page, a row's lines are not cut sideways ----
     if (vw >= 1024) {
-      var cr7 = root.querySelectorAll('.jc-cols .v2row, .bs-grid .v2row, .mo-cols .v2row, .pe-detail .v2row');
+      // ...and People's list beside an open person (round 7's branch, the audit's look at 5b65063, E).
+      var cr7 = root.querySelectorAll('.jc-cols .v2row, .bs-grid .v2row, .mo-cols .v2row, .pe-detail .v2row, .pe-master .v2row');
       for (var ci7 = 0; ci7 < cr7.length && res.cut2.length < 20; ci7++) {
         if (!vis(cr7[ci7])) continue;
         var ls7 = cr7[ci7].querySelectorAll(':scope > .txt > .t, :scope > .txt > .sub');
