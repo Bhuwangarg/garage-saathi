@@ -1253,7 +1253,11 @@
       var log = await D.all('dutylog');
       var roster = await D.all('drivers');
       var seatsFor = seatIndex(log, roster);
-      var occupied = !!seatsFor(busId)[key];
+      /* A seat held by the same person is not taken from anybody (round 9, item 3): People's Bring back writes him
+       * active before it seats him, and a joiner's record names his bus before he is seated, so his own record already
+       * holds the seat when this reads it. That is an assignment, not a takeover. */
+      var holder = seatsFor(busId)[key];
+      var occupied = !!holder && String(holder.crewId) !== String(crewId);
       var at = Date.now();
 
       var next = {};

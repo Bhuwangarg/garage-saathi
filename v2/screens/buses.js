@@ -2247,12 +2247,10 @@
     if (!bus || bus.odoBroken === true) return true;
     var f = O.far(reading(bus.odometer), bus.odometerAt == null ? null : bus.odometerAt, km, Date.now());
     if (!f) return true;
+    // "Change it" puts the cursor back in the reading: the question gives it there as it closes (focusOnNo).
+    var inp = form && form.querySelector ? form.querySelector('[data-field="odometer"]') : null;
     var yes = root.V2 && typeof root.V2.confirmDialog === 'function'
-      ? await root.V2.confirmDialog(O.farText(f), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo') }) : false;
-    if (!yes) {
-      var inp = form && form.querySelector ? form.querySelector('[data-field="odometer"]') : null;
-      if (inp && typeof inp.focus === 'function') inp.focus();
-    }
+      ? await root.V2.confirmDialog(O.farText(f), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo'), focusOnNo: inp }) : false;
     return !!yes;
   }
 

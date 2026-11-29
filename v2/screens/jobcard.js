@@ -2811,12 +2811,10 @@
     var far = O && typeof O.far === 'function' && lastKm != null ? O.far(lastKm, lastAt, n, Date.now()) : null;
     if (!far) return true;
     var ov = V();
+    // "Change it" puts the cursor back in the reading: the question gives it there as it closes (focusOnNo).
+    var form = sheetNode('odo'), inp = form && form.querySelector ? form.querySelector('[data-field="odometer"]') : null;
     var yes = ov && typeof ov.confirmDialog === 'function'
-      ? await ov.confirmDialog(O.farText(far), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo') }) : false;
-    if (!yes) {
-      var form = sheetNode('odo'), inp = form && form.querySelector ? form.querySelector('[data-field="odometer"]') : null;
-      if (inp && typeof inp.focus === 'function') inp.focus();
-    }
+      ? await ov.confirmDialog(O.farText(far), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo'), focusOnNo: inp }) : false;
     return !!yes;
   }
 

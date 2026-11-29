@@ -1084,6 +1084,31 @@ test('R6B MUTANT must fail: the Duty board\'s seat drops the face', () => {
   assert(red, 'the face check stayed green with the face dropped');
 });
 
+/* ROUND 9, ITEM 3: A SEAT HIS OWN RECORD ALREADY HOLDS IS AN ASSIGNMENT, NOT A TAKEOVER. People's Bring back writes the
+ * person active before it seats him through this writer, and a joiner's record names his bus before he is seated: his
+ * own record already holds the seat when the writer reads the roster, and the duty log said "seat-taken", a seat taken
+ * from nobody (round 9's real-browser check 2). Somebody else's seat stays a takeover (the check above). */
+async function r9SelfSeat(duty) {
+  const l = load({ duty: duty, db: {
+    buses: [Object.assign(bus(1), { driverCrew: '' })],
+    drivers: [crew('c5', 'Ravi Back', 'driver', 1, 'b1'), crew('c6', 'Suresh Meena', 'driver', 2, 'b1')],
+    dutylog: [log('dl-6', T - DAY, 'c6', 'Suresh Meena', 'driver', 'b1')],
+  } });
+  assert.strictEqual(await l.Duty.seat('b1', 1, 'c5'), true, 'the seat write refused');
+  const mine = l.db._rows('dutylog').filter((r) => r.crewId === 'c5');
+  assert.strictEqual(mine.length, 1, 'one append for the seat');
+  assert.strictEqual(mine[0].reason, 'assign', 'his own seat, already his on his record, was logged as taken from somebody');
+}
+test('R9 a seat his own record already holds is an assignment, not a takeover (Bring back, a joiner)', () => r9SelfSeat());
+test('R9 MUTANT must fail: a seat held by the same person counted as taken', async () => {
+  const src = read(V2('screens', 'duty.js'));
+  const from = '      var occupied = !!holder && String(holder.crewId) !== String(crewId);';
+  assert.strictEqual(src.split(from).length, 2, 'the mutation target is not in duty.js once');
+  let red = false;
+  try { await r9SelfSeat(src.replace(from, '      var occupied = !!holder;')); } catch (e) { red = /logged as taken from somebody/.test(String(e && e.message)); }
+  assert(red, 'a seat taken from nobody went unnoticed');
+});
+
 Promise.all(waiting).then(() => {
   console.log('──');
   if (fails) { console.log('❌ ' + fails + ' duty board check(s) failed'); process.exit(1); }

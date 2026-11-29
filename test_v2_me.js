@@ -1617,6 +1617,39 @@ test('MUTANT must fail: the sheet counts photos only again (round 9, item 11)', 
   assert(e, 'a sheet that counts photos only went unnoticed');
 });
 
+/* ROUND 9, ITEM 11: A REPORT JUST SENT IS IN HIS LIST WHEN THE NOTE SAYS IT WAS SENT. Me lists his reports now, so after
+ * the write the copy is read again and Me drawn from it, and then the note (as a check-in's, audit D5); a redraw from the
+ * copy as it was left the list without the report (round 9's real-browser check 6). */
+async function r9SentRule(src) {
+  const l = load({ role: 'driver', cache: fullCache('driver'), src: src || undefined });
+  const order = [];
+  const C = l.win.Cache;
+  C.load = function (names) { order.push('read again: ' + (names || []).join(',')); return Promise.resolve(); };
+  const put = l.win.DB.put;
+  l.win.DB.put = function (store, rec) { order.push('put ' + store); return put(store, rec); };
+  const toast = l.win.V2.toast;
+  l.win.V2.toast = function (text, opts) { order.push('note ' + text); return toast(text, opts); };
+  l.win.document.getElementById = function (id) { return id === 'me-what' ? { value: 'Wiper does not move' } : id === 'me-area' ? { value: 'Body' } : null; };
+  l.Me.mount();
+  order.length = 0;                                   // the mount's own read is not the one asked for
+  clickAct(l, 'meReport');
+  clickAct(l, 'meSend');
+  await new Promise((r) => setTimeout(r, 20));
+  const put0 = order.findIndex((x) => x === 'put driverreports');
+  const read1 = order.findIndex((x, i) => i > put0 && /^read again: .*driverreports/.test(x));
+  const note = order.findIndex((x) => /^note /.test(x));
+  assert(put0 >= 0, 'the report was not written: ' + JSON.stringify(order));
+  assert(read1 > put0 && note > read1, 'the note came before the copy was read again with his report: ' + JSON.stringify(order));
+}
+test('R9.11e a report just sent: written, the copy read again, then "sent" said (his list holds it when the note does)', () => r9SentRule());
+test('MUTANT must fail: the note said and Me drawn from the copy as it was (round 9, item 11)', async () => {
+  const from = "      afresh().then(function () { toast(say('meReportSent'), 'ok'); });";
+  assert.strictEqual(ME_JS.split(from).length, 2, 'the mutant target is not in me.js once');
+  let e = null;
+  try { await r9SentRule(ME_JS.replace(from, "      toast(say('meReportSent'), 'ok');\n      redraw();")); } catch (x) { e = x; }
+  assert(e && /the note came before the copy was read again/.test(String(e.message)), 'a note said over a list without the report went unnoticed: ' + (e && e.message));
+});
+
 Promise.all(later.map((t) => t.p.then(function () { note(t.name, null); },
                                       function (e) { note(t.name, e); })))
   .then(function () {

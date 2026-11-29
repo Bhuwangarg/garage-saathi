@@ -2714,11 +2714,10 @@
     if (!f) return true;
     var V = root.V2;
     if (!V || typeof V.confirmDialog !== 'function') return false;
-    var yes = await V.confirmDialog(O.farText(f), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo') });
-    if (yes) return true;
+    // "Change it" puts the cursor back in the reading: the question gives it there as it closes (focusOnNo).
     var inp = sheet && sheet.querySelector ? sheet.querySelector('[data-field="odometer"]') : null;
-    if (inp && typeof inp.focus === 'function') inp.focus();
-    return false;
+    var yes = await V.confirmDialog(O.farText(f), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo'), focusOnNo: inp });
+    return !!yes;
   }
 
   async function saveFill(btn) {

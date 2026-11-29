@@ -124,7 +124,7 @@ function fakeDB(seed) {
 function load(o) {
   o = o || {};
   const html = { lang: o.lang || 'en', getAttribute: () => null, setAttribute: () => {} };
-  const clicks = [], inputs = [], sheets = [], confirms = [], toasts = [], gone = [];
+  const clicks = [], inputs = [], sheets = [], confirms = [], confirmOpts = [], toasts = [], gone = [];
   const db = fakeDB(o.db);
   const sandbox = {
     // The developer switch for the word marks (ui/words.js: localStorage v2WordMarks = "1"). Since 23 Nov 2026 a
@@ -157,7 +157,7 @@ function load(o) {
     V2: {
       openSheet(title, body) { sheets.push({ title, body }); return { dialog: true }; },
       closeSheet() {},
-      confirmDialog(text) { confirms.push(text); return Promise.resolve(o.confirm === true); },
+      confirmDialog(text, opts) { confirms.push(text); confirmOpts.push(opts || null); return Promise.resolve(o.confirm === true); },
       toast(text, opts) { toasts.push({ text, kind: opts && opts.kind }); },
     },
     Cache: { load: () => Promise.resolve({}), sig: () => '' },
@@ -191,7 +191,7 @@ function load(o) {
   if (sandbox.Buses && typeof sandbox.Buses.mount === 'function') sandbox.Buses.mount();
   sandbox.Router.go = function (id, params) { gone.push({ id, params }); return true; };
   sandbox.S = { user: o.user || null, cache: o.cache || {}, route: null, stack: [] };
-  return { win: sandbox, Buses: sandbox.Buses, db, clicks, inputs, sheets, confirms, toasts, gone };
+  return { win: sandbox, Buses: sandbox.Buses, db, clicks, inputs, sheets, confirms, confirmOpts, toasts, gone };
 }
 
 /* The shell's model, which is what Shell.mount hands every screen's render(). */
@@ -1618,8 +1618,11 @@ async function r9BusFarRule(o) {
     { id: 'b2', regNo: 'RJ14PA0002', odometer: 40400, odoBroken: true }] } }, o || {}));
   const B = l.Buses;
   assert(typeof B.farOk === 'function', 'Buses does not expose its question');
-  assert.strictEqual(await B.farOk(null, 'b1', 240400), false, '"Change it" went on to save');
+  const box = { nodeType: 1, focus() {} }, form = { querySelector: (sel) => (sel === '[data-field="odometer"]' ? box : null) };
+  assert.strictEqual(await B.farOk(form, 'b1', 240400), false, '"Change it" went on to save');
   assert(/^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(l.confirms[0] || ''), 'no question: ' + JSON.stringify(l.confirms));
+  // "Change it" gives the cursor to the reading as the question closes (the overlay's focusOnNo, round 9's check 5).
+  assert(l.confirmOpts[0] && l.confirmOpts[0].focusOnNo === box, '"Change it" does not give the cursor to the sheet\'s reading (focusOnNo)');
   assert.strictEqual(await B.farOk(null, 'b1', 40700), true, '300 km after a day was stopped');
   assert.strictEqual(await B.farOk(null, 'b2', 240400), true, 'a bus whose odometer is marked broken was asked about');
   assert.strictEqual(l.confirms.length, 1, 'asked more than once');
@@ -1634,12 +1637,20 @@ test('R9.8e both sheets ask before they write the card', () => {
     assert(body.indexOf('farOk(') > 0 && body.indexOf('farOk(') < body.indexOf("root.DB.put('jobcards'"), fn + ' writes before it asks');
   }
 });
+test('MUTANT must fail: "Change it" leaves the cursor where the question found it (round 9, item 8)', async () => {
+  const src0 = read(V2('screens', 'buses.js'));
+  const from = "no: O.farWord('odoFarNo'), focusOnNo: inp }) : false;";
+  assert.strictEqual(src0.split(from).length, 2, 'the mutant target is not in buses.js once');
+  let e = null;
+  try { await r9BusFarRule({ src: src0.replace(from, "no: O.farWord('odoFarNo') }) : false;") }); } catch (x) { e = x; }
+  assert(e && /focusOnNo/.test(String(e.message)), 'a question that left the cursor on Save went unnoticed: ' + (e && e.message));
+});
 test('MUTANT must fail: Buses asks about every reading, far or not (round 9, item 8)', async () => {
   const src0 = read(V2('screens', 'buses.js'));
-  const from = '    if (!f) return true;\n    var yes = root.V2';
-  assert(src0.indexOf(from) >= 0, 'the mutant target is gone');
+  const from = '    if (!f) return true;\n    // "Change it" puts the cursor back in the reading';
+  assert(src0.split(from).length === 2, 'the mutant target is not in buses.js once');
   let e = null;
-  try { await r9BusFarRule({ src: src0.replace(from, '    var yes = root.V2') }); } catch (x) { e = x; }
+  try { await r9BusFarRule({ src: src0.replace(from, '    // "Change it" puts the cursor back in the reading') }); } catch (x) { e = x; }
   assert(e, 'a question about a near reading went unnoticed');
 });
 

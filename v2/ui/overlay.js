@@ -12,7 +12,8 @@
  *                                  (the same contract as the live app's openSheet). opts {onClose: function}. Returns
  *                                  the <dialog>. Only one sheet is open at a time: opening another replaces it.
  *   V2.closeSheet()                plays the exit, then closes. Safe to call twice, or with nothing open.
- *   V2.confirmDialog(text, opts)   a modal question. Returns a Promise of a boolean. opts {title, yes, no, danger}.
+ *   V2.confirmDialog(text, opts)   a modal question. Returns a Promise of a boolean. opts {title, yes, no, danger,
+ *                                  focusOnNo: the element the cursor goes to when the answer is no}.
  *   V2.toast(text, opts)           a short message. opts {kind: 'ok' | 'warn' | 'bad', ms}. Returns the <dialog>.
  *
  * ALL THREE ARE <dialog>. showModal() gives a sheet and a confirmation a focus trap, an inert page behind them and
@@ -475,9 +476,16 @@
       var rec = { dlg: dlg, panel: dlg.querySelector('.ov-panel'), scrim: dlg.querySelector('.ov-scrim'), opener: opener, isQuestion: true };
       // Only a click on the Confirm button is a yes. Every other way the dialog can end is a no.
       function decide(answer) { if (decided) return; decided = true; resolve(answer === true); }
-      rec.onCancel = function () { decide(false); dismiss(rec); };
+      /* opts.focusOnNo, an element (round 9, item 8): a question that ends as a no by its own No or Escape gives the
+       * cursor to it as it closes, in place of whatever held the cursor when it opened. "Change it" on a far odometer
+       * reading puts the cursor back in the reading this way: focused by its caller once the answer was in, the
+       * reading lost the cursor again when the question finished closing and gave it back to the Save that had been
+       * pressed (round 9's real-browser check 5). A yes gives the cursor back to the opener, as before. */
+      var noTo = opts.focusOnNo && opts.focusOnNo.nodeType === 1 ? opts.focusOnNo : null;
+      function asNo() { if (noTo) rec.opener = noTo; decide(false); dismiss(rec); }
+      rec.onCancel = asNo;
       rec.after = function () { decide(false); };
-      dlg.querySelector('.ov-no').addEventListener('click', function () { decide(false); dismiss(rec); });
+      dlg.querySelector('.ov-no').addEventListener('click', asNo);
       dlg.querySelector('.ov-yes').addEventListener('click', function () { decide(true); dismiss(rec); });
       mountModal(rec);
       dlg.querySelector('.ov-no').focus();              // the safe answer has focus, so a reflexive Enter is a no

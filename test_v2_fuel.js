@@ -1990,6 +1990,7 @@ async function r9FarFill(confirm, odoKm) {
   const btn = s.parts.btn; btn.removeAttribute('aria-disabled');
   l.clicks[0]({ target: { closest: (sel) => (sel === '[data-act]' ? Object.assign(btn, { _a: Object.assign(btn._a, { 'data-act': 'ftSaveFill' }) }) : null) }, preventDefault() {} });
   await new Promise((r) => setTimeout(r, 20));
+  l.fake = s;
   return l;
 }
 async function r9FarFillRule() {
@@ -1997,6 +1998,8 @@ async function r9FarFillRule() {
   const ask = no.confirms[0];
   assert(ask && /^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(ask.text)
          && ask.opts.yes === 'Save it' && ask.opts.no === 'Change it', 'the fuel form did not ask, in those words: ' + JSON.stringify(ask));
+  // "Change it" gives the cursor to the reading as the question closes (the overlay's focusOnNo, round 9's check 5).
+  assert(ask.opts.focusOnNo === no.fake.f.odometer, '"Change it" does not give the cursor to the reading (focusOnNo)');
   assert.strictEqual(no.db.rows('fuel').length, fleet().fuel.length, '"Change it" wrote the fill');
   const yes = await r9FarFill(true, 240400);
   assert.strictEqual(yes.db.rows('fuel').length, fleet().fuel.length + 1, '"Save it" did not write it');
@@ -2005,6 +2008,16 @@ async function r9FarFillRule() {
   assert.strictEqual(near.db.rows('fuel').length, fleet().fuel.length + 1, '300 km after a day was not saved');
 }
 test('R9.8b the fuel form asks about a reading far above the last, with both readings and its day; "Change it" writes nothing', () => r9FarFillRule());
+test('MUTANT must fail: "Change it" leaves the cursor where the question found it (round 9, item 8)', async () => {
+  const from = "no: O.farWord('odoFarNo'), focusOnNo: inp });";
+  const src0 = read(SCREEN);
+  assert.strictEqual(src0.split(from).length, 2, 'the mutant target is not in fuel.js once');
+  const was = load;
+  let e = null;
+  load = (o) => was(Object.assign({}, o, { src: src0.replace(from, "no: O.farWord('odoFarNo') });") }));   // eslint-disable-line no-global-assign
+  try { await r9FarFillRule(); } catch (x) { e = x; } finally { load = was; }                                // eslint-disable-line no-global-assign
+  assert(e && /focusOnNo/.test(String(e.message)), 'a question that left the cursor on Save went unnoticed: ' + (e && e.message));
+});
 test('MUTANT must fail: the fuel form saves a far reading without asking (round 9, item 8)', async () => {
   const from = "    if (!edit && !broken && !(await farOk(sheet, v.odo, lastKmOf(vals.last), lastAtOf(vals.lastAt)))) return;\n";
   const src0 = read(SCREEN);

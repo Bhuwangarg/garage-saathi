@@ -1847,10 +1847,14 @@ async function r9JobsRule(o) {
   const J = l.win.Jobs;
   assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '40000' }), false, 'a reading below the bus\'s last was let through');
   assert(l.toasts.some((t) => /Lower than the last reading, 40,400 km/.test(t.text)), 'the refusal does not name the reading to beat: ' + JSON.stringify(l.toasts));
+  const box = { nodeType: 1, focus() {} }, qs = l.win.document.querySelector;
+  l.win.document.querySelector = (sel) => (sel === '[data-sheet="newjob"] [data-field="odometer"]' ? box : qs(sel));
   assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '240400' }), false, '"Change it" went on to save');
   const ask = l.confirms[0];
   assert(ask && /^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(ask.text) && ask.opts.yes === 'Save it',
          'no question, or not in those words: ' + JSON.stringify(ask));
+  // "Change it" gives the cursor to the reading as the question closes (the overlay's focusOnNo, round 9's check 5).
+  assert(ask.opts.focusOnNo === box, '"Change it" does not give the cursor to the new card\'s reading (focusOnNo)');
   assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '40700' }), true, '300 km after a day was stopped');
   assert.strictEqual(l.confirms.length, 1, '300 km after a day was asked about');
   assert.strictEqual(await J.readingOk({ busId: 'b1', odometer: '' }), true, 'a card with no reading was stopped');
@@ -1875,8 +1879,12 @@ async function r9CardRule(o) {
   const l = r9OdoLoad(o);
   const C = l.win.JobCard || l.win.Jobcard;
   assert(C && typeof C.farAsk === 'function', 'the job card does not expose its question');
+  const box = { nodeType: 1, focus() {} }, form = { querySelector: (sel) => (sel === '[data-field="odometer"]' ? box : null) };
+  const qs = l.win.document.querySelector;
+  l.win.document.querySelector = (sel) => (sel === '[data-sheet="odo"]' ? form : qs(sel));
   assert.strictEqual(await C.farAsk(40400, NOW - DAY, 240400), false, '"Change it" went on to save');
   assert(l.confirms[0] && /^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(l.confirms[0].text), 'no question: ' + JSON.stringify(l.confirms));
+  assert(l.confirms[0].opts && l.confirms[0].opts.focusOnNo === box, '"Change it" does not give the cursor to the odometer sheet\'s reading (focusOnNo)');
   assert.strictEqual(await C.farAsk(40400, NOW - DAY, 40700), true, '300 km after a day was stopped');
   assert.strictEqual(await C.farAsk(null, null, 240400), true, 'with no last reading, something was asked');
   assert.strictEqual(l.confirms.length, 1, 'asked more than once');
@@ -1887,6 +1895,17 @@ test('R9.8d the odometer sheet asks before it saves (the question comes before s
   const save = src.slice(src.indexOf('async function saveOdo('));
   assert(save.indexOf('farAsk(') > 0 && save.indexOf('farAsk(') < save.indexOf("saveField(v._card, 'odometer'"), 'saveOdo saves before it asks');
 });
+for (const [where, file, from, to, rule] of [
+  ['Jobs, New job card', 'jobs.js', "no: O.farWord('odoFarNo'), focusOnNo: box }) : false;", "no: O.farWord('odoFarNo') }) : false;", (src) => r9JobsRule({ jobs: src })],
+  ['the job card\'s odometer sheet', 'jobcard.js', "no: O.farWord('odoFarNo'), focusOnNo: inp }) : false;", "no: O.farWord('odoFarNo') }) : false;", (src) => r9CardRule({ jobcard: src })]]) {
+  test('MUTANT must fail: "Change it" leaves the cursor where the question found it, ' + where + ' (round 9, item 8)', async () => {
+    const src = read(V2('screens', file));
+    assert.strictEqual(src.split(from).length, 2, 'the mutant target is not in ' + file + ' once');
+    let e = null;
+    try { await rule(src.replace(from, to)); } catch (x) { e = x; }
+    assert(e && /focusOnNo/.test(String(e.message)), 'a question that left the cursor on Save went unnoticed: ' + (e && e.message));
+  });
+}
 test('MUTANT must fail: the odometer sheet\'s question never asked (round 9, item 8)', async () => {
   const from = '    if (!far) return true;\n    var ov = V();';
   const src = read(V2('screens', 'jobcard.js'));

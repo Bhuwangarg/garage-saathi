@@ -1837,8 +1837,10 @@
       pendingPhoto = '';
       const V = overlay();
       if (V && typeof V.closeSheet === 'function') V.closeSheet();
-      toast(say('meReportSent'), 'ok');
-      redraw();
+      /* Round 9, item 11: his reports are listed on Me now, so the one just sent must be in the list when the note
+       * says it was sent. The copy is read again and Me drawn from it first, then the note, as a check-in's (audit D5):
+       * a redraw from the copy as it was left the list without it (round 9's real-browser check 6). */
+      afresh().then(function () { toast(say('meReportSent'), 'ok'); });
     }, function () {
       writing = false;
       toast(say('meSaveFailed'), 'bad');

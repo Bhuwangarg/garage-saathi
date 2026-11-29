@@ -839,6 +839,37 @@ for (const route of CONFIRM_ROUTES) {
   }, { browser: true });
 }
 
+/* ROUND 9, ITEM 8: opts.focusOnNo. A question that ends as a no by its own Cancel or by Escape gives the cursor to the
+ * element named, as it closes, in place of the element that opened it; a yes gives the cursor back to the opener, as
+ * before. "Change it" on a far odometer reading puts the cursor back in the reading this way: focused by its caller
+ * once the answer was in, the reading lost the cursor again when the question finished closing (round 9's real-browser
+ * check 5). Broken by a copy whose No does not move the opener (OVERLAY_JS): the two no routes red. */
+const FOCUS_ROUTES = [
+  { name: 'the Cancel button', want: 'field', act: (p) => p.clickEl('dialog.ov-confirm .ov-no') },
+  { name: 'Escape', want: 'field', act: (p) => p.key('Escape') },
+  { name: 'the Confirm button', want: 'opener', act: (p) => p.clickEl('dialog.ov-confirm .ov-yes') },
+];
+async function checkConfirmFocusOnNo(env, route) {
+  return withPage(env, { noNativeRestore: true }, async (p) => {
+    await p.eval(`document.getElementById('opener').focus(); window.__r = undefined;
+      V2.confirmDialog('Save it anyway?', { focusOnNo: document.getElementById('field') }).then(function (v) { window.__r = v; }); 1`);
+    await p.until("H.confirm() && getComputedStyle(H.confirm().querySelector('.ov-panel')).opacity === '1'", 2000);
+    await route.act(p);
+    await p.eval(`H.untilAbs(function () { return window.__r !== undefined; }, 3000)`);
+    await p.eval('H.settled()');
+    const r = await p.eval('({ gone: !H.confirm(), active: document.activeElement.id })');
+    const f = [];
+    if (!r.gone) f.push('the question is still on the page after ' + route.name);
+    if (r.active !== route.want) f.push('after ' + route.name + ' the cursor is on ' + (r.active || 'the page') + ', not on the ' + route.want);
+    return f;
+  });
+}
+for (const route of FOCUS_ROUTES) {
+  test('confirmDialog with focusOnNo: after ' + route.name + ', once the question has closed, the cursor is on the ' + route.want + ' (round 9, item 8)', async () => {
+    none(await checkConfirmFocusOnNo(needEnv(REAL), route));
+  }, { browser: true });
+}
+
 async function checkConfirmDefaultFocus(env) {
   return withPage(env, {}, async (p) => {
     const a = await p.eval(`(function(){ V2.confirmDialog('Delete job 12?', { danger: true }); var d = H.confirm(), x = document.activeElement;

@@ -43,7 +43,7 @@
  * the same way, as a phone that says no. ITS and Claude are faked at the server's edge as round 6b's checks fake
  * them; nothing here asks either.
  *
- * RED ON THE COMMIT ROUND 9 STARTED FROM: git -C <worktree> archive ac8c831 | tar -x -C <dir>, then from the worktree
+ * RED ON THE COMMIT ROUND 9 STARTED FROM: git -C <worktree> archive 452a921 | tar -x -C <dir>, then from the worktree
  * V2R9_ROOT=<dir> V2R9_KEEPGOING=1 node test_v2_round9_browser.js. Knobs: V2R9_PORT (8973 unless said; never 8766,
  * 8794, 8797, 8798 or 8800-8919), V2R9_ROOT, V2R9_ONLY, V2R9_KEEPGOING, CHROME_BIN, PYTHON. No PIN is printed or kept:
  * the accounts get random PINs when the server starts (v2_browser_kit.js), read only as they are pressed. Every heavy
@@ -63,7 +63,7 @@ const P9 = {
   gateCheck: 'gc-r9-01', gateBus: 'b-r9-01',
   drvCrew: 'c-r9-drv', drvName: 'Test Driver Nine', drvBus: R.buses.b2, drvLicNo: 'TEST-DL-0919',
   odoBus: R.buses.b3, odoLast: 400750,
-  editCard: 'j-r9-edit', editBus: R.buses.b1,
+  editCard: 'j-r9-edit', editBus: R.buses.b1, signedCard: 'j-r9-signed',
 };
 const MORE = `
 # ======== test_v2_round9_browser.js ========
@@ -118,6 +118,14 @@ rec("jobcards", "${P9.editCard}", {"busId": "${P9.editBus}", "problem": "Test fa
     "partsUsed": [], "partRequests": [], "coreReturns": [], "createdAt": now - DAY}, at=now - HOUR)
 # item 7: a throw-away login whose PIN the check changes
 make_user("pin9", "Test Pin Nine", "mechanic")
+# item 4: a card signed off -- written closed here and signed off by the owner after the push (AFTER9): the server refuses a
+# card that arrives signed off without having been closed (v2_real_records' two signed-off cards are refused so)
+SIGNED = {"busId": "${P9.editBus}", "problem": "Test fault: signed off already", "priority": "low", "status": "done",
+          "reportedBy": "u-sup", "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": "Body"}],
+          "enterAt": now - 3 * DAY, "startAt": now - 3 * DAY + HOUR, "completeAt": now - 2 * DAY, "closedAt": now - 2 * DAY,
+          "closedBy": "u-m1", "labourHours": 1, "notes": "", "beforePhotos": [PHOTO("${R.photos[0]}")],
+          "afterPhotos": [PHOTO("${R.photos[1]}")], "partsUsed": [], "partRequests": [], "coreReturns": [], "createdAt": now - 3 * DAY}
+rec("jobcards", "${P9.signedCard}", SIGNED, at=now - 2 * DAY)
 `;
 /* Item 10: a check the SUPERVISOR ran and sent, written as the server keeps it (a decision is the server's, so is who
  * ran a check: it comes from the token, which is why this is written here and not pushed as the owner). */
@@ -134,16 +142,24 @@ rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
 S._upsert_record(c, "gatechecks", gc["id"], gc, now, rev)
 c.commit()
 c.close()
+# item 4: the closed card signed off by the owner, as the server takes a second signature
+signed = dict(SIGNED, id="${P9.signedCard}", status="verified", verifiedBy="u-owner", verifiedAt=now - DAY, updatedAt=now)
+sres = S.push([{"store": "jobcards", "id": "${P9.signedCard}", "data": signed, "updatedAt": now}], actor)
+assert not sres.get("refused"), "the signed-off card was refused: %r" % (sres.get("refused"),)
 `;
 const kit = require('./v2_browser_kit.js');
 const K = kit({ prefix: 'V2R9', tag: 'r9', root: __dirname, pinUsers: ['u-owner', 'u-sup', 'u-store', 'u-m1'],
                 fixture: RR.FIXTURE + MORE, after: RR.AFTER + AFTER9 });
 const { check, device, signIn, go, sleep, assert } = K;
 const J = JSON.stringify;
+// The kit's assert is a plain assert(cond, msg); an equality says both values when it fails.
+const eq = (a, b, msg) => assert(a === b, msg + ' (' + J(a) + ', not ' + J(b) + ')');
 
 const live = (r) => r && !r._deleted;
 const squash = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 const present = (sel) => '!!document.querySelector(' + J(sel) + ')';
+// The bus's own page is on screen (its route and its id), whatever the page draws on it.
+const onBus = (busId) => '(function(){ var c = window.Router && Router.current(); return !!(c && c.id === "buses" && c.params && c.params.busId === ' + J(busId) + '); })()';
 const sheetOpen = (sel) => '!!document.querySelector("dialog.ov-sheet[open] ' + sel.replace(/"/g, '\\"') + '")';
 const askOpen = '!!document.querySelector("dialog.ov-confirm[open]")';
 async function askText(t) { return squash(await t.eval('(document.querySelector("dialog.ov-confirm[open] .ov-body") || document.querySelector("dialog.ov-confirm[open]") || {}).innerText || ""')); }
@@ -177,12 +193,28 @@ async function closeAll(t) {
   for (let i = 0; i < 6; i++) {
     const open = await t.eval('!!document.querySelector("dialog[open]")').catch(() => false);
     if (!open) return;
-    if (await t.eval(present('dialog.ov-confirm[open] .ov-yes')).catch(() => false)) await t.press('dialog.ov-confirm[open] .ov-no', 'no');
+    // A question open: the sheet's own "Close without saving?" is answered Close (its yes); any other (a far reading's
+    // "Save it anyway?", no position's "Save this without it?") is answered no, so that tidying up writes nothing.
+    const q = await t.eval('(function(){ var d = document.querySelector("dialog.ov-confirm[open]"); return d ? d.innerText : null; })()').catch(() => null);
+    if (q !== null) await t.press('dialog.ov-confirm[open] ' + (/Close without saving\?/.test(q) ? '.ov-yes' : '.ov-no'), /Close without saving\?/.test(q) ? 'Close, without saving' : 'no');
     else await t.esc();
     await sleep(400);
   }
 }
 // A device's copy read again from the server (its sync), and the screen drawn from it.
+// A driver's app is Me alone, with no nav bar to press (the kit's go() looks for one): he is on Me once signed in.
+// The bus list's search box emptied by real keys, then the letters typed: the box keeps what an earlier check typed.
+async function searchBus(t, letters) {
+  await t.pressEl('document.querySelector("[data-bs-find]")', 'the bus search');
+  await t.key('End', 'End', 35);
+  const had = await t.eval('String(document.querySelector("[data-bs-find]").value || "").length');
+  for (let i = 0; i < had; i++) await t.key('Backspace', 'Backspace', 8);
+  await t.type(letters, 40);
+}
+async function toMe(t) {
+  if (await t.eval('!!(window.Router && Router.current() && Router.current().id === "me")')) return;
+  await go(t, 'me');
+}
 async function fresh(t) {
   await t.eval('(window.Sync && Sync.kick && Sync.kick(), true)');
   await t.waitFor(K.SYNCED, 60000, 'the copy synced');
@@ -224,9 +256,10 @@ check('1. item 1: a paper that ran out is renewed; the bus, Attention\'s Papers 
   assert(before.rows.indexOf(P9.paperReg) >= 0, 'Attention\'s Papers does not list the paper that ran out: ' + before.rows.slice(0, 300));
   const next = dayAhead(365);
   await go(own, 'buses');
-  await own.pressEl('document.querySelector("[data-bs-find]")', 'the bus search');
-  await own.type(P9.paperReg.slice(-4), 40);
-  await own.pressFor('a.bs-row[data-bs-open="' + P9.paperBus + '"]', '!!document.querySelector(\'[data-act="busPaper"][data-bs-type="bsPaperIns"]\')', 'the bus');
+  await searchBus(own, P9.paperReg.slice(-4));
+  await own.pressFor('a.bs-row[data-bs-open="' + P9.paperBus + '"]', onBus(P9.paperBus), 'the bus');
+  await own.waitFor(onBus(P9.paperBus) + ' && /Papers/.test(document.getElementById("app").innerText)', 10000, 'the bus\'s page');
+  assert(await own.eval(present('[data-act="busPaper"][data-bs-type="bsPaperIns"]')), 'the bus\'s page offers no way to change its Insurance');
   await own.press('[data-act="busPaper"][data-bs-type="bsPaperIns"]', 'Insurance');
   await own.waitFor(sheetOpen('[data-field="expiry"]'), 6000, 'the paper sheet');
   await own.pressEl('document.querySelector("dialog.ov-sheet[open] [data-field=\\"expiry\\"]")', 'the expiry');
@@ -241,7 +274,7 @@ check('1. item 1: a paper that ran out is renewed; the bus, Attention\'s Papers 
   const words = next.d.getDate() + ' ' + next.d.toLocaleDateString('en-IN', { month: 'long' }) + ' ' + next.d.getFullYear();
   await own.waitFor('document.getElementById("app").innerText.indexOf(' + J(words) + ') >= 0', 10000, 'the bus\'s page with ' + words);
   const after = await papersCount(own);
-  assert.strictEqual(after.n, before.n - 1, 'Attention\'s Papers count did not fall by one: ' + before.n + ' then ' + after.n);
+  eq(after.n, before.n - 1, 'Attention\'s Papers count did not fall by one: ' + before.n + ' then ' + after.n);
   assert(after.rows.indexOf(P9.paperReg) < 0, 'the renewed paper is still on Attention: ' + after.rows.slice(0, 300));
   // The old app's bus page: its Fleet, the bus, the paper with its new date (fmtDate: two-digit day, short month, two-digit year).
   const o = await oldApp('own', 'owner', 'u-owner');
@@ -269,7 +302,7 @@ check('2. item 3: a person on a seat is archived and brought back to it; a licen
   await own.press('[data-act="peArchive"][data-person="' + id + '"]', 'Archive this record');
   await K.srvWait('archived on the server', () => (K.srvRec('drivers', id) || {}).status === 'archived', 30000);
   const a = K.srvRec('drivers', id);
-  assert.strictEqual(a.busId, P9.seatBus, 'archiving took his bus off the record');
+  eq(a.busId, P9.seatBus, 'archiving took his bus off the record');
   assert(K.srvRows('dutylog').some((r) => live(r) && r.crewId === id && r.reason === 'archived'), 'no duty row for the seat he left');
   await own.waitFor(present('[data-act="peRestore"][data-person="' + id + '"]'), 10000, 'Bring back');
   await own.press('[data-act="peRestore"][data-person="' + id + '"]', 'Bring back');
@@ -295,8 +328,8 @@ check('2. item 3: a person on a seat is archived and brought back to it; a licen
   await oldHas(o, '(S.cache.drivers || []).some(function(d){ return d.id === ' + J(doc) + ' && d.docs && d.docs.license && d.docs.license.number === ' + J(P9.licNo) + '; })', 'the old app holds the licence');
   await o.eval('(window.push ? push({ name: "driverdocs", id: ' + J(doc) + ' }) : null, true)');
   await o.pressFor('[data-act="driverDoc"][data-driver="' + doc + '"][data-key="license"]', present('#doc-num'), 'the old app\'s licence sheet');
-  assert.strictEqual(await o.eval('document.getElementById("doc-num").value'), P9.licNo, 'the old app\'s sheet has another number');
-  assert.strictEqual(await o.eval('document.getElementById("doc-exp").value'), exp.iso, 'the old app\'s sheet has another day');
+  eq(await o.eval('document.getElementById("doc-num").value'), P9.licNo, 'the old app\'s sheet has another number');
+  eq(await o.eval('document.getElementById("doc-exp").value'), exp.iso, 'the old app\'s sheet has another day');
 });
 
 /* =====================================================================================================
@@ -308,8 +341,12 @@ check('3. item 10: a check the supervisor ran and sent offers him no decision; t
   const sup = await dev('sup');
   await go(sup, 'attention');
   await sup.waitFor(present('.att-tabs'), 15000, 'Attention');
+  // Attention keeps the filter last chosen (check 1 leaves the owner's on Papers): every row is under All.
+  await sup.press('[data-act="filter"][data-f="all"]', '[sup] All');
   await sleep(800);
-  assert(!(await sup.eval(present('[data-act="go"][data-i="' + id + '"]'))), '[sup] his own check is on his Attention');
+  // An Attention row's id is "<kind>:<its record's id>" (attention.js row()): asked by its record's id, whatever the kind.
+  const rowOf = '[data-act="go"][data-i$=":' + id + '"]';
+  assert(!(await sup.eval(present(rowOf))), '[sup] his own check is on his Attention');
   await go(sup, 'gate');
   await sup.pressFor('[data-act="open"][data-bus="' + P9.gateBus + '"]', present('[data-act="close"]'), 'the bus on the Gate board');
   await sup.waitFor('document.getElementById("app").innerText.indexOf("You ran this check") >= 0', 10000, '[sup] the panel says who decides');
@@ -317,11 +354,15 @@ check('3. item 10: a check the supervisor ran and sent offers him no decision; t
   // The owner, from Attention's row: the panel on that check, Hold, a reason, Hold.
   const own = await dev('own');
   await go(own, 'attention');
-  await own.waitFor(present('[data-act="go"][data-i="' + id + '"]'), 20000, '[own] the row for the check');
-  const rowText = squash(await own.eval('document.querySelector(\'[data-act="go"][data-i="' + id + '"]\').innerText'));
+  await own.waitFor(present('.att-tabs'), 15000, '[own] Attention');
+  await own.press('[data-act="filter"][data-f="all"]', '[own] All');
+  await own.waitFor(present(rowOf), 20000, '[own] the row for the check');
+  const rowText = squash(await own.eval('document.querySelector(' + J(rowOf) + ').innerText'));
+  await own.press(rowOf, 'the row');
+  await own.waitFor(present('[data-act="close"]'), 15000, '[own] the check\'s panel');
+  await sleep(600);
+  assert(await own.eval(present('[data-act="hold"]')), '[own] the check\'s panel offers no Go or Hold: ' + squash(await own.eval('document.getElementById("app").innerText')).slice(0, 300));
   assert(/waits for go or hold/.test(rowText), '[own] the row does not say the check waits: ' + rowText);
-  await own.press('[data-act="go"][data-i="' + id + '"]', 'the row');
-  await own.waitFor(present('[data-act="hold"]'), 15000, '[own] Hold on the check\'s panel');
   await own.press('[data-act="hold"]', 'Hold');
   await own.waitFor(sheetOpen('[data-gc-reason]'), 6000, 'the reason');
   await own.pressEl('document.querySelector("dialog.ov-sheet[open] [data-gc-reason]")', 'the reason box');
@@ -357,7 +398,7 @@ check('4. item 9: "Mark paid" asks first, naming the supplier and the amount; Ca
   assert(/Mark the bill from Test Motors, ₹2,450, paid\?/.test(q), 'the question does not name the supplier and the amount: ' + q);
   await answer(st, false, 'Cancel');
   await sleep(1500);
-  assert.strictEqual((K.srvRec('purchases', id) || {}).paymentStatus, 'pending', 'Cancel wrote the payment');
+  eq((K.srvRec('purchases', id) || {}).paymentStatus, 'pending', 'Cancel wrote the payment');
   await st.press('dialog.ov-sheet[open] [data-act="stMarkPaid"]', 'Mark paid again');
   await answer(st, true, 'Mark paid');
   await K.srvWait('the payment on the server', () => (K.srvRec('purchases', id) || {}).paymentStatus === 'paid', 30000);
@@ -394,7 +435,7 @@ check('5. item 8: a reading 2,00,000 km above the last is asked about, with both
          'the fuel form\'s question: ' + q);
   await answer(sup, false, 'Change it');
   await sleep(1500);
-  assert.strictEqual(K.srvRows('fuel').filter((f) => live(f) && f.busId === bus).length, fills0, '"Change it" wrote the fill');
+  eq(K.srvRows('fuel').filter((f) => live(f) && f.busId === bus).length, fills0, '"Change it" wrote the fill');
   assert(await sup.eval('document.activeElement === document.querySelector("dialog.ov-sheet[open] [data-field=\\"odometer\\"]")'), '"Change it" did not put the cursor in the reading');
   await sup.press('dialog.ov-sheet[open] [data-act="ftSaveFill"]', 'Save again');
   await answer(sup, true, 'Save it');
@@ -414,7 +455,7 @@ check('5. item 8: a reading 2,00,000 km above the last is asked about, with both
   await sleep(1500);
   const said = (await sup.notes()).join(' | ');
   assert(/Lower than the last reading, 6,00,750 km/.test(said), 'a lower reading was not refused in words: ' + said);
-  assert.strictEqual(K.srvRows('jobcards').filter(live).length, cards0, 'a card with a lower reading was written');
+  eq(K.srvRows('jobcards').filter(live).length, cards0, 'a card with a lower reading was written');
   // ...and far above it: asked.
   await sup.eval('(function(){ var f = document.querySelector("dialog.ov-sheet[open] [data-field=\\"odometer\\"]"); f.focus(); f.select(); return true; })()');
   await sup.type(String(far + 300000), 30);
@@ -433,7 +474,7 @@ check('5. item 8: a reading 2,00,000 km above the last is asked about, with both
  * ===================================================================================================== */
 check('6. items 11 and 6: his bus and seat, his licence alike in the row and the sheet, his report taken up, Speak refused, a check-in that needs its photo', async () => {
   const drv = await dev('drv');
-  await go(drv, 'me');
+  await toMe(drv);
   await drv.waitFor('document.getElementById("app").innerText.indexOf("My bus: ' + R.regs.b2 + '") >= 0', 15000, 'his bus');
   const page = squash(await drv.text());
   assert(/My bus: XX00 RR 0102 Driver 2/.test(page), 'his seat is not named under his bus: ' + page.slice(0, 300));
@@ -464,22 +505,21 @@ check('6. items 11 and 6: his bus and seat, his licence alike in the row and the
   await drv.waitFor('document.getElementById("app").innerText.indexOf("Sent to the office") >= 0', 15000, 'his report listed as sent');
   const sup = await dev('sup');
   await go(sup, 'buses');
-  await sup.pressEl('document.querySelector("[data-bs-find]")', 'the bus search');
-  await sup.type(R.regs.b2.slice(-4), 40);
+  await searchBus(sup, R.regs.b2.slice(-4));
   await sup.pressFor('a.bs-row[data-bs-open="' + P9.drvBus + '"]', present('[data-act="busMakeJob"][data-bs-report="' + rep.id + '"]'), 'the bus with his report');
   await sup.press('[data-act="busMakeJob"][data-bs-report="' + rep.id + '"]', 'Make a job');
   await sup.waitFor(sheetOpen('[data-act="busJobSave"]'), 6000, 'the job sheet');
   await sup.press('dialog.ov-sheet[open] [data-act="busJobSave"]', 'Make the job');
   await K.srvWait('the report taken up on the server', () => { const r = K.srvRec('driverreports', rep.id); return r && r.jobId; }, 30000);
   await fresh(drv);
-  await go(drv, 'me');
+  await toMe(drv);
   await drv.waitFor('document.getElementById("app").innerText.indexOf("Taken up: a job is made") >= 0', 30000, 'his report taken up');
   // Check in: held until his photo; with the position refused, asked before it is saved.
   const att0 = K.srvRows('attendance').filter((a) => live(a) && a.userId === K.idOf('drv9')).length;
   await drv.press('[data-act="meCheck"]', 'Check in');
   await drv.waitFor(sheetOpen('[data-act="meCheckSave"]'), 6000, 'the check-in sheet');
   assert(await drv.eval('!!document.querySelector(\'dialog.ov-sheet[open] input[type="file"][capture="user"]\')'), 'the photo does not ask for the front camera');
-  assert.strictEqual(await drv.eval('document.querySelector(\'dialog.ov-sheet[open] [data-act="meCheckSave"]\').getAttribute("aria-disabled")'), 'true', 'Check in is pressable before the photo');
+  eq(await drv.eval('document.querySelector(\'dialog.ov-sheet[open] [data-act="meCheckSave"]\').getAttribute("aria-disabled")'), 'true', 'Check in is pressable before the photo');
   await drv.press('dialog.ov-sheet[open] [data-act="meCheckSave"]', 'Check in, with no photo', { wait: false });
   await sleep(1200);
   await drv.photo('document.querySelector("dialog.ov-sheet[open] .photo-add")', K.pic(), 'his photo');
@@ -490,7 +530,7 @@ check('6. items 11 and 6: his bus and seat, his licence alike in the row and the
   assert(/Your location could not be found\. Save this without it\?/.test(await askText(drv)), 'the question: ' + (await askText(drv)));
   await answer(drv, false, 'Cancel');
   await sleep(1500);
-  assert.strictEqual(K.srvRows('attendance').filter((a) => live(a) && a.userId === K.idOf('drv9')).length, att0, 'a check-in was saved without a photo or after Cancel');
+  eq(K.srvRows('attendance').filter((a) => live(a) && a.userId === K.idOf('drv9')).length, att0, 'a check-in was saved without a photo or after Cancel');
   await drv.press('dialog.ov-sheet[open] [data-act="meCheckSave"]', 'Check in again');
   await answer(drv, true, 'Save without it');
   await K.srvWait('the check-in on the server', () => K.srvRows('attendance').some((a) => live(a) && a.userId === K.idOf('drv9') && a.flagged === true && a.lat === null && a.selfie), 30000);
@@ -499,7 +539,7 @@ check('6. items 11 and 6: his bus and seat, his licence alike in the row and the
 /* =====================================================================================================
  * 7. ITEM 5: every capped list has a way to the rest
  * ===================================================================================================== */
-// Press a list's "Show more" until it is gone, then the last row's text. Each time, the button says how many it brings
+// Press a list's "Show more" until it is gone; then every row's text. Each time, the button says how many it brings
 // ("Show 200 more"): a count given to a word in its values read "Show  more" once the word list was loaded (round 9).
 async function toTheEnd(t, more, rows, what) {
   for (let i = 0; i < 20; i++) {
@@ -511,58 +551,73 @@ async function toTheEnd(t, more, rows, what) {
     await t.waitFor('document.querySelectorAll(' + J(rows) + ').length > ' + n, 8000, 'more rows, ' + what);
   }
   assert(!(await t.eval(present(more))), what + ': still a "Show more" after twenty presses');
-  return squash(await t.eval('(function(){ var r = document.querySelectorAll(' + J(rows) + '); return r.length ? r[r.length - 1].innerText : ""; })()'));
+  return t.eval('Array.prototype.map.call(document.querySelectorAll(' + J(rows) + '), function(r){ return r.innerText.replace(/\\s+/g, " ").trim(); })');
 }
+// The box's words replaced with `words` by real keys; then the texts of the rows the list holds.
 async function findBy(t, box, words, rows, what) {
   await t.pressEl('document.querySelector(' + J(box) + ')', 'the search, ' + what);
   await t.key('End', 'End', 35);
   const had = await t.eval('String(document.querySelector(' + J(box) + ').value || "").length');
   for (let i = 0; i < had; i++) await t.key('Backspace', 'Backspace', 8);
-  await t.type(words, 30);
+  if (words) await t.type(words, 30);
   await sleep(1200);
-  return squash(await t.eval('Array.prototype.map.call(document.querySelectorAll(' + J(rows) + '), function(r){ return r.innerText; }).join(" | ")'));
+  return t.eval('Array.prototype.map.call(document.querySelectorAll(' + J(rows) + '), function(r){ return r.innerText.replace(/\\s+/g, " ").trim(); })');
+}
+// Exactly one row found, and it is the one asked for.
+function one(found, re, what) {
+  assert(found.length === 1 && re.test(found[0]), what + ' finds ' + found.length + ' row(s): ' + found.slice(0, 3).join(' | ').slice(0, 300));
 }
 check('7. item 5: each capped list\'s last record is reached by pressing and found by typing: Store\'s Pieces and Bills, Fuel\'s fills, People, a bus\'s history, Money\'s trips', async () => {
+  // Store, Pieces: all 210 test pieces reached by pressing; the oldest found alone by its number.
   const st = await dev('st');
   await go(st, 'store');
   await st.pressFor('[data-tab="pieces"]', present('a[data-open-piece]'), 'Pieces');
-  const lastPiece = await toTheEnd(st, '[data-act="stListMore"][data-list="pieces"]', 'a[data-open-piece]', 'Pieces');
-  const serial = (lastPiece.match(/TEST-R9-\d{3}|[A-Z]+-[A-Z0-9-]+/) || [''])[0];
-  assert(serial, 'the last piece has no serial to look for: ' + lastPiece);
-  assert(new RegExp(serial).test(await findBy(st, '[data-field="stSearch"]', serial, 'a[data-open-piece]', 'Pieces')), 'the last piece was not found by its serial ' + serial);
+  let rows = await toTheEnd(st, '[data-act="stListMore"][data-list="pieces"]', 'a[data-open-piece]', 'Pieces');
+  const tp = rows.filter((x) => /TEST-R9-\d{3}/.test(x)).length;
+  assert(tp === 210, 'Store\'s Pieces: ' + tp + ' of the 210 test pieces reached by pressing (' + rows.length + ' rows drawn)');
+  one(await findBy(st, '[data-field="stSearch"]', 'TEST-R9-210', 'a[data-open-piece]', 'Pieces'), /TEST-R9-210/, 'Store\'s Pieces: "TEST-R9-210"');
+  await findBy(st, '[data-field="stSearch"]', '', 'a[data-open-piece]', 'Pieces, the box emptied');
+  // Store, Bills: all 210 test bills reached; found alone by bill number, by supplier and by what was bought.
   await st.pressFor('[data-tab="bills"]', present('[data-act="stOpenBill"]'), 'Bills');
-  const lastBill = await toTheEnd(st, '[data-act="stListMore"][data-list="bills"]', '[data-act="stOpenBill"]', 'Bills');
-  const billNo = (lastBill.match(/TB-\d{3}/) || [''])[0];
-  assert(billNo, 'the last bill has no bill number to look for: ' + lastBill);
-  assert(new RegExp(billNo).test(await findBy(st, '[data-field="stSearch"]', billNo, '[data-act="stOpenBill"]', 'Bills')), 'the last bill was not found by its number ' + billNo);
+  rows = await toTheEnd(st, '[data-act="stListMore"][data-list="bills"]', '[data-act="stOpenBill"]', 'Bills');
+  const tb = rows.filter((x) => /Test Supplier \d{3}/.test(x)).length;
+  assert(tb === 210, 'Store\'s Bills: ' + tb + ' of the 210 test bills reached by pressing (' + rows.length + ' rows drawn)');
+  one(await findBy(st, '[data-field="stSearch"]', 'TB-210', '[data-act="stOpenBill"]', 'Bills'), /Test Supplier 210/, 'Store\'s Bills: the bill number "TB-210"');
+  one(await findBy(st, '[data-field="stSearch"]', 'Test Supplier 209', '[data-act="stOpenBill"]', 'Bills'), /Test Supplier 209/, 'Store\'s Bills: the supplier "Test Supplier 209"');
+  one(await findBy(st, '[data-field="stSearch"]', 'Test item 208', '[data-act="stOpenBill"]', 'Bills'), /Test Supplier 208/, 'Store\'s Bills: what was bought, "Test item 208"');
+  await findBy(st, '[data-field="stSearch"]', '', '[data-act="stOpenBill"]', 'Bills, the box emptied');
+  // Fuel's fills: all 210 test fills reached; the oldest found alone by its pump.
   const sup = await dev('sup');
   await go(sup, 'fuel');
   await sup.waitFor(present('.ft-fill'), 15000, 'the fills');
-  const lastFill = await toTheEnd(sup, '[data-act="ftFillsMore"]', '.ft-fill', 'fills');
-  const pump = (lastFill.match(/Test Pump \d{3}|Test Pump [A-Za-z]+/) || [''])[0];
-  assert(pump, 'the last fill has no pump to look for: ' + lastFill);
-  assert(new RegExp(pump).test(await findBy(sup, '[data-ft-fillfind]', pump, '.ft-fill', 'fills')), 'the last fill was not found by its pump ' + pump);
+  rows = await toTheEnd(sup, '[data-act="ftFillsMore"]', '.ft-fill', 'fills');
+  const tf = rows.filter((x) => /Test Pump \d{3}/.test(x)).length;
+  assert(tf === 210, 'Fuel\'s fills: ' + tf + ' of the 210 test fills reached by pressing (' + rows.length + ' rows drawn)');
+  one(await findBy(sup, '[data-ft-fillfind]', 'Test Pump 210', '.ft-fill', 'fills'), /Test Pump 210/, 'Fuel\'s fills: "Test Pump 210"');
+  // People: past the first 200, the person whose name sorts last is reached, and found alone by name.
   const own = await dev('own');
   await go(own, 'people');
   await own.waitFor(present('.pe-person'), 15000, 'People');
-  const lastPerson = await toTheEnd(own, '[data-act="peMore"]', '.pe-person', 'People');
-  assert(lastPerson.indexOf(R.lateName) >= 0 || (await own.eval('document.getElementById("app").innerText.indexOf(' + J(R.lateName) + ') >= 0')), 'the last person is not reached: ' + lastPerson);
-  assert(new RegExp(R.lateName).test(await findBy(own, '.pe-find input', R.lateName, '.pe-person', 'People')), 'the last person was not found by name');
+  rows = await toTheEnd(own, '[data-act="peMore"]', '.pe-person', 'People');
+  assert(rows.length > 200 && rows.some((x) => x.indexOf(R.lateName) >= 0), 'People: ' + rows.length + ' rows drawn, ' + R.lateName + (rows.some((x) => x.indexOf(R.lateName) >= 0) ? ' among them' : ' not among them'));
+  one(await findBy(own, '.pe-find input', R.lateName, '.pe-person', 'People'), new RegExp(R.lateName), 'People: "' + R.lateName + '"');
+  // A bus's history: all 60 of its cards reached by pressing; the oldest found alone by its words.
   await go(own, 'buses');
-  await own.pressEl('document.querySelector("[data-bs-find]")', 'the bus search');
-  await own.type(P9.paperReg.slice(-4), 40);
-  await own.pressFor('a.bs-row[data-bs-open="' + P9.paperBus + '"]', present('[data-bs-history]'), 'the bus with its history');
-  const lastCard = await toTheEnd(own, '[data-act="busHistoryMore"]', '[data-bs-history] .v2row', 'the bus\'s history');
-  assert(/Test history 60/.test(lastCard), 'the bus\'s oldest card is not reached: ' + lastCard);
-  assert(/Test history 60/.test(await findBy(own, '[data-bs-histfind]', 'history 60', '[data-bs-history] .v2row', 'the history')), 'the oldest card was not found by its words');
+  await searchBus(own, P9.paperReg.slice(-4));
+  await own.pressFor('a.bs-row[data-bs-open="' + P9.paperBus + '"]', onBus(P9.paperBus), 'the bus');
+  await own.waitFor(onBus(P9.paperBus) + ' && /Test history/.test(document.getElementById("app").innerText)', 10000, 'the bus\'s history');
+  assert(await own.eval(present('[data-bs-history]')), 'the bus\'s page has no history list to go on with');
+  rows = await toTheEnd(own, '[data-act="busHistoryMore"]', '[data-bs-history] .v2row', 'the bus\'s history');
+  const th = rows.filter((x) => /Test history \d{2}/.test(x)).length;
+  assert(th === 60, 'the bus\'s history: ' + th + ' of its 60 cards reached by pressing');
+  one(await findBy(own, '[data-bs-histfind]', 'history 60', '[data-bs-history] .v2row', 'the history'), /Test history 60/, 'the bus\'s history: "history 60"');
+  // Money's trips: "All trips" opens every trip of the period; "Find a bus" finds that bus's trip alone.
   await go(own, 'money');
   await own.pressFor('[data-act="moAllTrips"]', present('[data-mo-trips]'), 'All trips');
   const trips = squash(await own.eval('document.querySelector("[data-mo-trips]").innerText'));
   assert(trips.indexOf(P9.paperReg) >= 0, 'All trips does not reach the period\'s last trip: ' + trips.slice(0, 300));
-  const found = await findBy(own, '[data-mo-tripfind]', P9.paperReg.slice(-4), '[data-mo-trips] .v2row', 'trips');
-  assert(found.indexOf(P9.paperReg) >= 0 && found.split(' | ').length === 1, 'Find a bus does not find that trip alone: ' + found);
+  one(await findBy(own, '[data-mo-tripfind]', P9.paperReg.slice(-4), '[data-mo-trips] .v2row', 'trips'), new RegExp(P9.paperReg), 'Money\'s trips: "' + P9.paperReg.slice(-4) + '"');
 });
-
 
 /* =====================================================================================================
  * 8. ITEM 2: the garage's settings
@@ -595,7 +650,7 @@ check('8. item 2: no Garage setup for the crew manager; the supervisor\'s refuse
   await sleep(500);
   const why = squash(await sup.eval('document.querySelector(\'dialog.ov-sheet[open] [data-g-why]\').textContent'));
   assert(/The labour rate must be more than 0\./.test(why), 'a rate of 0 is not refused in words: ' + why);
-  assert.strictEqual(await sup.eval('document.querySelector(\'dialog.ov-sheet[open] [data-act="meSetupSave"]\').getAttribute("aria-disabled")'), 'true', 'Save can be pressed with a rate of 0');
+  eq(await sup.eval('document.querySelector(\'dialog.ov-sheet[open] [data-act="meSetupSave"]\').getAttribute("aria-disabled")'), 'true', 'Save can be pressed with a rate of 0');
   await emptyBox(sup, RATE_BOX, 'the labour rate');
   await sup.type('350', 40);
   await sleep(400);
@@ -603,7 +658,7 @@ check('8. item 2: no Garage setup for the crew manager; the supervisor\'s refuse
   await K.srvWait('the rate on the server', () => (K.srvRec('meta', 'garage') || {}).labourRate === 350, 30000);
   const g1 = K.srvRec('meta', 'garage');
   ['name', 'biz', 'radiusM', 'lateCutoff', 'lat', 'lng', 'locSet'].forEach((k) => {
-    assert.strictEqual(J(g1[k]), J(g0[k]), 'saving the rate changed the garage\'s ' + k);
+    eq(J(g1[k]), J(g0[k]), 'saving the rate changed the garage\'s ' + k);
   });
   await closeAll(sup);
   // The new app's card: four hours at ₹350.
@@ -622,7 +677,7 @@ check('8. item 2: no Garage setup for the crew manager; the supervisor\'s refuse
   assert(/₹\s?1,400/.test(v1), 'the old app\'s card does not price 4 hours at ₹350: ' + v1);
   await o.eval('(window.push ? push({ name: "me" }) : null, true)');
   await o.pressFor('[data-act="openSetup"]', present('#f-grate'), 'the old app\'s Garage setup');
-  assert.strictEqual(await o.eval('document.getElementById("f-grate").value'), '350', 'the old app\'s Garage setup shows another rate');
+  eq(await o.eval('document.getElementById("f-grate").value'), '350', 'the old app\'s Garage setup shows another rate');
   await o.press('.sheetwrap [data-act="closeSheet"]', 'close the old app\'s Garage setup').catch(() => null);
 });
 
@@ -638,7 +693,7 @@ check('9. item 4: the supervisor edits a done card (problem, priority, notes, ho
   await sup.pressFor('[data-act="jobEdit"]', sheetOpen('[data-sheet="editcard"]'), 'Edit the card');
   const S9 = 'dialog.ov-sheet[open] [data-sheet="editcard"] ';
   // The minus stops at the card's two hours, and says why.
-  assert.strictEqual(await sup.eval('document.querySelector(' + J(S9 + '[data-act="jobHoursLess"]') + ').getAttribute("aria-disabled")'), 'true', 'the minus goes below the card\'s hours');
+  eq(await sup.eval('document.querySelector(' + J(S9 + '[data-act="jobHoursLess"]') + ').getAttribute("aria-disabled")'), 'true', 'the minus goes below the card\'s hours');
   const floor = squash(await sup.eval('(document.querySelector(' + J(S9 + '[data-hours-floor]') + ') || {}).textContent || ""'));
   assert(/Hours can only be raised: the card holds 2\./.test(floor), 'the minus does not say why it stops: ' + floor);
   await sup.press(S9 + '[data-act="jobHoursLess"]', 'the minus, at the floor', { wait: false });
@@ -655,9 +710,9 @@ check('9. item 4: the supervisor edits a done card (problem, priority, notes, ho
   await sup.press(S9 + '[data-act="jobEditSave"]', 'Save');
   await K.srvWait('the edit on the server', () => { const c = K.srvRec('jobcards', id) || {}; return c.problem === 'Test fault: door rattles at speed' && c.notes === 'Test note: check the hinge first'; }, 30000);
   const c = K.srvRec('jobcards', id);
-  assert.strictEqual(c.priority, 'high', 'the priority on the server');
-  assert.strictEqual(c.labourHours, 3, 'the hours on the server');
-  assert.strictEqual(c.status, 'done', 'the edit changed the card\'s state');
+  eq(c.priority, 'high', 'the priority on the server');
+  eq(c.labourHours, 3, 'the hours on the server');
+  eq(c.status, 'done', 'the edit changed the card\'s state');
   // The new app's card.
   await sup.waitFor('document.querySelector(".jc") && document.querySelector(".jc").innerText.indexOf("Test fault: door rattles at speed") >= 0', 10000, 'the card with its new problem');
   const card = squash(await sup.eval('document.querySelector(".jc").innerText'));
@@ -671,8 +726,8 @@ check('9. item 4: the supervisor edits a done card (problem, priority, notes, ho
   await mech.waitFor('document.querySelector(".jc") && document.querySelector(".jc").innerText.indexOf("Test note: check the hinge first") >= 0', 15000, '[mech] the notes on his card');
   // A signed-off card offers no edit.
   await go(sup, 'jobs');
-  await sup.pressFor('[data-filter="done"]', present('.jb-list [data-card="' + R.cards.ver + '"]'), 'Completed, with a signed-off card');
-  await sup.press('.jb-list [data-card="' + R.cards.ver + '"]', 'the signed-off card');
+  await sup.pressFor('[data-filter="done"]', present('.jb-list [data-card="' + P9.signedCard + '"]'), 'Completed, with a signed-off card');
+  await sup.press('.jb-list [data-card="' + P9.signedCard + '"]', 'the signed-off card');
   await sup.waitFor('window.Router && Router.current() && Router.current().id === "jobcard" && !!document.querySelector(".jc")', 10000, 'the signed-off card open');
   await sleep(500);
   assert(!(await sup.eval(present('[data-act="jobEdit"]'))), 'a signed-off card offers Edit');
@@ -716,7 +771,7 @@ check('10. item 7: two PINs that differ are refused under the second box and not
   await t.waitFor('(function(){ var e = document.querySelector(\'dialog.ov-sheet[open] [data-err="me-pin2"]\'); return !!e && !e.hidden && e.textContent.length > 0; })()', 6000, 'the words under the second box');
   const said = squash(await t.eval('document.querySelector(\'dialog.ov-sheet[open] [data-err="me-pin2"]\').textContent'));
   assert(/The two PINs are not the same\./.test(said), 'the second box does not say the two differ');
-  assert.strictEqual(await t.eval('document.getElementById("me-pin2").getAttribute("aria-invalid")'), 'true', 'the second box is not marked wrong');
+  eq(await t.eval('document.getElementById("me-pin2").getAttribute("aria-invalid")'), 'true', 'the second box is not marked wrong');
   await sleep(2000);
   assert(pinHash(uid) === h0, 'two PINs that differ changed the login\'s PIN on the server');
   // The same PIN in the second box: saved.

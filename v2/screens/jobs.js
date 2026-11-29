@@ -1009,9 +1009,11 @@
     }
     var far = typeof O.far === 'function' ? O.far(last.km, last.at, n, Date.now()) : null;
     if (!far) return true;
+    // "Change it" puts the cursor back in the reading: the question gives it there as it closes (focusOnNo).
+    var d0 = root.document, box = d0 && d0.querySelector ? d0.querySelector('[data-sheet="newjob"] [data-field="odometer"]') : null;
     var yes = root.V2 && typeof root.V2.confirmDialog === 'function'
-      ? await root.V2.confirmDialog(O.farText(far), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo') }) : false;
-    if (!yes) focusOdo();
+      ? await root.V2.confirmDialog(O.farText(far), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo'), focusOnNo: box }) : false;
+    if (!yes && !box) focusOdo();
     return !!yes;
   }
 
