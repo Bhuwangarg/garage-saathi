@@ -94,8 +94,20 @@ check('the old app, signed in on another device, shows that tyre on its bus\'s p
   // The kit's one sign-in to the old app (round 6b, the audit's list of 29 Nov, point 3): it looks and presses again.
   await K.oldSignIn(v, 'supervisor', 'u-sup');
   await v.waitFor('(S.cache.components || []).some(function(c){ return c.serial === "AUD TYRE 7781"; })', 120000, 'the new tyre in the old app');
-  await v.eval('navTab("buses")'); await sleep(600);
-  await v.eval('push({ name: "buses", id: "b-t-01" })'); await sleep(1800);
+  /* CHANGED ON PURPOSE (round 6b, the audit's list of 29 Nov, point 8, the same shape found in this file): the bus page
+   * is waited for, not slept for. With 0.6 s and 1.8 s slept, the suite on 25d6a01 read the old app's Today screen: on a
+   * busy Mac its first screen was drawn after the press that should have left it. The old app's own navigation is asked
+   * again if its page is not the bus's 10 s later, as a person presses again, at most three times. The page read is the
+   * same, and what is asserted of it is unchanged. */
+  const BUS_PAGE = '/Tyre RR[\\s\\S]{0,120}?\\d+% worn/.test((document.body.innerText || "").replace(/[ \\t]+/g, " "))';
+  let asked = 0;
+  for (;;) {
+    asked++;
+    await v.eval('navTab("buses")'); await sleep(600);
+    await v.eval('push({ name: "buses", id: "b-t-01" })');
+    try { await v.waitFor(BUS_PAGE, 10000, 'the old app\'s page for RJ14 PB 8117 with the tyre at RR'); break; } catch (e) { if (asked >= 3) throw e; }
+  }
+  if (asked > 1) console.log('        the old app\'s bus page asked for ' + asked + ' times');
   const text = await v.eval('(document.body.innerText || "").replace(/[ \\t]+/g, " ")');
   const m = /Tyre RR[^\n]*?(\d+)% worn[^\n]*/.exec(text) || /Tyre RR[\s\S]{0,120}?(\d+)% worn/.exec(text);
   assert(m, 'the old app\'s page for RJ14 PB 8117 does not show the tyre at RR with its wear: ' + JSON.stringify(text.slice(0, 600)));
