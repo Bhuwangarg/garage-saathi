@@ -1782,6 +1782,130 @@ test('MUTANT must fail: "Mark paid" writes without asking (round 9, item 9)', as
   assert(red, 'a payment written although the question was answered no went unnoticed');
 });
 
+/* =====================================================================================================
+ * R9.5 ROUND 9, ITEM 5: LISTS THAT GO ON, BILLS FOUND, AND THE CATALOGUE'S CAPTION (round9-change-and-refuse-ui.md 5)
+ * Past its 200 a list says "Show {n} more" under its line, n the cap or what is left; a press draws the next 200; a
+ * new search or another tab starts it at 200 again. Bills are found by supplier, what was bought, bill number, or a
+ * part on their lines, over every bill, before the cap. The catalogue's caption counts the list, not the window.
+ * ===================================================================================================== */
+const R9_PIECES = () => Array.from({ length: 450 }, (_, i) => ({ id: 'c-r9-' + (i + 1), kind: 'tyre', label: 'Tyre RL',
+  serial: 'R9-' + String(i + 1).padStart(3, '0'), busId: 'b1', position: 'RL', state: 'in-service', installedOdo: 0, history: [] }));
+const R9_BILLS = () => Array.from({ length: 230 }, (_, i) => ({ id: 'pur-r9-' + (i + 1), supplier: 'Supplier ' + (i + 1),
+  items: 'Item ' + (i + 1), billNo: 'TB-' + (i + 1), amount: 1000 + i, paymentStatus: 'pending', at: NOW - (i + 1) * 3600000,
+  lines: i === 0 ? [{ partId: 'p-ok', qty: 1 }] : [] }));
+const R9_CARD = () => card({ id: 'j-r9-req', busId: 'b2', status: 'open', problem: 'Many requests',
+  partRequests: Array.from({ length: 205 }, (_, i) => ({ id: 'pr-r9-' + (i + 1), partId: 'p-ok', partName: 'Air Filter', qty: 1,
+                                                       status: 'requested', by: 'u-m1', at: NOW - (300 - i) * 60000 })) });
+function r9More(l, list) {
+  l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stListMore', 'data-list': list } }), preventDefault: function () {} });
+}
+function r9Type(l, words) {
+  const node = el('input');
+  node.setAttribute('data-field', 'stSearch');
+  node.value = words;
+  l.inputs.forEach((fn) => fn({ target: node }));
+}
+function r9ListsRule(screen) {
+  const me = USERS.filter((u) => u.id === 'u-store')[0];
+  const l = load({ me: me, screen: screen || undefined });
+  l.me = me; l.win.S.user = me;
+  l.win.S.cache = cacheOf({ components: R9_PIECES(), purchases: R9_BILLS(), jobcards: CARDS.concat([R9_CARD()]) });
+  const view = () => l.win.Store.render(model(l));
+  const MORE = (list, n) => new RegExp('data-act="stListMore" data-list="' + list + '">Show ' + n + ' more<');
+  // Pieces: 200, then 400, then all 450, then no button.
+  l.win.Store.tab('store', 'pieces');
+  let html = view();
+  assert.strictEqual(countOf(html, /data-open-piece="/g), 200, 'Pieces does not start at 200');
+  assert(MORE('pieces', 200).test(html), 'no "Show 200 more" under Pieces');
+  r9More(l, 'pieces');
+  html = view();
+  assert.strictEqual(countOf(html, /data-open-piece="/g), 400, 'a press does not draw the next 200 pieces');
+  assert(MORE('pieces', 50).test(html), 'the button does not say what is left (50)');
+  r9More(l, 'pieces');
+  html = view();
+  assert.strictEqual(countOf(html, /data-open-piece="/g), 450, 'the last pieces are not reached');
+  assert(!/data-act="stListMore" data-list="pieces"/.test(html), 'a "Show more" with nothing left');
+  assert(/data-open-piece="c-r9-450"/.test(html), 'the last piece is not drawn');
+  // A new search starts the list at 200 again.
+  r9Type(l, 'R9-');
+  html = view();
+  assert.strictEqual(countOf(html, /data-open-piece="/g), 200, 'a new search did not start the list at 200 again');
+  r9Type(l, '');
+  // Requests: 206 (these 205 and the fixture's one), the same way.
+  l.win.Store.tab('store', 'requests');
+  html = view();
+  assert.strictEqual(countOf(html, /data-act="stFulfil"/g), 200, 'Requests does not start at 200');
+  assert(MORE('requests', 6).test(html), 'no "Show 6 more" under Requests (205 and the fixture\'s one: 206)');
+  r9More(l, 'requests');
+  assert.strictEqual(countOf(view(), /data-act="stFulfil"/g), 206, 'the last requests are not reached (205 and the fixture\'s one)');
+  // Bills: 230; another tab started at 200; then every bill found by its words, before the cap.
+  l.win.Store.tab('store', 'bills');
+  html = view();
+  assert.strictEqual(countOf(html, /data-act="stOpenBill"/g), 200, 'Bills does not start at 200');
+  assert(MORE('bills', 30).test(html), 'no "Show 30 more" under Bills');
+  r9More(l, 'bills');
+  html = view();
+  assert.strictEqual(countOf(html, /data-act="stOpenBill"/g), 230, 'the last bills are not reached');
+  assert(/placeholder="Search supplier, item or bill number"/.test(html), 'the box on Bills does not say what it searches');
+  const found = (words) => { r9Type(l, words); return (view().match(/data-bill="([^"]+)"/g) || []).map((m) => m.slice(11, -1)); };
+  assert.deepStrictEqual(found('TB-230'), ['pur-r9-230'], 'the oldest bill, past the cap, not found by its number');
+  assert.deepStrictEqual(found('item 229'), ['pur-r9-229'], 'a bill not found by what was bought (case ignored)');
+  assert.deepStrictEqual(found('SUPPLIER 228'), ['pur-r9-228'], 'a bill not found by its supplier');
+  assert.deepStrictEqual(found('air filter'), ['pur-r9-1'], 'a bill not found by a part on its lines');
+  assert.strictEqual(found('Supplier 1').length, 111, 'a search over every bill finds 111 for "Supplier 1" (1, 10 to 19, 100 to 199)');
+  r9Type(l, '');
+}
+test('R9.5a past 200, Pieces, Requests and Bills say "Show {n} more"; each press draws the next 200; a new search starts again; bills are found by their words, every one', () => r9ListsRule());
+function r9StoreMutant(name, from, to) {
+  test('MUTANT must fail: ' + name + ' (round 9, item 5)', () => {
+    const src = read(V2('screens', 'store.js'));
+    assert.strictEqual(src.split(from).length, 2, 'the mutation target is not in store.js exactly once: ' + from.slice(0, 70));
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'v2store-'));
+    const f = path.join(dir, 'store.js');
+    fs.writeFileSync(f, src.replace(from, to));
+    let red = false;
+    try { r9ListsRule(f); } catch (e) { red = true; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    assert(red, 'the check stayed green with the rule taken out');
+  });
+}
+r9StoreMutant('"Show more" grows nothing', "      if (which && Object.prototype.hasOwnProperty.call(listLimit, which)) { listLimit[which] += LIST_CAP; return refilter(); }",
+              "      if (which && Object.prototype.hasOwnProperty.call(listLimit, which)) { return refilter(); }");
+r9StoreMutant('a new search keeps the grown list', "      query = typed; first = 0; resetLimits(); return refilter();", "      query = typed; first = 0; return refilter();");
+r9StoreMutant('bills searched by supplier only', "        var said = [bl.supplier, bl.items, bl.billNo];", "        var said = [bl.supplier];");
+r9StoreMutant('bills searched among the drawn ones only', "      rows: billRows.slice(0, listLimit.bills), total: billRows.length,",
+              "      rows: billRows.slice(0, listLimit.bills).filter(function (b, k) { return !bq || k < 3; }), total: billRows.length,");
+r9StoreMutant('the count in the values blanked again ("Show  more")', "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n", '');
+r9StoreMutant('the requests\' button never drawn', "total: group(v.requests.total) })) + '</p>' + moreBtn('requests', v.requests);", "total: group(v.requests.total) })) + '</p>';");
+
+test('R9.5b the catalogue\'s caption says how many parts the list holds, and of how many with a search', () => {
+  const l = asRole('u-store');
+  l.win.Store.tab('store', 'catalogue');
+  const all = l.win.Store.render(model(l));
+  const n = SEED.length + STOCKED.length;
+  assert(new RegExp('<p class="st-cap">' + n.toLocaleString('en-IN') + ' parts in this list</p>').test(all), 'the caption does not count the list: ' + (all.match(/<p class="st-cap">[^<]*<\/p>/) || ['none'])[0]);
+  l.win.Store.search('FILTER');
+  const some = l.win.Store.render(model(l));
+  assert(/<p class="st-cap">[0-9,]+ of [0-9,]+ parts in this list<\/p>/.test(some), 'with a search the caption does not say "of": ' + (some.match(/<p class="st-cap">[^<]*<\/p>/) || ['none'])[0]);
+  assert(!/ shown</.test(all) && !/ shown</.test(some), 'the caption still counts the window');
+});
+test('MUTANT must fail: the caption counts the window again (round 9, item 5)', () => {
+  const src = read(V2('screens', 'store.js'));
+  const from = "        ? say('stCatCount', { total: group(v.cat.total) })";
+  assert.strictEqual(src.split(from).length, 2, 'the mutation target is not in store.js exactly once');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'v2store-'));
+  const f = path.join(dir, 'store.js');
+  fs.writeFileSync(f, src.replace(from, "        ? say('stCapLine', { shown: group(v.cat.rows.length), total: group(v.cat.total) })"));
+  let red = false;
+  try {
+    const me = USERS.filter((u) => u.id === 'u-store')[0];
+    const l = load({ me: me, screen: f }); l.me = me; l.win.S.user = me; l.win.S.cache = cacheOf();
+    l.win.Store.tab('store', 'catalogue');
+    const all = l.win.Store.render(model(l));
+    red = !/<p class="st-cap">[0-9,]+ parts in this list<\/p>/.test(all);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert(red, 'a caption that counts the window went unnoticed');
+});
+
 /* ===================================================================================================== */
 
 runAll().then(() => {

@@ -302,6 +302,10 @@
 
   function say(id, vals, n) {
     register();
+    /* A count named in the values is the count (round 9): w() takes the count as its second argument and strips a
+     * {n} it was not given, so "Show {n} more" read "Show  more" wherever the count came in the values, as the job
+     * card's say() already knew (measured: evidence/round9/tools/countword9.js in the audit's folder). */
+    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;
     var s;
     if (registered && typeof root.w === 'function') s = root.w(id, n);
     else {

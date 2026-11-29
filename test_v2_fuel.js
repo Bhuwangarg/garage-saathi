@@ -2018,6 +2018,49 @@ test('MUTANT must fail: the fuel form saves a far reading without asking (round 
   assert(e, 'a far reading saved without a question went unnoticed');
 });
 
+/* ===================================================================================================
+ * R9.5f ROUND 9, ITEM 5: FUEL'S FILLS GO ON (round9-change-and-refuse-ui.md section 5). Past 200, "Show {n} more" under
+ * the cap line, n the cap or what is left, its number drawn (the word list loaded, as a page has it); a press draws the
+ * next 200; at the end no button; other words in the box start the list at 200 again.
+ * =================================================================================================== */
+function r9Fills(src) {
+  const buses = [bus(1)], fuel = [];
+  for (let i = 0; i < 450; i++) fuel.push(fill('b1', { odometer: 1000 + i, at: T - i * 60000, full: false }));
+  const l = load({ src: src });
+  l.Fuel.mount();
+  const view = () => l.Fuel.render(shell({ cache: { buses: buses, fuel: fuel, def: [], components: [] } }));
+  const rows = (h) => count(h, /class="v2row[^"]*ft-fill"/g);
+  const press = () => { const el = { getAttribute: (k) => ({ 'data-act': 'ftFillsMore' }[k] || null) };
+    l.clicks[0]({ target: { closest: (sel) => (sel === '[data-act]' ? el : null) }, preventDefault() {} }); };
+  let html = view();
+  assert.strictEqual(rows(html), 200, 'the fills do not start at 200');
+  assert(/data-act="ftFillsMore">Show 200 more</.test(html), 'no "Show 200 more" under the fills: ' + (html.match(/data-act="ftFillsMore">[^<]*</) || ['no button'])[0]);
+  press();
+  html = view();
+  assert.strictEqual(rows(html), 400, 'a press does not draw the next 200 fills');
+  assert(/data-act="ftFillsMore">Show 50 more</.test(html), 'the button does not say what is left (50)');
+  press();
+  html = view();
+  assert.strictEqual(rows(html), 450, 'the last fills are not reached');
+  assert(!/data-act="ftFillsMore"/.test(html), 'a "Show more" with nothing left');
+  const box = { type: 'input', target: { getAttribute: (k) => (k === 'data-ft-fillfind' ? '' : null), value: 'RJ', closest: () => null } };
+  l.inputs.forEach((fn) => fn(box));
+  assert.strictEqual(rows(view()), 200, 'other words in the box did not start the list at 200 again');
+}
+test('R9.5f past 200 fills, "Show 200 more", then "Show 50 more", then none; other words start again at 200', () => r9Fills());
+[['"Show more" grows nothing', '  function moreFills() { fillLimit += FILLS_CAP; return fillLimit; }', '  function moreFills() { return fillLimit; }'],
+ ['other words keep the grown list', "  function setFillQuery(q) { fillQuery = q == null ? '' : String(q); fillLimit = FILLS_CAP; return fillQuery; }",
+  "  function setFillQuery(q) { fillQuery = q == null ? '' : String(q); return fillQuery; }"],
+ ['the count in the values blanked again ("Show  more")', "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n", '']].forEach(([what, from, to]) => {
+  test('MUTANT must fail: ' + what + ' (round 9, item 5)', () => {
+    const src = read(SCREEN);
+    assert.strictEqual(src.split(from).length, 2, 'the mutation target is not in fuel.js exactly once: ' + from.slice(0, 60));
+    let red = false;
+    try { r9Fills(src.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + what);
+  });
+});
+
 /* =================================================================================================== */
 
 runAll().then(() => {

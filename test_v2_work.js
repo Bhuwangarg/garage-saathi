@@ -1896,6 +1896,34 @@ test('MUTANT must fail: the odometer sheet\'s question never asked (round 9, ite
   assert(e, 'a far reading saved without a question went unnoticed');
 });
 
+/* ROUND 9 (found doing item 5, whose lists copy Jobs' Completed): a word given its count in the values drew no number
+ * once the word list was loaded, as every page has it -- "Show  more" under Completed, and "No closing date is recorded
+ * on  of these cards." -- in the live version too (evidence/round9/tools/countword9.js in the audit's folder). Jobs'
+ * say() now takes a count named in the values as the count, as the job card's already did. */
+function r9JobsCounts(jobs) {
+  const many = [];
+  for (let i = 0; i < 450; i++) many.push(card({ id: 'jd' + i, status: 'verified', closedAt: NOW - (i + 1) * HOUR, closedBy: 'u-m1', enterAt: NOW - (i + 30) * HOUR }));
+  const l = load({ me: U[0], cards: many, jobs: jobs });
+  l.win.S.user = U[0];
+  const html = l.win.Jobs.render(Object.assign(model(l, { route: 'jobs', params: null, cards: many }), { filter: 'done' }));
+  assert(/data-act="jobsMore">Show 200 more</.test(html), 'Completed\'s button: ' + (html.match(/data-act="jobsMore">[^<]*</) || ['no button'])[0]);
+  const few = [];
+  for (let i = 0; i < 10; i++) few.push(card({ id: 'jf' + i, status: 'verified', closedAt: i < 3 ? null : NOW - (i + 1) * HOUR, closedBy: 'u-m1', enterAt: NOW - (i + 30) * HOUR }));
+  const l2 = load({ me: U[0], cards: few, jobs: jobs });
+  l2.win.S.user = U[0];
+  const html2 = l2.win.Jobs.render(Object.assign(model(l2, { route: 'jobs', params: null, cards: few }), { filter: 'done' }));
+  assert(/No closing date is recorded on 3 of these cards\./.test(html2), 'the undated line: ' + (html2.match(/No closing date[^<]*/) || ['none'])[0]);
+}
+test('R9 a count given in the values is drawn: Completed says "Show 200 more" and "No closing date is recorded on 3 of these cards."', () => r9JobsCounts());
+test('R9 MUTANT must fail: the count in the values blanked again ("Show  more")', () => {
+  const src = read(V2('screens', 'jobs.js'));
+  const from = "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n";
+  assert.strictEqual(src.split(from).length, 2, 'the mutation target is not in jobs.js exactly once');
+  let red = false;
+  try { r9JobsCounts(src.replace(from, '')); } catch (e) { red = /Show {2}more|recorded on {2}of/.test(String(e && e.message)); }
+  assert(red, 'a count in the values drawn as nothing went unnoticed');
+});
+
 (async function () {
   await runAll();
   console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok');

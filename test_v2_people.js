@@ -1690,11 +1690,17 @@ function r6rFound(src) {
   assert(line && /^1 found for Ms Exp\.$/.test(line[1]), 'the found line reads ' + (line && line[1]));
 }
 test('R6R "Find a person" says how many it found', () => r6rFound());
-test('R6R MUTANT must fail: the found count goes in as a value again', () => {
+/* CHANGED ON PURPOSE, round 9 (30 Nov 2026): say() now takes a count named in the values as the count (the fix for
+ * "Show  more", which read so on every list that gave its count in the values: evidence/round9/tools/countword9.js in
+ * the audit's folder). So a count in the values blanks only where that line is gone too, and this break takes both:
+ * the line out of say(), and the count back into the values. What the check holds is unchanged: "1 found for Ms Exp." */
+test('R6R MUTANT must fail: the found count goes in as a value again, and say() no longer takes it from there', () => {
   const from = "          : say('peFound', { q: raw }, group(hits.length))) + '</p>';";
+  const line = "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n";
   assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  assert(PE_JS.split(line).length === 2, 'say()\'s line for a count in the values is not in people.js once');
   let red = false;
-  try { r6rFound(PE_JS.replace(from, "          : say('peFound', { n: group(hits.length), q: raw })) + '</p>';")); } catch (e) { red = true; }
+  try { r6rFound(PE_JS.replace(line, '').replace(from, "          : say('peFound', { n: group(hits.length), q: raw })) + '</p>';")); } catch (e) { red = true; }
   assert(red, 'the check stayed green with the count blanked');
 });
 
@@ -2508,6 +2514,43 @@ test('MUTANT must fail: New joining leaves the licence out of the document vault
     assert(rec && rec.docs.license && rec.docs.license.number === 'RJ14 1', 'no licence in the vault');
   });
   assert(e, 'a joiner\'s licence left out of the vault went unnoticed');
+});
+
+/* ROUND 9, ITEM 5: PEOPLE GOES ON (round9-change-and-refuse-ui.md section 5). Past 200, "Show {n} more" under the count
+ * line, its number drawn (the word list loaded, as a page has it); a press draws the next 200 in place; at the end no
+ * button. (The found list's own button is the same moreBtn; the browser check presses it on the real-shaped records.) */
+function r9Crew(src) {
+  const cache = fullCache();
+  const crew = [];
+  for (let i = 0; i < 450; i++) crew.push({ id: 'd9-' + i, name: 'Test Person ' + i, crewRole: 'driver', busId: null, userId: null, status: 'active', docs: {}, photo: '' });
+  cache.drivers = crew;
+  const l = load({ role: 'owner', cache: cache, src: src });
+  let html = l.People.render(mdl(l, {}));
+  const rows = (h) => (h.match(/class="v2row pe-person"/g) || []).length;
+  assert.strictEqual(rows(html), 200, 'People does not start at 200');
+  assert(/data-act="peMore">Show 200 more</.test(html), 'no "Show 200 more" under People: ' + (html.match(/data-act="peMore">[^<]*</) || ['no button'])[0]);
+  l.People.mount();
+  let last = '';
+  const host = { set innerHTML(v) { last = v; }, get innerHTML() { return last; } };
+  l.win.document.querySelector = (sel) => (sel === '.pe-list' ? host : null);
+  const btn = { getAttribute: (k) => (k === 'data-act' ? 'peMore' : null) };
+  const ev = { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) }, preventDefault() {} };
+  l.clicks.forEach((h) => h(ev));
+  assert.strictEqual(rows(last), 400, 'a press does not draw the next 200 people');
+  assert(/data-act="peMore">Show 50 more</.test(last), 'the button does not say what is left (50)');
+  l.clicks.forEach((h) => h(ev));
+  assert.strictEqual(rows(last), 450, 'the last people are not reached');
+  assert(!/data-act="peMore"/.test(last), 'a "Show more" with nothing left');
+}
+test('R9.5p past 200 people, "Show 200 more", then "Show 50 more", then none', () => r9Crew());
+[['"Show more" grows nothing', '    crewLimit += CREW_CAP;\n', ''],
+ ['the count in the values blanked again ("Show  more")', "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n", '']].forEach(([what, from, to]) => {
+  test('R9.5p MUTANT must fail: ' + what, () => {
+    assert.strictEqual(PE_JS.split(from).length, 2, 'the mutation target is not in people.js exactly once: ' + from.slice(0, 60));
+    let red = false;
+    try { r9Crew(PE_JS.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + what);
+  });
 });
 
 Promise.all(later.map((t) => t.p.then(function () { note(t.name, null); },

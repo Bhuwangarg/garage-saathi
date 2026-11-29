@@ -336,9 +336,13 @@
     return vals ? put(s, vals) : s;
   }
 
-  function say(id, vals) {
+  function say(id, vals, n) {
     register();
-    var s = registered && typeof root.w === 'function' ? root.w(id) : WORDS[id].en;
+    /* A count named in the values is the count (round 9): w() takes the count as its second argument and strips a
+     * {n} it was not given, so "Show {n} more" read "Show  more" wherever the count came in the values, as the job
+     * card's say() already knew (measured: evidence/round9/tools/countword9.js in the audit's folder). */
+    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;
+    var s = registered && typeof root.w === 'function' ? root.w(id, n) : WORDS[id].en;
     return vals ? put(s, vals) : s;
   }
 

@@ -1368,8 +1368,8 @@
       HOLD_STOP.forEach(function (e) { d.removeEventListener(e, holdStop); });
     }
     listening = false;
-    if (timer !== null) { root.clearTimeout(timer); timer = null; }
     appliedRoute = null;
+    if (timer !== null) { root.clearTimeout(timer); timer = null; }
     ui.busId = null; ui.checkId = null; ui.selfie = ''; ui.driverId = null;
     ui.uploadFailed = false; ui.itemFailed = ''; ui.problem = ''; ui.busy = '';
     return true;

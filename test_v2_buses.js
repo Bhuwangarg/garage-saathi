@@ -1645,6 +1645,64 @@ test('MUTANT must fail: Buses asks about every reading, far or not (round 9, ite
 
 /* =================================================================================================== */
 
+/* ===================================================================================================
+ * R9.5h ROUND 9, ITEM 5: A BUS'S HISTORY GOES ON, AND IS SEARCHED (round9-change-and-refuse-ui.md section 5). Past 50,
+ * "Show {n} more" under the remainder line, its number drawn; a press draws the next 50; at the end none; the box finds
+ * a card by its problem or its mechanic's name over every card of the bus, and other words start again at 50.
+ * =================================================================================================== */
+function r9History(src) {
+  const cache = freshCache([seedBus(26)]);
+  cache.users = [{ id: 'u-m1', name: 'Ramesh Kumar', role: 'mechanic' }, { id: 'u-m2', name: 'Imranullah', role: 'mechanic' }];
+  cache.jobcards = [];
+  for (let i = 0; i < 120; i++) {
+    cache.jobcards.push({ id: 'j' + i, busId: 'bus-RJ09PA6126', problem: 'Work ' + i, status: 'verified',
+                          closedAt: T - i * DAY, createdAt: T - i * DAY, assignees: [{ userId: i === 119 ? 'u-m2' : 'u-m1', task: '' }] });
+  }
+  const l = load({ cache, src });
+  l.Buses._reset();
+  l.Buses.mount();
+  const handler = l.clicks[l.clicks.length - 1];
+  const hist = () => { const h = l.Buses.render(oneBus({ cache })); return h.slice(h.indexOf('bs-c11')); };
+  const press = () => handler({ target: { closest(sel) {
+    if (sel === '[data-act]') return { getAttribute: (k) => (k === 'data-act' ? 'busHistoryMore' : null) };
+    return null; } }, preventDefault() {} });
+  const type = (words) => l.inputs.forEach((fn) => fn({ target: { getAttribute: (k) => (k === 'data-bs-histfind' ? '' : null), value: words, closest: () => null } }));
+  let card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 50, 'the history does not start at 50');
+  assert(/data-act="busHistoryMore">Show 50 more</.test(card), 'no "Show 50 more" under the history: ' + (card.match(/data-act="busHistoryMore">[^<]*</) || ['no button'])[0]);
+  press();
+  card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 100, 'a press does not draw the next 50');
+  assert(/data-act="busHistoryMore">Show 20 more</.test(card), 'the button does not say what is left (20)');
+  press();
+  card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 120, 'the oldest cards are not reached');
+  assert(!/data-act="busHistoryMore"/.test(card), 'a "Show more" with nothing left');
+  assert(/data-bs-job="j119"/.test(card), 'the oldest card is not drawn');
+  type('imranullah');
+  card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 1, 'the oldest card, past the first 50, is not found by its mechanic');
+  assert(/data-bs-job="j119"/.test(card), 'the card found is not the oldest');
+  type('Work 1');
+  card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 31, '"Work 1" finds 31 by their problem (1, 10 to 19, 100 to 119)');
+  type('Work');
+  assert.strictEqual(count(hist(), /data-bs-job=/g), 50, 'other words did not start the history at 50 again');
+}
+test('R9.5h past 50, a bus\'s history says "Show 50 more", then "Show 20 more", then none; the box finds a card by its problem or its mechanic, every card', () => r9History());
+[['"Show more" grows nothing', "    if (act === 'busHistoryMore') { historyLimit += HISTORY_CAP; return repaintHistory(); }", "    if (act === 'busHistoryMore') { return repaintHistory(); }"],
+ ['the mechanics not searched', "      if (q && [text(cards[i].problem) || '', crewNames(cards[i], users).join(' ')].join(' ').toLowerCase().indexOf(q) < 0) continue;",
+  "      if (q && [text(cards[i].problem) || ''].join(' ').toLowerCase().indexOf(q) < 0) continue;"],
+ ['other words keep the grown list', "historyQuery = String(t.value || ''); historyLimit = HISTORY_CAP; repaintHistory(); }", "historyQuery = String(t.value || ''); repaintHistory(); }"],
+ ['the count in the values blanked again ("Show  more")', "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n", '']].forEach(([what, from, to]) => {
+  test('R9.5h MUTANT must fail: ' + what, () => {
+    assert.strictEqual(SCREEN.split(from).length, 2, 'the mutation target is not in buses.js exactly once: ' + from.slice(0, 60));
+    let red = false;
+    try { r9History(SCREEN.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + what);
+  });
+});
+
 Promise.all(waiting).then(() => {
   const l = load({});
   const pending = l.win.W.pending().filter((id) => /^bs/.test(id));
