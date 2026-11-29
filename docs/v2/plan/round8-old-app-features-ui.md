@@ -207,3 +207,15 @@ v2 is never registered again (`v2/ui/words.js` throws), so an old key that clash
 - **From the one cost module:** a new `Cost.forCard(card, rows)` on `forBus`'s own rules (parts healed from the ledger,
   labour = hours × the garage's rate, outside = the card's outside cost and its pieces' costs). A part it cannot count
   makes the total "Not complete" with the reason it already words ("Labour on 1 card not counted: no rate set").
+
+## 12. Seen by the audit's early look at `02c4504` (29 Nov), and put right
+
+The audit's own look at round 8 before its report (`evidence/round8-check/on-02c4504-early-look/`, on the records the
+old app itself wrote) found five items right and two things to put right, and left one wording to the builder.
+
+| What | Was | Now |
+|---|---|---|
+| A mechanic's row on the workload (item 4), at a desk and on a phone | "Vijay 11" opened "Open cards of Vijay (9)": the two not listed were his cards away for repair, which the Open list leaves out by its own rule (standing in the yard) | his row counts what it opens, the cards in the yard. His cards away for repair are counted apart and said where his count is: on a phone "{open} open · {away} away for repair · {rework} rework · {days} days average turnaround" when he has any; at a desk a column of its own, "Away for repair" (बाहर मरम्मत पर, the old app's `owAway`); and under his list's name, "Not in this list: {n} more of {name}'s cards, away for repair." His numbers stay side by side, never one score (`screens-work.md` §2.1) |
+| His list's own line (item 4, found while putting the above right) | "— No data": the list's "{n} standing" was written over by his list of cards (one name for two things in `jobs.js`) | the yard's count, as on the Open tab: "{n} standing, Updated …" |
+| The fuel form for the store, the crew manager (item 2), on a bus already marked "Odometer not working" | the tick is not theirs (the server refuses it) and nothing said who could take the mark off | one line, as the bus not marked has: "If this bus's odometer works again, ask the supervisor to take the mark off." The two lines are never both shown |
+| A card's labour with no hours recorded (item 11; the builder's call) | "Labour (0 hr) ₹0", as the old app | "Labour (hours not recorded) ₹0". A close in the garage records at least half an hour since round 6, so a 0 is a card not closed yet, an old app's close or one away for repair. The figure and every total still count it as ₹0, as the old app: calling it not known would change Money's totals, which nobody asked |

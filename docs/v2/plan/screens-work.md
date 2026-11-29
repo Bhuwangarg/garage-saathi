@@ -133,8 +133,10 @@ to the end of the Open list with `.act` = `figure(null)` (the dash, not a 0) and
 **Mechanic workload** is not a list of cards, so the tab swaps the list for one
 `button.v2row` per mechanic: `.lead` = `icon('person', {size: 20})`,
 `.t` = `"Ramesh Kumar"`,
-`.sub` = `"3 open · 1 rework · 2 days average turnaround"`,
-`.act` = `figure(openCount)`. **Three numbers, never blended into one score** —
+`.sub` = `"3 open · 1 rework · 2 days average turnaround"` (with "· 2 away for repair" after the open count when some
+of his cards are away; at a desk a column of its own: round 8's branch, `round8-old-app-features-ui.md` §12),
+`.act` = `figure(openCount)`, the cards in the yard, the count of the list it opens. **Its numbers side by side,
+never blended into one score** —
 [E] `38e1914`: "who should take this job" is not a question one score answers. Tapping
 opens that mechanic's cards as the Open list pre-filtered, not a scorecard.
 
