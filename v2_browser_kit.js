@@ -273,15 +273,22 @@ srv.serve_forever()
     fs.writeFileSync(path.join(ext, 'page.html'), '<!doctype html><meta charset="utf-8"><title>the Back presser</title>');
     return ext;
   }
+  /* --blink-settings ... PointerType=4 (fine) / HoverType=2 (hover): headless Chrome on Linux reports no pointer at all
+   * ("(pointer: none)"), so boot.js drew an office PC at 1366 as a phone (data-density "yard") and every desk check
+   * failed on GitHub's runner and in a Linux container, while macOS's headless Chrome reports a mouse. The office's PCs
+   * have one; this is the setting Playwright gives its own Chrome. */
   async function launchChrome() {
     const exe = chromePath();
     if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
     if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2' + o.tag + '-chrome-'));
-    const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+    const proc = spawn(exe, ['--headless=new', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4', '--remote-debugging-port=0', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
       '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-      '--window-size=' + (o.window || '1366,900'), '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+      '--window-size=' + (o.window || '1366,900'), '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+      // Chrome on Linux takes its language from the environment, not --lang: without this a date box reads mm-dd-yyyy
+      // and a date typed day first, as at the office, is saved as another day.
+      env: Object.assign({}, process.env, { LANGUAGE: 'en_IN', LANG: 'en_IN.UTF-8' }) });
     /* ...NOR DOES ITS CHROME (round 6b, the audit's list of 29 Nov, point 6: "however that check ends"): started with the
      * debugging pipe, it ends when the pipe closes, which is when this process ends however it ends -- measured, killed
      * outright, gone within 5 s (test_v2_proc_guard_browser.js). The Chromes left running after round 8's suite run was
