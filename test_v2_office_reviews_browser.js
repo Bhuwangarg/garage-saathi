@@ -499,7 +499,10 @@ check('4. office: "See them in Reviews" shows the same count as Today and the pe
   const n = TALK.ans.crew[D1].n90;
   assert(v.person === n + ' reviews of ' + NAME.driver + ' in the last 90 days', '[off] the filtered list says "' + v.person + '"');
   assert(v.rows.length === n && v.rows.every((r) => r.t.indexOf(NAME.driver) >= 0), '[off] the filtered list has ' + v.rows.length + ' rows');
-  const hr = TALK.card.rows.find((r) => r.t.indexOf(NAME.driver + ' · ') === 0);
+  // Round 7 draws a row one way: the name is the row's title and the figure its second line, so the title is the name
+  // alone. A title that still carries the figure after " · " is taken too.
+  const hr = TALK.card.rows.find((r) => r.t === NAME.driver || r.t.indexOf(NAME.driver + ' · ') === 0);
+  assert(hr, '[off] Today has no row for ' + NAME.driver + ': ' + JSON.stringify(TALK.card.rows.map((r) => r.t)));
   const home = hr.t + (hr.sub ? ' · ' + hr.sub : '');
   assert(home.indexOf(NAME.driver + ' · ' + n + ' reviews in 90 days') === 0 && OFF_D1.their.label === n + ' reviews in the last 90 days',
     '[off] three counts for one person: Today "' + home + '", page "' + OFF_D1.their.label + '", Reviews ' + v.rows.length);

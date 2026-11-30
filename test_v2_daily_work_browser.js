@@ -112,11 +112,13 @@ check('the supervisor makes a job card and puts a second mechanic on it: both on
   await t.pressFor('[data-act="jobOdo"]', inSheet('[data-sheet="odo"]'), 'the odometer Change');
   await t.waitFor('Sync.info().pending === 0 && Sync.info().status === "synced"', 30000, 'the card sent');
   await sleep(4500);
-  await t.fill(inSheet('[data-field="odometer"]'), '48210', 'the odometer');
+  /* CHANGED ON PURPOSE, round 9 item 8: a reading more than 1,600 km a day above the last is asked about first, and
+   * 48,210 on a bus last read at 40,100 the same day is. 41,210 is a day's running, saved without a question. */
+  await t.fill(inSheet('[data-field="odometer"]'), '41210', 'the odometer');
   await t.press('[data-act="jobOdoSave"]', 'Save on the odometer sheet');
   await sleep(1500);
   await noAsk(t, asks0, 'saving the odometer on a card this PC made seconds earlier');
-  await sees(t, '48,210 km', 8000, 'the odometer on the card');
+  await sees(t, '41,210 km', 8000, 'the odometer on the card');
   // The second mechanic.
   const n0 = (await t.notes()).length;
   await t.pressFor('[data-act="jobCrew"]', inSheet('[data-sheet="crew"]'), 'Change on "Who is on it"');
@@ -132,7 +134,7 @@ check('the supervisor makes a job card and puts a second mechanic on it: both on
   assert(/Mukesh/.test(crewText) && /Imran/.test(crewText) && /Brakes/.test(crewText), 'the card does not show both mechanics at once: ' + JSON.stringify(crewText));
   const srv = await srvWait('the card with two mechanics', () => { const c = srvRec('jobcards', S.card); return c && (c.assignees || []).length === 2 ? c : null; });
   assert(srv.assignedTo === 'u-m1' && srv.assignees[1].userId === 'u-m2' && srv.assignees[1].task === 'Brakes', 'the crew reached the server in another shape: ' + JSON.stringify(srv.assignees));
-  assert(srv.odometer === 48210, 'the odometer did not reach the server');
+  assert(srv.odometer === 41210, 'the odometer did not reach the server');
 });
 
 check('the supervisor issues a part found by typing its name, and the card shows it at once', async () => {

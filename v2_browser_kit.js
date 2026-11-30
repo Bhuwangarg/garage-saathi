@@ -562,7 +562,11 @@ srv.serve_forever()
     /* A select, chosen as at an office PC: its label pressed, then the first letters of the option typed. */
     t.choose = async (selectExpr, letters, what) => {
       await t.pressEl('(function(){ var s = (' + selectExpr + '); var l = s && s.closest("label"); return l ? (l.querySelector(".num-l") || l) : s; })()', what);
-      const focused = await t.eval('document.activeElement === (' + selectExpr + ')');
+      let focused = await t.eval('document.activeElement === (' + selectExpr + ')');
+      /* On Linux Chrome a press on a <select> itself opens its pop-up list, and letters typed then go to the list and
+       * never choose, even after the label's press (macOS focuses it closed, as an office PC's label press does). Off a
+       * Mac the select is focused again as Tab would, closed, so the letters choose as they do at the office. */
+      if (process.platform !== 'darwin') { await t.eval('(function(s){ s.blur(); s.focus(); })(' + selectExpr + ')'); focused = await t.eval('document.activeElement === (' + selectExpr + ')'); }
       if (!focused) await t.pressEl(selectExpr, what);
       await t.type(letters, 60);
       await sleep(150);
