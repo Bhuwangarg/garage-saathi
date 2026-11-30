@@ -2260,7 +2260,7 @@
   function setupHtml(g) {
     const set = g.locSet === true && typeof g.lat === 'number' && typeof g.lng === 'number';
     const need = setupNeed({ radiusM: g.radiusM == null ? 200 : g.radiusM, lateCutoff: g.lateCutoff || '09:30', labourRate: g.labourRate });
-    return '<form class="me-setup" data-sheet="mesetup">'
+    return '<form class="me-setup v2form" data-sheet="mesetup">'
       + setupField(say('meGBiz'), 'biz', g.biz || g.name || '')
       + setupField(say('meGName'), 'name', g.name || '')
       + '<p class="me-note">' + esc(say('meGAreaWhy')) + '</p>'

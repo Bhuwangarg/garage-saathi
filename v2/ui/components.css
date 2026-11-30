@@ -1419,10 +1419,12 @@
 /* The same room in any sheet, without the wrapper: one control under another in a sheet's body -- a field, a select,
  * a box, a photo grid, a picker, a button -- gets --s3 above it (the round's sweep, "gap": People's "Add a person"
  * stacked its name box on its role choice with 0 px between, "Write what was said" its kind on its words). Rows
- * (.v2row) keep their hairlines and no gap, and two buttons side by side keep one line. */
+ * (.v2row) keep their hairlines and no gap, and two buttons side by side keep one line. The sibling is "~", not "+":
+ * a sheet puts a hidden error line (.pe-err, .me-err) or a hint between two fields, and with "+" the field after it
+ * lost its room (Add a person: "Full name" on "Phone" with 0 px; Change PIN: "Confirm PIN" on its button). */
 [data-v2] .ov-body > :is(label, .field, .num, .photos, .select, textarea, .pk, .v2form, .btn)
-  + :is(label, .field, .num, .photos, .select, textarea, .pk, .v2form),
-[data-v2] .ov-body > :is(label, .field, .num, .photos, .select, textarea, .pk, .v2form) + .btn {
+  ~ :is(label, .field, .num, .photos, .select, textarea, .pk, .v2form),
+[data-v2] .ov-body > :is(label, .field, .num, .photos, .select, textarea, .pk, .v2form) ~ .btn {
   margin-top: var(--s3);
 }
 

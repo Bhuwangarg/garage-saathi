@@ -2521,10 +2521,12 @@
     var kind = (el && el.getAttribute && el.getAttribute('data-kind')) || 'license';
     var cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('peDocAdd'), 'peDoc') : '';
     sheet(say('peDocAdd'),
-      '<div data-pe-doc="' + esc(d.id) + '">'
+      /* v2form: the sheet's controls sit in this wrapper, not straight in .ov-body, so the body's own spacing rule
+       * cannot reach them (the layout sweep, "gap": the kind's box on the photo with 0 px). The grid's gap does. */
+      '<div class="v2form" data-pe-doc="' + esc(d.id) + '">'
       + labelled('peDocs', selectOf('pe-doc-kind', DOCS, kind))
       + '<div class="photos">' + cap + '</div>' + errLine('pe-doc-photo')
-      + '<div data-pe-docfields>' + docFields(m, d, kind) + '</div>'
+      + '<div class="v2form" data-pe-docfields>' + docFields(m, d, kind) + '</div>'
       + btn('peDocSave', say('peSaveDoc'), 'btn-primary pe-wide', { person: d.id })
       + '</div>');
   }
