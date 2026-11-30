@@ -382,13 +382,14 @@
  * round's sweep, "overlap", at 1024 in Hindi). And a bill's line in "Receive stock" (round 7 returned): at a desk the
  * line is the part, how many, the price and Remove side by side, so the part's picker has half the sheet, and its
  * results gave "Release Bearing (front LH" of "Release Bearing (front LH) — Ashok Leyland Viking", 20 names cut to about
- * half at 1024 (the sweep, typing into it once the bill is typed by hand: "name"). */
-[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail, .st-line) .v2row .t {
+ * half at 1024 (the sweep, typing into it once the bill is typed by hand: "name"). And a seat on the duty board's bus card
+ * (.dt-bus): "Test Seat Conductor One" showed 258 of the 282 px it needs at 1024 (the sweep, "name"). */
+[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail, .st-line, .dt-bus) .v2row .t {
   display: block;
   white-space: normal;
 }
 
-[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail, .st-line) .v2row:not(:has(> .txt > .sub)) > .txt {
+[data-v2][data-density="desk"] :where(.jc-cols, .bs-grid, .mo-cols, .pe-detail, .st-line, .dt-bus) .v2row:not(:has(> .txt > .sub)) > .txt {
   margin-block: var(--s1);
 }
 
