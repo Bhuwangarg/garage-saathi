@@ -81,7 +81,8 @@
     stIssueBtn: { en: 'Issue part', hi: '' },
     stReceiveBtn: { en: 'Receive stock', hi: '' },
     stSearchLabel: { en: 'Search a part', hi: '' },
-    stSearchOnly: { en: 'Search is the only way through {v} parts.', hi: '' },
+    // Round 9, item 5: the box scrolls to every row, so search is not the only way (round9-change-and-refuse-ui.md 5).
+    stSearchOnly: { en: 'Search is the quickest way through {v} parts.', hi: '' },
 
     stTabCatalogue: { en: 'Catalogue', hi: '' },
     stTabPieces: { en: 'Pieces', hi: '' },
@@ -99,6 +100,11 @@
     stLow: { en: 'Low', hi: '' },
     stIssueRow: { en: 'Issue', hi: '' },
     stCapLine: { en: '{shown} of {total} shown', hi: '' },
+    // Round 9, item 5: lists that go on, and the catalogue's caption (round9-change-and-refuse-ui.md section 5).
+    stMore: { en: 'Show {n} more', hi: '{n} और दिखाएँ' },  // v2's own Hindi for these words (jbMore, ftPiecesMore)
+    stCatCount: { en: '{total} parts in this list', hi: 'इस सूची में {total} पुर्जे' },  // NEW (draft)
+    stCatCountOf: { en: '{total} of {all} parts in this list', hi: '{all} में से {total} पुर्जे इस सूची में' },  // NEW (draft)
+    stSearchBills: { en: 'Search supplier, item or bill number', hi: 'सप्लायर, सामान या बिल नंबर खोजें' },  // NEW (draft)
     stHealing: { en: { one: '{n} issue is still being matched to its card',
                        other: '{n} issues are still being matched to their cards' }, hi: '' },
 
@@ -155,7 +161,12 @@
     stChangeCard: { en: 'Choose a different card', hi: '' },
     stStepPart: { en: 'Choose the part', hi: '' },
     stStepQty: { en: 'How many?', hi: '' },
-    stReused: { en: 'Reused part', hi: '' },
+    // Round 8, item 3 (round8-old-app-features-ui.md section 3): the old app's tick, worth and hint (isReused,
+    // isReusedCost, isReusedHint, app.js and i18n-hi.js), for every part.
+    stReused: { en: 'Reused / second-hand part', hi: 'पुराना / सेकंड-हैंड पुर्जा' },  // CHANGED round 8, the old app's
+    stReusedWorth: { en: 'What it is worth', hi: 'इसकी असली कीमत' },  // NEW, the old app's
+    stReusedHint: { en: 'Charge what the used part is actually worth, not the price of a new one — otherwise every cost-per-km figure for this bus is wrong, and it flatters whoever fitted it. Zero is a fine answer for something off the scrap shelf.',
+                    hi: 'पुराने पुर्जे की जो असली कीमत है वही लिखिए, नए के दाम नहीं — वरना इस बस का प्रति किमी खर्च गलत निकलेगा, और लगाने वाले का हिसाब अच्छा दिखेगा। रद्दी से उठाए पुर्जे के लिए शून्य लिखना भी ठीक है।' },  // NEW, the old app's
     stInStock: { en: 'in stock', hi: '' },
     stIssueConfirm: { en: 'Issue {qty} {unit} {name} to {bus}, card {card}. The book goes from {from} to {to}.', hi: '' },
     stIssueNeedCard: { en: 'Choose a card first.', hi: '' },
@@ -216,6 +227,11 @@
     stUnpaid: { en: 'Unpaid', hi: '' },
     stPaid: { en: 'Paid', hi: '' },
     stMarkPaid: { en: 'Mark paid', hi: '' },
+    /* Round 9, item 9 (round9-change-and-refuse-ui.md section 9): asked first, naming the supplier and the amount. The
+     * old app asked nothing and said "Marked paid" in English only: new, with drafts listed in the round's note. */
+    stPaidAsk: { en: 'Mark the bill from {supplier}, {amount}, paid?', hi: '{supplier} का {amount} का बिल चुकाया दर्ज करें?' },  // NEW (draft)
+    stPaidAskNoSupplier: { en: 'Mark this bill, {amount}, paid?', hi: 'यह {amount} का बिल चुकाया दर्ज करें?' },  // NEW (draft)
+    stPaidFailed: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। दोबारा कोशिश कीजिए।' },  // NEW (draft)
     stNoBillNo: { en: 'No bill number', hi: '' },
     stNoSupplier: { en: 'Supplier not recorded', hi: 'सप्लायर दर्ज नहीं' },  // round 6, item 7
     stItemsL: { en: 'What was bought', hi: 'क्या खरीदा' },                  // round 6, item 7
@@ -299,6 +315,10 @@
 
   function say(id, vals, n) {
     register();
+    /* A count named in the values is the count (round 9): w() takes the count as its second argument and strips a
+     * {n} it was not given, so "Show {n} more" read "Show  more" wherever the count came in the values, as the job
+     * card's say() already knew (measured: evidence/round9/tools/countword9.js in the audit's folder). */
+    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;
     var s;
     if (registered && typeof root.w === 'function') s = root.w(id, n);
     else {
@@ -496,6 +516,10 @@
   var TABS = ['catalogue', 'pieces', 'requests', 'bills', 'counts'];
   var tab = 'catalogue';
   var query = '';
+  /* PAST THE CAP, THE REST ARE A PRESS AWAY (round 9, item 5), as Jobs' Completed: each list grows by LIST_CAP on
+   * "Show {n} more"; a new search or another tab starts them again at the first 200. */
+  var listLimit = { pieces: LIST_CAP, requests: LIST_CAP, bills: LIST_CAP };
+  function resetLimits() { listLimit = { pieces: LIST_CAP, requests: LIST_CAP, bills: LIST_CAP }; }
   var catFilter = 'all';
   var first = 0;                 // the window's first row
   var openVendor = null;         // the vendor card, when one is open
@@ -523,6 +547,7 @@
       tab = String(id);
       first = 0;
       openVendor = null;
+      resetLimits();
     }
     if (allowed.indexOf(tab) < 0) tab = allowed[0] || 'catalogue';
     return tab;
@@ -810,7 +835,7 @@
       hits.push({ c: pc, reg: preg });
     }
     var pieceRows = [];
-    for (i = 0; i < hits.length && pieceRows.length < LIST_CAP; i++) {
+    for (i = 0; i < hits.length && pieceRows.length < listLimit.pieces; i++) {
       var c = hits[i].c;
       pieceRows.push({
         id: c.id, kind: String(c.kind || ''), label: String(c.label || c.id),
@@ -820,16 +845,29 @@
         warranty: pieceWarranty(c, now)
       });
     }
-    base.pieces = { rows: pieceRows, total: hits.length, all: pieces.length, capped: hits.length > LIST_CAP };
+    base.pieces = { rows: pieceRows, total: hits.length, all: pieces.length, capped: hits.length > pieceRows.length };
 
-    base.requests = { rows: reqs.slice(0, LIST_CAP), total: reqs.length,
-                      capped: reqs.length > LIST_CAP, now: now };
+    base.requests = { rows: reqs.slice(0, listLimit.requests), total: reqs.length,
+                      capped: reqs.length > listLimit.requests, now: now };
 
-    var billRows = [];
-    for (i = 0; i < bills.length; i++) if (bills[i] && !bills[i]._deleted) billRows.push(bills[i]);
+    /* A BILL IS FOUND BY ITS SUPPLIER, WHAT WAS BOUGHT, OR ITS NUMBER (round 9, item 5), over every bill, before the
+     * cap: the words of the bill and the names of the parts on its lines, case ignored, anywhere in them. */
+    var billRows = [], bq = tab === 'bills' ? String(query || '').toLowerCase().trim() : '';
+    var partNames = {};
+    for (i = 0; i < parts.length; i++) if (parts[i] && parts[i].id != null) partNames[String(parts[i].id)] = String(parts[i].name || '');
+    for (i = 0; i < bills.length; i++) {
+      var bl = bills[i];
+      if (!bl || bl._deleted) continue;
+      if (bq) {
+        var said = [bl.supplier, bl.items, bl.billNo];
+        for (var li = 0; li < arr(bl.lines).length; li++) said.push(partNames[String(bl.lines[li] && bl.lines[li].partId)] || '');
+        if (said.join(' ').toLowerCase().indexOf(bq) < 0) continue;
+      }
+      billRows.push(bl);
+    }
     billRows.sort(function (a, b) { return (Number(b.at) || 0) - (Number(a.at) || 0); });
     base.bills = {
-      rows: billRows.slice(0, LIST_CAP), total: billRows.length, capped: billRows.length > LIST_CAP,
+      rows: billRows.slice(0, listLimit.bills), total: billRows.length, capped: billRows.length > listLimit.bills, query: bq,
       vendor: null
     };
     if (openVendor) {
@@ -915,9 +953,24 @@
     var search = '<label class="num st-find"><span class="sr-only">' + esc(say('stSearchLabel')) + '</span>'
       + '<span class="st-find-m">' + draw('search', 20) + '</span>'
       + '<input class="field" type="search" autocomplete="off" data-field="stSearch"'
-      + ' placeholder="' + esc(say('stSearchLabel')) + '" value="' + esc(v.search) + '"></label>';
+      + ' placeholder="' + esc(say(v.tab === 'bills' ? 'stSearchBills' : 'stSearchLabel')) + '" value="' + esc(v.search) + '"></label>';
+    /* Round 7 returned (the audit's fault 4): on a phone what a search found started 367 px under the box, the first
+     * result's last 4 px under the bar -- the tab strip, the no-level notice, "Set a level", the "search is the only
+     * way" hint and Filter stood between. Filter is now beside the box, on the catalogue's tab, and the notice and the
+     * hint are not drawn while a search is typed (catalogue(), below). */
+    var filt = v.tab === 'catalogue' ? filterBtn(v) : '';
     return '<div class="st-head">' + facts
-      + (acts ? '<div class="st-acts">' + acts + '</div>' : '') + search + '</div>';
+      + (acts ? '<div class="st-acts">' + acts + '</div>' : '')
+      + (filt ? '<div class="st-findrow">' + search + filt + '</div>' : search) + '</div>';
+  }
+
+  // On the whole catalogue, not on what a search found: the head is not drawn again while a search is typed.
+  function filterBtn(v) {
+    return v.cat && v.cat.all > 1
+      ? '<button type="button" class="btn btn-quiet st-filter" data-act="stFilterSheet">'
+        + draw('filter', 20) + ' ' + esc(say('stFilter'))
+        + (v.catFilter === 'all' ? '' : ' · ' + esc(filterLabel(v.catFilter))) + '</button>'
+      : '';
   }
 
   function tabStrip(v) {
@@ -941,18 +994,29 @@
     return '';
   }
 
+  /* The row's one badge: a negative book, then low (below its reorder level), then out of stock, then not counted
+   * (round 7). "Out of stock" and "Not counted yet" were words on the row's
+   * second line, which the catalogue no longer draws (catRowHtml): a real zero and a zero nobody ever counted must
+   * still read differently on the row itself, at both densities. */
   function catBadge(r) {
+    if (r.state === 'negative') {
+      return '<span class="badge badge-bad">' + draw('count', 14) + ' ' + esc(say('stCountThis')) + '</span>';
+    }
     if (r.low) {
       return '<span class="badge badge-warn">' + draw('warn', 14) + ' ' + esc(say('stLow')) + '</span>';
     }
-    if (r.state === 'negative') {
-      return '<span class="badge badge-bad">' + draw('count', 14) + ' ' + esc(say('stCountThis')) + '</span>';
+    if (r.state === 'out') {
+      return '<span class="badge badge-warn">' + draw('warn', 14) + ' ' + esc(say('stOutOfStock')) + '</span>';
+    }
+    if (r.state === 'never') {
+      return '<span class="badge">' + draw('count', 14) + ' ' + esc(say('stNeverCounted')) + '</span>';
     }
     return '';
   }
 
-  /* The row. Two lines at yard, ONE at desk — a windowed list may only use the
-   * one-line row, because the window's arithmetic has exactly one row height.
+  /* The row. One fixed height at each density -- a windowed list may only use
+   * one row height, because the window's arithmetic has exactly one -- holding
+   * the part's name on two lines at yard and one at desk (round 7).
    * No `at` on the figure: a list states its freshness once, in its header. */
   function catRowHtml(r, v) {
     var desk = v.density === 'desk';
@@ -961,10 +1025,11 @@
       act += '<span class="btn btn-quiet st-issue-row" data-act="stIssuePart" data-part="' + esc(r.id) + '">'
         + esc(say('stIssueRow')) + '</span>';
     }
-    var sub = desk ? '' : '<div class="sub">'
-      + esc((r.partNo || say('stNoPartNo'))
-        + ' · ' + (r.level == null ? say('stNoLevel') : say('stReorderAt', { v: group(r.level) }))
-        + (stateWords(r) ? ' · ' + stateWords(r) : '')) + '</div>';
+    /* No second line at either density (round 7, the order's item 4). At yard the row's two lines are the part's
+     * name (store.css): cut to one, "Brake Pad Set (front LH) -" read the same for a dozen parts. The number, the
+     * reorder level and the count state are in the part's sheet, as at desk; the quantity and the Low and Count
+     * badges stay on the row. */
+    var sub = '';
     return '<a class="v2row st-row" href="#" data-open-part="' + esc(r.id) + '">'
       + '<span class="lead">' + draw('part', desk ? 16 : 20) + '</span>'
       + '<div class="txt"><div class="t">' + esc(r.name) + '</div>' + sub + '</div>'
@@ -996,8 +1061,9 @@
     var head = '';
     /* The 2,384 with no reorder level are ONE line with a way to fix them, not
      * 2,384 red rows. This is the count that could never reach zero, stated as
-     * what it is. */
-    if (v.counts.noLevel) {
+     * what it is. Not while a search is typed: then nothing stands between the
+     * search and what it found (round 7 returned, the audit's fault 4). */
+    if (v.counts.noLevel && !v.search) {
       head += '<p class="st-note">' + draw('warn', 14) + ' '
         + esc(say('stNoLevels', { v: group(v.counts.noLevel) }))
         + ' <button type="button" class="btn btn-quiet" data-act="stSetNoLevel">'
@@ -1007,17 +1073,16 @@
       head += '<p class="st-note">' + draw('clock', 14) + ' '
         + esc(say('stHealing', null, v.healing)) + '</p>';
     }
-    if (v.cat.windowed) {
+    if (v.cat.windowed && !v.search) {
       head += '<p class="st-sub">' + esc(say('stSearchOnly', { v: group(v.cat.all) })) + '</p>';
     }
-    var filt = v.cat.total > 1
-      ? '<button type="button" class="btn btn-quiet st-filter" data-act="stFilterSheet">'
-        + draw('filter', 20) + ' ' + esc(say('stFilter'))
-        + (v.catFilter === 'all' ? '' : ' · ' + esc(filterLabel(v.catFilter))) + '</button>'
-      : '';
-    return head + filt
+    // Filter is drawn beside the search box (header(), round 7 returned).
+    return head
       + '<div class="st-cat" data-cat-scroll tabindex="0">' + windowHtml(v) + '</div>'
-      + '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.cat.rows.length), total: group(v.cat.total) })) + '</p>';
+      // What the list holds, not what the window drew (round 9, item 5): the box scrolls to every row of it.
+      + '<p class="st-cap">' + esc(v.cat.total === v.cat.all
+        ? say('stCatCount', { total: group(v.cat.total) })
+        : say('stCatCountOf', { total: group(v.cat.total), all: group(v.cat.all) })) + '</p>';
   }
 
   function filterLabel(f) {
@@ -1072,7 +1137,7 @@
     for (i = 0; i < v.pieces.rows.length; i++) out += pieceRowHtml(v.pieces.rows[i]);
     if (v.pieces.capped) {
       out += '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.pieces.rows.length),
-                                                           total: group(v.pieces.total) })) + '</p>';
+                                                           total: group(v.pieces.total) })) + '</p>' + moreBtn('pieces', v.pieces);
     }
     return out;
   }
@@ -1094,7 +1159,7 @@
     }
     if (v.requests.capped) {
       out += '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.requests.rows.length),
-                                                           total: group(v.requests.total) })) + '</p>';
+                                                           total: group(v.requests.total) })) + '</p>' + moreBtn('requests', v.requests);
     }
     return out;
   }
@@ -1102,6 +1167,12 @@
   /* A bill says who it is from and what was bought, as the old app's list does (app.js:6794, :7402: the supplier,
    * then the `items` text and the date). The bill number is a detail: shown when there is one, and "No bill number"
    * only on the bill itself, never as every row's heading (round 6, item 7; REPORT.md E6). */
+  // "Show {n} more" under a capped list's line: n is the cap, or what is left when less (round 9, item 5).
+  function moreBtn(list, part) {
+    return '<button type="button" class="btn st-more" data-act="stListMore" data-list="' + esc(list) + '">'
+      + esc(say('stMore', { n: group(Math.min(LIST_CAP, part.total - part.rows.length)) })) + '</button>';
+  }
+
   function billRowHtml(b) {
     var paid = b.paymentStatus === 'paid';
     var items = String(b.items || '').replace(/^\s+|\s+$/g, '');
@@ -1156,7 +1227,7 @@
     for (i = 0; i < v.bills.rows.length; i++) out += billRowHtml(v.bills.rows[i]);
     if (v.bills.capped) {
       out += '<p class="st-cap">' + esc(say('stCapLine', { shown: group(v.bills.rows.length),
-                                                           total: group(v.bills.total) })) + '</p>';
+                                                           total: group(v.bills.total) })) + '</p>' + moreBtn('bills', v.bills);
     }
     return out;
   }
@@ -1242,6 +1313,7 @@
   function render(m) {
     var v = model(m);
     lastView = v;
+    if (receive) later(followSignal);
     return '<div class="st" data-screen="store">' + header(v) + tabStrip(v) + countHead(v)
       + '<div class="st-view"' + (v.density === 'desk' ? ' data-density="desk"' : '') + '>'
       + body(v) + '</div></div>';
@@ -1349,9 +1421,12 @@
     return out;
   }
 
+  /* The tick is for EVERY part (round 8, item 3), as the old app's (sheetIssue): it was drawn only for a part the
+   * catalogue flags `reusable`, which the old Excel import set on six passenger amenities, so it never appeared on a
+   * mechanical part. Ticked, the worth box opens (0 to begin with), and the price is what was typed. */
   function qtyStep(parts) {
     var p = issue && issue.partId ? byId(arr(parts), issue.partId) : null;
-    var reusable = !!(p && p.reusable);
+    var reused = !!(issue && issue.reused);
     // Blank, never a pre-filled 1, and no stepper: every number on this screen
     // is a reading or a count.
     return '<div class="st-step"><p class="st-step-h">' + esc(say('stStepQty')) + '</p>'
@@ -1359,10 +1434,15 @@
       + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
       + ' enterkeyhint="done" data-kind="whole" data-field="stIssueQty"'
       + ' value="' + esc(issue && issue.qty != null ? issue.qty : '') + '"></label>'
-      + (reusable
-        ? '<label class="num"><input type="checkbox" data-field="stIssueReused"'
-          + (issue && issue.reused ? ' checked' : '') + '> '
+      + (p
+        ? '<label class="num"><input type="checkbox" data-field="stIssueReused"' + (reused ? ' checked' : '') + '> '
           + esc(say('stReused')) + '</label>'
+          + '<div class="st-worth" data-st-worth' + (reused ? '' : ' hidden') + '>'
+          + '<label class="num"><span class="num-l">\u20b9 ' + esc(say('stReusedWorth')) + '</span>'
+          + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
+          + ' enterkeyhint="done" data-kind="whole" data-field="stIssueWorth"'
+          + ' value="' + esc(issue && issue.worth != null ? issue.worth : '0') + '"></label>'
+          + '<p class="st-dim">' + esc(say('stReusedHint')) + '</p></div>'
         : '') + '</div>';
   }
 
@@ -1515,30 +1595,20 @@
   function receiveSheet(m) {
     var r = receive || { photos: [], draft: null, reading: false };
     var offline = !!(m && m.offline);
-    var tiles = [], i;
-    for (i = 0; i < arr(r.photos).length; i++) {
-      var ph = r.photos[i];
-      tiles.push(typeof ph === 'string' ? { url: ph, pending: false, local: /^data:/i.test(ph) && offline } : ph);
-    }
-    /* ONE photo: a purchase bill record has one `billPhoto` (app.js:6626), and a field the old app does not write
-     * is erased the next time it writes the record. */
-    var grid = typeof root.photoGrid === 'function'
-      ? root.photoGrid(tiles, { capture: true, max: 1, label: say('stTakePhoto'), name: 'bill' })
-      : '';
-    var head = offline ? '<p class="st-warn">' + draw('offline', 14) + ' '
-      + esc(say('stReceiveOffline')) + '</p>' : '';
+    var grid = gridHtml(offline);
+    // The offline line and "Read the bill" live in two boxes of their own, so that followSignal() can draw them again
+    // when the signal goes or comes back, and nothing else (round 6b, the audit's list of 29 Nov, point 7).
+    var head = '<div data-receive-signal>' + signalHtml(offline) + '</div>';
     var read = '';
-    var mayRead = !offline && arr(r.photos).length && canRead();
     if (r.reading) {
       read = '<p class="st-sub">' + esc(say('stReading')) + '</p>'
         + (typeof root.skeleton === 'function' ? root.skeleton(4) : '');
     } else if (!r.draft) {
       read = '<p class="st-sub">' + esc(say('stNotSavedYet')) + '</p>'
-        + (mayRead ? '<button type="button" class="btn" data-act="stReadBill">' + esc(say('stReadBill')) + '</button>' : '')
+        + '<span data-receive-read>' + readHtml(m) + '</span>'
         + '<button type="button" class="btn" data-act="stHandBill">' + esc(say('stHandBill')) + '</button>';
     } else {
-      read = (mayRead && !r.draft.model
-        ? '<button type="button" class="btn" data-act="stReadBill">' + esc(say('stReadBill')) + '</button>' : '')
+      read = '<span data-receive-read>' + readHtml(m) + '</span>'
         + draftHtml(r.draft, rowsOf(m, 'parts'), rowsOf(m, 'vendors'), rowsOf(m, 'purchases'));
     }
     return '<div class="st-sheet" data-sheet="receive">' + head + '<div data-receive-photo>' + grid + '</div>' + read
@@ -1546,6 +1616,74 @@
       + (r.draft && !r.working ? '' : ' aria-disabled="true"') + '>'
       + esc(r.working ? say('stSaving') : say('stSave')) + '</button></div>';
   }
+
+  /* The bill's photo: its tile, and while the device counts itself offline "On this phone only" on it and "Sends when
+   * there is wifi" under it. ONE photo: a purchase bill record has one `billPhoto` (app.js:6626), and a field the old
+   * app does not write is erased the next time it writes the record. */
+  function gridHtml(offline) {
+    var r = receive || { photos: [] }, tiles = [], i;
+    for (i = 0; i < arr(r.photos).length; i++) {
+      var ph = r.photos[i];
+      tiles.push(typeof ph === 'string' ? { url: ph, pending: false, local: /^data:/i.test(ph) && offline } : ph);
+    }
+    return typeof root.photoGrid === 'function'
+      ? root.photoGrid(tiles, { capture: true, max: 1, label: say('stTakePhoto'), name: 'bill' })
+      : '';
+  }
+
+  function signalHtml(offline) {
+    return offline ? '<p class="st-warn">' + draw('offline', 14) + ' ' + esc(say('stReceiveOffline')) + '</p>' : '';
+  }
+
+  // "Read the bill": with a photo, with the signal, before a reading has filled the sheet.
+  function readHtml(m) {
+    var r = receive || { photos: [], draft: null };
+    var may = !(m && m.offline) && arr(r.photos).length && canRead() && !(r.draft && r.draft.model);
+    return may ? '<button type="button" class="btn" data-act="stReadBill">' + esc(say('stReadBill')) + '</button>' : '';
+  }
+
+  /* THE RECEIVE SHEET FOLLOWS THE SIGNAL (round 6b, the audit's list of 29 Nov, point 7). "Read the bill" needs the
+   * signal and is drawn only with it, but the sheet was drawn when its photo came and not again: a photo taken while
+   * the device counted itself offline for a moment -- a sync that got no answer, a push or a pull past its time limit
+   * or a dropped connection (under the suite's load: inferred, not measured) -- left the sheet with no "Read the bill"
+   * for good, though the signal was back seconds later
+   * (the audit's pre-push run on d0b090b at 15:36: the photo's tile drawn, the button never). The frame draws this
+   * screen again when the signal goes or comes back (boot.js statusChanged, Shell.status); after it does, an open
+   * receive sheet's offline line, its "Read the bill" and its photo's "On this phone only" are drawn again from what is
+   * true now, in their own boxes, and nothing else on the sheet is touched: a box being typed in keeps its words and
+   * its cursor. */
+  function followSignal() {
+    /* Not while a reading or a save is under way (round 7's branch, the audit's point 11, its break p09): each ends by
+     * drawing the whole sheet again, or closing it, from what is true then. Drawn in between, a bill typed by hand with
+     * no signal and being saved would offer "Read the bill" beside "Saving" once the signal came back, and a press
+     * would start a reading of a bill being saved, its answer thrown away when the save closes the sheet
+     * (test_v2_store.js, point 11 p09). */
+    if (!receive || receive.reading || receive.working) return;
+    var d = doc();
+    var sheet = d && d.querySelector ? d.querySelector('dialog.ov-sheet[open] [data-sheet="receive"]') : null;
+    if (!sheet) return;
+    var m = state(), offline = !!(m && m.offline), read = readHtml(m);
+    var sig = sheet.querySelector('[data-receive-signal]'), rd = sheet.querySelector('[data-receive-read]');
+    var pho = sheet.querySelector('[data-receive-photo]');
+    // The photo's "On this phone only" and "Sends when there is wifi" follow it too (the audit's look of 29 Nov 16:20).
+    var held = offline && arr(receive.photos).some(function (p) { return typeof p === 'string' && /^data:/i.test(p); });
+    // Drawn again only when what it says has changed: a button replaced under a press loses the press.
+    if (sig && !!sig.querySelector('.st-warn') !== offline) sig.innerHTML = signalHtml(offline);
+    if (rd && !!rd.querySelector('[data-act="stReadBill"]') !== (read !== '')) rd.innerHTML = read;
+    if (pho && !!pho.querySelector('.photos-hint:not(.photos-refused)') !== held) pho.innerHTML = gridHtml(offline);
+  }
+
+  /* AND THE DEVICE'S OWN WORD (round 7's branch, the audit's point 9 of 29 Nov). The sheet is drawn from two facts --
+   * the browser's navigator.onLine and Sync's status (offlineNow) -- and followSignal ran only when the frame drew this
+   * screen again, which it does when Sync's status changes. A gap shorter than Sync's four-second look moves only the
+   * first: the audit's hand on e12ad68, the network cut just after one of the app's looks and back 110 ms later with a
+   * bill's photo landing in it, left the open sheet on "No signal", no "Read the bill" and "On this phone only" for good
+   * (Sync "synced" throughout). The browser says when its own word changes ('online', 'offline'): the sheet follows
+   * that too. */
+  function onNet() { later(followSignal); }
+
+  // After the frame has put this render's markup in: a microtask, before the next paint.
+  function later(fn) { if (typeof Promise === 'function') Promise.resolve().then(fn, function () {}); }
 
   function vendorOf(vendors, name) {
     var want = String(name || '').replace(/^\s+|\s+$/g, '').toLowerCase(), i;
@@ -1609,10 +1747,10 @@
     var p = l.partId ? byId(arr(parts), l.partId) : null;
     if (p) {
       return '<div class="v2row st-line-part"><span class="lead">' + draw('part', 20) + '</span>'
-        + '<span class="t">' + esc(String(p.name == null ? p.id : p.name)) + '</span>'
-        + '<span class="sub">' + esc(p.partNo || say('stNoPartNo')) + '</span>'
-        + '<span class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
-        + esc(say('stLineChange')) + '</button></span></div>';
+        + '<div class="txt"><div class="t">' + esc(String(p.name == null ? p.id : p.name)) + '</div>'
+        + '<div class="sub">' + esc(p.partNo || say('stNoPartNo')) + '</div></div>'
+        + '<div class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
+        + esc(say('stLineChange')) + '</button></div></div>';
     }
     if (l.newName) {
       var opts = '', i;
@@ -1620,10 +1758,10 @@
         opts += '<option value="' + esc(UNITS[i]) + '"' + (UNITS[i] === l.unit ? ' selected' : '') + '>' + esc(UNITS[i]) + '</option>';
       }
       return '<div class="v2row st-line-part"><span class="lead">' + draw('add', 20) + '</span>'
-        + '<span class="t">' + esc(l.newName) + '</span>'
-        + '<span class="sub"><span class="badge badge-warn">' + esc(say('stNewPartTag')) + '</span></span>'
-        + '<span class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
-        + esc(say('stLineChange')) + '</button></span></div>'
+        + '<div class="txt"><div class="t">' + esc(l.newName) + '</div>'
+        + '<div class="sub"><span class="badge badge-warn">' + esc(say('stNewPartTag')) + '</span></div></div>'
+        + '<div class="act"><button type="button" class="btn btn-quiet" data-act="stLineClear" data-line="' + esc(l.key) + '">'
+        + esc(say('stLineChange')) + '</button></div></div>'
         + '<label class="num"><span class="num-l">' + esc(say('stNewPartUnit')) + '</span>'
         + '<select class="select" data-line-unit data-line="' + esc(l.key) + '">' + opts + '</select></label>';
     }
@@ -1633,7 +1771,7 @@
     P.source(LINE_PICK + key, function () { return pickItems(rowsOf(state(), 'parts'), {}); }, function (q) {
       return '<button type="button" class="v2row st-newpart" data-act="stLineNew" data-line="' + esc(key) + '" data-q="' + esc(q) + '">'
         + '<span class="lead">' + draw('add', 20) + '</span>'
-        + '<span class="t">' + esc(say('stNewPart', { q: '“' + q + '”' })) + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(say('stNewPart', { q: '“' + q + '”' })) + '</div></div></button>';
     });
     return P.html({ name: LINE_PICK + key, label: say('stSearchLabel') });
   }
@@ -1746,7 +1884,9 @@
     catch (e) { return String(ms); }
   }
 
-  function histRow(e, HIST, passes, money, stillOut) {
+  /* `mayPass` (round 8, item 9): a line about a gate pass opens that pass's paper (Passes.openPass) for whoever holds
+   * `gatePass`; for anybody else it stays the plain line it was. */
+  function histRow(e, HIST, passes, money, stillOut, mayPass) {
     e = e || {};
     var outside = e.type === 'send-out' || e.type === 'return';
     var pass = outside && e.passId ? byId(passes, e.passId) : null;
@@ -1770,10 +1910,12 @@
     } else if (money && !pass && isNum(Number(e.cost)) && Number(e.cost) > 0) {
       act = fig(Number(e.cost), { format: rupees });
     }
-    return '<div class="v2row' + (wrap ? ' v2row-why' : '') + '"><span class="lead">' + draw('clock', 20) + '</span>'
+    var press = !!(mayPass && pass);
+    return (press ? '<button type="button" class="v2row' + (wrap ? ' v2row-why' : '') + '" data-act="stPass" data-pass="' + esc(pass.id) + '">'
+                  : '<div class="v2row' + (wrap ? ' v2row-why' : '') + '">') + '<span class="lead">' + draw('clock', 20) + '</span>'
       + '<div class="txt"><div class="t">' + esc(title) + '</div>'
       + '<div class="sub">' + esc(sub) + '</div></div>'
-      + '<div class="act">' + act + '</div></div>';
+      + '<div class="act">' + act + '</div>' + (press ? '</button>' : '</div>');
   }
 
   function pieceSheet(m, id) {
@@ -1815,7 +1957,7 @@
     for (i = 0; i < h.length; i++) if (h[i] && h[i].type === 'send-out') lastOut = i;
     if (h.length) out += '<p class="st-step-h">' + esc(say('stPieceLife')) + '</p>';
     for (i = h.length - 1; i >= 0; i--) {
-      out += histRow(h[i], HIST, passes, money, c.state === 'sent-out' && i === lastOut);
+      out += histRow(h[i], HIST, passes, money, c.state === 'sent-out' && i === lastOut, can(m.role, 'gatePass'));
     }
     return out + '</div>';
   }
@@ -1845,6 +1987,11 @@
     d.addEventListener('change', onField);
     d.addEventListener('picker-change', onPick);
     d.addEventListener('scroll', onScroll, true);
+    // The device's own word on the network, as well as Sync's: an open receive sheet follows both (onNet, below).
+    if (root && typeof root.addEventListener === 'function') {
+      root.addEventListener('online', onNet);
+      root.addEventListener('offline', onNet);
+    }
     return true;
   }
 
@@ -1869,6 +2016,10 @@
        * different listener: it removes nothing and reports nothing. */
       d.removeEventListener('scroll', onScroll, true);
     }
+    if (bound && root && typeof root.removeEventListener === 'function') {
+      root.removeEventListener('online', onNet);
+      root.removeEventListener('offline', onNet);
+    }
     bound = false;
     visits++;                        // the next time the screen is drawn is another visit (round 6 returned)
     return true;
@@ -1886,6 +2037,14 @@
       if (ev.preventDefault) ev.preventDefault();
       setTab(state().role, el.getAttribute('data-tab'));
       return redraw();
+    }
+    /* A control inside a part's row answers for itself, before the row does: the row's Issue (desk) opens Issue for
+     * that part, and a press on the rest of the row opens the part (round 7's branch, the audit's look of 29 Nov). The
+     * row was asked first, so Issue on a row opened the part's sheet, in the live version too. */
+    el = t.closest('[data-act]');
+    if (el && t.closest('[data-open-part]') && t.closest('[data-open-part]').contains(el)) {
+      if (ev.preventDefault) ev.preventDefault();
+      return act(el.getAttribute('data-act'), el);
     }
     el = t.closest('[data-open-part]');
     if (el) {
@@ -1905,7 +2064,16 @@
 
   function act(what, el) {
     if (what === 'stIssue') return openIssue(null);
+    if (what === 'stPass') {
+      if (root.Passes && typeof root.Passes.openPass === 'function') root.Passes.openPass(el.getAttribute('data-pass'), { onSaved: redraw });
+      return null;
+    }
     if (what === 'stListAll') { fromCount = null; catFilter = 'all'; first = 0; return redraw(); }
+    if (what === 'stListMore') {
+      var which = el && el.getAttribute ? el.getAttribute('data-list') : null;
+      if (which && Object.prototype.hasOwnProperty.call(listLimit, which)) { listLimit[which] += LIST_CAP; return refilter(); }
+      return;
+    }
     if (what === 'stIssuePart') return openIssue({ partId: el.getAttribute('data-part') });
     if (what === 'stReceive') return openReceive();
     if (what === 'stFilterSheet') return openSheetFor(filterSheet(lastView || { catFilter: catFilter }), say('stFilter'));
@@ -1917,8 +2085,9 @@
     }
     if (what === 'stPickCard') { if (issue) { issue.cardId = el.getAttribute('data-card'); } return repaintIssue(); }
     if (what === 'stClearCard') { if (issue) { issue.cardId = null; issue.fromRoute = false; } return repaintIssue(); }
-    if (what === 'stPickPart') { if (issue) { issue.partId = el.getAttribute('data-part'); } return repaintIssue(); }
-    if (what === 'stClearPart') { if (issue) { issue.partId = null; } return repaintIssue(); }
+    // Another part, or none: the reused tick and its worth go with the part they were about (round 8, item 3).
+    if (what === 'stPickPart') { if (issue) { issue.partId = el.getAttribute('data-part'); issue.reused = false; issue.worth = null; } return repaintIssue(); }
+    if (what === 'stClearPart') { if (issue) { issue.partId = null; issue.reused = false; issue.worth = null; } return repaintIssue(); }
     if (what === 'stIssueSave') return saveIssue(el);
     if (what === 'stFulfil') return openFulfil(el.getAttribute('data-req'));
     if (what === 'stStartCount') return openSheetFor(countSheet(state()), say('stStartCount'));
@@ -1957,7 +2126,16 @@
       return;                                   // no redraw: the caret stays where it is
     }
     var f = t.getAttribute('data-field');
-    if (f === 'stSearch') { query = String(t.value == null ? '' : t.value); first = 0; return refilter(); }
+    // On a phone the first letter also brings the box to the top of the screen: boot.js searchToTop, for every page.
+    /* ...and a `change` that changes nothing redraws nothing, as for the quantity box below (round 7's branch, the
+     * audit's look of 29 Nov; in the live version too). The box fires `change` as a press on a found row takes the
+     * cursor out of it, between the press going down and coming up: the list was drawn again under the press, and the
+     * first press on a found part opened nothing, the second opened its sheet. Every letter has come as `input`. */
+    if (f === 'stSearch') {
+      var typed = String(t.value == null ? '' : t.value);
+      if (typed === query) return;
+      query = typed; first = 0; resetLimits(); return refilter();
+    }
     /* A `change` that changes nothing redraws nothing. Pressing Issue takes the cursor out of the quantity box, the
      * box fires `change` as it loses it, and redrawing the foot then replaced the Issue button under the mouse
      * between its press and its release: the click never happened (measured, round 3's browser check). */
@@ -1967,7 +2145,16 @@
     }
     if (f === 'stIssueReused') {
       if (!issue || issue.reused === !!t.checked) return;
-      issue.reused = !!t.checked; return repaintIssueFoot();
+      issue.reused = !!t.checked;
+      if (!issue.reused) issue.worth = null;
+      // The worth box opens and shuts in place: the step is not drawn again under the person's press.
+      var wb = doc() && doc().querySelector ? doc().querySelector('[data-sheet="issue"] [data-st-worth]') : null;
+      if (wb) wb.hidden = !issue.reused;
+      return repaintIssueFoot();
+    }
+    if (f === 'stIssueWorth') {
+      if (!issue || issue.worth === String(t.value || '')) return;
+      issue.worth = String(t.value || ''); return repaintIssueFoot();
     }
     if (f === 'stCountMode' && session) { session.mode = t.value === 'full' ? 'full' : 'blind'; return; }
     if (!receive) return;
@@ -2003,6 +2190,7 @@
     }
     if (dt.name === ISSUE_PICK) {
       if (!issue) return;
+      if (String(issue.partId || '') !== String(dt.id || '')) { issue.reused = false; issue.worth = null; }
       issue.partId = dt.id || null;
       repaintIssue();
       var d = doc(), q = d && d.querySelector ? d.querySelector('[data-sheet="issue"] [data-field="stIssueQty"]') : null;
@@ -2192,8 +2380,9 @@
    * negative book is a visible problem; an unrecorded issue is an invisible
    * one.
    */
-  function issueWrites(part, card, qty, reused, who, now) {
-    var unit = reused ? 0 : (Number(part.unitCost) || 0);
+  /* A reused part's price is what it is worth, typed (round 8, item 3; the old app's issuePart): it was forced to 0. */
+  function issueWrites(part, card, qty, reused, who, now, worth) {
+    var unit = reused ? Math.max(0, Number(worth) || 0) : (Number(part.unitCost) || 0);
     var cost = qty * unit;
     var ledger = {
       id: 'l-' + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
@@ -2250,7 +2439,7 @@
     var part = byId(parts, issue.partId), card = byId(cards, issue.cardId);
     issue.working = true;
     if (el && 'textContent' in el) el.textContent = say('stIssuing');
-    var w = issueWrites(part, card, ready.qty, issue.reused, m.user, Date.now());
+    var w = issueWrites(part, card, ready.qty, issue.reused, m.user, Date.now(), issue.worth);
     try {
       await root.DB.put('ledger', w.ledger);
       await root.DB.put('parts', w.part);
@@ -2376,6 +2565,15 @@
     if (!can(m.role, 'bills') || !id || !root.DB) return;
     var b = byId(rowsOf(m, 'purchases'), id);
     if (!b) return;
+    /* Round 9, item 9: one question first, naming the supplier and the amount; Cancel writes nothing and leaves the
+     * sheet open. Nothing in either app takes a payment back. */
+    var amount = rupees(Number(b.amount) || 0), who = String(b.supplier || '').replace(/^\s+|\s+$/g, '');
+    var V = root.V2;
+    var yes = V && typeof V.confirmDialog === 'function'
+      ? await V.confirmDialog(who ? say('stPaidAsk', { supplier: who, amount: amount }) : say('stPaidAskNoSupplier', { amount: amount }),
+                              { title: say('stMarkPaid'), yes: say('stMarkPaid') })
+      : false;
+    if (!yes) return;
     var now = Date.now(), next = {}, k;
     for (k in b) if (Object.prototype.hasOwnProperty.call(b, k)) next[k] = b[k];
     // The only three fields a non-manager may change after entry (02 §4.4).
@@ -2383,8 +2581,14 @@
     next.paidAt = now;
     next.paidBy = m.user && m.user.id ? m.user.id : null;
     next.updatedAt = now;
+    var label = el && 'textContent' in el ? el.textContent : null;
     if (el && 'textContent' in el) el.textContent = say('stSaving');
-    try { await root.DB.put('purchases', next); } catch (e) { return; }
+    // A write that fails says so and puts the button back (it read "Saving..." and said nothing).
+    try { await root.DB.put('purchases', next); } catch (e) {
+      if (label !== null) el.textContent = label;
+      toast(say('stPaidFailed'), 'bad');
+      return;
+    }
     closeSheet();
     load();
     redraw();

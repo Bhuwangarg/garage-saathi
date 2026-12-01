@@ -21,6 +21,7 @@
  * it (<PREFIX>_PORT; never 8766, never 8800-8919) or one the system picks. */
 'use strict';
 const { spawn, execFileSync } = require('child_process');
+const GUARD = require('./v2_proc_guard.js');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -34,6 +35,70 @@ function unmeasurable(why) { const e = new Error(why); e.unmeasurable = true; re
 /* o: { prefix: 'V2FIND', tag: 'find', root, pinUsers: [...demo ids], fixture: python lines (see TEMPLATE) }
  * For a hand run on a fleet that already exists (the audit's): o.db, a database file to start from (copied, never
  * written), and o.pin(uid), where each sign-in's PIN is read when it is typed (never printed). */
+/* After a failed check, before the next: Escape, at most twice, on each tab while a modal dialog is open there, and on
+ * no other tab (round 6b, FAIL 5: see main() below). Outside kit() so that test_v2_kit_recover.js can hold it. */
+async function recoverTabs(list) {
+  for (const t of list) {
+    for (let i = 0; i < 2; i++) {
+      if (!(await t.eval('!!document.querySelector("dialog:modal")').catch(() => false))) break;
+      await t.esc().catch(() => {});
+    }
+  }
+}
+
+/* Round 6b, the audit's list of 29 Nov (points 2 and 8): what a page records for a wait that runs out, and the question
+ * that reads it back -- at module level, so that a check with a browser of its own (test_v2_one_build_browser.js) puts
+ * the same recorder on its pages and prints the same report. The kit itself uses both as before. */
+const RECORDER = '(function(){ if (window.__dw) return; window.__dw = { toasts: [], asks: [] }; var seen = new WeakSet();'
+  + ' var look = function(){ var t = document.querySelectorAll("dialog.ov-toast"); for (var i = 0; i < t.length; i++) { if (seen.has(t[i])) continue;'
+  + ' var x = (t[i].querySelector(".ov-toast-text") || t[i]).textContent || ""; if (!x.trim()) continue; seen.add(t[i]); window.__dw.toasts.push(x.replace(/\\s+/g, " ").trim()); }'
+  + ' var c = document.querySelectorAll("dialog.ov-confirm"); for (var j = 0; j < c.length; j++) { if (seen.has(c[j])) continue; seen.add(c[j]); window.__dw.asks.push((c[j].textContent || "").replace(/\\s+/g, " ").trim().slice(0, 160)); } };'
+  + ' var start = function(){ new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] }); };'
+  + ' if (document.documentElement) start(); else document.addEventListener("DOMContentLoaded", start);'
+  /* Round 6b (the audit's list of 29 Nov, point 2): what a timed-out wait reports about the page. Which load of
+   * the page this is (a reload makes a new one); the page's long tasks (a busy page answers late, and that is not
+   * the same failure as a page that answered with the wrong thing); and each time a part of the screen was drawn
+   * again, with the route then. Read only by a wait that failed (t.state). */
+  + ' window.__dw.load = Date.now().toString(36) + Math.random().toString(36).slice(2, 7); window.__dw.long = []; window.__dw.draws = [];'
+  + ' window.__dw.longIn = function (l) { l.forEach(function (e) { window.__dw.long.push([Math.round(performance.timeOrigin + e.startTime), Math.round(e.duration)]); if (window.__dw.long.length > 60) window.__dw.long.shift(); }); };'
+  + ' try { window.__dw.lo = new PerformanceObserver(function (l) { window.__dw.longIn(l.getEntries()); }); window.__dw.lo.observe({ type: "longtask", buffered: true }); } catch (e) {}'
+  + ' var drawn = function (ms) { var app = document.getElementById("app"); if (!app) return; for (var i = 0; i < ms.length; i++) { var m = ms[i], t = m.target;'
+  + '   if (m.type !== "childList" || !m.addedNodes.length || !t || t.nodeType !== 1 || !(t === app || app.contains(t))) continue;'
+  + '   var name = t === app ? "#app" : t.nodeName.toLowerCase() + (typeof t.className === "string" && t.className ? "." + t.className.split(/\\s+/)[0] : "");'
+  + '   var data = ""; for (var k = 0; t.attributes && k < t.attributes.length; k++) if (/^data-/.test(t.attributes[k].name)) { data = "[" + t.attributes[k].name + "]"; break; }'
+  + '   if (t !== app && !data && t.parentNode !== app) continue;'
+  + '   var r = window.Router && Router.current ? Router.current() : null;'
+  + '   window.__dw.draws.push([Date.now(), name + data, r ? r.id : null]); if (window.__dw.draws.length > 40) window.__dw.draws.shift(); } };'
+  + ' var start2 = function () { new MutationObserver(drawn).observe(document.documentElement, { childList: true, subtree: true }); };'
+  + ' if (document.documentElement) start2(); else document.addEventListener("DOMContentLoaded", start2);'
+  /* Where the cursor went (a field let go of is when a waiting redraw lands), and the page's own moves: Back or a
+   * hash, and the page being left. Each with the time and the route then. */
+  + ' window.__dw.moves = []; var moved = function (what) { var r = window.Router && Router.current ? Router.current() : null;'
+  + '   window.__dw.moves.push([Date.now(), what, r ? r.id : null]); if (window.__dw.moves.length > 40) window.__dw.moves.shift(); };'
+  + ' var named = function (e) { return !e || !e.tagName ? String(e && e.nodeName || e) : e.tagName.toLowerCase() + (typeof e.className === "string" && e.className ? "." + e.className.split(/\\s+/)[0] : ""); };'
+  + ' document.addEventListener("focusin", function (e) { moved("focus " + named(e.target)); }, true);'
+  + ' document.addEventListener("focusout", function (e) { moved("let go " + named(e.target)); }, true);'
+  + ' window.addEventListener("popstate", function () { moved("popstate " + location.pathname + location.hash); });'
+  + ' window.addEventListener("hashchange", function () { moved("hash " + location.hash); });'
+  + ' window.addEventListener("pagehide", function () { moved("pagehide"); }); })();';
+
+function stateExpr(since) {
+  return '(function(){ var r = window.Router && Router.current ? Router.current() : null; var app = document.getElementById("app") || document.body; var dw = window.__dw || {};'
+  + ' var ae = document.activeElement, rows = {}; try { if (dw.lo && dw.longIn) dw.longIn(dw.lo.takeRecords()); } catch (e) {}'
+  + ' ["[data-review]", "[data-person]", "[data-card]", "[data-pass]", ".v2row", ".skeleton"].forEach(function (s) { rows[s] = app && app.querySelectorAll ? app.querySelectorAll(s).length : 0; });'
+  + ' return JSON.stringify({ href: location.href, load: dw.load || null, user: window.S && S.user ? S.user.id + " (" + S.user.role + ")" : null,'
+  + '   route: r ? { id: r.id, params: r.params || null } : null, screen: String((app && app.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 200), rows: rows,'
+  + '   dialogs: Array.prototype.map.call(document.querySelectorAll("dialog[open]"), function (d) { return String(d.className || ""); }),'
+  + '   focus: ae && ae !== document.body ? ae.tagName.toLowerCase() + (ae.className ? "." + String(ae.className).split(" ")[0] : "") + (ae.getAttribute && ae.getAttribute("type") ? "[type=" + ae.getAttribute("type") + "]" : "")'
+  + '     + (ae.value === undefined ? "" : ae.type === "search" ? " holding " + JSON.stringify(String(ae.value)) : " holding " + String(ae.value).length + " characters") : "body",'
+  + '   visible: document.visibilityState, hasFocus: document.hasFocus(),'
+  + '   sync: (function () { try { var i = window.Sync && Sync.info ? Sync.info() : null; return i ? String(i.status) + (i.authed ? "" : ", no session") : null; } catch (e) { return null; } })(),'
+  + '   sheet: (function () { var d = document.querySelector("dialog.ov-sheet[open], dialog.ov-confirm[open]"); return d ? String(d.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200) : null; })(),'
+  + '   longTasks: (dw.long || []).filter(function (x) { return x[0] + x[1] >= ' + since + '; }).map(function (x) { return [x[0] - ' + since + ', x[1]]; }),'
+  + '   draws: (dw.draws || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }),'
+  + '   moves: (dw.moves || []).filter(function (x) { return x[0] >= ' + (since - 2000) + '; }).map(function (x) { return [x[0] - ' + since + ', x[1], x[2]]; }) }); })()';
+}
+
 module.exports = function kit(o) {
   const PREFIX = o.prefix;
   const ROOT = path.resolve(process.env[PREFIX + '_ROOT'] || o.root);
@@ -54,7 +119,10 @@ module.exports = function kit(o) {
   const TEMPLATE = `
 import json, os, secrets, sys, time
 root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-sys.path.insert(0, root)
+# NEVER OUTLIVES ITS CHECK (round 6b, the audit's list of 29 Nov, point 6): a check killed at the suite's time limit
+# left this server alive with no parent, holding its fixed port, and every later run's server was then refused
+# ("Address already in use"). When the node process that started it is gone, so is the server, within a second.
+${GUARD.PY_PARENT_WATCH}sys.path.insert(0, root)
 os.chdir(root)
 import sync_server as S
 from http.server import ThreadingHTTPServer
@@ -100,7 +168,26 @@ print(json.dumps({"ready": True, "port": srv.server_address[1], "pushed": res.ge
 srv.serve_forever()
 `;
 
+  /* A FIXED PORT ALREADY HELD SAYS SO IN ONE LINE (round 6b, the audit's list of 29 Nov, point 6), naming what holds
+   * it: before, the server's own traceback ended "Address already in use" and said nothing of whose. */
+  function heldBy(port) {
+    if (!(port > 0)) return null;
+    let pid = '';
+    try { pid = execFileSync('lsof', ['-nP', '-iTCP:' + port, '-sTCP:LISTEN', '-t'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split('\n')[0]; }
+    catch (e) { return null; }                  // lsof finds nothing listening (or is not there): the port is free
+    if (!/^\d+$/.test(pid)) return null;
+    const ask = (args) => { try { return execFileSync('ps', args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch (e) { return ''; } };
+    let cwd = '';
+    try { cwd = (execFileSync('lsof', ['-a', '-p', pid, '-d', 'cwd', '-Fn'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().split('\n').find((l) => l[0] === 'n') || '').slice(1); }
+    catch (e) { cwd = ''; }
+    const ppid = ask(['-o', 'ppid=', '-p', pid]);
+    return 'port ' + port + ' is already held by pid ' + pid + ' (' + path.basename(ask(['-o', 'comm=', '-p', pid]) || '?') + ', started '
+      + (ask(['-o', 'lstart=', '-p', pid]) || '?') + (cwd ? ', its folder ' + cwd : '') + (ppid === '1' ? ', with no parent: left by a run that was cut off' : '') + ')';
+  }
+
   function startServer() {
+    const held = heldBy(PORT);
+    if (held) return Promise.reject(new Error(held));
     if (o.db) fs.copyFileSync(o.db, DBFILE);
     const env = Object.assign({}, process.env, { DB_PATH: DBFILE, UPLOADS_DIR: path.join(DATA, 'uploads'), ENABLE_DEMO_SEED: '1',
       VERCEL_GIT_COMMIT_SHA: (o.tag + Math.random().toString(16).slice(2) + '0000000000000000000000000000000000000000').slice(0, 40) });
@@ -113,7 +200,8 @@ srv.serve_forever()
       const timer = setTimeout(() => reject(new Error('the server did not start in 90 s: ' + err.slice(-800))), 90000);
       proc.stdout.on('data', (d) => {
         out += d;
-        const ready = out.split('\n').find((l) => l.indexOf('{"ready"') === 0);
+        // Whole lines only: a long line (a fixture's refusals) arrives in more than one piece.
+        const ready = out.split('\n').slice(0, -1).find((l) => l.indexOf('{"ready"') === 0);
         if (ready && !SERVER) {
           clearTimeout(timer);
           const info = JSON.parse(ready);
@@ -185,15 +273,26 @@ srv.serve_forever()
     fs.writeFileSync(path.join(ext, 'page.html'), '<!doctype html><meta charset="utf-8"><title>the Back presser</title>');
     return ext;
   }
+  /* --blink-settings ... PointerType=4 (fine) / HoverType=2 (hover): headless Chrome on Linux reports no pointer at all
+   * ("(pointer: none)"), so boot.js drew an office PC at 1366 as a phone (data-density "yard") and every desk check
+   * failed on GitHub's runner and in a Linux container, while macOS's headless Chrome reports a mouse. The office's PCs
+   * have one; this is the setting Playwright gives its own Chrome. */
   async function launchChrome() {
     const exe = chromePath();
     if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
     if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2' + o.tag + '-chrome-'));
-    const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+    const proc = spawn(exe, ['--headless=new', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4', '--remote-debugging-port=0', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
       '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-      '--window-size=' + (o.window || '1366,900'), '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+      '--window-size=' + (o.window || '1366,900'), '--lang=en-IN', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+      // Chrome on Linux takes its language from the environment, not --lang: without this a date box reads mm-dd-yyyy
+      // and a date typed day first, as at the office, is saved as another day.
+      env: Object.assign({}, process.env, { LANGUAGE: 'en_IN', LANG: 'en_IN.UTF-8' }) });
+    /* ...NOR DOES ITS CHROME (round 6b, the audit's list of 29 Nov, point 6: "however that check ends"): started with the
+     * debugging pipe, it ends when the pipe closes, which is when this process ends however it ends -- measured, killed
+     * outright, gone within 5 s (test_v2_proc_guard_browser.js). The Chromes left running after round 8's suite run was
+     * cut off were started without the pipe, by three files of their own (v2_proc_guard.js names them). */
     // The pipe (fds 3 and 4, NUL-delimited JSON): used for one question, loading the Back presser.
     const pipeOut = proc.stdio[3], pipeIn = proc.stdio[4];
     let pbuf = Buffer.alloc(0), pid = 0;
@@ -255,20 +354,15 @@ srv.serve_forever()
 
   /* Every note the page shows and every question it asks, recorded by the page itself from its first script on, across
    * reloads: what a person would have seen, counted. Read only. */
-  const RECORDER = '(function(){ if (window.__dw) return; window.__dw = { toasts: [], asks: [] }; var seen = new WeakSet();'
-    + ' var look = function(){ var t = document.querySelectorAll("dialog.ov-toast"); for (var i = 0; i < t.length; i++) { if (seen.has(t[i])) continue;'
-    + ' var x = (t[i].querySelector(".ov-toast-text") || t[i]).textContent || ""; if (!x.trim()) continue; seen.add(t[i]); window.__dw.toasts.push(x.replace(/\\s+/g, " ").trim()); }'
-    + ' var c = document.querySelectorAll("dialog.ov-confirm"); for (var j = 0; j < c.length; j++) { if (seen.has(c[j])) continue; seen.add(c[j]); window.__dw.asks.push((c[j].textContent || "").replace(/\\s+/g, " ").trim().slice(0, 160)); } };'
-    + ' var start = function(){ new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] }); };'
-    + ' if (document.documentElement) start(); else document.addEventListener("DOMContentLoaded", start); })();';
-
   let seq = 0;
   const tabs = [];
   const RETRIES = [];       // presses made again because the one before had no effect
   const WAITS = [];         // presses that waited for their target to be drawn
-  async function tabOn(origin, tag) {
+  // `own` (round 7's layout sweep, which drives several devices at once): the tab in a window of its own, so it is the
+  // shown tab of its window and draws frames; a tab behind another in one window gets none, and a frame wait stalls.
+  async function tabOn(origin, tag, own) {
     const b = await browser();
-    const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
+    const { targetId } = await b.send('Target.createTarget', own ? { url: 'about:blank', newWindow: true } : { url: 'about:blank' });
     const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
     const t = { origin, tag, targetId, errors: [], chooser: null };
     t.send = (m, p) => b.send(m, p, sessionId);
@@ -279,7 +373,9 @@ srv.serve_forever()
       else if (m.method === 'Page.javascriptDialogOpening') b.send('Page.handleJavaScriptDialog', { accept: false }, sessionId).catch(() => {});
       // t.dropUploads: an upload is reset on the way, as a weak signal does; every other request is let through.
       else if (m.method === 'Fetch.requestPaused') {
-        const drop = t.dropping && /\/upload(\?|$)/.test(String(m.params.request && m.params.request.url || ''));
+        const url = String(m.params.request && m.params.request.url || '');
+        // ...and t.signal(false): the server's sync answers refused, as when the signal goes (round 6b, point 7).
+        const drop = (t.dropping && /\/upload(\?|$)/.test(url)) || (t.cut && /\/(pull|push)(\?|$)/.test(url));
         b.send(drop ? 'Fetch.failRequest' : 'Fetch.continueRequest', drop ? { requestId: m.params.requestId, errorReason: 'ConnectionReset' } : { requestId: m.params.requestId }, sessionId).catch(() => {});
         if (drop) t.dropped = (t.dropped || 0) + 1;
       }
@@ -293,13 +389,40 @@ srv.serve_forever()
       return r.result.value;
     };
     t.waitFor = async (expr, ms, what) => {
-      const end = Date.now() + ms;
+      const t0 = Date.now(), end = t0 + ms;
+      const load0 = await t.eval('window.__dw ? window.__dw.load : null').catch(() => null);
+      /* How the page answered while it was asked: a page that answered "not yet" every time is not a page that could
+       * not be asked (a reload under way, a page that went away), and the failure says which. */
+      let asked = 0, no = 0, errs = 0, lastErr = '';
       for (;;) {
-        let v; try { v = await t.eval(expr); } catch (e) { v = undefined; }
+        let v; asked++;
+        try { v = await t.eval(expr); if (!v) no++; } catch (e) { v = undefined; errs++; lastErr = String(e && e.message || e).slice(0, 160); }
         if (v) return v;
-        if (Date.now() > end) fail('[' + tag + '] waited ' + ms + ' ms for ' + (what || expr));
+        if (Date.now() > end) {
+          fail('[' + tag + '] waited ' + ms + ' ms for ' + (what || expr) + '\n        asked ' + asked + ' times: ' + no + ' answered no, '
+            + errs + ' could not be asked' + (errs ? ' (the last: ' + lastErr + ')' : '') + await t.state(t0, load0));
+        }
         await sleep(150);
       }
+    };
+    /* WHAT THE PAGE SHOWED when a wait ran out (round 6b, the audit's list of 29 Nov, point 2): a file that fails once
+     * in fourteen has to explain itself the one time it does. The address and whether it is the same load as when the
+     * wait began; who is signed in; the route; the first 200 characters on the screen; the rows of the lists the
+     * checks count; the open dialogs and what has the focus; whether the page is visible and focused; how long the page
+     * took to answer this question (a page that does not answer within 5 s is said to be busy, not wrong); its long
+     * tasks since the wait began; and each time a part of the screen was drawn again since 2 s before it. Read only. */
+    t.state = async (since, load0) => {
+      const asked = Date.now();
+      const q = stateExpr(since);
+      let got = null;
+      try { got = await Promise.race([t.eval(q), sleep(5000).then(() => '__busy__')]); } catch (e) { got = null; }
+      const took = Date.now() - asked;
+      if (got === '__busy__') return '\n        the page was asked what it showed and did not answer within ' + took + ' ms: it was busy';
+      if (!got) return '\n        the page could not be asked what it showed (' + took + ' ms)';
+      const o = JSON.parse(got);
+      o.sameLoad = load0 == null ? 'unknown (no mark when the wait began)' : o.load === load0;
+      o.answeredIn = took + ' ms';
+      return '\n        what the page showed: ' + JSON.stringify(o);
     };
     t.goto = async (p) => {
       await t.send('Page.navigate', { url: origin + p });
@@ -315,7 +438,8 @@ srv.serve_forever()
      * before, without waiting for the first to land: [0] is two Backs at once. Returns what the browser answered
      * ("went back", or its refusal when there is nothing behind that it would go to), one per press. */
     t.history = () => t.send('Page.getNavigationHistory');
-    t.back = async (gaps) => {
+    // `quick` (round 7's layout sweep, which waits for the route itself): no 700 ms pause after the press.
+    t.back = async (gaps, quick) => {
       const b = await browser();
       if (!b.ext) fail('[' + tag + '] no Back presser in this Chrome (' + (b.extWhy || 'not loaded') + '): a Back check without the browser\'s own Back proves nothing');
       if (t.tabId == null) {
@@ -334,6 +458,7 @@ srv.serve_forever()
         if (i) await sleep(gaps[groups[i][0] - 2]);
         await fire(groups[i]);
       }
+      if (quick) return ['(not waited for)'];
       await sleep(700);
       const said = await b.ext('window.__said.slice().sort()');
       return said.length ? said : ['(no answer yet)'];
@@ -352,7 +477,7 @@ srv.serve_forever()
           if (waited >= 300) WAITS.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for it to be on screen');
           return at;
         }
-        if (Date.now() - t0 > limit) fail('[' + tag + '] waited ' + limit + ' ms for something on screen to press: ' + (what || expr));
+        if (Date.now() - t0 > limit) fail('[' + tag + '] waited ' + limit + ' ms for something on screen to press: ' + (what || expr) + await t.state(t0, null));
         await sleep(150);
       }
     };
@@ -368,13 +493,36 @@ srv.serve_forever()
       + ' return (h.tagName || "") + "." + String(h.className || "").split(" ")[0]; })()');
     /* A press as a person makes it. `opts.wait` false: press at once even if something is over it (a check that the
      * press lands is the caller's). Otherwise, as in round 3, wait for whatever sits over it to move, and say so. */
+    /* AIMED WHERE IT IS WHEN IT IS PRESSED (round 7's branch, the audit's point 12 of 30 Nov). The element's middle once
+     * it has stopped moving, and what a press THERE would land on ('' for the element itself): its box is read, then read
+     * again two animation frames later, until two reads agree (1.5 s at most; then the last read, said in WAITS).
+     * Why: a sheet slides 48 px up over 250 ms as it opens (ui/components.css, .ov-sheet .ov-panel), and the hours
+     * sheet's Close was aimed at as the sheet appeared and pressed up to 400 ms later under the suite's load (one run of
+     * phone_photos in three): the press then landed below the button, on the sheet's own body or the dimmed page, and
+     * closed nothing -- the button was drawn once and never replaced (measured: the audit folder's
+     * evidence/round7/returned/aim/). The old cover check asked what was under the element's middle as it then was, not
+     * under the point the press would use, so it could not see the button had moved. A person presses where the button
+     * is when they press, so the check does the same; nothing is pressed twice. */
+    t.aimed = (expr) => t.eval('(async function(){ var e = (' + expr + '); if (!e) return null;'
+      + ' var box = function(){ var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height] : null; };'
+      + ' var frames = function(){ return new Promise(function(ok){ var d = false;'
+      + '   requestAnimationFrame(function(){ requestAnimationFrame(function(){ d = true; ok(); }); }); setTimeout(function(){ if (!d) ok(); }, 150); }); };'
+      + ' var t0 = performance.now(), a = box(), b = null, moving = false;'
+      + ' for (;;) { await frames(); b = box(); if (!b) return null;'
+      + '   if (a && Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5 && Math.abs(a[2] - b[2]) < 0.5 && Math.abs(a[3] - b[3]) < 0.5) break;'
+      + '   if (performance.now() - t0 > 1500) { moving = true; break; } a = b; }'
+      + ' var x = b[0] + b[2] / 2, y = b[1] + b[3] / 2, h = document.elementFromPoint(x, y);'
+      + ' var over = (!h || h === e || e.contains(h) || (h.contains && h.contains(e) && h.tagName === "LABEL")) ? "" : (h.tagName || "") + "." + String(h.className || "").split(" ")[0];'
+      + ' return { x: x, y: y, over: over, moving: moving, ms: Math.round(performance.now() - t0) }; })()').catch(() => null);
     t.pressEl = async (expr, what, opts) => {
       await t.send('Page.bringToFront');
       let p = await t.at(expr, what);
       if (!opts || opts.wait !== false) {
-        let over = await t.covered(expr), waited = 0;
-        while (over && over !== 'absent' && waited < 12000) { await sleep(250); waited += 250; p = await t.at(expr, what); over = await t.covered(expr); }
-        if (waited) WAITS.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for ' + (over || 'something') + ' to move off it');
+        let a = await t.aimed(expr), waited = 0;
+        while ((!a || a.over) && waited < 12000) { await sleep(250); waited += 250; await t.at(expr, what); a = await t.aimed(expr); }
+        if (a && a.moving) WAITS.push('[' + tag + '] ' + (what || expr) + ': still moving after ' + (a.ms / 1000).toFixed(1) + ' s; pressed where it was last read');
+        if (waited) WAITS.push('[' + tag + '] ' + (what || expr) + ': waited ' + (waited / 1000).toFixed(1) + ' s for ' + ((a && a.over) || 'something') + ' to move off it');
+        if (a) p = { x: a.x, y: a.y };
       }
       await t.pressAt(p);
     };
@@ -388,7 +536,7 @@ srv.serve_forever()
         while (Date.now() < end) { let ok = false; try { ok = await t.eval(okExpr); } catch (e) { ok = false; } if (ok) return i; await sleep(150); }
         RETRIES.push('[' + tag + '] ' + (what || sel) + ': press ' + i + ' had no effect');
       }
-      fail('[' + tag + '] three presses on ' + (what || sel) + ' had no effect');
+      fail('[' + tag + '] three presses on ' + (what || sel) + ' had no effect' + await t.state(Date.now() - 9500, null));
     };
     t.keyOf = (ch) => {
       const digit = /^[0-9]$/.test(ch), letter = /^[a-zA-Z]$/.test(ch);
@@ -421,7 +569,11 @@ srv.serve_forever()
     /* A select, chosen as at an office PC: its label pressed, then the first letters of the option typed. */
     t.choose = async (selectExpr, letters, what) => {
       await t.pressEl('(function(){ var s = (' + selectExpr + '); var l = s && s.closest("label"); return l ? (l.querySelector(".num-l") || l) : s; })()', what);
-      const focused = await t.eval('document.activeElement === (' + selectExpr + ')');
+      let focused = await t.eval('document.activeElement === (' + selectExpr + ')');
+      /* On Linux Chrome a press on a <select> itself opens its pop-up list, and letters typed then go to the list and
+       * never choose, even after the label's press (macOS focuses it closed, as an office PC's label press does). Off a
+       * Mac the select is focused again as Tab would, closed, so the letters choose as they do at the office. */
+      if (process.platform !== 'darwin') { await t.eval('(function(s){ s.blur(); s.focus(); })(' + selectExpr + ')'); focused = await t.eval('document.activeElement === (' + selectExpr + ')'); }
       if (!focused) await t.pressEl(selectExpr, what);
       await t.type(letters, 60);
       await sleep(150);
@@ -454,6 +606,14 @@ srv.serve_forever()
       if (on) await t.send('Fetch.enable', { patterns: [{ urlPattern: '*/upload*', requestStage: 'Request' }] });
       else await t.send('Fetch.disable').catch(() => {});
     };
+    /* The signal, for this device only: t.signal(false) refuses the server's sync answers (/pull, /push), so the device
+     * finds itself offline at its next sync as it would with no signal; t.signal(true) lets them through again
+     * (round 6b, the audit's list of 29 Nov, point 7). Uploads and the page's own files are not touched. */
+    t.signal = async (on) => {
+      t.cut = !on;
+      if (!on) await t.send('Fetch.enable', { patterns: [{ urlPattern: '*/pull*', requestStage: 'Request' }, { urlPattern: '*/push*', requestStage: 'Request' }] });
+      else await t.send('Fetch.disable').catch(() => {});
+    };
     /* The page at a phone's width for a while (and back with no argument): what a person at 390 x 844 sees. */
     t.viewport = async (w, h) => {
       if (!w) { await t.send('Emulation.clearDeviceMetricsOverride'); return; }
@@ -471,13 +631,16 @@ srv.serve_forever()
     t.text = () => t.eval('(document.getElementById("app") || document.body).innerText');
     t.sheet = () => t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); return d ? d.innerText : null; })()');
     t.close = () => b.send('Target.closeTarget', { targetId }).catch(() => {});
+    // Round 8: a permission (geolocation, say) granted to this device's own origin, at the browser, as a person's
+    // "Allow" would; a page session cannot grant one.
+    t.grant = (permissions) => b.send('Browser.grantPermissions', { origin: origin, permissions: permissions });
     tabs.push(t);
     return t;
   }
   /* A device: its own origin, so its own storage and sign-in. Two tabs of one device share both. */
-  async function device(tag) {
+  async function device(tag, own) {
     await browser();
-    return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag);
+    return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag, own);
   }
   async function sameDevice(t, tag) { return tabOn(t.origin, tag || t.tag + '+'); }
 
@@ -493,23 +656,35 @@ srv.serve_forever()
   }
 
   /* ---------- a picture the size a phone camera gives ----------
-   * 4000 x 3000 (12 megapixels), a soft gradient with grain, as a JPEG over `minBytes`, made by the page's own canvas
-   * and written to the run's folder: nothing kept in the repo. Its grain is what makes it big; drawn 900 px wide it
-   * averages away, as a real photo's detail does not quite. Returns the file's path and size. */
-  let bigN = 0;
+   * 4000 x 3000 (12 megapixels), a soft gradient with grain, as a JPEG over `minBytes`, made by a canvas and written to
+   * the run's folder: nothing kept in the repo. Its grain is what makes it big; drawn 900 px wide it averages away, as a
+   * real photo's detail does not quite. Returns the file's path and size.
+   * MADE IN A TAB OF ITS OWN, NOT ON THE APP'S PAGE (round 7's branch, the audit's point 13 of 30 Nov). Making one holds
+   * its page's main thread for seconds (48 million values and a JPEG), and a v2 page that cannot answer its worker's
+   * "which build?" within 1.5 s at the worker's first-ever activation on a device is reloaded (v2/sw.js moveWindows,
+   * ASK_MS): the photo checks met that as "Inspected target navigated or closed" in the middle of their own steps when
+   * the worker happened to activate while a picture was being made (measured: the audit folder's
+   * evidence/round7/returned/p13/). So the canvas is a blank page's on the kit's server, a page that loads no app and
+   * has no worker, and the app's page is left free to answer. `t` is kept for the callers; it is not used. */
+  let bigN = 0, pictureTab = null;
+  async function pictureSide() {
+    if (!pictureTab) { pictureTab = await device('pictures'); await pictureTab.goto('/kit-pictures-not-the-app'); }
+    return pictureTab;
+  }
   async function bigPhoto(t, minBytes, size) {
+    const pt = await pictureSide();
     const want = minBytes || 4.2 * 1024 * 1024;
     const W = (size && size.w) || 4000, Hh = (size && size.h) || 3000;
     for (const [grain, q] of [[70, 0.92], [110, 0.95], [160, 0.98]]) {
       const n = ++bigN;
-      const len = await t.eval('(function(){ var w = ' + W + ', h = ' + Hh + ', cv = document.createElement("canvas"); cv.width = w; cv.height = h; var g = cv.getContext("2d");'
+      const len = await pt.eval('(function(){ var w = ' + W + ', h = ' + Hh + ', cv = document.createElement("canvas"); cv.width = w; cv.height = h; var g = cv.getContext("2d");'
         + ' var gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, "rgb(' + (50 + n * 7 % 60) + ',90,120)"); gr.addColorStop(1, "rgb(170,140,' + (80 + n * 11 % 70) + ')"); g.fillStyle = gr; g.fillRect(0, 0, w, h);'
         + ' var im = g.getImageData(0, 0, w, h), d = im.data, s = ' + (12345 + n * 7919) + ';'
         + ' for (var i = 0; i < d.length; i += 4) { s = (s * 1103515245 + 12345) & 0x7fffffff; var k = ((s >> 16) % ' + grain + ') - ' + (grain >> 1) + '; d[i] += k; d[i + 1] += k; d[i + 2] += k; }'
         + ' g.putImageData(im, 0, 0); window.__big = cv.toDataURL("image/jpeg", ' + q + '); return window.__big.length; })()');
       let b64 = '';
-      for (let i = 0; i < len; i += 1000000) b64 += await t.eval('window.__big.slice(' + i + ', ' + (i + 1000000) + ')');
-      await t.eval('window.__big = null; 0');
+      for (let i = 0; i < len; i += 1000000) b64 += await pt.eval('window.__big.slice(' + i + ', ' + (i + 1000000) + ')');
+      await pt.eval('window.__big = null; 0');
       const buf = Buffer.from(b64.slice(b64.indexOf(',') + 1), 'base64');
       if (buf.length >= want) {
         const file = path.join(DATA, 'phone-' + n + '.jpg');
@@ -561,6 +736,75 @@ srv.serve_forever()
     await t.waitFor(SIGNED_IN(uid), 20000, uid + ' signed in');
     await t.waitFor(SYNCED, 180000, uid + '\'s copy filled');
   }
+  /* THE OLD APP, SIGNED IN THROUGH ITS OWN SCREENS AS A PERSON DOES IT: look, and press again (round 6b, the audit's
+   * list of 29 Nov, point 3). The old app takes its page over with its own worker once and reloads, and it draws its
+   * name list from the roster when that arrives; a press made just before either is lost, and a check that pressed
+   * once and waited then failed one run in fourteen ("waited 15000 ms for the office on the old app's name list").
+   * So: wait for the reload as before, then each step looks at what the screen shows -- signed in, the PIN pad, the
+   * name, the role -- and presses what is there, up to three tries, each one written down. Every key is a press on
+   * the old app's own pad; the PIN is read from the run's file as it is pressed and never printed. `opts.upTo: 'name'`
+   * stops once the person is on the name list (a check of the list itself); `opts.pin` is where the PIN comes from
+   * when it is not the run's file's (a PIN a check set), a function read as it is pressed, never printed either. */
+  const OLD_READY = '(!!document.querySelector("[data-role]") || (typeof S !== "undefined" && S && S.user))';
+  async function oldSignIn(t, role, uid, opts) {
+    if (!opts || opts.goto !== false) await t.goto('/index.html');
+    await t.waitFor(OLD_READY, 60000, 'the old app');
+    await t.eval('Promise.race([navigator.serviceWorker ? navigator.serviceWorker.ready.then(function(){ return true; }) : Promise.resolve(true), new Promise(function(r){ setTimeout(function(){ r(false); }, 8000); })])').catch(() => {});
+    await sleep(2500);
+    await t.waitFor('document.readyState === "complete" && ' + OLD_READY, 60000, 'the old app, settled');
+    const inNow = 'typeof S !== "undefined" && S && S.user && S.user.id === ' + JSON.stringify(uid);
+    const roleSel = '[data-role="' + role + '"]', nameSel = '[data-login="' + uid + '"]';
+    const look = '(function(){ if (' + inNow + ') return "in"; if (document.querySelector(\'[data-k="1"]\')) return "pad";'
+      + ' if (document.querySelector(' + JSON.stringify(nameSel) + ')) return "name"; if (document.querySelector(' + JSON.stringify(roleSel) + ')) return "role"; return ""; })()';
+    const until = async (want, ms) => {
+      const end = Date.now() + ms;
+      let st = '';
+      for (;;) {
+        st = await t.eval(look).catch(() => '');
+        if (want.indexOf(st) >= 0 || Date.now() > end) return st;
+        await sleep(200);
+      }
+    };
+    const t0 = Date.now(), upTo = opts && opts.upTo, pin = (opts && opts.pin) || (() => pinOf(uid));
+    let st = '';
+    const loadNow = () => t.eval('window.__dw ? window.__dw.load : null').catch(() => null);
+    const why = async (load0) => { const l = await loadNow(); return l && load0 && l !== load0 ? ' (the old app\'s page had loaded again since)' : ' (the same page)'; };
+    for (let i = 1; i <= 3; i++) {
+      const load0 = await loadNow();
+      st = await until(['in', 'pad', 'name', 'role'], 20000);
+      if (upTo === 'name') {
+        if (st === 'role') { await t.press(roleSel, 'the old app\'s ' + role + ' row'); st = await until(['name'], 15000); }
+        if (st === 'name') return i;
+        RETRIES.push('[' + t.tag + '] the old app\'s name list, try ' + i + ': the screen showed "' + (st || 'neither the role nor the name') + '"' + await why(load0));
+        continue;
+      }
+      if (st === 'in') return i;
+      if (st === 'role') { await t.press(roleSel, 'the old app\'s ' + role + ' row'); st = await until(['in', 'pad', 'name'], 15000); }
+      if (st === 'name') { await t.press(nameSel, uid + ' on the old app\'s name list'); st = await until(['in', 'pad'], 8000); }
+      if (st === 'pad') {
+        /* The pad can go while it is typed in (round 6b, point 8's shape): on a busy Mac the old app drew its sign-in
+         * screen again from the start, the role list, as its own data arrived (fit8 stress, 29 Nov: "Who are you?" on
+         * screen when a key was looked for). The digits go with that pad, so this try ends and the next one looks
+         * again, as a person starts again. */
+        let gone = null;
+        for (const ch of String(pin())) {
+          try { await t.press('[data-k="' + ch + '"]', 'a key of the old app\'s PIN pad'); } catch (e) { gone = String(e && e.message || e).split('\n')[0]; break; }
+          await sleep(90);
+        }
+        if (gone) {
+          st = await t.eval(look).catch(() => '');
+          RETRIES.push('[' + t.tag + '] the old app\'s sign-in, try ' + i + ': its PIN pad went while it was typed in, the screen then showing "' + (st || 'none of the role, the name or the pad') + '"' + await why(load0));
+          if (st === 'in') return i;
+          continue;
+        }
+        st = await until(['in'], 40000);
+      }
+      if (st === 'in') return i;
+      RETRIES.push('[' + t.tag + '] the old app\'s sign-in, try ' + i + ': the screen showed "' + (st || 'none of the role, the name or the pad') + '"' + await why(load0));
+    }
+    fail('[' + t.tag + '] three tries did not ' + (upTo === 'name' ? 'show ' + uid + ' on the old app\'s name list' : 'sign ' + uid + ' in to the old app') + '; the last showed "' + (st || 'none of the role, the name or the pad') + '"' + await t.state(t0, null));
+  }
+
   /* A screen through the nav, or through More when it is there. THE ONE go() of every real-browser check (the audit's
    * item 5: test_v2_daily_work_browser.js had an older one of its own that did not wait for the nav). A press that
    * moved nothing -- the screen was redrawn under the pointer between aiming and pressing -- is made again, at most
@@ -600,14 +844,21 @@ srv.serve_forever()
   async function sees(t, s, ms, what) { await t.waitFor('(document.getElementById("app") || document.body).innerText.indexOf(' + JSON.stringify(s) + ') >= 0', ms || 10000, what || JSON.stringify(s) + ' on the screen'); }
   const SHEET = 'document.querySelector("dialog.ov-sheet[open]")';
   const inSheet = (sel) => 'document.querySelector("dialog.ov-sheet[open] ' + sel.replace(/"/g, '\\"') + '")';
+  /* A note that never came says what the page showed and did while it was waited for (round 7's branch, 29 Nov): the
+   * page's report, as a wait's is (t.state: the open sheet's words, Sync, the page's long tasks, its redraws, and
+   * whether it is the same load of the page). Once in round 7's suite (2e6273c, 17:43) the close of
+   * test_v2_phone_photos_browser.js's check 2 was never said within 8 s and the notes were [], and nothing said why:
+   * a press that missed, a page that was busy, a page loaded again, or a close that did not happen. Its limit is as
+   * it was. */
   async function noteSaid(t, re, before, what) {
-    const end = Date.now() + 8000;
+    const t0 = Date.now(), end = t0 + 8000;
+    const load0 = await t.eval('window.__dw ? window.__dw.load : null').catch(() => null);
     let all;
     for (;;) {
       all = (await t.notes()).slice(before);
       const hits = all.filter((x) => re.test(x));
       if (hits.length) { await sleep(600); const again = (await t.notes()).slice(before).filter((x) => re.test(x)); assert(again.length === 1, '[' + t.tag + '] ' + what + ' was said ' + again.length + ' times: ' + JSON.stringify(again)); return; }
-      if (Date.now() > end) fail('[' + t.tag + '] ' + what + ' was never said; the notes were ' + JSON.stringify(all));
+      if (Date.now() > end) fail('[' + t.tag + '] ' + what + ' was never said; the notes were ' + JSON.stringify(all) + await t.state(t0, load0));
       await sleep(150);
     }
   }
@@ -634,7 +885,14 @@ srv.serve_forever()
       if (ONLY && c.name.indexOf(ONLY) >= 0) done = true;
       if (broken && !KEEPGOING && !opts.independent) { console.log(' SKIP ' + c.name + '  (an earlier check it builds on failed)'); failed++; continue; }
       const t0 = Date.now();
-      if (broken) { for (const t of tabs) { for (let i = 0; i < 2; i++) await t.esc().catch(() => {}); } }
+      /* After a failure, what the failed check left open is closed before the next check: Escape, at most twice, on a
+       * tab while a modal dialog (a sheet, a confirmation) is open there -- and on no other tab. Round 6b (the audit's
+       * list of 29 Nov, FAIL 5): the two Escapes went to every tab, and on a tab whose search box had the cursor and no
+       * dialog was open, Escape is Chrome's own "empty this search box". So after check 1 of
+       * test_v2_round6b_return_browser.js failed, check 5 found Reviews' search emptied under it -- the whole list back
+       * -- and waited for the one review "brake" finds. The old app's sheets are not dialogs and never closed on Escape,
+       * so nothing that this closed before is left open now. */
+      if (broken) await recoverTabs(tabs);
       try {
         await c.fn();
         ran++;
@@ -662,6 +920,13 @@ srv.serve_forever()
   }
 
   return { ROOT, DATA, sleep, fail, assert, unmeasurable, pinOf, idOf, sql, srvRec, srvRows, srvWait, device, sameDevice, typeTogether,
+           oldSignIn, OLD_READY,
            pic, bigPhoto, jpegSize, signIn, go, onScreen, sees, SHEET, inSheet, noteSaid, noAsk, SIGNED_IN, SYNCED, RETRIES, WAITS, tabs, check, run,
-           port: () => PORT };
+           port: () => PORT,
+           // The server alone, for test_v2_kit_server.js (round 6b, point 6): started, stopped, and its process.
+           startServer, stopServer, serverPid: () => (SERVER ? SERVER.proc.pid : null),
+           chromePid: async () => (await browser()).proc.pid, closeBrowser };
 };
+module.exports.recoverTabs = recoverTabs;
+module.exports.RECORDER = RECORDER;
+module.exports.stateExpr = stateExpr;

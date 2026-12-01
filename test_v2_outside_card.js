@@ -299,7 +299,8 @@ test('the typed close reason appears verbatim in the card\'s own state AND in th
   // The sign-off path: a second person is looking at a closed card and is offered the sign-off.
   assert(/data-act="jobVerify"/.test(h), 'this is not the sign-off read');
   // Place 1, the card's own state: block 4's row.
-  assert(new RegExp('Closed with no bill</span><span class="sub">' + escaped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '</span>').test(h),
+  // Round 7: the row is the one markup, so the title and its second line are divs (changed on purpose).
+  assert(new RegExp('Closed with no bill</div><div class="sub">' + escaped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '</div>').test(h),
     'block 4 does not carry the typed reason as its sub');
   // Place 2, the line under the card\'s name, which is where the person signing off is already looking.
   assert(new RegExp('jc-id[^]*?</p><p class="jc-note jc-nobill">' + escaped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '</p>').test(h),
@@ -444,7 +445,7 @@ test('a mechanic\'s model().tabs is [open, done] and no away tab exists in the D
  * ================================================================================================= */
 
 function actOf(html) {
-  const i = html.indexOf('<span class="act');
+  const i = html.indexOf('<div class="act');           // round 7: the action column is div.act (changed on purpose)
   assert(i > -1, 'the row has no .act');
   return html.slice(i, html.indexOf('</button>', i));
 }

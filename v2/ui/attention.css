@@ -149,8 +149,39 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--s3);
-  margin-top: var(--s6);
-  margin-bottom: var(--s7);
+  margin-top: var(--s3);
+  margin-bottom: var(--s4);
+}
+
+/* Round 7: the question box is above the list (attention.js render), so at a desk it is one line -- the box at most
+ * --field-max wide and its button beside it -- and the list starts under it, not under a card. */
+@media (min-width: 1024px) {
+  [data-v2][data-density="desk"] .att-ask {
+    grid-template-columns: minmax(0, var(--field-max)) auto;
+    justify-content: start;
+    align-items: center;
+    column-gap: var(--s3);
+    row-gap: var(--s2);
+  }
+
+  [data-v2][data-density="desk"] .att-ask > .att-ask-h,
+  [data-v2][data-density="desk"] .att-ask > .att-ask-n {
+    grid-column: 1 / -1;
+  }
+
+  [data-v2][data-density="desk"] .att-ask > .att-ask-l {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  [data-v2][data-density="desk"] .att-ask > .btn {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  [data-v2][data-density="desk"] .att-ask > .att-ask-n {
+    grid-row: 3;
+  }
 }
 
 [data-v2] .att-ask-h {

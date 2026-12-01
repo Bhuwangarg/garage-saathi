@@ -291,3 +291,24 @@
     max-width: var(--read-w);
   }
 }
+
+/* Round 9, item 10: Go and Hold side by side under a waiting check, its refusal in words, and the reason's refusal
+ * line under the box (absent until there is one). */
+[data-v2] .gt-decide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s2) 0;
+}
+[data-v2] .gt-refused {
+  margin: var(--s2) 0;
+  color: var(--bad);
+  font-size: var(--t6);
+}
+[data-v2] .gt-err {
+  display: block;
+  color: var(--bad);
+  font-size: var(--t6);
+}
+[data-v2] .gt-err[hidden] { display: none; }
+[data-v2] .gt-wide { width: 100%; }

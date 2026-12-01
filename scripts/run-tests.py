@@ -27,11 +27,14 @@ Exit 0 = everything passed. Exit 1 = something failed, named below.
 import concurrent.futures
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import time
 
-TIMEOUT = 300
+# A suite's time limit. GS_TEST_TIMEOUT shortens it, for one thing only: cutting a run off on purpose, to show that
+# what it started does not live on (round 6b, the audit's list of 29 Nov, point 6). The hook never sets it.
+TIMEOUT = int(os.environ.get("GS_TEST_TIMEOUT") or 300)
 SLOW_S = 20            # anything over this is reported, so slowness stays visible
 
 # Suites too slow to sit in a pre-push hook, with the measured time and the
@@ -160,6 +163,34 @@ TIMED = {"test_outside_cost.py"}
 HERE = pathlib.Path(__file__).resolve().parent.parent
 
 
+def kill_tree(pid):
+    """A suite at its time limit, and everything it started. Killing the suite alone (subprocess.run's own timeout)
+    left its test server and its Chrome running with no parent, the server holding the suite's fixed port, and every
+    later run of that suite then failed with "Address already in use" -- the owner's push included (round 6b, the
+    audit's list of 29 Nov, point 6). The tree is read before anything in it is killed, so nothing is reparented away
+    from it first; the server also stops itself when its parent goes (v2_browser_kit.js)."""
+    try:
+        rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout.split("\n")
+    except OSError:
+        rows = []
+    kids = {}
+    for r in rows:
+        bits = r.split()
+        if len(bits) == 2 and bits[0].isdigit() and bits[1].isdigit():
+            kids.setdefault(int(bits[1]), []).append(int(bits[0]))
+    todo, tree = [pid], []
+    while todo:
+        q = todo.pop()
+        if q not in tree:
+            tree.append(q)
+            todo.extend(kids.get(q, []))
+    for q in reversed(tree):
+        try:
+            os.kill(q, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 def runners():
     for f in sorted(HERE.glob("test_*.py")):
         yield f, [sys.executable, f.name]
@@ -199,12 +230,15 @@ def main(argv):
     def run_one(job):
         f, cmd = job
         t = time.time()
+        p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=port_env(f.name))
         try:
-            p = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True,
-                               timeout=TIMEOUT, env=port_env(f.name))
+            out, err = p.communicate(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
+            kill_tree(p.pid)
+            p.communicate()
             return f.name, None, "", time.time() - t
-        return f.name, p.returncode, p.stdout + p.stderr, time.time() - t
+        return f.name, p.returncode, out + err, time.time() - t
 
     # Parallel for everything that cannot collide. Only the timing suites are
     # serial now: the port binders each got a port of their own above, which is

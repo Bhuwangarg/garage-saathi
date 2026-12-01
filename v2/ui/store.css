@@ -127,6 +127,9 @@
   gap: var(--s2);
   color: var(--ink);
 }
+/* `display: flex` below beats the browser's [hidden] (round 7 returned): a bill's "entered already" line is drawn hidden
+ * when the bill is not a duplicate, and was shown anyway, an empty band with its padding, in every bill typed by hand. */
+[data-v2] .st-warn[hidden] { display: none; }
 [data-v2] .st-note svg,
 [data-v2] .st-warn svg {
   flex: 0 0 auto;
@@ -187,10 +190,65 @@
   font-weight: 600;
 }
 
+/* Round 7 (the order's item 4; phone/findings.md #38 and #46): the windowed catalogue keeps its one row height. At
+ * desk that is one line, and the part's name has the room for it. At yard the row is two lines, and BOTH are the
+ * name's (store.js catRowHtml draws no second line there): a part's name cut to one line at 360 px read the same as
+ * the next one's, "Brake Pad Set (front LH) -". Its number and its reorder level are in the part's own sheet. */
+[data-v2][data-density="desk"] .st-win .v2row .t,
+[data-v2] [data-density="desk"] .st-win .v2row .t {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Two lines of name in a 56 px row, with room: at the small size (--t6, 15 px), two Hindi lines are 51 px; at the
+ * body size they were 54.4, 0.8 px from each edge (the round's sweep, "lines"). */
+[data-v2]:not([data-density="desk"]) .st-row .t {
+  font-size: var(--t6);
+}
+
+/* ...and the name has those two lines at the width the row leaves it (round 7's branch, the audit's look at 5b65063,
+ * SEEN-ON-THE-RETURN.md D). The quantity and its badge stood side by side, and beside "Not counted yet" a part's name
+ * had two lines of the five it needed (42 px high of 105), "Coolant (LH) —…": the bus model, which is what tells two
+ * parts apart, was what was lost (32 rows over the owner's stops at 360). On a phone the badge stands under the
+ * quantity, so the two take the width of the wider one, not of both. The badge loses its padding above and below there,
+ * as in a desk row: the quantity and the badge in Hindi stay inside the row's 56 px.
+ * That alone left the audit's own part 101 px, and its two lines read "Coolant (LH) / — Volvo 96…": the dash went to
+ * the second line and the model lost its last figures (the sweep's fleet holds the part; the sweep's picture). The
+ * badge is what gives first in a catalogue row (screens-assets.md §2.5: "The lead mark and the name never go"), and it
+ * keeps its edge, its mark and its word (v2-foundation-ui.md rule 9, never colour alone): its sides are 4 px, not 8,
+ * and the gap before it 8 px, not 12, which gives the name 12 px more: "Coolant (LH) — / Volvo 9600…". */
+[data-v2]:not([data-density="desk"]) .st-row > .act {
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 0;
+  margin-inline-start: var(--s2);
+}
+[data-v2]:not([data-density="desk"]) .st-row > .act > .badge {
+  padding: 0 var(--s1);
+}
+
 /* ---- the filter control ------------------------------------------------ */
 [data-v2] .st-filter {
   margin: var(--s2) var(--pad);
   min-height: var(--tap);
+}
+
+/* Round 7 returned (the audit's fault 4): Filter sits beside the search box, in the head, so that between a search and
+ * what it found there is only the tab strip (the no-level notice and the hint are not drawn while a search is typed). */
+[data-v2] .st-findrow {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+[data-v2] .st-findrow > .st-find {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+[data-v2] .st-findrow > .st-filter {
+  flex: none;
+  margin: 0;
 }
 
 /* ---- the counts view --------------------------------------------------- */

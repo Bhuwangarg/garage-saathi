@@ -42,6 +42,8 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { spawn } = require('child_process');
+// Round 6b, the audit's list of 29 Nov, point 6: what this check starts does not outlive it (v2_proc_guard.js).
+const GUARD = require('./v2_proc_guard.js');
 
 /* THE FILE THE APP SERVES, which until now was not the file this suite read.
  *
@@ -228,8 +230,9 @@ async function launchChrome() {
   if (!exe) throw new Error('no Chrome found (set CHROME_BIN, or OVERLAY_NO_BROWSER=1 to skip the browser tests and say so)');
   if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-chrome-'));
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+  const proc = spawn(exe, ['--headless=new', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
     '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  GUARD.watchAfterMe(proc.pid, '--user-data-dir=' + dir);   // its Chrome has no debugging pipe
   const url = await new Promise((resolve, reject) => {
     let buf = '';
     const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
@@ -833,6 +836,37 @@ async function checkConfirmRoute(env, route) {
 for (const route of CONFIRM_ROUTES) {
   test('confirmDialog resolves exactly ' + route.want + ' (a boolean, not undefined or a string) after ' + route.name + ', removes itself, and returns focus to the opener', async () => {
     none(await checkConfirmRoute(needEnv(REAL), route));
+  }, { browser: true });
+}
+
+/* ROUND 9, ITEM 8: opts.focusOnNo. A question that ends as a no by its own Cancel or by Escape gives the cursor to the
+ * element named, as it closes, in place of the element that opened it; a yes gives the cursor back to the opener, as
+ * before. "Change it" on a far odometer reading puts the cursor back in the reading this way: focused by its caller
+ * once the answer was in, the reading lost the cursor again when the question finished closing (round 9's real-browser
+ * check 5). Broken by a copy whose No does not move the opener (OVERLAY_JS): the two no routes red. */
+const FOCUS_ROUTES = [
+  { name: 'the Cancel button', want: 'field', act: (p) => p.clickEl('dialog.ov-confirm .ov-no') },
+  { name: 'Escape', want: 'field', act: (p) => p.key('Escape') },
+  { name: 'the Confirm button', want: 'opener', act: (p) => p.clickEl('dialog.ov-confirm .ov-yes') },
+];
+async function checkConfirmFocusOnNo(env, route) {
+  return withPage(env, { noNativeRestore: true }, async (p) => {
+    await p.eval(`document.getElementById('opener').focus(); window.__r = undefined;
+      V2.confirmDialog('Save it anyway?', { focusOnNo: document.getElementById('field') }).then(function (v) { window.__r = v; }); 1`);
+    await p.until("H.confirm() && getComputedStyle(H.confirm().querySelector('.ov-panel')).opacity === '1'", 2000);
+    await route.act(p);
+    await p.eval(`H.untilAbs(function () { return window.__r !== undefined; }, 3000)`);
+    await p.eval('H.settled()');
+    const r = await p.eval('({ gone: !H.confirm(), active: document.activeElement.id })');
+    const f = [];
+    if (!r.gone) f.push('the question is still on the page after ' + route.name);
+    if (r.active !== route.want) f.push('after ' + route.name + ' the cursor is on ' + (r.active || 'the page') + ', not on the ' + route.want);
+    return f;
+  });
+}
+for (const route of FOCUS_ROUTES) {
+  test('confirmDialog with focusOnNo: after ' + route.name + ', once the question has closed, the cursor is on the ' + route.want + ' (round 9, item 8)', async () => {
+    none(await checkConfirmFocusOnNo(needEnv(REAL), route));
   }, { browser: true });
 }
 
@@ -1861,7 +1895,7 @@ async function checkLayout(env, o) {
   const label = (o.live ? 'with the live styles.css, ' : '') + o.width + 'x' + o.height + ': ';
   return withPage(env, { live: o.live, width: o.width, height: o.height }, async (p) => {
     const r = await p.eval(`(async function(){
-      var vw = innerWidth, vh = innerHeight, out = { vw: vw, vh: vh };
+      var vw = innerWidth, vh = innerHeight, out = { vw: vw, vh: vh, fine: matchMedia('(pointer: fine)').matches };
       V2.openSheet('Tall', '<div style="height:3000px">tall</div>'); await H.settled();
       var panel = H.sheet().querySelector('.ov-panel'), body = H.sheet().querySelector('.ov-body'), pr = panel.getBoundingClientRect(), cr = H.sheet().querySelector('.ov-close').getBoundingClientRect(), bcs = getComputedStyle(body);
       out.sheet = { l: pr.left, r: pr.right, t: pr.top, b: pr.bottom, h: pr.height, w: pr.width, scrolls: body.scrollHeight > body.clientHeight + 10, overflowY: bcs.overflowY, closeTop: cr.top, closeBottom: cr.bottom, closeRight: cr.right,
@@ -1876,7 +1910,14 @@ async function checkLayout(env, o) {
       return out;
     })()`);
     const f = [], s = r.sheet, c = r.confirm, t = r.toast;
-    if (Math.abs(s.b - r.vh) > 1.5) f.push(label + 'the sheet bottom is at ' + s.b + ', not at the viewport bottom ' + r.vh
+    /* Changed on purpose in round 7 (round7-desk-layout-ui.md section 3; v2-foundation-ui.md 3.2): at a desk -- 1024 px
+     * and wider with a mouse, boot.js's own definition -- a sheet is a dialog in the middle of the window, with the same
+     * room above and below it; it was a panel glued to the bottom edge of the monitor. On a phone it is still the
+     * bottom panel, and that is still checked here at 360. */
+    if (r.vw >= 1024 && r.fine) {
+      if (Math.abs((s.t + s.b) / 2 - r.vh / 2) > 1.5 || s.t < 16) f.push(label + 'the sheet is not a dialog in the middle of the window (top ' + s.t + ', bottom ' + s.b
+        + ' of ' + r.vh + '; panel transform ' + s.tf + ', ' + s.anims + ' animation(s) still on it)');
+    } else if (Math.abs(s.b - r.vh) > 1.5) f.push(label + 'the sheet bottom is at ' + s.b + ', not at the viewport bottom ' + r.vh
       + ' (panel transform ' + s.tf + ', ' + s.anims + ' animation(s) still on it, dialog ' + s.dlg + 'px tall, window ' + s.iw + 'x' + s.ih + ')');
     if (s.h > r.vh * 0.9 + 1.5) f.push(label + 'the sheet is ' + s.h + 'px tall, over 90% of the ' + r.vh + 'px viewport');
     if (s.w > 640 + 1) f.push(label + 'the sheet is ' + s.w + 'px wide, over 40rem');
@@ -1893,7 +1934,7 @@ async function checkLayout(env, o) {
 }
 const LAYOUTS = [{ width: 1024, height: 768 }, { width: 360, height: 640 }];
 for (const live of [false, true]) for (const l of LAYOUTS) {
-  test('at ' + l.width + 'x' + l.height + (live ? ' with the live styles.css loaded as well' : '') + ', a tall sheet sits on the bottom edge no taller than 90% and scrolls inside, a confirmation is centred, and a long toast stays inside the viewport', async () => {
+  test('at ' + l.width + 'x' + l.height + (live ? ' with the live styles.css loaded as well' : '') + ', a tall sheet sits on the bottom edge on a phone and in the middle at a desk, no taller than 90%, and scrolls inside, a confirmation is centred, and a long toast stays inside the viewport', async () => {
     none(await checkLayout(needEnv(REAL), Object.assign({ live }, l)));
   }, { browser: true });
 }
@@ -1992,13 +2033,17 @@ test('the repeated-close checker goes red for onClose twice, a closeSheet() that
   ]);
 }, { browser: true, solo: true });
 
+/* CHANGED ON PURPOSE, round 9 (30 Nov 2026, item 8): a question's no -- its Cancel and Escape -- is one function now,
+ * asNo, which also gives the cursor to opts.focusOnNo; so the two breaks below that took the old one-line handlers
+ * apart take asNo's lines apart instead. What each breaks is unchanged: Escape and the backdrop read as yes; Cancel
+ * does nothing. */
 const CONFIRM_MUTANTS = [
-  ['Escape and the backdrop read as yes', mJs('rec.onCancel = function () { decide(false); dismiss(rec); };\n      rec.after', 'rec.onCancel = function () { decide(true); dismiss(rec); };\n      rec.after'), ['Escape', 'a click on the backdrop']],
+  ['Escape and the backdrop read as yes', mJs('      rec.onCancel = asNo;\n      rec.after', '      rec.onCancel = function () { decide(true); dismiss(rec); };\n      rec.after'), ['Escape', 'a click on the backdrop']],
   ['focus starts on Confirm', mJs("dlg.querySelector('.ov-no').focus();", "dlg.querySelector('.ov-yes').focus();"), ['Enter pressed the moment it opens (the reflex)']],
   ['a close() with no answer hangs the caller', mJs('rec.after = function () { decide(false); };', 'rec.after = function () {};'), ['a script calling close()', 'a script calling close("confirm")']],
   ['a close() resolves undefined', { js: mutate(mutate(REAL.js, 'rec.after = function () { decide(false); };', 'rec.after = function () { decide(); };'), 'resolve(answer === true);', 'resolve(answer);'), css: REAL.css }, ['a script calling close()']],
   ['close("confirm") reads the returnValue as yes', mJs('rec.after = function () { decide(false); };', 'rec.after = function () { decide(dlg.returnValue === "confirm"); };'), ['a script calling close("confirm")']],
-  ['Cancel does nothing', mJs("dlg.querySelector('.ov-no').addEventListener('click', function () { decide(false); dismiss(rec); });", ''), ['the Cancel button']],
+  ['Cancel does nothing', mJs("dlg.querySelector('.ov-no').addEventListener('click', asNo);", ''), ['the Cancel button']],
   ['Confirm resolves false', mJs("dlg.querySelector('.ov-yes').addEventListener('click', function () { decide(true); dismiss(rec); });", "dlg.querySelector('.ov-yes').addEventListener('click', function () { decide(false); dismiss(rec); });"), ['the Confirm button']],
   ['the dialog is not modal', SHEET_SHOW[1], ['the Confirm button', 'Escape']],
   ['focus is not restored', NO_RESTORE[1], ['the Confirm button', 'Escape', 'the Cancel button']],
@@ -2035,9 +2080,11 @@ test('the confirmation-markup checker goes red for text inserted as markup, a mi
   ]);
 }, { browser: true });
 
+/* CHANGED ON PURPOSE, round 9 (30 Nov 2026, item 8): Escape on a question is asNo now (it also gives the cursor to
+ * opts.focusOnNo), so this break makes asNo close the sheet beneath as well; what it breaks is unchanged. */
 test('the confirmation-over-sheet checker goes red when Escape also closes the sheet beneath, and when focus does not go back into the sheet', async () => {
   await redAll(checkConfirmOverSheet, [
-    ['the confirmation also closes the sheet', mJs('rec.onCancel = function () { decide(false); dismiss(rec); };\n      rec.after', 'rec.onCancel = function () { decide(false); dismiss(rec); closeSheet(); };\n      rec.after')],
+    ['the confirmation also closes the sheet', mJs('      function asNo() { if (noTo) rec.opener = noTo; decide(false); dismiss(rec); }', '      function asNo() { if (noTo) rec.opener = noTo; decide(false); dismiss(rec); closeSheet(); }')],
     NO_RESTORE,
   ]);
 }, { browser: true });
@@ -2262,17 +2309,23 @@ test('the re-render checker goes red when the dialog is appended inside the app\
   ]);
 }, { browser: true });
 
-test('the layout checker goes red for a sheet with no height limit, one that does not scroll, one that is not on the bottom edge or is too wide, a confirmation that is not centred, a sheet or a confirmation that cannot shrink to a phone, and a toast whose text is not bounded', async () => {
+test('the layout checker goes red for a sheet with no height limit, one that does not scroll, one glued to the bottom edge at a desk or off it on a phone, one too wide, a confirmation that is not centred, a sheet or a confirmation that cannot shrink to a phone, and a toast whose text is not bounded', async () => {
   const L = { live: false, width: 1024, height: 768 };
   await redAll((env) => checkLayout(env, L), [
-    ['no max-height on the sheet', mCss('  max-width: 40rem;\n  max-height: 90%;', '  max-width: 40rem;')],
+    /* Changed on purpose in round 7: at a desk the sheet's height limit is the desk rule's (the window less room above
+     * and below), so that is the desk's break; the phone's 90% is tried at 360 below. */
+    ['no max-height on the desk sheet', { js: REAL.js, css: mutate(mutate(REAL.css, '    max-height: calc(100% - 2 * var(--s8));\n', ''), '  max-width: 40rem;\n  max-height: 90%;', '  max-width: 40rem;') }],
     ['the sheet body does not scroll', mCss('  overflow: auto;\n  overscroll-behavior: contain;\n}\n\n[data-v2] .ov-text', '  overscroll-behavior: contain;\n}\n\n[data-v2] .ov-text')],
-    ['the sheet is not on the bottom edge', mCss('[data-v2].ov-sheet[open] {\n  align-items: flex-end;', '[data-v2].ov-sheet[open] {\n  align-items: center;')],
+    /* Changed on purpose in round 7: at a desk the sheet is a dialog in the middle, so the desk's break is the sheet
+     * glued to the bottom edge again; a phone's break, a sheet lifted off the bottom edge, is tried at 360 below. */
+    ['the desk sheet is glued to the bottom edge again', mCss('  [data-v2].ov-sheet[open] {\n    align-items: center;\n  }', '  [data-v2].ov-sheet[open] {\n    align-items: flex-end;\n  }')],
     ['the sheet is wider than 40rem', mCss('max-width: 40rem;', 'max-width: 60rem;')],
     ['the dialog is not centred', mCss('  display: flex;\n  align-items: center;\n  justify-content: center;\n}', '  display: flex;\n  align-items: flex-start;\n  justify-content: flex-start;\n}')],
     ['the toast text is not bounded', mCss('  max-height: calc(var(--t5) * var(--lh) * 6);\n', '')],
   ]);
   const P = { live: false, width: 360, height: 640 };
+  await red((env) => checkLayout(env, P), 'no max-height on the sheet (a phone)', mCss('  max-width: 40rem;\n  max-height: 90%;', '  max-width: 40rem;'));
+  await red((env) => checkLayout(env, P), 'the sheet is not on the bottom edge (a phone)', mCss('[data-v2].ov-sheet[open] {\n  align-items: flex-end;', '[data-v2].ov-sheet[open] {\n  align-items: center;'));
   await red((env) => checkLayout(env, P), 'a sheet with a minimum width wider than a phone', mCss('  width: 100%;\n  max-width: 40rem;', '  width: 100%;\n  min-width: 30rem;\n  max-width: 40rem;'));
   await red((env) => checkLayout(env, P), 'a confirmation with a minimum width wider than a phone', mCss('width: min(28rem, calc(100% - var(--s8)));', 'width: min(28rem, calc(100% - var(--s8)));\n  min-width: 24rem;'));
 }, { browser: true });

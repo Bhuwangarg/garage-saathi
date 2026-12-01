@@ -303,6 +303,34 @@ const dr = Drift.forBus('b1', 30, rows(), NOW);
 check('parts that do not sum to the total: the total is NOT returned (null, why "mismatch")', dr.total === null && dr.why === 'mismatch');
 check('…the parts are still returned, so the screen can say what it does have', dr.parts.length === 6 && val(dr, 'fuel') === 25500);
 
+/* ---------------------------------------- Cost.forCard (round 8, item 11) -- */
+// One card's repair cost, on forBus's own rules: parts healed from the ledger, hours at the garage's rate, outside work.
+function ruleC81(C) {
+  const card = { id: 'jc1', labourHours: 3.5, externalCost: 2100, partsUsed: [{ partId: 'p1', qty: 2, cost: 900, reused: false }] };
+  const ledger = [{ id: 'l1', type: 'out', partId: 'p1', qty: 2, unitCost: 450, jobId: 'jc1' },
+                  { id: 'l2', type: 'out', partId: 'p2', qty: 1, unitCost: 300, jobId: 'jc1' },   // the ledger saw a part the card does not show
+                  { id: 'l3', type: 'out', partId: 'p1', qty: 5, unitCost: 450, jobId: 'other' }];
+  const a = C.forCard(card, { ledger: ledger, garage: { labourRate: 300 } });
+  const v = (res, id) => res.parts.filter((p) => p.id === id)[0].value;
+  if (!(a.complete === true && v(a, 'parts') === 1200 && v(a, 'labour') === 1050 && v(a, 'outside') === 2100 && a.total === 4350 && a.hours === 3.5)) throw new Error('forCard: ' + JSON.stringify(a));
+  if (!C.reconciles(a)) throw new Error('forCard\'s total does not reconcile with its parts');
+  const b = C.forCard(card, { ledger: ledger });                   // no rate set
+  if (!(b.complete === false && v(b, 'labour') === null && b.total === 3300 && b.left.some((x) => x.why === 'no-rate'))) throw new Error('no rate: ' + JSON.stringify(b));
+  const words = C.leftWords(b.left);
+  if (!(words.length === 1 && /Labour on 1 card not counted: no rate set/.test(words[0]))) throw new Error('no rate, in words: ' + JSON.stringify(words));
+  const c = C.forCard(card, { garage: { labourRate: 300 } });     // the ledger not read on this device
+  if (!(c.complete === false && v(c, 'parts') === null && c.left.some((x) => x.why === 'unread' && x.part === 'parts'))) throw new Error('ledger unread: ' + JSON.stringify(c));
+  const d = C.forCard(Object.assign({}, card, { labourHours: 0, externalCost: 0 }), { ledger: [], garage: { labourRate: 300 } });
+  if (!(d.complete === true && d.total === 900 && v(d, 'labour') === 0)) throw new Error('no hours yet is 0 labour, counted: ' + JSON.stringify(d));
+}
+let c81 = null; try { ruleC81(Cost); } catch (e) { c81 = e; }
+check('Cost.forCard (round 8, item 11): parts healed from the ledger, hours at the rate, outside work, and what it could not count said' + (c81 ? ' -- ' + c81.message : ''), !c81);
+const c81red = (from, to) => { let red = false; try { ruleC81(load('cost.js', (src) => { if (src.indexOf(from) < 0) throw new Error('mutant target gone: ' + from); return src.replace(from, to); }).api); } catch (e) { red = true; } return red; };
+check('…MUTANT: forCard leaves the ledger out (the card\'s lines only) turns it red',
+  c81red("    else partsOf(cards, rows, A.parts);\n    labourOf(cards, rows, A.labour);", "    else cards.forEach(function (j) { (j.partsUsed || []).forEach(function (l) { add(A.parts, l.cost); }); });\n    labourOf(cards, rows, A.labour);"));
+check('…MUTANT: forCard counts labour with no rate set as 0 turns it red',
+  c81red("    else { a.noRate = true; leave(a, 'no-rate', null, withHours); }", "    else a.sum = 0;"));
+
 /* ------------------------------------------------- source-level tripwires -- */
 // Comments are stripped first: this file's own prose says "no || 1", and a check
 // that trips on its own explanation teaches people to delete checks.

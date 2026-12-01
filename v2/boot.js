@@ -758,6 +758,55 @@
     if (insideSheet(t)) return;
     move.held = routeKey();
   }
+  /* A PAGE'S SEARCH GOES TO THE TOP ON A PHONE (round 7 returned, the audit's fault 4 -- Store's search -- and then every
+   * page's): the first letter typed into a search box of the page, not of a sheet, brings the box to the top of the
+   * screen, so that what it finds starts in the top half and stays above a phone's keyboard. The layout sweep, typing
+   * into each, found the first result below the middle of a 740 px phone on Jobs (425 px), People (454) and Fuel's
+   * pieces (406) and fills (370), as Store's was (649) before this. Only on the first letter, so the
+   * screen does not move while the person types on; after the screen's own handlers (a microtask), so a list drawn
+   * again under the box does not undo it. The header is not fixed (shell.css), so the box goes to the very top. */
+  function searchToTop(e) {
+    const t = e && e.target;
+    if (!t || String(t.tagName || '') !== 'INPUT' || String(t.type || '').toLowerCase() !== 'search') return;
+    if (insideSheet(t) || density() === 'desk') return;
+    // What the box held before this letter: kept on the box, or what it was drawn with when a screen drew it again.
+    const before = t.__gsSearchWas !== undefined ? t.__gsSearchWas : String(t.defaultValue || '');
+    const now = String(t.value == null ? '' : t.value);
+    t.__gsSearchWas = now;
+    if (before && !now) { releaseSearch(); return; }        // the box emptied: the page is its own height again
+    if (before || !now || typeof Promise !== 'function') return;
+    Promise.resolve().then(function () {
+      const box = (typeof t.closest === 'function' && t.closest('label')) || t;
+      if (box.isConnected === false) return;
+      holdForSearch(box);
+      if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'start' });
+    });
+  }
+  /* ...AND STAYS THERE HOWEVER FEW ROWS IT LEAVES (round 7's branch, the audit's look at 5b65063, SEEN-ON-THE-RETURN.md
+   * B). With few rows left the page was shorter than the screen, the browser scrolled it back, and the box was where it
+   * began: at 360 x 740 the first result was at 443 px on Jobs ("NL01 B 4822", 2 rows), 454 on People ("Shankar Lal
+   * Shar", 1), 368 on the Duty board and 335 on Buses; Store's, whose list is a box of a fixed height, at 157. So the
+   * screen is held at least as tall as the box's place in it and one screen more, before the box is brought up, and
+   * for as long as the search holds letters: when the box is emptied, or the person goes to another screen, it is its
+   * own height again. A min-height on the screen's own element (#screen, the body's one scrolling child's content),
+   * which a new screen's frame replaces. */
+  const searchHeld = { key: null };
+  function holdForSearch(box) {
+    const d = root.document;
+    const sc = d && typeof d.getElementById === 'function' ? d.getElementById('screen') : null;
+    if (!sc || !sc.style || typeof sc.getBoundingClientRect !== 'function' || typeof box.getBoundingClientRect !== 'function') return;
+    const tall = Math.ceil(box.getBoundingClientRect().top - sc.getBoundingClientRect().top + (Number(root.innerHeight) || 0));
+    if (!(tall > 0)) return;
+    sc.style.minHeight = tall + 'px';
+    searchHeld.key = routeKey();
+  }
+  function releaseSearch() {
+    if (searchHeld.key === null) return;
+    searchHeld.key = null;
+    const d = root.document;
+    const sc = d && typeof d.getElementById === 'function' ? d.getElementById('screen') : null;
+    if (sc && sc.style) sc.style.minHeight = '';
+  }
   function onScreenFileClick(e) {
     const t = e && e.target;
     if (!t || String(t.tagName || '') !== 'INPUT' || String(t.type || '').toLowerCase() !== 'file') return;
@@ -901,12 +950,16 @@
     const d0 = root.document;
     if (d0 && typeof d0.addEventListener === 'function') {
       d0.addEventListener('input', onScreenInput, true);
+      d0.addEventListener('input', searchToTop);
       d0.addEventListener('change', onScreenInput, true);
       d0.addEventListener('click', onScreenFileClick, true);
     }
     const r = router();
     if (r && typeof r.onChange === 'function') {
-      r.onChange(function () { if (move.held !== null && move.held !== routeKey()) move.held = null; });
+      r.onChange(function () {
+        if (move.held !== null && move.held !== routeKey()) move.held = null;
+        if (searchHeld.key !== null && searchHeld.key !== routeKey()) releaseSearch();     // another screen: its own height
+      });
     }
     // Who put this page together.
     const ctl = c.controller;
@@ -1189,6 +1242,10 @@
     // `start()` stays self-guarded; neither of these touches that guard.
     enter: enter,
     signOut: signOut,
+    /* A BACKGROUND redraw, for a part of the page that holds data of its own and is told when it changed: the server's
+     * trace of every review (v2/crewrv.js, round 6b returned). The frame's own redraw, never a route change: coalesced,
+     * and never under a field that has the cursor (audit A4). It takes nothing, so nobody can ask it for a move. */
+    redraw: function () { redraw(); },
     // Test seam only (round 2b), the shape of `Shell._reset`: the page's half of a move to a new build, without the
     // rest of the boot. Nothing in the app reads either.
     _watchBuild: watchBuild,

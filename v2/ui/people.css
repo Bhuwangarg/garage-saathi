@@ -64,13 +64,74 @@
   color: var(--ink-dim);
 }
 
+/* Round 8: a staff login's controls (Rename, New PIN, Delete) on their own line under its row, wrapping. */
+[data-v2] .pe-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--pad) var(--s3);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+[data-v2] .pe-acts .btn { min-height: var(--tap); max-width: 100%; }
+
 [data-v2] .pe-count,
 [data-v2] .pe-parts {
   padding-top: var(--s2);
 }
 
+/* A sentence in a row's action column ("You cannot delete your own login") wraps in at most half the row (round 7):
+ * the column is as wide as what it holds and does not wrap, so on a phone the sentence left the person's name 11 px
+ * of the row and cut it (the round's sweep, "name"). */
+[data-v2] .v2row > .act > .pe-hint {
+  max-width: 10rem;
+  white-space: normal;
+  text-align: right;
+}
+
 [data-v2] .pe-off {
   white-space: nowrap;
+}
+
+/* "361 Crew", then its age on the same line (round 7): the figure's note is a block everywhere else, and on this one
+ * line it would put the age under the count. */
+[data-v2] .pe-fresh .figure-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-inline-start: var(--s3);
+}
+
+/* Above the list: the count, Find a person, the views and Add a person, one block, at desk in one line where they
+ * fit (the box at most --field-max, the button as wide as its words). */
+[data-v2] .pe-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+}
+
+@media (min-width: 1024px) {
+  [data-v2][data-density="desk"] .pe-top {
+    grid-template-columns: minmax(0, var(--field-max)) minmax(0, 1fr) auto;
+    align-items: end;
+  }
+
+  [data-v2][data-density="desk"] .pe-top > .pe-fresh {
+    grid-column: 1 / -1;
+  }
+
+  /* Round 7 returned (the audit's smaller ones): the four views had the middle column beside the box and "Add a
+   * person", and at 1024 they wrapped to three lines there. They take a line of their own, under the box and the
+   * button, the width of the list. */
+  [data-v2][data-density="desk"] .pe-top > .tabs {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  [data-v2][data-density="desk"] .pe-top > .pe-wide {
+    margin-top: 0;
+    grid-column: 3;          /* its own column, the last, now that the views are not in the middle one */
+  }
 }
 
 /* The label above the conversation log, above the coaching note and above the
@@ -82,6 +143,19 @@
   font-size: var(--t5);
   color: var(--ink);
 }
+
+/* A saved note in the conversation log, and a passenger's words under Their reviews, IN FULL (round 6b, item 4): a
+ * row's lines are cut to one line everywhere else (components.css), which cut a note about a talk to its first words.
+ * Here they wrap, keep the writer's line breaks, and break a long unbroken word rather than run off the card. */
+[data-v2] .v2row.pe-note .sub,
+[data-v2] .v2row.pe-rv .t {
+  display: block;            /* round 7: not the row's two-line clamp (components.css); these are read in full */
+  white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+[data-v2] .v2row.pe-rv .t { font-weight: 400; color: var(--ink); }
 
 /* The line that stands where the documents card would have been. Same size as
  * a `.drow` label, because it is a statement about this login and not an error.
@@ -117,9 +191,12 @@
  * reflowing the person beside it.
  */
 @media (min-width: 1024px) {
+  /* Round 7: the list column is two fifths of the page (it was a fixed 320 px, where a name, its role and its bus
+   * did not fit and the bus number was cut); the count, Find a person, the views and Add a person sit above both
+   * columns (.pe-top, people.js crewParts), so the list starts under them and the person beside it. */
   [data-v2][data-density="desk"] .pe-split {
     display: grid;
-    grid-template-columns: calc(var(--rail-w) * 2) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     gap: var(--s5);
     align-items: start;
     min-width: 0;
@@ -130,6 +207,23 @@
    * name. No `position` is used for this: the panel is a grid cell with a
    * height, which is what keeps this file's one promise about not pinning
    * anything to an edge. */
+  /* A person's row beside the person: the title (name, role, bus) may take a second line here (round 7, the order's
+   * item 4: a bus number cut to "XX00 RR 0..." at 349 of the 404 px it needs). The list is never windowed. */
+  [data-v2][data-density="desk"] .pe-master .v2row .t {
+    display: block;
+    white-space: normal;
+  }
+
+  /* ...and so may its second line (round 7's branch, the audit's look at 5b65063, SEEN-ON-THE-RETURN.md E): beside an
+   * open person a row read "licence expires in 10 days · Score 67 · 3 incidents · D…", 359 px of the 457 it needs, and
+   * "Documents missing" was what was cut. It wraps, as the person's incident lines beside it do. */
+  [data-v2][data-density="desk"] .pe-master .v2row .sub {
+    display: block;
+    white-space: normal;
+    overflow-wrap: break-word;
+    text-overflow: clip;
+  }
+
   [data-v2][data-density="desk"] .pe-master {
     max-height: calc(100vh - var(--nav-h) - var(--s8));
     overflow-y: auto;
@@ -144,16 +238,26 @@
    * having: the score and the documents sit beside the incidents and the log
    * instead of under them, and the reader of a 1024x768 screen sees the whole
    * person without scrolling. */
+  /* Round 7: two BALANCED columns the cards flow down, each kept whole, not a
+   * grid that paired them in rows (a coaching note beside the documents, 207 px
+   * of one column left blank: the round's sweep, "columns"). */
   [data-v2][data-density="desk"] .pe-slave .pe-detail {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
+    display: block;
+    columns: 2;
+    column-gap: var(--s3);
+  }
+
+  [data-v2][data-density="desk"] .pe-slave .pe-detail > * {
+    break-inside: avoid;
+    margin-top: 0;
+    margin-bottom: var(--s3);
   }
 
   /* …except the back control and the WHO card, which are the person's heading
    * and run the full width above both columns. */
   [data-v2][data-density="desk"] .pe-slave .pe-detail > .pe-back,
   [data-v2][data-density="desk"] .pe-slave .pe-detail > .card:first-of-type {
-    grid-column: 1 / -1;
+    column-span: all;
   }
 }
 
@@ -162,5 +266,19 @@
  * keeps it the width of its words rather than the width of the column. */
 [data-v2] .pe-back {
   justify-self: start;
+  gap: var(--s2);
+}
+
+/* Round 9, item 3: a field the sheet refuses says why under it, in words (the --bad border comes from
+ * aria-invalid); the line is absent until then. "Show full number" and "Change" sit together under a masked number. */
+[data-v2] .pe-err {
+  display: block;
+  color: var(--bad);
+  font-size: var(--t6);
+}
+[data-v2] .pe-err[hidden] { display: none; }
+[data-v2] .pe-docnum {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--s2);
 }

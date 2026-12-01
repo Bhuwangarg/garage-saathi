@@ -133,15 +133,23 @@
  * to by a stray element between them. */
 [data-v2][data-density="desk"] .mo-cols,
 [data-v2] [data-density="desk"] .mo-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: var(--s4);
-  align-items: start;
+  columns: 2;
+  column-gap: var(--s4);
+}
+
+/* Round 7: the cards flow down two BALANCED columns, each card kept whole, in the order they read on a phone. The
+ * grid of two fixed wrappers this replaces (1.6fr beside 1fr) left the left column blank for 1,500 px at 1366 while
+ * the right one held five cards and cut the suppliers' names to 170 of 397 px (desk/findings.md). */
+[data-v2][data-density="desk"] .mo-cols > *,
+[data-v2] [data-density="desk"] .mo-cols > * {
+  break-inside: avoid;
+  margin-top: 0;
+  margin-bottom: var(--s4);
 }
 
 [data-v2][data-density="desk"] .mo-wide,
 [data-v2] [data-density="desk"] .mo-wide {
-  grid-column: 1 / -1;
+  column-span: all;
 }
 
 /* The ten-column per-bus table at desk. §1.3 names the two columns that must
@@ -243,6 +251,7 @@
   [data-v2] [data-density="desk"] .mo-cols,
   [data-v2] .mo-cols {
     display: block;
+    columns: auto;
   }
 
   [data-v2] .mo-tabs,
@@ -250,4 +259,10 @@
   [data-v2] .mo-all {
     display: none;
   }
+}
+
+/* Round 7 returned (the audit's smaller ones): on a phone the first card started on the tab strip's rule. Room under
+ * the strip, as every other screen has under its own. */
+[data-v2] .mo-tabs {
+  margin-bottom: var(--s3);
 }

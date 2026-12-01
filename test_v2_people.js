@@ -206,8 +206,10 @@ function el(tag) {
 
 /* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11): People reads where a person sits from the one seat rule
  * (`seats.js`), so the sandbox loads it as index.html does. */
+/* CHANGED ON PURPOSE, round 6b (item 4): People draws the reviews part of the score and "Their reviews" from the
+ * server's crew answer, held for the page by crewrv.js, which index.html loads before the screens. */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js',
-             'caps.js', 'router.js', 'cache.js', 'seats.js', 'screens/people.js'];
+             'caps.js', 'router.js', 'cache.js', 'seats.js', 'crewrv.js', 'screens/people.js'];
 
 /* load(o) -> {win, People, sheets, toasts, written, clicks, ...}
  *   o.role    the signed-in role
@@ -282,7 +284,10 @@ function load(o) {
        * answer — never a value. */
       registerRoster: function (crew) { posted.push({ what: 'registerRoster', crew: crew }); return Promise.resolve({ ok: true, created: 0, pins: {} }); },
       addStaff: function (u) { posted.push({ what: 'addStaff', name: u.name, role: u.role, hadPin: !!u.pin }); return Promise.resolve({ id: 'u-new' }); },
-      deleteStaff: function (id) { posted.push({ what: 'deleteStaff', id: id }); return Promise.resolve({ ok: true }); }
+      deleteStaff: function (id) { posted.push({ what: 'deleteStaff', id: id }); return Promise.resolve({ ok: true }); },
+      /* CHANGED ON PURPOSE, round 6b: the server's crew answer is asked through Sync. A case that hands no answer in
+       * (`mdl(l, { crewRv })`) gets one that never arrives: on its way, which is the honest state for it. */
+      crewReviews: o.crewReviews || function () { return new Promise(function () {}); }
     },
     DB: { put: function (store, rec) { written.push({ store: store, rec: rec }); return Promise.resolve(rec); } },
     V2: {
@@ -319,7 +324,9 @@ function mdl(l, over) {
   return {
     route: 'people', params: o.params || null, role: (S.user && S.user.role) || null,
     density: o.density || 'yard', user: S.user, cache: l.cache,
-    replica: rep, stale: rep.complete !== true, offline: !!o.offline
+    replica: rep, stale: rep.complete !== true, offline: !!o.offline,
+    // Round 6b: the server's crew answer, handed in ({ state, body, at }); absent, the page's own is read.
+    crewRv: o.crewRv
   };
 }
 
@@ -459,10 +466,15 @@ test('the screen registers itself with the router under its one id', () => {
  * would be on screen if one leaked. Checked against the WHOLE body — not
  * against the documents card — because the leak that happened was a different
  * screen reaching the same fields. */
+/* CHANGED ON PURPOSE, round 6b (item 4): the face photo is no longer a leak to look for. The owner, 17 Sep and 12 Oct:
+ * "use the photo as the profile picture everywhere", and the order: "The person's photo is shown wherever the old app
+ * shows a face ... A login that is not sent the photo today is not sent it now." The server sends `photo` to every
+ * login that is sent the crew (it is not in FIELD_REDACT), so it is drawn as the face, inside an <img>, never as a
+ * link; the Photograph DOCUMENT stays behind the documents rule. Checked by "the face is drawn where the old app draws
+ * one" below. */
 const DOC_LEAKS = [
   ['the licence number', /RJ14-20110012/],
   ['a document photo URL', new RegExp('a'.repeat(32))],
-  ['the face photo URL', new RegExp('b'.repeat(32))],
   ['the crew phone', /9800000012/],
   ['the second phone', /9800000013/],
   ['the emergency contact phone', /9700000044/],
@@ -689,7 +701,12 @@ test('RULE 4: the emergency and reference numbers, the face photo and the exit f
     const html = l.People.render(mdl(l, { params: { id: id } }));
     assert(!/9700000044/.test(html), 'the emergency phone reached a login without manageDrivers');
     assert(!/9700000055/.test(html), 'the reference phone did');
-    assert(!new RegExp('b'.repeat(32)).test(html), 'the face photo did');
+    /* CHANGED ON PURPOSE, round 6b (item 4): the face photo is the person's face now, drawn as one <img class="face">
+     * (with no referrer, never a link), and NOT as the documents' "Photograph" tile, which stays behind the rule. */
+    const faceUrls = html.match(new RegExp('b'.repeat(32), 'g')) || [];
+    const faceImgs = html.match(new RegExp('<img class="face" src="[^"]*' + 'b'.repeat(32) + '[^"]*"[^>]*referrerpolicy="no-referrer">', 'g')) || [];
+    assert.equal(faceUrls.length, faceImgs.length, 'the face photo appears outside its face picture');
+    assert(!/Photograph/.test(html), 'the face photo was drawn as a document tile');
     assert(!/took the bus home/.test(html), 'the exit note did');
     assert(!/Dismissed/.test(html), 'the exit reason did');
   }
@@ -728,9 +745,9 @@ test('the score is drawn with its four parts, and the parts carry their own figu
     assert(new RegExp(part).test(html), 'the ' + part + ' part is not on screen');
   }
   assert(/Worked out from 3 of 4 parts/.test(html), 'the score does not say how many parts it came from');
-  // The review part cannot be read on a device, and says so rather than
-  // counting as a zero.
-  assert(/Reviews are traced on the server/.test(html), 'the unreadable part has no reason beside it');
+  /* CHANGED ON PURPOSE, round 6b (item 4): the review part is the server's answer now. With none handed in it is on
+   * its way, and says so rather than counting as a zero ("Asking the server"). */
+  assert(/Reviews · Asking the server/.test(html), 'the part with no answer yet has no reason beside it');
 });
 
 test('a part that cannot be read is the dash WITH ITS REASON, and the score is still drawn', () => {
@@ -1013,7 +1030,12 @@ test('the joiner stops at the duplicate list before the save, and "add anyway" i
   assert(typeof dup === 'string');
 });
 
-test('the joiner saves on the FIRST press with the minimum that makes a real record', () => {
+/* CHANGED ON PURPOSE (round 9, item 3, round9-change-and-refuse-ui.md section 3): the joiner is the old app's form
+ * now, so its record is the old app's (commitNewCrew): the licence (also kept flat, as the old app's importer
+ * wrote it), birth, address, blood group, the emergency contact and the reference. The rule is unchanged: no field
+ * this store does not already have, because a field v2 invented would be erased by the next old-app write; these are
+ * the old app's own. The name says what it saves now. */
+test('the joiner saves on the FIRST press, in the old app\'s shape and with no field of its own', () => {
   const l = load({ role: 'owner', cache: fullCache(),
                    fields: { 'pe-name': 'नया आदमी', 'pe-phone': '9811111111', 'pe-crew-role': 'conductor' } });
   l.People.mount();
@@ -1028,7 +1050,9 @@ test('the joiner saves on the FIRST press with the minimum that makes a real rec
   // last-write-wins an invented field is erased by the next v1 write.
   const known = ['id', 'name', 'crewRole', 'phone', 'altPhone', 'busId', 'driverSlot', 'userId',
                  'status', 'joinedAt', 'tripsLogged', 'salaryMonthly', 'docs', 'photo', 'source',
-                 'createdAt', 'updatedAt'];
+                 'createdAt', 'updatedAt',
+                 // round 9: the old app's joining form (app.js saveCrew and commitNewCrew)
+                 'license', 'dob', 'address', 'bloodGroup', 'emgName', 'emgPhone', 'emgRelation', 'refName', 'refPhone'];
   assert.deepEqual(Object.keys(rec).filter((k) => known.indexOf(k) === -1), [],
                    'the joiner invented a field');
 });
@@ -1379,7 +1403,8 @@ test('MUTANT must fail: the emergency numbers, the face photo and the exit field
     const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
     const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
     assert(!/9700000044/.test(html), 'the emergency phone reached a login without manageDrivers');
-    assert(!new RegExp('b'.repeat(32)).test(html), 'the face photo did');
+    // CHANGED ON PURPOSE, round 6b: the face is drawn as the face; the documents' Photograph tile is what opens up.
+    assert(!/Photograph/.test(html), 'the face photo was drawn as a document tile');
   });
   assert(e, 'the rule-4 check did not notice the block opening up');
 });
@@ -1459,8 +1484,9 @@ test('MUTANT must fail: the score rebuilt on every render', () => {
 });
 
 test('MUTANT must fail: an age put on a figure inside a row', () => {
-  const src = mutate("      + '<span class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</span></a>';",
-    "      + '<span class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100', at: Date.now() }) + '</span></a>';");
+  // Round 7: the row is the one markup (div.act), so the anchor moved with it (changed on purpose).
+  const src = mutate("      + '<div class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</div></a>';",
+    "      + '<div class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100', at: Date.now() }) + '</div></a>';");
   const e = red(src, function () {
     const l = load({ role: 'owner', cache: fullCache(), src: src });
     const html = l.People.render(mdl(l, {}));
@@ -1664,12 +1690,82 @@ function r6rFound(src) {
   assert(line && /^1 found for Ms Exp\.$/.test(line[1]), 'the found line reads ' + (line && line[1]));
 }
 test('R6R "Find a person" says how many it found', () => r6rFound());
-test('R6R MUTANT must fail: the found count goes in as a value again', () => {
+/* CHANGED ON PURPOSE, round 9 (30 Nov 2026): say() now takes a count named in the values as the count (the fix for
+ * "Show  more", which read so on every list that gave its count in the values: evidence/round9/tools/countword9.js in
+ * the audit's folder). So a count in the values blanks only where that line is gone too, and this break takes both:
+ * the line out of say(), and the count back into the values. What the check holds is unchanged: "1 found for Ms Exp." */
+test('R6R MUTANT must fail: the found count goes in as a value again, and say() no longer takes it from there', () => {
   const from = "          : say('peFound', { q: raw }, group(hits.length))) + '</p>';";
+  const line = "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n";
   assert(PE_JS.indexOf(from) >= 0, 'the mutation target is not in people.js');
+  assert(PE_JS.split(line).length === 2, 'say()\'s line for a count in the values is not in people.js once');
   let red = false;
-  try { r6rFound(PE_JS.replace(from, "          : say('peFound', { n: group(hits.length), q: raw })) + '</p>';")); } catch (e) { red = true; }
+  try { r6rFound(PE_JS.replace(line, '').replace(from, "          : say('peFound', { n: group(hits.length), q: raw })) + '</p>';")); } catch (e) { red = true; }
   assert(red, 'the check stayed green with the count blanked');
+});
+
+/* ROUND 6B RETURNED, point 2 (evidence/round6b-check/RETURN-ORDER.md): the audit typed "Test Review" into "Find a
+ * person" while the server's answer was on its way, and when it arrived the box was empty and the list whole again.
+ * The answer now goes through the frame's own redraw, which waits for the box to let go -- and then draws the screen
+ * again. So the screen keeps what was typed for the arrival it was typed on, and a redraw draws the box with the words
+ * and the people they found. Another arrival, or another login, starts with an empty box. The kept words pressed out
+ * of the box (the `change` a press on a found row brings) draw nothing again, as round 6's one-press rule asks. */
+function r6brKept(src) {
+  const l = load({ role: 'owner', cache: r6Crew(), src: src });
+  let arrival = 'k-1';
+  l.win.GsHistory = { arrival: () => arrival };
+  l.People.render(mdl(l));
+  l.People.mount();
+  let draws = 0, last = '';
+  const host = { set innerHTML(v) { draws++; last = v; }, get innerHTML() { return last; } };
+  l.win.document.querySelector = (sel) => (sel === '.pe-list' ? host : null);
+  const box = { value: 'Ms Exp', closest: (sel) => (sel === '.pe-find' ? {} : null) };
+  l.inputs.forEach((fn) => fn({ target: box }));                  // typed
+  assert(/data-person="d-ms"/.test(last), 'the person typed was not found');
+  // The frame draws the screen again (the answer arrived, the box let go): the same arrival.
+  const again = l.People.render(mdl(l));
+  assert(/<input class="field num-in" type="search"[^>]* value="Ms Exp">/.test(again), 'the box was drawn without the words typed in it');
+  const list = (again.split('<div class="pe-list"')[1] || '');
+  assert(/^ data-pe-q="ms exp">/.test(list), 'the list does not say the words it was drawn for: ' + list.slice(0, 40));
+  assert(/data-person="d-ms"/.test(list) && !/data-person="d-arch"|data-person="d-self"/.test(list) && /1 found for Ms Exp\./.test(list),
+         'the list drawn again is not the people the words found: ' + list.slice(0, 300));
+  // That list -- a new element, as the redraw made it -- pressed out of the box with the same words: nothing drawn again
+  // under the press.
+  let drawn2 = 0, last2 = '';
+  const host2 = { set innerHTML(v) { drawn2++; last2 = v; }, get innerHTML() { return last2; },
+                  getAttribute: (k) => (k === 'data-pe-q' ? 'ms exp' : null) };
+  l.win.document.querySelector = (sel) => (sel === '.pe-list' ? host2 : null);
+  l.changes.forEach((fn) => fn({ target: box }));
+  assert.strictEqual(drawn2, 0, 'the kept words drew the found rows again under the press: ' + drawn2 + ' draws');
+  void draws;
+  // Another arrival: an empty box and the whole list.
+  arrival = 'k-2';
+  const other = l.People.render(mdl(l));
+  assert(!/ value="Ms Exp"/.test(other) && /<div class="pe-list" data-pe-q="">/.test(other), 'another arrival kept the words');
+  // Another login on the page, on the first arrival's place: an empty box.
+  arrival = 'k-1';
+  l.win.S.user = { id: 'u-other', role: 'owner', name: 'Another' };
+  const next = l.People.render(mdl(l));
+  assert(!/ value="Ms Exp"/.test(next) && /<div class="pe-list" data-pe-q="">/.test(next), 'another login was given the words the last one typed');
+}
+test('R6BR "Find a person" keeps its words and the people they found through a redraw of the same arrival; another arrival or login starts empty', () => {
+  r6brKept();
+});
+[
+  // Round 7: the crew pane is drawn in two parts, the head and the list, so the breaks aim at the same code in its new
+  // place (changed on purpose).
+  ['the box drawn empty again', "+ header(m, v) + findBox(typed) + tabBar(", "+ header(m, v) + findBox('') + tabBar("],
+  ['the whole list drawn under the words', "+ (raw ? foundHtml(m, v, raw) : crewList(m, v)) + '</div>',", "+ crewList(m, v) + '</div>',"],
+  ['the words kept for every arrival', "typedFor.user === String(u.id) && typedFor.at === openingNow()", "typedFor.user === String(u.id)"],
+  ['the words kept for another login', "typedFor && u && typedFor.user === String(u.id) && typedFor.at", "typedFor && u && typedFor.at"],
+  ['the list drawn with the words forgets what it was drawn for', "      if (host.__peQ === undefined && typeof host.getAttribute === 'function') host.__peQ = host.getAttribute('data-pe-q');\n", ''],
+].forEach(([what, from, to]) => {
+  test('R6BR MUTANT must fail: ' + what, () => {
+    assert.equal(PE_JS.split(from).length - 1, 1, 'the mutation target is not in people.js exactly once: ' + from);
+    let red = false;
+    try { r6brKept(PE_JS.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green: it cannot fail');
+  });
 });
 
 test('MUTANT must fail: archived crew are current crew again', () => {
@@ -1712,13 +1808,751 @@ test('MUTANT must fail: people.css pinning something to an edge', () => {
 });
 
 test('MUTANT must fail: people.css sizing the desk panel with a px literal', () => {
-  const css = PE_CSS.replace('grid-template-columns: calc(var(--rail-w) * 2) minmax(0, 1fr);',
+  // Round 7: the list column is two fifths of the page, no longer twice the rail (changed on purpose).
+  const css = PE_CSS.replace('grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);',
                              'grid-template-columns: 320px minmax(0, 1fr);');
   assert(css !== PE_CSS, 'the mutation did not take');
   assert(magicPx(css).length > 0, 'the magic-px check did not notice a 320px panel');
 });
 
+/* =====================================================================================================
+ * ROUND 6B: each person's reviews, from the server's answer; the face wherever the old app shows one; the log in full
+ * ===================================================================================================== */
+
+/* The server's answer for d-ravi (sync_server.crew_perf_answer's shape): 12 reviews in 90 days, 11 that count, average
+ * 2.0, score 25. CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): every login is sent
+ * the day, the office as the owner, so there is no `dates: false` answer and no `dates` field. */
+function rvAnswer(o) {
+  o = o || {};
+  const n = o.n == null ? 12 : o.n, reviews = [], ids = [];
+  for (let i = 0; i < n; i++) {
+    const id = 'rv-p-' + i;
+    ids.push(id);
+    reviews.push(Object.assign({ id: id, stars: i % 2 ? 1 : 3, comment: i === 0 ? LONG_WORDS : 'Test review number ' + i,
+      tags: [], source: 'Jaipur', dest: 'Indore', regNo: 'RJ09PA6126', busId: 'b1', confidence: 'high',
+      crew: [{ crewId: 'd-ravi', role: 'driver', vias: ['gate', 'duty'] }], date: '2026-11-' + String(20 - (i % 15)).padStart(2, '0') }));
+  }
+  const counted = o.counted == null ? 11 : o.counted;
+  return { state: 'ready', at: Date.now(), body: { asOf: Date.now(), days: 90, rule: { minReviews: 10, below: 60 },
+    fleet: { n7: 3, n30: 9, avg30: 2.4, low30: 5 }, reviews: reviews,
+    crew: { 'd-ravi': { n7: 3, n30: 9, n90: n, low30: 5, counted: counted, avg: 2, score: counted >= 10 ? 25 : null,
+                        needsTalk: counted >= 10, ids: ids } } } };
+}
+const LONG_WORDS = 'The driver was on the phone for the whole night and nobody could sleep because of the loud music '
+  + 'and the hard braking at every single town between Jaipur and Indore';
+
+function theirReviews(html) {
+  const at = html.indexOf('<h3>Their reviews</h3>');
+  if (at < 0) return null;
+  return html.slice(at, html.indexOf('</div><div class="card', at) > 0 ? html.indexOf('</div><div class="card', at) : undefined);
+}
+
+const R6B_P = [];
+function r6bP(name, fn) { R6B_P.push({ name: name, fn: fn }); test(name, () => fn(null)); }
+
+r6bP('R6B Their reviews: the server\'s reviews of this person, the words in full, the bus and how each was traced', (src) => {
+  const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer() }));
+  const card = theirReviews(html);
+  assert(card, 'no Their reviews card');
+  assert(!/Reviews are traced on the server/.test(html), 'the fixed line is still there');
+  assert(/12 reviews in the last 90 days/.test(card), 'the count is not the answer\'s');
+  assert.equal((card.match(/class="v2row pe-rv"/g) || []).length, 12, 'not one row per review');
+  assert(card.indexOf(LONG_WORDS) >= 0, 'the passenger\'s words are not there in full');
+  assert(/Bus RJ09PA6126 · Gate check, Duty board/.test(card), 'a row does not name the bus and how it was traced');
+  /* CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md). This held that the office is told once
+   * that dates are not shown, and that its rows carry no day. The office is sent the day as the owner is: every row of
+   * the office's carries it, the same as the owner's, and nothing says otherwise. */
+  assert(!/Dates are not shown/.test(card), 'the office is told it is not shown dates');
+  assert.equal((card.match(/Bus RJ09PA6126 · Gate check, Duty board · \d{2}\/11\/2026</g) || []).length, 12,
+               'a row of the office\'s does not carry the journey day');
+  assert(/data-act="peRvAll" data-person="d-ravi"/.test(card), 'no "See them in Reviews"');
+  const own = load({ role: 'owner', cache: fullCache(), src: src });
+  const oh = theirReviews(own.People.render(mdl(own, { params: { id: 'd-ravi' }, crewRv: rvAnswer() })));
+  // Round 7: a row's second line is a <div class="sub"> in the one row markup (changed on purpose).
+  const subs = (h) => (h.match(/<div class="sub">[^<]*<\/div>/g) || []);
+  assert(/Bus RJ09PA6126 · Gate check, Duty board · \d{2}\/11\/2026/.test(oh) && !/Dates are not shown/.test(oh),
+         'the owner\'s rows do not carry the journey day');
+  assert.equal(subs(card).length, 12, 'the office\'s rows were not read: ' + subs(card).length);
+  assert.deepEqual(subs(card), subs(oh), 'the office\'s rows are not the owner\'s');
+});
+
+r6bP('R6B Their reviews draws the newest twenty and says the rest are in Reviews; nobody\'s reviews say so', (src) => {
+  const l = load({ role: 'owner', cache: fullCache(), src: src });
+  const many = theirReviews(l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ n: 31 }) })));
+  assert.equal((many.match(/class="v2row pe-rv"/g) || []).length, 20, 'more than twenty rows on a person\'s page');
+  assert(/31 reviews in the last 90 days/.test(many) && /The newest 20 of 31 are here; the rest are in Reviews\./.test(many), 'the cap is not said');
+  const none = theirReviews(l.People.render(mdl(l, { params: { id: 'd-self' }, crewRv: rvAnswer() })));
+  assert(/No reviews in the last 90 days/.test(none) && !/data-act="peRvAll"/.test(none), 'a person with none: ' + none);
+});
+
+r6bP('R6B Their reviews, not on the device: on its way, no connection, a failure with a Retry that asks the server again', async (src) => {
+  let asked = 0;
+  const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src,
+                   crewReviews: () => { asked++; return new Promise(() => {}); } });
+  const wait = theirReviews(l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: { state: 'loading', body: null } })));
+  assert(/skeleton/.test(wait) && !/No reviews/.test(wait), 'on its way reads as ' + wait);
+  const off = theirReviews(l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: { state: 'offline', body: null } })));
+  assert(/Needs a connection/.test(off) && !/No reviews|skeleton/.test(off), 'no connection reads as ' + off);
+  const bad = theirReviews(l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: { state: 'failed', body: null } })));
+  assert(/Could not be fetched from the server/.test(bad) && /data-state-retry/.test(bad), 'a failure reads as ' + bad);
+  // The Retry pressed, through the document's click listeners (ui/states.js's is the one that answers it).
+  const id = /data-state-retry="([^"]+)"/.exec(bad)[1];
+  const btn = { getAttribute: (k) => (k === 'data-state-retry' ? id : null) };
+  const before = asked;
+  const ev = { target: { closest: (sel) => (sel === '[data-state-retry]' ? btn : null) }, preventDefault() {} };
+  l.clicks.forEach((h) => h(ev));
+  assert(asked > before, 'the Retry did not ask the server again');
+});
+
+r6bP('R6B the score\'s reviews part is the answer\'s: its figure, how many count and their average; under 10 the dash', (src) => {
+  const l = load({ role: 'owner', cache: fullCache(), src: src });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer() }));
+  assert(/Reviews · 11 reviews count · average 2\.0/.test(html), 'the part does not say how many count and their average');
+  const part = /Reviews · 11 reviews count[^<]*<\/span><span class="drow-v">([\s\S]*?)<\/span><\/div>/.exec(html);
+  assert(part && />25</.test(part[1]), 'the part\'s figure is not the answer\'s score: ' + (part && part[1]));
+  assert(/Worked out from 4 of 4 parts\./.test(html), 'the reviews part did not join the score');
+  const few = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ counted: 6 }) }));
+  assert(/Reviews · Fewer than 10 reviews count \(6\)/.test(few) && /Worked out from 3 of 4 parts\./.test(few), 'under ten reads as a figure');
+});
+
+r6bP('R6B a new answer is a new score: the score memo keys on the answer, not only the stores', (src) => {
+  const l = load({ role: 'owner', cache: fullCache(), src: src });
+  const a = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ counted: 6 }) }));
+  const b = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: Object.assign(rvAnswer(), { at: Date.now() + 1 }) }));
+  assert(/Worked out from 3 of 4 parts/.test(a) && /Worked out from 4 of 4 parts/.test(b), 'the second answer was drawn with the first one\'s score');
+});
+
+r6bP('R6B the face is drawn where the old app draws one: the list row and the page, the joining photo first, a data: picture too', (src) => {
+  const cache = fullCache({ noGps: true });
+  const DATA_FACE = 'data:image/png;base64,iVBORw0KGgo=';
+  cache.drivers[1].photo = DATA_FACE;                                   // d-self: a photo kept inside the record
+  cache.drivers[2].docs = { photo: { photo: '/uploads/' + 'c'.repeat(32) + '.jpg' } };   // d-gone: only the Photograph document
+  const own = load({ role: 'owner', cache: cache, src: src });
+  own.People.setView ? own.People.setView('worst') : null;
+  const list = own.People.render(mdl(own));
+  assert(new RegExp('<a class="v2row pe-person" href="#" data-person="d-ravi"><span class="lead"><img class="face" src="/uploads/' + 'b'.repeat(32)).test(list), 'the list row has no face');
+  assert(list.indexOf('<img class="face" src="' + DATA_FACE + '"') >= 0, 'a data: face is not drawn');
+  const page = own.People.render(mdl(own, { params: { id: 'd-ravi' } }));
+  assert(/<span class="greet-av"><img class="face" src="\/uploads\/b{32}\.jpg" alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer"><\/span>/.test(page), 'the page header has no face');
+  // The Photograph document is a face for a login that may see documents, and not for one that may not.
+  const ownGone = own.People.render(mdl(own, { params: { id: 'd-gone' } }));
+  assert(/<span class="greet-av"><img class="face" src="\/uploads\/c{32}\.jpg"/.test(ownGone), 'the owner is not shown the Photograph document as the face');
+  const off = load({ role: 'office', user: 'u-office', cache: cache, src: src });
+  const offGone = off.People.render(mdl(off, { params: { id: 'd-gone' } }));
+  assert(!/c{32}/.test(offGone), 'the office is shown the Photograph document as a face');
+  assert(/<span class="greet-av"><svg/.test(offGone), 'no mark stands where there is no face');
+});
+
+r6bP('R6B a PDF is not a face', (src) => {
+  const cache = fullCache({ noGps: true });
+  cache.drivers[0].photo = '/uploads/' + 'd'.repeat(32) + '.pdf';
+  const l = load({ role: 'owner', cache: cache, src: src });
+  const page = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+  assert(!/<img class="face" src="[^"]*\.pdf/.test(page), 'a PDF is drawn as a face');
+});
+
+r6bP('R6B the conversation log shows a note in full, on a row that wraps', (src) => {
+  const l = load({ role: 'owner', cache: fullCache(), src: src });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+  // Round 7: the second line is div.sub inside div.txt (changed on purpose).
+  assert(/<div class="v2row pe-note">[\s\S]*?<div class="sub">He was warned about the night running<\/div>/.test(html), 'the note is not on a full-text row');
+  assert(/\.v2row\.pe-note \.sub,[\s\S]*?white-space: pre-wrap;[\s\S]*?overflow: visible;/.test(PE_CSS), 'people.css does not let the note wrap');
+});
+
+r6bP('R6B "See them in Reviews" opens Reviews narrowed to this person', async (src) => {
+  const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
+  l.People.mount();
+  const went = [];
+  l.win.Router = { go: (id, p) => { went.push([id, p]); return true; }, current: () => ({ id: 'people', params: { id: 'd-ravi' } }) };
+  clickAct(l, 'peRvAll', { 'data-person': 'd-ravi' });
+  assert.deepEqual(went, [['reviews', { crew: 'd-ravi' }]], 'it went ' + JSON.stringify(went));
+});
+
+r6bP('R6B the list "Needs a talk (n)" opens is exactly the people the answer marks, lowest figure first', (src) => {
+  const l = load({ role: 'office', user: 'u-office', cache: fullCache({ noGps: true }), src: src });
+  const ans = rvAnswer();
+  ans.body.crew['d-self'] = { n7: 0, n30: 4, n90: 14, low30: 6, counted: 12, avg: 1.5, score: 13, needsTalk: true, ids: [] };
+  ans.body.crew['d-gone'] = { n7: 0, n30: 1, n90: 3, low30: 0, counted: 3, avg: 4, score: null, needsTalk: false, ids: [] };
+  ans.body.crew['d-elsewhere'] = { n7: 0, n30: 2, n90: 11, low30: 2, counted: 11, avg: 1.9, score: 23, needsTalk: true, ids: [] };
+  const html = l.People.render(mdl(l, { params: { list: 'talk' }, crewRv: ans }));
+  assert(/<h3 class="pe-listh" data-pe-list="talk">Needs a talk \(3\)<\/h3>/.test(html), 'the list is not named as the count');
+  const rows = (html.match(/data-person="([^"]+)"/g) || []).map((x) => x.slice(13, -1));
+  assert.deepEqual(rows, ['d-self', 'd-elsewhere', 'd-ravi'], 'the rows are ' + JSON.stringify(rows));
+  assert(/A crew member not on this device/.test(html), 'somebody marked but not on this device has no row');
+  assert(/data-act="peListAll"/.test(html), 'no way to every person');
+  const wait = l.People.render(mdl(l, { params: { list: 'talk' }, crewRv: { state: 'loading', body: null } }));
+  assert(/skeleton/.test(wait) && !/Nobody needs a talk|data-person="d-/.test(wait), 'with no answer yet the list is ' + wait.slice(0, 200));
+  const off = l.People.render(mdl(l, { params: { list: 'talk' }, crewRv: { state: 'offline', body: null } }));
+  assert(/Needs a connection/.test(off) && !/data-person="d-/.test(off), 'with no connection the list is drawn');
+});
+
+/* ---------- each round-6b rule, broken once: its check above must go red ---------- */
+const R6B_P_MUTANTS = [
+  ['Their reviews drawn from nothing again', "    var p = rv && rv.body && C ? C.personOf(rv.body, d.id) : null;\n    if (!p) {\n      if (rv && rv.state === 'offline') return card(say('peReviews')",
+   "    var p = null;\n    if (!p) {\n      if (rv && rv.state === 'offline') return card(say('peReviews')", 'R6B Their reviews: the server'],
+  // Round 7: the anchor follows the one row markup (changed on purpose).
+  ['the passenger\'s words left out', "      + '<div class=\"txt\"><div class=\"t\">' + esc(words) + '</div>'", "      + '<div class=\"txt\"><div class=\"t\">' + esc(words.slice(0, 40)) + '</div>'", 'R6B Their reviews: the server'],
+  // CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): the dash break went with the office's
+  // dateless rows; this takes the day off every row. The cap's break is the same, on the line as it is now.
+  ['a row loses the day of its journey', "                 r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \\u00b7 ');",
+   "                 ''].filter(Boolean).join(' \\u00b7 ');", 'R6B Their reviews: the server'],
+  ['no cap on the rows', '    for (i = 0; i < p.reviews.length && i < RV_CAP; i++) body += rvRow(p.reviews[i], d.id);',
+   '    for (i = 0; i < p.reviews.length; i++) body += rvRow(p.reviews[i], d.id);', 'R6B Their reviews draws the newest twenty'],
+  ['no connection drawn as on its way', "      if (rv && rv.state === 'offline') return card(say('peReviews'), '<p class=\"pe-hidden\">' + esc(say('peNeedsNet')) + '</p>');",
+   '', 'R6B Their reviews, not on the device'],
+  ['the reviews part read from nothing', '    parts.push(rvPart(m, d));', "    parts.push({ mark: 'star', label: say('pePartRv'), value: null, reason: say('peRvAsking') });",
+   'R6B the score\'s reviews part'],
+  ['fewer than ten counted as a figure', "    if (typeof p.score !== 'number' || !isFinite(p.score)) {", "    if (false) {", 'R6B the score\'s reviews part'],
+  ['the score memo forgets the answer', "    parts.push('rv:' + (rv ? String(rv.state) + ':' + String(rv.at || 0) : 'none'));", '', 'R6B a new answer is a new score'],
+  ['no face on the list row', "      + '<span class=\"lead\">' + (face(m, d, FACE_ROW) || draw('person', MARK)) + '</span>'",
+   "      + '<span class=\"lead\">' + draw('person', MARK) + '</span>'", 'R6B the face is drawn'],
+  ['the Photograph document a face for the office', '    return root.faceHtml(canDocs(m, d) ? d : { photo: d.photo }, px);',
+   '    return root.faceHtml(d, px);', 'R6B the face is drawn'],
+  ['the note cut to a line again', '          body += \'<div class="v2row pe-note"><span class="lead">\'', '          body += \'<div class="v2row"><span class="lead">\'', 'R6B the conversation log'],
+  ['"See them in Reviews" opens every review', "      if (who && R && typeof R.go === 'function') R.go('reviews', { crew: who });", "      if (who && R && typeof R.go === 'function') R.go('reviews', null);",
+   'R6B "See them in Reviews"'],
+  ['the talk list is the whole crew', "    if (m && m.params && m.params.list === 'talk' && can(m, 'crewPerf')) {", "    if (false) {", 'R6B the list "Needs a talk (n)"'],
+  ['the talk list counts somebody not marked', "    for (k in crew) if (has(crew, k) && crew[k] && crew[k].needsTalk === true) marked.push(k);",
+   "    for (k in crew) if (has(crew, k) && crew[k]) marked.push(k);", 'R6B the list "Needs a talk (n)"'],
+];
+for (const [what, from, to, which] of R6B_P_MUTANTS) {
+  test('R6B MUTANT must fail: ' + what, async () => {
+    const src = mutate(from, to);
+    const checks = R6B_P.filter((c) => c.name.indexOf(which) === 0);
+    assert(checks.length >= 1, 'no check named "' + which + '..."');
+    let reds = 0;
+    for (const c of checks) { try { await c.fn(src); } catch (e) { reds++; } }
+    assert(reds > 0, 'the mutant passed "' + which + '": the check cannot fail');
+  });
+}
+
 /* ===================================================================================================== */
+/* =====================================================================================================
+ * ROUND 8, item 8 (round8-old-app-features-ui.md section 8): a new PIN for somebody else, and a new name on a login,
+ * offered by the server's own rules; the PIN made by the app, shown once, kept nowhere. NO PIN IS PRINTED HERE: what is
+ * asserted is its shape and where it went, never its digits.
+ * ===================================================================================================== */
+function r8cache() {
+  const c = fullCache();
+  c.users = c.users.concat([{ id: 'u-store', name: 'स्टोर', role: 'store' }, { id: 'u-mech', name: 'मिस्त्री', role: 'mechanic' },
+                            { id: 'u-sup2', name: 'दूसरा सुपरवाइज़र', role: 'supervisor' }, { id: 'u-own2', name: 'दूसरा मालिक', role: 'owner' }]);
+  return c;
+}
+// The controls a staff row carries, by row.
+function staffActs(l) {
+  l.People.tab('staff');
+  const html = l.People.render(mdl(l, {}));
+  l.People.tab('crew');
+  const out = {};
+  html.split('<div class="v2row">').slice(1).forEach((r) => {
+    const who = (/data-who="([^"]+)"/.exec(r) || [])[1];
+    const acts = (r.match(/data-act="(pe(?:Rename|NewPin))" data-who="([^"]+)"/g) || []).map((m) => m.split('"')[1]);
+    if (who) out[who] = acts.sort();
+  });
+  return out;
+}
+function ruleP81(src) {
+  const own = staffActs(load({ role: 'owner', cache: r8cache(), src: src }));
+  assert.deepStrictEqual(plainOf(own['u-store']), ['peNewPin', 'peRename'], 'the owner on the store: ' + JSON.stringify(own['u-store']));
+  assert.deepStrictEqual(plainOf(own['u-own2']), ['peNewPin', 'peRename'], 'the owner on another owner (may_manage lets him)');
+  const sup = staffActs(load({ role: 'supervisor', user: 'u-sup', cache: r8cache(), src: src }));
+  assert.deepStrictEqual(plainOf(sup['u-store']), ['peNewPin', 'peRename'], 'the supervisor on the store');
+  assert.deepStrictEqual(plainOf(sup['u-mech']), ['peNewPin', 'peRename'], 'the supervisor on a mechanic');
+  assert.deepStrictEqual(plainOf(sup['u-office']), ['peRename'], 'the supervisor on the office: the server renames it and gives it no PIN from him');
+  assert.deepStrictEqual(plainOf(sup['u-sup2']), ['peRename'], 'the supervisor on another supervisor');
+  assert.deepStrictEqual(plainOf(sup['u-own2'] || []), [], 'the supervisor was offered a control on an owner\'s login');
+}
+const plainOf = (x) => JSON.parse(JSON.stringify(x || []));
+test('R8 item 8: New PIN and Rename are offered exactly where the server takes them', () => ruleP81(null));
+test('R8 MUTANT must fail: the supervisor may give a PIN to any login', () => {
+  let e = null;
+  try { ruleP81(mutate("return role === 'supervisor' && SUPERVISOR_MANAGES.indexOf(String(u.role)) !== -1;", "return role === 'supervisor';")); } catch (x) { e = x; }
+  assert(e, 'the rule check did not notice a supervisor giving the office a PIN');
+});
+test('R8 MUTANT must fail: the supervisor may rename an owner', () => {
+  let e = null;
+  try { ruleP81(mutate("return role === 'supervisor' && String(u.role) !== 'owner';", "return role === 'supervisor';")); } catch (x) { e = x; }
+  assert(e, 'the rule check did not notice a supervisor renaming an owner');
+});
+test('R8 item 8: never on one\'s own row (Me changes one\'s own PIN), and offline the row says so instead', () => {
+  const own = staffActs(load({ role: 'owner', cache: r8cache() }));
+  assert.deepStrictEqual(plainOf(own['u-boss']), ['peRename'], 'the owner was offered a new PIN for himself');
+  const off = load({ role: 'owner', cache: r8cache(), offline: true });
+  off.People.tab('staff');
+  const html = off.People.render(mdl(off, { offline: true }));
+  assert(!/data-act="peNewPin"/.test(html) && !/data-act="peRename"/.test(html) && /Needs a connection/.test(html), 'offline: the controls, or no line');
+});
+
+async function newPinRun(o) {
+  const l = load({ role: 'owner', cache: r8cache(), src: o && o.src });
+  const sent = [], stored = [];
+  let refuse = (o && o.refuse) || [];
+  l.win.Sync.setPin = function (id, pin) {
+    sent.push({ id: id, pin: pin });
+    const r = refuse.shift();
+    return r ? Promise.reject(new Error('setPin ' + r)) : Promise.resolve(true);
+  };
+  l.win.localStorage.setItem = function (k, v) { stored.push(String(k) + '=' + String(v)); };
+  l.People.mount();
+  clickAct(l, 'peNewPin', { 'data-who': 'u-store' });
+  for (let i = 0; i < 20 && !l.sheets.some((x) => x.title === 'New PIN for स्टोर') && !l.toasts.length; i++) await new Promise((r) => setTimeout(r, 5));
+  return { l: l, sent: sent, stored: stored };
+}
+test('R8 item 8: a new PIN is asked first, made by the app, sent once, and shown once in its own sheet -- and nowhere else', async () => {
+  const { l, sent, stored } = await newPinRun();
+  const ask = l.sheets.filter((x) => x.confirm)[0];
+  assert(ask && /Give स्टोर \(Storekeeper\) a new PIN\? Their current PIN stops working at once, and they are signed out on every phone\./.test(ask.confirm), 'not asked first, naming the person and the post: ' + JSON.stringify(ask));
+  assert.strictEqual(sent.length, 1, 'the PIN was not sent once');
+  const pin = sent[0].pin;
+  assert(sent[0].id === 'u-store' && /^\d{4}$/.test(pin) && !/^(\d)\1{3}$/.test(pin) && ['1234', '4321', '0123', '2345', '3456', '4567', '5678', '6789', '9876', '0001', '0002', '0003', '0010'].indexOf(pin) < 0, 'not a four-digit PIN that is not an easy one');
+  const shown = l.sheets.filter((x) => x.title === 'New PIN for स्टोर');
+  assert.strictEqual(shown.length, 1, 'the PIN was not shown once, in its own sheet');
+  assert(shown[0].body.indexOf('>' + pin + '<') >= 0 && /it is not saved on this phone/.test(shown[0].body), 'the sheet does not show it, with the old app\'s words');
+  assert(!new RegExp('data-[a-z-]+="[^"]*' + pin).test(shown[0].body), 'the PIN is in an attribute');
+  assert(!l.toasts.some((t) => String(t.text).indexOf(pin) >= 0), 'the PIN was in a passing note');
+  assert(!stored.some((x) => x.indexOf(pin) >= 0) && !l.written.some((w) => JSON.stringify(w).indexOf(pin) >= 0) && !l.logs.warn.concat(l.logs.error).some((m) => m.indexOf(pin) >= 0), 'the PIN was stored, written or logged');
+  const others = l.sheets.filter((x) => x.body && x.title !== 'New PIN for स्टोर' && x.body.indexOf(pin) >= 0);
+  assert.strictEqual(others.length, 0, 'the PIN is in another sheet');
+});
+test('R8 item 8: the server\'s "choose a different PIN" makes another; a refusal says so and shows nothing', async () => {
+  const a = await newPinRun({ refuse: ['400'] });
+  assert.strictEqual(a.sent.length, 2, 'a 400 did not make another PIN');
+  assert(a.l.sheets.some((x) => x.title === 'New PIN for स्टोर' && x.body.indexOf('>' + a.sent[1].pin + '<') >= 0), 'the PIN the server took is not the one shown');
+  const b = await newPinRun({ refuse: ['403'] });
+  assert(b.l.toasts.some((t) => /Not allowed to reset this account/.test(t.text)) && !b.l.sheets.some((x) => x.title === 'New PIN for स्टोर'), 'a refusal: ' + JSON.stringify(b.l.toasts));
+});
+test('R8 MUTANT must fail: the new PIN is put in a passing note', async () => {
+  let e = null;
+  try {
+    const { l, sent } = await newPinRun({ src: mutate("          newPin = { name: name, pin: made };\n          newPinSheet();", "          newPin = { name: name, pin: made };\n          toast(made, 'ok');\n          newPinSheet();") });
+    assert(!l.toasts.some((t) => String(t.text).indexOf(sent[0].pin) >= 0), 'the PIN was in a passing note');
+  } catch (x) { e = x; }
+  assert(e, 'the check did not notice the PIN in a note');
+});
+
+async function renameRun(name, src) {
+  const l = load({ role: 'supervisor', user: 'u-sup', cache: r8cache(), fields: { 'pe-rename-name': name }, src: src });
+  const asked = [];
+  l.win.Sync.renameStaff = function (id, n) { asked.push({ id: id, name: n }); return Promise.resolve({ ok: true, user: { id: id, name: n } }); };
+  l.win.Sync.tick = function () { return Promise.resolve(); };
+  l.People.mount();
+  clickAct(l, 'peRename', { 'data-who': 'u-store' });
+  clickAct(l, 'peRenameSave', { 'data-who': 'u-store' });
+  for (let i = 0; i < 20 && !l.toasts.length; i++) await new Promise((r) => setTimeout(r, 5));
+  return { l: l, asked: asked };
+}
+test('R8 item 8: Rename keeps the PIN, collapses the spaces, and refuses an empty or unchanged name', async () => {
+  const a = await renameRun('  Test   New   Storekeeper ');
+  assert.deepStrictEqual(plainOf(a.asked), [{ id: 'u-store', name: 'Test New Storekeeper' }], 'the name sent: ' + JSON.stringify(a.asked));
+  const sheet = a.l.sheets.filter((x) => x.title === 'New name for this login')[0];
+  assert(sheet && /The PIN does not change\. If this is a different person, give them a New PIN as well\./.test(sheet.body) && /value="स्टोर"/.test(sheet.body), 'the sheet: the name as it is, and the old app\'s line');
+  assert(a.l.toasts.some((t) => /Renamed to Test New Storekeeper/.test(t.text)), 'not said: ' + JSON.stringify(a.l.toasts));
+  const b = await renameRun('   ');
+  assert(b.asked.length === 0 && b.l.toasts.some((t) => /Type a name/.test(t.text)), 'an empty name');
+  const c = await renameRun('स्टोर');
+  assert(c.asked.length === 0 && c.l.toasts.some((t) => /That is already the name/.test(t.text)), 'the same name');
+});
+
+test('R8 item 8: a driver with a login gets "New PIN" on his own page, for the owner and the supervisor', () => {
+  for (const role of ['owner', 'supervisor']) {
+    const l = load({ role: role, user: role === 'owner' ? 'u-boss' : 'u-sup', cache: r8cache() });
+    const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+    assert(/data-act="peNewPin" data-who="u-ravi"/.test(html), role + ': no New PIN on the driver\'s page');
+  }
+  const l = load({ role: 'owner', cache: r8cache() });
+  assert(!/data-act="peNewPin"/.test(l.People.render(mdl(l, { params: { id: 'd-gone' } }))), 'a crew member with no login was offered a PIN');
+});
+
+/* Round 8, returned: a new rule written INSIDE the selector list of People's quiet lines made them take its flex, padding
+ * and rule, and lose their small dim type (found reading the diff; nothing held it). Each of the three lines is named by
+ * a rule that gives it --t6 and --ink-dim, and by none that makes it a flex line or gives it a rule. */
+test('R8 returned: People\'s quiet lines keep their small dim type, and none is the staff controls\' line', () => {
+  const rules = rulesOf(PE_CSS);
+  for (const sel of ['[data-v2] .pe-fresh', '[data-v2] .pe-count', '[data-v2] .pe-parts']) {
+    const mine = rules.filter((r) => !r.ctx.length && r.selector.split(',').map((x) => x.trim()).indexOf(sel) >= 0);
+    assert(mine.some((r) => r.decls['font-size'] === 'var(--t6)' && r.decls.color === 'var(--ink-dim)'), sel + ' is not small and dim: ' + JSON.stringify(mine.map((r) => r.decls)));
+    assert(!mine.some((r) => r.decls.display === 'flex' || 'box-shadow' in r.decls), sel + ' takes the staff controls\' line: ' + JSON.stringify(mine.map((r) => r.selector)));
+  }
+});
+
+/* =====================================================================================================
+ * ROUND 9, item 3 (D20): a crew member's record changed again -- the old app's sheets, for the three logins that
+ * write a crew record; salary only with `money`; every write the record read again with only the drawn fields
+ * changed (round9-change-and-refuse-ui.md section 3).
+ * ===================================================================================================== */
+const r9Sheet = (l, title) => l.sheets.filter((s) => s.title && String(s.title).indexOf(title) === 0).slice(-1)[0];
+const r9Ids = (body) => (String(body).match(/ id="([^"]+)"/g) || []).map((x) => x.slice(5, -1));
+const r9Ticks = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
+function r9EditFields(over) {
+  return Object.assign({ 'pe-e-name': 'रवि', 'pe-e-phone': '9800000012', 'pe-e-phone2': '9800000013', 'pe-e-joined': '',
+                         'pe-e-dob': '1988-04-02', 'pe-e-addr': 'Jaipur', 'pe-e-blood': 'B+', 'pe-e-sal': String(SALARY),
+                         'pe-e-emg': 'सीता', 'pe-e-emgph': '9700000044', 'pe-e-emgrel': 'पत्नी', 'pe-e-ref': 'मोहन',
+                         'pe-e-refph': '9700000055' }, over || {});
+}
+function r9Archived() {
+  const c = fullCache();
+  c.drivers = c.drivers.concat([
+    { id: 'd-arch', name: 'हरि', crewRole: 'driver', busId: 'b2', driverSlot: 1, userId: null, status: 'archived',
+      archivedAt: Date.now() - 5 * DAY, phone: '9800000077', docs: {}, photo: '', createdAt: 1, updatedAt: 1 }]);
+  return c;
+}
+function r9Duty(l) {
+  const calls = [];
+  l.win.Duty = { seat: (bus, slot, id) => { calls.push(['seat', bus, slot, id]); return Promise.resolve(true); },
+                 unseat: (bus, slot, id) => { calls.push(['unseat', bus, slot, id]); return Promise.resolve(true); } };
+  return calls;
+}
+
+test('R9.3a Edit details: the old app\'s fields in its order, salary only with money; offered to the three that manage crew, on an active record', () => {
+  const l = load({ role: 'owner', cache: fullCache() });
+  l.People.mount();
+  clickAct(l, 'peEdit', { 'data-person': 'd-ravi' });
+  const s1 = r9Sheet(l, 'Edit details');
+  assert(s1, 'no Edit details sheet for the owner');
+  assert.deepEqual(r9Ids(s1.body), ['pe-e-name', 'pe-e-phone', 'pe-e-phone2', 'pe-e-joined', 'pe-e-dob', 'pe-e-addr', 'pe-e-blood',
+                                    'pe-e-sal', 'pe-e-emg', 'pe-e-emgph', 'pe-e-emgrel', 'pe-e-ref', 'pe-e-refph']);
+  assert(/value="1988-04-02"/.test(s1.body), 'a date of birth written as text is not in its box');
+  const c = load({ role: 'crewmanager', cache: fullCache() });
+  c.People.mount();
+  clickAct(c, 'peEdit', { 'data-person': 'd-ravi' });
+  const s2 = r9Sheet(c, 'Edit details');
+  assert(s2 && r9Ids(s2.body).indexOf('pe-e-sal') < 0, 'the crew manager was drawn the salary (or no sheet)');
+  const o = load({ role: 'office', user: 'u-office', cache: fullCache() });
+  o.People.mount();
+  clickAct(o, 'peEdit', { 'data-person': 'd-ravi' });
+  assert(!r9Sheet(o, 'Edit details'), 'the office was offered the edit');
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+  assert(/data-act="peEdit"/.test(html) && /data-act="peArchive"/.test(html) && /data-act="peLeave"/.test(html),
+         'Edit details and Archive are not beside Mark as left');
+  assert(!/data-act="peEdit"/.test(o.People.render(mdl(o, { params: { id: 'd-ravi' } }))), 'the office sees Edit details');
+});
+
+test('R9.3b Edit details writes only what it drew: a date left as shown keeps its stamp, a salary not drawn is kept', () => {
+  const P = load({ role: 'owner', cache: fullCache() }).People;
+  const d = { id: 'x', name: 'A', joinedAt: 1700000000000, dob: '1988-04-02', salaryMonthly: 15000, busId: 'b1',
+              docs: { license: { number: 'L1' } }, someOldField: 'kept' };
+  const vals = { name: 'Ram Lal', phone: '9800000001', altPhone: '', joined: P.dayBox(1700000000000), dob: '1988-04-02',
+                 address: 'Ajmer', bloodGroup: 'O+', salary: null, emgName: '', emgPhone: '', emgRelation: '', refName: '', refPhone: '' };
+  const r = P.editPatch(d, vals);
+  assert.strictEqual(r.joinedAt, 1700000000000, 'a joining date left as shown moved');
+  assert.strictEqual(r.dob, '1988-04-02', 'a date of birth left as shown was rewritten');
+  assert.strictEqual(r.salaryMonthly, 15000, 'a salary that was not drawn was written');
+  assert.strictEqual(r.someOldField, 'kept', 'a field the sheet does not draw was lost');
+  assert.deepEqual(r.docs, d.docs, 'the documents changed');
+  assert.strictEqual(r.busId, 'b1', 'the bus changed');
+  assert.strictEqual(r.name, 'Ram Lal');
+  const r2 = P.editPatch(d, Object.assign({}, vals, { joined: '2026-01-05', salary: '18,000', dob: '' }));
+  assert.strictEqual(r2.joinedAt, new Date(2026, 0, 5).getTime(), 'a changed joining date is not its local midnight');
+  assert.strictEqual(r2.salaryMonthly, 18000, 'the salary typed');
+  assert.strictEqual(r2.dob, null, 'an emptied date of birth was kept');
+});
+
+test('R9.3c Edit details refuses an empty name (nothing written), and asks once about a phone on another active person', async () => {
+  const a = load({ role: 'owner', cache: fullCache(), fields: r9EditFields({ 'pe-e-name': '   ' }) });
+  a.People.mount();
+  clickAct(a, 'peEditSave', { 'data-person': 'd-ravi' });
+  await r9Ticks();
+  assert.deepEqual(a.written, [], 'an empty name was saved');
+  assert(/id="pe-e-name"[^>]*><\/label><span class="pe-err" data-err="pe-e-name"/.test((() => { clickAct(a, 'peEdit', { 'data-person': 'd-ravi' }); return r9Sheet(a, 'Edit details').body; })()),
+         'the name has no refusal line under it');
+  const b = load({ role: 'owner', cache: fullCache(), confirm: false, fields: r9EditFields({ 'pe-e-phone': '9800000099' }) });
+  b.People.mount();
+  clickAct(b, 'peEditSave', { 'data-person': 'd-ravi' });
+  await r9Ticks();
+  const ask = b.sheets.filter((s) => s.confirm)[0];
+  assert(ask && /That phone is already on: सुरेश/.test(ask.confirm), 'no question naming the other person: ' + JSON.stringify(ask));
+  assert.deepEqual(b.written, [], 'saved although the question was answered no');
+  const c = load({ role: 'owner', cache: fullCache(), fields: r9EditFields({ 'pe-e-addr': 'Ajmer' }) });
+  c.People.mount();
+  clickAct(c, 'peEditSave', { 'data-person': 'd-ravi' });
+  await r9Ticks();
+  assert.strictEqual(c.sheets.filter((s) => s.confirm).length, 0, 'his own phone was asked about');
+  assert.strictEqual(c.written.length, 1, 'the details were not saved');
+  assert.strictEqual(c.written[0].rec.address, 'Ajmer');
+  assert.strictEqual(c.written[0].rec.salaryMonthly, SALARY);
+  assert(c.toasts.some((t) => t.text === 'Details saved'), 'nothing said after the save');
+});
+
+test('R9.3d Archive says what is still open first, writes archived and keeps his bus; a seat he held gets its duty row', async () => {
+  const l = load({ role: 'owner', cache: fullCache(), confirm: false });
+  l.win.DB.all = (store) => Promise.resolve(store === 'trips'
+    ? [{ id: 't1', driverId: 'd-ravi', status: 'active', allowance: 5000, expenses: [{ amount: 1200 }] }]
+    : [{ id: 'j1', status: 'open', assignees: [{ userId: 'u-ravi' }] }, { id: 'j2', status: 'done', assignedTo: 'u-ravi' }]);
+  l.People.mount();
+  clickAct(l, 'peArchive', { 'data-person': 'd-ravi' });
+  await r9Ticks();
+  const ask = l.sheets.filter((s) => s.confirm)[0];
+  assert(ask && /an open trip/.test(ask.confirm) && /1 job card still assigned/.test(ask.confirm) && /His login stops/.test(ask.confirm),
+         'the question does not say what is open, or that his login stops: ' + JSON.stringify(ask));
+  assert.deepEqual(l.written, [], 'archived although the question was answered no');
+  const m = load({ role: 'owner', cache: fullCache() });
+  m.People.mount();
+  clickAct(m, 'peArchive', { 'data-person': 'd-ravi' });
+  await r9Ticks();
+  assert.strictEqual(m.sheets.filter((s) => s.confirm).length, 0, 'asked although nothing is open (the old app does not)');
+  const rec = m.written.filter((w) => w.store === 'drivers')[0];
+  assert(rec && rec.rec.status === 'archived' && typeof rec.rec.archivedAt === 'number', 'not archived: ' + JSON.stringify(rec && rec.rec));
+  assert.strictEqual(rec.rec.busId, 'b1', 'his bus was taken off the record');
+  const row = m.written.filter((w) => w.store === 'dutylog')[0];
+  assert(row && row.rec.reason === 'archived' && row.rec.busId === null && row.rec.crewId === 'd-ravi' && !('by' in row.rec),
+         'no duty row for the seat he left: ' + JSON.stringify(row));
+});
+
+test('R9.3e Bring back is offered in place of Mark as left, and puts him back in his seat through the Duty board\'s writer', async () => {
+  const l = load({ role: 'owner', cache: r9Archived() });
+  const html = l.People.render(mdl(l, { params: { id: 'd-arch' } }));
+  assert(/data-act="peRestore"/.test(html) && !/data-act="peLeave"/.test(html), 'an archived record is not offered Bring back alone');
+  const calls = r9Duty(l);
+  l.People.mount();
+  clickAct(l, 'peRestore', { 'data-person': 'd-arch' });
+  await r9Ticks();
+  const rec = l.written.filter((w) => w.store === 'drivers')[0];
+  assert(rec && rec.rec.status === 'active' && rec.rec.archivedAt === null && typeof rec.rec.rejoinedAt === 'number', 'not active again: ' + JSON.stringify(rec && rec.rec));
+  assert.deepEqual(calls, [['seat', 'b2', 'd1', 'd-arch']], 'not put back in his seat by the Duty board\'s writer');
+  assert(l.toasts.some((t) => /हरि is back on the roster/.test(t.text)), 'nothing said');
+});
+
+test('R9.3f Bring back to a seat someone else holds now asks first, naming him; No writes nothing; Yes takes him off first', async () => {
+  const no = load({ role: 'owner', cache: r9Archived(), confirm: false });
+  no.cache.drivers.push({ id: 'd-new', name: 'गोपाल', crewRole: 'driver', busId: 'b2', driverSlot: 1, status: 'active', docs: {}, createdAt: 1, updatedAt: 1 });
+  const c1 = r9Duty(no);
+  no.People.mount();
+  clickAct(no, 'peRestore', { 'data-person': 'd-arch' });
+  await r9Ticks();
+  const ask = no.sheets.filter((s) => s.confirm)[0];
+  assert(ask && /Driver 1 on RJ09PA7200 is गोपाल's now/.test(ask.confirm) && /गोपाल comes off it/.test(ask.confirm), 'the question does not name him: ' + JSON.stringify(ask));
+  assert.deepEqual(no.written, [], 'No wrote something');
+  assert.deepEqual(c1, [], 'No touched a seat');
+  const yes = load({ role: 'owner', cache: r9Archived() });
+  yes.cache.drivers.push({ id: 'd-new', name: 'गोपाल', crewRole: 'driver', busId: 'b2', driverSlot: 1, status: 'active', docs: {}, createdAt: 1, updatedAt: 1 });
+  const c2 = r9Duty(yes);
+  yes.People.mount();
+  clickAct(yes, 'peRestore', { 'data-person': 'd-arch' });
+  await r9Ticks();
+  assert.deepEqual(c2, [['unseat', 'b2', 'd1', 'd-new'], ['seat', 'b2', 'd1', 'd-arch']], 'the seats were not changed in that order');
+});
+
+test('R9.3g A document\'s number and expiry: drawn for the kinds that carry them, filled from the record, the Aadhaar masked', () => {
+  const l = load({ role: 'owner', cache: fullCache() });
+  l.People.mount();
+  clickAct(l, 'peDocAdd', { 'data-person': 'd-ravi' });
+  const s = r9Sheet(l, 'Add a document');
+  const numBox = (body) => (/<input[^>]*id="pe-doc-num"[^>]*>/.exec(String(body)) || [''])[0];
+  assert(s && / value="RJ14-20110012"/.test(numBox(s.body)) && !/readonly/.test(numBox(s.body)), 'the licence number is not in its own box, editable: ' + numBox(s && s.body));
+  assert(/id="pe-doc-exp"/.test(s.body), 'no expiry for a licence');
+  assert(/Driving licence number/.test(s.body), 'the number is not named for its document');
+  const c = fullCache();
+  c.drivers[0].docs.aadhaar = { number: '123456789012', photo: UP_LIC };
+  const a = load({ role: 'owner', cache: c });
+  a.People.mount();
+  clickAct(a, 'peDocAdd', { 'data-person': 'd-ravi', 'data-kind': 'aadhaar' });
+  const sa = r9Sheet(a, 'Add a document');
+  assert(/ value="XXXX XXXX 9012"/.test(numBox(sa.body)) && / readonly/.test(numBox(sa.body)), 'a stored Aadhaar is not masked and read-only: ' + numBox(sa.body));
+  assert(/data-act="peDocNumShow"/.test(sa.body) && /data-act="peDocNumChange"/.test(sa.body), 'no Show full number and Change for the owner');
+  assert(!/id="pe-doc-exp"/.test(sa.body), 'an Aadhaar has no expiry');
+  const cm = load({ role: 'crewmanager', cache: c });
+  cm.People.mount();
+  clickAct(cm, 'peDocAdd', { 'data-person': 'd-ravi', 'data-kind': 'aadhaar' });
+  assert(!/data-act="peDocNumShow"/.test(r9Sheet(cm, 'Add a document').body), 'the crew manager may see the Aadhaar whole (the open owner question)');
+});
+
+function r9MaskCheck(src) {
+  const c = fullCache();
+  c.drivers[0].docs.aadhaar = { number: '123456789012', photo: UP_LIC };
+  const l = load({ role: 'owner', cache: c, src: src || undefined, fields: { 'pe-doc-num': 'XXXX XXXX 9012' } });
+  l.People.mount();
+  clickAct(l, 'peDocAdd', { 'data-person': 'd-ravi', 'data-kind': 'aadhaar' });   // the stored number, set aside as shown masked
+  const prev = c.drivers[0].docs.aadhaar;
+  assert.strictEqual(l.People.docEntry(prev, UP_LIC, 'XXXX XXXX 9012', '', 'u-boss').number, '123456789012', 'the mask was saved over the number');
+  assert.strictEqual(l.People.docEntry(prev, UP_LIC, '', '', 'u-boss').number, '123456789012', 'an emptied masked box dropped the number (the old app keeps it)');
+  clickAct(l, 'peDocNumChange', { 'data-person': 'd-ravi' });
+  assert.strictEqual(l.People.docEntry(prev, UP_LIC, '', '', 'u-boss').number, '', 'after Change, an empty box did not empty the number');
+}
+test('R9.3h A document is written whole: a masked number nobody touched is kept, the expiry is the typed day\'s UTC midnight', () => {
+  r9MaskCheck(null);
+  const l = load({ role: 'owner', cache: fullCache() });
+  const P = l.People;
+  const e = P.docEntry({ photo: UP_LIC, photoBack: '/uploads/b.jpg', number: 'RJ14-20110012', verified: true }, UP_LIC, 'RJ14-20110099', '2026-12-09', 'u-boss');
+  assert.strictEqual(e.number, 'RJ14-20110099', 'the number typed');
+  assert.strictEqual(e.expiry, Date.UTC(2026, 11, 9), 'the expiry is not the day\'s UTC midnight');
+  assert.strictEqual(e.photo, UP_LIC); assert.strictEqual(e.photoBack, '/uploads/b.jpg', 'the back was lost');
+  assert(!('verified' in e), 'the document was not replaced whole');
+});
+
+test('R9.3i A new document needs its photo; one that has a photo takes its number and expiry alone', async () => {
+  const none = load({ role: 'owner', cache: fullCache(), fields: { 'pe-doc-kind': 'police', 'pe-doc-exp': '2027-01-10' } });
+  none.People.mount();
+  clickAct(none, 'peDocSave', { 'data-person': 'd-ravi' });
+  await r9Ticks();
+  assert.deepEqual(none.written, [], 'a new document with no photo was saved');
+  const has = load({ role: 'owner', cache: fullCache(), fields: { 'pe-doc-kind': 'license', 'pe-doc-num': 'RJ14-20110012', 'pe-doc-exp': '2026-12-20' } });
+  has.People.mount();
+  clickAct(has, 'peDocSave', { 'data-person': 'd-ravi' });
+  await r9Ticks();
+  assert.strictEqual(has.written.length, 1, 'a document with a photo did not take its expiry alone');
+  const lic = has.written[0].rec.docs.license;
+  assert(lic.photo === UP_LIC && lic.number === 'RJ14-20110012' && lic.expiry === Date.UTC(2026, 11, 20), 'the licence: ' + JSON.stringify(lic));
+  assert(has.toasts.some((t) => t.text === 'Document saved'), 'nothing said');
+});
+
+test('R9.3j New joining: the old app\'s form in its order; each refusal under its own field, all at once; nothing written', async () => {
+  const l = load({ role: 'owner', cache: fullCache(), fields: { 'pe-crew-role': 'driver', 'pe-name': '', 'pe-phone': '98', 'pe-j-aadhaar': '1234' } });
+  l.People.mount();
+  clickAct(l, 'peAdd', {});
+  const s = r9Sheet(l, 'New joining');
+  assert(s, 'no New joining sheet');
+  assert.deepEqual(r9Ids(s.body).filter((x) => x !== 'pe-dup'), ['pe-crew-role', 'pe-name', 'pe-phone', 'pe-j-phone2', 'pe-j-lic', 'pe-j-licexp', 'pe-j-aadhaar',
+    'pe-j-joined', 'pe-j-dob', 'pe-j-bus', 'pe-j-addr', 'pe-j-blood', 'pe-j-sal', 'pe-j-emg', 'pe-j-emgph', 'pe-j-emgrel', 'pe-j-ref', 'pe-j-refph']);
+  for (const id of ['pe-name', 'pe-phone', 'pe-j-lic', 'pe-j-aadhaar']) assert(new RegExp('data-err="' + id + '"').test(s.body), id + ' has no refusal line');
+  assert(/Document photos \(licence, Aadhaar, police verification\) are added afterwards/.test(s.body), 'the note about documents later');
+  clickAct(l, 'peJoinSave', {});
+  await r9Ticks();
+  assert.deepEqual(l.written, [], 'a joiner with no name, a short phone, no licence and a short Aadhaar was saved');
+  const cm = load({ role: 'crewmanager', cache: fullCache() });
+  cm.People.mount();
+  clickAct(cm, 'peAdd', {});
+  assert(r9Ids(r9Sheet(cm, 'New joining').body).indexOf('pe-j-sal') < 0, 'the crew manager is asked a salary');
+});
+
+test('R9.3k New joining writes the old app\'s record, its numbers in the document vault; a bus chosen seats him through the Duty board', async () => {
+  const l = load({ role: 'owner', cache: fullCache(), fields: { 'pe-crew-role': 'driver', 'pe-name': 'ram lal', 'pe-phone': '9811111111',
+    'pe-j-lic': 'RJ14 2020 0012345', 'pe-j-licexp': '2027-03-01', 'pe-j-aadhaar': '1234 5678 9012', 'pe-j-joined': '2026-11-02',
+    'pe-j-bus': 'b2', 'pe-j-blood': 'O+', 'pe-j-sal': '16000', 'pe-j-emg': 'Sita', 'pe-j-emgph': '9700000001' } });
+  const calls = r9Duty(l);
+  l.People.mount();
+  clickAct(l, 'peJoinSave', {});
+  await r9Ticks();
+  const rec = (l.written.filter((w) => w.store === 'drivers')[0] || {}).rec;
+  assert(rec, 'nothing written');
+  assert.strictEqual(rec.name, 'Ram Lal', 'the name is not in the old app\'s case');
+  assert.strictEqual(rec.busId, null, 'written with a seat before the Duty board\'s writer');
+  assert.deepEqual(rec.docs.license, { number: 'RJ14 2020 0012345', at: rec.docs.license.at, by: 'u-boss', expiry: new Date(2027, 2, 1).getTime() }, 'the licence in the vault');
+  assert.strictEqual(rec.docs.aadhaar.number, '123456789012', 'the Aadhaar is not its twelve digits');
+  assert.strictEqual(rec.joinedAt, new Date(2026, 10, 2).getTime());
+  assert(rec.salaryMonthly === 16000 && rec.bloodGroup === 'O+' && rec.emgName === 'Sita', 'the form\'s fields: ' + JSON.stringify(rec));
+  assert.deepEqual(calls, [['seat', 'b2', 'd1', rec.id]], 'not seated in the first free driver seat by the Duty board\'s writer');
+  // The old app's three duplicate keys: the same Aadhaar or the same licence is asked about before the save.
+  const m = mdl(l, {});
+  const c = fullCache();
+  c.drivers.push({ id: 'd-dupe', name: 'Other', crewRole: 'driver', status: 'archived', phone: '9000000000', license: 'RJ14-2020-0012345',
+                   docs: { aadhaar: { number: '123456789012' } }, createdAt: 1, updatedAt: 1 });
+  const P2 = load({ role: 'owner', cache: c }).People;
+  const mm = Object.assign({}, m, { cache: c });
+  assert.strictEqual(P2.duplicates(mm, 'Somebody', '9123456789', '1234 5678 9012', '').length, 1, 'the same Aadhaar is not a duplicate');
+  assert.strictEqual(P2.duplicates(mm, 'Somebody', '9123456789', '', 'rj14 2020 0012345').length, 1, 'the same licence is not a duplicate');
+});
+
+/* ---- ROUND 9, item 3: each rule broken once ---------------------------------------------------------- */
+async function r9Red(src, fn) { try { await fn(src); } catch (e) { return e; } return null; }
+test('MUTANT must fail: an archived record offered "Mark as left" again, and no Bring back (round 9, item 3)', async () => {
+  const src = mutate("    if (d.status === 'archived') return card(say('peRoll'), btn('peRestore', say('peRestore'), 'btn-primary pe-wide', { person: d.id }));\n", '');
+  const e = await r9Red(src, (s) => {
+    const l = load({ role: 'owner', cache: r9Archived(), src: s });
+    const html = l.People.render(mdl(l, { params: { id: 'd-arch' } }));
+    assert(/data-act="peRestore"/.test(html) && !/data-act="peLeave"/.test(html), 'no Bring back');
+  });
+  assert(e, 'an archived record with no Bring back went unnoticed');
+});
+test('MUTANT must fail: Edit details rewrites a joining date nobody touched (round 9, item 3)', async () => {
+  const src = mutate('if (vals.joined && vals.joined !== dayBox(d.joinedAt)) rec.joinedAt = localMidnight(vals.joined);',
+                     'if (vals.joined) rec.joinedAt = localMidnight(vals.joined);');
+  const e = await r9Red(src, (s) => {
+    const P = load({ role: 'owner', cache: fullCache(), src: s }).People;
+    assert.strictEqual(P.editPatch({ id: 'x', joinedAt: 1700000000000 }, { joined: P.dayBox(1700000000000) }).joinedAt, 1700000000000, 'moved');
+  });
+  assert(e, 'a joining date moved by an untouched save went unnoticed');
+});
+test('MUTANT must fail: Edit details writes a salary it did not draw (round 9, item 3)', async () => {
+  const src = mutate('if (vals.salary !== null && vals.salary !== undefined) rec.salaryMonthly = Number(digitsOf(vals.salary)) || 0;',
+                     'rec.salaryMonthly = Number(digitsOf(vals.salary)) || 0;');
+  const e = await r9Red(src, (s) => {
+    const P = load({ role: 'owner', cache: fullCache(), src: s }).People;
+    assert.strictEqual(P.editPatch({ id: 'x', salaryMonthly: 15000 }, { salary: null }).salaryMonthly, 15000, 'the salary');
+  });
+  assert(e, 'a salary written by a login not drawn it went unnoticed');
+});
+test('MUTANT must fail: Archive does not ask about open work (round 9, item 3)', async () => {
+  const src = mutate('      if (!open.length) return writeArchive(el, d, m);', '      return writeArchive(el, d, m);');
+  const e = await r9Red(src, async (s) => {
+    const l = load({ role: 'owner', cache: fullCache(), confirm: false, src: s });
+    l.win.DB.all = (store) => Promise.resolve(store === 'trips' ? [{ id: 't1', driverId: 'd-ravi', status: 'active', allowance: 5000, expenses: [] }] : []);
+    l.People.mount();
+    clickAct(l, 'peArchive', { 'data-person': 'd-ravi' });
+    await r9Ticks();
+    assert.deepEqual(l.written, [], 'archived without asking');
+  });
+  assert(e, 'an archive that does not ask about an open trip went unnoticed');
+});
+test('MUTANT must fail: Bring back takes a seat someone holds without asking (round 9, item 3)', async () => {
+  const src = mutate('    var other = holderOf(m, busId, key, d.id);\n    if (!other) return writeRestore(el, d, busId, key, null);',
+                     '    var other = null;\n    if (!other) return writeRestore(el, d, busId, key, null);');
+  const e = await r9Red(src, async (s) => {
+    const l = load({ role: 'owner', cache: r9Archived(), confirm: false, src: s });
+    l.cache.drivers.push({ id: 'd-new', name: 'गोपाल', crewRole: 'driver', busId: 'b2', driverSlot: 1, status: 'active', docs: {}, createdAt: 1, updatedAt: 1 });
+    r9Duty(l);
+    l.People.mount();
+    clickAct(l, 'peRestore', { 'data-person': 'd-arch' });
+    await r9Ticks();
+    assert.deepEqual(l.written, [], 'brought back without asking');
+  });
+  assert(e, 'a seat taken from somebody without a word went unnoticed');
+});
+test('MUTANT must fail: a masked Aadhaar saved over its own number (round 9, item 3)', async () => {
+  const src = mutate("      entry.number = (/^X{4}/i.test(v) || (!v && docNumCur)) ? docNumCur : v;", '      entry.number = v;');
+  const e = await r9Red(src, (s) => r9MaskCheck(s));
+  assert(e, 'the mask written over the number went unnoticed');
+});
+test('MUTANT must fail: New joining leaves the licence out of the document vault (round 9, item 3)', async () => {
+  const src = mutate('    if (lic) docs.license = {', '    if (false) docs.license = {');
+  const e = await r9Red(src, async (s) => {
+    const l = load({ role: 'owner', cache: fullCache(), src: s, fields: { 'pe-crew-role': 'driver', 'pe-name': 'Ram', 'pe-phone': '9811111111', 'pe-j-lic': 'RJ14 1', 'pe-j-licexp': '2027-03-01' } });
+    l.People.mount();
+    clickAct(l, 'peJoinSave', {});
+    await r9Ticks();
+    const rec = (l.written.filter((w) => w.store === 'drivers')[0] || {}).rec;
+    assert(rec && rec.docs.license && rec.docs.license.number === 'RJ14 1', 'no licence in the vault');
+  });
+  assert(e, 'a joiner\'s licence left out of the vault went unnoticed');
+});
+
+/* ROUND 9, ITEM 5: PEOPLE GOES ON (round9-change-and-refuse-ui.md section 5). Past 200, "Show {n} more" under the count
+ * line, its number drawn (the word list loaded, as a page has it); a press draws the next 200 in place; at the end no
+ * button. (The found list's own button is the same moreBtn; the browser check presses it on the real-shaped records.) */
+function r9Crew(src) {
+  const cache = fullCache();
+  const crew = [];
+  for (let i = 0; i < 450; i++) crew.push({ id: 'd9-' + i, name: 'Test Person ' + i, crewRole: 'driver', busId: null, userId: null, status: 'active', docs: {}, photo: '' });
+  cache.drivers = crew;
+  const l = load({ role: 'owner', cache: cache, src: src });
+  let html = l.People.render(mdl(l, {}));
+  const rows = (h) => (h.match(/class="v2row pe-person"/g) || []).length;
+  assert.strictEqual(rows(html), 200, 'People does not start at 200');
+  assert(/data-act="peMore">Show 200 more</.test(html), 'no "Show 200 more" under People: ' + (html.match(/data-act="peMore">[^<]*</) || ['no button'])[0]);
+  l.People.mount();
+  let last = '';
+  const host = { set innerHTML(v) { last = v; }, get innerHTML() { return last; } };
+  l.win.document.querySelector = (sel) => (sel === '.pe-list' ? host : null);
+  const btn = { getAttribute: (k) => (k === 'data-act' ? 'peMore' : null) };
+  const ev = { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) }, preventDefault() {} };
+  l.clicks.forEach((h) => h(ev));
+  assert.strictEqual(rows(last), 400, 'a press does not draw the next 200 people');
+  assert(/data-act="peMore">Show 50 more</.test(last), 'the button does not say what is left (50)');
+  l.clicks.forEach((h) => h(ev));
+  assert.strictEqual(rows(last), 450, 'the last people are not reached');
+  assert(!/data-act="peMore"/.test(last), 'a "Show more" with nothing left');
+}
+test('R9.5p past 200 people, "Show 200 more", then "Show 50 more", then none', () => r9Crew());
+[['"Show more" grows nothing', '    crewLimit += CREW_CAP;\n', ''],
+ ['the count in the values blanked again ("Show  more")', "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n", '']].forEach(([what, from, to]) => {
+  test('R9.5p MUTANT must fail: ' + what, () => {
+    assert.strictEqual(PE_JS.split(from).length, 2, 'the mutation target is not in people.js exactly once: ' + from.slice(0, 60));
+    let red = false;
+    try { r9Crew(PE_JS.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + what);
+  });
+});
+
 Promise.all(later.map((t) => t.p.then(function () { note(t.name, null); },
                                       function (e) { note(t.name, e); })))
   .then(function () {

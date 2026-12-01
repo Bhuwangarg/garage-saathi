@@ -66,6 +66,9 @@
  * The ranking is §3.3's, exactly, and the ORDER OF THE BANDS is the spec
  * author's judgement rather than arithmetic — a gate hold against ninety
  * thousand rupees of unexplained stock is not a sum. Nothing is invented here.
+ * Round 8 (item 10) corrected that judgement where it failed in use: work waiting
+ * on a person is band 3 and the papers band 4, nearest date first
+ * (round8-old-app-features-ux.md section 10).
  *
  * The desk layout is this screen's one exception to the one-line desk row: the
  * reason IS the content, so `v2row-why` keeps its wrapped reason at both
@@ -172,7 +175,9 @@
     attEmptyFilter: { en: 'Nothing under {0}.', hi: '' },
     attMore: { en: '{0} shown. {1} more. Use the filters above.', hi: '' },
     attUnranked: { en: 'Could not be ranked ({0})', hi: '' },
-    attHeld: { en: 'Bus {0} held at the gate', hi: '' },
+    /* Round 9, item 10: the row says what the check is -- waiting for go or hold -- where it said "held", which it is
+     * not yet; its press opens that check on the Gate round, where the owner or a supervisor decides it. */
+    attGateWaits: { en: 'Bus {0} waits for go or hold', hi: '' },  // NEW, pending with its row's other words (draft on the list)
     attHeldWhy: { en: '{0} failed the {1} check. Nobody has decided.', hi: '' },
     attStanding: { en: { one: 'Standing {n} hour.', other: 'Standing {n} hours.' }, hi: '' },
     // Never the word "verified" on a card nobody has verified.
@@ -322,24 +327,27 @@
       stores: ['ledger', 'users'], build: pilferRows },
     { key: 'challan', cap: 'challans', band: 2, mark: 'challan', tone: 'crit',
       stores: ['challans', 'buses'], build: challanRows },
-    { key: 'busPaper', cap: 'fleet', band: 3, mark: 'doc', tone: 'warn',
+    /* ROUND 8 (item 10): papers and units at a vendor are band 4 and today's work band 3, swapped, so a hundred papers
+     * long run out no longer push every sign-off and tonight's empty seat off "What needs you" (round8-old-app-
+     * features-ux.md section 10). */
+    { key: 'busPaper', cap: 'fleet', band: 4, mark: 'doc', tone: 'warn',
       stores: ['buses'], build: busPaperRows },
     /* The other half of kind 3, and the reason the count is ten. A crew
      * document is `manageDrivers` and is permission-or-self (`02 §4.3`); it
      * leaked once already (`02 §6.2`). It shares a mark with the bus paper
      * above and shares no store, no reader and no query with it. */
-    { key: 'crewPaper', cap: 'manageDrivers', band: 3, mark: 'doc', tone: 'warn',
+    { key: 'crewPaper', cap: 'manageDrivers', band: 4, mark: 'doc', tone: 'warn',
       stores: ['drivers'], build: crewPaperRows },
-    { key: 'verifyJob', cap: 'verifyJob', band: 4, mark: 'ok', tone: 'ok',
+    { key: 'verifyJob', cap: 'verifyJob', band: 3, mark: 'ok', tone: 'ok',
       stores: ['jobcards', 'buses', 'users'], identity: 'closedBy', build: verifyRows },
-    { key: 'breakdown', cap: 'logIncident', band: 4, mark: 'bus', tone: 'warn',
+    { key: 'breakdown', cap: 'logIncident', band: 3, mark: 'bus', tone: 'warn',
       stores: ['breakdowns', 'buses'], build: breakdownRows },
-    { key: 'seat', cap: 'assignDriver', band: 4, mark: 'seat', tone: 'warn',
+    { key: 'seat', cap: 'assignDriver', band: 3, mark: 'seat', tone: 'warn',
       stores: ['nightlist', 'drivers', 'dutylog', 'buses'], build: seatRows },
     /* Outside repair: a unit out at a vendor past the limit. Declared on `outsideJob` and NOT on
      * `gatePass`: a storekeeper may issue and receive a slip and still has no business being told
      * which vendor is holding a unit. Last in the table so the builders' KINDS[n] indexes hold. */
-    { key: 'outsideUnit', cap: 'outsideJob', band: 3, mark: 'doc', tone: 'warn',
+    { key: 'outsideUnit', cap: 'outsideJob', band: 4, mark: 'doc', tone: 'warn',
       stores: ['gatepasses', 'buses'], build: outsideUnitRows },
     /* Round 6 (item 11; the audit's D11: "Attention says Money 0 while Money lists 32 supplier bills over 30 days
      * old"): a supplier bill unpaid for more than 30 days, one row each, by Money's own rule (Money.oldBills), so this
@@ -349,12 +357,13 @@
       stores: ['purchases'], build: oldBillRows },
   ];
 
-  // The four bands, in the bands' own order, with the tab that selects each.
+  // The four bands, in the bands' own order, with the tab that selects each. Round 8: work waiting on a person (3)
+  // before the papers (4).
   const BANDS = [
     { filter: 'safety', band: 1, word: 'attSafety' },
     { filter: 'money', band: 2, word: 'attMoney' },
-    { filter: 'papers', band: 3, word: 'attPapers' },
-    { filter: 'waiting', band: 4, word: 'attWaiting' },
+    { filter: 'waiting', band: 3, word: 'attWaiting' },
+    { filter: 'papers', band: 4, word: 'attPapers' },
   ];
 
   function kindOf(key) {
@@ -457,9 +466,12 @@
       to: o.to,
       params: o.params || null,
       basis: basis,
-      // Bands 1 and 4 read longest-standing first; band 2 reads biggest money
-      // first; band 3 reads most overdue first, and overdue is negative.
-      rank: basis === null ? null : (kind.band === 3 ? basis : -basis),
+      // Bands 1 and 3 read longest-standing first; band 2 reads biggest money first. Band 4, the papers and the units
+      // at a vendor, reads NEAREST TO TODAY first, on either side of it (round 8, item 10): its basis is days to the
+      // date that matters, negative once it has passed, so a paper that ran out yesterday and one that runs out
+      // tomorrow come before one that ran out a year ago. It was "most overdue first" (basis), which put a hundred
+      // papers long run out above every sign-off.
+      rank: basis === null ? null : (kind.band === 4 ? Math.abs(basis) : -basis),
     };
   }
 
@@ -483,7 +495,7 @@
       const r = row(KINDS[0], {
         id: g.id,
         basis: hours,
-        t: fill('attHeld', [busName(buses, g.busId)]),
+        t: fill('attGateWaits', [busName(buses, g.busId)]),
         sub: fill('attHeldWhy', [failed, at]) + ' '
           + say('attStanding', hours === null ? 0 : Math.round(hours)),
         act: figureOf(hours, 'attUnitH'),
@@ -711,12 +723,31 @@
    * that belongs is Buses' five fixed paper rows, where a missing paper is
    * visible as missing.
    */
+  /* THE PAPER IN FORCE for each type of a bus's papers (round 9, item 1): the one that runs out last, and a paper marked
+   * removed is not there. The server keeps a bus's papers by type and number, so a renewal under a new number leaves
+   * the old paper on the record: a row for each paper counted a renewed paper still "Expired", and the count did not
+   * fall. The same rule as Buses' paperInForce (v2/screens/buses.js), held on the same kind of cases in test_v2_buses.js
+   * (R9.1) and test_v2_attention.js (round 9). Types are matched case-blind, in the order they first appear. */
+  function papersInForce(docs) {
+    const by = {}, order = [];
+    for (let j = 0; j < docs.length; j++) {
+      const d = docs[j];
+      if (!d || d.removedAt) continue;
+      const k = String(d.type == null ? '' : d.type).replace(/^\s+|\s+$/g, '').toLowerCase();
+      const cur = by[k];
+      if (!cur) { by[k] = d; order.push(k); continue; }
+      const a = whenMs(d.expiry), b = whenMs(cur.expiry);
+      if (a !== null && (b === null || a > b)) by[k] = d;
+    }
+    return order.map((k) => by[k]);
+  }
+
   function busPaperRows(read, me, now) {
     const buses = live(read('buses'));
     const out = [], bad = [];
     for (let i = 0; i < buses.length; i++) {
       const b = buses[i];
-      const docs = b.docs || EMPTY;
+      const docs = papersInForce(b.docs || EMPTY);
       if (!docs.length) continue;
       for (let j = 0; j < docs.length; j++) {
         const d = docs[j];
@@ -834,9 +865,9 @@
       if (d === null) continue;                        // no issue date: nothing to count from
       const days = Math.floor(d);
       if (days < limit) continue;
-      const tap = p.jobId
-        ? { to: 'jobcard', params: { id: p.jobId, pass: p.id } }
-        : { to: 'store', params: { pieceId: p.componentId } };
+      /* Round 8, item 9: the pass itself, on Fuel & tyres -> Gate passes with its paper open. It went to the job card or
+       * to Store with a `pass` / `pieceId` that neither screen read, so the press landed a screen away from the pass. */
+      const tap = { to: 'fuel', params: { tab: 'passes', pass: p.id } };
       out.push(row(KINDS[10], {
         id: p.id,
         basis: limit - days,
@@ -1297,7 +1328,12 @@
     if (!index) return tabs(null) + (typeof root.skeleton === 'function' ? root.skeleton(6) : '');
     const use = FILTERS.indexOf(f) === -1 ? filter : f;
     const rows = narrow(index.rows, use);
-    let out = tabs(index.counts) + fresh(index, opts.offline === true);
+    /* The advisor sits ABOVE the list, under the filter strip (round 7, round7-desk-layout-ui.md section 5: "an
+     * action is not under its list"). It used to come last, after the ranked list, because the list is what the
+     * person came for -- which put the question box 118 rows and 7,000 px down at 1366, where nobody found it. At a
+     * desk it is one line (the box and its button side by side, attention.css), so the list still starts near the
+     * top; on a phone it is the card it was. What it does is unchanged. */
+    let out = tabs(index.counts) + fresh(index, opts.offline === true) + ask(opts.offline === true);
 
     if (!rows.length) {
       out += use === 'all'
@@ -1330,9 +1366,7 @@
         + '</h2><div class="att-list">' + list + '</div>';
     }
 
-    // Last, not first: the advisor is the most expensive path in the product
-    // and the ranked list is what the person came for.
-    return out + ask(opts.offline === true);
+    return out;
   }
 
   function empty(text, icon) {

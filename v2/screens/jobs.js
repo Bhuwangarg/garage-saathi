@@ -94,6 +94,15 @@
     jbHoursShort: { en: '{h} h', hi: '' },
     jbDaysShort: { en: '{d} d', hi: '' },
     jbWorkSub: { en: '{open} open · {rework} rework · {days} days average turnaround', hi: '' },
+    // Round 8's branch, the audit's early look at 02c4504 (item 4): a mechanic's cards away for repair are not in his
+    // list (the Open list is what stands in the yard), so they are counted apart and said where his count is.
+    jbWorkSubAway: { en: '{open} open · {away} away for repair · {rework} rework · {days} days average turnaround', hi: '' },
+    // Round 8, item 4 (round8-old-app-features-ui.md section 4).
+    jbListMech: { en: 'Open cards of {name}', hi: '{name} के खुले कार्ड' },  // NEW (draft)
+    jbListMechAway: { en: 'Not in this list: {n} more of {name}\'s cards, away for repair.',
+                      hi: 'इस सूची में नहीं: {name} के {n} और कार्ड, बाहर मरम्मत पर।' },  // NEW (draft; बाहर मरम्मत पर is the old app's owAway)
+    jbDaysUnknown: { en: 'Days could not be worked out for {n} closed cards: no time they came in or were closed.',
+                     hi: '{n} बंद कार्ड के दिन नहीं निकल सके: उनके आने या बंद होने का समय नहीं है।' },  // NEW (draft)
 
     jbEmptyOpen: { en: 'Nothing standing in the yard', hi: '' },
     jbEmptyOpenHint: { en: 'Every bus is on the road.', hi: '' },
@@ -114,13 +123,15 @@
     jbCrew: { en: 'Who is on it?', hi: '' },
     jbNobody: { en: 'Nobody yet', hi: '' },
     jbOdo: { en: 'Odometer reading', hi: '' },
+    jbOdoNotWorking: { en: 'Odometer not working on this bus', hi: 'इस बस का ओडोमीटर काम नहीं कर रहा' },  // NEW round 8, the old app's odoBroken
     jbSave: { en: 'Save', hi: '' },
     jbSaving: { en: 'Saving...', hi: '' },
 
     jbThMechanic: { en: 'Mechanic', hi: '' },
     jbThOpen: { en: 'Open', hi: '' },
     jbThRework: { en: 'Rework', hi: '' },
-    jbThDays: { en: 'Days', hi: '' }
+    jbThDays: { en: 'Days', hi: '' },
+    jbThAway: { en: 'Away for repair', hi: 'बाहर मरम्मत पर' }  // NEW, the old app's owAway (i18n-hi.js)
   };
 
   var registered = false;
@@ -138,6 +149,10 @@
 
   function say(id, vals, n) {
     register();
+    /* A count named in the values is the count (round 9): w() takes the count as its second argument and strips a
+     * {n} it was not given, so "Show {n} more" read "Show  more" wherever the count came in the values, as the job
+     * card's say() already knew (measured: evidence/round9/tools/countword9.js in the audit's folder). */
+    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;
     var s;
     if (registered && typeof root.w === 'function') s = root.w(id, n);
     else {
@@ -421,17 +436,20 @@
     var role = me ? String(me.role) : null;
     var loading = !(m && m.cache) || m.cache.jobcards === undefined;
     var list = listOf(m);
+    /* A mechanic's own Open list (round 8, item 4): the workload's row opens the Open list for him alone, by the one
+     * crew rule (Jobcard.onJob), named for him. The Workload tab stays the current one, so Back comes back to it. */
+    var who = list === 'open' && m.params && m.params.who != null && m.params.who !== '' ? String(m.params.who) : null;
     if (list && arrivalOf(m.params) !== listArrived) {
       listArrived = arrivalOf(m.params);
       setQuery('');
-      if (list === 'open') filter('open');
+      if (list === 'open' && !who) filter('open');
     }
     var which = filter(m && m.filter);
     /* A tab this role does not have cannot be the current one: the strip remembers its last choice in a
      * module variable, so a mechanic who signs in on a phone an owner left on Away must not be shown it. */
     if (tabsFor(role).indexOf(which) < 0) which = filter('open');
     // The Open list IS the Open tab; the other lists are drawn under their own name, with no tab and no search.
-    var named = list && list !== 'open' ? list : null;
+    var named = list && list !== 'open' ? list : (who ? 'mech' : null);
     var users = rowsOf(m, 'users'), buses = rowsOf(m, 'buses');
     var now = Date.now();
 
@@ -442,7 +460,17 @@
 
     var picked = [];
     var q = query.toLowerCase().replace(/^\s+|\s+$/g, '');
-    if (named) {
+    var whoAway = 0;
+    if (named === 'mech') {
+      /* Not `open`: that name is the function's own count above, "{n} standing", and a `var` here wrote this array
+       * over it, so his list's line read "— No data" (round 8's branch, found fixing the audit's item 4). */
+      var g = jc(), inYard = loading ? [] : listCards('open', m), k;
+      for (k = 0; k < inYard.length; k++) if (g && typeof g.onJob === 'function' && g.onJob(inYard[k], who)) picked.push(inYard[k]);
+      picked.sort(byEnter);
+      // ...and his cards away for repair, not in it: said once, under the list's name (the audit's early look, item 4).
+      var gone = loading ? [] : listCards('away', m);
+      for (k = 0; k < gone.length; k++) if (g && typeof g.onJob === 'function' && g.onJob(gone[k], who)) whoAway++;
+    } else if (named) {
       picked = loading ? [] : listCards(named, m);
       picked.sort(named === 'waiting' ? byClosedNewest : byEnter);
     } else {
@@ -460,7 +488,8 @@
     for (i = 0; i < shown.length; i++) out.push(viewRow(shown[i], m, users, buses, now));
 
     return {
-      loading: loading, filter: which, role: role, me: me, list: named,
+      loading: loading, filter: which, role: role, me: me, list: named, who: who,
+      whoName: who ? nameOf(users, who) : '', whoAway: whoAway,
       density: (m && m.density) || 'yard',
       offline: !!(m && m.offline), stale: !!(m && m.stale),
       at: lastSyncAt(),
@@ -479,27 +508,45 @@
 
   /* Three numbers, never blended into one score — [E] 38e1914: "who should take
    * this job" is not a question one score answers. */
+  /* A closed card's turnaround, the old app's (jobDownDays, mechanicScore): out minus enter when the card carries
+   * both, else closed minus created. null for a card not closed, or one that carries neither pair (round 8, item 4:
+   * "Days" read only out minus enter, which almost no card has, so it was a dash). */
+  function turnaround(c) {
+    if (!c || !closed(c)) return null;
+    var n = function (x) { return typeof x === 'number' && isFinite(x) ? x : null; };
+    var enter = n(c.enterAt), out = n(c.outAt), done = n(c.closedAt), made = n(c.createdAt);
+    if (enter !== null && out !== null && out >= enter) return out - enter;
+    if (made !== null && done !== null && done >= made) return done - made;
+    return null;
+  }
+
   function workload(cards, users) {
-    var by = {}, g = jc(), i, j;
+    var by = {}, g = jc(), i, j, unknownDays = 0;
     for (i = 0; i < cards.length; i++) {
       var crew = g ? g.crew(cards[i]) : [];
       for (j = 0; j < crew.length; j++) {
         var k = crew[j].userId;
-        if (!by[k]) by[k] = { id: k, name: nameOf(users, k), open: 0, rework: 0, spanMs: 0, spans: 0 };
-        if (!closed(cards[i])) by[k].open++;
-        if (cards[i].rework) by[k].rework++;
-        if (cards[i].enterAt != null && cards[i].outAt != null) {
-          by[k].spanMs += cards[i].outAt - cards[i].enterAt;
-          by[k].spans++;
-        }
+        if (!by[k]) by[k] = { id: k, name: nameOf(users, k), open: 0, away: 0, rework: 0, spanMs: 0, spans: 0 };
+        /* OPEN IS WHAT HIS ROW OPENS (round 8's branch, the audit's early look at 02c4504, item 4): "Vijay 11" opened
+         * "Open cards of Vijay (9)"; the two were his cards away for repair, which the Open list leaves out by its own
+         * rule (standing in the yard). They are counted apart, and said beside his count, never in it. */
+        if (matches(cards[i], 'open')) by[k].open++;
+        else if (matches(cards[i], 'away')) by[k].away++;
+        // Rework is the old app's own count of times a card was sent back (rejectJob writes reworkCount, round 8).
+        var rw = Number(cards[i].reworkCount);
+        if (isFinite(rw) && rw > 0) by[k].rework += rw;
+        var span = turnaround(cards[i]);
+        if (span !== null) { by[k].spanMs += span; by[k].spans++; }
       }
+      if (closed(cards[i]) && crew.length && turnaround(cards[i]) === null) unknownDays++;
     }
     var out = [];
     Object.keys(by).forEach(function (k) {
       var e = by[k];
-      e.days = e.spans ? Math.round(e.spanMs / e.spans / 86400000) : null;
+      e.days = e.spans ? Math.round(e.spanMs / e.spans / 8640000) / 10 : null;   // days, one decimal
       out.push(e);
     });
+    out.unknownDays = unknownDays;
     out.sort(function (a, b) { return b.open - a.open || String(a.name).localeCompare(String(b.name)); });
     return out;
   }
@@ -571,9 +618,9 @@
       }
       out += '<button class="v2row" type="button" data-card="' + esc(r.id) + '">'
         + '<span class="lead jb-' + r.tone + '">' + draw(r.away ? 'map' : 'job', desk ? 16 : 20) + '</span>'
-        + '<span class="t">' + esc(r.reg + ' — ' + r.fault) + '</span>'
-        + (desk ? '' : '<span class="sub">' + esc(r.sub) + '</span>')
-        + '<span class="act' + (r.away ? ' jb-' + r.daysTone : '') + '">' + act + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(r.reg + ' — ' + r.fault) + '</div>'
+        + (desk ? '' : '<div class="sub">' + esc(r.sub) + '</div>') + '</div>'
+        + '<div class="act' + (r.away ? ' jb-' + r.daysTone : '') + '">' + act + '</div></button>';
     }
     return out;
   }
@@ -585,16 +632,27 @@
   function workloadTable(v) {
     var out = '<tr><th>' + esc(say('jbThMechanic')) + '</th>'
       + '<th class="fig">' + esc(say('jbThOpen')) + '</th>'
+      + '<th class="fig">' + esc(say('jbThAway')) + '</th>'
       + '<th class="fig">' + esc(say('jbThRework')) + '</th>'
       + '<th class="fig">' + esc(say('jbThDays')) + '</th></tr>';
     for (var i = 0; i < v.workload.length; i++) {
       var e = v.workload[i];
-      out += '<tr><td>' + esc(e.name) + '</td>'
+      // Pressable at a desk too (round 8, item 4): the same act as the phone's row, his own Open list.
+      out += '<tr class="jb-work-r" data-act="jobsMechanic" data-who="' + esc(e.id) + '" tabindex="0">'
+        + '<td>' + esc(e.name) + '</td>'
         + '<td class="fig">' + fig(e.open) + '</td>'
+        + '<td class="fig">' + fig(e.away) + '</td>'
         + '<td class="fig">' + fig(e.rework) + '</td>'
-        + '<td class="fig">' + fig(e.days) + '</td></tr>';
+        + '<td class="fig">' + fig(e.days, { format: oneDecimalOf }) + '</td></tr>';
     }
-    return '<table class="table jb-work">' + out + '</table>';
+    return '<table class="table jb-work">' + out + '</table>' + unknownLine(v);
+  }
+
+  function oneDecimalOf(n) { var F = root.fmt; return F && typeof F.oneDecimal === 'function' ? F.oneDecimal(n) : String(n); }
+  // Once, under the list: the closed cards whose days could not be worked out (round 8, item 4).
+  function unknownLine(v) {
+    var n = v.workload && v.workload.unknownDays;
+    return n ? '<p class="jb-dim">' + esc(say('jbDaysUnknown', null, n)) + '</p>' : '';
   }
 
   function workloadRows(v) {
@@ -604,12 +662,12 @@
       var e = v.workload[i];
       out += '<button class="v2row" type="button" data-act="jobsMechanic" data-who="' + esc(e.id) + '">'
         + '<span class="lead">' + draw('person', 20) + '</span>'
-        + '<span class="t">' + esc(e.name) + '</span>'
-        + '<span class="sub">' + esc(say('jbWorkSub', { open: e.open, rework: e.rework,
-                                                        days: e.days == null ? '—' : e.days })) + '</span>'
-        + '<span class="act">' + fig(e.open) + '</span></button>';
+        + '<div class="txt"><div class="t">' + esc(e.name) + '</div>'
+        + '<div class="sub">' + esc(say(e.away ? 'jbWorkSubAway' : 'jbWorkSub', { open: e.open, away: e.away, rework: e.rework,
+                                                        days: e.days == null ? '—' : oneDecimalOf(e.days) })) + '</div></div>'
+        + '<div class="act">' + fig(e.open) + '</div></button>';
     }
-    return out;
+    return out + unknownLine(v);
   }
 
   function empty(v) {
@@ -636,7 +694,9 @@
     if (!v.hasAny && v.offline) {
       return typeof root.offlineState === 'function' ? root.offlineState() : '';
     }
-    if (v.filter === 'workload') return v.workload.length ? workloadRows(v) : empty(v);
+    /* A named list is its rows whatever tab is current: a mechanic's own list is opened FROM the Workload tab, which
+     * stays the current one so Back comes back to it (round 8, item 4) -- and the list drew the workload again. */
+    if (v.filter === 'workload' && !v.list) return v.workload.length ? workloadRows(v) : empty(v);
     if (!v.rows.length) return empty(v);
     /* Closed cards with no day recorded: said once, above the rows, not as a dash on each (round 6, item 1). */
     var undated = 0, k;
@@ -668,8 +728,11 @@
     if (v.list) {
       // Exactly the rows the count counted, under the count's own name, and the way back to every job.
       return '<div class="jb">' + fresh(v)
-        + '<h3 class="jb-listh" data-jb-listname="' + esc(v.list) + '">' + esc(say(LIST_WORD[v.list]))
+        + '<h3 class="jb-listh" data-jb-listname="' + esc(v.list) + '">'
+        + esc(v.list === 'mech' ? say('jbListMech', { name: v.whoName || v.who }) : say(LIST_WORD[v.list]))
         + ' (' + esc(String(v.total)) + ')</h3>'
+        + (v.list === 'mech' && v.whoAway ? '<p class="jb-dim" data-jb-away>'
+          + esc(say('jbListMechAway', { name: v.whoName || v.who }, v.whoAway)) + '</p>' : '')
         + '<button type="button" class="btn btn-quiet" data-act="jobListAll">' + esc(say('jbListAll')) + '</button>'
         + '<div class="jb-list" data-jb-list>' + body(v) + '</div></div>';
     }
@@ -694,9 +757,46 @@
   }
   function onInput(ev) {
     var t = ev && ev.target;
-    if (!t || typeof t.getAttribute !== 'function' || t.getAttribute('data-jb-find') === null) return;
+    if (!t || typeof t.getAttribute !== 'function') return;
+    if (t.getAttribute('data-jb-odotick') !== null) { odoShown(); return; }
+    if (t.getAttribute('data-jb-find') === null) return;
     setQuery(t.value);
     repaintList();
+  }
+  /* `change` is for the tick alone (round 8's branch, the audit's look of 29 Nov). The search box fires `change` too,
+   * as it loses the cursor, and it loses it at the very press on a card it found (the button going down): drawing the
+   * list again then put a new row under the press before it came up, and the first press after a search opened
+   * nothing. Every letter has come as `input` already, so the search takes nothing from `change`. */
+  function onChange(ev) {
+    var t = ev && ev.target;
+    if (!t || typeof t.getAttribute !== 'function') return;
+    if (t.getAttribute('data-jb-odotick') !== null) odoShown();
+  }
+
+  /* Round 8, item 2: the new card sheet's reading is not asked while "Odometer not working" is ticked. */
+  function odoShown() {
+    var d = root.document, form = d && d.querySelector ? d.querySelector('[data-sheet="newjob"]') : null;
+    if (!form) return;
+    var tick = form.querySelector('[data-jb-odotick]'), field = form.querySelector('[data-jb-odo]');
+    if (field) field.hidden = !!(tick && tick.checked);
+  }
+
+  // A bus chosen in the new card sheet puts its mark on the tick (round 8, item 2), as the old app's sheet did.
+  function onPick(ev) {
+    var dt = ev && ev.detail;
+    if (!dt || dt.name !== BUS_PICK) return;
+    var d = root.document, form = d && d.querySelector ? d.querySelector('[data-sheet="newjob"]') : null;
+    var tick = form ? form.querySelector('[data-jb-odotick]') : null;
+    if (!tick) return;
+    var bus = busById(dt.id);
+    tick.checked = !!(bus && bus.odoBroken === true);
+    odoShown();
+  }
+
+  function busById(id) {
+    var c = (root.S && root.S.cache) || {}, list = c.buses || [], i;
+    for (i = 0; i < list.length; i++) if (list[i] && String(list[i].id) === String(id)) return list[i];
+    return null;
   }
 
   /* The new-card sheet. The card is created on the FIRST screen, so an
@@ -722,7 +822,9 @@
     return out;
   }
 
-  function newSheet(buses, users) {
+  /* `mayMark`: the login writes a bus (the owner and the supervisor), so it gets "Odometer not working on this bus"
+   * (round 8, item 2): the old app's tick, set from the chosen bus's mark (onPick) and saved onto the bus. */
+  function newSheet(buses, users, mayMark) {
     var P = root.Picker, i;
     if (P && typeof P.source === 'function') P.source(BUS_PICK, busItems(buses));
     var c = '<option value="">' + esc(say('jbNobody')) + '</option>';
@@ -747,10 +849,12 @@
       + '<select class="select" data-field="priority">' + p + '</select></label>'
       + '<label class="num"><span class="num-l">' + esc(say('jbCrew')) + '</span>'
       + '<select class="select" data-field="crew">' + c + '</select></label>'
-      + '<label class="num"><span class="num-l">' + esc(say('jbOdo')) + '</span>'
+      + '<label class="num" data-jb-odo><span class="num-l">' + esc(say('jbOdo')) + '</span>'
       + '<input class="field num-in" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off"'
       + ' enterkeyhint="done" data-kind="whole" data-field="odometer">'
       + '</label>'
+      + (mayMark ? '<label class="num jb-odotick"><input type="checkbox" data-field="odoBroken" data-jb-odotick> '
+          + esc(say('jbOdoNotWorking')) + '</label>' : '')
       + '<button type="button" class="btn btn-primary jb-wide" data-act="jobNewSave">'
       + esc(say('jbSave')) + '</button></form>';
   }
@@ -801,6 +905,8 @@
     if (root.document && typeof root.document.addEventListener === 'function') {
       root.document.addEventListener('click', handler);
       root.document.addEventListener('input', onInput);
+      root.document.addEventListener('change', onChange);
+      root.document.addEventListener('picker-change', onPick);
     }
     return handler;
   }
@@ -818,6 +924,8 @@
     if (handler && root.document && typeof root.document.removeEventListener === 'function') {
       root.document.removeEventListener('click', handler);
       root.document.removeEventListener('input', onInput);
+      root.document.removeEventListener('change', onChange);
+      root.document.removeEventListener('picker-change', onPick);
     }
     handler = null;
     visits++;                        // the next time the screen is drawn is another visit
@@ -862,18 +970,63 @@
     if (el.getAttribute('data-act') === 'jobNew') return openNew();
     if (el.getAttribute('data-act') === 'jobNewSave') return saveNew(el);
     if (el.getAttribute('data-act') === 'jobsMechanic') {
-      // Tapping a mechanic opens their cards as the Open list pre-filtered, not
-      // a scorecard.
-      filter('open');
-      if (root.Shell && typeof root.Shell.mount === 'function') root.Shell.mount(ID, null);
+      // Tapping a mechanic opens THEIR cards as the Open list pre-filtered, not a scorecard (screens-work.md,
+      // "Mechanic workload"). It opened everybody's: data-who was written and read nowhere (round 8, item 4).
+      if (ev.preventDefault) ev.preventDefault();
+      var who = el.getAttribute('data-who');
+      if (root.Router && typeof root.Router.go === 'function') root.Router.go(ID, { list: 'open', who: who });
     }
+  }
+
+  /* ROUND 9, item 8: the new card's reading is checked as the fuel form checks a fill's -- refused below the bus's last
+   * reading, asked about once far above it -- against the fuel form's own last reading (Fuel.lastReading over the
+   * bus's fills), read when the sheet opens. */
+  var newFills = null;
+  function lastFor(busId) {
+    var F = root.Fuel, cache = (root.S && root.S.cache) || {};
+    var bus = (cache.buses || []).filter(function (b) { return b && String(b.id) === String(busId); })[0];
+    if (!bus || !F || typeof F.lastReading !== 'function') return null;
+    return F.lastReading(bus, newFills || cache.fuel || []);
+  }
+  function odoWords(id, params) {
+    var O = root.Odo, t = typeof root.w === 'function' ? root.w(id) : (O && O.COPY && O.COPY[id] ? O.COPY[id].en : '');
+    return String(t).replace(/\{(\w+)\}/g, function (_, k) { return params && params[k] != null ? params[k] : ''; });
+  }
+  function focusOdo() {
+    var d = root.document, f = d && d.querySelector ? d.querySelector('[data-sheet="newjob"] [data-field="odometer"]') : null;
+    if (f && typeof f.focus === 'function') f.focus();
+  }
+  // -> true to go on: no reading, a broken odometer, or a reading the person stands by.
+  async function readingOk(vals) {
+    if (!vals || vals.odoBroken === true || vals.odometer === '' || vals.odometer == null) return true;
+    var n = Number(vals.odometer), O = root.Odo, last = lastFor(vals.busId);
+    if (!isFinite(n) || !last || !O) return true;
+    var low = typeof O.check === 'function' ? O.check(last.km, n, Date.now()) : null;
+    if (low) {
+      if (root.V2 && root.V2.toast) root.V2.toast(odoWords('odoLower', low.params), { kind: 'warn' });
+      focusOdo();
+      return false;
+    }
+    var far = typeof O.far === 'function' ? O.far(last.km, last.at, n, Date.now()) : null;
+    if (!far) return true;
+    // "Change it" puts the cursor back in the reading: the question gives it there as it closes (focusOnNo).
+    var d0 = root.document, box = d0 && d0.querySelector ? d0.querySelector('[data-sheet="newjob"] [data-field="odometer"]') : null;
+    var yes = root.V2 && typeof root.V2.confirmDialog === 'function'
+      ? await root.V2.confirmDialog(O.farText(far), { yes: O.farWord('odoFarYes'), no: O.farWord('odoFarNo'), focusOnNo: box }) : false;
+    if (!yes && !box) focusOdo();
+    return !!yes;
   }
 
   function openNew() {
     var v = root.V2, s = root.S;
     if (!v || typeof v.openSheet !== 'function') return;
+    newFills = null;
+    if (root.DB && typeof root.DB.all === 'function') {
+      Promise.resolve(root.DB.all('fuel')).then(function (rows) { newFills = rows || []; }, function () { newFills = null; });
+    }
     var cache = (s && s.cache) || {};
-    v.openSheet(say('jbSheetTitle'), newSheet(cache.buses || [], cache.users || []));
+    var role = root.S && root.S.user ? root.S.user.role : null;
+    v.openSheet(say('jbSheetTitle'), newSheet(cache.buses || [], cache.users || [], can(role, 'writeBusOdometer')));
     // The bus is the first thing to enter: the cursor starts in its search box, so the sheet is worked by keyboard.
     var d = root.document, box = d && d.querySelector ? d.querySelector('[data-sheet="newjob"] [data-picker="' + BUS_PICK + '"] [data-pk-q]') : null;
     if (box && typeof box.focus === 'function') box.focus();
@@ -901,7 +1054,7 @@
       assignedTo: f.crew ? String(f.crew) : null,
       assignees: f.crew ? [{ userId: String(f.crew), task: '' }] : [],
       enterAt: null, startAt: null, completeAt: null, outAt: null,
-      odometer: f.odometer === '' || f.odometer == null ? null : Number(f.odometer),
+      odometer: f.odoBroken === true || f.odometer === '' || f.odometer == null ? null : Number(f.odometer),
       beforePhotos: [], afterPhotos: [], partsUsed: [], partRequests: [], coreReturns: [],
       externalVendor: '', externalCost: 0,
       closedAt: null, closedBy: null, verifiedBy: null, verifiedAt: null,
@@ -916,7 +1069,9 @@
     var form = d && d.querySelector ? d.querySelector('[data-sheet="newjob"]') : null;
     if (!form || !form.querySelectorAll) return null;
     var nodes = form.querySelectorAll('[data-field]'), out = {}, i;
-    for (i = 0; i < nodes.length; i++) out[nodes[i].getAttribute('data-field')] = nodes[i].value;
+    for (i = 0; i < nodes.length; i++) {
+      out[nodes[i].getAttribute('data-field')] = nodes[i].type === 'checkbox' ? !!nodes[i].checked : nodes[i].value;
+    }
     var P = root.Picker, pk = form.querySelector('[data-picker="' + BUS_PICK + '"]');
     out.busId = P && pk ? P.value(pk) : '';
     return out;
@@ -934,11 +1089,24 @@
       if (f && typeof f.focus === 'function') f.focus();
       return;
     }
+    if (!(await readingOk(vals))) return;
     var rec = create(vals, (root.S && root.S.user) || null);
     if (!rec || !root.DB) return;
     el.setAttribute('aria-disabled', 'true');
     if ('textContent' in el) el.textContent = say('jbSaving');
     try { await root.DB.put('jobcards', rec); } catch (e) { el.removeAttribute('aria-disabled'); return; }
+    /* The tick onto the bus (round 8, item 2): marked with the time, or cleared, and only when it changes the mark.
+     * Only a login that writes a bus has the tick (the server refuses a bus from anybody else). */
+    if (typeof vals.odoBroken === 'boolean') {
+      try {
+        var bus = await root.DB.get('buses', rec.busId);
+        if (bus && (bus.odoBroken === true) !== vals.odoBroken) {
+          bus.odoBroken = vals.odoBroken;
+          bus.odoBrokenAt = vals.odoBroken ? rec.createdAt : null;
+          await root.DB.put('buses', bus);
+        }
+      } catch (e) { /* the card is saved; the bus keeps its mark, and the card says what the bus says */ }
+    }
     if (root.V2 && root.V2.closeSheet) root.V2.closeSheet();
     if (root.Router && root.Router.go) root.Router.go('jobcard', { id: rec.id });
   }
@@ -948,7 +1116,9 @@
   register();
 
   var api = { render: render, model: model, mount: mount, unmount: unmount, filter: filter, setQuery: setQuery,
-              newSheet: newSheet, create: create, idleWords: idleWords,
+              newSheet: newSheet, create: create, idleWords: idleWords, readingOk: readingOk,
+              // Round 8, item 4: the mechanics' figures and the turnaround they average.
+              workload: workload, turnaround: turnaround,
               // Round 6 (item 11): the rows each count on Today opens, for Today to count with.
               listCards: listCards, busesOf: busesOf };
 

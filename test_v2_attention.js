@@ -549,12 +549,13 @@ test('a kind the reader lacks contributes nothing to any filter count and nothin
   const all = idx(l, 'owner');
   const some = idx(l, 'crewmanager');
   assert(all.counts.all > some.counts.all, 'the owner must see more than a crew manager on the same device');
-  // A crew manager's rows are kinds 3b (band 3) and 9 (band 4) and nothing else.
+  // A crew manager's rows are kinds 3b (band 4 since round 8) and 9 (band 3 since round 8) and nothing else.
   assert.strictEqual(some.counts.safety, 0, 'a crew manager has no safety rows and a count said so');
   assert.strictEqual(some.counts.money, 0, 'a crew manager has no money rows and a count said so');
   assert.strictEqual(some.counts.papers + some.counts.waiting, some.counts.all);
-  // Every count is the real number of held rows in that band, summed back.
-  const bands = { safety: 1, money: 2, papers: 3, waiting: 4 };
+  // Every count is the real number of held rows in that band, summed back. CHANGED ON PURPOSE, round 8 (29 Nov 2026,
+  // item 10): work waiting on a person is band 3 and the papers band 4.
+  const bands = { safety: 1, money: 2, waiting: 3, papers: 4 };
   for (const f of Object.keys(bands)) {
     const n = all.rows.filter((r) => r.band === bands[f]).length;
     assert.strictEqual(all.counts[f], n, f + ' count disagrees with the rows in its band');
@@ -812,8 +813,11 @@ test('four bands in §3.3\'s order, each kind in the band the spec gives it', ()
     gateDecide: 1, unsafe: 1,                        // somebody standing still or unsafe
     stock: 2, pilferage: 2, challan: 2,              // money is leaving
     oldBill: 2,                                      // CHANGED ON PURPOSE, round 6 (item 11): a bill owed, in rupees
-    busPaper: 3, crewPaper: 3, outsideUnit: 3,       // a clock ending in a fine or a stopped bus
-    verifyJob: 4, breakdown: 4, seat: 4,             // work waiting on a person
+    /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 10 (round8-old-app-features-ux.md section 10): today's work
+     * before papers. The tester's supervisor saw a hundred papers long run out and none of his garage work; the plan
+     * called the order of the bands "a judgement ... cheap to correct" (screens-shell.md). */
+    verifyJob: 3, breakdown: 3, seat: 3,             // work waiting on a person
+    busPaper: 4, crewPaper: 4, outsideUnit: 4,       // a clock ending in a fine or a stopped bus
   });
   assert.deepEqual(l.win.Attention.BANDS.map((b) => b.band), [1, 2, 3, 4], 'the tabs are not in the bands\' own order');
 });
@@ -833,11 +837,14 @@ test('the list is band ascending, and a row of a lower band is never below one o
 test('each band has exactly one basis and its own direction — and no two bands are ever compared on it', () => {
   const l = load({ role: 'owner' });
   const rows = idx(l, 'owner').rows;
-  const dir = { 1: 'desc', 2: 'desc', 3: 'asc', 4: 'desc' };
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 10: band 4 (the papers and the units at a vendor) reads NEAREST TO
+   * TODAY first, either side of it: its basis is days to the date that matters, so it reads by |basis|, lowest first.
+   * Bands 1 to 3 read highest first. */
+  const dir = { 1: 'desc', 2: 'desc', 3: 'desc', 4: 'near' };
   for (let i = 1; i < rows.length; i++) {
     const a = rows[i - 1], b = rows[i];
     if (a.band !== b.band) continue;
-    if (dir[a.band] === 'asc') assert(a.basis <= b.basis, 'band ' + a.band + ' must read lowest first');
+    if (dir[a.band] === 'near') assert(Math.abs(a.basis) <= Math.abs(b.basis), 'band ' + a.band + ' must read nearest to today first');
     else assert(a.basis >= b.basis, 'band ' + a.band + ' must read highest first');
   }
   // The comparator decides on `band` FIRST, so two rows of different bands are
@@ -847,17 +854,90 @@ test('each band has exactly one basis and its own direction — and no two bands
   assert(l.win.Attention.compare(hi, lo) < 0, 'a band-4 row with a bigger basis outranked a band-1 row');
 });
 
-/* Band 3 is days until expiry ASCENDING, and expired is negative, so most
- * overdue is first. The seed has one expired paper and one expiring one. */
-test('band 3 reads most overdue first: an expired paper is a negative number of days and leads', () => {
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 10. This was "band 3 reads most overdue first: an expired paper is a
+ * negative number of days and leads" -- which is how a hundred papers long run out came to fill the supervisor's
+ * "What needs you". The papers are band 4 now and read nearest to today first: a paper that ran out a year ago comes
+ * after one that runs out tomorrow, and both stay rows (an expired one is still --bad, an expiring one --warn). */
+test('band 4 reads nearest to today first: a paper long run out comes after one about to run out, and stays a row', () => {
   const l = load({ role: 'owner' });
-  const papers = idx(l, 'owner').rows.filter((r) => r.band === 3);
-  assert(papers.length >= 2, 'only ' + papers.length + ' paper rows');
-  assert(papers[0].basis < 0, 'the most overdue paper is not first');
-  for (let i = 1; i < papers.length; i++) assert(papers[i - 1].basis <= papers[i].basis);
-  assert.strictEqual(papers[0].tone, 'crit', 'an expired paper is not --bad');
+  const data = seed();
+  // A paper that ran out 400 days ago, beside the seed's expired and expiring ones. CHANGED ON PURPOSE, round 9 (29 Nov
+  // 2026): it was a Permit, and this bus has a Permit that runs out in 9 days. Attention now reads the paper in force
+  // for each type, the one that runs out last (round 9, item 1: a renewal leaves the old paper on the record), so the
+  // old Permit is rightly not a row; a paper long run out with nothing newer of its kind is Road tax here.
+  data.buses[0].docs.push({ type: 'Road tax', expiry: NOW - 400 * DAY });
+  const papers = l.win.Attention.index(data, me('owner'), NOW).rows.filter((r) => r.band === 4 && /Paper/.test(r.kind));
+  assert(papers.length >= 3, 'only ' + papers.length + ' paper rows');
+  for (let i = 1; i < papers.length; i++) assert(Math.abs(papers[i - 1].basis) <= Math.abs(papers[i].basis), 'a paper further from today sits above a nearer one: ' + JSON.stringify(papers.map((r) => r.basis)));
+  const old = papers.filter((r) => r.basis <= -399)[0];
+  assert(old, 'the paper run out 400 days ago is not a row');
+  assert.strictEqual(papers[papers.length - 1].id, old.id, 'the paper long run out is not last');
+  assert.strictEqual(old.tone, 'crit', 'an expired paper is not --bad');
   const soon = papers.filter((r) => r.basis > 0)[0];
+  assert(soon && papers.indexOf(soon) < papers.indexOf(old), 'a paper about to run out does not come before one long run out');
   assert.strictEqual(soon.tone, 'warn', 'an expiring paper is not --warn');
+});
+
+/* Round 9, item 1: Attention reads the paper in force for each type of a bus's papers, as the bus's page does (Buses'
+ * paperInForce; test_v2_buses.js R9.1 holds that one on the same kind of cases): the one that runs out last, a paper
+ * marked removed not there. So a renewal, under the same number or a new one, takes its row away, and so does a
+ * removal; one row per bus and type. */
+function r9Attention(src) {
+  const l = load({ role: 'owner', attention: src || undefined });
+  const data = seed();
+  data.buses = [
+    { id: 'p1', regNo: 'RJ14 PP 0001', docs: [{ type: 'Insurance', number: 'I-0', expiry: NOW - 10 * DAY },
+                                            { type: 'Insurance', number: 'I-1', expiry: NOW + 20 * DAY },
+                                            { type: 'insurance', number: 'I-2', expiry: NOW + 25 * DAY, ver: 1, removedAt: NOW - DAY, removedBy: 'u-sup' }] },
+    { id: 'p2', regNo: 'RJ14 PP 0002', docs: [{ type: 'PUC', number: 'P-1', expiry: NOW - 5 * DAY }] },
+    { id: 'p3', regNo: 'RJ14 PP 0003', docs: [{ type: 'Fitness', number: 'F-1', expiry: NOW - 6 * DAY }] },
+  ];
+  const papers = (d) => l.win.Attention.index(d, me('owner'), NOW).rows.filter((r) => r.kind === 'busPaper');
+  const before = papers(data);
+  const ins = before.filter((r) => r.id.indexOf('busPaper:p1/') === 0);
+  assert(ins.length === 1 && ins[0].basis === 20, 'bus p1: one Insurance row, the paper in force (20 days); the paper rows: '
+    + JSON.stringify(before.map((r) => [r.id, r.basis])) + '; every kind: ' + JSON.stringify(l.win.Attention.index(data, me('owner'), NOW).rows.map((r) => r.kind)));
+  assert.strictEqual(before.length, 3, 'one row per bus and type: ' + JSON.stringify(before.map((r) => r.id)));
+  // The PUC removed (marked, kept), and the Fitness renewed under a new number: two rows fewer.
+  data.buses[1].docs[0] = Object.assign({}, data.buses[1].docs[0], { ver: 1, removedAt: NOW, removedBy: 'u-own' });
+  data.buses[2].docs.push({ type: 'Fitness', number: 'F-2', expiry: NOW + 400 * DAY });
+  const after = papers(data);
+  assert.strictEqual(after.length, 1, 'a removal and a renewal each take their row away: ' + JSON.stringify(after.map((r) => r.id)));
+}
+test('round 9, item 1: Attention reads the paper in force per type; a removal and a renewal each take a row away', () => r9Attention());
+test('round 9 MUTANT must fail: Attention reads every paper again', () => {
+  const src = read(V2('screens', 'attention.js'));
+  const from = "      const docs = papersInForce(b.docs || EMPTY);\n";
+  assert(src.split(from).length === 2, 'the mutation target is not in attention.js exactly once');
+  let red = false;
+  try { r9Attention(src.replace(from, "      const docs = b.docs || EMPTY;\n")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with every paper read again');
+});
+test('round 9 MUTANT must fail: Attention reads a removed paper as there', () => {
+  const src = read(V2('screens', 'attention.js'));
+  const from = "      if (!d || d.removedAt) continue;\n";
+  assert(src.split(from).length === 2, 'the mutation target is not in attention.js exactly once');
+  let red = false;
+  try { r9Attention(src.replace(from, "      if (!d) continue;\n")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with a removed paper read');
+});
+
+/* Round 8, item 10, the other half: today's work before papers. With twelve papers long run out, every row of work
+ * waiting on a person -- the sign-off, the breakdown pattern, tonight's empty seats -- sits above every paper, and the
+ * first row after the safety and money bands is work, not a paper. */
+test('round 8: with twelve papers run out, every work row ranks above every paper, a sign-off among them', () => {
+  const l = load({ role: 'owner' });
+  const data = seed();
+  for (let i = 0; i < 12; i++) data.buses[0].docs.push({ type: 'Old paper ' + i, expiry: NOW - (100 + i) * DAY });
+  const rows = l.win.Attention.index(data, me('owner'), NOW).rows;
+  const work = rows.filter((r) => ['verifyJob', 'breakdown', 'seat'].indexOf(r.kind) >= 0);
+  const papers = rows.filter((r) => r.kind === 'busPaper' || r.kind === 'crewPaper');
+  assert(work.some((r) => r.kind === 'verifyJob') && papers.length >= 12, 'the seed does not give a sign-off and the twelve papers, so this proves nothing');
+  const lastWork = Math.max.apply(null, work.map((r) => rows.indexOf(r)));
+  const firstPaper = Math.min.apply(null, papers.map((r) => rows.indexOf(r)));
+  assert(lastWork < firstPaper, 'a paper ranks above work waiting on a person: ' + JSON.stringify(rows.map((r) => r.id)));
+  const afterMoney = rows.filter((r) => r.band > 2)[0];
+  assert(afterMoney && afterMoney.band === 3, 'the first row after safety and money is not work: ' + (afterMoney && afterMoney.id));
 });
 
 /* `id` ascending, so a tie is stable and the list does not shuffle between two
@@ -908,7 +988,8 @@ test('a row with no basis is DROPPED from the ranking and listed under its own c
  * MUTATION: emit a row when `expiry` is absent. */
 test('a paper with no recorded expiry is not a row, and neither is one outside the 30-day window', () => {
   const l = load({ role: 'owner' });
-  const rows = idx(l, 'owner').rows.concat(idx(l, 'owner').unranked).filter((r) => r.band === 3);
+  // The papers are band 4 since round 8 (item 10).
+  const rows = idx(l, 'owner').rows.concat(idx(l, 'owner').unranked).filter((r) => r.band === 4);
   const ids = rows.map((r) => r.id);
   assert.strictEqual(ids.indexOf('busPaper:b1/PUC'), -1, 'a paper nobody has entered became an alert');
   assert.strictEqual(ids.indexOf('busPaper:b2/Insurance'), -1, 'a paper 200 days out became an alert');
@@ -1272,10 +1353,14 @@ test('the advisor has no spinner and no animation, and says what it costs before
   assert(/Ask about the business/.test(html));
   assert(/This takes up to a minute\./.test(html), 'the wait is not priced before the press');
   assert(/data-act="ask"/.test(html));
+  const adv = (/<div class="card att-ask">[\s\S]*?<\/div>/.exec(html) || [''])[0];
+  assert(adv, 'the advisor is not on the screen');
   for (const re of [/spinner/i, /class="[^"]*loading/i, /aria-busy/])
-    assert(!re.test(html.split('att-ask')[1] || ''), 'the advisor grew a moving thing: ' + re);
-  // The field is the last thing on the screen, after the ranked list.
-  assert(html.indexOf('att-ask') > html.lastIndexOf('v2row-why'), 'the advisor is above the list');
+    assert(!re.test(adv), 'the advisor grew a moving thing: ' + re);
+  // Changed on purpose in round 7 (round7-desk-layout-ui.md section 5, "an action is not under its list"): the
+  // field was the last thing on the screen, after the ranked list -- 118 rows and 7,000 px down at 1366. It is now
+  // the first thing under the filter strip, above the list.
+  assert(html.indexOf('att-ask') < html.indexOf('v2row-why'), 'the advisor is under the list');
 });
 
 test('every class the screen renders has a rule in attention.css, components.css or screens.css', () => {
@@ -1310,7 +1395,9 @@ test('every id §3.9 names is registered, with an English value and a Hindi key'
   const l = load({ role: 'owner' });
   const need = ['attTitle', 'attAll', 'attSafety', 'attMoney', 'attPapers', 'attWaiting',
                 'attEmpty', 'attEmptyHint', 'attEmptyFilter', 'attMore', 'attUnranked',
-                'attHeld', 'attSecondSig', 'attNotHere', 'attExpired', 'attExpires',
+                // CHANGED ON PURPOSE (round 9, item 10): attHeld, 'Bus {0} held at the gate', is attGateWaits: the
+                // check waits for go or hold, it is not held yet.
+                'attGateWaits', 'attSecondSig', 'attNotHere', 'attExpired', 'attExpires',
                 'attAskTitle', 'attAskPlaceholder', 'attAsk', 'attAsking', 'attAskSlow', 'attAskOffline'];
   const ids = l.win.W.ids();
   assert.deepEqual(need.filter((id) => ids.indexOf(id) === -1), [], 'an id from §3.9 is not registered');

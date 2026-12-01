@@ -18,17 +18,31 @@
  *
  * If no Chrome can be started the checks are reported NOT MEASURED and the suite exits 0 saying so, the stance
  * test_v2_signin_browser.js takes. A server that will not start is a FAILURE.
+ *
+ * TWO FILES (round 7's branch, the audit's point 10 of 29 Nov: no check file above about half of the suite's 300 s on
+ * this Mac under the suite's own load; this one ran at 194 to 205 s). This file runs checks 1 to 4, and
+ * test_v2_one_build_2_browser.js runs checks 5 to 12 from this same file, each with its own server, database and
+ * Chrome, side by side in the suite. Every check sets up its own build and its own devices, so none depends on another.
+ * The second file's knobs are V2OB2_PORT, V2OB2_ROOT, V2OB2_ONLY and V2OB2_ROUND2.
  */
 'use strict';
 process.env.TZ = process.env.TZ || 'UTC';
 const { spawn, execFileSync } = require('child_process');
+// Round 6b, the audit's list of 29 Nov, point 6: what this check starts does not outlive it (v2_proc_guard.js).
+const GUARD = require('./v2_proc_guard.js');
+/* Round 6b, the audit's list of 29 Nov, point 8: this file has a browser of its own, and its waits now say what the page
+ * showed when one runs out -- the kit's own recorder and report (v2_browser_kit.js RECORDER, stateExpr). */
+const KIT = require('./v2_browser_kit.js');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const ROOT = path.resolve(process.env.V2OB_ROOT || __dirname);
-const ONLY = process.env.V2OB_ONLY || '';
-let PORT = Number(process.env.V2OB_PORT || 0);
+// Which file runs this: 1 (this one, checks 1 to 4) or 2 (test_v2_one_build_2_browser.js, checks 5 to 12), and its knobs.
+const PART = global.__V2OB_PART === 2 ? 2 : 1;
+const P = PART === 2 ? 'V2OB2' : 'V2OB';
+const ROOT = path.resolve(process.env[P + '_ROOT'] || __dirname);
+const ONLY = process.env[P + '_ONLY'] || '';
+let PORT = Number(process.env[P + '_PORT'] || 0);
 const sha = (c) => (c + Math.random().toString(16).slice(2) + '0000000000000000000000000000000000000000').slice(0, 40);
 const A = sha('aa');
 const B = sha('bb');
@@ -44,7 +58,7 @@ function unmeasurable(why) { const e = new Error(why); e.unmeasurable = true; re
  * ===================================================================================================== */
 const LAUNCHER = `
 import json, os, secrets, sys, threading
-root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+${GUARD.PY_PARENT_WATCH}root, port, pinfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 sys.path.insert(0, root)
 os.chdir(root)
 import sync_server as S
@@ -158,9 +172,10 @@ async function launchChrome() {
   if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
   if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2ob-chrome-'));
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+  const proc = spawn(exe, ['--headless=new', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
     '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--window-size=1366,768', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  GUARD.watchAfterMe(proc.pid, '--user-data-dir=' + dir);   // its Chrome has no debugging pipe
   const url = await new Promise((resolve, reject) => {
     let buf = '';
     const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
@@ -204,33 +219,101 @@ async function tabOn(origin, tag) {
   t.send = (m, p) => b.send(m, p, sessionId);
   b.listeners.add((m) => {
     if (m.sessionId !== sessionId) return;
-    if (m.method === 'Network.requestWillBeSent') t.requests.push({ url: m.params.request.url, at: Date.now() });
+    if (m.method === 'Network.requestWillBeSent') t.requests.push({ id: m.params.requestId, url: m.params.request.url, at: Date.now() });
     else if (m.method === 'Page.frameNavigated' && !m.params.frame.parentId) t.navs++;
     else if (m.method === 'Runtime.exceptionThrown') t.errors.push(((m.params.exceptionDetails.exception && m.params.exceptionDetails.exception.description) || m.params.exceptionDetails.text || '').split('\n')[0]);
   });
   await t.send('Page.enable'); await t.send('Runtime.enable'); await t.send('Network.enable');
+  await t.send('Page.addScriptToEvaluateOnNewDocument', { source: KIT.RECORDER });
+  // Each request's answer, for the report of a wait that runs out: how long the page waited for what it asked.
+  b.listeners.add((m) => {
+    if (m.sessionId !== sessionId) return;
+    if (m.method === 'Network.responseReceived') { const q = t.requests.filter((r) => r.id === m.params.requestId)[0]; if (q) { q.status = m.params.response.status; q.answered = Date.now(); } }
+    else if (m.method === 'Network.loadingFailed') { const q = t.requests.filter((r) => r.id === m.params.requestId)[0]; if (q) { q.failed = m.params.errorText || 'failed'; q.answered = Date.now(); } }
+  });
   t.eval = async (expr) => {
     const r = await t.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) fail('the page threw: ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text));
     return r.result.value;
   };
   t.waitFor = async (expr, ms, what) => {
-    const end = Date.now() + ms;
+    const since = Date.now(), end = since + ms;
+    const load0 = await t.eval('window.__dw && window.__dw.load || null').catch(() => null);
+    let no = 0, unasked = 0;
     for (;;) {
-      let v; try { v = await t.eval(expr); } catch (e) { v = undefined; }
+      let v; try { v = await t.eval(expr); } catch (e) { v = undefined; unasked++; }
       if (v) return v;
-      if (Date.now() > end) fail('waited ' + ms + ' ms for ' + (what || expr));
+      if (v !== undefined) no++;
+      if (Date.now() > end) fail('waited ' + ms + ' ms for ' + (what || expr) + '\n        asked ' + (no + unasked) + ' times: ' + no + ' answered no, '
+        + unasked + ' could not be asked' + await t.report(since, load0));
       await sleep(150);
+    }
+  };
+  /* What the page showed (the kit's report), and what this file's own checks turn on: the worker in charge of the page
+   * and any new one installing or waiting, and the page's requests since 2 s before the wait began, each with how long
+   * it waited for its answer (an answer not come is "open"). Read only, and only by a wait that ran out. */
+  t.report = async (since, load0) => {
+    const asked = Date.now();
+    let got = null;
+    try { got = await Promise.race([t.send('Runtime.evaluate', { expression: KIT.stateExpr(since), returnByValue: true }).then((r) => r.result && r.result.value), sleep(5000).then(() => '__busy__')]); } catch (e) { got = null; }
+    let out;
+    if (got === '__busy__') out = '\n        the page was asked what it showed and did not answer within ' + (Date.now() - asked) + ' ms: it was busy';
+    else if (!got) out = '\n        the page could not be asked what it showed';
+    else { const o = JSON.parse(got); o.sameLoad = load0 == null ? 'unknown (no mark when the wait began)' : o.load === load0; o.answeredIn = (Date.now() - asked) + ' ms'; out = '\n        what the page showed: ' + JSON.stringify(o); }
+    let w = null;
+    try {
+      w = await Promise.race([t.send('Runtime.evaluate', { returnByValue: true, awaitPromise: true, expression: '(function(){ var sw = navigator.serviceWorker; if (!sw) return Promise.resolve("no service worker"); var c = sw.controller;'
+        + ' return sw.getRegistration().then(function (r) { var one = function (x) { return x ? x.scriptURL.replace(location.origin, "") + " (" + x.state + ")" : null; };'
+        + ' return JSON.stringify({ inCharge: c ? c.scriptURL.replace(location.origin, "") + " (" + c.state + ")" : null, installing: r && one(r.installing), waiting: r && one(r.waiting), active: r && one(r.active) }); }); })()' })
+        .then((r) => r.result && r.result.value), sleep(3000).then(() => 'did not answer within 3 s')]);
+    } catch (e) { w = 'could not be asked'; }
+    const reqs = t.requests.filter((r) => r.at >= since - 2000).slice(-15).map((r) => (r.at - since) + ' ms ' + r.url.replace(origin, '')
+      + (r.answered ? ' -> ' + (r.failed || r.status) + ' after ' + (r.answered - r.at) + ' ms' : ' -> open'));
+    return out + '\n        the workers: ' + w + '\n        its requests since 2 s before the wait (last 15): ' + JSON.stringify(reqs)
+      + '\n        reloads seen by this tab: ' + t.navs + '; page errors: ' + JSON.stringify(t.errors.slice(-3));
+  };
+  /* PROGRESS, for a precondition's wait (round 6b, the audit's list of 29 Nov, point 8): what a page on its way to
+   * being ready changes -- it loads, an answer comes to one of its requests (the roster a new device asks for, a
+   * file, a sign-in), its worker installs (the app's caches filling, the registration moving on) -- and nothing else:
+   * a screen drawn again is not progress (the sign-in screen is drawn again every four seconds). */
+  t.progress = async () => {
+    const page = await t.eval('JSON.stringify([document.readyState, (window.__dw && window.__dw.load) || null])').catch(() => null);
+    const worker = await t.eval(WORKER_PROGRESS).catch(() => null);
+    return JSON.stringify([page, worker, t.requests.filter((r) => r.answered).length, t.navs]);
+  };
+  /* A PRECONDITION'S WAIT. These waits allow for a slow machine; they are not what the checks are about (signed in, on
+   * a screen, the page loaded, a worker in charge). The owner's push of 29 Nov 16:20 was refused by one of them on a
+   * Mac with its swap all but full ("waited 30000 ms for the owner row on the sign-in screen"), and the same file
+   * failed once in sixteen runs under load at another ("the worker of build null to be in charge"). The wait now runs
+   * out when NOTHING the page depends on has changed for its `ms` -- as long as it had, so a page that is stuck fails
+   * as soon as before -- or at three times `ms` in all; and says which, with the page's report. The waits that ARE
+   * what a check is about ("within 2 s", "moved onto build B") keep their one limit. */
+  t.patient = async (expr, ms, what) => {
+    const since = Date.now(), cap = since + 3 * ms;
+    const load0 = await t.eval('window.__dw && window.__dw.load || null').catch(() => null);
+    let sig = await t.progress(), moved = since, no = 0, unasked = 0;
+    for (;;) {
+      let v; try { v = await t.eval(expr); } catch (e) { v = undefined; unasked++; }
+      if (v) return v;
+      if (v !== undefined) no++;
+      const now = Date.now(), s2 = await t.progress();
+      if (s2 !== sig) { sig = s2; moved = now; }
+      if (now - moved > ms || now > cap) {
+        fail('waited ' + (now - since) + ' ms for ' + what + (now > cap ? ', three times its ' + ms + ' ms, the page still getting somewhere'
+          : ': nothing it depends on changed for ' + (now - moved) + ' ms') + '\n        asked ' + (no + unasked) + ' times: ' + no + ' answered no, '
+          + unasked + ' could not be asked' + await t.report(since, load0));
+      }
+      await sleep(400);
     }
   };
   t.goto = async (p) => {
     await t.send('Page.navigate', { url: origin + p });
-    await t.waitFor('document.readyState === "complete" && location.href.indexOf(' + JSON.stringify(origin) + ') === 0 && !window.__left', 30000, 'the page at ' + p);
+    await t.patient('document.readyState === "complete" && location.href.indexOf(' + JSON.stringify(origin) + ') === 0 && !window.__left', 30000, 'the page at ' + p);
   };
   t.reload = async () => {
     await t.eval('window.__left = true');
     await t.send('Page.reload', {});
-    await t.waitFor('document.readyState === "complete" && !window.__left', 30000, 'the reload');
+    await t.patient('document.readyState === "complete" && !window.__left', 30000, 'the reload');
   };
   t.key = async (ch) => {
     const digit = /^[0-9]$/.test(ch), space = ch === ' ';
@@ -269,13 +352,23 @@ const WORKER = '(function(){ var c = navigator.serviceWorker && navigator.servic
   + ' ch.port1.onmessage = function(e){ if (done) return; done = true; clearTimeout(t); res({ script: c.scriptURL, build: e.data && e.data.build }); };'
   + ' c.postMessage({ type: "gs-build?" }, [ch.port2]); }); })()';
 const V2_CACHES = 'caches.keys().then(function(k){ return k.filter(function(n){ return n.indexOf("garage-saathi-v2-") === 0; }); })';
+// A worker on its way: the registration's three slots and how full each of the page's caches is.
+const WORKER_PROGRESS = '(function(){ var sw = navigator.serviceWorker; if (!sw || !window.caches) return Promise.resolve(null); return sw.getRegistration().then(function (r) {'
+  + ' var one = function (x) { return x ? x.scriptURL.replace(location.origin, "") + ":" + x.state : null; };'
+  + ' return caches.keys().then(function (k) { return Promise.all(k.map(function (n) { return caches.open(n).then(function (c) { return c.keys().then(function (e) { return n + ":" + e.length; }); }); })); })'
+  + ' .then(function (sizes) { return JSON.stringify([r && one(r.installing), r && one(r.waiting), r && one(r.active), sizes]); }); }).catch(function () { return null; }); })()';
 const UPDATE = 'navigator.serviceWorker.getRegistration().then(function(r){ return r ? r.update().then(function(){ return true; }, function(){ return false; }) : false; })';
 const roleRow = (role) => '!!document.querySelector(\'[data-act="role"][data-role="' + role + '"]\')';
 const SIGNED_IN = (uid) => '!!(window.S && S.user && S.user.id === ' + JSON.stringify(uid) + ')';
 
 async function controlledBy(t, build, ms) {
   const want = build ? short(build) : null;     // null: any worker of this app
-  const end = Date.now() + (ms || 30000);
+  // As a precondition (no limit given): a patient wait (t.patient, point 8). A limit a check gives is its own, kept.
+  if (!ms) {
+    return t.patient('(' + WORKER + ').then(function (w) { return !!w && /\\/v2\\/sw\\.js$/.test(w.script) && (' + JSON.stringify(want) + ' === null || w.build === '
+      + JSON.stringify(want) + ') ? w : null; })', 30000, 'the worker of build ' + want + ' to be in charge');
+  }
+  const end = Date.now() + ms;
   let last = null;
   for (;;) {
     last = await t.eval(WORKER).catch(() => null);
@@ -285,27 +378,30 @@ async function controlledBy(t, build, ms) {
   }
 }
 async function signIn(t, role, uid) {
-  await t.waitFor(roleRow(role), 30000, 'the ' + role + ' row on the sign-in screen');
+  // Each a precondition of the checks, not what they are about: patient waits (point 8).
+  await t.patient(roleRow(role), 30000, 'the ' + role + ' row on the sign-in screen');
   await t.eval('document.querySelector(\'[data-act="role"][data-role="' + role + '"]\').click()');
-  await t.waitFor('!!document.querySelector(\'[data-act="who"][data-who="' + uid + '"]\')', 8000, uid + ' on the name list');
+  await t.patient('!!document.querySelector(\'[data-act="who"][data-who="' + uid + '"]\')', 8000, uid + ' on the name list');
   await t.eval('document.querySelector(\'[data-act="who"][data-who="' + uid + '"]\').click()');
-  await t.waitFor('!!document.querySelector(\'[data-k="1"]\')', 8000, 'the PIN pad');
+  await t.patient('!!document.querySelector(\'[data-k="1"]\')', 8000, 'the PIN pad');
   await t.send('Page.bringToFront');
   for (const ch of PINS[uid]) await t.key(ch);
-  await t.waitFor(SIGNED_IN(uid), 15000, uid + ' signed in');
+  await t.patient(SIGNED_IN(uid), 15000, uid + ' signed in');
 }
 async function nav(t, id, titleRe) {
   /* Waited for since 26 Nov: the frame draws the nav a moment after S.user is set, and pressing it before then threw
    * (seen twice that day, once under the whole suite's load). */
-  await t.waitFor('!!document.querySelector(\'[data-nav="' + id + '"]\')', 15000, 'the ' + id + ' entry on the nav');
+  await t.patient('!!document.querySelector(\'[data-nav="' + id + '"]\')', 15000, 'the ' + id + ' entry on the nav');
   await t.eval('document.querySelector(\'[data-nav="' + id + '"]\').click()');
-  await t.waitFor(titleRe + '.test(document.title)', 8000, 'the ' + id + ' screen');
+  await t.patient(titleRe + '.test(document.title)', 8000, 'the ' + id + ' screen');
 }
 const sync = (t, since) => t.requests.slice(since).filter((r) => /\/(pull|push)(\?|$)/.test(r.url));
 
 /* ===================================================================================================== */
 const checks = [];
-function check(name, fn) { checks.push({ name, fn }); }
+// Checks 1 to 4 here, 5 to 12 in the second file, in their order (point 10). `named` counts every check this file names.
+let named = 0;
+function check(name, fn) { named++; if (PART === 1 ? named <= 4 : named >= 5) checks.push({ name, fn }); }
 
 check('a deploy moves an open page onto the new build when nobody is using it, back to the same screen, still signed in', async () => {
   await deploy(A);
@@ -516,6 +612,47 @@ check('an install that fails leaves the build in charge whole, nothing of the ne
   await t.waitFor('!window.__mark && ' + isBuild(B), 30000, 'the next try completing and the page moving onto it');
 });
 
+/* Round 6b, the audit's list of 29 Nov, point 8: the patient wait (t.patient) is a rule of this file's own, so it is
+ * held every way. A page that has stopped -- the sign-in screen, idle, waited on for something that will never come --
+ * fails as soon as its limit passes with nothing it depends on changed; a page still getting somewhere -- answers
+ * coming to requests it keeps making -- is waited for past its limit, until what it was waited for comes; and one that
+ * keeps getting somewhere and never gets there fails at three times its limit (round 7's branch, point 11, q03). */
+check('GUARD a precondition\'s wait fails a page that has stopped as soon as its limit passes, waits for one still getting somewhere, and fails one that never gets there at three times its limit', async () => {
+  await deploy(A);
+  const t = await device('patient');
+  await t.goto('/');
+  await controlledBy(t, A);
+  await t.patient(roleRow('owner'), 30000, 'the owner row on the sign-in screen');
+  await sleep(1500);                                          // the roster and the first paint settled
+  let s0 = Date.now(), why = null;
+  try { await t.patient('window.__never === 1', 5000, 'what never comes'); } catch (e) { why = String(e.message || e); }
+  const took = Date.now() - s0;
+  assert(why && /nothing it depends on changed/.test(why), 'a stopped page was not failed for having stopped: ' + JSON.stringify((why || '').slice(0, 300)));
+  assert(took < 9000, 'a stopped page was waited on ' + took + ' ms, past its 5000 ms limit: the wait would hide a stuck page');
+  // Still getting somewhere: a request answered every second; what it waits for comes after 8 s, past its 5 s limit.
+  await t.eval('window.__tick = setInterval(function () { fetch("/health?patient=" + Date.now()).catch(function () {}); }, 1000);'
+    + ' setTimeout(function () { window.__came = 1; clearInterval(window.__tick); }, 8000); true');
+  s0 = Date.now();
+  await t.patient('window.__came === 1', 5000, 'what comes after 8 s while the page keeps asking');
+  const waited = Date.now() - s0;
+  assert(waited > 6500, 'the wait did not wait past its limit (' + waited + ' ms), so this check proves nothing');
+  /* Getting somewhere and never there (round 7's branch, the audit's point 11 of 29 Nov, its break q03: the cap taken
+   * out, and nothing caught it). A request answered every second and nothing it waits for ever comes: failed at three
+   * times its limit, saying so. With no cap it is waited on until the suite's own 300 s end the file with no word of
+   * why; this check's own clock, 30 s, ends it first and says that. */
+  await t.eval('window.__tick2 = setInterval(function () { fetch("/health?patient=" + Date.now()).catch(function () {}); }, 1000); true');
+  s0 = Date.now();
+  const capped = t.patient('window.__never2 === 1', 5000, 'what never comes while the page keeps asking')
+    .then(() => 'it came', (e) => String((e && e.message) || e));
+  why = await Promise.race([capped, sleep(30000).then(() => null)]);
+  const ended = Date.now() - s0;
+  await t.eval('clearInterval(window.__tick2); true').catch(() => {});
+  assert(why !== null, 'a page that keeps asking was waited on ' + ended + ' ms, six times its 5000 ms, and the wait had not ended');
+  assert(/three times its 5000 ms, the page still getting somewhere/.test(why),
+    'the wait did not end saying it had reached three times its limit: ' + JSON.stringify(why.slice(0, 300)));
+  assert(ended >= 14500 && ended < 24000, 'a page that keeps asking was failed after ' + ended + ' ms, not at three times its 5000 ms');
+});
+
 check('GUARD with no signal the app opens, whole, from the build on the device', async () => {
   await deploy(B);
   const t = await device('nosignal');
@@ -536,8 +673,8 @@ check('the old app opens with no signal on a device where this app has been open
   await deploy(B);
   const t = await device('oldapp');
   await t.goto('/index.html');
-  await t.waitFor('!!navigator.serviceWorker.controller && /\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL) && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)', 30000, 'the old app\'s own worker in charge');
-  await t.waitFor('typeof attemptLogin === "function" && document.readyState === "complete"', 30000, 'the old app ready');
+  await t.patient('!!navigator.serviceWorker.controller && /\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL) && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)', 30000, 'the old app\'s own worker in charge');
+  await t.patient('typeof attemptLogin === "function" && document.readyState === "complete"', 30000, 'the old app ready');
   await sleep(1500);
   await t.goto('/');
   await controlledBy(t, null);
@@ -557,7 +694,7 @@ check('the old app open in another tab while the new worker takes over: every pa
   await controlledBy(v2, A);
   const v1 = await tabOn(v2.origin, 'both-old');
   await v1.goto('/index.html');
-  await v1.waitFor('typeof attemptLogin === "function" && !!navigator.serviceWorker.controller && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)', 30000, 'the old app\'s worker in charge');
+  await v1.patient('typeof attemptLogin === "function" && !!navigator.serviceWorker.controller && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)', 30000, 'the old app\'s worker in charge');
   await deploy(B);
   const v2b = await tabOn(v2.origin, 'both-new');
   await v2b.goto('/');
@@ -574,13 +711,13 @@ check('the old app open in another tab while the new worker takes over: every pa
 });
 
 check('a page of round 2\'s build, which cannot be asked, is reloaded onto this build at once and says it was updated while it was open', async () => {
-  let old = process.env.V2OB_ROUND2 || null;
+  let old = process.env[P + '_ROUND2'] || null;
   if (!old) {
     try {
       old = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2ob-r2-'));
       const tar = execFileSync('git', ['archive', '1234fde'], { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
       execFileSync('tar', ['-x', '-C', old], { input: tar });
-    } catch (e) { throw unmeasurable('round 2\'s tree (1234fde) could not be exported: set V2OB_ROUND2'); }
+    } catch (e) { throw unmeasurable('round 2\'s tree (1234fde) could not be exported: set ' + P + '_ROUND2'); }
   }
   await stopServer();
   await startServer(old, R2);

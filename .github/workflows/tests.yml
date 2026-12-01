@@ -51,6 +51,17 @@ jobs:
           # the one left behind.
           node-version: '22'
 
+      # The layout sweeps measure text, and text is as wide as its font. The app's stack is Segoe UI (the office's
+      # Windows), Roboto (the staff's Android phones), then system-ui; the runner has none of them and fell back to
+      # DejaVu Sans, wider than all three, so names came out 6-40 px too long and the 15 sweeps failed on fonts no
+      # device of the garage's draws with. Roboto is in the stack and is what the phones use. Hindi is drawn on the
+      # phones in Noto Sans Devanagari (fonts-noto-core); with Roboto alone, 10 Hindi sweeps still failed on GitHub and
+      # passed in a container that has Noto. The last line prints the fonts the run measures with.
+      - name: The phones' fonts
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q fonts-roboto fonts-noto-core
+          fc-match sans-serif; fc-match Roboto; fc-match 'sans-serif:lang=hi'; fc-list :lang=hi family | sort -u | head
+
       - name: Every test file
         run: python3 scripts/run-tests.py
 

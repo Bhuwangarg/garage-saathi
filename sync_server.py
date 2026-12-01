@@ -394,6 +394,7 @@ OWN_ANSWER_PREFIX = "/v2/data"
 OWN_ANSWER_ROUTES = frozenset((
     "/pull", "/my/coaching", "/my/reviews", "/gps", "/gps/latest", "/gps/fleet", "/challans",
     "/health", "/roster",
+    "/crew/reviews",      # round 6b: the server's trace of every review, for the logins that read crew performance
 ))
 
 
@@ -1613,6 +1614,139 @@ def _crew_review_index(c):
             rows["rbreviews"], ctx, now_ms() - CREW_REVIEW_DAYS * 86400000,
             {a.get("id"): a for a in rows["rbreviewai"]}))
     return _CREW_RV_MEMO["ix"] or {}, _CREW_RV_MEMO.get("ctx")
+
+
+# ---- Round 6b: one trace of every review, the same for every login that reads crew performance ----------
+#
+# The office, the crew manager, the supervisor and the owner each read crew performance (`crewPerf`), but the stores
+# that trace a review to its crew do not reach all four (the ITS matches reach the owner and the supervisor only), so
+# each screen working it out would give each login its own answer for one person. The server traces once
+# (crew_trace.resolve, the rules of trace.js) and answers all four alike: for every review, the bus and the crew and
+# how they were found, with what was said and never who said it; per crew member, the figures the screens show.
+# Not kept by any cache (it is answered under /v2/data/), and kept by no device: the screens hold it in memory.
+CREW_PERF_ROLES = v2_perms.REVIEWERS          # owner, supervisor, crew manager, office: `crewPerf` in v2/caps.js
+RV_MIN_SAMPLE = 10                             # app.js RV_MIN_SAMPLE: reviews that count before a figure is fair
+RV_TALK_BELOW = 60                             # app.js viewOfficeHome: a talk is needed below 60
+_RV_ALL_MEMO = {"key": None, "rows": None}
+
+
+def _rv_counts_for(faults, role):
+    """app.js rvCountsFor: a review counts against a driver (or a conductor) unless Claude's reading of it puts the
+    fault somewhere else."""
+    if not faults:
+        return True
+    mine = ("conductor", "crew") if role == "conductor" else ("driver", "crew")
+    return any(f in mine for f in faults)
+
+
+def _review_traces(c):
+    """Every live review with its trace and Claude's reading, newest journey first: [(at, review, trace, ai)].
+    Rebuilt only when one of the trace's stores changed or the day turned, as _crew_review_index. Call with `_lock`
+    held."""
+    import crew_trace
+    inlist = ",".join("'%s'" % st for st in _CREW_RV_STORES)
+    key = (tuple(c.execute("SELECT COUNT(*), COALESCE(MAX(rev),0) FROM records WHERE store IN (%s)" % inlist).fetchone()),
+           int(now_ms() // 86400000))
+    if _RV_ALL_MEMO["key"] != key:
+        rows = {st: [] for st in _CREW_RV_STORES}
+        for st, raw in c.execute("SELECT store, data FROM records WHERE store IN (%s)" % inlist).fetchall():
+            try:
+                d = json.loads(raw)
+            except Exception:
+                continue
+            if isinstance(d, dict) and not d.get("_deleted"):
+                rows[st].append(d)
+        ctx = crew_trace.Context(rows["rbservices"], rows["gatechecks"], rows["rbassign"], rows["buses"],
+                                 rows["dutylog"], rows["itslookup"], rows["rbalias"])
+        ai = {a.get("id"): a for a in rows["rbreviewai"]}
+        out = []
+        for rv in rows["rbreviews"]:
+            at = crew_trace.parse_local(rv.get("boardAt"))
+            tr = crew_trace.resolve({"pnr": rv.get("pnr"), "routeId": rv.get("routeId"), "boardAt": at}, ctx)
+            out.append((at, rv, tr, ai.get("ai-" + str(rv.get("id")))))
+        out.sort(key=lambda x: (-(x[0] or 0), str(x[1].get("id") or "")))
+        _RV_ALL_MEMO.update(key=key, rows=out)
+    return _RV_ALL_MEMO["rows"] or []
+
+
+def _js_round(x):
+    """Math.round, half up, as the old app rounds its figures (Python's round() goes to the even number)."""
+    return int(math.floor(x + 0.5))
+
+
+def crew_perf_answer(actor):
+    """(status, body) for GET /crew/reviews. Shape and rules: docs/v2/plan/round6b-office-reviews-ui.md.
+
+    A review's copy is crew_trace.crew_copy: what was said and about which trip, never who said it (no PNR, ticket,
+    seat, fare or amount, a long number in the words masked), with the day of its journey, for all four logins alike.
+    The office is sent the day as the other three are (round 6b, returned): its own copy of every review carries the
+    journey's date and time (`boardAt`, `doj`), as the live server sends them, and the old app's office home and
+    Reviews are worked out from them. Whether the office should be sent the journey's date at all is the owner's
+    question (DECISIONS.md section 18), not this answer's. A review whose sources disagree on the bus names nobody, as
+    in index_by_crew."""
+    import crew_trace
+    role = (actor or {}).get("role")
+    if role not in CREW_PERF_ROLES:
+        return 403, {"error": "this login does not read crew performance"}
+    now = now_ms()
+    with _lock:
+        c = db()
+        try:
+            rows = _review_traces(c)
+        finally:
+            c.close()
+    day = 86400000
+    s90, s30, s7 = now - CREW_REVIEW_DAYS * day, now - 30 * day, now - 7 * day
+    reviews, crew = [], {}
+    f7 = f30 = flow = fn = 0
+    fsum = 0.0
+    for at, rv, tr, ai in rows:
+        conflict = tr["confidence"] == "conflict"
+        cp = crew_trace.crew_copy(rv, tr, ai)
+        cp.pop("date", None)
+        if at is not None:
+            cp["date"] = crew_trace.day_key(at)
+        bus = tr.get("bus") or {}
+        cp["regNo"] = "" if conflict else (bus.get("regNo") or "")
+        cp["busId"] = None if conflict else bus.get("busId")
+        cp["confidence"] = tr["confidence"]
+        cp["crew"] = [] if conflict else [{"crewId": x["crewId"], "role": x["role"], "vias": list(x["vias"])}
+                                          for x in tr["crew"]]
+        reviews.append(cp)
+        stars = rv.get("stars") if isinstance(rv.get("stars"), (int, float)) and not isinstance(rv.get("stars"), bool) else None
+        if at is not None and stars:
+            if at >= s7:
+                f7 += 1
+            if at >= s30:
+                f30 += 1
+                fn += 1
+                fsum += stars
+                flow += 1 if stars <= 2 else 0
+        if conflict or at is None or at < s90:
+            continue
+        faults = list((ai or {}).get("faults") or [])
+        for x in cp["crew"]:
+            e = crew.setdefault(x["crewId"], {"n7": 0, "n30": 0, "n90": 0, "low30": 0, "counted": 0, "_sum": 0.0, "ids": []})
+            e["n90"] += 1
+            e["ids"].append(rv.get("id"))
+            if at >= s30:
+                e["n30"] += 1
+                if stars and stars <= 2:
+                    e["low30"] += 1
+            if at >= s7:
+                e["n7"] += 1
+            if stars and _rv_counts_for(faults, x["role"]):
+                e["counted"] += 1
+                e["_sum"] += stars
+    for e in crew.values():
+        avg = e.pop("_sum") / e["counted"] if e["counted"] else None
+        e["avg"] = round(avg, 2) if avg is not None else None
+        e["score"] = _js_round((avg - 1) / 4 * 100) if avg is not None and e["counted"] >= RV_MIN_SAMPLE else None
+        e["needsTalk"] = e["score"] is not None and e["score"] < RV_TALK_BELOW
+    return 200, {"asOf": now, "days": CREW_REVIEW_DAYS,
+                 "rule": {"minReviews": RV_MIN_SAMPLE, "below": RV_TALK_BELOW},
+                 "fleet": {"n7": f7, "n30": f30, "avg30": round(fsum / fn, 2) if fn else None, "low30": flow},
+                 "reviews": reviews, "crew": crew}
 
 
 def crew_reviews_for(user_id):
@@ -3528,7 +3662,9 @@ def agent_bus_papers(reg):
     docs = bus.get("docs")
     today = (now_ms() + AGENT_IST_MS) // 86400000
     return 200, {"reg": plate,
-                 "docs": [agent_doc(d, today) for d in docs if isinstance(d, dict)] if isinstance(docs, list) else [],
+                 # A paper marked removed is not there (round 9's branch, item 1: see _union_papers).
+                 "docs": [agent_doc(d, today) for d in docs if isinstance(d, dict) and not d.get("removedAt")]
+                 if isinstance(docs, list) else [],
                  "challans": agent_challans(snap)}
 
 
@@ -3839,6 +3975,55 @@ def _union_by(old_list, new_list, fields):
     return merged
 
 
+# A BUS'S PAPER REMOVED HOLDS (round 9's branch, item 1: the audit's decision of 29 Nov, under the owner's "you decide
+# what is right" of 24 Nov, and his to reverse; docs/v2/plan/round9-change-and-refuse-ux.md section 1). `_union_by`
+# keeps every stored paper the incoming list does not have, so a paper removed on one phone came back with the next
+# write of that bus from any device still holding it -- a phone that had not pulled, the old app -- and the old app's
+# own "Remove document" has come back that way since 4 Nov. A removal is therefore a MARK on the paper, kept, never a
+# paper left out: `removedAt` and `removedBy`, and a counter, `ver` (missing counts as 0), which removing and adding
+# the paper again each raise by one. For two copies of one paper (the same type and number), when their counters
+# differ and either copy is marked removed, the higher counter wins; otherwise the incoming copy wins, as _union_by.
+# The winner keeps the higher counter, so a counter never goes back. No clock decides anything. Not "the higher counter
+# always wins": the old app writes a paper it changed as a new object with no counter, and every later change it made
+# to a paper once removed and added again would be thrown away without a word. A paper only one side has is kept, as
+# _union_by keeps it, so two people adding two papers at once both keep theirs. `buses.docs` only.
+def _paper_ver(paper):
+    v = paper.get("ver") if isinstance(paper, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+def _paper_removed(paper):
+    return isinstance(paper, dict) and bool(paper.get("removedAt"))
+
+
+def _union_papers(old_list, new_list, fields=("type", "number")):
+    """`_union_by` for a bus's papers, with the rule above for two copies of one paper."""
+    stored = {}
+    for el in old_list or []:
+        stored.setdefault(_elem_key(el, fields), el)
+    merged, seen = [], set()
+    for el in new_list or []:
+        k = _elem_key(el, fields)
+        seen.add(k)
+        old = stored.get(k)
+        if isinstance(el, dict) and isinstance(old, dict):
+            vo, vn = _paper_ver(old), _paper_ver(el)
+            win = old if (vo != vn and (_paper_removed(old) or _paper_removed(el)) and vo > vn) else el
+            top = max(vo, vn)
+            if top and _paper_ver(win) != top:
+                win = dict(win, ver=top)
+            el = win
+        merged.append(el)
+    for el in old_list or []:
+        if _elem_key(el, fields) not in seen:
+            merged.append(el)
+    return merged
+
+
+# The array fields merged by a rule of their own, not _union_by (the key is still _MERGE_UNION_BY's).
+_MERGE_UNION_FN = {("buses", "docs"): _union_papers}
+
+
 def _merge_usage(old, data):
     """A usage row's counters, merged per key.
 
@@ -3895,7 +4080,8 @@ def _merge_stale_fields(store, data, old):
         return                       # a delete is not a partial write to merge into
     for field, fields in (_MERGE_UNION_BY.get(store) or {}).items():
         if isinstance(old.get(field), list) or isinstance(data.get(field), list):
-            data[field] = _union_by(old.get(field), data.get(field), fields)
+            union = _MERGE_UNION_FN.get((store, field), _union_by)
+            data[field] = union(old.get(field), data.get(field), fields)
     if store == "jobcards":
         # Two devices each holding 3 bill photos would union to 6, and the next
         # write of that card would then be refused for carrying more than 4 -- a
@@ -6184,6 +6370,14 @@ class Handler(BaseHTTPRequestHandler):
             if self._rate_limited(me, "sync"):
                 return None
             return self._send(200, crew_reviews_for(me["id"]), cache="no-store")
+        if u.path == "/crew/reviews":                # round 6b: every review traced, for the logins with crewPerf
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"error": "unauthorized"})
+            if self._rate_limited(me, "sync"):
+                return None
+            status, body = crew_perf_answer(me)
+            return self._send(status, body, cache="no-store")
         if u.path == "/pull":
             me = self._auth_user()
             if not me:

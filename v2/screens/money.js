@@ -89,6 +89,9 @@
    * row height it can compute without measuring (foundation §2.4). */
   var PIT_CAP = 8;
   var TRIP_CAP = 6;
+  /* Round 9, item 5 (D8): "All trips" opens every trip of the period, in the card, this many at a time, as Jobs ->
+   * Completed does. */
+  var TRIPS_PAGE = 200;
   var DUES_CAP = 8;
   /* §1.3: 89 buses at --row-h is well inside the 200-row cap, so the per-bus
    * table is one string with one insert, no windowing and no measurement per
@@ -206,6 +209,11 @@
     moTripRunning: { en: 'Open since {time}, {count} expenses back so far', hi: '' },
     moTripZero: { en: 'Closed, nothing spent', hi: '' },
     moTripClosed: { en: 'Closed {time}', hi: '' },
+    /* Round 9, item 5: every trip of the period, found by its bus. Pending, as every word of this screen is, so that
+     * the card is never half one language; the drafts are in the round's note. */
+    moTripFind: { en: 'Find a bus', hi: '' },
+    moTripsMore: { en: { one: 'Show 1 more', other: 'Show {n} more' }, hi: { one: '', other: '' } },
+    moTripNoMatch: { en: 'Nothing matched {q}', hi: '' },
 
     moChooseBus: { en: 'Choose the bus', hi: '' },
     moFind: { en: 'Type to find', hi: 'खोजने के लिए लिखिए' },              // round 5, order item 2
@@ -402,6 +410,9 @@
   var current = 'this';                // local, never a route: see onClick
   var customFrom = null, customTo = null;
   var showAll = false;                 // the per-bus table, revealed in place
+  /* Round 9, item 5: "All trips" opens the trips (it opened the per-bus table, sharing `showAll`), a page at a time,
+   * with a search over every trip of the period. */
+  var tripsShown = false, tripLimit = TRIPS_PAGE, tripQuery = '';
   var pit = 'total';                   // §1.4: "By total" is the DEFAULT
 
   function periodId(id) {
@@ -774,8 +785,8 @@
     }
     open.sort(function (a, b) { return b.at - a.at; });
     closed.sort(function (a, b) { return (b.closedAt || b.at) - (a.closedAt || a.at); });
-    return { open: open, rows: open.concat(closed).slice(0, TRIP_CAP),
-             total: open.length + closed.length };
+    var all = open.concat(closed);
+    return { open: open, rows: all.slice(0, TRIP_CAP), all: all, total: all.length };
   }
 
   function lastSyncAt() {
@@ -868,6 +879,7 @@
       offline: m.offline === true, stale: m.stale === true,
       at: lastSyncAt(), now: now,
       period: current, win: win, pit: pit, showAll: showAll, empty: empty,
+      tripsShown: tripsShown, tripLimit: tripLimit, tripQuery: tripQuery,
       agg: got.agg, rows: got.rows, buses: got.rows.length,
       byTotal: p.byTotal, ranked: p.ranked, toCheck: p.toCheck, fleet: p.fleet, byId: p.byId,
       trend: loading ? [] : trendOf(cache, now, sigOf(), { role: role }, trendMonths(periodId(m.period), now)),
@@ -1018,9 +1030,11 @@
           + errorBox(why || say(p.err));
         continue;
       }
+      // Written the way the total above them is (round 7, round7-desk-layout-ui.md section 7): the six lines were
+      // bare digits, "6701288" under a total of "₹75,32,723".
       body += '<div class="drow"><span class="drow-i">' + draw(p.mark, 16) + '</span>'
         + '<span class="drow-l">' + esc(other(p.word)) + '</span>'
-        + '<span class="drow-v">' + fig(p.value, { aggregate: true }, v.stale) + '</span></div>';
+        + '<span class="drow-v">' + fig(p.value, { aggregate: true, format: rupees }, v.stale) + '</span></div>';
     }
     var tail = '';
     if (held) {
@@ -1082,9 +1096,9 @@
       else if (t.change < 0) sub = say('moTrendDown', { amount: grouped(-t.change) });
       else sub = say('moTrendSame');
       out += '<div class="v2row"><span class="lead">' + draw('clock', 20) + '</span>'
-        + '<span class="t">' + esc(t.label) + '</span>'
-        + (sub ? '<span class="sub">' + esc(sub) + '</span>' : '')
-        + '<span class="act">' + fig(t.total, { format: rupees }) + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(t.label) + '</div>'
+        + (sub ? '<div class="sub">' + esc(sub) + '</div>' : '') + '</div>'
+        + '<div class="act">' + fig(t.total, { format: rupees }) + '</div></div>';
     }
     return '<div class="card"><h3>' + esc(say('moTrend')) + '</h3>' + out + '</div>';
   }
@@ -1114,9 +1128,9 @@
   function pitRow(r, sub, value, opts) {
     return '<a class="v2row v2row-why" href="#" data-bus="' + esc(r.busId) + '">'
       + '<span class="lead tone-warn">' + draw('bus', 20) + '</span>'
-      + '<span class="t">' + esc(r.reg) + '</span>'
-      + '<span class="sub">' + esc(sub) + '</span>'
-      + '<span class="act">' + fig(value, opts) + '</span></a>';
+      + '<div class="txt"><div class="t">' + esc(r.reg) + '</div>'
+      + '<div class="sub">' + esc(sub) + '</div></div>'
+      + '<div class="act">' + fig(value, opts) + '</div></a>';
   }
 
   function pitCard(v) {
@@ -1189,10 +1203,10 @@
     for (i = 0; i < v.toCheck.length; i++) {
       var c = v.toCheck[i];
       out += '<div class="v2row"><span class="lead tone-warn">' + draw('warn', 20) + '</span>'
-        + '<span class="t">' + esc(c.reg) + '</span>'
-        + (c.why ? '<span class="sub">' + esc(c.why) + '</span>' : '')
-        + '<span class="act"><span class="badge badge-warn">' + draw('warn', 14) + ' '
-        + esc(say('moNoKm')) + '</span>' + fig(null) + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(c.reg) + '</div>'
+        + (c.why ? '<div class="sub">' + esc(c.why) + '</div>' : '') + '</div>'
+        + '<div class="act"><span class="badge badge-warn">' + draw('warn', 14) + ' '
+        + esc(say('moNoKm')) + '</span>' + fig(null) + '</div></div>';
     }
     return '<p class="mo-head">' + esc(say('moNoKmHead', { n: v.toCheck.length }, v.toCheck.length))
       + '</p>' + out;
@@ -1221,37 +1235,91 @@
       return '<div class="card"><h3>' + esc(say('moTripCash')) + '</h3>' + write
         + errorBox(say('moErrTrip')) + '</div>';
     }
-    var out = '', i;
-    for (i = 0; i < t.rows.length; i++) {
-      var r = t.rows[i], sub, value, tone;
-      if (r.open && r.n === 0) {
-        sub = say('moTripOpen', { time: hhmm(r.at) });
-        value = null;
-        tone = 'tone-warn';
-      } else if (r.open) {
-        sub = say('moTripRunning', { time: hhmm(r.at), count: r.n });
-        value = r.spent;
-        tone = 'tone-warn';
-      } else if (r.spent === 0) {
-        sub = say('moTripZero');
-        value = 0;
-        tone = 'tone-ok';
-      } else {
-        sub = say('moTripClosed', { time: hhmm(r.closedAt) });
-        value = r.spent;
-        tone = 'tone-ok';
-      }
-      out += '<div class="v2row"><span class="lead ' + tone + '">'
-        + draw(r.open ? 'clock' : 'ok', 20) + '</span>'
-        + '<span class="t">' + esc(r.reg) + '</span>'
-        + '<span class="sub">' + esc(sub) + '</span>'
-        + '<span class="act">' + fig(value, { format: rupees }) + '</span></div>';
+    if (v.tripsShown) {
+      return '<div class="card"><h3>' + esc(say('moTripCash')) + '</h3>' + write
+        + '<label class="field mo-tripfind"><input type="search" autocomplete="off" data-mo-tripfind value="'
+        + esc(v.tripQuery) + '" placeholder="' + esc(say('moTripFind')) + '" aria-label="' + esc(say('moTripFind')) + '"></label>'
+        + '<div class="mo-trips" data-mo-trips>' + tripsList(v) + '</div></div>';
     }
+    var out = '', i;
+    for (i = 0; i < t.rows.length; i++) out += tripRow(t.rows[i]);
     if (!out) out = emptyBox(say('moTripNone'), 'money', say('moEmptyHint'));
     var all = t.total > t.rows.length
       ? '<button type="button" class="btn btn-quiet mo-all" data-act="moAllTrips">'
         + esc(say('moAllTrips', { n: t.total }, t.total)) + '</button>' : '';
     return '<div class="card"><h3>' + esc(say('moTripCash')) + '</h3>' + write + out + all + '</div>';
+  }
+
+  // One trip's row: the same at the card's six and in "All trips".
+  function tripRow(r) {
+    var sub, value, tone;
+    if (r.open && r.n === 0) {
+      sub = say('moTripOpen', { time: hhmm(r.at) });
+      value = null;
+      tone = 'tone-warn';
+    } else if (r.open) {
+      sub = say('moTripRunning', { time: hhmm(r.at), count: r.n });
+      value = r.spent;
+      tone = 'tone-warn';
+    } else if (r.spent === 0) {
+      sub = say('moTripZero');
+      value = 0;
+      tone = 'tone-ok';
+    } else {
+      sub = say('moTripClosed', { time: hhmm(r.closedAt) });
+      value = r.spent;
+      tone = 'tone-ok';
+    }
+    return '<div class="v2row"><span class="lead ' + tone + '">'
+      + draw(r.open ? 'clock' : 'ok', 20) + '</span>'
+      + '<div class="txt"><div class="t">' + esc(r.reg) + '</div>'
+      + '<div class="sub">' + esc(sub) + '</div></div>'
+      + '<div class="act">' + fig(value, { format: rupees }) + '</div></div>';
+  }
+
+  /* The trips "Find a bus" leaves, over every trip of the period: a bus's number matched with its spaces and case
+   * set aside, as Buses' own search does. */
+  function tripsFound(all, q) {
+    var want = String(q == null ? '' : q).toLowerCase().replace(/\s+/g, '');
+    if (!want) return all.slice();
+    return all.filter(function (r) { return String(r.reg == null ? '' : r.reg).toLowerCase().replace(/\s+/g, '').indexOf(want) >= 0; });
+  }
+
+  // "All trips": the list under the box, drawn into its own place so a letter typed never draws the box again.
+  function tripsList(v) {
+    var t = v.trips;
+    if (!t) return '';
+    var found = tripsFound(t.all || t.rows, v.tripQuery), out = '', i;
+    var shown = Math.min(found.length, v.tripLimit);
+    for (i = 0; i < shown; i++) out += tripRow(found[i]);
+    if (!found.length) {
+      out = String(v.tripQuery || '').trim()
+        ? emptyBox(say('moTripNoMatch', { q: '"' + String(v.tripQuery).trim() + '"' }), 'search', '')
+        : emptyBox(say('moTripNone'), 'money', say('moEmptyHint'));
+    }
+    var left = found.length - shown;
+    if (left > 0) {
+      var n = Math.min(left, TRIPS_PAGE);
+      out += '<button type="button" class="btn btn-quiet mo-all" data-act="moTripsMore">'
+        + esc(say('moTripsMore', { n: n }, n)) + '</button>';
+    }
+    return out;
+  }
+
+  function repaintTrips() {
+    var Sh = root.Shell;
+    if (!Sh || typeof Sh.model !== 'function' || typeof Sh.into !== 'function'
+        || !Sh.into('[data-mo-trips]', tripsList(model(Sh.model(ID, null))))) redraw();
+  }
+
+  /* `input` alone (round 7's and 8's lesson): a search box also fires `change` as a press on a row takes the cursor out
+   * of it, and drawing the list again then would put a new row under that press. */
+  function onInput(ev) {
+    var t = ev && ev.target;
+    if (!t || typeof t.getAttribute !== 'function' || t.getAttribute('data-mo-tripfind') === null) return;
+    tripQuery = String(t.value == null ? '' : t.value);
+    tripLimit = TRIPS_PAGE;
+    repaintTrips();
   }
 
   /* WE OWE. Supplier bills and challans are money we owe and NOT running cost:
@@ -1285,12 +1353,12 @@
           var r = d.rows[i];
           body += '<div class="v2row"><span class="lead' + (r.age > OLD_DUE_DAYS ? ' tone-bad' : '') + '">'
             + draw('doc', 20) + '</span>'
-            + '<span class="t">' + esc(r.name) + '</span>'
-            + '<span class="sub">' + esc(r.age === null ? '' : say('moBillAge', { n: r.age }, r.age)) + '</span>'
-            + '<span class="act">'
+            + '<div class="txt"><div class="t">' + esc(r.name) + '</div>'
+            + '<div class="sub">' + esc(r.age === null ? '' : say('moBillAge', { n: r.age }, r.age)) + '</div></div>'
+            + '<div class="act">'
             + (r.age !== null && r.age > OLD_DUE_DAYS
                ? '<span class="badge badge-bad">' + draw('warn', 14) + ' ' + esc(say('moOverDue')) + '</span>' : '')
-            + fig(r.amount, { format: rupees }) + '</span></div>';
+            + fig(r.amount, { format: rupees }) + '</div></div>';
         }
         body += '<button type="button" class="btn btn-quiet mo-all" data-act="moBills">'
           + esc(say('moOpenBills')) + '</button>';
@@ -1385,11 +1453,12 @@
       return '<div class="mo" data-density="' + esc(v.density) + '">' + tabs(v)
         + totalCard(v) + pitCard(v) + tripCard(v) + '</div>';
     }
+    /* Round 7 (round7-desk-layout-ui.md section 6): no column wrappers. At a desk the cards flow down two balanced
+     * columns (money.css), because two fixed wrappers left the left column blank for 1,500 px at 1366 while every
+     * other card queued in the right one, cutting the suppliers' names; on a phone they read in this same order. */
     return '<div class="mo" data-density="' + esc(v.density) + '">' + tabs(v)
       + '<div class="mo-cols">'
-      + '<div class="mo-left">' + totalCard(v) + trendCard(v) + '</div>'
-      + '<div class="mo-right">' + perKmCard(v) + pitCard(v) + tripCard(v) + oweCard(v)
-      + reportCard(v) + '</div>'
+      + totalCard(v) + trendCard(v) + perKmCard(v) + pitCard(v) + tripCard(v) + oweCard(v) + reportCard(v)
       + busTable(v)
       + '</div></div>';
   }
@@ -1598,6 +1667,7 @@
     handler = onClick;
     if (root.document && typeof root.document.addEventListener === 'function') {
       root.document.addEventListener('click', handler);
+      root.document.addEventListener('input', onInput);
     }
     return handler;
   }
@@ -1614,6 +1684,7 @@
   function unmount() {
     if (handler && root.document && typeof root.document.removeEventListener === 'function') {
       root.document.removeEventListener('click', handler);
+      root.document.removeEventListener('input', onInput);
     }
     handler = null;
     return true;
@@ -1654,6 +1725,7 @@
       // must leave the screen, not walk back through filters.
       if (ev.preventDefault) ev.preventDefault();
       periodId(tab.getAttribute('data-period'));
+      tripLimit = TRIPS_PAGE;
       redraw();
       return;
     }
@@ -1673,13 +1745,16 @@
     var el = t.closest('[data-act]');
     if (!el) return;
     var act = el.getAttribute('data-act');
-    if (act === 'moSeeAll' || act === 'moAllTrips') {
+    if (act === 'moSeeAll') {
       // Revealed in place. No route change: the table is this screen's, and a
       // route for it would be a fourteenth screen nobody declared.
       showAll = true;
       redraw();
       return;
     }
+    // Round 9, item 5: "All trips" opens the trips, in place, as "See all" opens its table.
+    if (act === 'moAllTrips') { tripsShown = true; tripLimit = TRIPS_PAGE; tripQuery = ''; redraw(); return; }
+    if (act === 'moTripsMore') { tripLimit += TRIPS_PAGE; repaintTrips(); return; }
     if (act === 'moDates') return openDates();
     if (act === 'moUseDates') return useDates();
     if (act === 'moGive') return openAllowance();
@@ -1998,6 +2073,7 @@
               allowanceSheet: allowanceSheet, expensesSheet: expensesSheet,
               datesSheet: datesSheet, expenseRow: expenseRow, create: create,
               arith: arith, PARTS: PARTS, WORDS: WORDS,
+              tripsFound: tripsFound, tripsList: tripsList, TRIPS_PAGE: TRIPS_PAGE,
               /* The function the five Retry buttons are wired to, so a suite can
                * ask whether pressing one reaches IndexedDB rather than only
                * whether the markup has a button on it. `ui/states.js` keys its

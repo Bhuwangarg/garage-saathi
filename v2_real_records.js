@@ -37,6 +37,20 @@ const R = {
    * _UPLOAD_NAME): GET /uploads/ serves no other name, so an old photo under any other name is a 404. Invented. */
   photos: ['a609e3fd5f58c22bed18f6c0c8973351.png', '38c293b82e9b544900749b3d4120f605.png',
            'f01a953feb8539d4927707accd4bec95.png', '2273caa7f2082bbaede4cbdf98a42803.png'],
+  /* Round 6b: redBus reviews that trace, as the server writes them (REDPRO_TRACE.md, crew_trace.py). Two buses of
+   * their own, so no other check's counts move, and four crew: one traced through the gate check and the duty log
+   * (rvDriver, with a conductor on the same bus, rvConductor), one through redBus's assignment and a confirmed name
+   * (rvAlias), one through an ITS match (rvIts). Invented, every one. */
+  rvBuses: { b5: 'b-r-05', b6: 'b-r-06' },
+  rvRegs: { b5: 'XX00 RR 0105', b6: 'XX00 RR 0106' },
+  rvCrew: { driver: 'c-rv-d1', conductor: 'c-rv-c1', alias: 'c-rv-d2', its: 'c-rv-d3' },
+  rvNames: { driver: 'Test Review Driver One', conductor: 'Test Review Conductor One', alias: 'Test Review Driver Two',
+             its: 'Test Review Driver Three' },
+  rvAliasName: 'Test Kesar Dvr',            // what redBus's typed driver name says, confirmed once by the office
+  rvLookupPnr: '99990401',                  // an untraced 1-star review that a faked ITS lookup matches
+  rvMissPnr: '99990402',                    // and one that ITS knows nothing about
+  rvFiller: 230,                            // untraced reviews beyond the round's own, so the list passes 200
+  rvNote: 'cn-r-1',
 };
 
 const FIXTURE = `
@@ -50,7 +64,9 @@ rec("meta", "garage", {"key": "garage", "name": "Test Garage", "biz": "Test Gara
 
 # ---- buses ----
 BUSES = [("${R.buses.b1}", "${R.regs.b1}", 412000, 395000), ("${R.buses.b2}", "${R.regs.b2}", 251000, 248000),
-         ("${R.buses.b3}", "${R.regs.b3}", 400750, 392000), ("${R.buses.b4}", "${R.regs.b4}", 90000, 85000)]   # b3 at its last fill's reading
+         ("${R.buses.b3}", "${R.regs.b3}", 400750, 392000), ("${R.buses.b4}", "${R.regs.b4}", 90000, 85000),   # b3 at its last fill's reading
+         # round 6b: the reviews' two buses
+         ("${R.rvBuses.b5}", "${R.rvRegs.b5}", 305000, 301000), ("${R.rvBuses.b6}", "${R.rvRegs.b6}", 222000, 219000)]
 for bid, reg, odo, last in BUSES:
     rec("buses", bid, {"regNo": reg, "routeLabel": "Test City A - Test City B", "status": "active",
         "odometer": odo,                 # app.js:8415-8420 moves it on a fill
@@ -155,6 +171,16 @@ for i in range(1, 241):
 crew("${R.crew.late}", "${R.lateName}")
 # the driver whose login is u-d1, with an approved coaching note (AFTER)
 crew("${R.crew.coached}", "Test Driver Coached", userId="u-d1")
+# ---- round 6b: the crew whose reviews trace (AFTER writes the reviews). Faces as the old app keeps them (crewFace,
+# app.js:1850): the joining photo \`photo\`, here stored inside the record as data: text as 14 real ones are; the
+# Photograph document \`docs.photo.photo\`, an uploaded file; and a document that is a PDF, which is not a face.
+RV_FACE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+crew("${R.rvCrew.driver}", "${R.rvNames.driver}", busId="${R.rvBuses.b5}", driverSlot=1, photo=RV_FACE)
+crew("${R.rvCrew.conductor}", "${R.rvNames.conductor}", crewRole="conductor", busId="${R.rvBuses.b5}")
+crew("${R.rvCrew.alias}", "${R.rvNames.alias}", busId="${R.rvBuses.b6}", driverSlot=1,
+     docs={"photo": {"photo": PHOTO("${R.photos[0]}"), "at": now - 40 * DAY, "by": "u-owner"}})
+crew("${R.rvCrew.its}", "${R.rvNames.its}", phone="00000 00503",
+     docs={"photo": {"photo": "http://127.0.0.1:%d/uploads/0f0e0d0c0b0a09080706050403020100.pdf" % port, "at": now - 40 * DAY, "by": "u-owner"}})
 
 # ---- a purchase bill as the old app saves it (app.js:6624-6628): items text, no bill number ----
 rec("vendors", "vend-r-1", {"name": "Test Motors", "category": "Parts", "city": "Test City A", "phone": "", "gstin": "",
@@ -200,6 +226,90 @@ try:
             "hi": {"good": "टेस्ट: हर दिन समय पर पहुँचे", "fix": "टेस्ट: शहर में ब्रेक कम ज़ोर से लगाइए", "tip": "टेस्ट: हर सुबह टायर देखिए"},
             "en": {"good": "Test: you were on time every day", "fix": "Test: brake less hard in town", "tip": "Test: look at the tyres each morning"}}
     S._upsert_record(c, "coachai", note["id"], note, now, rev)
+    c.commit()
+finally:
+    c.close()
+
+# ---- round 6b: the reviews and everything that traces them, as only the server writes them ----
+# The redPro ingest writes rbreviews, rbservices and rbassign (REDPRO_TRACE.md; _clean_* rebuilds each row), the ITS
+# lookup writes itslookup (sync_server.its_lookup_batch), Claude's reading writes rbreviewai (review_ai.py, id
+# "ai-" + the review's id). Gate checks, the duty log, confirmed names and crew notes come from the apps' own writes;
+# written here directly so the server's write guards for those stores are not what is under test.
+import crew_trace as CT
+def ist(ts):
+    return CT._ist(ts).strftime("%Y-%m-%d %H:%M:%S")
+def ist_day_at(days_ago, hhmm):
+    d = CT._ist(now - days_ago * DAY)
+    h, m = hhmm
+    return CT.parse_local("%04d-%02d-%02d %02d:%02d:00" % (d.year, d.month, d.day, h, m))
+B5, B6 = "${R.rvBuses.b5}", "${R.rvBuses.b6}"
+REG5, REG6 = "${R.rvRegs.b5}", "${R.rvRegs.b6}"
+D1, C1, D2, D3 = "${R.rvCrew.driver}", "${R.rvCrew.conductor}", "${R.rvCrew.alias}", "${R.rvCrew.its}"
+RV = []          # (store, id, data)
+RV.append(("rbservices", "svc-r-1", {"id": "svc-r-1", "routeIds": ["rt-r-1"], "startTime": "21:00", "name": "Test City A - Test City B 21:00"}))
+RV.append(("rbservices", "svc-r-2", {"id": "svc-r-2", "routeIds": ["rt-r-2"], "startTime": "22:00", "name": "Test City A - Test City C 22:00"}))
+# The duty log: who sat on bus 0105, and since when (duty.js dutyRow, written by putCrew, app.js:1808-1816).
+for cid, role in ((D1, "driver"), (C1, "conductor")):
+    RV.append(("dutylog", "dl-r-" + cid, {"id": "dl-r-" + cid, "at": now - 90 * DAY, "crewId": cid, "role": role, "busId": B5}))
+def review(rid, pnr, route, board_at, stars, words, tags, ai=None):
+    RV.append(("rbreviews", rid, {"id": rid, "reviewId": rid[3:], "pnr": pnr, "routeId": route, "boardAt": ist(board_at),
+        "doj": ist(board_at)[:10], "stars": stars, "comment": words, "tags": tags, "source": "Test City A",
+        "dest": "Test City B" if route != "rt-r-2" else "Test City C", "seats": ["L4"], "fare": "999", "tin": "TIN-TEST-" + pnr,
+        "amount": "999", "capturedAt": now - DAY}))
+    if ai:
+        RV.append(("rbreviewai", "ai-" + rid, dict({"id": "ai-" + rid, "model": "test", "at": now - DAY}, **ai)))
+# 1. Bus 0105 on service svc-r-1: a gate check at each departure names the driver; the duty log adds the conductor.
+D1_TRIPS = [(2, 1, "Test: the driver braked hard all night and nobody could sleep"), (5, 2, "Test: rash overtaking on the highway"),
+            (8, 1, "Test: the AC did not work at all", {"faults": ["bus"], "topics": ["ac"], "en": "Test: the AC, not the crew", "hi": "टेस्ट: एसी, स्टाफ़ नहीं"}),
+            (11, 3, "Test: late by an hour, otherwise fine"), (15, 2, "Test: the driver was on the phone while driving", {"faults": ["driver"], "topics": ["driving"], "en": "Test: the driver's phone", "hi": "टेस्ट: ड्राइवर का फ़ोन"}),
+            (19, 1, "Test: loud music the whole way"), (24, 4, "Test: good trip this time"), (29, 2, "Test: rude when asked to stop"),
+            (35, 1, "Test: drove too fast at night"), (42, 2, "Test: stopped too long for tea"), (50, 3, "Test: an average trip"),
+            (58, 1, "Test: unsafe driving, I was scared")]
+for i, trip in enumerate(D1_TRIPS):
+    days_ago, stars, words = trip[0], trip[1], trip[2]
+    dep = ist_day_at(days_ago, (21, 0))
+    RV.append(("gatechecks", "gc-r-%02d" % i, {"id": "gc-r-%02d" % i, "serviceId": "svc-r-1", "busId": B5, "regNo": REG5,
+        "driverId": D1, "startedAt": dep - HOUR, "releasedAt": dep - HOUR + 600000, "status": "released", "items": []}))
+    review("rv-r-1-%02d" % i, "9999%04d" % (100 + i), "rt-r-1", dep + 2 * HOUR, stars, words, ["Driving"] if stars <= 2 else [],
+           trip[3] if len(trip) > 3 else None)
+# 2. Bus 0106 on service svc-r-2: no gate check; redBus's assignment names the bus and a typed driver name, which the
+# office confirmed once as this crew member (rbalias, status "crew").
+for i, (days_ago, stars, words) in enumerate([(3, 5, "Test: very polite driver"), (9, 4, "Test: comfortable and on time"),
+                                              (16, 5, "Test: smooth driving"), (30, 4, "Test: good, a little late")]):
+    dep = ist_day_at(days_ago, (22, 0))
+    day = CT.day_key(dep)
+    RV.append(("rbassign", "as-svc-r-2-" + day, {"id": "as-svc-r-2-" + day, "serviceId": "svc-r-2", "date": day,
+        "obs": [{"at": dep - 1800000, "vehicleNo": REG6, "driver1": "${R.rvAliasName}", "driver2": "", "cro": ""}]}))
+    review("rv-r-2-%02d" % i, "9999%04d" % (200 + i), "rt-r-2", dep + 2 * HOUR, stars, words, [])
+RV.append(("rbalias", CT.alias_id("${R.rvAliasName}", REG6), {"id": CT.alias_id("${R.rvAliasName}", REG6), "name": "${R.rvAliasName}",
+    "regNo": REG6, "status": "crew", "crewId": D2, "decidedBy": "u-owner", "decidedAt": now - 20 * DAY}))
+# 3. No service known: an ITS lookup matched the driver's number to this crew member (its_lookup_batch's record).
+for i, (days_ago, stars, words) in enumerate([(4, 2, "Test: the bus left without waiting"), (12, 3, "Test: fine, but very slow")]):
+    at = ist_day_at(days_ago, (21, 30))
+    pnr = "9999%04d" % (301 + i)
+    review("rv-r-3-%02d" % i, pnr, "rt-r-none", at + 2 * HOUR, stars, words, [])
+    d = CT._ist(at)
+    RV.append(("itslookup", "it-" + pnr, {"id": "it-" + pnr, "pnr": pnr, "found": True, "crewId": D3, "v": 3,
+        "matchReason": "matched", "lookedUpAt": now - DAY, "journeyDate": "%02d-%02d-%04d" % (d.day, d.month, d.year),
+        "startTime": "09:30 PM", "driverPhoneMasked": "•••••• 0503"}))
+# 4. Reviews that trace to nobody: two for the Lookup button (one ITS will match, one it will not), one more.
+for i, (pnr, days_ago, stars, words) in enumerate([("${R.rvLookupPnr}", 6, 1, "Test: the driver shouted at a passenger"),
+                                                    ("${R.rvMissPnr}", 7, 2, "Test: dirty blankets"), ("99990403", 10, 5, "Test: lovely trip")]):
+    review("rv-r-4-%02d" % i, pnr, "rt-r-none", now - days_ago * DAY, stars, words, [])
+# 5. Enough untraced reviews that the list passes 200 (the screen stopped at 200 of 600 on the real records).
+for i in range(${R.rvFiller}):
+    review("rv-f-%03d" % i, "8888%04d" % i, "rt-r-none", now - (1 + (i * 85) // ${R.rvFiller}) * DAY - (i % 7) * HOUR,
+           5 if i % 3 else 4, "Test: comfortable trip number %d" % i, [])
+# 6. A conversation the office logged with the driver (app.js:2412-2425), long enough to need more than one line.
+RV.append(("crewnotes", "${R.rvNote}", {"id": "${R.rvNote}", "crewId": D1, "at": now - 4 * DAY, "by": "u-sup", "kind": "talked",
+    "text": "Test: spoke with him about braking hard at night and about the phone while driving. He said the AC fault was "
+            "the bus, which is right. Agreed: no phone at the wheel, slower in town, a check-in after two weeks.",
+    "scoreAt": 23, "starsAt": 1.92, "reviewsAt": 11, "createdAt": now - 4 * DAY, "updatedAt": now - 4 * DAY}))
+c = S.db()
+try:
+    rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+    for st, rid, d in RV:
+        rev = S._upsert_record(c, st, rid, d, now, rev)
     c.commit()
 finally:
     c.close()

@@ -43,27 +43,30 @@ async function piecesTab(t) {
 }
 const firstPieces = (t, n) => t.eval('Array.prototype.slice.call(document.querySelectorAll(".ft-piece"), 0, ' + n + ').map(function(e){ return (e.innerText || "").replace(/\\s+/g, " ").trim(); })');
 
+/* CHANGED ON PURPOSE, round 8 (item 6): Fuel's "Fit tyre" and "Fit battery" are now "Fit tyres to a bus" and "Fit
+ * batteries to a bus", one sheet for several at once, as the old app's. A new piece is a row of that sheet, its number,
+ * position and cost typed in the first row; the bus is chosen once, above the rows, and the reading is still left blank,
+ * as the sheet allows. What this check holds is unchanged. */
+const ROW = (f) => 'document.querySelector("dialog.ov-sheet[open] [data-fit-row]").querySelector("[data-row-field=\\"' + f + '\\"]")';
 async function fitNew(t, kind, o) {
-  await t.pressFor('[data-act="ftFit"][data-kind="' + kind + '"]', '!!' + inSheet('[data-sheet="fit"]'), 'Fit ' + kind);
-  await t.choose(inSheet('[data-field="pieceId"]'), 'A new', 'the new ' + kind);
-  assert((await t.eval(inSheet('[data-field="pieceId"]') + '.value')) === '__new', 'typing did not choose the new ' + kind);
-  await t.waitFor('!' + inSheet('[data-newpiece]') + '.hidden', 4000, 'the new ' + kind + '\'s fields');
-  await t.fill(inSheet('[data-field="serial"]'), o.serial, 'the number on it');
-  await t.fill(inSheet('[data-field="cost"]'), o.cost, 'what it cost');
+  await t.pressFor('[data-act="ftFitMany"][data-kind="' + kind + '"]', '!!' + inSheet('[data-sheet="fitmany"] [data-fit-row]'), kind === 'battery' ? 'Fit batteries to a bus' : 'Fit tyres to a bus');
   await t.pressEl('Array.prototype.filter.call(document.querySelectorAll("dialog.ov-sheet[open] .ft-pick"), function(r){ return /' + o.reg + '/.test(r.textContent); })[0]', 'the bus ' + o.reg);
-  await t.fill(inSheet('[data-field="position"]'), o.pos, 'the position');
+  await t.fill(ROW('serial'), o.serial, 'row 1: the number on it');
+  await t.fill(ROW('position'), o.pos, 'row 1: the position');
+  await t.fill(ROW('cost'), o.cost, 'row 1: what it cost');
   // The odometer is left blank, as the sheet allows.
   assert((await t.eval('(' + inSheet('[data-field="odometer"]') + ' || {}).value || ""')) === '', 'the reading was not blank');
-  await t.waitFor('!' + inSheet('[data-act="ftSaveFit"]') + '.hasAttribute("aria-disabled")', 4000, 'Fit pressable');
+  await t.waitFor('!' + inSheet('[data-act="ftSaveFitMany"]') + '.hasAttribute("aria-disabled")', 4000, 'Fit pressable');
   /* CHANGED ON PURPOSE, round 5 returned: the fit is pressed once the note of the fit before it has gone. The same
    * note said again while it is still on screen is the same note, kept longer (v2/ui/overlay.js, TOASTS), and the
    * recorder counts notes as they appear: under the whole suite's load the battery came less than four seconds after
    * the tyre, the one "Fitted" stayed up, and the check said the battery's was never said (the suite, 27 Nov, runs 1
    * and 2; alone it passed: evidence/round5/returned/diag). Each fit must still be said once. */
-  await t.waitFor('!Array.prototype.some.call(document.querySelectorAll("dialog.ov-toast"), function(x){ return /Fitted/.test(x.textContent || ""); })', 12000, 'the note of the fit before this one to have gone');
+  await t.waitFor('!Array.prototype.some.call(document.querySelectorAll("dialog.ov-toast"), function(x){ return /fitted/i.test(x.textContent || ""); })', 12000, 'the note of the fit before this one to have gone');
   const n0 = (await t.notes()).length;
-  await t.press('dialog.ov-sheet[open] [data-act="ftSaveFit"]', 'Fit');
-  await noteSaid(t, /^Fitted$/, n0, 'the fit of the ' + kind);
+  await t.press('dialog.ov-sheet[open] [data-act="ftSaveFitMany"]', 'Fit');
+  // Round 8: the several-at-once sheet says how many it fitted, as the old app's ("1 tyre fitted").
+  await noteSaid(t, kind === 'battery' ? /^1 battery fitted$/ : /^1 tyre fitted$/, n0, 'the fit of the ' + kind);
   await sleep(600);
 }
 
@@ -91,33 +94,23 @@ check('a new tyre at RR and a new battery, fitted with no reading typed, are eac
 
 check('the old app, signed in on another device, shows that tyre on its bus\'s page as 0% worn', async () => {
   const v = await device('v1');
-  await v.goto('/index.html');
-  const ready = '(!!document.querySelector("[data-role]") || (typeof S !== "undefined" && S && S.user))';
-  await v.waitFor(ready, 60000, 'the old app');
-  // It takes the page over with its own worker once and reloads: wait for that, then for the page to settle.
-  await v.eval('Promise.race([navigator.serviceWorker ? navigator.serviceWorker.ready.then(function(){ return true; }) : Promise.resolve(true), new Promise(function(r){ setTimeout(function(){ r(false); }, 8000); })])').catch(() => {});
-  await sleep(2500);
-  await v.waitFor('document.readyState === "complete" && ' + ready, 60000, 'the old app, settled');
-  let last = null;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      await v.waitFor('!!document.querySelector(\'[data-role="supervisor"]\')', 30000, 'the old app\'s supervisor tile');
-      await v.press('[data-role="supervisor"]', 'the supervisor tile');
-      await v.waitFor('!!document.querySelector(\'[data-login="u-sup"]\')', 15000, 'the supervisor in the old app\'s list');
-      await v.press('[data-login="u-sup"]', 'the supervisor');
-      for (const ch of String(K.pinOf('u-sup'))) {
-        await v.waitFor('!!document.querySelector(\'[data-k="' + ch + '"]\')', 6000, 'the old app\'s PIN pad');
-        await v.press('[data-k="' + ch + '"]', 'a key of the PIN pad');
-        await sleep(90);
-      }
-      last = null; break;
-    } catch (e) { last = e; await sleep(1500); }            // the page reloaded under the presses: again
-  }
-  if (last) throw last;
-  await v.waitFor('typeof S !== "undefined" && S && S.user && S.user.id === "u-sup"', 40000, 'the supervisor signed in to the old app');
+  // The kit's one sign-in to the old app (round 6b, the audit's list of 29 Nov, point 3): it looks and presses again.
+  await K.oldSignIn(v, 'supervisor', 'u-sup');
   await v.waitFor('(S.cache.components || []).some(function(c){ return c.serial === "AUD TYRE 7781"; })', 120000, 'the new tyre in the old app');
-  await v.eval('navTab("buses")'); await sleep(600);
-  await v.eval('push({ name: "buses", id: "b-t-01" })'); await sleep(1800);
+  /* CHANGED ON PURPOSE (round 6b, the audit's list of 29 Nov, point 8, the same shape found in this file): the bus page
+   * is waited for, not slept for. With 0.6 s and 1.8 s slept, the suite on 25d6a01 read the old app's Today screen: on a
+   * busy Mac its first screen was drawn after the press that should have left it. The old app's own navigation is asked
+   * again if its page is not the bus's 10 s later, as a person presses again, at most three times. The page read is the
+   * same, and what is asserted of it is unchanged. */
+  const BUS_PAGE = '/Tyre RR[\\s\\S]{0,120}?\\d+% worn/.test((document.body.innerText || "").replace(/[ \\t]+/g, " "))';
+  let asked = 0;
+  for (;;) {
+    asked++;
+    await v.eval('navTab("buses")'); await sleep(600);
+    await v.eval('push({ name: "buses", id: "b-t-01" })');
+    try { await v.waitFor(BUS_PAGE, 10000, 'the old app\'s page for RJ14 PB 8117 with the tyre at RR'); break; } catch (e) { if (asked >= 3) throw e; }
+  }
+  if (asked > 1) console.log('        the old app\'s bus page asked for ' + asked + ' times');
   const text = await v.eval('(document.body.innerText || "").replace(/[ \\t]+/g, " ")');
   const m = /Tyre RR[^\n]*?(\d+)% worn[^\n]*/.exec(text) || /Tyre RR[\s\S]{0,120}?(\d+)% worn/.exec(text);
   assert(m, 'the old app\'s page for RJ14 PB 8117 does not show the tyre at RR with its wear: ' + JSON.stringify(text.slice(0, 600)));

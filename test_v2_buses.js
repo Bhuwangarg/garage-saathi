@@ -124,7 +124,7 @@ function fakeDB(seed) {
 function load(o) {
   o = o || {};
   const html = { lang: o.lang || 'en', getAttribute: () => null, setAttribute: () => {} };
-  const clicks = [], inputs = [], sheets = [], confirms = [], toasts = [], gone = [];
+  const clicks = [], inputs = [], sheets = [], confirms = [], confirmOpts = [], toasts = [], gone = [];
   const db = fakeDB(o.db);
   const sandbox = {
     // The developer switch for the word marks (ui/words.js: localStorage v2WordMarks = "1"). Since 23 Nov 2026 a
@@ -157,7 +157,7 @@ function load(o) {
     V2: {
       openSheet(title, body) { sheets.push({ title, body }); return { dialog: true }; },
       closeSheet() {},
-      confirmDialog(text) { confirms.push(text); return Promise.resolve(o.confirm === true); },
+      confirmDialog(text, opts) { confirms.push(text); confirmOpts.push(opts || null); return Promise.resolve(o.confirm === true); },
       toast(text, opts) { toasts.push({ text, kind: opts && opts.kind }); },
     },
     Cache: { load: () => Promise.resolve({}), sig: () => '' },
@@ -191,7 +191,7 @@ function load(o) {
   if (sandbox.Buses && typeof sandbox.Buses.mount === 'function') sandbox.Buses.mount();
   sandbox.Router.go = function (id, params) { gone.push({ id, params }); return true; };
   sandbox.S = { user: o.user || null, cache: o.cache || {}, route: null, stack: [] };
-  return { win: sandbox, Buses: sandbox.Buses, db, clicks, inputs, sheets, confirms, toasts, gone };
+  return { win: sandbox, Buses: sandbox.Buses, db, clicks, inputs, sheets, confirms, confirmOpts, toasts, gone };
 }
 
 /* The shell's model, which is what Shell.mount hands every screen's render(). */
@@ -1025,20 +1025,51 @@ test('E4 no emergency or reference contact and no crew photo, for ANY role', () 
   const l = load({ cache });
   ['owner', 'supervisor', 'crewmanager', 'office', 'store'].forEach((role) => {
     const html = l.Buses.render(oneBus({ cache, role, user: { id: 'u', role, name: 'X' } }));
-    ['Sunita', '9111111111', 'wife', 'Kailash', '9222222222', 'uploads/abc.jpg',
+    ['Sunita', '9111111111', 'wife', 'Kailash', '9222222222',
       'RJ-14-2011', '9000000000'].forEach((leak) => {
       assert(html.indexOf(leak) < 0,
         role + ' saw ' + leak + ' — _DRIVER_PRIVATE does not list these, so Buses renders none of them');
     });
-    /* And the seat's VIEW MODEL carries only the four facts the card draws. A
+    /* CHANGED ON PURPOSE, round 6b (item 4): the face photo is the person's face on the bus card now, as in the old
+     * app (busCard, app.js:3325) and as the owner asked ("use the photo as the profile picture everywhere"). It is
+     * sent to every login that is sent the crew today, and drawn only as an <img class="face"> with no referrer:
+     * never a link, never words. */
+    const urls = html.match(/uploads\/abc\.jpg/g) || [];
+    const imgs = html.match(/<img class="face" src="https:\/\/x\/uploads\/abc\.jpg" alt="" width="24" height="24" loading="lazy" referrerpolicy="no-referrer">/g) || [];
+    assert(urls.length === imgs.length, role + ' saw the face photo outside its face picture');
+    /* And the seat's VIEW MODEL carries only the facts the card draws. A
      * field that reaches the model is one edit from reaching the screen, and
      * `emgPhone`, `refPhone` and `photo` reach every role today — so the place
-     * to stop them is before any markup exists. */
+     * to stop them is before any markup exists. CHANGED ON PURPOSE, round 6b: the
+     * fifth is `face`, the face's markup (an <img> or nothing), never the record's
+     * fields. */
     l.Buses.crewOf(cache.buses[0], { cache }, role).forEach((seat) => {
-      assert.deepEqual(Object.keys(seat).sort(), ['name', 'phone', 'since', 'word'],
+      assert.deepEqual(Object.keys(seat).sort(), ['face', 'name', 'phone', 'since', 'word'],
         role + "'s seat model grew a field: " + Object.keys(seat).join(', '));
+      assert(seat.face === '' || /^<img class="face" [^>]*referrerpolicy="no-referrer">$/.test(seat.face), role + "'s seat face is " + seat.face);
     });
   });
+});
+
+function r6bFaceCheck(src) {
+  const cache = crewCache({ photo: 'data:image/png;base64,iVBORw0KGgo=' });
+  const html = load({ cache, src: src || undefined }).Buses.render(oneBus({ cache }));
+  // Changed on purpose in round 7: the row is the one documented markup, so the title is div.t inside div.txt.
+  assert(/<div class="v2row bs-seat"><span class="lead"><img class="face" src="data:image\/png;base64,iVBORw0KGgo=" [^>]*><\/span><div class="txt"><div class="t">Driver 1 · Ramesh/.test(html),
+         'the driver\'s face is not on his seat: ' + (/bs-seat[\s\S]{0,300}/.exec(html) || [''])[0]);
+  const bare = crewCache({ photo: '' });
+  const b = load({ cache: bare, src: src || undefined }).Buses.render(oneBus({ cache: bare }));
+  assert(!/img class="face"/.test(b) && /<div class="v2row bs-seat"><span class="lead"><svg/.test(b), 'a seat with no face has no mark');
+}
+test('R6B the bus card shows each seated person\'s face where the device holds one, the seat mark where it does not', () => r6bFaceCheck());
+
+test('R6B MUTANT must fail: the bus card\'s seat drops the face', () => {
+  const from = "        + '<span class=\"lead' + (s.name === null ? ' bs-dim' : '') + '\">' + (s.face || draw('seat', 20)) + '</span>'";
+  assert(SCREEN.split(from).length === 2, 'the mutation target is not in buses.js exactly once');
+  const src = SCREEN.replace(from, "        + '<span class=\"lead' + (s.name === null ? ' bs-dim' : '') + '\">' + draw('seat', 20) + '</span>'");
+  let red = false;
+  try { r6bFaceCheck(src); } catch (e) { red = true; }
+  assert(red, 'the face check stayed green with the face dropped');
 });
 
 test('E5 the seat says since when, or says that it does not know', () => {
@@ -1445,7 +1476,18 @@ test('H2 no Hindi was guessed, and every id this file draws is registered', () =
   const ROUND3 = ['bsBeforePhoto', 'bsAfterPhoto', 'bsBillPhoto', 'bsNeedBoth', 'bsNeedBill', 'bsServiceSaved', 'bsAdded', 'bsNeedReg'];
   const r3 = new RegExp('^\\s*(?:' + ROUND3.join('|') + '):\\s*\\{[^\\n]*\\n', 'gm');
   assert.strictEqual((SCREEN.match(r3) || []).length, ROUND3.length, 'the round-3 words are not where this check looks for them');
-  assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '')), 'no Devanagari — the Hindi is the owner\'s to supply');
+  /* CHANGED ON PURPOSE, round 9 (29 Nov 2026), the same way: round 9's order says "every new label ships with its
+   * Hindi; the old app's own where it has the words" (evidence/round9-check/ORDER.md). Items 1's and 5's words are named
+   * here: three are the old app's own (cbExpiryDate, cbTakeDocPhoto, histSearch), one v2's own (bsMore, as jbMore), the
+   * rest drafts listed for the owner. An entry may take two
+   * lines, its English and then its Hindi, so this list's pattern runs to the entry's closing brace. */
+  const ROUND9 = ['bsPaperAdd', 'bsPaperChange', 'bsPaperNumber', 'bsPaperExpiry', 'bsPaperPhoto', 'bsPaperNeedsExpiry',
+                  'bsPaperRemove', 'bsPaperRemoveAsk', 'bsPaperKeep', 'bsPapersRemoved', 'bsPapersRemovedHead',
+                  'bsPaperRemovedBy', 'bsPaperSaved', 'bsPaperGone', 'bsPaperPhotoSending', 'bsPaperPhotoFailed',
+                  'bsMore', 'bsHistorySearch', 'bsHistoryNoMatch'];
+  const r9 = new RegExp('^\\s*(?:' + ROUND9.join('|') + '):\\s*\\{[\\s\\S]*?\\},[^\\n]*\\n', 'gm');
+  assert.strictEqual((SCREEN.match(r9) || []).length, ROUND9.length, 'the round-9 words are not where this check looks for them');
+  assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '').replace(r9, '')), 'no Devanagari — the Hindi is the owner\'s to supply');
   const ids = Object.keys(l.Buses.render ? {} : {});
   assert(l.win.W.pending().length > 0, 'the pending count is the owner\'s list and it is printed below');
   void ids;
@@ -1468,7 +1510,209 @@ test('I1 every mark this screen draws is one of the 34, and no icon was added', 
   assert.strictEqual(known.length, 34, 'the set is 34 marks and this slice spent none of a 35th');
 });
 
+/* ===================================================================================================
+ * R9. ROUND 9, ITEM 1: A BUS'S PAPERS ADDED, CHANGED AND REMOVED (round9-change-and-refuse-ui.md section 1)
+ * =================================================================================================== */
+
+// The cases both screens read: three Insurance papers (an old one, the one in force, one removed that runs out later
+// still), a Road tax spelled in lowercase, and a paper of another type. Attention's checks read the same cases.
+const R9_DOCS = () => [
+  { type: 'Insurance', number: 'I-0', expiry: T - 10 * DAY, photo: '' },
+  { type: 'Insurance', number: 'I-1', expiry: T + 300 * DAY, photo: '' },
+  { type: 'Insurance', number: 'I-2', expiry: T + 900 * DAY, photo: '', ver: 1, removedAt: T - DAY, removedBy: 'u-sup' },
+  { type: 'road tax', number: 'RT-1', expiry: T + 40 * DAY, photo: '' },
+  { type: 'Registration', number: 'RG-1', expiry: T + 5000 * DAY, photo: '' },
+];
+function r9InForce(src) {
+  const l = load({ src: src || undefined });
+  const docs = R9_DOCS();
+  const ins = l.Buses.paperInForce(docs, 'bsPaperIns');
+  assert(ins && ins.number === 'I-1', 'the Insurance in force is the one that runs out last and is not removed: ' + JSON.stringify(ins));
+  const tax = l.Buses.paperInForce(docs, 'bsPaperTax');
+  assert(tax && tax.number === 'RT-1', 'a "road tax" spelled in lowercase is Road tax');
+  const ps = l.Buses.papersOf({ docs: docs }, T);
+  const byWord = {};
+  ps.forEach((p) => { byWord[p.word] = p; });
+  assert(byWord.bsPaperIns.state === 'valid' && byWord.bsPaperIns.number === 'I-1', 'the Papers card reads the paper in force');
+  assert(byWord.bsPaperTax.state !== 'none', 'Road tax is recorded');
+}
+test('R9.1 the paper in force for a type is the one that runs out last; a removed one is not there; types read case-blind', () => r9InForce());
+function r9Mutant(from, to, check) {
+  assert(SCREEN.split(from).length === 2, 'the mutation target is not in buses.js exactly once: ' + from.slice(0, 60));
+  let red = false;
+  try { check(SCREEN.replace(from, to)); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the rule taken out');
+}
+test('R9.1b MUTANT must fail: the first paper of a type, not the one that runs out last', () =>
+  r9Mutant("      if (a !== null && (b === null || a > b)) best = d;\n", '', r9InForce));
+test('R9.1c MUTANT must fail: a removed paper read as there', () =>
+  r9Mutant("      if (!d || paperRemoved(d) || paperId(d.type) !== word) continue;", "      if (!d || paperId(d.type) !== word) continue;", r9InForce));
+test('R9.1d MUTANT must fail: types read as spelled', () =>
+  r9Mutant("    switch (String(type == null ? '' : type).replace(/^\\s+|\\s+$/g, '').toLowerCase()) {", "    switch (String(type == null ? '' : type).replace(/^\\s+|\\s+$/g, '')) {", r9InForce));
+
+// The lists a paper's writes make: a change keeps its counter; a new number marks the old copy; a removed number comes
+// back once, its counter one above; a new paper takes the old app's spelling of its type; a removal marks and raises.
+function r9Writes(src) {
+  const l = load({ src: src || undefined });
+  const B = l.Buses;
+  const base = [{ type: 'Insurance', number: 'I-1', expiry: T + 300 * DAY, photo: 'https://x/p.jpg', ver: 2 }];
+  const same = B.paperDocsSaved(base, { word: 'bsPaperIns', oldNumber: 'I-1', had: true, number: 'I-1', expiry: T + 700 * DAY, photo: 'https://x/q.jpg', who: 'u-own', now: T });
+  assert(same.length === 1 && same[0].ver === 2 && same[0].expiry === T + 700 * DAY && same[0].photo === 'https://x/q.jpg' && !same[0].removedAt,
+    'a change of the same number: ' + JSON.stringify(same));
+  const renum = B.paperDocsSaved(base, { word: 'bsPaperIns', oldNumber: 'I-1', had: true, number: 'I-9', expiry: T + 700 * DAY, photo: '', who: 'u-own', now: T });
+  const old = renum.filter((d) => d.number === 'I-1')[0], neu = renum.filter((d) => d.number === 'I-9')[0];
+  assert(old && old.removedAt === T && old.removedBy === 'u-own' && old.ver === 3, 'a new number leaves the old copy marked removed: ' + JSON.stringify(old));
+  assert(neu && !neu.removedAt && neu.type === 'Insurance' && neu.expiry === T + 700 * DAY, 'and writes the new one: ' + JSON.stringify(neu));
+  const removed = B.paperDocsRemoved(base, { word: 'bsPaperIns', number: 'I-1', who: 'u-sup', now: T });
+  assert(removed.length === 1 && removed[0].removedAt === T && removed[0].removedBy === 'u-sup' && removed[0].ver === 3,
+    'a removal marks the paper and raises its counter, and keeps it: ' + JSON.stringify(removed));
+  assert.strictEqual(B.paperDocsRemoved(base, { word: 'bsPaperFit', number: 'F-1', who: 'u-sup', now: T }), null, 'a paper not there is not removed');
+  const back = B.paperDocsSaved(removed, { word: 'bsPaperIns', oldNumber: '', had: false, number: 'I-1', expiry: T + 800 * DAY, photo: '', who: 'u-own', now: T });
+  assert(back.length === 1 && !back[0].removedAt && !back[0].removedBy && back[0].ver === 4 && back[0].expiry === T + 800 * DAY,
+    'added again on purpose: back, once, its counter one above: ' + JSON.stringify(back));
+  const puc = B.paperDocsSaved([], { word: 'bsPaperPuc', oldNumber: '', had: false, number: 'P-1', expiry: T, photo: '', who: 'u-own', now: T });
+  const tax = B.paperDocsSaved([], { word: 'bsPaperTax', oldNumber: '', had: false, number: '', expiry: T, photo: '', who: 'u-own', now: T });
+  assert(puc[0].type === 'PUC' && tax[0].type === 'Road tax' && !('ver' in puc[0]), 'a new paper is written as the old app spells its type: ' + puc[0].type + ', ' + tax[0].type);
+}
+test('R9.2 a paper\'s writes: change, new number, removal and adding again, each as the server\'s rule needs', () => r9Writes());
+test('R9.2b MUTANT must fail: a removal that raises no counter', () =>
+  r9Mutant("    out.ver = paperVer(d) + 1;\n", "    out.ver = paperVer(d);\n", r9Writes));
+test('R9.2c MUTANT must fail: added again, still marked', () =>
+  r9Mutant(" && k !== 'removedAt' && k !== 'removedBy') again[k] = docs[back][k];", ") again[k] = docs[back][k];", r9Writes));
+test('R9.2d MUTANT must fail: a new number leaves the old copy beside it', () =>
+  r9Mutant("    if (at >= 0) docs[at] = markRemoved(docs[at], o.who, o.now);\n", '', r9Writes));
+
+// The page: each paper a press for the owner and the supervisor, and nothing for the office; the sheet asks the
+// expiry; the removed ones on request, with who and when.
+function r9Page(src) {
+  const bus = Object.assign(seedBus(26), { docs: R9_DOCS() });
+  const cache = freshCache([bus]);
+  cache.users = [{ id: 'u-sup', name: 'Mohan', role: 'supervisor' }];
+  const l = load({ cache, src: src || undefined });
+  for (const role of ['owner', 'supervisor']) {
+    const html = l.Buses.render(oneBus({ cache, role, user: { id: 'u-' + role, role } }));
+    assert.strictEqual(count(html, /data-act="busPaper" data-bs-type="/g), 5, role + ': the five papers are not each a press');
+    assert(/data-act="busPapersRemoved"/.test(html) && /Removed papers \(1\)/.test(html), role + ': the removed paper is not offered on request');
+  }
+  const office = l.Buses.render(oneBus({ cache, role: 'office', user: { id: 'u-of', role: 'office' } }));
+  assert(!/data-act="busPaper"/.test(office) && !/aria-disabled/.test(office), 'the office is given a paper control');
+  const blank = l.Buses.paperSheet(bus, 'bsPaperFit');
+  assert(/aria-disabled="true"[^>]*data-act="busPaperSave"/.test(blank) && /A paper needs its expiry date\./.test(blank), 'a paper with no expiry can be saved');
+  assert(!/data-act="busPaperRemove"/.test(blank), 'a paper not recorded offers Remove');
+  const had = l.Buses.paperSheet(bus, 'bsPaperIns');
+  assert(/value="I-1"/.test(had) && /data-act="busPaperRemove"/.test(had) && !/aria-disabled="true"[^>]*data-act="busPaperSave"/.test(had),
+    'the Insurance in force is not the sheet\'s, or cannot be saved or removed');
+  const gone = l.Buses.removedSheet(bus);
+  assert(/I-2/.test(gone) && /Removed by Mohan, /.test(gone) && !/I-1/.test(gone), 'the removed papers sheet: ' + gone.replace(/<[^>]*>/g, ' ').slice(0, 200));
+}
+test('R9.3 the owner and the supervisor change a paper from its row, the office cannot; the expiry is asked; removed ones shown on request', () => r9Page());
+test('R9.3b MUTANT must fail: the rows drawn as presses for everyone', () =>
+  r9Mutant("      out += (v.mayLink ? '<button type=\"button\" class=\"v2row bs-paper\"", "      out += (true ? '<button type=\"button\" class=\"v2row bs-paper\"", r9Page));
+test('R9.3c MUTANT must fail: no expiry, and Save pressable', () =>
+  r9Mutant("    var need = exp === null ? 'bsPaperNeedsExpiry' : null;\n", "    var need = null;\n", r9Page));
+
+/* ---- ROUND 9, item 8 (D10): Make a job and Log service ask about a reading far above the bus's own last ---------- */
+async function r9BusFarRule(o) {
+  const l = load(Object.assign({ cache: { buses: [
+    { id: 'b1', regNo: 'RJ14PA0001', odometer: 40400, odometerAt: T - DAY },
+    { id: 'b2', regNo: 'RJ14PA0002', odometer: 40400, odoBroken: true }] } }, o || {}));
+  const B = l.Buses;
+  assert(typeof B.farOk === 'function', 'Buses does not expose its question');
+  const box = { nodeType: 1, focus() {} }, form = { querySelector: (sel) => (sel === '[data-field="odometer"]' ? box : null) };
+  assert.strictEqual(await B.farOk(form, 'b1', 240400), false, '"Change it" went on to save');
+  assert(/^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(l.confirms[0] || ''), 'no question: ' + JSON.stringify(l.confirms));
+  // "Change it" gives the cursor to the reading as the question closes (the overlay's focusOnNo, round 9's check 5).
+  assert(l.confirmOpts[0] && l.confirmOpts[0].focusOnNo === box, '"Change it" does not give the cursor to the sheet\'s reading (focusOnNo)');
+  assert.strictEqual(await B.farOk(null, 'b1', 40700), true, '300 km after a day was stopped');
+  assert.strictEqual(await B.farOk(null, 'b2', 240400), true, 'a bus whose odometer is marked broken was asked about');
+  assert.strictEqual(l.confirms.length, 1, 'asked more than once');
+  const yes = load({ confirm: true, cache: { buses: [{ id: 'b1', regNo: 'RJ14PA0001', odometer: 40400, odometerAt: T - DAY }] } });
+  assert.strictEqual(await yes.Buses.farOk(null, 'b1', 240400), true, '"Save it" did not go on');
+}
+test('R9.8e Buses, Make a job and Log service: a reading far above the bus\'s own last is asked about once; a broken odometer is not', () => r9BusFarRule());
+test('R9.8e both sheets ask before they write the card', () => {
+  const src = read(V2('screens', 'buses.js')).replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const fn of ['async function saveJob(', 'async function saveService(']) {
+    const body = src.slice(src.indexOf(fn));
+    assert(body.indexOf('farOk(') > 0 && body.indexOf('farOk(') < body.indexOf("root.DB.put('jobcards'"), fn + ' writes before it asks');
+  }
+});
+test('MUTANT must fail: "Change it" leaves the cursor where the question found it (round 9, item 8)', async () => {
+  const src0 = read(V2('screens', 'buses.js'));
+  const from = "no: O.farWord('odoFarNo'), focusOnNo: inp }) : false;";
+  assert.strictEqual(src0.split(from).length, 2, 'the mutant target is not in buses.js once');
+  let e = null;
+  try { await r9BusFarRule({ src: src0.replace(from, "no: O.farWord('odoFarNo') }) : false;") }); } catch (x) { e = x; }
+  assert(e && /focusOnNo/.test(String(e.message)), 'a question that left the cursor on Save went unnoticed: ' + (e && e.message));
+});
+test('MUTANT must fail: Buses asks about every reading, far or not (round 9, item 8)', async () => {
+  const src0 = read(V2('screens', 'buses.js'));
+  const from = '    if (!f) return true;\n    // "Change it" puts the cursor back in the reading';
+  assert(src0.split(from).length === 2, 'the mutant target is not in buses.js once');
+  let e = null;
+  try { await r9BusFarRule({ src: src0.replace(from, '    // "Change it" puts the cursor back in the reading') }); } catch (x) { e = x; }
+  assert(e, 'a question about a near reading went unnoticed');
+});
+
 /* =================================================================================================== */
+
+/* ===================================================================================================
+ * R9.5h ROUND 9, ITEM 5: A BUS'S HISTORY GOES ON, AND IS SEARCHED (round9-change-and-refuse-ui.md section 5). Past 50,
+ * "Show {n} more" under the remainder line, its number drawn; a press draws the next 50; at the end none; the box finds
+ * a card by its problem or its mechanic's name over every card of the bus, and other words start again at 50.
+ * =================================================================================================== */
+function r9History(src) {
+  const cache = freshCache([seedBus(26)]);
+  cache.users = [{ id: 'u-m1', name: 'Ramesh Kumar', role: 'mechanic' }, { id: 'u-m2', name: 'Imranullah', role: 'mechanic' }];
+  cache.jobcards = [];
+  for (let i = 0; i < 120; i++) {
+    cache.jobcards.push({ id: 'j' + i, busId: 'bus-RJ09PA6126', problem: 'Work ' + i, status: 'verified',
+                          closedAt: T - i * DAY, createdAt: T - i * DAY, assignees: [{ userId: i === 119 ? 'u-m2' : 'u-m1', task: '' }] });
+  }
+  const l = load({ cache, src });
+  l.Buses._reset();
+  l.Buses.mount();
+  const handler = l.clicks[l.clicks.length - 1];
+  const hist = () => { const h = l.Buses.render(oneBus({ cache })); return h.slice(h.indexOf('bs-c11')); };
+  const press = () => handler({ target: { closest(sel) {
+    if (sel === '[data-act]') return { getAttribute: (k) => (k === 'data-act' ? 'busHistoryMore' : null) };
+    return null; } }, preventDefault() {} });
+  const type = (words) => l.inputs.forEach((fn) => fn({ target: { getAttribute: (k) => (k === 'data-bs-histfind' ? '' : null), value: words, closest: () => null } }));
+  let card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 50, 'the history does not start at 50');
+  assert(/data-act="busHistoryMore">Show 50 more</.test(card), 'no "Show 50 more" under the history: ' + (card.match(/data-act="busHistoryMore">[^<]*</) || ['no button'])[0]);
+  press();
+  card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 100, 'a press does not draw the next 50');
+  assert(/data-act="busHistoryMore">Show 20 more</.test(card), 'the button does not say what is left (20)');
+  press();
+  card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 120, 'the oldest cards are not reached');
+  assert(!/data-act="busHistoryMore"/.test(card), 'a "Show more" with nothing left');
+  assert(/data-bs-job="j119"/.test(card), 'the oldest card is not drawn');
+  type('imranullah');
+  card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 1, 'the oldest card, past the first 50, is not found by its mechanic');
+  assert(/data-bs-job="j119"/.test(card), 'the card found is not the oldest');
+  type('Work 1');
+  card = hist();
+  assert.strictEqual(count(card, /data-bs-job=/g), 31, '"Work 1" finds 31 by their problem (1, 10 to 19, 100 to 119)');
+  type('Work');
+  assert.strictEqual(count(hist(), /data-bs-job=/g), 50, 'other words did not start the history at 50 again');
+}
+test('R9.5h past 50, a bus\'s history says "Show 50 more", then "Show 20 more", then none; the box finds a card by its problem or its mechanic, every card', () => r9History());
+[['"Show more" grows nothing', "    if (act === 'busHistoryMore') { historyLimit += HISTORY_CAP; return repaintHistory(); }", "    if (act === 'busHistoryMore') { return repaintHistory(); }"],
+ ['the mechanics not searched', "      if (q && [text(cards[i].problem) || '', crewNames(cards[i], users).join(' ')].join(' ').toLowerCase().indexOf(q) < 0) continue;",
+  "      if (q && [text(cards[i].problem) || ''].join(' ').toLowerCase().indexOf(q) < 0) continue;"],
+ ['other words keep the grown list', "historyQuery = String(t.value || ''); historyLimit = HISTORY_CAP; repaintHistory(); }", "historyQuery = String(t.value || ''); repaintHistory(); }"],
+ ['the count in the values blanked again ("Show  more")', "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n", '']].forEach(([what, from, to]) => {
+  test('R9.5h MUTANT must fail: ' + what, () => {
+    assert.strictEqual(SCREEN.split(from).length, 2, 'the mutation target is not in buses.js exactly once: ' + from.slice(0, 60));
+    let red = false;
+    try { r9History(SCREEN.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + what);
+  });
+});
 
 Promise.all(waiting).then(() => {
   const l = load({});

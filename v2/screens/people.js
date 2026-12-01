@@ -96,6 +96,8 @@
   var CREW_CAP = 200;              // §2.10 "far too many": 200 rows, remainder stated
   var INC_CAP = 10;                // §2.1's incidents card
   var NOTE_CAP = 20;               // the log, newest first
+  var FACE_ROW = 24;               // a crew member's face in a list row (round 6b; the mark is 20)
+  var FACE_HEAD = 40;              // and in the person's header, filling .greet-av
   var MARK = 20;                   // a .v2row lead mark, matching the nav's
   var DMARK = 16;                  // a .drow-i mark: .drow-i svg is 16px
   var DAY_MS = 86400000;
@@ -206,6 +208,8 @@
     peLicGone: { en: 'licence expired', hi: '' },
     peCount: { en: '{total} people. {shown} shown.', hi: '' },
     peCountCap: { en: '{total} people. {shown} shown. Use the search or a filter.', hi: '' },
+    // Round 9, item 5 (round9-change-and-refuse-ui.md section 5): past the cap, the rest are a press away.
+    peMore: { en: 'Show {n} more', hi: '{n} और दिखाएँ' },  // v2's own Hindi for these words (jbMore, ftPiecesMore)
     // Round 6, item 4: the search looks through everybody in the filter, not only the rows drawn.
     peFound: { en: '{n} found for {q}.', hi: '{q} के लिए {n} मिले।' },
     peFoundCap: { en: '{n} found for {q}. The first {shown} are shown: type more of it.', hi: '{q} के लिए {n} मिले। पहले {shown} दिख रहे हैं: थोड़ा और लिखिए।' },
@@ -235,9 +239,13 @@
     peNoGps: { en: 'No GPS for your login', hi: '' },
     peNoAtt: { en: 'No attendance on this device', hi: '' },
     peNoInc: { en: 'No incidents on this device', hi: '' },
-    /* The review part cannot be read on a device at all, and that is not a
-     * permission: see `crewIndex` below. The reason says where it IS read. */
-    peNoRvTrace: { en: 'Reviews are traced on the server', hi: '' },
+    /* Round 6b: the review part is the server's answer (GET /crew/reviews, v2/crewrv.js), the same for every login
+     * that reads crew performance. `peNoRvTrace` is gone with the fixed line it was. Hindi: drafts for the owner,
+     * from hindi/HINDI-WORDS.md where the word is there (रिव्यू, स्टार, गेट चेक, ड्यूटी बोर्ड, कनेक्शन). */
+    peRvLine: { en: '{n} reviews count \u00b7 average {avg}', hi: '{n} रिव्यू गिने गए \u00b7 औसत {avg}' },  // NEW
+    peRvFew: { en: 'Fewer than 10 reviews count ({n})', hi: 'गिनती में 10 से कम रिव्यू ({n})' },  // NEW
+    peRvAsking: { en: 'Asking the server', hi: 'सर्वर से पूछ रहे हैं' },  // NEW
+    peRvFailed: { en: 'Could not be fetched from the server', hi: 'सर्वर से नहीं मिल सका' },  // NEW
     peNoScore: { en: 'Could not work out the score', hi: '' },
 
     peDocs: { en: 'Documents', hi: '' },
@@ -274,13 +282,28 @@
     peIncAccident: { en: 'Accident', hi: '' },
     peIncOther: { en: 'Other', hi: '' },
 
-    peReviews: { en: 'Their reviews', hi: '' },
+    peReviews: { en: 'Their reviews', hi: 'उनके रिव्यू' },  // round 6b: रिव्यू from the glossary
+    peRvCount: { en: '{n} reviews in the last 90 days', hi: 'पिछले 90 दिन में {n} रिव्यू' },  // NEW
+    peRvNone: { en: 'No reviews in the last 90 days', hi: 'पिछले 90 दिन में कोई रिव्यू नहीं' },  // NEW
+    peRvSeeAll: { en: 'See them in Reviews', hi: 'रिव्यू में देखें' },  // NEW
+    peRvNoWords: { en: 'Stars only, nothing written', hi: 'सिर्फ़ स्टार, कुछ लिखा नहीं' },  // NEW
+    peRvBus: { en: 'Bus {reg}', hi: 'बस {reg}' },  // NEW: बस from the glossary
+    peRvShown: { en: 'The newest {shown} of {n} are here; the rest are in Reviews.', hi: 'यहाँ {n} में से सबसे नए {shown} हैं; बाकी रिव्यू में।' },  // NEW
+    /* How a review was traced to this person: the server's `vias` (crew_trace.py). */
+    peViaGate: { en: 'Gate check', hi: 'गेट चेक' },        // FROM hindi/HINDI-WORDS.md
+    peViaDuty: { en: 'Duty board', hi: 'ड्यूटी बोर्ड' },    // FROM hindi/HINDI-WORDS.md
+    peViaRedpro: { en: 'redBus name', hi: 'redBus नाम' },   // NEW
+    peViaIts: { en: 'ITS driver', hi: 'ITS ड्राइवर' },      // NEW
 
     peCoach: { en: "This week's coaching note", hi: '' },
     /* The list Today's "Coaching notes to approve (n)" opens (round 6, item 11), named as that card is; Hindi drafted
      * for the owner to correct. */
     peListNotes: { en: 'Coaching notes to approve', hi: 'मंज़ूरी के लिए सलाह' },
     peListAll: { en: 'Show every person', hi: 'सब लोग दिखाएँ' },
+    /* The list the office's "Needs a talk (n)" opens (round 6b), named as that card is. */
+    peListTalk: { en: 'Needs a talk', hi: 'बात करनी है' },                     // FROM hindi/HINDI-WORDS.md
+    peTalkNone: { en: 'Nobody needs a talk', hi: 'किसी से बात करनी बाकी नहीं' },  // FROM hindi/HINDI-WORDS.md
+    peSomeone: { en: 'A crew member not on this device', hi: 'स्टाफ़ का कोई सदस्य जो इस डिवाइस पर नहीं है' },  // NEW
     peCoachLabel: { en: 'Shown to {name} once you approve it.', hi: '' },
     peCoachApprove: { en: 'Approve and send', hi: '' },
     peCoachSkip: { en: 'Skip this week', hi: '' },
@@ -374,7 +397,27 @@
     peCrewSaved: { en: 'Saved. {name} is on the crew list.', hi: 'सेव हो गया। {name} स्टाफ़ की सूची में हैं।' },
     peStaffSaved: { en: 'Saved. {name} can sign in now.', hi: 'सेव हो गया। {name} अब साइन इन कर सकते हैं।' },
     peChooseRole: { en: 'Choose the role', hi: 'भूमिका चुनिए' },
-    peNeedsNet: { en: 'Needs a connection', hi: '' },
+    peNeedsNet: { en: 'Needs a connection', hi: 'कनेक्शन चाहिए' },  // round 6b: FROM hindi/HINDI-WORDS.md
+    // Round 8, item 8 (round8-old-app-features-ui.md section 8): the old app's New PIN and Rename, its words where it
+    // had them (renameBtn and the rest, app.js and i18n-hi.js); "New PIN" and its sentences were English only there.
+    peNewPin: { en: 'New PIN', hi: 'नया पिन' },  // NEW (me.js has mePinNew for one's own)
+    pePinAsk: { en: 'Give {name} ({post}) a new PIN? Their current PIN stops working at once, and they are signed out on every phone.',
+                hi: '{name} ({post}) को नया पिन दें? उनका अभी का पिन तुरंत बंद हो जाएगा, और वे हर फ़ोन से साइन आउट हो जाएँगे।' },  // NEW, the old app's English (draft Hindi)
+    pePinFor: { en: 'New PIN for {name}', hi: '{name} का नया पिन' },  // NEW, the old app's
+    pePinGive: { en: 'Give it to {name} now — it is not saved on this phone. Their old PIN no longer works.',
+                 hi: '{name} को अभी दे दीजिए — यह इस फ़ोन पर सेव नहीं है। उनका पुराना पिन अब काम नहीं करेगा।' },  // NEW, the old app's English (draft Hindi)
+    pePinDone: { en: 'Done', hi: 'हो गया' },  // NEW
+    pePinRefused: { en: 'Not allowed to reset this account', hi: 'इस खाते का पिन बदलने की अनुमति नहीं' },  // NEW, the old app's English (draft Hindi)
+    pePinFailed: { en: 'Could not reset — check you are online', hi: 'पिन नहीं बदला — इंटरनेट देखिए' },  // NEW, the old app's English (draft Hindi)
+    peRename: { en: 'Rename', hi: 'नाम बदलें' },  // NEW, the old app's renameBtn
+    peRenameTitle: { en: 'New name for this login', hi: 'इस लॉगिन का नया नाम' },  // NEW, the old app's renamePrompt
+    peRenameNote: { en: 'The PIN does not change. If this is a different person, give them a New PIN as well.',
+                    hi: 'पिन नहीं बदलता। अगर आदमी बदला है तो नया पिन भी दीजिए।' },  // NEW, the old app's renamePinNote
+    peRenamed: { en: 'Renamed to {name}', hi: 'नाम बदला: {name}' },  // NEW, the old app's renamedOk and the name
+    peRenameSame: { en: 'That is already the name', hi: 'यही नाम पहले से है' },  // NEW, the old app's renameSame
+    peRenameNeed: { en: 'Type a name', hi: 'नाम लिखिए' },  // NEW, the old app's renameNeed
+    peLoginHead: { en: 'Signing in', hi: 'साइन इन' },  // NEW (draft): the crew page's card for their login
+    peLoginAs: { en: 'Signs in as {name}', hi: '{name} के नाम से साइन इन' },  // NEW (draft)
     peOffSince: { en: 'No connection since {time}.', hi: '' },
     /* AND THE SAME SENTENCE WITH NO TIME IN IT, because a phone that has never
      * sent anything has no "since". REV-FLOW F6 was `lastSyncAt` seeded to 0
@@ -390,7 +433,73 @@
     peEmptyDocs: { en: 'Nobody with a document missing', hi: '' },
     peError: { en: 'Could not read the crew list', hi: '' },
     peCardFailed: { en: 'This part could not be drawn.', hi: '' },
-    peGone: { en: 'That person is not on this device', hi: '' }
+    peGone: { en: 'That person is not on this device', hi: '' },
+
+    /* Round 9, item 3 (round9-change-and-refuse-ui.md section 3): a crew member's record changed again, the old app's
+     * sheets. Its words with its Hindi (i18n-hi.js, the cb* keys named beside each); a sentence the old app said in
+     * English only, or did not say, has a draft (NEW, draft), listed in the round's note. */
+    peEditDetails: { en: 'Edit details', hi: 'जानकारी बदलें' },                       // FROM i18n-hi.js (cbEditDetails)
+    peArchive: { en: 'Archive this record', hi: 'रिकॉर्ड पुराना करें' },               // FROM i18n-hi.js (cbArchiveBtn)
+    peRestore: { en: 'Bring back', hi: 'वापस लाएं' },                                  // FROM i18n-hi.js (cbRestoreBtn)
+    peFullName: { en: 'Full name', hi: 'पूरा नाम' },                                   // FROM i18n-hi.js (cbFullName)
+    pePhoneField: { en: 'Phone', hi: 'फ़ोन' },                                         // FROM i18n-hi.js (cbPhone)
+    peAltPhoneField: { en: 'Alternate phone', hi: 'दूसरा फ़ोन' },                      // FROM i18n-hi.js (cbAltPhone)
+    peJoinDate: { en: 'Joining date', hi: 'भर्ती की तारीख़' },                          // FROM i18n-hi.js (cbJoinDate)
+    peDob: { en: 'Date of birth', hi: 'जन्म तारीख़' },                                 // FROM i18n-hi.js (cbDob)
+    peAddress: { en: 'Address (village / town)', hi: 'पता (गाँव / शहर)' },             // FROM i18n-hi.js (cbAddress)
+    peBlood: { en: 'Blood group', hi: 'ब्लड ग्रुप' },                                  // FROM i18n-hi.js (cbBlood)
+    peSalaryField: { en: 'Monthly salary ₹', hi: 'महीने की तनख्वाह ₹' },               // FROM i18n-hi.js (cbSalary)
+    peEmgName: { en: 'Emergency contact', hi: 'आपात संपर्क' },                         // FROM i18n-hi.js (cbEmgName)
+    peEmgPhone: { en: 'Their phone', hi: 'उनका फ़ोन' },                                // FROM i18n-hi.js (cbEmgPhone)
+    peEmgRel: { en: 'Relation', hi: 'रिश्ता' },                                         // FROM i18n-hi.js (cbEmgRel)
+    peRefName: { en: 'Reference (who vouches)', hi: 'सिफ़ारिश (कौन जानता है)' },        // FROM i18n-hi.js (cbRefName)
+    peRefPhone: { en: 'Reference phone', hi: 'सिफ़ारिश का फ़ोन' },                     // FROM i18n-hi.js (cbRefPhone)
+    peSave: { en: 'Save', hi: 'सेव' },                                                  // FROM i18n-hi.js (save)
+    peNeedNameNotEmpty: { en: 'Name cannot be empty', hi: 'नाम खाली नहीं हो सकता' },   // FROM i18n-hi.js (cbNeedNameNotEmpty)
+    peDupPhoneOn: { en: 'That phone is already on:', hi: 'यह फ़ोन पहले से इन पर है:' }, // FROM i18n-hi.js (cbDupPhoneOn)
+    peSaveAnyway: { en: 'Save anyway?', hi: 'फिर भी सेव करें?' },                       // FROM i18n-hi.js (cbSaveAnyway)
+    peDetailsSaved: { en: 'Details saved', hi: 'जानकारी सेव हुई' },                     // FROM i18n-hi.js (cbSaved)
+    peArchivedToast: { en: '{name} archived — still searchable', hi: '{name} पुराना कर दिया — खोजने पर मिलेगा' },  // FROM i18n-hi.js (cbArchivedToast)
+    peRestoredToast: { en: '{name} is back on the roster', hi: '{name} दोबारा काम पर' },  // FROM i18n-hi.js (cbRestoredToast)
+    peArchiveLogin: { en: 'His login stops until he is brought back.', hi: 'वापस लाए जाने तक उसका लॉगिन बंद रहेगा।' },  // NEW (draft)
+    peArchiveAsk: { en: '{name} still has: {open}. Archiving takes him off every working list — settle this first, or it stays open with nobody watching it. Archive anyway?',
+                    hi: '{name} के नाम अभी यह बाकी है: {open}। पुराना करने पर वह हर काम की सूची से हट जाएगा — पहले इसे निपटाइए, वरना यह खुला रहेगा और कोई नहीं देखेगा। फिर भी पुराना करें?' },  // NEW (draft): the old app's, English only
+    peOpenTrip: { en: 'an open trip — {allowance} allowance, {spent} spent, not closed', hi: 'एक खुली ट्रिप — {allowance} भत्ता, {spent} खर्च, बंद नहीं' },  // NEW (draft)
+    peOpenJobs: { en: { one: '1 job card still assigned', other: '{n} job cards still assigned' },
+                  hi: { one: '1 जॉब कार्ड अभी उसके नाम', other: '{n} जॉब कार्ड अभी उसके नाम' } },  // NEW (draft)
+    peSeatD1: { en: 'Driver 1', hi: 'ड्राइवर 1' },                                      // FROM i18n-hi.js (asDriverN), as Duty's dtSeatDriver1
+    peSeatD2: { en: 'Driver 2', hi: 'ड्राइवर 2' },                                      // FROM i18n-hi.js (asDriverN)
+    peSeatCon: { en: 'Conductor', hi: 'कंडक्टर' },                                      // FROM i18n-hi.js (roleConductor)
+    peRestoreSeatAsk: { en: '{seat} on {bus} is {other}\'s now. Bring {name} back to it? {other} comes off it.',
+                        hi: '{bus} पर {seat} अब {other} की है। {name} को वापस उस पर लाएं? {other} उससे हट जाएगा।' },  // NEW (draft)
+    peJoinSeatAsk: { en: '{seat} on {bus} is {other}\'s now. Put {name} in it? {other} comes off it.',
+                     hi: '{bus} पर {seat} अब {other} की है। {name} को उस पर रखें? {other} उससे हट जाएगा।' },  // NEW (draft)
+    peNumberOf: { en: '{doc} number', hi: '{doc} नंबर' },                               // FROM i18n-hi.js (cbNumberWord)
+    peEnterIt: { en: 'Type it in', hi: 'डालें' },                                       // FROM i18n-hi.js (cbEnterOrScan, without the scan)
+    peExpiryDate: { en: 'Expiry date', hi: 'खत्म होने की तारीख़' },                     // FROM i18n-hi.js (cbExpiryDate)
+    peChange: { en: 'Change', hi: 'बदलें' },                                            // FROM i18n-hi.js (cbChangeWord)
+    peDocNeedPhoto: { en: 'Take a photo of the document', hi: 'कागज़ की फोटो लें' },   // FROM i18n-hi.js (cbDocNeedPhoto)
+    peSaveDoc: { en: 'Save document', hi: 'कागज़ सेव करें' },                          // FROM i18n-hi.js (cbSaveDoc)
+    peDocSaved: { en: 'Document saved', hi: 'कागज़ सेव हुआ' },                          // FROM i18n-hi.js (cbDocSaved)
+    peNewJoining: { en: 'New joining', hi: 'नई भर्ती' },                                // FROM i18n-hi.js (cbNewJoining)
+    peAddToBank: { en: 'Add to the bank', hi: 'रजिस्टर में जोड़ें' },                   // FROM i18n-hi.js (cbAddBtn)
+    peDocsLater: { en: 'Document photos (licence, Aadhaar, police verification) are added afterwards from his Documents screen.',
+                   hi: 'कागज़ों की फोटो (लाइसेंस, आधार, पुलिस वेरिफिकेशन) बाद में उसकी कागज़ात स्क्रीन से जोड़ें।' },  // FROM i18n-hi.js (cbDocsLater)
+    peNeedName: { en: 'Enter his name', hi: 'उसका नाम डालें' },                         // FROM i18n-hi.js (cbNeedName)
+    peNeedPhone10: { en: 'Enter a 10-digit phone number', hi: '10 अंकों का फ़ोन नंबर डालें' },  // FROM i18n-hi.js (cbNeedPhone)
+    peNeedLicence: { en: 'A driver needs a licence number', hi: 'ड्राइवर का लाइसेंस नंबर ज़रूरी है' },  // FROM i18n-hi.js (cbNeedLicence)
+    peNeedAadhaar12: { en: 'Aadhaar must be 12 digits', hi: 'आधार 12 अंकों का होना चाहिए' },  // FROM i18n-hi.js (cbNeedAadhaar12)
+    peLicenceNo: { en: 'Licence no.', hi: 'लाइसेंस नंबर' },                             // FROM i18n-hi.js (cbLicenceNo)
+    peLicenceExp: { en: 'Licence expiry', hi: 'लाइसेंस वैधता' },                       // FROM i18n-hi.js (cbLicenceExp)
+    peAadhaarNo: { en: 'Aadhaar no.', hi: 'आधार नंबर' },                                // FROM i18n-hi.js (cbAadhaarNo)
+    peAssignBus: { en: 'Assign to bus', hi: 'बस दें' },                                 // FROM i18n-hi.js (cbAssignBus)
+    peUnassigned: { en: '— unassigned —', hi: '— कोई बस नहीं —' },                      // FROM i18n-hi.js (cbUnassigned)
+    peTakePhoto: { en: 'Take his photo', hi: 'फोटो लें' },                              // FROM i18n-hi.js (cbTakePhoto)
+    peEmgHint: { en: 'Who do we call if something happens to him on the road?', hi: 'रास्ते में कुछ हो जाए तो किसे फ़ोन करें?' },  // FROM i18n-hi.js (cbEmgHint)
+    peNamePh: { en: 'e.g. Ramesh Kumar', hi: 'जैसे रमेश कुमार' },                       // FROM i18n-hi.js (cbNamePh)
+    pePh10: { en: '10 digits', hi: '10 अंक' },                                          // FROM i18n-hi.js (cbPh10)
+    pePh12: { en: '12 digits', hi: '12 अंक' },                                          // FROM i18n-hi.js (cbPh12)
+    peRelPh: { en: 'e.g. brother, wife', hi: 'जैसे भाई, पत्नी' },                       // FROM i18n-hi.js (cbRelPh)
   };
 
   var registered = false;
@@ -413,6 +522,10 @@
    */
   function say(id, vals, n) {
     register();
+    /* A count named in the values is the count (round 9): w() takes the count as its second argument and strips a
+     * {n} it was not given, so "Show {n} more" read "Show  more" wherever the count came in the values, as the job
+     * card's say() already knew (measured: evidence/round9/tools/countword9.js in the audit's folder). */
+    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;
     var s = null;
     if (registered && typeof root.w === 'function') {
       try { s = root.w(id, n); } catch (e) { s = null; }
@@ -516,6 +629,36 @@
   function list(m, store) {
     var v = rows(m, store);
     return v === undefined ? [] : (v || []);
+  }
+
+  /* THE SERVER'S CREW ANSWER (round 6b): handed in by a check as `m.crewRv`, else what the page holds (v2/crewrv.js),
+   * for a login that reads crew performance. { state, body, at }; never IndexedDB. */
+  function crewRvMod() {
+    var C = root.CrewRv;
+    return C && typeof C.personOf === 'function' ? C : null;
+  }
+  /* Asked from the draw, not from `mount()`: the frame draws again on every background redraw and mounts once per
+   * visit. `ensure()` asks the server (never IndexedDB) only when nothing is held, it is a minute old, or a connection
+   * is back. */
+  function rvOf(m) {
+    if (m && m.crewRv !== undefined) return m.crewRv;
+    var C = crewRvMod();
+    if (!C || !can(m, 'crewPerf') || typeof C.ensure !== 'function') return null;
+    try { return C.ensure(); } catch (e) { return null; }
+  }
+  // Retry on the reviews card: ask the server again (not the stores), and draw the skeleton while it is out.
+  function askAgain() {
+    var C = crewRvMod();
+    if (C && typeof C.get === 'function') C.get(true);
+    redraw();
+  }
+
+  /* A crew member's face where this device holds one (round 6b, item 4; ui/photos.js, the old app's crewFace): the
+   * joining photo, else the Photograph document -- that one only for a login that may see the documents (rule 1). The
+   * server does not send `docs` to the others anyway; this keeps the screen's rule and the server's one rule. */
+  function face(m, d, px) {
+    if (!d || typeof root.faceHtml !== 'function') return '';
+    return root.faceHtml(canDocs(m, d) ? d : { photo: d.photo }, px);
   }
 
   /* Not loaded yet. `undefined` is the only honest "we have not read it": a
@@ -700,42 +843,24 @@
 
   /* ---------- THE SCORE (§2.3) ------------------------------------------- */
 
-  /* THE CREW↔REVIEW ATTRIBUTION INDEX, AND WHY THERE IS NO `People.crewIndex`.
+  /* THE CREW<->REVIEW ATTRIBUTION, AND WHY THERE IS STILL NO `People.crewIndex`.
    *
-   * Slice T's Today screen asks this file for `People.crewIndex` — crewId ->
-   * their reviews — and reads it when it exists. It does not exist, and the
-   * reason is not that it was left out:
-   *
-   *   1. `rbreviews` CARRIES NO `crewId`. A review names a route and a PNR. The
-   *      attribution is the seven-store trace in `crew_trace.py`
-   *      (`index_by_crew`, called from `sync_server.py:1365`): review -> service
-   *      (`rbservices.routeIds`) -> that night's departure -> three independent
-   *      answers for the bus (`gatechecks`, `rbassign`, `itslookup`) -> the bus
-   *      -> the crew on it at that time (`dutylog`), with `rbalias` adding a
-   *      confirmed redBus name. A disagreement between the sources is shown,
+   *   1. `rbreviews` CARRIES NO `crewId`. A review names a route and a PNR. The attribution is the seven-store trace
+   *      in `crew_trace.py`: review -> service (`rbservices.routeIds`) -> that night's departure -> three independent
+   *      answers for the bus (`gatechecks`, `rbassign`, `itslookup`) -> the bus -> the crew on it at that time
+   *      (`dutylog`), with `rbalias` adding a confirmed redBus name. A disagreement between the sources is shown,
    *      never averaged.
-   *   2. v1 does build it on the client, in `rvCrewIndex()` — but it does so
-   *      through `/trace.js`, which is v1's file. Nothing under `v2/` reaches
-   *      outside it except to read `i18n-hi.js`, so for v2 this is a new module
-   *      of its own (a port of `trace.js` plus its context builder), not a
-   *      function on a screen.
-   *   3. AND THE STORES ARE NOT SENT TO THE PEOPLE WHO NEED THE NUMBER.
-   *      `itslookup` reaches owner and supervisor only; `gatechecks` and
-   *      `dutylog` do not reach `office` at all (`v2_perms.py`). So a
-   *      client-side index would resolve a different set of reviews on a crew
-   *      manager's phone than on the owner's, and a third set in the office —
-   *      one number, three answers, which is the five-bases defect (`01 §5.2`)
-   *      arriving in the screen that exists to end it.
+   *   2. THE STORES DO NOT REACH THE SAME LOGINS. `itslookup` reaches the owner and the supervisor only, and the
+   *      office holds `dutylog` and `gatechecks` only through the old app's compatibility rows
+   *      (`v2_perms.V1_COMPAT_READ`, which go at the cutover). A device-side index would resolve a different set of
+   *      reviews on a crew manager's phone than on the owner's -- one number, several answers, the five-bases defect
+   *      (`01 §5.2`) arriving in the screen that exists to end it.
    *
-   * So the honest statement is the one on screen: this part of the score is
-   * `figure(null)` with "Reviews are traced on the server", the score says it
-   * came from three parts of four, and Today draws its own error state with a
-   * Retry. What the owner would have to fund is in this slice's report:
-   * `index_by_crew` behind a pull-time endpoint (the server already memoises it
-   * over the nine stores), or a `crewId` written onto `rbreviews` once the
-   * trace has resolved — which is a new field on a server-written store and
-   * therefore a backend decision, not a screen one. */
-
+   * SO THE SERVER ANSWERS, ONCE (round 6b; this was the first of the two ways this comment named): GET
+   * /crew/reviews, `index_by_crew`'s own trace, worked out on the server for every login that reads crew performance
+   * and the same for all of them, held in the page's memory by v2/crewrv.js. This screen draws the reviews part of
+   * the score and "Their reviews" from it (`rvPart`, `reviewsCard`), Today draws "Needs a talk" from it and Reviews
+   * draws who each review is about, so one person's count is one number on all three. */
   var SCORE_STORES = ['incidents', 'gpsevents', 'attendance', 'drivers', 'buses'];
   var scoreMemo = { key: null, map: null };
   var stats = { scoreBuilds: 0 };
@@ -761,6 +886,9 @@
     if (C && C.sigOf) {
       try { parts.push(C.sigOf.apply(null, SCORE_STORES)); } catch (e) { /* the lengths stand */ }
     }
+    // And the server's crew answer the reviews part reads (round 6b): a new answer is a new score.
+    var rv = rvOf(m);
+    parts.push('rv:' + (rv ? String(rv.state) + ':' + String(rv.at || 0) : 'none'));
     return parts.join('|');
   }
 
@@ -842,12 +970,37 @@
     return by;
   }
 
+  /* THE REVIEWS PART (round 6b, item 4). The server's answer for this person: "{counted} reviews count, average
+   * {avg}", and the passenger score, (average - 1) / 4 x 100, as its 0 to 100 reading -- the old app's `overallFrom`,
+   * worked out once on the server. Fewer than 10 that count is no reading (the old app's RV_MIN_SAMPLE), so the part
+   * is the dash with that reason and the score says how many parts it came from. With no answer yet, or none to be
+   * had, the dash says which. */
+  function rvPart(m, d) {
+    var rv = rvOf(m), C = crewRvMod();
+    var p = rv && rv.body && C ? C.personOf(rv.body, d.id) : null;
+    var part = { mark: 'star', label: say('pePartRv') };
+    if (!p) {
+      part.value = null;
+      part.reason = say(rv && rv.state === 'offline' ? 'peNeedsNet' : (rv && rv.state === 'failed' ? 'peRvFailed' : 'peRvAsking'));
+      return part;
+    }
+    if (typeof p.score !== 'number' || !isFinite(p.score)) {
+      part.value = null;
+      part.reason = say('peRvFew', null, p.counted || 0);
+      return part;
+    }
+    part.value = p.score;
+    part.line = say('peRvLine', { avg: typeof p.avg === 'number' ? p.avg.toFixed(1) : '' }, p.counted);
+    part.sub = p.score;
+    return part;
+  }
+
   function oneScore(m, d, incBy, gpsByReg, attBy, incStore, gpsStore, attStore) {
     var f = fmtOf();
     var parts = [];
 
-    // 1. Passenger reviews — not readable on a device at all. See crewIndex.
-    parts.push({ mark: 'star', label: say('pePartRv'), value: null, reason: say('peNoRvTrace') });
+    // 1. Passenger reviews, from the server's answer (round 6b, item 4): the figures Today and Reviews draw too.
+    parts.push(rvPart(m, d));
 
     // 2. Incidents.
     var incs = incBy[d.id] || [];
@@ -927,6 +1080,9 @@
   // through filters.
   var tab = 'crew';
   var view = 'worst';
+  /* PAST THE CAP, THE REST ARE A PRESS AWAY (round 9, item 5), under the list and under what the box found: each
+   * press draws CREW_CAP more; another view, or other words in the box, start again at the first 200. */
+  var crewLimit = CREW_CAP;
 
   function tabsFor(m) {
     var out = ['crew'];
@@ -949,6 +1105,7 @@
   }
 
   function setView(id) {
+    if (VIEWS.indexOf(String(id)) >= 0 && view !== String(id)) crewLimit = CREW_CAP;
     if (VIEWS.indexOf(String(id)) >= 0) view = String(id);
     return view;
   }
@@ -1025,7 +1182,7 @@
     var scores = scoreIndex(m);
     picked.sort(byWorst(scores));
     return { loading: false, view: which, scores: scores, total: picked.length,
-             shown: picked.slice(0, CREW_CAP), all: picked, anyCrew: all.length > 0 };
+             shown: picked.slice(0, crewLimit), all: picked, anyCrew: all.length > 0 };
   }
 
   /* WHERE A PERSON SITS, from the one seat rule (v2/seats.js; round 6, item 11, the audit's D11): the Driver 1 the
@@ -1046,10 +1203,10 @@
     var head = [d.name || d.id, say(crewRoleOf(d) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver')];
     if (reg) head.push(reg);
     return '<a class="v2row pe-person" href="#" data-person="' + esc(d.id) + '">'
-      + '<span class="lead">' + draw('person', MARK) + '</span>'
-      + '<span class="t">' + esc(head.join(' · ')) + '</span>'
-      + '<span class="sub">' + esc(rowSub(m, d, sc)) + '</span>'
-      + '<span class="act">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</span></a>';
+      + '<span class="lead">' + (face(m, d, FACE_ROW) || draw('person', MARK)) + '</span>'
+      + '<div class="txt"><div class="t">' + esc(head.join(' · ')) + '</div>'
+      + '<div class="sub">' + esc(rowSub(m, d, sc)) + '</div></div>'
+      + '<div class="act">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</div></a>';
   }
 
   function crewList(m, v) {
@@ -1077,9 +1234,10 @@
     }
     // One item draws no count line (§2.10).
     if (v.total > 1) {
-      var id = v.total > CREW_CAP ? 'peCountCap' : 'peCount';
+      var id = v.total > v.shown.length ? 'peCountCap' : 'peCount';
       out += '<p class="pe-count">' + esc(say(id, { total: group(v.total), shown: group(v.shown.length) })) + '</p>';
     }
+    if (v.total > v.shown.length) out += moreBtn(v.total - v.shown.length);
     return out;
   }
 
@@ -1092,13 +1250,15 @@
    * satisfy instead. */
   function header(m, v) {
     var at = lastSyncAt();
+    // "361 Crew" and its age on one line (round 7): the word was written after the figure, so it landed after the
+    // figure's age note, which is a block -- "361", then "Updated just now Crew" under it. It is the figure's unit.
     var head = v.loading ? fig(null, null)
-      : fig(v.total, { at: m.offline ? null : at, stale: m.stale,
+      : fig(v.total, { at: m.offline ? null : at, stale: m.stale, unit: say('peTabCrew'),
                        format: function (n) { return group(n); } });
     var off = m.offline
       ? ' <span class="pe-off">' + draw('offline', 14) + ' '
         + esc(clock(at) ? say('peOffSince', { time: clock(at) }) : say('peOffEver')) + '</span>' : '';
-    return '<p class="pe-fresh">' + head + ' ' + esc(say('peTabCrew')) + off + '</p>';
+    return '<p class="pe-fresh">' + head + off + '</p>';
   }
 
   function tabBar(ids, cur, attr, labels) {
@@ -1116,10 +1276,48 @@
   /* A `label.num`, which is in the one selector the delegated handler returns
    * early on — so a tap on the search box belongs to the box and can never
    * reach a row's handler. The mark is inside the label beside the words. */
-  function findBox() {
+  function findBox(typed) {
     return '<label class="num pe-find"><span class="num-l">' + draw('search', DMARK) + ' '
       + esc(say('peFind')) + '</span>'
-      + '<input class="field num-in" type="search" autocomplete="off" enterkeyhint="search"></label>';
+      + '<input class="field num-in" type="search" autocomplete="off" enterkeyhint="search"'
+      + (typed ? ' value="' + esc(typed) + '"' : '') + '></label>';
+  }
+
+  /* WHAT WAS TYPED IN "FIND A PERSON", KEPT FOR THE ARRIVAL IT WAS TYPED ON (round 6b returned, point 2). The box is
+   * never drawn again while it has the cursor: the search writes the list below it (filterRows), and the frame's
+   * background redraw waits for the box to let go (audit A4). But the screen IS drawn again then, and it drew the box
+   * empty and the whole list: the server's answer arriving while somebody typed took their search the moment they
+   * left the box, or pressed one of the people it had found. So the words are kept with the arrival they were typed on
+   * (the history entry the tab stands on, GsHistory.arrival: the same through every redraw and on Back, a new one for
+   * each step; else this opening, in a check with no history) and with the login that typed them, and a redraw draws
+   * the box with them and the list they found. Another arrival, or another login, starts with an empty box. */
+  var typedFor = null;             // { at: '<this arrival>', user: '<login id>', typed: '<the box's value>' } or null
+  function typedNow(m) {
+    var u = user(m);
+    return typedFor && u && typedFor.user === String(u.id) && typedFor.at === openingNow() ? typedFor.typed : '';
+  }
+  function trimmed(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+
+  /* The rows of the people the words find, from everybody in the filter (round 6, item 4), and the count line under
+   * them: what the box writes into the list as it is typed in, and what a redraw draws for the words it kept. */
+  // "Show {n} more" under a capped list: n is the cap, or what is left when less (round 9, item 5).
+  function moreBtn(left) {
+    return '<button type="button" class="btn pe-more" data-act="peMore">' + esc(say('peMore', { n: group(Math.min(CREW_CAP, left)) })) + '</button>';
+  }
+
+  function foundHtml(m, v, raw) {
+    var q = raw.toLowerCase(), hits = [], k;
+    for (k = 0; k < v.all.length; k++) if (personText(m, v.all[k]).indexOf(q) >= 0) hits.push(v.all[k]);
+    var html = '';
+    for (k = 0; k < hits.length && k < crewLimit; k++) html += crewRow(m, hits[k], v.scores[hits[k].id]);
+    html += '<p class="pe-count">' + esc(!hits.length ? say('peFindNone', { q: raw })
+        /* The count goes in as the count (round 6 returned, small point 1): words.js fills {n} from the count argument
+         * and empties it when there is none, before the values are put in, so "{n} found for {q}." read "found for
+         * X." with its number gone. */
+        : hits.length > crewLimit ? say('peFoundCap', { q: raw, shown: group(crewLimit) }, group(hits.length))
+          : say('peFound', { q: raw }, group(hits.length))) + '</p>';
+    if (hits.length > crewLimit) html += moreBtn(hits.length - crewLimit);
+    return html;
   }
 
   /* What the Find box looks through: everybody in the filter, not the 200 rows drawn (round 6, item 4; REPORT.md
@@ -1127,6 +1325,18 @@
    * the last four of the Aadhaar and the bus (app.js:11437-11439); the document numbers only for a login that may
    * see documents. */
   var lastCrew = null;
+  /* "Show {n} more" pressed (round 9, item 5): the list, or what the box found, drawn again in place with CREW_CAP more.
+   * The box keeps its words and its cursor: only the list under it is written. */
+  function moreCrew() {
+    crewLimit += CREW_CAP;
+    var d = doc(), host = d && d.querySelector ? d.querySelector('.pe-list') : null;
+    if (!host || !lastCrew) return redraw();
+    var m = lastCrew.m, v = crewModel(m);
+    lastCrew.v = v;
+    var box = d.querySelector('.pe-find input');
+    var raw = trimmed(box ? box.value : '');
+    host.innerHTML = raw ? foundHtml(m, v, raw) : crewList(m, v);
+  }
   function personText(m, d) {
     var bits = [d.name, d.phone, d.busId ? regOf(m, d.busId) : ''];
     if (canDocs(m, d)) {
@@ -1138,7 +1348,52 @@
     return bits.join(' ').toLowerCase();
   }
 
+  /* THE PEOPLE THE SERVER'S ANSWER MARKS FOR A TALK (round 6b), lowest score first, as Today's "Needs a talk" orders
+   * them: what its "See all (n)" opens, so the count opens what it counted (round 6, item 11). Somebody the answer
+   * marks whom this device does not hold is still a row, so the two numbers stay one. null while there is no
+   * answer. */
+  function talkList(m) {
+    var rv = rvOf(m), crew = rv && rv.body && rv.body.crew && typeof rv.body.crew === 'object' ? rv.body.crew : null;
+    if (!crew) return null;
+    var have = {}, all = live(list(m, 'drivers')), marked = [], i, k;
+    for (i = 0; i < all.length; i++) have[String(all[i].id)] = all[i];
+    for (k in crew) if (has(crew, k) && crew[k] && crew[k].needsTalk === true) marked.push(k);
+    marked.sort(function (a, b) {
+      var x = crew[a], y = crew[b];
+      if (x.score !== y.score) return (typeof x.score === 'number' ? x.score : 1e9) - (typeof y.score === 'number' ? y.score : 1e9);
+      if ((x.low30 || 0) !== (y.low30 || 0)) return (y.low30 || 0) - (x.low30 || 0);
+      return a < b ? -1 : (a > b ? 1 : 0);
+    });
+    var out = [];
+    for (i = 0; i < marked.length; i++) out.push(have[marked[i]] || { id: marked[i], name: say('peSomeone') });
+    return out;
+  }
+
   function crewPane(m) {
+    var counted = countList(m);
+    if (counted !== null) return counted;
+    var parts = crewParts(m);
+    return parts.head + parts.list;
+  }
+
+  // A list opened from a count (Today's "Needs a talk (n)", "Coaching notes to approve (n)"), or null for the crew list.
+  function countList(m) {
+    // Opened from the office's "Needs a talk (n)": exactly the people the answer marks (round 6b).
+    if (m && m.params && m.params.list === 'talk' && can(m, 'crewPerf')) {
+      var talk = talkList(m), rv = rvOf(m);
+      var head = '<h3 class="pe-listh" data-pe-list="talk">' + esc(say('peListTalk'))
+        + (talk === null ? '' : ' (' + esc(String(talk.length)) + ')') + '</h3>' + btn('peListAll', say('peListAll'), 'pe-wide');
+      if (talk === null) {
+        if (rv && rv.state === 'offline') return head + '<p class="pe-hidden">' + esc(say('peNeedsNet')) + '</p>';
+        if (rv && rv.state === 'failed') {
+          return head + (typeof root.errorState === 'function' ? root.errorState(say('peRvFailed'), askAgain) : '');
+        }
+        return head + skel(6);
+      }
+      var talkRows = '', t, sc = scoreIndex(m);
+      for (t = 0; t < talk.length; t++) talkRows += crewRow(m, talk[t], sc[talk[t].id] || null);
+      return head + '<div class="pe-list">' + (talkRows || empty(say('peTalkNone'), 'person')) + '</div>';
+    }
     // Opened from Today's count: exactly the people it counted, under the count's name (round 6, item 11).
     if (m && m.params && m.params.list === 'notes' && mayDecideNotes(m.role || (m.user && m.user.role))) {
       var who = notesWaiting(m);
@@ -1149,19 +1404,33 @@
         + btn('peListAll', say('peListAll'), 'pe-wide')
         + '<div class="pe-list">' + (rowsOut || empty(say('peCoachNone'), 'star')) + '</div>';
     }
+    return null;
+  }
+
+  /* The crew list in two parts: what sits above it (the count, Find a person, the views, Add a person) and the list
+   * itself. At a desk, beside a person, the first part runs across both columns and the list column holds only the
+   * list (round 7, round7-desk-layout-ui.md section 6): stacked in a 320 px column, the four of them pushed the first
+   * name 355 px down and cut the views to "Left A...". The two lists opened from a count keep their own heading. */
+  function crewParts(m) {
+    var counted = countList(m);
+    if (counted !== null) return { head: '', list: counted };
     var v = crewModel(m);
     lastCrew = { m: m, v: v };
     var add = can(m, 'manageDrivers')
       ? btn('peAdd', say('peAdd'), 'btn-primary pe-wide') : '';
-    return header(m, v) + findBox()
-      + tabBar(viewsFor(m), v.view, 'view', VIEW_WORD) + add
-      + '<div class="pe-list">' + crewList(m, v) + '</div>';
+    // The words this arrival's box was given, and the people they found (round 6b returned, point 2). `data-pe-q` is
+    // what the list was drawn for, so the same words typed again draw nothing again (filterRows).
+    var typed = v.all ? typedNow(m) : '', raw = trimmed(typed);
+    return {
+      head: '<div class="pe-top">' + header(m, v) + findBox(typed) + tabBar(viewsFor(m), v.view, 'view', VIEW_WORD) + add + '</div>',
+      list: '<div class="pe-list" data-pe-q="' + esc(raw.toLowerCase()) + '">' + (raw ? foundHtml(m, v, raw) : crewList(m, v)) + '</div>',
+    };
   }
 
   /* ---------- the person ------------------------------------------------- */
 
   function whoCard(m, d) {
-    var body = '<div class="greet"><span class="greet-av">' + draw('person', MARK) + '</span>'
+    var body = '<div class="greet"><span class="greet-av">' + (face(m, d, FACE_HEAD) || draw('person', MARK)) + '</span>'
       + '<div><div class="greet-hi">' + esc(d.name || d.id) + '</div>'
       + '<div class="small">' + esc([say(crewRoleOf(d) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver'),
                                      seatOf(m, d) ? regOf(m, seatOf(m, d).busId) : say('peSeatNone')].join(' · ')) + '</div></div></div>';
@@ -1285,9 +1554,9 @@
           var kind = (INCIDENT[r.type] || INCIDENT.other).word;
           var sub = [dateWords(r.at), r.note].filter(Boolean).join(' · ');
           body += '<div class="v2row"><span class="lead">' + draw('warn', MARK) + '</span>'
-            + '<span class="t">' + esc(say(kind)) + '</span>'
-            + '<span class="sub">' + esc(sub) + '</span>'
-            + '<span class="act">' + (r.cost ? esc(f ? f.rupees(Number(r.cost)) : r.cost) : '') + '</span></div>';
+            + '<div class="txt"><div class="t">' + esc(say(kind)) + '</div>'
+            + '<div class="sub">' + esc(sub) + '</div></div>'
+            + '<div class="act">' + (r.cost ? esc(f ? f.rupees(Number(r.cost)) : r.cost) : '') + '</div></div>';
         }
       }
     }
@@ -1295,11 +1564,63 @@
     return card(say('peIncidents'), body);
   }
 
-  /* Their reviews. The attribution index does not exist on a device — see
-   * crewIndex — so this card says where the reviews are read rather than
-   * drawing an empty list, which would read as "no reviews". */
-  function reviewsCard() {
-    return card(say('peReviews'), drow('review', say('peNoRvTrace'), fig(null, null)));
+  /* THEIR REVIEWS (round 6b, item 4): the reviews the server traced to this person in the last 90 days, newest
+   * first, as the server's answer gives them (crew_trace.crew_copy: what was said and about which trip, never who said
+   * it). Each row: the stars as the figure, the passenger's words in full, and under them the bus and how the review
+   * was traced; the journey's day only when the answer carries it (the office's is off unless the owner turns it on,
+   * and then it says so once, here, rather than leave a dash on every row). The count is the answer's `n90`, the
+   * number Today's row and Reviews filtered to this person say too.
+   *
+   * Not on the device: no connection is "Needs a connection", on its way is the skeleton, a real failure is the error
+   * with a Retry that asks the server again. Nothing reads as "no reviews" unless the answer says so. */
+  var RV_CAP = 20;
+  var VIA_WORD = { gate: 'peViaGate', duty: 'peViaDuty', redpro: 'peViaRedpro', its: 'peViaIts' };
+
+  function reviewsCard(m, d) {
+    var rv = rvOf(m), C = crewRvMod();
+    var p = rv && rv.body && C ? C.personOf(rv.body, d.id) : null;
+    if (!p) {
+      if (rv && rv.state === 'offline') return card(say('peReviews'), '<p class="pe-hidden">' + esc(say('peNeedsNet')) + '</p>');
+      if (rv && rv.state === 'failed') {
+        return card(say('peReviews'), typeof root.errorState === 'function'
+          ? root.errorState(say('peRvFailed'), askAgain) : '<p>' + esc(say('peRvFailed')) + '</p>');
+      }
+      return card(say('peReviews'), skel(3));
+    }
+    var n = typeof p.n90 === 'number' ? p.n90 : p.reviews.length;
+    var body = '<p class="pe-label">' + esc(n ? say('peRvCount', null, group(n)) : say('peRvNone')) + '</p>';
+    var i;
+    for (i = 0; i < p.reviews.length && i < RV_CAP; i++) body += rvRow(p.reviews[i], d.id);
+    if (p.reviews.length > RV_CAP) {
+      body += '<p class="pe-hint">' + esc(say('peRvShown', { shown: RV_CAP }, group(n))) + '</p>';
+    }
+    if (n) body += btn('peRvAll', say('peRvSeeAll'), 'pe-wide', { person: d.id });
+    return card(say('peReviews'), body);
+  }
+
+  /* The day of each review's journey, for every login that reads them: the office is sent it as the other three are
+   * (round 6b returned, point 1). A review in a person's 90 days always has one: the server counts no review it cannot
+   * place in time. */
+  function rvRow(r, crewId) {
+    var how = [], i, j, c;
+    for (i = 0; i < (r.crew || []).length; i++) {
+      c = r.crew[i];
+      if (!c || String(c.crewId) !== String(crewId)) continue;
+      for (j = 0; j < (c.vias || []).length; j++) if (VIA_WORD[c.vias[j]]) how.push(say(VIA_WORD[c.vias[j]]));
+    }
+    var under = [r.regNo ? say('peRvBus', { reg: r.regNo }) : '', how.join(', '),
+                 r.date ? dayWords(r.date) : ''].filter(Boolean).join(' \u00b7 ');
+    var words = r.comment ? String(r.comment) : say('peRvNoWords');
+    return '<div class="v2row pe-rv" data-rv="' + esc(r.id) + '"><span class="lead">' + draw('star', MARK) + '</span>'
+      + '<div class="txt"><div class="t">' + esc(words) + '</div>'
+      + '<div class="sub">' + esc(under) + '</div></div>'
+      + '<div class="act">' + fig(typeof r.stars === 'number' ? r.stars : null, null) + '</div></div>';
+  }
+
+  // A journey's day as the answer gives it, "YYYY-MM-DD", drawn in this screen's digits.
+  function dayWords(ymd) {
+    var mt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    return mt ? mt[3] + '/' + mt[2] + '/' + mt[1] : '';
   }
 
   function noteLines(n) {
@@ -1396,9 +1717,10 @@
           var kindWord = 'peKindOther', k;
           for (k = 0; k < NOTE_KINDS.length; k++) if (NOTE_KINDS[k].key === r.kind) kindWord = NOTE_KINDS[k].word;
           var who = [dateWords(r.at), nameOfUser(m, r.by)].filter(Boolean).join(' · ');
-          body += '<div class="v2row"><span class="lead">' + draw('review', MARK) + '</span>'
-            + '<span class="t">' + esc(say(kindWord) + ' · ' + who) + '</span>'
-            + '<span class="sub">' + esc(r.text || '') + '</span></div>';
+          // The note in full, wrapping (round 6b, item 4): a row's second line is cut to one line everywhere else.
+          body += '<div class="v2row pe-note"><span class="lead">' + draw('review', MARK) + '</span>'
+            + '<div class="txt"><div class="t">' + esc(say(kindWord) + ' · ' + who) + '</div>'
+            + '<div class="sub">' + esc(r.text || '') + '</div></div></div>';
         }
       }
     }
@@ -1432,7 +1754,12 @@
     }
     // Absent without manageDrivers, and absent on somebody already left.
     if (!can(m, 'manageDrivers')) return '';
-    return card(say('peRoll'), btn('peLeave', say('peMarkLeft'), 'btn-danger pe-wide', { person: d.id }));
+    /* Round 9, item 3: an archived record is brought back, not marked as left (it offered "Mark as left"); an active
+     * one is edited and archived beside it, as the old app's crew record. */
+    if (d.status === 'archived') return card(say('peRoll'), btn('peRestore', say('peRestore'), 'btn-primary pe-wide', { person: d.id }));
+    return card(say('peRoll'), btn('peEdit', say('peEditDetails'), 'pe-wide', { person: d.id })
+      + btn('peArchive', say('peArchive'), 'pe-wide', { person: d.id })
+      + btn('peLeave', say('peMarkLeft'), 'btn-danger pe-wide', { person: d.id }));
   }
 
   /* Each card inside its own guard: one card failing inside a person does not
@@ -1464,8 +1791,9 @@
     // bottom, so the two can never be read as the same kind of writing (§2.6).
     if (canCoach(m, d)) body += guarded(coachCard, m, d, say('peCoach'));
     body += guarded(incidentsCard, m, d, say('peIncidents'));
-    body += guarded(reviewsCard, m, d, say('peReviews'));
+    if (can(m, 'crewPerf')) body += guarded(reviewsCard, m, d, say('peReviews'));
     if (canLog(m, d)) body += guarded(logCard, m, d, say('peLog'));
+    body += guarded(loginCard, m, d, say('peLoginHead'));
     body += guarded(rollCard, m, d, say('peRoll'));
     return '<div class="pe-detail">' + body + '</div>';
   }
@@ -1491,9 +1819,9 @@
     for (i = 0; i < buses.length; i++) {
       var crew = crewOnBus(m, buses[i].id);
       out += '<div class="v2row"><span class="lead">' + draw('bus', MARK) + '</span>'
-        + '<span class="t">' + esc(buses[i].regNo || buses[i].id) + '</span>'
-        + '<span class="sub">' + esc(crew.length ? crewNames(crew) : say('pePinsNoCrew')) + '</span>'
-        + '<span class="act">' + count(crew.length) + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(buses[i].regNo || buses[i].id) + '</div>'
+        + '<div class="sub">' + esc(crew.length ? crewNames(crew) : say('pePinsNoCrew')) + '</div></div>'
+        + '<div class="act">' + count(crew.length) + '</div></div>';
       /* Minting needs the network (`POST /auth/register-roster`), so the row
        * says so BEFORE it is pressed rather than after, and offline the control
        * is absent. */
@@ -1549,12 +1877,171 @@
         ? btn('peStaffDel', say('peStaffDelete'), 'btn-quiet', { who: u.id })
         : (ownRow && String(m.role) === 'owner'
           ? '<span class="pe-hint">' + esc(say('peStaffNoSelf')) + '</span>' : '');
+      /* Round 8: a login can carry three controls now (Rename, New PIN, Delete), which do not fit beside a name on a
+       * 360 px phone; they go on their own line under the row and wrap there, as a piece's actions do (fuel.css). */
+      var acts = loginActs(m, u) + del;
       out += '<div class="v2row"><span class="lead">' + draw('person', MARK) + '</span>'
-        + '<span class="t">' + esc(u.name || u.id) + '</span>'
-        + '<span class="sub">' + esc(say(roleWord(u.role))) + '</span>'
-        + '<span class="act">' + del + '</span></div>';
+        + '<div class="txt"><div class="t">' + esc(u.name || u.id) + '</div>'
+        + '<div class="sub">' + esc(say(roleWord(u.role))) + '</div></div></div>'
+        + (acts ? '<div class="pe-acts">' + acts + '</div>' : '');
     }
     return out;
+  }
+
+  /* ---------- a new PIN and a new name (round 8, item 8) ------------------ */
+
+  /* THE SERVER'S TWO RULES, mirrored only to choose what to draw; the server decides. A new PIN is `may_manage`
+   * (/auth/setpin): the owner for any login, the supervisor for the store, mechanics, drivers and conductors, and never
+   * one's own here (Me changes it, typed twice). A new name is /auth/users/rename's own rule, which is not may_manage:
+   * the owner or the supervisor, an owner's login by the owner only. */
+  function mayNewPin(m, u) {
+    var me = user(m) || {};
+    if (!u || !u.id || u.id === me.id) return false;
+    var role = String(m.role);
+    if (role === 'owner') return true;
+    return role === 'supervisor' && SUPERVISOR_MANAGES.indexOf(String(u.role)) !== -1;
+  }
+
+  function mayRename(m, u) {
+    if (!u || !u.id) return false;
+    var role = String(m.role);
+    if (role === 'owner') return true;
+    return role === 'supervisor' && String(u.role) !== 'owner';
+  }
+
+  // A staff row's two controls, each present only where the server takes it; offline, one line in their place.
+  function loginActs(m, u) {
+    var pin = mayNewPin(m, u), name = mayRename(m, u);
+    if (!pin && !name) return '';
+    if (m.offline) return '<span class="pe-hint">' + esc(say('peNeedsNet')) + '</span>';
+    return (name ? btn('peRename', say('peRename'), 'btn-quiet', { who: u.id }) : '')
+      + (pin ? btn('peNewPin', say('peNewPin'), 'btn-quiet', { who: u.id }) : '');
+  }
+
+  /* THE OLD APP'S freshPin (app.js): four random digits, never one of the easy ones and never one digit four times. The
+   * server refuses a published demo PIN and the old shared crew PIN with "choose a different PIN"; newPinFor makes
+   * another then. */
+  var EASY_PINS = ['0001', '0002', '0003', '0010', '0123', '1234', '2345', '3456', '4567', '5678', '6789', '9876', '4321'];
+  function freshPin() {
+    var c = root.crypto, a = [0], i, pin;
+    for (i = 0; i < 50; i++) {
+      if (c && typeof c.getRandomValues === 'function') { a = new Uint32Array(1); c.getRandomValues(a); }
+      else a = [Math.floor(Math.random() * 4294967296)];
+      pin = String(a[0] % 10000);
+      while (pin.length < 4) pin = '0' + pin;
+      if (EASY_PINS.indexOf(pin) === -1 && !/^(\d)\1{3}$/.test(pin)) return pin;
+    }
+    return null;
+  }
+
+  function newPinFor(el) {
+    var m = model();
+    var s = sync();
+    var who = el && el.getAttribute ? el.getAttribute('data-who') : null;
+    var u = who ? byId(live(list(m, 'users')), who) : null;
+    if (!u || !mayNewPin(m, u) || writing) return;
+    if (m.offline) { toast(say('peNeedsNet'), 'warn'); return; }
+    if (!s || typeof s.setPin !== 'function') return;
+    var name = String(u.name || u.id);
+    confirmDialog(say('pePinAsk', { name: name, post: say(roleWord(u.role)) }),
+                  { title: say('peNewPin'), yes: say('peNewPin') })
+      .then(function (yes) {
+        if (!yes || writing) return;
+        working(el, say('peSaving'));
+        writing = true;
+        // The server's 400 to a made PIN is "choose a different PIN" (a demo or the old shared one): make another.
+        var attempt = function (left) {
+          var made = freshPin();
+          if (!made) return Promise.reject(new Error('setPin 400'));
+          return Promise.resolve(s.setPin(u.id, made)).then(function () { return made; }, function (e) {
+            if (left > 1 && /setPin 400/.test(String(e && e.message))) return attempt(left - 1);
+            throw e;
+          });
+        };
+        attempt(3).then(function (made) {
+          writing = false;
+          newPin = { name: name, pin: made };
+          newPinSheet();
+        }, function (e) {
+          writing = false;
+          redraw();
+          toast(say(/setPin 403/.test(String(e && e.message)) ? 'pePinRefused' : 'pePinFailed'), 'bad');
+        });
+      });
+  }
+
+  /* The one place the new PIN is drawn: its sheet's text, once. Closing it any way at all -- Done, the sheet's own
+   * Close, Esc, Back -- drops it (the overlay's onClose), and nothing else ever held it. */
+  function newPinSheet() {
+    var p = newPin;
+    if (!p) return;
+    var body = '<p class="pe-label">' + esc(say('pePinGive', { name: p.name })) + '</p>'
+      + '<div class="drow"><span class="drow-i">' + draw('person', DMARK) + '</span>'
+      + '<span class="drow-l">' + esc(p.name) + '</span>'
+      + '<span class="drow-v pe-pin">' + esc(p.pin) + '</span></div>'
+      + btn('pePinDone', say('pePinDone'), 'btn-primary pe-wide');
+    sheet(say('pePinFor', { name: p.name }), body, { onClose: function () { newPin = null; } });
+  }
+
+  function closeNewPin() {
+    newPin = null;
+    closeSheet();
+    redraw();
+  }
+
+  function renameSheet(el) {
+    var m = model();
+    var who = el && el.getAttribute ? el.getAttribute('data-who') : null;
+    var u = who ? byId(live(list(m, 'users')), who) : null;
+    if (!u || !mayRename(m, u)) return;
+    if (m.offline) { toast(say('peNeedsNet'), 'warn'); return; }
+    sheet(say('peRenameTitle'),
+      '<label class="field"><span class="num-l">' + esc(say('peStaffName')) + '</span>'
+      + '<input class="field" id="pe-rename-name" type="text" autocomplete="off" maxlength="60" value="'
+      + esc(u.name || '') + '"></label>'
+      + '<p class="pe-hint">' + esc(say('peRenameNote')) + '</p>'
+      + btn('peRenameSave', say('peLogSave'), 'btn-primary pe-wide', { who: u.id }));
+  }
+
+  function saveRename(el) {
+    var m = model();
+    var s = sync();
+    var who = el && el.getAttribute ? el.getAttribute('data-who') : null;
+    var u = who ? byId(live(list(m, 'users')), who) : null;
+    if (!u || !mayRename(m, u) || writing || !s || typeof s.renameStaff !== 'function') return;
+    // Spaces collapsed, as the server does it; the server also cuts at 60.
+    var want = field('pe-rename-name').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    if (!want) { toast(say('peRenameNeed'), 'warn'); return; }
+    if (want === String(u.name || '')) { toast(say('peRenameSame'), 'warn'); return; }
+    working(el, say('peSaving'));
+    writing = true;
+    Promise.resolve(s.renameStaff(u.id, want)).then(function (r) {
+      writing = false;
+      closeSheet();
+      var shown = (r && r.user && r.user.name) || want;
+      // As a new login: the server holds the name now, the next fetch brings this device's copy, then it is said.
+      var tk = s && typeof s.tick === 'function' ? s.tick() : null;
+      var said = function () { toast(say('peRenamed', { name: shown }), 'ok'); };
+      Promise.resolve(tk).then(afresh, afresh).then(said, said);
+    }, function (e) {
+      writing = false;
+      var msg = String((e && e.message) || '');
+      // The server's own words when it gave them ("only the owner can rename an owner account"); else the plain one.
+      toast(msg && !/^renameStaff \d+$/.test(msg) ? msg : say('peSaveFailed'), 'bad');
+      var b = doc() && doc().querySelector ? doc().querySelector('[data-act="peRenameSave"]') : null;
+      if (b && b.removeAttribute) { b.removeAttribute('aria-disabled'); b.textContent = say('peLogSave'); }
+    });
+  }
+
+  /* A driver's or a conductor's own page: their login, and a new PIN for it, where they have one on this device. */
+  function loginCard(m, d) {
+    var u = d && d.userId ? byId(live(list(m, 'users')), d.userId) : null;
+    if (!u || !mayNewPin(m, u)) return '';
+    var body = drow('person', say('peLoginAs', { name: u.name || u.id }), '');
+    body += m.offline
+      ? '<p class="pe-hint">' + esc(say('peNeedsNet')) + '</p>'
+      : btn('peNewPin', say('peNewPin'), 'pe-wide', { who: u.id });
+    return card(say('peLoginHead'), body);
   }
 
   /* ---------- render ----------------------------------------------------- */
@@ -1577,14 +2064,10 @@
     else if (id) {
       /* Master–detail at desk: the list stays beside the person (§2.2). At yard
        * the person replaces the list — one screen's width, one thing on it. */
-      body = desk
-        ? '<div class="pe-split"><div class="pe-master">' + crewPane(mo) + '</div>'
-          + '<div class="pe-slave">' + personPane(mo, id) + '</div></div>'
-        : personPane(mo, id);
+      body = desk ? split(mo, personPane(mo, id)) : personPane(mo, id);
     } else if (!unread(store) && desk && live(store).length === 1) {
       // One person at desk opens that person rather than an empty right pane.
-      body = '<div class="pe-split"><div class="pe-master">' + crewPane(mo) + '</div>'
-        + '<div class="pe-slave">' + personPane(mo, live(store)[0].id) + '</div></div>';
+      body = split(mo, personPane(mo, live(store)[0].id));
     } else {
       body = crewPane(mo);
     }
@@ -1594,6 +2077,13 @@
      * lie about there being somewhere else to go. */
     var bar = allowed.length > 1 ? tabBar(allowed, cur, 'tab', TAB_WORD) : '';
     return '<div class="pe">' + bar + body + '</div>';
+  }
+
+  // The desk's list beside a person: the list's heading across both columns, then the list and the person.
+  function split(mo, person) {
+    var parts = crewParts(mo);
+    return parts.head + '<div class="pe-split"><div class="pe-master">' + parts.list + '</div>'
+      + '<div class="pe-slave">' + person + '</div></div>';
   }
 
   /* ---------- the one delegated listener --------------------------------- */
@@ -1606,6 +2096,9 @@
    * never a note, never `usage`, and never localStorage — which is where v1
    * kept them. */
   var mintedPins = null;
+  /* Round 8, item 8: ONE new PIN, {name, pin}, for the life of its sheet, by the same rule: never a row, a toast, a note,
+   * an attribute, `usage` or storage. Done and the sheet's own close both drop it. */
+  var newPin = null;
 
   /* THE STORES THIS SCREEN READS, MINUS ONE. `dutylog` (where a crew member has
    * been) and `coachai` (the coaching drafts) are in no other load list in all
@@ -1751,34 +2244,32 @@
     if (!t || typeof t.closest !== 'function') return;
     if (t.closest('.pe-find')) { filterRows(t); return; }
     if (t.type === 'file') { takePhoto(t); return; }
+    // Round 9, item 3: a `change` on the kind select (not a search box), so the press that made it is done.
+    if (ev.type === 'change' && t.id === 'pe-doc-kind') { repaintDocFields(); return; }
   }
 
   function filterRows(input) {
     var d = doc();
     if (!d || !d.querySelectorAll) return;
-    var raw = String(input.value == null ? '' : input.value).replace(/^\s+|\s+$/g, '');
+    var typed = String(input.value == null ? '' : input.value);
+    var raw = trimmed(typed);
     var q = raw.toLowerCase();
     var host = d.querySelector ? d.querySelector('.pe-list') : null;
     if (host && lastCrew && lastCrew.v && lastCrew.v.all) {
+      var u = user(lastCrew.m);
+      typedFor = typed && u ? { at: openingNow(), user: String(u.id), typed: typed } : null;
       /* The same words draw nothing again. `change` comes again when a press on a found row takes the cursor out of
        * the box, between the press going down and coming up; rows drawn again then are new rows under the finger, and
        * the press reached none of them (round 6's real-browser check 5: "press 1 on Zz Test Lastrow's row opened
-       * nothing"). The list drawn by the screen itself is a new element, so the first words typed always draw. */
+       * nothing"). A list the screen drew says what it was drawn for (`data-pe-q`, round 6b returned): nothing for
+       * the whole list, the kept words for the people a redraw found with them. So the first words typed always draw,
+       * and the kept words pressed out of the box draw nothing again. */
+      if (host.__peQ === undefined && typeof host.getAttribute === 'function') host.__peQ = host.getAttribute('data-pe-q');
       if (host.__peQ === q) return;
       host.__peQ = q;
+      crewLimit = CREW_CAP;
       var v = lastCrew.v, m = lastCrew.m;
-      if (!q) { host.innerHTML = crewList(m, v); return; }
-      var hits = [], k;
-      for (k = 0; k < v.all.length; k++) if (personText(m, v.all[k]).indexOf(q) >= 0) hits.push(v.all[k]);
-      var html = '';
-      for (k = 0; k < hits.length && k < CREW_CAP; k++) html += crewRow(m, hits[k], v.scores[hits[k].id]);
-      html += '<p class="pe-count">' + esc(!hits.length ? say('peFindNone', { q: raw })
-        /* The count goes in as the count (round 6 returned, small point 1): words.js fills {n} from the count argument
-         * and empties it when there is none, before the values are put in, so "{n} found for {q}." read "found for
-         * X." with its number gone. */
-        : hits.length > CREW_CAP ? say('peFoundCap', { q: raw, shown: group(CREW_CAP) }, group(hits.length))
-          : say('peFound', { q: raw }, group(hits.length))) + '</p>';
-      host.innerHTML = html;
+      host.innerHTML = q ? foundHtml(m, v, raw) : crewList(m, v);
       return;
     }
     var list2 = d.querySelectorAll('.pe-person'), i, shown = 0;
@@ -1839,9 +2330,9 @@
                          || (root.navigator && root.navigator.onLine === false)) };
   }
 
-  function sheet(title, html) {
+  function sheet(title, html, opts) {
     var V = overlay();
-    if (V && typeof V.openSheet === 'function') V.openSheet(title, html);
+    if (V && typeof V.openSheet === 'function') V.openSheet(title, html, opts);
   }
 
   function closeSheet() {
@@ -2027,11 +2518,61 @@
     if (!d || !canDocs(m, d)) return;
     if (m.offline) { toast(say('peNeedsNet'), 'warn'); return; }
     pendingPhoto = '';
+    var kind = (el && el.getAttribute && el.getAttribute('data-kind')) || 'license';
     var cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('peDocAdd'), 'peDoc') : '';
     sheet(say('peDocAdd'),
-      labelled('peDocs', selectOf('pe-doc-kind', DOCS, 'license'))
-      + '<div class="photos">' + cap + '</div>'
-      + btn('peDocSave', say('peLogSave'), 'btn-primary pe-wide', { person: d.id }));
+      /* v2form: the sheet's controls sit in this wrapper, not straight in .ov-body, so the body's own spacing rule
+       * cannot reach them (the layout sweep, "gap": the kind's box on the photo with 0 px). The grid's gap does. */
+      '<div class="v2form" data-pe-doc="' + esc(d.id) + '">'
+      + labelled('peDocs', selectOf('pe-doc-kind', DOCS, kind))
+      + '<div class="photos">' + cap + '</div>' + errLine('pe-doc-photo')
+      + '<div class="v2form" data-pe-docfields>' + docFields(m, d, kind) + '</div>'
+      + btn('peDocSave', say('peSaveDoc'), 'btn-primary pe-wide', { person: d.id })
+      + '</div>');
+  }
+
+  /* Round 9, item 3: the number and the expiry, for the kinds that carry them (the old app's DRIVER_DOCS), filled
+   * from what is on the record. A stored Aadhaar opens masked and read-only, with "Show full number" for the logins
+   * that may see it whole (mayReveal) and "Change" (the old app's revealDocNum and editDocNum). */
+  var docNumCur = '';
+  function docFields(m, d, kind) {
+    var cur = ((d && d.docs) || {})[kind] || {}, out = '';
+    var num = cur.number ? String(cur.number) : '';
+    docNumCur = num;
+    if (DOC_NUM[kind]) {
+      var masked = kind === 'aadhaar' && !!num;
+      out += textBox('pe-doc-num', say('peNumberOf', { doc: say(docWord(kind)) }), masked ? maskAadhaar(num) : num,
+                     ' placeholder="' + esc(say('peEnterIt')) + '"' + (masked ? ' readonly' : ''));
+      if (masked) {
+        out += '<div class="pe-docnum">' + (mayReveal(m) ? btn('peDocNumShow', say('peShowNum'), 'btn-quiet', { person: d.id }) : '')
+          + btn('peDocNumChange', say('peChange'), 'btn-quiet', { person: d.id }) + '</div>';
+      }
+    }
+    if (DOC_EXP[kind]) out += dateBox('pe-doc-exp', say('peExpiryDate'), cur.expiry ? utcDay(cur.expiry) : '');
+    return out;
+  }
+  function repaintDocFields() {
+    var m = model(), d0 = doc();
+    var box = d0 && d0.querySelector ? d0.querySelector('[data-pe-doc]') : null;
+    var host = box && box.querySelector ? box.querySelector('[data-pe-docfields]') : null;
+    if (!host) return;
+    var person = byId(live(list(m, 'drivers')), box.getAttribute('data-pe-doc'));
+    host.innerHTML = docFields(m, person, field('pe-doc-kind') || 'license');
+  }
+  function docNumShow() {
+    var m = model(), d0 = doc();
+    if (!mayReveal(m)) return;
+    var inp = d0 && d0.getElementById ? d0.getElementById('pe-doc-num') : null;
+    if (inp) inp.value = docNumCur;
+  }
+  function docNumChange() {
+    var d0 = doc();
+    var inp = d0 && d0.getElementById ? d0.getElementById('pe-doc-num') : null;
+    if (!inp) return;
+    inp.value = '';
+    if (inp.removeAttribute) inp.removeAttribute('readonly');
+    if (typeof inp.focus === 'function') inp.focus();
+    docNumCur = '';
   }
 
   /* A capture's bytes. The upload is attempted and the DATA URL is the fallback
@@ -2066,31 +2607,347 @@
     });
   }
 
+  /* The document is replaced WHOLE, as the old app's saveDriverDoc writes it and as the server's keyed map keeps it:
+   * its photo (a new one, else the one it has), the back if it has one, who and when, the number and the expiry. A new
+   * document needs its photo (the old app's cbDocNeedPhoto); one that has a photo takes its number and expiry alone. */
+  function docEntry(prev, photo, numTyped, expTyped, by) {
+    var entry = { photo: photo, at: stamp(), by: by || null };
+    if (prev && prev.photoBack) entry.photoBack = prev.photoBack;
+    if (numTyped !== null) {
+      var v = trimmed(numTyped);
+      // A masked field nobody touched still reads "XXXX XXXX 1234": saving that would put the mask over the number.
+      entry.number = (/^X{4}/i.test(v) || (!v && docNumCur)) ? docNumCur : v;
+    }
+    if (expTyped) entry.expiry = utcMidnight(expTyped);
+    return entry;
+  }
+
   function saveDoc(el) {
     var m = model();
     var D = db();
     var d = personOf(el);
-    if (!d || !canDocs(m, d) || !D || writing || !pendingPhoto) return;
+    if (!d || !canDocs(m, d) || !D || writing) return;
     var key = field('pe-doc-kind') || 'license';
+    var prev = ((d.docs || {})[key]) || null;
+    var photo = pendingPhoto || (prev && prev.photo) || '';
+    if (!flagField('pe-doc-photo', photo ? '' : say('peDocNeedPhoto'))) return;
+    var d0 = doc();
+    var numEl = DOC_NUM[key] && d0 && d0.getElementById ? d0.getElementById('pe-doc-num') : null;
+    var entry = docEntry(prev, photo, numEl ? String(numEl.value == null ? '' : numEl.value) : null,
+                         DOC_EXP[key] ? field('pe-doc-exp') : '', (user(m) || {}).id);
     working(el, say('peSaving'));
     writing = true;
-    var docs = {}, k;
-    for (k in (d.docs || {})) if (has(d.docs, k)) docs[k] = d.docs[k];
-    var cur = {};
-    for (k in (docs[key] || {})) if (has(docs[key], k)) cur[k] = docs[key][k];
-    cur.photo = pendingPhoto;
-    docs[key] = cur;
-    // The whole record, with one field changed: the store is whole-record
-    // last-write-wins and a partial put is a record with holes in it.
-    var rec = {};
-    for (k in d) if (has(d, k)) rec[k] = d[k];
-    rec.docs = docs;
-    rec.updatedAt = stamp();
-    Promise.resolve(D.put('drivers', rec)).then(function () {
+    fresh(d).then(function (cur) {
+      var docs = {}, k;
+      for (k in (cur.docs || {})) if (has(cur.docs, k)) docs[k] = cur.docs[k];
+      docs[key] = entry;
+      // The whole record, with one field changed: the store is whole-record
+      // last-write-wins and a partial put is a record with holes in it.
+      var rec = copyOf(cur);
+      rec.docs = docs;
+      rec.updatedAt = stamp();
+      return D.put('drivers', rec);
+    }).then(function () {
       writing = false;
       pendingPhoto = '';
       closeSheet();
-      redraw();
+      afresh().then(function () { redraw(); toast(say('peDocSaved'), 'ok'); });
+    }, function () {
+      writing = false;
+      toast(say('peSaveFailed'), 'bad');
+    });
+  }
+
+  /* ---------- round 9, item 3: a crew member's record, changed again (the old app's sheets) ------------------
+   * Edit details (sheetCrewProfile, saveCrewProfile), Archive and Bring back (archiveCrew, restoreCrew), a
+   * document's number and expiry (sheetDriverDoc, saveDriverDoc) and the joining form (sheetAddCrew, saveCrew,
+   * commitNewCrew), for the three logins that write a crew record (manageDrivers). Salary only with `money`. A field
+   * a login is not sent is not drawn for it, and a field not drawn is never written: every write is the record read
+   * again, copied key by key, with only the drawn fields changed. */
+
+  // The old app's nine blood groups (app.js BLOOD), the empty one first.
+  var BLOOD = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+  // Which documents carry a number, and which an expiry: the old app's DRIVER_DOCS.
+  var DOC_NUM = { license: true, aadhaar: true, pan: true };
+  var DOC_EXP = { license: true, police: true, medical: true };
+  var SEAT_WORDS = { d1: 'peSeatD1', d2: 'peSeatD2', con: 'peSeatCon' };
+
+  function titleCase(s) {
+    return String(s == null ? '' : s).toLowerCase().replace(/\b([a-z])/g, function (x, c) { return c.toUpperCase(); });
+  }
+  function digitsOf(s) { return String(s == null ? '' : s).replace(/\D/g, ''); }
+  function phoneKey(s) { var d = digitsOf(s); return d.length >= 10 ? d.slice(-10) : ''; }
+  function idKey(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function licenceNo(d) {
+    return trimmed(d && d.license) || trimmed(((d && d.docs && d.docs.license) || {}).number);
+  }
+  function aadhaarNo(d) { return trimmed(((d && d.docs && d.docs.aadhaar) || {}).number); }
+  function docWord(key) { for (var i = 0; i < DOCS.length; i++) if (DOCS[i].key === key) return DOCS[i].word; return 'peDocs'; }
+
+  /* A date as a record holds it: a stamp, or a day written as text (an imported roster's "1988-04-02"). Read either
+   * way, as the old app reads them (new Date(v)), so a sheet saved untouched loses neither. */
+  function asDate(v) {
+    if (v == null || v === '') return null;
+    var t = new Date(typeof v === 'number' ? v : String(v));
+    return isNaN(t.getTime()) ? null : t;
+  }
+  // A date's LOCAL day as a date box holds it, and back to local midnight, as the old app keeps joining and birth.
+  function dayBox(v) {
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    var t = asDate(v);
+    return t ? t.getFullYear() + '-' + pad2(t.getMonth() + 1) + '-' + pad2(t.getDate()) : '';
+  }
+  function localMidnight(v) { var t = Date.parse(String(v) + 'T00:00:00'); return t === t ? t : null; }
+  // A document's expiry as the old app's document sheet keeps and shows it: the day's UTC midnight.
+  function utcDay(v) { var t = asDate(v); return t ? t.toISOString().slice(0, 10) : ''; }
+  function utcMidnight(v) { var t = Date.parse(String(v)); return t === t ? t : null; }
+
+  function textBox(id, label, value, extra) {
+    return '<label class="field"><span class="num-l">' + esc(label) + '</span>'
+      + '<input class="field" id="' + esc(id) + '" type="text" autocomplete="off" value="' + esc(value == null ? '' : value) + '"'
+      + (extra || '') + ' aria-invalid="false"></label>';
+  }
+  function dateBox(id, label, value) {
+    return '<label class="field"><span class="num-l">' + esc(label) + '</span>'
+      + '<input class="field" id="' + esc(id) + '" type="date" value="' + esc(value || '') + '"></label>';
+  }
+  function bloodBox(id, cur) {
+    var out = '', i;
+    for (i = 0; i < BLOOD.length; i++) {
+      out += '<option value="' + esc(BLOOD[i]) + '"' + (BLOOD[i] === String(cur || '') ? ' selected' : '') + '>' + esc(BLOOD[i]) + '</option>';
+    }
+    return '<label class="field"><span class="num-l">' + esc(say('peBlood')) + '</span><select class="select" id="' + esc(id) + '">'
+      + out + '</select></label>';
+  }
+  // A field that is refused says so in words under it, with aria-invalid (the --bad border), never by colour alone.
+  function errLine(id) { return '<span class="pe-err" data-err="' + esc(id) + '" role="alert" hidden></span>'; }
+  function flagField(id, message) {
+    var d = doc();
+    var inp = d && d.getElementById ? d.getElementById(id) : null;
+    var er = d && d.querySelector ? d.querySelector('[data-err="' + id + '"]') : null;
+    if (inp && inp.setAttribute) {
+      inp.setAttribute('aria-invalid', message ? 'true' : 'false');
+      if (message && typeof inp.focus === 'function') inp.focus();
+    }
+    if (er) {
+      er.textContent = message || '';
+      if (message) er.removeAttribute('hidden'); else er.setAttribute('hidden', '');
+    }
+    return !message;
+  }
+  function copyOf(d) { var rec = {}, k; for (k in d) if (has(d, k)) rec[k] = d[k]; return rec; }
+  // The record as it is now in the database (another device's write may have come in), else the one in hand.
+  function fresh(d) {
+    var D = db();
+    return Promise.resolve(D && typeof D.get === 'function' ? D.get('drivers', String(d.id)) : null)
+      .then(function (cur) { return cur || d; }, function () { return d; });
+  }
+  function dutyApi() { return (root && root.Duty) || null; }
+  function dutyRow(d, busId, reason) {
+    var at = stamp();
+    // No `by`: the server stamps it from the token (04 §4.4), as the Duty board's own rows.
+    return { id: 'dl-' + at.toString(36) + '-' + String(d.id) + '-' + Math.random().toString(36).slice(2, 6),
+             at: at, crewId: String(d.id), crewName: d.name || '', role: crewRoleOf(d),
+             busId: busId == null ? null : String(busId), regNo: '', reason: reason };
+  }
+
+  /* EDIT DETAILS: the old app's fields in its order. Not in it, as there: licence, Aadhaar, bus, role, photo. */
+  function editSheet(el) {
+    var m = model();
+    var d = personOf(el);
+    if (!d || !can(m, 'manageDrivers') || gone(d)) return;
+    sheet(say('peEditDetails') + ' — ' + (d.name || ''),
+      textBox('pe-e-name', say('peFullName'), d.name) + errLine('pe-e-name')
+      + textBox('pe-e-phone', say('pePhoneField'), d.phone, ' inputmode="tel"')
+      + textBox('pe-e-phone2', say('peAltPhoneField'), d.altPhone, ' inputmode="tel"')
+      + dateBox('pe-e-joined', say('peJoinDate'), dayBox(d.joinedAt))
+      + dateBox('pe-e-dob', say('peDob'), dayBox(d.dob))
+      + textBox('pe-e-addr', say('peAddress'), d.address)
+      + bloodBox('pe-e-blood', d.bloodGroup)
+      + (canSalary(m) ? textBox('pe-e-sal', say('peSalaryField'), d.salaryMonthly ? String(d.salaryMonthly) : '', ' inputmode="numeric"') : '')
+      + textBox('pe-e-emg', say('peEmgName'), d.emgName)
+      + textBox('pe-e-emgph', say('peEmgPhone'), d.emgPhone, ' inputmode="tel"')
+      + textBox('pe-e-emgrel', say('peEmgRel'), d.emgRelation)
+      + textBox('pe-e-ref', say('peRefName'), d.refName)
+      + textBox('pe-e-refph', say('peRefPhone'), d.refPhone, ' inputmode="tel"')
+      + btn('peEditSave', say('peSave'), 'btn-primary pe-wide', { person: d.id }));
+  }
+
+  function dupLine(m, x) {
+    return [x.name || x.id, say(crewRoleOf(x) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver'),
+            x.busId ? regOf(m, x.busId) : ''].filter(Boolean).join(' · ');
+  }
+
+  function saveEdit(el) {
+    var m = model();
+    var d = personOf(el);
+    if (!d || !can(m, 'manageDrivers') || gone(d) || !db() || writing) return;
+    var name = titleCase(trimmed(field('pe-e-name'))).replace(/\s+/g, ' ');
+    if (!flagField('pe-e-name', name ? '' : say('peNeedNameNotEmpty'))) return;
+    var phone = trimmed(field('pe-e-phone'));
+    // A phone already on another active record asks once, as the old app (crewDuplicates, active ones only).
+    var others = phoneKey(phone) ? live(list(m, 'drivers')).filter(function (x) {
+      return String(x.id) !== String(d.id) && !gone(x) && (phoneKey(x.phone) === phoneKey(phone));
+    }) : [];
+    var vals = {
+      name: name, phone: phone, altPhone: trimmed(field('pe-e-phone2')), joined: field('pe-e-joined'), dob: field('pe-e-dob'),
+      address: trimmed(field('pe-e-addr')), bloodGroup: field('pe-e-blood'), salary: canSalary(m) ? field('pe-e-sal') : null,
+      emgName: trimmed(field('pe-e-emg')), emgPhone: trimmed(field('pe-e-emgph')), emgRelation: trimmed(field('pe-e-emgrel')),
+      refName: trimmed(field('pe-e-ref')), refPhone: trimmed(field('pe-e-refph'))
+    };
+    if (!others.length) return writeEdit(el, d, vals);
+    confirmDialog(say('peDupPhoneOn') + ' ' + others.map(function (x) { return dupLine(m, x); }).join('; ') + '. ' + say('peSaveAnyway'),
+      { title: say('peEditDetails'), yes: say('peSave') }).then(function (yes) { if (yes) writeEdit(el, d, vals); });
+  }
+
+  // The fields of the sheet onto the record read again; a date left as it was shown keeps the stamp it had.
+  function editPatch(d, vals) {
+    var rec = copyOf(d);
+    rec.name = vals.name;
+    rec.phone = vals.phone;
+    rec.altPhone = vals.altPhone;
+    if (vals.joined && vals.joined !== dayBox(d.joinedAt)) rec.joinedAt = localMidnight(vals.joined);
+    rec.dob = !vals.dob ? null : (vals.dob === dayBox(d.dob) ? d.dob : localMidnight(vals.dob));
+    rec.address = vals.address;
+    rec.bloodGroup = vals.bloodGroup;
+    if (vals.salary !== null && vals.salary !== undefined) rec.salaryMonthly = Number(digitsOf(vals.salary)) || 0;
+    rec.emgName = vals.emgName;
+    rec.emgPhone = vals.emgPhone;
+    rec.emgRelation = vals.emgRelation;
+    rec.refName = vals.refName;
+    rec.refPhone = vals.refPhone;
+    rec.updatedAt = stamp();
+    return rec;
+  }
+
+  function writeEdit(el, d, vals) {
+    var D = db();
+    working(el, say('peSaving'));
+    writing = true;
+    fresh(d).then(function (cur) { return D.put('drivers', editPatch(cur, vals)); }).then(function () {
+      writing = false;
+      closeSheet();
+      afresh().then(function () { redraw(); toast(say('peDetailsSaved'), 'ok'); });
+    }, function () {
+      writing = false;
+      toast(say('peSaveFailed'), 'bad');
+    });
+  }
+
+  /* ARCHIVE: not a departure -- no reason, no rehire flag, and his bus stays on the record, so bringing him back
+   * restores what he drove (the old app's archiveCrew). What is still open in his name is said first (crewOpenWork):
+   * his open trip, and the open job cards his login is on. The server stops an archived person's login
+   * (`_sync_disabled_login`), and the question and the note say so. */
+  function onCardOf(c, uid) {
+    var a = Array.isArray(c.assignees) && c.assignees.length ? c.assignees : (c.assignedTo ? [{ userId: c.assignedTo }] : []), i;
+    for (i = 0; i < a.length; i++) if (a[i] && a[i].userId === uid) return true;
+    return false;
+  }
+  function openWorkOf(d, trips, cards) {
+    var out = [], f = fmtOf(), i;
+    var money = function (v) { return f && typeof f.rupees === 'function' ? f.rupees(v) : String(v); };
+    for (i = 0; i < (trips || []).length; i++) {
+      var t = trips[i];
+      if (!t || t._deleted || String(t.driverId) !== String(d.id) || t.status !== 'active') continue;
+      var spent = 0, e = Array.isArray(t.expenses) ? t.expenses : [], j;
+      for (j = 0; j < e.length; j++) spent += Number(e[j] && e[j].amount) || 0;
+      out.push(say('peOpenTrip', { allowance: money(Number(t.allowance) || 0), spent: money(spent) }));
+      break;
+    }
+    if (d.userId) {
+      var n = 0;
+      for (i = 0; i < (cards || []).length; i++) {
+        var c = cards[i];
+        if (c && !c._deleted && (c.status === 'open' || c.status === 'in-progress') && onCardOf(c, d.userId)) n++;
+      }
+      if (n) out.push(say('peOpenJobs', { n: n }, n));
+    }
+    return out;
+  }
+  function archive(el) {
+    var m = model();
+    var D = db();
+    var d = personOf(el);
+    if (!d || !can(m, 'manageDrivers') || gone(d) || !D || writing) return;
+    var all = function (store) { return Promise.resolve(typeof D.all === 'function' ? D.all(store) : []).then(null, function () { return []; }); };
+    return Promise.all([all('trips'), all('jobcards')]).then(function (r) {
+      var open = openWorkOf(d, r[0], r[1]);
+      if (!open.length) return writeArchive(el, d, m);
+      return confirmDialog(say('peArchiveAsk', { name: d.name || '', open: open.join('; ') }) + ' ' + say('peArchiveLogin'),
+        { title: say('peArchive'), yes: say('peArchive'), danger: true })
+        .then(function (yes) { if (yes) return writeArchive(el, d, m); });
+    });
+  }
+  function writeArchive(el, d0, m) {
+    var D = db();
+    var at = seatOf(m, d0);                       // the seat he held, by the one seat rule
+    working(el, say('peSaving'));
+    writing = true;
+    return fresh(d0).then(function (cur) {
+      var rec = copyOf(cur);
+      rec.status = 'archived';
+      rec.archivedAt = stamp();
+      rec.updatedAt = stamp();
+      return Promise.resolve(D.put('drivers', rec)).then(function () {
+        // His seat is empty from now: one duty row, as the old app's putCrew writes when his duty bus changes.
+        if (at && cur.busId) return D.put('dutylog', dutyRow(cur, null, 'archived'));
+      });
+    }).then(function () {
+      writing = false;
+      afresh().then(function () { redraw(); toast(say('peArchivedToast', { name: d0.name || '' }) + ' ' + say('peArchiveLogin'), 'ok'); });
+    }, function () {
+      writing = false;
+      toast(say('peSaveFailed'), 'bad');
+    });
+  }
+
+  /* BRING BACK: active again, and back in his seat as the old app's _takeSeat, written by the Duty board's own seat
+   * writer (Duty.seat: the record's seat, the duty row, the bus's old-app field), so the board, People and the old app
+   * read one seat. A seat that is someone else's now is asked about first, naming him; Cancel writes nothing. */
+  function seatFor(m, d, busId) {
+    if (!busId) return null;
+    if (crewRoleOf(d) === 'conductor') return 'con';
+    if (d.driverSlot === 1 || d.driverSlot === 2) return d.driverSlot === 2 ? 'd2' : 'd1';
+    var s = seatsOf(m), on = s && typeof s.bus === 'function' ? s.bus(String(busId)) : null;
+    return !on || !on.d1 ? 'd1' : (!on.d2 ? 'd2' : 'd1');
+  }
+  function holderOf(m, busId, key, notId) {
+    var s = seatsOf(m), on = busId && s && typeof s.bus === 'function' ? s.bus(String(busId)) : null;
+    var h = on && key ? on[key] : null;
+    return h && String(h.id) !== String(notId) ? h : null;
+  }
+  function restore(el) {
+    var m = model();
+    var d = personOf(el);
+    if (!d || !can(m, 'manageDrivers') || d.status !== 'archived' || !db() || writing) return;
+    var busId = d.busId ? String(d.busId) : null;
+    var key = seatFor(m, d, busId);
+    var other = holderOf(m, busId, key, d.id);
+    if (!other) return writeRestore(el, d, busId, key, null);
+    return confirmDialog(say('peRestoreSeatAsk', { seat: say(SEAT_WORDS[key]), bus: regOf(m, busId), other: other.name || '', name: d.name || '' }),
+      { title: say('peRestore'), yes: say('peRestore') })
+      .then(function (yes) { if (yes) return writeRestore(el, d, busId, key, other); });
+  }
+  function writeRestore(el, d0, busId, key, other) {
+    var D = db(), Duty = dutyApi();
+    working(el, say('peSaving'));
+    writing = true;
+    var p = Promise.resolve(true);
+    if (other && Duty && typeof Duty.unseat === 'function') {
+      p = Promise.resolve(Duty.unseat(busId, key, other.id)).then(function (ok) { if (ok === false) throw new Error('people: the seat was not emptied'); });
+    }
+    return p.then(function () { return fresh(d0); }).then(function (cur) {
+      var rec = copyOf(cur);
+      rec.status = 'active';
+      rec.archivedAt = null;
+      rec.rejoinedAt = stamp();
+      rec.updatedAt = stamp();
+      return D.put('drivers', rec);
+    }).then(function () {
+      if (busId && key && Duty && typeof Duty.seat === 'function') return Duty.seat(busId, key, d0.id);
+    }).then(function () {
+      writing = false;
+      afresh().then(function () { redraw(); toast(say('peRestoredToast', { name: d0.name || '' }), 'ok'); });
     }, function () {
       writing = false;
       toast(say('peSaveFailed'), 'bad');
@@ -2099,19 +2956,44 @@
 
   /* ---------- add a joiner, with duplicate detection (§2.7) -------------- */
 
+  /* NEW JOINING (round 9, item 3): the old app's form in its order (sheetAddCrew). Name, phone and, for a driver,
+   * the licence are needed, each refused under its own field; an Aadhaar is twelve digits. */
   function joinSheet() {
     var m = model();
     if (!can(m, 'manageDrivers')) return;
     dupSeen = false;
-    sheet(say('peAdd'),
-      '<label class="field"><span class="num-l">' + esc(say('peJoinName')) + '</span>'
-      + '<input class="field" id="pe-name" type="text" autocomplete="off"></label>'
-      + labelled('peJoinRole', selectOf('pe-crew-role',
+    pendingPhoto = '';
+    var buses = live(list(m, 'buses')).slice().sort(function (a, b) {
+      var x = String(a.regNo || a.id), y = String(b.regNo || b.id); return x < y ? -1 : x > y ? 1 : 0;
+    });
+    var opts = '<option value="">' + esc(say('peUnassigned')) + '</option>', i;
+    for (i = 0; i < buses.length; i++) opts += '<option value="' + esc(buses[i].id) + '">' + esc(buses[i].regNo || buses[i].id) + '</option>';
+    var cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('peTakePhoto'), 'peFace') : '';
+    sheet(say('peNewJoining'),
+      labelled('peJoinRole', selectOf('pe-crew-role',
           [{ key: 'driver', word: 'peRoleDriver' }, { key: 'conductor', word: 'peRoleConductor' }], 'driver'))
-      + '<label class="num"><span class="num-l">' + esc(say('peJoinPhone')) + '</span>'
-      + '<input class="field num-in" id="pe-phone" type="text" inputmode="tel" autocomplete="off"></label>'
+      + '<div class="photos">' + cap + '</div>'
+      + textBox('pe-name', say('peFullName') + ' *', '', ' placeholder="' + esc(say('peNamePh')) + '"') + errLine('pe-name')
+      + textBox('pe-phone', say('pePhoneField') + ' *', '', ' inputmode="tel" placeholder="' + esc(say('pePh10')) + '"') + errLine('pe-phone')
+      + textBox('pe-j-phone2', say('peAltPhoneField'), '', ' inputmode="tel"')
+      + textBox('pe-j-lic', say('peLicenceNo'), '') + errLine('pe-j-lic')
+      + dateBox('pe-j-licexp', say('peLicenceExp'), '')
+      + textBox('pe-j-aadhaar', say('peAadhaarNo'), '', ' inputmode="numeric" placeholder="' + esc(say('pePh12')) + '"') + errLine('pe-j-aadhaar')
+      + dateBox('pe-j-joined', say('peJoinDate'), dayBox(stamp()))
+      + dateBox('pe-j-dob', say('peDob'), '')
+      + '<label class="field"><span class="num-l">' + esc(say('peAssignBus')) + '</span><select class="select" id="pe-j-bus">' + opts + '</select></label>'
+      + textBox('pe-j-addr', say('peAddress'), '')
+      + bloodBox('pe-j-blood', '')
+      + (canSalary(m) ? textBox('pe-j-sal', say('peSalaryField'), '', ' inputmode="numeric"') : '')
+      + '<p class="pe-hint">' + esc(say('peEmgHint')) + '</p>'
+      + textBox('pe-j-emg', say('peEmgName'), '', ' placeholder="' + esc(say('peFullName')) + '"')
+      + textBox('pe-j-emgph', say('peEmgPhone'), '', ' inputmode="tel"')
+      + textBox('pe-j-emgrel', say('peEmgRel'), '', ' placeholder="' + esc(say('peRelPh')) + '"')
+      + textBox('pe-j-ref', say('peRefName'), '', ' placeholder="' + esc(say('peFullName')) + '"')
+      + textBox('pe-j-refph', say('peRefPhone'), '', ' inputmode="tel"')
       + '<div class="pe-dup"></div>'
-      + btn('peJoinSave', say('peJoinSave'), 'btn-primary pe-wide'));
+      + btn('peJoinSave', say('peAddToBank'), 'btn-primary pe-wide')
+      + '<p class="pe-hint">' + esc(say('peDocsLater')) + '</p>');
   }
 
   function foldName(s) {
@@ -2127,15 +3009,19 @@
    * — so it works offline. Every status is searched, `active`, `left` and
    * `archived`, because the record the office is about to retype is most often
    * one that left. */
-  function duplicates(m, name, phone) {
+  function duplicates(m, name, phone, aadhaar, licence) {
     var all = live(list(m, 'drivers'));
     var n = foldName(name), p = last10(phone);
+    // Round 9, item 3: the old app's crewDuplicates also matches the Aadhaar (8 digits or more) and the licence (5 or more).
+    var aa = digitsOf(aadhaar), li = idKey(licence);
     var out = [], i;
     for (i = 0; i < all.length; i++) {
       var d = all[i];
       var hitName = n && foldName(d.name) === n;
       var hitPhone = p && (last10(d.phone) === p || last10(d.altPhone) === p);
-      if (hitName || hitPhone) out.push({ d: d, byPhone: !!hitPhone });
+      var hitAadhaar = aa.length >= 8 && digitsOf(aadhaarNo(d)) === aa;
+      var hitLicence = li.length >= 5 && idKey(licenceNo(d)) === li;
+      if (hitName || hitPhone || hitAadhaar || hitLicence) out.push({ d: d, byPhone: !!hitPhone, byAadhaar: hitAadhaar, byLicence: hitLicence });
     }
     return out;
   }
@@ -2150,12 +3036,12 @@
       if (d.status === 'left') bits.push(canDocs(m, d) && dateWords(d.leftAt)
         ? say('peLeftOn', { date: dateWords(d.leftAt) }) : say('peLeftAlready'));
       out += '<div class="v2row"><span class="lead">' + draw('person', MARK) + '</span>'
-        + '<span class="t">' + esc(bits.join(' · ')) + '</span>'
-        + '<span class="act">'
+        + '<div class="txt"><div class="t">' + esc(bits.join(' · ')) + '</div></div>'
+        + '<div class="act">'
         + (d.status === 'left'
           ? btn('peRehireDo', say('peDupBack'), 'btn-quiet', { person: d.id })
           : btn('peDupOpen', say('peDupOpen'), 'btn-quiet', { person: d.id }))
-        + '</span></div>';
+        + '</div></div>';
     }
     /* "Add anyway" is always available and is NEVER the default: 107 drivers and
      * 57 conductors share first names heavily, so a name-only match is a
@@ -2168,12 +3054,18 @@
     var m = model();
     var D = db();
     if (!can(m, 'manageDrivers') || !D || writing) return;
-    var name = field('pe-name').replace(/^\s+|\s+$/g, '');
-    var phone = field('pe-phone').replace(/^\s+|\s+$/g, '');
-    if (!name || !phone) { toast(say('peNeedNamePhone'), 'warn'); return; }
+    var role = field('pe-crew-role') === 'conductor' ? 'conductor' : 'driver';
+    var name = titleCase(trimmed(field('pe-name'))).replace(/\s+/g, ' ');
+    var phone = trimmed(field('pe-phone')), lic = trimmed(field('pe-j-lic')), aadhaar = trimmed(field('pe-j-aadhaar'));
+    // Each refusal under its own field, all of them at once (the old app said the first, in a toast).
+    var ok = flagField('pe-name', name ? '' : say('peNeedName'));
+    ok = flagField('pe-phone', phoneKey(phone) ? '' : say('peNeedPhone10')) && ok;
+    ok = flagField('pe-j-lic', role === 'driver' && !lic ? say('peNeedLicence') : '') && ok;
+    ok = flagField('pe-j-aadhaar', aadhaar && digitsOf(aadhaar).length !== 12 ? say('peNeedAadhaar12') : '') && ok;
+    if (!ok) return;
     var force = (el && el.getAttribute && el.getAttribute('data-force')) === 'yes';
     if (!force && !dupSeen) {
-      var hits = duplicates(m, name, phone);
+      var hits = duplicates(m, name, phone, aadhaar, lic);
       if (hits.length) {
         dupSeen = true;
         var d = doc();
@@ -2182,24 +3074,52 @@
         return;
       }
     }
+    var rec = joinerRecord(m, role, name, phone, lic, aadhaar);
+    var busId = field('pe-j-bus') || null;
+    var key = seatFor(m, rec, busId), other = holderOf(m, busId, key, rec.id);
+    if (!other) return writeJoiner(el, rec, busId, key, null);
+    confirmDialog(say('peJoinSeatAsk', { seat: say(SEAT_WORDS[key]), bus: regOf(m, busId), other: other.name || '', name: name }),
+      { title: say('peNewJoining'), yes: say('peAddToBank') }).then(function (yes) { if (yes) writeJoiner(el, rec, busId, key, other); });
+  }
+
+  /* The record in the old app's shape (commitNewCrew): the numbers typed at joining go into the document vault at
+   * once, so the licence's expiry is watched from today and the card's photo can follow. Created with no seat; a bus
+   * chosen seats him through the Duty board's writer once the record exists. */
+  function joinerRecord(m, role, name, phone, lic, aadhaar) {
+    var now = stamp(), by = (user(m) || {}).id || null;
+    var docs = {};
+    if (lic) docs.license = { number: lic, at: now, by: by, expiry: field('pe-j-licexp') ? localMidnight(field('pe-j-licexp')) : null };
+    if (aadhaar) docs.aadhaar = { number: digitsOf(aadhaar), at: now, by: by };
+    var joined = field('pe-j-joined'), dob = field('pe-j-dob');
+    var rec = { id: uid('crew-'), name: name, crewRole: role, phone: phone, altPhone: trimmed(field('pe-j-phone2')),
+                license: lic, busId: null, driverSlot: null, userId: null, status: 'active',
+                joinedAt: joined ? localMidnight(joined) : now, dob: dob ? localMidnight(dob) : null,
+                address: trimmed(field('pe-j-addr')), bloodGroup: field('pe-j-blood'),
+                emgName: trimmed(field('pe-j-emg')), emgPhone: trimmed(field('pe-j-emgph')), emgRelation: trimmed(field('pe-j-emgrel')),
+                refName: trimmed(field('pe-j-ref')), refPhone: trimmed(field('pe-j-refph')),
+                tripsLogged: 0, salaryMonthly: 0, docs: docs, photo: pendingPhoto || '', source: 'v2-people',
+                createdAt: now, updatedAt: now };
+    if (canSalary(m)) rec.salaryMonthly = Number(digitsOf(field('pe-j-sal'))) || 0;
+    if (rec.joinedAt === null) rec.joinedAt = now;
+    return rec;
+  }
+
+  function writeJoiner(el, rec, busId, key, other) {
+    var D = db(), Duty = dutyApi();
     working(el, say('peSaving'));
     writing = true;
-    var now = stamp();
-    /* Created on the FIRST save with the minimum that makes a real record, so
-     * an interruption leaves a person on the roll rather than a draft on one
-     * phone. Documents, seat and salary are added to a record that exists. */
-    var rec = { id: uid('crew-'), name: name, crewRole: field('pe-crew-role') || 'driver',
-                phone: phone, altPhone: '', busId: null, driverSlot: null, userId: null,
-                status: 'active', joinedAt: now, tripsLogged: 0, salaryMonthly: 0,
-                docs: {}, photo: '', source: 'v2-people',
-                createdAt: now, updatedAt: now };
     Promise.resolve(D.put('drivers', rec)).then(function () {
+      if (!busId || !key || !Duty) return true;
+      return Promise.resolve(other && typeof Duty.unseat === 'function' ? Duty.unseat(busId, key, other.id) : true)
+        .then(function () { return typeof Duty.seat === 'function' ? Duty.seat(busId, key, rec.id) : true; });
+    }).then(function () {
       writing = false;
+      pendingPhoto = '';
       closeSheet();
       /* AUDIT D5: the person page opened on the copy from before the save and said "That person is not on this
        * device", with no word of the save, until a reload. The copy is read again first; then their page; then it
        * is said once. */
-      afresh().then(function () { go(rec.id); toast(say('peCrewSaved', { name: name }), 'ok'); });
+      afresh().then(function () { go(rec.id); toast(say('peCrewSaved', { name: rec.name }), 'ok'); });
     }, function () {
       writing = false;
       toast(say('peSaveFailed'), 'bad');
@@ -2452,14 +3372,27 @@
     peAdd: joinSheet,
     // Out of the list a count opened, to everybody (round 6, item 11).
     peListAll: function () { var R = root.Router; if (R && typeof R.go === 'function') R.go(ID, null); },
+    // Their reviews, all of them, in Reviews filtered to this person (round 6b, item 4).
+    peRvAll: function (el) {
+      var R = root.Router, who = el && el.getAttribute ? el.getAttribute('data-person') : null;
+      if (who && R && typeof R.go === 'function') R.go('reviews', { crew: who });
+    },
     peJoinSave: saveJoiner,
     peDupOpen: function (el) { closeSheet(); go(el.getAttribute('data-person')); },
     peRehireDo: rehire,
     peLeave: leaveSheet,
     peLeaveSave: saveLeaver,
     peDocAdd: docSheet,
+    peMore: moreCrew,
     peShowNum: toggleNum,
     peDocSave: saveDoc,
+    // Round 9, item 3: the record changed again.
+    peEdit: editSheet,
+    peEditSave: saveEdit,
+    peArchive: archive,
+    peRestore: restore,
+    peDocNumShow: docNumShow,
+    peDocNumChange: docNumChange,
     peIncLog: incidentSheet,
     peIncSave: saveIncident,
     peLogNew: noteSheet,
@@ -2470,7 +3403,11 @@
     pePinsDone: closePins,
     peStaffNew: staffSheet,
     peStaffSave: saveStaff,
-    peStaffDel: deleteStaff
+    peStaffDel: deleteStaff,
+    peNewPin: newPinFor,
+    pePinDone: closeNewPin,
+    peRename: renameSheet,
+    peRenameSave: saveRename
   };
 
   /* ---------- registration ---------------------------------------------- */
@@ -2489,21 +3426,22 @@
     canLog: canLog,
     canSalary: canSalary,
     duplicates: duplicates,
+    // Round 9, item 3: the pure halves of the writes, so the suite tests the record and not only the markup.
+    editPatch: editPatch, docEntry: docEntry, openWorkOf: openWorkOf, seatFor: seatFor, dayBox: dayBox,
     scoreIndex: scoreIndex,
     /* `People.crewIndex` IS DELIBERATELY ABSENT, and the reason is written out
      * in full beside the score above: the attribution is a seven-store server
-     * trace, three of its stores are not sent to the roles that need the
-     * number, and v1's client-side version runs through v1's `trace.js`, which
-     * v2 may not reach. Slice T's Today reads `People.crewIndex` when it exists
-     * and otherwise draws an error state with a Retry, which is the honest
-     * answer. Exporting a half-built one would be the five-bases defect. */
+     * trace whose stores do not reach every login that needs the number, so the
+     * server answers it once (GET /crew/reviews, v2/crewrv.js, round 6b) and
+     * Today, People and Reviews all draw that answer. A device-side index would
+     * be the five-bases defect. */
     tab: setTab,
     view: setView,
     // Test seams only, the shape of Router._reset and Shell._reset: a node
     // suite cannot reload a classic script per case.
     _reset: function () {
       tab = 'crew'; view = 'worst'; writing = false; pendingPhoto = '';
-      dupSeen = false; mintedPins = null; shownFull = null; openings = 0;
+      dupSeen = false; mintedPins = null; newPin = null; shownFull = null; openings = 0;
       scoreMemo = { key: null, map: null }; stats.scoreBuilds = 0;
     },
     _stats: function () { return { scoreBuilds: stats.scoreBuilds }; }

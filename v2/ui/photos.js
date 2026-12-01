@@ -7,6 +7,8 @@
  *                                     opts {max, capture, label, name}
  *   photoCapture(label, name) -> string            the capture control on its own
  *   V2.openPhoto(src, caption) -> <dialog>|null    full size, INSIDE V2.openSheet
+ *   crewFace(d) -> string               a crew member's face, the old app's rule (round 6b), or ''
+ *   faceHtml(d, px) -> string            that face as a small round <img>, or '' when there is none
  *
  * The first two return a markup STRING, like ui/states.js: a screen builds its whole body as one string
  * and sets it with one insertAdjacentHTML. Everything passed in is escaped.
@@ -123,9 +125,10 @@
       return '<span class="badge badge-bad">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phNotSent')) + '</span>';
     }
     if (p.pending) return '<span class="photo-note">' + esc(say('phSending')) + '</span>';
-    if (p.local) {
-      return '<span class="photo-note">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phOnPhone')) + '</span>';
-    }
+    /* Round 7 returned (the audit's note of 29 Nov): "On this phone only" in a 56 px tile was one word to a line above
+     * the picture. On the tile it is now the mark alone, over the picture's corner (localMark), and the words read here,
+     * before the picture, for a reader; the grid says them once in full, under the tiles (photoGrid). */
+    if (p.local) return '<span class="sr-only">' + esc(say('phOnPhone')) + '</span>';
     return '';
   }
 
@@ -147,7 +150,13 @@
       : '<img class="photo-img" src="' + esc(src) + '" alt="" referrerpolicy="no-referrer">';
     return '<button type="button" class="photo" data-photo-src="' + esc(src) + '"'
       + ' data-photo-caption="' + esc(blank(cap) ? '' : cap) + '">'
-      + name + stateNote(p) + picture + '</button>';
+      + name + stateNote(p) + picture + localMark(p) + '</button>';
+  }
+
+  // The mark of a photo held on this phone, over its picture's corner; its words are the tile's own (stateNote).
+  function localMark(p) {
+    return p && p.local && !refused(p) && !p.failed && !p.pending
+      ? '<span class="photo-mark" aria-hidden="true">' + draw('offline', MARK_SIZE) + '</span>' : '';
   }
 
   // A photo still held as bytes that the server refused (v2/sync.js, photoRefused): it will not be sent again.
@@ -205,10 +214,14 @@
   /* The capture control. `label` is the words on it; `name` is the input's form name, so a screen that
    * posts more than one of these can tell them apart. capture="environment" asks for the rear camera and
    * is ignored on a desktop, which then opens a file picker -- the office PC path. */
-  function photoCapture(label, name) {
+  /* opts.facing 'user' asks the phone for its FRONT camera (round 9, item 6: a check-in's face, as the old app's
+   * doAttendance took it); anything else, the rear one, as before. A desk browser ignores `capture` and lets a file
+   * be chosen: that is the browser's. */
+  function photoCapture(label, name, opts) {
     var text = blank(label) ? say('phAdd') : label;
+    var facing = opts && opts.facing === 'user' ? 'user' : 'environment';
     return '<label class="btn photo-add">'
-      + '<input type="file" accept="image/*" capture="environment" class="sr-only"'
+      + '<input type="file" accept="image/*" capture="' + facing + '" class="sr-only"'
       + (blank(name) ? '' : ' name="' + esc(name) + '"') + '>'
       + draw('camera', ADD_MARK_SIZE) + ' ' + esc(text) + '</label>';
   }
@@ -230,7 +243,9 @@
     if (opts.capture && (max === null || shown < max)) cells += photoCapture(opts.label, opts.name);
     /* The honest half of the 20 MB case: say when it sends, and do not tell the person to do anything
      * else. The manual already tells them to upload on wifi, and that is the whole of what we know. */
-    var hint = anyLocal ? '<p class="photos-hint">' + esc(say('phWifi')) + '</p>' : '';
+    // A photo held on this phone: the mark and its words once for the grid, in full, then when it sends.
+    var hint = anyLocal ? '<p class="photos-hint photos-local">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phOnPhone')) + '</p>'
+      + '<p class="photos-hint">' + esc(say('phWifi')) + '</p>' : '';
     if (anyRefused) hint += '<p class="photos-hint photos-refused">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phRefused')) + '</p>';
     return '<div class="photos">' + cells + '</div>' + hint;
   }
@@ -284,8 +299,38 @@
     });
   }
 
+  /* A CREW MEMBER'S FACE, THE OLD APP'S RULE (round 6b, item 4; `crewFace`, app.js:1850). The owner, 17 Sep and 12 Oct:
+   * "use the photo as the profile picture everywhere". The joining photo (`photo`) first, else the Photograph document
+   * (`docs.photo.photo`); a PDF is not a face (`isPdfSrc`, app.js:843). Only what this device holds: the server strips
+   * `docs` from a crew record for every login outside PII (v2_perms.FIELD_REDACT['drivers']), so the office gets the
+   * joining photo or nothing, as it does today, and nothing here asks for more. A `data:` picture (a photo kept inside
+   * the record) is a face like any other.
+   *
+   * The URL goes into an <img> with referrerpolicy="no-referrer" and nowhere else (rule 1 above): no link, no copy.
+   * A face in a list is a request per face, which is what the old app's lists make too; `loading="lazy"` keeps a long
+   * list to the faces on the screen. */
+  function isPdfSrc(src) {
+    return typeof src === 'string' && (/^data:application\/pdf[;,]/i.test(src) || /\.pdf(?:$|[?#])/i.test(src));
+  }
+  function crewFace(d) {
+    if (!d || typeof d !== 'object') return '';
+    var doc = d.docs && typeof d.docs === 'object' && d.docs.photo && typeof d.docs.photo === 'object'
+      ? (d.docs.photo.photo || '') : '';
+    var pick = d.photo || doc;
+    return (typeof pick === 'string' && pick !== '' && !isPdfSrc(pick)) ? pick : '';
+  }
+  function faceHtml(d, px) {
+    var src = crewFace(d);
+    if (!src) return '';
+    var n = Number(px) > 0 ? Math.round(Number(px)) : 32;
+    return '<img class="face" src="' + esc(src) + '" alt="" width="' + n + '" height="' + n
+      + '" loading="lazy" referrerpolicy="no-referrer">';
+  }
+
   window.photoGrid = photoGrid;
   window.photoCapture = photoCapture;
+  window.crewFace = crewFace;
+  window.faceHtml = faceHtml;
   // Added to the existing V2 object, never assigned over it: overlay.js owns the other four names.
   window.V2 = window.V2 || {};
   window.V2.openPhoto = openPhoto;

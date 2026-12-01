@@ -69,6 +69,7 @@
   var ID = 'today';
   var BLOCK_CAP = 4;                   // §2.1. Not negotiable; see the header.
   var ROW_CAP = { yard: 5, desk: 12 }; // §2.1 "Row cap per card"
+  var FACE = 24;                       // a crew member's face in a row, in px (round 6b; the mark is 20)
   var DAY = 86400000;
   var HOUR = 3600000;
   var UP = '▲';                   // escapes, so no file encoding can corrupt them
@@ -143,8 +144,10 @@
     kpiLowStock: { en: 'Low stock', hi: '' },
     kpiSeatsTonight: { en: 'Seats to fill tonight', hi: '' },
     kpiFreeDrivers: { en: 'Free drivers', hi: '' },
-    kpiNeedTalk: { en: 'Crew needing a talk', hi: '' },
-    kpiStars: { en: 'Average stars', hi: '' },
+    kpiNeedTalk: { en: 'Crew needing a talk', hi: 'जिनसे बात करनी है' },   // FROM hindi/HINDI-WORDS.md (round 6b)
+    kpiStars: { en: 'Average stars, 30 days', hi: 'औसत स्टार (30 दिन)' },  // round 6b: the answer's 30 days; Hindi from the glossary's औसत स्टार + kpiRepair30's (30 दिन)
+    kpiReviews30: { en: 'Reviews, 30 days', hi: 'रिव्यू (30 दिन)' },       // NEW, round 6b: रिव्यू from the glossary
+    kpiLow30: { en: '1 or 2 stars, 30 days', hi: '1 या 2 स्टार (30 दिन)' },  // NEW, round 6b: स्टार from the glossary
     trendUp: { en: 'up', hi: '' },
     trendDown: { en: 'down', hi: '' },
 
@@ -160,13 +163,15 @@
     cardJobsWaiting: { en: 'Jobs waiting for parts', hi: '' },
     cardEmptySeats: { en: "Tonight's buses with an empty seat", hi: '' },
     cardNotes: { en: 'Coaching notes to approve', hi: '' },
-    cardNeedsTalk: { en: 'Needs a talk', hi: '' },
+    cardNeedsTalk: { en: 'Needs a talk', hi: 'बात करनी है' },  // FROM hindi/HINDI-WORDS.md (round 6b)
     cardReviewsSort: { en: 'Reviews to sort out', hi: '' },
     cardThisWeek: { en: 'This week', hi: '' },
 
     /* row text */
     seeAll: { en: 'See all ({0})', hi: '' },
     standingFor: { en: 'Standing {0}.', hi: '' },
+    // Round 8, item 10: past two days the yard list says days, as Jobs and Store do ("Standing 39 days.").
+    standingDays: { en: { one: '1 day', other: '{n} days' }, hi: '{n} दिन' },  // NEW (the glossary's दिन)
     notStarted: { en: 'Not started.', hi: '' },
     beingWorked: { en: 'Being worked on.', hi: 'चालू।' },  // round 6, item 1: the stage from `status` (Jobcard.stage)
     startedAgo: { en: 'Started {0}.', hi: '' },
@@ -200,7 +205,9 @@
     leftReorder: { en: '{0} left. Reorder at {1}.', hi: '' },
     waitingPart: { en: 'Waiting for {0}.', hi: '' },
     notesLines: { en: '{0} lines, written {1}.', hi: '' },
-    lowReviews: { en: '{0} one-star reviews this month.', hi: '' },
+    /* round 6b: under a person who needs a talk, from the server's answer (it replaces "{0} one-star reviews this
+     * month", which no device could fill). */
+    talkSub: { en: '{0} reviews in 90 days \u00b7 {1} with 1 or 2 stars in 30', hi: '90 दिन में {0} रिव्यू \u00b7 30 दिन में {1} पर 1 या 2 स्टार' },  // NEW
     unmatchedReview: { en: 'Could not be matched to a crew member.', hi: '' },
     starsOnBus: { en: '{0} star \u2014 {1}', hi: '' },
     unmatchedName: { en: '{0} \u2014 {1}', hi: '' },
@@ -225,12 +232,16 @@
     emptyJobsWaiting: { en: 'No job is waiting for a part', hi: '' },
     emptySeatsFilled: { en: 'Every seat tonight is filled', hi: '' },
     emptyNotes: { en: 'No notes waiting', hi: '' },
-    emptyNeedsTalk: { en: 'Nobody needs a talk', hi: '' },
+    emptyNeedsTalk: { en: 'Nobody needs a talk', hi: 'किसी से बात करनी बाकी नहीं' },  // FROM hindi/HINDI-WORDS.md (round 6b)
     emptyReviewsSort: { en: 'No review is waiting to be sorted out', hi: '' },
     emptyNeedsYou: { en: 'Nothing needs you right now', hi: '' },
     tonightNotPicked: { en: "Tonight's buses are not picked yet", hi: '' },
     tonightNotPickedHint: { en: "Open the Duty board and tick tonight's buses off the register.", hi: '' },
-    needsYouUnavailable: { en: 'This list could not be read on this device', hi: '' }
+    needsYouUnavailable: { en: 'This list could not be read on this device', hi: '' },
+    /* round 6b: the server's crew answer (v2/crewrv.js) is not kept on the device. */
+    crewRvNeedsConn: { en: 'Needs a connection', hi: 'कनेक्शन चाहिए' },  // FROM hindi/HINDI-WORDS.md (rvNeedsConn)
+    crewRvFailed: { en: 'The reviews could not be fetched from the server', hi: 'सर्वर से रिव्यू नहीं मिल सके' },  // NEW
+    crewRvSomeone: { en: 'A crew member not on this device', hi: 'स्टाफ़ का कोई सदस्य जो इस डिवाइस पर नहीं है' }  // NEW
   };
   if (root.W && typeof root.W.register === 'function') root.W.register(LABELS);
 
@@ -838,16 +849,23 @@
     return a - b;
   }
 
+  /* PAST TWO DAYS, DAYS (round 8, item 10; the audit's D14 "Standing 940.6 h"): under 48 hours the hours as before,
+   * one decimal; from 48 hours whole days, the turn Jobs (`idleWords`) and Store (`ageWords`) already make at 48. */
+  var STANDING_DAYS_FROM_H = 48;
+
   function standingRow(q, j) {
     var at = cardAt(j), st = startedAt(j);
     var hours = at === null ? null : (q.now - at) / HOUR;
-    var sub = (hours === null ? '' : fill('standingFor', hoursWord(hours)) + ' ')
+    var days = hours !== null && hours >= STANDING_DAYS_FROM_H ? Math.floor(hours / 24) : null;
+    var long = days === null ? '' : say('standingDays', days).replace('{n}', String(days));
+    var sub = (hours === null ? '' : fill('standingFor', days === null ? hoursWord(hours) : long) + ' ')
       + (st === null ? notStartedWords(j) : fill('startedAgo', agoFrom(q.now, st)));
     return { press: true, screen: 'jobcard', params: { id: j.id }, mark: 'bus',
              t: cardTitle(q, j), sub: sub,
              // NO `at` on this figure. The screen said its age once, at the top.
              act: unsent(q, j) ? { badge: 'warn', label: say('notSentYet') }
-                               : { figure: hours, unit: 'h', format: oneDecimal } };
+                               : (days === null ? { figure: hours, unit: 'h', format: oneDecimal }
+                                                : { figure: days, unit: 'd' }) };
   }
 
   /* ---- supervisor, block 2: going out tonight (§2.3) ----
@@ -998,9 +1016,11 @@
                   t: cardTitle(q, j),
                   sub: st === null ? fill('openedAgo', agoFrom(q.now, cardAt(j))) + ' ' + notStartedWords(j)
                                    : fill('youStartedAt', hhmm(st)),
-                  act: unsent(q, j) ? { badge: 'warn', label: say('notSentYet') }
-                     : st === null ? { badge: 'warn', label: say('stepStart') }
-                                   : { badge: 'ok', label: say('stepDone') } });
+                  /* No "Start" or "Done" pill (round 7, phone/findings.md #24): it looked like a button and was a
+                   * label, and the line under the title already says it ("not started", "you started at 10:15").
+                   * The row is the press; the start and the finish are on the card. Its width goes to the job's
+                   * own line, which was cut to a few letters. A change not yet sent still says so. */
+                  act: unsent(q, j) ? { badge: 'warn', label: say('notSentYet') } : null });
     }
     return { kind: 'card', id: 'yourjobs', title: say('cardYourJobs'), rows: rows,
              seeAll: { screen: 'jobs', n: mine.length, params: { list: 'open' } } };
@@ -1288,131 +1308,120 @@
     return n;
   }
 
-  /* ---- office, block 1: two numbers (§2.3) ---- */
+  /* ---- office: the server's crew answer (round 6b, items 1 and 3) ----
+   *
+   * WHO A REVIEW IS ABOUT IS WORKED OUT ON THE SERVER, ONCE. `rbreviews` carries no crew id; the attribution is the
+   * server's trace over seven stores (`crew_trace`). `itslookup` reaches the owner and the supervisor only, and the
+   * office holds `dutylog` and `gatechecks` only through the old app's compatibility rows (v2_perms.V1_COMPAT_READ,
+   * which go at the cutover), so a device could only ever give each login its own answer for one person. Round 6b asks the server instead: GET /crew/reviews
+   * (`sync_server.crew_perf_answer`), held in the page's memory by v2/crewrv.js and handed in here as
+   * `q.rows.crewRv` ({ state, body, at }). The rule that marks a person is the server's, written once (`needsTalk`:
+   * at least 10 reviews of the last 90 days count against them and their passenger score is below 60); this draws
+   * the people it marks and works nothing out again, so the count here is the count on the person's page and in
+   * Reviews.
+   *
+   * Not on the device (v2/crewrv.js): with no connection the block says "Needs a connection" and nothing else; while
+   * the answer is on its way, the skeleton; and the error, whose Retry asks again, only when the request really
+   * failed. Nothing reads as zero.
+   *
+   * NEVER a phone number, NEVER an identity document, NEVER the conversation log: none is read here. */
+  function crewAnswer(q) {
+    var a = q.rows.crewRv;
+    return a && typeof a === 'object' ? a : { state: 'idle', body: null, at: 0 };
+  }
+
+  // The answer's state as a block that is not rows: null when there is an answer to draw from.
+  function crewState(q, id, title) {
+    var a = crewAnswer(q);
+    if (a.body && a.body.crew && typeof a.body.crew === 'object') return null;
+    if (a.state === 'offline') return { kind: 'card', id: id, title: title, rows: [], state: 'offline', text: say('crewRvNeedsConn') };
+    if (a.state === 'failed') return { kind: 'card', id: id, title: title, rows: [], state: 'error', text: say('crewRvFailed'), retry: 'crewRv' };
+    return loading(id, title, q);
+  }
+
+  /* ---- office, block 1: the figures (§2.3; round 6b) ----
+   * From the answer's `fleet` (every review of the last 30 days, traced or not) and the count of people it marks.
+   * Before there is an answer a tile is a loading bar, and with none to be had (no connection, a failed request) it
+   * is the dash with the reason under it: "no reviews" and "this device cannot tell" are two different statements. */
   function kpiOffice(q) {
     if (!can(q.role, 'crewPerf')) return null;
-    var at = isNum(q.syncAt) && q.syncAt > 0 ? q.syncAt : null;
-    var talk = needTalk(q);
+    var a = crewAnswer(q), b = a.body, f = b && b.fleet ? b.fleet : null;
+    var labels = [['kpiNeedTalk', 'warn'], ['kpiReviews30', 'review'], ['kpiStars', 'star'], ['kpiLow30', 'warn']];
+    var tiles = [], i;
+    if (!f) {
+      var note = (a.state === 'offline' || a.state === 'failed')
+        ? { head: say(a.state === 'offline' ? 'crewRvNeedsConn' : 'crewRvFailed'), lines: [] } : null;
+      for (i = 0; i < labels.length; i++) {
+        tiles.push(note ? kpi(say(labels[i][0]), labels[i][1], null, { note: note })
+          : { label: say(labels[i][0]), mark: labels[i][1], loading: true });
+      }
+      return { kind: 'kpi', id: 'kpi', tiles: tiles };
+    }
+    var at = isNum(a.at) && a.at > 0 ? a.at : null, talk = needTalk(q);
     return { kind: 'kpi', id: 'kpi', tiles: [
-      // A dash, not 0: see needTalk. "Nobody needs a talk" and "this device
-      // cannot tell" are two different statements and only one of them is true.
       kpi(say('kpiNeedTalk'), 'warn', talk === null ? null : talk.length, { at: at, format: count }),
-      kpi(say('kpiStars'), 'star', avgStars(q), { format: oneDecimal, at: at })
+      kpi(say('kpiReviews30'), 'review', isNum(f.n30) ? f.n30 : null, { at: at, format: count }),
+      kpi(say('kpiStars'), 'star', isNum(f.avg30) ? f.avg30 : null, { format: oneDecimal, at: at }),
+      kpi(say('kpiLow30'), 'warn', isNum(f.low30) ? f.low30 : null, { at: at, format: count })
     ] };
   }
 
-  /* ---- office, block 2: needs a talk (§2.3) ----
-   *
-   * WHO A REVIEW IS ABOUT IS NOT A FIELD ON A REVIEW. The spec asks for the
-   * crew "lowest blended score first", and the blend needs reviews attributed
-   * to a crew member — but `rbreviews` carries no crewId. The attribution is a
-   * SEVEN-STORE TRACE that lives on the server (`crew_trace.index_by_crew`,
-   * reached through `_CREW_RV_STORES` at sync_server.py:1365: rbreviews,
-   * rbservices, gatechecks, rbassign, buses, dutylog, itslookup, rbalias,
-   * rbreviewai) and v2 holds no client copy of its answer.
-   *
-   * So Today does not compute it. Two reasons, and the second is the one that
-   * matters: a trace over seven stores per render is §2.7's forbidden shape
-   * squared, and a second basis for "how is this crew member doing" is the
-   * five-cost-lenses failure moved into the people domain. People (#8) and
-   * Reviews (#11) own it.
-   *
-   * So this reads the index from the module that owns it, exactly as "What
-   * needs you" reads Attention's comparator, and when that module is not on the
-   * page it says so IN THIS BLOCK ONLY, with a Retry (§2.4). The other blocks
-   * keep their rows. REPORTED to the lead as the one thing in the spec I
-   * believe is wrong: this block cannot be built from what the client holds.
-   *
-   * NEVER a phone number (PII_ROLES, 03 §2.1), NEVER an identity document
-   * (permission-or-self, 02 §4.3), NEVER the conversation log ([E] 4a42e38).
-   * None of the three is read here and no label on this block names one.
-   */
-  function crewIndex(q) {
-    var R = (root.Reviews && typeof root.Reviews.crewIndex === 'function') ? root.Reviews
-      : ((root.People && typeof root.People.crewIndex === 'function') ? root.People : null);
-    if (!R) return null;
-    try { return R.crewIndex(q.rows, q.me, q.now); } catch (e) { return null; }
-  }
-
-  /* The index's own shape is its owner's. This takes the two fields the row
-   * needs and skips an entry that carries neither — a crew member drawn with no
-   * number against them is a row that cannot be acted on. */
+  /* ---- office, block 2: needs a talk (§2.3; round 6b, item 3) ----
+   * The people the answer marks, lowest score first (the figure the row shows); a tie goes to more 1 or 2 star
+   * reviews, then to the id, so two draws of one answer are one order. */
   function needTalk(q) {
-    var ix = crewIndex(q);
-    if (!ix) return null;
-    var src = Array.isArray(ix) ? ix : ix.rows || ix.crew || null, out = [], i, e, k;
-    if (!src) {
-      src = [];
-      for (k in ix) if (has(ix, k)) src.push({ crewId: k, score: ix[k] && ix[k].score, low: ix[k] && ix[k].low });
+    var b = crewAnswer(q).body;
+    var crew = b && b.crew && typeof b.crew === 'object' ? b.crew : null;
+    if (!crew) return null;
+    var out = [], k, e;
+    for (k in crew) {
+      if (!has(crew, k)) continue;
+      e = crew[k];
+      if (!e || e.needsTalk !== true) continue;
+      out.push({ crewId: k, score: isNum(e.score) ? e.score : null,
+                 n90: isNum(e.n90) ? e.n90 : 0, low30: isNum(e.low30) ? e.low30 : 0 });
     }
-    for (i = 0; i < src.length; i++) {
-      e = src[i];
-      if (!e || !e.crewId) continue;
-      if (!isNum(e.score) && !isNum(e.low)) continue;
-      if (isNum(e.needsTalk) ? !e.needsTalk : (isNum(e.score) ? e.score >= 75 : !e.low)) continue;
-      out.push({ crewId: e.crewId, score: isNum(e.score) ? e.score : null, low: isNum(e.low) ? e.low : null });
-    }
-    // Lowest score first, which is the key the row shows.
-    out.sort(function (a, b) {
-      if (a.score === null && b.score === null) return (b.low || 0) - (a.low || 0);
-      if (a.score === null) return 1;
-      if (b.score === null) return -1;
-      return a.score - b.score;
+    out.sort(function (x, y) {
+      if (x.score !== y.score) {
+        if (x.score === null) return 1;
+        if (y.score === null) return -1;
+        return x.score - y.score;
+      }
+      if (x.low30 !== y.low30) return y.low30 - x.low30;
+      return x.crewId < y.crewId ? -1 : (x.crewId > y.crewId ? 1 : 0);
     });
     return out;
   }
 
+  // The crew member's own record on this device, for the name and the face.
+  function crewRec(q, id) {
+    var all = q.rows.drivers || [], i;
+    for (i = 0; i < all.length; i++) if (all[i] && String(all[i].id) === String(id)) return all[i];
+    return null;
+  }
+
   function needsTalk(q) {
     if (!can(q.role, 'crewPerf')) return null;
+    var title = say('cardNeedsTalk');
+    var st = crewState(q, 'talk', title);
+    if (st) return st;
     var talk = needTalk(q);
-    if (talk === null) {
-      return { kind: 'card', id: 'talk', title: say('cardNeedsTalk'), rows: [],
-               state: 'error', text: say('needsYouUnavailable') };
-    }
-    if (!talk.length) return empty('talk', say('cardNeedsTalk'), say('emptyNeedsTalk'), 'person');
-    var rows = [], i, e;
+    if (!talk.length) return empty('talk', title, say('emptyNeedsTalk'), 'person');
+    var rows = [], i, e, d;
     for (i = 0; i < talk.length && i < q.cap; i++) {
       e = talk[i];
+      d = crewRec(q, e.crewId);
       rows.push({ press: true, screen: 'people', params: { id: e.crewId }, mark: 'person',
-                  t: personName(q.rows.users, q.rows.drivers, e.crewId) || String(e.crewId),
-                  sub: e.low === null ? '' : fill('lowReviews', group(e.low)),
+                  face: typeof root.faceHtml === 'function' ? root.faceHtml(d, FACE) : '',
+                  t: personName(q.rows.users, q.rows.drivers, e.crewId) || say('crewRvSomeone'),
+                  sub: fill('talkSub', group(e.n90), group(e.low30)),
+                  // How many reviews the figure stands on is part of the row at a desk too (round 6b, item 3).
+                  joinSub: true,
                   act: { figure: e.score } });
     }
-    return { kind: 'card', id: 'talk', title: say('cardNeedsTalk'), rows: rows,
-             seeAll: { screen: 'people', n: talk.length } };
-  }
-
-  /* Fleet-wide average stars over 30 days. NO ATTRIBUTION IS NEEDED for an
-   * average over the whole fleet, which is why this half of the figure row is
-   * real while the other half is a dash.
-   *
-   * An average over nothing is UNKNOWN, never 0.0 — a zero-star average would
-   * be a claim no passenger made. */
-  function avgStars(q) {
-    var rv = q.rows.rbreviews;
-    if (!rv) return null;
-    var since = q.now - 30 * DAY, sum = 0, n = 0, i, s, at;
-    for (i = 0; i < rv.length; i++) {
-      if (!live(rv[i])) continue;
-      at = reviewAt(rv[i]);
-      if (at === null || at < since) continue;
-      s = Number(rv[i].stars);
-      if (!isNum(s)) continue;
-      sum += s; n++;
-    }
-    return n ? sum / n : null;
-  }
-
-  // A review is dated by `boardAt` (the server writes a local datetime string)
-  // and falls back to the record's own stamp. Unparseable is null, not now:
-  // guessing a date here would put a review in the wrong month.
-  function reviewAt(r) {
-    if (isNum(r.at)) return r.at;
-    if (typeof r.boardAt === 'string') {
-      var t = Date.parse(r.boardAt);
-      if (isNum(t)) return t;
-    }
-    return isNum(r.updatedAt) ? r.updatedAt : null;
+    return { kind: 'card', id: 'talk', title: title, rows: rows,
+             // Opens exactly the people it counts (round 6's rule for every count): People's "Needs a talk" list.
+             seeAll: { screen: 'people', n: talk.length, params: { list: 'talk' } } };
   }
 
   /* ---- office, block 3: reviews to sort out (§2.3) ----
@@ -1649,8 +1658,31 @@
       incidents: list(c.incidents), components: list(c.components),
       garage: garageFrom(c),
       // The whole cache and what could not be read, for the one count that is another screen's (Attention's) index.
-      cache: c, unread: Array.isArray(m.unread) ? m.unread : []
+      cache: c, unread: Array.isArray(m.unread) ? m.unread : [],
+      // The server's crew answer (round 6b), for a login that reads crew performance: handed in by a check, else what
+      // the page holds.
+      crewRv: crewRvOf(m)
     };
+  }
+
+  /* `ensure()` asks the SERVER, never IndexedDB, and only when nothing is held, what is held is a minute old, or a
+   * connection is back (v2/crewrv.js; one question at a time). So it is asked from the draw -- which the frame repeats
+   * on every background redraw, while `mount()` runs once per visit -- and `load()` stays the screen's only read. */
+  function crewRvOf(m) {
+    if (m.crewRv !== undefined) return m.crewRv;
+    var C = root.CrewRv;
+    if (!m.role || !drawsCrew(m.role) || !C || typeof C.ensure !== 'function') return null;
+    try { return C.ensure(); } catch (e) { return null; }
+  }
+
+  /* Only a home that draws the answer asks for it: the office's ("Needs a talk" and its figures). The owner, the
+   * supervisor and the crew manager read crew performance too, but their homes draw none of it, and the answer is a
+   * megabyte at the garage's scale (4,012 reviews: 1.27 MB, measured), so their Today does not fetch it. */
+  function drawsCrew(role) {
+    if (!can(role, 'crewPerf')) return false;
+    var bs = BLOCKS[role] || [], i;
+    for (i = 0; i < bs.length; i++) if (bs[i] === needsTalk || bs[i] === kpiOffice) return true;
+    return false;
   }
 
   // The garage's settings (its labour rate), found the one way Money and Buses find them too (round 6, item 3).
@@ -1735,7 +1767,8 @@
   function cardHtml(mo, b) {
     var out = '<section class="card"><h3>' + esc(b.title) + '</h3>';
     if (b.state === 'loading') out += skel(b.n);
-    else if (b.state === 'error') out += errState(b.text);
+    else if (b.state === 'error') out += errState(b.text, b.retry === 'crewRv' ? retryCrew : retry);
+    else if (b.state === 'offline') out += offState(b.text);
     else if (b.state === 'empty') out += emptyBox(b.text, b.mark, b.hint);
     else {
       if (b.lead) out += '<p class="today-lead">' + esc(b.lead) + '</p>';
@@ -1802,9 +1835,13 @@
    * target. */
   function rowHtml(mo, b, r) {
     var cls = 'v2row' + (b.why ? ' v2row-why' : '') + (r.tone ? ' ' + r.tone : '');
+    // A crew member's face where the device holds one (round 6b, item 4: the old app's crewFace), else the mark.
     var lead = '<span class="lead' + (r.markTone ? ' tone-' + r.markTone : '') + '">'
-      + draw(r.mark, 20) + '</span>';
-    var txt = '<div class="txt"><div class="t">' + esc(r.t) + '</div>'
+      + (r.face ? r.face : draw(r.mark, 20)) + '</span>';
+    /* A row that marks its second line `joinSub` keeps it at a desk, on the one line, after the title: "Needs a
+     * talk" says how many reviews a figure stands on (round 6b), and a desk row is still one line and 32px. */
+    var title = mo.density === 'desk' && r.joinSub && r.sub ? r.t + ' \u00b7 ' + r.sub : r.t;
+    var txt = '<div class="txt"><div class="t">' + esc(title) + '</div>'
       // The second line is NOT DRAWN at desk density -- a desk row is one line
       // and 32px (foundation §2.1), and Hindi is the reason it is dropped
       // rather than clamped.
@@ -1907,8 +1944,24 @@
    * `load()` keeps the route alone and re-reads, and redraws itself when the
    * read lands. */
   function retry() { load(); }
-  function errState(text) {
-    return typeof root.errorState === 'function' ? root.errorState(text, retry) : '';
+  function errState(text, again) {
+    return typeof root.errorState === 'function' ? root.errorState(text, again || retry) : '';
+  }
+
+  /* The crew answer's Retry asks the SERVER again (round 6b, item 3): the answer is not in IndexedDB, so re-reading
+   * the stores, which is what `retry` does, would draw the same error over the same nothing. The screen is drawn
+   * again at once so the block shows its skeleton while the question is out, and again when the answer lands
+   * (v2/crewrv.js redraws the screen on the page). */
+  function retryCrew() {
+    var C = root.CrewRv;
+    if (C && typeof C.get === 'function') C.get(true);
+    reread();
+  }
+
+  // "Needs a connection" and nothing else (round 6b): a block whose answer only the server has, with no network.
+  function offState(text) {
+    return '<div class="state state-offline" role="status">' + draw('offline', 32)
+      + '<p class="state-text">' + esc(text) + '</p></div>';
   }
 
   /* ---------------------------------------------------------------------- *

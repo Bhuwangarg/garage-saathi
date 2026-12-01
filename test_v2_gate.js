@@ -613,14 +613,19 @@ test('the runner of an awaiting check is offered NO decide control, and is told 
     'the runner is not told why there is nothing to press');
 });
 
-test('no decide control exists on this screen for ANY role or status, the owner included', () => {
+/* CHANGED ON PURPOSE (round 9, item 10; round9-change-and-refuse-ux.md section 10): DECISIONS.md section 15 puts the
+ * hold decision on the Gate round, and the order asks for it here. So the control is now PRESENT for the owner and a
+ * supervisor on a waiting check somebody else ran, and still absent for the runner, for every other status and on
+ * the board (only those two logins can open this screen at all: gateCheck and gateDecide are theirs). */
+test('the decide control is on a waiting check\'s panel for the owner and a supervisor who did not run it, and nowhere else', () => {
   for (const role of ['owner', 'supervisor']) {
     for (const [name, c] of SIX) {
       if (!c) continue;
       for (const uid of ['u-sup', 'u-sup2']) {
         const html = panel({ checks: [check(Object.assign({}, c, { userId: uid }))],
-                             role: role, user: { id: uid === 'u-sup' ? 'u-sup' : 'u-sup', role: role, name: 'Mohan' } }).html;
-        assert(!DECIDE.test(html), role + '/' + name + ': a decide control exists');
+                             role: role, user: { id: 'u-sup', role: role, name: 'Mohan' } }).html;
+        const want = name === 'awaiting' && uid !== 'u-sup';
+        assert.strictEqual(DECIDE.test(html), want, role + '/' + name + ' run by ' + uid + ': a decide control ' + (want ? 'is missing' : 'exists'));
       }
     }
   }
@@ -1168,6 +1173,119 @@ test('MUTANT must fail: a literal 48px on the hold button instead of var(--tap)'
   const css = GATE_CSS.replace('min-height: var(--tap);\n  /* The gesture', 'min-height: 48px;\n  /* The gesture');
   assert(css !== GATE_CSS, 'the mutation did not apply');
   assert(magicPx(css).length > 0, 'a desk-breaking literal would have passed');
+});
+
+/* =====================================================================================================
+ * ROUND 9, item 10 (D19): a failed gate check decided here -- Go or Hold with a reason, for the owner or a supervisor
+ * who did not run it, on a check that waits; the write is the check as read with only status and decision changed.
+ * ===================================================================================================== */
+const R9_FAILED = Object.assign({}, ALL_PASS, { tyres: { ok: false, note: 'Bald', photo: '' } });
+const r9Ticks = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
+// A press through the screen's own listener, on a control with these attributes (and the two a busy control sets).
+function r9Press(l, attrs) {
+  const node = { attrs: Object.assign({}, attrs), getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+                 setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; } };
+  l.mine({ target: { closest: (sel) => (sel === 'input, select, textarea, label, .num' ? null : (sel === '[data-act]' ? node : null)) }, preventDefault() {} });
+  return node;
+}
+async function r9Decide(o) {
+  o = o || {};
+  const c = check(Object.assign({ id: 'gc-9', userId: 'u-sup2', status: 'awaiting', sentAt: NOW, items: R9_FAILED }, o.check || {}));
+  const viewer = o.user || { id: 'u-own', role: 'owner', name: 'Owner' };
+  const l = mountGate(load({ cache: cacheOf([c]), user: viewer, gateSrc: o.src }));
+  l.win.DB.get = async (st, id) => (st === 'gatechecks' && id === c.id ? JSON.parse(JSON.stringify(c)) : null);
+  const box = { value: o.reason == null ? 'brake light to be fixed first' : o.reason, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, focus() {} };
+  const er = { attrs: { hidden: '' }, textContent: '', setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+  const form = { getAttribute: (k) => (k === 'data-check' ? c.id : null),
+                 querySelector: (sel) => (sel === '[data-gc-reason]' ? box : (sel === '[data-err="gcReason"]' ? er : null)) };
+  l.win.document.querySelector = (sel) => (sel === '[data-sheet="gatedecide"]' ? form : null);
+  r9Press(l, { 'data-act': 'open', 'data-bus': 'b1' });
+  await r9Ticks();
+  const v = o.v || 'hold';
+  r9Press(l, { 'data-act': v });
+  const sheet = l.sheets[l.sheets.length - 1];
+  r9Press(l, { 'data-act': 'decideSave', 'data-v': v });
+  await r9Ticks();
+  return { l: l, c: c, sheet: sheet, box: box, er: er };
+}
+async function r9DecideRule(src) {
+  const r = await r9Decide({ src: src });
+  assert(r.sheet && r.sheet.title === 'Hold — RJ09PA6126', 'the sheet is not titled with the choice and the bus: ' + JSON.stringify(r.sheet && r.sheet.title));
+  assert(/data-gc-reason/.test(r.sheet.body) && /placeholder="e\.g\. Fix the AC before leaving"/.test(r.sheet.body) && /Reason \(required\)/.test(r.sheet.body),
+         'the sheet asks no reason, or not the old app\'s way');
+  const put = r.l.puts.filter((p) => p.store === 'gatechecks');
+  assert.strictEqual(put.length, 1, 'the decision was not written once: ' + put.length);
+  const w = put[0].obj;
+  assert.strictEqual(w.status, 'held');
+  assert.deepEqual(w.decision, { reason: 'brake light to be fixed first' }, 'the decision is not the reason alone (the server stamps the rest)');
+  for (const k of Object.keys(r.c)) if (k !== 'status' && k !== 'updatedAt') assert.deepEqual(w[k], r.c[k], 'the decision changed the check\'s ' + k);
+  assert(r.l.toasts.some((t) => t.text === 'Saved. RJ09PA6126 is held.'), 'nothing said: ' + JSON.stringify(r.l.toasts));
+  const go = await r9Decide({ v: 'go', src: src });
+  assert.strictEqual(go.l.puts[0] && go.l.puts[0].obj.status, 'approved', 'Go did not write approved');
+}
+test('R9.10a Hold, with its reason: the check written as read with only its status and decision changed, and said', () => r9DecideRule(null));
+test('R9.10b an empty reason is refused under its box and nothing is written; the runner\'s own save is refused too', async () => {
+  const e = await r9Decide({ reason: '   ' });
+  assert.strictEqual(e.l.puts.length, 0, 'a decision with no reason was written');
+  assert.strictEqual(e.er.textContent, 'Write a reason first', 'the refusal is not under the box');
+  assert.strictEqual(e.box.attrs['aria-invalid'], 'true', 'the box is not marked');
+  const own = await r9Decide({ user: { id: 'u-sup2', role: 'supervisor', name: 'Kailash' } });
+  assert.strictEqual(own.l.puts.length, 0, 'the person who ran the check decided it');
+});
+function r9RouteLoad(src) {
+  const old = check({ id: 'gc-old', userId: 'u-sup2', status: 'awaiting', sentAt: NOW - 2 * 86400000, startedAt: NOW - 2 * 86400000 - 3600000,
+                      date: '2026-11-03', items: R9_FAILED });
+  const l = load({ cache: cacheOf([old]), user: { id: 'u-own', role: 'owner', name: 'Owner' }, gateSrc: src });
+  l.win.Router.current = () => ({ id: 'gate', params: { busId: 'b1', checkId: 'gc-old' } });
+  mountGate(l);
+  const m = model({ cache: cacheOf([old]), role: 'owner', user: { id: 'u-own', role: 'owner', name: 'Owner' } });
+  return { l: l, m: m };
+}
+test('R9.10c Attention\'s row opens that check\'s panel, from an earlier night too, its night said; closed, it stays closed', () => {
+  const { l, m } = r9RouteLoad(null);
+  const html = l.Gate.render(m);
+  assert(/Check of 3 Nov/.test(html), 'an earlier night\'s check does not say its night: ' + html.slice(0, 300));
+  assert(/data-act="hold"/.test(html), 'no decision on the check the row named');
+  r9Press(l, { 'data-act': 'close' });
+  l.Gate.mount();                              // the same route drawn again
+  assert(!/data-act="hold"/.test(l.Gate.render(m)), 'the panel came back by itself after it was closed');
+});
+test('R9.10d a decision the server would not take is said on the check in its words; a decision says who made it', () => {
+  const c = check({ id: 'gc-9', userId: 'u-sup2', status: 'awaiting', sentAt: NOW, items: R9_FAILED });
+  const p = panel({ checks: [c], role: 'owner', user: { id: 'u-own', role: 'owner', name: 'Owner' } });
+  const l2 = load({ cache: cacheOf([c]), user: { id: 'u-own', role: 'owner', name: 'Owner' } });
+  l2.win.Sync.refused = () => [{ key: 'gatechecks|gc-9', reason: 'the office decides go or hold; it does not change the check' }];
+  const html = l2.Gate.render(model({ cache: cacheOf([c]), role: 'owner', user: { id: 'u-own', role: 'owner', name: 'Owner' } }), { busId: 'b1', running: ['b1'] });
+  assert(/Not saved: the office decides go or hold; it does not change the check/.test(html), 'the server\'s refusal is not on the check');
+  assert(!/Not saved:/.test(p.html), 'a refusal is said where there is none');
+  const held = check({ status: 'held', items: R9_FAILED, decision: { verdict: 'hold', reason: 'brake light', at: NOW, by: 'u-sup2' } });
+  assert(/Decided by Kailash\./.test(panel({ checks: [held] }).html), 'the panel does not name who decided');
+  assert(/Office says hold/.test(board({ checks: [held], running: ['b1'] }).html), 'the board does not say the office decided');
+});
+test('MUTANT must fail: the runner offered the decision (round 9, item 10)', () => {
+  const from = "p.mayDecide = !!(p.check && p.status === 'awaiting' && !p.mine && can(m, 'gateDecide'));";
+  assert(GATE_JS.indexOf(from) >= 0, 'the mutant target is gone');
+  const src = GATE_JS.replace(from, "p.mayDecide = !!(p.check && p.status === 'awaiting' && can(m, 'gateDecide'));");
+  const c = check({ userId: 'u-sup', status: 'awaiting', sentAt: NOW, items: R9_FAILED });
+  const l = load({ cache: cacheOf([c]), gateSrc: src });
+  const html = l.Gate.render(model({ cache: cacheOf([c]) }), { busId: 'b1', running: ['b1'] });
+  assert(DECIDE.test(html), 'the mutant offered nothing: this check cannot fail');
+});
+test('MUTANT must fail: the decision changes the check (round 9, item 10)', async () => {
+  const from = "return Object.assign({}, c, { status: v === 'go' ? 'approved' : 'held', decision: { reason: reason }, updatedAt: Date.now() });";
+  assert(GATE_JS.indexOf(from) >= 0, 'the mutant target is gone');
+  let e = null;
+  try { await r9DecideRule(GATE_JS.replace(from, "return Object.assign({}, c, { items: {}, status: v === 'go' ? 'approved' : 'held', decision: { reason: reason }, updatedAt: Date.now() });")); }
+  catch (x) { e = x; }
+  assert(e, 'a decision that changed the check went unnoticed');
+});
+test('MUTANT must fail: the route taken again at every draw, so a closed panel comes back (round 9, item 10)', () => {
+  const from = '    if (key === appliedRoute) return;\n';
+  assert(GATE_JS.indexOf(from) >= 0, 'the mutant target is gone');
+  const { l, m } = r9RouteLoad(GATE_JS.replace(from, ''));
+  r9Press(l, { 'data-act': 'close' });
+  l.Gate.mount();
+  assert(/data-act="hold"/.test(l.Gate.render(m)), 'the mutant kept it closed: this check cannot fail');
 });
 
 run();

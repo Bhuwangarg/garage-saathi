@@ -42,16 +42,22 @@ function fakeDB(seed) {
 
 function load(seed, file) {
   const db = fakeDB(seed || {});
+  // Round 8 (item 9): a root that keeps its attributes, so the print's mark can be read.
+  const attrs = {};
   const sb = {
     console, setTimeout, Date, JSON, Promise,
-    document: { addEventListener() {}, querySelector() { return null; } },
+    document: { addEventListener() {}, querySelector() { return null; },
+                documentElement: { setAttribute(k, v) { attrs[k] = String(v); }, removeAttribute(k) { delete attrs[k]; },
+                                   getAttribute(k) { return k in attrs ? attrs[k] : null; } } },
     DB: db, S: { user: null, cache: {} }, V2: {}
   };
   sb.window = sb;
   const ctx = vm.createContext(sb);
   /* The REAL caps.js, not a stub: `returnWrite` asks it whether the actor may
    * set an outside cost, and a stub would let the two role lists drift. */
-  ['caps.js', 'ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js', 'outside.js'].forEach((f) => {
+  /* Round 8 (item 9): cost.js too, because the paper names the garage from its settings record (Cost.garageOf), as
+   * index.html loads it before passes.js (changed on purpose: a module passes.js now asks). */
+  ['caps.js', 'ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js', 'outside.js', 'cost.js'].forEach((f) => {
     vm.runInContext(read('v2', f), ctx, { filename: f });
   });
   vm.runInContext(file || read('v2', 'ui', 'passes.js'), ctx, { filename: 'ui/passes.js' });
@@ -276,6 +282,93 @@ test('work.css: the print block draws the slip rules as real borders; every sele
   const bare = stripComments(css);
   assert(!/@page/.test(bare), 'an @page rule');
   assert(!/print-color-adjust/.test(bare), 'print-color-adjust');
+});
+
+/* ---- ROUND 8, item 9: the paper in the owner's layout, only the paper printed, any pass opened again ------- */
+const R8PASS = { id: 'gp-r8', no: 'OJ-261129-R8A1', status: 'out', vendorName: 'Test Vendor Rewinding', issuedAt: Date.UTC(2026, 10, 29, 6, 0),
+                 regNo: 'RJ14PB1234', engineNo: 'ENG-0001', chassisNo: 'CHS-0002', unitSerial: 'ALT-77120', unitName: 'Alternator',
+                 remark: 'rewind and test', busId: 'b-pass', issuedBy: 'u-store' };
+const PAPER = ['Outside job', 'Vendor name', 'Date', 'Registration no.', 'Engine no.', 'Chassis no.', 'Unit serial no.', 'Unit name', 'Remark', 'Auth. Sig'];
+function paperOf(html) {
+  const i = html.indexOf('data-gp-paper'), j = html.indexOf('class="gp-screen"');
+  return { paper: i >= 0 && j > i ? html.slice(i, j) : '', screen: j >= 0 ? html.slice(j) : '' };
+}
+function ruleP91(l) {
+  l.win.S.cache = { meta: [{ key: 'garage', biz: 'Test Garage Travels', name: 'Test Garage, Jaipur' }] };
+  const html = l.P.slipSheet({ pass: R8PASS, bus: { id: 'b-card', regNo: 'RJ09PA0001' }, mayReceive: true });
+  const { paper, screen } = paperOf(html);
+  assert(paper, 'no paper in the slip');
+  const words = paper.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  PAPER.forEach((w) => assert(words.indexOf(w) >= 0, 'the paper has no "' + w + '": ' + words));
+  assert(words.indexOf('Test Garage Travels') >= 0, 'the paper does not name the garage from its settings (biz): ' + words);
+  ['OJ-261129-R8A1', 'Test Vendor Rewinding', 'RJ14PB1234', 'ENG-0001', 'CHS-0002', 'ALT-77120', 'Alternator', 'rewind and test', '2026'].forEach((v) => assert(words.indexOf(v) >= 0, 'the paper does not hold ' + v));
+  assert(words.indexOf('RJ09PA0001') < 0, 'the paper names the card\'s bus, not the pass\'s own');
+  assert(!/data-act=/.test(paper) && !/badge/.test(paper), 'a button or a badge is on the paper');
+  assert(/data-act="ojPrint"/.test(screen) && /data-act="ojReceiveOpen"/.test(screen) && /At vendor/.test(screen), 'the screen part under the paper');
+  const blank = paperOf(l.P.slipSheet({ pass: Object.assign({}, R8PASS, { engineNo: '', remark: '' }), bus: {} })).paper;
+  assert(/Engine no\.<\/span><span class="gp-val"><\/span>/.test(blank), 'a value not recorded is not a blank line to write on');
+  l.win.S.cache = {};
+  assert(l.P.garageName() === '' || typeof l.P.garageName() === 'string', 'no garage record');
+}
+test('round 8: the gate pass is the owner\'s paper -- his ten lines, the garage\'s name, the pass\'s own bus -- and nothing else on it', () => ruleP91(load({})));
+test('round 8 MUTANT must fail: the paper loses its line to sign', () => {
+  const src = read('v2', 'ui', 'passes.js');
+  const from = "      + '<div class=\"gp-sig\"><div class=\"gp-sigline\"></div><div class=\"gp-sigcap\">' + esc(say('ojAuthSig')) + '</div></div>'";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in passes.js');
+  let red = false;
+  try { ruleP91(load({}, src.replace(from, ''))); } catch (e) { red = true; }
+  assert(red, 'the paper check stayed green with no "Auth. Sig"');
+});
+test('round 8 MUTANT must fail: the paper names the card\'s bus again', () => {
+  const src = read('v2', 'ui', 'passes.js');
+  const from = "      + line(say('ojReg'), p.regNo || (bus && bus.regNo) || '')";
+  assert(src.indexOf(from) >= 0, 'the mutation target is not in passes.js');
+  let red = false;
+  try { ruleP91(load({}, src.replace(from, "      + line(say('ojReg'), (bus && bus.regNo) || p.regNo || '')"))); } catch (e) { red = true; }
+  assert(red, 'the paper check stayed green with the card\'s bus on it');
+});
+
+test('round 8: Print marks the page for the paper and prints; the browser\'s own after-print takes the mark off', () => {
+  const l = load({});
+  let printed = 0;
+  l.win.print = () => { printed++; };
+  l.P.print();
+  assert.strictEqual(printed, 1, 'Print did not print');
+  assert.strictEqual(l.win.document.documentElement.getAttribute('data-print'), 'gp', 'the page is not marked for the paper');
+});
+
+function printRules() {
+  const rs = rules(read('v2', 'ui', 'work.css')).filter((r) => r.media && /print/.test(r.media) && /data-print="gp"/.test(r.sel));
+  const by = (part) => rs.filter((r) => r.sel.indexOf(part) >= 0).map((r) => r.body).join(' ');
+  return { rs, by };
+}
+test('round 8: with the mark, the print hides all but the paper, and lets no panel height cut it off', () => {
+  const { rs, by } = printRules();
+  assert(rs.length >= 4, 'the print rules for the paper are not there');
+  ['.ov-head', '.gp-screen', '.ov-toasts', '.ov-close'].forEach((c) => assert(/display:\s*none/.test(by(c)), c + ' is not hidden in the paper\'s print'));
+  assert(/max-height:\s*none/.test(by('.ov-panel')) && /overflow:\s*visible/.test(by('.ov-panel')) && /transform:\s*none/.test(by('.ov-panel')), 'the panel can still cut the paper off');
+  assert(/overflow:\s*visible/.test(by('.ov-body')), 'the sheet\'s body can still cut the paper off');
+  // Found by looking at the printed PDF (round 8): the bottom sheet's full-height flex put the pass in the lower half.
+  assert(/display:\s*block/.test(by('.ov-sheet')) && /height:\s*auto/.test(by('.ov-sheet')), 'the sheet is still a full-height box that sets the paper at the bottom of the page');
+  rs.forEach((r) => r.sel.split(',').forEach((s) => assert(/^\[data-v2\]\[data-print="gp"\]/.test(s.trim()), 'a paper print rule that applies to every print: ' + s.trim())));
+  const css = stripComments(read('v2', 'ui', 'work.css'));
+  const paper = rules(css).filter((r) => !r.media && r.sel === '[data-v2] .gp-paper')[0];
+  assert(paper && /var\(--paper\)/.test(paper.body) && /var\(--paper-ink\)/.test(paper.body), 'the paper is not black on white by its own tokens');
+  const tokens = stripComments(read('v2', 'ui', 'tokens.css'));
+  assert((tokens.match(/--paper:/g) || []).length === 1 && (tokens.match(/--paper-ink:/g) || []).length === 1, 'the paper\'s colours are redefined for a theme');
+});
+
+test('round 8: a pass opens again by its id for a login holding gatePass, and for nobody else', () => {
+  const l = load({});
+  const opened = [];
+  l.win.V2.openSheet = (title, body) => { opened.push({ title, body: String(body) }); return {}; };
+  l.win.S.cache = { gatepasses: [R8PASS], buses: [{ id: 'b-pass', regNo: 'RJ14PB1234' }], components: [] };
+  l.win.S.user = { id: 'u-m1', role: 'mechanic' };
+  assert.strictEqual(l.P.openPass('gp-r8'), false, 'a mechanic opened a pass');
+  l.win.S.user = { id: 'u-store', role: 'store' };
+  assert.strictEqual(l.P.openPass('gp-r8'), true, 'the store could not open a pass');
+  assert(opened.length === 1 && opened[0].title === 'OJ-261129-R8A1' && /data-standalone="1"/.test(opened[0].body) && /data-gp-paper/.test(opened[0].body) && /ojReceiveOpen/.test(opened[0].body), 'the opened sheet: ' + JSON.stringify(opened[0] && opened[0].title));
+  assert.strictEqual(l.P.openPass('gp-none'), false, 'a pass that is not on the device opened something');
 });
 
 /* ---- (7) the class contract ---------------------------------------------------------------------------- */

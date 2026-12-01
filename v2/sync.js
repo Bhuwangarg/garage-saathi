@@ -1462,6 +1462,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       return res.ok ? j : { error: j.error || ('failed (' + res.status + ')'), status: res.status };
     } catch (e) { return { error: 'No connection to the server' }; }
   }
+  /* Round 6b: the server's trace of every review, for the four logins that read crew performance (GET /crew/reviews,
+   * asked under /v2/data/ like every answer of this app's, never kept by a cache). Nothing here writes it anywhere:
+   * v2/crewrv.js holds it in the page's memory. { ok: true, body } | { offline: true } | { failed: status }. */
+  async function crewReviews() {
+    if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return { offline: true };
+    try {
+      const res = await fetch(ownAnswer('/crew/reviews'), { headers: authHeaders(), cache: 'no-store' });
+      if (!res.ok) return { failed: res.status };
+      return { ok: true, body: await res.json() };
+    } catch (e) { return { offline: true }; }
+  }
   // A driver/conductor's own redBus reviews, traced on the server (their phone is not sent the
   // reviews themselves). null when offline or signed out: the app keeps showing the last copy.
   async function myReviews() {
@@ -2918,7 +2929,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { return null; }
   }
 
-  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.

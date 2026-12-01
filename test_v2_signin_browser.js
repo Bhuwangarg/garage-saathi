@@ -36,6 +36,8 @@
 'use strict';
 process.env.TZ = process.env.TZ || 'UTC';
 const { spawn, execFileSync } = require('child_process');
+// Round 6b, the audit's list of 29 Nov, point 6: what this check starts does not outlive it (v2_proc_guard.js).
+const GUARD = require('./v2_proc_guard.js');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -51,6 +53,7 @@ const ONLY = process.env.V2E2E_ONLY || '';
 const COMMIT = ('e2e' + Math.random().toString(16).slice(2) + '00000000').slice(0, 40);
 const SHORT = COMMIT.slice(0, 7);
 const TTL_SEC = 12 * 3600;                 // the server's default session; nothing here changes it
+const twoParts = (t) => String(t).split('.').slice(0, 2).join('.');   // a session's person and end: never its signature
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function fail(msg) { throw new Error(msg); }
@@ -62,7 +65,7 @@ function unmeasurable(why) { const e = new Error(why); e.unmeasurable = true; re
  * ===================================================================================================== */
 const LAUNCHER = `
 import json, os, secrets, sys, time
-root, port = sys.argv[1], int(sys.argv[2])
+${GUARD.PY_PARENT_WATCH}root, port = sys.argv[1], int(sys.argv[2])
 sys.path.insert(0, root)
 os.chdir(root)
 import sync_server as S
@@ -227,9 +230,10 @@ async function launchChrome() {
   if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
   if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-v2e2e-chrome-'));
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+  const proc = spawn(exe, ['--headless=new', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4', '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
     '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--window-size=1366,768', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  GUARD.watchAfterMe(proc.pid, '--user-data-dir=' + dir);   // its Chrome has no debugging pipe
   const url = await new Promise((resolve, reject) => {
     let buf = '';
     const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
@@ -406,13 +410,32 @@ check('A4 thirteen seconds on People touching nothing rebuilds nothing', async (
   await nav(d, 'people', '/^People/');
   await d.waitFor('Sync.info().complete === true', 10000, 'a complete copy');
   await sleep(1500);
-  await d.eval('(function(){ window.__rb = 0; var see = function(r){ r.forEach(function(x){ if (x.removedNodes.length) window.__rb++; }); };'
+  /* The audit's point 15 (30 Nov 2026): this failed once in six whole runs and was not seen in 36 with a probe, so a
+   * rebuild it counts says what had changed by then, from the page itself: each of S.cache's stores that is another
+   * array than at the start (its name, length before and after), any store new since, Sync.info()'s status, failKind,
+   * lastRev, complete and behind, and the route -- with the same read of the start beside it. Nothing it counts or
+   * asks is changed: the next sighting explains itself. */
+  await d.eval('(function(){ window.__rb = 0; window.__rbWhy = [];'
+    + ' var snap = {}; Object.keys(S.cache || {}).forEach(function(k){ snap[k] = S.cache[k]; });'
+    + ' var len = function(a){ return Array.isArray(a) ? a.length : a === undefined ? "none" : typeof a; };'
+    + ' var now = function(){ var i = {}, r = null; try { i = Sync.info(); } catch (e) { i = { status: "Sync.info() threw: " + e.message }; }'
+    + '   try { r = Router.current(); } catch (e) { r = "Router.current() threw: " + e.message; }'
+    + '   return { status: i.status, failKind: i.failKind, lastRev: i.lastRev, complete: i.complete, behind: i.behind, route: r }; };'
+    + ' window.__rbStart = now();'
+    + ' var see = function(r){ r.forEach(function(x){ if (!x.removedNodes.length) return; window.__rb++; if (window.__rbWhy.length >= 6) return;'
+    + '   var c = S.cache || {}, w = now();'
+    + '   w.atMs = Math.round(performance.now()); w.on = x.target.id; w.removed = x.removedNodes.length; w.added = x.addedNodes.length;'
+    + '   w.storesChanged = Object.keys(snap).filter(function(k){ return c[k] !== snap[k]; }).map(function(k){ return k + " " + len(snap[k]) + ">" + len(c[k]); });'
+    + '   w.newStores = Object.keys(c).filter(function(k){ return !(k in snap); }).map(function(k){ return k + " " + len(c[k]); });'
+    + '   window.__rbWhy.push(w); }); };'
     + ' new MutationObserver(see).observe(document.getElementById("screen"), { childList: true });'
     + ' new MutationObserver(see).observe(document.getElementById("app"), { childList: true });'
     + ' window.__first = document.getElementById("screen").firstElementChild; return true; })()');
   await sleep(13000);
   const rb = await d.eval('window.__rb');
-  assert(rb === 0, 'the screen was thrown away and rebuilt ' + rb + ' time(s) in 13 s with nothing touched');
+  const why = rb === 0 ? '' : '; what had changed when it was rebuilt (the first six times), with the start beside it: '
+    + await d.eval('JSON.stringify({ start: window.__rbStart, rebuilt: window.__rbWhy })').catch((e) => 'not readable from the page (' + e.message + ')');
+  assert(rb === 0, 'the screen was thrown away and rebuilt ' + rb + ' time(s) in 13 s with nothing touched' + why);
   assert(await d.eval('!!document.getElementById("screen") && document.getElementById("screen").firstElementChild === window.__first'), 'the screen is not the one that was drawn 13 s ago');
 }, { group: 'quiet' });
 
@@ -566,20 +589,42 @@ check('A2 a sign-in on the PIN kept on this phone while the server is down says 
   /* Sign out WHILE a sync is on the wire, and have it come back 401: the race found by hand on 23 Nov 2026. That
    * answer refused nobody -- nobody is signed in by then -- and must not be taken for a refused session, which is
    * what turned the sign-in below back into the silent one. */
-  let held = null;
-  d.onPaused = (p) => { if (!held) held = p.requestId; else d.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}); };
+  let held = null, carried = '';
+  d.onPaused = (p) => {
+    if (held) { d.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}); return; }
+    held = p.requestId;
+    const h = (p.request && p.request.headers) || {};
+    carried = String(h.Authorization || h.authorization || '').replace(/^Bearer /, '');   // the session it carries
+  };
   await d.send('Fetch.enable', { patterns: [{ urlPattern: '*/pull?*', requestStage: 'Request' }] });
   const caught = Date.now() + 8000;
   while (!held && Date.now() < caught) await sleep(100);
   assert(held, 'no sync request was caught to hold across the sign-out, so this check would prove nothing');
+  assert(carried.split('.').length === 3, 'the held request carries no session, so this check would prove nothing');
   await d.eval('Boot.signOut(); true');
   /* Since round 2 a sign-out the person chose also takes their kept PIN off the phone, as the old app's does, so his
    * next sign-in needs the server. He signs in again, and only THEN does the held request come back 401: it was sent
    * on the session before and refuses nobody's session now (v2/sync.js sessionDead). A new sign-in clears a refusal
    * on its own, so a 401 landing before it would prove nothing. */
   assert(!(await d.eval(KEEPS('u-store'))), 'the storekeeper\'s PIN is still kept on the phone after a sign-out he chose');
+  /* The audit's point 14 (30 Nov 2026). A session is the person, the second it ends and a signature of the two
+   * (sync_server.py _make_token: exp = int(time.time() + SESSION_TTL)), so his two sign-ins in one second are given
+   * the same string: the held request then carries THIS session, the app is right to take its 401 for this one
+   * (sessionDead compares the two strings), and the check failed now and then for that alone. So his second sign-in
+   * lands in a later second than his first: the first one's end, less the session's length, is the second it was
+   * issued in, and the clock passes it first. Then the two sessions must differ before the 401 is given. */
+  const issued = Number(carried.split('.')[1]) - TTL_SEC;
+  assert(Math.abs(Date.now() / 1000 - issued) < 300, 'the session the held request carries (' + twoParts(carried) + ') does not end '
+    + TTL_SEC + ' s after a second of the last five minutes, so this check cannot tell the second it was issued in');
+  const waited = Math.max(0, (issued + 1) * 1000 - Date.now());
+  while (Date.now() < (issued + 1) * 1000) await sleep((issued + 1) * 1000 - Date.now());
   await signIn(d, 'store', 'u-store');
   await signedInAs(d, 'u-store');
+  const again = await d.eval('localStorage.v2Token || ""');
+  assert(again && again !== carried, 'his new session is ' + (again ? 'the same string as the one the held request carries (' + twoParts(again) + ')' : 'not on the phone')
+    + ', so this check would prove nothing');
+  console.log('        the held request carries ' + twoParts(carried) + ', his new session is ' + twoParts(again)
+    + (waited ? ' (his second sign-in waited ' + waited + ' ms for the second to pass)' : ' (no wait: the second had passed)'));
   await d.send('Fetch.fulfillRequest', { requestId: held, responseCode: 401,
     responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
     body: Buffer.from('{"error":"unauthorized"}').toString('base64') });
@@ -704,9 +749,25 @@ check('C1 held: a sign-out chosen in this app takes only that person\'s kept PIN
     + ' || { id: ' + JSON.stringify(uid) + ', name: ' + JSON.stringify(uid) + ', role: ' + JSON.stringify(role) + ' };'
     + ' await attemptLogin(u, ' + JSON.stringify(PINS[uid]) + ', function(){});'
     + ' return (typeof S !== "undefined" && S.user) ? S.user.id : null; })()';
-  const store = await d.eval(TRY('u-store', 'store'));
+  /* Asked on a settled page, and asked again on the page that comes back if the old app's own reload cut the question
+   * (round 6b, the audit's list of 29 Nov, point 3): its index.html reloads itself on `controllerchange` when its
+   * worker takes "/" from this app's, which can land after `bootDone`. Static files are still served here (only the
+   * server's answers are refused), so the old app's worker can take over at any moment of this check. A sign-in the
+   * reload cut may come back signed in: on a second asking, "already" that person is that person let in. */
+  const ask = async (uid, role) => {
+    let last = null;
+    for (let i = 0; i < 3; i++) {
+      await d.waitFor('document.readyState === "complete" && typeof bootDone !== "undefined" && bootDone === true && typeof attemptLogin === "function"',
+        60000, 'the old app settled, to ask its sign-in for ' + uid);
+      let got;
+      try { got = await d.eval(TRY(uid, role)); } catch (e) { last = e; await sleep(1500); continue; }
+      return i > 0 && got === 'already ' + uid ? uid : got;
+    }
+    return fail('the old app\'s sign-in for ' + uid + ' was cut by its own reload three times: ' + (last && last.message));
+  };
+  const store = await ask('u-store', 'store');
   assert(store === null, 'with no server the old app let the storekeeper in after he signed out in this app: ' + store);
-  const mech = await d.eval(TRY('u-m1', 'mechanic'));
+  const mech = await ask('u-m1', 'mechanic');
   assert(mech === 'u-m1', 'with no server the old app no longer lets the mechanic in: ' + mech);
 });
 
@@ -1208,17 +1269,28 @@ check('C1 held: the old app and this one, used in turn on one PC, lose no unsent
   const V1_UP = 'typeof bootDone !== "undefined" && bootDone === true && typeof attemptLogin === "function"'
     + ' && !!navigator.serviceWorker.controller && /\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL)'
     + ' && !/\\/v2\\//.test(navigator.serviceWorker.controller.scriptURL)';
+  /* ...and asked again on the same page when, 15 s after it was asked, the owner is still not in: at most three times
+   * on one page (round 6b, the audit's list of 29 Nov, point 3: look, and press again). It was asked once a page and
+   * then waited, and in round 7's first full suite run it waited out its 45 s at step 6 with the old app up and holding
+   * a session ("tried": true). The old app's sign-in waits up to 60 s on the server for the owner, who keeps no PIN on
+   * the device, and nothing stops a second one. Each try is kept on the page (when it was asked, how long its answer
+   * took, null while it is on its way, and what came of it), so a failure says whether a sign-in was still out. */
   const v1SignedIn = async (step) => {
     const end = Date.now() + 45000;
     let st = null;
     for (;;) {
       // The old app's `S` and `Sync` are script globals, not properties of window.
       st = await d.eval('JSON.stringify({ up: ' + V1_UP + ', me: !!(typeof S !== "undefined" && S.user && S.user.id === "u-owner"),'
-        + ' authed: !!(typeof Sync !== "undefined" && Sync.info().authed), tried: !!window.__tried })').then(JSON.parse).catch(() => null);
+        + ' authed: !!(typeof Sync !== "undefined" && Sync.info().authed),'
+        + ' tries: (window.__tries || []).map(function (x) { return [Date.now() - x[0], x[1] == null ? null : x[1] - x[0], x[2]]; }) })').then(JSON.parse).catch(() => null);
       if (st && st.up && st.me && st.authed) return;
-      if (st && st.up && !st.me && !st.tried) {
-        await d.eval('(function(){ window.__tried = true; var u = (S.cache.users || []).find(function(x){ return x.id === "u-owner"; })'
-          + ' || { id: "u-owner", name: "Owner", role: "owner" }; attemptLogin(u, ' + JSON.stringify(PINS['u-owner']) + ', function(){}); return true; })()').catch(() => {});
+      const tries = (st && st.tries) || [];
+      if (st && st.up && !st.me && (!tries.length || (tries.length < 3 && tries[tries.length - 1][0] > 15000))) {
+        await d.eval('(function(){ var t = [Date.now(), null, "on its way"]; (window.__tries = window.__tries || []).push(t);'
+          + ' var u = (S.cache.users || []).find(function(x){ return x.id === "u-owner"; }) || { id: "u-owner", name: "Owner", role: "owner" };'
+          + ' Promise.resolve(attemptLogin(u, ' + JSON.stringify(PINS['u-owner']) + ', function(){})).then(function () { t[1] = Date.now();'
+          + ' t[2] = (typeof S !== "undefined" && S.user && S.user.id === "u-owner") ? "in" : "answered, not in"; },'
+          + ' function (e) { t[1] = Date.now(); t[2] = "threw: " + String(e && e.message || e).slice(0, 80); }); return true; })()').catch(() => {});
       }
       if (Date.now() > end) {
         fail('waited 45000 ms for the owner signed in on the old app (step ' + step + '): ' + JSON.stringify(st)

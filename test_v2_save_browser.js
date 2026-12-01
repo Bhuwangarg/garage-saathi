@@ -285,6 +285,10 @@ check('a check-in: the page says checked in at once -- never "No attendance yet"
   await t.send('Emulation.setGeolocationOverride', { latitude: 26.9124, longitude: 75.7873, accuracy: 20 });
   await go(t, 'me');
   await t.pressFor('[data-act="meCheck"]', '!!document.querySelector(\'dialog.ov-sheet[open] [data-act="meCheckSave"]\')', 'Check in');
+  /* CHANGED ON PURPOSE, round 9 item 6: Check in is held until the face photo is on the sheet (the front camera), so
+   * the photo is taken first, through the page's own file chooser, as a person does. */
+  await t.photo('document.querySelector(\'dialog.ov-sheet[open] input[name="meSelfie"]\').closest("label")', K.pic(), 'the face photo');
+  await t.waitFor('!document.querySelector(\'dialog.ov-sheet[open] [data-act="meCheckSave"]\').hasAttribute("aria-disabled")', 8000, 'Check in pressable once the photo is on the sheet');
   const n0 = (await t.notes()).length;
   await t.press('dialog.ov-sheet[open] [data-act="meCheckSave"]', 'Check in, in the sheet');
   await shownWhenSaid(t, '/Checked in/i', n0, '!(' + pageHas('No attendance yet') + ') && !/^Check in$/.test(((document.querySelector(\'[data-act="meCheck"]\') || {}).innerText || "").trim())', 'the check-in');
@@ -309,9 +313,15 @@ check('a crew member added: their page shows them at once, never "That person is
   // is saved, since it is no longer true).
   const nw = (await t.notes()).length;
   await t.press('dialog.ov-sheet[open] [data-act="peJoinSave"]', 'Save, with nothing typed');
-  await noteSaid(t, /A name and a phone number are needed\./, nw, 'what the sheet needs');
+  /* CHANGED ON PURPOSE, round 9 item 3: the sheet says each thing it needs under its own box, all at once, as the
+   * old app's joining form does (a name, a 10-digit phone, and a licence for a driver), not in one note. */
+  const ERR = (id) => '((document.querySelector(\'dialog.ov-sheet[open] [data-err="' + id + '"]\') || {}).textContent || "")';
+  await t.waitFor(ERR('pe-name') + ' === "Enter his name" && ' + ERR('pe-phone') + ' === "Enter a 10-digit phone number" && '
+    + ERR('pe-j-lic') + ' === "A driver needs a licence number"', 4000, 'what the sheet needs, under each box');
+  assert((await t.notes()).length === nw, 'Save with nothing typed also put up a note');
   await t.fill('document.querySelector("dialog.ov-sheet[open] #pe-name")', 'Gopal Singh', 'the name');
   await t.fill('document.querySelector("dialog.ov-sheet[open] #pe-phone")', '9829455555', 'the phone');
+  await t.fill('document.querySelector("dialog.ov-sheet[open] #pe-j-lic")', 'RJ14 20110012345', 'the licence');
   const NEEDS_UP = '!Array.prototype.some.call(document.querySelectorAll("dialog.ov-toast[data-mounted]"), function(e){ return /A name and a phone number are needed/.test(e.textContent); })';
   const n0 = (await t.notes()).length;
   await t.press('dialog.ov-sheet[open] [data-act="peJoinSave"]', 'Save');

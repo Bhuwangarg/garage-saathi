@@ -48,6 +48,11 @@
   box-shadow: none; color: var(--accent); font-size: 0;
 }
 [data-v2] .greet-av svg { width: 20px; height: 20px; }
+/* A crew member's face (round 6b; ui/photos.js faceHtml): round, cropped to fill, the size the markup gives it. In
+ * the greeting it fills the 40px circle; in a row it stands where the 20px mark would. */
+[data-v2] img.face { display: block; border-radius: 50%; object-fit: cover; background: var(--surface-raised); flex: none; }
+[data-v2] .greet-av img.face { width: 40px; height: 40px; }
+[data-v2] .v2row > .lead img.face { width: 24px; height: 24px; }
 [data-v2] .greet-hi { font-size: var(--t3); font-weight: 650; letter-spacing: -0.2px; color: var(--ink); }
 [data-v2] .greet .muted, [data-v2] .greet .small { color: var(--ink-dim); font-size: var(--t5); }
 
@@ -132,6 +137,13 @@
 [data-v2] .drow-l { flex: 1; min-width: 0; font-size: var(--t5); color: var(--ink-dim); }
 [data-v2] .drow-v { font-size: var(--t5); font-weight: 650; text-align: end; color: var(--ink); font-variant-numeric: tabular-nums; }
 [data-v2] .drow-v .u { font-size: var(--t6); font-weight: 500; color: var(--ink-dim); margin-inline-start: 3px; }
+/* Round 7: a label and its value that do not both fit take two lines -- the value under the label, still at the right
+ * -- rather than the label shrinking to nothing and its last word running under the value (the round's sweep,
+ * "overlap": "Photograph" over "Not on the record" on a person's documents card at 1024). The label keeps the width of
+ * its longest word, which is what makes the line wrap instead. */
+[data-v2] .drow { flex-wrap: wrap; }
+[data-v2] .drow-l { min-width: min-content; }
+[data-v2] .drow-v { margin-inline-start: auto; }
 
 /* An icon handed to a builder that expects a glyph still has to sit on the text
  * baseline it was written for. */

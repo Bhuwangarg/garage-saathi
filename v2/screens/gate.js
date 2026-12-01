@@ -154,9 +154,26 @@
     gateReleased: { en: 'Released {0}', hi: '' },
     gateReleasedSub: { en: 'All ten passed', hi: '' },
     gateApproved: { en: 'Allowed out {0}', hi: '' },
-    gateApprovedSub: { en: 'The owner said go', hi: '' },
+    /* Round 9, item 10: the old app's words for who decided, "Office says" (a supervisor decides as well as the
+     * owner; this said "The owner said ..." whoever decided). Pending, as the row's other words are, so the row is
+     * never half one language; the old app's Hindi (gcApproved, gcHeld) is on the round's list. */
+    gateApprovedSub: { en: 'Office says go', hi: '' },
     gateHeld: { en: 'Held {0}', hi: '' },
-    gateHeldSub: { en: 'The owner said hold', hi: '' },
+    gateHeldSub: { en: 'Office says hold', hi: '' },
+    /* Round 9, item 10 (round9-change-and-refuse-ui.md section 10): go or hold, decided on this panel by the owner or
+     * a supervisor who did not run the check. The old app's words with its Hindi (gateDecide, i18n-hi.js); new
+     * sentences have drafts, listed in the round's note. */
+    gcGo: { en: 'Go', hi: 'चलो' },                                                        // FROM i18n-hi.js (gcGo)
+    gcHold: { en: 'Hold', hi: 'रुको' },                                                   // FROM i18n-hi.js (gcHold)
+    gcReason: { en: 'Reason (required)', hi: 'वजह (ज़रूरी)' },                            // FROM i18n-hi.js (gcReason)
+    gcReasonGoPh: { en: 'e.g. AC will be fixed at the Mathura stop', hi: 'जैसे मथुरा स्टॉप पर AC ठीक होगा' },  // FROM i18n-hi.js
+    gcReasonHoldPh: { en: 'e.g. Fix the AC before leaving', hi: 'जैसे निकलने से पहले AC ठीक करें' },        // FROM i18n-hi.js
+    gcReasonNeeded: { en: 'Write a reason first', hi: 'पहले वजह लिखें' },                 // FROM i18n-hi.js (gcReasonNeeded)
+    gateDecidedHold: { en: 'Saved. {0} is held.', hi: 'सेव हो गया। {0} रोकी गई।' },        // NEW (draft)
+    gateDecidedGo: { en: 'Saved. {0} may go.', hi: 'सेव हो गया। {0} जा सकती है।' },         // NEW (draft)
+    gateDecidedBy: { en: 'Decided by {0}.', hi: '' },                                       // NEW, pending with its row (draft on the list)
+    gateDecideRefused: { en: 'Not saved: {0}', hi: 'सेव नहीं हुआ: {0}' },                    // NEW (draft)
+    gateCheckOf: { en: 'Check of {0}', hi: '{0} की जाँच' },                                 // NEW (draft)
 
     /* step 1 — the driver, named once, before anything is written */
     gateWhoTakes: { en: 'Who is taking it out', hi: '' },
@@ -473,6 +490,7 @@
    * which is the whole of section 4.5's "an interrupted check leaves a real
    * open check, not a draft". */
   const ui = {
+    checkId: null,        // round 9, item 10: the check Attention's row named (its night may not be tonight's)
     busId: null,          // the panel's bus, or null for the board
     driverId: null,       // step 1's pick, before the record exists
     selfie: '',           // the hosted URL of the driver photo, never bytes
@@ -550,7 +568,9 @@
     let i, found = null;
     for (i = 0; i < list.length; i++) if (String(list[i].id) === String(s.busId)) found = list[i];
     const bus = found || byId(rows(m, 'buses'), s.busId) || { id: s.busId, regNo: '' };
-    const c = found ? found.check : currentCheck(rows(m, STORE), s.busId, clock());
+    const named = s.checkId ? byId(rows(m, STORE), s.checkId) : null;
+    const c = named && String(named.busId) === String(s.busId) ? named
+      : (found ? found.check : currentCheck(rows(m, STORE), s.busId, clock()));
     const crew = crewOfBus(m, s.busId);
 
     /* Pre-filled from the bus's Driver 1 seat, and overridable only to somebody
@@ -578,6 +598,13 @@
      * read-only panel still shows the whole check, because a state you may read
      * is information even where the action is not yours. */
     p.fillable = !!(p.check && p.mine && (p.status === 'open' || p.status === 'held') && can(m, 'gateCheck'));
+    /* Round 9, item 10: who decides go or hold here -- a login holding `gateDecide`, on a check that waits, and never
+     * the person who ran it (the server's rule, _guard_gatecheck). */
+    p.mayDecide = !!(p.check && p.status === 'awaiting' && !p.mine && can(m, 'gateDecide'));
+    // A check from an earlier night (reached from Attention: the board lists tonight's): its night is said.
+    p.night = p.check && p.check !== currentCheck(rows(m, STORE), s.busId, clock()) ? dayName(p.check.startedAt) : '';
+    p.refused = refusedOf(p.check);
+    p.decidedBy = p.check && p.check.decision && p.check.decision.by ? nameOfUser(m, p.check.decision.by) : '';
     p.startable = !p.check && can(m, 'gateCheck');
     /* Where a half-finished check reopens. A check started at 20:00 and read at
      * 02:00 is still open and still counts (v2-ux.md §3.3 step 3), and the
@@ -649,9 +676,9 @@
     const open = r.press ? ' type="button" data-act="open" data-bus="' + esc(r.id) + '"' : '';
     return '<' + tag + ' class="v2row"' + open + '>'
       + '<span class="lead" data-gate="' + st.tone + '">' + draw(st.mark) + '</span>'
-      + '<span class="txt"><span class="t">' + esc(r.regNo || r.id) + ' · ' + esc(st.t) + '</span>'
-      + '<span class="sub">' + esc(st.sub) + '</span></span>'
-      + '<span class="act"></span>'
+      + '<div class="txt"><div class="t">' + esc(r.regNo || r.id) + ' · ' + esc(st.t) + '</div>'
+      + '<div class="sub">' + esc(st.sub) + '</div></div>'
+      + '<div class="act"></div>'
       + '</' + tag + '>';
   }
 
@@ -711,7 +738,8 @@
     return '<div class="gate-head">'
       + '<button type="button" class="btn btn-quiet gate-back" data-act="close" aria-label="'
       + esc(say('gateBack')) + '">' + draw('back') + '</button>'
-      + '<span class="gate-head-t">' + esc(p.regNo || p.busId) + '</span>'
+      + '<span class="gate-head-t">' + esc(p.regNo || p.busId)
+      + (p.night ? ' · ' + esc(fill('gateCheckOf', p.night)) : '') + '</span>'
       + '<span class="gate-head-x">' + (extra || '') + '</span></div>';
   }
 
@@ -737,11 +765,11 @@
     const slot = d && d.driverSlot ? ' · ' + fill('gateDriverN', d.driverSlot) : '';
     const who = '<div class="v2row">'
       + '<span class="lead">' + draw('person') + '</span>'
-      + '<span class="txt"><span class="t">' + esc((d && d.name) || '') + esc(slot) + '</span>'
-      + '<span class="sub">' + esc(say('gateWhoTakes')) + '</span></span>'
-      + '<span class="act">' + (p.crew.length > 1
+      + '<div class="txt"><div class="t">' + esc((d && d.name) || '') + esc(slot) + '</div>'
+      + '<div class="sub">' + esc(say('gateWhoTakes')) + '</div></div>'
+      + '<div class="act">' + (p.crew.length > 1
         ? '<button type="button" class="btn btn-quiet" data-act="pickDriver">' + esc(say('gateSomebodyElse')) + '</button>'
-        : '') + '</span></div>';
+        : '') + '</div></div>';
 
     /* The photo, through the one component that owns an upload URL. A tile is a
      * button whose words come before its picture, the <img> carries
@@ -821,8 +849,8 @@
 
     return '<div class="card gate-item"' + (p.firstOpen === spec.k ? ' data-first="' + esc(spec.k) + '"' : '') + '>'
       + '<div class="gate-item-h"><span class="lead" data-gate="' + mark.tone + '">' + draw(mark.m) + '</span>'
-      + '<span class="txt"><span class="t">' + esc(say(spec.name)) + '</span>'
-      + '<span class="sub">' + esc(say(spec.what)) + '</span></span></div>'
+      + '<div class="txt"><div class="t">' + esc(say(spec.name)) + '</div>'
+      + '<div class="sub">' + esc(say(spec.what)) + '</div></div></div>'
       + (before ? '<p class="gate-why">' + esc(say('gateFailedBefore')) + '</p>' : '')
       + photos + answers + '</div>';
   }
@@ -847,38 +875,126 @@
       + esc(busy ? say('gateSendingDecision') : say('gateSendDecision')) + '</button></div>';
   }
 
-  /* What the person who RAN the check sees where a decide control would be.
+  /* The outcome of a check, and on a waiting one the decision.
    *
-   * There is no approve and no hold button on this screen for anybody — the
-   * decision is an Attention row for `gateDecide`, where the decider already
-   * looks — and for the runner the server would refuse it twice over: "you ran
-   * this check — somebody else decides go or hold". So the runner gets the
-   * sentence instead, because a control that is absent with no explanation reads
-   * as a screen that is broken. */
+   * Round 9, item 10: DECISIONS.md section 15 keeps the hold decision on the Gate round, so Go and Hold are here,
+   * for a login holding `gateDecide`, on a waiting check it did not run (Attention's row opens this panel on that
+   * check). The person who RAN the check is not offered it -- the server would refuse it: "you ran this check —
+   * somebody else decides go or hold" -- and gets the sentence instead, because a control that is absent with no
+   * explanation reads as a screen that is broken. */
   function outcomeRow(p) {
     const s = p.status;
     if (s === 'awaiting') {
       return '<div class="v2row v2row-why"><span class="lead" data-gate="warn">' + draw('gate') + '</span>'
-        + '<span class="txt"><span class="t">' + esc(say('gateWaiting')) + '</span>'
-        + '<span class="sub">' + esc(fill('gateWaitingPanel', hhmm(p.check.sentAt || p.check.updatedAt)))
-        + (p.mine ? ' ' + esc(say('gateYouRanIt')) : '') + '</span></span>'
-        + '<span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(say('gateWaiting')) + '</div>'
+        + '<div class="sub">' + esc(fill('gateWaitingPanel', hhmm(p.check.sentAt || p.check.updatedAt)))
+        + (p.mine ? ' ' + esc(say('gateYouRanIt')) : '') + '</div></div>'
+        + '<div class="act"></div></div>'
+        + refusedLine(p)
+        // Round 9, item 10: the decision, for the owner or a supervisor who did not run the check.
+        + (p.mayDecide
+          ? '<div class="gt-decide"><button type="button" class="btn btn-primary" data-act="go">' + esc(say('gcGo')) + '</button>'
+            + '<button type="button" class="btn btn-danger" data-act="hold">' + esc(say('gcHold')) + '</button></div>'
+          : '');
     }
     if (s === 'held' || s === 'approved') {
       const word = s === 'held' ? 'gateHeldReason' : 'gateApprovedReason';
       return '<div class="v2row v2row-why"><span class="lead" data-gate="' + (s === 'held' ? 'bad' : 'ok') + '">'
         + draw(s === 'held' ? 'bad' : 'ok') + '</span>'
-        + '<span class="txt"><span class="t">' + esc(say(s === 'held' ? 'gateHeld' : 'gateApproved').replace('{0}', hhmm(decAt(p.check)))) + '</span>'
-        + '<span class="sub">' + esc(fill(word, hhmm(decAt(p.check)), decReason(p.check))) + '</span></span>'
-        + '<span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(say(s === 'held' ? 'gateHeld' : 'gateApproved').replace('{0}', hhmm(decAt(p.check)))) + '</div>'
+        + '<div class="sub">' + esc(fill(word, hhmm(decAt(p.check)), decReason(p.check)))
+        + (p.decidedBy ? ' ' + esc(fill('gateDecidedBy', p.decidedBy)) : '') + '</div></div>'
+        + '<div class="act"></div></div>';
     }
     if (s === 'released') {
       return '<div class="v2row"><span class="lead" data-gate="ok">' + draw('ok') + '</span>'
-        + '<span class="txt"><span class="t">' + esc(fill('gateReleased', hhmm(p.check.releasedAt || p.check.updatedAt))) + '</span>'
-        + '<span class="sub">' + esc(say('gateReleasedSub') + dot(p.check.driverName)) + '</span></span>'
-        + '<span class="act"></span></div>';
+        + '<div class="txt"><div class="t">' + esc(fill('gateReleased', hhmm(p.check.releasedAt || p.check.updatedAt))) + '</div>'
+        + '<div class="sub">' + esc(say('gateReleasedSub') + dot(p.check.driverName)) + '</div></div>'
+        + '<div class="act"></div></div>';
     }
     return '';
+  }
+
+  /* The server would not take the decision (v2/sync.js refused()): said on the check, with the server's own reason,
+   * as the job card says its own (block 2b). The decision is written on this phone first and sent after, as every
+   * write is, so the server's answer arrives with the next send. */
+  function refusedOf(c) {
+    const S2 = root.Sync;
+    if (!c || !S2 || typeof S2.refused !== 'function') return '';
+    const list = S2.refused() || [], key = STORE + '|' + c.id;
+    for (let i = 0; i < list.length; i++) if (list[i] && list[i].key === key) return String(list[i].reason || '');
+    return '';
+  }
+  function refusedLine(p) {
+    return p.refused ? '<p class="gt-refused" data-refused>' + draw('warn', 14) + ' ' + esc(fill('gateDecideRefused', p.refused)) + '</p>' : '';
+  }
+  function dayName(ms) {
+    if (typeof ms !== 'number') return '';
+    const el = doc() && doc().documentElement;
+    const hi = !!(el && el.getAttribute && el.getAttribute('lang') === 'hi');
+    try { return new Date(ms).toLocaleDateString(hi ? 'hi-IN' : 'en-IN', { day: 'numeric', month: 'short' }); }
+    catch (e) { return ''; }
+  }
+  // The check this panel is on: the one a route named, else tonight's for the bus.
+  function checkFor() {
+    const named = ui.checkId ? byId(rows(null, STORE), ui.checkId) : null;
+    return named && String(named.busId) === String(ui.busId) ? named : currentFor(ui.busId);
+  }
+
+  /* GO OR HOLD (the old app's gateDecide): one sheet, a reason that is required, its placeholder by the choice, and
+   * the button saying the choice again. */
+  function decideSheet(v) {
+    const c = checkFor();
+    const go = v === 'go';
+    if (!c) return;
+    const ov = V();
+    if (!ov || typeof ov.openSheet !== 'function') return;
+    ov.openSheet(say(go ? 'gcGo' : 'gcHold') + ' — ' + (c.regNo || c.busId || ''),
+      '<div class="gt-sheet" data-sheet="gatedecide" data-check="' + esc(c.id) + '">'
+      + '<label class="field"><span class="num-l">' + esc(say('gcReason')) + '</span>'
+      + '<textarea class="field" rows="3" data-gc-reason aria-invalid="false" placeholder="'
+      + esc(say(go ? 'gcReasonGoPh' : 'gcReasonHoldPh')) + '"></textarea></label>'
+      + '<span class="gt-err" data-err="gcReason" role="alert" hidden></span>'
+      + '<button type="button" class="btn ' + (go ? 'btn-primary' : 'btn-danger') + ' gt-wide" data-act="decideSave" data-v="' + (go ? 'go' : 'hold') + '">'
+      + esc(say(go ? 'gcGo' : 'gcHold')) + '</button></div>');
+  }
+  function decisionOf(c, v, reason) {
+    // Every other field as read: the server refuses a decision that changes the check, and stamps who, the role,
+    // when and the verdict itself.
+    return Object.assign({}, c, { status: v === 'go' ? 'approved' : 'held', decision: { reason: reason }, updatedAt: Date.now() });
+  }
+  async function saveDecide(el) {
+    const d = doc();
+    const form = d && d.querySelector ? d.querySelector('[data-sheet="gatedecide"]') : null;
+    const box = form && form.querySelector ? form.querySelector('[data-gc-reason]') : null;
+    const er = form && form.querySelector ? form.querySelector('[data-err="gcReason"]') : null;
+    const reason = String(box && box.value != null ? box.value : '').replace(/^\s+|\s+$/g, '');
+    if (!reason) {
+      if (box && box.setAttribute) box.setAttribute('aria-invalid', 'true');
+      if (er) { er.textContent = say('gcReasonNeeded'); er.removeAttribute('hidden'); }
+      if (box && typeof box.focus === 'function') box.focus();
+      return;
+    }
+    const id = form && form.getAttribute ? form.getAttribute('data-check') : null;
+    const dbx = db();
+    const c = id && dbx && typeof dbx.get === 'function' ? await dbx.get(STORE, id) : null;
+    // The check read again: still waiting, not this person's own, and theirs to decide (the server's three rules).
+    if (!c || c.status !== 'awaiting' || String(c.userId || '') === String(meId(null)) || !can(null, 'gateDecide')) {
+      const ov0 = V(); if (ov0 && typeof ov0.closeSheet === 'function') ov0.closeSheet();
+      await reload();
+      return;
+    }
+    const v = el.getAttribute('data-v') === 'go' ? 'go' : 'hold';
+    el.setAttribute('aria-disabled', 'true');
+    try { await dbx.put(STORE, decisionOf(c, v, reason)); } catch (e) {
+      el.removeAttribute('aria-disabled');
+      toast(say('gateNotSaved'), 'bad');
+      return;
+    }
+    const ov = V(); if (ov && typeof ov.closeSheet === 'function') ov.closeSheet();
+    toast(fill(v === 'go' ? 'gateDecidedGo' : 'gateDecidedHold', c.regNo || c.busId || ''), 'ok');
+    const S2 = root.Sync; if (S2 && typeof S2.kick === 'function') S2.kick();
+    await reload();
   }
 
   function checkPanel(p) {
@@ -893,8 +1009,8 @@
       ? '<div class="gate-photo">' + root.photoGrid([{ url: p.check.selfie, caption: say('gatePhotoDriver') }], {}) + '</div>'
       : '';
     const who = '<div class="v2row"><span class="lead">' + draw('person') + '</span>'
-      + '<span class="txt"><span class="t">' + esc(p.check.driverName || '') + '</span>'
-      + '<span class="sub">' + esc(say('gateWhoTakes')) + '</span></span><span class="act"></span></div>';
+      + '<div class="txt"><div class="t">' + esc(p.check.driverName || '') + '</div>'
+      + '<div class="sub">' + esc(say('gateWhoTakes')) + '</div></div><div class="act"></div></div>';
     const items = GATE_ITEMS.map(function (spec) { return itemCard(p, spec); }).join('');
     return panelHead(p, '<span class="gate-prog">' + progress(p) + '</span>')
       + '<div class="gate-panel">' + started + who + selfie + outcomeRow(p) + items + ending(p) + '</div>';
@@ -1070,8 +1186,8 @@
       const slot = d.driverSlot ? ' · ' + fill('gateDriverN', d.driverSlot) : '';
       return '<button type="button" class="v2row" data-act="setDriver" data-driver="' + esc(d.id) + '">'
         + '<span class="lead">' + draw('person') + '</span>'
-        + '<span class="txt"><span class="t">' + esc(d.name || '') + esc(slot) + '</span></span>'
-        + '<span class="act"></span></button>';
+        + '<div class="txt"><div class="t">' + esc(d.name || '') + esc(slot) + '</div></div>'
+        + '<div class="act"></div></button>';
     }).join('');
     v.openSheet(say('gatePickDriver'), body);
   }
@@ -1092,13 +1208,14 @@
     if (act === 'open') {
       if (ev.preventDefault) ev.preventDefault();
       ui.busId = el.getAttribute('data-bus');
+      ui.checkId = null;
       ui.selfie = ''; ui.driverId = null; ui.uploadFailed = false; ui.itemFailed = ''; ui.problem = '';
       reload();
       return;
     }
     if (act === 'close') {
       if (ev.preventDefault) ev.preventDefault();
-      ui.busId = null; ui.selfie = ''; ui.driverId = null; ui.uploadFailed = false;
+      ui.busId = null; ui.checkId = null; ui.selfie = ''; ui.driverId = null; ui.uploadFailed = false;
       redraw();
       return;
     }
@@ -1140,6 +1257,14 @@
       if (ev.preventDefault) ev.preventDefault();
       if (el.getAttribute('aria-disabled') === 'true') return;
       send();
+      return;
+    }
+    // Round 9, item 10: go or hold, and its save.
+    if (act === 'go' || act === 'hold') { if (ev.preventDefault) ev.preventDefault(); decideSheet(act); return; }
+    if (act === 'decideSave') {
+      if (ev.preventDefault) ev.preventDefault();
+      if (el.getAttribute('aria-disabled') === 'true') return;
+      saveDecide(el);
     }
   }
 
@@ -1186,7 +1311,24 @@
   }
 
   let listening = false;
+  /* Round 9, item 10: Attention's row opens this screen on one check ({busId, checkId}). Taken once per arrival,
+   * so closing the panel is not undone by the next draw of the same route. */
+  let appliedRoute = null;
+  function takeRoute() {
+    const r = router();
+    const cur = (r && r.current && r.current()) || null;
+    const p = cur && cur.id === ID ? cur.params : null;
+    const key = p && p.busId ? String(p.busId) + '|' + String(p.checkId || '') : null;
+    if (key === appliedRoute) return;
+    appliedRoute = key;
+    if (!key) return;
+    ui.busId = String(p.busId);
+    ui.checkId = p.checkId ? String(p.checkId) : null;
+    ui.selfie = ''; ui.driverId = null; ui.uploadFailed = false; ui.itemFailed = ''; ui.problem = '';
+  }
+
   function mount() {
+    takeRoute();
     const d = doc();
     if (!listening && d && typeof d.addEventListener === 'function') {
       listening = true;
@@ -1226,8 +1368,9 @@
       HOLD_STOP.forEach(function (e) { d.removeEventListener(e, holdStop); });
     }
     listening = false;
+    appliedRoute = null;
     if (timer !== null) { root.clearTimeout(timer); timer = null; }
-    ui.busId = null; ui.selfie = ''; ui.driverId = null;
+    ui.busId = null; ui.checkId = null; ui.selfie = ''; ui.driverId = null;
     ui.uploadFailed = false; ui.itemFailed = ''; ui.problem = ''; ui.busy = '';
     return true;
   }

@@ -49,11 +49,13 @@ const bus = [{ id: 'b1', regNo: 'MH12AB1234' }];
 const rowsWith = (passes) => ({ gatepasses: passes, buses: bus });
 const mine = (index) => index.rows.filter((r) => r.kind === 'outsideUnit');
 
-test('the kind is declared as the spec states it: outsideJob, band 3, doc, warn, gatepasses + buses', () => {
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 10: the clocks band (papers, and units at a vendor) is band 4, after
+ * the work waiting on a person (round8-old-app-features-ux.md section 10). */
+test('the kind is declared as the spec states it: outsideJob, band 4, doc, warn, gatepasses + buses', () => {
   const k = A.KINDS.filter((x) => x.key === 'outsideUnit')[0];
   assert(k, 'no outsideUnit kind');
   assert.strictEqual(k.cap, 'outsideJob');
-  assert.strictEqual(k.band, 3);
+  assert.strictEqual(k.band, 4);
   assert.strictEqual(k.mark, 'doc');
   assert.strictEqual(k.tone, 'warn');
   assert.deepEqual(k.stores.slice().sort(), ['buses', 'gatepasses']);
@@ -72,11 +74,14 @@ test('(1) a unit out 21 days is a row for the owner, not for a storekeeper, and 
   assert.strictEqual(gone.counts.papers, 0);
 });
 
-test('(2) a unit out 20 days ranks above one out 15 days, through the existing comparator', () => {
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 10: the band reads nearest to today first, and a unit's date is the day
+ * it passed 14 days at the vendor. So the unit that has just passed two weeks comes first; a unit far past them is most
+ * often a pass nobody recorded back -- the same stale record as a paper long run out -- and stays a row, after it. */
+test('(2) a unit just past 14 days ranks above one long out, through the existing comparator', () => {
   const got = mine(A.index(rowsWith([pass('p15', 15), pass('p20', 20)]), me('owner'), NOW));
-  assert.deepEqual(got.map((r) => r.id), ['outsideUnit:p20', 'outsideUnit:p15']);
-  assert.deepEqual(got.map((r) => r.basis), [-6, -1]);
-  assert.strictEqual(got[0].band, 3);
+  assert.deepEqual(got.map((r) => r.id), ['outsideUnit:p15', 'outsideUnit:p20']);
+  assert.deepEqual(got.map((r) => r.basis), [-1, -6]);
+  assert.strictEqual(got[0].band, 4);
 });
 
 test('(3) a unit out 13 days is no row at all; 14 is the first', () => {
@@ -110,13 +115,16 @@ test('(5) the reason states the 14-day limit in words and is drawn whole', () =>
   assert(!/\.\.\.|…/.test(r.sub), 'the reason is truncated');
 });
 
-test('(6) the tap goes to the job card with the slip, or to the piece when there is no card', () => {
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 9: the tap opens the PASS, on Fuel & tyres -> Gate passes with its
+ * paper open, whether it has a card or not. It went to the job card or to Store with a `pass` / `pieceId` neither
+ * screen read, so it landed a screen away from the pass (outside-repair-ui.md said the card should open the slip). */
+test('(6) the tap opens the pass itself: Fuel & tyres, Gate passes, its paper', () => {
   const withCard = mine(A.index(rowsWith([pass('p1', 21, { jobId: 'j9' })]), me('owner'), NOW))[0];
-  assert.strictEqual(withCard.to, 'jobcard');
-  assert.deepEqual(withCard.params, { id: 'j9', pass: 'p1' });
+  assert.strictEqual(withCard.to, 'fuel');
+  assert.deepEqual(withCard.params, { tab: 'passes', pass: 'p1' });
   const noCard = mine(A.index(rowsWith([pass('p2', 21, { jobId: '', componentId: 'c7' })]), me('owner'), NOW))[0];
-  assert.strictEqual(noCard.to, 'store');
-  assert.deepEqual(noCard.params, { pieceId: 'c7' });
+  assert.strictEqual(noCard.to, 'fuel');
+  assert.deepEqual(noCard.params, { tab: 'passes', pass: 'p2' });
 });
 
 test('the two sentences are registered, and Hindi is pending, not borrowed from English', () => {

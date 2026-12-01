@@ -110,6 +110,7 @@ const SHELL = [
   'cost.js',
   'outside.js',
   'seats.js',
+  'crewrv.js',
   'caps.js',
   'router.js',
   'history.js',

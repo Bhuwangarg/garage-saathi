@@ -145,6 +145,16 @@ if _rv:
     # computed from boarding time, so stripping it made all of them read zero.
     # A date is not a booking credential; the PNR, seat, fare and ticket id are,
     # and those still go. See DECISIONS.md section 18.
+    #
+    # CHANGED ON PURPOSE, and back (round 6b returned, point 1; the audit's
+    # ORDER-CORRECTION.md). Round 6b changed this check to hold that the journey's
+    # date GOES from the office, behind a server setting, on an order that said
+    # the live server strips it. It does not: the live server has sent the office
+    # `boardAt` since 4 and 5 Nov, and the old app's office home and Reviews are
+    # worked out from it -- on round 6b's server they read "-- /5" and "Last 7
+    # days 0", every row "--". So this holds what is live again, word for word as
+    # round 6 had it. Whether the office should be sent the date at all is the
+    # owner's question (DECISIONS.md section 18), not this check's.
     for _f in ("pnr", "tin", "seats", "fare", "amount"):
         check("    %s is stripped from it" % _f, not _rv.get(_f))
     check("    but the BOARDING TIME survives, or every office figure reads zero",

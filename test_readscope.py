@@ -599,6 +599,15 @@ print("\nThe office keeps the one field its screen is computed from")
 # days" filter, every crew scorecard and the review trace are computed from it.
 # Stripping both left the office — the only login whose entire purpose is this
 # screen — reading "Last 7 days 0, — average" with every review dated "—".
+#
+# CHANGED ON PURPOSE, and back (round 6b returned, point 1; the audit's
+# ORDER-CORRECTION.md). Round 6b changed these to hold that the office does NOT
+# receive the boarding time or the date of journey unless a server setting sends
+# the day, on an order that said the live server strips them. It does not, and
+# the old app's office screens went blank on round 6b's server with the setting
+# off and on. So they hold what is live again, as round 6 had them; the setting
+# is gone. Whether the office should be sent the date at all is the owner's
+# question (DECISIONS.md section 18).
 _rv = rec("rbreviews", "rv-1", pnr="PNR123", tin="T1", seats=["1A"], fare=900,
           amount=900, boardAt="2026-11-01 21:30", doj="2026-11-01",
           rating=1, comment="late", source="Jaipur", dest="Delhi")

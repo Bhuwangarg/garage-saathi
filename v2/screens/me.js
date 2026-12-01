@@ -189,6 +189,12 @@
     meCheckedOutAt: { en: 'Checked out at {0}', hi: '{0} पर छुट्टी लगी' },  // NEW
     meFace: { en: 'Take your photo', hi: 'फोटो' },               // FROM i18n-hi.js line 164 (drvPhotoBtn)
     meCheckFailed: { en: 'Not recorded. Try again.', hi: 'दर्ज नहीं हुआ। दोबारा कोशिश कीजिए।' },  // NEW, on his cbNotRecorded (line 268)
+    /* Round 9, item 6 (round9-change-and-refuse-ui.md section 6): no photo, no record; no position, asked first (the
+     * old app's doAttendance). The old app's own words were English only ("Face capture required...", the browser's
+     * "Could not get your location..."): these are new, with drafts listed in the round's note. */
+    meFaceNeeded: { en: 'Your photo is needed first.', hi: 'पहले आपकी फोटो चाहिए।' },  // NEW (draft)
+    meNoGpsAsk: { en: 'Your location could not be found. Save this without it?', hi: 'आपकी लोकेशन नहीं मिली। इसके बिना सेव करें?' },  // NEW (draft)
+    meNoGpsYes: { en: 'Save without it', hi: 'लोकेशन के बिना सेव करें' },  // NEW (draft)
 
     // ---- block 3, the person's own attendance --------------------------
     meAttendance: { en: 'Your attendance', hi: 'हाज़िरी' },        // FROM i18n-hi.js line 17 (attendance)
@@ -213,6 +219,23 @@
     meReportSent: { en: 'Report sent', hi: 'रिपोर्ट भेज दी' },     // FROM i18n-hi.js line 150 (reportSubmitted)
     meReportNeeds: { en: 'Say what is wrong, or add a photo.', hi: 'क्या गड़बड़ है लिखिए, या फोटो लगाइए।' },  // NEW
     meSpeak: { en: 'Speak', hi: 'आवाज़' },                        // FROM i18n-hi.js line 164 (drvVoiceBtn)
+    /* Round 9, item 11 (round9-change-and-refuse-ui.md section 11): the driver's and the conductor's page. The old
+     * app's words where it had them; new sentences have drafts, listed in the round's note. */
+    meMyBus: { en: 'My bus: {0}', hi: 'मेरी बस: {0}' },                         // FROM i18n-hi.js (myBus), with the registration
+    meSeatD1: { en: 'Driver 1', hi: 'ड्राइवर 1' },                               // FROM i18n-hi.js (asDriverN), as the Duty board's
+    meSeatD2: { en: 'Driver 2', hi: 'ड्राइवर 2' },                               // FROM i18n-hi.js (asDriverN)
+    meSeatCon: { en: 'Conductor', hi: 'कंडक्टर' },                                // FROM i18n-hi.js (roleConductor)
+    meNoBus: { en: 'No bus assigned yet. Ask your supervisor.', hi: 'अभी कोई बस नहीं दी गई। अपने सुपरवाइज़र से कहें।' },  // FROM i18n-hi.js (noBusAssigned)
+    meMyReports: { en: 'My reports', hi: 'मेरी रिपोर्ट' },                       // FROM i18n-hi.js (myReports)
+    meRepSent: { en: 'Sent to the office', hi: 'ऑफिस को भेजी गई' },              // NEW (draft)
+    meRepTaken: { en: 'Taken up: a job is made', hi: 'काम शुरू: जॉब कार्ड बना' },  // NEW (draft)
+    meRepCancelled: { en: 'Cancelled', hi: 'रद्द' },                              // NEW (draft)
+    meSpeakDenied: { en: 'The phone did not allow the microphone. Allow it in the phone\'s settings, or type it.',
+                     hi: 'फ़ोन ने माइक की अनुमति नहीं दी। फ़ोन की सेटिंग में अनुमति दीजिए, या लिख दीजिए।' },  // NEW (draft)
+    meSpeakNothing: { en: 'Nothing was heard. Press Speak and talk.', hi: 'कुछ सुनाई नहीं दिया। आवाज़ दबाकर बोलिए।' },  // NEW (draft)
+    meSpeakFailed: { en: 'Speaking did not work. Type it instead.', hi: 'बोलना नहीं चला। लिख दीजिए।' },  // NEW (draft)
+    meSpeakListening: { en: 'Listening. Press to stop.', hi: 'सुन रहा है। रोकने के लिए दबाइए।' },  // NEW (draft)
+    meDocExpiresIn: { en: 'Expires in {0} days', hi: '{0} दिन में खत्म' },        // NEW (draft): the row's own way of saying it
     // The nine areas keep v1's stable English values on the record; these are
     // the labels beside them. The Hindi is the owner's own.
     meAreaBrakes: { en: 'Brakes', hi: 'ब्रेक' },                  // FROM i18n-hi.js line 173 (catBrakes)
@@ -314,6 +337,9 @@
     // Said in the body BEFORE it is pressed, never after (§4.4 offline).
     mePinOffline: { en: 'Needs a connection. Try when there is signal.', hi: 'इसके लिए कनेक्शन चाहिए। सिग्नल आने पर कोशिश कीजिए।' },  // NEW
     mePinNew: { en: 'New PIN', hi: 'नया पिन' },  // FROM i18n-hi.js line 44 (renamePinNote)
+    // Round 9, item 7 (round9-change-and-refuse-ui.md section 7): the old app's second box; its "PINs do not match" had no Hindi.
+    mePinConfirm: { en: 'Confirm PIN', hi: 'पिन फिर से डालें' },  // NEW (draft)
+    mePinMismatch: { en: 'The two PINs are not the same.', hi: 'दोनों पिन एक जैसे नहीं हैं।' },  // NEW (draft)
     mePinSaved: { en: 'PIN changed', hi: 'पिन बदल गया' },  // NEW
     mePinFourDigits: { en: 'Four digits, no letters.', hi: 'चार अंक, अक्षर नहीं।' },  // NEW
     meSaveFailed: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। दोबारा कोशिश कीजिए।' },  // NEW, on his save (line 17)
@@ -335,6 +361,30 @@
     meSetup: { en: 'Garage setup', hi: 'गैराज सेटिंग' },  // NEW
     // v1's own sub for the same row, transcribed rather than invented.
     meSetupHint: { en: 'Location, geofence and shift time.', hi: 'जगह, जियोफ़ेंस और शिफ्ट का समय।' },  // NEW
+    // Round 9, item 2 (round9-change-and-refuse-ui.md section 2): the old app's Garage setup sheet, for the owner and the
+    // supervisor. The old app has none of these in Hindi but the location's three; the rest are drafts for the owner.
+    meGBiz: { en: 'Business name (shown to staff)', hi: 'व्यवसाय का नाम (स्टाफ़ को दिखता है)' },  // NEW (draft)
+    meGName: { en: 'Garage full name', hi: 'गैराज का पूरा नाम' },  // NEW (draft)
+    meGAreaWhy: { en: 'Staff must be within this distance of the garage to check in.',
+                  hi: 'हाज़िरी लगाने के लिए स्टाफ़ को गैराज से इतनी दूरी के अंदर होना चाहिए।' },  // NEW (draft)
+    meGAreaSet: { en: 'Set at {0}, {1}', hi: '{0}, {1} पर तय है' },  // NEW (draft)
+    meGAreaNone: { en: 'Not set: stand in the garage and press the button below, or the check-in distance means nothing.',
+                   hi: 'तय नहीं: गैराज में खड़े होकर नीचे का बटन दबाइए, वरना हाज़िरी की दूरी का कोई मतलब नहीं।' },  // NEW (draft)
+    meGUseHere: { en: 'Use my location as the garage', hi: 'मेरी लोकेशन को गैराज मानिए' },  // NEW (draft; the old app's fuHere मेरी लोकेशन लीजिए)
+    meGLocGot: { en: 'Location captured', hi: 'लोकेशन ले ली' },  // FROM i18n-hi.js line 64 (fuLocGot)
+    meGLocFail: { en: 'Could not get the location — check GPS permission', hi: 'लोकेशन नहीं मिली — GPS की अनुमति देखिए' },  // FROM i18n-hi.js line 64 (fuLocFail)
+    meGRadius: { en: 'Distance allowed (m)', hi: 'छूट की दूरी (मीटर)' },  // NEW (draft)
+    meGLate: { en: 'Late after (HH:MM)', hi: 'इसके बाद देर (HH:MM)' },  // NEW (draft)
+    meGRate: { en: 'Labour rate (₹ an hour)', hi: 'मज़दूरी दर (₹ प्रति घंटा)' },  // NEW (draft; the glossary's मज़दूरी)
+    meGPenalty: { en: 'Mechanic late penalty (0 for none)', hi: 'मैकेनिक की देरी पर जुर्माना (0 = कोई नहीं)' },  // NEW (draft)
+    meGPenEach: { en: '₹ a late', hi: '₹ हर देरी पर' },  // NEW (draft)
+    meGPenGrace: { en: 'Free lates a month', hi: 'महीने में छूट वाली देरी' },  // NEW (draft)
+    meGPenCap: { en: 'Monthly cap (₹, 0 for none)', hi: 'महीने की हद (₹, 0 = कोई नहीं)' },  // NEW (draft)
+    meGRadiusNeeded: { en: 'The distance must be more than 0.', hi: 'दूरी 0 से ज़्यादा होनी चाहिए।' },  // NEW (draft)
+    meGLateBad: { en: 'Write the time as 09:30.', hi: 'समय 09:30 की तरह लिखिए।' },  // NEW (draft)
+    meGRateNeeded: { en: 'The labour rate must be more than 0.', hi: 'मज़दूरी दर 0 से ज़्यादा होनी चाहिए।' },  // NEW (draft)
+    meGSaved: { en: 'Garage settings saved', hi: 'गैराज सेटिंग सेव हुई' },  // NEW (draft; the old app's toast)
+    meGSave: { en: 'Save', hi: 'सेव' },  // FROM i18n-hi.js line 17 (save)
 
     // ---- block 9, sign out --------------------------------------------
     meSignOut: { en: 'Sign out', hi: 'लॉगआउट' },                  // FROM i18n-hi.js line 17 (logout)
@@ -764,6 +814,63 @@
       + draw('warn', MARK) + ' ' + esc(say('meBusWrong')) + '</button>');
   }
 
+  /* Round 9, item 11: HIS BUS AND SEAT, under the greeting, from the one seat rule (v2/seats.js) over what this
+   * device holds. The server sends a driver only his own crew record, so the seat is the one his record names; when
+   * it names none, the bus alone; no bus at all, the old app's sentence. */
+  const SEAT_WORD = { d1: 'meSeatD1', d2: 'meSeatD2', con: 'meSeatCon' };
+  function regOfBus(model, busId) {
+    const list = rows(model, 'buses') || [];
+    for (let i = 0; i < list.length; i++) if (list[i] && String(list[i].id) === String(busId)) return list[i].regNo || String(busId);
+    return String(busId);
+  }
+  function seatBlock(model) {
+    if (unread(rows(model, 'drivers'))) return card(null, skel(1));
+    const crew = myCrew(model);
+    if (!crew || !crew.busId || crew.status === 'left' || crew.status === 'archived') {
+      return card(null, row(null, 'bus', say('meNoBus'), null, null));
+    }
+    const S2 = root.Seats;
+    const at = S2 && typeof S2.of === 'function' ? S2.of([crew]).where(crew.id) : null;
+    const seat = at && SEAT_WORD[at.seat] ? say(SEAT_WORD[at.seat]) : null;
+    return card(null, row(null, 'bus', fill('meMyBus', regOfBus(model, crew.busId)), seat, null));
+  }
+
+  /* HIS REPORTS, under the report button: his own (the server sends him his own rows), newest first, at most 20, each
+   * the problem, then the area and the day, then its state in words that hold in both apps. "Fixed" is not said: this
+   * app marks a report taken up when the card is made, the old app only at sign-off, and his phone is sent no job
+   * cards to tell them apart. */
+  const MY_REPORTS = 20;
+  function reportState(r) {
+    if (String(r.status || '') === 'cancelled') return say('meRepCancelled');
+    if (r.jobId || String(r.status || '') === 'addressed') return say('meRepTaken');
+    return say('meRepSent');
+  }
+  function areaWord(cat) {
+    for (let i = 0; i < AREAS.length; i++) if (areaValue(AREAS[i]) === cat) return say(AREAS[i].word);
+    return String(cat || '');
+  }
+  function myReports(model) {
+    const list = rows(model, 'driverreports');
+    if (unread(list)) return null;
+    const u = user(model) || {}, crew = myCrew(model);
+    return (list || []).filter(function (r) {
+      return r && !r._deleted && ((u.id && r.by === u.id) || (crew && r.driverId === crew.id));
+    }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+  }
+  function reportsBlock(model) {
+    const mine = myReports(model);
+    if (mine === null) return card(say('meMyReports'), skel(2));
+    if (!mine.length) return '';
+    let body = '';
+    for (let i = 0; i < Math.min(mine.length, MY_REPORTS); i++) {
+      const r = mine[i];
+      body += row(null, 'warn', String(r.problem || '') || areaWord(r.category),
+                  [areaWord(r.category), r.at ? expiryWords(r.at) : ''].filter(Boolean).join(' · '),
+                  esc(reportState(r)));
+    }
+    return card(say('meMyReports'), body);
+  }
+
   /* ---------- block 5: yours -------------------------------------------- */
 
   const DOCS = [
@@ -786,6 +893,9 @@
       const cur = held[d.key] || null;
       out.push({
         key: d.key, word: d.word,
+        // Round 9, item 11: on the record when it has a photo, a number or an expiry (the old app's docHeld), so the
+        // row and the sheet count alike (the row read the expiry while the sheet counted photos only).
+        has: !!(cur && (cur.photo || cur.number || cur.expiry)),
         url: (cur && cur.photo) || '',
         expiry: d.expiry && cur && cur.expiry ? expiryWords(cur.expiry) : '',
         left: d.expiry && cur && cur.expiry ? daysLeft(cur.expiry) : null
@@ -798,7 +908,7 @@
     const list = myDocs(model);
     let held = 0, soon = null;
     for (let i = 0; i < list.length; i++) {
-      if (list[i].url) held++;
+      if (list[i].has) held++;
       if (list[i].left != null && list[i].left <= DOC_SOON_DAYS
           && (soon === null || list[i].left < soon.left)) soon = list[i];
     }
@@ -1177,10 +1287,14 @@
     if (can(model, 'addPurchase')) {
       body += row('meImport', 'add', say('meImport'), say('meImportHint'), null);
     }
-    if (can(model, 'garageSetup')) {
-      body += row('meSetup', 'edit', say('meSetup'), null, null);
-    }
     return body === '' ? '' : card(say('meOwnerOnly'), body);
+  }
+
+  /* Garage setup, for `garageSetup` alone: the owner and the supervisor, the server's writers of meta/garage (round 9,
+   * item 2). It was a row of the owner's block, so the supervisor, who may write the row, never saw it. */
+  function garageBlock(model) {
+    if (!can(model, 'garageSetup')) return '';
+    return card(say('meSetup'), row('meSetup', 'edit', say('meSetup'), say('meSetupHint'), null));
   }
 
   /* ---------- block 9: sign out ----------------------------------------- */
@@ -1346,7 +1460,7 @@
     let held = 0, body = '';
     for (let i = 0; i < list.length; i++) {
       const d = list[i];
-      if (d.url) held++;
+      if (d.has) held++;
       /* WORDS BEFORE PICTURES (§4.7 rule 3). A document is listed by its TYPE
        * and its EXPIRY, in words, and NO image is loaded: the URL travels as a
        * data attribute and becomes an `<img src>` only inside `V2.openPhoto`,
@@ -1355,9 +1469,11 @@
        * cache and history of whatever device is in that person's hand. The
        * document's NUMBER is not drawn at all. */
       let sub = say('meDocMissing');
-      if (d.url && d.expiry) {
-        sub = d.left != null && d.left < 0 ? fill('meDocExpired', d.expiry) : fill('meDocExpires', d.expiry);
-      } else if (d.url) sub = say('meDocHeld');
+      if (d.has && d.expiry) {
+        // The expiry said as the row says it: "Expires in 10 days" inside a month, the date beyond, "Ran out" after.
+        sub = d.left != null && d.left < 0 ? fill('meDocExpired', d.expiry)
+          : say('meDocHeld') + ' · ' + (d.left != null && d.left <= DOC_SOON_DAYS ? fill('meDocExpiresIn', d.left) : fill('meDocExpires', d.expiry));
+      } else if (d.has) sub = say('meDocHeld');
       body += row(d.url ? 'mePhoto' : null, 'doc', say(d.word), sub, null,
                   d.url ? { src: d.url, cap: say(d.word) } : null);
     }
@@ -1442,12 +1558,15 @@
      * never blank, and for two roles that is the difference between an app and
      * the dead end of [E] 8db78e7. */
     let body = guarded(greeting, m, null);
+    if (crew) body += guarded(seatBlock, m, null);
     body += guarded(checkBlock, m, null);
     body += guarded(attendanceBlock, m, say('meAttendance'));
     if (crew) body += guarded(busWrongBlock, m, null);
+    if (crew) body += guarded(reportsBlock, m, say('meMyReports'));
     body += guarded(yoursBlock, m, say('meYours'));
     body += guarded(phoneBlock, m, say('mePhone'));
     body += guarded(settingsBlock, m, say('meSettings'));
+    if (!crew) body += guarded(garageBlock, m, say('meSetup'));
     if (!crew) body += guarded(ownerBlock, m, say('meOwnerOnly'));
     body += guarded(signOutBlock, m, null);
     body += guarded(versionLine, m, null);
@@ -1468,7 +1587,9 @@
    * read `— No data` for ever, because nothing had ever asked IndexedDB for
    * `usage`. `driverreports` is written here (the driver's one write) and not
    * read back, so it is not in this list. */
-  const STORES = ['users', 'drivers', 'jobcards', 'attendance', 'usage', 'coachai', 'meta'];
+  // Round 9, item 11: `driverreports` is read back now (the server sends a driver and a conductor their own), and
+  // `buses` for his bus's number (sent to every login).
+  const STORES = ['users', 'drivers', 'jobcards', 'attendance', 'usage', 'coachai', 'meta', 'driverreports', 'buses'];
 
   /* The read, and the only place this screen asks IndexedDB for anything.
    *
@@ -1520,6 +1641,8 @@
      * as a `change`, and the click on that label must NOT be intercepted — which
      * is exactly what the first line of onClick guarantees. */
     d.addEventListener('change', onChange);
+    // Garage setup's refusals, said as the fields are typed (round 9, item 2): the reason line and Save, nothing redrawn.
+    d.addEventListener('input', onSetupInput);
     return true;
   }
 
@@ -1537,6 +1660,7 @@
     if (listening && d && typeof d.removeEventListener === 'function') {
       d.removeEventListener('click', onClick);
       d.removeEventListener('change', onChange);
+      d.removeEventListener('input', onSetupInput);
     }
     listening = false;
     return true;
@@ -1619,14 +1743,16 @@
       + esc(say('meSpeak')) + '</button>' : '';
     const cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('meFace'), 'mePhoto') : '';
     pendingPhoto = '';
+    // One .v2form (round 7, phone/findings.md #14: the five controls touched, 0 px between them).
     sheet(say('meBusWrong'),
-      '<label class="field"><span class="num-l">' + esc(say('meReportArea')) + '</span>'
+      '<div class="v2form"><label class="field"><span class="num-l">' + esc(say('meReportArea')) + '</span>'
       + '<select class="select" id="me-area">' + opts + '</select></label>'
       + '<label class="field"><span class="num-l">' + esc(say('meReportWhat')) + '</span>'
       + '<textarea class="field" id="me-what"></textarea></label>'
+      + '<p class="me-err" data-me-speak role="alert" hidden></p>'
       + '<div class="photos">' + cap + '</div>' + voice
       + '<button type="button" class="btn btn-primary me-wide" data-act="meSend">'
-      + esc(say('meReportSend')) + '</button>');
+      + esc(say('meReportSend')) + '</button></div>');
   }
 
   function speech() {
@@ -1636,7 +1762,23 @@
   /* Dictation, for a person who finds typing hard. The control is ABSENT when
    * the browser has no recogniser rather than present and silent, which is the
    * same rule as a row a person may not use. */
+  /* Round 9, item 11: what went wrong is said under the box, in words, never a toast (the microphone refused, nothing
+   * heard, anything else); while it listens the button says so, and a second press stops it, as the old app's. */
+  let hearing = null;                 // the recogniser while it listens (`listening` is the screen's own listeners)
+  function speakNote(word) {
+    const d = doc();
+    const p = d && d.querySelector ? d.querySelector('[data-me-speak]') : null;
+    if (!p) return;
+    p.textContent = word ? say(word) : '';
+    if (word) p.removeAttribute('hidden'); else p.setAttribute('hidden', '');
+  }
+  function speakButton(on) {
+    const d = doc();
+    const b = d && d.querySelector ? d.querySelector('[data-act="meSpeak"]') : null;
+    if (b) b.textContent = say(on ? 'meSpeakListening' : 'meSpeak');
+  }
   function dictate() {
+    if (hearing) { try { hearing.stop(); } catch (e) { /* already stopped */ } return; }
     const SR = speech();
     const d = doc();
     const box = d && d.getElementById ? d.getElementById('me-what') : null;
@@ -1648,7 +1790,14 @@
       const said = (e && e.results && e.results[0] && e.results[0][0] && e.results[0][0].transcript) || '';
       if (said) box.value = (box.value ? box.value + ' ' : '') + said;
     };
-    try { rec.start(); } catch (err) { /* a recogniser that will not start says nothing */ }
+    rec.onerror = function (e) {
+      const why = e && e.error;
+      speakNote(why === 'not-allowed' || why === 'service-not-allowed' ? 'meSpeakDenied'
+        : (why === 'no-speech' ? 'meSpeakNothing' : (why === 'aborted' ? '' : 'meSpeakFailed')));
+    };
+    rec.onend = function () { hearing = null; speakButton(false); };
+    speakNote('');
+    try { rec.start(); hearing = rec; speakButton(true); } catch (err) { hearing = null; speakNote('meSpeakFailed'); }
   }
 
   function field(id) {
@@ -1688,8 +1837,10 @@
       pendingPhoto = '';
       const V = overlay();
       if (V && typeof V.closeSheet === 'function') V.closeSheet();
-      toast(say('meReportSent'), 'ok');
-      redraw();
+      /* Round 9, item 11: his reports are listed on Me now, so the one just sent must be in the list when the note
+       * says it was sent. The copy is read again and Me drawn from it first, then the note, as a check-in's (audit D5):
+       * a redraw from the copy as it was left the list without it (round 9's real-browser check 6). */
+      afresh().then(function () { toast(say('meReportSent'), 'ok'); });
     }, function () {
       writing = false;
       toast(say('meSaveFailed'), 'bad');
@@ -1703,12 +1854,30 @@
    * wages, a silent failure is a wages bug, not a UX bug (§4.4). */
   function checkSheet(el) {
     const kind = (el && el.getAttribute && el.getAttribute('data-kind')) === 'out' ? 'out' : 'in';
-    const cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('meFace'), 'meSelfie') : '';
+    // Round 9, item 6: the FRONT camera, and the button held, with its reason under it, until the photo is taken.
+    const cap = typeof root.photoCapture === 'function' ? root.photoCapture(say('meFace'), 'meSelfie', { facing: 'user' }) : '';
     pendingPhoto = '';
+    // One .v2form (round 7, phone/findings.md #9: the photo tile touched the Check in button).
     sheet(say(kind === 'out' ? 'meCheckOut' : 'meCheckIn'),
-      '<div class="photos">' + cap + '</div>'
+      '<div class="v2form" data-me-check><div class="photos">' + cap + '</div>'
       + '<button type="button" class="btn btn-primary me-wide" data-act="meCheckSave"'
-      + ' data-kind="' + kind + '">' + esc(say(kind === 'out' ? 'meCheckOut' : 'meCheckIn')) + '</button>');
+      + ' data-kind="' + kind + '" aria-disabled="true">' + esc(say(kind === 'out' ? 'meCheckOut' : 'meCheckIn')) + '</button>'
+      + '<p class="me-note" data-me-faceneed>' + esc(say('meFaceNeeded')) + '</p></div>');
+  }
+
+  // The photo is on the sheet: Check in may be pressed, and its reason goes.
+  function checkReady() {
+    const d = doc();
+    const form = d && d.querySelector ? d.querySelector('[data-me-check]') : null;
+    if (!form || !form.querySelector) return;
+    const b = form.querySelector('[data-act="meCheckSave"]'), why = form.querySelector('[data-me-faceneed]');
+    if (b && b.removeAttribute) b.removeAttribute('aria-disabled');
+    if (why && why.setAttribute) why.setAttribute('hidden', '');
+  }
+  function checkBack(el, kind) {
+    if (!el) return;
+    if (el.removeAttribute) el.removeAttribute('aria-disabled');
+    el.textContent = say(kind === 'out' ? 'meCheckOut' : 'meCheckIn');
   }
 
   function geo() {
@@ -1742,12 +1911,22 @@
   function saveCheck(el) {
     const D = db();
     if (!D || writing) return;
+    // Round 9, item 6: no photo, no record (the old app's "Face capture required"); the button says why it waits.
+    if (!pendingPhoto) return;
     const kind = (el && el.getAttribute && el.getAttribute('data-kind')) === 'out' ? 'out' : 'in';
     const m = model();
     const u = user(m) || {};
     working(el, say(kind === 'out' ? 'meCheckingOut' : 'meCheckingIn'));
     writing = true;
     geo().then(function (p) {
+      if (p && p.coords) return p;
+      /* No position: asked before anything is saved (the old app's confirm). Cancel saves nothing and leaves the photo
+       * on the sheet; "Save without it" saves the record flagged, as before. */
+      const V = overlay();
+      if (!V || typeof V.confirmDialog !== 'function') return null;
+      return Promise.resolve(V.confirmDialog(say('meNoGpsAsk'), { title: say(kind === 'out' ? 'meCheckOut' : 'meCheckIn'), yes: say('meNoGpsYes') }))
+        .then(function (yes) { if (!yes) throw { cancelled: true }; return null; });
+    }).then(function (p) {
       const g = garageRecord(m);
       let lat = null, lng = null, dist = null;
       if (p && p.coords) {
@@ -1776,8 +1955,9 @@
         const said = fill(kind === 'out' ? 'meCheckedOutAt' : 'meCheckedAt', clock(at) || '');
         afresh().then(function () { toast(said, 'ok'); });
       });
-    }).then(null, function () {
+    }).then(null, function (e) {
       writing = false;
+      if (e && e.cancelled) { checkBack(el, kind); return; }
       toast(say('meCheckFailed'), 'bad');
       redraw();
     });
@@ -1805,6 +1985,7 @@
     V2.shrinkPhoto(t.files[0], 900).then(function (data) {
       if (!data) return;
       pendingPhoto = data;
+      checkReady();
       const s = sync();
       if (!s || typeof s.uploadPhoto !== 'function') return;
       Promise.resolve(s.uploadPhoto(data)).then(function (url) {
@@ -2002,8 +2183,25 @@
       + '<input class="field num-in" id="me-pin" type="text" inputmode="numeric" pattern="[0-9]*"'
       + ' autocomplete="off" enterkeyhint="done" maxlength="4" data-kind="whole">'
       + '<span class="num-h">' + esc(say('mePinFourDigits')) + '</span></label>'
+      // Round 9, item 7: typed twice, as the old app asks it. Neither app nor the server asks for the current PIN.
+      + '<label class="num"><span class="num-l">' + esc(say('mePinConfirm')) + '</span>'
+      + '<input class="field num-in" id="me-pin2" type="text" inputmode="numeric" pattern="[0-9]*"'
+      + ' autocomplete="off" enterkeyhint="done" maxlength="4" data-kind="whole" aria-invalid="false"></label>'
+      + '<span class="me-err" data-err="me-pin2" role="alert" hidden></span>'
       + '<button type="button" class="btn btn-primary me-wide" data-act="mePinSave">'
       + esc(say('mePin')) + '</button>');
+  }
+
+  // "The two PINs are not the same", under the second box, with aria-invalid; cleared once they are.
+  function pinMismatch(on) {
+    const d = doc();
+    const inp = d && d.getElementById ? d.getElementById('me-pin2') : null;
+    const er = d && d.querySelector ? d.querySelector('[data-err="me-pin2"]') : null;
+    if (inp && inp.setAttribute) inp.setAttribute('aria-invalid', on ? 'true' : 'false');
+    if (er) {
+      er.textContent = on ? say('mePinMismatch') : '';
+      if (on) er.removeAttribute('hidden'); else er.setAttribute('hidden', '');
+    }
   }
 
   function savePin(el) {
@@ -2012,6 +2210,8 @@
     const u = user(m) || {};
     const pin = field('me-pin');
     if (!/^\d{4}$/.test(pin)) { toast(say('mePinFourDigits'), 'warn'); return; }
+    if (field('me-pin2') !== pin) { pinMismatch(true); return; }   // nothing sent
+    pinMismatch(false);
     if (!s || typeof s.setPin !== 'function' || !u.id || writing) return;
     working(el, say('meSending'));
     writing = true;
@@ -2024,6 +2224,130 @@
       writing = false;
       toast(say('meSaveFailed'), 'bad');
     });
+  }
+
+  /* GARAGE SETUP (round 9, item 2; round9-change-and-refuse-ui.md section 2): the old app's sheetGarageSetup and
+   * saveGarage, for the owner and the supervisor. The old app kept an old value silently when a field was wrong, which
+   * reads as saved; here Save waits, with the first reason under the fields. Not drawn: "Start fresh" and "Import from
+   * Excel" (the order). The position is taken once, only on the button. */
+  let setupAt = null;                 // {lat, lng} the button took, kept until Save
+  const SETUP_FIELDS = ['biz', 'name', 'radiusM', 'lateCutoff', 'labourRate', 'latePenalty', 'lateGraceDays', 'latePenaltyCap'];
+  function setupForm() {
+    const d = doc();
+    return d && d.querySelector ? d.querySelector('[data-sheet="mesetup"]') : null;
+  }
+  function setupVals(form) {
+    const out = {};
+    for (let i = 0; i < SETUP_FIELDS.length; i++) {
+      const el = form && form.querySelector ? form.querySelector('[data-g="' + SETUP_FIELDS[i] + '"]') : null;
+      out[SETUP_FIELDS[i]] = el && el.value != null ? String(el.value).trim() : '';
+    }
+    return out;
+  }
+  // The first reason Save waits for, in the order the fields are drawn; null when it may save.
+  function setupNeed(v) {
+    if (!(Number(v.radiusM) > 0)) return 'meGRadiusNeeded';
+    const hm = /^(\d{1,2}):(\d{2})$/.exec(v.lateCutoff || '');
+    if (!hm || Number(hm[1]) > 23 || Number(hm[2]) > 59) return 'meGLateBad';
+    if (!(Number(v.labourRate) > 0)) return 'meGRateNeeded';
+    return null;
+  }
+  function setupField(label, key, value, numeric) {
+    return '<label class="num"><span class="num-l">' + esc(label) + '</span>'
+      + '<input class="field" type="text" autocomplete="off"' + (numeric ? ' inputmode="numeric"' : '')
+      + ' data-g="' + key + '" value="' + esc(value == null ? '' : value) + '"></label>';
+  }
+  function setupHtml(g) {
+    const set = g.locSet === true && typeof g.lat === 'number' && typeof g.lng === 'number';
+    const need = setupNeed({ radiusM: g.radiusM == null ? 200 : g.radiusM, lateCutoff: g.lateCutoff || '09:30', labourRate: g.labourRate });
+    return '<form class="me-setup v2form" data-sheet="mesetup">'
+      + setupField(say('meGBiz'), 'biz', g.biz || g.name || '')
+      + setupField(say('meGName'), 'name', g.name || '')
+      + '<p class="me-note">' + esc(say('meGAreaWhy')) + '</p>'
+      + '<p class="me-note" data-g-area>' + esc(set ? fill('meGAreaSet', g.lat.toFixed(5), g.lng.toFixed(5)) : say('meGAreaNone')) + '</p>'
+      + '<button type="button" class="btn me-wide" data-act="meSetupHere">' + draw('map', MARK) + ' ' + esc(say('meGUseHere')) + '</button>'
+      + setupField(say('meGRadius'), 'radiusM', g.radiusM == null ? 200 : g.radiusM, true)
+      + setupField(say('meGLate'), 'lateCutoff', g.lateCutoff || '09:30', false)
+      + setupField(say('meGRate'), 'labourRate', g.labourRate == null ? '' : g.labourRate, true)
+      + '<p class="me-note">' + esc(say('meGPenalty')) + '</p>'
+      + setupField(say('meGPenEach'), 'latePenalty', g.latePenalty || 0, true)
+      + setupField(say('meGPenGrace'), 'lateGraceDays', g.lateGraceDays || 0, true)
+      + setupField(say('meGPenCap'), 'latePenaltyCap', g.latePenaltyCap || 0, true)
+      + '<p class="me-note" data-g-why>' + (need ? esc(say(need)) : '') + '</p>'
+      + '<button type="button" class="btn btn-primary me-wide" data-act="meSetupSave"' + (need ? ' aria-disabled="true"' : '') + '>'
+      + esc(say('meGSave')) + '</button></form>';
+  }
+  function setupSheet() {
+    const m = model();
+    if (m.offline) { toast(say('mePinOffline'), 'warn'); return; }
+    if (!can(m, 'garageSetup')) return;
+    const g = garageRecord(m) || { key: 'garage' };
+    // A copy the server sent without its money fields is never written back (the server refuses it): not drawn over.
+    if (g._redacted) { sheet(say('meSetup'), empty(say('meSetupHint'), 'edit')); return; }
+    setupAt = null;
+    sheet(say('meSetup'), setupHtml(g));
+  }
+  function onSetupInput(ev) {
+    const t = ev && ev.target;
+    if (!t || typeof t.closest !== 'function' || !t.closest('[data-sheet="mesetup"]')) return;
+    recheckSetup();
+  }
+  function recheckSetup() {
+    const form = setupForm();
+    if (!form) return;
+    const need = setupNeed(setupVals(form));
+    const why = form.querySelector('[data-g-why]'), b = form.querySelector('[data-act="meSetupSave"]');
+    if (why) why.textContent = need ? say(need) : '';
+    if (b && b.getAttribute('data-busy') !== 'true') { if (need) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
+  }
+  function setupHere() {
+    geo().then(function (p) {
+      const form = setupForm();
+      const area = form && form.querySelector ? form.querySelector('[data-g-area]') : null;
+      if (!p || !p.coords) { toast(say('meGLocFail'), 'warn'); return; }
+      setupAt = { lat: Number(p.coords.latitude), lng: Number(p.coords.longitude) };
+      if (area) area.textContent = fill('meGAreaSet', setupAt.lat.toFixed(5), setupAt.lng.toFixed(5));
+      toast(say('meGLocGot'), 'ok');
+    });
+  }
+  // The row read again, only the fields the sheet drew changed, written back whole (the old app's saveGarage).
+  function setupRecord(cur, v, at) {
+    const g = {};
+    for (const k in (cur || {})) if (has(cur, k)) g[k] = cur[k];
+    g.key = 'garage';
+    g.name = v.name || g.name || '';
+    g.biz = v.biz || g.biz || g.name;
+    if (at) { g.lat = at.lat; g.lng = at.lng; g.locSet = true; }
+    g.radiusM = Number(v.radiusM);
+    g.lateCutoff = v.lateCutoff;
+    g.labourRate = Number(v.labourRate);
+    g.latePenalty = Number(v.latePenalty) || 0;
+    g.lateGraceDays = Number(v.lateGraceDays) || 0;
+    g.latePenaltyCap = Number(v.latePenaltyCap) || 0;
+    return g;
+  }
+  async function saveSetup(el) {
+    const form = setupForm(), m = model(), D = db();
+    if (!form || !el || el.getAttribute('data-busy') === 'true' || !can(m, 'garageSetup') || !D || typeof D.get !== 'function') return;
+    const v = setupVals(form);
+    if (setupNeed(v)) { recheckSetup(); return; }
+    el.setAttribute('data-busy', 'true');
+    working(el, say('meSending'));
+    try {
+      const cur = await D.get('meta', 'garage');
+      if (cur && cur._redacted) throw new Error('a copy without its money fields');
+      await D.put('meta', setupRecord(cur || { key: 'garage' }, v, setupAt));
+    } catch (e) {
+      el.removeAttribute('data-busy');
+      el.removeAttribute('aria-disabled');
+      el.textContent = say('meGSave');
+      toast(say('meSaveFailed'), 'bad');
+      return;
+    }
+    setupAt = null;
+    const V = overlay();
+    if (V && typeof V.closeSheet === 'function') V.closeSheet();
+    toast(say('meGSaved'), 'ok');
   }
 
   const ACTS = {
@@ -2053,13 +2377,19 @@
     meUsage: openUsage,
     meUsageDays: setUsageDays,
     meImport: needsNetwork('meImport', 'meImportHint', 'add'),
-    meSetup: needsNetwork('meSetup', 'meSetupHint', 'edit'),
+    meSetup: setupSheet,
+    meSetupHere: setupHere,
+    meSetupSave: saveSetup,
     meSignOut: signOut
   };
 
   const api = {
+    // Round 9, item 11: the driver's page, for the suite.
+    myReports: myReports, reportState: reportState,
     render: render,
     deviceSheet: deviceSheet,
+    // Round 9, item 2: Garage setup's sheet, its refusals and the row it writes.
+    setupHtml: setupHtml, setupNeed: setupNeed, setupRecord: setupRecord,
     mount: mount,
     unmount: unmount,
     // Test seams only, the shape of Router._reset and Shell._reset: a node

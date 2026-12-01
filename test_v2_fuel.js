@@ -812,8 +812,10 @@ test('5.8 the states: loading, empty, error, offline', () => {
   const l = load();
   const loading = l.Fuel.render(shell({ cache: { buses: [], components: [] } }));
   assert(/class="skeleton"/.test(loading), 'no skeleton while the fuel store has not loaded');
-  assert(/data-act="ftLog" data-kind="fuel"/.test(loading), 'the four buttons wait for a store');
-  assert.strictEqual(count(loading, /class="btn[^"]*"[^>]*data-act="ft(Log|Fit)"/g), 4);
+  assert(/data-act="ftLog" data-kind="fuel"/.test(loading), 'the five buttons wait for a store');
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), items 6 and 7: the two Fit buttons open the old app's several-at-once
+   * sheet (ftFitMany), and "Add a piece" is the fifth; none of the five waits for a store. */
+  assert.strictEqual(count(loading, /class="btn[^"]*"[^>]*data-act="ft(Log|FitMany|AddPiece)"/g), 5);
   const empty = l.Fuel.render(shell({ cache: { buses: [], fuel: [], def: [], components: [] } }));
   assert(/No fills recorded yet/.test(empty) && /Log the first diesel fill\./.test(empty));
   const off = l.Fuel.render(shell({ cache: cacheOf(), offline: true }));
@@ -836,12 +838,16 @@ test('5.9 a failed read draws errorState with a Retry, and the retry reloads', a
  * 6. BUTTONS AND TABS BY CAPABILITY
  * =================================================================================================== */
 
-test('6.1 the four buttons, "Log diesel" the only primary', () => {
+/* CHANGED ON PURPOSE, round 8 (29 Nov 2026), items 6 and 7: "Fit tyres to a bus" and "Fit batteries to a bus" (the old
+ * app's tyFit and btFit, its several-at-once sheet) and "Add a piece" (any kind, fitted or kept in the store). Still
+ * one primary, "Log diesel". */
+test('6.1 the five buttons, "Log diesel" the only primary', () => {
   ['owner', 'supervisor', 'store', 'crewmanager'].forEach((role) => {
     const html = html5(load(), { role: role });
     assert.strictEqual(count(html, /btn btn-primary/g), 1, role);
     assert(/btn btn-primary" data-act="ftLog" data-kind="fuel"/.test(html), role);
-    ['Log diesel', 'Log AdBlue', 'Fit tyre', 'Fit battery'].forEach((w) => assert(strip(html).indexOf(w) >= 0, role + ' lacks ' + w));
+    ['Log diesel', 'Log AdBlue', 'Fit tyres to a bus', 'Fit batteries to a bus', 'Add a piece'].forEach((w) => assert(strip(html).indexOf(w) >= 0, role + ' lacks ' + w));
+    assert(/data-act="ftFitMany" data-kind="tyre"/.test(html) && /data-act="ftFitMany" data-kind="battery"/.test(html) && /data-act="ftAddPiece"/.test(html), role + ': the buttons do not open the round-8 sheets');
     assert(/data-density="yard"/.test(html), 'the buttons lost their 48px at desk');
   });
 });
@@ -964,10 +970,12 @@ test('8.3 the register link is present for viewStore and ABSENT for a crew manag
 test('8.4 actions follow state: Fit for removed/refurbished, Remove for in-service, Send out for either, Back for sent-out', () => {
   const html = pieces(load());
   const acts = (id) => (html.match(new RegExp('data-act="(ft[A-Za-z]+)"[^>]*data-id="' + id + '"', 'g')) || []).map((s) => s.match(/ft[A-Za-z]+/)[0]);
-  assert.deepStrictEqual(acts('c1'), ['ftRemove', 'ftSend']);
-  assert.deepStrictEqual(acts('c3'), ['ftFit', 'ftSend']);
-  assert.deepStrictEqual(acts('c4'), ['ftReturn']);      // the missing half of the one-way door
-  assert.deepStrictEqual(acts('c5'), ['ftFit']);
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), item 7: Scrap (the old app's scrapComp) on every piece that is not
+   * scrapped already and not at a vendor (its pass is still out, and recording it back puts the piece in service). */
+  assert.deepStrictEqual(acts('c1'), ['ftRemove', 'ftSend', 'ftScrap']);
+  assert.deepStrictEqual(acts('c3'), ['ftFit', 'ftSend', 'ftScrap']);
+  assert.deepStrictEqual(acts('c4'), ['ftReturn']);      // the missing half of the one-way door; no Scrap while out
+  assert.deepStrictEqual(acts('c5'), ['ftFit', 'ftScrap']);
   assert.deepStrictEqual(acts('c6'), []);
 });
 
@@ -1413,12 +1421,20 @@ test('13.1 every id this file registers has a Hindi KEY (empty = pending) and no
                   'ftFillSearch', 'ftFillNoMatch', 'ftPieceSearch', 'ftPieceNoMatch', 'ftPiecesMore',
                   'ftPanelLast', 'ftPanelSince', 'ftPanelTank', 'ftPanelUsual', 'ftPanelTypeOdo', 'ftPanelTypeLitres',
                   'ftPanelBack', 'ftPanelFirst'];
+  /* CHANGED ON PURPOSE again, round 8 (29 Nov 2026), the same way: the round-8 order says "every new label ships with
+   * its Hindi; the old app's own where it has the words (i18n-hi.js)". Round 8's words of items 2, 5, 6, 7 and 9 are
+   * named here; those the old app or the glossary did not have are the builder's drafts, listed for the owner in
+   * ROUND-8-FIXES.md. Every other id must still be pending. */
+  const ROUND8 = ["ftFittedTyres", "ftFittedBatteries", "ftStoredTyres", "ftStoredBatteries", "ftActScrap", "ftAddBatteryRow", "ftAddPiece", "ftAddTyreRow", "ftDropRow", "ftEvAdded", "ftFitBattery", "ftFitNow", "ftFitTyre", "ftHere", "ftKeepStore", "ftKind", "ftKindAlternator", "ftKindBattery", "ftKindInjector", "ftKindOther", "ftKindStarter", "ftKindTyre", "ftLocFail", "ftLocGetting", "ftLocGot", "ftNeedOneBattery", "ftNeedOneTyre", "ftNeedPieceKind", "ftNewBatteryNo", "ftNewTwice", "ftNewTyreNo", "ftOdoAskSup", "ftOdoAskSupClear", "ftOdoMarkedOff", "ftOdoNotWorking", "ftOldBattery", "ftOldBatteryNo", "ftOldNone", "ftOldOther", "ftOldTwice", "ftOldTyre", "ftOldTyreNo", "ftPieceAdded", "ftPlace", "ftPlacePh", "ftPosBattery1", "ftPosBattery2", "ftPosSpare", "ftPump", "ftPumpPh", "ftRecAddedFitted", "ftRecAddedStore", "ftRecAlternator", "ftRecFittedFor", "ftRecInjector", "ftRecOther", "ftRecReplacedBy", "ftRecScrapped", "ftRecStarter", "ftRowBattery", "ftRowNeedPosition", "ftRowTyre", "ftScrapAsk", "ftScrapDone", "ftScrapOffBus", "ftSerialTwiceAny", "ftStInStore", "ftTabPasses", "ftWhereNow"];
   const noHi = table.split('\n').filter((l) => /^\s+ft[A-Za-z]+:/.test(l) && !/hi: ''/.test(l)
-    && ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) < 0);
+    && ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) < 0 && ROUND8.indexOf((/^\s+(ft[A-Za-z0-9]+):/.exec(l) || [])[1]) < 0);
   assert.deepStrictEqual(noHi, [], 'a word with a Hindi value written by a builder, or no Hindi key');
   const r3 = table.split('\n').filter((l) => ROUND3.indexOf((/^\s+(ft[A-Za-z]+):/.exec(l) || [])[1]) >= 0);
   assert.strictEqual(r3.length, ROUND3.length, 'a round-3 word is missing from the table');
   assert.deepStrictEqual(r3.filter((l) => /hi: ''/.test(l)), [], 'a round-3 word shipped without its Hindi');
+  const r8 = table.split('\n').filter((l) => ROUND8.indexOf((/^\s+(ft[A-Za-z0-9]+):/.exec(l) || [])[1]) >= 0);
+  assert.strictEqual(r8.length, ROUND8.length, 'a round-8 word is missing from the table');
+  assert.deepStrictEqual(r8.filter((l) => /hi: ''/.test(l)), [], 'a round-8 word shipped without its Hindi');
 });
 
 test('13.2 every say("…") in the file is an id the table holds (w() throws on an unregistered id)', () => {
@@ -1437,9 +1453,13 @@ test('13.2 every say("…") in the file is an id the table holds (w() throws on 
 test('13.3 in Hindi mode every fixed word the screen draws is a pending id with its mark', () => {
   const l = load({ lang: 'hi' });
   const html = l.Fuel.render(shell({ cache: cacheOf() }));
-  ['ftLogDiesel', 'ftLogDef', 'ftFitTyre', 'ftFitBattery', 'ftTabFills', 'ftTabMileage', 'ftTabPieces', 'ftFull'].forEach((id) => {
+  /* CHANGED ON PURPOSE, round 8 (29 Nov 2026): ftFitTyre and ftFitBattery ship with the old app's Hindi now (tyFit,
+   * btFit), so they are drawn in it, unmarked; the rest are still pending, with their mark. */
+  ['ftLogDiesel', 'ftLogDef', 'ftTabFills', 'ftTabMileage', 'ftTabPieces', 'ftFull'].forEach((id) => {
     assert(html.indexOf('[' + id + ']') >= 0, id + ' did not come from the table');
   });
+  assert(html.indexOf('बस पर टायर लगाएँ') >= 0 && html.indexOf('बस पर बैटरी लगाएँ') >= 0 && html.indexOf('[ftFitTyre]') < 0,
+    'the two Fit buttons are not drawn in the old app\'s Hindi');
 });
 
 test('13.4 the screen registers with the Router under its own id and declares both capabilities', () => {
@@ -1673,6 +1693,386 @@ mustRedWith('15.8 MUTANT: the form\'s bus row stops carrying the usual turns 15.
 mustRedWith('15.9 MUTANT: the Mileage tab shows its last tank as the usual turns 15.3 red',
   { src: mutant('fullAt: ex.fullAt, run: ex.run, falling: ex.falling, usual: us ? us.kmpl : null });',
                 'fullAt: ex.fullAt, run: ex.run, falling: ex.falling, usual: r.kmpl });') }, rule153);
+
+/* ===================================================================================================
+ * 16. ROUND 8 (evidence/round8-check/ORDER.md): items 2, 5, 6, 7 and 9 on this screen. Each rule is held here, and each
+ * is broken once below (a MUTANT that must turn it red), as the order asks: "every new rule broken once".
+ * =================================================================================================== */
+function mustRedAsync(name, opts, rule) {
+  test(name, async () => {
+    let red = false;
+    try { await rule(load(opts)); } catch (e) { red = true; }
+    assert(red, 'the check stayed GREEN with the mutation applied -- it is decoration');
+  });
+}
+const R8_ON = () => [component('o1', { state: 'in-service', busId: 'b1', position: 'FL', serial: 'S-o1' }),
+                     component('o2', { state: 'in-service', busId: 'b1', position: 'FR', serial: 'S-o2' }),
+                     component('o3', { kind: 'battery', state: 'in-service', busId: 'b1', position: 'Battery 1' }),
+                     component('o4', { state: 'in-service', busId: 'b2', position: 'FL' }),
+                     component('s1', { state: 'sent-out', serial: 'S-s1' })];
+const r8db = () => ({ components: R8_ON(), buses: [{ id: 'b1', regNo: REG(1), odometer: 41000 }, { id: 'b2', regNo: REG(2), odometer: 30000 }] });
+const r8rows = (list) => list.map((r, i) => Object.assign({ n: i + 1, serial: '', position: '', old: '', oldTyped: '', cost: '', warranty: '' }, r));
+
+// 16.1 item 6: all rows or none, decided before anything is written, with the row and the reason in words.
+function rule161(l) {
+  const onBus = { o1: { id: 'o1' }, o2: { id: 'o2' } };
+  const v = (rows, busId) => l.Fuel.validateFitMany({ kind: 'tyre', busId: busId === undefined ? 'b1' : busId, odometer: '', rows: r8rows(rows) },
+                                                    { lastKm: null, broken: true, onBus: onBus });
+  assert(!v([{ serial: 'N1', position: 'FL' }], '').ok, 'no bus was let through');
+  const none = v([{}, {}]);
+  assert(!none.ok && none.reason === 'Fill in at least one tyre number', 'no number: ' + none.reason);
+  const nopos = v([{ serial: 'N1', position: 'FL' }, { serial: 'N2' }]);
+  assert(!nopos.ok && nopos.reason === 'Tyre 2: say which position', 'row 2 with no position: ' + nopos.reason);
+  const twiceOld = v([{ serial: 'N1', position: 'FL', old: 'o1' }, { serial: 'N2', position: 'FR', old: 'o1' }]);
+  assert(!twiceOld.ok && /same old piece/.test(twiceOld.reason), 'the same old piece in two rows: ' + twiceOld.reason);
+  const twiceNew = v([{ serial: 'N 1', position: 'FL' }, { serial: 'n1', position: 'FR' }]);
+  assert(!twiceNew.ok && /same new number/.test(twiceNew.reason), 'the same new number in two rows: ' + twiceNew.reason);
+  const gone = v([{ serial: 'N1', position: 'FL', old: 'o9' }]);
+  assert(!gone.ok && /changed while you were looking/.test(gone.reason), 'a piece no longer on the bus: ' + gone.reason);
+  const ok = v([{ serial: ' N1 ', position: ' FL ', old: 'o1' }, {}, { serial: 'N3', position: 'RR-outer', old: '__other__', oldTyped: ' OLD-9 ' }]);
+  assert(ok.ok && ok.rows.length === 2, 'two rows with numbers is not a save of two: ' + JSON.stringify(plain(ok)));
+  assert.deepStrictEqual(plain(ok.rows.map((r) => [r.serial, r.position, r.oldId, r.oldTyped])), [['N1', 'FL', 'o1', ''], ['N3', 'RR-outer', null, 'OLD-9']]);
+}
+test('16.1 ROUND 8 item 6: several at once is all rows or none, and says which row and why', () => rule161(load()));
+mustRedWith('16.1b MUTANT: the same old piece in two rows is let through turns 16.1 red',
+  { src: mutant("if (seenOld[oldId]) { out.reason = say('ftOldTwice'); return out; }", '') }, rule161);
+mustRedWith('16.1c MUTANT: a row with a number and no position is let through turns 16.1 red',
+  { src: mutant("      if (!position) {\n        out.reason = say('ftRowNeedPosition'", "      if (false) {\n        out.reason = say('ftRowNeedPosition'") }, rule161);
+
+// 16.2 item 6: one transaction; each new piece points at what it replaced, each piece coming off at its replacement.
+async function rule162(l) {
+  const db = l.db;
+  let calls = 0;
+  const pm = db.putMany.bind(db);
+  db.putMany = async (e) => { calls++; return pm(e); };
+  const res = await l.Fuel.writeFitMany({ kind: 'tyre', busId: 'b1', odo: 41000, rows: [
+    { serial: 'N1', position: 'FL', oldId: 'o1', oldTyped: '', cost: '18500' },
+    { serial: 'N2', position: 'FR', oldId: null, oldTyped: 'OLD-TYPED', cost: '' }] });
+  assert(res.ok && res.fitted === 2 && res.stored === 1, JSON.stringify(plain(res)));
+  assert.strictEqual(calls, 1, 'several at once is not one local transaction (DB.putMany)');
+  const all = db.rows('components');
+  const n1 = all.filter((c) => c.serial === 'N1')[0], n2 = all.filter((c) => c.serial === 'N2')[0];
+  const o1 = db.row('components', 'o1'), o2 = db.row('components', 'o2');
+  assert(n1 && n1.state === 'in-service' && n1.busId === 'b1' && n1.position === 'FL' && n1.cost === 18500, 'the new tyre: ' + JSON.stringify(n1));
+  assert(n1.replacedId === 'o1' && n1.replacedSerial === 'S-o1' && n1.history[0].note === 'Fitted, replacing S-o1', 'the new tyre does not point at the one it replaced: ' + JSON.stringify(n1));
+  assert(n2.replacedId === undefined && n2.replacedSerial === 'OLD-TYPED' && n2.history[0].note === 'Fitted, replacing OLD-TYPED', 'a typed old number: ' + JSON.stringify(n2));
+  assert(o1.state === 'removed' && o1.busId === null && o1.replacedById === n1.id, 'the tyre coming off: ' + JSON.stringify(o1));
+  const last = o1.history[o1.history.length - 1];
+  assert(last.type === 'remove' && last.busId === 'b1' && last.position === 'FL' && last.odo === 41000 && last.note === 'Replaced by N1', 'its history: ' + JSON.stringify(last));
+  assert(o2.state === 'in-service' && !o2.replacedById, 'a typed old number touched a record');
+  const before = db.writes.length;
+  const res2 = await l.Fuel.writeFitMany({ kind: 'tyre', busId: 'b1', odo: 41000, rows: [
+    { serial: 'N3', position: 'RL-outer', oldId: 'o2', oldTyped: '' }, { serial: 'N4', position: 'RL-inner', oldId: 'o1', oldTyped: '' }] });
+  assert(!res2.ok && db.writes.length === before, 'a piece no longer in service let part of the save through');
+}
+test('16.2 ROUND 8 item 6: one save, each new piece pointing at what it replaced and each old one at its replacement', () => rule162(load({ db: r8db() })));
+mustRedAsync('16.2b MUTANT: the piece coming off is not told what replaced it turns 16.2 red',
+  { db: r8db(), src: mutant('state: \'removed\', busId: null, replacedById: made.id,', 'state: \'removed\', busId: null,') }, rule162);
+mustRedAsync('16.2c MUTANT: a piece that changed under the sheet stops nothing turns 16.2 red',
+  { db: r8db(), src: mutant("        return { ok: false, reason: 'changed', message: say('ftChanged') };\n      }\n      olds[id] = got;", "      }\n      olds[id] = got || {};") }, rule162);
+
+// 16.3 item 6: the sheet -- four rows for tyres, two for batteries; the old app's positions; what can come off.
+function rule163(l) {
+  const comps = R8_ON(), buses = cacheOf().buses;
+  const ty = l.Fuel.fitManySheet({ kind: 'tyre', components: comps, busId: null, buses: buses, fills: [], meId: 'u-sup' });
+  const bt = l.Fuel.fitManySheet({ kind: 'battery', components: comps, busId: null, buses: buses, fills: [], meId: 'u-sup' });
+  assert.strictEqual(count(ty, /data-fit-row>/g), 4, 'four rows for tyres');
+  assert.strictEqual(count(bt, /data-fit-row>/g), 2, 'two rows for batteries');
+  assert(/data-row-field="warranty"/.test(bt) && !/data-row-field="warranty"/.test(ty), 'a warranty for a battery and none for a tyre');
+  assert(/<datalist id="ft-pos-tyre">/.test(ty) && /value="RR-outer"/.test(ty) && /value="Spare"/.test(ty) && /value="Battery 1"/.test(bt), 'the old app\'s positions are not offered');
+  assert(/data-act="ftAddRow"/.test(ty) && /\+ Add another tyre/.test(strip(ty)), 'no "+ Add another tyre"');
+  const opts = l.Fuel.oldOptions('tyre', 'b1', comps, '');
+  assert(/value="o1"/.test(opts) && /value="o2"/.test(opts), 'the bus\'s tyres in service are not offered as coming off');
+  assert(!/value="o3"/.test(opts) && !/value="o4"/.test(opts) && !/value="s1"/.test(opts), 'a battery, another bus\'s tyre or one at a vendor was offered');
+  assert(/value="__other__"/.test(opts) && /— none \/ first fitting —/.test(opts), 'no "none" or "Not tracked"');
+  assert(/value="o1" selected/.test(l.Fuel.oldOptions('tyre', 'b1', comps, 'o1')) && !/selected>/.test(l.Fuel.oldOptions('tyre', 'b2', comps, 'o1').replace(/<option value="" selected>/, '')), 'a choice is not kept on its bus, or not dropped on another');
+}
+test('16.3 ROUND 8 item 6: the sheet has the old app\'s rows and positions, and offers only that bus\'s pieces to come off', () => rule163(load()));
+mustRedWith('16.3b MUTANT: the old pieces offered are not that bus\'s turns 16.3 red',
+  { src: mutant("&& String(c.busId) === String(busId) && (c.kind || 'other') === kind) out.push(c);", "&& (c.kind || 'other') === kind) out.push(c);") }, rule163);
+
+// 16.4 item 7: a piece of every kind, kept in the store or fitted, in the old app's shape and with its life numbers.
+async function rule164(l) {
+  const F = l.Fuel;
+  assert(!F.validateAddPiece({ kind: '', serial: 'X' }).ok && !F.validateAddPiece({ kind: 'alternator', serial: ' ' }).ok, 'no kind or no number let through');
+  assert(F.validateAddPiece({ kind: 'alternator', serial: 'ALT-1', where: 'store' }).ok, 'a piece kept in the store needs no bus');
+  assert(!F.validateAddPiece({ kind: 'alternator', serial: 'ALT-1', where: 'bus', busId: '' }, { broken: true }).ok, 'fitted with no bus');
+  assert(!F.validateAddPiece({ kind: 'alternator', serial: 'ALT-1', where: 'bus', busId: 'b1', position: '' }, { broken: true }).ok, 'fitted with no position');
+  const kept = (await F.writeAddPiece({ kind: 'alternator', serial: 'ALT-1', where: 'store', cost: '9500', warranty: '6' })).rec;
+  assert(kept.state === 'removed' && kept.busId === null && kept.position === '' && kept.maxRefurb === 5 && kept.warrantyMonths === 6 && kept.cost === 9500, 'kept in the store: ' + JSON.stringify(kept));
+  assert(kept.history.length === 1 && kept.history[0].type === 'install' && !kept.history[0].busId && kept.history[0].note === 'Added to store', 'its history: ' + JSON.stringify(kept.history));
+  const fitted = (await F.writeAddPiece({ kind: 'starter', serial: 'ST-1', where: 'bus', busId: 'b1', position: 'Engine', odo: 41000 })).rec;
+  assert(fitted.state === 'in-service' && fitted.busId === 'b1' && fitted.position === 'Engine' && fitted.maxRefurb === 4 && fitted.history[0].note === 'Added & fitted', 'fitted: ' + JSON.stringify(fitted));
+  for (const [k, m, label] of [['injector', 3, 'Injector'], ['other', 3, 'Component'], ['tyre', 2, 'Tyre'], ['battery', 2, 'Battery']]) {
+    const r = (await F.writeAddPiece({ kind: k, serial: k + '-1', where: 'store' })).rec;
+    assert(r.maxRefurb === m && r.label === label && r.kind === k, k + ': ' + JSON.stringify(r));
+  }
+  assert.strictEqual(F.stateWordOf(kept), 'In the store', 'a piece never fitted says "Removed"');
+  assert.strictEqual(F.stateWordOf(Object.assign({}, kept, { history: [] })), 'Removed', 'a removed piece with no history is guessed "In the store"');
+  assert.strictEqual(F.stateWordOf(Object.assign({}, kept, { history: kept.history.concat([{ type: 'install', at: 1, busId: 'b1' }, { type: 'remove', at: 2, busId: 'b1' }]) })), 'Removed', 'a piece taken off a bus says "In the store"');
+}
+test('16.4 ROUND 8 item 7: a piece of every kind, kept in the store or fitted, in the old app\'s shape', () => rule164(load({ db: r8db() })));
+mustRedAsync('16.4b MUTANT: a piece kept in the store is written as fitted turns 16.4 red',
+  { db: r8db(), src: mutant("      made.state = 'removed'; made.position = '';", "      made.position = '';") }, rule164);
+
+// 16.5 item 7: scrap -- off any bus, end of life, one history line; never from a vendor.
+async function rule165(l) {
+  const res = await l.Fuel.writeScrap('o1');
+  const o1 = l.db.row('components', 'o1');
+  assert(res.ok && o1.state === 'scrapped' && o1.busId === null && o1.position === '', 'scrapped: ' + JSON.stringify(o1));
+  const h = o1.history[o1.history.length - 1];
+  assert(h.type === 'scrap' && h.note === 'Scrapped', 'its history: ' + JSON.stringify(h));
+  const out = await l.Fuel.writeScrap('s1');
+  assert(!out.ok && l.db.row('components', 's1').state === 'sent-out', 'a piece at a vendor was scrapped');
+}
+test('16.5 ROUND 8 item 7: scrap takes a piece off its bus for good, and never one at a vendor', () => rule165(load({ db: r8db() })));
+mustRedAsync('16.5b MUTANT: scrap from a vendor turns 16.5 red',
+  { db: r8db(), src: mutant("var c = await loadPiece(id, ['in-service', 'removed', 'refurbished']);", "var c = await loadPiece(id, ['in-service', 'removed', 'refurbished', 'sent-out']);") }, rule165);
+
+// 16.6 item 2: the fuel form's tick for the logins that write a bus, one line for the others; the mark written with its time.
+async function rule166(l) {
+  const fl = cacheOf();
+  const sup = l.Fuel.fillSheet({ kind: 'fuel', buses: fl.buses, fills: fl.fuel, meId: 'u-sup', mayMark: true });
+  const st = l.Fuel.fillSheet({ kind: 'fuel', buses: fl.buses, fills: fl.fuel, meId: 'u-store', mayMark: false });
+  assert(/data-odo-tick/.test(sup) && /Odometer not working on this bus/.test(strip(sup)) && !/data-odo-ask/.test(sup), 'the supervisor has no tick');
+  assert(!/data-odo-tick/.test(st) && /data-odo-ask/.test(st) && /ask the supervisor to mark it/.test(strip(st)), 'the store has a tick, or no line');
+  const v = { litres: 40, cost: 3680, odo: null, full: true };
+  const r1 = await l.Fuel.writeFill({ kind: 'fuel', busId: 'b1', vals: v, me: { id: 'u-sup', role: 'supervisor' }, mark: true });
+  const b1 = l.db.row('buses', 'b1');
+  assert(r1.ok && b1.odoBroken === true && typeof b1.odoBrokenAt === 'number', 'ticked: ' + JSON.stringify(b1));
+  await l.Fuel.writeFill({ kind: 'fuel', busId: 'b1', vals: Object.assign({}, v, { odo: 41500 }), me: { id: 'u-sup', role: 'supervisor' }, mark: false });
+  const b2 = l.db.row('buses', 'b1');
+  assert(b2.odoBroken === false && b2.odoBrokenAt === null, 'unticked: ' + JSON.stringify(b2));
+  await l.Fuel.writeFill({ kind: 'fuel', busId: 'b2', vals: v, me: { id: 'u-store', role: 'store' }, mark: true });
+  assert(!l.db.row('buses', 'b2').odoBroken, 'the store marked a bus, which the server refuses');
+}
+test('16.6 ROUND 8 item 2: "Odometer not working" on the fuel form for the supervisor, with its time; one line for the store', () => rule166(load({ db: r8db() })));
+mustRedAsync('16.6b MUTANT: the mark is written without its time turns 16.6 red',
+  { db: r8db(), src: mutant('fresh.odoBrokenAt = o.mark ? at : null;', 'fresh.odoBrokenAt = null;') }, rule166);
+
+// 16.6c item 2, the audit's early look at 02c4504: a login that may not mark a bus (the store) is told, on a bus already
+// marked, who can take the mark off; on one not marked, who can put it on. One of the two lines, by the chosen bus.
+function rule166c(l) {
+  const fl = cacheOf();
+  const st = l.Fuel.fillSheet({ kind: 'fuel', buses: fl.buses, fills: fl.fuel, meId: 'u-store', mayMark: false });
+  assert(/data-odo-ask-clear/.test(st) && /ask the supervisor to take the mark off/.test(strip(st)), 'the store has no line for a marked bus');
+  const s = fakeSheet(); withSheet(l, s);
+  const ask = el(), clear = el(); ask.hidden = true; clear.hidden = true;
+  const q = s.sheet.querySelector;
+  s.sheet.querySelector = (sel) => (sel === '[data-odo-ask]' ? ask : sel === '[data-odo-ask-clear]' ? clear : q(sel));
+  s.pick({ value: 'b1', 'data-last': '40400', 'data-hint': '', 'data-broken': '' });
+  l.Fuel._recheck();
+  assert(!ask.hidden && clear.hidden, 'a bus not marked (ask, clear hidden): ' + JSON.stringify([ask.hidden, clear.hidden]));
+  s.pick({ value: 'b2', 'data-last': '', 'data-hint': '', 'data-broken': 'Odometer marked not working since 12 November' });
+  l.Fuel._recheck();
+  assert(ask.hidden && !clear.hidden, 'a bus marked (ask, clear hidden): ' + JSON.stringify([ask.hidden, clear.hidden]));
+}
+test('16.6c ROUND 8 item 2, the audit\'s early look: the store is told who can take a bus\'s odometer mark off', () => rule166c(load({ db: r8db() })));
+mustRedWith('16.6d MUTANT: the line for a marked bus never shown turns 16.6c red',
+  { db: r8db(), src: mutant('if (askClear) askClear.hidden = !vals.busId || !vals.broken;', 'if (askClear) askClear.hidden = true;') }, rule166c);
+
+// 16.7 item 5: the pumps of earlier fills, newest first, once each; a place read as a position in the old app's four shapes.
+function rule167(l) {
+  const F = l.Fuel;
+  const fills = [{ pump: 'Jio-bp Ajmer Road', at: T - DAY }, { pump: 'jio-BP  ajmer road', at: T - HOUR }, { pump: 'HP Tonk Road', at: T - 2 * DAY },
+                 { pump: '', at: T }, { pump: 'Undated pump' }];
+  assert.deepStrictEqual(plain(F.knownPumps(fills)), ['jio-BP ajmer road', 'HP Tonk Road', 'Undated pump'], 'not newest first, once each, newest spelling');
+  const many = []; for (let i = 0; i < 45; i++) many.push({ pump: 'Pump ' + i, at: T - i * HOUR });
+  assert.strictEqual(F.knownPumps(many).length, 40, 'more than 40 offered');
+  const want = { lat: 26.9124, lng: 75.7873 };
+  for (const t of ['26.9124, 75.7873', 'https://www.google.com/maps?q=26.9124,75.7873', 'https://www.google.com/maps/@26.9124,75.7873,15z',
+                   'https://www.google.com/maps/place/X/data=!3d26.9124!4d75.7873']) assert.deepStrictEqual(plain(F.parseLatLng(t)), want, t);
+  assert.strictEqual(F.parseLatLng('Ajmer Road'), null, 'words read as a position');
+  assert.strictEqual(F.parseLatLng('126.9, 75.7'), null, 'an impossible latitude read as a position');
+}
+test('16.7 ROUND 8 item 5: the earlier pumps offered, and a map link or "lat, lng" read as a position', () => rule167(load()));
+mustRedWith('16.7b MUTANT: the same pump in another case is offered twice turns 16.7 red',
+  { src: mutant('if (!n || seen[n.toLowerCase()]) continue;', 'if (!n || seen[n]) continue;') }, rule167);
+test('16.7c ROUND 8 item 5: a fill writes lat and lng only with a position, and keeps the pump and the place', async () => {
+  const l = load({ db: r8db() });
+  const v = { litres: 40, cost: 3680, odo: 41500, full: true };
+  const a = await l.Fuel.writeFill({ kind: 'fuel', busId: 'b1', vals: v, me: { id: 'u-sup', role: 'supervisor' }, pump: ' Test  Pump ', place: '26.9124, 75.7873', point: { lat: 26.9124, lng: 75.7873 } });
+  assert(a.ok && a.rec.pump === 'Test Pump' && a.rec.lat === 26.9124 && a.rec.lng === 75.7873 && a.rec.place === '26.9124, 75.7873', JSON.stringify(a.rec));
+  const b = await l.Fuel.writeFill({ kind: 'fuel', busId: 'b1', vals: Object.assign({}, v, { odo: 41800 }), me: { id: 'u-sup', role: 'supervisor' }, pump: 'Test Pump', place: '' });
+  assert(b.ok && !('lat' in b.rec) && !('lng' in b.rec), 'a fill without a position carries lat or lng: ' + JSON.stringify(b.rec));
+});
+
+// 16.8 item 9: every pass in one list -- counts, a search over every pass, at a vendor longest out first, then back.
+const R8_PASSES = () => [
+  { id: 'g1', no: 'OJ-1', status: 'out', issuedAt: T - 20 * DAY, vendorName: 'Vendor A', unitName: 'Alternator', unitSerial: 'ALT-1', busId: 'b1', componentId: 's1' },
+  { id: 'g2', no: 'OJ-2', status: 'out', issuedAt: T - 3 * DAY, vendorName: 'Vendor B', unitName: 'Starter', unitSerial: 'ST-1', busId: 'b2' },
+  { id: 'g3', no: 'OJ-3', status: 'returned', issuedAt: T - 30 * DAY, returnedAt: T - 10 * DAY, vendorName: 'Vendor C', unitName: 'Injector', unitSerial: 'IN-1', busId: 'b1' },
+  { id: 'g4', no: 'OJ-4', status: 'returned', issuedAt: T - 9 * DAY, returnedAt: T - DAY, vendorName: 'Vendor D', unitName: 'Tyre', unitSerial: 'TY-1', busId: 'b3', serialMismatch: true }];
+function rule168(l) {
+  const F = l.Fuel, bm = { b1: { regNo: REG(1) }, b2: { regNo: REG(2) }, b3: { regNo: REG(3) } };
+  F._reset();
+  const r = F.passRows(R8_PASSES(), bm, T);
+  assert.deepStrictEqual(plain(r.counts), { out: 2, late: 1, back: 2 }, 'the three counts');
+  assert.deepStrictEqual(plain(r.rows.map((x) => x.rec.id)), ['g1', 'g2', 'g4', 'g3'], 'not at a vendor longest out first, then back newest first');
+  F.setPassQuery('injector');
+  assert.deepStrictEqual(plain(F.passRows(R8_PASSES(), bm, T).rows.map((x) => x.rec.id)), ['g3'], 'the search does not reach a pass that is back');
+  F.setPassQuery(REG(3).toLowerCase());
+  assert.deepStrictEqual(plain(F.passRows(R8_PASSES(), bm, T).rows.map((x) => x.rec.id)), ['g4'], 'the search does not reach a bus');
+  F.setPassQuery('oj-2');
+  assert.deepStrictEqual(plain(F.passRows(R8_PASSES(), bm, T).rows.map((x) => x.rec.id)), ['g2'], 'the search does not reach a pass number');
+  F._reset(); F.tab('passes');
+  const html = F.render(shell({ role: 'store', userId: 'u-store', cache: Object.assign(cacheOf(), { gatepasses: R8_PASSES(), components: R8_ON() }) }));
+  assert(/data-tab="passes"/.test(html) && count(html, /class="v2row ft-passrow" data-act="ftPass"/g) === 4, 'the Gate passes tab does not list the four, each a press');
+  assert(/Serial does not match/.test(strip(html)) && /20d out/.test(strip(html)), 'the badges are not the old app\'s');
+}
+test('16.8 ROUND 8 item 9: Gate passes lists every pass, counts them, and searches every one', () => rule168(load()));
+mustRedWith('16.8b MUTANT: the search leaves out the passes that are back turns 16.8 red',
+  { src: mutant('var list = out.concat(back).filter(', 'var list = out.filter(') }, rule168);
+
+// 16.9 item 9: a unit at a vendor opens its pass; the tab is for gatePass only; an arrival opens the tab once.
+function rule169(l) {
+  const F = l.Fuel;
+  const cache = Object.assign(cacheOf(), { gatepasses: R8_PASSES(), components: R8_ON() });
+  F._reset(); F.tab('pieces');
+  const html = F.render(shell({ role: 'store', userId: 'u-store', cache: cache }));
+  assert(/data-act="ftPass" data-pass="g1"/.test(html) && /See the gate pass/.test(strip(html)), 'a unit at a vendor does not open its pass');
+  F._reset();
+  const arrived = F.render(Object.assign(shell({ role: 'owner', userId: 'u-own', cache: cache }), { params: { tab: 'passes', pass: 'g1' } }));
+  assert(/ft-passrow/.test(arrived), 'arriving for a pass does not open Gate passes');
+  F.tab('pieces');
+  const again = F.render(Object.assign(shell({ role: 'owner', userId: 'u-own', cache: cache }), { params: { tab: 'passes', pass: 'g1' } }));
+  assert(!/ft-passrow/.test(again), 'the same arrival took the tab twice, over the person\'s own choice');
+}
+test('16.9 ROUND 8 item 9: a unit at a vendor opens its pass, and an arrival for a pass opens Gate passes once', () => rule169(load()));
+mustRedWith('16.9b MUTANT: an arrival is taken on every draw turns 16.9 red',
+  { src: mutant("if (!params || (!params.tab && !params.pass) || arrivalOf(params) === tabArrived) return;", "if (!params || (!params.tab && !params.pass)) return;") }, rule169);
+
+/* ===================================================================================================
+ * ROUND 9, item 8 (D10): a reading far above the last one is asked about once, before it is saved
+ * (round9-change-and-refuse-ux.md section 8: more than 1,600 km for each day since the last reading, the day of the
+ * last counting as day one; with no day for the last, one day).
+ * =================================================================================================== */
+const r9Day = (m, d, h) => new Date(2026, m, d, h == null ? 10 : h).getTime();
+function r9FarRule(l) {
+  const O = l.win.Odo;
+  const f = O.far(15240, r9Day(10, 26), 195240, r9Day(10, 29));
+  assert(f, 'a reading 1,80,000 km above the last was not asked about');
+  assert.strictEqual(f.message, 'This reading, 1,95,240 km, is 1,80,000 km more than the last one, 15,240 km on 26 Nov. Save it anyway?');
+  assert.strictEqual(f.days, 4, 'the day of the last reading does not count as day one');
+  assert.strictEqual(O.far(15240, r9Day(10, 29, 8), 16840, r9Day(10, 29, 20)), null, '1,600 km on the same day was asked about');
+  assert(O.far(15240, r9Day(10, 29, 8), 16841, r9Day(10, 29, 20)), '1,601 km on the same day was not asked about');
+  assert.strictEqual(O.far(15240, r9Day(10, 26), 15240 + 6400, r9Day(10, 29)), null, 'four days of 1,600 km were asked about');
+  assert(O.far(15240, r9Day(10, 26), 15240 + 6401, r9Day(10, 29)), 'more than four days of 1,600 km was not asked about');
+  assert(/than the last one, 15,240 km\. Save it anyway\?$/.test((O.far(15240, null, 17000, r9Day(10, 29)) || {}).message || ''),
+         'with no day for the last, the question does not say so');
+  assert.strictEqual(O.far(15240, null, 16840, r9Day(10, 29)), null, 'with no day, 1,600 km was asked about');
+  assert.strictEqual(O.far(15240, r9Day(10, 26), 15000, r9Day(10, 29)), null, 'a lower reading is the refusal\'s, not this question\'s');
+  assert.strictEqual(O.far(0, r9Day(10, 26), 900000, r9Day(10, 29)), null, 'no last reading, nothing to be far from');
+}
+test('R9.8a Odo.far: more than 1,600 km a day since the last reading, its day as day one; the words name both readings and the day', () => {
+  r9FarRule(load());
+  assert.strictEqual(load().win.Odo.FAR_KM_A_DAY, 1600);
+  // The server's own limit for a WhatsApp reading is the same number, so the two apps' doubt and the server's agree.
+  assert(/ODO_MAX_DAILY_KM = float\(os\.environ\.get\("ODO_MAX_DAILY_KM", "1600"\)\)/.test(read(path.join(ROOT, 'sync_server.py'))),
+         'the server\'s daily limit is no longer 1,600 km: the two rules have drifted');
+});
+test('MUTANT must fail: the day of the last reading not counted (round 9, item 8)', () => {
+  const src = odoMutant('days = Math.max(1, Math.round((d1 - d0) / 86400000) + 1);', 'days = Math.max(1, Math.round((d1 - d0) / 86400000));');
+  let e = null;
+  try { r9FarRule(load({ odo: src })); } catch (x) { e = x; }
+  assert(e, 'a day count one short went unnoticed');
+});
+
+async function r9FarFill(confirm, odoKm) {
+  const f = fleet();
+  const l = load({ db: { buses: f.buses, fuel: f.fuel }, user: { id: 'u-crewmanager', role: 'crewmanager' }, confirm: confirm });
+  l.win.S.cache = cacheOf();
+  l.Fuel.mount();
+  const s = fakeSheet(); withSheet(l, s);
+  s.sheet.setAttribute('data-kind', 'fuel');
+  s.pick({ value: 'b1', 'data-last': '40400', 'data-last-at': String(T - DAY), 'data-hint': '', 'data-broken': '' });
+  s.f.litres.value = '50'; s.f.cost.value = '4000'; s.f.full.value = 'part'; s.f.odometer.value = String(odoKm);
+  const btn = s.parts.btn; btn.removeAttribute('aria-disabled');
+  l.clicks[0]({ target: { closest: (sel) => (sel === '[data-act]' ? Object.assign(btn, { _a: Object.assign(btn._a, { 'data-act': 'ftSaveFill' }) }) : null) }, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 20));
+  l.fake = s;
+  return l;
+}
+async function r9FarFillRule() {
+  const no = await r9FarFill(false, 240400);
+  const ask = no.confirms[0];
+  assert(ask && /^This reading, 2,40,400 km, is 2,00,000 km more than the last one, 40,400 km on /.test(ask.text)
+         && ask.opts.yes === 'Save it' && ask.opts.no === 'Change it', 'the fuel form did not ask, in those words: ' + JSON.stringify(ask));
+  // "Change it" gives the cursor to the reading as the question closes (the overlay's focusOnNo, round 9's check 5).
+  assert(ask.opts.focusOnNo === no.fake.f.odometer, '"Change it" does not give the cursor to the reading (focusOnNo)');
+  assert.strictEqual(no.db.rows('fuel').length, fleet().fuel.length, '"Change it" wrote the fill');
+  const yes = await r9FarFill(true, 240400);
+  assert.strictEqual(yes.db.rows('fuel').length, fleet().fuel.length + 1, '"Save it" did not write it');
+  const near = await r9FarFill(false, 40700);
+  assert.strictEqual(near.confirms.length, 0, '300 km after a day was asked about');
+  assert.strictEqual(near.db.rows('fuel').length, fleet().fuel.length + 1, '300 km after a day was not saved');
+}
+test('R9.8b the fuel form asks about a reading far above the last, with both readings and its day; "Change it" writes nothing', () => r9FarFillRule());
+test('MUTANT must fail: "Change it" leaves the cursor where the question found it (round 9, item 8)', async () => {
+  const from = "no: O.farWord('odoFarNo'), focusOnNo: inp });";
+  const src0 = read(SCREEN);
+  assert.strictEqual(src0.split(from).length, 2, 'the mutant target is not in fuel.js once');
+  const was = load;
+  let e = null;
+  load = (o) => was(Object.assign({}, o, { src: src0.replace(from, "no: O.farWord('odoFarNo') });") }));   // eslint-disable-line no-global-assign
+  try { await r9FarFillRule(); } catch (x) { e = x; } finally { load = was; }                                // eslint-disable-line no-global-assign
+  assert(e && /focusOnNo/.test(String(e.message)), 'a question that left the cursor on Save went unnoticed: ' + (e && e.message));
+});
+test('MUTANT must fail: the fuel form saves a far reading without asking (round 9, item 8)', async () => {
+  const from = "    if (!edit && !broken && !(await farOk(sheet, v.odo, lastKmOf(vals.last), lastAtOf(vals.lastAt)))) return;\n";
+  const src0 = read(SCREEN);
+  assert(src0.indexOf(from) >= 0, 'the mutant target is gone');
+  const was = load;
+  let e = null;
+  try {
+    load = (o) => was(Object.assign({}, o || {}, { src: src0.replace(from, '') }));   // eslint-disable-line no-global-assign
+    await r9FarFillRule();
+  } catch (x) { e = x; } finally { load = was; }                                    // eslint-disable-line no-global-assign
+  assert(e, 'a far reading saved without a question went unnoticed');
+});
+
+/* ===================================================================================================
+ * R9.5f ROUND 9, ITEM 5: FUEL'S FILLS GO ON (round9-change-and-refuse-ui.md section 5). Past 200, "Show {n} more" under
+ * the cap line, n the cap or what is left, its number drawn (the word list loaded, as a page has it); a press draws the
+ * next 200; at the end no button; other words in the box start the list at 200 again.
+ * =================================================================================================== */
+function r9Fills(src) {
+  const buses = [bus(1)], fuel = [];
+  for (let i = 0; i < 450; i++) fuel.push(fill('b1', { odometer: 1000 + i, at: T - i * 60000, full: false }));
+  const l = load({ src: src });
+  l.Fuel.mount();
+  const view = () => l.Fuel.render(shell({ cache: { buses: buses, fuel: fuel, def: [], components: [] } }));
+  const rows = (h) => count(h, /class="v2row[^"]*ft-fill"/g);
+  const press = () => { const el = { getAttribute: (k) => ({ 'data-act': 'ftFillsMore' }[k] || null) };
+    l.clicks[0]({ target: { closest: (sel) => (sel === '[data-act]' ? el : null) }, preventDefault() {} }); };
+  let html = view();
+  assert.strictEqual(rows(html), 200, 'the fills do not start at 200');
+  assert(/data-act="ftFillsMore">Show 200 more</.test(html), 'no "Show 200 more" under the fills: ' + (html.match(/data-act="ftFillsMore">[^<]*</) || ['no button'])[0]);
+  press();
+  html = view();
+  assert.strictEqual(rows(html), 400, 'a press does not draw the next 200 fills');
+  assert(/data-act="ftFillsMore">Show 50 more</.test(html), 'the button does not say what is left (50)');
+  press();
+  html = view();
+  assert.strictEqual(rows(html), 450, 'the last fills are not reached');
+  assert(!/data-act="ftFillsMore"/.test(html), 'a "Show more" with nothing left');
+  const box = { type: 'input', target: { getAttribute: (k) => (k === 'data-ft-fillfind' ? '' : null), value: 'RJ', closest: () => null } };
+  l.inputs.forEach((fn) => fn(box));
+  assert.strictEqual(rows(view()), 200, 'other words in the box did not start the list at 200 again');
+}
+test('R9.5f past 200 fills, "Show 200 more", then "Show 50 more", then none; other words start again at 200', () => r9Fills());
+[['"Show more" grows nothing', '  function moreFills() { fillLimit += FILLS_CAP; return fillLimit; }', '  function moreFills() { return fillLimit; }'],
+ ['other words keep the grown list', "  function setFillQuery(q) { fillQuery = q == null ? '' : String(q); fillLimit = FILLS_CAP; return fillQuery; }",
+  "  function setFillQuery(q) { fillQuery = q == null ? '' : String(q); return fillQuery; }"],
+ ['the count in the values blanked again ("Show  more")', "    if ((n === undefined || n === null) && vals && vals.n !== undefined) n = vals.n;\n", '']].forEach(([what, from, to]) => {
+  test('MUTANT must fail: ' + what + ' (round 9, item 5)', () => {
+    const src = read(SCREEN);
+    assert.strictEqual(src.split(from).length, 2, 'the mutation target is not in fuel.js exactly once: ' + from.slice(0, 60));
+    let red = false;
+    try { r9Fills(src.replace(from, to)); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + what);
+  });
+});
 
 /* =================================================================================================== */
 
