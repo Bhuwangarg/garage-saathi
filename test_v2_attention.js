@@ -434,7 +434,11 @@ test('there are nine row kinds over TEN capability paths, and kind 3\'s two halv
   // Eleven since outside repair (OR4) added `outsideUnit` on outsideJob; the ten the spec counts are unchanged.
   /* CHANGED ON PURPOSE, round 6 (item 11; the audit's D11: "Attention says Money 0 while Money lists 32 supplier bills
    * over 30 days old"): twelve, with `oldBill` on Money's own capability, `money`, in the Money band. */
-  assert.strictEqual(K.length, 12, 'the spec counts ten paths, not nine, plus outsideUnit and oldBill: a bus paper is fleet and a crew document is manageDrivers');
+  /* CHANGED ON PURPOSE, insurance-claim-mail (5 Dec 2026, insurance-claim-mail-ui.md section 4): thirteen, with
+   * `claim` on `sendClaim`, the Send's own capability, last so the builders' KINDS[n] indexes hold. Its mark is `doc`,
+   * which the papers already use, so the count of distinct marks does not move. */
+  assert.strictEqual(K.length, 13, 'the spec counts ten paths, not nine, plus outsideUnit, oldBill and claim: a bus paper is fleet and a crew document is manageDrivers');
+  assert.strictEqual(K[12].key, 'claim', 'the claim kind is not last, so an earlier KINDS[n] index moved');
   const marks = K.map((k) => k.mark).filter((m, i, a) => a.indexOf(m) === i);
   assert.strictEqual(marks.length, 9, 'ten paths over nine marks: exactly one mark is shared');
   const bus = K.filter((k) => k.key === 'busPaper')[0];
@@ -507,10 +511,12 @@ test('Attention.stores(me) is the union over HELD kinds only, so an unheld kind\
   // Owner and supervisor hold all ten, which §3.7 says makes the "no row kinds"
   // state unreachable for the two roles who have this screen.
   // CHANGED ON PURPOSE, round 6 (item 11): and `oldBill`, on `money`, which both hold: so `purchases` too.
+  // CHANGED ON PURPOSE, insurance-claim-mail: and the claim kind, on `sendClaim`, which both hold: `claims`,
+  // `incidents` and `meta` (the insurer's hours) too.
   for (const role of ['owner', 'supervisor']) {
-    assert.deepEqual(St(me(role)), ['audits', 'breakdowns', 'buses', 'challans', 'driverreports',
-                                    'drivers', 'dutylog', 'gatechecks', 'gatepasses', 'jobcards', 'ledger',
-                                    'nightlist', 'parts', 'purchases', 'stockmoves', 'users']);
+    assert.deepEqual(St(me(role)), ['audits', 'breakdowns', 'buses', 'challans', 'claims', 'driverreports',
+                                    'drivers', 'dutylog', 'gatechecks', 'gatepasses', 'incidents', 'jobcards', 'ledger',
+                                    'meta', 'nightlist', 'parts', 'purchases', 'stockmoves', 'users']);
   }
 });
 
@@ -818,6 +824,9 @@ test('four bands in §3.3\'s order, each kind in the band the spec gives it', ()
      * called the order of the bands "a judgement ... cheap to correct" (screens-shell.md). */
     verifyJob: 3, breakdown: 3, seat: 3,             // work waiting on a person
     busPaper: 4, crewPaper: 4, outsideUnit: 4,       // a clock ending in a fine or a stopped bus
+    /* CHANGED ON PURPOSE, insurance-claim-mail (UI 13.3): an untold accident is band 3 inside its window; its LATE
+     * rows go to band 1, set per row (test_v2_claims.js holds that half). */
+    claim: 3,
   });
   assert.deepEqual(l.win.Attention.BANDS.map((b) => b.band), [1, 2, 3, 4], 'the tabs are not in the bands\' own order');
 });
