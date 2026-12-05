@@ -517,6 +517,58 @@ check("the bus changed after the preview: 409 preview_changed", st == 409 and bo
 check("...with the new preview to draw", "CH999" in body["preview"]["body"])
 check("...and nothing sent", len(stub.messages) == before and not stored("claims", "cl-inc-3"))
 
+print("\nA mail that went but was not recorded is never sent again (review finding 2)")
+S.CLAIM_RECORD_WAIT_S = 0
+_put_sent = S._claim_put_sent
+tries = []
+
+
+def flaky(fail_n):
+    def put_sent(cid, sent):
+        tries.append(cid)
+        if len(tries) <= fail_n:
+            raise RuntimeError("database blip")
+        return _put_sent(cid, sent)
+    return put_sent
+
+
+for w in ("inc-w1", "inc-w2"):
+    put("incidents", w, dict(INC, id=w, at=NOW_ACC))
+S._claim_put_sent = flaky(2)
+before = len(stub.messages)
+st, body = send(SUP, "inc-w1", digest=preview(SUP, "inc-w1")[1]["digest"])
+S._claim_put_sent = _put_sent
+check("the record write failed twice and was tried again: sent and recorded",
+      st == 200 and body.get("sent") and len(tries) == 3 and (stored("claims", "cl-inc-w1") or {}).get("sentAt"))
+del tries[:]
+S._claim_put_sent = flaky(99)
+before = len(stub.messages)
+st, body = send(SUP, "inc-w2", digest=preview(SUP, "inc-w2")[1]["digest"])
+check("every try failed: 500 sent_not_recorded, naming the address it went to",
+      st == 500 and body.get("code") == "sent_not_recorded" and body.get("address") == "claims@insurer.example"
+      and len(stub.messages) == before + 1 and len(tries) == S.CLAIM_RECORD_TRIES)
+st, pvw = preview(OWNER, "inc-w2")
+check("the next preview says it went and was not saved, with nothing to send",
+      st == 200 and (pvw.get("wentNotRecorded") or {}).get("to") == "claims@insurer.example" and pvw.get("digest") == "")
+_ttl = S.CLAIM_LOCK_TTL_MS
+S.CLAIM_LOCK_TTL_MS = -1          # every lock is now older than its time
+st, body = send(OWNER, "inc-w2", digest="anything")
+check("long after the lock's ten minutes, a press is still refused: no second mail",
+      st == 409 and body.get("code") == "sent_not_recorded" and len(stub.messages) == before + 1)
+mine, held = S._claim_lock("cl-inc-w2", OWNER)
+check("...and the marker is not taken over as a stale lock", mine is None and held.get("went") is True)
+S.CLAIM_LOCK_TTL_MS = _ttl
+S._claim_put_sent = _put_sent
+st, body = send(OWNER, "inc-w2", digest="anything")
+cl = stored("claims", "cl-inc-w2") or {}
+check("once the database answers, the claim is recorded from the marker: 200 already, by who sent it",
+      st == 200 and body.get("already") is True and body.get("sentByName") == "Supervisor One"
+      and cl.get("sentAt") and cl.get("sentBy") == SUP["id"] and len(stub.messages) == before + 1)
+mine, _ = S._claim_lock("cl-inc-w2", OWNER)
+check("...and the marker is gone with it", mine is not None)
+if mine:
+    S._claim_unlock("cl-inc-w2", mine)
+
 print("\nEvery way the mail server refuses, and nothing written as sent")
 
 

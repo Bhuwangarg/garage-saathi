@@ -314,6 +314,94 @@ const sheetMarksCheck = (src) => {
 test('2.8 the draft sheet is kept as typed, its Send in the sticky foot, its controls its own', () => sheetMarksCheck());
 mutant('2.8', CLAIMS, "'<div class=\"v2form\" data-sheet=\"claim\" data-kept data-incident=\"'", "'<div class=\"v2form\" data-sheet=\"claim\" data-incident=\"'", sheetMarksCheck);
 
+/* ---------- the open sheet, pressed: a stub dialog whose click and input listeners are captured ----------
+ * The real open(), askPreview(), press() and answered() run; the server is two stubs. What the sheet would draw is
+ * read back through Claim._ctx() and the module's own bodyHtml, since the stub dialog has no regions to repaint. */
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function settle() { for (let i = 0; i < 8; i++) await tick(); }
+function sheet(src, o) {
+  o = o || {};
+  const sb = sandbox();
+  const on = {};
+  const dlg = { addEventListener: (t, fn) => { on[t] = fn; }, querySelector: () => null };
+  const toasts = [], sends = [], asks = [];
+  sb.V2 = { openSheet: () => dlg, toast: (t) => toasts.push(t) };
+  sb.Caps = { can: (role, cap) => cap === 'sendClaim' ? role === 'owner' || role === 'supervisor' : true };
+  const rows = { incidents: { i1: INC }, claims: {}, meta: { garage: GARAGE }, drivers: { d1: DRIVER } };
+  sb.DB = { get: (s, id) => Promise.resolve((rows[s] || {})[id] || null), all: (s) => Promise.resolve(s === 'buses' ? [BUS] : []),
+            put: (s, r) => { (rows[s] = rows[s] || {})[r.id] = r; return Promise.resolve(); } };
+  sb.Sync = { info: () => ({ status: 'synced' }), now: () => NOW, kick: () => {},
+              claimPreview: (id, d) => { asks.push(d); return o.preview ? o.preview(asks.length, d) : Promise.resolve(PV()); },
+              claimSend: (id, d, digest) => { sends.push({ d: d, digest: digest }); return Promise.resolve(o.send ? o.send(digest) : { ok: true, sent: true }); } };
+  const ctx = vm.createContext(sb);
+  for (const f of ['ui/icons.js', 'ui/words.js', 'ui/states.js']) vm.runInContext(read(V2(f)), ctx, { filename: V2(f) });
+  vm.runInContext(src || CLAIMS, ctx, { filename: V2('ui', 'claims.js') });
+  const C = sb.Claim;
+  const act = (name) => on.click({ target: { closest: () => ({ getAttribute: () => name }) }, preventDefault: () => {} });
+  return {
+    sb, C, toasts, sends, asks,
+    open: async () => { C.open('i1'); await settle(); },
+    press: async () => { act('pcSend'); await settle(); },
+    type: (field, value) => on.input({ target: { getAttribute: () => field, value: value } }),
+    html: () => C.bodyHtml(C._ctx()),
+    ctx: () => C._ctx()
+  };
+}
+const PV = (o) => Object.assign({ ok: true, state: 'draft', mailSet: true, maySend: true, subject: 'S', body: 'B', stoppers: [], warnings: [],
+                                  attachments: [], digest: 'abcdef0123456789' }, o || {});
+
+/* Review finding 2: a mail that went and was not recorded is never "Not sent" and never sendable again. */
+const wentWordsCheck = (src) => {
+  const C = loadClaim(src).Claim;
+  const t = C.failWords({ code: 'sent_not_recorded', address: 'claims@newindia.example', error: 'server words' });
+  assert(/went to claims@newindia\.example/.test(t) && /Do not send again/.test(t), 'it says the mail went, and to whom: ' + t);
+  assert(!/Not sent|server words/.test(t), 'never "Not sent", and not the server\'s English: ' + t);
+  const html = C.bodyHtml(ctxFor({ result: { kind: 'went', address: 'claims@newindia.example' } }));
+  assert(/data-pc-went/.test(html) && /went to claims@newindia\.example/.test(html), 'the sheet draws its own block');
+  assert(!/data-pc="pcSend"/.test(html), 'there is no Send to press again');
+  assert(!/data-pc="pcTold"/.test(html), 'nor "Told the insurer another way", which would record a falsehood');
+  assert(!/Not sent/.test(html), 'nothing on the sheet reads "Not sent"');
+  const sb = loadClaim(src, { lang: 'hi' });
+  sb.document.documentElement.lang = 'hi';
+  const hi = sb.Claim.bodyHtml(ctxFor({ result: { kind: 'went', address: 'claims@newindia.example' } }));
+  assert(/मेल claims@newindia\.example पर चला गया/.test(hi), 'in Hindi too');
+};
+test('2.9 "went, not saved" is its own state: no Send, no Told, never "Not sent" (review finding 2)', () => wentWordsCheck());
+mutant('2.9a', CLAIMS, "case 'sent_not_recorded': return say('pcWent', { address: res.address || '' });", "", wentWordsCheck);
+mutant('2.9b', CLAIMS, "    if (ctx.result && ctx.result.kind === 'went') {\n      return '<div class=\"pe-claim-fail\" data-pc-went>",
+       "    if (false) {\n      return '<div class=\"pe-claim-fail\" data-pc-went>", wentWordsCheck);
+mutant('2.9c', CLAIMS, "    if (ctx.result && ctx.result.kind === 'went') {\n      return '<p class=\"pe-claim-state\"",
+       "    if (false) {\n      return '<p class=\"pe-claim-state\"", wentWordsCheck);
+
+const wentFlowCheck = async (src) => {
+  const s = sheet(src, { send: () => ({ ok: false, code: 'sent_not_recorded', address: 'claims@newindia.example', sentAt: NOW, status: 500 }) });
+  await s.open();
+  await s.press();
+  assert.strictEqual(s.sends.length, 1, 'the press asked the server once');
+  assert.strictEqual((s.ctx().result || {}).kind, 'went', 'the answer is held as "went, not saved"');
+  assert(!/data-pc="pcSend"/.test(s.html()) && !/Not sent/.test(s.html()), 'and drawn so: no Send, no "Not sent"');
+  await s.press();
+  assert.strictEqual(s.sends.length, 1, 'a second press sends nothing');
+  const p = sheet(src, { preview: () => Promise.resolve(PV({ digest: '', wentNotRecorded: { to: 'claims@newindia.example', at: NOW } })) });
+  await p.open();
+  assert.strictEqual((p.ctx().result || {}).kind, 'went', 'a preview that says it went opens the sheet in that state');
+  await p.press();
+  assert.strictEqual(p.sends.length, 0, 'and Send is not there to press');
+};
+const QUEUED = [];
+const testAsync = (name, fn) => QUEUED.push([name, fn]);
+const mutantAsync = (name, src, find, repl, check) => QUEUED.push([name + ' -- MUTANT must fail', async () => {
+  const n = src.split(find).length - 1;
+  assert.strictEqual(n, 1, 'the mutant\'s anchor is in the source ' + n + ' times, not once: ' + find);
+  let failed = false;
+  try { await check(src.replace(find, repl)); } catch (e) { failed = true; }
+  assert(failed, 'the check still passes with the source broken: ' + find + '  ->  ' + repl);
+}]);
+testAsync('2.10 a press answered "went, not saved", or a preview saying so, leaves nothing to press (review finding 2)', () => wentFlowCheck());
+mutantAsync('2.10a', CLAIMS, "    else if (code === 'sent_not_recorded') {", "    else if (false) {", wentFlowCheck);
+mutantAsync('2.10b', CLAIMS, "        if (res.wentNotRecorded) {", "        if (false) {", wentFlowCheck);
+mutantAsync('2.10c', CLAIMS, "    if (C.result && C.result.kind === 'went') return;", "", wentFlowCheck);
+
 /* =====================================================================================================
  * 3. ATTENTION: late is band 1 (Safety), in the window is band 3 (Waiting)
  * ===================================================================================================== */
@@ -403,5 +491,11 @@ test('5.1 the photo queue puts back an incident\'s and a claim\'s unsent photos 
   assert(/'incidents'/.test(m[1]) && /'claims'/.test(m[1]), 'incidents and claims are on it: ' + m[1]);
 });
 
-if (fails) { console.log('\n' + fails + ' claim check(s) failed'); process.exit(1); }
-console.log('\nall claim checks pass');
+(async () => {
+  for (const [name, fn] of QUEUED) {
+    try { await fn(); console.log('  ok  ' + name); }
+    catch (e) { console.log(' FAIL ' + name + '\n        ' + String(e.message).split('\n').join('\n        ')); fails++; }
+  }
+  if (fails) { console.log('\n' + fails + ' claim check(s) failed'); process.exit(1); }
+  console.log('\nall claim checks pass');
+})();

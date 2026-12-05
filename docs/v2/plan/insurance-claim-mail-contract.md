@@ -203,7 +203,7 @@ refusal, in a preview's `stoppers`, in this order (UI 2.1 part 2's table):
 | `smtp_address` | 502 | send | the mail server would not take the insurer's address | `address` | `pcFailAddress` |
 | `smtp_too_large` | 502 | send | the mail server said the message is too large | — | `pcFailBig` |
 | `smtp_other` | 502 | send | any other refusal; `error` carries the server's reply code and text, with no credential in it | — | `pcFailOther` |
-| `sent_not_recorded` | 500 | send | the mail was accepted but the database write failed; **do not send again** — the lock stays for its 10 minutes | — | `pcFailOther` |
+| `sent_not_recorded` | 500, then 409 | send | the mail was accepted but the claim could not be recorded after 3 tries; **do not send again**. The send lock becomes a "went" marker that never expires (§5, §12.4): every later press gets 409 with this code until the record is written | `address`, `sentAt`, `byName` | `pcWent` ("The mail went to {address} but was not saved. Do not send again; ask the owner."), Send and Told hidden |
 
 "Offline" and "no answer in 60 s" are the client's own (`v2/sync.js` returns `{ ok: false, code: "no_answer" }`
 when the request throws or times out; UI 2.5 `pcNoAnswer`). A photo **still uploading from this phone** is the
@@ -349,8 +349,15 @@ policyInsurer: { "<policy key>": "<insurer id>" | null }
 | Policy link | a key in a map, merged by key | drop another person's link |
 | **Send** | **the claim id.** Before the SMTP call the server inserts `claimsend:<claimId>` into its private `sys` table with `ON CONFLICT DO NOTHING` and reads the row back: only the request whose value is in it may send. Every other press gets 409 `sending`, or, once the mail is recorded, 200 `already: true`. The row is deleted when the send ends either way. A row older than **10 minutes** (a request that died mid-send) is taken over. | send a second mail |
 
+**A write that fails after the mail went (§12.4).** The record is tried 3 times. If every try fails the lock row
+is turned into a **"went" marker** carrying the sent record: `_claim_lock` never takes it over, however old, so no
+press sends a second mail. The next preview or press writes the claim as sent from the marker and deletes it; that
+is the only thing that clears it, apart from the owner deleting the row by hand
+(`DELETE FROM sys WHERE k='claimsend:cl-<incidentId>'`, the owner's call, never the app's).
+
 **The one residual, named:** if a request dies after the mail server accepted the mail and before the claim is
-written, the lock row stays for 10 minutes and then a new press would send a second mail. The SMTP accept and
+written or the marker is (the process killed, or the database refusing even the marker), the lock row stays for 10
+minutes and then a new press would send a second mail. The SMTP accept and
 the database write are on different systems; no stdlib arrangement closes that gap. The company copy
 (`CLAIM_MAIL_CC`) is where a duplicate would be seen.
 
@@ -531,3 +538,11 @@ commit that made it:
    is TLS from the first byte, any other port must offer STARTTLS, and the certificate is checked. A server that
    does not offer STARTTLS, or whose certificate does not check out, is refused with 502 `smtp_no_tls` before the
    login, so the app password never crosses an open connection. There is no opt-out. Drawn with `pcFailNoTls`.
+
+4. **"Went, not saved" holds the claim (review finding 2).** `sent_not_recorded` was drawn as "Not sent" and the
+   lock let a press send again after 10 minutes. Now the server tries the record 3 times; if all fail it turns the
+   send lock into a marker that never expires (§5) and answers 500 `sent_not_recorded` with `address`, `sentAt`
+   and `byName`; a later press gets 409 with the same code. The next preview or press writes the claim as sent
+   from the marker (a preview may therefore write, for this one case) and answers as a sent claim. While it still
+   cannot, a preview carries `wentNotRecorded: {to, at, byName}` with `digest: ""`. The sheet draws `pcWent`, with
+   neither Send nor "Told another way" (which would record a falsehood).

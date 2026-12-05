@@ -150,6 +150,9 @@
     pcFailPerm: { en: 'Not sent. This login may not send claims.', hi: 'नहीं भेजा। यह लॉगिन क्लेम नहीं भेज सकता।' },  // NEW (draft)
     pcGone: { en: 'This accident was deleted. Its draft went with it.', hi: 'यह दुर्घटना मिटा दी गई। उसका ड्राफ़्ट भी गया।' },  // NEW (draft)
     pcFailOther: { en: 'Not sent: {words}', hi: 'नहीं भेजा: {words}' },  // NEW (draft)
+    pcWent: { en: 'The mail went to {address} but was not saved. Do not send again; ask the owner.',
+              hi: 'मेल {address} पर चला गया, पर सेव नहीं हुआ। दोबारा मत भेजिए; मालिक से पूछिए।' },  // NEW (draft)
+    pcStateWent: { en: 'Went, not saved', hi: 'चला गया, सेव नहीं हुआ' },  // NEW (draft)
     pcFailKept: { en: 'Nothing was sent. The claim is as you left it.', hi: 'कुछ नहीं भेजा गया। क्लेम वैसा ही है जैसा आपने छोड़ा।' },  // NEW (draft)
     pcNoAnswer: { en: 'No answer from the server. It may still have gone. Open this claim again in a minute: it will say Sent if it did.',
                   hi: "सर्वर से जवाब नहीं आया। हो सकता है मेल चला गया हो। एक मिनट बाद क्लेम फिर खोलिए: गया होगा तो 'भेजा गया' दिखेगा।" },  // NEW (draft)
@@ -599,6 +602,9 @@
     if (st === 'told') {
       return '<p class="pe-claim-state" data-pc-state><span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(say('pcStateTold')) + '</span></p>';
     }
+    if (ctx.result && ctx.result.kind === 'went') {
+      return '<p class="pe-claim-state" data-pc-state><span class="badge badge-warn">' + draw('warn', 14) + ' ' + esc(say('pcStateWent')) + '</span></p>';
+    }
     var f = fieldsOf(ctx), ins = insurerOf(ctx);
     var h = hours(f.accidentAt, windowHours(ins), ctx.now);
     var late = !!(h && h.late);
@@ -807,6 +813,11 @@
   }
 
   function sendHtml(ctx) {
+    // The mail went and the server could not save it: nothing here may send it again, or record it as told.
+    if (ctx.result && ctx.result.kind === 'went') {
+      return '<div class="pe-claim-fail" data-pc-went><p class="pe-claim-why">' + draw('warn', SMALL) + ' <span>'
+        + esc(say('pcWent', { address: ctx.result.address || '' })) + '</span></p></div>';
+    }
     var out = failHtml(ctx.result);
     var ex = expiredOf(ctx);
     if (ex) out += '<p class="pe-claim-why">' + draw('warn', SMALL) + ' <span>' + esc(say('pcExpiredWhy', ex)) + '</span></p>';
@@ -909,6 +920,7 @@
   function failWords(res) {
     var code = res && res.code;
     switch (code) {
+      case 'sent_not_recorded': return say('pcWent', { address: res.address || '' });
       case 'smtp_auth': return say('pcFailAuth');
       case 'smtp_no_tls': return say('pcFailNoTls');
       case 'smtp_unreachable': return say('pcFailReach');
@@ -1118,6 +1130,11 @@
       if (res.ok) {
         c.preview = res; c.pstate = 'ok';
         if (res.state && res.state !== 'draft') { reloadInto(c); return; }
+        if (res.wentNotRecorded) {
+          results[c.incId] = { kind: 'went', address: text(res.wentNotRecorded.to), at: res.wentNotRecorded.at };
+          drawAll();
+          return;
+        }
         // The server has not yet got a link or a paper this device holds: asked again shortly, a few times.
         var local = stoppersOf(ctxOf(c)).map(function (s) { return s.code; });
         var behind = (res.stoppers || []).some(function (s) { return s.code !== 'too_many_photos' && local.indexOf(s.code) < 0; });
@@ -1168,6 +1185,7 @@
     if (!c) return;
     var C = ctxOf(c);
     if (inFlight[c.incId]) return;
+    if (C.result && C.result.kind === 'went') return;     // the mail went: nothing here sends it again
     if (whyNot(C)) { var w = c.dlg && c.dlg.querySelector ? c.dlg.querySelector('[data-pc-why]') : null; if (w && w.focus) w.focus(); return; }
     if (!S || typeof S.claimSend !== 'function') return;
     var ins = insurerOf(C), incId = c.incId;
@@ -1203,7 +1221,12 @@
     if (code === 'incident_gone') { delete results[incId]; c.gone = true; if (here) drawAll(); return; }
     if (code === 'told_other_way') { delete results[incId]; if (here) reloadInto(c); return; }
     if (code === 'no_answer') results[incId] = { kind: 'noanswer' };
-    else if (code === 'preview_changed') {
+    else if (code === 'sent_not_recorded') {
+      results[incId] = { kind: 'went', address: res.address || (ins ? text(ins.email) : ''), at: res.sentAt };
+      toast(failWords(res), 'warn');
+      if (here) drawAll();
+      return;
+    } else if (code === 'preview_changed') {
       results[incId] = { kind: 'changed' };
       if (res.preview) { c.preview = res.preview; c.pstate = 'ok'; }
     } else {
@@ -1731,6 +1754,7 @@
     insurerFormHtml: insurerFormHtml, toldSheetHtml: toldSheetHtml, titleOf: titleOf,
     say: say, dateWords: dateWords,
     _cur: function () { return cur; },
+    _ctx: function () { return cur ? ctxOf(cur) : null; },
     _reset: function () { stopTimers(); cur = null; results = {}; inFlight = {}; told = null; askSeq = 0; }
   };
 
