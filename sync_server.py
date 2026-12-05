@@ -41,6 +41,7 @@ import review_ai
 import v2_perms
 import v2_outside
 import wa_client
+import claim_mail
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -1314,6 +1315,7 @@ def set_pin(user_id, pin):
 # cannot drift; v2_perms.assert_write_roles_follow checks it again at import, and
 # /health reports it (permsOk) for anyone who cannot read a traceback.
 _PIECE_WRITERS = {"owner", "supervisor", "store", "crewmanager"}
+_INCIDENT_WRITERS = {"owner", "supervisor"}
 WRITE_ROLES = {
     "ledger":        {"owner", "supervisor", "store"},
     "purchases":     {"owner", "supervisor", "store"},
@@ -1337,7 +1339,12 @@ WRITE_ROLES = {
     # crewmanager is a single-job login: the duty board and the crew bank. It
     # writes `drivers` (bus assignment, details, documents) and nothing else.
     "drivers":       {"owner", "supervisor", "crewmanager"},
-    "incidents":     {"owner", "supervisor"},
+    "incidents":     _INCIDENT_WRITERS,
+    # An insurance claim is prepared by whoever may log the accident -- the same
+    # set object, so the two cannot drift -- and v2_perms.assert_claim_roles checks
+    # it again at import. Its `sent*` fields are the server's alone (claimSend);
+    # see _guard_claim (insurance-claim-mail-contract.md §6.2).
+    "claims":        _INCIDENT_WRITERS,
     # A breakdown is written at the roadside by whoever is dealing with it, which
     # in practice is the supervisor or the owner. The driver reports the symptom
     # through driverreports; this is the record of the failure itself.
@@ -1390,6 +1397,7 @@ WRITE_ROLES = {
 
 # Loud at import, in CI and in a test. /health re-asks it per request (perms_ok).
 v2_perms.assert_write_roles_follow(WRITE_ROLES)
+v2_perms.assert_claim_roles(WRITE_ROLES)
 
 
 def perms_ok():
@@ -1397,6 +1405,7 @@ def perms_ok():
     write roles of the slip and the piece agree, and so do their read roles."""
     try:
         v2_perms.assert_write_roles_follow(WRITE_ROLES)
+        v2_perms.assert_claim_roles(WRITE_ROLES)
     except Exception:
         return False
     # The TABLE, not read_roles(): `components` also carries the mechanic's v1
@@ -1540,6 +1549,10 @@ _REPLAY_STAMPED = {
     "dutylog":    ("by",),
     "crewnotes":  ("by",),
     "attendance": ("userId", "receivedAt", "atUnverified"),
+    # The claim's server stamps and the whole sent record: a device pushing back a
+    # claim it pulled, with any of these missing or different, changed nothing a
+    # person typed -- and the sent record is never the device's to change anyway.
+    "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS,
 }
 
 
@@ -2008,6 +2021,36 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         # between phones.
         if rid != "garage":
             return "only the garage settings are shared"
+        # The insurer list and the policy links (insurance-claim-mail-contract.md
+        # §6.4), judged only when they CHANGE: v1 carries both through its own
+        # saves untouched, and a v1 save must never be refused for a field it does
+        # not know it is sending.
+        if "insurers" in data and data["insurers"] != old.get("insurers"):
+            why = claim_mail.insurers_problem(data["insurers"])
+            if why:
+                return why
+        if "policyInsurer" in data and data["policyInsurer"] != old.get("policyInsurer"):
+            why = claim_mail.policy_links_problem(data["policyInsurer"])
+            if why:
+                return why
+        return None
+
+    if store == "claims":
+        return _guard_claim(rid, data, actor, old)
+
+    if store == "incidents":
+        # v2 adds damage photos and writes the bus (contract §6.3). Only what v2
+        # adds is judged, and `busId` only when it changes, so a v1 save of an old
+        # record is never refused for a shape it was already stored with.
+        photos = data.get("photos")
+        if photos is not None:
+            if not isinstance(photos, list) or not all(isinstance(p, str) for p in photos):
+                return "an incident's photos must be a list of photos"
+            if len(photos) > claim_mail.MAX_INCIDENT_PHOTOS:
+                return "an incident holds at most %d photos" % claim_mail.MAX_INCIDENT_PHOTOS
+        bus = data.get("busId")
+        if bus is not None and bus != old.get("busId") and not isinstance(bus, str):
+            return "an incident's bus must be a bus id"
         return None
 
     if store == "crewnotes":
@@ -2233,6 +2276,92 @@ GATE_ITEMS = [("ac", True), ("blankets", True), ("cabin", True), ("charging", Fa
 # Who the check is about, and what the driver proved at the start. Fixed once written.
 GATE_FIXED = ("busId", "regNo", "driverId", "driverName", "userId", "startedAt", "date",
               "selfie", "faceVerified", "lat", "lng", "onDutyBoard")
+
+
+def _guard_claim(rid, data, actor, old):
+    """The insurance claim's write rules (insurance-claim-mail-contract.md §6.2).
+
+    "Sent" is the server's word: claimSend writes the sent record after the mail
+    server accepts, and nothing a device pushes can write, change or remove it.
+    That is done by CORRECTING rather than refusing -- each server-only field is
+    put back to the stored value -- because the device that most often pushes a
+    claim after it was sent is the one whose draft was still in its outbox when
+    the mail went, and a refusal there would quarantine a draft that no longer
+    matters and tell somebody something had failed. The corrected payload is
+    re-stamped by push(), so that device pulls the sent claim back."""
+    inc = data.get("incidentId")
+    if not isinstance(inc, str) or not inc.strip() or rid != "cl-" + inc:
+        return "a claim must name its incident, as cl-<incident id>"
+    sent, told = bool(old.get("sentAt")), bool(old.get("toldOtherWayAt"))
+    if data.get("_deleted"):
+        if (sent or told) and not old.get("_deleted"):
+            return "a sent or told claim is never deleted"
+        return None
+
+    def keep(fields):
+        for k in fields:
+            if k in old:
+                data[k] = old[k]
+            else:
+                data.pop(k, None)
+
+    keep(claim_mail.SENT_FIELDS)
+    told_now = False
+    if sent:
+        # What went is what went: the draft and "told" are frozen with it.
+        keep(claim_mail.DRAFT_FIELDS + claim_mail.TOLD_FIELDS + ("incidentId", "driverId"))
+    elif told:
+        keep(claim_mail.DRAFT_FIELDS + claim_mail.TOLD_FIELDS)
+    else:
+        why = claim_mail.draft_problem({k: data[k] for k in claim_mail.DRAFT_FIELDS if k in data})
+        if why:
+            return why
+        if data.get("toldOtherWayAt") is not None:
+            if data.get("toldHow") not in claim_mail.TOLD_HOW:
+                return "say how the insurer was told: phone, portal or agent"
+            at = data.get("toldOtherWayAt")
+            if not isinstance(at, (int, float)) or isinstance(at, bool):
+                return "the time the insurer was told must be a number"
+            if at > now_ms() + MAX_FUTURE_SKEW_MS:
+                return "the time the insurer was told is later than now"
+            ref = data.get("toldRef")
+            if ref is not None and (not isinstance(ref, str) or len(ref) > claim_mail.TOLD_REF_MAX):
+                return "the reference is longer than %d characters" % claim_mail.TOLD_REF_MAX
+            data["toldOtherWayBy"] = actor["id"]
+            told_now = True
+        else:
+            keep(claim_mail.TOLD_FIELDS)
+    if "claimNo" in data and data.get("claimNo") != old.get("claimNo"):
+        no = data.get("claimNo")
+        if no is not None and not isinstance(no, str):
+            return "a claim number must be text"
+        if not (sent or told or told_now):
+            return "a claim number is written once the insurer has been told"
+        if no and len(no) > claim_mail.CLAIM_NO_MAX:
+            return "a claim number is at most %d characters" % claim_mail.CLAIM_NO_MAX
+        data["claimNoBy"] = actor["id"]
+        data["claimNoAt"] = now_ms()
+    else:
+        keep(("claimNoBy", "claimNoAt"))
+    return None
+
+
+def _drop_unsent_claim(c, incident_id, rev):
+    """The incident went, so its unsent claim goes with it (UI §13.5). A sent or told
+    claim stays: it is the record of what the company told a third party. Returns rev."""
+    cid = "cl-" + str(incident_id)
+    row = c.execute("SELECT updatedAt,data FROM records WHERE store='claims' AND id=?", (cid,)).fetchone()
+    if row is None:
+        return rev
+    try:
+        old = json.loads(row[1])
+    except Exception:
+        return rev
+    if not isinstance(old, dict) or old.get("_deleted") or old.get("sentAt") or old.get("toldOtherWayAt"):
+        return rev
+    upd = max(now_ms(), (row[0] or 0) + 1)
+    return _upsert_record(c, "claims", cid, {"id": cid, "incidentId": str(incident_id), "_deleted": True,
+                                             "updatedAt": upd}, upd, rev)
 
 
 def _gate_outcome(items):
@@ -3923,7 +4052,10 @@ _MERGE_NONNULL_MAX = {"jobcards": ("startAt", "completeAt", "labourHours",
 # Keyed maps merged per key: a key the incoming write does not mention is kept
 # from the stored copy. For `gatechecks.items` that is `_merge_parts_used`'s rule
 # exactly — an item absent from the write is a stale device, not an un-tick.
-_MERGE_BY_KEY = {"drivers": ("docs",), "gatechecks": ("items",)}
+_MERGE_BY_KEY = {"drivers": ("docs",), "gatechecks": ("items",),
+                 # Which insurer each policy is with: two people linking two
+                 # policies at once both keep their link (claim contract §4.3).
+                 "meta": ("policyInsurer",)}
 # **R** — free text and state two people genuinely can disagree on. No domain
 # rule decides these, so they are left exactly as the body sent them and never
 # taken from the stored copy: a losing write falls to step 6's named refusal
@@ -3948,7 +4080,7 @@ _MERGE_STORES = frozenset({
     "jobcards", "audits", "fuel", "def", "attendance", "purchases", "buses",
     "drivers", "meta", "users", "trips", "components", "gatechecks",
     "driverreports", "incidents", "breakdowns", "vendors", "gatepasses",
-    "routes", "usage",
+    "routes", "usage", "claims",
 })
 
 
@@ -4392,6 +4524,9 @@ def push(records, actor=None):
                     gate_alerts.append(data)
                 rev = _upsert_record(c, store, rid, data, upd, rev)
                 applied += 1
+                if (store == "incidents" and isinstance(data, dict) and data.get("_deleted")
+                        and not (existing or {}).get("_deleted")):
+                    rev = _drop_unsent_claim(c, rid, rev)
             else:
                 # The hole `LIVE-ISSUES.md` issue 1 lives in. Until now a record
                 # that lost this comparison was not applied, not counted in

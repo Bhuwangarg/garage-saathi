@@ -73,6 +73,12 @@ STORE_READ_ROLES = {
     "trips":         MANAGERS,
     "challans":      MANAGERS,
     "breakdowns":    MANAGERS,
+    # An insurance claim carries a policy number and, inside the mail as sent, a
+    # driver's licence number. It is the owner's and the supervisor's, who are the
+    # only logins that log an accident; the office receives incidents and must not
+    # receive claims (insurance-claim-mail-ux.md §6). CLAIM_DRAFTERS below is the
+    # same set, asserted.
+    "claims":        MANAGERS,
     # "gatepasses" is assigned from "components" below the table (PAPER_FOLLOWS_UNIT).
     "gatechecks":    frozenset({"owner", "supervisor", "crewmanager"}),
     "dutylog":       frozenset({"owner", "supervisor", "crewmanager"}),
@@ -114,6 +120,44 @@ STORE_READ_ROLES = {
 # crew manager, who can send a piece out, could not read the paper for it.
 PAPER_FOLLOWS_UNIT = ("gatepasses", "components")
 STORE_READ_ROLES[PAPER_FOLLOWS_UNIT[0]] = STORE_READ_ROLES[PAPER_FOLLOWS_UNIT[1]]
+
+# Who may prepare an insurance claim, and who may press Send on one
+# (insurance-claim-mail-contract.md §1). Drafting follows logging the accident:
+# the claim is read and written by exactly the roles that write `incidents`, and
+# that is checked against the server's WRITE_ROLES at import rather than trusted.
+# Sending is its own rule so that "owner only" stays one line; a sender must be a
+# drafter, because Send sits on the claim sheet.
+CLAIM_DRAFTERS = MANAGERS
+CLAIM_SENDERS = frozenset({"owner", "supervisor"})
+
+
+def may_draft_claim(role):
+    """THE single place that decides who reaches the claim sheet and claimPreview."""
+    return role in CLAIM_DRAFTERS
+
+
+def may_send_claim(role):
+    """THE single place that decides who may send a claim to an insurer."""
+    return role in CLAIM_SENDERS
+
+
+def assert_claim_roles(write_roles):
+    """Raise unless the claim's readers, its writers, the incident's writers and
+    the drafters are one set, and every sender is a drafter. Called at import."""
+    sets = {
+        "STORE_READ_ROLES[claims]": set(STORE_READ_ROLES.get("claims", ())),
+        "V1_COMPAT_READ[claims]+read": set(read_roles("claims")),
+        "WRITE_ROLES[claims]": set(write_roles.get("claims", ())),
+        "WRITE_ROLES[incidents]": set(write_roles.get("incidents", ())),
+        "CLAIM_DRAFTERS": set(CLAIM_DRAFTERS),
+    }
+    first = sets["CLAIM_DRAFTERS"]
+    odd = {k: sorted(v) for k, v in sets.items() if v != first}
+    if odd:
+        raise RuntimeError("claim roles have drifted from CLAIM_DRAFTERS=%s: %s" % (sorted(first), odd))
+    if not set(CLAIM_SENDERS) <= first:
+        raise RuntimeError("a claim sender must be a drafter: %s" % sorted(set(CLAIM_SENDERS) - first))
+
 
 # The card fields only a manager may change on a job card (contract 6.1).
 # `gatePassNo`/`gatePassId` are deliberately NOT here: the piece door sets them.
