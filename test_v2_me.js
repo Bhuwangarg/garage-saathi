@@ -295,7 +295,9 @@ function load(o) {
    * (it is what opens a tile), so counting every listener on the document would
    * assert about that file rather than about this one. */
   let base = 0;
-  for (const f of SRC) {
+  // `o.claims` loads v2/ui/claims.js before the screen, as index.html does (insurance-claim-mail).
+  const list = o.claims ? SRC.slice(0, -1).concat(['ui/claims.js', 'screens/me.js']) : SRC;
+  for (const f of list) {
     if (f === 'screens/me.js') base = clicks.length;
     const src = (o.src && f === 'screens/me.js') ? o.src : read(V2(f));
     vm.runInContext(src, ctx, { filename: V2(f) });
@@ -1648,6 +1650,32 @@ test('MUTANT must fail: the note said and Me drawn from the copy as it was (roun
   let e = null;
   try { await r9SentRule(ME_JS.replace(from, "      toast(say('meReportSent'), 'ok');\n      redraw();")); } catch (x) { e = x; }
   assert(e && /the note came before the copy was read again/.test(String(e.message)), 'a note said over a list without the report went unnoticed: ' + (e && e.message));
+});
+
+/* insurance-claim-mail-ui.md 13.9: Garage setup carries the garage's insurers, where accident claims are mailed, as a
+ * second row for the same writers; the row opens v2/ui/claims.js's list sheet. Loaded with that module (`claims`). */
+const meIns = (src) => {
+  const cache = fullCache('owner');
+  cache.meta = (cache.meta || []).filter((r) => r.key !== 'garage').concat([{ key: 'garage', insurers: [{ id: 'ins-a', name: 'New India', email: 'c@n.example' }] }]);
+  const l = load({ role: 'owner', cache: cache, claims: true, src: src });
+  const html = l.Me.render(Object.assign(mdl(l, {}), { cache: cache }));
+  assert(/data-act="meIns"/.test(html), 'Garage setup has the Insurers row');
+  assert(/1 insurer · where accident claims are sent/.test(html), 'the row counts the insurers');
+  let opened = 0;
+  l.win.Claim.insurers = function () { opened++; };
+  l.Me.mount();
+  clickAct(l, 'meIns');
+  assert.strictEqual(opened, 1, 'the row opens the insurer list');
+  const sup = load({ role: 'mechanic', cache: fullCache('mechanic'), claims: true, src: src });
+  assert(!/data-act="meIns"/.test(sup.Me.render(Object.assign(mdl(sup, {}), { cache: fullCache('mechanic') }))), 'not for a login without garageSetup');
+};
+test('CLAIM Garage setup lists the insurers and opens their sheet', () => meIns());
+test('CLAIM MUTANT must fail: the insurer row is not drawn', () => {
+  const from = "say('meSetupHint'), null) + insurerRow(model));";
+  assert.strictEqual(ME_JS.split(from).length, 2, 'the mutation target moved');
+  let red = false;
+  try { meIns(ME_JS.replace(from, "say('meSetupHint'), null));")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the row gone');
 });
 
 Promise.all(later.map((t) => t.p.then(function () { note(t.name, null); },

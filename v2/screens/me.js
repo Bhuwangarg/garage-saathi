@@ -1294,7 +1294,21 @@
    * item 2). It was a row of the owner's block, so the supervisor, who may write the row, never saw it. */
   function garageBlock(model) {
     if (!can(model, 'garageSetup')) return '';
-    return card(say('meSetup'), row('meSetup', 'edit', say('meSetup'), say('meSetupHint'), null));
+    return card(say('meSetup'), row('meSetup', 'edit', say('meSetup'), say('meSetupHint'), null) + insurerRow(model));
+  }
+
+  /* The garage's insurers, where accident claims are mailed (insurance-claim-mail-ui.md 13.9): a second row in Garage
+   * setup, the same writers of meta/garage. Its words and its sheets are v2/ui/claims.js's, so the list the claim sheet
+   * reads and the list this row opens are one list; absent when that module is not loaded. */
+  function insurerRow(model) {
+    const C = root.Claim;
+    if (!C || typeof C.insurers !== 'function') return '';
+    const n = C.insurersOf(garageRecord(model)).length;
+    return row('meIns', 'doc', C.say('meIns'), n ? C.say('meInsHint', { n: n }) : C.say('meInsHintNone'), null);
+  }
+  function openInsurers() {
+    const C = root.Claim;
+    if (C && typeof C.insurers === 'function') C.insurers();
   }
 
   /* ---------- block 9: sign out ----------------------------------------- */
@@ -2380,6 +2394,7 @@
     meSetup: setupSheet,
     meSetupHere: setupHere,
     meSetupSave: saveSetup,
+    meIns: openInsurers,
     meSignOut: signOut
   };
 

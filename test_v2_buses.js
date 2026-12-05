@@ -175,8 +175,11 @@ function load(o) {
    * mutation seam A9's two mutants need: the memo and the filter order are
    * both invisible in the markup, so the only way to show their checks can
    * fail is to load the screen without them. */
-  for (const f of SRC) {
-    const src = (o.src && f === 'screens/buses.js') ? o.src : read(V2(f));
+  /* `o.claims` loads v2/ui/claims.js before the screen, as index.html does (insurance-claim-mail): the claims card
+   * is drawn only when that module is there. `o.claimSrc` is a changed copy of it, for the mutants. */
+  const list = o.claims ? SRC.slice(0, -1).concat(['ui/claims.js', 'screens/buses.js']) : SRC;
+  for (const f of list) {
+    const src = (o.src && f === 'screens/buses.js') ? o.src : (o.claimSrc && f === 'ui/claims.js') ? o.claimSrc : read(V2(f));
     vm.runInContext(src, ctx, { filename: V2(f) });
   }
   /* THE SHELL MOUNTS THE SCREEN, so the suite does too.
@@ -1487,7 +1490,13 @@ test('H2 no Hindi was guessed, and every id this file draws is registered', () =
                   'bsMore', 'bsHistorySearch', 'bsHistoryNoMatch'];
   const r9 = new RegExp('^\\s*(?:' + ROUND9.join('|') + '):\\s*\\{[\\s\\S]*?\\},[^\\n]*\\n', 'gm');
   assert.strictEqual((SCREEN.match(r9) || []).length, ROUND9.length, 'the round-9 words are not where this check looks for them');
-  assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '').replace(r9, '')), 'no Devanagari — the Hindi is the owner\'s to supply');
+  /* CHANGED ON PURPOSE, insurance-claim-mail (5 Dec 2026), the same way: the feature's order says every word is
+   * registered with a Hindi draft marked for the owner ([HI DRAFT]). The bus page's claims card and its "Back to the
+   * claim" are named here, so a guess anywhere else in the file still fails. */
+  const CLAIM = ['bsCardClaims', 'bsClaimRow', 'bsClaimSent', 'bsClaimTold', 'bsClaimOpen', 'bsClaimBack'];
+  const rc = new RegExp('^\\s*(?:' + CLAIM.join('|') + '):\\s*\\{[^\\n]*\\n', 'gm');
+  assert.strictEqual((SCREEN.match(rc) || []).length, CLAIM.length, 'the claim words are not where this check looks for them');
+  assert(!/[ऀ-ॿ]/.test(SCREEN.replace(own, '').replace(r3, '').replace(r9, '').replace(rc, '')), 'no Devanagari — the Hindi is the owner\'s to supply');
   const ids = Object.keys(l.Buses.render ? {} : {});
   assert(l.win.W.pending().length > 0, 'the pending count is the owner\'s list and it is printed below');
   void ids;
@@ -1712,6 +1721,88 @@ test('R9.5h past 50, a bus\'s history says "Show 50 more", then "Show 20 more", 
     try { r9History(SCREEN.replace(from, to)); } catch (e) { red = true; }
     assert(red, 'the check stayed green with ' + what);
   });
+});
+
+/* ===================================================================================================
+ * INSURANCE CLAIMS ON THE BUS PAGE (insurance-claim-mail-ui.md 13.7)
+ * =================================================================================================== */
+
+const CL_BUS = 'bus-RJ09PA6126';
+function claimCache() {
+  const c = freshCache([seedBus(26), seedBus(27)]);
+  const D = 24 * 3600000;
+  c.drivers = [{ id: 'd1', name: 'Ramesh' }];
+  c.incidents = [
+    { id: 'i-old', type: 'accident', driverId: 'd1', busId: CL_BUS, at: T - 9 * D },
+    { id: 'i-new', type: 'accident', driverId: 'd1', busId: CL_BUS, at: T - 1 * D },
+    { id: 'i-warn', type: 'warning', driverId: 'd1', busId: CL_BUS, at: T - 2 * D },
+    { id: 'i-other', type: 'accident', driverId: 'd1', busId: 'bus-RJ09PA6127', at: T - 3 * D },
+  ];
+  // A sent claim whose incident was deleted: the bus page is its door (13.7). Its bus is its own.
+  c.claims = [{ id: 'cl-i-gone', incidentId: 'i-gone', busId: CL_BUS, driverId: 'd1', accidentAt: T - 5 * D, sentAt: T - 4 * D },
+              { id: 'cl-i-old', incidentId: 'i-old', sentAt: T - 8 * D }];
+  return c;
+}
+function claimCard(html) {
+  const at = html.indexOf('bs-c12');
+  return at < 0 ? '' : html.slice(at);
+}
+const busClaims = (o) => {
+  o = o || {};
+  const cache = claimCache();
+  const l = load({ cache: cache, claims: true, src: o.src, claimSrc: o.claimSrc });
+  const html = l.Buses.render(oneBus({ cache: cache }));
+  const card = claimCard(html);
+  assert(card, 'the bus page draws its Insurance claims card');
+  const ids = (card.match(/data-bs-incident="([^"]+)"/g) || []).map((m) => m.slice(18, -1));
+  assert.strictEqual(JSON.stringify(ids), JSON.stringify(['i-new', 'i-gone', 'i-old']),
+    "this bus's accidents and claims, newest first; not a warning, not another bus's; a sent claim stays after its incident goes");
+  assert(/data-act="busClaim"/.test(card), 'each row opens the claim sheet');
+  assert(/Sent /.test(card) && /hours late|hours left/.test(card), 'a row says sent, or the hours');
+  // Only the owner and a supervisor reach a bus page (caps fleet), and both hold logIncident, so the role gate in
+  // busModel is belt and braces and has no reader to check it against.
+};
+test("CL1 the bus page lists this bus's claims, newest first, each opening the claim sheet", () => busClaims());
+[['the newest-first sort is dropped', "out.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });", ''],
+ ["another bus's claims are listed too", "if (f.busId !== busId) return;", ''],
+ ['a claim whose incident is gone is dropped', "add(liveInc || { id: cl.incidentId, driverId: cl.driverId, busId: cl.busId }, cl);", "if (liveInc) add(liveInc, cl);"]
+].forEach(([what, from, to]) => {
+  test('CL1 MUTANT must fail: ' + what, () => {
+    assert.strictEqual(SCREEN.split(from).length, 2, 'the mutation target is not in buses.js exactly once: ' + from.slice(0, 60));
+    let red = false;
+    try { busClaims({ src: SCREEN.replace(from, to) }); } catch (e) { red = true; }
+    assert(red, 'the check stayed green with ' + what);
+  });
+});
+
+const busClaimClick = (src) => {
+  const cache = claimCache();
+  const l = load({ cache: cache, claims: true, src: src });
+  const opened = [];
+  l.win.Claim.open = (id) => { opened.push(id); };
+  l.Buses._reset();
+  l.Buses.mount();
+  const handler = l.clicks[l.clicks.length - 1];
+  const hit = (act, inc) => ({
+    closest(sel) {
+      if (sel === '[data-act]') return { getAttribute: (k) => (k === 'data-act' ? act : k === 'data-bs-incident' ? inc : null) };
+      return null;
+    },
+  });
+  handler({ target: hit('busClaim', 'i-new'), preventDefault() {} });
+  handler({ target: hit('busClaimBack', 'i-old'), preventDefault() {} });
+  assert.strictEqual(JSON.stringify(opened), JSON.stringify(['i-new', 'i-old']), 'a claim row and "Back to the claim" open the claim sheet');
+  const back = l.Buses.render(oneBus({ cache: cache, params: { busId: CL_BUS, tab: 'papers', claim: 'i-new' } }));
+  assert(/data-act="busClaimBack" data-bs-incident="i-new"/.test(back), 'arrived from a claim, the page offers "Back to the claim"');
+  assert(!/busClaimBack/.test(l.Buses.render(oneBus({ cache: cache }))), 'not otherwise');
+};
+test('CL2 a claim row and "Back to the claim" open the claim sheet', () => busClaimClick());
+test('CL2 MUTANT must fail: the click is not handled', () => {
+  const from = "if (act === 'busClaim' || act === 'busClaimBack') {";
+  assert.strictEqual(SCREEN.split(from).length, 2);
+  let red = false;
+  try { busClaimClick(SCREEN.replace(from, "if (act === 'busClaimX') {")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the click unhandled');
 });
 
 Promise.all(waiting).then(() => {
