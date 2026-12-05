@@ -24,6 +24,7 @@ const read = (p) => fs.readFileSync(p, 'utf8');
 const CLAIMS = read(V2('ui', 'claims.js'));
 const ATT = read(V2('screens', 'attention.js'));
 const CSS = read(V2('ui', 'claims.css'));
+const OVERLAY = read(V2('ui', 'overlay.js'));
 
 let fails = 0;
 function test(name, fn) {
@@ -502,6 +503,60 @@ mutantAsync('2.11a', CLAIMS, "    if (!held) return { word: ctx.pstate === 'fail
 mutantAsync('2.11b', CLAIMS, "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);", "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest));", previewFirstCheck);
 mutantAsync('2.11c', CLAIMS, "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);", "    var held = !!(p && ctx.pstate === 'ok' && !ctx.stale);", previewFirstCheck);
 mutantAsync('2.11d', CLAIMS, "    var c = cur;\n    edited(c);", "    var c = cur;", previewFirstCheck);
+
+/* Review finding 7: overlay.js's close question skips fields inside [data-kept], and only those. The real overlay
+ * needs a browser's <dialog> to open a sheet (test_ui_overlay.js, a browser test, cannot run here), so this takes
+ * the real source of its "is something entered?" rule -- SKIP_TYPES, kept(), sheetPrint() and holds(), cut from
+ * overlay.js as it stands -- and runs it over stub fields. A rule moved out of that span fails the cut, not quietly. */
+function overlayRule(src) {
+  const a = src.indexOf('  var SKIP_TYPES'), b = src.indexOf('  function holds(rec)');
+  assert(a > 0 && b > a, 'overlay.js still holds SKIP_TYPES ... holds() in one span');
+  const end = src.indexOf('\n', b);
+  const sb = {};
+  vm.createContext(sb);
+  vm.runInContext(src.slice(a, end) + '\nthis.sheetPrint = sheetPrint; this.holds = holds;', sb, { filename: V2('ui', 'overlay.js') });
+  return sb;
+}
+function field(o) {
+  return { type: o.type || 'text', value: o.value || '', checked: !!o.checked, attrs: o.attrs || {},
+           hasAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n); },
+           getAttribute(n) { return this.hasAttribute(n) ? this.attrs[n] : null; },
+           closest(sel) { return sel === '[data-kept]' && o.kept ? { kept: true } : null; } };
+}
+function dialog(fields, pickers) {
+  return { querySelectorAll(sel) {
+    if (sel === 'input, textarea, select') return fields;
+    if (sel === '[data-picker]') return pickers || [];
+    return [];
+  } };
+}
+const keptCheck = (src) => {
+  const O = overlayRule(src);
+  const place = field({ value: 'NH 48', kept: true }), tick = field({ type: 'checkbox', checked: true, kept: true });
+  const pick = field({ attrs: { 'data-picker': '', 'data-value': 'b1' }, kept: true });
+  const claim = dialog([place, tick], [pick]);
+  const rec = { dlg: claim, snap: O.sheetPrint(claim) };
+  place.value = 'NH 48 near Shahpura'; tick.checked = false; pick.attrs['data-value'] = 'b2';
+  assert.strictEqual(O.holds(rec), false, 'typing in the claim draft ([data-kept]) is not "something entered": closing asks nothing');
+  const reading = field({ value: '' }), other = dialog([reading]);
+  const rec2 = { dlg: other, snap: O.sheetPrint(other) };
+  reading.value = '42010';
+  assert.strictEqual(O.holds(rec2), true, 'another sheet with something typed still asks before it is closed');
+  const bus = field({ attrs: { 'data-picker': '', 'data-value': '' } }), withPick = dialog([], [bus]);
+  const rec3 = { dlg: withPick, snap: O.sheetPrint(withPick) };
+  bus.attrs['data-value'] = 'b9';
+  assert.strictEqual(O.holds(rec3), true, 'and a choice made in a picker outside [data-kept] still counts');
+  const box = field({ value: '' }), mixed = dialog([field({ value: 'x', kept: true }), box]);
+  const rec4 = { dlg: mixed, snap: O.sheetPrint(mixed) };
+  box.value = 'CLM-1';
+  assert.strictEqual(O.holds(rec4), true, 'a field outside [data-kept] on the same sheet still counts');
+};
+test('2.14 overlay.js: closing skips only fields inside [data-kept]; other sheets still ask (review finding 7)', () => keptCheck(OVERLAY));
+mutant('2.14a', OVERLAY, "if (SKIP_TYPES.test(t) || e.hasAttribute('data-pk-q') || kept(e)) continue;",
+       "if (SKIP_TYPES.test(t) || e.hasAttribute('data-pk-q')) continue;", keptCheck);
+mutant('2.14b', OVERLAY, "for (i = 0; i < pk.length; i++) if (!kept(pk[i])) out.push(", "for (i = 0; i < pk.length; i++) out.push(", keptCheck);
+mutant('2.14c', OVERLAY, "function kept(e) { return !!(e && typeof e.closest === 'function' && e.closest('[data-kept]')); }",
+       "function kept(e) { return true; }", keptCheck);
 
 /* =====================================================================================================
  * 3. ATTENTION: late is band 1 (Safety), in the window is band 3 (Waiting)
