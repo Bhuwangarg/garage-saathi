@@ -62,7 +62,8 @@ TOLD_HOW = ("phone", "portal", "agent")
 _IST_S = 5.5 * 3600            # dates in the mail are India dates, whatever the server's zone
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-# One address, x@y.z, and nothing that could end a header or start a second one.
+# One address, x@y.z, and nothing that could end a header or start a second one. Matched with fullmatch: `$` alone
+# also matches before a trailing newline, and "a@b.example\n" is not an address (review finding 5).
 _ADDRESS = re.compile(r"^[^@\s,;<>\"'()\[\]\\]+@[^@\s,;<>\"'()\[\]\\]+\.[^@\s,;<>\"'()\[\]\\.]+$")
 
 # The fields of a claim the person types; the rest are told, claim number or sent.
@@ -70,6 +71,14 @@ DRAFT_FIELDS = ("busId", "accidentAt", "place", "note", "photos", "attach")
 TOLD_FIELDS = ("toldOtherWayAt", "toldHow", "toldRef", "toldOtherWayBy")
 SENT_FIELDS = ("sentAt", "sentBy", "sentByName", "sentFrom", "sentTo", "sentCc", "sentRefused",
                "sentSubject", "sentBody", "sentAttached", "sentMessageId", "sentInsurerId", "sentPolicy")
+
+
+class BadValue(ValueError):
+    """A value the mail cannot carry (a line break in a header, say), with the field it came from."""
+
+    def __init__(self, field):
+        ValueError.__init__(self, field)
+        self.field = field
 
 
 class ClaimRefusal(Exception):
@@ -114,7 +123,7 @@ def mail_set(cfg):
 # ------------------------------------------------------------------ small rules
 
 def is_address(s):
-    return isinstance(s, str) and len(s) <= 254 and bool(_ADDRESS.match(s))
+    return isinstance(s, str) and len(s) <= 254 and bool(_ADDRESS.fullmatch(s))
 
 
 def norm_policy(number):
@@ -558,7 +567,9 @@ def load_attachment(src, r2_public_url="", uploads_dir="", upload_name=None, htt
             data = base64.b64decode(payload, validate=False)
         except (binascii.Error, ValueError):
             raise NotOurs("unreadable data URL")
-        return data, head[5:].split(";")[0].lower() or "application/octet-stream"
+        mime = head[5:].split(";")[0].strip().lower()
+        # The media type is the record's word, not ours: anything but one plain type/subtype is not passed on.
+        return data, mime if _MIME_TOKEN.fullmatch(mime) else "application/octet-stream"
     base = (r2_public_url or "").rstrip("/")
     if base and src.startswith(base + "/") and ".." not in src[len(base):]:
         try:
@@ -575,6 +586,9 @@ def load_attachment(src, r2_public_url="", uploads_dir="", upload_name=None, htt
             data = f.read()
         return data, _EXT_MIME.get(m.group(1).rsplit(".", 1)[-1].lower(), "application/octet-stream")
     raise NotOurs("not this server's storage")
+
+
+_MIME_TOKEN = re.compile(r"[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,63}")
 
 
 def mailed_size(n):
@@ -604,21 +618,31 @@ def file_name(name, mime):
 # ------------------------------------------------------------------ SMTP
 
 def make_message(cfg, to, cc, subject, body, files):
+    """The mail. Raises BadValue naming the field when a value cannot go in a header (the email library refuses
+    a line break), so the send is a 400 that says which, never a crash (review finding 5)."""
     msg = EmailMessage()
-    msg["From"] = cfg["sender"]
-    msg["To"] = to
+
+    def put(field, fn):
+        try:
+            fn()
+        except ValueError:
+            raise BadValue(field)
+    put("sender", lambda: msg.__setitem__("From", cfg["sender"]))
+    put("insurer email", lambda: msg.__setitem__("To", to))
     if cc:
-        msg["Cc"] = ", ".join(cc)
-    msg["Subject"] = _one_line(subject)
+        put("copy addresses", lambda: msg.__setitem__("Cc", ", ".join(cc)))
+    put("subject", lambda: msg.__setitem__("Subject", _one_line(subject)))
     msg["Date"] = formatdate(localtime=False)
     domain = cfg["sender"].rsplit("@", 1)[-1] if "@" in cfg["sender"] else None
-    msg["Message-ID"] = make_msgid(domain=domain)
-    msg.set_content(body)
+    put("sender", lambda: msg.__setitem__("Message-ID", make_msgid(domain=domain)))
+    put("note", lambda: msg.set_content(body))
     for f in files:
         mime = f.get("mime") or "application/octet-stream"
+        if not _MIME_TOKEN.fullmatch(mime):
+            mime = "application/octet-stream"
         main, _, sub = mime.partition("/")
-        msg.add_attachment(f["data"], maintype=main or "application", subtype=sub or "octet-stream",
-                           filename=file_name(f["name"], mime))
+        put(f["name"], lambda: msg.add_attachment(f["data"], maintype=main or "application",
+                                                  subtype=sub or "octet-stream", filename=file_name(f["name"], mime)))
     return msg
 
 
@@ -747,6 +771,10 @@ def send(cfg, msg, to, recipients, smtp_module=None):
     except ssl.SSLCertVerificationError:
         raise ClaimRefusal("smtp_no_tls", 502,
                            "The mail server's certificate could not be checked, so nothing was sent to it.")
+    except ValueError:
+        # After the certificate error, which is a ValueError too. smtplib refuses a line break in a command;
+        # is_address should have stopped it first.
+        raise ClaimRefusal("bad_request", 400, "An address cannot be sent as it is.", field="address")
     except (socket.timeout, TimeoutError, ssl.SSLError, OSError):
         raise unreachable
     return refused

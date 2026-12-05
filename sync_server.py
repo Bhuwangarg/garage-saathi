@@ -2734,7 +2734,10 @@ def claim_send(me, body):
         for a in internal["cc"] + cfg["cc"]:
             if a.lower() != (internal["to"] or "").lower() and a.lower() not in [x.lower() for x in cc_all]:
                 cc_all.append(a)
-        msg = claim_mail.make_message(cfg, internal["to"], cc_all, preview["subject"], preview["body"], files)
+        try:
+            msg = claim_mail.make_message(cfg, internal["to"], cc_all, preview["subject"], preview["body"], files)
+        except claim_mail.BadValue as e:
+            return _claim_refusal("bad_request", 400, "This value cannot go in the mail: %s." % e.field, field=e.field)
         refused_cc = claim_mail.send(cfg, msg, internal["to"], [internal["to"]] + cc_all, smtp_module=CLAIM_SMTP)
         sent = _claim_sent_fields(cid, iid, inp, internal, preview, me, cfg, msg, cc_all, refused_cc)
         claim = _claim_record(cid, sent)

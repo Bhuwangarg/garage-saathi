@@ -178,7 +178,7 @@ refusal, in a preview's `stoppers`, in this order (UI 2.1 part 2's table):
 |---|---|---|---|---|---|
 | `unauthorized` | 401 | both | no session, or it ran out | — | sign in again (sync's own path) |
 | `no_permission` | 403 | both | the login is not a drafter (preview) or not a sender (send) | — | `pcFailPerm` |
-| `bad_request` | 400 | both | no `incidentId`, or a `draft` field of the wrong type or over its limit | — | `pcFailOther` |
+| `bad_request` | 400 | both | no `incidentId`, or a `draft` field of the wrong type or over its limit; on send also a value the mail cannot carry (a line break in an address or a header, §12.7) | `field` (for the last: `sender`, `insurer email`, `copy addresses`, `subject`, `note`, `address`, or an attachment's name) | `pcFailBad` |
 | `incident_not_on_server` | 404 | both | the accident has not reached the server yet (still in this phone's outbox) | — | `pcFailOther` (the words say wait for it to send) |
 | `incident_gone` | 410 | both | the incident was deleted; an unsent claim went with it | — | `pcGone` |
 | `not_an_accident` | 409 | both | the incident's `type` is not `accident` | — | `pcFailOther` |
@@ -560,3 +560,9 @@ commit that made it:
    after the address was fixed. The envelope is now the server's own: `MAIL`, the insurer's `RCPT` first, and if that
    is refused `RSET` and quit, before any copy address and before `DATA`. A refused copy address still does not stop
    the mail (`sentRefused`, as before).
+
+7. **A crafted value is a 400, not a crash (review finding 5).** Addresses are matched whole (`fullmatch`), so
+   `a@b.example` followed by a line break is not an address, in the insurer list's `email` and `cc` alike; a
+   `data:` picture's media type is passed on only when it is one plain `type/subtype`, else as
+   `application/octet-stream`; and a value the email library still refuses while the message is built, or smtplib
+   refuses in a command, answers 400 `bad_request` with `field` naming it, the lock released and nothing sent.

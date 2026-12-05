@@ -758,6 +758,57 @@ check("a stopper refuses with its code and the full list", st == 409 and body["c
 st, body = send(SUP, "inc-nb", {"busId": "bus-1"})
 check("the bus chosen on the claim clears it", body.get("sent") is True and stored("claims", "cl-inc-nb")["busId"] == "bus-1")
 
+print("\nA crafted value is a clean refusal, never a crash (review finding 5)")
+check("an address with a newline after it is not an address", M.is_address("a@b.example\n") is False
+      and M.is_address("a@b.example\r\n") is False and M.is_address("a@b.example") is True)
+check("...so the insurer list refuses a copy address carrying one",
+      M.insurers_problem([{"id": "x", "name": "X", "email": "x@y.example", "cc": ["c@d.example\n"]}]) is not None)
+crafted = "data:image/png\r\nBcc: spy@evil.example;base64," + base64.b64encode(b"\x89PNG....").decode()
+data, mime = M.load_attachment(crafted, "", "", None)
+check("a data: URL's media type with a line break in it is not passed on", mime == "application/octet-stream")
+# The two values the review crafted, written past the push guard straight into the database, as a forged row would be.
+c = S.db()
+g = json.loads(c.execute("SELECT data FROM records WHERE store='meta' AND id='garage'").fetchone()[0])
+g["insurers"][0]["cc"] = ["agent@broker.example\n"]
+c.execute("UPDATE records SET data=? WHERE store='meta' AND id='garage'", (json.dumps(g),))
+c.commit()
+c.close()
+put("incidents", "inc-x1", dict(INC, id="inc-x1", at=NOW_ACC))
+try:
+    st, body = send(SUP, "inc-x1", dict(DRAFT, photos=[crafted]))
+    crashed = None
+except Exception as e:
+    st, body, crashed = 0, {}, type(e).__name__
+check("a stored copy address with a newline: the send answers, no crash (" + str(crashed) + ")",
+      crashed is None and st in (200, 400))
+m = stub.messages[-1] if st == 200 else None
+check("...the crafted address and the crafted header are in no envelope or header",
+      st != 200 or ("spy@evil.example" not in m["raw"].decode("latin-1").split("\r\n\r\n", 1)[0]
+                    and all("\n" not in r for r in m["rcpts"])))
+put("meta", "garage", dict(GARAGE))
+_mk = M.make_message
+
+
+def bad_header(*a, **k):
+    raise M.BadValue("copy addresses")
+
+
+M.make_message = bad_header
+put("incidents", "inc-x2", dict(INC, id="inc-x2", at=NOW_ACC))
+try:
+    st, body = send(SUP, "inc-x2")
+    crashed = None
+except Exception as e:
+    st, body, crashed = 0, {}, type(e).__name__
+M.make_message = _mk
+check("a value the mail cannot carry: 400 bad_request naming the field, not a 500 (" + str(crashed) + ")",
+      crashed is None and st == 400 and body.get("code") == "bad_request" and body.get("field") == "copy addresses"
+      and not (stored("claims", "cl-inc-x2") or {}).get("sentAt"))
+mine, _ = S._claim_lock("cl-inc-x2", SUP)
+check("...and the lock was released", mine is not None)
+if mine:
+    S._claim_unlock("cl-inc-x2", mine)
+
 print("\nOver HTTP, and /health")
 srv = S.ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
