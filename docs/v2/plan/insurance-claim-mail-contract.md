@@ -198,6 +198,7 @@ refusal, in a preview's `stoppers`, in this order (UI 2.1 part 2's table):
 | `too_large` | 413 | send | the ticked attachments, as mailed, are over `CLAIM_MAIL_MAX_MB` | `limitMb`, `items: [{key, name, mb}]` | `pcTooBig` / `pcAttTooBig` per item, and `pcFailBig` |
 | `attachment_unreachable` | 502 | send | the photo store did not answer for an item (timeout or error) | `items: [{key, name}]` | `pcFailOther` |
 | `smtp_auth` | 502 | send | the mail server refused the login or password | — | `pcFailAuth` |
+| `smtp_no_tls` | 502 | send | the connection could not be encrypted: on a port other than 465 the server's reply had no STARTTLS (a wrong host, or a downgrade on the path), or its certificate did not check out. Refused **before the login**: neither the password nor the mail went | — | `pcFailNoTls` |
 | `smtp_unreachable` | 504 | send | the mail server could not be reached: refused, unknown host, or no answer within 30 s | — | `pcFailReach` |
 | `smtp_address` | 502 | send | the mail server would not take the insurer's address | `address` | `pcFailAddress` |
 | `smtp_too_large` | 502 | send | the mail server said the message is too large | — | `pcFailBig` |
@@ -423,7 +424,7 @@ way".
 | Var | Required | Meaning |
 |---|---|---|
 | `SMTP_HOST` | yes | the mail server |
-| `SMTP_PORT` | no, 587 | 465 means implicit TLS (`SMTP_SSL`); anything else is plain SMTP upgraded with STARTTLS when the server offers it |
+| `SMTP_PORT` | no, 587 | 465 means implicit TLS (`SMTP_SSL`); anything else is SMTP that **must** be upgraded with STARTTLS before anything is said: a server that does not offer it is refused with `smtp_no_tls` before the login (§12.3). The certificate and host name are checked either way (`ssl.create_default_context()`) |
 | `SMTP_USER`, `SMTP_PASS` | no | when `SMTP_USER` is set the server logs in; an app password, never a person's own |
 | `CLAIM_MAIL_FROM` | yes | the From address |
 | `CLAIM_MAIL_CC` | no | the company mailbox, copied on every claim (comma-separated for more than one) |
@@ -522,3 +523,11 @@ Made while building, before the frontend started; each is additive.
 2. **A preview of a sent claim is shorter.** With `state: "sent"` the body carries `subject`, `body` (as sent),
    `to`, `cc` (as sent), `stoppers: []`, `warnings: []`, `attachments: []` and `digest: ""`; it has no `insurer`,
    `policy` or `windowHours`. The sent record itself (`sent*` on the claim) is what the sent sheet draws (UI 2.7).
+
+Made after the stage 5 review (`docs/v2/reviews/insurance-claim-mail.md`), each told to the frontend in the same
+commit that made it:
+
+3. **`smtp_no_tls`, a new refusal (review finding 1).** The mail server is never spoken to in the clear: port 465
+   is TLS from the first byte, any other port must offer STARTTLS, and the certificate is checked. A server that
+   does not offer STARTTLS, or whose certificate does not check out, is refused with 502 `smtp_no_tls` before the
+   login, so the app password never crosses an open connection. There is no opt-out. Drawn with `pcFailNoTls`.

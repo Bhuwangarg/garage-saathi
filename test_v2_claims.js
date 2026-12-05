@@ -259,7 +259,7 @@ test('2.4 the Send button names the address, says an expired policy, and is off 
 mutant('2.4a', CLAIMS, "if (ex) return say('pcSendExpired', { expiry: ex.expiry, insurer: text(ins.name), address: mail });", "", sendWordsCheck);
 mutant('2.4b', CLAIMS, "var off = ctx.sending || !!why;", "var off = ctx.sending;", sendWordsCheck);
 
-const CODES = ['smtp_auth', 'smtp_unreachable', 'smtp_address', 'too_large', 'mail_not_set', 'no_permission', 'no_bus',
+const CODES = ['smtp_auth', 'smtp_no_tls', 'smtp_unreachable', 'smtp_address', 'too_large', 'mail_not_set', 'no_permission', 'no_bus',
                'no_insurer', 'no_address', 'uploading', 'accident_in_future', 'too_many_photos', 'claim_already_sent'];
 const failCheck = (src) => {
   const C = loadClaim(src).Claim;
@@ -270,13 +270,14 @@ const failCheck = (src) => {
     seen[t] = (seen[t] || []).concat(code);
   }
   assert(/bad@x\.example/.test(C.failWords({ code: 'smtp_address', address: 'bad@x.example' })), 'the refused address is named');
-  ['smtp_auth', 'smtp_unreachable', 'too_large', 'mail_not_set', 'no_permission'].forEach((c) => {
+  ['smtp_auth', 'smtp_no_tls', 'smtp_unreachable', 'too_large', 'mail_not_set', 'no_permission'].forEach((c) => {
     const t = C.failWords({ code: c });
     assert.strictEqual(seen[t].length, 1, c + ' has words of its own, not shared with ' + seen[t].join(', '));
   });
 };
 test('2.5 every refusal code is a "Not sent" block in its own words (contract 2.3)', () => failCheck());
 mutant('2.5', CLAIMS, "case 'smtp_auth': return say('pcFailAuth');", "case 'smtp_auth': return say('pcFailReach');", failCheck);
+mutant('2.5b', CLAIMS, "case 'smtp_no_tls': return say('pcFailNoTls');", "", failCheck);
 
 const sentCheck = (src) => {
   const C = loadClaim(src).Claim;

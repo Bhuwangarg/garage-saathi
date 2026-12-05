@@ -3,8 +3,12 @@
 
 insurance-claim-mail-contract.md §2 and §7. No real mailbox is ever reached:
 the mail server here is a stub on 127.0.0.1 that speaks just enough SMTP for
-the real smtplib to log in, address and hand over a message, and can be told to
-refuse the password, refuse an address, refuse the size, or say nothing at all.
+the real smtplib to upgrade to TLS, log in, address and hand over a message, and
+can be told to refuse the password, refuse an address, refuse the size, leave
+STARTTLS out of its reply, or say nothing at all. Its certificate is a throwaway
+made for 127.0.0.1 in a temp folder at the start of the run and deleted at the
+end; the sending side trusts it through `claim_mail.tls_context` and still
+checks it, host name included.
 Every address is under `.example`, which cannot be delivered anywhere, and the
 password is a placeholder, not a credential.
 
@@ -17,13 +21,15 @@ What this file holds, each because it is the promise the feature makes:
   * One press is one mail, and two presses are still one mail.
   * Nothing is written as sent unless the mail server accepted it, and every way
     it can refuse comes back as its own code.
-  * The password is in no answer and no log line.
+  * The password is in no answer and no log line, and never crosses an
+    unencrypted connection: no STARTTLS, no login.
 
 Every check was broken on purpose and seen to go red (mutations listed in the
 build report).
 
     /usr/bin/python3 test_claim_mail.py
 """
+import atexit
 import base64
 import calendar
 import contextlib
@@ -32,7 +38,10 @@ import email.policy
 import io
 import json
 import os
+import shutil
 import socket
+import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -60,13 +69,69 @@ def check(name, cond):
         fails.append(name)
 
 
+# ------------------------------------------------------------------ a throwaway certificate
+
+CERT_DIR = tempfile.mkdtemp(prefix="claim-mail-tls-")
+atexit.register(shutil.rmtree, CERT_DIR, True)
+CERT, KEY = os.path.join(CERT_DIR, "cert.pem"), os.path.join(CERT_DIR, "key.pem")
+
+
+def make_cert():
+    """A self-signed certificate for 127.0.0.1, valid one day: the openssl command, else the cryptography
+    package. Made fresh each run, never committed: it is a test fixture, not a key of anybody's."""
+    try:
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", KEY, "-out", CERT,
+                        "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        return
+    except Exception:
+        pass
+    import datetime
+    import ipaddress
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+            .sign(key, hashes.SHA256()))
+    with open(KEY, "wb") as f:
+        f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                  serialization.NoEncryption()))
+    with open(CERT, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+
+
+make_cert()
+SERVER_TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+SERVER_TLS.load_cert_chain(CERT, KEY)
+
+
+def trusting_context():
+    """What the sender uses in this file: the default context (certificate and host name checked) that also
+    trusts the throwaway certificate above, and nothing else differs."""
+    ctx = ssl.create_default_context()
+    ctx.load_verify_locations(CERT)
+    return ctx
+
+
+M.tls_context = trusting_context
+
 # ------------------------------------------------------------------ a stub mail server
 
 class StubSMTP:
-    """Enough of RFC 5321 for smtplib: EHLO, AUTH PLAIN, MAIL, RCPT, DATA, RSET, QUIT."""
+    """Enough of RFC 5321 for smtplib: EHLO, STARTTLS, AUTH PLAIN, MAIL, RCPT, DATA, RSET, QUIT."""
 
     def __init__(self):
         self.password = PLACEHOLDER_PASS
+        self.offer_tls = True         # STARTTLS in the EHLO reply
+        self.plain_auths = 0          # AUTH lines that arrived over an unencrypted connection
         self.refuse = set()          # RCPT addresses answered 550
         self.data_reply = "250 2.0.0 queued"
         self.silent = False          # accept the connection and never speak
@@ -85,10 +150,10 @@ class StubSMTP:
             threading.Thread(target=self._one, args=(conn,), daemon=True).start()
 
     def _one(self, conn):
-        f = conn.makefile("rb")
+        io_ = {"conn": conn, "f": conn.makefile("rb"), "tls": False}
 
         def say(line):
-            conn.sendall((line + "\r\n").encode())
+            io_["conn"].sendall((line + "\r\n").encode())
         try:
             if self.silent:
                 time.sleep(3)
@@ -96,6 +161,7 @@ class StubSMTP:
             say("220 stub.example ESMTP")
             rcpts, sender = [], None
             while True:
+                f = io_["f"]
                 raw = f.readline()
                 if not raw:
                     return
@@ -103,14 +169,24 @@ class StubSMTP:
                 cmd = line.upper()
                 if cmd.startswith(("EHLO", "HELO")):
                     say("250-stub.example")
+                    if self.offer_tls and not io_["tls"]:
+                        say("250-STARTTLS")
                     say("250-AUTH PLAIN LOGIN")
                     say("250 SIZE 100000000")
+                elif cmd == "STARTTLS" and self.offer_tls and not io_["tls"]:
+                    say("220 2.0.0 ready to start TLS")
+                    io_["conn"] = SERVER_TLS.wrap_socket(io_["conn"], server_side=True)
+                    io_["f"] = io_["conn"].makefile("rb")
+                    io_["tls"] = True
+                    rcpts, sender = [], None
                 elif cmd.startswith("AUTH PLAIN"):
+                    if not io_["tls"]:
+                        self.plain_auths += 1
                     parts = line.split(" ", 2)
                     blob = parts[2] if len(parts) > 2 else None
                     if blob is None:
                         say("334 ")
-                        blob = f.readline().decode().strip()
+                        blob = io_["f"].readline().decode().strip()
                     _, user, pw = base64.b64decode(blob).decode().split("\0")
                     self.logins.append(user)
                     say("235 2.7.0 ok" if pw == self.password else "535 5.7.8 Authentication credentials invalid")
@@ -128,7 +204,7 @@ class StubSMTP:
                     say("354 go ahead")
                     body = []
                     while True:
-                        ln = f.readline()
+                        ln = io_["f"].readline()
                         if ln in (b".\r\n", b".\n", b""):
                             break
                         body.append(ln[1:] if ln.startswith(b"..") else ln)
@@ -150,7 +226,7 @@ class StubSMTP:
             pass
         finally:
             try:
-                conn.close()
+                io_["conn"].close()
             except Exception:
                 pass
 
@@ -456,6 +532,50 @@ def refused(iid, code, setup, undo):
     return ok, st, body
 
 
+logins_before, plain_before = len(stub.logins), stub.plain_auths
+ok, st, body = refused("inc-4", "smtp_no_tls", lambda: setattr(stub, "offer_tls", False),
+                       lambda: setattr(stub, "offer_tls", True))
+check("no STARTTLS in the server's reply: smtp_no_tls, 502", ok and st == 502)
+check("...refused before the login: no AUTH reached the server, in the clear or at all",
+      len(stub.logins) == logins_before and stub.plain_auths == plain_before)
+ok, st, body = refused("inc-4", "smtp_no_tls", lambda: setattr(M, "tls_context", ssl.create_default_context),
+                       lambda: setattr(M, "tls_context", trusting_context))
+check("a certificate nobody vouches for: smtp_no_tls, and no login (the certificate is checked)",
+      ok and len(stub.logins) == logins_before)
+
+
+class Fake465:
+    """smtplib's shape, to see which door port 465 takes. Nothing is connected."""
+    seen = []
+
+    class SMTP_SSL:
+        def __init__(self, host, port, timeout=None, context=None):
+            Fake465.seen.append(("ssl", context is not None and context.verify_mode == ssl.CERT_REQUIRED
+                                 and context.check_hostname))
+
+        def login(self, user, pw):
+            Fake465.seen.append(("login",))
+
+        def send_message(self, msg, from_addr=None, to_addrs=None):
+            return {}
+
+        def quit(self):
+            pass
+
+    class SMTP:
+        def __init__(self, *a, **k):
+            Fake465.seen.append(("plain",))
+            raise OSError("port 465 must not open a plain connection")
+
+
+try:
+    M.send(dict(M.config({"SMTP_HOST": "mail.example", "SMTP_PORT": "465", "SMTP_USER": "u", "SMTP_PASS": "p",
+                          "CLAIM_MAIL_FROM": "claims@garage.example"})), None, "a@b.example", ["a@b.example"],
+           smtp_module=Fake465)
+except M.ClaimRefusal:
+    pass
+check("port 465 is TLS from the first byte, certificate checked, then the login",
+      Fake465.seen == [("ssl", True), ("login",)])
 ok, st, body = refused("inc-4", "smtp_auth", lambda: setattr(stub, "password", "other"),
                        lambda: setattr(stub, "password", PLACEHOLDER_PASS))
 check("wrong password: smtp_auth, 502", ok and st == 502)
@@ -578,6 +698,7 @@ check("/health carries no mail host, user or address", not any(x in json.dumps(h
 srv.shutdown()
 
 print("\nThe password is in no answer and no log line")
+check("in this whole run, no login crossed an unencrypted connection", stub.plain_auths == 0 and len(stub.logins) > 5)
 check("never in what the routes returned or printed", PLACEHOLDER_PASS not in LOG.getvalue())
 check("never in a stored claim", PLACEHOLDER_PASS not in json.dumps([stored("claims", "cl-inc-%d" % n) for n in range(1, 12)]))
 

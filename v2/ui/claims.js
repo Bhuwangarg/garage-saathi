@@ -140,6 +140,8 @@
     pcSentToast: { en: 'Sent to {insurer}', hi: '{insurer} को भेजा गया' },  // NEW (draft)
     pcAlreadySent: { en: 'Sent by {name} at {time}.', hi: '{name} ने {time} बजे भेजा।' },  // NEW (draft)
     pcFailAuth: { en: 'Not sent. The mail server refused the password.', hi: 'नहीं भेजा। मेल सर्वर ने पासवर्ड नहीं माना।' },  // NEW (draft)
+    pcFailNoTls: { en: 'Not sent. The connection to the mail server was not safe, so the password and the claim were not sent to it. Ask whoever runs the server.',
+                   hi: 'नहीं भेजा। मेल सर्वर से कनेक्शन सुरक्षित नहीं था, इसलिए पासवर्ड और क्लेम उसे नहीं भेजे गए। सर्वर चलाने वाले से कहिए।' },  // NEW (draft)
     pcFailReach: { en: 'Not sent. The mail server could not be reached.', hi: 'नहीं भेजा। मेल सर्वर तक नहीं पहुँच सके।' },  // NEW (draft)
     pcFailAddress: { en: 'Not sent. The mail server would not take the address {address}.', hi: 'नहीं भेजा। मेल सर्वर ने पता {address} नहीं लिया।' },  // NEW (draft)
     pcFailBig: { en: 'Not sent. The attachments are too large for the mail server. Untick some and send again.',
@@ -908,6 +910,7 @@
     var code = res && res.code;
     switch (code) {
       case 'smtp_auth': return say('pcFailAuth');
+      case 'smtp_no_tls': return say('pcFailNoTls');
       case 'smtp_unreachable': return say('pcFailReach');
       case 'smtp_address': return say('pcFailAddress', { address: res.address || '' });
       case 'too_large': case 'smtp_too_large': return say('pcFailBig');

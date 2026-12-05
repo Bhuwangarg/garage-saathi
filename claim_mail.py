@@ -640,9 +640,22 @@ def _too_big(e):
     return getattr(e, "smtp_code", None) == 552 or "size" in words.lower() or "too large" in words.lower()
 
 
+def tls_context():
+    """The TLS settings for the mail server: the default context, so its certificate and its host name are both
+    checked. A function and not a constant so the test can point it at its own throwaway certificate authority;
+    the test's context checks just as hard."""
+    return ssl.create_default_context()
+
+
 def send(cfg, msg, to, recipients, smtp_module=None):
     """Hand the message to the mail server. Returns the copy addresses it refused while accepting the mail
     (a dict, usually empty); raises ClaimRefusal for every way it was not accepted.
+
+    NOTHING GOES OVER AN OPEN CONNECTION. Port 465 is TLS from the first byte (SMTP_SSL); any other port must
+    offer STARTTLS and is upgraded before anything else is said. A server that does not offer it -- a wrong
+    host, or somebody on the path who struck the line out of its reply (the STARTTLS downgrade) -- is refused
+    with `smtp_no_tls` before the login, so the app password and the claim never cross a plain socket. A
+    certificate that does not check out is the same refusal.
 
     Order matters below: every smtplib exception is an OSError, so the specific ones are caught first and a
     bare OSError (refused connection, unknown host, timeout) last."""
@@ -650,15 +663,17 @@ def send(cfg, msg, to, recipients, smtp_module=None):
     smtp_module = smtp_module or smtplib
     try:
         if cfg["port"] == 465:
-            s = smtp_module.SMTP_SSL(cfg["host"], cfg["port"], timeout=SMTP_TIMEOUT_S,
-                                     context=ssl.create_default_context())
+            s = smtp_module.SMTP_SSL(cfg["host"], cfg["port"], timeout=SMTP_TIMEOUT_S, context=tls_context())
         else:
             s = smtp_module.SMTP(cfg["host"], cfg["port"], timeout=SMTP_TIMEOUT_S)
-            s.ehlo()
-            if s.has_extn("starttls"):
-                s.starttls(context=ssl.create_default_context())
-                s.ehlo()
         try:
+            if cfg["port"] != 465:
+                s.ehlo()
+                if not s.has_extn("starttls"):
+                    raise ClaimRefusal("smtp_no_tls", 502,
+                                       "The mail server does not offer encryption, so nothing was sent to it.")
+                s.starttls(context=tls_context())
+                s.ehlo()
             if cfg.get("user"):
                 s.login(cfg["user"], cfg.get("password") or "")
             refused = s.send_message(msg, from_addr=cfg["sender"], to_addrs=recipients) or {}
@@ -687,6 +702,9 @@ def send(cfg, msg, to, recipients, smtp_module=None):
         raise ClaimRefusal("smtp_other", 502, "The mail server does not offer a login.")
     except smtplib.SMTPException as e:
         raise ClaimRefusal("smtp_other", 502, "The mail server refused the mail: %s" % _reply(e, cfg))
+    except ssl.SSLCertVerificationError:
+        raise ClaimRefusal("smtp_no_tls", 502,
+                           "The mail server's certificate could not be checked, so nothing was sent to it.")
     except (socket.timeout, TimeoutError, ssl.SSLError, OSError):
         raise unreachable
     if to in refused:
