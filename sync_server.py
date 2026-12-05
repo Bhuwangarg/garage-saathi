@@ -2699,12 +2699,15 @@ def claim_send(me, body):
     if preview["stoppers"]:
         first = preview["stoppers"][0]
         return _claim_refusal(first["code"], 409, claim_mail.stopper_words(first), stoppers=preview["stoppers"])
+    # No digest, or another one: nothing goes that the sender has not been shown. The preview comes back with the
+    # refusal, so the sheet draws what would go and the next press sends it (contract §2.2, §12.5).
     want = (body or {}).get("digest")
-    if want and want != preview["digest"]:
+    if not isinstance(want, str) or not want or want != preview["digest"]:
         full = dict({"ok": True, "state": "draft", "incidentId": iid, "claimId": cid,
                      "mailSet": True, "maySend": True}, **preview)
         return _claim_refusal("preview_changed", 409,
-                              "What would be sent has changed since it was shown. Look again, then send.",
+                              "What would be sent has changed since it was shown. Look again, then send."
+                              if want else "The mail has not been shown yet. Look at it, then send.",
                               preview=full)
     mine, held = _claim_lock(cid, me)
     if not mine and held.get("went"):

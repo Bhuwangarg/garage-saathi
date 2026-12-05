@@ -420,7 +420,13 @@ for n in range(1, 12):
 DRAFT = {"place": "NH 48 near Shahpura, towards Jaipur"}
 
 
-def send(actor, iid, draft=None, digest=None):
+AUTO = object()
+
+
+def send(actor, iid, draft=None, digest=AUTO):
+    """A press, as the sheet makes it: by default after the preview of the same draft, with its digest."""
+    if digest is AUTO:
+        digest = preview(actor, iid, draft)[1].get("digest")
     with contextlib.redirect_stdout(LOG):
         st, body = S.claim_send(actor, {"incidentId": iid, "draft": draft if draft is not None else DRAFT,
                                         "digest": digest})
@@ -493,7 +499,10 @@ stub.data_delay = 0.6
 before = len(stub.messages)
 answers = []
 st, pv2 = preview(SUP, "inc-2")
-ths = [threading.Thread(target=lambda a=a: answers.append(S.claim_send(a, {"incidentId": "inc-2", "draft": DRAFT})))
+# Each press carries the digest of the preview its own sender saw (the mail is signed with the sender's name).
+dg = {a["id"]: preview(a, "inc-2")[1]["digest"] for a in (SUP, OWNER)}
+ths = [threading.Thread(target=lambda a=a: answers.append(S.claim_send(a, {"incidentId": "inc-2", "draft": DRAFT,
+                                                                             "digest": dg[a["id"]]})))
        for a in (SUP, OWNER)]
 with contextlib.redirect_stdout(LOG):
     [t.start() for t in ths]
@@ -516,6 +525,14 @@ st, body = send(SUP, "inc-3", digest=pv3["digest"])
 check("the bus changed after the preview: 409 preview_changed", st == 409 and body["code"] == "preview_changed")
 check("...with the new preview to draw", "CH999" in body["preview"]["body"])
 check("...and nothing sent", len(stub.messages) == before and not stored("claims", "cl-inc-3"))
+st, body = send(SUP, "inc-3", digest=None)
+check("a send with no digest: 409 preview_changed with the mail to show (review finding 3)",
+      st == 409 and body["code"] == "preview_changed" and body["preview"]["digest"] and "CH999" in body["preview"]["body"])
+st, body = send(SUP, "inc-3", digest="")
+check("...an empty digest is no digest, and nothing was sent either time",
+      st == 409 and body["code"] == "preview_changed" and len(stub.messages) == before and not stored("claims", "cl-inc-3"))
+st, body = send(SUP, "inc-3", digest=body["preview"]["digest"])
+check("the press after it, with the digest of what was shown, sends", st == 200 and body.get("sent") is True)
 
 print("\nA mail that went but was not recorded is never sent again (review finding 2)")
 S.CLAIM_RECORD_WAIT_S = 0

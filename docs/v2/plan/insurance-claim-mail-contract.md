@@ -140,7 +140,7 @@ synced, and a preview with no `draft` at all renders what the server holds.
 ### 2.2 `POST /claim/send`
 
 **Request:** the same as preview, plus `digest`, the value the last preview returned. The client **must** send
-it; a send without one is accepted (the server's own render is the truth) but loses the guarantee below.
+it: a send with no digest, or an empty one, is refused like a changed one (step 7, §12.5).
 
 **What the server does, in this order**, the first failure answering:
 
@@ -151,8 +151,8 @@ it; a send without one is accepted (the server's own render is the truth) but lo
 4. Told another way already -> 409 `told_other_way`.
 5. Mail not configured -> 503 `mail_not_set`.
 6. Any stopper (§2.3) -> 409 with that stopper's code (the first one) and `stoppers` (all of them).
-7. `digest` given and the render differs -> 409 `preview_changed` with `preview` (a full §2.1 body), so the
-   client redraws what will really go and the person presses again. Nothing is sent.
+7. `digest` missing, empty, or different from the render -> 409 `preview_changed` with `preview` (a full §2.1
+   body), so the client redraws what will really go and the person presses again. Nothing is sent.
 8. Take the send lock (§5) or 409 `sending`. Re-check "already sent" inside it.
 9. Fetch every ticked attachment (§4.3); a value that is not ours -> 422 `photo_not_on_server`; our storage
    not answering -> 502 `attachment_unreachable`.
@@ -192,7 +192,7 @@ refusal, in a preview's `stoppers`, in this order (UI 2.1 part 2's table):
 | `no_address` | 409 | stopper | the linked insurer has no claim email address | `insurer` | `pcStopNoAddress` |
 | `accident_in_future` | 409 | stopper | the claim's accident time is more than 5 minutes after the server's now | — | `pcStopFuture` |
 | `too_many_photos` | 409 | stopper | more than 12 damage photos, the incident's and the claim's together | `limit: 12` | `pcFailOther` |
-| `preview_changed` | 409 | send | what would be sent now differs from the preview the client showed | `preview` | redraw, press again |
+| `preview_changed` | 409 | send | what would be sent now differs from the preview the client showed, or the send carried no digest (nothing was shown) | `preview` | redraw, press again |
 | `sending` | 409 | send | another press of this claim is being sent right now | `byName`, `since` | `pcFailOther` ("being sent by {name}") |
 | `photo_not_on_server` | 422 | send | a ticked attachment is neither a `data:` picture nor one of this server's own uploads | `items: [{key, name}]` | `pcFailOther` |
 | `too_large` | 413 | send | the ticked attachments, as mailed, are over `CLAIM_MAIL_MAX_MB` | `limitMb`, `items: [{key, name, mb}]` | `pcTooBig` / `pcAttTooBig` per item, and `pcFailBig` |
@@ -546,3 +546,11 @@ commit that made it:
    from the marker (a preview may therefore write, for this one case) and answers as a sent claim. While it still
    cannot, a preview carries `wentNotRecorded: {to, at, byName}` with `digest: ""`. The sheet draws `pcWent`, with
    neither Send nor "Told another way" (which would record a falsehood).
+
+5. **No digest, no mail (review finding 3).** Send could be pressed before the preview came back (a slow line, a
+   refused preview) and went with `digest: ""`, which the server read as "no check". Now the server refuses a send
+   whose `digest` is missing or empty with 409 `preview_changed` and the full preview, as for a changed one. The
+   sheet keeps Send off until a preview with a digest has come back for the draft as it is now: any edit, a
+   linked insurer or an upload finishing makes the held preview stale until the next one arrives (`pcWhyChecking`),
+   and a refused preview says so (`pcWhyNoPreview`) with "Try again". UI 2.6 row 5's nine seconds no longer let
+   Send go ahead; they only mark the preview slow.

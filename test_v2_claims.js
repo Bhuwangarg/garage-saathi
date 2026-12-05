@@ -113,7 +113,7 @@ const INC = { id: 'i1', type: 'accident', driverId: 'd1', busId: 'b1', at: NOW -
 
 function ctxFor(o) {
   return Object.assign({ inc: INC, claim: null, bus: BUS, driver: DRIVER, garage: GARAGE, users: [], vals: { draft: {} },
-                         preview: { mailSet: true, subject: 'S', body: 'B', stoppers: [] }, pstate: 'ok', canSend: true, offline: false,
+                         preview: { mailSet: true, subject: 'S', body: 'B', stoppers: [], digest: '0123456789abcdef' }, pstate: 'ok', canSend: true, offline: false,
                          sending: false, result: null, uploading: 0, pendingKeys: {}, now: NOW }, o || {});
 }
 
@@ -243,7 +243,7 @@ const whyCheck = (src) => {
 };
 test('2.3 why Send cannot be pressed: the first reason, in the spec\'s order (UI 2.6)', () => whyCheck());
 mutant('2.3a', CLAIMS, "if (!ctx.canSend) return { word: 'pcWhyPerm' };", "", whyCheck);
-mutant('2.3b', CLAIMS, "if (ctx.pstate === 'asking') return { word: 'pcWhyChecking' };", "", whyCheck);
+mutant('2.3b', CLAIMS, "    if (!held) return { word: ctx.pstate === 'failed' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: ctx.pstate === 'failed' };", "", whyCheck);
 
 const sendWordsCheck = (src) => {
   const C = loadClaim(src).Claim;
@@ -401,6 +401,46 @@ testAsync('2.10 a press answered "went, not saved", or a preview saying so, leav
 mutantAsync('2.10a', CLAIMS, "    else if (code === 'sent_not_recorded') {", "    else if (false) {", wentFlowCheck);
 mutantAsync('2.10b', CLAIMS, "        if (res.wentNotRecorded) {", "        if (false) {", wentFlowCheck);
 mutantAsync('2.10c', CLAIMS, "    if (C.result && C.result.kind === 'went') return;", "", wentFlowCheck);
+
+/* Review finding 3: Send is off until the server's preview, with its digest, has come back for the draft as it is
+ * now; what goes to the insurer is what the sender saw (UI 13.6). */
+const never = () => new Promise(() => {});
+const previewFirstCheck = async (src) => {
+  const wait = sheet(src, { preview: never });
+  await wait.open();
+  await wait.press();
+  assert.strictEqual(wait.sends.length, 0, 'no preview yet: the press sends nothing');
+  assert.strictEqual((wait.C.whyNot(wait.ctx()) || {}).word, 'pcWhyChecking', 'and Send says it is waiting for the server');
+  const failed = sheet(src, { preview: () => Promise.resolve({ ok: false, code: 'rate_limited', status: 429 }) });
+  await failed.open();
+  await failed.press();
+  assert.strictEqual(failed.sends.length, 0, 'a refused preview: the press sends nothing');
+  const why = failed.C.whyNot(failed.ctx()) || {};
+  assert.strictEqual(why.word, 'pcWhyNoPreview', 'and Send says the mail could not be shown');
+  assert(/data-pc="pcAskAgain"/.test(failed.html()), 'with a way to ask again');
+  const empty = sheet(src, { preview: () => Promise.resolve(PV({ digest: '' })) });
+  await empty.open();
+  await empty.press();
+  assert.strictEqual(empty.sends.length, 0, 'a preview with no digest is not one Send can stand on');
+  const ok = sheet(src, { preview: (n) => Promise.resolve(PV({ digest: 'digest-' + n })) });
+  await ok.open();
+  assert(/data-pc="pcSend"(?![^>]*aria-disabled)/.test(ok.html()), 'the preview came back: Send is pressable');
+  ok.type('place', 'Near the toll');
+  assert(/data-pc="pcSend"[^>]*aria-disabled="true"/.test(ok.html()), 'the draft changed: Send is off again until the new preview');
+  await ok.press();
+  assert.strictEqual(ok.sends.length, 0, 'a press on the old preview sends nothing');
+  await new Promise((r) => setTimeout(r, 1000));          // kept after 500 ms, asked 300 ms later
+  await settle();
+  await ok.press();
+  assert.strictEqual(ok.sends.length, 1, 'the new preview came back: the press sends');
+  assert.strictEqual(ok.sends[0].digest, 'digest-2', 'with the digest of the preview for the draft as it is now');
+  assert.strictEqual(ok.sends[0].d.place, 'Near the toll', 'and that draft');
+};
+testAsync('2.11 Send waits for the preview of the draft as it is now, and sends its digest (review finding 3)', () => previewFirstCheck());
+mutantAsync('2.11a', CLAIMS, "    if (!held) return { word: ctx.pstate === 'failed' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: ctx.pstate === 'failed' };", "", previewFirstCheck);
+mutantAsync('2.11b', CLAIMS, "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);", "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest));", previewFirstCheck);
+mutantAsync('2.11c', CLAIMS, "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);", "    var held = !!(p && ctx.pstate === 'ok' && !ctx.stale);", previewFirstCheck);
+mutantAsync('2.11d', CLAIMS, "    var c = cur;\n    edited(c);", "    var c = cur;", previewFirstCheck);
 
 /* =====================================================================================================
  * 3. ATTENTION: late is band 1 (Safety), in the window is band 3 (Waiting)

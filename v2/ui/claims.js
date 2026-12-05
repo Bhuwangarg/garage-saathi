@@ -33,7 +33,7 @@
   var MAX_DAMAGE = 12;          // the incident's and the claim's together (UI 11.4; claim_mail.MAX_DAMAGE_PHOTOS)
   var PLACE_MAX = 200, NOTE_MAX = 2000, REF_MAX = 120, CLAIM_NO_MAX = 60;
   var KEEP_MS = 500;            // the draft kept at most once every half second (UI 2, 10 "May": 300-800)
-  var CHECK_MS = 9000;          // how long Send waits for the server's first answer (UI 2.6 row 5, as warmUp)
+  var CHECK_MS = 9000;          // after this the preview counts as slow; Send still waits for it (review finding 3)
   var POLL_MS = 3000;           // a ticked photo still uploading: looked at again until it has gone
   var FUTURE_MS = 5 * 60000;    // the server's own allowance (claim_mail.FUTURE_SKEW_MS)
   var BUS_PICK = 'pc-claim-bus';
@@ -170,6 +170,8 @@
                       hi: '{insurer} का क्लेम ईमेल पता नहीं है। गैराज सेटिंग -> बीमा कंपनियाँ में जोड़िए।' },  // NEW (draft)
     pcWhySeeAbove: { en: ' See above.', hi: ' ऊपर देखिए।' },  // NEW (draft)
     pcWhyChecking: { en: 'Checking the server...', hi: 'सर्वर देख रहे हैं...' },  // NEW (draft)
+    pcWhyNoPreview: { en: 'The mail could not be shown, so it cannot be sent yet.', hi: 'मेल दिखाया नहीं जा सका, इसलिए अभी भेजा नहीं जा सकता।' },  // NEW (draft)
+    pcAskAgain: { en: 'Try again', hi: 'फिर कोशिश करें' },  // NEW (draft)
     pcStateSent: { en: 'Sent', hi: 'भेजा गया' },  // NEW (draft)
     pcStateToldShort: { en: 'Told', hi: 'बताया' },  // NEW (draft)
     pcSentBy: { en: 'Sent by', hi: 'किसने भेजा' },  // NEW (draft)
@@ -776,7 +778,11 @@
       if (st.code === 'no_address') return { word: 'pcWhyNoAddress', vals: { insurer: st.insurer } };
       return { text: stopWords(st) + say('pcWhySeeAbove') };
     }
-    if (ctx.pstate === 'asking') return { word: 'pcWhyChecking' };
+    /* Last: the server's preview, with its digest, for the draft as it is now. Send carries that digest and the
+     * server sends only the mail it names, so what goes is what this screen showed (UI 13.6; review finding 3). */
+    var p = ctx.preview;
+    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);
+    if (!held) return { word: ctx.pstate === 'failed' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: ctx.pstate === 'failed' };
     return null;
   }
 
@@ -828,6 +834,7 @@
     if (why) {
       out += '<p class="pe-claim-why" tabindex="-1" data-pc-why>' + (why.mark ? draw(why.mark, SMALL) + ' ' : '')
         + '<span>' + esc(why.text != null ? why.text : say(why.word, why.vals)) + '</span></p>';
+      if (why.again) out += pcBtn('pcAskAgain', say('pcAskAgain'), 'btn-quiet');
     }
     out += '<button type="button" class="btn btn-quiet" data-pc="pcTold"' + (ctx.sending ? ' aria-disabled="true"' : '') + '>' + esc(say('pcToldBtn')) + '</button>';
     return out;
@@ -949,6 +956,7 @@
              canSend: can('sendClaim'), offline: offline(), sending: !!inFlight[c.incId], result: results[c.incId] || null,
              uploading: c.uploading || 0, pendingKeys: c.pendingKeys || {}, now: now(), insChange: c.insChange, fixBus: c.fixBus,
              keptAt: c.keptAt || (c.claim && c.claim.updatedAt) || null, linkState: c.linkState, gone: c.gone,
+             stale: (c.pgen || 0) !== (c.gen || 0),
              claimNoEdit: c.claimNoEdit };
   }
 
@@ -1085,9 +1093,18 @@
     }
     return out;
   }
+  /* The draft, or what the server builds it from, has moved: the preview held is of another draft until the next one
+   * comes back, so Send is off meanwhile. Drawn again only on the move from pressable to not, not on every key. */
+  function edited(c) {
+    if (!c) return;
+    var was = (c.pgen || 0) === (c.gen || 0);
+    c.gen = (c.gen || 0) + 1;
+    if (was && cur === c) repaint(['send']);
+  }
   function keepSoon() {
     root.clearTimeout(keepTimer);
     var c = cur;
+    edited(c);
     keepTimer = root.setTimeout(function () { keepTimer = null; keepNow(c); }, KEEP_MS);
   }
   function keepNow(c) {
@@ -1113,22 +1130,22 @@
 
   /* ---------- the server's preview (UI 13.6) -------------------------- */
 
-  function askSoon() { root.clearTimeout(askTimer); askTimer = root.setTimeout(askPreview, 300); }
+  function askSoon() { edited(cur); root.clearTimeout(askTimer); askTimer = root.setTimeout(askPreview, 300); }
   function askPreview() {
     var c = cur, S = sync();
     if (!c || stateOf(c.claim) !== 'draft') return;
     if (offline() || !S || typeof S.claimPreview !== 'function') { c.pstate = 'offline'; repaint(['mail', 'send']); return; }
-    var seq = ++askSeq;
+    var seq = ++askSeq, gen = c.gen || 0;
     if (c.pstate !== 'ok') c.pstate = 'asking';
     repaint(['send']);
     root.clearTimeout(checkTimer);
-    // Send waits for the first answer at most nine seconds; after that the server's own answer to the press is the truth.
+    // Past nine seconds the preview is slow, and Send still waits for it: it sends only a mail this screen has shown.
     checkTimer = root.setTimeout(function () { if (cur === c && c.pstate === 'asking') { c.pstate = 'slow'; repaint(['send']); } }, CHECK_MS);
     Promise.resolve(S.claimPreview(c.incId, draftNow(c))).then(function (res) {
       if (cur !== c || seq !== askSeq) return;
       res = res || {};
       if (res.ok) {
-        c.preview = res; c.pstate = 'ok';
+        c.preview = res; c.pstate = 'ok'; c.pgen = gen;
         if (res.state && res.state !== 'draft') { reloadInto(c); return; }
         if (res.wentNotRecorded) {
           results[c.incId] = { kind: 'went', address: text(res.wentNotRecorded.to), at: res.wentNotRecorded.at };
@@ -1188,22 +1205,22 @@
     if (C.result && C.result.kind === 'went') return;     // the mail went: nothing here sends it again
     if (whyNot(C)) { var w = c.dlg && c.dlg.querySelector ? c.dlg.querySelector('[data-pc-why]') : null; if (w && w.focus) w.focus(); return; }
     if (!S || typeof S.claimSend !== 'function') return;
-    var ins = insurerOf(C), incId = c.incId;
+    var ins = insurerOf(C), incId = c.incId, gen = c.gen || 0;
     delete results[incId];
     inFlight[incId] = true;
     var parts = c.dlg.querySelector ? c.dlg.querySelector('[data-pc-parts]') : null;
     if (parts) parts.disabled = true;
     repaint(['send']);
     var go = function () {
-      return Promise.resolve(S.claimSend(incId, draftNow(c), c.preview && c.preview.digest)).then(function (res) { answered(c, incId, res || {}, ins); },
-        function () { answered(c, incId, { ok: false, code: 'no_answer' }, ins); });
+      return Promise.resolve(S.claimSend(incId, draftNow(c), c.preview && c.preview.digest)).then(function (res) { answered(c, incId, res || {}, ins, gen); },
+        function () { answered(c, incId, { ok: false, code: 'no_answer' }, ins, gen); });
     };
     // A change still waiting to be kept is kept first, so the server holds what the person saw.
     if (keepTimer) { root.clearTimeout(keepTimer); keepTimer = null; keepNow(c).then(go, go); } else go();
     void btn;
   }
 
-  function answered(c, incId, res, ins) {
+  function answered(c, incId, res, ins, gen) {
     delete inFlight[incId];
     var S = sync(), here = cur === c;
     if (res.ok && res.sent) {
@@ -1228,7 +1245,7 @@
       return;
     } else if (code === 'preview_changed') {
       results[incId] = { kind: 'changed' };
-      if (res.preview) { c.preview = res.preview; c.pstate = 'ok'; }
+      if (res.preview) { c.preview = res.preview; c.pstate = 'ok'; if (gen === (c.gen || 0)) c.pgen = gen; }
     } else {
       results[incId] = { kind: 'fail', code: code, words: failWords(res),
                          tooBig: code === 'too_large' ? { limitMb: res.limitMb, items: res.items || [] } : null };
@@ -1529,6 +1546,7 @@
 
   var ACTS = {
     pcSend: press,
+    pcAskAgain: function () { askPreview(); },
     pcTold: function () { toldOpen(); },
     pcFixBus: function () { if (cur) { cur.fixBus = true; repaint(['stop']); registerBusPicker(); } },
     pcFixPaper: fixPaper,
