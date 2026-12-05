@@ -46,6 +46,7 @@
 <link rel="stylesheet" href="ui/fuel.css">
 <link rel="stylesheet" href="ui/money.css">
 <link rel="stylesheet" href="ui/people.css">
+<link rel="stylesheet" href="ui/claims.css">
 <link rel="stylesheet" href="ui/reviews.css">
 <link rel="stylesheet" href="ui/store.css">
 <link rel="stylesheet" href="ui/me.css">
@@ -103,6 +104,10 @@
      they are a ui/ file and not part of either screen. `Outside` is resolved
      at call time, so outside.js may load after this. -->
 <script src="ui/passes.js"></script>
+<!-- The insurance claim's sheets: the claim, "told another way" and the insurers. Reached from People, from
+     Attention through People, from a bus's page and from Me, which is why they are a ui/ file and not part of a
+     screen (as passes.js above). Everything it calls is resolved at call time. -->
+<script src="ui/claims.js"></script>
 <script src="ui/nav.js"></script>
 
 <!-- The data layer. db.js declares DB; sync.js, pullapply.js and night.js all

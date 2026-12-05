@@ -2205,8 +2205,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * not on the list: after a reload it was never sent, and the card's close was refused for want of it. At start, and
    * when another person's copy opens, every photo marked as this phone's (`_unsent`) and still on its record as bytes
    * is put back on the list. The first tick waits for this (unsentReady). Every store a photo is queued for: the job
-   * card's and the bus's lists, and a purchase's bill photo (one picture, not a list). */
-  const PHOTO_STORES = ['jobcards', 'buses', 'purchases'];
+   * card's and the bus's lists, and a purchase's bill photo (one picture, not a list). insurance-claim-mail: an
+   * incident's photo list and a claim's added damage photos, queued the same way; left off, a reload would leave the
+   * claim sheet saying "photos still uploading" for ever. */
+  const PHOTO_STORES = ['jobcards', 'buses', 'purchases', 'incidents', 'claims'];
   let unsentReady = Promise.resolve();
   async function requeueUnsent() {
     const gen = copyGen;

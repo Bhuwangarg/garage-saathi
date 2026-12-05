@@ -357,15 +357,18 @@
    * picker's own box included, is not counted. V2.closeSheet() -- a screen closing its sheet after a save or its own
    * action -- never asks. */
   var SKIP_TYPES = /^(search|hidden|button|submit|reset|file|image)$/;
+  /* A field inside [data-kept] is kept on the device as it is typed (the insurance claim's draft, v2/ui/claims.js), so
+   * closing the sheet loses nothing and is not asked about: "What you entered here will be lost" would be untrue. */
+  function kept(e) { return !!(e && typeof e.closest === 'function' && e.closest('[data-kept]')); }
   function sheetPrint(dlg) {
     var out = [], els = dlg.querySelectorAll('input, textarea, select'), i, e, t, pk;
     for (i = 0; i < els.length; i++) {
       e = els[i]; t = String(e.type || '').toLowerCase();
-      if (SKIP_TYPES.test(t) || e.hasAttribute('data-pk-q')) continue;
+      if (SKIP_TYPES.test(t) || e.hasAttribute('data-pk-q') || kept(e)) continue;
       out.push(t === 'checkbox' || t === 'radio' ? (e.checked ? '1' : '0') : String(e.value == null ? '' : e.value));
     }
     pk = dlg.querySelectorAll('[data-picker]');
-    for (i = 0; i < pk.length; i++) out.push('pk:' + (pk[i].getAttribute('data-value') || ''));
+    for (i = 0; i < pk.length; i++) if (!kept(pk[i])) out.push('pk:' + (pk[i].getAttribute('data-value') || ''));
     out.push('ph:' + dlg.querySelectorAll('.photos .photo').length);
     return out.join('\u0001');
   }

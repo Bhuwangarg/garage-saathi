@@ -1,0 +1,64 @@
+/* Garage Saathi v2: the insurance claim's sheets (v2/ui/claims.js). Spec: docs/v2/plan/insurance-claim-mail-ui.md
+ * section 7, which put this block at the end of people.css. It is a file of its own because the claim is a ui/ sheet
+ * reached from three screens, not a part of People, and because people.css holds itself to two rules this block must
+ * break on purpose: nothing pinned to an edge (the Send bar is sticky, UI 2.1 part 10) and no motion of its own (the
+ * state line's one fade, UI 8). test_v2_people.js keeps those rules on People's own file; test_v2_claims.js checks
+ * this one against the floor and the token rules.
+ */
+/* insurance-claim-mail-ui.md section 7. Tokens only. The claim sheet (v2/ui/claims.js), the told sheet and the
+ * insurer sheets. Px literals appear only in outline, border and border-radius, as the component layer allows. */
+[data-v2] .pe-claim-h { margin: var(--s3) 0 0; color: var(--ink-dim); font-size: var(--t6); font-weight: 700; line-height: var(--lh); }
+[data-v2] .pe-claim-src { margin: 0; color: var(--ink-dim); font-size: var(--t6); line-height: var(--lh); overflow-wrap: anywhere; }
+[data-v2] .pe-claim-fact { margin: 0; font-size: var(--t5); line-height: var(--lh); overflow-wrap: anywhere; }
+[data-v2] .pe-claim-when { display: flex; flex-wrap: wrap; gap: var(--s2); }
+[data-v2] .pe-claim-when > label { flex: 1 1 calc(var(--tap) * 3); min-width: 0; }
+
+[data-v2] label.v2row.pe-att { cursor: pointer; }
+[data-v2] label.v2row.pe-att:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+[data-v2] .pe-tick { width: var(--tap); height: var(--tap); margin: 0; accent-color: var(--accent); cursor: pointer; }
+[data-v2] .pe-att .photo-img { width: var(--thumb); height: var(--thumb); }
+[data-v2] label.v2row.pe-att:not(:has(.pe-tick:checked)) .t { color: var(--ink-dim); font-weight: 400; }
+
+[data-v2] .pe-claim-mail {
+  margin: 0; padding: var(--s3); max-height: calc(var(--row-h) * 8); overflow: auto;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+  font-family: var(--font); font-size: var(--t6); line-height: var(--lh); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+[data-v2] .pe-claim-more > summary { min-height: var(--tap); display: flex; align-items: center; color: var(--accent-text); font-weight: 600; cursor: pointer; }
+[data-v2] .pe-claim-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Sticky inside the sheet's body (its scrollport is the padding box, so bottom: 0 is the visible edge). */
+[data-v2] .pe-claim-send {
+  position: sticky; bottom: 0; z-index: 1;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2);
+  margin: var(--s3) calc(var(--pad) * -1) calc(var(--pad) * -1 - env(safe-area-inset-bottom));
+  padding: var(--s3) var(--pad) calc(var(--s3) + env(safe-area-inset-bottom));
+  background: var(--surface-raised); box-shadow: inset 0 1px 0 var(--line);
+}
+[data-v2] .pe-claim-send > .btn { width: 100%; white-space: normal; overflow-wrap: anywhere; }
+[data-v2][data-density="desk"] .pe-claim-send > .btn,
+[data-v2] [data-density="desk"] .pe-claim-send > .btn { justify-self: start; width: auto; max-width: var(--btn-max); }
+
+[data-v2] .pe-claim-why { display: flex; align-items: flex-start; gap: var(--s2); margin: 0; color: var(--ink); font-size: var(--t6); line-height: var(--lh); }
+[data-v2] .pe-claim-why > svg { flex-shrink: 0; color: var(--warn); }
+[data-v2] .pe-claim-fail { margin: 0; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-left: 4px solid var(--bad); border-radius: 8px; font-size: var(--t5); line-height: var(--lh); }
+
+[data-v2] .pe-claim-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0; opacity: 0; transition: opacity 120ms ease-out; }
+[data-v2] .pe-claim-state[data-mounted] { opacity: 1; transition: opacity 200ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  [data-v2] .pe-claim-state, [data-v2] .pe-claim-state[data-mounted] { transition: none; }
+}
+
+[data-v2] .pe-claim-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+[data-v2] [data-density="desk"] .pe-claim-facts { grid-template-columns: repeat(auto-fill, minmax(calc(var(--field-max) / 2), 1fr)); gap: var(--s2) var(--s4); }
+
+/* Built-in additions to the spec's block, each a token and no new colour: the fieldset that holds the parts while a
+ * send is out (UI 2.5) drops the browser's own frame; a stopper's mark in --warn and a refusal's in --bad (UI 2.1
+ * part 2, 2.5), said as classes rather than inline styles; a value the record lacks in --ink-dim; the sent record's
+ * attachment names one to a line (UI 2.7). */
+[data-v2] .pe-claim-parts { margin: 0; padding: 0; border: 0; min-width: 0; }
+[data-v2] .pe-claim-warn { color: var(--warn); }
+[data-v2] .pe-claim-bad { color: var(--bad); }
+[data-v2] .pe-claim-dim { color: var(--ink-dim); }
+[data-v2] .pe-claim-lines { white-space: pre-line; }
+[data-v2] .pe-claim-ok { color: var(--ok); }
