@@ -455,8 +455,11 @@ every line break removed before they reach the message.
   past the limit is named; any named item refuses the send with `too_large` before the SMTP call.
 - **Time:** the whole send runs inside one request (Vercel `maxDuration` 300 s; the client gives up at 60 s and
   says "it may still have gone"). **Not measured against production** — UX §6 asks stage 3 to measure a send
-  with the largest real set before shipping, and that needs the owner's mailbox and a real photo set. The local
-  measurement with a stub mail server is in the build report; the production one is the owner's.
+  with the largest real set before shipping, and that needs the owner's mailbox and a real photo set. **Measured
+  locally** (2026-12-05, this repo's Windows build machine, SQLite, a stub mail server on 127.0.0.1): 15
+  attachments of 0.95 MB each, held inline in the records, making a 19.5 MB mail: median **1,986 ms**, worst
+  **2,389 ms** over 5 sends. That number excludes the network to a real mail server and the R2 fetches, which are
+  the parts likely to dominate; the production measurement is the owner's.
 
 ---
 
@@ -510,4 +513,12 @@ mailbox, no real address, no credential in either.
 
 ## 12. Changes after publication
 
-None yet.
+Made while building, before the frontend started; each is additive.
+
+1. **Two client-side codes.** A failure the claim routes do not word themselves now reaches the sheet with a code
+   from `v2/sync.js`: `rate_limited` (429 from the sync rate limit, with `retryAfterSec`) and `server_error`
+   (anything else without a `code`: the router's own 413 for a request body over its cap, or a crash). Draw both
+   with `pcFailOther`.
+2. **A preview of a sent claim is shorter.** With `state: "sent"` the body carries `subject`, `body` (as sent),
+   `to`, `cc` (as sent), `stoppers: []`, `warnings: []`, `attachments: []` and `digest: ""`; it has no `insurer`,
+   `policy` or `windowHours`. The sent record itself (`sent*` on the claim) is what the sent sheet draws (UI 2.7).
