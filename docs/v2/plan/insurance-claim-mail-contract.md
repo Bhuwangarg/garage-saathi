@@ -200,7 +200,7 @@ refusal, in a preview's `stoppers`, in this order (UI 2.1 part 2's table):
 | `smtp_auth` | 502 | send | the mail server refused the login or password | — | `pcFailAuth` |
 | `smtp_no_tls` | 502 | send | the connection could not be encrypted: on a port other than 465 the server's reply had no STARTTLS (a wrong host, or a downgrade on the path), or its certificate did not check out. Refused **before the login**: neither the password nor the mail went | — | `pcFailNoTls` |
 | `smtp_unreachable` | 504 | send | the mail server could not be reached: refused, unknown host, or no answer within 30 s | — | `pcFailReach` |
-| `smtp_address` | 502 | send | the mail server would not take the insurer's address | `address` | `pcFailAddress` |
+| `smtp_address` | 502 | send | the mail server would not take the insurer's address. The insurer is the first `RCPT`; refused, the envelope is reset before any copy address or `DATA`, so **no copy goes either** (§12.6) | `address` | `pcFailAddress` |
 | `smtp_too_large` | 502 | send | the mail server said the message is too large | — | `pcFailBig` |
 | `smtp_other` | 502 | send | any other refusal; `error` carries the server's reply code and text, with no credential in it | — | `pcFailOther` |
 | `sent_not_recorded` | 500, then 409 | send | the mail was accepted but the claim could not be recorded after 3 tries; **do not send again**. The send lock becomes a "went" marker that never expires (§5, §12.4): every later press gets 409 with this code until the record is written | `address`, `sentAt`, `byName` | `pcWent` ("The mail went to {address} but was not saved. Do not send again; ask the owner."), Send and Told hidden |
@@ -554,3 +554,9 @@ commit that made it:
    linked insurer or an upload finishing makes the held preview stale until the next one arrives (`pcWhyChecking`),
    and a refused preview says so (`pcWhyNoPreview`) with "Try again". UI 2.6 row 5's nine seconds no longer let
    Send go ahead; they only mark the preview slow.
+
+6. **Insurer refused, nobody gets it (review finding 4).** smtplib's `sendmail` gave every address before checking
+   any, so with the insurer's address refused the agent and the company mailbox still got the claim, and got it again
+   after the address was fixed. The envelope is now the server's own: `MAIL`, the insurer's `RCPT` first, and if that
+   is refused `RSET` and quit, before any copy address and before `DATA`. A refused copy address still does not stop
+   the mail (`sentRefused`, as before).

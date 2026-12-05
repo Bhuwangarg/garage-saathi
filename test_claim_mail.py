@@ -132,6 +132,7 @@ class StubSMTP:
         self.password = PLACEHOLDER_PASS
         self.offer_tls = True         # STARTTLS in the EHLO reply
         self.plain_auths = 0          # AUTH lines that arrived over an unencrypted connection
+        self.sessions = []            # per connection, the envelope commands in order: ("RCPT", addr), ("DATA",) ...
         self.refuse = set()          # RCPT addresses answered 550
         self.data_reply = "250 2.0.0 queued"
         self.silent = False          # accept the connection and never speak
@@ -160,6 +161,8 @@ class StubSMTP:
                 return
             say("220 stub.example ESMTP")
             rcpts, sender = [], None
+            log = []
+            self.sessions.append(log)
             while True:
                 f = io_["f"]
                 raw = f.readline()
@@ -195,12 +198,14 @@ class StubSMTP:
                     say("250 ok")
                 elif cmd.startswith("RCPT TO"):
                     addr = line.split(":", 1)[1].strip().strip("<>").split(">")[0]
+                    log.append(("RCPT", addr))
                     if addr in self.refuse:
                         say("550 5.1.1 no such user")
                     else:
                         rcpts.append(addr)
                         say("250 ok")
                 elif cmd == "DATA":
+                    log.append(("DATA",))
                     say("354 go ahead")
                     body = []
                     while True:
@@ -213,6 +218,7 @@ class StubSMTP:
                         self.messages.append({"from": sender, "rcpts": list(rcpts), "raw": b"".join(body)})
                     say(self.data_reply)
                 elif cmd == "RSET":
+                    log.append(("RSET",))
                     rcpts = []
                     say("250 ok")
                 elif cmd == "NOOP":
@@ -625,8 +631,25 @@ class Fake465:
         def login(self, user, pw):
             Fake465.seen.append(("login",))
 
-        def send_message(self, msg, from_addr=None, to_addrs=None):
-            return {}
+        does_esmtp = True
+
+        def ehlo_or_helo_if_needed(self):
+            pass
+
+        def has_extn(self, name):
+            return False
+
+        def mail(self, sender, opts=()):
+            return 250, b"ok"
+
+        def rcpt(self, addr):
+            return 250, b"ok"
+
+        def data(self, flat):
+            return 250, b"queued"
+
+        def rset(self):
+            pass
 
         def quit(self):
             pass
@@ -637,9 +660,10 @@ class Fake465:
             raise OSError("port 465 must not open a plain connection")
 
 
+cfg465 = M.config({"SMTP_HOST": "mail.example", "SMTP_PORT": "465", "SMTP_USER": "u", "SMTP_PASS": "p",
+                   "CLAIM_MAIL_FROM": "claims@garage.example"})
 try:
-    M.send(dict(M.config({"SMTP_HOST": "mail.example", "SMTP_PORT": "465", "SMTP_USER": "u", "SMTP_PASS": "p",
-                          "CLAIM_MAIL_FROM": "claims@garage.example"})), None, "a@b.example", ["a@b.example"],
+    M.send(cfg465, M.make_message(cfg465, "a@b.example", [], "S", "B", []), "a@b.example", ["a@b.example"],
            smtp_module=Fake465)
 except M.ClaimRefusal:
     pass
@@ -655,9 +679,12 @@ st, body = send(SUP, "inc-5")
 stub.refuse.clear()
 check("the insurer's address refused: smtp_address, naming it", st == 502 and body.get("code") == "smtp_address"
       and body.get("address") == "claims@insurer.example")
-check("...nothing written as sent, though the copies went (contract §2.3)",
-      not (stored("claims", "cl-inc-5") or {}).get("sentAt")
-      and "claims@insurer.example" not in (stub.messages[-1]["rcpts"] if len(stub.messages) > before else ["x"]))
+check("...nothing written as sent, and no copy went either: no mail at all (review finding 4)",
+      not (stored("claims", "cl-inc-5") or {}).get("sentAt") and len(stub.messages) == before)
+env = stub.sessions[-1]
+check("...the insurer was asked first, and refused, the envelope was reset before any copy address or DATA",
+      env[:2] == [("RCPT", "claims@insurer.example"), ("RSET",)]
+      and not [x for x in env if x == ("DATA",) or (x[0] == "RCPT" and x[1] != "claims@insurer.example")])
 stub.refuse.update({"claims@insurer.example", "agent@broker.example", "office@garage.example"})
 ok, st, body = refused("inc-5", "smtp_address", lambda: None, stub.refuse.clear)
 check("every address refused: smtp_address, and no mail at all", ok)

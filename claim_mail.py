@@ -27,6 +27,8 @@ and password before it is passed on.
 import base64
 import binascii
 import calendar
+import email.generator
+import io
 import hashlib
 import json
 import math
@@ -647,6 +649,51 @@ def tls_context():
     return ssl.create_default_context()
 
 
+def _flat(msg, international):
+    """The message as smtplib's send_message would put it on the wire."""
+    out = io.BytesIO()
+    policy = msg.policy.clone(utf8=True) if international else msg.policy
+    email.generator.BytesGenerator(out, False, policy=policy.clone(linesep="\r\n")).flatten(msg, linesep="\r\n")
+    return out.getvalue()
+
+
+def _envelope(s, sender, to, recipients, msg):
+    """MAIL, then RCPT for the insurer FIRST, then the copies, then DATA -- smtplib's sendmail, in an order of our
+    own. If the insurer's address is refused the envelope is reset at once: no copy address is given and no DATA
+    is sent, so nobody gets a claim the insurer did not (review finding 4). Returns the copies refused."""
+    international = any(not a.isascii() for a in [sender] + list(recipients))
+    flat = _flat(msg, international)
+    s.ehlo_or_helo_if_needed()
+    opts = []
+    if s.does_esmtp:
+        if s.has_extn("size"):
+            opts.append("size=%d" % len(flat))
+        if international:
+            if not s.has_extn("smtputf8"):
+                raise smtplib.SMTPSenderRefused(553, b"the mail server does not take international addresses", sender)
+            opts += ["SMTPUTF8", "BODY=8BITMIME"]
+    code, resp = s.mail(sender, opts)
+    if code != 250:
+        s.rset()
+        raise smtplib.SMTPSenderRefused(code, resp, sender)
+    code, resp = s.rcpt(to)
+    if code not in (250, 251):
+        s.rset()
+        raise ClaimRefusal("smtp_address", 502, "The mail server would not take the address %s." % to, address=to)
+    refused = {}
+    for a in recipients:
+        if a == to:
+            continue
+        code, resp = s.rcpt(a)
+        if code not in (250, 251):
+            refused[a] = (code, resp)
+    code, resp = s.data(flat)
+    if code != 250:
+        s.rset()
+        raise smtplib.SMTPDataError(code, resp)
+    return refused
+
+
 def send(cfg, msg, to, recipients, smtp_module=None):
     """Hand the message to the mail server. Returns the copy addresses it refused while accepting the mail
     (a dict, usually empty); raises ClaimRefusal for every way it was not accepted.
@@ -676,7 +723,7 @@ def send(cfg, msg, to, recipients, smtp_module=None):
                 s.ehlo()
             if cfg.get("user"):
                 s.login(cfg["user"], cfg.get("password") or "")
-            refused = s.send_message(msg, from_addr=cfg["sender"], to_addrs=recipients) or {}
+            refused = _envelope(s, cfg["sender"], to, recipients, msg)
         finally:
             try:
                 s.quit()
@@ -687,11 +734,6 @@ def send(cfg, msg, to, recipients, smtp_module=None):
                     pass
     except smtplib.SMTPAuthenticationError:
         raise ClaimRefusal("smtp_auth", 502, "The mail server refused the password.")
-    except smtplib.SMTPRecipientsRefused as e:
-        bad = list((e.recipients or {}).keys())
-        addr = to if to in bad else (bad[0] if bad else to)
-        raise ClaimRefusal("smtp_address", 502, "The mail server would not take the address %s." % addr,
-                           address=addr)
     except (smtplib.SMTPSenderRefused, smtplib.SMTPDataError) as e:
         if _too_big(e):
             raise ClaimRefusal("smtp_too_large", 502, "The attachments are too large for the mail server.")
@@ -707,8 +749,4 @@ def send(cfg, msg, to, recipients, smtp_module=None):
                            "The mail server's certificate could not be checked, so nothing was sent to it.")
     except (socket.timeout, TimeoutError, ssl.SSLError, OSError):
         raise unreachable
-    if to in refused:
-        # The copies went; the insurer's own address did not. That is not a claim intimated.
-        raise ClaimRefusal("smtp_address", 502, "The mail server would not take the address %s." % to,
-                           address=to)
     return refused
