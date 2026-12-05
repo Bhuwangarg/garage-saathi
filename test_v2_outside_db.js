@@ -203,10 +203,15 @@ async function main() {
   /* ---- 6: no version bump, no new store ------------------------------------ */
   {
     const h = load();
-    check('6. DB_VERSION is still 29', /const DB_VERSION = 29;/.test(DB_SRC));
+    /* Outside repair added no store and bumped nothing, which is what these two pinned. They
+     * moved once since, on purpose: insurance-claim-mail added `claims` and took DB_VERSION to
+     * 30 (insurance-claim-mail-contract.md §0.2). They stay exact, so the next store is red here
+     * until a diff says why. */
+    check('6. DB_VERSION is 30 (29 through outside repair, 30 for insurance claims)', /const DB_VERSION = 30;/.test(DB_SRC));
     // 43 is the count on disk before this slice (the brief said 41; it was counted from a
-    // doc). Pinning the real number is what makes an added store red.
-    check('6. STORES gained no key (43, gatepasses among them)', h.STORES.length === 43 && h.STORES.indexOf('gatepasses') >= 0);
+    // doc). Pinning the real number is what makes an added store red. 44 with `claims`.
+    check('6. STORES is 44 keys (43 through outside repair, gatepasses among them; then claims)',
+          h.STORES.length === 44 && h.STORES.indexOf('gatepasses') >= 0 && h.STORES.indexOf('claims') >= 0);
     check('6. no index is created (contract 4.4)', !/createIndex/.test(DB_SRC));
   }
 

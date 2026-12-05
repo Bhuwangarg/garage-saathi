@@ -512,12 +512,26 @@ function main() {
    * it is the one capability in this table that is defined as EQUAL to another:
    * test_v2_outside.js holds gatePass == manageComponents and reddens when a
    * role is dropped from either side. The count here is the pin that stops a
-   * 47th arriving unnoticed, so it moves only in a diff that says why. */
-  check('46 capabilities: v1\'s 37, four v2 names, the four minted from the '
+   * 47th arriving unnoticed, so it moves only in a diff that says why.
+   *
+   * 46 until insurance-claim-mail added the 47th, `sendClaim`: pressing Send on
+   * an insurance claim, a mail to a third party that cannot be unsent
+   * (insurance-claim-mail-contract.md §1). It is checked below against the
+   * server's v2_perms.CLAIM_SENDERS, read from that file, not against itself. */
+  check('47 capabilities: v1\'s 37, four v2 names, the four minted from the '
         + 'server\'s own rules -- closeJob, moveJobBus, editFuelFill, '
-        + 'writeBusOdometer -- and gatePass (got ' + caps.length + ')', caps.length === 46);
+        + 'writeBusOdometer -- gatePass and sendClaim (got ' + caps.length + ')', caps.length === 47);
   check('the 46th is gatePass, and nothing else arrived with it',
         caps.indexOf('gatePass') >= 0);
+  {
+    const perms = require('fs').readFileSync(require('path').join(__dirname, 'v2_perms.py'), 'utf8');
+    const m = /CLAIM_SENDERS = frozenset\(\{([^}]*)\}\)/.exec(perms);
+    const server = m ? m[1].split(',').map(function (x) { return x.trim().replace(/"/g, ''); })
+      .filter(Boolean).sort().join(',') : '';
+    check('the 47th is sendClaim, its roles the server\'s CLAIM_SENDERS (' + server + ')',
+          Array.isArray(Caps.PERMS.sendClaim) && server !== ''
+          && Caps.PERMS.sendClaim.slice().sort().join(',') === server);
+  }
   /* Each minted one is checked against the server line it came from, not just
    * counted -- a count notices a capability appearing and says nothing about
    * whether its role list is right, which is the half that leaks. */
