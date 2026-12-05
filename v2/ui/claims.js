@@ -149,7 +149,33 @@
     pcFailNoMail: { en: 'Not sent. Email is not set up on the server.', hi: 'नहीं भेजा। सर्वर पर ईमेल सेट नहीं है।' },  // NEW (draft)
     pcFailPerm: { en: 'Not sent. This login may not send claims.', hi: 'नहीं भेजा। यह लॉगिन क्लेम नहीं भेज सकता।' },  // NEW (draft)
     pcGone: { en: 'This accident was deleted. Its draft went with it.', hi: 'यह दुर्घटना मिटा दी गई। उसका ड्राफ़्ट भी गया।' },  // NEW (draft)
-    pcFailOther: { en: 'Not sent: {words}', hi: 'नहीं भेजा: {words}' },  // NEW (draft)
+    pcFailOther: { en: 'Not sent: {words}', hi: 'नहीं भेजा: {words}' },  // NEW (draft): {words} is always this sheet's own words
+    // Every refusal code its own words (review finding 6): nothing of the server's English is drawn after a Hindi start.
+    pcFailTooLarge: { en: 'Not sent. Too large for one mail ({mb} MB is the limit). Untick some and send again.',
+                      hi: 'नहीं भेजा। एक मेल के लिए बहुत बड़ा ({mb} MB सीमा है)। कुछ हटाकर फिर भेजिए।' },  // NEW (draft)
+    pcFailSending: { en: 'Not sent from here. {name} is sending this claim right now.', hi: '{name} अभी यह क्लेम भेज रहे हैं। यहाँ से नहीं भेजा।' },  // NEW (draft)
+    pcFailSendingAnon: { en: 'Not sent from here. Someone else is sending this claim right now.', hi: 'कोई और अभी यह क्लेम भेज रहा है। यहाँ से नहीं भेजा।' },  // NEW (draft)
+    pcFailNotOurs: { en: 'Not sent. Not on the server yet: {names}. Let them finish uploading, then send again.',
+                     hi: 'नहीं भेजा। ये अभी सर्वर पर नहीं हैं: {names}। अपलोड पूरा होने दीजिए, फिर भेजिए।' },  // NEW (draft)
+    pcFailUnreach: { en: 'Not sent. The photo store did not answer for: {names}. Try again in a minute.',
+                     hi: 'नहीं भेजा। फोटो स्टोर ने इनके लिए जवाब नहीं दिया: {names}। एक मिनट बाद फिर कोशिश कीजिए।' },  // NEW (draft)
+    pcItems: { en: { one: '1 attachment', other: '{n} attachments' }, hi: '{n} अटैचमेंट' },  // NEW (draft)
+    pcFailBad: { en: 'Not sent. The server could not take this claim as it is ({field}). Check it and send again.',
+                 hi: 'नहीं भेजा। सर्वर ने यह क्लेम ऐसे नहीं लिया ({field})। देखकर फिर भेजिए।' },  // NEW (draft)
+    pcFailBadNone: { en: 'Not sent. The server could not take this claim as it is. Check it and send again.',
+                     hi: 'नहीं भेजा। सर्वर ने यह क्लेम ऐसे नहीं लिया। देखकर फिर भेजिए।' },  // NEW (draft)
+    pcFailNotYet: { en: 'Not sent. This accident has not reached the server yet. Wait for it to send, then try again.',
+                    hi: 'नहीं भेजा। यह दुर्घटना अभी सर्वर तक नहीं पहुँची। उसके जाने तक रुकिए, फिर कोशिश कीजिए।' },  // NEW (draft)
+    pcFailNotAcc: { en: 'Not sent. Only an accident has an insurance claim.', hi: 'नहीं भेजा। बीमा क्लेम सिर्फ़ दुर्घटना का होता है।' },  // NEW (draft)
+    pcFailTold: { en: 'Not sent. This claim is already recorded as told another way.', hi: 'नहीं भेजा। यह क्लेम पहले ही दूसरे तरीके से बताया दर्ज है।' },  // NEW (draft)
+    pcFailMailOther: { en: 'Not sent. The mail server refused the mail. Try again later, or ask whoever runs the server.',
+                       hi: 'नहीं भेजा। मेल सर्वर ने मेल नहीं लिया। बाद में फिर कोशिश कीजिए, या सर्वर चलाने वाले से कहिए।' },  // NEW (draft)
+    pcFailSignIn: { en: 'Not sent. You are signed out. Sign in again; the claim stays as you left it.',
+                    hi: 'नहीं भेजा। आप साइन आउट हो गए हैं। फिर से साइन इन कीजिए; क्लेम वैसा ही रहेगा।' },  // NEW (draft)
+    pcSignIn: { en: 'Sign in again', hi: 'फिर से साइन इन करें' },  // NEW (draft)
+    pcFailBusy: { en: 'Not sent. The server is busy. Try again in a minute.', hi: 'नहीं भेजा। सर्वर व्यस्त है। एक मिनट बाद फिर कोशिश कीजिए।' },  // NEW (draft)
+    pcFailServer: { en: 'Not sent. The server had a problem. Try again in a minute.', hi: 'नहीं भेजा। सर्वर में दिक्कत आई। एक मिनट बाद फिर कोशिश कीजिए।' },  // NEW (draft)
+    pcFailUnknown: { en: 'Not sent. The server refused it ({code}).', hi: 'नहीं भेजा। सर्वर ने मना किया ({code})।' },  // NEW (draft)
     pcWent: { en: 'The mail went to {address} but was not saved. Do not send again; ask the owner.',
               hi: 'मेल {address} पर चला गया, पर सेव नहीं हुआ। दोबारा मत भेजिए; मालिक से पूछिए।' },  // NEW (draft)
     pcStateWent: { en: 'Went, not saved', hi: 'चला गया, सेव नहीं हुआ' },  // NEW (draft)
@@ -815,7 +841,8 @@
     }
     if (r.kind !== 'fail') return '';
     return '<div class="pe-claim-fail" data-pc-fail><p class="pe-claim-why"><span class="pe-claim-bad">' + draw('bad', SMALL) + '</span> <span>'
-      + esc(r.words) + '</span></p><p class="pe-claim-src">' + esc(say('pcFailKept')) + '</p></div>';
+      + esc(r.words) + '</span></p><p class="pe-claim-src">' + esc(say('pcFailKept')) + '</p>'
+      + (r.code === 'unauthorized' ? pcBtn('pcSignIn', say('pcSignIn'), '') : '') + '</div>';
   }
 
   function sendHtml(ctx) {
@@ -923,21 +950,69 @@
     return say('pcTitle', { name: ctx.driver ? text(ctx.driver.name) : '' });
   }
 
-  // The words of a refusal, by code (contract 2.3). `null` for the codes that are not a "Not sent" block.
+  // An attachment the server names ({key, name}), in this sheet's own words: the key says which kind, and a damage
+  // photo's number is the one both sides count the same way (contract 11).
+  function itemWords(it) {
+    var k = text(it && it.key), m = /(\d+)\s*$/.exec(text(it && it.name));
+    if (k === 'paper') return say('pcAttPaper');
+    if (k === 'licFront') return say('pcAttLicFront');
+    if (k === 'licBack') return say('pcAttLicBack');
+    if ((k.slice(0, 4) === 'inc:' || k.slice(0, 3) === 'cl:') && m) return say('pcAttDamage', { n: Number(m[1]) });
+    return null;
+  }
+  function itemsWords(items) {
+    var list = Array.isArray(items) ? items : [], out = [], i;
+    for (i = 0; i < list.length; i++) {
+      var w = itemWords(list[i]);
+      if (w == null) return say('pcItems', { n: list.length });
+      out.push(w);
+    }
+    return out.join(', ');
+  }
+  // The field a bad_request names (contract 12.7), in this sheet's words, or null.
+  var FIELD_WORD = { 'insurer email': 'pcClaimAddress', 'copy addresses': 'pcCopyTo', subject: 'pcSubject', note: 'pcWhat',
+                     sender: 'pcFrom', address: 'pcToAddr', 'Insurance paper': 'pcAttPaper',
+                     'Driving licence, front': 'pcAttLicFront', 'Driving licence, back': 'pcAttLicBack' };
+  function fieldWords(f) {
+    f = text(f);
+    if (!f) return null;
+    if (has(FIELD_WORD, f)) return say(FIELD_WORD[f]);
+    var m = /^Damage photo (\d+)$/.exec(f);
+    return m ? say('pcAttDamage', { n: Number(m[1]) }) : null;
+  }
+
+  // The words of a refusal, by code (contract 2.3): every code its own, and never the server's English (review
+  // finding 6). `res.error` is not read here at all.
   function failWords(res) {
-    var code = res && res.code;
+    var code = res && res.code, fw;
     switch (code) {
       case 'sent_not_recorded': return say('pcWent', { address: res.address || '' });
       case 'smtp_auth': return say('pcFailAuth');
       case 'smtp_no_tls': return say('pcFailNoTls');
       case 'smtp_unreachable': return say('pcFailReach');
       case 'smtp_address': return say('pcFailAddress', { address: res.address || '' });
-      case 'too_large': case 'smtp_too_large': return say('pcFailBig');
+      case 'smtp_too_large': return say('pcFailBig');
+      case 'smtp_other': return say('pcFailMailOther');
+      case 'too_large': return say('pcFailTooLarge', { mb: num(res.limitMb) ? res.limitMb : '' });
       case 'mail_not_set': return say('pcFailNoMail');
       case 'no_permission': return say('pcFailPerm');
+      case 'sending': return text(res.byName) ? say('pcFailSending', { name: text(res.byName) }) : say('pcFailSendingAnon');
+      case 'photo_not_on_server': return say('pcFailNotOurs', { names: itemsWords(res.items) });
+      case 'attachment_unreachable': return say('pcFailUnreach', { names: itemsWords(res.items) });
+      case 'bad_request': fw = fieldWords(res.field); return fw ? say('pcFailBad', { field: fw }) : say('pcFailBadNone');
+      case 'incident_not_on_server': return say('pcFailNotYet');
+      case 'not_an_accident': return say('pcFailNotAcc');
+      case 'told_other_way': return say('pcFailTold');
+      case 'incident_gone': return say('pcGone');
+      case 'preview_changed': return say('pcChanged');
+      case 'no_answer': return say('pcNoAnswer');
+      case 'unauthorized': return say('pcFailSignIn');
+      case 'rate_limited': return say('pcFailBusy');
+      case 'server_error': return say('pcFailServer');
     }
-    if (STOP_CODES.indexOf(code) >= 0) return say('pcFailOther', { words: stopWords(res) || text(res.error) });
-    return say('pcFailOther', { words: text(res && res.error) || String(code || '') });
+    var sw = (STOP_CODES.indexOf(code) >= 0 || code === 'uploading') ? stopWords(res) : '';
+    if (sw) return say('pcFailOther', { words: sw });
+    return say('pcFailUnknown', { code: String(code || '') });
   }
 
   /* ====================================================================== *
@@ -1547,6 +1622,12 @@
   var ACTS = {
     pcSend: press,
     pcAskAgain: function () { askPreview(); },
+    // The session ran out: the sheet closes (its draft is kept on the device as typed) and the PIN pad asks for it.
+    pcSignIn: function () {
+      var V = overlay(), B = root.Boot;
+      if (V && typeof V.closeSheet === 'function') { try { V.closeSheet(); } catch (e) { /* the PIN pad still comes */ } }
+      if (B && typeof B.signInAgain === 'function') B.signInAgain();
+    },
     pcTold: function () { toldOpen(); },
     pcFixBus: function () { if (cur) { cur.fixBus = true; repaint(['stop']); registerBusPicker(); } },
     pcFixPaper: fixPaper,

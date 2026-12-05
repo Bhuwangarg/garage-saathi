@@ -176,12 +176,12 @@ refusal, in a preview's `stoppers`, in this order (UI 2.1 part 2's table):
 
 | Code | HTTP | Route | Meaning | Extra | UI |
 |---|---|---|---|---|---|
-| `unauthorized` | 401 | both | no session, or it ran out | — | sign in again (sync's own path) |
+| `unauthorized` | 401 | both | no session, or it ran out | — | `pcFailSignIn` with "Sign in again" (closes the sheet, `Boot.signInAgain()`) |
 | `no_permission` | 403 | both | the login is not a drafter (preview) or not a sender (send) | — | `pcFailPerm` |
 | `bad_request` | 400 | both | no `incidentId`, or a `draft` field of the wrong type or over its limit; on send also a value the mail cannot carry (a line break in an address or a header, §12.7) | `field` (for the last: `sender`, `insurer email`, `copy addresses`, `subject`, `note`, `address`, or an attachment's name) | `pcFailBad` |
-| `incident_not_on_server` | 404 | both | the accident has not reached the server yet (still in this phone's outbox) | — | `pcFailOther` (the words say wait for it to send) |
+| `incident_not_on_server` | 404 | both | the accident has not reached the server yet (still in this phone's outbox) | — | `pcFailNotYet` |
 | `incident_gone` | 410 | both | the incident was deleted; an unsent claim went with it | — | `pcGone` |
-| `not_an_accident` | 409 | both | the incident's `type` is not `accident` | — | `pcFailOther` |
+| `not_an_accident` | 409 | both | the incident's `type` is not `accident` | — | `pcFailNotAcc` |
 | `told_other_way` | 409 | send | the claim is already recorded as told another way; no mail goes after that | `toldOtherWayAt` | draw the told claim |
 | `mail_not_set` | 503 | send | `SMTP_HOST` or `CLAIM_MAIL_FROM` is not set on the server | — | `pcFailNoMail` |
 | `no_bus` | 409 | stopper | no bus on the incident and none chosen on the claim | — | `pcStopNoBus` |
@@ -193,16 +193,16 @@ refusal, in a preview's `stoppers`, in this order (UI 2.1 part 2's table):
 | `accident_in_future` | 409 | stopper | the claim's accident time is more than 5 minutes after the server's now | — | `pcStopFuture` |
 | `too_many_photos` | 409 | stopper | more than 12 damage photos, the incident's and the claim's together | `limit: 12` | `pcFailOther` |
 | `preview_changed` | 409 | send | what would be sent now differs from the preview the client showed, or the send carried no digest (nothing was shown) | `preview` | redraw, press again |
-| `sending` | 409 | send | another press of this claim is being sent right now | `byName`, `since` | `pcFailOther` ("being sent by {name}") |
-| `photo_not_on_server` | 422 | send | a ticked attachment is neither a `data:` picture nor one of this server's own uploads | `items: [{key, name}]` | `pcFailOther` |
-| `too_large` | 413 | send | the ticked attachments, as mailed, are over `CLAIM_MAIL_MAX_MB` | `limitMb`, `items: [{key, name, mb}]` | `pcTooBig` / `pcAttTooBig` per item, and `pcFailBig` |
-| `attachment_unreachable` | 502 | send | the photo store did not answer for an item (timeout or error) | `items: [{key, name}]` | `pcFailOther` |
+| `sending` | 409 | send | another press of this claim is being sent right now | `byName`, `since` | `pcFailSending` ("{name} is sending this claim right now"), `pcFailSendingAnon` without a name |
+| `photo_not_on_server` | 422 | send | a ticked attachment is neither a `data:` picture nor one of this server's own uploads | `items: [{key, name}]` | `pcFailNotOurs`, each item in the sheet's words |
+| `too_large` | 413 | send | the ticked attachments, as mailed, are over `CLAIM_MAIL_MAX_MB` | `limitMb`, `items: [{key, name, mb}]` | `pcTooBig` / `pcAttTooBig` per item, and `pcFailTooLarge` |
+| `attachment_unreachable` | 502 | send | the photo store did not answer for an item (timeout or error) | `items: [{key, name}]` | `pcFailUnreach`, each item in the sheet's words |
 | `smtp_auth` | 502 | send | the mail server refused the login or password | — | `pcFailAuth` |
 | `smtp_no_tls` | 502 | send | the connection could not be encrypted: on a port other than 465 the server's reply had no STARTTLS (a wrong host, or a downgrade on the path), or its certificate did not check out. Refused **before the login**: neither the password nor the mail went | — | `pcFailNoTls` |
 | `smtp_unreachable` | 504 | send | the mail server could not be reached: refused, unknown host, or no answer within 30 s | — | `pcFailReach` |
 | `smtp_address` | 502 | send | the mail server would not take the insurer's address. The insurer is the first `RCPT`; refused, the envelope is reset before any copy address or `DATA`, so **no copy goes either** (§12.6) | `address` | `pcFailAddress` |
 | `smtp_too_large` | 502 | send | the mail server said the message is too large | — | `pcFailBig` |
-| `smtp_other` | 502 | send | any other refusal; `error` carries the server's reply code and text, with no credential in it | — | `pcFailOther` |
+| `smtp_other` | 502 | send | any other refusal; `error` carries the server's reply code and text, with no credential in it (for the log and a reader of the response, not drawn) | — | `pcFailMailOther` |
 | `sent_not_recorded` | 500, then 409 | send | the mail was accepted but the claim could not be recorded after 3 tries; **do not send again**. The send lock becomes a "went" marker that never expires (§5, §12.4): every later press gets 409 with this code until the record is written | `address`, `sentAt`, `byName` | `pcWent` ("The mail went to {address} but was not saved. Do not send again; ask the owner."), Send and Told hidden |
 
 "Offline" and "no answer in 60 s" are the client's own (`v2/sync.js` returns `{ ok: false, code: "no_answer" }`
@@ -566,3 +566,11 @@ commit that made it:
    `data:` picture's media type is passed on only when it is one plain `type/subtype`, else as
    `application/octet-stream`; and a value the email library still refuses while the message is built, or smtplib
    refuses in a command, answers 400 `bad_request` with `field` naming it, the lock released and nothing sent.
+
+8. **Every refusal its own words (review finding 6).** The sheet no longer draws any server `error` text: each code
+   in §2.3, and the client's `rate_limited` (`pcFailBusy`), `server_error` (`pcFailServer`) and `no_answer`, has its
+   own word with a Hindi draft, and an unknown code is named in `pcFailUnknown`. `sending` names the person from
+   `byName`; attachments in `items` and a `bad_request`'s `field` are drawn in the sheet's own words (by key, and
+   the damage photo's number); `unauthorized` offers "Sign in again", which closes the sheet (the draft is kept as
+   typed) and asks `Boot.signInAgain()` for the PIN pad. `too_large` (our limit, `pcFailTooLarge`) and
+   `smtp_too_large` (the mail server's, `pcFailBig`) are told apart.

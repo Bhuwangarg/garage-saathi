@@ -47,6 +47,17 @@ function mutant(name, src, find, repl, check) {
 // Arrays made inside the vm context have that context's prototype, so they are compared as JSON.
 function same(a, b, msg) { assert.strictEqual(JSON.stringify(a), JSON.stringify(b), msg); }
 
+// Checks that wait on the sheet's promises run after the rest, in order, at the end of the file.
+const QUEUED = [];
+const testAsync = (name, fn) => QUEUED.push([name, fn]);
+const mutantAsync = (name, src, find, repl, check) => QUEUED.push([name + ' -- MUTANT must fail', async () => {
+  const n = src.split(find).length - 1;
+  assert.strictEqual(n, 1, 'the mutant\'s anchor is in the source ' + n + ' times, not once: ' + find);
+  let failed = false;
+  try { await check(src.replace(find, repl)); } catch (e) { failed = true; }
+  assert(failed, 'the check still passes with the source broken: ' + find + '  ->  ' + repl);
+}]);
+
 const H = 3600000;
 const NOW = Date.UTC(2026, 11, 5, 6, 0, 0);   // 5 Dec 2026, 11:30 IST
 
@@ -277,7 +288,66 @@ const failCheck = (src) => {
 };
 test('2.5 every refusal code is a "Not sent" block in its own words (contract 2.3)', () => failCheck());
 mutant('2.5', CLAIMS, "case 'smtp_auth': return say('pcFailAuth');", "case 'smtp_auth': return say('pcFailReach');", failCheck);
-mutant('2.5b', CLAIMS, "case 'smtp_no_tls': return say('pcFailNoTls');", "", failCheck);
+
+/* Review finding 6: every refusal code in contract 2.3, and the client's own, has words of its own -- never the
+ * catch-all, never the server's English after a Hindi start. */
+const ALL_CODES = ['unauthorized', 'no_permission', 'bad_request', 'incident_not_on_server', 'incident_gone', 'not_an_accident',
+                   'told_other_way', 'mail_not_set', 'no_bus', 'no_paper', 'no_policy_number', 'no_insurers', 'no_insurer',
+                   'no_address', 'accident_in_future', 'too_many_photos', 'uploading', 'preview_changed', 'sending',
+                   'photo_not_on_server', 'too_large', 'attachment_unreachable', 'smtp_auth', 'smtp_no_tls', 'smtp_unreachable',
+                   'smtp_address', 'smtp_too_large', 'smtp_other', 'sent_not_recorded', 'rate_limited', 'server_error', 'no_answer'];
+const RES = (code) => ({ code: code, error: 'SERVER ENGLISH', address: 'bad@x.example', byName: 'Ravi', limitMb: 20, insurer: 'Z',
+                         reg: 'R', n: 1, policy: 'P', field: 'copy addresses', items: [{ key: 'cl:0', name: 'Damage photo 3' }] });
+const ownWordsCheck = (src) => {
+  const C = loadClaim(src).Claim;
+  const fallback = C.failWords({ code: 'zz_not_a_code' });
+  assert(/\(zz_not_a_code\)/.test(fallback), 'an unknown code is still named: ' + fallback);
+  const seen = {};
+  for (const code of ALL_CODES) {
+    const t = C.failWords(RES(code));
+    assert(t && t.indexOf('(' + code + ')') < 0, code + ' has words of its own, not the catch-all: ' + t);
+    assert(!/SERVER ENGLISH/.test(t), code + ' does not draw the server\'s English: ' + t);
+    assert(!seen[t], code + ' shares its words with ' + seen[t] + ': ' + t);
+    seen[t] = code;
+  }
+  assert(/Ravi is sending/.test(C.failWords(RES('sending'))), '"sending" names who is sending (contract 2.3 byName)');
+  assert(/Someone else is sending/.test(C.failWords({ code: 'sending' })), 'and says so when the server has no name');
+  assert(/Damage photo 3/.test(C.failWords(RES('photo_not_on_server'))), 'an attachment is named in the sheet\'s words');
+  assert(/\(Copy to\)/.test(C.failWords(RES('bad_request'))), 'a bad_request names its field in the sheet\'s words');
+  assert(/20 MB/.test(C.failWords(RES('too_large'))), 'too_large says the limit');
+  const out = C.bodyHtml(ctxFor({ result: { kind: 'fail', code: 'unauthorized', words: C.failWords(RES('unauthorized')) } }));
+  assert(/Sign in again/.test(out) && /data-pc="pcSignIn"/.test(out), '"unauthorized" offers to sign in again');
+  const hi = loadClaim(src, { lang: 'hi' });
+  hi.document.documentElement.lang = 'hi';
+  for (const code of ALL_CODES) {
+    const t = hi.Claim.failWords(RES(code));
+    const rest = t.replace(/bad@x\.example|Ravi|MB/g, '');
+    assert(/[ऀ-ॿ]/.test(t) && !/[A-Za-z]{3,}/.test(rest), code + ' in Hindi is Hindi, with no English after it: ' + t);
+  }
+};
+test('2.12 every refusal code has its own words, in Hindi too; "sending" names who; signed out offers sign-in (review finding 6)', () => ownWordsCheck());
+const signInFlowCheck = async (src) => {
+  const s = sheet(src, { send: () => ({ ok: false, code: 'unauthorized', error: 'unauthorized', status: 401 }) });
+  const did = [];
+  s.sb.V2.closeSheet = () => did.push('close');
+  s.sb.Boot.signInAgain = () => did.push('pin');
+  await s.open();
+  await s.press();
+  assert(/data-pc="pcSignIn"/.test(s.html()), 'a send refused for its session offers "Sign in again"');
+  assert(!/unauthorized/.test(s.toasts.join(' ')), 'and the toast is the sheet\'s words, not the server\'s');
+  s.act('pcSignIn');
+  same(did, ['close', 'pin'], 'pressed, the sheet closes (its draft is kept) and the PIN pad is asked for');
+};
+testAsync('2.13 "Sign in again" closes the sheet and asks Boot for the PIN pad (review finding 6)', () => signInFlowCheck());
+mutantAsync('2.13a', CLAIMS, "      if (B && typeof B.signInAgain === 'function') B.signInAgain();", "", signInFlowCheck);
+mutant('2.12a', CLAIMS, "case 'smtp_no_tls': return say('pcFailNoTls');", "", ownWordsCheck);
+mutant('2.12b', CLAIMS, "case 'sending': return text(res.byName) ? say('pcFailSending', { name: text(res.byName) }) : say('pcFailSendingAnon');",
+       "case 'sending': return say('pcFailSendingAnon');", ownWordsCheck);
+mutant('2.12c', CLAIMS, "      + (r.code === 'unauthorized' ? pcBtn('pcSignIn', say('pcSignIn'), '') : '') + '</div>';", "      + '</div>';", ownWordsCheck);
+mutant('2.12d', CLAIMS, "case 'bad_request': fw = fieldWords(res.field);", "case 'bad_requestX': fw = fieldWords(res.field);", ownWordsCheck);
+mutant('2.12e', CLAIMS, "&& m) return say('pcAttDamage', { n: Number(m[1]) });", "&& m) return text(it && it.name);", ownWordsCheck);
+mutant('2.12f', CLAIMS, "pcFailBusy: { en: 'Not sent. The server is busy. Try again in a minute.', hi: 'नहीं भेजा। सर्वर व्यस्त है। एक मिनट बाद फिर कोशिश कीजिए।' },",
+       "pcFailBusy: { en: 'Not sent. The server is busy. Try again in a minute.', hi: 'नहीं भेजा। The server is busy.' },", ownWordsCheck);
 
 const sentCheck = (src) => {
   const C = loadClaim(src).Claim;
@@ -339,7 +409,7 @@ function sheet(src, o) {
   const C = sb.Claim;
   const act = (name) => on.click({ target: { closest: () => ({ getAttribute: () => name }) }, preventDefault: () => {} });
   return {
-    sb, C, toasts, sends, asks,
+    sb, C, toasts, sends, asks, act,
     open: async () => { C.open('i1'); await settle(); },
     press: async () => { act('pcSend'); await settle(); },
     type: (field, value) => on.input({ target: { getAttribute: () => field, value: value } }),
@@ -388,15 +458,6 @@ const wentFlowCheck = async (src) => {
   await p.press();
   assert.strictEqual(p.sends.length, 0, 'and Send is not there to press');
 };
-const QUEUED = [];
-const testAsync = (name, fn) => QUEUED.push([name, fn]);
-const mutantAsync = (name, src, find, repl, check) => QUEUED.push([name + ' -- MUTANT must fail', async () => {
-  const n = src.split(find).length - 1;
-  assert.strictEqual(n, 1, 'the mutant\'s anchor is in the source ' + n + ' times, not once: ' + find);
-  let failed = false;
-  try { await check(src.replace(find, repl)); } catch (e) { failed = true; }
-  assert(failed, 'the check still passes with the source broken: ' + find + '  ->  ' + repl);
-}]);
 testAsync('2.10 a press answered "went, not saved", or a preview saying so, leaves nothing to press (review finding 2)', () => wentFlowCheck());
 mutantAsync('2.10a', CLAIMS, "    else if (code === 'sent_not_recorded') {", "    else if (false) {", wentFlowCheck);
 mutantAsync('2.10b', CLAIMS, "        if (res.wentNotRecorded) {", "        if (false) {", wentFlowCheck);
