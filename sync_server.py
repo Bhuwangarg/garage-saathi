@@ -2364,6 +2364,288 @@ def _drop_unsent_claim(c, incident_id, rev):
                                              "updatedAt": upd}, upd, rev)
 
 
+# ----------------------------- insurance claim mail --------------------------
+# insurance-claim-mail-contract.md §2. The rules live in claim_mail.py; this is
+# the part that needs the database: read the records, hold the send lock, write
+# the claim as sent once the mail server has accepted it.
+#
+# A request that dies between the mail server's accept and the write leaves the
+# lock for this long, so a second press is told "being sent" instead of sending a
+# second mail; after it, a new press is allowed (contract §5 names the residual).
+CLAIM_LOCK_TTL_MS = 10 * 60 * 1000
+# Test seams: a stand-in for smtplib and for the photo store's HTTP GET. Never set
+# in production; None means the real thing.
+CLAIM_SMTP = None
+CLAIM_HTTP_GET = None
+
+
+def _claim_refusal(code, status, error, **extra):
+    return status, dict({"ok": False, "code": code, "error": error}, **extra)
+
+
+def _claim_request(body):
+    """(incidentId, draft, problem) from a claimPreview/claimSend body."""
+    body = body if isinstance(body, dict) else {}
+    iid = body.get("incidentId")
+    if not isinstance(iid, str) or not iid.strip() or len(iid) > 200 or _UNSAFE_ID.search(iid):
+        return None, None, "say which accident: incidentId"
+    draft = body.get("draft")
+    why = claim_mail.draft_problem(draft)
+    return iid, (draft or {}), why
+
+
+def _claim_inputs(c, iid, draft):
+    """Every record the claim is built from. No fleet-wide read: one incident, one claim, one bus,
+    one crew record, the settings row (UX §6, "the slowest machine")."""
+    row = c.execute("SELECT data FROM records WHERE store='incidents' AND id=?", (iid,)).fetchone()
+    incident, state = None, "missing"
+    if row is not None:
+        try:
+            incident = json.loads(row[0])
+        except Exception:
+            incident = None
+        state = "deleted" if (not isinstance(incident, dict) or incident.get("_deleted")) else "live"
+    claim = _store_row(c, "claims", "cl-" + iid) or {}
+    fields = claim_mail.resolve(incident or {}, claim, draft)
+    bus = _store_row(c, "buses", fields["busId"]) if fields["busId"] else None
+    driver = _store_row(c, "drivers", (incident or {}).get("driverId")) if (incident or {}).get("driverId") else None
+    garage = _store_row(c, "meta", "garage") or {}
+    return {"incident": incident if state == "live" else None, "state": state, "claim": claim,
+            "bus": bus, "driver": driver, "garage": garage}
+
+
+def _claim_build(inp, draft, me, cfg):
+    return claim_mail.build(inp["incident"], inp["claim"], draft, inp["bus"], inp["driver"], inp["garage"],
+                            (me or {}).get("name") or "", now_ms(), company_cc=cfg["cc"])
+
+
+def _claim_sent_answer(claim):
+    return 200, {"ok": True, "sent": True, "already": True, "claim": claim,
+                 "sentByName": claim.get("sentByName") or claim.get("sentBy"), "sentAt": claim.get("sentAt")}
+
+
+def _claim_incident_refusal(inp):
+    if inp["state"] == "missing":
+        return _claim_refusal("incident_not_on_server", 404,
+                              "This accident has not reached the server yet. Wait for it to send, then try again.")
+    if inp["state"] == "deleted":
+        return _claim_refusal("incident_gone", 410, "This accident was deleted. Its draft went with it.")
+    if str(inp["incident"].get("type") or "").lower() != "accident":
+        return _claim_refusal("not_an_accident", 409, "Only an accident has an insurance claim.")
+    return None
+
+
+def claim_preview(me, body):
+    """POST /claim/preview -> (status, body). Writes nothing."""
+    if not me:
+        return _claim_refusal("unauthorized", 401, "unauthorized")
+    if not v2_perms.may_draft_claim(me.get("role")):
+        return _claim_refusal("no_permission", 403, "This login may not prepare claims.")
+    iid, draft, why = _claim_request(body)
+    if why:
+        return _claim_refusal("bad_request", 400, why)
+    cfg = claim_mail.config()
+    with _lock:
+        c = db()
+        try:
+            inp = _claim_inputs(c, iid, draft)
+        finally:
+            c.close()
+    claim = inp["claim"]
+    head = {"ok": True, "incidentId": iid, "claimId": "cl-" + iid, "mailSet": claim_mail.mail_set(cfg),
+            "maySend": v2_perms.may_send_claim(me.get("role"))}
+    if claim.get("sentAt"):
+        # What went, not what would go now: the papers may have changed since.
+        return 200, dict(head, state="sent", stoppers=[], warnings=[], subject=claim.get("sentSubject") or "",
+                         body=claim.get("sentBody") or "", to=(claim.get("sentTo") or [None])[0],
+                         cc=claim.get("sentCc") or [], attachments=[], digest="")
+    refused = _claim_incident_refusal(inp)
+    if refused:
+        return refused
+    preview, _ = _claim_build(inp, draft, me, cfg)
+    return 200, dict(head, state="told" if claim.get("toldOtherWayAt") else "draft", **preview)
+
+
+def _claim_lock(cid, me):
+    """(mine, held): `mine` is this request's lock value, or None with `held` saying whose it is."""
+    k = "claimsend:" + cid
+    mine = json.dumps({"by": me.get("id"), "name": me.get("name"), "at": now_ms(), "n": uuid.uuid4().hex})
+    for _ in range(2):
+        with _lock:
+            c = db()
+            try:
+                c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO NOTHING", (k, mine))
+                c.commit()
+                row = c.execute("SELECT v FROM sys WHERE k=?", (k,)).fetchone()
+                if row and row[0] == mine:
+                    return mine, None
+                try:
+                    held = json.loads(row[0]) if row else {}
+                except Exception:
+                    held = {}
+                if row and now_ms() - int(held.get("at") or 0) > CLAIM_LOCK_TTL_MS:
+                    c.execute("DELETE FROM sys WHERE k=? AND v=?", (k, row[0]))
+                    c.commit()
+                    continue
+                return None, held
+            finally:
+                c.close()
+    return None, {}
+
+
+def _claim_unlock(cid, mine):
+    with _lock:
+        c = db()
+        try:
+            c.execute("DELETE FROM sys WHERE k=? AND v=?", ("claimsend:" + cid, mine))
+            c.commit()
+        finally:
+            c.close()
+
+
+def _claim_files(internal):
+    """The ticked attachments as files, fetched from this server's own storage (contract §7.3)."""
+    files, not_ours, failed = [], [], []
+    for it in internal["items"]:
+        if not it["ticked"]:
+            continue
+        try:
+            data, mime = claim_mail.load_attachment(
+                it["src"], R2_PUBLIC_URL if _USE_R2 else "", UPLOADS, _UPLOAD_NAME,
+                http_get=CLAIM_HTTP_GET)
+        except claim_mail.NotOurs:
+            not_ours.append({"key": it["key"], "name": it["name"]})
+            continue
+        except claim_mail.FetchFailed:
+            failed.append({"key": it["key"], "name": it["name"]})
+            continue
+        files.append({"key": it["key"], "name": it["name"], "data": data, "mime": mime})
+    if not_ours:
+        raise claim_mail.ClaimRefusal(
+            "photo_not_on_server", 422, "Not sent. These are not on the server yet: %s." % ", ".join(
+                i["name"] for i in not_ours), items=not_ours)
+    if failed:
+        raise claim_mail.ClaimRefusal(
+            "attachment_unreachable", 502, "Not sent. The photo store did not answer for: %s." % ", ".join(
+                i["name"] for i in failed), items=failed)
+    return files
+
+
+def _claim_write_sent(cid, iid, inp, internal, preview, me, cfg, msg, cc_all, refused):
+    """The claim as sent, in one write with a fresh rev, so every owner and supervisor device pulls it."""
+    fields = internal["fields"]
+    with _lock:
+        c = db()
+        try:
+            row = c.execute("SELECT updatedAt,data FROM records WHERE store='claims' AND id=?", (cid,)).fetchone()
+            try:
+                old = json.loads(row[1]) if row else {}
+            except Exception:
+                old = {}
+            old = old if isinstance(old, dict) else {}
+            data = {k: v for k, v in old.items() if k != "_deleted"}
+            now = now_ms()
+            data.update({"id": cid, "incidentId": iid, "driverId": (inp["incident"] or {}).get("driverId"),
+                         "busId": fields["busId"], "accidentAt": fields["accidentAt"], "place": fields["place"],
+                         "note": fields["note"], "photos": fields["photos"], "attach": fields["attach"],
+                         "sentAt": now, "sentBy": me.get("id"), "sentByName": me.get("name") or me.get("id"),
+                         "sentFrom": cfg["sender"], "sentTo": [internal["to"]], "sentCc": cc_all,
+                         "sentRefused": sorted(refused or {}), "sentSubject": preview["subject"],
+                         "sentBody": preview["body"], "sentAttached": internal["names"],
+                         "sentMessageId": msg["Message-ID"], "sentInsurerId": (internal["insurer"] or {}).get("id"),
+                         "sentPolicy": internal["policy"],
+                         "_by": me.get("id"), "_byRole": me.get("role"), "_org": "mahalaxmi"})
+            if not old.get("_createdBy"):
+                data["_createdBy"], data["_createdRole"] = me.get("id"), me.get("role")
+            upd = max(now, (row[0] or 0) + 1 if row else 0)
+            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            _upsert_record(c, "claims", cid, data, upd, rev)
+            c.commit()
+            return data
+        finally:
+            c.close()
+
+
+def claim_send(me, body):
+    """POST /claim/send -> (status, body). The order is the contract's §2.2, first failure answering."""
+    if not me:
+        return _claim_refusal("unauthorized", 401, "unauthorized")
+    if not v2_perms.may_send_claim(me.get("role")):
+        return _claim_refusal("no_permission", 403, "This login may not send claims.")
+    iid, draft, why = _claim_request(body)
+    if why:
+        return _claim_refusal("bad_request", 400, why)
+    cid = "cl-" + iid
+    with _lock:
+        c = db()
+        try:
+            inp = _claim_inputs(c, iid, draft)
+        finally:
+            c.close()
+    if inp["claim"].get("sentAt"):
+        return _claim_sent_answer(inp["claim"])
+    refused = _claim_incident_refusal(inp)
+    if refused:
+        return refused
+    if inp["claim"].get("toldOtherWayAt"):
+        return _claim_refusal("told_other_way", 409, "This claim is recorded as told another way. Nothing is sent.",
+                              toldOtherWayAt=inp["claim"]["toldOtherWayAt"])
+    cfg = claim_mail.config()
+    if not claim_mail.mail_set(cfg):
+        return _claim_refusal("mail_not_set", 503, "Email is not set up on the server.")
+    preview, internal = _claim_build(inp, draft, me, cfg)
+    if preview["stoppers"]:
+        first = preview["stoppers"][0]
+        return _claim_refusal(first["code"], 409, claim_mail.stopper_words(first), stoppers=preview["stoppers"])
+    want = (body or {}).get("digest")
+    if want and want != preview["digest"]:
+        full = dict({"ok": True, "state": "draft", "incidentId": iid, "claimId": cid,
+                     "mailSet": True, "maySend": True}, **preview)
+        return _claim_refusal("preview_changed", 409,
+                              "What would be sent has changed since it was shown. Look again, then send.",
+                              preview=full)
+    mine, held = _claim_lock(cid, me)
+    if not mine:
+        return _claim_refusal("sending", 409, "This claim is being sent by %s now." % (held.get("name") or "someone"),
+                              byName=held.get("name"), since=held.get("at"))
+    keep_lock = False
+    try:
+        with _lock:
+            c = db()
+            try:
+                again = _store_row(c, "claims", cid) or {}
+            finally:
+                c.close()
+        if again.get("sentAt"):
+            return _claim_sent_answer(again)
+        files = _claim_files(internal)
+        over = claim_mail.over_limit(files, cfg["maxMb"])
+        if over:
+            return _claim_refusal("too_large", 413, "Too large for one mail (%g MB is the limit). These will not go: %s."
+                                  % (cfg["maxMb"], ", ".join(o["name"] for o in over)), limitMb=cfg["maxMb"], items=over)
+        cc_all = []
+        for a in internal["cc"] + cfg["cc"]:
+            if a.lower() != (internal["to"] or "").lower() and a.lower() not in [x.lower() for x in cc_all]:
+                cc_all.append(a)
+        msg = claim_mail.make_message(cfg, internal["to"], cc_all, preview["subject"], preview["body"], files)
+        refused_cc = claim_mail.send(cfg, msg, internal["to"], [internal["to"]] + cc_all, smtp_module=CLAIM_SMTP)
+        try:
+            claim = _claim_write_sent(cid, iid, inp, internal, preview, me, cfg, msg, cc_all, refused_cc)
+        except Exception as e:
+            keep_lock = True           # the mail went: a second press must not send another (contract §5)
+            print("claim send: %s accepted by the mail server but not recorded: %s" % (cid, type(e).__name__))
+            return _claim_refusal("sent_not_recorded", 500,
+                                  "The mail went, but the server could not record it. Do not send it again.")
+        print("claim send: %s sent by %s" % (cid, me.get("id")))
+        return 200, {"ok": True, "sent": True, "already": False, "claim": claim}
+    except claim_mail.ClaimRefusal as e:
+        print("claim send: %s refused: %s" % (cid, e.code))
+        return e.status, e.body()
+    finally:
+        if not keep_lock:
+            _claim_unlock(cid, mine)
+
+
 def _gate_outcome(items):
     """'pass', 'fail' or 'incomplete' — the same rule as Gate.outcome()."""
     items = items if isinstance(items, dict) else {}
@@ -6443,7 +6725,11 @@ class Handler(BaseHTTPRequestHandler):
                                      # Always 200; the truth is in the body. A check that
                                      # reads only the status has already stayed green
                                      # through the outage it existed to catch.
-                                     "permsOk": perms_ok()})
+                                     "permsOk": perms_ok(),
+                                     # Whether a claim can be mailed: a yes/no and the limit,
+                                     # never the host, the user, an address or the password.
+                                     "mailSet": claim_mail.mail_set(claim_mail.config()),
+                                     "mailMaxMb": claim_mail.config()["maxMb"]})
         if u.path.startswith("/uploads/"):
             name = os.path.basename(u.path)
             fp = os.path.join(UPLOADS, name)
@@ -7168,6 +7454,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(*its_lookup_diag(b.get("pnrs")))
             code, res = its_lookup_batch((b or {}).get("pnrs") if isinstance(b, dict) else None, me)
             return self._send(code, res)
+
+        if u.path in ("/claim/preview", "/claim/send"):   # insurance-claim-mail-contract.md §2
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"ok": False, "code": "unauthorized", "error": "unauthorized"})
+            if self._rate_limited(me, "sync"):
+                return None
+            fn = claim_preview if u.path == "/claim/preview" else claim_send
+            return self._send(*fn(me, self._body()))
 
         if u.path == "/ai/bill":                     # read a supplier bill photo (store/owner/supervisor)
             me = self._auth_user()

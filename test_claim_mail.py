@@ -1,0 +1,585 @@
+#!/usr/bin/env python3
+"""The insurance claim mail: what it says, what goes with it, and the send.
+
+insurance-claim-mail-contract.md §2 and §7. No real mailbox is ever reached:
+the mail server here is a stub on 127.0.0.1 that speaks just enough SMTP for
+the real smtplib to log in, address and hand over a message, and can be told to
+refuse the password, refuse an address, refuse the size, or say nothing at all.
+Every address is under `.example`, which cannot be delivered anywhere, and the
+password is a placeholder, not a credential.
+
+What this file holds, each because it is the promise the feature makes:
+
+  * The mail is the UI spec's §6 template, line for line, and the preview and
+    the send are the same text (one renderer).
+  * The licence goes only when ticked; a photo is attached, never linked; a URL
+    that is not this server's own is never fetched.
+  * One press is one mail, and two presses are still one mail.
+  * Nothing is written as sent unless the mail server accepted it, and every way
+    it can refuse comes back as its own code.
+  * The password is in no answer and no log line.
+
+Every check was broken on purpose and seen to go red (mutations listed in the
+build report).
+
+    /usr/bin/python3 test_claim_mail.py
+"""
+import base64
+import calendar
+import contextlib
+import email
+import email.policy
+import io
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
+os.environ.pop("ENABLE_DEMO_SEED", None)
+for k in ("DATABASE_URL", "TURSO_URL", "TURSO_DATABASE_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
+          "SMTP_PASS", "CLAIM_MAIL_FROM", "CLAIM_MAIL_CC", "CLAIM_MAIL_MAX_MB"):
+    os.environ.pop(k, None)
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import sync_server as S  # noqa: E402
+import claim_mail as M  # noqa: E402
+
+fails = []
+PLACEHOLDER_PASS = "not-a-real-password"
+LOG = io.StringIO()
+
+
+def check(name, cond):
+    print(("  ok  " if cond else " FAIL ") + name)
+    if not cond:
+        fails.append(name)
+
+
+# ------------------------------------------------------------------ a stub mail server
+
+class StubSMTP:
+    """Enough of RFC 5321 for smtplib: EHLO, AUTH PLAIN, MAIL, RCPT, DATA, RSET, QUIT."""
+
+    def __init__(self):
+        self.password = PLACEHOLDER_PASS
+        self.refuse = set()          # RCPT addresses answered 550
+        self.data_reply = "250 2.0.0 queued"
+        self.silent = False          # accept the connection and never speak
+        self.data_delay = 0.0
+        self.messages = []
+        self.logins = []
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            conn, _ = self.sock.accept()
+            threading.Thread(target=self._one, args=(conn,), daemon=True).start()
+
+    def _one(self, conn):
+        f = conn.makefile("rb")
+
+        def say(line):
+            conn.sendall((line + "\r\n").encode())
+        try:
+            if self.silent:
+                time.sleep(3)
+                return
+            say("220 stub.example ESMTP")
+            rcpts, sender = [], None
+            while True:
+                raw = f.readline()
+                if not raw:
+                    return
+                line = raw.decode().rstrip("\r\n")
+                cmd = line.upper()
+                if cmd.startswith(("EHLO", "HELO")):
+                    say("250-stub.example")
+                    say("250-AUTH PLAIN LOGIN")
+                    say("250 SIZE 100000000")
+                elif cmd.startswith("AUTH PLAIN"):
+                    parts = line.split(" ", 2)
+                    blob = parts[2] if len(parts) > 2 else None
+                    if blob is None:
+                        say("334 ")
+                        blob = f.readline().decode().strip()
+                    _, user, pw = base64.b64decode(blob).decode().split("\0")
+                    self.logins.append(user)
+                    say("235 2.7.0 ok" if pw == self.password else "535 5.7.8 Authentication credentials invalid")
+                elif cmd.startswith("MAIL FROM"):
+                    sender, rcpts = line.split(":", 1)[1].strip(" <>").split(">")[0], []
+                    say("250 ok")
+                elif cmd.startswith("RCPT TO"):
+                    addr = line.split(":", 1)[1].strip().strip("<>").split(">")[0]
+                    if addr in self.refuse:
+                        say("550 5.1.1 no such user")
+                    else:
+                        rcpts.append(addr)
+                        say("250 ok")
+                elif cmd == "DATA":
+                    say("354 go ahead")
+                    body = []
+                    while True:
+                        ln = f.readline()
+                        if ln in (b".\r\n", b".\n", b""):
+                            break
+                        body.append(ln[1:] if ln.startswith(b"..") else ln)
+                    time.sleep(self.data_delay)
+                    if self.data_reply.startswith("250"):
+                        self.messages.append({"from": sender, "rcpts": list(rcpts), "raw": b"".join(body)})
+                    say(self.data_reply)
+                elif cmd == "RSET":
+                    rcpts = []
+                    say("250 ok")
+                elif cmd == "NOOP":
+                    say("250 ok")
+                elif cmd == "QUIT":
+                    say("221 bye")
+                    return
+                else:
+                    say("502 not implemented")
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+stub = StubSMTP()
+
+
+def mail_env(on=True, **extra):
+    for k in ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "CLAIM_MAIL_FROM", "CLAIM_MAIL_CC",
+              "CLAIM_MAIL_MAX_MB"):
+        os.environ.pop(k, None)
+    if on:
+        os.environ.update({"SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(stub.port), "SMTP_USER": "claims-bot",
+                           "SMTP_PASS": PLACEHOLDER_PASS, "CLAIM_MAIL_FROM": "claims@garage.example",
+                           "CLAIM_MAIL_CC": "office@garage.example"})
+    os.environ.update({k: str(v) for k, v in extra.items()})
+
+
+# ------------------------------------------------------------------ fixtures
+
+def pic(tag, n=300):
+    return "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff" + tag.encode() + b"\0" * n).decode()
+
+
+# 4 Dec 2026, 23:40 in India is 18:10 UTC.
+ACC = calendar.timegm((2026, 12, 4, 18, 10, 0)) * 1000
+GARAGE = {"key": "garage", "name": "Test Garage", "biz": "Test Travels",
+          "insurers": [{"id": "ins-1", "name": "Example General Insurance", "email": "claims@insurer.example",
+                        "cc": ["agent@broker.example"], "hours": 24},
+                       {"id": "ins-2", "name": "No Address Co", "email": "", "cc": [], "hours": None}],
+          "policyInsurer": {"POL/123/456": "ins-1"}}
+BUS = {"id": "bus-1", "regNo": "RJ14PA1234", "company": "Volvo", "model": "9600", "chassis": "CH123",
+       "engine": "EN456",
+       "docs": [{"type": "Insurance", "number": "POL/OLD", "expiry": "2026-03-31"},
+                {"type": "Insurance", "number": "pol/123/456", "expiry": "2027-03-31", "photo": pic("paper")},
+                {"type": "insurance", "number": "REMOVED-1", "expiry": "2030-01-01", "removedAt": 1}]}
+DRIVER = {"id": "d1", "name": "Ramesh Kumar",
+          "docs": {"license": {"number": "RJ14 20200012345", "expiry": "2028-05-31",
+                               "photo": pic("licF"), "photoBack": pic("licB")}}}
+INC = {"id": "inc-1", "driverId": "d1", "busId": "bus-1", "type": "accident",
+       "note": "Hit the divider while avoiding a truck.", "cost": 4000, "at": ACC,
+       "photos": [pic("dmg1"), pic("dmg2")]}
+
+EXPECTED_BODY = """Dear Sir or Madam,
+
+We are writing to tell you of an accident involving a vehicle insured with you.
+
+Policy number: pol/123/456
+Insured: Test Travels
+Vehicle: RJ14PA1234, Volvo 9600
+Chassis number: CH123
+Engine number: EN456
+
+Date and time of the accident: 4 Dec 2026, 23:40
+Place: NH 48 near Shahpura, towards Jaipur
+
+Driver: Ramesh Kumar
+Driving licence: RJ14 20200012345, valid to 31 May 2028
+
+What happened:
+Hit the divider while avoiding a truck.
+
+Attached: Damage photo 1, Damage photo 2, Insurance paper
+
+Please send us the claim number, and tell us if you need any further documents.
+We have not attached the vehicle's RC.
+
+Supervisor One
+Test Travels
+"""
+LATER = ACC + 86400000
+
+
+def build(inc=None, claim=None, draft=None, bus=BUS, driver=DRIVER, garage=GARAGE, now=LATER):
+    return M.build(inc or INC, claim or {}, draft or {}, bus, driver, garage, "Supervisor One", now,
+                   company_cc=["office@garage.example"])
+
+
+print("The mail, line for line (UI spec §6)")
+p, i = build(draft={"place": "NH 48 near Shahpura, towards Jaipur"})
+check("the subject", p["subject"] == "Claim intimation: RJ14PA1234, accident on 4 Dec 2026, policy pol/123/456")
+check("the body is the template exactly", p["body"] == EXPECTED_BODY)
+if p["body"] != EXPECTED_BODY:
+    print(p["body"])
+check("nothing stops it", p["stoppers"] == [])
+check("to the linked insurer, with its agent copied", p["to"] == "claims@insurer.example" and p["cc"] == ["agent@broker.example"])
+check("the company copy is said to exist, not shown", p["companyCopy"] is True and "office@garage.example" not in json.dumps(p))
+check("the insurer's window, not 48", p["windowHours"] == 24)
+check("the paper in force: the one that runs out last, the removed one skipped",
+      p["policy"] == {"number": "pol/123/456", "expiry": "2027-03-31"})
+check("no link of any kind in the body", "http" not in p["body"] and "data:" not in p["body"])
+check("no photo source in the preview", "base64" not in json.dumps(p))
+
+print("\nThe licence goes only when ticked (owner's answer 7)")
+lic = [a for a in p["attachments"] if a["kind"].startswith("lic")]
+check("both licence sides are held and unticked by default", len(lic) == 2 and all(a["held"] and not a["ticked"] for a in lic))
+check("...and are not named in the mail", "licence, front" not in p["body"])
+p2, _ = build(draft={"attach": {"licFront": True, "inc:1": False}})
+check("ticked, the front goes and is named", "Driving licence, front" in p2["body"] and "Driving licence, back" not in p2["body"])
+check("an unticked damage photo is left out", "Attached: Damage photo 1, Insurance paper, Driving licence, front" in p2["body"])
+check("ticking changes the digest", p2["digest"] != p["digest"])
+
+print("\nWhat is missing is said, never dropped")
+bare_driver = {"id": "d1", "name": "Ramesh Kumar"}
+p3, _ = build(inc=dict(INC, photos=[], note=""), driver=bare_driver,
+              bus=dict(BUS, company="", model="", chassis="", docs=[{"type": "Insurance", "number": "pol/123/456"}]))
+check("no licence on file", "Driving licence: not on our file" in p3["body"])
+check("no note: details to follow", "What happened:\nDetails to follow by phone." in p3["body"])
+check("no place: not given", "Place: not given" in p3["body"])
+check("no make, no chassis", "Vehicle: RJ14PA1234, make not recorded" in p3["body"] and "Chassis number: not recorded" in p3["body"])
+check("nothing attached", "Attached: nothing" in p3["body"])
+check("an item the app does not hold is listed, unheld", any(a["kind"] == "paper" and not a["held"] for a in p3["attachments"]))
+p4, _ = build(claim={"note": "From the claim"}, draft={"note": ""})
+check("a draft's empty note is its own text, not the incident's", "Details to follow by phone." in p4["body"])
+p5, _ = build(claim={"note": "Written on the claim"})
+check("the claim's note wins over the incident's", "Written on the claim" in p5["body"])
+v1inc = dict(INC, photo=pic("v1"))
+p6, _ = build(inc=v1inc)
+check("v1's single photo is damage photo 1, then v2's", [a["key"] for a in p6["attachments"][:3]] == ["inc:0", "inc:1", "inc:2"]
+      and "Damage photo 3" in p6["body"])
+
+print("\nWhat stops Send, in the UI's order")
+codes = lambda pr: [s["code"] for s in pr["stoppers"]]  # noqa: E731
+check("no bus", codes(build(inc=dict(INC, busId=None), bus=None)[0])[:1] == ["no_bus"])
+check("no paper", "no_paper" in codes(build(bus=dict(BUS, docs=[]))[0]))
+check("no policy number", "no_policy_number" in codes(build(bus=dict(BUS, docs=[{"type": "Insurance", "expiry": "2027-01-01"}]))[0]))
+check("no insurers at all", "no_insurers" in codes(build(garage={"key": "garage"})[0]))
+check("not linked", codes(build(garage=dict(GARAGE, policyInsurer={}))[0]) == ["no_insurer"])
+check("linked to a removed insurer reads as not linked",
+      codes(build(garage=dict(GARAGE, policyInsurer={"POL/123/456": "ins-gone"}))[0]) == ["no_insurer"])
+check("no address", codes(build(garage=dict(GARAGE, policyInsurer={"POL/123/456": "ins-2"}))[0]) == ["no_address"])
+check("an accident later than now", "accident_in_future" in codes(build(now=ACC - 3600000)[0]))
+check("thirteen damage photos", "too_many_photos" in codes(build(draft={"photos": [pic(str(n)) for n in range(11)]})[0]))
+exp, _ = build(bus=dict(BUS, docs=[{"type": "Insurance", "number": "pol/123/456", "expiry": "2026-11-03"}]))
+check("a policy that ran out before the accident warns, and does not stop",
+      exp["warnings"] == [{"code": "policy_expired", "expiry": "2026-11-03", "accidentDate": "2026-12-04"}] and exp["stoppers"] == [])
+
+print("\nAttachments come from this server's storage only (contract §7.3)")
+asked = []
+try:
+    M.load_attachment("https://evil.example/x.jpg", "https://pub.r2.example", "", None,
+                      http_get=lambda u, t: asked.append(u) or (b"x", "image/jpeg"))
+    refused = False
+except M.NotOurs:
+    refused = True
+check("a foreign URL is refused...", refused)
+check("...without being fetched", asked == [])
+try:
+    M.load_attachment("https://pub.r2.example.evil.example/x.jpg", "https://pub.r2.example", "", None,
+                      http_get=lambda u, t: asked.append(u) or (b"x", "image/jpeg"))
+    refused = False
+except M.NotOurs:
+    refused = True
+check("a host that only starts with ours is refused too", refused and asked == [])
+data, mime = M.load_attachment("https://pub.r2.example/abc.jpg", "https://pub.r2.example", "", None,
+                               http_get=lambda u, t: (b"JPEGBYTES", "image/jpeg"))
+check("our photo store's URL is fetched", data == b"JPEGBYTES" and mime == "image/jpeg")
+data, mime = M.load_attachment(pic("x", 3), "", "", None)
+check("an inline picture is decoded from the record", data.startswith(b"\xff\xd8\xff") and mime == "image/jpeg")
+files = [{"key": "a", "name": "A", "data": b"0" * 600000}, {"key": "b", "name": "B", "data": b"0" * 600000},
+         {"key": "c", "name": "C", "data": b"0" * 10}]
+over = M.over_limit(files, 1)
+check("the size check names what will not fit, as mailed (base64)", [o["name"] for o in over] == ["B"])
+
+# ------------------------------------------------------------------ the routes
+
+OWNER = S.create_user("Owner One", "owner", "4821")
+SUP = S.create_user("Supervisor One", "supervisor", "4822")
+STORE = S.create_user("Store One", "store", "4823")
+OFFICE = S.create_user("Office One", "office", "4824")
+
+
+def put(store, rid, data):
+    r = S.push([{"store": store, "id": rid, "updatedAt": S.now_ms(), "data": data}], OWNER)
+    assert r["applied"] == 1, r
+
+
+def stored(store, rid):
+    c = S.db()
+    row = c.execute("SELECT data FROM records WHERE store=? AND id=?", (store, rid)).fetchone()
+    c.close()
+    return json.loads(row[0]) if row else None
+
+
+NOW_ACC = S.now_ms() - 2 * 3600000
+put("meta", "garage", dict(GARAGE))
+put("buses", "bus-1", dict(BUS))
+put("drivers", "d1", dict(DRIVER))
+for n in range(1, 12):
+    put("incidents", "inc-%d" % n, dict(INC, id="inc-%d" % n, at=NOW_ACC))
+DRAFT = {"place": "NH 48 near Shahpura, towards Jaipur"}
+
+
+def send(actor, iid, draft=None, digest=None):
+    with contextlib.redirect_stdout(LOG):
+        st, body = S.claim_send(actor, {"incidentId": iid, "draft": draft if draft is not None else DRAFT,
+                                        "digest": digest})
+    LOG.write(json.dumps(body))
+    return st, body
+
+
+def preview(actor, iid, draft=None):
+    with contextlib.redirect_stdout(LOG):
+        st, body = S.claim_preview(actor, {"incidentId": iid, "draft": draft if draft is not None else DRAFT})
+    LOG.write(json.dumps(body))
+    return st, body
+
+
+print("\nWho reaches the routes")
+check("a storekeeper's preview is refused", preview(STORE, "inc-1")[1].get("code") == "no_permission")
+check("an office send is refused 403", send(OFFICE, "inc-1")[0] == 403)
+check("no session, 401", S.claim_send(None, {})[0] == 401)
+check("no incident id, 400", send(SUP, "")[1].get("code") == "bad_request")
+check("a draft over its limit, 400", send(SUP, "inc-1", {"place": "x" * 201})[1].get("code") == "bad_request")
+
+print("\nMail not set up")
+mail_env(False)
+st, pv = preview(SUP, "inc-1")
+check("the preview still works, and says mail is not set", st == 200 and pv["mailSet"] is False and pv["state"] == "draft")
+check("a supervisor may send", pv["maySend"] is True)
+st, body = send(SUP, "inc-1", digest=pv["digest"])
+check("Send is refused 503 mail_not_set", st == 503 and body["code"] == "mail_not_set")
+check("...and nothing is written as sent", not (stored("claims", "cl-inc-1") or {}).get("sentAt"))
+
+print("\nOne press, one mail")
+mail_env(True)
+st, pv = preview(SUP, "inc-1")
+before = len(stub.messages)
+st, body = send(SUP, "inc-1", digest=pv["digest"])
+check("sent: 200, not already", st == 200 and body.get("sent") and body.get("already") is False)
+check("the stub received exactly one mail", len(stub.messages) == before + 1)
+m = stub.messages[-1]
+msg = email.message_from_bytes(m["raw"], policy=email.policy.default)
+check("from the company address", msg["From"] == "claims@garage.example" and m["from"] == "claims@garage.example")
+check("to the insurer", msg["To"] == "claims@insurer.example")
+check("copied to the agent and the company mailbox", msg["Cc"] == "agent@broker.example, office@garage.example"
+      and sorted(m["rcpts"]) == sorted(["claims@insurer.example", "agent@broker.example", "office@garage.example"]))
+check("the subject is the preview's", msg["Subject"] == pv["subject"])
+text = msg.get_body(preferencelist=("plain",)).get_content()
+check("the body is the preview's, byte for byte", text.replace("\r\n", "\n") == pv["body"])
+names = [a.get_filename() for a in msg.iter_attachments()]
+check("three files attached, the licence not among them",
+      names == ["damage-photo-1.jpg", "damage-photo-2.jpg", "insurance-paper.jpg"])
+check("the attachments are the photos' bytes", [a.get_content()[:8] for a in msg.iter_attachments()][0].startswith(b"\xff\xd8\xff"))
+check("logged in with the configured user", stub.logins[-1] == "claims-bot")
+cl = stored("claims", "cl-inc-1")
+check("written as sent, by the server", cl.get("sentAt") and cl["sentBy"] == SUP["id"] and cl["sentByName"] == "Supervisor One")
+check("with the addresses and the names of what went", cl["sentTo"] == ["claims@insurer.example"]
+      and cl["sentCc"] == ["agent@broker.example", "office@garage.example"]
+      and cl["sentAttached"] == ["Damage photo 1", "Damage photo 2", "Insurance paper"])
+check("and the body as sent", cl["sentBody"] == pv["body"] and cl["sentMessageId"] == msg["Message-ID"])
+check("the resolved bus is on the sent claim (its door after the incident goes)", cl["busId"] == "bus-1")
+st, body = send(SUP, "inc-1", digest=pv["digest"])
+check("a second press: 200 already, with who sent it", st == 200 and body["already"] is True
+      and body["sentByName"] == "Supervisor One")
+check("...and no second mail", len(stub.messages) == before + 1)
+st, again = preview(OWNER, "inc-1")
+check("the preview of a sent claim shows what went", again["state"] == "sent" and again["body"] == cl["sentBody"])
+page = S.pull(0, actor={"id": OFFICE["id"], "role": "office"})
+check("the sent claim never reaches the office", not [r for r in page["records"] if r["store"] == "claims"])
+
+print("\nTwo presses at the same moment")
+stub.data_delay = 0.6
+before = len(stub.messages)
+answers = []
+st, pv2 = preview(SUP, "inc-2")
+ths = [threading.Thread(target=lambda a=a: answers.append(S.claim_send(a, {"incidentId": "inc-2", "draft": DRAFT})))
+       for a in (SUP, OWNER)]
+with contextlib.redirect_stdout(LOG):
+    [t.start() for t in ths]
+    [t.join() for t in ths]
+stub.data_delay = 0.0
+check("exactly one mail went", len(stub.messages) == before + 1)
+codes2 = sorted((a[0], a[1].get("code") or ("already" if a[1].get("already") else "sent")) for a in answers)
+check("one sent, the other told it is being sent or was sent", codes2[0] == (200, "sent")
+      and codes2[1] in ((409, "sending"), (200, "already")))
+mine, _ = S._claim_lock("cl-inc-2", SUP)
+check("the lock is released afterwards", mine is not None)
+if mine:
+    S._claim_unlock("cl-inc-2", mine)
+
+print("\nWhat the person saw is what goes")
+st, pv3 = preview(SUP, "inc-3")
+put("buses", "bus-1", dict(BUS, chassis="CH999"))
+before = len(stub.messages)
+st, body = send(SUP, "inc-3", digest=pv3["digest"])
+check("the bus changed after the preview: 409 preview_changed", st == 409 and body["code"] == "preview_changed")
+check("...with the new preview to draw", "CH999" in body["preview"]["body"])
+check("...and nothing sent", len(stub.messages) == before and not stored("claims", "cl-inc-3"))
+
+print("\nEvery way the mail server refuses, and nothing written as sent")
+
+
+def refused(iid, code, setup, undo):
+    setup()
+    before = len(stub.messages)
+    try:
+        st, body = send(SUP, iid)
+    finally:
+        undo()
+    ok = body.get("code") == code and len(stub.messages) == before \
+        and not (stored("claims", "cl-" + iid) or {}).get("sentAt")
+    return ok, st, body
+
+
+ok, st, body = refused("inc-4", "smtp_auth", lambda: setattr(stub, "password", "other"),
+                       lambda: setattr(stub, "password", PLACEHOLDER_PASS))
+check("wrong password: smtp_auth, 502", ok and st == 502)
+check("...and the lock was released: the next press sends", send(SUP, "inc-4")[1].get("sent") is True)
+stub.refuse.add("claims@insurer.example")
+before = len(stub.messages)
+st, body = send(SUP, "inc-5")
+stub.refuse.clear()
+check("the insurer's address refused: smtp_address, naming it", st == 502 and body.get("code") == "smtp_address"
+      and body.get("address") == "claims@insurer.example")
+check("...nothing written as sent, though the copies went (contract §2.3)",
+      not (stored("claims", "cl-inc-5") or {}).get("sentAt")
+      and "claims@insurer.example" not in (stub.messages[-1]["rcpts"] if len(stub.messages) > before else ["x"]))
+stub.refuse.update({"claims@insurer.example", "agent@broker.example", "office@garage.example"})
+ok, st, body = refused("inc-5", "smtp_address", lambda: None, stub.refuse.clear)
+check("every address refused: smtp_address, and no mail at all", ok)
+ok, st, body = refused("inc-6", "smtp_too_large", lambda: setattr(stub, "data_reply", "552 5.3.4 Message size exceeds fixed limit"),
+                       lambda: setattr(stub, "data_reply", "250 2.0.0 queued"))
+check("552 on the data: smtp_too_large", ok)
+closed = socket.socket()
+closed.bind(("127.0.0.1", 0))
+dead_port = closed.getsockname()[1]
+closed.close()
+ok, st, body = refused("inc-7", "smtp_unreachable", lambda: os.environ.update(SMTP_PORT=str(dead_port)),
+                       lambda: os.environ.update(SMTP_PORT=str(stub.port)))
+check("nothing listening: smtp_unreachable, 504", ok and st == 504)
+_t = M.SMTP_TIMEOUT_S
+M.SMTP_TIMEOUT_S = 1
+ok, st, body = refused("inc-7", "smtp_unreachable", lambda: setattr(stub, "silent", True), lambda: setattr(stub, "silent", False))
+M.SMTP_TIMEOUT_S = _t
+check("a server that never answers: smtp_unreachable after the timeout", ok)
+stub.refuse.add("agent@broker.example")
+st, body = send(SUP, "inc-7")
+stub.refuse.clear()
+check("only a copy address refused: the mail went, and the refusal is recorded",
+      body.get("sent") and stored("claims", "cl-inc-7")["sentRefused"] == ["agent@broker.example"])
+
+print("\nToo large, refused by name before anything goes (UI §13.1)")
+mail_env(True, CLAIM_MAIL_MAX_MB="0.0006")
+before = len(stub.messages)
+st, body = send(SUP, "inc-8")
+mail_env(True)
+check("413 too_large with the limit", st == 413 and body["code"] == "too_large" and body["limitMb"] == 0.0006)
+check("...naming each item that will not fit", [x["name"] for x in body["items"]] == ["Damage photo 2", "Insurance paper"])
+check("...and nothing sent or written", len(stub.messages) == before and not stored("claims", "cl-inc-8"))
+
+print("\nA photo that is not on this server is never fetched")
+fetched = []
+S.CLAIM_HTTP_GET = lambda u, t: fetched.append(u) or (b"\xff\xd8\xffR2", "image/jpeg")
+st, body = send(SUP, "inc-9", dict(DRAFT, photos=["https://evil.example/steal.jpg"]))
+check("422 photo_not_on_server, naming it", st == 422 and body["items"] == [{"key": "cl:0", "name": "Damage photo 3"}])
+check("...and the address was never asked", fetched == [])
+_r2 = (S._USE_R2, S.R2_PUBLIC_URL)
+S._USE_R2, S.R2_PUBLIC_URL = True, "https://pub.r2.example"
+st, body = send(SUP, "inc-9", dict(DRAFT, photos=["https://pub.r2.example/0123.jpg"]))
+check("our photo store's URL is fetched server-side and attached", body.get("sent") and fetched == ["https://pub.r2.example/0123.jpg"])
+att = [a.get_content() for a in email.message_from_bytes(stub.messages[-1]["raw"], policy=email.policy.default).iter_attachments()]
+check("...as a file, not a link", b"\xff\xd8\xffR2" in att and "pub.r2.example" not in stub.messages[-1]["raw"].decode("latin-1"))
+
+
+def boom(u, t):
+    raise OSError("timed out")
+
+
+S.CLAIM_HTTP_GET = boom
+st, body = send(SUP, "inc-10", dict(DRAFT, photos=["https://pub.r2.example/0456.jpg"]))
+check("the photo store not answering: 502 attachment_unreachable", st == 502 and body["code"] == "attachment_unreachable")
+S._USE_R2, S.R2_PUBLIC_URL = _r2
+S.CLAIM_HTTP_GET = None
+
+print("\nThe incident's own state")
+put("claims", "cl-inc-11", {"id": "cl-inc-11", "incidentId": "inc-11", "toldOtherWayAt": S.now_ms() - 1000,
+                             "toldHow": "phone"})
+check("told another way: 409, nothing sent", send(SUP, "inc-11")[1].get("code") == "told_other_way")
+check("not on the server yet: 404", send(SUP, "inc-nope")[1].get("code") == "incident_not_on_server")
+put("incidents", "inc-s", dict(INC, id="inc-s", type="scratch", at=NOW_ACC))
+check("not an accident: 409", send(SUP, "inc-s")[1].get("code") == "not_an_accident")
+put("incidents", "inc-d", dict(INC, id="inc-d", at=NOW_ACC, _deleted=True))
+check("deleted: 410 incident_gone", send(SUP, "inc-d")[0] == 410)
+put("incidents", "inc-nb", dict(INC, id="inc-nb", busId=None, at=NOW_ACC))
+st, body = send(SUP, "inc-nb")
+check("a stopper refuses with its code and the full list", st == 409 and body["code"] == "no_bus"
+      and body["stoppers"][0]["code"] == "no_bus")
+st, body = send(SUP, "inc-nb", {"busId": "bus-1"})
+check("the bus chosen on the claim clears it", body.get("sent") is True and stored("claims", "cl-inc-nb")["busId"] == "bus-1")
+
+print("\nOver HTTP, and /health")
+srv = S.ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+base = "http://127.0.0.1:%d" % srv.server_address[1]
+
+
+def http(method, path, body=None, token=None):
+    req = urllib.request.Request(base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers=dict({"Content-Type": "application/json"},
+                                              **({"Authorization": "Bearer " + token} if token else {})))
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+with contextlib.redirect_stdout(LOG):
+    store_tok = S.do_login(STORE["id"], "4823")["token"]
+    sup_tok = S.do_login(SUP["id"], "4822")["token"]
+    a = http("POST", "/claim/send", {"incidentId": "inc-1"}, store_tok)
+    b = http("POST", "/v1/claim/preview", {"incidentId": "inc-1"}, sup_tok)
+    c401 = http("POST", "/claim/preview", {"incidentId": "inc-1"})
+    h_on = http("GET", "/health")
+    mail_env(False)
+    h_off = http("GET", "/health")
+check("POST /claim/send as a storekeeper: 403 no_permission", a[0] == 403 and a[1].get("code") == "no_permission")
+check("POST /v1/claim/preview as a supervisor: 200", b[0] == 200 and b[1].get("ok") is True)
+check("no token: 401 with a code", c401[0] == 401 and c401[1].get("code") == "unauthorized")
+check("/health says mailSet true when configured", h_on[1].get("mailSet") is True and h_on[1].get("mailMaxMb") == 20)
+check("...and false when not", h_off[1].get("mailSet") is False)
+check("/health carries no mail host, user or address", not any(x in json.dumps(h_on[1]) for x in
+                                                              ("claims-bot", "garage.example", "127.0.0.1:%d" % stub.port)))
+srv.shutdown()
+
+print("\nThe password is in no answer and no log line")
+check("never in what the routes returned or printed", PLACEHOLDER_PASS not in LOG.getvalue())
+check("never in a stored claim", PLACEHOLDER_PASS not in json.dumps([stored("claims", "cl-inc-%d" % n) for n in range(1, 12)]))
+
+print("\nRESULT: " + ("ALL PASS" if not fails else "%d FAILED -> %s" % (len(fails), fails)))
+sys.exit(1 if fails else 0)
