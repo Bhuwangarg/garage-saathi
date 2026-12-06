@@ -177,6 +177,12 @@ SESSION_TTL = int(os.environ.get("SESSION_TTL_SEC", str(12 * 3600)))   # 12h
 V2_AT_ROOT = True
 
 
+def _next_at_root():
+    """Saathi Next answers "/" only when NEXT_AT_ROOT=1 is in the environment. Read per request, not at import, so
+    the switch is the process's environment and nothing else (test_next_serve.py turns it on and off)."""
+    return os.environ.get("NEXT_AT_ROOT", "") == "1"
+
+
 def _build_id():
     """The deployed commit, short -- what /health reports as `commit`. Written into
     v2's page AND v2's worker as they are served, and sent with every file of v2
@@ -6225,6 +6231,14 @@ class Handler(BaseHTTPRequestHandler):
         # Both branches are spelled out rather than folded into one expression:
         # the way back has to be as visible as the way forward, and
         # check-v2-isolation.sh reads both lines to prove neither was deleted.
+        # Saathi Next (docs/v2/plan/saathi-next-*.md) is a third app, built at /next/ beside the other two. For the
+        # day it replaces v2 at "/" it has its own switch, NEXT_AT_ROOT=1 in the environment, off unless set. It sits
+        # ABOVE the two V2_AT_ROOT lines and leaves them as they are: they are read by check-v2-isolation.sh, and
+        # with the switch off this branch is never taken, so "/" is exactly what it was.
+        if u.path == "/" and _next_at_root() and self._serve_static("/next/index.html"):
+            return
+        if u.path in ("/next", "/next/") and self._serve_static("/next/index.html"):
+            return
         if u.path == "/":
             if not V2_AT_ROOT and self._serve_static("/index.html"):
                 return
@@ -6617,6 +6631,10 @@ class Handler(BaseHTTPRequestHandler):
         # any other file, so nothing else gains scope it was not reviewed for.
         extra = ({"Service-Worker-Allowed": "/"}
                  if V2_AT_ROOT and rel == "v2/sw.js" else None)
+        # Saathi Next's worker may control "/" only on the day it is the app at "/" (NEXT_AT_ROOT=1). Off, it has no
+        # such header and the browser caps it at /next/, as it caps v2's before the cutover.
+        if _next_at_root() and rel == "next/sw.js":
+            extra = {"Service-Worker-Allowed": "/"}
         if build:
             extra = dict(extra or {}, **{"X-GS-Build": build})
         # Written out, and left alone. predeploy-gate.sh greps for this exact

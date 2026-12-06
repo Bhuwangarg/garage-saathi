@@ -1,0 +1,413 @@
+/* Saathi Next -- session. The non-UI half of v2/boot.js, for the app at /next/.
+ *
+ * Saathi Next runs on v2's data layer unchanged (v2/db.js, sync.js, pullapply.js, cache.js ...), so it has to do
+ * what v2/boot.js does around them: own the state object `S` those modules read, settle the device once, restore or
+ * receive a session, scope the replica to the person, wire sync, and read the stores. It does none of boot.js's
+ * drawing: the frame (next/app.js) and the sign-in (next/signin.js) are somebody else's. This file calls them
+ * through two hooks and never writes markup:
+ *
+ *   Session.hooks.draw({ route })   draw the frame now (the first paint; a redraw after data arrived)
+ *   Session.hooks.askPin(user, note) show the PIN pad for this person, with the reason (an ended session)
+ *
+ * Each function below names the v2/boot.js function it reproduces, and says what it leaves out and why. Left out on
+ * purpose, each one a v2 feature with its own audit history that Saathi Next has not asked for: the density
+ * switch (the frame decides desk by width), the route history (v2/history.js: sheets own the Back button here), and
+ * "moving to a new build" (v2/boot.js watchBuild: next/sw.js is network-first, so a deploy arrives on the next
+ * open rather than being negotiated between open tabs).
+ *
+ * `S` is a plain global on purpose. v2/cache.js reads it at call time ("cache.js needs boot.js (S)") and throws
+ * when it is missing, so this file loads before anything calls Cache, and `Cache.scopeTo` runs before any read
+ * (REV-AUTH F1, see enter()).
+ *
+ * Test: test_next_frame.js. */
+var S = { user: null, route: null, stack: [], cache: {} };   // v2/boot.js: the same four fields, same owner-less shape
+
+var Session = (function (root) {
+  'use strict';
+
+  var PRUNE_DELAY_MS = 8000;      // v2/boot.js PRUNE_DELAY_MS: housekeeping after the first paint, never before
+  var REDRAW_MS = 120;            // v2/boot.js REDRAW_MS: redraws coalesce to one per tick of the poller
+
+  var hooks = { draw: function () {}, askPin: function () {} };
+  var started = false;
+
+  /* Every dependency is looked up when it is needed, never captured at load (v2/boot.js pick()): a script order
+     mistake is then one failing call, not a blank page. */
+  function pick(name) { return (root && root[name]) || null; }
+  function db() { return (typeof DB !== 'undefined' && DB) || pick('DB'); }
+  function sync() { return (typeof Sync !== 'undefined' && Sync) || pick('Sync'); }
+  function cache() { return (typeof Cache !== 'undefined' && Cache) || pick('Cache'); }
+  function pullApply() { return (typeof PullApply !== 'undefined' && PullApply) || pick('PullApply'); }
+  function signin() { return pick('SignIn'); }
+
+  /* ===== The replica, in one place (v2/boot.js replica) ===================================================== */
+
+  /* `{ behind, complete, filling }`. The logic is boot.js's, line for line: a store this device could not read
+     (Cache.unread) makes the replica incomplete, `filling` is narrower than `!complete` so a screen does not draw
+     "loading" for ever over a store that cannot be read. */
+  function replica() {
+    var pa = pullApply(), s = sync();
+    var i = (s && s.info) ? s.info() : {};
+    if (!pa || !pa.replicaState) return { behind: 0, complete: false, filling: true };
+    var r = pa.replicaState(i.lastRev, i.tableMax, i.notStored);
+    r.filling = !pa.replicaState(i.lastRev, i.tableMax, 0).complete;
+    var c = cache(), held = [];
+    try { held = (c && c.unread) ? c.unread() : []; } catch (e) { held = []; }
+    if (!held.length) return r;
+    return { behind: r.behind, complete: false, filling: r.filling };
+  }
+
+  /* ===== Redraw, coalesced (v2/boot.js redraw, editing, redrawOnBlur) ======================================== */
+
+  /* A field on the screen has the cursor: a redraw would throw away what is being typed. (boot.js editing(); the
+     screen's scroll box here is #screen, as it is #screen there.) */
+  function editing() {
+    var d = root && root.document, a = d && d.activeElement;
+    if (!a || !a.tagName || typeof a.closest !== 'function') return false;
+    if (!/^(INPUT|TEXTAREA|SELECT)$/.test(String(a.tagName))) return false;
+    return !!a.closest('#screen');
+  }
+
+  var waitingForBlur = false;
+  function redrawOnBlur() {
+    var d = root && root.document;
+    if (waitingForBlur || !d || typeof d.addEventListener !== 'function') return;
+    waitingForBlur = true;
+    d.addEventListener('focusout', function gone() {
+      setTimeout(function () {       // focusout fires BEFORE focus lands on the next field: look after it has
+        if (editing()) return;
+        d.removeEventListener('focusout', gone, true);
+        waitingForBlur = false;
+        redraw();
+      }, 0);
+    }, true);
+  }
+
+  var redrawTimer = null, routeChanged = false;
+  /* opts.route: the person moved (sign-in, sign-out, a tab). Anything else is a BACKGROUND redraw, and a background
+     redraw never lands under a field that has the cursor. */
+  function redraw(opts) {
+    if (opts && opts.route) routeChanged = true;
+    if (redrawTimer) return;
+    redrawTimer = setTimeout(function () {
+      redrawTimer = null;
+      var moved = routeChanged;
+      routeChanged = false;
+      if (!moved && S.user && editing()) { redrawOnBlur(); return; }
+      /* A screen that throws must not stop the next redraw: the timer is already cleared. The console line is the
+         half that matters (v2/boot.js, the same sentence). */
+      try { hooks.draw({ route: moved }); } catch (e) {
+        if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e);
+      }
+    }, REDRAW_MS);
+  }
+
+  /* ===== Reading the stores (v2/boot.js refresh) ============================================================= */
+
+  /* Re-read what the screens already hold, then draw -- but only if some array changed, so a pull that changed
+     nothing this device cares about costs nothing (audit A4). */
+  function refresh() {
+    var c = cache();
+    var before = {}, k;
+    for (k in S.cache) before[k] = S.cache[k];
+    return Promise.resolve(c ? c.load() : null).then(function () {
+      var now = S.cache || {};
+      var names = Object.keys(now);
+      var moved = names.length !== Object.keys(before).length;
+      for (var j = 0; !moved && j < names.length; j++) moved = now[names[j]] !== before[names[j]];
+      if (moved) redraw();
+    });
+  }
+
+  /* ===== The session (v2/boot.js restoreSession, actorHere) ================================================== */
+
+  function actorHere(s) {
+    if (s && typeof s.setActorHere === 'function') s.setActorHere('');
+    else if (s && typeof s.setActor === 'function') s.setActor('');
+  }
+
+  /* The signed-in person, or null. The token carries the user id and its expiry, so the role is one get by id --
+     never a store scan, because the frame must not wait for data. Resolves { user } when there is a good session,
+     or { user: null, expired: <user> } when the session ran out (the PIN pad for the same person, with the reason;
+     the data on the device is left where it is), or { user: null }. Measured against the SERVER's clock
+     (Sync.now): a phone whose clock runs a day fast must not be sent to the PIN pad on every reload. */
+  function restore() {
+    var s = sync(), d = db();
+    var id = (s && s.tokenUser) ? s.tokenUser() : '';
+    if (!id || !d || !d.get) { S.user = null; actorHere(s); return Promise.resolve({ user: null }); }
+    return Promise.resolve(d.get('users', id)).then(function (u) { return u || null; }, function () { return null; }).then(function (u) {
+      if (!u) {
+        /* A session for nobody this device can show: ended, and the PIN starts a new one (boot.js, the same case:
+           the old app kept its sign-in under another name once and this app synced behind a blank sign-in). */
+        if (s && typeof s.logout === 'function') s.logout();
+        if (s && typeof s.setActor === 'function') s.setActor('');
+        S.user = null;
+        return { user: null };
+      }
+      var exp = (s && s.tokenExpiry) ? s.tokenExpiry() : 0;
+      var now = (s && s.now) ? s.now() : Date.now();
+      if (exp && exp <= now) {
+        if (s && typeof s.logout === 'function') s.logout();
+        actorHere(s);
+        S.user = null;
+        return { user: null, expired: u };
+      }
+      S.user = u;
+      return { user: u };
+    });
+  }
+
+  /* ===== Sync (v2/boot.js wireSync, statusChanged, reconnect) ================================================ */
+
+  /* Five callbacks and the absence of a sixth (the one for discarded local edits: Sync.js B3 keeps the key in the
+     outbox, so it can no longer fire, and a callback that cannot fire reads as handled conflicts). What replaces it
+     is onRefused, which reaches the person through Sync.info() and the Profile sheet's "not accepted" row, so its
+     whole job here is to redraw. */
+  function wireSync() {
+    var s = sync();
+    if (!s || typeof s.start !== 'function') return false;
+    s.start({
+      onStatus: function () { statusChanged(); },
+      onApplied: function () { refresh().catch(function () {}); },
+      onRefused: function () { redraw(); },
+      onStoreFail: function () { redraw(); },
+      /* 'sent': the card in this device's database holds the photo's link now, and a screen draws from S.cache,
+         which still holds the bytes, so a redraw alone would say "Sending" again: read first. 'refused' the same,
+         then drawn whatever the read finds. */
+      onPhotos: function (what) {
+        if (what === 'sent') { refresh().catch(function () {}); return; }
+        if (what === 'refused') { refresh().catch(function () {}).then(function () { redraw(); }); return; }
+        redraw();
+      },
+      onNoSession: function () { reconnect(); }
+    });
+    return true;
+  }
+
+  /* SIGNED IN WITH NO SESSION: on a PIN this device keeps, while the server could not be reached (the offline
+     fallback of v2/login.js). Asked once at a time, quietly, so the moment the server answers they have a session
+     and what they saved goes out. The question is the sign-in module's (v2/boot.js asks Login.quietSignIn); this
+     asks SignIn.quietSignIn when N3 provides one, and when it does not there is nothing to ask: the person keeps
+     working on the device, "Only on this phone" stays true, and the next sign-in with signal sends it. */
+  var reconnecting = false, reconnectStopped = false;
+  function reconnect() {
+    if (reconnecting || reconnectStopped || !S.user) return;
+    var L = signin();
+    if (!L || typeof L.quietSignIn !== 'function') return;
+    reconnecting = true;
+    Promise.resolve(L.quietSignIn(S.user)).then(function (r) {
+      reconnecting = false;
+      if (r === 'refused') expireWhenFree();
+      else if (r === 'unknown') reconnectStopped = true;
+    }, function () { reconnecting = false; });
+  }
+
+  /* The sync status changed -- twice every four seconds on a device that is merely online. Not a redraw each time
+     (audit A4: a cursor gone from a search box after one letter). Answered only for what the person can see
+     change: this tab's person is no longer the device's, the server refused the session, or one of the facts a
+     screen draws changed (the network went or came back, the first copy finished arriving). */
+  var lastSig = null;
+  function statusChanged() {
+    var s = sync(), i = {};
+    try { i = (s && s.info) ? s.info() : {}; } catch (e) { i = {}; }
+    if (S.user && i.left) { leaveDevice(); return; }
+    if (S.user && i.refused) { expireWhenFree(); return; }
+    var r = replica();
+    var sig = [i.status === 'offline' || !i.authed ? 'off' : 'on', r.complete ? 1 : 0, r.filling ? 1 : 0].join('|');
+    if (sig !== lastSig) { lastSig = sig; redraw(); }
+  }
+
+  /* ===== A session the server refused (v2/boot.js expireWhenFree, expire) ==================================== */
+
+  /* The server answered a poll with 401 (the twelve hours ran out, or the PIN was changed elsewhere). The person
+     is sent to the PIN pad for their own name, with a line saying why; their unsent work stays queued under their
+     name. Not while they are typing or have a sheet open (taking the screen from under them would lose what they
+     are entering): the moment they let go. */
+  var expiring = null;
+  function expireWhenFree() {
+    if (expiring) return;
+    var go = function () {
+      expiring = null;
+      if (!S.user) return;
+      var sy = sync();
+      try { if (sy && sy.info && sy.info().authed) return; } catch (e) { /* ask the pad */ }
+      var d = root && root.document;
+      var sheetOpen = !!(d && d.querySelector && d.querySelector('.k-sheet, .k-dialog'));
+      if (editing() || sheetOpen) { expiring = setTimeout(go, 1000); return; }
+      expire();
+    };
+    go();
+  }
+
+  function expire() {
+    if (!S.user) return false;
+    var who = S.user;
+    actorHere(sync());              // nobody signs local edits until the PIN
+    S.user = null;
+    S.cache = {};
+    S.route = null;
+    hooks.askPin(who, 'ended');
+    return true;
+  }
+
+  /* ===== A tab follows the device (v2/boot.js followDevice, leaveDevice, watchDevice) ======================== */
+
+  /* One person is signed in on a device at a time. When it is no longer this tab's person (they signed out, or
+     somebody else signed in, in another tab) this tab leaves at once and signs NOBODY out: no logout, no signer
+     written, no kept PIN dropped -- the other tab did what was chosen there. A reload reads the device as it is. */
+  var leaving = false;
+  function followDevice() {
+    if (leaving || !S.user) return;
+    var s = sync(), gone = false;
+    try { gone = !!(s && typeof s.leftDevice === 'function' && s.leftDevice()); } catch (e) { gone = false; }
+    if (gone) leaveDevice();
+  }
+  function leaveDevice() {
+    if (leaving) return;
+    leaving = true;
+    var s = sync();
+    try { if (s && typeof s.leave === 'function') s.leave(); } catch (e) { /* the reload ends it anyway */ }
+    S.user = null; S.cache = {}; S.route = null;
+    try { root.location.reload(); return; } catch (e) { /* drawn here instead */ }
+    leaving = false;
+    redraw({ route: true });
+  }
+  function watchDevice() {
+    if (!root || typeof root.addEventListener !== 'function') return;
+    var s = sync();
+    var names = (s && s.personNames) || ['v2Token', 'v2SyncActor'];
+    root.addEventListener('storage', function (e) {
+      if (!e || e.key === null || names.indexOf(e.key) >= 0) followDevice();   // null: storage cleared in another tab
+    });
+    var d = root.document;
+    if (d && typeof d.addEventListener === 'function') {
+      d.addEventListener('visibilitychange', function () { if (!d.hidden) followDevice(); });
+    }
+  }
+
+  /* ===== start (v2/boot.js start) ============================================================================ */
+
+  /* One boot per document. Before anyone signs in, the two once-per-device settlements run (what of the sync state
+     this build found under shared names is this app's own work; each person's waiting work to their own copy), for
+     the reason v2/boot.js gives: Cache.scopeTo counts what the device still owes the server, and nothing may be
+     sent before the copies are sorted. Then enter() with no argument reads the session from the token. */
+  function start(h) {
+    if (started) return Promise.resolve(S.user);
+    started = true;
+    if (h) setHooks(h);
+    watchDevice();
+    var sy = sync();
+    var settled = Promise.resolve();
+    if (sy && typeof sy.settleOwn === 'function') {
+      settled = settled.then(function () { return sy.settleOwn(); }).catch(function () { /* tried again at the next start */ });
+    }
+    if (sy && typeof sy.settleCopies === 'function') {
+      settled = settled.then(function () {
+        var ca = cache();
+        return sy.settleCopies(ca && ca.KEEP_THROUGH_REBUILD);
+      }).catch(function () { /* left where it was: the next start */ });
+    }
+    return settled.then(function () { return enter(); }).then(function (u) {
+      var c = cache();
+      setTimeout(function () { if (c) c.prune().catch(function () {}); }, PRUNE_DELAY_MS);
+      return u;
+    });
+  }
+
+  /* ===== Entering the app (v2/boot.js enter) ================================================================= */
+
+  /* Called twice in a life: by start() with no argument (read the session from the token) and by the sign-in with
+     the person it has just let in. `user` is passed in rather than read back because the device-PIN path has no
+     token and a device that never synced has no `users` row for restore() to find.
+
+     WHOSE REPLICA IS THIS? Asked here, answered before a single store is read (REV-AUTH F1: a shared yard phone
+     once handed the next person the last person's rows). scopeTo seals the device synchronously and then spends
+     time emptying stores, so it is STARTED here and AWAITED below: awaiting it in front of the first paint would
+     be a white page on a Core 2 Duo. */
+  function enter(user) {
+    var first;
+    if (user && user.id) { S.user = user; first = Promise.resolve({ user: user }); }
+    else first = restore();
+    return first.then(function (r) {
+      reconnectStopped = false;
+      if (!S.user) {
+        if (r && r.expired) hooks.askPin(r.expired, 'ended');
+        else hooks.askPin(null, null);
+        return null;
+      }
+      var ch = cache();
+      var scoping = (ch && ch.scopeTo && S.user.id) ? ch.scopeTo(S.user.id) : null;
+      hooks.draw({ route: true, entered: !!(user && user.id) });     // first paint: the frame, from the session alone
+      wireSync();
+      return Promise.resolve(scoping).then(function (out) {
+        if (out && out.action === 'unscoped' && typeof console !== 'undefined' && console.error) {
+          /* The fail-closed state, and it has to be loud: the device is sealed and every screen will be empty and
+             marked stale until a reload. Deciding there was nothing to purge is the next person reading the last
+             person's records. */
+          console.error('[next] this device cannot be scoped to a person, so it reads nothing: ' + (out.why || 'reason unknown'));
+        }
+      }, function (e) {
+        if (typeof console !== 'undefined' && console.error) console.error('[next] scope failed: ' + String(e && e.message));
+      }).then(function () {
+        var pa = pullApply(), c = cache();
+        /* Only when somebody is signed in: a signed-out device used to read every first store into memory for a
+           sign-in that reads users and meta itself. FIRST_STORES is v2/pullapply.js's list, not restated here. */
+        if (c && pa && pa.FIRST_STORES && S.user) return c.load(pa.FIRST_STORES).catch(function () {});
+      }).then(function () { redraw(); return S.user; });
+    });
+  }
+
+  /* ===== Signing out (v2/boot.js signOut) ==================================================================== */
+
+  /* No document reload (a reload re-runs the whole boot on a Core 2 Duo to reach a screen that draws in one pass).
+     `S.cache` goes with the session: the copies in it were read under the PREVIOUS person's entitlement, and
+     leaving them in memory is the next person's screen drawn from rows their role may not see. The stores on disk
+     stay (a sign-out is not a device wipe); the next Cache.load reads them under whoever signs in then, because
+     enter() scopes the replica first.
+
+     Their kept PIN comes off the device, as v1 and v2 do at a CHOSEN sign-out ("the kept passcode is removed",
+     UX Sign-in D). Only here: expire() keeps it. The pad is the sign-in module's, so it is asked to forget
+     (SignIn.forgetPin, when it has one); without one, the entry is removed from the same `creds` map v2/login.js
+     keeps (an id -> PIN object in localStorage), which is where a sign-in that shares v2's key put it. */
+  function forgetPin(id) {
+    var L = signin();
+    if (L && typeof L.forgetPin === 'function') { L.forgetPin(id); return; }
+    try {
+      var m = JSON.parse(root.localStorage.getItem('creds') || '{}');
+      if (m && Object.prototype.hasOwnProperty.call(m, id)) { delete m[id]; root.localStorage.setItem('creds', JSON.stringify(m)); }
+    } catch (e) { /* storage: removed at the next chosen sign-out */ }
+  }
+
+  function signOut() {
+    var s = sync();
+    var was = S.user && S.user.id ? String(S.user.id) : '';
+    var who = S.user;
+    var role = S.user && S.user.role ? String(S.user.role) : '';
+    if (s && typeof s.logout === 'function') s.logout();
+    if (s && typeof s.setActor === 'function') s.setActor('');      // the next person's work must not go out under this name
+    S.user = null; S.cache = {}; S.route = null;
+    if (was) { try { forgetPin(was); } catch (e) { /* the old app's rule: tried at the next sign-out */ } }
+    var c = cache();
+    /* The copy stays, unless the role is on Cache.REMOVE_ON_SIGN_OUT and nothing of theirs exists only here. Not
+       awaited: the pad is drawn at once. */
+    if (was && c && typeof c.signedOut === 'function') Promise.resolve(c.signedOut(was, role)).catch(function () {});
+    hooks.askPin(who, null);
+    return true;
+  }
+
+  function setHooks(h) { for (var k in h) hooks[k] = h[k]; }
+
+  var api = {
+    S: S, hooks: hooks, setHooks: setHooks,
+    start: start, enter: enter, signOut: signOut, expire: expire, redraw: redraw, refresh: refresh, replica: replica,
+    restore: restore, editing: editing
+  };
+
+  /* v2's data modules reach `Boot` (v2/crewrv.js asks Boot.redraw when the server's review trace arrives), so the
+     name has to answer. It is the same two functions, nothing else. */
+  if (root && !root.Boot) root.Boot = { S: S, redraw: function () { redraw(); }, replica: replica, enter: enter, signOut: signOut };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  return api;
+})(typeof window !== 'undefined' ? window : this);
+if (typeof module !== 'undefined' && module.exports) module.exports.S = S;
