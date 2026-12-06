@@ -354,3 +354,12 @@
   font-size: var(--t3);
   font-weight: 700;
 }
+
+/* THE PANEL'S OWN GUTTER IS THE PAGE'S: the driver group sat on the page's 16px edge while the photo, the reason and
+ * the Start button had a second --pad on top of it, so the three read as two columns. They share the one edge now. */
+[data-v2] .gate-photo,
+[data-v2] .gate-shot { padding-inline: 0; }
+[data-v2] .gate-why { padding-inline: var(--s1); }
+[data-v2] .gate-go { width: 100%; margin-inline: 0; }
+[data-v2] .gate-end { padding-inline: 0; }
+[data-v2] .gate-item { margin-inline: 0; }

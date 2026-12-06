@@ -245,8 +245,8 @@ html[data-density="desk"] .v2row-idle .act .figure { font-size: inherit; }
 
 /* 12. THE JOB IN HAND: a mechanic's first job is drawn large and the others are what comes after it. */
 :is(html, dialog)[data-v2] .v2row-hand { padding-block: var(--s4); }
-:is(html, dialog)[data-v2] .v2row-hand .t { font-size: var(--t3); font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; white-space: normal; }
-:is(html, dialog)[data-v2] .v2row-hand .sub { font-size: var(--t4); }
+:is(html, dialog)[data-v2] .v2row-hand .t { font-size: var(--t4); font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; white-space: normal; }
+:is(html, dialog)[data-v2] .v2row-hand .sub { font-size: var(--t5); }
 html[data-density="desk"] .v2row-hand { padding-block: var(--s2); }
 html[data-density="desk"] .v2row-hand .t { font-size: var(--t3); }
 

@@ -495,6 +495,8 @@
       loading: loading, filter: which, role: role, me: me, list: named, who: who,
       whoName: who ? nameOf(users, who) : '', whoAway: whoAway,
       density: (m && m.density) || 'yard',
+      // The card the desk's detail pane is showing (the split view, shell.js), so its row can be tinted.
+      sel: m && m.sel != null ? String(m.sel) : null,
       offline: !!(m && m.offline), stale: !!(m && m.stale),
       at: lastSyncAt(),
       rows: out, total: total, open: open, capped: total > shown.length, more: Math.min(YARD_CAP, total - shown.length),
@@ -626,7 +628,8 @@
       /* At yard the title is the plate alone and the fault leads the second line, above who has it: beside the wait a
        * title may take two lines at most, and a plate with a long fault under it took three. At desk (one line, no second
        * line) the plate and the fault are the one title, as before. */
-      out += '<button class="v2row" type="button" data-card="' + esc(r.id) + '" data-tone="' + tint + '">'
+      out += '<button class="v2row" type="button" data-card="' + esc(r.id) + '" data-tone="' + tint + '"'
+        + (v.sel !== null && v.sel === String(r.id) ? ' aria-current="true"' : '') + '>'
         + '<span class="lead jb-' + r.tone + '">' + draw(r.away ? 'map' : 'job', desk ? 16 : 20) + '</span>'
         + '<div class="txt"><div class="t"><span class="jb-reg">' + esc(r.reg) + '</span>'
         + (desk ? '<span class="jb-dash"> — </span><span class="jb-fault">' + esc(r.fault) + '</span>' : '') + '</div>'
@@ -904,6 +907,8 @@
   // Only while this is still the screen on the page.
   function reread() {
     var cur = root.Router && root.Router.current ? root.Router.current() : null;
+    // Beside a card at wide desk (the split view) the list is the column of a card's page: it alone is drawn again.
+    if (cur && cur.id !== ID && root.Shell && typeof root.Shell.redrawList === 'function' && root.Shell.redrawList(ID)) return;
     if (!cur || cur.id !== ID) return;
     if (root.Shell && typeof root.Shell.mount === 'function') root.Shell.mount(ID, cur.params || null);
   }
@@ -963,7 +968,9 @@
       if (root.Shell && typeof root.Shell.mount === 'function') root.Shell.mount(ID, null);
       return;
     }
-    var open = t.closest('[data-card]');
+    /* A ROW, not any element that carries a card's id: beside the list at wide desk the job card's own buttons (Issue a
+     * part) and its sheets carry data-card too, and they are not a press on a row. */
+    var open = t.closest('.v2row[data-card]');
     if (open) {
       if (ev.preventDefault) ev.preventDefault();
       if (root.Router && root.Router.go) root.Router.go('jobcard', { id: open.getAttribute('data-card') });

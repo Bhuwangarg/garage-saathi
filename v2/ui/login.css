@@ -209,8 +209,14 @@
 
 /* The PIN: the same mark smaller, and keys as soft tiles. */
 :is(html, dialog)[data-v2] .lg-dot { width: 14px; height: 14px; }
-:is(html, dialog)[data-v2] .lg-pad .btn { border-radius: var(--r-btn); }
+:is(html, dialog)[data-v2] .lg-pad .btn { border-radius: var(--r-btn); font-size: var(--t2); font-weight: 500; }
+/* The digits are the ink on a white key, as a phone's own keypad; the accent is for the one key that sends. */
+:is(html, dialog)[data-v2] .lg-pad .btn:not(.btn-primary):not(.btn-quiet) { background: var(--surface-raised); color: var(--ink); }
+:is(html, dialog)[data-v2] .lg-pad .btn-primary { font-size: var(--t3); }
 
 @media (min-width: 64em) {
   :is(html, dialog)[data-v2].lg { border: 0; border-radius: var(--r-group); }
 }
+
+/* "Nobody has signed in on this phone yet": a quiet line in the group's own inset, not a centred sentence. */
+:is(html, dialog)[data-v2] .lg-label + .lg-tag { margin: 0 var(--s4); font-size: var(--t6); text-align: start; }

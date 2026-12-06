@@ -457,3 +457,7 @@ html[data-density="desk"] .st-sect-t { font-size: var(--t3); }
 /* The two standing notes are footnotes, not paragraphs: the catalogue is what the storekeeper came for. */
 :is(html, dialog)[data-v2] .st-note { font-size: var(--t6); }
 :is(html, dialog)[data-v2] .st-note .btn-quiet { min-height: 0; padding-inline: var(--s1); }
+
+/* In a sheet the wide button is the sheet's width: the inset above is the page's gutter, and a sheet has its own. */
+:is(html, dialog)[data-v2] .st-sheet .st-wide { width: 100%; margin-inline: 0; }
+:is(html, dialog)[data-v2] .st-low-row .act { align-self: center; }

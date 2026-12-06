@@ -779,3 +779,46 @@ html:not([data-density="desk"]) dialog[data-v2] .v2row:has(> .lead > svg) > .txt
     padding-inline-end: var(--s6);
   }
 }
+
+/* The desk sidebar, as the canvas's Desk artboard: the app's name over the list, each screen's mark in a small tile of
+ * its own colour, the current one a tint pill. The name is the product's, the same in both languages. */
+@media (min-width: 1024px) {
+  html[data-v2][data-density="desk"] .nav::before {
+    content: "Garage Saathi";
+    display: block;
+    padding: 0 var(--s2) var(--s3);
+    color: var(--ink);
+    font-size: var(--t4);
+    font-weight: 700;
+    letter-spacing: -0.2px;
+  }
+
+  html[data-v2][data-density="desk"] .nav-ic {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    border-radius: 6px;
+    background: var(--tint-grey);
+    color: var(--accent-ink);
+  }
+
+  html[data-v2][data-density="desk"] .nav-ic svg { width: 15px; height: 15px; }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="attention"] .nav-ic { background: var(--tint-red); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="jobs"] .nav-ic { background: var(--tint-blue); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="store"] .nav-ic { background: var(--tint-green); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="fuel"] .nav-ic,
+  html[data-v2][data-density="desk"] .nav-i[data-nav="money"] .nav-ic { background: var(--tint-orange); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="buses"] .nav-ic { background: var(--tint-indigo); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="duty"] .nav-ic,
+  html[data-v2][data-density="desk"] .nav-i[data-nav="gate"] .nav-ic { background: var(--tint-teal); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="people"] .nav-ic { background: var(--tint-red); }
+
+  html[data-v2][data-density="desk"] .nav-i[aria-current="page"] {
+    background: var(--accent-wash);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  html[data-v2][data-density="desk"] .nav-i[aria-current="page"] .nav-ic { color: var(--accent-ink); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="me"] { margin-top: auto; }
+}

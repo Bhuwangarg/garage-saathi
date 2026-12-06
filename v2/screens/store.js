@@ -94,6 +94,8 @@
     stTabCatalogue: { en: 'Catalogue', hi: '' },
     stTabPieces: { en: 'Pieces', hi: '' },
     stTabRequests: { en: 'Requests', hi: '' },
+    stTabCounter: { en: 'Counter', hi: 'काउंटर' },
+    stLowAll: { en: 'Everything running low', hi: 'कम होते सारे पुर्जे' },
     stTabBills: { en: 'Bills', hi: '' },
     stTabCounts: { en: 'Counts', hi: '' },
 
@@ -520,8 +522,11 @@
    * a back press walk through filters instead of leaving the screen.
    * ---------------------------------------------------------------------- */
 
-  var TABS = ['catalogue', 'pieces', 'requests', 'bills', 'counts'];
-  var tab = 'catalogue';
+  /* The COUNTER is the front view of a storekeeper (the Store artboard): the two verbs, the requests waiting, the
+   * shelf. 'requests' and 'counts' are no longer tabs of their own, they are what the counter shows; the ids stay
+   * valid in setTab and fold into it, so Today's "Parts asked for" and every older caller land on the counter. */
+  var TABS = ['counter', 'catalogue', 'pieces', 'bills'];
+  var tab = '';                  // '' = the first tab the role may use: the counter, or the catalogue for a mechanic
   var query = '';
   /* PAST THE CAP, THE REST ARE A PRESS AWAY (round 9, item 5), as Jobs' Completed: each list grows by LIST_CAP on
    * "Show {n} more"; a new search or another tab starts them again at the first 200. */
@@ -537,12 +542,11 @@
 
   function tabsFor(role) {
     var out = ['catalogue', 'pieces'], i;
+    if (can(role, 'issuePart')) out.push('counter');
     // A tab the reader may not use is ABSENT, not disabled. A mechanic holds
     // viewStore and nothing else here, so Requests, Bills and Counts are not
     // tabs they can see — "I need a part" is on their job card.
-    if (can(role, 'issuePart')) out.push('requests');
     if (can(role, 'bills')) out.push('bills');
-    if (can(role, 'issuePart')) out.push('counts');
     var order = [];
     for (i = 0; i < TABS.length; i++) if (out.indexOf(TABS[i]) >= 0) order.push(TABS[i]);
     return order;
@@ -550,6 +554,7 @@
 
   function setTab(role, id) {
     var allowed = tabsFor(role);
+    if (id === 'requests' || id === 'counts') id = 'counter';
     if (allowed.indexOf(String(id)) >= 0 && tab !== String(id)) {
       tab = String(id);
       first = 0;
@@ -743,7 +748,7 @@
     var p = m && m.params;
     if (!p || (p.tab == null && p.filter == null) || arrivalOf(p) === arrived) return;
     arrived = arrivalOf(p);
-    fromCount = { tab: p.tab != null ? String(p.tab) : null, filter: p.filter != null ? String(p.filter) : null };
+    fromCount = { tab: p.tab != null ? (String(p.tab) === 'requests' ? 'counter' : String(p.tab)) : null, filter: p.filter != null ? String(p.filter) : null };
     query = '';
     first = 0;
     if (p.tab != null) setTab(role, String(p.tab));
@@ -812,7 +817,7 @@
     if (fromCount && fromCount.tab === base.tab && !String(query || '').trim()) {
       if (fromCount.tab === 'catalogue' && fromCount.filter === 'low' && catFilter === 'low') {
         base.countList = { key: 'low', word: 'stListLow', n: base.counts.low };
-      } else if (fromCount.tab === 'requests') {
+      } else if (fromCount.tab === 'counter') {
         base.countList = { key: 'requests', word: 'stListAsked', n: base.counts.requests };
       }
     }
@@ -889,6 +894,13 @@
         rows: sessionRows(session, parts, moved), typedCount: typedCount(session)
       } : null
     };
+    /* The shelf's short list on the counter: what is at or under its reorder level, the emptiest first, five of them.
+     * The whole list is the catalogue's Low filter, a press away. */
+    var lowParts = low(parts).slice().sort(function (a, b) {
+      return (Number(a.qty) / (Number(a.reorderLevel) || 1)) - (Number(b.qty) / (Number(b.reorderLevel) || 1));
+    }).slice(0, 5), lowRows = [];
+    for (i = 0; i < lowParts.length; i++) lowRows.push(catRow(lowParts[i], moved));
+    base.lowRows = lowRows;
     base.vendors = vendors;
     return base;
   }
@@ -967,9 +979,10 @@
      * way" hint and Filter stood between. Filter is now beside the box, on the catalogue's tab, and the notice and the
      * hint are not drawn while a search is typed (catalogue(), below). */
     var filt = v.tab === 'catalogue' ? filterBtn(v) : '';
+    // The counter is a front page, not a list: nothing there to search. The catalogue tab is the search.
     return '<div class="st-head">' + facts
       + (acts ? '<div class="st-acts' + (v.may.issue && v.may.receive ? ' st-acts-2' : '') + '">' + acts + '</div>' : '')
-      + (filt ? '<div class="st-findrow">' + search + filt + '</div>' : search) + '</div>';
+      + (v.tab === 'counter' ? '' : filt ? '<div class="st-findrow">' + search + filt + '</div>' : search) + '</div>';
   }
 
   // On the whole catalogue, not on what a search found: the head is not drawn again while a search is typed.
@@ -982,14 +995,12 @@
   }
 
   function tabStrip(v) {
-    var label = { catalogue: 'stTabCatalogue', pieces: 'stTabPieces', requests: 'stTabRequests',
-                  bills: 'stTabBills', counts: 'stTabCounts' };
+    var label = { counter: 'stTabCounter', catalogue: 'stTabCatalogue', pieces: 'stTabPieces', bills: 'stTabBills' };
     var out = '', i, id;
     for (i = 0; i < v.tabs.length; i++) {
       id = v.tabs[i];
       out += '<button type="button" role="tab" aria-selected="' + (id === v.tab ? 'true' : 'false') + '"'
         + ' data-tab="' + id + '">' + esc(say(label[id]))
-        + (id === 'requests' && v.counts.requests ? ' (' + esc(String(v.counts.requests)) + ')' : '')
         + '</button>';
     }
     return '<div class="tabs st-tabs" role="tablist">' + out + '</div>';
@@ -1314,6 +1325,33 @@
     return out;
   }
 
+  /* THE COUNTER (the Store artboard): waiting requests as one group, then the shelf: ring, what is low, Start a count.
+   * While a count is open it is the whole view, as it was on its own tab: the typed numbers are not to be lost under
+   * a queue the person scrolled past. */
+  function counter(v) {
+    if (v.count.session) return counts(v);
+    var out = requests(v);
+    out += '<div class="st-sect"><span class="st-sect-t">' + esc(say('stShelfHead')) + '</span></div>';
+    var t = v.count.trust;
+    out += trustHtml(t);
+    if (!t.ever) out += root.emptyState(say('stEmptyCounts'), { icon: 'count', hint: say('stEmptyCountsHint') });
+    var i, r, lows = '';
+    for (i = 0; i < (v.lowRows || []).length; i++) {
+      r = v.lowRows[i];
+      lows += '<div class="v2row warn st-low-row"><span class="lead">' + draw('warn', 20) + '</span>'
+        + '<div class="txt"><div class="t">' + esc(r.name) + '</div>'
+        + (r.level == null ? '' : '<div class="sub">' + esc(say('stReorderAt', { v: group(r.level) })) + '</div>') + '</div>'
+        + '<div class="act">' + fig(r.qty, { unit: r.unit }) + '</div></div>';
+    }
+    if (v.counts.low > (v.lowRows || []).length || lows) {
+      lows += '<button type="button" class="v2row" data-act="stLowAll"><span class="lead">' + draw('filter', 20) + '</span>'
+        + '<div class="txt"><div class="t">' + esc(say('stLowAll')) + ' (' + esc(group(v.counts.low)) + ')</div></div></button>';
+    }
+    if (lows) out += '<div class="card st-lowcard">' + lows + '</div>';
+    return out + '<button type="button" class="btn btn-primary st-wide" data-act="stStartCount">'
+      + draw('count', 20) + ' ' + esc(say('stStartCount')) + '</button>';
+  }
+
   function body(v) {
     if (v.kind === 'loading') {
       return typeof root.skeleton === 'function'
@@ -1323,9 +1361,8 @@
       return typeof root.errorState === 'function' ? root.errorState(say('stErrCat'), reload) : '';
     }
     if (v.tab === 'pieces') return pieces(v);
-    if (v.tab === 'requests') return requests(v);
+    if (v.tab === 'counter') return counter(v);
     if (v.tab === 'bills') return bills(v);
-    if (v.tab === 'counts') return counts(v);
     return catalogue(v);
   }
 
@@ -1341,7 +1378,7 @@
     var v = model(m);
     lastView = v;
     if (receive) later(followSignal);
-    return '<div class="st" data-screen="store">' + header(v) + tabStrip(v) + countHead(v)
+    return '<div class="st" data-screen="store">' + header(v) + tabStrip(v) + (v.tab === 'counter' ? '' : countHead(v))
       + '<div class="st-view"' + (v.density === 'desk' ? ' data-density="desk"' : '') + '>'
       + body(v) + '</div></div>';
   }
@@ -2095,6 +2132,7 @@
       if (root.Passes && typeof root.Passes.openPass === 'function') root.Passes.openPass(el.getAttribute('data-pass'), { onSaved: redraw });
       return null;
     }
+    if (what === 'stLowAll') { fromCount = null; tab = 'catalogue'; catFilter = 'low'; first = 0; openVendor = null; resetLimits(); return redraw(); }
     if (what === 'stListAll') { fromCount = null; catFilter = 'all'; first = 0; return redraw(); }
     if (what === 'stListMore') {
       var which = el && el.getAttribute ? el.getAttribute('data-list') : null;
@@ -2931,7 +2969,7 @@
     // Test seam only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case.
     _reset: function () {
-      bound = false; tab = 'catalogue'; query = ''; catFilter = 'all'; first = 0;
+      bound = false; tab = ''; query = ''; catFilter = 'all'; first = 0;
       openVendor = null; session = null; issue = null; receive = null; lastView = null;
       arrived = null; fromCount = null; visits = 0;
     },

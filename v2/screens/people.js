@@ -2090,7 +2090,7 @@
     else if (id) {
       /* Master–detail at desk: the list stays beside the person (§2.2). At yard
        * the person replaces the list — one screen's width, one thing on it. */
-      body = desk ? split(mo, personPane(mo, id)) : personPane(mo, id);
+      body = desk ? split(mo, personPane(mo, id), id) : personPane(mo, id);
     } else if (!unread(store) && desk && live(store).length === 1) {
       // One person at desk opens that person rather than an empty right pane.
       body = split(mo, personPane(mo, live(store)[0].id));
@@ -2106,8 +2106,10 @@
   }
 
   // The desk's list beside a person: the list's heading across both columns, then the list and the person.
-  function split(mo, person) {
+  function split(mo, person, sel) {
     var parts = crewParts(mo);
+    // The person shown is tinted in the list (aria-current, the stylesheet's), once, on the first row that holds it.
+    if (sel != null) parts.list = parts.list.replace('data-person="' + esc(sel) + '"', 'data-person="' + esc(sel) + '" aria-current="true"');
     return parts.head + '<div class="pe-split"><div class="pe-master">' + parts.list + '</div>'
       + '<div class="pe-slave">' + person + '</div></div>';
   }

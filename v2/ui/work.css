@@ -134,15 +134,19 @@
 }
 
 [data-v2]:not([data-density="desk"]) .jb .jb-list .jb-fault,
-[data-v2]:not([data-density="desk"]) .jb .jb-list .jb-who {
+[data-v2]:not([data-density="desk"]) .jb .jb-list .jb-who,
+[data-v2] .split-list .jb .jb-list .jb-fault,
+[data-v2] .split-list .jb .jb-list .jb-who {
   display: block;
 }
 
-[data-v2]:not([data-density="desk"]) .jb .jb-list .jb-fault {
+[data-v2]:not([data-density="desk"]) .jb .jb-list .jb-fault,
+[data-v2] .split-list .jb .jb-list .jb-fault {
   color: var(--ink-2);
 }
 
-[data-v2]:not([data-density="desk"]) .jb .jb-list .v2row > .act {
+[data-v2]:not([data-density="desk"]) .jb .jb-list .v2row > .act,
+[data-v2] .split-list .jb .jb-list .v2row > .act {
   font-size: var(--t3);
   font-weight: 700;
   color: var(--ink);
@@ -159,12 +163,15 @@
 /* The wait stays beside the words, at the row's right, as in the canvas: components.css wraps an action under the words
  * when they do not fit beside it on a line, and the second line is long enough ("Mukesh — Electrical · being worked
  * on") that it always did, leaving the figure alone on a line of its own. The words take what is left and wrap. */
-[data-v2]:not([data-density="desk"]) .jb-list .v2row:has(> .act):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) {
+[data-v2]:not([data-density="desk"]) .jb-list .v2row:has(> .act):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note),
+[data-v2] .split-list .jb-list .v2row:has(> .act):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) {
   flex-wrap: nowrap;
 }
 
 [data-v2]:not([data-density="desk"]) .jb-list .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt,
-[data-v2]:not([data-density="desk"]) .jb-list .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt {
+[data-v2]:not([data-density="desk"]) .jb-list .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt,
+[data-v2] .split-list .jb-list .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt,
+[data-v2] .split-list .jb-list .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt {
   flex: 1 1 0;
   width: auto;
   max-width: none;

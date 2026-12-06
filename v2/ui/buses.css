@@ -365,3 +365,7 @@
   border-bottom-left-radius: var(--r-group);
   border-bottom-right-radius: var(--r-group);
 }
+
+/* A bus beside the register (the desk split, from 1280): the pane is about 600 px, too narrow for the two columns a
+ * full desk page gives the cards, so they stand in one column (the 1366 sweep found a seat's name cut at 130 px). */
+[data-v2][data-density="desk"] .split-pane .bs-grid { columns: auto; }

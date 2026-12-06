@@ -214,3 +214,79 @@
  * scoping the tokens. Chrome 65+, well inside the Chrome 109 floor.
  */
 [data-v2].v2wrap { display: contents; }
+
+/* ---- the split view: sidebar | list | detail (the Desk canvas) -------------------------------------------------
+ * Only drawn by the shell at desk density in a window of 1280px or more (shell.js SPLIT_MIN): below that the list is
+ * the whole page and a press opens the detail's own screen. What the ROUTE is scrolls the page, as it always did (so
+ * Back finds the list where it was left): on a detail route that is the card, with the list sticky beside it and
+ * scrolling by itself; on the list route that is the list, with the first row's detail sticky beside it. */
+html[data-v2][data-density="desk"] .split {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s6);
+}
+
+html[data-v2][data-density="desk"] .split[data-mode="detail"] .split-list {
+  position: sticky;
+  top: var(--s3);
+  flex: none;
+  width: 400px;
+  max-height: calc(100vh - var(--s6));
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+html[data-v2][data-density="desk"] .split-list {
+  flex: none;
+  width: 400px;
+}
+
+html[data-v2][data-density="desk"] .split[data-mode="list"] .split-pane {
+  position: sticky;
+  top: var(--s3);
+  max-height: calc(100vh - var(--s6));
+  overflow-y: auto;
+}
+
+html[data-v2][data-density="desk"] .split-pane {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+html[data-v2][data-density="desk"] .split-none {
+  padding: var(--s6) var(--pad);
+  color: var(--ink-dim);
+}
+
+/* The row the pane shows: the canvas's blue, with its words on it. People's own list beside a person (.pe-master) is
+ * tinted the same way. */
+html[data-v2] .split-list .v2row[aria-current="true"],
+html[data-v2] .pe-master .v2row[aria-current="true"] {
+  background: var(--accent);
+  color: var(--surface-raised);
+}
+
+html[data-v2] .split-list .v2row[aria-current="true"] .t,
+html[data-v2] .split-list .v2row[aria-current="true"] .sub,
+html[data-v2] .split-list .v2row[aria-current="true"] .sub *,
+html[data-v2] .split-list .v2row[aria-current="true"] > .act,
+html[data-v2] .split-list .v2row[aria-current="true"] > .act *,
+html[data-v2] .pe-master .v2row[aria-current="true"] .t,
+html[data-v2] .pe-master .v2row[aria-current="true"] .sub,
+html[data-v2] .pe-master .v2row[aria-current="true"] .sub *,
+html[data-v2] .pe-master .v2row[aria-current="true"] > .act {
+  color: inherit;
+}
+
+/* The list column is 400px, so a row's second line may take two (a Hindi one does) and is never cut. */
+html[data-v2][data-density="desk"] .split-list .v2row .sub {
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+}
+
+/* A score capsule keeps its band's tint on white rows; on the selected (blue) row it is a white capsule with plain ink. */
+html[data-v2] .pe-master .v2row[aria-current="true"] > .act.pe-score {
+  background: var(--surface-raised);
+  color: var(--ink);
+}

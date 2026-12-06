@@ -2231,7 +2231,7 @@
    * so a read that settled after they walked away must not remount this. */
   function reread() {
     var cur = root.Router && root.Router.current ? root.Router.current() : null;
-    if (!cur || cur.id !== ID) return;
+    if ((!cur || cur.id !== ID) && here() == null) return;
     redraw();
   }
 
@@ -2893,7 +2893,10 @@
   function here() {
     var r = root.Router;
     var c = r && r.current ? r.current() : null;
-    return c && c.id === ID && c.params ? c.params.id : null;
+    if (c && c.id === ID) return c.params ? c.params.id : null;
+    // Beside the Jobs list at wide desk (the split view): the card the pane shows.
+    var p = root.Shell && typeof root.Shell.paneOf === 'function' ? root.Shell.paneOf(ID) : null;
+    return p == null ? null : p;
   }
   function who() { return (root.S && root.S.user) || null; }
   // `about`: what the note is about, so that a later note about the same thing replaces it (ui/overlay.js, round 5).
@@ -2902,6 +2905,8 @@
     if (v && typeof v.toast === 'function') v.toast(text, about === undefined ? { kind: kind } : { kind: kind, about: about });
   }
   function redraw() {
+    // In the pane the card alone is drawn again: the list, and where it is scrolled, stay as they are.
+    if (root.Shell && typeof root.Shell.redrawPane === 'function' && root.Shell.redrawPane(ID)) return;
     if (root.Shell && typeof root.Shell.mount === 'function') root.Shell.mount(ID, { id: here() });
   }
 

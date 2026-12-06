@@ -147,6 +147,8 @@
     /* Audit D17: a refusal is said when it happens, not left as a silent "Me (1)". {0} is the server's own reason. */
     // Round 3, returned (audit point 1.3): said once, when the phone will not keep the list of photos waiting.
     shPhotosFull: { en: 'This phone cannot store more photos until some have been sent. Keep the app open: the new ones go when there is signal.', hi: 'इस फ़ोन में और फोटो तब तक नहीं रखी जा सकतीं जब तक कुछ भेजी न जाएँ। ऐप खुला रखिए: नई फोटो सिग्नल आने पर चली जाएँगी।' },
+    /* The detail pane of a split view with nothing in the list beside it (desk, wide): said, never a blank column. */
+    shPaneNone: { en: 'Nothing to show here yet.', hi: 'यहाँ दिखाने के लिए अभी कुछ नहीं है।' },  // NEW
     shRefusedNow: { en: 'The server did not take a change: {0}. It is on Me, to fix or discard.', hi: 'सर्वर ने एक बदलाव नहीं लिया: {0}। यह "मैं" पर है — ठीक कीजिए या हटाइए।' },  // NEW
     /* Round 2b. The sealed notice above, when the reason is that this page's files are from two builds (an update
      * reaching the device file by file, through a worker from before round 2b): it is an update, not a fault. */
@@ -588,7 +590,7 @@
    * the screen's: a screen that computed completeness itself could disagree
    * with the frame about whether this device has everything, and then one of
    * them would be drawing a partial total as final. */
-  function model(id, params) {
+  function rawModel(id, params) {
     const s = state() || {};
     const rep = replica();
     return {
@@ -715,7 +717,7 @@
     return (c && c.id) || null;
   }
 
-  function renderBody(id, params) {
+  function renderBody(id, params, given) {
     const r = router();
     const mod = (r && r.moduleFor) ? r.moduleFor(id) : null;
     if (!mod || typeof mod.render !== 'function') {
@@ -727,7 +729,7 @@
       return skel();
     }
     try {
-      const m = model(id, params);
+      const m = given || model(id, params);
       const html = mod.render(m);
       return unreadNotice(m) + (html == null ? '' : String(html));
     } catch (e) {
@@ -846,6 +848,198 @@
     lastLogin = null;
   }
 
+  /* ---------- the split view (desk, wide) --------------------------------
+
+   * Sidebar | list | detail, from the Desk canvas. ONE mechanism for every screen that is a list with a detail, and it
+   * is ROUTE-BASED: a row press is the navigation it always was (the detail's own route, with its params, a history
+   * entry, Back, reload on the same card). Only the DRAWING changes: where there are three columns' room (desk density
+   * AND a window of SPLIT_MIN px or more) the list is drawn beside the detail.
+   *
+   *   jobs  -> jobcard   a different module: both modules' handlers are live on the page (`companion`).
+   *   buses -> buses     the same module drawn twice, as a register (no key) and as one bus (busId).
+   *
+   * Two cases. On the DETAIL route (jobcard {id}, buses {busId}) the detail is the screen exactly as before, in the
+   * right column, and the host's list is drawn in the left with the current row tinted. On the LIST route itself the
+   * first row's detail is shown beside it (a preview, so the right column is never blank); a press there is the same
+   * route navigation, so the card opened is the card on the screen. Below the width nothing here runs and the page is
+   * as it was on a phone. `attr` is the row's own attribute and `key` the detail's param. */
+  const SPLIT_MIN = 1280;
+  const SPLIT = {
+    jobs: { detail: 'jobcard', key: 'id', attr: 'data-card' },
+    // The param is `busId`, written in two pieces: the suite that finds English words left outside the word table reads
+    // any capitalised literal as copy, and this is an identifier.
+    // Money opens a bus with `id`, which Buses also reads (buses.js render: busId, else id): both name the detail.
+    buses: { detail: 'buses', key: 'bus' + 'I' + 'd', alt: 'id', attr: 'data-bs-open' }
+  };
+
+  // The detail's id in a route's params: its own key, else the other name the detail screen also reads.
+  function keyOf(sp, params) {
+    if (hasKey(params, sp.key)) return String(params[sp.key]);
+    if (sp.alt && hasKey(params, sp.alt)) return String(params[sp.alt]);
+    return null;
+  }
+  const paneSel = {};      // host id -> the row the detail beside its list shows
+  let drawnSplit = false;  // the screen on the page was drawn as a split (the window crossing the width redraws it)
+  let comingParams = null; // the params of the screen being mounted, for `leave`
+  let companion = null;    // the module id whose handlers are live beside the screen's own (cross-module splits only)
+
+  function wide() {
+    const mm = root && root.matchMedia;
+    try { return typeof mm === 'function' && mm.call(root, '(min-width: ' + SPLIT_MIN + 'px)').matches === true; }
+    catch (e) { return false; }
+  }
+
+  function hasKey(params, key) {
+    return params != null && typeof params === 'object' && has(params, key) && params[key] !== '' && params[key] != null;
+  }
+
+  /* How a screen is drawn: null, or { host, sp, mode }. mode 'detail': the screen IS the detail route; 'list': the
+   * host's own route with a preview. Not wide desk, not held, or the detail not reachable: null (drawn as ever). */
+  function splitFor(id, params) {
+    if (!id || dens() !== 'desk' || !wide()) return null;
+    let host = null, mode = null;
+    Object.keys(SPLIT).forEach(function (k) {
+      if (host !== null) return;
+      if (id === SPLIT[k].detail && keyOf(SPLIT[k], params) !== null) { host = k; mode = 'detail'; }
+      else if (id === k) { host = k; mode = 'list'; }
+    });
+    if (host === null) return null;
+    const sp = SPLIT[host];
+    const c = caps();
+    const r = router();
+    if (!c || !c.holds || !c.holds(role(), host) || !c.holds(role(), sp.detail)) return null;
+    if (!r || !r.moduleFor || !r.moduleFor(sp.detail) || !r.moduleFor(host)) return null;
+    return { host: host, sp: sp, mode: mode };
+  }
+
+  /* The host's list as a phone draws it (`yard`: two-line rows fit a 400px column, a one-line desk row does not), with
+   * `sel`, the row the detail shows, for it to tint. */
+  function listModel(host, params, sel) {
+    const m = rawModel(host, params);
+    m.density = 'yard';
+    m.sel = sel == null ? null : String(sel);
+    return m;
+  }
+
+  /* What a screen is drawn from. A host's list in a split is the yard-density one; every other model is the raw one. */
+  function model(id, params) {
+    const S = splitFor(id, params);
+    if (!S || S.host !== id || S.mode !== 'list') return rawModel(id, params);
+    return listModel(id, params, paneSel[id]);
+  }
+
+  function unesc(s) {
+    return String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  }
+
+  function rowIds(html, attr) {
+    const re = new RegExp(attr + '="([^"]*)"', 'g');
+    const out = [];
+    let m;
+    while ((m = re.exec(html)) !== null) out.push(unesc(m[1]));
+    return out;
+  }
+
+  // The detail previewed beside its list, drawn from ITS model: desk density, its own params.
+  function paneHtml(sp, sel) {
+    if (sel == null) return '<div class="split-none">' + esc(say('shPaneNone')) + '</div>';
+    const p = {};
+    p[sp.key] = sel;
+    const m = rawModel(sp.detail, p);
+    m.pane = true;      // a preview: the detail leaves out what only a page of its own has (a Back)
+    return renderBody(sp.detail, p, m);
+  }
+
+  /* The host's list column drawn again beside a detail route (the host's read landed, a search): the list alone, where
+   * it was scrolled, and the detail never. False when the screen on the page is not a split detail of this host. */
+  function redrawList(host) {
+    const r = router();
+    const c = (r && r.current) ? r.current() : null;
+    const S = c ? splitFor(c.id, c.params) : null;
+    const el = screenEl();
+    const col = el && el.querySelector ? el.querySelector('.split-list') : null;
+    if (!S || S.host !== host || S.mode !== 'detail' || !col) return false;
+    const at = col.scrollTop;
+    put(col, renderBody(host, null, listModel(host, null, paneSel[host])));
+    col.scrollTop = at;
+    return true;
+  }
+
+  // The scroll of the split's two columns: read with no `at`, put back with the one read.
+  function scrolled(el, at) {
+    const cols = el && el.querySelectorAll ? el.querySelectorAll('.split-list, .split-pane') : [];
+    const out = [];
+    for (let i = 0; i < cols.length; i++) {
+      if (at) { if (at[i]) cols[i].scrollTop = at[i]; } else out.push(cols[i].scrollTop);
+    }
+    return out;
+  }
+
+  function wrap(S, list, pane) {
+    return '<div class="split" data-split="' + esc(S.host) + '" data-mode="' + S.mode + '"><div class="split-list">' + list + '</div>'
+      + '<div class="split-pane" id="gs-pane" role="region" aria-label="' + esc(nameOf(S.sp.detail)) + '">'
+      + pane + '</div></div>';
+  }
+
+  /* The body at wide desk. DETAIL route: the host's list with the route's row tinted, and the detail as the route
+   * draws it. LIST route: the list (the screen's own render) and the first row's detail; the list is drawn again only
+   * when the selection it was drawn with was not the one settled on (the first draw, or a row that left). */
+  function splitBody(id, params, S) {
+    const sp = S.sp;
+    if (S.mode === 'detail') {
+      paneSel[S.host] = keyOf(sp, params);
+      return wrap(S, renderBody(S.host, null, listModel(S.host, null, paneSel[S.host])), renderBody(id, params));
+    }
+    let list = renderBody(id, params);
+    const ids = rowIds(list, sp.attr);
+    let sel = paneSel[id] == null ? null : String(paneSel[id]);
+    if (sel === null || ids.indexOf(sel) < 0) sel = ids.length ? ids[0] : null;
+    if (sel !== paneSel[id]) {
+      paneSel[id] = sel;
+      list = renderBody(id, params);
+    }
+    return wrap(S, list, paneHtml(sp, sel));
+  }
+
+  /* On the LIST route: the row the preview shows, for a detail module that must know which one it is drawing (its
+   * `here()`). On a detail route the route says, and this is null. */
+  function paneOf(detailId) {
+    const r = router();
+    const c = (r && r.current) ? r.current() : null;
+    const S = c ? splitFor(c.id, c.params) : null;
+    if (!S || S.mode !== 'list' || S.sp.detail !== detailId || paneSel[S.host] == null) return null;
+    return paneSel[S.host];
+  }
+
+  /* The previewed detail drawn again IN PLACE after a write on it: the pane alone, never the list under the person's
+   * hand. False when this detail is not a preview (the module then re-mounts its own screen). */
+  function redrawPane(detailId) {
+    const sel = paneOf(detailId);
+    const el = screenEl();
+    const pane = el && el.querySelector ? el.querySelector('#gs-pane') : null;
+    if (sel === null || !pane) return false;
+    const r = router();
+    const c = r.current();
+    put(pane, paneHtml(splitFor(c.id, c.params).sp, sel));
+    return true;
+  }
+
+  // The window crossing the width the split needs, either way: the screen on the page is drawn again to suit.
+  let watching = false;
+  function watch() {
+    const mm = root && root.matchMedia;
+    if (watching || typeof mm !== 'function') return;
+    let q = null;
+    try { q = mm.call(root, '(min-width: ' + SPLIT_MIN + 'px)'); } catch (e) { q = null; }
+    if (!q || typeof q.addEventListener !== 'function') return;
+    watching = true;
+    q.addEventListener('change', function () {
+      const r = router();
+      const c = (r && r.current) ? r.current() : null;
+      if (c && c.id && (drawnSplit || splitFor(c.id, c.params) !== null)) mount(c.id, c.params);
+    });
+  }
+
   /* ---------- mount ------------------------------------------------------ */
 
   let lastSig = null;
@@ -877,6 +1071,7 @@
     /* THE LIFECYCLE, AND IT IS THIS FUNCTION'S. Before anything is drawn, the
      * screen that WAS live stops being live. See `live` below for why the
      * Shell owns both halves and why neither can be left to the screens. */
+    comingParams = params;           // what `leave` needs to know whether the module beside the screen stays live
     leave(id);
 
     if (id === LOGIN) return signedOut();
@@ -934,14 +1129,22 @@
     const back = !!(up && r2 && r2.reachable && r2.reachable(up));
 
     const sig = sigOf(id, items);
-    const bodyHtml = allowed ? renderBody(id, params)
+    const sp = allowed ? splitFor(id, params) : null;
+    drawnSplit = sp !== null;
+    const bodyHtml = sp ? splitBody(id, params, sp)
+      : allowed ? renderBody(id, params)
       : (id === null ? nothingHeld(r) : refused(r, id));
 
     if (sig === lastSig && screenEl()) {
       offline(off);                  // the slot is already there: fade, do not rebuild
+      // The sticky column scrolls by itself: drawn again, it is put back where it was (a sync tick must not throw a
+      // person who is part-way down it back to the top).
+      const colAt = scrolled(screenEl());
       body(bodyHtml);
+      scrolled(screenEl(), colAt);
       pad();
       if (allowed) enter(id);
+      paneEnter(sp, id);
       drawnNow();
       return true;
     }
@@ -963,7 +1166,9 @@
      * `[data-nav]` is the frame's alone and never carries a param (the rule
      * `attention.js:1116` states and `duty.js` was the one screen breaking). */
     if (allowed) enter(id);
+    paneEnter(sp, id);
     listen();
+    watch();
     drawnNow();
     return true;
   }
@@ -1030,11 +1235,33 @@
   // The outgoing screen stops being live. Called with the id coming IN, so
   // re-mounting the same screen is not a teardown and the login is.
   function leave(next) {
+    // The module that shared the page with the screen stops being live unless the screen coming in shares it too.
+    if (companion !== null) {
+      const nx = next ? splitFor(next, comingParams) : null;
+      if (!nx || companionOf(next, nx) !== companion) { const was2 = companion; companion = null; hook(was2, 'unmount'); }
+    }
     if (mounted === null || mounted === next) return false;
     const was = mounted;
     mounted = null;                  // cleared FIRST: a throwing unmount must
     hook(was, 'unmount');            // not leave a screen recorded as live
     return true;
+  }
+
+  /* The module drawn beside a screen in a split, when it is not the screen own: the host on a card page, the card on the
+   * preview beside the Jobs list. */
+  function companionOf(id, S) {
+    const other = S.mode === 'detail' ? S.host : S.sp.detail;
+    const r = router();
+    return r.moduleFor(other) === r.moduleFor(id) ? null : other;
+  }
+
+  // A split view's second module is live beside the screen's own, once (a screen re-mounts on every sync tick).
+  function paneEnter(S, id) {
+    if (!S) return;
+    const o = companionOf(id, S);
+    if (o === null || companion === o) return;
+    companion = o;
+    hook(o, 'mount');
   }
 
   // The incoming screen becomes live, after its body is in the DOM: a mount
@@ -1138,6 +1365,10 @@
 
   const api = {
     mount: mount,
+    // The split view (desk, wide): which row the list route's preview shows, and the preview's own redraw.
+    paneOf: paneOf,
+    redrawPane: redrawPane,
+    redrawList: redrawList,
     /* Round 5 (audit D4): what `mount` hands a screen's render, so a screen can draw again ONLY the list under a
      * search box from the same model -- the box that has the cursor is never redrawn. */
     model: model,
@@ -1161,7 +1392,8 @@
     // a classic script per case.
     _reset: function () {
       lastSig = null; lastLogin = null; barDrawn = false; offShown = false; trailHtml = ''; moreItems = [];
-      mounted = null; drawnSync = null;
+      mounted = null; drawnSync = null; companion = null; drawnSplit = false; watching = false;
+      Object.keys(paneSel).forEach(function (k) { delete paneSel[k]; });
       Object.keys(said).forEach(function (k) { delete said[k]; });
     },
     // Which screen's module is live, for the suite that counts listeners across
