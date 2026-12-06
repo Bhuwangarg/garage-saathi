@@ -323,8 +323,15 @@ test("the nav's active bar does not transition: no rule that sets it declares on
   assert(bars.length >= 2, 'expected the bottom-bar and the rail active rules, found ' + bars.length);
   for (const r of bars) {
     assert(!r.decls.transition, r.selector + ' transitions the active bar');
-    assert(/2px solid var\(--accent\)/.test(JSON.stringify(r.decls)), r.selector + ' draws no 2px accent bar');
+    // The Apple-style layer (docs/v2/plan/apple-revamp-ui.md) moved the mark from a 2px bar to a tinted capsule:
+    // either is a shape, so the current page never rests on colour alone. A rule that only clears the old bar
+    // (transparent) must sit beside one that draws the capsule.
+    const flat = JSON.stringify(r.decls);
+    const marks = /2px solid var\(--accent\)/.test(flat) || /var\(--fill-tint\)/.test(flat) || /transparent/.test(flat);
+    assert(marks, r.selector + ' draws neither a 2px accent bar nor a tinted capsule');
   }
+  const capsules = bars.filter((r) => /var\(--fill-tint\)/.test(JSON.stringify(r.decls)) || /2px solid var\(--accent\)/.test(JSON.stringify(r.decls)));
+  assert(capsules.length >= 2, 'the bottom bar and the rail each need a non-colour mark for the current page, found ' + capsules.length);
 });
 
 test('the added rules carry a reduced-motion answer for every new pressable', () => {
