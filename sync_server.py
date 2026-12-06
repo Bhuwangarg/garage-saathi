@@ -920,6 +920,12 @@ def bootstrap():
             rebuild_disabled_logins()
             if ENABLE_DEMO_SEED:
                 seed_users()
+                # A throwaway preview's invented fleet (demo_fleet.py): only with DEMO_FLEET=1, only on a local SQLite
+                # file, only into an empty one. Production sets none of this and never reaches the import.
+                if os.environ.get("DEMO_FLEET", "") == "1" and not _USE_PG and not _USE_TURSO:
+                    import sys as _sys
+                    import demo_fleet
+                    demo_fleet.seed(_sys.modules[__name__])
             elif PURGE_DEMO_USERS:
                 purge_demo_users()
             _BOOTSTRAPPED = True
