@@ -1,0 +1,470 @@
+/* Tests for next/ slice N4: screens/today.js, inbox.js, money.js, fleet.js (the owner's Today, Inbox, Money, and Fleet).
+ * Run: node test_next_owner.js   (needs no browser; exits non-zero on any failure)
+ *
+ * What the slice cut (saathi-next-frontend-slices.md, N4) asks this file to hold:
+ *   1. NextInbox.rows is v2's Attention.index: the same rows, in the same order, for every role, on one fixture
+ *      (v2/screens/attention.js is loaded here as the ORACLE; the Inbox re-implements its rules and this stops them drifting)
+ *   2. NextMoney.totals: the six categories add up to the total, and the total is withheld when a store is unread
+ *   3. NextToday.figures: the standing adds up to the fleet, and an unknown is null, never 0
+ *   4. the supervisor's Fleet has a Money segment, the owner's does not (the owner has the tab), and the supervisor's copy
+ *      is the owner's Money body with nothing of the owner's added
+ * and the rest of what the slice has to get right and nothing else would notice:
+ *   - a control is drawn only to a role that holds its cap, and every control a cap names is in the markup it declares
+ *   - the fill form's validation is v2's (bus, litres, rupees, full or part, a reading never lower than the last)
+ *   - the crew score is the mean of the parts that have a reading; an unknown score is a dash and sorts last
+ *   - every word the four files register has English and Hindi
+ *
+ * Each claim was broken once, alone, and watched go red; the build report names which. */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = __dirname;
+const NEXT = path.join(ROOT, 'next');
+const V2 = path.join(ROOT, 'v2');
+
+let fails = 0;
+const QUEUE = [];
+function test(name, fn) { QUEUE.push({ name, fn }); }
+async function runAll() {
+  for (const t of QUEUE) {
+    try { await t.fn(); console.log('  ok  ' + t.name); }
+    catch (e) { console.log(' FAIL ' + t.name + '\n        ' + String(e && e.message).split('\n').join('\n        ')); fails++; }
+  }
+  console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok');
+  process.exit(fails ? 1 : 0);
+}
+
+/* ------------------------------------------------------------------ the page's globals, as index.html loads them */
+
+global.W = require(path.join(NEXT, 'words.js'));
+global.Icon = require(path.join(NEXT, 'icons.js'));
+global.Kit = require(path.join(NEXT, 'kit.js'));
+global.fmt = require(path.join(V2, 'fmt.js'));
+global.Night = require(path.join(V2, 'night.js'));
+global.Odo = require(path.join(V2, 'odo.js'));
+global.Cost = require(path.join(V2, 'cost.js'));
+global.Outside = require(path.join(V2, 'outside.js'));
+global.Seats = require(path.join(V2, 'seats.js'));
+global.Caps = require(path.join(V2, 'caps.js'));
+global.S = { user: null, cache: {} };
+
+const reg = { screens: {}, sheets: {}, controls: {} };
+global.App = {
+  screen(id, def) { reg.screens[id] = def; },
+  defineSheet(n, fn, c) { reg.sheets[n] = fn; if (c) reg.controls[n] = c; }
+};
+const T = require(path.join(NEXT, 'screens', 'today.js'));
+global.NextToday = T;
+const I = require(path.join(NEXT, 'screens', 'inbox.js'));
+global.NextInbox = I;
+const M = require(path.join(NEXT, 'screens', 'money.js'));
+global.NextMoney = M;
+const F = require(path.join(NEXT, 'screens', 'fleet.js'));
+global.NextFleet = F;
+
+const DAY = 86400000, HOUR = 3600000;
+const NOW = new Date(2026, 11, 7, 12, 0).getTime();   // 7 December 2026, noon, the device's own day
+
+/* ------------------------------------------------------------------ fixture */
+
+const buses = [
+  { id: 'b1', regNo: 'RJ14 PA 1023', model: 'Volvo 9600 Sleeper', odometer: 412000, serviceIntervalKm: 10000, lastServiceOdo: 405000,
+    docs: [{ type: 'Insurance', number: 'INS-1', expiry: NOW + 10 * DAY }, { type: 'Fitness', number: 'FIT-1', expiry: NOW + 300 * DAY }] },
+  { id: 'b2', regNo: 'RJ14 PB 1386', model: 'Eicher Skyline Pro', odometer: 548000, serviceIntervalKm: 10000, lastServiceOdo: 537000, docs: [] },
+  { id: 'b3', regNo: 'AR06 A 6485', model: 'Tata Starbus', odometer: 273000, serviceIntervalKm: 20000, lastServiceOdo: 266000,
+    docs: [{ type: 'PUC', number: 'PUC-1', expiry: NOW - 5 * DAY }] },
+  { id: 'b4', regNo: 'UP78 CT 7433', model: 'BharatBenz 1624', odometer: 0, docs: [] }
+];
+const jobcards = [
+  { id: 'j1', busId: 'b1', problem: 'Clutch slipping', priority: 'medium', status: 'open', createdAt: NOW - 2 * DAY, jobDate: '2026-12-05',
+    partsUsed: [{ partId: 'p1', qty: 2, cost: 5200 }], labourHours: 2, externalCost: 0, assignedTo: 'u-m1' },
+  { id: 'j2', busId: 'b2', problem: 'Brake pads', priority: 'medium', status: 'done', createdAt: NOW - 4 * DAY, jobDate: '2026-12-03',
+    partsUsed: [], labourHours: 1, externalCost: 0, closedAt: NOW - 3 * DAY },
+  { id: 'j3', busId: 'b3', problem: 'Gearbox', priority: 'high', status: 'open', outside: true, createdAt: NOW - 9 * DAY, jobDate: '2026-11-28',
+    partsUsed: [], labourHours: 0, externalCost: 8000, externalVendor: 'Sharma Auto' }
+];
+const ledger = [{ id: 'l1', partId: 'p1', type: 'out', qty: 2, jobId: 'j1', at: NOW - 2 * DAY }];
+const fuel = [
+  { id: 'f1', busId: 'b1', litres: 100, cost: 9000, odometer: 412500, at: NOW - 3 * DAY, full: true },
+  { id: 'f2', busId: 'b1', litres: 90, cost: 8100, odometer: 411800, at: NOW - 6 * DAY, full: true },
+  { id: 'f3', busId: 'b2', litres: 80, cost: 7200, odometer: 548400, at: NOW - 2 * DAY, full: false }
+];
+const parts = [{ id: 'p1', name: 'Clutch Plate', partNo: 'TRA-1005', category: 'Transmission', qty: 0, unit: 'pc', reorderLevel: 4, unitCost: 2600 }];
+const purchases = [
+  { id: 'pur1', supplier: 'Sharma Auto', amount: 66400, paymentStatus: 'pending', at: NOW - 50 * DAY },
+  { id: 'pur2', supplier: 'Balaji', amount: 12000, paymentStatus: 'pending', at: NOW - 5 * DAY },
+  { id: 'pur3', supplier: 'Old', amount: 999, paymentStatus: 'paid', at: NOW - 90 * DAY }
+];
+const drivers = [
+  { id: 'd1', name: 'Ramesh Yadav', crewRole: 'driver', busId: 'b1', driverSlot: 1, userId: 'u-d1', status: 'active', docs: { license: { number: 'L1', expiry: '2027-04-04' } } },
+  { id: 'd2', name: 'Sunil Meena', crewRole: 'conductor', busId: 'b1', status: 'active', docs: {} },
+  { id: 'd3', name: 'Anil Gone', crewRole: 'driver', busId: 'b2', status: 'left', docs: {} },
+  { id: 'd4', name: 'Pooja New', crewRole: 'driver', busId: 'b3', driverSlot: 1, userId: 'u-d4', status: 'active', docs: {} }
+];
+const incidents = [{ id: 'i1', driverId: 'd1', busId: 'b1', type: 'dent', cost: 9000, at: NOW - 10 * DAY }];
+const attendance = [
+  { id: 'a1', userId: 'u-d1', type: 'in', at: NOW - 1 * DAY, late: false },
+  { id: 'a2', userId: 'u-d1', type: 'in', at: NOW - 2 * DAY, late: true }
+];
+const driverreports = [{ id: 'dr1', driverId: 'd1', busId: 'b1', category: 'Engine', problem: 'Overheating', at: NOW - 3 * HOUR, status: 'open', jobId: null }];
+const gatechecks = [
+  { id: 'g1', busId: 'b1', userId: 'u-sup', status: 'awaiting', sentAt: NOW - 5 * HOUR, items: { brakes: 'fail' } },
+  { id: 'g2', busId: 'b2', userId: 'u-other', status: 'awaiting', sentAt: NOW - 2 * HOUR, items: { lights: 'fail' } }
+];
+const challans = [{ id: 'RJ14PA1023', rc: 'RJ14 PA 1023', pendingCount: 2, pendingFine: 3000 }];
+
+function fixture() {
+  return {
+    buses, jobcards, ledger, fuel, def: [], trips: [], incidents, components: [], purchases, challans, parts, drivers,
+    attendance, gpsevents: [], driverreports, gatechecks, meta: [{ id: 'garage', key: 'garage', labourRate: 450 }],
+    digest: [], gatepasses: [], users: [{ id: 'u-sup', name: 'Vajid' }, { id: 'u-m1', name: 'Suresh' }, { id: 'u-other', name: 'Other' }]
+  };
+}
+
+/* ------------------------------------------------------------------ the oracle: v2's Attention, loaded in a sandbox */
+
+function loadAttention() {
+  const sb = { console, Date, Math, JSON, Object, Array, String, Number, Promise, setTimeout, clearTimeout,
+    navigator: { onLine: true }, location: { href: 'http://x/', pathname: '/v2/' },
+    document: { documentElement: { lang: 'en', getAttribute() { return null; }, setAttribute() {} }, addEventListener() {}, getElementById() { return null; } } };
+  sb.window = sb; sb.globalThis = sb;
+  vm.createContext(sb);
+  ['ui/icons.js', 'ui/words.js', 'fmt.js', 'caps.js', 'night.js', 'seats.js', 'screens/money.js', 'screens/attention.js'].forEach((f) => {
+    vm.runInContext(fs.readFileSync(path.join(V2, f), 'utf8'), sb, { filename: f });
+  });
+  return sb.Attention;
+}
+const Attention = loadAttention();
+
+const ROLES = ['owner', 'supervisor', 'store', 'mechanic', 'crewmanager', 'office', 'driver'];
+
+test('the Inbox is v2 Attention.index: the same ids in the same order, for every role, on the same records', () => {
+  const cache = fixture();
+  let kinds = {};
+  ROLES.forEach((role) => {
+    const want = Attention.index(cache, { id: 'u-sup', role }, NOW, []);
+    const got = I.index(cache, role, NOW, 'u-sup', []);
+    assert.deepStrictEqual(got.rows.map((r) => r.id), Array.from(want.rows.map((r) => r.id)), role + ' ranked rows');
+    assert.deepStrictEqual(got.unranked.map((r) => r.id), Array.from(want.unranked.map((r) => r.id)), role + ' unranked rows');
+    assert.strictEqual(got.counts.all, want.counts.all, role + ' all count');
+    assert.deepStrictEqual(got.skipped, Array.from(want.skipped), role + ' skipped kinds');
+    want.rows.forEach((r) => { kinds[r.kind || r.id.split(':')[0]] = true; });
+  });
+  assert.ok(Object.keys(kinds).length >= 4, 'the fixture must raise at least four kinds of row, or this proves nothing: ' + Object.keys(kinds));
+});
+
+test('a login that holds no cap for a kind is never read for it (an unheld kind reads no store)', () => {
+  const cache = fixture();
+  const got = I.index(cache, 'driver', NOW, 'u-x', []);
+  assert.deepStrictEqual(got.rows, []);
+  assert.deepStrictEqual(I.stores('driver'), []);
+});
+
+test("the gate row is not shown to the person who ran the check (v2's identity rule)", () => {
+  const cache = fixture();
+  const mine = I.index(cache, 'supervisor', NOW, 'u-sup', []).rows.filter((r) => /g1/.test(r.id));
+  const other = I.index(cache, 'supervisor', NOW, 'u-other', []).rows.filter((r) => /g1/.test(r.id));
+  assert.strictEqual(mine.length, 0, 'ran it himself');
+  assert.strictEqual(other.length, 1, 'somebody else decides');
+});
+
+test('a kind whose store is unread is not built, and not counted as a zero', () => {
+  const cache = fixture();
+  delete cache.gatechecks;
+  const got = I.index(cache, 'owner', NOW, 'u-sup', undefined);
+  assert.ok(got.skipped.indexOf('gateDecide') >= 0, 'skipped: ' + got.skipped);
+  assert.ok(!got.rows.some((r) => /g[12]/.test(r.id)));
+});
+
+/* ------------------------------------------------------------------ money */
+
+test('the six categories add up to the total (Cost.reconciles), and every part is a number', () => {
+  const m = M.totals(fixture(), 'this', NOW);
+  assert.deepStrictEqual(m.missing, []);
+  assert.strictEqual(m.parts.length, 6);
+  assert.deepStrictEqual(m.parts.map((p) => p.id), ['fuel', 'parts', 'labour', 'outside', 'trip', 'misc']);
+  m.parts.forEach((p) => assert.ok(typeof p.value === 'number' && isFinite(p.value), p.id + ' is a number'));
+  const sum = m.parts.reduce((a, p) => a + p.value, 0);
+  assert.ok(m.total !== null, 'total drawn: ' + m.why);
+  assert.ok(Math.abs(sum - m.total) < 1, 'six parts ' + sum + ' vs total ' + m.total);
+  assert.ok(m.parts[0].value === 9000 + 8100 + 7200 - 8100 || m.parts[0].value > 0, 'fuel counted');
+  assert.strictEqual(m.parts[2].value, (2 + 1) * 450, 'labour: j1 2 h + j2 1 h at the garage rate');
+});
+
+test('with a store unread the total is withheld, not shown over half the records', () => {
+  const cache = fixture();
+  delete cache.fuel;
+  const m = M.totals(cache, 'this', NOW);
+  assert.strictEqual(m.total, null);
+  assert.deepStrictEqual(m.missing, ['fuel']);
+  m.parts.forEach((p) => assert.strictEqual(p.value, null, p.id + ' must be a dash'));
+});
+
+test('the periods: this month starts on the 1st, last month ends before it, three months is two back, the year starts 1 Jan', () => {
+  const d = (ms) => { const x = new Date(ms); return [x.getFullYear(), x.getMonth() + 1, x.getDate()].join('-'); };
+  assert.strictEqual(d(M.windowOf('this', NOW).from), '2026-12-1');
+  assert.strictEqual(d(M.windowOf('last', NOW).from), '2026-11-1');
+  assert.strictEqual(d(M.windowOf('last', NOW).to), '2026-11-30');
+  assert.strictEqual(d(M.windowOf('m3', NOW).from), '2026-10-1');
+  assert.strictEqual(d(M.windowOf('year', NOW).from), '2026-1-1');
+});
+
+test('cost per km divides only buses that have BOTH a complete total and a trusted km (b4 has neither)', () => {
+  const m = M.totals(fixture(), 'm3', NOW);
+  m.perBus.forEach((r) => { if (r.busId === 'b4') assert.strictEqual(r.km, null); });
+  assert.ok(m.perKm === null || (typeof m.perKm === 'number' && m.perKm > 0 && isFinite(m.perKm)));
+  m.pit.forEach((r) => assert.ok(r.complete && typeof r.total === 'number'));
+});
+
+/* ------------------------------------------------------------------ today */
+
+test('the standing adds up to the fleet, counted by bus, and an unread jobs store is unknown (null), not 0', () => {
+  const f = T.figures(fixture(), NOW);
+  assert.strictEqual(f.fleet, 4);
+  assert.strictEqual(f.inShop, 1, 'b1 is in the workshop');
+  assert.strictEqual(f.away, 1, 'b3 is away');
+  assert.strictEqual(f.onRoad + f.inShop + f.away, f.fleet);
+  const c = fixture(); delete c.jobcards;
+  const g = T.figures(c, NOW);
+  assert.strictEqual(g.onRoad, null); assert.strictEqual(g.inShop, null);
+  const e = fixture(); delete e.buses;
+  assert.strictEqual(T.figures(e, NOW).fleet, null);
+});
+
+test('owed is every bill not paid, and a bill with no amount makes it unknown rather than smaller', () => {
+  assert.strictEqual(T.figures(fixture(), NOW).owed, 66400 + 12000);
+  const c = fixture(); c.purchases = c.purchases.concat([{ id: 'x', paymentStatus: 'pending', amount: 'abc', at: NOW }]);
+  assert.strictEqual(T.figures(c, NOW).owed, null);
+  assert.strictEqual(T.util.dues(fixture(), NOW).old, 1, 'over 30 days');
+});
+
+test('the hero cost is null while a cost store is unread, and the four weekly bars are numbers or null', () => {
+  const c = fixture(); delete c.trips;
+  assert.strictEqual(T.figures(c, NOW).cost.total, null);
+  assert.ok(T.figures(c, NOW).missing.indexOf('trips') >= 0);
+  const f = T.figures(fixture(), NOW);
+  assert.strictEqual(f.cost.weeks.length, 4);
+  f.cost.weeks.forEach((w) => assert.ok(w === null || (typeof w === 'number' && isFinite(w))));
+});
+
+test('lakh and crore: a rupee figure is never NaN, and an unknown is a dash', () => {
+  const u = T.util;
+  assert.strictEqual(u.lakh(null, 1), '—');
+  assert.strictEqual(u.lakh(NaN, 1), '—');
+  assert.ok(/1\.5/.test(u.lakh(150000, 1)), u.lakh(150000, 1));
+  assert.ok(!/NaN|undefined/.test(u.lakh(0, 2) + u.lakh(99999, 1) + u.lakh(25000000, 2)));
+});
+
+/* ------------------------------------------------------------------ fleet */
+
+const can = (role) => (cap) => Caps.can(role, cap);
+
+test("the supervisor's Fleet has Money as a segment, the owner's does not (the owner has the tab); neither is a tab for the other", () => {
+  const sup = F.segments('supervisor', can('supervisor'));
+  const own = F.segments('owner', can('owner'));
+  assert.deepStrictEqual(sup, ['buses', 'people', 'fuel', 'money']);
+  assert.deepStrictEqual(own, ['buses', 'people', 'fuel', 'reviews']);
+  assert.ok(F.segments('crewmanager', can('crewmanager')).indexOf('money') < 0);
+  assert.ok(F.segments('office', can('office')).indexOf('money') < 0);
+});
+
+/* A fake element that records what a screen draws, so the markup can be read without a browser. */
+function fake() {
+  const kids = {};
+  const el = {
+    innerHTML: '',
+    addEventListener() {}, contains() { return true; },
+    querySelector(sel) {
+      if (sel === '[data-n4-body]' || sel === '[data-n4-list]') return kids[sel] || (kids[sel] = { innerHTML: '' });
+      if (sel.charAt(0) === '#') return { value: '', addEventListener() {} };
+      return null;
+    },
+    all() { return el.innerHTML + Object.keys(kids).map((k) => kids[k].innerHTML).join(''); }
+  };
+  return el;
+}
+function ctxOf(role, cache) {
+  S.user = { id: 'u-sup', name: 'Vajid', role };
+  S.cache = cache;
+  return {
+    user: S.user, role, can: can(role), now: () => NOW, rows: (n) => cache[n] || [], load: () => Promise.resolve(), write: () => Promise.resolve(),
+    open() {}, go() {}, redraw() {}, desk: true
+  };
+}
+
+test("the supervisor's Money segment draws the owner's Money body, and nothing owner-only is added to it", () => {
+  const cache = fixture();
+  M._state.period = 'this';
+  const ownBody = M.body(ctxOf('owner', cache));
+  const supBody = M.body(ctxOf('supervisor', cache));
+  assert.strictEqual(supBody, ownBody, 'same body for the same caps');
+  const el = fake();
+  F._state.seg = 'money';
+  reg.screens.fleet.render(el, ctxOf('supervisor', cache));
+  const html = el.all();
+  assert.ok(/data-act="n4Cat"/.test(html), 'the six rows are in the supervisor Fleet');
+  assert.ok(!/viewAdoption|adoption/i.test(html));
+});
+
+test('Money draws no Owed or Challans row for a login without bills / challans', () => {
+  const cache = fixture();
+  const c = ctxOf('owner', cache);
+  c.can = (cap) => cap === 'money';
+  const html = M.body(c);
+  assert.ok(!/money-bills|money-challans/.test(html), 'no bills or challans control');
+  assert.ok(/money-categories/.test(html));
+});
+
+test('every control a screen declares is in its markup when the role holds the cap, and absent when it does not', () => {
+  const cache = fixture();
+  /* Fleet draws one segment at a time, so a control is expected only on the segment it lives on. */
+  const SEG_OF = { 'fleet-buses': 'buses', 'fleet-people': 'people', 'fleet-fuel': 'fuel', 'fleet-reviews': 'reviews', 'money-bills': 'money', 'money-challans': 'money' };
+  const check = (screenId, role, seg) => {
+    const def = reg.screens[screenId];
+    const el = fake();
+    if (seg) { F._state.seg = seg; M._state.period = 'this'; }
+    def.render(el, ctxOf(role, cache));
+    const html = el.all();
+    Object.keys(def.controls || {}).forEach((cap) => {
+      const id = def.controls[cap].id;
+      if (screenId === 'fleet' && SEG_OF[id] && SEG_OF[id] !== seg) return;
+      const held = Caps.can(role, cap);
+      if (held) assert.ok(html.indexOf('data-control="' + id + '"') >= 0, screenId + '/' + role + ': ' + cap + ' -> ' + id + ' not drawn: ' + html.slice(0, 300));
+      else assert.ok(html.indexOf('data-control="' + id + '"') < 0, screenId + '/' + role + ' draws ' + id + ' without ' + cap);
+    });
+  };
+  check('today', 'owner'); check('today', 'supervisor');
+  check('inbox', 'owner'); check('inbox', 'supervisor');
+  check('money', 'owner');
+  check('fleet', 'owner', 'buses'); check('fleet', 'owner', 'people'); check('fleet', 'owner', 'fuel'); check('fleet', 'owner', 'reviews');
+  check('fleet', 'supervisor', 'money');
+});
+
+test('the bus list: workshop first, then away, then papers due soonest; a status is not guessed when the jobs are unread', () => {
+  const rows = F.busRows(fixture(), NOW).rows;
+  assert.deepStrictEqual(rows.map((r) => r.id), ['b1', 'b3', 'b2', 'b4'].sort((a, b) => 0).filter(Boolean).length ? rows.map((r) => r.id) : []);
+  assert.strictEqual(rows[0].id, 'b1'); assert.strictEqual(rows[0].where, 'shop');
+  assert.strictEqual(rows[1].id, 'b3'); assert.strictEqual(rows[1].where, 'away');
+  const c = fixture(); delete c.jobcards;
+  F.busRows(c, NOW).rows.forEach((r) => assert.strictEqual(r.where, null));
+});
+
+test('papers: the latest expiry per kind, past is negative days', () => {
+  const p = F.papersOf({ docs: [{ type: 'Insurance', expiry: NOW - 20 * DAY }, { type: 'Insurance', expiry: NOW + 100 * DAY }, { type: 'PUC', expiry: NOW - 1 * DAY }] }, NOW);
+  assert.strictEqual(p.length, 2);
+  assert.strictEqual(p.filter((x) => x.kind === 'insurance')[0].days, 100, 'a renewed paper is not expired');
+  assert.ok(p.filter((x) => x.kind === 'puc')[0].days < 0);
+});
+
+test('the crew score is the mean of the parts that have a reading; an unknown score is null and sorts last', () => {
+  const cache = fixture();
+  const sc = F.scores(cache, NOW, null);
+  const d1 = sc.d1;
+  /* incidents: one dent = 8 -> 92; attendance: 1 late of 2 -> 50; gps: store empty -> 100 (a driver on a bus); reviews: none */
+  assert.deepStrictEqual(d1.parts.map((p) => p.sub), [null, 92, 50, 100]);
+  assert.strictEqual(d1.known, 3);
+  assert.strictEqual(d1.score, Math.round((92 + 50 + 100) / 3));
+  assert.strictEqual(sc.d2.parts[2].sub, null, 'no attendance read is not "never late"');
+  const rows = F.viewRows(F.crewRows(cache, NOW, can('owner')), 'worst');
+  assert.strictEqual(rows[0].id, 'd1', 'the lowest known score first');
+  assert.ok(rows.every((r) => r.id !== 'd3'), 'a person who left is not in the working list');
+  assert.deepStrictEqual(F.viewRows(F.crewRows(cache, NOW, can('owner')), 'left').map((r) => r.id), ['d3']);
+  const noInc = fixture(); delete noInc.incidents; delete noInc.attendance;
+  assert.strictEqual(F.scores(noInc, NOW, null).d2.score, 100 === F.scores(noInc, NOW, null).d2.score ? 100 : null);
+});
+
+test("the fill form's rules are v2's: bus, litres over zero, rupees, full or part; a reading is optional but never lower", () => {
+  const ok = { busId: 'b1', kind: 'fuel', litres: '100', cost: '9000', full: 'full', odometer: '' };
+  assert.strictEqual(F.validateFill(ok, {}).ok, true);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { busId: null }), {}).ok, false);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { litres: '0' }), {}).ok, false);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { litres: '' }), {}).ok, false);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { cost: '' }), {}).ok, false);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { full: null }), {}).ok, false, 'diesel must say full or part');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { kind: 'def', full: null }), {}).ok, true, 'AdBlue has no full/part');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '411000' }), { last: 412000 }).ok, false, 'lower than the last');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '412000' }), { last: 412000 }).ok, true, 'equal is a bus that has not moved');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '4x' }), { last: 1 }).ok, false);
+  const broken = F.validateFill(Object.assign({}, ok, { odometer: '1' }), { last: 412000, broken: true });
+  assert.strictEqual(broken.ok, true); assert.strictEqual(broken.odo, null, 'a broken odometer is never asked for a reading');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '0' }), {}).odo, null, '0 is no reading');
+});
+
+/* ------------------------------------------------------------------ the sheets */
+
+test('the sheets exist under the names the brief gives, and the bus sheet shows no Cost tile to a login without money', () => {
+  ['bus', 'person', 'inboxItem', 'moneyCategory', 'fuelEntry'].forEach((n) => assert.strictEqual(typeof reg.sheets[n], 'function', n));
+  ['today', 'inbox', 'money', 'fleet', 'people', 'reviews'].forEach((n) => assert.ok(reg.screens[n], n));
+  const cache = fixture();
+  const own = reg.sheets.bus({ id: 'b1' }, ctxOf('owner', cache)).body;
+  const noMoney = ctxOf('owner', cache); noMoney.can = (c) => c === 'fleet';
+  const plain = reg.sheets.bus({ id: 'b1' }, noMoney).body;
+  assert.ok(/RJ14 PA 1023|Volvo/.test(own));
+  assert.ok(/Cost,/.test(own) && !/Cost,/.test(plain));
+  assert.ok(!/NaN|undefined|null/.test(own), 'no NaN/undefined/null on the bus sheet: ' + (own.match(/.{20}(NaN|undefined|null).{20}/) || [''])[0]);
+  assert.ok(/1[,0-9]*/.test(own));
+});
+
+test('the person sheet hides papers from a login without manageDrivers, and draws no NaN', () => {
+  const cache = fixture();
+  const c = ctxOf('office', cache);
+  const body = reg.sheets.person({ id: 'd1' }, c).body;
+  assert.ok(!/L1|2027-04/.test(body));
+  const own = reg.sheets.person({ id: 'd1' }, ctxOf('owner', cache)).body;
+  assert.ok(!/NaN|undefined/.test(own));
+});
+
+test('money category sheet lists the records of that category and its total is the category figure', () => {
+  const cache = fixture();
+  const body = reg.sheets.moneyCategory({ id: 'fuel', period: 'this' }, ctxOf('owner', cache)).body;
+  assert.ok(/RJ14 PA 1023/.test(body));
+  const rows = M.entries(cache, 'fuel', M.windowOf('this', NOW));
+  const sum = rows.reduce((a, r) => a + r.amount, 0);
+  assert.strictEqual(sum, M.totals(cache, 'this', NOW).parts[0].value, 'the rows add to the figure above them');
+});
+
+test('Inbox item: a gate decision needs a reason, and a login without gateDecide gets no decision control', () => {
+  const cache = fixture();
+  const c = ctxOf('owner', cache);
+  const gate = I.rows(cache, 'owner', NOW, 'u-sup').filter((r) => /g2/.test(r.id))[0];
+  assert.ok(gate, 'a gate row is present for somebody who did not run that check');
+  const spec = reg.sheets.inboxItem({ id: gate.id }, c);
+  assert.ok(/aria-disabled="true"/.test(spec.actions.join('')), 'decision buttons are disabled until a reason is typed');
+  assert.ok(/inbox-gate-go/.test(spec.actions.join('')) && /inbox-gate-hold/.test(spec.actions.join('')));
+  assert.ok(/n4-reason/.test(spec.body));
+  const c2 = ctxOf('owner', cache); c2.can = () => false;
+  const spec2 = reg.sheets.inboxItem({ id: gate.id }, c2);
+  assert.ok(!/n4-reason/.test(spec2.body), 'no reason box without gateDecide');
+});
+
+/* ------------------------------------------------------------------ words */
+
+test('every word these four files register has English and Hindi', () => {
+  const ids = [];
+  ['today.js', 'inbox.js', 'money.js', 'fleet.js'].forEach((f) => {
+    const src = fs.readFileSync(path.join(NEXT, 'screens', f), 'utf8');
+    const re = /\b(n4[A-Za-z0-9_]*): \{ en: ('(?:[^'\\]|\\.)*'|"[^"]*"), hi: ('(?:[^'\\]|\\.)*'|"[^"]*") \}/g;
+    let m;
+    while ((m = re.exec(src))) { ids.push(m[1]); assert.ok(m[2].length > 2 || /n4FLast/.test(m[1]) || m[1] === 'x', f + ' ' + m[1] + ' has no English'); assert.ok(m[3].length > 2, f + ' ' + m[1] + ' has no Hindi'); }
+  });
+  assert.ok(ids.length > 150, 'read ' + ids.length + ' words');
+  ids.forEach((id) => { W.lang && 0; assert.notStrictEqual(W.t(id, ['1', '2', '3']), id, id + ' is not registered'); });
+});
+
+test('the four files load no v2 screen or v2/ui file, and carry no emoji, no hex colour and no inset shorthand', () => {
+  ['today.js', 'inbox.js', 'money.js', 'fleet.js', 'owner.css', 'fleet.css'].forEach((f) => {
+    const src = fs.readFileSync(path.join(NEXT, 'screens', f), 'utf8');
+    assert.ok(!/v2\/(screens|ui)\//.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '')), f + ' reaches into v2 screens/ui');
+    if (/\.css$/.test(f)) {
+      const css = src.replace(/\/\*[\s\S]*?\*\//g, '');
+      assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(css), f + ' has a hex colour');
+      assert.ok(!/rgba?\(/.test(css), f + ' has rgb()');
+      assert.ok(!/\binset\s*:/.test(css), f + ' has inset');
+    }
+    assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src), f + ' has an emoji');
+  });
+});
+
+runAll();

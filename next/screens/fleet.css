@@ -1,0 +1,50 @@
+/* Saathi Next -- Fleet (buses, people, fuel, reviews) and its sheets. Tokens only, no nesting.
+ * The look is docs/v2/plan/juice/owner.html (Fleet): segmented control, search, a legend, one grouped list. */
+
+.n4-fleet .k-search { margin-bottom: 12px; }
+.n4-count { margin: 0 4px 10px; font-size: var(--fs-13); line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.n4-legend { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
+.n4-lg { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-11); line-height: 14px; font-weight: 500; color: var(--text-2); background-color: transparent; border: 1px solid transparent; }
+.n4-lg.on { background-color: var(--surface); border-color: var(--border-card); color: var(--ink); }
+.n4-tag { flex-shrink: 0; font-size: var(--fs-11); line-height: 14px; font-weight: 500; color: var(--text-2); }
+.n4-more { margin: 10px auto 0; }
+.n4-chiprow { margin-bottom: 10px; }
+.n4-fleet .k-groupw { margin-top: 0; }
+.n4-fleet .k-groupw + .k-btn { margin-top: 10px; }
+
+/* the crew score pill: red under 55, amber under 70, else green */
+.n4-pill { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 30px; padding: 0 10px; border-radius: var(--r-pill); font-size: var(--fs-14); font-weight: 700; font-variant-numeric: tabular-nums; }
+.n4-pill-red { background-color: var(--red-soft); color: var(--red); }
+.n4-pill-amber { background-color: var(--amber-soft); color: var(--amber); }
+.n4-pill-green { background-color: var(--green-soft); color: var(--green); }
+.n4-pill-none { background-color: var(--slate-soft); color: var(--slate); font-weight: 500; }
+.n4-note { display: block; margin-top: 1px; font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
+.n4-note.red { color: var(--red); }
+
+/* fuel */
+.n4-fuelbtn { margin-bottom: 12px; }
+.n4-fuelsave { margin-top: 18px; }
+.n4-full { margin-top: 12px; }
+.n4-full .k-foot { margin-top: 8px; }
+
+/* reviews */
+.n4-rvs { display: flex; flex-direction: column; gap: 10px; }
+.n4-rv { padding: 14px 16px; }
+.n4-rv-h { display: flex; align-items: center; justify-content: space-between; }
+.n4-stars { display: inline-flex; gap: 2px; }
+.n4-star { display: inline-flex; color: var(--track); }
+.n4-star.on { color: var(--amber); }
+.n4-rv-w { font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
+.n4-rv-t { margin: 8px 0 10px; font-size: var(--fs-15); line-height: 21px; color: var(--ink); }
+.n4-rv-g { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* the bus and person sheets */
+.n4-bushead { padding: 16px; margin-bottom: 12px; }
+.n4-bus-n { margin: 8px 0 0; font-size: var(--fs-24); line-height: 28px; font-weight: 600; letter-spacing: -0.6px; color: var(--ink); }
+.n4-bus-m { margin-top: 2px; font-size: var(--fs-13); line-height: 18px; color: var(--text-2); }
+.n4-person-h { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 4px 0 8px; }
+.n4-person-h .n4-bus-n { margin-top: 10px; }
+.n4-bus-act { margin-top: 20px; }
+.n4-fleet .k-tiles + .k-groupw, .k-sheet-body .k-tiles + .k-groupw { margin-top: 6px; }
+.n4-fields { margin-top: 12px; }
+.k-sheet-body .k-groupw + .n4-fields { margin-top: 12px; }
