@@ -1,0 +1,235 @@
+/* Tests for next/ kit: tokens.css, kit.css, kit.js, icons.js, words.js, fonts.
+ * Run: node test_next_kit.js   (needs no browser; exits non-zero on any failure)
+ *
+ * What the spec (saathi-next-frontend-slices.md, N1) asks this file to hold:
+ *   1. every word the kit registers has a non-empty en and a non-empty hi; an unregistered id throws
+ *   2. avatar initials and colour are deterministic and follow section 4.16 (djb2, mod 8; Latin and Devanagari)
+ *   3. Kit.esc escapes
+ *   4. no hex or rgba() in next/*.css outside tokens.css (so a colour is changed in one file)
+ *   5. no fonts.googleapis anywhere in next/ (the PWA is offline; the office network is not trusted)
+ *   6. scripts/check-css-floor.sh next is clean (Chrome 109, no emoji)
+ * Plus the contract the screen slices are written against: the components return what they promise, a disabled
+ * button is aria-disabled and never `disabled`, Kit.on hands over typed args, every icon name renders, and the
+ * three Inter weights and the OFL licence are on disk.
+ *
+ * Each claim was broken once, alone, and watched go red; the mutation in the build report names which. */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const ROOT = __dirname;
+const NEXT = path.join(ROOT, 'next');
+const W = require(path.join(NEXT, 'words.js'));
+const Icon = require(path.join(NEXT, 'icons.js'));
+const Kit = require(path.join(NEXT, 'kit.js'));
+
+let fails = 0;
+function test(name, fn) {
+  try { fn(); console.log('  ok  ' + name); }
+  catch (e) { console.log(' FAIL ' + name + '\n        ' + String(e && e.message).split('\n').join('\n        ')); fails++; }
+}
+const read = (p) => fs.readFileSync(p, 'utf8');
+function walk(dir, out) {
+  out = out || [];
+  fs.readdirSync(dir, { withFileTypes: true }).forEach((d) => {
+    const p = path.join(dir, d.name);
+    if (d.isDirectory()) walk(p, out); else out.push(p);
+  });
+  return out;
+}
+const stripCssComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '');
+
+/* ---- 1. words ------------------------------------------------------------------------------------------ */
+test('every registered word has a non-empty en and a non-empty hi', () => {
+  const all = W.all();
+  const ids = Object.keys(all);
+  assert.ok(ids.length > 60, 'expected the kit and section 8.4 words, found ' + ids.length);
+  const bad = ids.filter((id) => !all[id].en || !all[id].hi);
+  assert.deepStrictEqual(bad, [], 'words with an empty en or hi: ' + bad.join(', '));
+  assert.deepStrictEqual(W.missing(), [], 'pending words: ' + W.missing().join(', '));
+});
+
+test('section 8.4 words carry the Hindi the table gives', () => {
+  W.setLang('hi');
+  try {
+    assert.strictEqual(W.t('today'), 'आज');
+    assert.strictEqual(W.t('wrongPasscode'), 'गलत पासकोड');
+    assert.strictEqual(W.t('welcomeBack', { name: 'Vajid' }), 'फिर से स्वागत है, Vajid');
+    assert.strictEqual(W.t('minAgo', [4]), '4 मिनट पहले');
+  } finally { W.setLang('en'); }
+  assert.strictEqual(W.t('minAgo', [4]), '4 min ago');
+});
+
+test('an unregistered id throws, and a pending word draws English and is listed', () => {
+  assert.throws(() => W.t('noSuchWordAnywhere'), /unregistered/);
+  W.register({ __pendingProbe: { en: 'Probe', hi: '' } });
+  W.setLang('hi');
+  try { assert.strictEqual(W.t('__pendingProbe'), 'Probe'); } finally { W.setLang('en'); }
+  assert.ok(W.missing().indexOf('__pendingProbe') >= 0);
+  assert.throws(() => W.register({ today: { en: 'Today', hi: 'कुछ और' } }), /different/);
+});
+
+/* ---- 2. avatar ----------------------------------------------------------------------------------------- */
+function djb2Index(name) {
+  const s = name.trim().toLowerCase();
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) + s.charCodeAt(i)) >>> 0;
+  return h % 8;
+}
+test('avatar colour is djb2 of the lower-cased English name, mod 8, and does not depend on case or padding', () => {
+  ['Vajid', 'Mohan Ji', 'Rajendra Prasad Shekhawat', 'Imran', 'Salim Khan', 'Brijesh Kumar'].forEach((n) => {
+    assert.strictEqual(Kit.avatarColour(n).bg, 'var(--av-' + djb2Index(n) + ')', n);
+    assert.deepStrictEqual(Kit.avatarColour('  ' + n.toUpperCase() + ' '), Kit.avatarColour(n), n + ' padded and shouted');
+  });
+  /* pinned values, so a change to the hash is a deliberate edit of this file and not a quiet drift */
+  assert.strictEqual(Kit.avatarColour('Vajid').index, djb2Index('Vajid'));
+  assert.strictEqual(Kit.avatarColour('a').index, (5381 * 33 + 97) % 8);
+  const seen = {};
+  for (let i = 0; i < 200; i++) seen[Kit.avatarColour('person ' + i).index] = 1;
+  assert.strictEqual(Object.keys(seen).length, 8, 'all eight palette slots are reachable');
+});
+
+test('avatar initials follow section 4.16 for Latin and Devanagari', () => {
+  assert.strictEqual(Kit.initials('Rajendra Prasad Shekhawat'), 'RS');
+  assert.strictEqual(Kit.initials('Suresh'), 'S');
+  assert.strictEqual(Kit.initials('  mohan ji '), 'MJ');
+  assert.strictEqual(Kit.initials('राम'), 'रा');
+  assert.strictEqual(Kit.initials('क्षितिज'), 'क');
+  assert.strictEqual(Kit.initials('श्री'), 'श');
+  assert.strictEqual(Kit.initials('क़ाज़ी'), 'क़ा');
+  assert.strictEqual(Kit.initials(''), '?');
+  const a = Kit.avatar({ id: 'u1', name: 'Vajid', size: 65 });
+  assert.ok(/width:65px/.test(a) && />V</.test(a) && /var\(--av-\d\)/.test(a), a);
+});
+
+/* ---- 3. esc -------------------------------------------------------------------------------------------- */
+test('Kit.esc escapes the five characters and tolerates null', () => {
+  assert.strictEqual(Kit.esc('<a href="x" onclick=\'y\'>&</a>'), '&lt;a href=&quot;x&quot; onclick=&#39;y&#39;&gt;&amp;&lt;/a&gt;');
+  assert.strictEqual(Kit.esc(null), '');
+  assert.strictEqual(Kit.esc(undefined), '');
+  assert.strictEqual(Kit.esc(0), '0');
+  /* components escape the text they are given */
+  assert.ok(Kit.row({ title: '<b>x</b>' }).indexOf('<b>') < 0);
+  assert.ok(Kit.header({ title: 'A&B' }).indexOf('A&amp;B') >= 0);
+});
+
+/* ---- 4. no colour literal outside tokens.css ------------------------------------------------------------ */
+test('no hex or rgba() in next/*.css outside tokens.css', () => {
+  const css = walk(NEXT).filter((p) => p.endsWith('.css') && path.basename(p) !== 'tokens.css');
+  assert.ok(css.some((p) => path.basename(p) === 'kit.css'), 'next/kit.css exists');
+  const hits = [];
+  css.forEach((p) => {
+    stripCssComments(read(p)).split('\n').forEach((line, i) => {
+      if (/#[0-9a-fA-F]{3,8}\b/.test(line) || /\brgba?\s*\(/.test(line) || /\bhsla?\s*\(/.test(line)) hits.push(path.relative(ROOT, p) + ':' + (i + 1) + '  ' + line.trim());
+    });
+  });
+  assert.deepStrictEqual(hits, [], 'colour literals outside tokens.css:\n' + hits.join('\n'));
+});
+
+test('tokens.css is one :root block of custom properties and nothing else', () => {
+  const s = stripCssComments(read(path.join(NEXT, 'tokens.css'))).trim();
+  assert.ok(/^:root\s*\{/.test(s) && /\}$/.test(s), 'starts with :root and ends with its brace');
+  assert.strictEqual((s.match(/\{/g) || []).length, 1, 'exactly one block');
+  s.slice(s.indexOf('{') + 1, -1).split(';').map((d) => d.trim()).filter(Boolean).forEach((d) => {
+    assert.ok(/^--[a-z0-9-]+\s*:/.test(d), 'not a custom property: ' + d);
+  });
+  assert.ok(/--bg:\s*#f7f5f4/i.test(s), 'one page background, #f7f5f4');
+  assert.ok(/--action:\s*#1c1c1e/i.test(s), 'black is the primary');
+});
+
+/* ---- 5. no font CDN, and the fonts are on disk --------------------------------------------------------- */
+test('no fonts.googleapis (or gstatic) anywhere in next/, and Inter 400/500/600 + OFL are self-hosted', () => {
+  const hits = walk(NEXT).filter((p) => !/\.woff2?$/.test(p)).filter((p) => /fonts\.(googleapis|gstatic)\.com/.test(read(p)));
+  assert.deepStrictEqual(hits.map((p) => path.relative(ROOT, p)), []);
+  ['inter-400.woff2', 'inter-500.woff2', 'inter-600.woff2'].forEach((f) => {
+    const b = fs.readFileSync(path.join(NEXT, 'fonts', f));
+    assert.ok(b.length > 10000 && b.slice(0, 4).toString() === 'wOF2', f + ' is a real woff2 file');
+  });
+  assert.ok(/SIL OPEN FONT LICENSE/i.test(read(path.join(NEXT, 'fonts', 'OFL.txt'))), 'OFL.txt carries the licence');
+  const css = read(path.join(NEXT, 'kit.css'));
+  ['400', '500', '600'].forEach((w) => assert.ok(css.indexOf("fonts/inter-" + w + ".woff2") >= 0, 'kit.css loads weight ' + w));
+});
+
+/* ---- 6. the Chrome 109 floor --------------------------------------------------------------------------- */
+test('scripts/check-css-floor.sh next is clean', () => {
+  const r = spawnSync('bash', [path.join(ROOT, 'scripts', 'check-css-floor.sh'), 'next'], { cwd: ROOT, encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, 'floor check failed:\n' + (r.stdout || '') + (r.stderr || ''));
+});
+
+/* ---- the contract the screen slices code against -------------------------------------------------------- */
+test('every icon name renders an svg, and Icon throws on an unknown name', () => {
+  const names = Icon.names();
+  ['today', 'inbox', 'money', 'bus', 'yard', 'moon', 'people', 'search', 'chevron', 'close', 'plus', 'check', 'warning', 'camera', 'issue', 'receive', 'delete-key', 'lock', 'cloud-off', 'logo'].forEach((n) => assert.ok(names.indexOf(n) >= 0, 'icon ' + n));
+  names.forEach((n) => { const s = Icon(n, 20); assert.ok(/^<svg /.test(s) && /<\/svg>$/.test(s) && /aria-hidden="true"/.test(s), n); });
+  assert.throws(() => Icon('nope'), /no icon/);
+  assert.ok(/width="30"/.test(Icon('search', 30)));
+});
+
+test('controls: data-act, data-args, data-control, aria-disabled and never the disabled attribute', () => {
+  const r = Kit.row({ act: 'open', args: { id: 7 }, title: 'T', sub: 'S', right: { text: '32d', tone: 'red' }, dot: 'red', chevron: true, control: 'row-x' });
+  assert.ok(/data-act="open"/.test(r) && /data-control="row-x"/.test(r) && /data-json="1"/.test(r) && /k-chev/.test(r) && /k-tone-red/.test(r), r);
+  assert.ok(/^<div class="k-row"/.test(Kit.row({ title: 'plain' })), 'a row with no act is not a button');
+  const b = Kit.button({ label: 'Save', kind: 'primary', act: 'save', control: 'save-btn', disabled: true, hint: 'Pick a bus' });
+  assert.ok(/aria-disabled="true"/.test(b) && !/ disabled[ >=]/.test(b) && /k-hint/.test(b) && /data-control="save-btn"/.test(b), b);
+  assert.ok(/k-btn-secondary/.test(Kit.button({ label: 'x', kind: 'secondary' })));
+  assert.ok(/class="k-badge k-b-green"/.test(Kit.badge('On road', 'green')));
+});
+
+test('segmented, chips and tabbar mark exactly one selection and carry the act the screen listens for', () => {
+  const s = Kit.segmented({ id: 'period', items: [{ id: 'm', label: 'This month' }, { id: 'l', label: 'Last month' }, { id: 'y', label: 'Year' }], on: 'l' });
+  assert.ok(/data-i="1"/.test(s) && /--n:3/.test(s) && (s.match(/aria-selected="true"/g) || []).length === 1 && /data-act="period" data-args="l"/.test(s), s);
+  const c = Kit.chips({ id: 'f', items: [{ id: 'a', label: 'All', count: 149 }, { id: 's', label: 'Safety', count: 0 }], on: 'a' });
+  assert.ok((c.match(/class="k-chip on"/g) || []).length === 1 && />149</.test(c) && />0</.test(c), 'a count of 0 is still drawn: ' + c);
+  const t = Kit.tabbar({ items: [{ id: 'today', label: 'Today', icon: 'today' }, { id: 'inbox', label: 'Inbox', icon: 'inbox', count: 120 }], on: 'inbox' });
+  assert.ok(/aria-current="page"/.test(t) && /99\+/.test(t) && /data-act="tab" data-args="inbox"/.test(t), t);
+});
+
+test('dots, keypad, skeleton, empty, error, group and hero return the structure the screens style against', () => {
+  assert.ok((Kit.dots(4, 3).match(/k-dotp on/g) || []).length === 3 && (Kit.dots(4, 3).match(/k-dotp/g) || []).length === 4);
+  assert.ok(/3 of 4 digits entered/.test(Kit.dots(4, 3)));
+  const kp = Kit.keypad();
+  assert.strictEqual((kp.match(/data-act="key"/g) || []).length, 10);
+  assert.ok(/data-act="del"/.test(kp) && /data-empty/.test(kp));
+  assert.strictEqual((Kit.skeleton(3).match(/k-sk-row/g) || []).length, 3);
+  assert.ok(/aria-busy="true"/.test(Kit.skeleton(1)));
+  assert.ok(/k-empty/.test(Kit.empty({ icon: 'check-circle', title: 'All clear' })));
+  assert.ok(/Tap to try again/.test(Kit.error({ title: 'Could not load buses', act: 'retry' })));
+  const g = Kit.group({ head: { title: 'Waiting for you', link: { label: 'See all', act: 'seeAll' } }, foot: 'Updated', rows: [Kit.row({ title: 'a' }), Kit.row({ title: 'b' })] });
+  assert.ok(/k-section-t/.test(g) && /data-act="seeAll"/.test(g) && /k-foot/.test(g) && (g.match(/class="k-row"/g) || []).length === 2);
+  const h = Kit.hero({ label: 'Running cost', value: '11.40', unit: 'lakh', sub: '6% more', tone: 'amber', aside: '<i></i>' });
+  assert.ok(/k-hero-value/.test(h) && /k-hero-unit/.test(h) && /k-tone-amber/.test(h));
+  assert.ok(/k-tile-dark/.test(Kit.tile({ label: 'Issue a part', icon: 'issue', tone: 'dark', act: 'issue' })));
+});
+
+test('Kit.ago: just now, minutes, hours, yesterday, date, date with year', () => {
+  const now = new Date(2026, 11, 6, 15, 0, 0).getTime();
+  assert.strictEqual(Kit.ago(now - 20000, now), 'just now');
+  assert.strictEqual(Kit.ago(now - 4 * 60000, now), '4 min ago');
+  assert.strictEqual(Kit.ago(now - 3 * 3600000, now), '3 h ago');
+  assert.strictEqual(Kit.ago(new Date(2026, 11, 5, 8, 40).getTime(), now), 'yesterday at 08:40');
+  assert.strictEqual(Kit.ago(new Date(2026, 11, 2, 9, 5).getTime(), now), '2 Dec at 09:05');
+  assert.strictEqual(Kit.ago(new Date(2025, 11, 6, 9, 5).getTime() - 86400000, now), '5 Dec 2025');
+});
+
+test('Kit.on is one delegated listener per root and hands over typed args', () => {
+  let listeners = 0, handler = null;
+  const root = { addEventListener: (t, f) => { listeners++; handler = f; }, contains: () => true };
+  const mk = (act, args, json) => {
+    const attr = { 'data-act': act, 'data-args': args, 'data-json': json };
+    const el = { getAttribute: (k) => (attr[k] === undefined ? null : attr[k]), parentElement: null };
+    el.closest = () => el;
+    return el;
+  };
+  const got = [];
+  Kit.on(root, 'a', (el) => got.push(['a', el.args]));
+  Kit.on(root, 'b', (el) => got.push(['b', el.args]));
+  assert.strictEqual(listeners, 1, 'one listener for two acts');
+  handler({ target: mk('a', '7', null) });
+  handler({ target: mk('b', '{"id":7}', '1') });
+  handler({ target: mk('zzz', 'x', null) });
+  assert.deepStrictEqual(got, [['a', '7'], ['b', { id: 7 }]], 'a string arg stays a string; an object comes back an object');
+});
+
+console.log(fails ? '\n' + fails + ' failed' : '\nall passed');
+process.exit(fails ? 1 : 0);

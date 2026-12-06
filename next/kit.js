@@ -1,0 +1,665 @@
+/* Saathi Next kit: every component the screens are drawn from. Plain script, ES5, one global (Kit).
+ * Styles: next/kit.css (tokens in next/tokens.css). Words: W (next/words.js). Icons: Icon (next/icons.js).
+ * Test: test_next_kit.js. Spec: saathi-next-frontend-slices.md "N1", saathi-next-ui.md section 4, and the Juice
+ * files for the look.
+ *
+ * HOW A COMPONENT WORKS. Every component but the overlays returns an HTML string. The screen puts the string in
+ * the page and wires it once with Kit.on(root, act, fn): one delegated click listener per root, matched on
+ * data-act. The element a handler gets is the one that carries data-act, with `el.args` already set to the
+ * `args` the component was drawn with (a string stays a string; anything else went through JSON). Text options
+ * (title, sub, right, label) are plain text and are escaped here; pass { html: '...' } where markup is meant.
+ *
+ * The overlays (sheet, dialog, toast, picker) draw themselves into document.body and hand back a handle.
+ *
+ * W and Icon are looked up when something is drawn, never at load, so the script order in index.html does not
+ * matter and a node test can require this file alone. */
+var Kit = (function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ lookups */
+  function words() { return typeof W !== 'undefined' ? W : require('./words.js'); }
+  function icons() { return typeof Icon !== 'undefined' ? Icon : require('./icons.js'); }
+  function t(id, a) { return words().t(id, a); }
+  function ic(name, size) { return icons()(name, size); }
+  function hasDom() { return typeof document !== 'undefined'; }
+
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  /* text that may be markup: a string is escaped, { html } is trusted */
+  function txt(v) { return v && typeof v === 'object' && v.html !== undefined ? v.html : esc(v); }
+  function has(v) { return v !== undefined && v !== null && v !== ''; }
+
+  function attrs(o) {
+    var s = '';
+    if (o.act) s += ' data-act="' + esc(o.act) + '"';
+    if (o.args !== undefined) s += ' data-args="' + esc(typeof o.args === 'string' ? o.args : JSON.stringify(o.args)) + '"' + (typeof o.args === 'string' ? '' : ' data-json="1"');
+    if (o.control) s += ' data-control="' + esc(o.control) + '"';
+    return s;
+  }
+
+  /* ------------------------------------------------------------------ events */
+  function parseArgs(el) {
+    var a = el.getAttribute('data-args');
+    if (a === null) return undefined;
+    /* a string drawn as a string stays one ("7" is not 7): only args that were not strings carry data-json */
+    if (el.getAttribute('data-json') === '1') { try { return JSON.parse(a); } catch (e) { return a; } }
+    return a;
+  }
+
+  function on(root, act, fn) {
+    var m = root.__kitActs;
+    if (!m) {
+      m = root.__kitActs = {};
+      root.addEventListener('click', function (ev) {
+        var el = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
+        while (el && root.contains(el)) {
+          var f = m[el.getAttribute('data-act')];
+          if (f) {
+            /* a disabled control is still tappable (so it can say why) but does nothing else */
+            if (el.getAttribute('aria-disabled') === 'true') return;
+            el.args = parseArgs(el);
+            f(el, ev);
+            return;
+          }
+          el = el.parentElement ? el.parentElement.closest('[data-act]') : null;
+        }
+      });
+    }
+    m[act] = fn;
+  }
+
+  /* ------------------------------------------------------------------ avatar */
+  /* section 4.16. Latin: first letter of the first word and of the last word. Devanagari: one initial, the
+     first consonant plus its nukta, one vowel sign and one candrabindu/anusvara; a virama ends it, so a
+     conjunct shows its first consonant only. */
+  function initials(name) {
+    var n = String(name === null || name === undefined ? '' : name).replace(/^\s+|\s+$/g, '');
+    if (!n) return '?';
+    var words2 = n.split(/\s+/);
+    var first = words2[0];
+    var c0 = first.charCodeAt(0);
+    if (c0 >= 0x0900 && c0 <= 0x097F) {
+      var out = first.charAt(0), i = 1, c;
+      c = first.charCodeAt(i);
+      if (c === 0x093C) { out += first.charAt(i); i++; }
+      c = first.charCodeAt(i);
+      if (c >= 0x093E && c <= 0x094C) { out += first.charAt(i); i++; }
+      c = first.charCodeAt(i);
+      if (c === 0x0901 || c === 0x0902) { out += first.charAt(i); }
+      return out;
+    }
+    var a = first.charAt(0).toUpperCase();
+    if (words2.length >= 2) a += words2[words2.length - 1].charAt(0).toUpperCase();
+    return a;
+  }
+
+  /* djb2 over the UTF-16 units of the lower-cased, trimmed English name; index = hash mod 8 */
+  function avatarColour(name) {
+    var s = String(name === null || name === undefined ? '' : name).replace(/^\s+|\s+$/g, '').toLowerCase();
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h * 33) + s.charCodeAt(i)) >>> 0;
+    var idx = h % 8;
+    return { bg: 'var(--av-' + idx + ')', fg: 'var(--ink)', index: idx };
+  }
+
+  function avatar(o) {
+    var size = o.size || 34;
+    var c = avatarColour(o.name);
+    var fs = size < 30 ? 11 : size < 40 ? 13 : size < 70 ? 14 : Math.round(size * 0.3);
+    return '<span class="k-av"' + (has(o.id) ? ' data-id="' + esc(o.id) + '"' : '') +
+      ' style="width:' + size + 'px;height:' + size + 'px;font-size:' + fs + 'px;background-color:' + c.bg + ';color:' + c.fg + '" aria-hidden="true">' +
+      esc(initials(o.name)) + '</span>';
+  }
+
+  /* ------------------------------------------------------------------ plain components */
+  function badge(text, tone) {
+    return '<span class="k-badge k-b-' + esc(tone || 'grey') + '">' + esc(text) + '</span>';
+  }
+
+  function header(o) {
+    var av = o.avatar ? '<button type="button" class="k-avatar-btn" data-act="profile" aria-label="' + esc(t('kitProfile')) + '">' +
+      avatar({ id: o.avatar.id, name: o.avatar.name, size: 34 }) + '</button>' : '';
+    return '<header class="k-header"><div class="k-header-t"><h1 class="k-title">' + txt(o.title) + '</h1>' +
+      (has(o.sub) ? '<p class="k-sub">' + txt(o.sub) + '</p>' : '') + '</div>' + av + '</header>';
+  }
+
+  function search(o) {
+    return '<label class="k-search">' + ic('search', 15) +
+      '<input class="k-search-in" id="' + esc(o.id) + '" type="search" autocomplete="off" placeholder="' + esc(o.placeholder) + '" aria-label="' + esc(o.placeholder) + '">' +
+      '</label>';
+  }
+
+  function group(o) {
+    var head = '';
+    if (o.head && typeof o.head === 'object' && o.head.title !== undefined) {
+      var l = o.head.link;
+      head = '<div class="k-section"><h2 class="k-section-t">' + txt(o.head.title) + '</h2>' +
+        (l ? '<button type="button" class="k-link"' + attrs(l) + '>' + esc(l.label) + '</button>' : '') + '</div>';
+    } else if (has(o.head)) {
+      head = '<div class="k-section"><h2 class="k-section-t">' + txt(o.head) + '</h2></div>';
+    }
+    return '<section class="k-groupw">' + head + '<div class="k-group">' + (o.rows || []).join('') + '</div>' +
+      (has(o.foot) ? '<p class="k-foot">' + txt(o.foot) + '</p>' : '') + '</section>';
+  }
+
+  function row(o) {
+    var lead = '';
+    if (o.dot) lead = '<span class="k-dot-s k-bg-' + esc(o.dot) + '"></span>';
+    else if (o.icon) lead = '<span class="k-tile-ic k-t-' + esc(o.icon.tone || 'grey') + '">' + ic(o.icon.name, 17) + '</span>';
+    else if (o.avatar) lead = avatar({ id: o.avatar.id, name: o.avatar.name, size: 34 });
+    var right = '';
+    if (has(o.right)) {
+      var r = o.right;
+      var tone = r && typeof r === 'object' && r.tone ? ' k-tone-' + esc(r.tone) : '';
+      var inner = r && typeof r === 'object' && r.text !== undefined ? esc(r.text) : txt(r);
+      right = '<span class="k-row-r' + tone + '">' + inner + '</span>';
+    }
+    var tag = o.act ? 'button' : 'div';
+    return '<' + tag + (o.act ? ' type="button"' : '') + ' class="k-row' + (o.act ? ' k-row-tap' : '') + '"' + attrs(o) + '>' +
+      lead +
+      '<span class="k-row-main"><span class="k-row-title">' + txt(o.title) + '</span>' +
+      (has(o.sub) ? '<span class="k-row-sub">' + txt(o.sub) + '</span>' : '') + '</span>' +
+      right + (o.badge || '') + (o.chevron ? '<span class="k-chev">' + ic('chevron', 14) + '</span>' : '') +
+      '</' + tag + '>';
+  }
+
+  /* segmented control: the thumb is its own element so it can slide (transform only). The track's data-i is
+     the selected index, which is all the stylesheet needs to place the thumb. */
+  function segmented(o) {
+    var on = 0;
+    var btns = o.items.map(function (it, i) {
+      var sel = it.id === o.on;
+      if (sel) on = i;
+      return '<button type="button" role="tab" class="k-seg-b' + (sel ? ' on' : '') + '" aria-selected="' + sel + '" data-act="' + esc(o.id) + '" data-args="' + esc(it.id) + '">' + esc(it.label) + '</button>';
+    }).join('');
+    return '<div class="k-seg" role="tablist" data-i="' + on + '" style="--n:' + o.items.length + '"><span class="k-seg-thumb"></span>' + btns + '</div>';
+  }
+
+  function chips(o) {
+    return '<div class="k-chips" role="tablist">' + o.items.map(function (it) {
+      var sel = it.id === o.on;
+      return '<button type="button" role="tab" class="k-chip' + (sel ? ' on' : '') + '" aria-selected="' + sel + '" data-act="' + esc(o.id) + '" data-args="' + esc(it.id) + '">' +
+        esc(it.label) + (it.count !== undefined && it.count !== null ? ' <span class="k-chip-n">' + esc(it.count) + '</span>' : '') + '</button>';
+    }).join('') + '</div>';
+  }
+
+  /* hero: the one big card a home opens with. kind 'figure' (default) is the Today / Money total; 'action' is
+     the in-hand job and the driver's check-in, with the bigger radius. */
+  function hero(o) {
+    var tag = o.act ? 'button' : 'div';
+    return '<' + tag + (o.act ? ' type="button"' : '') + ' class="k-hero' + (o.kind === 'action' ? ' k-hero-act' : '') + (o.act ? ' k-press' : '') + '"' + attrs(o) + '>' +
+      '<span class="k-hero-main">' +
+      (has(o.label) ? '<span class="k-hero-label">' + txt(o.label) + '</span>' : '') +
+      (has(o.value) ? '<span class="k-hero-value">' + txt(o.value) + (has(o.unit) ? ' <span class="k-hero-unit">' + esc(o.unit) + '</span>' : '') + '</span>' : '') +
+      (has(o.sub) ? '<span class="k-hero-sub k-tone-' + esc(o.tone || 'grey') + '">' + txt(o.sub) + '</span>' : '') +
+      (o.body || '') +
+      '</span>' + (o.aside || '') + '</' + tag + '>' +
+      (has(o.foot) ? '<p class="k-foot k-foot-hero">' + txt(o.foot) + '</p>' : '');
+  }
+
+  /* tile: a stat tile, or with tone 'dark' the black action tile of the Counter (label, icon, no value) */
+  function tile(o) {
+    var tag = o.act ? 'button' : 'div';
+    return '<' + tag + (o.act ? ' type="button"' : '') + ' class="k-tile' + (o.tone === 'dark' ? ' k-tile-dark' : '') + (o.act ? ' k-press' : '') + '"' + attrs(o) + '>' +
+      (o.icon ? '<span class="k-tile-i">' + ic(o.icon, 20) + '</span>' : '') +
+      '<span class="k-tile-label">' + txt(o.label) + '</span>' +
+      (has(o.value) ? '<span class="k-tile-value">' + txt(o.value) + (has(o.unit) ? ' <span class="k-tile-unit">' + esc(o.unit) + '</span>' : '') + '</span>' : '') +
+      '</' + tag + '>';
+  }
+
+  /* button: primary (black pill), secondary (grey pill), plain (text). aria-disabled, never the disabled
+     attribute, and a disabled button always has a hint line saying what is missing. */
+  function button(o) {
+    var kind = o.kind || 'primary';
+    var dis = o.disabled ? ' aria-disabled="true"' : '';
+    return '<button type="button" class="k-btn k-btn-' + esc(kind) + '"' + attrs(o) + dis + '>' +
+      (o.icon ? ic(o.icon, 18) : '') + '<span>' + txt(o.label) + '</span></button>' +
+      (has(o.hint) ? '<p class="k-hint" aria-live="polite">' + esc(o.hint) + '</p>' : '');
+  }
+
+  /* the floating white pill. Buttons carry data-act="tab" and data-args=<item id>. */
+  function tabbar(o) {
+    return '<nav class="k-tabbar"><div class="k-tabbar-in" style="--n:' + o.items.length + '">' + o.items.map(function (it) {
+      var sel = it.id === o.on;
+      return '<button type="button" class="k-tab' + (sel ? ' on' : '') + '" data-act="tab" data-args="' + esc(it.id) + '"' + (sel ? ' aria-current="page"' : '') + '>' +
+        '<span class="k-tab-ic">' + ic(it.icon, 19) + (it.count ? '<span class="k-tab-n">' + (it.count > 99 ? '99+' : esc(it.count)) + '</span>' : '') + '</span>' +
+        '<span class="k-tab-l">' + esc(it.label) + '</span></button>';
+    }).join('') + '</div></nav>';
+  }
+
+  function empty(o) {
+    return '<div class="k-empty">' + ic(o.icon || 'check-circle', 44) + '<h2 class="k-empty-t">' + txt(o.title) + '</h2>' +
+      (has(o.sub) ? '<p class="k-empty-s">' + txt(o.sub) + '</p>' : '') + '</div>';
+  }
+
+  /* static grey shapes, nothing moves (section 4.19) */
+  function skeleton(n) {
+    var rows = '';
+    for (var i = 0; i < (n || 3); i++) rows += '<div class="k-sk-row"><span class="k-sk-sq"></span><span class="k-sk-bars"><i class="k-sk-bar k-sk-a"></i><i class="k-sk-bar k-sk-b"></i></span></div>';
+    return '<div class="k-group k-sk" aria-busy="true"><span class="k-vh">' + esc(t('kitLoading')) + '</span>' + rows + '</div>';
+  }
+
+  function error(o) {
+    return '<div class="k-group">' + row({ act: o.act, args: o.args, title: o.title, sub: t('kitTapRetry'), icon: { name: 'warning', tone: 'red' } }) + '</div>';
+  }
+
+  /* section 4.19 "Time". ts and now are epoch milliseconds. */
+  function ago(ts, now) {
+    var diff = now - ts;
+    if (diff < 60000) return t('justNow');
+    var min = Math.floor(diff / 60000);
+    if (min < 60) return t('minAgo', [min]);
+    var h = Math.floor(diff / 3600000);
+    if (h < 24) return t('hAgo', [h]);
+    var d = new Date(ts), n = new Date(now);
+    var p2 = function (x) { return (x < 10 ? '0' : '') + x; };
+    var hm = p2(d.getHours()) + ':' + p2(d.getMinutes());
+    var dayBefore = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
+    if (d.getFullYear() === dayBefore.getFullYear() && d.getMonth() === dayBefore.getMonth() && d.getDate() === dayBefore.getDate()) return t('kitYesterdayAt', [hm]);
+    var mon = t('kitMon' + d.getMonth());
+    if (diff > 365 * 86400000) return t('kitDateYear', [d.getDate(), mon, d.getFullYear()]);
+    return t('kitDateAt', [d.getDate(), mon, hm]);
+  }
+
+  function field(o) {
+    return '<label class="k-field" for="' + esc(o.id) + '"><span class="k-field-l">' + txt(o.label) + '</span>' +
+      '<input class="k-field-in" id="' + esc(o.id) + '" type="' + esc(o.type || 'text') + '"' +
+      (has(o.value) ? ' value="' + esc(o.value) + '"' : '') + (o.inputmode ? ' inputmode="' + esc(o.inputmode) + '"' : '') + ' autocomplete="off"></label>';
+  }
+
+  function photo(o) {
+    return '<div class="k-photo"><span class="k-photo-l">' + txt(o.label) + '</span>' +
+      '<label class="k-photo-slot" aria-label="' + esc(t('kitTakePhoto')) + '">' + ic('camera', 22) +
+      '<input class="k-vh" id="' + esc(o.id) + '" type="file" accept="image/*" capture="environment"></label></div>';
+  }
+
+  function dots(total, filled) {
+    var s = '';
+    for (var i = 0; i < total; i++) s += '<span class="k-dotp' + (i < filled ? ' on' : '') + '"></span>';
+    return '<div class="k-dots" role="img" aria-label="' + esc(t('kitDigits', [filled, total])) + '">' + s + '</div>';
+  }
+
+  /* data-empty is set while no digit is entered, which hides the delete key (fade). The screen removes it
+     with el.removeAttribute('data-empty') on the first digit. */
+  function keypad() {
+    var k = '';
+    for (var i = 1; i <= 9; i++) k += '<button type="button" class="k-key" data-act="key" data-args="' + i + '">' + i + '</button>';
+    return '<div class="k-keypad" data-empty="1">' + k + '<span class="k-key-gap"></span>' +
+      '<button type="button" class="k-key" data-act="key" data-args="0">0</button>' +
+      '<button type="button" class="k-key k-key-del" data-act="del" aria-label="' + esc(t('kitDelete')) + '">' + ic('delete-key', 22) + '</button></div>';
+  }
+
+  function shake(el) {
+    if (!el) return;
+    el.classList.remove('k-shake');
+    void el.offsetWidth;
+    el.classList.add('k-shake');
+    var done = function () { el.classList.remove('k-shake'); el.removeEventListener('animationend', done); };
+    el.addEventListener('animationend', done);
+    setTimeout(done, 400);
+  }
+
+  /* ------------------------------------------------------------------ overlays */
+  function layer(cls) {
+    var d = document.createElement('div');
+    d.className = 'k-layer ' + cls;
+    document.body.appendChild(d);
+    return d;
+  }
+  function reduced() {
+    return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  var stack = [];          /* open sheets, innermost last */
+  var sheetHost = null;    /* desk: fn(spec) renders into the detail pane */
+  var inerted = [];
+  var ignorePops = 0;
+  var wired = false;
+  var uid = 0;
+
+  function setInert(on) {
+    if (on) {
+      if (inerted.length) return;
+      for (var i = 0; i < document.body.children.length; i++) {
+        var c = document.body.children[i];
+        if (/\bk-layer\b/.test(c.className) || c.hasAttribute('inert') || c.tagName === 'SCRIPT') continue;
+        c.setAttribute('inert', '');
+        inerted.push(c);
+      }
+    } else {
+      inerted.forEach(function (c) { c.removeAttribute('inert'); });
+      inerted = [];
+    }
+  }
+
+  function actionsHtml(a) {
+    if (!a) return '';
+    var list = Array.isArray(a) ? a : [a];
+    return '<div class="k-sheet-act k-n' + list.length + '">' + list.join('') + '</div>';
+  }
+
+  function restingTransform(e) {
+    if (e.detent !== 'medium') return '';
+    var h = e.el.offsetHeight;
+    var off = Math.max(0, h - Math.round(window.innerHeight * 0.5));
+    return 'translateY(' + off + 'px)';
+  }
+
+  function requestClose(e) {
+    /* every way a person closes a sheet, except Save, asks first when they typed something */
+    if (e.dirty) {
+      dialog({ title: t('kitDiscardTitle'), body: t('kitDiscardMsg'), ok: t('kitDiscard'), cancel: t('kitKeepEditing'), danger: true }).then(function (ok) {
+        if (ok) closeEntry(e, false);
+        else snapBack(e);
+      });
+      return;
+    }
+    closeEntry(e, false);
+  }
+
+  function snapBack(e) {
+    e.el.style.transition = '';
+    e.el.style.transform = e.rest;
+    e.scrim.style.opacity = '';
+    if (e.popped) { history.pushState({ kitSheet: e.id }, ''); e.popped = false; }
+  }
+
+  function closeEntry(e, viaPop) {
+    var i = stack.indexOf(e);
+    if (i < 0) return;
+    stack.splice(i, 1);
+    if (!viaPop && e.pushed && !e.popped) { ignorePops++; history.back(); }
+    var origin = e.origin && e.origin.isConnected ? e.origin : null;
+    e.el.style.transition = '';
+    e.scrim.style.opacity = '0';
+    if (!reduced()) {
+      var dy = '100%';
+      if (origin) {
+        var oy = origin.getBoundingClientRect().top - e.el.getBoundingClientRect().top;
+        if (oy > 48 && oy < window.innerHeight) { dy = oy + 'px'; e.el.style.opacity = '0'; }
+      }
+      e.el.style.transform = 'translateY(' + dy + ')';
+    } else e.el.style.opacity = '0';
+    if (!stack.length) setInert(false);
+    else if (stack.length) stack[stack.length - 1].el.removeAttribute('inert');
+    setTimeout(function () {
+      if (e.el.parentNode) e.el.parentNode.removeChild(e.el);
+      if (e.scrim.parentNode) e.scrim.parentNode.removeChild(e.scrim);
+      if (origin && origin.isConnected && typeof origin.focus === 'function') origin.focus();
+      if (e.onClose) e.onClose();
+    }, 270);
+  }
+
+  function wireGlobal() {
+    if (wired) return;
+    wired = true;
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && stack.length && !document.querySelector('.k-dialog')) {
+        ev.preventDefault();
+        requestClose(stack[stack.length - 1]);
+      }
+      if (ev.key === 'Tab' && stack.length) {
+        var e = stack[stack.length - 1];
+        var f = e.el.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+        if (!f.length) return;
+        var first = f[0], last = f[f.length - 1];
+        if (ev.shiftKey && (document.activeElement === first || !e.el.contains(document.activeElement))) { ev.preventDefault(); last.focus(); }
+        else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+      }
+    });
+    window.addEventListener('popstate', function () {
+      if (ignorePops > 0) { ignorePops--; return; }
+      if (stack.length) {
+        var e = stack[stack.length - 1];
+        e.popped = true;
+        requestClose(e);
+      }
+    });
+  }
+
+  function wireDrag(e) {
+    var y0 = null, t0 = 0, last = 0, lastT = 0, v = 0;
+    function down(ev) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      if (ev.target.closest && ev.target.closest('.k-close')) return;
+      y0 = ev.clientY; t0 = Date.now(); last = y0; lastT = t0; v = 0;
+      e.el.style.transition = 'none';
+      e.el.setPointerCapture && e.el.setPointerCapture(ev.pointerId);
+    }
+    function move(ev) {
+      if (y0 === null) return;
+      var dy = ev.clientY - y0;
+      var base = e.rest ? parseFloat(e.rest.replace(/[^\d.]/g, '')) || 0 : 0;
+      /* upward past the resting place moves at 0.15x, capped at 24px */
+      var shown = dy < 0 ? Math.max(-24, dy * 0.15) : dy;
+      e.el.style.transform = 'translateY(' + (base + shown) + 'px)';
+      var now = Date.now();
+      if (now - lastT > 0) v = (ev.clientY - last) / (now - lastT);
+      last = ev.clientY; lastT = now;
+      var h = e.el.offsetHeight || 1;
+      e.scrim.style.opacity = String(Math.max(0, 1 - Math.max(0, dy) / h));
+    }
+    function up(ev) {
+      if (y0 === null) return;
+      var dy = ev.clientY - y0;
+      y0 = null;
+      e.el.style.transition = '';
+      var h = e.el.offsetHeight || 1;
+      if (dy > h * 0.25 || v > 0.4) requestClose(e);
+      else snapBack(e);
+    }
+    var handles = [e.el.querySelector('.k-grab'), e.el.querySelector('.k-sheet-head')];
+    handles.forEach(function (hnd) {
+      hnd.addEventListener('pointerdown', down);
+      hnd.addEventListener('pointermove', move);
+      hnd.addEventListener('pointerup', up);
+      hnd.addEventListener('pointercancel', up);
+    });
+  }
+
+  function openSheet(spec) {
+    if (sheetHost) return sheetHost(spec);
+    wireGlobal();
+
+    /* at most two sheets: a third replaces the second's content */
+    if (stack.length >= 2) {
+      var top = stack[stack.length - 1];
+      var h2 = handleOf(top);
+      h2.update(spec.body || '');
+      if (spec.title !== undefined) top.el.querySelector('.k-sheet-title').innerHTML = txt(spec.title);
+      return h2;
+    }
+
+    var id = 'k-sheet-' + (++uid);
+    var scrim = layer('k-scrim');
+    scrim.style.zIndex = stack.length ? 'var(--z-sheet-2)' : '';
+    var el = layer('k-sheet k-sheet-' + (spec.detent === 'medium' ? 'medium' : 'large'));
+    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + 1)';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-labelledby', id);
+    if (spec.name) el.setAttribute('data-sheet', spec.name);
+    el.innerHTML =
+      '<div class="k-grab" aria-hidden="true"><i></i></div>' +
+      '<div class="k-sheet-head"><div class="k-sheet-ttl"><h2 class="k-sheet-title" id="' + id + '" tabindex="-1">' + txt(spec.title) + '</h2>' +
+      (has(spec.sub) ? '<p class="k-sheet-sub">' + txt(spec.sub) + '</p>' : '') + '</div>' +
+      '<button type="button" class="k-close" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button></div>' +
+      '<div class="k-sheet-body">' + (spec.body || '') + '</div>' + actionsHtml(spec.actions);
+
+    var e = { id: id, el: el, scrim: scrim, detent: spec.detent === 'medium' ? 'medium' : 'large', origin: spec.origin || null, dirty: false, pushed: false, popped: false, rest: '', onClose: spec.onClose };
+    stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
+    stack.push(e);
+    setInert(true);
+
+    el.addEventListener('input', function () { e.dirty = true; });
+    el.querySelector('.k-close').addEventListener('click', function () { requestClose(e); });
+    scrim.addEventListener('click', function () { requestClose(e); });
+    el.addEventListener('focusin', function (ev) {
+      /* a text field gaining focus lifts a medium sheet to large, out from under the keyboard */
+      if (e.detent === 'medium' && /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) { e.detent = 'large'; e.rest = ''; el.style.transform = ''; }
+    });
+    wireDrag(e);
+
+    /* start state, then one frame later the resting state: a transition, so a close tapped mid-open reverses
+       from where the sheet is */
+    var from = '100%';
+    var useOpacity = reduced();
+    if (!useOpacity && spec.origin && spec.origin.getBoundingClientRect) {
+      var oy = spec.origin.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).top) || 74);
+      from = Math.max(oy, 48) + 'px';
+      el.style.opacity = '0';
+    }
+    el.style.transition = 'none';
+    el.style.transform = useOpacity ? '' : 'translateY(' + from + ')';
+    if (useOpacity) el.style.opacity = '0';
+    scrim.style.opacity = '0';
+    void el.offsetWidth;
+    el.style.transition = '';
+    e.rest = restingTransform(e);
+    el.style.transform = e.rest;
+    el.style.opacity = '';
+    scrim.style.opacity = '1';
+
+    try { history.pushState({ kitSheet: id }, ''); e.pushed = true; } catch (err) { e.pushed = false; }
+    var title = el.querySelector('.k-sheet-title');
+    if (title && title.focus) title.focus({ preventScroll: true });
+
+    return handleOf(e);
+  }
+
+  function handleOf(e) {
+    return {
+      el: e.el,
+      update: function (html) {
+        var b = e.el.querySelector('.k-sheet-body');
+        var s = b.scrollTop;
+        b.innerHTML = html;
+        b.scrollTop = s;
+      },
+      close: function () { closeEntry(e, false); }
+    };
+  }
+
+  var sheet = {
+    open: openSheet,
+    close: function () { if (stack.length) closeEntry(stack[stack.length - 1], false); },
+    top: function () { return stack.length ? handleOf(stack[stack.length - 1]) : null; },
+    setHost: function (fn) { sheetHost = fn || null; }
+  };
+
+  function dialog(o) {
+    return new Promise(function (resolve) {
+      var scrim = layer('k-scrim k-scrim-d');
+      var d = layer('k-dialog');
+      d.setAttribute('role', 'alertdialog');
+      d.setAttribute('aria-modal', 'true');
+      d.innerHTML = '<div class="k-dialog-b"><h2 class="k-dialog-t">' + txt(o.title) + '</h2>' +
+        (has(o.body) ? '<p class="k-dialog-m">' + txt(o.body) + '</p>' : '') + '</div>' +
+        '<div class="k-dialog-act">' +
+        '<button type="button" class="k-dlg-b" data-v="0">' + esc(o.cancel === undefined ? t('cancel') : o.cancel) + '</button>' +
+        '<button type="button" class="k-dlg-b k-dlg-ok' + (o.danger ? ' k-dlg-danger' : '') + '" data-v="1">' + esc(o.ok) + '</button></div>';
+      var finished = false;
+      function finish(v) {
+        if (finished) return;
+        finished = true;
+        document.removeEventListener('keydown', key, true);
+        d.style.opacity = '0'; scrim.style.opacity = '0';
+        setTimeout(function () { d.remove(); scrim.remove(); }, 160);
+        resolve(v);
+      }
+      function key(ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); } }
+      document.addEventListener('keydown', key, true);
+      d.addEventListener('click', function (ev) {
+        var b = ev.target.closest && ev.target.closest('[data-v]');
+        if (b) finish(b.getAttribute('data-v') === '1');
+      });
+      void d.offsetWidth;
+      d.classList.add('in'); scrim.style.opacity = '1';
+      /* focus starts on the safe button, the one that does not destroy */
+      d.querySelector('[data-v="0"]').focus();
+    });
+  }
+
+  var toastEl = null, toastTimer = null;
+  function toast(text) {
+    if (!hasDom()) return;
+    if (toastEl && toastEl.parentNode) toastEl.parentNode.removeChild(toastEl);
+    clearTimeout(toastTimer);
+    var el = layer('k-toast');
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.textContent = text;
+    el.addEventListener('click', function () { clearTimeout(toastTimer); el.remove(); });
+    toastEl = el;
+    void el.offsetWidth;
+    el.classList.add('in');
+    toastTimer = setTimeout(function () { el.classList.remove('in'); setTimeout(function () { el.remove(); }, 170); }, 3000);
+  }
+
+  /* the bus / mechanic / part picker: a medium sheet with a search field and a list; resolves the chosen item,
+     or null if the person closes it. Matching ignores case and spaces ("rj14pb81" finds "RJ14 PB 8117"). */
+  function picker(o) {
+    return new Promise(function (resolve) {
+      var done = false;
+      function listHtml(q) {
+        var n = String(q || '').toLowerCase().replace(/\s+/g, '');
+        var hits = o.items.filter(function (it) {
+          return !n || (String(it.title) + String(it.sub || '')).toLowerCase().replace(/\s+/g, '').indexOf(n) >= 0;
+        });
+        if (!hits.length) return '<div class="k-group">' + row({ title: { html: '<span class="k-muted">' + esc(t('kitNoResults', [q])) + '</span>' } }) + '</div>';
+        return '<div class="k-group">' + hits.map(function (it) { return row({ act: 'pick', args: String(it.id), title: it.title, sub: it.sub }); }).join('') + '</div>';
+      }
+      var h = openSheet({
+        name: 'picker', title: o.title, detent: 'medium',
+        body: (o.search ? search({ id: 'k-picker-q', placeholder: o.title }) : '') + '<div class="k-picker-list">' + listHtml('') + '</div>',
+        onClose: function () { if (!done) { done = true; resolve(null); } }
+      });
+      var el = h.el;
+      on(el, 'pick', function (b) {
+        var it = o.items.filter(function (x) { return String(x.id) === b.args; })[0];
+        done = true;
+        resolve(it || null);
+        h.close();
+      });
+      var q = el.querySelector('#k-picker-q');
+      if (q) q.addEventListener('input', function () { el.querySelector('.k-picker-list').innerHTML = listHtml(q.value); });
+    });
+  }
+
+  /* a segmented control or a chip row changes its own selected look at once, in place, before the screen's
+     handler (which usually redraws) runs: the thumb slides when the screen does not redraw, and the "exactly
+     one on" rule holds either way */
+  if (hasDom()) {
+    document.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.k-seg-b, .k-chip') : null;
+      if (!b) return;
+      var wrap = b.parentNode;
+      var sibs = wrap.children, idx = 0, i;
+      for (i = 0; i < sibs.length; i++) {
+        var s = sibs[i];
+        if (s.tagName !== 'BUTTON') continue;
+        var sel = s === b;
+        s.classList.toggle('on', sel);
+        s.setAttribute('aria-selected', String(sel));
+      }
+      if (/\bk-seg\b/.test(wrap.className)) {
+        var btns = wrap.querySelectorAll('.k-seg-b');
+        for (i = 0; i < btns.length; i++) if (btns[i] === b) idx = i;
+        wrap.setAttribute('data-i', String(idx));
+      }
+    });
+  }
+
+  return {
+    esc: esc, on: on, header: header, search: search, group: group, row: row, badge: badge,
+    segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
+    avatar: avatar, avatarColour: avatarColour, initials: initials,
+    empty: empty, skeleton: skeleton, error: error, ago: ago, field: field, photo: photo,
+    dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast
+  };
+}());
+
+if (typeof module !== 'undefined' && module.exports) module.exports = Kit;
