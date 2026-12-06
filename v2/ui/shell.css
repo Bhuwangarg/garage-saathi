@@ -113,12 +113,14 @@
 [data-v2] .apphead h1 {
   margin: 0;
   font-size: var(--t3);
-  font-weight: 650;
+  /* Apple-style revamp (docs/v2/plan/apple-revamp-ui.md): bold and tighter, at the same size, so the title still
+   * truncates where it did on a 360px phone. */
+  font-weight: 700;
   /* -0.01em at --t3 is the -0.2px the spec asks for at yard, stated as a ratio
    * because a px literal outside a border, outline or shadow is the rule this
    * file is checked against — and because desk's --t3 is 20px, where a fixed
    * -0.2px is a slightly different tightening of a different size. */
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;

@@ -43,23 +43,23 @@
 
 /* ---------- light ---------- */
 [data-v2] {
-  --ink: hsl(30 20% 9%);
-  --ink-dim: hsl(30 8% 34%);
-  --surface: hsl(40 22% 96%);
-  --surface-raised: hsl(40 30% 99%);
-  --line: hsl(38 12% 80%);
+  --ink: hsl(240 3% 11%);
+  --ink-dim: hsl(240 3% 38%);
+  --surface: hsl(240 24% 96%);
+  --surface-raised: hsl(0 0% 100%);
+  --line: hsl(240 3% 79%);
 
-  /* The existing app's signal orange. Fills, bars and focus rings. */
-  --accent: hsl(16 88% 54%);
-  /* Text ON the orange. Dark: white on this orange is about 3:1. */
-  --accent-ink: hsl(24 70% 8%);
+  /* The tint: Apple blue (apple-revamp-ui.md). Fills, bars and focus rings. */
+  --accent: hsl(211 100% 44%);
+  /* Text ON the tint: white, about 4.8:1 on this blue. */
+  --accent-ink: hsl(0 0% 100%);
   /* The accent used AS text (links, active tab) on a surface. */
-  --accent-text: hsl(16 71% 35%);
+  --accent-text: hsl(211 100% 39%);
 
   /* Status text. Never colour alone: every use also carries a word or a mark. */
-  --ok: hsl(147 63% 28%);
-  --warn: hsl(38 93% 28%);
-  --bad: hsl(5 67% 43%);
+  --ok: hsl(142 72% 27%);
+  --warn: hsl(32 100% 30%);
+  --bad: hsl(3 75% 44%);
 
   /* Round 8, item 9: the gate pass is PAPER, black on white in every theme, as the old app's was; so these two are
    * defined here only and never in a dark block. */
@@ -78,6 +78,22 @@
   --s7: 32px;
   --s8: 48px;
 
+  /* Apple-style layer (docs/v2/plan/apple-revamp-ui.md). Fills, materials and shape. The materials are the only
+   * translucent colours in the system: a bar or a toast over content, never text. */
+  --fill: hsl(240 6% 92%);
+  --fill-selected: hsl(0 0% 100%);
+  --fill-tint: hsl(211 100% 44% / 0.1);
+  --fill-ok: hsl(142 72% 27% / 0.1);
+  --fill-warn: hsl(32 100% 30% / 0.1);
+  --fill-bad: hsl(3 75% 44% / 0.1);
+  --material: hsl(240 24% 97% / 0.8);
+  --material-raised: hsl(0 0% 100% / 0.86);
+  --scrim: hsl(240 10% 4%);
+  --elev-1: 0 1px 2px hsl(240 10% 10% / 0.04), 0 2px 8px hsl(240 10% 10% / 0.04);
+  --elev-2: 0 4px 16px hsl(240 10% 10% / 0.08), 0 12px 40px hsl(240 10% 10% / 0.12);
+  --elev-pill: 0 1px 3px hsl(240 10% 10% / 0.12), 0 0 0 1px hsl(240 10% 10% / 0.04);
+  --blur: 24px;
+
   /* All figures: stop digits shifting as they update. */
   font-variant-numeric: tabular-nums;
 }
@@ -85,33 +101,58 @@
 /* ---------- dark: follows the OS unless the user chose light ---------- */
 @media (prefers-color-scheme: dark) {
   [data-v2]:not([data-theme="light"]) {
-    --ink: hsl(35 25% 94%);
-    --ink-dim: hsl(35 10% 68%);
-    --surface: hsl(30 14% 9%);
-    --surface-raised: hsl(30 12% 14%);
-    --line: hsl(30 8% 26%);
-    --accent: hsl(24 100% 62%);
-    --accent-ink: hsl(24 70% 8%);
-    --accent-text: hsl(22 100% 77%);
-    --ok: hsl(147 62% 54%);
-    --warn: hsl(38 92% 56%);
-    --bad: hsl(5 85% 66%);
+    --ink: hsl(240 11% 96%);
+    --ink-dim: hsl(240 3% 63%);
+    --surface: hsl(0 0% 0%);
+    --surface-raised: hsl(240 3% 11%);
+    --line: hsl(240 2% 24%);
+    --accent: hsl(212 100% 43%);
+    --accent-ink: hsl(0 0% 100%);
+    --accent-text: hsl(209 100% 62%);
+    --ok: hsl(135 64% 55%);
+    --warn: hsl(36 100% 55%);
+    --bad: hsl(3 100% 67%);
+    --fill: hsl(240 3% 17%);
+  --fill-selected: hsl(240 2% 36%);
+    --fill-selected: hsl(240 2% 36%);
+    --fill-tint: hsl(209 100% 62% / 0.16);
+    --fill-ok: hsl(135 64% 55% / 0.14);
+    --fill-warn: hsl(36 100% 55% / 0.14);
+    --fill-bad: hsl(3 100% 67% / 0.14);
+    --material: hsl(240 3% 7% / 0.78);
+    --material-raised: hsl(240 3% 15% / 0.86);
+    --scrim: hsl(0 0% 0%);
+    --elev-1: 0 0 0 1px hsl(0 0% 100% / 0.04);
+    --elev-2: 0 0 0 1px hsl(0 0% 100% / 0.06), 0 12px 40px hsl(0 0% 0% / 0.5);
+  --elev-pill: 0 1px 2px hsl(0 0% 0% / 0.4);
+    --elev-pill: 0 1px 2px hsl(0 0% 0% / 0.4);
   }
 }
 
 /* ---------- dark: explicit choice wins over the OS in both directions ---------- */
 [data-v2][data-theme="dark"] {
-  --ink: hsl(35 25% 94%);
-  --ink-dim: hsl(35 10% 68%);
-  --surface: hsl(30 14% 9%);
-  --surface-raised: hsl(30 12% 14%);
-  --line: hsl(30 8% 26%);
-  --accent: hsl(24 100% 62%);
-  --accent-ink: hsl(24 70% 8%);
-  --accent-text: hsl(22 100% 77%);
-  --ok: hsl(147 62% 54%);
-  --warn: hsl(38 92% 56%);
-  --bad: hsl(5 85% 66%);
+  --ink: hsl(240 11% 96%);
+  --ink-dim: hsl(240 3% 63%);
+  --surface: hsl(0 0% 0%);
+  --surface-raised: hsl(240 3% 11%);
+  --line: hsl(240 2% 24%);
+  --accent: hsl(212 100% 43%);
+  --accent-ink: hsl(0 0% 100%);
+  --accent-text: hsl(209 100% 62%);
+  --ok: hsl(135 64% 55%);
+  --warn: hsl(36 100% 55%);
+  --bad: hsl(3 100% 67%);
+  --fill: hsl(240 3% 17%);
+  --fill-tint: hsl(209 100% 62% / 0.16);
+  --fill-ok: hsl(135 64% 55% / 0.14);
+  --fill-warn: hsl(36 100% 55% / 0.14);
+  --fill-bad: hsl(3 100% 67% / 0.14);
+  --material: hsl(240 3% 7% / 0.78);
+  --material-raised: hsl(240 3% 15% / 0.86);
+  --scrim: hsl(0 0% 0%);
+  --elev-1: 0 0 0 1px hsl(0 0% 100% / 0.04);
+  --elev-2: 0 0 0 1px hsl(0 0% 100% / 0.06), 0 12px 40px hsl(0 0% 0% / 0.5);
+  --elev-pill: 0 1px 2px hsl(0 0% 0% / 0.4);
 }
 
 /* ---------- density: one token set, two sizes ----------

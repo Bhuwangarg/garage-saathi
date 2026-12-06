@@ -1770,3 +1770,227 @@
 [data-v2] .photos-local svg {
   color: var(--warn);
 }
+
+/* =====================================================================================================================
+ * THE APPLE-STYLE LAYER (docs/v2/plan/apple-revamp-ui.md).
+ *
+ * A visual revamp only: no screen changes what it is for, no element moves, no size token changes, so every layout
+ * measurement and every tap target above still holds. It is written as an appended layer, not as edits to the rules
+ * above, because this file adds to ui/components.css and changes none of its lines (test_v2_ui.js).
+ *
+ * The principles, in the order they decided things:
+ *   1. Content first. Chrome recedes: grey page, white grouped cards, hairlines instead of boxes.
+ *   2. One tint. Blue marks what can be pressed and what is selected; status keeps its own three colours.
+ *   3. Shape carries state. A selected tab is a raised pill, the current nav item sits in a tinted capsule, so
+ *      selection never rests on colour alone.
+ *   4. Depth from material. Bars and toasts are translucent over the content and blur it; sheets rise on a soft
+ *      shadow.
+ *   5. Restraint. Nothing here that Chrome 109 cannot draw: backdrop-filter, hsl() alpha and cubic-bezier only.
+ * ===================================================================================================================== */
+[data-v2] {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Cards: grouped, borderless, softly lifted. The 1px border stays as transparent so no box changes size. */
+[data-v2] .card {
+  border-color: transparent;
+  border-radius: 12px;
+  box-shadow: var(--elev-1);
+}
+
+/* Buttons: rounded, filled. Primary is solid tint with white words; the plain button is the tint at a tenth,
+ * with tinted words, the way a bordered button reads on iOS and macOS. */
+[data-v2] .btn {
+  background: var(--fill-tint);
+  color: var(--accent-text);
+  border-color: transparent;
+  border-radius: 12px;
+  letter-spacing: -0.01em;
+  transition: transform 120ms cubic-bezier(0.32,0.72,0,1), opacity 120ms ease-out;
+}
+
+[data-v2] .btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+[data-v2] .btn-quiet {
+  background: transparent;
+  color: var(--accent-text);
+  border-color: transparent;
+}
+
+[data-v2] .btn-danger {
+  background: var(--fill-bad);
+  color: var(--bad);
+  border-color: transparent;
+}
+
+[data-v2] [data-density="desk"] .btn,
+[data-v2][data-density="desk"] .btn {
+  border-radius: 8px;
+}
+
+/* Fields: rounded, white on the grey page, the hairline a touch softer; focus is a tinted halo plus the ring above. */
+[data-v2] .field,
+[data-v2] .select {
+  border-radius: 12px;
+}
+
+[data-v2] .field:focus-visible,
+[data-v2] .select:focus-visible {
+  border-color: var(--accent);
+}
+
+[data-v2] [data-density="desk"] :is(.field, .select),
+[data-v2][data-density="desk"] :is(.field, .select) {
+  border-radius: 8px;
+}
+
+/* Badges: tinted capsules instead of outlined ones; the word inside still carries the meaning. */
+[data-v2] .badge {
+  background: var(--fill);
+  border-color: transparent;
+}
+
+[data-v2] .badge-ok {
+  background: var(--fill-ok);
+}
+
+[data-v2] .badge-warn {
+  background: var(--fill-warn);
+}
+
+[data-v2] .badge-bad {
+  background: var(--fill-bad);
+}
+
+/* Tabs: a segmented control. The track is the fill; the selected segment is a raised pill (shape, not colour alone). */
+[data-v2] .tabs {
+  gap: calc(var(--s1) / 2);
+  padding: calc(var(--s1) / 2);
+  background: var(--fill);
+  border-bottom: 0;
+  border-radius: 12px;
+}
+
+[data-v2] .tabs [role="tab"] {
+  flex: 1 1 auto;
+  min-height: calc(var(--tap) - var(--s1));
+  color: var(--ink);
+  border-bottom: 0;
+  border-radius: 8px;
+  font-weight: 500;
+}
+
+[data-v2] .tabs [role="tab"][aria-selected="true"] {
+  background: var(--fill-selected);
+  color: var(--ink);
+  border-bottom: 0;
+  box-shadow: var(--elev-pill);
+  font-weight: 600;
+}
+
+/* At a desk a segmented control is as wide as its segments, as on a Mac, not the width of the window. */
+[data-v2][data-density="desk"] .tabs,
+[data-v2] [data-density="desk"] .tabs {
+  width: fit-content;
+  max-width: 100%;
+}
+
+[data-v2][data-density="desk"] .tabs [role="tab"],
+[data-v2] [data-density="desk"] .tabs [role="tab"] {
+  flex: 0 1 auto;
+}
+
+/* Figures read like Apple's large numbers: heavy and slightly tightened. */
+[data-v2] .stat .v {
+  letter-spacing: -0.02em;
+}
+
+/* The tab bar: translucent material that blurs the content scrolling under it. The current item keeps its tint and
+ * gains a capsule behind its mark, which is the non-colour signal that used to be the 2px bar. */
+[data-v2] .nav {
+  background: var(--material);
+  -webkit-backdrop-filter: saturate(180%) blur(var(--blur));
+  backdrop-filter: saturate(180%) blur(var(--blur));
+}
+
+[data-v2] .nav-i,
+[data-v2] .nav-i[aria-current="page"] {
+  border-top-color: transparent;
+}
+
+[data-v2] .nav-ic {
+  padding: calc(var(--s1) / 2) var(--s3);
+  border-radius: 999px;
+}
+
+[data-v2] .nav-i[aria-current="page"] .nav-ic {
+  background: var(--fill-tint);
+}
+
+@media (min-width: 1024px) {
+  [data-v2][data-density="desk"] .nav,
+  [data-v2] [data-density="desk"] .nav {
+    padding: var(--s2);
+    gap: calc(var(--s1) / 2);
+  }
+
+  [data-v2][data-density="desk"] .nav-i,
+  [data-v2] [data-density="desk"] .nav-i,
+  [data-v2][data-density="desk"] .nav-i[aria-current="page"],
+  [data-v2] [data-density="desk"] .nav-i[aria-current="page"] {
+    border-inline-start-color: transparent;
+    border-radius: 8px;
+  }
+
+  [data-v2][data-density="desk"] .nav-i[aria-current="page"],
+  [data-v2] [data-density="desk"] .nav-i[aria-current="page"] {
+    background: var(--fill-tint);
+  }
+
+  [data-v2][data-density="desk"] .nav-ic,
+  [data-v2] [data-density="desk"] .nav-ic {
+    padding: 0;
+  }
+
+  [data-v2][data-density="desk"] .nav-i[aria-current="page"] .nav-ic,
+  [data-v2] [data-density="desk"] .nav-i[aria-current="page"] .nav-ic {
+    background: transparent;
+  }
+}
+
+/* Sheets and dialogs: borderless panels on a soft shadow. Their motion stays the overlay's own (test_ui_overlay.js). */
+[data-v2] .ov-scrim {
+  background: var(--scrim);
+}
+
+[data-v2].ov-modal[data-mounted] .ov-scrim {
+  opacity: 0.4;
+}
+
+[data-v2] .ov-panel {
+  border-color: transparent;
+  box-shadow: var(--elev-2);
+}
+
+/* Toasts: a floating material capsule. The coloured edge on the leading side stays: it is how a kind is told apart. */
+[data-v2] .ov-toast {
+  background: var(--material-raised);
+  -webkit-backdrop-filter: saturate(180%) blur(var(--blur));
+  backdrop-filter: saturate(180%) blur(var(--blur));
+  border-top-color: transparent;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 12px;
+  box-shadow: var(--elev-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-v2] .btn {
+    transition: opacity 120ms ease-out;
+  }
+}
