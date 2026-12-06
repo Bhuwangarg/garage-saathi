@@ -77,6 +77,9 @@ var Kit = (function () {
      conjunct shows its first consonant only. */
   function initials(name) {
     var n = String(name === null || name === undefined ? '' : name).replace(/^\s+|\s+$/g, '');
+    // A role note in brackets ("Bhuwan (Owner)") is not part of the name: initials skip it.
+    var bare = n.replace(/\s*[\(\[][^\)\]]*[\)\]]?/g, '').replace(/^\s+|\s+$/g, '');
+    if (bare) n = bare;
     if (!n) return '?';
     var words2 = n.split(/\s+/);
     var first = words2[0];

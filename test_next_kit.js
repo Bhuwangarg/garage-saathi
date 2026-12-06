@@ -92,6 +92,7 @@ test('avatar colour is djb2 of the lower-cased English name, mod 8, and does not
 
 test('avatar initials follow section 4.16 for Latin and Devanagari', () => {
   assert.strictEqual(Kit.initials('Rajendra Prasad Shekhawat'), 'RS');
+  assert.strictEqual(Kit.initials('Bhuwan (Owner)'), 'B');   // a bracketed role note is not part of the name
   assert.strictEqual(Kit.initials('Suresh'), 'S');
   assert.strictEqual(Kit.initials('  mohan ji '), 'MJ');
   assert.strictEqual(Kit.initials('राम'), 'रा');
