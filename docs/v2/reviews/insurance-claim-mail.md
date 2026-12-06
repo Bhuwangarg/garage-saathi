@@ -250,3 +250,18 @@ send lock and the in-lock re-check turns "exactly one mail went" red. These chec
 - **Postgres behaviour of the lock under true multi-container concurrency.** I reasoned from the PRIMARY KEY and
   READ COMMITTED semantics. Only SQLite was exercised.
 - **Whether `overlay.js` still asks on other sheets** (finding 7).
+
+## Fixes (2026-12-06)
+
+| # | Finding | Commit |
+|---|---|---|
+| 1 | AUTH over an open connection | 81da847 (`smtp_no_tls`; 465 = SMTP_SSL; certificate and host name verified) |
+| 2 | `sent_not_recorded` read as "Not sent", re-sendable | 0ea7fee |
+| 3 | Send before the preview | 383f351 (client waits for a digest; server refuses an empty one) |
+| 4 | Copies go when the insurer's address is refused | ad55273 (insurer RCPT first; RSET before any copy) |
+| 5 | Crafted address / media type crash the send | 600c76f (fullmatch; clean 400) |
+| 6 | Server English after a Hindi prefix | 68e4cde |
+| 7 | `[data-kept]` unproven | 96a1891 (node check with mutants) |
+
+Full `scripts/run-tests.py` after the fixes: the same 24 environmental baseline suites fail on this Windows box,
+nothing new. Not run here: real-browser checks, a real mail server, Postgres under several containers.
