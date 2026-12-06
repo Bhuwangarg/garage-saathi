@@ -11,7 +11,7 @@
  *
  * Phone width only. From 1280px owner, supervisor and office get the desk (next/desk.js, its own suite), so this
  * file's viewport is 390x844 for every check. */
-const { chromium } = require('playwright');
+const { launch } = require('./next_cdp.js');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -122,7 +122,7 @@ async function tabLabels(page) {
 
 async function run() {
   await startServer();
-  const browser = await chromium.launch();
+  const browser = await launch();
   try {
     for (const L of LOGINS) {
       const log = { errors: [], failed: [] };
@@ -213,7 +213,7 @@ async function run() {
 
   /* NEXT_AT_ROOT=1: "/" is the new app */
   await startServer({ NEXT_AT_ROOT: '1' });
-  const browser2 = await chromium.launch();
+  const browser2 = await launch();
   try {
     const log = { errors: [], failed: [] };
     const page = await newPage(browser2, log);

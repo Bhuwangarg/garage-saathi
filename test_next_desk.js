@@ -1,5 +1,5 @@
 /* Tests for next/ slice N7: desk.js (the three-pane desk the owner, supervisor and office get from 1280px).
- * Run: node test_next_desk.js   (part 1 needs no browser; part 2 drives a real Chrome through playwright on a page
+ * Run: node test_next_desk.js   (part 1 needs no browser; part 2 drives a real Chrome over the DevTools protocol (next_cdp.js) on a page
  * it builds itself -- no server, no port -- and exits non-zero on any failure)
  *
  * What the slice cut (saathi-next-frontend-slices.md, N7) asks this file to hold:
@@ -113,8 +113,7 @@ test('desk.css: 220 / 400 / the rest; tokens only; nothing blurs; no desk rule o
 /* ================================================================= part 2: a real page */
 
 test('in a real page: sheets go to the detail pane, the picker stays a modal, unmount restores sheets', async () => {
-  const { chromium } = require('playwright');
-  const browser = await chromium.launch();
+  const browser = await require('./next_cdp.js').launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     const errors = [];
