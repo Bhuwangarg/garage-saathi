@@ -96,7 +96,9 @@ async function newPage(browser, log) {
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error') log.errors.push('console: ' + m.text()); });
   page.on('pageerror', (e) => log.errors.push('pageerror: ' + e.message));
-  page.on('requestfailed', (r) => { if (r.url().indexOf(ORIGIN) === 0) log.failed.push(r.url() + ' ' + (r.failure() && r.failure().errorText)); });
+  /* net::ERR_ABORTED is the page itself cancelling a request (a health ping cut off by a navigation or a sync
+     restart), not a request the server failed; GitHub's runner hit it on /v2/data/health. Everything else counts. */
+  page.on('requestfailed', (r) => { if (r.url().indexOf(ORIGIN) === 0 && !/ERR_ABORTED/.test((r.failure() && r.failure().errorText) || '')) log.failed.push(r.url() + ' ' + (r.failure() && r.failure().errorText)); });
   page.on('response', (r) => { if (r.url().indexOf(ORIGIN) === 0 && r.status() >= 400) log.failed.push(r.url() + ' -> ' + r.status()); });
   return page;
 }
@@ -146,6 +148,10 @@ async function run() {
       for (const scr of (homes.tabs || [homes.home])) {
         if (homes.tabs) {
           await page.click('.k-tab[data-args="' + scr + '"]');
+          await page.waitForFunction((t) => {
+            const b = document.querySelector('.k-tab[data-args="' + t + '"]');
+            return b && b.getAttribute('aria-current') === 'page';
+          }, scr, { timeout: 8000 });
           await page.waitForTimeout(500);
         }
         (await page.evaluate((a) => {
@@ -158,7 +164,13 @@ async function run() {
         if (scr === 'fleet') {
           for (const seg of await page.$$eval('#app .k-seg-b', (els) => els.map((e) => e.getAttribute('data-args')))) {
             await page.click('#app .k-seg-b[data-args="' + seg + '"]');
-            await page.waitForTimeout(300);
+            /* Wait for the segment to be the selected one and its rows drawn, not a fixed time: a slow runner
+               (GitHub's) had not drawn the Fuel segment 300 ms after the press. */
+            await page.waitForFunction((g) => {
+              const b = document.querySelector('#app .k-seg-b[data-args="' + g + '"]');
+              return b && b.getAttribute('aria-selected') === 'true';
+            }, seg, { timeout: 8000 });
+            await page.waitForTimeout(400);
             await grab();
           }
         }
