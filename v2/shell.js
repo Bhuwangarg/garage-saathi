@@ -310,11 +310,24 @@
         + esc(say('goBack')) + '">' + draw('back', MARK) + '</button>'
       : '';
     const trailing = opts.trailing == null ? '' : String(opts.trailing);
+    /* The large title's eyebrow (saathi-design-ui.md, Header): today's date over a screen you arrive at from the
+     * tab bar; a screen you were taken into has Back instead, and no date. */
+    const eye = opts.back ? '' : eyebrow();
     return '<header class="apphead">'
       + '<span class="apphead-lead">' + back + '</span>'
       + '<h1>' + esc(title == null ? '' : title) + '</h1>'
+      + (eye ? '<p class="apphead-eye">' + esc(eye) + '</p>' : '')
       + '<span class="apphead-trail">' + trailing + '</span>'
       + '</header>';
+  }
+
+  // The weekday, day and month in the page's language; empty where the clock or Intl cannot say it.
+  function eyebrow() {
+    try {
+      const d = doc();
+      const hi = !!(d && d.documentElement && d.documentElement.getAttribute('lang') === 'hi');
+      return new Date().toLocaleDateString(hi ? 'hi-IN' : 'en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+    } catch (e) { return ''; }
   }
 
   /* ---------- the DOM ---------------------------------------------------- */

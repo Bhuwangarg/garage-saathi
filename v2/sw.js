@@ -93,6 +93,7 @@ const SHELL = [
   'ui/store.css',
   'ui/me.css',
   'ui/login.css',
+  'ui/saathi.css',
   'ui/icons.js',
   'ui/words.js',
   'ui/states.js',
