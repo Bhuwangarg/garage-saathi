@@ -261,7 +261,8 @@ check('1. item 1: a paper that ran out is renewed; the bus, Attention\'s Papers 
   await go(own, 'buses');
   await searchBus(own, P9.paperReg.slice(-4));
   await own.pressFor('a.bs-row[data-bs-open="' + P9.paperBus + '"]', onBus(P9.paperBus), 'the bus');
-  await own.waitFor(onBus(P9.paperBus) + ' && /Papers/.test(document.getElementById("app").innerText)', 10000, 'the bus\'s page');
+  // The heading is set in capitals by the Saathi design (innerText follows text-transform), so the word is matched either way.
+  await own.waitFor(onBus(P9.paperBus) + ' && /papers/i.test(document.getElementById("app").innerText)', 10000, 'the bus\'s page');
   assert(await own.eval(present('[data-act="busPaper"][data-bs-type="bsPaperIns"]')), 'the bus\'s page offers no way to change its Insurance');
   await own.press('[data-act="busPaper"][data-bs-type="bsPaperIns"]', 'Insurance');
   await own.waitFor(sheetOpen('[data-field="expiry"]'), 6000, 'the paper sheet');

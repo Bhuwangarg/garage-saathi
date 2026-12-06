@@ -134,11 +134,14 @@ const rowWords = (expr) => '(function(e){ if (!e) return ""; var r = (e.closest 
 
 /* The pages, in the order visited. `ready` is what is pressed first to reach the box (a tab, a sheet), and `ok` what
  * the press must have done beyond moving the screen. Duty's tonight's list comes last: its ticks are not saved. */
+/* Store opens on its Counter (the Store artboard: requests waiting, the shelf), which has no search; the catalogue, and
+ * its box, is the next tab, pressed first. */
+const CATALOGUE = { press: '[data-tab="catalogue"]', ok: '!!document.querySelector(\'[data-tab="catalogue"][aria-selected="true"]\')', what: 'the Catalogue tab' };
 const STOPS = [
   { name: 'Store, a part', page: 'store', box: '[data-field="stSearch"]', words: 'Hub seal', rows: 'a.st-row',
-    ok: (w) => !!w.sheet && !w.issue },
+    ready: CATALOGUE, ok: (w) => !!w.sheet && !w.issue },
   { name: 'Store, a part\'s Issue (desk)', desk: true, page: 'store', box: '[data-field="stSearch"]', words: 'Fan belt',
-    rows: 'a.st-row [data-act="stIssuePart"]', ok: (w) => w.issue },
+    rows: 'a.st-row [data-act="stIssuePart"]', ready: CATALOGUE, ok: (w) => w.issue },
   { name: 'Jobs, open', page: 'jobs', box: '[data-jb-find]', words: 'Brake noise', rows: '.jb-list [data-card]',
     ok: (w) => w.route === 'jobcard' },
   { name: 'Jobs, Completed', page: 'jobs', box: '[data-jb-find]', words: 'Wiring fault', rows: '.jb-list [data-card]',

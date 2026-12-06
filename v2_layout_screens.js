@@ -131,15 +131,15 @@ const SCREENS = [
       type: { what: 'Store\'s search', into: '[data-field="stSearch"]', text: ONE_PART, found: '.st-cat a.v2row.st-row', search: true,
               shows: 'Coolant (LH) \u2014 Volvo 9600', shot: 'store-coolant-typed' } },
     { name: 'tab pieces', press: [tab('data-tab', 'pieces')] },
-    { name: 'tab requests', press: [tab('data-tab', 'requests')], roles: [OWN, SUP, STO] },
-    { name: 'tab counts', press: [tab('data-tab', 'counts')], roles: [OWN, SUP, STO] },
+    // The counter (the Saathi design, 6 Dec): the requests waiting and the shelf's count, which were two tabs.
+    { name: 'tab counter', press: [tab('data-tab', 'counter')], roles: [OWN, SUP, STO] },
     { name: 'tab bills', press: [tab('data-tab', 'bills')], roles: [OWN, SUP, STO] },
     { name: 'a part', press: [tab('data-tab', 'catalogue'), 'a.v2row.st-row[data-open-part]'], sheet: true,          // :968
       inner: [{ name: 'issue it', press: ['[data-act="stIssuePart"]'], sheet: true }] },                     // :1451
     { name: 'a piece', press: [tab('data-tab', 'pieces'), 'a.v2row[data-open-piece]'], sheet: true },       // :1052
-    { name: 'a request', press: [tab('data-tab', 'requests'), 'button.v2row[data-act="stFulfil"]'], sheet: true },    // :1087
+    { name: 'a request', press: [tab('data-tab', 'counter'), 'button.v2row[data-act="stFulfil"]'], sheet: true },    // :1087
     { name: 'a bill', press: [tab('data-tab', 'bills'), 'button.v2row[data-act="stOpenBill"]'], sheet: true },        // :1109
-    { name: 'start a count', press: [tab('data-tab', 'counts'), '[data-act="stStartCount"]'], sheet: true },          // :1203
+    { name: 'start a count', press: [tab('data-tab', 'counter'), '[data-act="stStartCount"]'], sheet: true },          // :1203
     { name: 'issue a part', press: [tab('data-tab', 'catalogue'), '[data-act="stIssue"]'], sheet: true, shot: 'sheet-issue',   // :908
       type: [pick('stIssueCard', 'the job card picker', BUS), Object.assign(pick('stIssuePart', 'the part picker', PART), { shot: 'issue-picker' })] },
     { name: 'receive stock', press: [tab('data-tab', 'catalogue'), '[data-act="stReceive"]'], sheet: true,          // :912

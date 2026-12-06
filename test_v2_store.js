@@ -417,6 +417,10 @@ function asRole(roleId, o) {
   l.win.S.user = me;
   l.win.S.cache = cacheOf(o.cache);
   l.me = me;
+  /* THE STORE LOGIN NOW OPENS ON THE COUNTER (the Store artboard), not the catalogue. The checks below that are about
+   * the catalogue's window, its search and its rows start where they always did: on the catalogue. The counter's own
+   * checks ask for it with { counter: true }. */
+  if (!o.counter) l.win.Store.tab(me.role, 'catalogue');
   return l;
 }
 
@@ -1013,10 +1017,11 @@ test("the mechanic's empty catalogue sends them to their job card, which is wher
   assert.strictEqual(countOf(html, /data-act="stIssue"/g), 0);
 });
 
-test('a storekeeper sees all five tabs and both writes', () => {
-  const l = asRole('u-store');
+test('a storekeeper sees the counter first, then the catalogue, pieces and bills, and both writes', () => {
+  const l = asRole('u-store', { counter: true });
+  assert.strictEqual(l.win.Store.model(model(l)).tab, 'counter', 'the store login does not open on the counter');
   const v = l.win.Store.model(model(l));
-  assert.deepEqual(v.tabs, ['catalogue', 'pieces', 'requests', 'bills', 'counts']);
+  assert.deepEqual(v.tabs, ['counter', 'catalogue', 'pieces', 'bills']);
   const html = l.win.Store.render(model(l));
   assert(/data-act="stIssue"/.test(html) && /data-act="stReceive"/.test(html));
 });
@@ -1048,7 +1053,7 @@ test('the row-level Issue control exists at desk for somebody who may issue, and
 test('no fleet-wide spend total and no fleet stock value appears anywhere on this screen', () => {
   const l = asRole('u-store');
   let html = '';
-  for (const t of ['catalogue', 'pieces', 'requests', 'bills', 'counts']) {
+  for (const t of ['counter', 'catalogue', 'pieces', 'bills']) {
     l.win.Store.tab('store', t);
     html += l.win.Store.render(model(l));
   }
@@ -1424,7 +1429,7 @@ test('the whole life of a piece is here: its history, newest first, with what ea
 test('no .figure-note sits inside a row of any list on the screen, at either density', () => {
   for (const density of ['yard', 'desk']) {
     const l = asRole('u-store');
-    for (const t of ['catalogue', 'pieces', 'requests', 'bills', 'counts']) {
+    for (const t of ['counter', 'catalogue', 'pieces', 'bills']) {
       l.win.Store.tab('store', t);
       const html = l.win.Store.render(model(l, { density: density }));
       const rows = html.split(/class="v2row/).slice(1);
@@ -1523,7 +1528,7 @@ test('R11 opened from "Parts asked for", the Requests tab; from "Order these soo
   l.win.Store.tab('store', 'bills');                 // the tab used last
   const p1 = { tab: 'requests' };
   const v1 = l.win.Store.model(model(l, { params: p1 }));
-  assert.strictEqual(v1.tab, 'requests', 'opened on the tab used last, not Requests');
+  assert.strictEqual(v1.tab, 'counter', 'opened on the tab used last, not the counter (where the requests now are)');
   assert.strictEqual(v1.search, '', 'the search a person left was not cleared');
   l.win.Store.search('x');
   assert.strictEqual(l.win.Store.model(model(l, { params: p1 })).search, 'x', 'the same arrival cleared the search again');
@@ -1570,7 +1575,7 @@ test('R6R MUTANT must fail: Store compares the params object again', () => r6rSt
   "    if (!p || (p.tab == null && p.filter == null) || arrivalOf(p) === arrived) return;\n    arrived = arrivalOf(p);",
   "    if (!p || (p.tab == null && p.filter == null) || p === arrived) return;\n    arrived = p;", 'the params object compared'));
 test('R6R MUTANT must fail: Store\'s list from a count says no name', () => r6rStoreBroken(
-  "    return '<div class=\"st\" data-screen=\"store\">' + header(v) + tabStrip(v) + countHead(v)",
+  "    return '<div class=\"st\" data-screen=\"store\">' + header(v) + tabStrip(v) + (v.tab === 'counter' ? '' : countHead(v))",
   "    return '<div class=\"st\" data-screen=\"store\">' + header(v) + tabStrip(v)", 'no count heading'));
 
 test('R11 the low parts are one rule, and a deleted part is no part', () => {
@@ -1689,6 +1694,7 @@ function renderWith(file) {
   const sandbox = l.win;
   sandbox.S.user = USERS[0];
   sandbox.S.cache = cacheOf();
+  sandbox.Store.tab('store', 'catalogue');     // these mutants are of the catalogue; the store login opens on the counter
   return sandbox.Store.render({
     route: 'store', params: null, role: 'store', density: 'desk', user: USERS[0],
     cache: sandbox.S.cache, replica: { behind: 0, complete: true }, stale: false, offline: false
@@ -1930,6 +1936,26 @@ test('MUTANT must fail: the caption counts the window again (round 9, item 5)', 
     red = !/<p class="st-cap">[0-9,]+ parts in this list<\/p>/.test(all);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   assert(red, 'a caption that counts the window went unnoticed');
+});
+
+/* THE COUNTER: the store login's first view carries the queue, the ring and the way to a count (the Store artboard). */
+test('Saathi: the counter is the front view: both tiles, the waiting requests, the shelf ring, and no search box', () => {
+  const l = asRole('u-store', { counter: true });
+  const html = l.win.Store.render(model(l));
+  assert(/data-act="stIssue"/.test(html) && /data-act="stReceive"/.test(html), 'a tile is missing');
+  assert(/data-act="stFulfil"/.test(html), 'the waiting requests are not on the front view');
+  assert(/class="st-ring"/.test(html), 'the shelf ring is not on the front view');
+  assert(/data-act="stStartCount"/.test(html), 'no way to a count from the front view');
+  assert.strictEqual(countOf(html, /data-field="stSearch"/g), 0, 'the counter drew a search box');
+  assert(/aria-selected="true" data-tab="counter"/.test(html), 'the counter tab is not the selected one');
+});
+test('Saathi: "everything running low" opens the catalogue on its Low filter', () => {
+  const l = asRole('u-store', { counter: true });
+  const html = l.win.Store.render(model(l));
+  assert(/data-act="stLowAll"/.test(html), 'no way to the low parts from the counter');
+  const r = click(l, { attrs: { 'data-act': 'stLowAll' } });
+  const v = l.win.Store.model(model(l));
+  assert.strictEqual(v.tab, 'catalogue'); assert.strictEqual(v.catFilter, 'low');
 });
 
 /* ===================================================================================================== */
