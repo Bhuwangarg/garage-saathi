@@ -822,3 +822,10 @@ html:not([data-density="desk"]) dialog[data-v2] .v2row:has(> .lead > svg) > .txt
   html[data-v2][data-density="desk"] .nav-i[aria-current="page"] .nav-ic { color: var(--accent-ink); }
   html[data-v2][data-density="desk"] .nav-i[data-nav="me"] { margin-top: auto; }
 }
+
+/* The split's chosen row keeps its blue under the pointer and the finger (the hover grey of a pressable row was
+ * stronger, and left white words on grey: seen at 1366). */
+html[data-v2] .split-list .v2row[aria-current="true"]:is(:hover, :active, :focus-visible),
+html[data-v2] .pe-master .v2row[aria-current="true"]:is(:hover, :active, :focus-visible) {
+  background: var(--accent);
+}

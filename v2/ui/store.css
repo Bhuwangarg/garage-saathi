@@ -409,7 +409,7 @@
 :is(html, dialog)[data-v2] .st-tile-s { display: block; margin-top: var(--s1); font-size: var(--t7); font-weight: 500; color: var(--ink-dim); }
 :is(html, dialog)[data-v2] .st-tile:active { transform: scale(0.98); opacity: 0.85; }
 :is(html, dialog)[data-v2] .st-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-html[data-density="desk"] .st-tile { min-height: calc(var(--tap) * 1.5); padding: var(--s3); flex-direction: row; align-items: center; gap: var(--s3); }
+html[data-density="desk"] .st-tile { min-height: calc(var(--tap) * 1.5); padding: var(--s3); flex-direction: row; align-items: center; gap: var(--s3); justify-content: flex-start; text-align: left; }
 html[data-density="desk"] .st-tile svg { width: var(--s5); height: var(--s5); }
 
 /* The facts line is the subtitle under the title, not a caption over buttons. */
