@@ -104,6 +104,8 @@ PORT_VARS = {
     # The desk split (the Saathi design): list and detail side by side from 1280, Back and reload kept. The sixteenth,
     # which fills a block of sixteen exactly.
     "test_v2_split_browser.js": "V2SPLIT_PORT",
+    # Saathi Next in a real browser: every demo login through the face grid and keypad, a wrong PIN, and NEXT_AT_ROOT=1.
+    "test_next_browser.js": "NEXT_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
