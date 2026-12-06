@@ -282,3 +282,148 @@
   flex-wrap: wrap;
   gap: var(--s2);
 }
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * The Saathi People (the People artboard). saathi.css draws the segmented views, the inset group and its rows, the
+ * button; this is what is the screen's own: the count as a lede, the search capsule, the round initial and the
+ * score capsule on a person's row. Selectors start `:is(html, dialog)[data-v2]` so they outrank components.css's
+ * `[data-v2] .x`; colours are tokens only.
+ * --------------------------------------------------------------------------------------------------------------- */
+
+/* The count and its age: a lede under the title, not a heading. */
+:is(html, dialog)[data-v2] .pe-fresh {
+  margin: 0 var(--s1);
+}
+
+:is(html, dialog)[data-v2] .pe-fresh .figure > span:first-child {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The search capsule: the glass, then the field with no box of its own. */
+:is(html, dialog)[data-v2] .pe-find {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--s7);
+  margin: 0;
+  padding: 0 var(--s3);
+  background: var(--fill);
+  border-radius: var(--r-field);
+}
+
+:is(html, dialog)[data-v2] .pe-find .num-l {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: 0;
+  color: var(--ink-dim);
+}
+
+:is(html, dialog)[data-v2] .pe-find-w {
+  display: none;
+}
+
+:is(html, dialog)[data-v2] .pe-find .num-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--s7);
+  padding: 0 var(--s2);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+/* The crew list is one inset group, its rows touching: no gap between them. */
+:is(html, dialog)[data-v2] .pe-list {
+  gap: 0;
+}
+
+:is(html, dialog)[data-v2] .pe-list > .pe-count,
+:is(html, dialog)[data-v2] .pe-list > .btn {
+  margin: var(--s3) var(--s1) 0;
+}
+
+/* A person's row: the score is a capsule at the right of the row, not an action dropped under the words. The
+ * selector repeats components.css's phone rule (round 7) with more of its own classes, so the row stays a grid and
+ * the capsule beside the words, which is how the artboard has it; the words wrap, in Hindi too, and a name or a bus
+ * number is never cut. */
+:is(html, dialog)[data-v2]:not([data-density="desk"]) .pe-list a.v2row.pe-person:has(> .act):has(> .lead):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+:is(html, dialog)[data-v2]:not([data-density="desk"]) .pe-list a.v2row.pe-person:has(> .act):has(> .lead):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt {
+  width: auto;
+  max-width: none;
+}
+
+:is(html, dialog)[data-v2]:not([data-density="desk"]) .pe-list a.v2row.pe-person:has(> .act):has(> .lead):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .act {
+  margin-inline-start: var(--s3);
+}
+
+:is(html, dialog)[data-v2] .v2row.pe-person {
+  padding-block: var(--s2);
+}
+
+:is(html, dialog)[data-v2] .pe-person .t {
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* Under the name: the role and the bus first, the row's own words after them (they come last in the markup). */
+:is(html, dialog)[data-v2] .pe-person .sub {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--t7);
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+}
+
+:is(html, dialog)[data-v2] .pe-rl {
+  order: -1;
+  color: var(--ink-dim);
+  font-size: var(--t6);
+}
+
+/* The round initial where there is no photograph. */
+:is(html, dialog)[data-v2] .v2row > .lead.pe-ini {
+  justify-content: center;
+  width: calc(var(--s7) + var(--s2));
+  height: calc(var(--s7) + var(--s2));
+  border-radius: 50%;
+  background: var(--tint-blue);
+  color: var(--accent-ink);
+  font-size: var(--t5);
+  font-weight: 600;
+}
+
+:is(html, dialog)[data-v2] .v2row > .lead.pe-c0 { background: var(--tint-orange); }
+:is(html, dialog)[data-v2] .v2row > .lead.pe-c1 { background: var(--tint-indigo); }
+:is(html, dialog)[data-v2] .v2row > .lead.pe-c2 { background: var(--tint-blue); }
+:is(html, dialog)[data-v2] .v2row > .lead.pe-c3 { background: var(--tint-green); }
+:is(html, dialog)[data-v2] .v2row > .lead.pe-c4 { background: var(--tint-teal); }
+:is(html, dialog)[data-v2] .v2row > .lead.pe-c5 { background: var(--tint-red); }
+
+/* The score capsule, tinted by its band. */
+:is(html, dialog)[data-v2] .v2row > .act.pe-score {
+  min-width: var(--s7);
+  padding: var(--s1) var(--s2);
+  justify-content: center;
+  background: var(--fill);
+  border-radius: var(--s8);
+  color: var(--ink-dim);
+  font-size: var(--t6);
+  font-weight: 700;
+}
+
+:is(html, dialog)[data-v2] .v2row > .act.pe-score.pe-s-bad { background: var(--bad-wash); color: var(--bad); }
+:is(html, dialog)[data-v2] .v2row > .act.pe-score.pe-s-warn { background: var(--warn-wash); color: var(--warn); }
+:is(html, dialog)[data-v2] .v2row > .act.pe-score.pe-s-ok { background: var(--ok-wash); color: var(--ok); }
+
+:is(html, dialog)[data-v2] .pe-score .figure-u {
+  display: none;
+}

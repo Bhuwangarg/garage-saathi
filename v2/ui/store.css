@@ -385,3 +385,75 @@
     grid-column: 1 / -1;
   }
 }
+
+/* ======================================================================== *
+ * Saathi (docs/v2/plan/saathi-design-ui.md; the Store artboard). Markup is the
+ * same; what is drawn changes: two big tiles lead, the lists are inset groups,
+ * the shelf is a ring. Later and more specific than the rules above.
+ * ======================================================================== */
+
+/* The two writes as tiles: the first filled tint, the second white. Absent, never disabled, so one tile alone
+ * takes the full row. */
+:is(html, dialog)[data-v2] .st-acts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); margin: 0 0 var(--s4); }
+:is(html, dialog)[data-v2] .st-acts.st-acts-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is(html, dialog)[data-v2] .st-tile {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between;
+  gap: var(--s5); min-height: calc(var(--tap) * 2); padding: var(--s4);
+  border: 0; border-radius: var(--r-group); text-align: start; font: inherit; cursor: pointer;
+  background: var(--surface-raised); color: var(--ink);
+}
+:is(html, dialog)[data-v2] .st-tile svg { width: calc(var(--s7) - var(--s1)); height: calc(var(--s7) - var(--s1)); color: var(--tint-green); }
+:is(html, dialog)[data-v2] .st-tile-main { background: var(--accent); color: var(--accent-ink); }
+:is(html, dialog)[data-v2] .st-tile-main svg { color: var(--accent-ink); }
+:is(html, dialog)[data-v2] .st-tile-t { display: block; font-size: var(--t4); font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+:is(html, dialog)[data-v2] .st-tile-s { display: block; margin-top: var(--s1); font-size: var(--t7); font-weight: 500; color: var(--ink-dim); }
+:is(html, dialog)[data-v2] .st-tile:active { transform: scale(0.98); opacity: 0.85; }
+:is(html, dialog)[data-v2] .st-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-density="desk"] .st-tile { min-height: calc(var(--tap) * 1.5); padding: var(--s3); flex-direction: row; align-items: center; gap: var(--s3); }
+html[data-density="desk"] .st-tile svg { width: var(--s5); height: var(--s5); }
+
+/* The facts line is the subtitle under the title, not a caption over buttons. */
+:is(html, dialog)[data-v2] .st-facts { margin: 0 var(--s1) var(--s3); font-size: var(--t6); }
+:is(html, dialog)[data-v2] .st-head { padding-bottom: var(--s2); }
+
+/* A section title with its count at the end (the artboard's "Waiting at the counter / 3 left"). */
+:is(html, dialog)[data-v2] .st-sect { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); margin: var(--s5) var(--s1) var(--s2); }
+:is(html, dialog)[data-v2] .st-sect-t { font-size: var(--t3); font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
+:is(html, dialog)[data-v2] .st-sect-n { font-size: var(--t6); color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+html[data-density="desk"] .st-sect-t { font-size: var(--t3); }
+
+/* Notes and captions are footnotes in the page, inset like a group's. */
+:is(html, dialog)[data-v2] .st-note,
+:is(html, dialog)[data-v2] .st-sub,
+:is(html, dialog)[data-v2] .st-cap { padding-inline: var(--s4); }
+
+/* The catalogue is one white group; its rows stay exactly --row-h tall, which the window's arithmetic counts on. */
+:is(html, dialog)[data-v2] .st-cat { margin: 0 var(--pad); border-radius: var(--r-group); background: var(--surface-raised); box-shadow: none; }
+:is(html, dialog)[data-v2] .st-win .v2row { height: var(--row-h); min-height: var(--row-h); box-sizing: border-box; overflow: hidden; }
+
+/* The shelf ring. */
+:is(html, dialog)[data-v2] .st-shelf { display: flex; align-items: center; gap: var(--s4); margin: 0 var(--pad) var(--s3); padding: var(--s4); border-radius: var(--r-group); background: var(--surface-raised); }
+:is(html, dialog)[data-v2] .st-shelf-b { flex: 1 1 auto; min-width: 0; }
+:is(html, dialog)[data-v2] .st-shelf .st-trust,
+:is(html, dialog)[data-v2] .st-shelf .st-trust-v { padding: 0; box-shadow: none; }
+:is(html, dialog)[data-v2] .st-ring { position: relative; flex: none; width: calc(var(--s8) + var(--s4)); height: calc(var(--s8) + var(--s4)); }
+:is(html, dialog)[data-v2] .st-ring-t { stroke: var(--fill); }
+:is(html, dialog)[data-v2] .st-ring-v { stroke: var(--ok); }
+:is(html, dialog)[data-v2] .st-ring-n { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: var(--t7); font-weight: 700; color: var(--ink); text-align: center; line-height: 1; }
+:is(html, dialog)[data-v2] .st-tabs { margin-bottom: var(--s3); }
+:is(html, dialog)[data-v2] .st-wide { width: calc(100% - var(--pad) * 2); margin-inline: var(--pad); }
+
+/* Catalogue rows give the part's name every pixel the row can spare (the name is what tells two parts apart, and the
+ * badge is what gives first): tighter inset and chevron, a smaller name and a smaller badge at the phone's width. */
+:is(html, dialog)[data-v2] .st-cat { background: transparent; margin-inline: var(--s2); }
+:is(html, dialog)[data-v2] .st-win a.v2row { padding-inline-start: var(--s3); padding-inline-end: calc(var(--s4) + var(--s2)); }
+:is(html, dialog)[data-v2] .st-win a.v2row::before { right: var(--s3); }
+:is(html, dialog)[data-v2] .st-win .v2row > .lead { margin-inline-end: var(--s2); }
+:is(html, dialog)[data-v2]:not([data-density="desk"]) .st-row .t { font-size: var(--t7); line-height: 1.2; }
+:is(html, dialog)[data-v2]:not([data-density="desk"]) .st-row > .act > .badge { font-size: var(--t7); padding: 0 var(--s1); }
+:is(html, dialog)[data-v2]:not([data-density="desk"]) .st-row > .act > .badge svg { width: var(--s3); height: var(--s3); }
+/* "Not counted yet" is the longest badge and is on most rows: it may take two short lines, so the name keeps its width. */
+:is(html, dialog)[data-v2]:not([data-density="desk"]) .st-row > .act > .badge { max-width: 7.2em; white-space: normal; line-height: 1.1; border-radius: 8px; }
+/* The two standing notes are footnotes, not paragraphs: the catalogue is what the storekeeper came for. */
+:is(html, dialog)[data-v2] .st-note { font-size: var(--t6); }
+:is(html, dialog)[data-v2] .st-note .btn-quiet { min-height: 0; padding-inline: var(--s1); }

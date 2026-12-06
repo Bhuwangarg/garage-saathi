@@ -161,6 +161,11 @@
     jcCrewHead: { en: 'Who is on it', hi: '' },
     jcNoCrew: { en: 'Nobody is carrying this job yet', hi: '' },
     jcTimesHead: { en: 'The four times', hi: '' },
+    /* The four steps drawn as a line (the canvas's job card): one short word each, over its time. */
+    jcStepEnter: { en: 'Entered', hi: 'आई' },
+    jcStepStart: { en: 'Started', hi: 'शुरू' },
+    jcStepDone: { en: 'Done', hi: 'पूरा' },
+    jcStepOut: { en: 'Out', hi: 'गई' },
     jcTimeEnter: { en: 'Came in {time}', hi: '' },
     jcTimeStart: { en: 'Work started {time}', hi: '' },
     jcTimeDone: { en: 'Work finished {time}', hi: '' },
@@ -1041,8 +1046,24 @@
     return null;
   }
 
+  /* The four times as a line of four dots (the canvas's job card): a step is green once its time is on the card, a
+   * line joins two green ones. It says nothing the rows below do not, so it is hidden from a screen reader, which gets
+   * the rows (with their gaps) and not the same four times twice. */
+  var STEP_WORD = { enterAt: 'jcStepEnter', startAt: 'jcStepStart', completeAt: 'jcStepDone', outAt: 'jcStepOut' };
+  function timeline(c) {
+    var out = '', i;
+    for (i = 0; i < TIMES.length; i++) {
+      var f = TIMES[i].field, on = c[f] != null;
+      var next = i + 1 < TIMES.length && c[TIMES[i + 1].field] != null;
+      out += '<li class="jc-step' + (on ? ' jc-step-on' : '') + (on && next ? ' jc-step-link' : '') + '">'
+        + '<span class="jc-dot"></span><span class="jc-sl">' + esc(say(STEP_WORD[f])) + '</span>'
+        + '<span class="jc-st">' + (on ? esc(hhmm(c[f])) : '&mdash;') + '</span></li>';
+    }
+    return '<ol class="jc-steps" aria-hidden="true">' + out + '</ol>';
+  }
+
   function blockTimes(v) {
-    var c = v.card, out = '', i, missing = [];
+    var c = v.card, out = timeline(c), i, missing = [];
     /* A CLOSED card says once, in words, which of its times were never recorded (round 6, item 1: "where a figure is
      * missing it says so once in words, not a '—' per row"). The old app never writes a start time, so a closed card
      * of its drew a dash and "Tap to add it" for each. An open card keeps a row per missing time: there each one is

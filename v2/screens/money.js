@@ -1018,24 +1018,40 @@
         + emptyBox(say('moEmpty', { period: say(v.win.word) }), 'money', say('moEmptyHint')) + '</div>';
     }
     var body = '', i;
+    /* THE BAR AND ITS LEGEND (the Money artboard). One stacked bar of the parts that were read, each as wide as its
+     * share, and under it one line per part: a swatch in the bar's colour, the name, the share and the figure. The
+     * bar is drawn only when the total is (a withheld total has no shares to draw), and a part that could not be read
+     * is a dash line with its own error, never a sliver. The arithmetic and "these six add up to the total" stay,
+     * as the footnote under the legend. */
+    var bar = '', labels = [];
     for (i = 0; i < v.agg.parts.length; i++) {
       var p = v.agg.parts[i];
       if (p.value === null) {
         // Why it is a dash: a store not read says which (its own words); anything else (labour with no rate set) says
         // what was not counted, in the cost module's words (round 6, item 3).
         var why = partWhy(v.agg.left, p.id);
-        body += '<div class="drow"><span class="drow-i">' + draw('bad', 16) + '</span>'
-          + '<span class="drow-l">' + esc(other(p.word)) + '</span>'
-          + '<span class="drow-v">' + fig(null) + '</span></div>'
+        body += '<div class="mo-leg"><span class="mo-dot mo-c-' + p.id + '"></span>'
+          + '<span class="mo-leg-l">' + esc(other(p.word)) + '</span>'
+          + '<span class="mo-leg-v">' + fig(null) + '</span></div>'
           + errorBox(why || say(p.err));
         continue;
       }
+      var share = !held && v.agg.total > 0 ? Math.round(p.value / v.agg.total * 100) : null;
+      if (share !== null && p.value > 0) {
+        bar += '<span class="mo-seg mo-c-' + p.id + '" style="flex:' + Math.max(p.value / v.agg.total * 100, 1.2) + '"></span>';
+        labels.push(other(p.word) + ' ' + share + '%');
+      }
       // Written the way the total above them is (round 7, round7-desk-layout-ui.md section 7): the six lines were
       // bare digits, "6701288" under a total of "₹75,32,723".
-      body += '<div class="drow"><span class="drow-i">' + draw(p.mark, 16) + '</span>'
-        + '<span class="drow-l">' + esc(other(p.word)) + '</span>'
-        + '<span class="drow-v">' + fig(p.value, { aggregate: true, format: rupees }, v.stale) + '</span></div>';
+      body += '<div class="mo-leg"><span class="mo-dot mo-c-' + p.id + '"></span>'
+        + '<span class="mo-leg-l">' + esc(other(p.word)) + '</span>'
+        + '<span class="mo-leg-p">' + (share === null ? '' : share + '%') + '</span>'
+        + '<span class="mo-leg-v">' + fig(p.value, { aggregate: true, format: rupees }, v.stale) + '</span></div>';
     }
+    // Under the total, the cost per km and what it was worked over (it was a card of its own), then the bar.
+    if (!held) head += perKmCard(v, true);
+    if (bar) head += '<div class="mo-bar" role="img" aria-label="' + esc(labels.join(', ')) + '">' + bar + '</div>';
+    body = '<div class="mo-legend">' + body + '</div>';
     var tail = '';
     if (held) {
       tail = v.agg.why === 'mismatch'
@@ -1110,14 +1126,16 @@
    * would be `8db78e7` in aggregate — an excluded bus's money inflating the
    * figure — and the line under it names how many buses are out, because a
    * figure that silently covers 86 of 89 buses is a figure nobody can check. */
-  function perKmCard(v) {
+  function perKmCard(v, inner) {
     if (v.loading) return '<div class="card">' + skel(2) + '</div>';
     var note = say('moPerKmOver', { km: grouped(v.fleet.km) }, v.fleet.buses);
     if (v.fleet.excluded > 0) note += ' ' + say('moNoKmTail', null, v.fleet.excluded);
-    return '<div class="card"><p class="stat"><span class="k">' + esc(say('moPerKm')) + '</span>'
+    // Inside the total's card (the artboard's second line under the figure) it is a line, not a card of its own.
+    var line = '<p class="stat mo-perkm"><span class="k">' + esc(say('moPerKm')) + '</span>'
       + '<span class="v">' + fig(v.fleet.perKm, { aggregate: true, unit: '/km',
                                                   format: perKmWords }, v.stale) + '</span></p>'
-      + '<p class="mo-note">' + esc(note) + '</p></div>';
+      + '<p class="mo-note">' + esc(note) + '</p>';
+    return inner ? '<div class="mo-perkm-b">' + line + '</div>' : '<div class="card">' + line + '</div>';
   }
 
   /* A money-pit row IS the reason: `.v2row-why` wraps its `.sub` to two lines
@@ -1125,9 +1143,9 @@
    * `dashboard` again (foundation §3.4). Every row goes somewhere — the row is
    * the reason, the link is the fix — and a bus the viewer may not open is
    * ABSENT rather than an unpressable row. */
-  function pitRow(r, sub, value, opts) {
+  function pitRow(r, sub, value, opts, rank) {
     return '<a class="v2row v2row-why" href="#" data-bus="' + esc(r.busId) + '">'
-      + '<span class="lead tone-warn">' + draw('bus', 20) + '</span>'
+      + '<span class="lead mo-rank">' + rank + '</span>'
       + '<div class="txt"><div class="t">' + esc(r.reg) + '</div>'
       + '<div class="sub">' + esc(sub) + '</div></div>'
       + '<div class="act">' + fig(value, opts) + '</div></a>';
@@ -1149,14 +1167,14 @@
         if (!r || !r.open) continue;
         out += pitRow(r, say('moWhyPerKm', { amount: perKmWords(v.ranked[i].perKm),
                                              km: grouped(v.ranked[i].km) }),
-                      v.ranked[i].perKm, { unit: '/km', format: perKmWords });
+                      v.ranked[i].perKm, { unit: '/km', format: perKmWords }, shown + 1);
         shown++;
       }
     } else {
       for (i = 0; i < v.byTotal.length && shown < PIT_CAP; i++) {
         r = v.byTotal[i];
         if (!r.open) continue;
-        out += pitRow(r, whyTotal(r), r.cost.total, { format: rupees });
+        out += pitRow(r, whyTotal(r), r.cost.total, { format: rupees }, shown + 1);
         shown++;
       }
     }
@@ -1458,7 +1476,7 @@
      * other card queued in the right one, cutting the suppliers' names; on a phone they read in this same order. */
     return '<div class="mo" data-density="' + esc(v.density) + '">' + tabs(v)
       + '<div class="mo-cols">'
-      + totalCard(v) + trendCard(v) + perKmCard(v) + pitCard(v) + tripCard(v) + oweCard(v) + reportCard(v)
+      + totalCard(v) + (v.empty || v.agg.total === null ? perKmCard(v) : '') + pitCard(v) + trendCard(v) + tripCard(v) + oweCard(v) + reportCard(v)
       + busTable(v)
       + '</div></div>';
   }

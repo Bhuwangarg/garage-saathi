@@ -753,3 +753,21 @@ html[data-v2]:not([data-density="desk"]) .v2row.v2row-why,
 html:not([data-density="desk"]) dialog[data-v2] .v2row.v2row-why {
   padding-block: var(--s2);
 }
+
+/* A tab label takes two short lines rather than being cut ("Fuel & tyres" in six slots at 360). */
+html[data-v2]:not([data-density="desk"]) .nav-l {
+  -webkit-line-clamp: 2;
+  font-size: 10px;
+  line-height: 1.1;
+  overflow-wrap: normal;
+}
+
+/* Beside a 30px icon tile a one-line title is shorter than its tile: the words take the tile's height and sit in
+ * its middle, so a wrapped row keeps equal room above and below (found on the job card's times, builder D). */
+html[data-v2]:not([data-density="desk"]) .v2row:has(> .lead > svg) > .txt,
+html:not([data-density="desk"]) dialog[data-v2] .v2row:has(> .lead > svg) > .txt {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 30px;
+}

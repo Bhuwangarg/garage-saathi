@@ -103,9 +103,8 @@
   align-items: center;
   gap: var(--s2);
   min-height: var(--row-h);
-  padding: 0 var(--pad);
-  background: var(--surface-raised);
-  box-shadow: inset 0 -1px 0 var(--line);
+  padding: 0 var(--s1);
+  background: var(--surface);
 }
 
 [data-v2] .gate-head-t {
@@ -312,3 +311,46 @@
 }
 [data-v2] .gt-err[hidden] { display: none; }
 [data-v2] .gt-wide { width: 100%; }
+
+/* ---- the Saathi look (the canvas's grouped rows and large figures) -------------
+ * The count is the screen's headline, the plate leads each row and its tile is tinted by the state the row's words and
+ * mark already carry (data-gate: green released, orange waiting, red held, grey off). The panel's bar is flat on the
+ * page, not a white strip with a rule under it. */
+[data-v2] .gate-board .gate-count {
+  padding-inline: var(--s1);
+  font-size: var(--t3);
+  font-weight: 700;
+}
+
+[data-v2] .gate-board .gate-note {
+  padding-inline: var(--s1);
+}
+
+[data-v2] .gate-board .gate-reg {
+  font-weight: 600;
+}
+
+[data-v2] .gate-board .v2row > .lead[data-gate="ok"]:has(> svg) {
+  background: var(--tint-green);
+}
+
+[data-v2] .gate-board .v2row > .lead[data-gate="warn"]:has(> svg) {
+  background: var(--tint-orange);
+}
+
+[data-v2] .gate-board .v2row > .lead[data-gate="bad"]:has(> svg) {
+  background: var(--tint-red);
+}
+
+[data-v2] .gate-board .v2row > .lead[data-gate="dim"]:has(> svg) {
+  background: var(--tint-grey);
+}
+
+[data-v2] .gate-board .v2row > .lead > svg {
+  color: var(--accent-ink);
+}
+
+[data-v2] .gate-head-t {
+  font-size: var(--t3);
+  font-weight: 700;
+}

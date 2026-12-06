@@ -471,7 +471,7 @@ test('…and the guard is what does it: a block pointed at a capability the role
 test('the owner holds money and fleet, so the figure row is four tiles; a role with one half gets two', () => {
   const l = load({ role: 'owner' });
   const html = l.Today.render(frame('owner'));
-  const tiles = (html.match(/<div class="kpi">/g) || []).length;
+  const tiles = (html.match(/<div class="kpi( kpi-hero)?">/g) || []).length;   // the lead figure is the hero card (Saathi)
   assert.strictEqual(tiles, 4, 'the owner drew ' + tiles + ' tiles, not the four numbers of §2.3');
   assert(html.indexOf('Repair cost, 30 days') > 0 && html.indexOf('Buses on road') > 0);
   const st = load({ role: 'store' }).Today.render(frame('store'));
@@ -1466,8 +1466,9 @@ mutant('Today finds the garage\'s settings its own way again (round 6, item 3)',
 });
 
 mutant('the tile shows what could be read and drops what it left out (round 6, item 3)', swap(
-  "        + '</div>' + (t.loading ? '' : noteHtml(t.note)) + '</div></div>';",
-  "        + '</div>' + '' + '</div></div>';"), (l) => {
+  "      + '</div>' + (t.loading ? '' : noteHtml(t.note)) + '</div>';\n    if (!t.loading && (t.chip || t.chart))",
+  "      + '</div>' + '' + '</div>';\n    if (!t.loading && (t.chip || t.chart))"), (l) => {
+  // The repair cost is the hero card now (Saathi), so the line this mutant removes moved with it into heroHtml.
   // CHANGED ON PURPOSE, round 6 returned (point 3): a part line with no price, one of the repair cost's.
   const html = l.Today.render(frame('owner', { cache: repair30({
     jobcards: [{ id: 'j1', busId: 'b1', problem: 'a', status: 'done', enterAt: NOW - 6 * HOUR,
@@ -1719,6 +1720,49 @@ test('MUTANT must fail: R8 item 10, the days turn at 48 hours taken out', () => 
   let threw = false;
   try { ruleT81(l); } catch (e) { threw = true; }
   assert(threw, 'the check stayed green with the days taken out');
+});
+
+/* =====================================================================================================
+ * 11. THE SAATHI HERO CARD (the canvas's OwnerToday): the lead figure, its comparison in words, two bars
+ * ===================================================================================================== */
+
+const risen = () => money30({ fuel: [],
+  jobcards: [{ id: 'j1', busId: 'b1', problem: 'a', status: 'done', enterAt: NOW - 2 * DAY, partsUsed: [{ partId: 'p1', qty: 1, cost: 5000 }] },
+             { id: 'j2', busId: 'b1', problem: 'b', status: 'done', enterAt: NOW - 40 * DAY, partsUsed: [{ partId: 'p1', qty: 1, cost: 3000 }] }] });
+
+test('the owner\'s repair cost is the hero card: the comparison is said in words and two bars carry both windows', () => {
+  const l = load({ role: 'owner' });
+  const html = l.Today.render(frame('owner', { cache: risen() }));
+  assert(/<div class="kpirow kpirow-hero">\s*<div class="kpi kpi-hero">/.test(html), 'the lead figure is not the hero card');
+  assert.strictEqual((html.match(/class="kpi kpi-hero"/g) || []).length, 1, 'one hero, not one per tile');
+  const cmp = /<div class="kpi-cmp ([a-z]*)">([^<]*)<\/div>/.exec(html);
+  assert(cmp && cmp[1] === 'crit' && /^67% more than the 30 days before$/.test(cmp[2]), 'the comparison line: ' + (cmp && cmp[2]));
+  const bars = /<svg class="kpi-chart"[^>]*role="img"[^>]*aria-label="[^"]+">([\s\S]*?)<\/svg>/.exec(html);
+  assert(bars && (bars[1].match(/<rect/g) || []).length === 2, 'two bars, the window before and the last one');
+  const h = (c) => Number(new RegExp('class="kpi-bar-' + c + '"[^>]*height="(\\d+)"').exec(bars[1])[1]);
+  assert(h('cur') > h('prev'), 'a rise in cost draws the last window taller than the one before');
+});
+
+test('no comparison and no bars when either window is not complete, and no tile is a control', () => {
+  const l = load({ role: 'owner' });
+  const html = l.Today.render(frame('owner', { cache: repair30({
+    jobcards: [{ id: 'j1', busId: 'b1', problem: 'a', status: 'done', enterAt: NOW - 6 * HOUR,
+                 partsUsed: [{ partId: 'p1', qty: 2, cost: 1200 }, { partId: 'p2', qty: 1 }] }] }) }));
+  assert(html.indexOf('kpi-cmp') < 0 && html.indexOf('kpi-chart') < 0, 'a comparison drawn over totals that are not complete');
+  assert(/kpi-hero/.test(html) && /Not complete/.test(html), 'the hero still names what it left out');
+});
+
+test('a long rupee figure picks a smaller size by its length and never leaves the tile as one unbroken run', () => {
+  const l = load({ role: 'owner' });
+  const big = l.Today.render(frame('owner', { cache: { purchases: [{ id: 'p1', paymentStatus: 'pending', amount: 2056450, date: NOW - DAY }] } }));
+  const small = l.Today.render(frame('owner', { cache: { purchases: [{ id: 'p1', paymentStatus: 'pending', amount: 4500, date: NOW - DAY }] } }));
+  const bigTile = /kpi-b ([^"]*)"><div class="kpi-l">Owed to suppliers<\/div>\s*<div class="kpi-v">([\s\S]*?)<\/div>/.exec(big);
+  assert(bigTile && /₹20,56,450/.test(bigTile[2]), 'the fixture does not owe 20,56,450: ' + (bigTile && bigTile[2]));
+  assert(/kpi-f2/.test(bigTile[1]), 'a ten-character rupee figure kept the full size');
+  assert(/kpi-b "><div class="kpi-l">Owed to suppliers/.test(small), 'a short rupee figure was shrunk');
+  const css = read(V2('ui', 'today.css'));
+  assert(/\.kpi-b\.kpi-f2 \.kpi-v \{ font-size: var\(--t4\)/.test(css) && /\.kpi-b\.kpi-f3 \.kpi-v \{ font-size: var\(--t5\)/.test(css),
+    'the sizes the screen asks for are not in the stylesheet');
 });
 
 /* ===================================================================================================== */

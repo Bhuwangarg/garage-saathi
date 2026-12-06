@@ -148,6 +148,12 @@
     kpiStars: { en: 'Average stars, 30 days', hi: 'औसत स्टार (30 दिन)' },  // round 6b: the answer's 30 days; Hindi from the glossary's औसत स्टार + kpiRepair30's (30 दिन)
     kpiReviews30: { en: 'Reviews, 30 days', hi: 'रिव्यू (30 दिन)' },       // NEW, round 6b: रिव्यू from the glossary
     kpiLow30: { en: '1 or 2 stars, 30 days', hi: '1 या 2 स्टार (30 दिन)' },  // NEW, round 6b: स्टार from the glossary
+    /* The hero's comparison line (the Saathi canvas: "6% more than November"). The window is the 30 days before the
+     * last 30, which is what the chip below it has always compared. */
+    kpiMore: { en: '{0}% more than the 30 days before', hi: 'पिछले 30 दिन से {0}% ज़्यादा' },
+    kpiLess: { en: '{0}% less than the 30 days before', hi: 'पिछले 30 दिन से {0}% कम' },
+    kpiSame: { en: 'Same as the 30 days before', hi: 'पिछले 30 दिन जितना ही' },
+    kpiChart: { en: 'The last 30 days against the 30 days before', hi: 'पिछले 30 दिन और उससे पहले के 30 दिन' },
     trendUp: { en: 'up', hi: '' },
     trendDown: { en: 'down', hi: '' },
 
@@ -168,7 +174,7 @@
     cardThisWeek: { en: 'This week', hi: '' },
 
     /* row text */
-    seeAll: { en: 'See all ({0})', hi: '' },
+    seeAll: { en: 'See all ({0})', hi: 'सभी देखें ({0})' },
     standingFor: { en: 'Standing {0}.', hi: '' },
     // Round 8, item 10: past two days the yard list says days, as Jobs and Store do ("Standing 39 days.").
     standingDays: { en: { one: '1 day', other: '{n} days' }, hi: '{n} दिन' },  // NEW (the glossary's दिन)
@@ -599,7 +605,8 @@
   function kpi(label, mark, value, opts) {
     opts = opts || {};
     return { label: label, mark: mark, value: value, format: opts.format,
-             unit: opts.unit, at: opts.at, chip: opts.chip || null, note: opts.note || null };
+             unit: opts.unit, at: opts.at, chip: opts.chip || null, note: opts.note || null,
+             hero: opts.hero === true, chart: opts.chart || null };
   }
 
   /* "Not complete", and what was left out, one line each, in the cost module's own words (round 6, item 3): the
@@ -632,7 +639,12 @@
       tiles.push(kpi(say('kpiRepair30'), 'money', v30, {
         format: rupees, at: at,
         chip: pct === null ? null : { pct: pct, dir: pct <= 0 ? 'ok' : 'crit' },
-        note: notComplete(c30)
+        note: notComplete(c30),
+        /* The owner's lead figure is drawn as the hero card. Its two bars are the two windows the chip already
+         * compares, so the chart costs no second pass over the ledger; with either window incomplete there is no
+         * comparison and so no chart, the same rule as the chip. */
+        hero: true,
+        chart: (prev !== null && prev > 0 && isNum(v30)) ? { prev: prev, cur: v30 } : null
       }));
       tiles.push(kpi(say('kpiOwed'), 'doc', owedToSuppliers(q), { format: rupees, at: at }));
     }
@@ -861,6 +873,8 @@
     var sub = (hours === null ? '' : fill('standingFor', days === null ? hoursWord(hours) : long) + ' ')
       + (st === null ? notStartedWords(j) : fill('startedAgo', agoFrom(q.now, st)));
     return { press: true, screen: 'jobcard', params: { id: j.id }, mark: 'bus',
+             /* The idle time is the row's second headline (the Yard canvas), red from four days. */
+             cls: 'v2row-idle' + (hours !== null && hours >= 96 ? ' v2row-idle-long' : ''),
              t: cardTitle(q, j), sub: sub,
              // NO `at` on this figure. The screen said its age once, at the top.
              act: unsent(q, j) ? { badge: 'warn', label: say('notSentYet') }
@@ -1013,6 +1027,8 @@
       j = mine[i];
       var st = startedAt(j);
       rows.push({ press: true, screen: 'jobcard', params: { id: j.id }, mark: 'job',
+                  /* The first row is the job in hand (the Mechanic canvas): drawn large, the rest are "after this". */
+                  cls: i === 0 ? 'v2row-hand' : '',
                   t: cardTitle(q, j),
                   sub: st === null ? fill('openedAgo', agoFrom(q.now, cardAt(j))) + ' ' + notStartedWords(j)
                                    : fill('youStartedAt', hhmm(st)),
@@ -1591,7 +1607,7 @@
     if (b.kind === 'kpi') {
       var tiles = [], i;
       for (i = 0; i < (b.tiles || []).length; i++) {
-        tiles.push({ label: b.tiles[i].label, mark: b.tiles[i].mark, loading: true });
+        tiles.push({ label: b.tiles[i].label, mark: b.tiles[i].mark, loading: true, hero: b.tiles[i].hero === true });
       }
       return { kind: 'kpi', id: b.id, tiles: tiles };
     }
@@ -1743,16 +1759,65 @@
    * Four tiles that each navigate is four cards to four lists, which is the
    * thing Today must not be. */
   function kpiHtml(mo, b) {
-    var out = '<div class="kpirow' + (b.tiles.length === 1 ? ' one' : '') + '">', i, t;
+    var out = '<div class="kpirow' + (b.tiles.length === 1 ? ' one' : '') + (b.tiles[0].hero ? ' kpirow-hero' : '') + '">', i, t;
     for (i = 0; i < b.tiles.length; i++) {
       t = b.tiles[i];
+      if (t.hero) { out += heroHtml(mo, t); continue; }
       out += '<div class="kpi"><span class="kpi-ic">' + draw(t.mark, 20) + '</span>'
-        + '<div class="kpi-b"><div class="kpi-l">' + esc(t.label) + '</div>'
+        + '<div class="kpi-b ' + fitClass(t, false) + '"><div class="kpi-l">' + esc(t.label) + '</div>'
         + '<div class="kpi-v">' + (t.loading ? tileLoading()
           : fig(mo, t.value, { format: t.format, unit: t.unit, at: t.at, aggregate: true }) + chipHtml(t.chip))
         + '</div>' + (t.loading ? '' : noteHtml(t.note)) + '</div></div>';
     }
     return out + '</div>';
+  }
+
+  /* HOW WIDE THE FIGURE IS, from the words and not from the page. A long rupee figure ("20,56,450", or a crore, in
+   * either language: the digits are the same) must never overflow or break across two lines inside a tile 126px wide
+   * on a 360px phone, and nothing here may measure a row. So the number of characters picks one of three sizes, and
+   * the stylesheet gives each its font size. Unknown (a dash) and loading keep the base size. */
+  function fitClass(t, hero) {
+    var text = '';
+    if (t.loading) return '';
+    if (typeof t.value === 'string') text = t.value;
+    else if (isNum(t.value) && t.format === rupees) text = rupees(t.value) || '';
+    else if (isNum(t.value) && t.format === count) text = count(t.value) || '';
+    else if (isNum(t.value)) text = String(t.value);
+    var n = text.length, small = hero ? 10 : 8, smaller = hero ? 12 : 11;
+    return n >= smaller ? 'kpi-f3' : n >= small ? 'kpi-f2' : '';
+  }
+
+  /* The owner's lead figure: one wide card, the label, the big figure, the comparison in words, and the two windows
+   * as two bars. Still not a control (no href, no act): it names a number and the Money tab is one tap away. */
+  function heroHtml(mo, t) {
+    var out = '<div class="kpi kpi-hero"><div class="kpi-b ' + fitClass(t, true) + '">'
+      + '<div class="kpi-l">' + esc(t.label) + '</div>'
+      + '<div class="kpi-v">' + (t.loading ? tileLoading()
+        : fig(mo, t.value, { format: t.format, unit: t.unit, at: t.at, aggregate: true }) + chipHtml(t.chip))
+      + '</div>' + (t.loading ? '' : noteHtml(t.note)) + '</div>';
+    if (!t.loading && (t.chip || t.chart)) {
+      out += '<div class="kpi-foot">' + cmpHtml(t.chip) + chartHtml(t.chart) + '</div>';
+    }
+    return out + '</div>';
+  }
+
+  function cmpHtml(chip) {
+    if (!chip) return '<div class="kpi-cmp"></div>';
+    var id = chip.pct === 0 ? 'kpiSame' : (chip.dir === 'ok' ? 'kpiLess' : 'kpiMore');
+    return '<div class="kpi-cmp ' + (chip.pct === 0 ? '' : chip.dir) + '">'
+      + esc(fill(id, String(Math.abs(chip.pct)))) + '</div>';
+  }
+
+  // Two bars, the window before and the last one, to one scale: the same two totals the chip's percentage is made of.
+  function chartHtml(c) {
+    if (!c) return '';
+    var top = Math.max(c.prev, c.cur), H = 48, h1, h2;
+    h1 = Math.max(4, Math.round(c.prev / top * H));
+    h2 = Math.max(4, Math.round(c.cur / top * H));
+    return '<svg class="kpi-chart" width="56" height="' + H + '" viewBox="0 0 56 ' + H + '" role="img" aria-label="'
+      + esc(say('kpiChart')) + '"><rect class="kpi-bar-prev" x="2" y="' + (H - h1) + '" width="22" height="' + h1
+      + '" rx="5"></rect><rect class="kpi-bar-cur" x="32" y="' + (H - h2) + '" width="22" height="' + h2
+      + '" rx="5"></rect></svg>';
   }
 
   // Direction in colour AND in a word: the same arrow means the opposite thing
@@ -1834,7 +1899,7 @@
    * number truncates instead of shrinking the action, and the WHOLE row is the
    * target. */
   function rowHtml(mo, b, r) {
-    var cls = 'v2row' + (b.why ? ' v2row-why' : '') + (r.tone ? ' ' + r.tone : '');
+    var cls = 'v2row' + (b.why ? ' v2row-why' : '') + (r.tone ? ' ' + r.tone : '') + (r.cls ? ' ' + r.cls : '');
     // A crew member's face where the device holds one (round 6b, item 4: the old app's crewFace), else the mark.
     var lead = '<span class="lead' + (r.markTone ? ' tone-' + r.markTone : '') + '">'
       + (r.face ? r.face : draw(r.mark, 20)) + '</span>';

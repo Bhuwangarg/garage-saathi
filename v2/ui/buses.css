@@ -275,3 +275,93 @@
     align-items: center;
   }
 }
+
+/* ---- the Saathi look (canvas: Buses and Bus) -------------------------------
+ * The register is a count under the title, one search field, two quiet controls and one inset group of rows: the plate
+ * first, bold, the tile tinted by the one urgent thing the row says. A bus is a page of groups: its plate large at the
+ * top, its facts as one white group, every other card a group with a small grey head outside it. */
+[data-v2] .bs .bs-fresh {
+  padding-block: 0 var(--s3);
+  padding-inline: var(--s1);
+  font-size: var(--t6);
+  color: var(--ink-dim);
+}
+
+[data-v2]:not([data-density="desk"]) .bs .bs-bar {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-inline: 0;
+}
+
+[data-v2]:not([data-density="desk"]) .bs .bs-bar > .bs-find {
+  grid-column: 1 / -1;
+}
+
+[data-v2]:not([data-density="desk"]) .bs .bs-bar > .btn:last-child:nth-child(2) {
+  grid-column: 1 / -1;
+}
+
+[data-v2] .bs .bs-list {
+  padding-inline: 0;
+}
+
+[data-v2] .bs .bs-row .t {
+  font-weight: 600;
+}
+
+[data-v2] .bs .bs-row > .lead > svg {
+  color: var(--accent-ink);
+}
+
+[data-v2] .bs .bs-h {
+  margin: 0 var(--s1) var(--s2);
+  color: var(--ink-dim);
+  font-size: var(--t7);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+/* A card of rows is the group itself (saathi.css makes it transparent); its head sits above, as a group's does. */
+[data-v2] .bs .bs-card:has(> .v2row) {
+  padding: 0;
+}
+
+/* The bus: no panel and no head. Its plate is the page's title, its facts one white group. */
+[data-v2] .bs .bs-c1 {
+  padding: 0;
+  background: transparent;
+}
+
+[data-v2] .bs .bs-c1 > .bs-h {
+  position: absolute;
+  width: var(--s1);
+  height: var(--s1);
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+[data-v2] .bs .bs-c1 .bs-reg {
+  font-size: var(--t1);
+  font-weight: 700;
+  line-height: var(--lh);
+}
+
+[data-v2] .bs .bs-c1 .bs-top {
+  padding-inline: var(--s1);
+  margin-bottom: var(--s4);
+}
+
+[data-v2] .bs .bs-c1 > .bs-kv {
+  padding-inline: var(--s4);
+  background: var(--surface-raised);
+}
+
+[data-v2] .bs .bs-c1 > .bs-top + .bs-kv {
+  border-top-left-radius: var(--r-group);
+  border-top-right-radius: var(--r-group);
+}
+
+[data-v2] .bs .bs-c1 > .bs-kv:last-child {
+  border-bottom-left-radius: var(--r-group);
+  border-bottom-right-radius: var(--r-group);
+}

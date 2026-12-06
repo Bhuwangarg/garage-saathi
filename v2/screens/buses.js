@@ -1198,7 +1198,8 @@
       // the badge's word: a figure note inside a desk row is forbidden, and the
       // list header already stated the age once.
       var act = desk ? fig(r.odo, { unit: 'km', format: group }) + badgeHtml(r.badge) : badgeHtml(r.badge);
-      out += '<a class="v2row bs-row" href="#" data-bs-open="' + esc(r.id) + '">'
+      // The tile takes the badge's tone (red for an expired paper, orange for one coming due): the register reads at a glance.
+      out += '<a class="v2row bs-row' + (r.badge ? ' ' + r.badge.tone : '') + '" href="#" data-bs-open="' + esc(r.id) + '">'
         + '<span class="lead">' + draw('bus', desk ? 16 : 20) + '</span>'
         + '<div class="txt"><div class="t">' + esc(r.reg) + '</div>'
         + (desk ? '' : '<div class="sub">' + esc(r.sub) + '</div>') + '</div>'
@@ -1208,7 +1209,7 @@
       out += '<p class="bs-unranked">' + esc(say('bsSortUnranked')) + '</p>';
       for (i = 0; i < v.unranked.length; i++) {
         var u = v.unranked[i];
-        out += '<a class="v2row bs-row" href="#" data-bs-open="' + esc(u.id) + '">'
+        out += '<a class="v2row bs-row' + (u.badge ? ' ' + u.badge.tone : '') + '" href="#" data-bs-open="' + esc(u.id) + '">'
           + '<span class="lead">' + draw('bus', desk ? 16 : 20) + '</span>'
           + '<div class="txt"><div class="t">' + esc(u.reg) + '</div>'
           + (desk ? '' : '<div class="sub">' + esc(u.sub) + '</div>') + '</div>'

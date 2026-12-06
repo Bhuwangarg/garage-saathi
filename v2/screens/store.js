@@ -79,6 +79,13 @@
     stNoLevels: { en: '{v} parts have no reorder level. Set one to get a warning.', hi: '' },
     stSetLevel: { en: 'Set a level', hi: '' },
     stIssueBtn: { en: 'Issue part', hi: '' },
+    // The counter's two big tiles (the Store artboard): the verb as a person says it, and one line under the second.
+    stIssueTile: { en: 'Issue a part', hi: 'पुर्जा दीजिए' },
+    stArrivedTile: { en: 'Stock arrived', hi: 'स्टॉक आया' },
+    stArrivedHint: { en: 'Photograph the bill', hi: 'बिल की फ़ोटो लीजिए' },
+    stWaitingHead: { en: 'Waiting at the counter', hi: 'काउंटर पर इंतज़ार में' },
+    stShelfHead: { en: 'The shelf', hi: 'शेल्फ़' },
+    stShelfPctAria: { en: '{v} percent of counted lines match the book', hi: 'गिनी गई लाइनों में से {v} प्रतिशत किताब से मिलती हैं' },
     stReceiveBtn: { en: 'Receive stock', hi: '' },
     stSearchLabel: { en: 'Search a part', hi: '' },
     // Round 9, item 5: the box scrolls to every row, so search is not the only way (round9-change-and-refuse-ui.md 5).
@@ -941,14 +948,15 @@
       + (v.counts.requests ? ' · ' + esc(say('stReqN', null, v.counts.requests)) : '')
       + '</p>';
     var acts = '';
-    // Absent, never disabled: a control the person may not use is not drawn.
+    // Absent, never disabled: a control the person may not use is not drawn. Two tiles, the verb big and nothing else.
     if (v.may.issue) {
-      acts += '<button type="button" class="btn btn-primary" data-act="stIssue">'
-        + esc(say('stIssueBtn')) + '</button>';
+      acts += '<button type="button" class="st-tile st-tile-main" data-act="stIssue">'
+        + draw('part', 28) + '<span class="st-tile-t">' + esc(say('stIssueTile')) + '</span></button>';
     }
     if (v.may.receive) {
-      acts += '<button type="button" class="btn" data-act="stReceive">'
-        + draw('add', 20) + ' ' + esc(say('stReceiveBtn')) + '</button>';
+      acts += '<button type="button" class="st-tile" data-act="stReceive">'
+        + draw('camera', 28) + '<span class="st-tile-t">' + esc(say('stArrivedTile'))
+        + '<span class="st-tile-s">' + esc(say('stArrivedHint')) + '</span></span></button>';
     }
     var search = '<label class="num st-find"><span class="sr-only">' + esc(say('stSearchLabel')) + '</span>'
       + '<span class="st-find-m">' + draw('search', 20) + '</span>'
@@ -960,7 +968,7 @@
      * hint are not drawn while a search is typed (catalogue(), below). */
     var filt = v.tab === 'catalogue' ? filterBtn(v) : '';
     return '<div class="st-head">' + facts
-      + (acts ? '<div class="st-acts">' + acts + '</div>' : '')
+      + (acts ? '<div class="st-acts' + (v.may.issue && v.may.receive ? ' st-acts-2' : '') + '">' + acts + '</div>' : '')
       + (filt ? '<div class="st-findrow">' + search + filt + '</div>' : search) + '</div>';
   }
 
@@ -1146,7 +1154,8 @@
     if (!v.requests.rows.length) {
       return root.emptyState(say('stEmptyReq'), { icon: 'ok', hint: say('stEmptyReqHint') });
     }
-    var out = '', i, r;
+    var out = '<div class="st-sect"><span class="st-sect-t">' + esc(say('stWaitingHead')) + '</span>'
+      + '<span class="st-sect-n">' + esc(group(v.requests.total)) + '</span></div>', i, r;
     for (i = 0; i < v.requests.rows.length; i++) {
       r = v.requests.rows[i];
       out += '<button type="button" class="v2row" data-act="stFulfil" data-req="' + esc(r.id) + '">'
@@ -1257,11 +1266,29 @@
       at: t.at, stale: t.stale,
       format: function (n) { return say('stTrust', { m: group(n), t: group(t.lines) }); }
     });
-    return '<p class="st-trust">' + f + '</p>'
+    return '<div class="st-shelf">' + ringHtml(t) + '<div class="st-shelf-b">'
+      + '<p class="st-trust">' + f + '</p>'
       + '<div class="st-trust-v">'
       + '<span class="st-owed-l">' + esc(say('stShrinkL')) + '</span>' + fig(t.shrink, { format: rupees })
       + '<span class="st-owed-l">' + esc(say('stFoundL')) + '</span>' + fig(t.found, { format: rupees })
-      + '</div>';
+      + '</div></div></div>';
+  }
+
+  /* The shelf ring of the Store artboard: the share of counted lines the book matched. Drawn only from the two
+   * numbers the trust line already states, and not at all when no line was counted: a ring at 0% would be a claim
+   * that nothing matches, the unknown-as-zero this repo has been bitten by. Stroke lengths are on a circle of r 26,
+   * so 100 percent is one circumference, 163.4 units. */
+  function ringHtml(t) {
+    var lines = Number(t.lines), m = Number(t.matched);
+    if (!isNum(lines) || !isNum(m) || lines <= 0) return '';
+    var pct = Math.max(0, Math.min(100, Math.round(m / lines * 100)));
+    var dash = (pct * 163.36 / 100).toFixed(1);
+    return '<div class="st-ring" data-pct="' + pct + '"><svg width="64" height="64" viewBox="0 0 64 64" role="img"'
+      + ' aria-label="' + esc(say('stShelfPctAria', { v: pct })) + '">'
+      + '<circle class="st-ring-t" cx="32" cy="32" r="26" fill="none" stroke-width="8"></circle>'
+      + '<circle class="st-ring-v" cx="32" cy="32" r="26" fill="none" stroke-width="8" stroke-linecap="round"'
+      + ' stroke-dasharray="' + dash + ' 164" transform="rotate(-90 32 32)"></circle></svg>'
+      + '<span class="st-ring-n">' + esc(String(pct)) + '%' + '</span></div>';
   }
 
   function counts(v) {

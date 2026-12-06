@@ -51,6 +51,10 @@
     jbTabDone: { en: 'Completed', hi: '' },
     jbTabAway: { en: 'Away for repair', hi: '' },
     jbTabWorkload: { en: 'Mechanic workload', hi: '' },
+    /* The strip's own, shorter words: four long ones made a segmented control two lines tall at 360. The long ones stay
+     * for the places that name the tab (a sub-line, a list's name). */
+    jbTabAwayS: { en: 'Away', hi: 'बाहर' },
+    jbTabWorkS: { en: 'Mechanics', hi: 'मैकेनिक' },
     jbStanding: { en: '{n} standing', hi: '' },
     jbOpenBtn: { en: 'Open', hi: '' },
     jbNotStarted: { en: 'not started', hi: '' },
@@ -557,7 +561,7 @@
 
   function tabs(v) {
     var out = '', i;
-    var label = { open: 'jbTabOpen', done: 'jbTabDone', away: 'jbTabAway', workload: 'jbTabWorkload' };
+    var label = { open: 'jbTabOpen', done: 'jbTabDone', away: 'jbTabAwayS', workload: 'jbTabWorkS' };
     for (i = 0; i < v.tabs.length; i++) {
       var id = v.tabs[i], on = id === v.filter;
       out += '<button type="button" role="tab" aria-selected="' + (on ? 'true' : 'false') + '"'
@@ -616,11 +620,19 @@
         act += '<span class="badge badge-' + bk[0] + '">' + draw(bk[1], 14) + ' ' + esc(say(bk[2])) + '</span>'
           + '<span class="btn btn-quiet jb-open">' + esc(say('jbOpenBtn')) + '</span>';
       }
-      out += '<button class="v2row" type="button" data-card="' + esc(r.id) + '">'
+      /* The tile's tint (data-tone, which work.css draws) is the row's state, read at a glance down the list: not started red or orange by how long it
+       * has stood, started green, closed grey (the canvas's Yard). The words still say it too, in the second line. */
+      var tint = r.away ? 'warn' : r.closed ? 'dim' : r.started ? 'ok' : r.tone;
+      /* At yard the title is the plate alone and the fault leads the second line, above who has it: beside the wait a
+       * title may take two lines at most, and a plate with a long fault under it took three. At desk (one line, no second
+       * line) the plate and the fault are the one title, as before. */
+      out += '<button class="v2row" type="button" data-card="' + esc(r.id) + '" data-tone="' + tint + '">'
         + '<span class="lead jb-' + r.tone + '">' + draw(r.away ? 'map' : 'job', desk ? 16 : 20) + '</span>'
-        + '<div class="txt"><div class="t">' + esc(r.reg + ' — ' + r.fault) + '</div>'
-        + (desk ? '' : '<div class="sub">' + esc(r.sub) + '</div>') + '</div>'
-        + '<div class="act' + (r.away ? ' jb-' + r.daysTone : '') + '">' + act + '</div></button>';
+        + '<div class="txt"><div class="t"><span class="jb-reg">' + esc(r.reg) + '</span>'
+        + (desk ? '<span class="jb-dash"> — </span><span class="jb-fault">' + esc(r.fault) + '</span>' : '') + '</div>'
+        + (desk ? '' : '<div class="sub"><span class="jb-fault">' + esc(r.fault) + '</span><span class="jb-who">' + esc(r.sub) + '</span></div>') + '</div>'
+      + '<div class="act' + (r.away ? ' jb-' + r.daysTone : r.tone === 'bad' && !r.closed && !r.started ? ' jb-bad' : '') + '">'
+        + act + '</div></button>';
     }
     return out;
   }

@@ -54,7 +54,11 @@ async function runAll() {
   }
 }
 
-const STORE_CSS = read(V2('ui', 'store.css'));
+/* The Saathi rules are written `:is(html, dialog)[data-v2] ...` (to outrank components.css) and `html[data-density="desk"] ...`:
+ * both are scoped to [data-v2] / the v2 page, and both are read here as the `[data-v2]` they stand for, so every
+ * check below still runs on every rule. */
+const saathiScope = (css) => css.replace(/:is\(html, dialog\)\[data-v2\]/g, '[data-v2]').replace(/html\[data-density="desk"\] /g, '[data-v2][data-density="desk"] ');
+const STORE_CSS = saathiScope(read(V2('ui', 'store.css')));
 const STORE_JS = read(V2('screens', 'store.js'));
 
 /* =====================================================================================================
@@ -835,6 +839,28 @@ test('the trust number is the share of counted lines that matched, with its age,
   assert(/The book matched the shelf on 2 of 3 lines counted\./.test(html), 'the trust number is missing');
   assert(/figure-note/.test(html), 'the trust number does not say when it was taken');
   assert(/Value short/.test(html) && /410/.test(html), 'the shrinkage value is not shown');
+});
+
+test('Saathi: the shelf ring draws the same share the trust line states (2 of 3 = 67), and no ring without counted lines', () => {
+  const l = asRole('u-store');
+  l.win.Store.tab('store', 'counts');
+  const html = l.win.Store.render(model(l));
+  assert(/class="st-ring" data-pct="67"/.test(html), 'the ring does not draw 2 of 3 as 67 percent: ' + (html.match(/class="st-ring"[^>]*>/) || ['no ring'])[0]);
+  assert(/stroke-dasharray="109\.\d 164"/.test(html), 'the ring arc is not 67 percent of the circle');
+  const l2 = asRole('u-store', { cache: { audits: [] } });
+  l2.win.Store.tab('store', 'counts');
+  const none = l2.win.Store.render(model(l2, { cache: { audits: [] } }));
+  assert(!/st-ring/.test(none), 'a ring was drawn for a shelf nobody has counted: 0 percent would be a claim');
+});
+
+test('Saathi: the two writes are two tiles, the first the primary, and a mechanic is given neither', () => {
+  const l = asRole('u-store');
+  const html = l.win.Store.render(model(l));
+  assert(/class="st-tile st-tile-main" data-act="stIssue"/.test(html), 'Issue a part is not the main tile');
+  assert(/class="st-tile" data-act="stReceive"/.test(html) && /Stock arrived/.test(html), 'Stock arrived is not the second tile');
+  assert(/class="st-acts st-acts-2"/.test(html));
+  const m = asRole('u-m1');
+  assert(!/st-tile/.test(m.win.Store.render(model(m))), 'a tile was drawn for a reader who may not write');
 });
 
 test('a shelf nobody ever counted is the dash and its own sentence, not a zero', () => {

@@ -722,6 +722,15 @@
    * insertAdjacentHTML. Per-row appendChild is the shape that cost 277 ms per
    * page (v2-foundation-ui.md §2.3 rule 1). */
 
+  /* A ring of 29 units radius in a 72 box (the canvas's Duty): the track, then the arc of the staffed share. */
+  function ring(full, total) {
+    var circ = 2 * Math.PI * 29, arc = total > 0 ? circ * Math.max(0, Math.min(1, full / total)) : 0;
+    return '<svg class="dt-ring" width="56" height="56" viewBox="0 0 72 72" aria-hidden="true" focusable="false">'
+      + '<circle class="dt-ring-t" cx="36" cy="36" r="29" fill="none" stroke-width="9"></circle>'
+      + '<circle class="dt-ring-a" cx="36" cy="36" r="29" fill="none" stroke-width="9" stroke-linecap="round"'
+      + ' stroke-dasharray="' + arc.toFixed(1) + ' ' + circ.toFixed(1) + '" transform="rotate(-90 36 36)"></circle></svg>';
+  }
+
   function countLine(v) {
     var mark, kind, text;
     if (v.kind === 'loading') {
@@ -753,6 +762,9 @@
      * stop claiming a bus has not been checked (see gateRow). */
     var off = v.offline
       ? '<span class="dt-off">' + draw('offline', 14) + ' ' + esc(say('dtOffline')) + '</span>' : '';
+    /* The canvas's ring: buses staffed over buses tonight, drawn where the mark is. Only where there are buses and the
+     * count is known; the words beside it say the same number, so the ring is hidden from a screen reader. */
+    if (v.kind !== 'loading' && v.total > 0) mark = ring(v.total - v.need, v.total);
     return '<p class="dt-count" data-count="' + kind + '"><span class="dt-count-m dt-' + kind + '">'
       + mark + '</span>' + text + when + off + '</p>';
   }

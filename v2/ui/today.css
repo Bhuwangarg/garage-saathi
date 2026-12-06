@@ -166,3 +166,95 @@
 [data-v2] .kpi-v .kpi-skel { display: block; }
 [data-v2] .kpi-v .kpi-skel .skeleton-label { padding: 0; font-size: var(--t6); font-weight: 400; }
 [data-v2] .kpi-v .kpi-skel .skeleton-bar { width: 60%; margin-top: var(--s1); }
+
+/* ==========================================================================
+   THE SAATHI LOOK (saathi.css is the system; these are the per-screen parts)
+   --------------------------------------------------------------------------
+   Selectors are prefixed `:is(html, dialog)[data-v2]` so they outrank the
+   `[data-v2] .x` rules above and in components.css. Colours are tokens only.
+   ========================================================================== */
+
+/* 8. THE OWNER'S HERO CARD. The first figure of the owner's row ("Repair cost, 30 days") is one wide card: label in
+ * the warm colour, the big figure, the comparison in words, and the two 30-day windows as two bars. The three
+ * tiles under it keep the two-up grid. At a desk it takes two of the four columns so the bars have room. */
+:is(html, dialog)[data-v2] .kpirow-hero > .kpi-hero {
+  grid-column: 1 / -1;
+  align-items: stretch;
+  gap: var(--s2);
+  padding: var(--s4) var(--s4) var(--s4);
+}
+html[data-density="desk"] .kpirow-hero > .kpi-hero { grid-column: span 2; }
+
+:is(html, dialog)[data-v2] .kpi-hero .kpi-l { font-size: var(--t5); color: var(--warn); }
+:is(html, dialog)[data-v2] .kpi-hero .kpi-v { font-size: var(--t1); line-height: 1.05; letter-spacing: -0.025em; }
+/* The chip's arrow and percentage are in the comparison line in words, so the chip itself is not drawn twice. */
+:is(html, dialog)[data-v2] .kpi-hero .kpi-v .schip { display: none; }
+
+:is(html, dialog)[data-v2] .kpi-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+:is(html, dialog)[data-v2] .kpi-cmp { flex: 1 1 auto; min-width: 0; font-size: var(--t5); color: var(--ink-2); }
+:is(html, dialog)[data-v2] .kpi-cmp.ok { color: var(--ok); }
+:is(html, dialog)[data-v2] .kpi-cmp.crit { color: var(--bad); }
+:is(html, dialog)[data-v2] .kpi-chart { flex: none; display: block; }
+:is(html, dialog)[data-v2] .kpi-bar-prev { fill: var(--tint-orange); opacity: 0.35; }
+:is(html, dialog)[data-v2] .kpi-bar-cur { fill: var(--tint-orange); }
+
+/* The hero is not one of the repeating four tints: the three tiles under it keep what they stand for. */
+:is(html, dialog)[data-v2] .kpirow-hero > .kpi:nth-child(2) .kpi-ic { background: var(--tint-orange); }
+:is(html, dialog)[data-v2] .kpirow-hero > .kpi:nth-child(3) .kpi-ic { background: var(--tint-green); }
+:is(html, dialog)[data-v2] .kpirow-hero > .kpi:nth-child(4) .kpi-ic { background: var(--tint-blue); }
+
+/* 9. A LONG FIGURE SHRINKS, IT DOES NOT BREAK. The screen counts the characters (fitClass) and picks f2 or f3; a
+ * tile 126px wide on a 360 phone holds "20,56,450" at the second size and a crore at the third. The base rule in
+ * saathi.css still lets a figure wrap as a last resort, so a figure that is wider than any of this is cut at a
+ * digit rather than pushed out of the tile. */
+:is(html, dialog)[data-v2] .kpi-b.kpi-f2 .kpi-v { font-size: var(--t4); }
+:is(html, dialog)[data-v2] .kpi-b.kpi-f3 .kpi-v { font-size: var(--t5); }
+:is(html, dialog)[data-v2] .kpi-hero .kpi-b.kpi-f2 .kpi-v { font-size: var(--t2); }
+:is(html, dialog)[data-v2] .kpi-hero .kpi-b.kpi-f3 .kpi-v { font-size: var(--t3); }
+html[data-density="desk"] .kpi-b.kpi-f2 .kpi-v { font-size: var(--t4); }
+html[data-density="desk"] .kpi-b.kpi-f3 .kpi-v { font-size: var(--t5); }
+html[data-density="desk"] .kpi-hero .kpi-b .kpi-v { font-size: var(--t2); }
+html[data-density="desk"] .kpi-hero .kpi-b.kpi-f2 .kpi-v { font-size: var(--t3); }
+html[data-density="desk"] .kpi-hero .kpi-b.kpi-f3 .kpi-v { font-size: var(--t4); }
+
+/* 10. "See all (n)" sits at the end of the section title, as the canvas has "See all" beside "Waiting for you", and
+ * is still the same anchor, drawn last in the card. The title keeps clear of it so neither is cut. */
+:is(html, dialog)[data-v2] .card:has(> .today-all) { position: relative; }
+:is(html, dialog)[data-v2] .card:has(> .today-all) > h3 { padding-inline-end: 7rem; }
+:is(html, dialog)[data-v2] .card > .today-all {
+  position: absolute;
+  top: 0;
+  inset-inline-end: var(--s1);
+  width: auto;
+  min-height: 0;
+  padding: 0 var(--s1);
+  background: transparent;
+  font-size: var(--t4);
+  line-height: 1.3;
+}
+
+/* 11. THE YARD: the time a bus has stood is the row's second headline, red from four days. */
+:is(html, dialog)[data-v2] .v2row-idle .act .figure { font-size: var(--t3); font-weight: 700; letter-spacing: -0.02em; }
+:is(html, dialog)[data-v2] .v2row-idle-long .act .figure { color: var(--bad); }
+html[data-density="desk"] .v2row-idle .act .figure { font-size: inherit; }
+
+/* 12. THE JOB IN HAND: a mechanic's first job is drawn large and the others are what comes after it. */
+:is(html, dialog)[data-v2] .v2row-hand { padding-block: var(--s4); }
+:is(html, dialog)[data-v2] .v2row-hand .t { font-size: var(--t3); font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; white-space: normal; }
+:is(html, dialog)[data-v2] .v2row-hand .sub { font-size: var(--t4); }
+html[data-density="desk"] .v2row-hand { padding-block: var(--s2); }
+html[data-density="desk"] .v2row-hand .t { font-size: var(--t3); }
+
+/* 13. THE AGE IS SAID ONCE. The line under the title says how old the screen is (see rule 1), so a tile does not
+ * repeat "Updated just now" under every figure, as the canvas has it. A STALE note is a warning and stays. */
+:is(html, dialog)[data-v2] .kpi .figure-note:not(.figure-note-stale) { display: none; }
+
+/* Three tiles under the hero: the last one takes the full width rather than sitting alone beside a gap. */
+@media (max-width: 26.25em) {
+  :is(html, dialog)[data-v2] .kpirow-hero > .kpi:last-child:nth-child(even) { grid-column: 1 / -1; }
+}
