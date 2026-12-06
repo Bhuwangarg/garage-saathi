@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tab bar</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 96px; box-sizing: border-box; padding: 0 16px 22px; display: flex; align-items: flex-end; font-family: -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,system-ui,sans-serif">
+  <nav aria-label="Tabs" style="flex: 1; height: 64px; border-radius: 32px; background: rgba(250,250,252,0.72); backdrop-filter: saturate(180%) blur(24px); -webkit-backdrop-filter: saturate(180%) blur(24px); border: 0.5px solid rgba(255,255,255,0.7); box-shadow: 0 8px 28px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.06); display: flex; align-items: center; justify-content: space-around; padding: 0 6px">
+    <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+      <a href="{{t.href}}" aria-current="{{t.current}}" style="flex: 1; height: 54px; border-radius: 27px; background: {{t.bg}}; color: {{t.color}}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <sc-if value="{{t.isToday}}" hint-placeholder-val="{{ false }}"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></sc-if>
+          <sc-if value="{{t.isInbox}}" hint-placeholder-val="{{ false }}"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></sc-if>
+          <sc-if value="{{t.isMoney}}" hint-placeholder-val="{{ false }}"><path d="M7 5h10M7 9h10M7 5c5 0 7 2 7 4s-2 4-7 4l7 6"></path></sc-if>
+          <sc-if value="{{t.isWrench}}" hint-placeholder-val="{{ false }}"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"></path></sc-if>
+          <sc-if value="{{t.isBox}}" hint-placeholder-val="{{ false }}"><path d="M3 7l9-4 9 4-9 4z"></path><path d="M3 7v10l9 4 9-4V7"></path><path d="M12 11v10"></path></sc-if>
+          <sc-if value="{{t.isMe}}" hint-placeholder-val="{{ false }}"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"></path></sc-if>
+        </svg>
+        <span style="font-size: 10px; font-weight: 600; letter-spacing: 0.1px">{{t.label}}</span>
+      </a>
+    </sc-for>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"role":{"editor":"enum","options":["owner","supervisor","mechanic","store"],"default":"owner"},"active":{"editor":"text","default":"today"},"$preview":{"width":390,"height":96}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const role = this.props.role ?? 'owner';
+    const active = this.props.active ?? 'today';
+    const sets = {
+      owner: [['today', 'Today', 'OwnerToday.dc.html', 'today'], ['inbox', 'Inbox', 'Inbox.dc.html', 'inbox'], ['money', 'Money', 'Money.dc.html', 'money'], ['yard', 'Yard', 'Yard.dc.html', 'wrench'], ['desk', 'Desk', 'Desk.dc.html', 'box']],
+      supervisor: [['yard', 'Yard', 'Yard.dc.html', 'wrench'], ['inbox', 'Inbox', 'Inbox.dc.html', 'inbox'], ['store', 'Store', 'Store.dc.html', 'box'], ['money', 'Money', 'Money.dc.html', 'money'], ['me', 'Me', 'Driver.dc.html', 'me']],
+      mechanic: [['work', 'My work', 'Mechanic.dc.html', 'wrench'], ['me', 'Me', 'Driver.dc.html', 'me']],
+      store: [['counter', 'Counter', 'Store.dc.html', 'box'], ['me', 'Me', 'Driver.dc.html', 'me']]
+    };
+    const tabs = (sets[role] || sets.owner).map(([id, label, href, icon]) => {
+      const on = id === active;
+      return {
+        label, href, current: on ? 'page' : 'false',
+        bg: on ? 'rgba(0,122,255,0.12)' : 'transparent',
+        color: on ? '#007AFF' : '#3C3C43',
+        isToday: icon === 'today', isInbox: icon === 'inbox', isMoney: icon === 'money',
+        isWrench: icon === 'wrench', isBox: icon === 'box', isMe: icon === 'me'
+      };
+    });
+    return { tabs };
+  }
+}
+</script>
+</body>
+</html>

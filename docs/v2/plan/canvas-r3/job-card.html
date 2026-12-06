@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Job card</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.scroll::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #1C1C1E; color: #1C1C1E; overflow: hidden">
+  <div style="position: absolute; left: 10px; right: 10px; top: 20px; height: 60px; border-radius: 22px 22px 0 0; background: #6E6E73"></div>
+  <div role="dialog" aria-label="Job card RJ14 PB 8117" style="position: absolute; left: 0; right: 0; top: 34px; bottom: 0; background: #F2F2F7; border-radius: 38px 38px 0 0; display: flex; flex-direction: column; overflow: hidden">
+    <div style="width: 36px; height: 5px; border-radius: 3px; background: #C7C7CC; margin: 8px auto 0"></div>
+    <div style="display: grid; grid-template-columns: 80px minmax(0, 1fr) 80px; align-items: center; height: 48px; padding: 0 12px">
+      <a href="Yard.dc.html" style="font-size: 17px">Close</a>
+      <span style="text-align: center; font-size: 17px; font-weight: 600">Job card</span>
+      <a href="Yard.dc.html" style="font-size: 17px; text-align: right">Edit</a>
+    </div>
+
+    <div class="scroll" style="flex: 1; overflow-y: auto; padding: 4px 16px 24px">
+      <div style="padding: 0 4px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: #EAF9EE; color: #1E7A35">Started</span>
+          <span style="font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: #FFF0F0; color: #C4271D">High priority</span>
+        </div>
+        <h1 style="margin: 10px 0 0; font-size: 30px; font-weight: 700; letter-spacing: -0.6px">RJ14 PB 8117</h1>
+        <p style="margin: 2px 0 0; font-size: 17px; color: #3C3C43">Clutch slipping under load</p>
+      </div>
+
+      <div style="margin-top: 16px; background: #FFFFFF; border-radius: 22px; padding: 16px">
+        <div style="font-size: 13px; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">In the workshop</div>
+        <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 14px; position: relative">
+          <div style="position: absolute; left: 12%; right: 12%; top: 7px; height: 2px; background: #E5E5EA"></div>
+          <div style="position: absolute; left: 12%; width: {{lineW}}; top: 7px; height: 2px; background: #34C759"></div>
+          <sc-for list="{{steps}}" as="s" hint-placeholder-count="4">
+            <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; position: relative">
+              <span style="width: 16px; height: 16px; border-radius: 8px; background: {{s.dot}}; box-shadow: 0 0 0 3px #FFFFFF"></span>
+              <span style="font-size: 13px; font-weight: 600">{{s.label}}</span>
+              <span style="font-size: 15px; color: {{s.timeColor}}; font-variant-numeric: tabular-nums">{{s.time}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="margin-top: 12px; font-size: 13px; color: #6C6C70; text-align: center">Waited 52 min before work started · 6 h 40 m so far</div>
+      </div>
+
+      <p style="margin: 22px 16px 8px; font-size: 13px; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">On it</p>
+      <div style="background: #FFFFFF; border-radius: 22px; overflow: hidden">
+        <sc-for list="{{crew}}" as="c" hint-placeholder-count="2">
+          <div style="display: flex; align-items: center; gap: 12px; padding: 0 16px">
+            <span style="width: 34px; height: 34px; border-radius: 17px; background: {{c.bg}}; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600">{{c.initial}}</span>
+            <span style="flex: 1; display: flex; flex-direction: column; padding: 10px 0; border-bottom: {{c.sep}}">
+              <span style="font-size: 17px">{{c.name}}</span>
+              <span style="font-size: 15px; color: #6C6C70">{{c.task}}</span>
+            </span>
+          </div>
+        </sc-for>
+      </div>
+
+      <p style="margin: 22px 16px 8px; font-size: 13px; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">Parts, from the store</p>
+      <div style="background: #FFFFFF; border-radius: 22px; overflow: hidden">
+        <sc-for list="{{parts}}" as="p" hint-placeholder-count="3">
+          <div style="display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 48px; border-bottom: {{p.sep}}">
+            <span style="flex: 1; font-size: 17px">{{p.name}}</span>
+            <span style="font-size: 15px; color: #6C6C70">{{p.qty}}</span>
+            <span style="font-size: 17px; font-weight: 600; width: 80px; text-align: right; font-variant-numeric: tabular-nums">{{p.cost}}</span>
+          </div>
+        </sc-for>
+      </div>
+
+      <p style="margin: 22px 16px 8px; font-size: 13px; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">Photos · needed to close</p>
+      <div style="background: #FFFFFF; border-radius: 22px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <span style="width: 64px; font-size: 15px; color: #3C3C43">Before</span>
+          <span style="width: 56px; height: 56px; border-radius: 12px; background: #8E9AAF"></span>
+          <span style="width: 56px; height: 56px; border-radius: 12px; background: #6E7B91"></span>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#34C759" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Done"><path d="M20 6L9 17l-5-5"></path></svg>
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px">
+          <span style="width: 64px; font-size: 15px; color: #3C3C43">After</span>
+          <sc-for list="{{after}}" as="a" hint-placeholder-count="2">
+            <sc-if value="{{a.taken}}" hint-placeholder-val="{{ false }}"><span style="width: 56px; height: 56px; border-radius: 12px; background: #7D8CA3"></span></sc-if>
+            <sc-if value="{{a.empty}}" hint-placeholder-val="{{ true }}">
+              <button type="button" onClick="{{take}}" aria-label="Take an after photo" style="width: 56px; height: 56px; border-radius: 12px; border: 1.5px dashed #AEAEB2; background: #F2F2F7; display: flex; align-items: center; justify-content: center; cursor: pointer">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#007AFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
+              </button>
+            </sc-if>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+
+    <div style="padding: 12px 16px 30px; background: rgba(242,242,247,0.85); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 0.5px solid #D1D1D6">
+      <button type="button" onClick="{{close}}" aria-disabled="{{disabled}}" style="width: 100%; height: 52px; border: 0; border-radius: 14px; background: {{btnBg}}; color: {{btnFg}}; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">{{btnLabel}}</button>
+      <p style="margin: 8px 0 0; text-align: center; font-size: 13px; color: #6C6C70">{{hint}}</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { shots: 0, closed: false }; }
+  renderVals() {
+    const { shots, closed } = this.state;
+    const ready = shots >= 2;
+    const t = [['Entered', '09:10', true], ['Started', '10:02', true], ['Done', closed ? '15:50' : '—', closed], ['Out', '—', false]];
+    const done = t.filter((x) => x[2]).length;
+    const steps = t.map((x) => ({ label: x[0], time: x[1], dot: x[2] ? '#34C759' : '#D1D1D6', timeColor: x[2] ? '#1C1C1E' : '#AEAEB2' }));
+    const crew = [['S', 'Suresh', 'Clutch plate and pressure plate', '#FF9500'], ['M', 'Mukesh', 'Bearing and adjustment', '#007AFF']]
+      .map((c, i) => ({ initial: c[0], name: c[1], task: c[2], bg: c[3], sep: i === 0 ? '0.5px solid #D1D1D6' : '0' }));
+    const p = [['Clutch plate', '1', '₹8,900'], ['Pressure plate', '1', '₹4,450'], ['Release bearing', '1', '₹850']];
+    return {
+      lineW: done <= 1 ? '0%' : (Math.min(done - 1, 3) * 25.3) + '%',
+      steps, crew,
+      parts: p.map((x, i) => ({ name: x[0], qty: '× ' + x[1], cost: x[2], sep: i < p.length - 1 ? '0.5px solid #D1D1D6' : '0' })),
+      after: [0, 1].map((i) => ({ taken: i < shots, empty: i >= shots })),
+      take: () => this.setState({ shots: Math.min(shots + 1, 2) }),
+      close: () => { if (ready) this.setState({ closed: true }); },
+      disabled: ready && !closed ? 'false' : 'true',
+      btnBg: closed ? '#E5E5EA' : (ready ? '#007AFF' : '#D1D1D6'),
+      btnFg: closed ? '#1E7A35' : '#FFFFFF',
+      btnLabel: closed ? 'Closed · waiting for sign-off' : 'Close the job',
+      hint: closed ? 'The owner or the other supervisor signs it off.' : (ready ? 'Both after photos are in.' : 'Take ' + (2 - shots) + ' more after photo' + (2 - shots === 1 ? '' : 's') + ' to close.')
+    };
+  }
+}
+</script>
+</body>
+</html>

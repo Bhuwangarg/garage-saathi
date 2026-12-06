@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Duty board</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.scroll::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <p style="margin: 0 4px; font-size: 13px; font-weight: 600; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">Sunday night · 6 December</p>
+    <h1 style="margin: 2px 4px 0; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">Tonight</h1>
+
+    <div style="margin-top: 16px; background: #FFFFFF; border-radius: 22px; padding: 16px; display: flex; align-items: center; gap: 16px">
+      <svg width="72" height="72" viewBox="0 0 72 72" role="img" aria-label="{{ringLabel}}">
+        <circle cx="36" cy="36" r="29" fill="none" stroke="#E5E5EA" stroke-width="9"></circle>
+        <circle cx="36" cy="36" r="29" fill="none" stroke="#007AFF" stroke-width="9" stroke-linecap="round" stroke-dasharray="{{dash}}" transform="rotate(-90 36 36)"></circle>
+      </svg>
+      <div style="flex: 1">
+        <div style="font-size: 22px; font-weight: 700">{{full}} of {{total}} staffed</div>
+        <div style="font-size: 15px; color: #3C3C43">{{emptyLine}}</div>
+        <div style="font-size: 13px; color: #6C6C70; margin-top: 2px">From the office register · 9 drivers free</div>
+      </div>
+    </div>
+
+    <p style="margin: 22px 16px 8px; font-size: 13px; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">Buses running tonight</p>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <sc-for list="{{buses}}" as="b" hint-placeholder-count="4">
+        <div style="background: #FFFFFF; border-radius: 22px; padding: 14px 16px">
+          <div style="display: flex; align-items: center; justify-content: space-between">
+            <div style="display: flex; flex-direction: column">
+              <span style="font-size: 17px; font-weight: 600">{{b.reg}}</span>
+              <span style="font-size: 15px; color: #6C6C70">{{b.route}} · {{b.time}}</span>
+            </div>
+            <span style="font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: {{b.gateBg}}; color: {{b.gateFg}}">{{b.gate}}</span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px">
+            <sc-for list="{{b.seats}}" as="s" hint-placeholder-count="3">
+              <button type="button" onClick="{{s.fill}}" aria-label="{{s.aria}}" style="height: 58px; border-radius: 14px; border: {{s.border}}; background: {{s.bg}}; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 6px">
+                <span style="font-size: 11px; font-weight: 600; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">{{s.seat}}</span>
+                <span style="font-size: 15px; font-weight: 600; color: {{s.fg}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%">{{s.name}}</span>
+              </button>
+            </sc-for>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+    <p style="margin: 10px 16px 0; font-size: 13px; color: #6C6C70">Tap an empty seat to fill it with the next free person. Filling one seat never clears another.</p>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="supervisor" active="yard" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      seats: {
+        a: ['Rajendra P.', 'Hanuman S.', 'Irfan M.'],
+        b: ['Suresh K.', '', 'Babulal M.'],
+        c: ['', '', ''],
+        d: ['Mohd Irfan', 'Ramesh T.', '']
+      },
+      free: ['Vikram S.', 'Deepak J.', 'Ajay R.', 'Naresh P.', 'Sunil B.', 'Pappu L.']
+    };
+  }
+  renderVals() {
+    const { seats, free } = this.state;
+    const meta = [['a', 'RJ45 CC 8890', 'Jaipur to Delhi', '21:30', 'Checked out'], ['b', 'RJ14 PA 4161', 'Jaipur to Agra', '22:00', 'Not checked'], ['c', 'AR06 A 2257', 'Jaipur to Varanasi', '22:15', 'Not checked'], ['d', 'RJ14 PF 6088', 'Delhi to Jaipur', '23:00', 'Not checked']];
+    const names = ['Driver 1', 'Driver 2', 'Conductor'];
+    let total = 0, filled = 0;
+    const buses = meta.map(([k, reg, route, time, gate]) => {
+      const row = seats[k];
+      row.forEach((n) => { total++; if (n) filled++; });
+      return {
+        reg, route, time, gate,
+        gateBg: gate === 'Checked out' ? '#EAF9EE' : '#F2F2F7', gateFg: gate === 'Checked out' ? '#1E7A35' : '#6C6C70',
+        seats: row.map((n, i) => ({
+          seat: names[i], name: n || 'Empty', fg: n ? '#1C1C1E' : '#C4271D',
+          bg: n ? '#F2F2F7' : '#FFFFFF', border: n ? '0' : '1.5px dashed #FF9F95',
+          aria: names[i] + ' on ' + reg + ': ' + (n || 'empty, tap to fill'),
+          fill: () => {
+            if (n || !free.length) return;
+            const next = { ...seats, [k]: row.map((x, j) => (j === i ? free[0] : x)) };
+            this.setState({ seats: next, free: free.slice(1) });
+          }
+        }))
+      };
+    });
+    const busesFull = meta.filter(([k]) => seats[k].every((n) => n)).length;
+    const pct = busesFull / meta.length;
+    const circ = 2 * Math.PI * 29;
+    return {
+      buses, full: String(busesFull), total: String(meta.length),
+      emptyLine: (total - filled) ? (total - filled) + ' seats still empty' : 'Every seat is filled',
+      dash: (circ * pct).toFixed(1) + ' ' + circ.toFixed(1),
+      ringLabel: busesFull + ' of ' + meta.length + ' buses fully staffed'
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fuel and tyres</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.scroll::-webkit-scrollbar{display:none}
+input{font:inherit}
+input::placeholder{color:#C4C4C7}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <h1 style="margin: 0 4px; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">At the pump</h1>
+
+    <div role="tablist" aria-label="What went in" style="margin-top: 14px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: #E3E3E8; border-radius: 10px; padding: 2px">
+      <sc-for list="{{kinds}}" as="k" hint-placeholder-count="4">
+        <button type="button" role="tab" aria-selected="{{k.on}}" onClick="{{k.pick}}" style="border: 0; height: 32px; border-radius: 8px; background: {{k.bg}}; box-shadow: {{k.shadow}}; font-size: 14px; font-weight: 600; color: #1C1C1E; cursor: pointer">{{k.label}}</button>
+      </sc-for>
+    </div>
+
+    <div style="margin-top: 18px; background: #FFFFFF; border-radius: 22px; overflow: hidden">
+      <a href="Buses.dc.html" style="display: flex; align-items: center; gap: 8px; padding: 0 16px; min-height: 52px; color: #1C1C1E; border-bottom: 0.5px solid #D1D1D6">
+        <span style="flex: 1; font-size: 17px">Bus</span>
+        <span style="font-size: 17px; color: #6C6C70">RJ45 CC 8890</span>
+        <svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#C4C4C7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6-6 6"></path></svg>
+      </a>
+      <sc-for list="{{fields}}" as="f" hint-placeholder-count="3">
+        <label style="display: flex; align-items: center; gap: 8px; padding: 0 16px; min-height: 52px; border-bottom: {{f.sep}}">
+          <span style="flex: 1; font-size: 17px">{{f.label}}</span>
+          <input type="text" inputmode="decimal" placeholder="{{f.ph}}" value="{{f.value}}" onChange="{{f.set}}" style="width: 140px; border: 0; outline: none; text-align: right; font-size: 17px; color: #1C1C1E; background: transparent">
+        </label>
+      </sc-for>
+      <div style="display: flex; align-items: center; gap: 8px; padding: 0 16px; min-height: 52px">
+        <span style="flex: 1; font-size: 17px">Tank filled to the top</span>
+        <button type="button" role="switch" aria-checked="{{fullOn}}" aria-label="Tank filled to the top" onClick="{{toggle}}" style="width: 51px; height: 31px; border-radius: 16px; border: 0; padding: 2px; background: {{switchBg}}; cursor: pointer; display: flex; justify-content: {{knobSide}}">
+          <span style="width: 27px; height: 27px; border-radius: 14px; background: #FFFFFF; box-shadow: 0 2px 4px rgba(0,0,0,0.2)"></span>
+        </button>
+      </div>
+    </div>
+    <p style="margin: 8px 16px 0; font-size: 13px; color: #6C6C70; line-height: 1.4">{{fullNote}}</p>
+
+    <div style="margin-top: 18px; background: #FFFFFF; border-radius: 22px; padding: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+      <div>
+        <div style="font-size: 13px; font-weight: 600; color: #6C6C70">Price a litre</div>
+        <div style="font-size: 24px; font-weight: 700; letter-spacing: -0.4px">{{perL}}</div>
+      </div>
+      <div>
+        <div style="font-size: 13px; font-weight: 600; color: #6C6C70">Since the last full tank</div>
+        <div style="font-size: 24px; font-weight: 700; letter-spacing: -0.4px; color: #1E7A35">3.6 km/l</div>
+      </div>
+    </div>
+
+    <button type="button" onClick="{{save}}" style="margin-top: 20px; width: 100%; height: 54px; border: 0; border-radius: 14px; background: {{saveBg}}; color: {{saveFg}}; font-size: 17px; font-weight: 600; cursor: pointer">{{saveLabel}}</button>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="store" active="counter" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { k: 'diesel', litres: '180', amount: '16632', odo: '616321', full: true, saved: false }; }
+  renderVals() {
+    const s = this.state;
+    const l = parseFloat(s.litres), a = parseFloat(s.amount);
+    const kinds = [['diesel', 'Diesel'], ['def', 'AdBlue'], ['tyre', 'Tyre'], ['battery', 'Battery']].map(([id, label]) => ({
+      label, on: id === s.k ? 'true' : 'false', bg: id === s.k ? '#FFFFFF' : 'transparent', shadow: id === s.k ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
+      pick: () => this.setState({ k: id, saved: false })
+    }));
+    const f = [['Litres', 'litres', '0'], ['Amount, ₹', 'amount', '0'], ['Odometer, km', 'odo', 'Reading']];
+    return {
+      kinds,
+      fields: f.map((x, i) => ({ label: x[0], ph: x[2], value: s[x[1]], sep: '0.5px solid #D1D1D6', set: (e) => this.setState({ [x[1]]: e.target.value, saved: false }) })),
+      fullOn: s.full ? 'true' : 'false', switchBg: s.full ? '#34C759' : '#E5E5EA', knobSide: s.full ? 'flex-end' : 'flex-start',
+      toggle: () => this.setState({ full: !s.full, saved: false }),
+      fullNote: s.full ? 'A full tank lets us work out the mileage from the last full one.' : 'A part fill is saved, and counted into the next full tank.',
+      perL: l > 0 && a > 0 ? '₹' + (a / l).toFixed(2) : '—',
+      save: () => this.setState({ saved: true }),
+      saveLabel: s.saved ? 'Saved' : 'Save the fill',
+      saveBg: s.saved ? '#EAF9EE' : '#007AFF', saveFg: s.saved ? '#1E7A35' : '#FFFFFF'
+    };
+  }
+}
+</script>
+</body>
+</html>

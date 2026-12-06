@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Office desk</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.side:hover{background:rgba(0,0,0,0.05)}
+.scroll::-webkit-scrollbar{display:none}
+input::placeholder{color:#8A8A8E}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; display: flex; background: #FFFFFF; color: #1C1C1E; overflow: hidden; font-size: 13px">
+  <nav aria-label="Sections" style="width: 220px; flex: none; background: #F0F0F3; border-right: 0.5px solid #D1D1D6; padding: 20px 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 0 8px 18px">
+      <span style="width: 28px; height: 28px; border-radius: 7px; background: #007AFF; display: flex; align-items: center; justify-content: center">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="3"></rect><path d="M3 11h18M7 20v-3M17 20v-3"></path></svg>
+      </span>
+      <span style="font-size: 15px; font-weight: 700">Garage Saathi</span>
+    </div>
+    <sc-for list="{{side}}" as="s" hint-placeholder-count="8">
+      <sc-if value="{{s.isHead}}" hint-placeholder-val="{{ false }}"><div style="padding: 14px 10px 4px; font-size: 11px; font-weight: 600; color: #8A8A8E">{{s.label}}</div></sc-if>
+      <sc-if value="{{s.isItem}}" hint-placeholder-val="{{ true }}">
+        <a href="{{s.href}}" class="side" aria-current="{{s.current}}" style="display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border-radius: 7px; background: {{s.bg}}; color: {{s.fg}}">
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: {{s.dot}}"></span>
+          <span style="flex: 1; font-size: 13px; font-weight: 500">{{s.label}}</span>
+          <span style="font-size: 12px; color: {{s.countColor}}">{{s.count}}</span>
+        </a>
+      </sc-if>
+    </sc-for>
+    <div style="flex: 1"></div>
+    <a href="Main.dc.html" style="padding: 0 10px; font-size: 12px; color: #6C6C70">Bhuwan · Owner · Sign out</a>
+  </nav>
+
+  <section aria-label="Yard" style="width: 400px; flex: none; border-right: 0.5px solid #D1D1D6; display: flex; flex-direction: column">
+    <div style="padding: 20px 18px 12px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: center; justify-content: space-between">
+        <h1 style="margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.3px">Yard</h1>
+        <button type="button" style="height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: #007AFF; color: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer">New job card</button>
+      </div>
+      <label style="display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 7px; background: #E9E9EE">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8A8A8E" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Search the yard</span>
+        <input type="search" placeholder="Search" style="flex: 1; border: 0; background: transparent; font: inherit; font-size: 13px; outline: none">
+      </label>
+    </div>
+    <div class="scroll" style="flex: 1; overflow-y: auto; padding: 0 10px 12px">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="8">
+        <button type="button" onClick="{{r.pick}}" aria-pressed="{{r.on}}" style="width: 100%; text-align: left; border: 0; font: inherit; cursor: pointer; display: flex; gap: 10px; padding: 10px; border-radius: 9px; background: {{r.bg}}; color: {{r.fg}}; margin-bottom: 1px">
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: {{r.dot}}; margin-top: 5px; flex: none"></span>
+          <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="display: flex; justify-content: space-between; gap: 8px">
+              <span style="font-size: 13px; font-weight: 600">{{r.reg}}</span>
+              <span style="font-size: 12px; color: {{r.sub}}">{{r.idle}}</span>
+            </span>
+            <span style="font-size: 13px; color: {{r.sub}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.fault}}</span>
+            <span style="font-size: 12px; color: {{r.sub}}">{{r.state}} · {{r.who}}</span>
+          </span>
+        </button>
+      </sc-for>
+    </div>
+  </section>
+
+  <article aria-label="Job card" class="scroll" style="flex: 1; min-width: 0; overflow-y: auto; padding: 28px 36px; box-sizing: border-box; background: #FFFFFF">
+    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px">
+      <div>
+        <div style="font-size: 12px; font-weight: 600; color: #6C6C70">{{sel.state}} · standing {{sel.idle}}</div>
+        <h2 style="margin: 4px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.5px">{{sel.reg}}</h2>
+        <p style="margin: 4px 0 0; font-size: 15px; color: #3C3C43">{{sel.fault}}</p>
+      </div>
+      <div style="display: flex; gap: 8px">
+        <button type="button" style="height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: #E9E9EE; color: #1C1C1E; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer">Issue a part</button>
+        <button type="button" style="height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: #007AFF; color: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer">Record Out time</button>
+      </div>
+    </div>
+
+    <div style="margin-top: 24px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <sc-for list="{{times}}" as="t" hint-placeholder-count="4">
+        <div style="border-radius: 12px; background: #F5F5F7; padding: 12px 14px">
+          <div style="font-size: 12px; font-weight: 600; color: #6C6C70">{{t.label}}</div>
+          <div style="margin-top: 4px; font-size: 22px; font-weight: 600; color: {{t.color}}; font-variant-numeric: tabular-nums">{{t.time}}</div>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="margin-top: 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+      <div>
+        <h3 style="margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #6C6C70">On it</h3>
+        <div style="border-radius: 12px; border: 0.5px solid #E5E5EA; overflow: hidden">
+          <div style="display: flex; justify-content: space-between; padding: 10px 12px; border-bottom: 0.5px solid #E5E5EA"><span style="font-weight: 600">{{sel.who}}</span><span style="color: #6C6C70">Lead</span></div>
+          <div style="display: flex; justify-content: space-between; padding: 10px 12px"><span>Mechanic workload</span><span style="color: #6C6C70">3 open jobs</span></div>
+        </div>
+      </div>
+      <div>
+        <h3 style="margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #6C6C70">Parts</h3>
+        <div style="border-radius: 12px; border: 0.5px solid #E5E5EA; overflow: hidden">
+          <div style="display: flex; justify-content: space-between; padding: 10px 12px; border-bottom: 0.5px solid #E5E5EA"><span>Clutch plate × 1</span><span style="font-variant-numeric: tabular-nums">₹8,900</span></div>
+          <div style="display: flex; justify-content: space-between; padding: 10px 12px"><span>Pressure plate × 1</span><span style="font-variant-numeric: tabular-nums">₹4,450</span></div>
+        </div>
+      </div>
+    </div>
+
+    <h3 style="margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: #6C6C70">History of this bus</h3>
+    <div style="border-radius: 12px; border: 0.5px solid #E5E5EA; overflow: hidden">
+      <sc-for list="{{history}}" as="h" hint-placeholder-count="3">
+        <div style="display: grid; grid-template-columns: 110px minmax(0, 1fr) 100px; gap: 12px; padding: 10px 12px; border-bottom: {{h.sep}}">
+          <span style="color: #6C6C70">{{h.date}}</span><span>{{h.what}}</span><span style="text-align: right; font-variant-numeric: tabular-nums">{{h.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </article>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { sel: 0 }; }
+  renderVals() {
+    const sel = this.state.sel;
+    const side = [
+      ['h', 'Today'], ['i', 'Today', 'OwnerToday.dc.html', '', '#8E8E93'], ['i', 'Inbox', 'Inbox.dc.html', '4', '#FF3B30'],
+      ['h', 'Workshop'], ['i', 'Yard', 'Desk.dc.html', '28', '#007AFF', true], ['i', 'Store', 'Store.dc.html', '3', '#34C759'], ['i', 'Fuel and tyres', 'Fuel.dc.html', '', '#FF9500'],
+      ['h', 'Fleet and people'], ['i', 'Buses', 'Buses.dc.html', '106', '#5856D6'], ['i', 'Duty board', 'Duty.dc.html', '', '#AF52DE'], ['i', 'People', 'People.dc.html', '362', '#FF2D55'], ['i', 'Reviews', 'Reviews.dc.html', '', '#8E8E93'],
+      ['h', 'Money'], ['i', 'Money', 'Money.dc.html', '', '#FF9500']
+    ].map((x) => ({
+      isHead: x[0] === 'h', isItem: x[0] === 'i', label: x[1], href: x[2] || '#', count: x[3] || '', dot: x[4] || 'transparent',
+      current: x[5] ? 'page' : 'false', bg: x[5] ? 'rgba(0,122,255,0.14)' : 'transparent', fg: x[5] ? '#0058B8' : '#1C1C1E', countColor: '#8A8A8E'
+    }));
+    const data = [
+      ['RJ14 PC 4331', 'Engine oil leak, low pickup', 'Not started', 'Mukesh', '9 d', '#FF3B30', ['09:10 · 27 Nov', '—', '—', '—']],
+      ['AR06 A 5355', 'AC not cooling, compressor noise', 'Waiting for a part', 'Imran', '6 d', '#FF9500', ['11:40 · 30 Nov', '12:15', '—', '—']],
+      ['UP78 ET 5034', 'Diesel leak near the injector pump', 'Not started', 'Nobody yet', '4 d', '#FF3B30', ['08:05 · 2 Dec', '—', '—', '—']],
+      ['RJ14 PB 8117', 'Clutch slipping under load', 'Started', 'Suresh', '2 d', '#34C759', ['09:10', '10:02', '—', '—']],
+      ['NL01 B 1090', 'AC not cooling', 'Not started', 'Nobody yet', '36 h', '#FF3B30', ['20:30 · 4 Dec', '—', '—', '—']],
+      ['RJ14 PB 8738', 'Gear shifting hard, 2nd to 3rd', 'Started', 'Imran', '19 h', '#34C759', ['13:00', '13:20', '—', '—']],
+      ['RJ14 PE 2621', 'Alternator not charging', 'Waiting for a part', 'Suresh', '12 h', '#FF9500', ['19:45', '20:10', '—', '—']]
+    ];
+    const rows = data.map((r, i) => {
+      const on = i === sel;
+      return {
+        reg: r[0], fault: r[1], state: r[2], who: r[3], idle: r[4], dot: on ? '#FFFFFF' : r[5],
+        on: on ? 'true' : 'false', bg: on ? '#007AFF' : 'transparent', fg: on ? '#FFFFFF' : '#1C1C1E', sub: on ? 'rgba(255,255,255,0.85)' : '#6C6C70',
+        pick: () => this.setState({ sel: i })
+      };
+    });
+    const s = data[sel];
+    const times = ['Entered', 'Started', 'Done', 'Out'].map((l, i) => ({ label: l, time: s[6][i], color: s[6][i] === '—' ? '#AEAEB2' : '#1C1C1E' }));
+    const h = [['14 Oct 2026', 'Service at 3,60,000 km', '₹6,200'], ['2 Aug 2026', 'Front tyres, both', '₹35,000'], ['19 May 2026', 'Clutch adjustment', '₹900']];
+    return {
+      side, rows, times,
+      sel: { reg: s[0], fault: s[1], state: s[2], who: s[3], idle: s[4] },
+      history: h.map((x, i) => ({ date: x[0], what: x[1], cost: x[2], sep: i < h.length - 1 ? '0.5px solid #E5E5EA' : '0' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

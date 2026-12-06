@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reviews</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.scroll::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <h1 style="margin: 0 4px; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">Reviews</h1>
+    <p style="margin: 4px 4px 0; font-size: 15px; color: #6C6C70">What passengers said, traced to the bus and the crew.</p>
+
+    <div style="margin-top: 16px; background: #FFFFFF; border-radius: 22px; padding: 16px">
+      <div style="font-size: 13px; font-weight: 600; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">Who is this?</div>
+      <p style="margin: 8px 0 0; font-size: 17px; line-height: 1.4">A passenger named the driver <span style="font-weight: 600">"Rajendar ji"</span> on RJ45 CC 8890, Friday night.</p>
+      <sc-if value="{{asking}}" hint-placeholder-val="{{ true }}">
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px">
+          <button type="button" onClick="{{yes}}" style="height: 48px; border: 0; border-radius: 14px; background: #007AFF; color: #FFFFFF; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer">Rajendra Prasad</button>
+          <button type="button" onClick="{{no}}" style="height: 48px; border: 0; border-radius: 14px; background: #E5E5EA; color: #007AFF; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer">Someone else</button>
+        </div>
+      </sc-if>
+      <sc-if value="{{answered}}" hint-placeholder-val="{{ false }}">
+        <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px; font-size: 15px; color: #1E7A35; font-weight: 600">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34C759" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"></path></svg>{{answer}}
+        </div>
+      </sc-if>
+    </div>
+
+    <div role="tablist" aria-label="Show" style="display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap">
+      <sc-for list="{{chips}}" as="c" hint-placeholder-count="3">
+        <button type="button" role="tab" aria-selected="{{c.on}}" onClick="{{c.pick}}" style="border: 0; height: 34px; padding: 0 14px; border-radius: 17px; background: {{c.bg}}; color: {{c.fg}}; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer">{{c.label}}</button>
+      </sc-for>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 12px">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="3">
+        <div style="background: #FFFFFF; border-radius: 22px; padding: 16px">
+          <div style="display: flex; align-items: center; justify-content: space-between">
+            <span style="display: flex; gap: 2px" role="img" aria-label="{{r.starLabel}}">
+              <sc-for list="{{r.stars}}" as="s" hint-placeholder-count="5">
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.6.7-5 4.5 1.4 6.6L12 17.2l-5.9 3.3 1.4-6.6-5-4.5 6.6-.7z" fill="{{s.fill}}"></path></svg>
+              </sc-for>
+            </span>
+            <span style="font-size: 13px; color: #6C6C70">{{r.when}}</span>
+          </div>
+          <p style="margin: 10px 0 0; font-size: 17px; line-height: 1.4">"{{r.text}}"</p>
+          <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px">
+            <span style="font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: #F2F2F7; color: #3C3C43">{{r.bus}}</span>
+            <span style="font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: #F2F2F7; color: #3C3C43">{{r.crew}}</span>
+            <span style="font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: {{r.tagBg}}; color: {{r.tagFg}}">{{r.reading}}</span>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="owner" active="desk" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { f: 'all', ans: '' }; }
+  renderVals() {
+    const { f, ans } = this.state;
+    const all = [
+      [2, 'Driver kept braking hard all night, nobody could sleep.', 'RJ14 PA 4161', 'Babulal Meena', 'Driving · the driver', 'low', 'Sat'],
+      [5, 'Very polite conductor, helped my mother with her bags at Agra.', 'RJ14 PB 5221', 'Vikram Singh', 'Service · praise', 'all', 'Fri'],
+      [1, 'AC stopped working after Kotputli.', 'NL01 B 1090', 'Not the crew', 'Bus · AC', 'low', 'Thu'],
+      [3, 'Bus left 40 minutes late from Sindhi Camp.', 'Not traced', 'Not traced', 'Timing', 'untraced', 'Thu']
+    ];
+    const shown = all.filter((r) => f === 'all' || (f === 'low' ? r[0] <= 2 : r[5] === 'untraced'));
+    return {
+      asking: !ans, answered: !!ans, answer: ans,
+      yes: () => this.setState({ ans: 'Pinned on Rajendra Prasad' }),
+      no: () => this.setState({ ans: 'Left untraced for the crew manager' }),
+      chips: [['all', 'All'], ['low', 'Low ratings'], ['untraced', 'Not traced']].map(([id, label]) => ({ label, on: id === f ? 'true' : 'false', bg: id === f ? '#1C1C1E' : '#E5E5EA', fg: id === f ? '#FFFFFF' : '#1C1C1E', pick: () => this.setState({ f: id }) })),
+      rows: shown.map((r) => ({
+        stars: [1, 2, 3, 4, 5].map((n) => ({ fill: n <= r[0] ? '#FF9500' : '#E5E5EA' })), starLabel: r[0] + ' out of 5 stars',
+        text: r[1], bus: r[2], crew: r[3], reading: r[4], when: r[6],
+        tagBg: r[0] <= 2 ? '#FFF0F0' : (r[0] >= 4 ? '#EAF9EE' : '#F2F2F7'), tagFg: r[0] <= 2 ? '#C4271D' : (r[0] >= 4 ? '#1E7A35' : '#3C3C43')
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>
