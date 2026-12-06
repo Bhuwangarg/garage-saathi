@@ -771,3 +771,11 @@ html:not([data-density="desk"]) dialog[data-v2] .v2row:has(> .lead > svg) > .txt
   justify-content: center;
   min-height: 30px;
 }
+
+/* Desk: the page keeps a gutter from the sidebar and from the window's edge, as a Mac window's content does. */
+@media (min-width: 1024px) {
+  html[data-v2][data-density="desk"][data-frame="bar"]:not(.lg) body {
+    padding-inline-start: calc(var(--rail-w) + var(--s6));
+    padding-inline-end: var(--s6);
+  }
+}

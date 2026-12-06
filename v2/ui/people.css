@@ -427,3 +427,14 @@
 :is(html, dialog)[data-v2] .pe-score .figure-u {
   display: none;
 }
+
+/* At a desk the row is one dense line set: the role and the words under the name stand as plain blocks, and a word
+ * is not broken (the office's 1024 sweep found "Conductor" on two lines with 185 px of room). */
+[data-v2][data-density="desk"] .pe-person .sub {
+  display: block;
+  overflow-wrap: normal;
+}
+
+[data-v2][data-density="desk"] .pe-person .sub > * {
+  display: block;
+}
