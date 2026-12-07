@@ -109,6 +109,15 @@ try:
     check("...and no other file of next gets that header", "service-worker-allowed" not in h, h)
     st, h, b = get("/v2/sw.js")
     check("...v2's own worker keeps its header", h.get("service-worker-allowed") == "/", h)
+    # A phone that ran v2 at "/" still has v2's worker answering "/" from its cache. Under NEXT_AT_ROOT=1 the
+    # server swaps v2/sw.js for a worker that empties v2's caches and unregisters, so "/" reaches next.
+    check("...and v2/sw.js is now the retiring worker", st == 200 and b == S._RETIRE_V2_SW
+          and b"unregister()" in b and b"garage-saathi-v2-" in b, b[:80])
+
+    os.environ["NEXT_AT_ROOT"] = "0"
+    st, h, b = get("/v2/sw.js")
+    check("with NEXT_AT_ROOT off, v2/sw.js is v2's real worker", st == 200 and b != S._RETIRE_V2_SW
+          and b"retires v2's worker" not in b and b"fetch" in b, b[:80])
 finally:
     srv.shutdown()
 

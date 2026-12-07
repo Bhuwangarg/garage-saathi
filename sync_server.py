@@ -177,6 +177,20 @@ SESSION_TTL = int(os.environ.get("SESSION_TTL_SEC", str(12 * 3600)))   # 12h
 V2_AT_ROOT = True
 
 
+_RETIRE_V2_SW = b"""/* Served in place of v2/sw.js while NEXT_AT_ROOT=1 (sync_server.py): retires v2's worker. */
+self.addEventListener('install', function () { self.skipWaiting(); });
+self.addEventListener('activate', function (e) {
+  e.waitUntil(
+    caches.keys()
+      .then(function (keys) { return Promise.all(keys.filter(function (k) { return k.indexOf('garage-saathi-v2-') === 0; }).map(function (k) { return caches.delete(k); })); })
+      .then(function () { return self.registration.unregister(); })
+      .then(function () { return self.clients.matchAll({ type: 'window' }); })
+      .then(function (list) { list.forEach(function (c) { try { c.navigate(c.url); } catch (err) {} }); })
+  );
+});
+"""
+
+
 def _next_at_root():
     """Saathi Next answers "/" only when NEXT_AT_ROOT=1 is in the environment. Read per request, not at import, so
     the switch is the process's environment and nothing else (test_next_serve.py turns it on and off)."""
@@ -6600,6 +6614,14 @@ class Handler(BaseHTTPRequestHandler):
         build = _build_id() if segs[0] == "v2" else None
         if rel in ("v2/index.html", "v2/sw.js"):
             body = body.replace(b"__GS_BUILD__", build.encode("ascii", "replace"))
+        # The day Saathi Next is the app at "/" (NEXT_AT_ROOT=1), a phone that ever opened v2 still has v2's worker
+        # controlling "/", and that worker answers "/" from its own cache: the phone keeps drawing v2 however often
+        # it is reloaded. The browser re-fetches this file to look for an update, so here it gets a worker that
+        # retires v2's: it takes over, deletes v2's caches, unregisters itself and reloads its pages once, and the
+        # next load of "/" comes from the network, which is Saathi Next. Off (the default), v2's worker is served
+        # unchanged.
+        if rel == "v2/sw.js" and _next_at_root():
+            body = _RETIRE_V2_SW
         # The service worker must never be cached, or a device pins an old app.js
         # forever.
         #
