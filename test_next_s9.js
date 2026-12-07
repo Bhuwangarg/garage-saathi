@@ -4,7 +4,8 @@
  *
  * The claims, on one fixture (November 2026 as the period, the garage's own cache, fuel present to prove it is ignored):
  *   - grouping is trim + case-fold, labelled with the earliest-created bus's spelling
- *   - the basis is parts + labour + outside only: a fuel fill on a bus does not move its company's figure
+ *   - the basis is repairs + fuel + AdBlue (owner's answer, 7 Dec): a fuel or AdBlue fill moves its company's figure, a fill
+ *     outside the period or on another bus does not, and a fill with no rupee, litre or date figure withholds the company
  *   - a company with one bus that could not be totalled is WITHHELD (null), never a smaller number, and it is counted
  *   - ranking: totalled by amount, withheld after, then "No company recorded"; shares are whole percents of the fleet
  *   - the bill text is fixed English, ASCII but for the rupee sign, no symbol or bullet even when a problem carries one,
@@ -76,9 +77,13 @@ function fixture() {
     card('j6', 'b5', '2026-11-15', 'Radiator', { partsUsed: [{ partId: 'p6', qty: 1, cost: null }] }),             // a part with no price: not totalled
     card('j7', 'b1', '2026-10-30', 'October job, outside the period', { partsUsed: [{ partId: 'p7', qty: 1, cost: 777 }] })
   ];
-  const fuel = [{ id: 'f1', busId: 'b1', at: at(2026, 10, 5), cost: 9999, litres: 100, odometer: 1000 }];
+  const fuel = [
+    { id: 'f1', busId: 'b1', at: at(2026, 10, 5), cost: 9999, litres: 100, odometer: 1000 },
+    { id: 'f2', busId: 'b1', at: at(2026, 9, 28), cost: 5555, litres: 60, odometer: 900 }     // October: outside the period
+  ];
+  const def = [{ id: 'd1', busId: 'b1', at: at(2026, 10, 9), cost: 700, litres: 11.5, odometer: 1100 }];
   return {
-    buses, jobcards, fuel, def: [], ledger: [], trips: [], incidents: [], components: [], purchases: [], challans: [],
+    buses, jobcards, fuel, def, ledger: [], trips: [], incidents: [], components: [], purchases: [], challans: [],
     meta: [{ id: 'garage', key: 'garage', biz: 'Mahalaxmi Travels', labourRate: 100 }]
   };
 }
@@ -142,20 +147,39 @@ test('grouping: trim + case-fold into one company, labelled by the earliest-crea
   assert.strictEqual(rev.list.filter((x) => x.key === 'rathore travels')[0].label, 'Rathore Travels');
 });
 
-test('billing: repairs only (a fuel fill moves nothing), the rows, the shares, the fleet figure', () => {
+test('billing: repairs + fuel + AdBlue, the rows, the shares, the fleet figure; the October fill is out', () => {
   const e = env('owner');
   const b = Billing('last');
   const row = (l) => b.rows.filter((r) => r.label === l)[0];
-  assert.strictEqual(row('Rathore Travels').total, 10800, 'Rathore: 4250 + 5550 + 1000, no fuel, no October card');
+  assert.strictEqual(row('Rathore Travels').total, 21499, 'Rathore: repairs 10800 + fuel 9999 + AdBlue 700, no October card or fill');
+  const r1 = row('Rathore Travels').buses.find((x) => x.busId === 'b1');
+  assert.deepStrictEqual([r1.repair, r1.fuel.cost, r1.fuel.litres, r1.def.cost, r1.def.litres], [9800, 9999, 100, 700, 11.5]);
   assert.strictEqual(row('Sharma').total, 3000, 'Sharma has a bus with no repairs: that is a zero, not a gap');
   assert.strictEqual(b.none.total, 1500);
-  assert.strictEqual(b.fleet, 15300);
-  assert.strictEqual(row('Rathore Travels').share, 71);
-  assert.strictEqual(row('Sharma').share, 20);
-  assert.strictEqual(b.none.share, 10);
+  assert.strictEqual(b.fleet, 25999);
+  assert.strictEqual(row('Rathore Travels').share, 83);
+  assert.strictEqual(row('Sharma').share, 12);
+  assert.strictEqual(b.none.share, 6);
   assert.strictEqual(row('Sharma').n, 2);
-  e.ctx.rows('fuel')[0].cost = 1;   // proves it is ignored: nothing changes
-  assert.strictEqual(Billing('last').rows.filter((r) => r.label === 'Rathore Travels')[0].total, 10800);
+  e.ctx.rows('fuel')[0].cost = 1;   // the fuel cost is in the figure now
+  assert.strictEqual(Billing('last').rows.filter((r) => r.label === 'Rathore Travels')[0].total, 11501);
+  e.ctx.rows('fuel').push({ id: 'f9', busId: 'b3', at: at(2026, 10, 6), cost: 400, litres: 5, odometer: 1 });
+  assert.strictEqual(Billing('last').rows.filter((r) => r.label === 'Sharma')[0].total, 3400, 'a fill on a bus of the company counts');
+  e.ctx.rows('def').push({ id: 'd9', busId: 'b3', at: at(2026, 10, 6), cost: 100, litres: 2 });
+  assert.strictEqual(Billing('last').rows.filter((r) => r.label === 'Sharma')[0].total, 3500);
+});
+
+test('billing: a fuel or AdBlue fill with no cost, no litres or no date withholds the company, never a smaller figure', () => {
+  [['fuel', { cost: null }], ['fuel', { litres: undefined }], ['def', { at: undefined }], ['def', { cost: 'x' }]].forEach((c) => {
+    const e = env('owner');
+    Object.assign(e.ctx.rows(c[0])[0], c[1]);
+    const row = Billing('last').rows.filter((r) => r.label === 'Rathore Travels')[0];
+    assert.strictEqual(row.total, null, JSON.stringify(c) + ' must withhold');
+    assert.strictEqual(row.complete, false);
+  });
+  const e = env('owner');
+  e.ctx.rows('def')[0].busId = 'b9';   // another bus's fill: not ours, nothing withheld
+  assert.strictEqual(Billing('last').rows.filter((r) => r.label === 'Rathore Travels')[0].total, 20799);
 });
 
 test('billing: a company with an untotalled bus is withheld (null), counted, ranked after the totalled, and out of the shares', () => {
@@ -167,7 +191,7 @@ test('billing: a company with an untotalled bus is withheld (null), counted, ran
   assert.strictEqual(g.complete, false);
   assert.strictEqual(g.share, null);
   assert.strictEqual(b.incomplete, 1);
-  assert.strictEqual(b.fleet, 15300, 'the withheld bus adds nothing to the fleet figure');
+  assert.strictEqual(b.fleet, 25999, 'the withheld bus adds nothing to the fleet figure');
   // a bus whose one card is untotalled must not drag a SECOND bus of its company down to a smaller figure either
   const e2 = env('owner');
   e2.ctx.rows('buses').find((x) => x.id === 'b6').company = 'Gupta';
@@ -177,7 +201,7 @@ test('billing: a company with an untotalled bus is withheld (null), counted, ran
 
 test('billing: nothing recorded in the period is "any: false", and every bus blank is one no-company row', () => {
   const e = env('owner');
-  e.ctx.rows('jobcards').length = 0;
+  e.ctx.rows('jobcards').length = 0; e.ctx.rows('fuel').length = 0; e.ctx.rows('def').length = 0;
   const b = Billing('last');
   assert.strictEqual(b.any, false);
   const e2 = env('owner');
@@ -209,9 +233,10 @@ test('companyBill: cards in the period only, oldest first, with the parts of eac
   const x = CO.bill(global.S.cache, 'last', NOW, 'rathore travels', NextMoney);
   const b1 = x.buses.find((b) => b.busId === 'b1');
   assert.deepStrictEqual(b1.cards.map((c) => [c.problem, c.total]), [['Clutch plate replaced', 4250], ['Brake shoes', 5550]]);
-  assert.strictEqual(b1.total, 9800);
+  assert.strictEqual(b1.repair, 9800);
+  assert.strictEqual(b1.total, 20499, 'repairs 9800 + fuel 9999 + AdBlue 700');
   assert.strictEqual(b1.other, 0);
-  assert.strictEqual(x.group.total, 10800);
+  assert.strictEqual(x.group.total, 21499);
 });
 
 test('billText: fixed English, the exact lines, ASCII but for the rupee sign, a problem cut at 60 with no symbol or bullet', () => {
@@ -220,24 +245,28 @@ test('billText: fixed English, the exact lines, ASCII but for the rupee sign, a 
   const text = CO.billText({ biz: 'Mahalaxmi Travels', company: x.group.label, period: 'last', win: x.win, buses: x.buses });
   assert.strictEqual(text, [
     'Mahalaxmi Travels',
-    'Repair bill for Rathore Travels',
+    'Bill for Rathore Travels',
     'November 2026: 1 Nov 2026 to 30 Nov 2026',
     '',
     'RJ14 PB 8117',
     '- 03 Nov Clutch plate replaced: ₹4,250',
     '- 18 Nov Brake shoes: ₹5,550',
-    'Bus total: ₹9,800',
+    'Repairs: ₹9,800',
+    'Fuel: 100 L, ₹9,999',
+    'AdBlue: 11.5 L, ₹700',
+    'Bus total: ₹20,499',
     '',
     'RJ14 PB 9021',
     '- 10 Nov Gearbox oil: ₹1,000',
     'Bus total: ₹1,000',
     '',
-    'Total: ₹10,800 for 2 buses, 3 job cards'
+    'Repairs ₹10,800, fuel ₹9,999, AdBlue ₹700',
+    'Total: ₹21,499 for 2 buses, 3 job cards'
   ].join('\n'));
   const y = CO.bill(global.S.cache, 'last', NOW, 'sharma', NextMoney);
   const t2 = CO.billText({ biz: '', company: y.group.label, period: 'last', win: y.win, buses: y.buses });
   assert(!/[☀-➿•]/.test(t2), 'a symbol or bullet reached the text');
-  assert(/^Repair bill for Sharma\n/.test(t2), 'no business line when there is no business name');
+  assert(/^Bill for Sharma\n/.test(t2), 'no business line when there is no business name');
   const line = t2.split('\n').filter((l) => /AC repair/.test(l))[0];
   const prob = line.replace(/^- \d\d \w+ /, '').replace(/: ₹3,000$/, '');
   assert.strictEqual(prob.length, 63, 'cut at 60 plus "..."');
@@ -261,8 +290,13 @@ test('companyBill sheet: Copy bill only for a company with every bus totalled; n
   assert.strictEqual(spec('gupta').actions, undefined, 'withheld company: no Copy');
   assert.strictEqual(spec('').actions, undefined, 'no-company bill: no Copy');
   assert(/Not totalled/.test(spec('gupta').body), 'the withheld bill says so');
+  const rb = spec('rathore travels').body;
+  assert(/Fuel/.test(rb) && /100 L/.test(rb) && /₹9,999/.test(rb) && /AdBlue/.test(rb) && /11\.5 L/.test(rb) && /₹20,499/.test(rb), 'fuel and AdBlue are their own rows with litres and rupees');
+  const e2 = env('owner'); e2.ctx.rows('def')[0].cost = null;
+  const wb = CO.sheets.companyBill({ key: 'rathore travels', period: 'last' }, e2.ctx);
+  assert(wb.actions === undefined && /Not totalled/.test(wb.body), 'an AdBlue fill with no cost withholds the bill and its Copy');
   assert.strictEqual(spec('').title, 'No company recorded');
-  assert(/RJ14 PB 7001/.test(spec('sharma').body) && /1 bus had no repairs/.test(spec('sharma').body));
+  assert(/RJ14 PB 7001/.test(spec('sharma').body) && /1 bus had no costs/.test(spec('sharma').body));
   const locked = CO.sheets.companyBill({ key: 'sharma', period: 'last' }, env('mechanic').ctx);
   assert(/cannot open/.test(locked.body) && !locked.actions, 'a login without the cap gets the lock');
 });
@@ -272,9 +306,9 @@ test('byCompany sheet: the ranked rows, the foot that names the basis, the untot
   const s = CO.sheets.byCompany({ period: 'last' }, e.ctx);
   const html = s.body;
   assert(html.indexOf('Rathore Travels') < html.indexOf('Sharma') && html.indexOf('Sharma') < html.indexOf('Gupta') && html.indexOf('Gupta') < html.indexOf('No company recorded (1 bus)'));
-  assert(/₹10,800/.test(html) && /71% of repairs/.test(html) && /2 buses/.test(html));
+  assert(/₹21,499/.test(html) && /83% of all bills/.test(html) && /2 buses/.test(html));
   assert(/1 bus could not be totalled/.test(html));
-  assert(/Repairs only: parts, labour and outside work/.test(html));
+  assert(/Repairs \(parts, labour, outside work\), fuel and AdBlue/.test(html));
   assert.strictEqual(s.sub, 'Nov 2026');
   assert(/cannot open/.test(CO.sheets.byCompany({ period: 'last' }, env('store').ctx).body));
 });
@@ -314,8 +348,8 @@ test('Copy bill: the share sheet when there is one, and the person cancelling sa
     const f = fakeSheet(CO.sheets.companyBill({ key: 'rathore travels', period: 'last' }, e.ctx));
     f.tap('coCopy'); await tick();
     assert.strictEqual(shared.length, 1);
-    assert.strictEqual(shared[0].title, 'Repair bill: Rathore Travels');
-    assert(/^Mahalaxmi Travels\nRepair bill for Rathore Travels/.test(shared[0].text));
+    assert.strictEqual(shared[0].title, 'Bill: Rathore Travels');
+    assert(/^Mahalaxmi Travels\nBill for Rathore Travels/.test(shared[0].text));
     assert.strictEqual(clip.length, 0);
     assert.strictEqual(toasts.length, 0, 'the share sheet was the feedback');
   });

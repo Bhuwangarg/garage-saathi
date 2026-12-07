@@ -1,4 +1,4 @@
-/* Saathi Next -- by company: what each company's buses cost in repairs. Plain script, ES5; global NextCompany.
+/* Saathi Next -- by company: what each company's buses cost in repairs, fuel and AdBlue. Plain script, ES5; global NextCompany.
  * Styles: next/sheets/company.css (prefix co-). Words: prefix co. Test: test_next_s9.js.
  * Spec: docs/v2/plan/saathi-next-owner-yes-ux.md C1 and saathi-next-owner-yes-ui.md section 5 (slice S9).
  *
@@ -7,11 +7,13 @@
  *   companyBill  one company: its buses, their job cards, "Copy bill"      cap viewCompanyBilling
  *   busCompany   set a bus's company                                       cap addBus              (slot busTop)
  *
- * THE BASIS IS REPAIRS ONLY: parts + labour + outside work, never fuel, AdBlue or trip cash (UX C1; the owner has not
- * ruled on Q1, so the foot of byCompany says so). The figures are NextMoney.totals(...).perBus, the same pass Money draws,
- * so this screen cannot disagree with Money about a bus. A bus whose repair figure could not be read completely
- * (any of the three parts unread, or something left out of it) makes its company's total WITHHELD: a smaller number
- * is never presented as a company's bill (Money's own rule, money.js:17-19).
+ * THE BASIS IS REPAIRS + FUEL + ADBLUE (owner's answer, 7 Dec; UX C1 had repairs only): parts + labour + outside work,
+ * plus the fuel fills and the AdBlue (DEF) fills of the company's buses in the period, each as its own line with litres
+ * and rupees. Never trip cash. The repair figures are NextMoney.totals(...).perBus, the same pass Money draws, so this
+ * screen cannot disagree with Money about a bus; fuel and AdBlue are read from the same two stores ('fuel', 'def') with
+ * Cost.forBus's window and rules (a fill that cannot be placed in time, or has no rupee or litre figure, is left out
+ * AND makes the line unread). A bus with any unread part (repairs, fuel or AdBlue) makes its company's total WITHHELD:
+ * a smaller number is never presented as a company's bill (Money's own rule, money.js:17-19).
  *
  * WHERE THE LOGIC IS. grouping, billing, cardsOf, billText, doSaveCompany are plain functions of data, so
  * test_next_s9.js drives them in node with no DOM; the sheet functions read the form, call one of those and say what happened.
@@ -23,8 +25,8 @@ var NextCompany = (function (root) {
     coRow: { en: 'Company', hi: 'कंपनी' },
     coNotRecorded: { en: 'Not recorded', hi: 'दर्ज नहीं' },
     coBy: { en: 'By company', hi: 'कंपनी के हिसाब से' },
-    coSub: { en: '{0} buses · {1} of repairs', hi: '{0} बसें · मरम्मत का {1}' },
-    coSub1: { en: '1 bus · {0} of repairs', hi: '1 बस · मरम्मत का {0}' },
+    coSub: { en: '{0} buses · {1} of all bills', hi: '{0} बसें · कुल बिल का {1}' },
+    coSub1: { en: '1 bus · {0} of all bills', hi: '1 बस · कुल बिल का {0}' },
     coShareLt1: { en: '<1%', hi: '1% से कम' },
     coBuses: { en: '{0} buses', hi: '{0} बसें' },
     coBus1: { en: '1 bus', hi: '1 बस' },
@@ -34,8 +36,8 @@ var NextCompany = (function (root) {
     coNoneTitle: { en: 'No company recorded', hi: 'कंपनी दर्ज नहीं' },
     coCouldNot: { en: '{0} buses could not be totalled', hi: '{0} बसों का जोड़ नहीं हो सका' },
     coCouldNot1: { en: '1 bus could not be totalled', hi: '1 बस का जोड़ नहीं हो सका' },
-    coFoot: { en: 'Repairs only: parts, labour and outside work · updated {0}', hi: 'सिर्फ़ मरम्मत: पुर्ज़े, मज़दूरी और बाहर का काम · {0} अपडेट' },
-    coEmpty: { en: 'No repair costs in this period', hi: 'इस अवधि में मरम्मत का कोई ख़र्च नहीं' },
+    coFoot: { en: 'Repairs (parts, labour, outside work), fuel and AdBlue · updated {0}', hi: 'मरम्मत (पुर्ज़े, मज़दूरी, बाहर का काम), ईंधन और AdBlue · {0} अपडेट' },
+    coEmpty: { en: 'No costs in this period', hi: 'इस अवधि में कोई ख़र्च नहीं' },
     coCosts: { en: 'repair costs', hi: 'मरम्मत का ख़र्च' },
     coJobSub: { en: '{0} · {1}', hi: '{0} · {1}' },
     coParts: { en: 'parts {0}', hi: 'पुर्ज़े {0}' },
@@ -43,8 +45,11 @@ var NextCompany = (function (root) {
     coOutside: { en: 'outside {0}', hi: 'बाहर {0}' },
     coBusTotal: { en: 'Bus total', hi: 'बस का जोड़' },
     coTotal: { en: 'Total', hi: 'कुल' },
-    coNoRepairs: { en: '{0} buses had no repairs', hi: '{0} बसों की कोई मरम्मत नहीं' },
-    coNoRepairs1: { en: '1 bus had no repairs', hi: '1 बस की कोई मरम्मत नहीं' },
+    coNoRepairs: { en: '{0} buses had no costs', hi: '{0} बसों का कोई ख़र्च नहीं' },
+    coNoRepairs1: { en: '1 bus had no costs', hi: '1 बस का कोई ख़र्च नहीं' },
+    coFuel: { en: 'Fuel', hi: 'ईंधन' },
+    coDef: { en: 'AdBlue', hi: 'AdBlue' },
+    coLitres: { en: '{0} L', hi: '{0} ली' },
     coCopy: { en: 'Copy bill', hi: 'बिल कॉपी करें' },
     coCopied: { en: 'Copied', hi: 'कॉपी हो गया' },
     coCopiedToast: { en: 'Bill copied. Paste it in WhatsApp.', hi: 'बिल कॉपी हुआ। WhatsApp में पेस्ट करें।' },
@@ -134,6 +139,23 @@ var NextCompany = (function (root) {
     return { total: sum, complete: true };
   }
 
+  /* One fuel-like store's fills for one bus in the window, Cost.forBus's way: the window is [to - days*DAY, to] with
+     days = max((to-from)/DAY, 1/86400) (Money's daysOf); a fill whose time is not a number cannot be placed and makes the
+     line unread, as does a fill with no rupee figure or no litres (a bill line shows both, so both must be real). A
+     store that is not an array is unread. -> { litres, cost, n, complete } with cost and litres null when not complete. */
+  function fillsOf(rows, busId, win) {
+    if (!list(rows)) return { litres: null, cost: null, n: 0, complete: false };
+    var days = Math.max((win.to - win.from) / DAY, 1 / 86400), lo = win.to - days * DAY, hi = win.to;
+    var lit = 0, sum = 0, n = 0, ok = true;
+    rows.forEach(function (r) {
+      if (!live(r) || r.busId == null || String(r.busId) !== String(busId)) return;
+      if (isNum(r.at) && (r.at < lo || r.at > hi)) return;
+      if (!isNum(r.at) || !isNum(r.cost) || !isNum(r.litres)) { ok = false; return; }
+      sum += r.cost; lit += r.litres; n++;
+    });
+    return ok ? { litres: lit, cost: Math.round(sum), n: n, complete: true } : { litres: null, cost: null, n: n, complete: false };
+  }
+
   function percent(part, whole) {
     if (!(whole > 0) || !(part > 0)) return 0;
     var p = part / whole * 100;
@@ -147,13 +169,17 @@ var NextCompany = (function (root) {
     var out = { period: m.period, win: m.win, missing: m.missing || [], rows: [], none: null, incomplete: 0, fleet: 0, any: false, withheld: 0 };
     if (out.missing.length) return out;
     var cost = {}, i;
-    m.perBus.forEach(function (r) { cost[r.busId] = repairOf(r.cost); });
+    m.perBus.forEach(function (r) {
+      var rp = repairOf(r.cost), f = fillsOf(cache.fuel, r.busId, m.win), d = fillsOf(cache.def, r.busId, m.win);
+      var ok = rp.complete && f.complete && d.complete;
+      cost[r.busId] = { repair: rp.total, fuel: f, def: d, complete: ok, total: ok ? rp.total + f.cost + d.cost : null };
+    });
     var G = grouping(list(cache.buses) || []);
     function make(label, key, buses) {
       var g = { key: key, label: label, n: buses.length, total: 0, complete: true, buses: [] };
       buses.forEach(function (b) {
-        var c = cost[b.id] || { total: null, complete: false };
-        g.buses.push({ busId: b.id, reg: String(b.regNo || b.id), total: c.total, complete: c.complete });
+        var c = cost[b.id] || { repair: null, fuel: fillsOf(null), def: fillsOf(null), total: null, complete: false };
+        g.buses.push({ busId: b.id, reg: String(b.regNo || b.id), total: c.total, complete: c.complete, repair: c.repair, fuel: c.fuel, def: c.def });
         if (!c.complete) { g.complete = false; out.incomplete++; } else g.total += c.total;
       });
       if (!g.complete) { g.total = null; out.withheld++; } else out.fleet += g.total;
@@ -215,8 +241,8 @@ var NextCompany = (function (root) {
       var sum = 0, allOk = true;
       cards.forEach(function (c) { if (c.total === null) allOk = false; else sum += c.total; });
       /* outside work on a rotable sent out or returned has no card; when every card is totalled the rest is that */
-      var other = x.complete && allOk && x.total - sum > 0 ? x.total - sum : 0;
-      return { busId: x.busId, reg: x.reg, total: x.total, complete: x.complete, cards: cards, other: other };
+      var other = x.complete && allOk && x.repair - sum > 0 ? x.repair - sum : 0;
+      return { busId: x.busId, reg: x.reg, total: x.total, complete: x.complete, repair: x.repair, fuel: x.fuel, def: x.def, cards: cards, other: other };
     });
     buses.sort(function (a, c) { return a.reg.localeCompare(c.reg); });
     return { group: g, buses: buses, win: b.win, period: b.period };
@@ -238,6 +264,7 @@ var NextCompany = (function (root) {
     var p = day.split('-');
     return pad2(Number(p[2])) + ' ' + MON[Number(p[1]) - 1] + (withYear ? ' ' + p[0] : '');
   }
+  function litresText(l) { return (Math.round(l * 10) / 10) + ' L'; }
   function periodEnglish(period, win) {
     if (period === 'last' || period === 'this') { var d = new Date(win.from); return MONTH[d.getMonth()] + ' ' + d.getFullYear(); }
     return period === 'm3' ? 'Last 3 months' : 'This year';
@@ -249,9 +276,9 @@ var NextCompany = (function (root) {
     var cross = new Date(o.win.from).getFullYear() !== new Date(o.win.to).getFullYear();
     var lines = [], biz = clean(o.biz);
     if (biz) lines.push(biz);
-    lines.push('Repair bill for ' + clean(o.company));
+    lines.push('Bill for ' + clean(o.company));
     lines.push(periodEnglish(o.period, o.win) + ': ' + dateText(o.win.from, true) + ' to ' + dateText(o.win.to, true));
-    var grand = 0, nBus = 0, nCards = 0, ok = true;
+    var grand = 0, nBus = 0, nCards = 0, ok = true, tr = 0, tf = 0, td = 0, anyFill = false;
     o.buses.forEach(function (b) {
       if (!b.complete) { ok = false; return; }
       if (!b.cards.length && !(b.total > 0)) return;
@@ -262,11 +289,18 @@ var NextCompany = (function (root) {
         nCards++;
       });
       if (b.other > 0) lines.push('- Outside work not on a job card: ' + rup(b.other));
+      var fills = (b.fuel && b.fuel.n > 0) || (b.def && b.def.n > 0);
+      if (fills) lines.push('Repairs: ' + rup(b.repair));
+      if (b.fuel && b.fuel.n > 0) lines.push('Fuel: ' + litresText(b.fuel.litres) + ', ' + rup(b.fuel.cost));
+      if (b.def && b.def.n > 0) lines.push('AdBlue: ' + litresText(b.def.litres) + ', ' + rup(b.def.cost));
       lines.push('Bus total: ' + rup(b.total));
-      grand += b.total; nBus++;
+      grand += b.total; nBus++; tr += b.repair || 0;
+      tf += b.fuel ? b.fuel.cost || 0 : 0; td += b.def ? b.def.cost || 0 : 0;
+      if (fills) anyFill = true;
     });
     if (!ok) return null;
     lines.push('');
+    if (anyFill) lines.push('Repairs ' + rup(tr) + ', fuel ' + rup(tf) + ', AdBlue ' + rup(td));
     lines.push('Total: ' + rup(grand) + ' for ' + nBus + ' bus' + (nBus === 1 ? '' : 'es') + ', ' + nCards + ' job card' + (nCards === 1 ? '' : 's'));
     return lines.join('\n');
   }
@@ -391,6 +425,14 @@ var NextCompany = (function (root) {
           });
         });
         if (b.other > 0) rows.push(K.row({ title: W.t('coOther'), right: { text: rup(b.other) } }));
+        [['fuel', 'coFuel'], ['def', 'coDef']].forEach(function (p) {
+          var f = b[p[0]];
+          if (!f || (f.n === 0 && f.complete)) return;
+          rows.push(K.row({
+            title: W.t(p[1]), sub: f.complete ? W.t('coLitres', [litresText(f.litres).replace(/ L$/, '')]) : undefined,
+            right: f.complete ? { text: rup(f.cost) } : { text: W.t('coWithheld'), tone: 'grey' }
+          }));
+        });
         rows.push(K.row({
           title: { html: '<span class="co-strong">' + esc(W.t('coBusTotal')) + '</span>' },
           right: b.complete ? { html: '<span class="co-strong">' + esc(rup(b.total)) + '</span>' } : { text: W.t('coWithheld'), tone: 'grey' }
@@ -441,7 +483,7 @@ var NextCompany = (function (root) {
             });
           }
           if (typeof nav.share === 'function') {
-            Promise.resolve().then(function () { return nav.share({ title: 'Repair bill: ' + clean(d.group.label), text: text }); }).then(
+            Promise.resolve().then(function () { return nav.share({ title: 'Bill: ' + clean(d.group.label), text: text }); }).then(
               function () { countAct('companyBill:copy'); },
               function (e) { if (e && e.name === 'AbortError') return; clip(); });
           } else clip();
@@ -541,7 +583,7 @@ var NextCompany = (function (root) {
   var api = {
     keyOf: keyOf, grouping: grouping, repairOf: repairOf, percent: percent, billing: billing, cardsOf: cardsOf, bill: bill,
     billText: billText, clean: clean, spellingFor: spellingFor, distinctLabels: distinctLabels, doSaveCompany: doSaveCompany,
-    periodName: periodName, metaGarage: metaGarage,
+    periodName: periodName, metaGarage: metaGarage, fillsOf: fillsOf,
     sheets: { byCompany: byCompanySpec, companyBill: companyBillSpec, busCompany: busCompanySpec }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

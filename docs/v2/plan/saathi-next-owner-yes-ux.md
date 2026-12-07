@@ -393,3 +393,22 @@ item.
   supervisor).
 - Every `test_next_*` passes, `scripts/check-css-floor.sh` passes, and `scripts/predeploy-gate.sh` is green.
 - `v2/` and `v2/caps.js` are unchanged.
+
+## Owner's answers (7 Dec)
+
+**A. The company bill basis is now repairs + fuel + AdBlue.** `byCompany` and `companyBill` total parts + labour +
+outside work, plus the fuel fills and the AdBlue (DEF) fills of the company's buses in the period (stores `fuel` and
+`def`, the same window and rules as `Cost.forBus`). Each bus's bill shows Fuel and AdBlue as their own rows with litres
+and rupees, and the copied text carries `Repairs`, `Fuel: 100 L, ₹x` and `AdBlue: 11.5 L, ₹y` lines and a closing
+breakdown. "Not totalled" is unchanged: one fill with no rupee figure, no litres or no date makes that bus, and so
+its company, withheld, never a smaller number. Trip cash is still not in it. Words changed: "of all bills",
+"had no costs", the foot line, and the text opens "Bill for {company}".
+
+**B. Where the buses are gets a street map.** In `busMap`, the picture segment (now labelled Map) shows a Leaflet
+1.9.4 map (BSD-2, vendored in `next/vendor/leaflet/`) with OpenStreetMap's public tiles, maxZoom 19, attribution
+"© OpenStreetMap contributors" linked to openstreetmap.org/copyright. Leaflet is injected once, only when the sheet
+is open and the Map side is showing; it is not in `index.html` or the service worker's SHELL, and tiles are never kept
+or fetched ahead. One marker per bus with a fix (colour from the D3 state, label the bus number), the garage marker,
+bounds fitted on the first draw only; a refresh moves markers; closing the sheet calls `map.remove()`. A marker tap
+opens the row's own words with its Maps link (the rows have no other tap). The ring picture stays as the fallback
+whenever Leaflet or the tiles fail, or the phone is offline. Phone: List / Map. Desk: map beside the list.

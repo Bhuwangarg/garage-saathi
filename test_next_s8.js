@@ -100,6 +100,8 @@ function fakeEl(width) {
       const l = html.indexOf('<div class="bm-list">');
       if (l >= 0) nodes['.bm-list'] = node({ innerHTML: html.slice(l + 21, html.lastIndexOf('</div></div>')) });
       if (/class="bm-side"/.test(html)) nodes['.bm-side'] = node({ innerHTML: '' });
+      if (/class="bm-street"/.test(html)) nodes['.bm-street'] = node({ hiddenAtStart: true });
+      if (/class="bm-split/.test(html)) { const set = new Set(); nodes['.bm-split'] = node({ classes: set, classList: { add: (c) => set.add(c), remove: (c) => set.delete(c), contains: (c) => set.has(c) } }); }
       if (/data-act="bmRefresh"/.test(html)) { const sp = node(); const b = node({ querySelector: () => sp }); nodes['[data-act="bmRefresh"].k-btn'] = b; }
     }
   };
@@ -701,7 +703,9 @@ test('NEVER GET /gps: busmap.js names no /gps URL, Sync.latest, Sync.gps or setI
   assert(!/['"`][^'"`]*\/gps(['"`?#]|\/(?!fleet))/.test(code), 'names a URL ending /gps');
   assert(!/\bfetch\s*\(|XMLHttpRequest|setInterval/.test(code), 'fetch, XHR or setInterval');
   assert(/Sync\.fleet\(\)/.test(code), 'the one read is Sync.fleet()');
-  assert(!/leaflet|tile\./i.test(code), 'no tile service');
+  /* the owner allowed OpenStreetMap's public tiles and Leaflet, 7 Dec: the one tile host named is that, and still no fetch */
+  const hosts = (code.match(/https?:\/\/[^\/'"`\s]+/g) || []).filter((h) => !/google\.com$|openstreetmap\.org$/.test(h));
+  assert.deepStrictEqual(hosts, [], 'a host other than OpenStreetMap (tiles, copyright) or the Maps link: ' + hosts.join());
 });
 
 test('the timer rule is in the source: onClose clears the handle and the open flag is cleared first', () => {
@@ -739,6 +743,183 @@ test('Hindi at 360px: group heads may wrap (k-section-t has no nowrap) and the b
   const row = BM.rowHtml(BM.buildModel({ buses: [bus('b1', 'RJ14PB0811')], rows: [fix('RJ14PB0811', 38, 45, { speedKph: 60 })], garage: BM.garageOf([GARAGE]), now: NOW }).groups[0].rows[0], NOW, false);
   assert(/class="sh-wrap"/.test(row), 'the sub wraps');
   // the real width assertion needs a browser: see the report
+});
+
+/* ------------------------------------------------------------------ the street map: Leaflet + OpenStreetMap tiles */
+
+/* a page that can inject script and link tags, and a stand-in for Leaflet that records what the sheet asks of it */
+function fakePage() {
+  const tags = [], log = { maps: [], markers: [], layers: [], tiles: [], removed: 0, fit: 0, invalidate: 0 };
+  const mkTag = (name) => ({ tag: name, parentNode: null, setAttribute() {}, removeAttribute() {} });
+  global.document = Object.assign(global.document || {}, {
+    createElement: mkTag,
+    head: { appendChild: (t) => { t.parentNode = global.document.head; tags.push(t); return t; }, removeChild: (t) => { t.parentNode = null; const i = tags.indexOf(t); if (i >= 0) tags.splice(i, 1); } }
+  });
+  const L = {
+    map: (box, o) => {
+      const m = { box, o, remove() { log.removed++; }, setView() {}, fitBounds() { log.fit++; }, invalidateSize() { log.invalidate++; }, removeLayer(mk) { mk.gone = true; }, attributionControl: { setPrefix() {} } };
+      log.maps.push(m); return m;
+    },
+    tileLayer: (url, o) => { const t = { url, o, h: {}, on(n, f) { t.h[n] = f; }, addTo() { return t; } }; log.tiles.push(t); return t; },
+    divIcon: (o) => o,
+    latLngBounds: (pts) => pts,
+    marker: (ll, o) => {
+      const mk = { ll, o, popup: null, moves: 0, gone: false, setLatLng(x) { mk.ll = x; mk.moves++; }, setIcon(i) { mk.o.icon = i; }, bindPopup(c) { mk.popup = c; }, setPopupContent(c) { mk.popup = c; }, addTo() { return mk; } };
+      log.markers.push(mk); return mk;
+    }
+  };
+  return { tags, log, L };
+}
+function resetPage() { BM._forgetLoader(); delete global.L; try { delete global.document.createElement; delete global.document.head; } catch (e) { /* none */ } }
+const scripts = (pg) => pg.tags.filter((t) => t.tag === 'script');
+const links = (pg) => pg.tags.filter((t) => t.tag === 'link');
+const liveSplit = (o) => o.h.el.nodes['.bm-split'].classes.has('bm-live');
+
+test('street map: Leaflet is injected once, only when the Map side is showing, never for the List view or offline', async () => {
+  const f = fakeTimers(); setNavigator(true); setVisible('visible');
+  const pg = fakePage();
+  try {
+    stubSync(fixtureFleet);
+    BM._setView('list');
+    let o = openMap(env('owner', { buses: fixtureBuses }));
+    await settle();
+    assert.strictEqual(pg.tags.length, 0, 'the phone is on List: no script, no stylesheet');
+    BM._setView('picture');
+    o.spec.onClose();
+    o = openMap(env('owner', { buses: fixtureBuses }));
+    await settle();
+    assert.strictEqual(scripts(pg).length, 1, 'one script');
+    assert.strictEqual(links(pg).length, 1, 'one stylesheet');
+    assert(/vendor\/leaflet\/leaflet\.js$/.test(scripts(pg)[0].src) && /vendor\/leaflet\/leaflet\.css$/.test(links(pg)[0].href), scripts(pg)[0].src);
+    assert(!/^https?:/.test(scripts(pg)[0].src), 'our own copy, not a CDN');
+    o.spec.onClose();
+    o = openMap(env('owner', { buses: fixtureBuses }));
+    await settle();
+    assert.strictEqual(scripts(pg).length, 1, 'opening again while the first is still loading adds nothing');
+    o.spec.onClose();
+    // offline: the ring is the picture, Leaflet is not asked for
+    resetPage(); const pg2 = fakePage(); setNavigator(false);
+    const e = env('owner', { buses: fixtureBuses, gpsevents: [{ reg: 'RJ14PB0811', at: NOW - MIN, lat: GARAGE.lat + 0.1, lng: GARAGE.lng }] });
+    o = openMap(e); await settle();
+    assert.strictEqual(pg2.tags.length, 0, 'offline: nothing injected');
+    o.spec.onClose();
+  } finally { f.restore(); setNavigator(true); BM._setView('list'); resetPage(); }
+});
+
+test('street map: live map = one marker per bus with a fix (labelled, state-coloured) + the garage; OSM tiles, attribution, maxZoom 19; a refresh moves markers; close removes the map', async () => {
+  const f = fakeTimers(); setNavigator(true); setVisible('visible');
+  const pg = fakePage();
+  try {
+    let rows = fixtureFleet();
+    stubSync(() => rows);
+    BM._setView('picture');
+    const o = openMap(env('owner', { buses: fixtureBuses }));
+    await settle();
+    global.L = pg.L; scripts(pg)[0].onload(); await settle();
+    assert.strictEqual(pg.log.maps.length, 1, 'one map');
+    assert.strictEqual(pg.log.maps[0].box, o.h.el.nodes['.bm-street']);
+    const t = pg.log.tiles[0];
+    assert.strictEqual(t.url, 'https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+    assert.strictEqual(t.o.maxZoom, 19);
+    assert(/&copy;[^"]*<a href="https:\/\/www\.openstreetmap\.org\/copyright"[^>]*>OpenStreetMap<\/a> contributors/.test(t.o.attribution), t.o.attribution);
+    const buses = pg.log.markers.filter((m) => !/Garage/.test(m.o.title));
+    assert.deepStrictEqual(buses.map((m) => m.o.title).sort(), ['RJ14 PB 0811', 'RJ14PB0812', 'RJ14PB0813', 'RJ14PB0816'].sort(), 'b5 has no fix and the unknown plate has no bus: no marker');
+    assert.strictEqual(pg.log.markers.filter((m) => /Garage/.test(m.o.title)).length, 1, 'the garage once');
+    const m1 = buses.filter((m) => m.o.title === 'RJ14 PB 0811')[0];
+    assert(/bm-mk-moving/.test(m1.o.icon.html) && />RJ14 PB 0811</.test(m1.o.icon.html), m1.o.icon.html);
+    assert(/bm-mk-parked/.test(buses.filter((m) => m.o.title === 'RJ14PB0813')[0].o.icon.html), 'a stale fix is parked');
+    assert(/RJ14 PB 0811/.test(m1.popup) && /google\.com\/maps/.test(m1.popup), 'a marker tap shows the row\'s words and its Maps link');
+    assert.strictEqual(pg.log.fit, 1, 'bounds fitted on the first draw');
+    assert(liveSplit(o), 'the map replaces the ring while live');
+    // a refresh: the bus moved and stopped
+    rows = fixtureFleet(); rows[0] = fix('RJ14PB811', 40, 45, { speedKph: 0 });
+    f.advance(60000); await settle();
+    assert.strictEqual(pg.log.maps.length, 1, 'a refresh never builds a second map');
+    assert.strictEqual(pg.log.markers.filter((m) => !/Garage/.test(m.o.title)).length, 4, 'no marker added');
+    assert.strictEqual(m1.moves, 1, 'the marker moved');
+    assert(/bm-mk-parked/.test(m1.o.icon.html), 'and its state followed');
+    assert.strictEqual(pg.log.fit, 1, 'a refresh does not refit the view under the person\'s fingers');
+    assert.strictEqual(pg.log.removed, 0);
+    o.spec.onClose();
+    assert.strictEqual(pg.log.removed, 1, 'map.remove() on close');
+    assert.strictEqual(f.pending(), 0, 'and no timer is left');
+  } finally { f.restore(); BM._setView('list'); resetPage(); }
+});
+
+test('street map fallback: no Leaflet (script error, or loaded without L, or tiles all failing) leaves the ring picture and the list, and the tags are tidied', async () => {
+  const f = fakeTimers(); setNavigator(true); setVisible('visible');
+  try {
+    BM._setView('picture');
+    // 1. the script errors
+    let pg = fakePage(); stubSync(fixtureFleet);
+    let o = openMap(env('owner', { buses: fixtureBuses })); await settle();
+    scripts(pg)[0].onerror(); await settle();
+    assert.strictEqual(pg.tags.length, 0, 'the failed tags are removed');
+    assert(!liveSplit(o) && /bm-svg/.test(o.h.body + (o.h.el.nodes['.bm-side'].innerHTML || '')) || /bm-svg/.test(o.h.body), 'the ring picture is still there');
+    assert(!o.h.el.nodes['.bm-split'].classes.has('bm-live'));
+    assert(o.h.el.nodes['.bm-list'].innerHTML.length > 0, 'the list is drawn');
+    o.spec.onClose(); resetPage();
+    // 2. the script loads but L is undefined
+    pg = fakePage(); stubSync(fixtureFleet);
+    o = openMap(env('owner', { buses: fixtureBuses })); await settle();
+    delete global.L; scripts(pg)[0].onload(); await settle();
+    assert(!liveSplit(o), 'no L: no map');
+    assert.strictEqual(pg.log.maps.length, 0);
+    o.spec.onClose(); resetPage();
+    // 3. three tiles fail and none loaded: the map goes, the ring stays
+    pg = fakePage(); stubSync(fixtureFleet);
+    o = openMap(env('owner', { buses: fixtureBuses })); await settle();
+    global.L = pg.L; scripts(pg)[0].onload(); await settle();
+    assert(liveSplit(o));
+    const t = pg.log.tiles[0];
+    t.h.tileerror(); t.h.tileerror();
+    assert(liveSplit(o), 'two failures are not enough');
+    t.h.tileerror();
+    assert(!liveSplit(o), 'three failures with no tile loaded: back to the ring');
+    assert.strictEqual(pg.log.removed, 1);
+    o.spec.onClose();
+    assert.strictEqual(pg.log.removed, 1, 'not removed twice');
+    resetPage();
+    // 4. tiles that loaded once are not abandoned for later errors
+    pg = fakePage(); stubSync(fixtureFleet);
+    o = openMap(env('owner', { buses: fixtureBuses })); await settle();
+    global.L = pg.L; scripts(pg)[0].onload(); await settle();
+    pg.log.tiles[0].h.tileload();
+    for (let i = 0; i < 5; i++) pg.log.tiles[0].h.tileerror();
+    assert(liveSplit(o), 'one good tile keeps the map');
+    o.spec.onClose();
+  } finally { f.restore(); BM._setView('list'); resetPage(); }
+});
+
+test('street map and the service worker: no tile or Leaflet path is in SHELL, KEPT or ALSO, and the worker answers none of them', () => {
+  const vm = require('vm');
+  const src = read(path.join(NEXT, 'sw.js'));
+  assert(!/tile\.openstreetmap|vendor\/leaflet|leaflet/i.test(stripComments(src)), 'sw.js names a tile or Leaflet path');
+  assert(!/vendor\/|leaflet/.test(read(path.join(NEXT, 'index.html'))), 'index.html (hence SHELL) holds no Leaflet');
+  const handlers = {};
+  const sandbox = { self: { location: { href: 'https://garage.test/next/sw.js', origin: 'https://garage.test' }, addEventListener: (n, fn) => { handlers[n] = fn; } }, URL, Request: function () {}, caches: {}, fetch: () => Promise.reject(new Error('net')) };
+  sandbox.self.self = sandbox.self;
+  vm.runInNewContext(src, sandbox);
+  const answered = (url, o) => { let r = false; handlers.fetch({ request: Object.assign({ method: 'GET', url, mode: 'no-cors' }, o || {}), respondWith: () => { r = true; } }); return r; };
+  assert.strictEqual(answered('https://tile.openstreetmap.org/12/2923/1710.png'), false, 'a tile (another origin) is the network\'s');
+  assert.strictEqual(answered('https://garage.test/next/vendor/leaflet/leaflet.js'), false, 'Leaflet is not kept');
+  assert.strictEqual(answered('https://garage.test/next/vendor/leaflet/leaflet.css'), false);
+  assert.strictEqual(answered('https://garage.test/next/vendor/leaflet/images/layers.png'), false);
+  assert.strictEqual(answered('https://garage.test/next/kit.js'), true, 'a shell file still is answered (the test is a test)');
+});
+
+test('vendored Leaflet 1.9.4: leaflet.js is the tarball\'s file (sha256 recorded), with its licence and images, and index.html does not name it', () => {
+  const crypto = require('crypto');
+  const dir = path.join(NEXT, 'vendor', 'leaflet');
+  const sum = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, 'leaflet.js'))).digest('hex');
+  assert.strictEqual(sum, 'db49d009c841f5ca34a888c96511ae936fd9f5533e90d8b2c4d57596f4e5641a');
+  assert(read(path.join(dir, 'README.md')).indexOf(sum) >= 0, 'the README records the hash');
+  assert(/^BSD 2-Clause License/.test(read(path.join(dir, 'LICENSE'))));
+  assert(/Leaflet 1\.9\.4/.test(read(path.join(dir, 'leaflet.js')).slice(0, 200)));
+  ['layers.png', 'layers-2x.png', 'marker-icon.png', 'marker-icon-2x.png', 'marker-shadow.png'].forEach((n) => assert(fs.existsSync(path.join(dir, 'images', n)), n));
+  const code = stripComments(read(path.join(NEXT, 'sheets', 'busmap.js')));
+  assert(/L\.map\(/.test(code) && /map\.remove\(\)/.test(code), 'the sheet makes and removes the map');
+  assert(/maxZoom: 19/.test(code) && /https:\/\/www\.openstreetmap\.org\/copyright/.test(code));
 });
 
 runAll();

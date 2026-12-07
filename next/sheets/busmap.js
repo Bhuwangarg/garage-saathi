@@ -10,6 +10,15 @@
  * THE LIST IS THE ANSWER. The picture is a help: rings by distance from the garage on a fixed logarithmic scale, bearing as
  * the angle, no tiles, no library, no network. "Open in Maps" is a plain link; nothing is sent anywhere until it is tapped.
  *
+ * THE STREET MAP (owner's answer, 7 Dec) sits on top of the picture when it can: Leaflet 1.9.4 (next/vendor/leaflet/,
+ * BSD-2) with OpenStreetMap's public tiles. Leaflet is injected ONCE, only when this sheet is open and the side is
+ * showing, so the app shell does not grow and a phone that never opens the map never downloads it. Until it is live, and
+ * whenever it cannot be (offline, script failed, three tiles in a row failed with none loaded, no document), the ring
+ * picture is what the side shows: it stays the fallback, drawn by the app itself. One marker per bus with a fix, the
+ * garage once, bounds fitted on the first draw only; a refresh moves markers, it never rebuilds the map; closing the
+ * sheet calls map.remove(). No tile is ever fetched ahead of what is on screen (no prefetch), and next/sw.js keeps
+ * exact shell paths only, so a tile is never kept. A marker tap opens a popup with the row's own words and its Maps link.
+ *
  * WHAT IS NEVER CALLED. GET /gps invents a track for a plate it does not know (sync_server.py:6460-6472), so this file
  * reads positions through Sync.fleet() (the /gps/fleet read) and nothing else: no Sync.latest, no Sync.gps, no URL ending
  * /gps. Sync.fleet() answers [] on any failure and v2 is not edited, so an online [] is drawn as "No positions came back",
@@ -31,7 +40,8 @@ var NextBusMap = (function (root) {
     bmRefresh: { en: 'Refresh', hi: 'ताज़ा करें' },
     bmReading: { en: 'Reading', hi: 'पढ़ रहे हैं' },
     bmList: { en: 'List', hi: 'सूची' },
-    bmPicture: { en: 'Picture', hi: 'तस्वीर' },
+    bmPicture: { en: 'Map', hi: 'नक्शा' },
+    bmGarageMk: { en: 'Garage', hi: 'गैराज' },
     bmThis: { en: 'This bus', hi: 'यह बस' },
     bmNight: { en: 'Moving at night', hi: 'रात में चल रही' },
     bmMoving: { en: 'Moving', hi: 'चल रही' },
@@ -77,6 +87,10 @@ var NextBusMap = (function (root) {
   var ROW_CAP = 200;
   var RING_KM = [1, 10, 50, 200, 600];
   var R_OUT = 140;
+  var VENDOR = 'vendor/leaflet/';   /* relative to index.html's <base>, so it is /next/vendor/leaflet/ at either mount */
+  var TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  var TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
+  var TILE_FAILS = 3;
   var STATE_ORDER = ['night', 'moving', 'standing', 'parked'];
   var STATE_WORD = { night: 'bmNight', moving: 'bmMoving', standing: 'bmWStanding', parked: 'bmParked' };
   var STATE_DOT = { night: 'red', moving: 'green', standing: 'amber', parked: 'grey' };
@@ -451,7 +465,7 @@ var NextBusMap = (function (root) {
       ? '<div class="bm-view">' + K.segmented({ id: 'bmView', items: [{ id: 'list', label: W.t('bmList') }, { id: 'picture', label: W.t('bmPicture') }], on: view }) + '</div>' : '';
     var sideHide = !st.wide && view !== 'picture';
     return barHtml(st) + seg + '<div class="bm-split' + (st.wide ? ' bm-wide' : '') + '">' +
-      (r.hasSide ? '<div class="bm-side"' + (sideHide ? ' hidden' : '') + '>' + r.side + '</div>' : '') +
+      (r.hasSide ? '<div class="bm-street" hidden></div><div class="bm-side"' + (sideHide ? ' hidden' : '') + '>' + r.side + '</div>' : '') +
       '<div class="bm-list">' + r.list + '</div></div>';
   }
 
@@ -463,7 +477,9 @@ var NextBusMap = (function (root) {
     var key = shellKey(st);
     if (key !== st.shape || !h.el || typeof h.el.querySelector !== 'function') {
       st.shape = key;
+      destroyMap(st);                    /* its container is about to be replaced */
       h.update(shellHtml(st));
+      syncMap(st);
       return;
     }
     var el = h.el, r = regions(st);
@@ -480,6 +496,132 @@ var NextBusMap = (function (root) {
       if (hideIt) side.setAttribute('hidden', ''); else side.removeAttribute('hidden');
     }
     if (list && list.innerHTML !== r.list) list.innerHTML = r.list;
+    syncMap(st);
+  }
+
+  /* ----- the street map ----- */
+
+  var leafletP = null;
+  /* Leaflet's stylesheet and script, put in the page once. A failure removes both tags and forgets the promise, so the next
+     open tries once more instead of the page holding a dead tag for the rest of the session. */
+  function loadLeaflet() {
+    if (root.L && typeof root.L.map === 'function') return Promise.resolve(root.L);
+    if (leafletP) return leafletP;
+    leafletP = new Promise(function (res, rej) {
+      var d = root.document;
+      if (!d || typeof d.createElement !== 'function' || !d.head) { rej(new Error('no document')); return; }
+      var link = d.createElement('link'), sc = d.createElement('script');
+      link.rel = 'stylesheet'; link.href = VENDOR + 'leaflet.css';
+      sc.src = VENDOR + 'leaflet.js'; sc.async = true;
+      function drop() { try { if (link.parentNode) link.parentNode.removeChild(link); if (sc.parentNode) sc.parentNode.removeChild(sc); } catch (e) { /* the tags are only tidied */ } }
+      sc.onload = function () { if (root.L && typeof root.L.map === 'function') res(root.L); else { drop(); rej(new Error('no L')); } };
+      sc.onerror = function () { drop(); rej(new Error('leaflet did not load')); };
+      d.head.appendChild(link); d.head.appendChild(sc);
+    });
+    leafletP = leafletP.then(null, function (e) { leafletP = null; throw e; });
+    return leafletP;
+  }
+
+  function sideVisible(st) { return st.wide || view === 'picture'; }
+  function streetEl(st) { var el = st.h && st.h.el; return el && typeof el.querySelector === 'function' ? el.querySelector('.bm-street') : null; }
+  function splitEl(st) { var el = st.h && st.h.el; return el && typeof el.querySelector === 'function' ? el.querySelector('.bm-split') : null; }
+
+  /* The map is shown instead of the ring while it is live; on a phone only when the person is on the Map segment. */
+  function showStreet(st) {
+    var s = streetEl(st), sp = splitEl(st);
+    if (s) { if (st.map && sideVisible(st)) s.removeAttribute('hidden'); else s.setAttribute('hidden', ''); }
+    if (sp && sp.classList) { if (st.map) sp.classList.add('bm-live'); else sp.classList.remove('bm-live'); }
+  }
+
+  function popupHtml(e, now) {
+    return '<div class="bm-pop"><strong>' + esc(e.title) + '</strong><br>' + subHtml(e, now).html + '<br><a href="' + esc(mapsUrl(e.lat, e.lng)) + '" target="_blank" rel="noopener noreferrer">' + esc(W.t('bmMaps')) + '</a></div>';
+  }
+  function markIcon(L, e, sel) {
+    var cls = 'bm-mk bm-mk-' + e.state + (sel ? ' bm-mk-sel' : '');
+    return L.divIcon({ className: 'bm-mkw', html: '<span class="' + cls + '">' + esc(e.title) + '</span>', iconSize: null });
+  }
+
+  /* the buses that get a marker: every one with a fix and a bus in the register (a plate with no bus has a row, not a marker) */
+  function markable(model) {
+    var out = [];
+    model.groups.forEach(function (g) { g.rows.forEach(function (e) { if (e.hasPos && !e.nobus) out.push(e); }); });
+    return out;
+  }
+
+  /* markers by plate key: move the ones there, add the new, drop the gone. The map itself is never rebuilt. */
+  function updateMarkers(st) {
+    var L = root.L, m = st.model, map = st.map;
+    if (!map || !L || !m || st.markModel === m) return;
+    st.markModel = m;
+    var seen = {}, pts = [], selKey = m.sel && m.sel.hasPos ? m.sel.key : null;
+    markable(m).forEach(function (e) {
+      seen[e.key] = true; pts.push([e.lat, e.lng]);
+      var mk = st.markers[e.key], sel = e.key === selKey;
+      if (mk) {
+        mk.setLatLng([e.lat, e.lng]);
+        if (mk._bmState !== e.state) { mk.setIcon(markIcon(L, e, sel)); mk._bmState = e.state; }
+        mk.setPopupContent(popupHtml(e, m.now));
+      } else {
+        mk = L.marker([e.lat, e.lng], { icon: markIcon(L, e, sel), title: e.title, zIndexOffset: sel ? 1000 : 0 });
+        mk.bindPopup(popupHtml(e, m.now));
+        mk._bmState = e.state;
+        mk.addTo(map);
+        st.markers[e.key] = mk;
+      }
+    });
+    Object.keys(st.markers).forEach(function (k) { if (!seen[k]) { map.removeLayer(st.markers[k]); delete st.markers[k]; } });
+    if (!st.fitted && pts.length) {
+      st.fitted = true;
+      try { map.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 15 }); } catch (e2) { /* the default view stays */ }
+    }
+  }
+
+  function createMap(st, L) {
+    var box = streetEl(st), g = garageOf(rowsOf(st.ctx, 'meta'));
+    if (!box || !st.model) return;
+    box.removeAttribute('hidden');           /* Leaflet measures its container: it must not be display:none when it starts */
+    var map = L.map(box, { zoomControl: true, worldCopyJump: false });
+    if (map.attributionControl && map.attributionControl.setPrefix) map.attributionControl.setPrefix(false);
+    var loaded = 0, failed = 0;
+    var tiles = L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR });
+    tiles.on('tileload', function () { loaded++; });
+    tiles.on('tileerror', function () {
+      failed++;
+      if (loaded === 0 && failed >= TILE_FAILS && st.open && st.map === map) { st.noMap = true; destroyMap(st); showStreet(st); }
+    });
+    tiles.addTo(map);
+    if (g) {
+      L.marker([g.lat, g.lng], { icon: L.divIcon({ className: 'bm-mkw', html: '<span class="bm-mk bm-mk-home">' + esc(W.t('bmGarageMk')) + '</span>', iconSize: null }), title: W.t('bmGarageMk'), zIndexOffset: -500 }).addTo(map);
+      map.setView([g.lat, g.lng], 10);       /* a first view, so the tile layer has bounds before fitBounds */
+    } else map.setView([22, 79], 5);
+    st.map = map; st.markers = {}; st.fitted = false; st.markModel = null;
+    updateMarkers(st);
+    showStreet(st);
+  }
+
+  function destroyMap(st) {
+    var map = st.map;
+    st.map = null; st.markers = {}; st.markModel = null; st.fitted = false;
+    if (map) { try { map.remove(); } catch (e) { /* the container goes with the sheet */ } }
+  }
+
+  /* Called after every paint. Creates the map once the side is showing and Leaflet has loaded; otherwise leaves the ring. */
+  function syncMap(st) {
+    if (!st.open) return;
+    var m = st.model;
+    var want = !!m && m.hasGarage && m.withPos > 0 && !st.noMap && !offline() && !!streetEl(st);
+    if (!want) { if (st.map) destroyMap(st); showStreet(st); return; }
+    if (st.map) { updateMarkers(st); if (sideVisible(st)) { try { st.map.invalidateSize(); } catch (e) { /* sized on the next paint */ } } showStreet(st); return; }
+    if (!sideVisible(st) || st.loading) return;
+    st.loading = true;
+    loadLeaflet().then(function (L) {
+      st.loading = false;
+      if (!st.open || st.map || st.noMap) return;
+      createMap(st, L);
+    }, function () {
+      st.loading = false;
+      if (st.open) st.noMap = true;
+    });
   }
 
   /* ----- reading ----- */
@@ -579,7 +721,7 @@ var NextBusMap = (function (root) {
     var K = Kt();
     args = args || {};
     if (!ctx.can('liveMap')) return lockedSpec();
-    var st = { ctx: ctx, args: args, open: false, timer: null, reading: false, read: false, readAt: 0, failed: false, none: false, fromPhone: false, model: null, mode: 'ok', loaded: {}, cap: ROW_CAP, wide: false, shape: null, h: null };
+    var st = { ctx: ctx, args: args, open: false, timer: null, reading: false, read: false, readAt: 0, failed: false, none: false, fromPhone: false, model: null, mode: 'ok', loaded: {}, map: null, markers: {}, markModel: null, fitted: false, noMap: false, loading: false, cap: ROW_CAP, wide: false, shape: null, h: null };
     var body = shellHtml(st);
     st.shape = shellKey(st);
     return {
@@ -612,6 +754,7 @@ var NextBusMap = (function (root) {
       },
       onClose: function () {
         st.open = false;                      /* first, so nothing below or in flight can draw or arm */
+        destroyMap(st);
         if (st.timer !== null) clearTimeout(st.timer);
         st.timer = null;
         unlisten(st);
@@ -651,6 +794,7 @@ var NextBusMap = (function (root) {
     normReg: normReg, haversineKm: haversineKm, bearingDeg: bearingDeg, dirIndex: dirIndex, radius: radius, project: project, mapsUrl: mapsUrl,
     stateOf: stateOf, eventsIndex: eventsIndex, offlineRows: offlineRows, garageOf: garageOf, buildModel: buildModel,
     rowHtml: rowHtml, groupsHtml: groupsHtml, pictureSvg: pictureSvg, sideHtml: sideHtml, shellHtml: shellHtml,
+    loadLeaflet: loadLeaflet, _forgetLoader: function () { leafletP = null; }, markable: markable, TILE_URL: TILE_URL,
     sheets: { busMap: busMapSpec }, _state: function () { return current; }, _setView: function (v) { view = v; }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

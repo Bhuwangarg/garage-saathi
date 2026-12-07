@@ -35,3 +35,19 @@
 .bm-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .bm-bar .bm-when { margin: 0; }
 .bm-side[hidden] { display: none; }
+
+/* the street map (Leaflet, next/vendor/leaflet/): it replaces the ring picture while it is live (.bm-live on the split) */
+.bm-street { height: 340px; margin-bottom: 14px; border: 1px solid var(--border-card); border-radius: var(--r-20); overflow: hidden; background-color: var(--fill); }
+.bm-street[hidden] { display: none; }
+.bm-live > .bm-side { display: none; }
+.dk .bm-wide .bm-street { order: 2; position: sticky; top: 0; height: 420px; margin-bottom: 0; }
+.dk .bm-wide.bm-split { grid-template-columns: minmax(0, 1fr) minmax(300px, 40%); }
+.bm-mkw { background: none; border: 0; }
+.bm-mk { display: inline-block; transform: translate(-50%, -50%); padding: 2px 6px; border-radius: var(--r-12); border: 2px solid var(--surface); font-size: var(--fs-11); line-height: 14px; font-weight: 600; white-space: nowrap; color: var(--surface); background-color: var(--slate); }
+.bm-mk-night { background-color: var(--red); }
+.bm-mk-moving { background-color: var(--green); }
+.bm-mk-standing { background-color: var(--amber); color: var(--ink); }
+.bm-mk-parked { background-color: var(--slate); }
+.bm-mk-sel { border-color: var(--ink); }
+.bm-mk-home { background-color: var(--ink); }
+.bm-pop { font-size: var(--fs-13); line-height: 18px; }
