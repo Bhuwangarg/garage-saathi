@@ -129,6 +129,14 @@
     bsCardSeen:     { en: 'Last seen', hi: '' },
     bsCardReports:  { en: 'Driver reports', hi: '' },
     bsCardHistory:  { en: 'Repair history', hi: '' },
+    /* insurance-claim-mail-ui.md 13.7: the bus's insurance claims, newest first, each opening the claim sheet -- the way
+     * in to a sent claim after its incident is deleted. The spec names no words for the card; these are drafts. */
+    bsCardClaims:   { en: 'Insurance claims', hi: 'बीमा क्लेम' },  // NEW (draft)
+    bsClaimRow:     { en: 'Accident {date}', hi: 'दुर्घटना {date}' },  // NEW (draft)
+    bsClaimSent:    { en: 'Sent {date}', hi: 'भेजा {date}' },  // NEW (draft)
+    bsClaimTold:    { en: 'Insurer told {date}', hi: 'बीमा कंपनी को बताया {date}' },  // NEW (draft)
+    bsClaimOpen:    { en: 'Insurer not told · {hours}', hi: 'बीमा कंपनी को नहीं बताया · {hours}' },  // NEW (draft)
+    bsClaimBack:    { en: 'Back to the claim', hi: 'क्लेम पर वापस' },  // NEW (draft), the claim's pcBackToClaim
 
     bsNotRecorded:  { en: 'Not recorded', hi: '' },
     bsOdoLabel:     { en: 'Odometer', hi: '' },
@@ -879,8 +887,47 @@
        * position, declared per action rather than inherited from `fleet`,
        * because the whole point of deny-by-default is that a role added later
        * inherits nothing (`Caps.SCREENS.buses.gates`, `v2-ux.md §5.2`). */
-      maySeen: can(role, 'liveMap')
+      maySeen: can(role, 'liveMap'),
+      // The claims on this bus, for a holder of `logIncident` (the server sends `claims` to the owner and a supervisor).
+      claims: can(role, 'logIncident') ? claimsOf(m, bus.id, now) : []
     };
+  }
+
+  /* THIS BUS'S INSURANCE CLAIMS (insurance-claim-mail-ui.md 13.7), newest first: every claim record whose bus -- its
+   * own, else its incident's -- is this one, and every Accident on this bus nobody has opened a claim for yet. The
+   * state words are v2/ui/claims.js's rule (sent, told, or the hours left or late), so they agree with the claim sheet,
+   * a person's Incidents card and Attention. A sent claim stays listed after its incident is deleted: this is its door. */
+  function claimsOf(m, busId, now) {
+    var CL = root.Claim;
+    if (!CL || typeof CL.rowState !== 'function') return [];
+    var incs = rowsOf(m, 'incidents') || [], claims = rowsOf(m, 'claims') || [], meta = rowsOf(m, 'meta') || [];
+    var buses = rowsOf(m, 'buses') || [], drivers = rowsOf(m, 'drivers') || [];
+    var garage = null, byInc = {}, seen = {}, out = [], i;
+    for (i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === 'garage') garage = meta[i];
+    for (i = 0; i < incs.length; i++) if (incs[i] && incs[i].id) byInc[incs[i].id] = incs[i];
+    var nameOf = function (id) { var d = byId(drivers, id); return d ? String(d.name || '') : ''; };
+    var add = function (inc, cl) {
+      var f = CL.resolve(inc, cl, null);
+      if (f.busId !== busId) return;
+      var st = CL.rowState(inc, cl, garage, buses, now);
+      seen[inc.id] = true;
+      out.push({ incidentId: inc.id, at: f.accidentAt || (cl && cl.sentAt) || 0, driver: nameOf(inc.driverId || (cl && cl.driverId)), st: st });
+    };
+    for (i = 0; i < claims.length; i++) {
+      var cl = claims[i];
+      if (!cl || cl._deleted || !cl.incidentId) continue;
+      var inc = byInc[cl.incidentId];
+      var liveInc = inc && !inc._deleted ? inc : null;
+      // An unsent draft dies with its incident (contract 6.5); a sent or told claim is drawn from itself.
+      if (!liveInc && CL.stateOf(cl) === 'draft') continue;
+      add(liveInc || { id: cl.incidentId, driverId: cl.driverId, busId: cl.busId }, cl);
+    }
+    for (i = 0; i < incs.length; i++) {
+      var r = incs[i];
+      if (r && !r._deleted && r.type === 'accident' && !seen[r.id]) add(r, null);
+    }
+    out.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    return out;
   }
 
   /* CARD 5. The whole of this screen's relationship with money is these four
@@ -1586,6 +1633,39 @@
     if (!Sh.into('[data-bs-history]', historyRows(historyOf(live(rowsOf(m, 'jobcards')), bus.id, rowsOf(m, 'users'))))) remount();
   }
 
+  function cardClaims(v) {
+    if (!v.claims || !v.claims.length) return '';          // absent, not an empty card: most buses have none
+    var CL = root.Claim, out = '', i;
+    for (i = 0; i < v.claims.length; i++) {
+      var c = v.claims[i], st = c.st, sub, tag;
+      if (st.state === 'sent') {
+        sub = say('bsClaimSent', { date: dateName(st.at) });
+        tag = '<span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(CL.say('pcStateSent')) + '</span>';
+      } else if (st.state === 'told') {
+        sub = say('bsClaimTold', { date: dateName(st.at) });
+        tag = '<span class="badge badge-ok">' + draw('ok', 14) + ' ' + esc(CL.say('pcStateToldShort')) + '</span>';
+      } else {
+        var hw = CL.hoursWords(st.h), late = !!(st.h && st.h.late);
+        sub = say('bsClaimOpen', { hours: hw });
+        tag = '<span class="badge badge-' + (late ? 'bad' : 'warn') + '">' + draw(late ? 'alert' : 'clock', 14) + ' ' + esc(hw) + '</span>';
+      }
+      out += '<button type="button" class="v2row bs-claim" data-act="busClaim" data-bs-incident="' + esc(c.incidentId) + '">'
+        + '<span class="lead">' + draw('doc', 20) + '</span>'
+        + '<div class="txt"><div class="t">' + esc(say('bsClaimRow', { date: dateName(c.at) || say('bsNotRecorded') }) + (c.driver ? ' \u00b7 ' + c.driver : '')) + '</div>'
+        + '<div class="sub">' + esc(sub) + '</div></div>'
+        + '<div class="act">' + tag + '</div></button>';
+    }
+    return card('bs-c12', say('bsCardClaims'), out);
+  }
+
+  // "Back to the claim", over a bus page the claim's "Open the bus's papers" opened (insurance-claim-mail-ui.md 2.1).
+  function claimBack(m) {
+    var p = m && m.params, role = (m && m.user && String(m.user.role)) || (m && m.role) || null;
+    if (!p || !p.claim || !root.Claim || !can(role, 'logIncident')) return '';
+    return '<button type="button" class="btn btn-quiet" data-act="busClaimBack" data-bs-incident="' + esc(p.claim) + '">'
+      + draw('back', 20) + ' ' + esc(say('bsClaimBack')) + '</button>';
+  }
+
   function renderBus(m, id) {
     var v = busModel(m, id);
     if (v.loading) {
@@ -1596,10 +1676,10 @@
       return '<div class="bs bs-one">'
         + (typeof root.errorState === 'function' ? root.errorState(say('bsErrBus')) : '') + '</div>';
     }
-    return '<div class="bs bs-one"><div class="bs-grid">'
+    return '<div class="bs bs-one">' + claimBack(m) + '<div class="bs-grid">'
       + cardBus(v) + cardNeeds(v) + cardPapers(v) + cardService(v) + cardCost(v)
       + cardChallans(v) + cardFitted(v) + cardCrew(v) + cardSeen(v)
-      + cardReports(v) + cardHistory(v)
+      + cardReports(v) + cardHistory(v) + cardClaims(v)
       + '</div></div>';
   }
 
@@ -1814,8 +1894,9 @@
    * putting a 40,000-row read in front of this screen's first paint is a change
    * that needs a number from a real browser first. It is not one of REV-FLOW
    * F3's twelve stores. */
+  // insurance-claim-mail: `claims`, for this bus's claims card (owner and supervisor only; empty elsewhere).
   var STORES = COST_STORES.concat(['buses', 'drivers', 'driverreports', 'challans',
-                                   'dutylog', 'reportai', 'meta']);
+                                   'dutylog', 'reportai', 'meta', 'claims']);
 
   /* The read, and the only place this screen asks IndexedDB for anything. From
    * `mount()` and nowhere else; the `.then` is what puts the rows on screen
@@ -1935,6 +2016,13 @@
     if (act === 'busPaperSave') return savePaper(el);
     if (act === 'busPaperRemove') return removePaper(el);
     if (act === 'busGpsSave') return saveGps(el);
+    // The claim sheet, from this bus's claims card and from "Back to the claim" (insurance-claim-mail-ui.md 13.7).
+    if (act === 'busClaim' || act === 'busClaimBack') {
+      if (ev.preventDefault) ev.preventDefault();
+      var CL = root.Claim;
+      if (CL && typeof CL.open === 'function') CL.open(el.getAttribute('data-bs-incident'));
+      return;
+    }
     if (act === 'busJob') {
       if (ev.preventDefault) ev.preventDefault();
       var job = t.closest('[data-bs-job]');

@@ -273,6 +273,24 @@
     peIncKind: { en: 'What happened', hi: '' },
     peIncNote: { en: 'Note', hi: '' },
     peIncCostField: { en: 'What it cost', hi: '' },
+    /* insurance-claim-mail-ui.md section 1: the incident sheet's bus and photos, what it offers after an Accident, and
+     * the claim's state on an Accident's row. Hindi drafts for the owner ([HI DRAFT] in the spec). */
+    peIncBus: { en: 'Bus', hi: 'बस' },  // NEW (draft)
+    peIncBusSeat: { en: '{reg} (his seat)', hi: '{reg} (उसकी सीट)' },  // NEW (draft)
+    peIncBusOther: { en: 'Not this bus', hi: 'यह बस नहीं' },  // NEW (draft)
+    // The job card's jcFindBus words under People's own id, so People does not depend on that module being loaded.
+    peIncFindBus: { en: 'Type the bus number', hi: 'बस नंबर लिखिए' },  // NEW (draft)
+    peIncNoSeat: { en: 'He has no seat on a bus. Type the bus number if this happened on one.',
+                   hi: 'उसकी किसी बस पर सीट नहीं है। अगर यह किसी बस पर हुआ तो बस नंबर लिखिए।' },  // NEW (draft)
+    peIncPhotos: { en: 'Photos', hi: 'फोटो' },  // NEW (draft)
+    peIncPhotosHint: { en: 'Photos of the damage. They can go to the insurer with the claim.',
+                       hi: 'नुकसान की फोटो। ये क्लेम के साथ बीमा कंपनी को जा सकती हैं।' },  // NEW (draft)
+    pcAccidentSaved: { en: 'Accident saved. The insurer has not been told yet.', hi: 'दुर्घटना सेव हुई। बीमा कंपनी को अभी नहीं बताया गया है।' },  // NEW (draft)
+    pcPrepare: { en: 'Prepare the insurance claim', hi: 'बीमा क्लेम तैयार करें' },  // NEW (draft)
+    pcNotNow: { en: 'Not now', hi: 'अभी नहीं' },  // NEW (draft)
+    peIncClaimLeft: { en: 'Insurer not told · {hours}', hi: 'बीमा कंपनी को नहीं बताया · {hours}' },  // NEW (draft)
+    peIncClaimSent: { en: 'Claim sent {date}', hi: 'क्लेम भेजा {date}' },  // NEW (draft)
+    peIncClaimTold: { en: 'Insurer told {date}', hi: 'बीमा कंपनी को बताया {date}' },  // NEW (draft)
     peIncScratch: { en: 'Scratch', hi: '' },
     peIncDent: { en: 'Dent', hi: '' },
     peIncHarsh: { en: 'Harsh braking', hi: '' },
@@ -1579,15 +1597,47 @@
           var r = mine[i];
           var kind = (INCIDENT[r.type] || INCIDENT.other).word;
           var sub = [dateWords(r.at), r.note].filter(Boolean).join(' · ');
+          var cost = r.cost ? esc(f ? f.rupees(Number(r.cost)) : r.cost) : '';
+          /* An Accident's row opens its insurance claim, for a holder of `logIncident` only (insurance-claim-mail-ui.md
+           * 1.4): the claim record is withheld from every other role by the server, and for them the row is today's. */
+          var cl = r.type === 'accident' ? claimRow(m, r) : null;
+          if (cl) {
+            body += '<button type="button" class="v2row" data-act="peIncClaim" data-incident="' + esc(r.id) + '">'
+              + '<span class="lead">' + draw('warn', MARK) + '</span>'
+              + '<div class="txt"><div class="t">' + esc(say(kind)) + '</div>'
+              + '<div class="sub">' + esc(sub ? sub + ' · ' + cl.words : cl.words) + '</div></div>'
+              + '<div class="act">' + cl.badge + (cost ? ' ' + cost : '') + '</div></button>';
+            continue;
+          }
           body += '<div class="v2row"><span class="lead">' + draw('warn', MARK) + '</span>'
             + '<div class="txt"><div class="t">' + esc(say(kind)) + '</div>'
             + '<div class="sub">' + esc(sub) + '</div></div>'
-            + '<div class="act">' + (r.cost ? esc(f ? f.rupees(Number(r.cost)) : r.cost) : '') + '</div></div>';
+            + '<div class="act">' + cost + '</div></div>';
         }
       }
     }
     if (can(m, 'logIncident')) body += btn('peIncLog', say('peIncLog'), 'pe-wide', { person: d.id });
     return card(say('peIncidents'), body);
+  }
+
+  /* The claim's state on an Accident's row (insurance-claim-mail-ui.md 1.4), from the one rule in v2/ui/claims.js:
+   * not told with the hours left or late, sent, or told another way. null when the row stays a plain row. */
+  function claimRow(m, r) {
+    var C = root.Claim;
+    if (!C || typeof C.rowState !== 'function' || !can(m, 'logIncident')) return null;
+    var cl = byId(list(m, 'claims'), C.claimIdOf(r.id));
+    var garage = null, meta = list(m, 'meta'), i;
+    for (i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === 'garage') garage = meta[i];
+    var st = C.rowState(r, cl, garage, list(m, 'buses'), Date.now());
+    if (st.state === 'sent') {
+      return { words: say('peIncClaimSent', { date: dateWords(st.at) }), badge: badge('ok', 'ok', say('pcStateSent')) };
+    }
+    if (st.state === 'told') {
+      return { words: say('peIncClaimTold', { date: dateWords(st.at) }), badge: badge('ok', 'ok', say('pcStateToldShort')) };
+    }
+    var hw = C.hoursWords(st.h);
+    var late = !!(st.h && st.h.late);
+    return { words: say('peIncClaimLeft', { hours: hw }), badge: badge(late ? 'bad' : 'warn', late ? 'alert' : 'clock', hw) };
   }
 
   /* THEIR REVIEWS (round 6b, item 4): the reviews the server traced to this person in the last 90 days, newest
@@ -2141,8 +2191,10 @@
    * cost that cannot be measured from node. The crew score already says it was
    * built from three parts of four when a part is missing, which is the honest
    * state and not a blank. */
+  /* insurance-claim-mail: `claims` and `meta` too, for an Accident's row (its claim's state and the insurer's hours).
+   * `claims` reaches only the owner and a supervisor; for every other login the store is empty on the device. */
   var STORES = ['users', 'buses', 'drivers', 'attendance', 'incidents',
-                'coachai', 'crewnotes', 'dutylog'];
+                'coachai', 'crewnotes', 'dutylog', 'claims', 'meta'];
 
   /* The read, and the only place this screen asks IndexedDB for anything. From
    * `mount()` and nowhere else; the `.then` is what puts the rows on screen
@@ -2174,10 +2226,27 @@
     redraw();
   }
 
+  /* THE CLAIM FROM A ROUTE (insurance-claim-mail-ui.md 2, "Opened from"): Attention routes here with
+   * `params: { id: <driver>, claim: <incident> }`, and People opens the person's page and then the sheet -- once per
+   * arrival, not on every redraw (Shell.mount calls mount() again on each). A login without `logIncident` never gets it:
+   * the param is ignored. With the person's record not on this device, the sheet opens over the list. */
+  var claimShown = null;
+  function claimFromRoute() {
+    var p = paramsNow();
+    var want = p && p.claim ? String(p.claim) : null;
+    if (!want) { claimShown = null; return; }
+    if (want === claimShown) return;
+    claimShown = want;
+    var C = root.Claim;
+    if (!C || typeof C.open !== 'function' || !can(model(), 'logIncident')) return;
+    root.setTimeout(function () { C.open(want); }, 0);
+  }
+
   function mount() {
     // The read is the first statement, above the listener guard. `duty.js`'s
     // mount says why the position and not the guard is the point.
     load();
+    claimFromRoute();
     var d = doc();
     if (!d || typeof d.addEventListener !== 'function') return false;
     if (bound) return true;
@@ -2210,6 +2279,7 @@
       d.removeEventListener('change', onField);
     }
     bound = false;
+    claimShown = null;               // the next arrival with a claim in its params opens it again
     shownFull = null;                // another screen masks a number shown whole again (round 6 returned, point 2)
     return true;
   }
@@ -2271,7 +2341,10 @@
     var t = ev && ev.target;
     if (!t || typeof t.closest !== 'function') return;
     if (t.closest('.pe-find')) { filterRows(t); return; }
+    // The incident sheet's damage photos (insurance-claim-mail-ui.md 1.1 part 5), apart from a document's capture.
+    if (t.type === 'file' && t.getAttribute && t.getAttribute('name') === 'peIncPhoto') { incPhotoTaken(t); return; }
     if (t.type === 'file') { takePhoto(t); return; }
+    if (ev.type === 'change' && t.id === 'pe-inc-kind') { incKindChanged(); return; }
     // Round 9, item 3: a `change` on the kind select (not a search box), so the press that made it is done.
     if (ev.type === 'change' && t.id === 'pe-doc-kind') { repaintDocFields(); return; }
   }
@@ -2477,20 +2550,106 @@
 
   /* ---------- an incident ------------------------------------------------ */
 
+  /* insurance-claim-mail-ui.md section 1: the sheet takes the bus (his seat's, or one picked: "Not this bus") and up to
+   * six photos, through the photo queue, never kept inline only. After an Accident it offers the claim in place. */
+  var INC_PHOTOS = 6;
+  var INC_BUS_PICK = 'pe-inc-bus';
+  var incPhotos = [];               // the open incident sheet's photos, held until Save
+
+  function incBusPicker(m) {
+    var P = root.Picker;
+    if (!P || typeof P.html !== 'function') return '';
+    var buses = live(list(m, 'buses'));
+    if (typeof P.source === 'function') {
+      P.source(INC_BUS_PICK, function () {
+        return buses.map(function (b) { return { id: b.id, label: String(b.regNo || b.id) }; });
+      });
+    }
+    // Opens with nothing chosen (the picker's rule 1): a pre-chosen bus is how a claim goes out for the wrong vehicle.
+    return P.html({ name: INC_BUS_PICK, label: say('peIncFindBus') });
+  }
+
+  // The bus line: his seat's bus with "Not this bus", or, with no seat, the picker at once.
+  function incBusHtml(m, d) {
+    var seat = seatOf(m, d);
+    var reg = seat && seat.busId ? regOf(m, seat.busId) : '';
+    var body = (seat && seat.busId && reg)
+      ? '<p class="pe-claim-fact">' + esc(say('peIncBusSeat', { reg: reg })) + '</p>'
+        + btn('peIncBusOther', say('peIncBusOther'), 'btn-quiet')
+      : '<p class="pe-hint">' + esc(say('peIncNoSeat')) + '</p>' + incBusPicker(m);
+    return '<div class="v2form" data-pe-incbus data-bus="' + esc(seat && seat.busId && reg ? seat.busId : '') + '">'
+      + '<span class="num-l">' + esc(say('peIncBus')) + '</span>' + body + '</div>';
+  }
+
+  function incPhotosHtml(accident) {
+    var tiles = incPhotos.map(function (p) { return { url: p, pending: true }; });
+    var grid = typeof root.photoGrid === 'function'
+      ? root.photoGrid(tiles, { capture: true, max: INC_PHOTOS, label: say('phAdd'), name: 'peIncPhoto' }) : '';
+    return grid + '<p class="photos-hint" data-pe-inchint' + (accident ? '' : ' hidden') + '>' + esc(say('peIncPhotosHint')) + '</p>';
+  }
+
   function incidentSheet(el) {
     var m = model();
     var d = personOf(el);
     if (!d || !can(m, 'logIncident')) return;
     var kinds = [], k;
     for (k in INCIDENT) if (has(INCIDENT, k)) kinds.push({ key: k, word: INCIDENT[k].word });
+    incPhotos = [];
     sheet(say('peIncLog'),
-      labelled('peIncKind', selectOf('pe-inc-kind', kinds, 'scratch'))
+      '<div class="v2form" data-sheet="incident">'
+      + labelled('peIncKind', selectOf('pe-inc-kind', kinds, 'scratch'))
+      + incBusHtml(m, d)
       + '<label class="num"><span class="num-l">' + esc(say('peIncCostField')) + '</span>'
       + '<input class="field num-in" id="pe-inc-cost" type="text" inputmode="numeric" pattern="[0-9]*"'
       + ' autocomplete="off" enterkeyhint="done" data-kind="whole"></label>'
       + '<label class="field"><span class="num-l">' + esc(say('peIncNote')) + '</span>'
       + '<textarea class="field" id="pe-inc-note" rows="3"></textarea></label>'
-      + btn('peIncSave', say('peLogSave'), 'btn-primary pe-wide', { person: d.id }));
+      + '<div class="v2form"><span class="num-l">' + esc(say('peIncPhotos')) + '</span><div data-pe-incphotos>' + incPhotosHtml(false) + '</div></div>'
+      + btn('peIncSave', say('peLogSave'), 'btn-primary pe-wide', { person: d.id })
+      + '</div>');
+  }
+
+  function incSheetEl(sel) {
+    var dd = doc();
+    return dd && dd.querySelector ? dd.querySelector('[data-sheet="incident"] ' + sel) : null;
+  }
+
+  // "Not this bus": the line, not the sheet, gives way to the picker, its cursor in the box.
+  function incBusOther() {
+    var host = incSheetEl('[data-pe-incbus]');
+    if (!host) return;
+    host.setAttribute('data-bus', '');
+    host.innerHTML = '<span class="num-l">' + esc(say('peIncBus')) + '</span>' + incBusPicker(model());
+    var q = host.querySelector ? host.querySelector('[data-pk-q]') : null;
+    if (q && typeof q.focus === 'function') q.focus();
+  }
+
+  // The bus the incident is written with: the picked one, else his seat's, else none (v1 writes null too).
+  function incBusChosen() {
+    var host = incSheetEl('[data-pe-incbus]');
+    if (!host) return null;
+    var pk = host.querySelector ? host.querySelector('[data-picker]') : null;
+    var picked = pk && root.Picker && typeof root.Picker.value === 'function' ? root.Picker.value(pk) : '';
+    return picked || host.getAttribute('data-bus') || null;
+  }
+
+  function incPhotoTaken(t) {
+    var file = t.files && t.files[0];
+    var V2 = root.V2;
+    if (!file || !V2 || typeof V2.shrinkPhoto !== 'function') return;
+    V2.shrinkPhoto(file, 900).then(function (data) {
+      try { t.value = ''; } catch (e) { /* the next choice still fires */ }
+      if (!data || incPhotos.length >= INC_PHOTOS) return;
+      incPhotos.push(data);
+      var box = incSheetEl('[data-pe-incphotos]');
+      if (box) box.innerHTML = incPhotosHtml(field('pe-inc-kind') === 'accident');
+    });
+  }
+
+  // The hint under the photos is drawn only for an Accident; nothing else on the sheet moves.
+  function incKindChanged() {
+    var hint = incSheetEl('[data-pe-inchint]');
+    if (hint) hint.hidden = field('pe-inc-kind') !== 'accident';
   }
 
   function saveIncident(el) {
@@ -2502,17 +2661,51 @@
     working(el, say('peSaving'));
     writing = true;
     var cost = Number(String(field('pe-inc-cost')).replace(/[^0-9]/g, ''));
+    var photos = incPhotos.slice(0, INC_PHOTOS);
     var rec = { id: uid('inc-'), driverId: d.id, type: field('pe-inc-kind') || 'other',
                 at: stamp(), cost: isFinite(cost) ? cost : 0,
-                note: field('pe-inc-note').replace(/^\s+|\s+$/g, ''), by: u.id || null };
+                note: field('pe-inc-note').replace(/^\s+|\s+$/g, ''), by: u.id || null,
+                busId: incBusChosen() };
+    var S = sync();
+    if (photos.length) {
+      rec.photos = photos;
+      // Marked as this phone's in the very write that puts the bytes on the record (v2/sync.js markTaken).
+      if (S && typeof S.markTaken === 'function') photos.forEach(function (p) { try { S.markTaken(rec, 'photos', p); } catch (e) { /* still on the record */ } });
+    }
     Promise.resolve(D.put('incidents', rec)).then(function () {
       writing = false;
+      incPhotos = [];
+      if (S && typeof S.queuePhoto === 'function') {
+        photos.forEach(function (p) { try { S.queuePhoto('incidents', rec.id, 'photos', p); } catch (e) { /* still on the record */ } });
+      }
+      if (rec.type === 'accident' && root.Claim && typeof root.Claim.open === 'function') { accidentSaved(rec); redraw(); return; }
       closeSheet();
       redraw();
     }, function () {
       writing = false;
+      el.removeAttribute && el.removeAttribute('aria-disabled');
+      if (typeof el.textContent === 'string') el.textContent = say('peLogSave');
       toast(say('peSaveFailed'), 'bad');
     });
+  }
+
+  /* After an Accident the sheet is NOT closed: its body is replaced in place (the sheet does not open again, so it
+   * does not play its entry again), offering the claim (insurance-claim-mail-ui.md 1.3). */
+  function accidentSaved(rec) {
+    var dd = doc();
+    var host = dd && dd.querySelector ? dd.querySelector('[data-sheet="incident"]') : null;
+    if (!host) { closeSheet(); return; }
+    host.innerHTML = '<p class="pe-claim-state" data-mounted>' + '<span class="pe-claim-ok">' + draw('ok', DMARK) + '</span> '
+      + esc(say('pcAccidentSaved')) + '</p>'
+      + '<button type="button" class="btn btn-primary pe-wide" data-act="pcPrepare" data-incident="' + esc(rec.id) + '">'
+      + draw('doc', DMARK) + ' ' + esc(say('pcPrepare')) + '</button>'
+      + btn('pcNotNow', say('pcNotNow'), 'btn-quiet pe-wide');
+  }
+
+  function openClaim(el) {
+    var id = el && el.getAttribute ? el.getAttribute('data-incident') : null;
+    var C = root.Claim;
+    if (id && C && typeof C.open === 'function' && can(model(), 'logIncident')) C.open(id);
   }
 
   /* ---------- the coaching decision -------------------------------------- */
@@ -3423,6 +3616,10 @@
     peDocNumChange: docNumChange,
     peIncLog: incidentSheet,
     peIncSave: saveIncident,
+    peIncBusOther: incBusOther,
+    pcPrepare: openClaim,
+    pcNotNow: function () { closeSheet(); },
+    peIncClaim: openClaim,
     peLogNew: noteSheet,
     peLogSave: saveNote,
     peCoachOk: function (el) { decide(el, 'approve'); },

@@ -1242,6 +1242,9 @@
     // `start()` stays self-guarded; neither of these touches that guard.
     enter: enter,
     signOut: signOut,
+    /* A request of the person's own was refused for its session (the insurance claim's Send, v2/ui/claims.js): the PIN
+     * pad for them, as for a poll refused -- once no sheet is open and nobody is typing (expireWhenFree). */
+    signInAgain: function () { expireWhenFree(); },
     /* A BACKGROUND redraw, for a part of the page that holds data of its own and is told when it changed: the server's
      * trace of every review (v2/crewrv.js, round 6b returned). The frame's own redraw, never a route change: coalesced,
      * and never under a field that has the cursor (audit A4). It takes nothing, so nobody can ask it for a move. */

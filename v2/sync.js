@@ -62,6 +62,10 @@ const Sync = (function () {
                   // markDirty() returns early for it exactly as it does for
                   // meta.seeded, and it can never leave the device.
                   'nightlist',
+                  // Insurance claims, one per accident (insurance-claim-mail-contract.md §4.1). The draft,
+                  // "told another way" and the claim number are ordinary writes; the sent record is the
+                  // server's alone and arrives here through the pull.
+                  'claims',
                   // redPro data, written only by the server from the office collector.
                   // Pulled, never pushed (the server refuses any client write).
                   'rbservices', 'rbreviews', 'rbcomplaints', 'rbassign',
@@ -1444,6 +1448,36 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       return res.ok ? j : { error: j.error || ('failed (' + res.status + ')') };
     } catch (e) { return { error: 'No connection to the server' }; }
   }
+  /* The insurance claim (insurance-claim-mail-contract.md §2, §8). Two calls, never queued and never retried
+   * on their own: a mail that leaves when the phone finds signal three hours later, unseen, is the
+   * fire-and-forget the UX doc refused (§6). The answer is the server's body with its HTTP status beside it;
+   * a request that throws or outlives its time is `no_answer`, which the sheet draws as "it may still have
+   * gone" (UI 2.5) -- never as "not sent". */
+  async function claimCall(path, body, ms) {
+    const c = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const timer = c ? setTimeout(() => c.abort(), ms) : null;
+    try {
+      const res = await fetch(baseUrl() + path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+                                                  body: JSON.stringify(body), signal: c ? c.signal : undefined });
+      let j = {};
+      try { j = await res.json(); } catch (e) { /* not JSON */ }
+      if (!j || typeof j !== 'object') j = {};
+      /* A refusal the claim routes did not word themselves -- the session check, the rate limit, the router's own
+       * body-size refusal, a crash -- still gets a code, so the sheet never has to read prose. */
+      if (!res.ok && !j.code) {
+        j = { ok: false, code: res.status === 401 ? 'unauthorized' : res.status === 429 ? 'rate_limited' : 'server_error',
+              error: j.error || ('failed (' + res.status + ')'), retryAfterSec: j.retryAfterSec };
+      }
+      j.status = res.status;
+      return j;
+    } catch (e) {
+      return { ok: false, code: 'no_answer', status: 0 };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  const claimPreview = (incidentId, draft) => claimCall('/claim/preview', { incidentId, draft: draft || {} }, 20000);
+  const claimSend = (incidentId, draft, digest) => claimCall('/claim/send', { incidentId, draft: draft || {}, digest: digest || '' }, 60000);
   const aiCoaching = () => _post('/ai/coaching');
   const aiDigest = (now) => _post('/ai/digest', now ? { now: true } : {});
   const coachDecide = (id, decision, hi) => _post('/ai/coaching/decide', { id, decision, hi });
@@ -2171,8 +2205,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * not on the list: after a reload it was never sent, and the card's close was refused for want of it. At start, and
    * when another person's copy opens, every photo marked as this phone's (`_unsent`) and still on its record as bytes
    * is put back on the list. The first tick waits for this (unsentReady). Every store a photo is queued for: the job
-   * card's and the bus's lists, and a purchase's bill photo (one picture, not a list). */
-  const PHOTO_STORES = ['jobcards', 'buses', 'purchases'];
+   * card's and the bus's lists, and a purchase's bill photo (one picture, not a list). insurance-claim-mail: an
+   * incident's photo list and a claim's added damage photos, queued the same way; left off, a reload would leave the
+   * claim sheet saying "photos still uploading" for ever. */
+  const PHOTO_STORES = ['jobcards', 'buses', 'purchases', 'incidents', 'claims'];
   let unsentReady = Promise.resolve();
   async function requeueUnsent() {
     const gen = copyGen;
@@ -2929,7 +2965,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { return null; }
   }
 
-  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.

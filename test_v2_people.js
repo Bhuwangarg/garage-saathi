@@ -306,7 +306,9 @@ function load(o) {
    * (it is what opens a tile), so counting every listener on the document would
    * assert about that file rather than about this one. */
   let base = 0;
-  for (const f of SRC) {
+  // `o.claims` loads v2/ui/claims.js before the screen, as index.html does (insurance-claim-mail).
+  const list = o.claims ? SRC.slice(0, -1).concat(['ui/claims.js', 'screens/people.js']) : SRC;
+  for (const f of list) {
     if (f === 'screens/people.js') base = clicks.length;
     const src = (o.src && f === 'screens/people.js') ? o.src : read(V2(f));
     vm.runInContext(src, ctx, { filename: V2(f) });
@@ -2573,6 +2575,91 @@ test('R9.5p past 200 people, "Show 200 more", then "Show 50 more", then none', (
     try { r9Crew(PE_JS.replace(from, to)); } catch (e) { red = true; }
     assert(red, 'the check stayed green with ' + what);
   });
+});
+
+/* ===================================================================================================
+ * INSURANCE CLAIM MAIL (insurance-claim-mail-ui.md section 1, 13): the incident sheet's bus and photos, the claim
+ * offered after an Accident, and an Accident's row carrying the claim's state. Loaded with v2/ui/claims.js
+ * (`claims: true`), as index.html loads it; each check has a mutant beside it.
+ * =================================================================================================== */
+
+function claimPeopleCache() {
+  const c = fullCache();
+  c.incidents = c.incidents.concat([{ id: 'i-acc', driverId: 'd-ravi', type: 'accident', busId: 'b1', at: Date.now() - 10 * 3600000, cost: 0, note: '' }]);
+  c.claims = [];
+  c.meta = [{ key: 'garage', insurers: [] }];
+  return c;
+}
+const peClaimRow = (src) => {
+  const l = load({ role: 'owner', cache: claimPeopleCache(), claims: true, src: src });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+  assert(/data-act="peIncClaim" data-incident="i-acc"/.test(html), 'an Accident\'s row opens its claim');
+  assert(/Insurer not told · 3[78] hours left/.test(html), 'the row says the insurer is not told, with the hours left');
+  assert(!/data-incident="i1"/.test(html), 'a dent is a plain row');
+  const plain = load({ role: 'owner', cache: claimPeopleCache(), src: src });
+  assert(!/peIncClaim/.test(plain.People.render(mdl(plain, { params: { id: 'd-ravi' } }))), 'without the claim module, no claim row');
+};
+test('CLAIM 1 an Accident\'s row carries the claim\'s state and opens the claim sheet', () => peClaimRow());
+test('CLAIM 1 MUTANT must fail: the row never carries the claim', () => {
+  const from = "if (!C || typeof C.rowState !== 'function' || !can(m, 'logIncident')) return null;";
+  assert.strictEqual(PE_JS.split(from).length, 2, 'the mutation target moved');
+  let red = false;
+  try { peClaimRow(PE_JS.replace(from, 'return null;')); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the claim row gone');
+});
+
+const peIncSheet = (src) => {
+  const l = load({ role: 'owner', cache: claimPeopleCache(), claims: true, src: src });
+  l.People.mount();
+  clickAct(l, 'peIncLog', { 'data-person': 'd-ravi' });
+  const s = l.sheets.filter((x) => x.body)[0];
+  assert(s, 'the incident sheet opened');
+  assert(/data-pe-incbus data-bus="b1"/.test(s.body), 'the bus line holds his seat\'s bus');
+  assert(/RJ09PA6126/.test(s.body), 'and names it');
+  assert(/data-act="peIncBusOther"/.test(s.body), 'with "Not this bus"');
+  assert(/name="peIncPhoto"/.test(s.body), 'the sheet takes photos');
+};
+test('CLAIM 2 the incident sheet names his bus, offers "Not this bus", and takes photos', () => peIncSheet());
+test('CLAIM 2 MUTANT must fail: the sheet has no bus line', () => {
+  const from = "      + incBusHtml(m, d)\n";
+  assert.strictEqual(PE_JS.split(from).length, 2, 'the mutation target moved');
+  let red = false;
+  try { peIncSheet(PE_JS.replace(from, '')); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the bus line gone');
+});
+
+const peAccSaved = (src) => {
+  const l = load({ role: 'owner', cache: claimPeopleCache(), claims: true, src: src,
+                   fields: { 'pe-inc-kind': 'accident', 'pe-inc-cost': '', 'pe-inc-note': 'hit a pole' } });
+  const host = el('div'), bus = el('div');
+  bus.setAttribute('data-bus', 'b1');
+  l.win.document.querySelector = function (sel) {
+    if (sel === '[data-sheet="incident"] [data-pe-incbus]') return bus;
+    if (sel === '[data-sheet="incident"]') return host;
+    return null;
+  };
+  l.People.mount();
+  clickAct(l, 'peIncSave', { 'data-person': 'd-ravi' });
+  return new Promise((r) => setTimeout(r, 20)).then(() => {
+    const w = l.written.filter((x) => x.store === 'incidents')[0];
+    assert(w, 'the incident was written');
+    assert.strictEqual(w.rec.type, 'accident');
+    assert.strictEqual(w.rec.busId, 'b1', 'the incident is written with its bus');
+    assert(new RegExp('data-act="pcPrepare" data-incident="' + w.rec.id + '"').test(String(host.innerHTML || '')),
+           'after an Accident the sheet offers "Prepare the insurance claim" in place');
+    assert(/data-act="pcNotNow"/.test(String(host.innerHTML || '')), 'and "Not now"');
+  });
+};
+test('CLAIM 3 a saved Accident carries its bus and offers the claim in the same sheet', () => peAccSaved());
+test('CLAIM 3 MUTANT must fail: the bus is not written', () => {
+  const from = "                busId: incBusChosen() };";
+  assert.strictEqual(PE_JS.split(from).length, 2, 'the mutation target moved');
+  return peAccSaved(PE_JS.replace(from, '                busId: null };')).then(() => { throw new Error('the check stayed green'); }, () => {});
+});
+test('CLAIM 3 MUTANT must fail: the claim is not offered', () => {
+  const from = "if (rec.type === 'accident' && root.Claim && typeof root.Claim.open === 'function') { accidentSaved(rec); redraw(); return; }";
+  assert.strictEqual(PE_JS.split(from).length, 2, 'the mutation target moved');
+  return peAccSaved(PE_JS.replace(from, '')).then(() => { throw new Error('the check stayed green'); }, () => {});
 });
 
 Promise.all(later.map((t) => t.p.then(function () { note(t.name, null); },

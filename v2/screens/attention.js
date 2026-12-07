@@ -249,6 +249,14 @@
      * the translator's order to change, and the 14 in the reason is the limit stating itself. */
     attOutsideUnit: { en: '{unit} {serial} · {vendor}', hi: '' },
     attOutsideWhy: { en: 'Out {n} days. 14 days is the limit.', hi: '' },
+    /* insurance-claim-mail-ui.md section 4: an accident nobody has told the insurer about. Hindi drafts for the owner
+     * ([HI DRAFT] in the spec). The hours are the claim's own words (v2/ui/claims.js hoursWords), filled into {0}. */
+    attClaimT: { en: 'Accident, {0}, {1}: insurer not told', hi: 'दुर्घटना, {0}, {1}: बीमा कंपनी को नहीं बताया' },  // NEW (draft)
+    attClaimTNoBus: { en: 'Accident, {0}: insurer not told', hi: 'दुर्घटना, {0}: बीमा कंपनी को नहीं बताया' },  // NEW (draft)
+    attClaimLeft: { en: '{0} to tell {1}. Accident {2}, {3}.', hi: '{1} को बताने के लिए {0}। दुर्घटना {2}, {3}।' },  // NEW (draft)
+    attClaimLate: { en: '{0}. {1} gives {2} hours.', hi: '{0}। {1} {2} घंटे देती है।' },  // NEW (draft)
+    attClaimTheInsurer: { en: 'the insurer', hi: 'बीमा कंपनी' },  // NEW (draft)
+    attClaimNoIns: { en: 'No insurer chosen yet: 48 hours assumed.', hi: 'अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए।' },  // NEW (draft)
     /* The Saathi design (Inbox artboard): one line under the title, and the rule the footer states. */
     attLede: { en: 'Only what needs your decision, worst first.', hi: 'सिर्फ़ वही जो आपके फ़ैसले का इंतज़ार कर रहा है, सबसे ज़रूरी पहले।' },
     attOwnNote: { en: 'A card you closed yourself never appears here. Someone else always signs it off.',
@@ -359,6 +367,12 @@
      * KINDS[n] indexes hold. */
     { key: 'oldBill', cap: 'money', band: 2, mark: 'doc', tone: 'warn',
       stores: ['purchases'], build: oldBillRows },
+    /* insurance-claim-mail-ui.md section 4: an accident whose insurer has not been told. Its band is set PER ROW (the
+     * one kind that does): inside the insurer's window it is today's work, band 3 "Waiting"; past it, band 1 "Safety"
+     * (UI 13.3). `band` here is the in-window one. On `sendClaim`, the Send's own capability. Last, so the builders'
+     * KINDS[n] indexes hold. */
+    { key: 'claim', cap: 'sendClaim', band: 3, mark: 'doc', tone: 'warn',
+      stores: ['incidents', 'claims', 'buses', 'drivers', 'meta'], build: claimRows },
   ];
 
   // The four bands, in the bands' own order, with the tab that selects each. Round 8: work waiting on a person (3)
@@ -458,10 +472,12 @@
    * field. */
   function row(kind, o) {
     const basis = num(o.basis);
+    // A row may name its own band (the claim kind's late rows go to band 1); every other kind takes the kind's.
+    const band = o.band || kind.band;
     return {
       id: kind.key + ':' + o.id,
       kind: kind.key,
-      band: kind.band,
+      band: band,
       mark: kind.mark,
       tone: o.tone || kind.tone,
       t: o.t,
@@ -475,7 +491,7 @@
       // date that matters, negative once it has passed, so a paper that ran out yesterday and one that runs out
       // tomorrow come before one that ran out a year ago. It was "most overdue first" (basis), which put a hundred
       // papers long run out above every sign-off.
-      rank: basis === null ? null : (kind.band === 4 ? Math.abs(basis) : -basis),
+      rank: basis === null ? null : (band === 4 ? Math.abs(basis) : -basis),
     };
   }
 
@@ -923,6 +939,44 @@
         act: countFigure(e.n),
         to: 'buses',
         params: { busId: k, tab: 'history' },
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* ---------- the claim kind: an accident the insurer has not been told of -- *
+   * One row per live Accident incident with no claim sent or told (insurance-claim-mail-ui.md section 4). The rule --
+   * which accidents, from when, the insurer's window and the hours -- is v2/ui/claims.js's, the one the claim sheet and
+   * a person's Incidents card use, so the three can never disagree about "31 hours left". In the window: band 3, tone
+   * warn, basis the hours since the accident (longest standing first). Late: band 1, tone crit, basis the hours late.
+   * No time to read is "Could not be ranked", as every kind. */
+  function claimRows(read, me, now) {
+    const C = root.Claim;
+    if (!C || typeof C.attentionItems !== 'function') return { rows: [], unranked: [] };
+    const items = C.attentionItems(read, now);
+    const out = [], bad = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const who = it.driver || '';
+      const t = it.reg ? fill('attClaimT', [it.reg, who]) : fill('attClaimTNoBus', [who]);
+      const ins = it.insurer || say('attClaimTheInsurer');
+      const h = it.h;
+      let sub = '';
+      if (h && h.late) sub = fill('attClaimLate', [C.hoursWords(h), ins, String(it.window)]);
+      else if (h) sub = fill('attClaimLeft', [C.hoursWords(h), ins, dateName(it.from), clockTime(it.from)]);
+      if (!it.insurer) sub = (sub ? sub + ' ' : '') + say('attClaimNoIns');
+      const late = !!(h && h.late);
+      const made = row(KINDS[12], {
+        id: it.incidentId,
+        band: late ? 1 : 3,
+        tone: late ? 'crit' : 'warn',
+        basis: h ? (late ? h.n : (now - it.from) / HOUR) : null,
+        t: t,
+        sub: sub,
+        act: figureOf(h ? h.n : null, 'attUnitH'),
+        to: 'people',
+        params: { id: it.driverId, claim: it.incidentId },
       });
       (made.rank === null ? bad : out).push(made);
     }

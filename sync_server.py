@@ -41,6 +41,7 @@ import review_ai
 import v2_perms
 import v2_outside
 import wa_client
+import claim_mail
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -1340,6 +1341,7 @@ def set_pin(user_id, pin):
 # cannot drift; v2_perms.assert_write_roles_follow checks it again at import, and
 # /health reports it (permsOk) for anyone who cannot read a traceback.
 _PIECE_WRITERS = {"owner", "supervisor", "store", "crewmanager"}
+_INCIDENT_WRITERS = {"owner", "supervisor"}
 WRITE_ROLES = {
     "ledger":        {"owner", "supervisor", "store"},
     "purchases":     {"owner", "supervisor", "store"},
@@ -1363,7 +1365,12 @@ WRITE_ROLES = {
     # crewmanager is a single-job login: the duty board and the crew bank. It
     # writes `drivers` (bus assignment, details, documents) and nothing else.
     "drivers":       {"owner", "supervisor", "crewmanager"},
-    "incidents":     {"owner", "supervisor"},
+    "incidents":     _INCIDENT_WRITERS,
+    # An insurance claim is prepared by whoever may log the accident -- the same
+    # set object, so the two cannot drift -- and v2_perms.assert_claim_roles checks
+    # it again at import. Its `sent*` fields are the server's alone (claimSend);
+    # see _guard_claim (insurance-claim-mail-contract.md §6.2).
+    "claims":        _INCIDENT_WRITERS,
     # A breakdown is written at the roadside by whoever is dealing with it, which
     # in practice is the supervisor or the owner. The driver reports the symptom
     # through driverreports; this is the record of the failure itself.
@@ -1416,6 +1423,7 @@ WRITE_ROLES = {
 
 # Loud at import, in CI and in a test. /health re-asks it per request (perms_ok).
 v2_perms.assert_write_roles_follow(WRITE_ROLES)
+v2_perms.assert_claim_roles(WRITE_ROLES)
 
 
 def perms_ok():
@@ -1423,6 +1431,7 @@ def perms_ok():
     write roles of the slip and the piece agree, and so do their read roles."""
     try:
         v2_perms.assert_write_roles_follow(WRITE_ROLES)
+        v2_perms.assert_claim_roles(WRITE_ROLES)
     except Exception:
         return False
     # The TABLE, not read_roles(): `components` also carries the mechanic's v1
@@ -1569,6 +1578,10 @@ _REPLAY_STAMPED = {
     "dutylog":    ("by",),
     "crewnotes":  ("by",),
     "attendance": ("userId", "receivedAt", "atUnverified"),
+    # The claim's server stamps and the whole sent record: a device pushing back a
+    # claim it pulled, with any of these missing or different, changed nothing a
+    # person typed -- and the sent record is never the device's to change anyway.
+    "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS,
 }
 
 
@@ -2037,6 +2050,36 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         # between phones.
         if rid != "garage":
             return "only the garage settings are shared"
+        # The insurer list and the policy links (insurance-claim-mail-contract.md
+        # §6.4), judged only when they CHANGE: v1 carries both through its own
+        # saves untouched, and a v1 save must never be refused for a field it does
+        # not know it is sending.
+        if "insurers" in data and data["insurers"] != old.get("insurers"):
+            why = claim_mail.insurers_problem(data["insurers"])
+            if why:
+                return why
+        if "policyInsurer" in data and data["policyInsurer"] != old.get("policyInsurer"):
+            why = claim_mail.policy_links_problem(data["policyInsurer"])
+            if why:
+                return why
+        return None
+
+    if store == "claims":
+        return _guard_claim(rid, data, actor, old)
+
+    if store == "incidents":
+        # v2 adds damage photos and writes the bus (contract §6.3). Only what v2
+        # adds is judged, and `busId` only when it changes, so a v1 save of an old
+        # record is never refused for a shape it was already stored with.
+        photos = data.get("photos")
+        if photos is not None:
+            if not isinstance(photos, list) or not all(isinstance(p, str) for p in photos):
+                return "an incident's photos must be a list of photos"
+            if len(photos) > claim_mail.MAX_INCIDENT_PHOTOS:
+                return "an incident holds at most %d photos" % claim_mail.MAX_INCIDENT_PHOTOS
+        bus = data.get("busId")
+        if bus is not None and bus != old.get("busId") and not isinstance(bus, str):
+            return "an incident's bus must be a bus id"
         return None
 
     if store == "crewnotes":
@@ -2262,6 +2305,486 @@ GATE_ITEMS = [("ac", True), ("blankets", True), ("cabin", True), ("charging", Fa
 # Who the check is about, and what the driver proved at the start. Fixed once written.
 GATE_FIXED = ("busId", "regNo", "driverId", "driverName", "userId", "startedAt", "date",
               "selfie", "faceVerified", "lat", "lng", "onDutyBoard")
+
+
+def _guard_claim(rid, data, actor, old):
+    """The insurance claim's write rules (insurance-claim-mail-contract.md §6.2).
+
+    "Sent" is the server's word: claimSend writes the sent record after the mail
+    server accepts, and nothing a device pushes can write, change or remove it.
+    That is done by CORRECTING rather than refusing -- each server-only field is
+    put back to the stored value -- because the device that most often pushes a
+    claim after it was sent is the one whose draft was still in its outbox when
+    the mail went, and a refusal there would quarantine a draft that no longer
+    matters and tell somebody something had failed. The corrected payload is
+    re-stamped by push(), so that device pulls the sent claim back."""
+    inc = data.get("incidentId")
+    if not isinstance(inc, str) or not inc.strip() or rid != "cl-" + inc:
+        return "a claim must name its incident, as cl-<incident id>"
+    sent, told = bool(old.get("sentAt")), bool(old.get("toldOtherWayAt"))
+    if data.get("_deleted"):
+        if (sent or told) and not old.get("_deleted"):
+            return "a sent or told claim is never deleted"
+        return None
+
+    def keep(fields):
+        for k in fields:
+            if k in old:
+                data[k] = old[k]
+            else:
+                data.pop(k, None)
+
+    keep(claim_mail.SENT_FIELDS)
+    told_now = False
+    if sent:
+        # What went is what went: the draft and "told" are frozen with it.
+        keep(claim_mail.DRAFT_FIELDS + claim_mail.TOLD_FIELDS + ("incidentId", "driverId"))
+    elif told:
+        keep(claim_mail.DRAFT_FIELDS + claim_mail.TOLD_FIELDS)
+    else:
+        why = claim_mail.draft_problem({k: data[k] for k in claim_mail.DRAFT_FIELDS if k in data})
+        if why:
+            return why
+        if data.get("toldOtherWayAt") is not None:
+            if data.get("toldHow") not in claim_mail.TOLD_HOW:
+                return "say how the insurer was told: phone, portal or agent"
+            at = data.get("toldOtherWayAt")
+            if not isinstance(at, (int, float)) or isinstance(at, bool):
+                return "the time the insurer was told must be a number"
+            if at > now_ms() + MAX_FUTURE_SKEW_MS:
+                return "the time the insurer was told is later than now"
+            ref = data.get("toldRef")
+            if ref is not None and (not isinstance(ref, str) or len(ref) > claim_mail.TOLD_REF_MAX):
+                return "the reference is longer than %d characters" % claim_mail.TOLD_REF_MAX
+            data["toldOtherWayBy"] = actor["id"]
+            told_now = True
+        else:
+            keep(claim_mail.TOLD_FIELDS)
+    if "claimNo" in data and data.get("claimNo") != old.get("claimNo"):
+        no = data.get("claimNo")
+        if no is not None and not isinstance(no, str):
+            return "a claim number must be text"
+        if not (sent or told or told_now):
+            return "a claim number is written once the insurer has been told"
+        if no and len(no) > claim_mail.CLAIM_NO_MAX:
+            return "a claim number is at most %d characters" % claim_mail.CLAIM_NO_MAX
+        data["claimNoBy"] = actor["id"]
+        data["claimNoAt"] = now_ms()
+    else:
+        keep(("claimNoBy", "claimNoAt"))
+    return None
+
+
+def _drop_unsent_claim(c, incident_id, rev):
+    """The incident went, so its unsent claim goes with it (UI §13.5). A sent or told
+    claim stays: it is the record of what the company told a third party. Returns rev."""
+    cid = "cl-" + str(incident_id)
+    row = c.execute("SELECT updatedAt,data FROM records WHERE store='claims' AND id=?", (cid,)).fetchone()
+    if row is None:
+        return rev
+    try:
+        old = json.loads(row[1])
+    except Exception:
+        return rev
+    if not isinstance(old, dict) or old.get("_deleted") or old.get("sentAt") or old.get("toldOtherWayAt"):
+        return rev
+    upd = max(now_ms(), (row[0] or 0) + 1)
+    return _upsert_record(c, "claims", cid, {"id": cid, "incidentId": str(incident_id), "_deleted": True,
+                                             "updatedAt": upd}, upd, rev)
+
+
+# ----------------------------- insurance claim mail --------------------------
+# insurance-claim-mail-contract.md §2. The rules live in claim_mail.py; this is
+# the part that needs the database: read the records, hold the send lock, write
+# the claim as sent once the mail server has accepted it.
+#
+# A request that dies between the mail server's accept and the write leaves the
+# lock for this long, so a second press is told "being sent" instead of sending a
+# second mail; after it, a new press is allowed (contract §5 names the residual).
+CLAIM_LOCK_TTL_MS = 10 * 60 * 1000
+# A mail the server accepted is recorded as sent with this many tries, CLAIM_RECORD_WAIT_S apart, before the
+# claim is marked "went, not recorded" (contract §5, §12.4). The test sets the wait to 0.
+CLAIM_RECORD_TRIES = 3
+CLAIM_RECORD_WAIT_S = 0.3
+# Test seams: a stand-in for smtplib and for the photo store's HTTP GET. Never set
+# in production; None means the real thing.
+CLAIM_SMTP = None
+CLAIM_HTTP_GET = None
+
+
+def _claim_refusal(code, status, error, **extra):
+    return status, dict({"ok": False, "code": code, "error": error}, **extra)
+
+
+def _claim_request(body):
+    """(incidentId, draft, problem) from a claimPreview/claimSend body."""
+    body = body if isinstance(body, dict) else {}
+    iid = body.get("incidentId")
+    if not isinstance(iid, str) or not iid.strip() or len(iid) > 200 or _UNSAFE_ID.search(iid):
+        return None, None, "say which accident: incidentId"
+    draft = body.get("draft")
+    why = claim_mail.draft_problem(draft)
+    return iid, (draft or {}), why
+
+
+def _claim_inputs(c, iid, draft):
+    """Every record the claim is built from. No fleet-wide read: one incident, one claim, one bus,
+    one crew record, the settings row (UX §6, "the slowest machine")."""
+    row = c.execute("SELECT data FROM records WHERE store='incidents' AND id=?", (iid,)).fetchone()
+    incident, state = None, "missing"
+    if row is not None:
+        try:
+            incident = json.loads(row[0])
+        except Exception:
+            incident = None
+        state = "deleted" if (not isinstance(incident, dict) or incident.get("_deleted")) else "live"
+    claim = _store_row(c, "claims", "cl-" + iid) or {}
+    fields = claim_mail.resolve(incident or {}, claim, draft)
+    bus = _store_row(c, "buses", fields["busId"]) if fields["busId"] else None
+    driver = _store_row(c, "drivers", (incident or {}).get("driverId")) if (incident or {}).get("driverId") else None
+    garage = _store_row(c, "meta", "garage") or {}
+    return {"incident": incident if state == "live" else None, "state": state, "claim": claim,
+            "bus": bus, "driver": driver, "garage": garage}
+
+
+def _claim_build(inp, draft, me, cfg):
+    return claim_mail.build(inp["incident"], inp["claim"], draft, inp["bus"], inp["driver"], inp["garage"],
+                            (me or {}).get("name") or "", now_ms(), company_cc=cfg["cc"])
+
+
+def _claim_sent_answer(claim):
+    return 200, {"ok": True, "sent": True, "already": True, "claim": claim,
+                 "sentByName": claim.get("sentByName") or claim.get("sentBy"), "sentAt": claim.get("sentAt")}
+
+
+def _claim_incident_refusal(inp):
+    if inp["state"] == "missing":
+        return _claim_refusal("incident_not_on_server", 404,
+                              "This accident has not reached the server yet. Wait for it to send, then try again.")
+    if inp["state"] == "deleted":
+        return _claim_refusal("incident_gone", 410, "This accident was deleted. Its draft went with it.")
+    if str(inp["incident"].get("type") or "").lower() != "accident":
+        return _claim_refusal("not_an_accident", 409, "Only an accident has an insurance claim.")
+    return None
+
+
+def claim_preview(me, body):
+    """POST /claim/preview -> (status, body). Writes nothing, but for a mail that went and was not recorded,
+    which it records from its marker (contract §12.4)."""
+    if not me:
+        return _claim_refusal("unauthorized", 401, "unauthorized")
+    if not v2_perms.may_draft_claim(me.get("role")):
+        return _claim_refusal("no_permission", 403, "This login may not prepare claims.")
+    iid, draft, why = _claim_request(body)
+    if why:
+        return _claim_refusal("bad_request", 400, why)
+    cfg = claim_mail.config()
+    with _lock:
+        c = db()
+        try:
+            inp = _claim_inputs(c, iid, draft)
+        finally:
+            c.close()
+    claim = inp["claim"]
+    head = {"ok": True, "incidentId": iid, "claimId": "cl-" + iid, "mailSet": claim_mail.mail_set(cfg),
+            "maySend": v2_perms.may_send_claim(me.get("role"))}
+    if not claim.get("sentAt"):
+        # A mail that went and was not recorded is recorded now, from its marker; or said, if it still cannot be.
+        healed, got = _claim_heal("cl-" + iid)
+        if healed == "healed":
+            claim = got
+        elif healed == "went":
+            sent = got.get("sent") or {}
+            return 200, dict(head, state="draft", stoppers=[], warnings=[], subject=sent.get("sentSubject") or "",
+                             body=sent.get("sentBody") or "", to=(sent.get("sentTo") or [None])[0],
+                             cc=sent.get("sentCc") or [], attachments=[], digest="",
+                             wentNotRecorded={"to": (sent.get("sentTo") or [None])[0], "at": sent.get("sentAt"),
+                                              "byName": sent.get("sentByName")})
+    if claim.get("sentAt"):
+        # What went, not what would go now: the papers may have changed since.
+        return 200, dict(head, state="sent", stoppers=[], warnings=[], subject=claim.get("sentSubject") or "",
+                         body=claim.get("sentBody") or "", to=(claim.get("sentTo") or [None])[0],
+                         cc=claim.get("sentCc") or [], attachments=[], digest="")
+    refused = _claim_incident_refusal(inp)
+    if refused:
+        return refused
+    preview, _ = _claim_build(inp, draft, me, cfg)
+    return 200, dict(head, state="told" if claim.get("toldOtherWayAt") else "draft", **preview)
+
+
+def _claim_lock(cid, me):
+    """(mine, held): `mine` is this request's lock value, or None with `held` saying whose it is."""
+    k = "claimsend:" + cid
+    mine = json.dumps({"by": me.get("id"), "name": me.get("name"), "at": now_ms(), "n": uuid.uuid4().hex})
+    for _ in range(2):
+        with _lock:
+            c = db()
+            try:
+                c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO NOTHING", (k, mine))
+                c.commit()
+                row = c.execute("SELECT v FROM sys WHERE k=?", (k,)).fetchone()
+                if row and row[0] == mine:
+                    return mine, None
+                try:
+                    held = json.loads(row[0]) if row else {}
+                except Exception:
+                    held = {}
+                # A marker that says the mail went is never taken over, however old: only the claim's record clears it.
+                if row and not held.get("went") and now_ms() - int(held.get("at") or 0) > CLAIM_LOCK_TTL_MS:
+                    c.execute("DELETE FROM sys WHERE k=? AND v=?", (k, row[0]))
+                    c.commit()
+                    continue
+                return None, held
+            finally:
+                c.close()
+    return None, {}
+
+
+def _claim_unlock(cid, mine):
+    with _lock:
+        c = db()
+        try:
+            c.execute("DELETE FROM sys WHERE k=? AND v=?", ("claimsend:" + cid, mine))
+            c.commit()
+        finally:
+            c.close()
+
+
+def _claim_files(internal):
+    """The ticked attachments as files, fetched from this server's own storage (contract §7.3)."""
+    files, not_ours, failed = [], [], []
+    for it in internal["items"]:
+        if not it["ticked"]:
+            continue
+        try:
+            data, mime = claim_mail.load_attachment(
+                it["src"], R2_PUBLIC_URL if _USE_R2 else "", UPLOADS, _UPLOAD_NAME,
+                http_get=CLAIM_HTTP_GET)
+        except claim_mail.NotOurs:
+            not_ours.append({"key": it["key"], "name": it["name"]})
+            continue
+        except claim_mail.FetchFailed:
+            failed.append({"key": it["key"], "name": it["name"]})
+            continue
+        files.append({"key": it["key"], "name": it["name"], "data": data, "mime": mime})
+    if not_ours:
+        raise claim_mail.ClaimRefusal(
+            "photo_not_on_server", 422, "Not sent. These are not on the server yet: %s." % ", ".join(
+                i["name"] for i in not_ours), items=not_ours)
+    if failed:
+        raise claim_mail.ClaimRefusal(
+            "attachment_unreachable", 502, "Not sent. The photo store did not answer for: %s." % ", ".join(
+                i["name"] for i in failed), items=failed)
+    return files
+
+
+def _claim_sent_fields(cid, iid, inp, internal, preview, me, cfg, msg, cc_all, refused):
+    """What the claim says once its mail went: the server's own word, stamped the moment SMTP accepted it."""
+    fields = internal["fields"]
+    return {"id": cid, "incidentId": iid, "driverId": (inp["incident"] or {}).get("driverId"),
+            "busId": fields["busId"], "accidentAt": fields["accidentAt"], "place": fields["place"],
+            "note": fields["note"], "photos": fields["photos"], "attach": fields["attach"],
+            "sentAt": now_ms(), "sentBy": me.get("id"), "sentByName": me.get("name") or me.get("id"),
+            "sentFrom": cfg["sender"], "sentTo": [internal["to"]], "sentCc": cc_all,
+            "sentRefused": sorted(refused or {}), "sentSubject": preview["subject"],
+            "sentBody": preview["body"], "sentAttached": internal["names"],
+            "sentMessageId": msg["Message-ID"], "sentInsurerId": (internal["insurer"] or {}).get("id"),
+            "sentPolicy": internal["policy"],
+            "_by": me.get("id"), "_byRole": me.get("role"), "_org": "mahalaxmi"}
+
+
+def _claim_put_sent(cid, sent):
+    """The claim as sent, in one write with a fresh rev, so every owner and supervisor device pulls it."""
+    with _lock:
+        c = db()
+        try:
+            row = c.execute("SELECT updatedAt,data FROM records WHERE store='claims' AND id=?", (cid,)).fetchone()
+            try:
+                old = json.loads(row[1]) if row else {}
+            except Exception:
+                old = {}
+            old = old if isinstance(old, dict) else {}
+            data = {k: v for k, v in old.items() if k != "_deleted"}
+            now = now_ms()
+            data.update(sent)
+            if not old.get("_createdBy"):
+                data["_createdBy"], data["_createdRole"] = sent.get("_by"), sent.get("_byRole")
+            upd = max(now, (row[0] or 0) + 1 if row else 0)
+            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            _upsert_record(c, "claims", cid, data, upd, rev)
+            c.commit()
+            return data
+        finally:
+            c.close()
+
+
+def _claim_record(cid, sent):
+    """Record a mail that went, trying CLAIM_RECORD_TRIES times. The claim, or None if every try failed."""
+    for n in range(CLAIM_RECORD_TRIES):
+        if n:
+            time.sleep(CLAIM_RECORD_WAIT_S * n)
+        try:
+            return _claim_put_sent(cid, sent)
+        except Exception as e:
+            print("claim send: %s not recorded, try %d: %s" % (cid, n + 1, type(e).__name__))
+    return None
+
+
+def _claim_mark_went(cid, mine, sent):
+    """Turn this send's lock into a marker that the mail went, carrying the record to write. _claim_lock never
+    takes it over and _claim_heal writes the record from it. False if even this could not be written; the lock
+    row is then left as it is, with its 10 minutes (contract §5, the residual)."""
+    held = json.loads(mine)
+    held.update({"went": True, "sent": sent})
+    for n in range(CLAIM_RECORD_TRIES):
+        if n:
+            time.sleep(CLAIM_RECORD_WAIT_S * n)
+        try:
+            with _lock:
+                c = db()
+                try:
+                    c.execute("UPDATE sys SET v=? WHERE k=? AND v=?", (json.dumps(held), "claimsend:" + cid, mine))
+                    c.commit()
+                    return True
+                finally:
+                    c.close()
+        except Exception as e:
+            print("claim send: %s marker not written, try %d: %s" % (cid, n + 1, type(e).__name__))
+    return False
+
+
+def _claim_heal(cid):
+    """A claim whose mail went but was not recorded: ("healed", claim) once the record is written from the
+    marker (the marker is then gone), ("went", marker) while it still cannot be, (None, None) for any other."""
+    with _lock:
+        c = db()
+        try:
+            row = c.execute("SELECT v FROM sys WHERE k=?", ("claimsend:" + cid,)).fetchone()
+        finally:
+            c.close()
+    try:
+        held = json.loads(row[0]) if row else None
+    except Exception:
+        held = None
+    if not isinstance(held, dict) or not held.get("went") or not isinstance(held.get("sent"), dict):
+        return None, None
+    try:
+        claim = _claim_put_sent(cid, held["sent"])
+    except Exception as e:
+        print("claim send: %s still not recorded: %s" % (cid, type(e).__name__))
+        return "went", held
+    with _lock:
+        c = db()
+        try:
+            c.execute("DELETE FROM sys WHERE k=? AND v=?", ("claimsend:" + cid, row[0]))
+            c.commit()
+        finally:
+            c.close()
+    print("claim send: %s recorded from its marker" % cid)
+    return "healed", claim
+
+
+def _claim_went_refusal(held, status):
+    sent = held.get("sent") or {}
+    to = (sent.get("sentTo") or [None])[0]
+    return _claim_refusal("sent_not_recorded", status,
+                          "The mail went to %s but was not saved. Do not send it again; ask the owner." % (to or "the insurer"),
+                          address=to, sentAt=sent.get("sentAt"), byName=sent.get("sentByName"))
+
+
+def claim_send(me, body):
+    """POST /claim/send -> (status, body). The order is the contract's §2.2, first failure answering."""
+    if not me:
+        return _claim_refusal("unauthorized", 401, "unauthorized")
+    if not v2_perms.may_send_claim(me.get("role")):
+        return _claim_refusal("no_permission", 403, "This login may not send claims.")
+    iid, draft, why = _claim_request(body)
+    if why:
+        return _claim_refusal("bad_request", 400, why)
+    cid = "cl-" + iid
+    with _lock:
+        c = db()
+        try:
+            inp = _claim_inputs(c, iid, draft)
+        finally:
+            c.close()
+    if inp["claim"].get("sentAt"):
+        return _claim_sent_answer(inp["claim"])
+    healed, got = _claim_heal(cid)
+    if healed == "healed":
+        return _claim_sent_answer(got)
+    if healed == "went":
+        return _claim_went_refusal(got, 409)
+    refused = _claim_incident_refusal(inp)
+    if refused:
+        return refused
+    if inp["claim"].get("toldOtherWayAt"):
+        return _claim_refusal("told_other_way", 409, "This claim is recorded as told another way. Nothing is sent.",
+                              toldOtherWayAt=inp["claim"]["toldOtherWayAt"])
+    cfg = claim_mail.config()
+    if not claim_mail.mail_set(cfg):
+        return _claim_refusal("mail_not_set", 503, "Email is not set up on the server.")
+    preview, internal = _claim_build(inp, draft, me, cfg)
+    if preview["stoppers"]:
+        first = preview["stoppers"][0]
+        return _claim_refusal(first["code"], 409, claim_mail.stopper_words(first), stoppers=preview["stoppers"])
+    # No digest, or another one: nothing goes that the sender has not been shown. The preview comes back with the
+    # refusal, so the sheet draws what would go and the next press sends it (contract §2.2, §12.5).
+    want = (body or {}).get("digest")
+    if not isinstance(want, str) or not want or want != preview["digest"]:
+        full = dict({"ok": True, "state": "draft", "incidentId": iid, "claimId": cid,
+                     "mailSet": True, "maySend": True}, **preview)
+        return _claim_refusal("preview_changed", 409,
+                              "What would be sent has changed since it was shown. Look again, then send."
+                              if want else "The mail has not been shown yet. Look at it, then send.",
+                              preview=full)
+    mine, held = _claim_lock(cid, me)
+    if not mine and held.get("went"):
+        return _claim_went_refusal(held, 409)
+    if not mine:
+        return _claim_refusal("sending", 409, "This claim is being sent by %s now." % (held.get("name") or "someone"),
+                              byName=held.get("name"), since=held.get("at"))
+    keep_lock = False
+    try:
+        with _lock:
+            c = db()
+            try:
+                again = _store_row(c, "claims", cid) or {}
+            finally:
+                c.close()
+        if again.get("sentAt"):
+            return _claim_sent_answer(again)
+        files = _claim_files(internal)
+        over = claim_mail.over_limit(files, cfg["maxMb"])
+        if over:
+            return _claim_refusal("too_large", 413, "Too large for one mail (%g MB is the limit). These will not go: %s."
+                                  % (cfg["maxMb"], ", ".join(o["name"] for o in over)), limitMb=cfg["maxMb"], items=over)
+        cc_all = []
+        for a in internal["cc"] + cfg["cc"]:
+            if a.lower() != (internal["to"] or "").lower() and a.lower() not in [x.lower() for x in cc_all]:
+                cc_all.append(a)
+        try:
+            msg = claim_mail.make_message(cfg, internal["to"], cc_all, preview["subject"], preview["body"], files)
+        except claim_mail.BadValue as e:
+            return _claim_refusal("bad_request", 400, "This value cannot go in the mail: %s." % e.field, field=e.field)
+        refused_cc = claim_mail.send(cfg, msg, internal["to"], [internal["to"]] + cc_all, smtp_module=CLAIM_SMTP)
+        sent = _claim_sent_fields(cid, iid, inp, internal, preview, me, cfg, msg, cc_all, refused_cc)
+        claim = _claim_record(cid, sent)
+        if claim is None:
+            # The mail went: no press may send another, now or in ten minutes (contract §5, §12.4). The lock
+            # becomes a marker that only the claim's own record clears.
+            keep_lock = True
+            marked = _claim_mark_went(cid, mine, sent)
+            print("claim send: %s accepted by the mail server but not recorded (marker %s)" % (cid, "kept" if marked else "NOT kept"))
+            return _claim_went_refusal({"sent": sent}, 500)
+        print("claim send: %s sent by %s" % (cid, me.get("id")))
+        return 200, {"ok": True, "sent": True, "already": False, "claim": claim}
+    except claim_mail.ClaimRefusal as e:
+        print("claim send: %s refused: %s" % (cid, e.code))
+        return e.status, e.body()
+    finally:
+        if not keep_lock:
+            _claim_unlock(cid, mine)
 
 
 def _gate_outcome(items):
@@ -3952,7 +4475,10 @@ _MERGE_NONNULL_MAX = {"jobcards": ("startAt", "completeAt", "labourHours",
 # Keyed maps merged per key: a key the incoming write does not mention is kept
 # from the stored copy. For `gatechecks.items` that is `_merge_parts_used`'s rule
 # exactly — an item absent from the write is a stale device, not an un-tick.
-_MERGE_BY_KEY = {"drivers": ("docs",), "gatechecks": ("items",)}
+_MERGE_BY_KEY = {"drivers": ("docs",), "gatechecks": ("items",),
+                 # Which insurer each policy is with: two people linking two
+                 # policies at once both keep their link (claim contract §4.3).
+                 "meta": ("policyInsurer",)}
 # **R** — free text and state two people genuinely can disagree on. No domain
 # rule decides these, so they are left exactly as the body sent them and never
 # taken from the stored copy: a losing write falls to step 6's named refusal
@@ -3977,7 +4503,7 @@ _MERGE_STORES = frozenset({
     "jobcards", "audits", "fuel", "def", "attendance", "purchases", "buses",
     "drivers", "meta", "users", "trips", "components", "gatechecks",
     "driverreports", "incidents", "breakdowns", "vendors", "gatepasses",
-    "routes", "usage",
+    "routes", "usage", "claims",
 })
 
 
@@ -4421,6 +4947,9 @@ def push(records, actor=None):
                     gate_alerts.append(data)
                 rev = _upsert_record(c, store, rid, data, upd, rev)
                 applied += 1
+                if (store == "incidents" and isinstance(data, dict) and data.get("_deleted")
+                        and not (existing or {}).get("_deleted")):
+                    rev = _drop_unsent_claim(c, rid, rev)
             else:
                 # The hole `LIVE-ISSUES.md` issue 1 lives in. Until now a record
                 # that lost this comparison was not applied, not counted in
@@ -6345,7 +6874,11 @@ class Handler(BaseHTTPRequestHandler):
                                      # Always 200; the truth is in the body. A check that
                                      # reads only the status has already stayed green
                                      # through the outage it existed to catch.
-                                     "permsOk": perms_ok()})
+                                     "permsOk": perms_ok(),
+                                     # Whether a claim can be mailed: a yes/no and the limit,
+                                     # never the host, the user, an address or the password.
+                                     "mailSet": claim_mail.mail_set(claim_mail.config()),
+                                     "mailMaxMb": claim_mail.config()["maxMb"]})
         if u.path.startswith("/uploads/"):
             name = os.path.basename(u.path)
             fp = os.path.join(UPLOADS, name)
@@ -7082,6 +7615,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(*its_lookup_diag(b.get("pnrs")))
             code, res = its_lookup_batch((b or {}).get("pnrs") if isinstance(b, dict) else None, me)
             return self._send(code, res)
+
+        if u.path in ("/claim/preview", "/claim/send"):   # insurance-claim-mail-contract.md §2
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"ok": False, "code": "unauthorized", "error": "unauthorized"})
+            if self._rate_limited(me, "sync"):
+                return None
+            fn = claim_preview if u.path == "/claim/preview" else claim_send
+            return self._send(*fn(me, self._body()))
 
         if u.path == "/ai/bill":                     # read a supplier bill photo (store/owner/supervisor)
             me = self._auth_user()

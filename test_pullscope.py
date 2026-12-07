@@ -42,7 +42,7 @@ STORES = [
     "users", "buses", "parts", "jobcards", "ledger", "attendance", "purchases",
     "drivers", "incidents", "driverreports", "routes", "triplog", "fuel",
     "gpsevents", "audits", "components", "def", "vendors", "trips", "challans",
-    "usage", "breakdowns", "stockmoves", "gatepasses", "rbservices", "rbreviews",
+    "usage", "breakdowns", "claims", "stockmoves", "gatepasses", "rbservices", "rbreviews",
     "rbcomplaints", "rbassign", "itslookup", "rbreviewai", "rbaliasai", "gateai",
     "coreai", "reportai", "coachai", "crewnotes", "digest", "rbalias",
     "gatechecks", "dutylog", "meta", "aimeta", "waconv", "odometerlogs",

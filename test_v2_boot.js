@@ -62,6 +62,10 @@ const ORDER = [
    * from a piece on Fuel & tyres, which is why they are a ui/ builder and not
    * jobcard.js (docs/v2/plan/outside-repair-frontend-slices.md, slice OR2). */
   'ui/passes.js',
+  /* CHANGED ON PURPOSE, insurance-claim-mail (5 Dec 2026): the claim's sheets -- the claim, "told another way" and
+   * the insurers -- reached from People, Attention, a bus's page and Me, so a ui/ builder like passes.js and not a
+   * screen. Every neighbour is resolved at call time; at load it registers its words and declares `Claim`. */
+  'ui/claims.js',
   'ui/nav.js',
   'db.js', 'sync.js', 'pullapply.js', 'night.js',
   /* outside.js is pure, like the three above it: rows and `now` go in, a number
@@ -100,6 +104,8 @@ const STYLES = ['ui/tokens.css', 'ui/components.css', 'ui/screens.css', 'ui/logi
                 // on disk wired to nothing.
                 'ui/today.css', 'ui/attention.css', 'ui/work.css', 'ui/duty.css', 'ui/gate.css',
                 'ui/buses.css', 'ui/fuel.css', 'ui/money.css', 'ui/people.css', 'ui/reviews.css',
+                // CHANGED ON PURPOSE, insurance-claim-mail: the claim's sheets' own stylesheet (v2/ui/claims.js).
+                'ui/claims.css',
                 'ui/store.css', 'ui/me.css',
                 // The Saathi design system (docs/v2/plan/saathi-design-ui.md), linked last.
                 'ui/saathi.css'];

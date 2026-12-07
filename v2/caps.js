@@ -102,6 +102,10 @@
     // Scoring somebody's driving is a supervisor's judgement, not record-keeping —
     // and the server refuses `incidents` writes from anyone else anyway.
     logIncident: ['owner', 'supervisor'],
+    // Pressing Send on an insurance claim: the mail goes to a third party and cannot be unsent. Prepared by
+    // whoever logs the accident (`logIncident`); sent by these two, the server's v2_perms.CLAIM_SENDERS.
+    // "Owner only" is this one line and that one (insurance-claim-mail-contract.md §1). NEW, not v1's.
+    sendClaim: ['owner', 'supervisor'],
     // Issuing the slip that lets a unit out of the gate, and signing off what
     // comes back against it. The supervisor sends the work out, so it is theirs.
     outsideJob: ['owner', 'supervisor'],
@@ -359,7 +363,7 @@
       // score. Salary is behind `money` — the gate, not the screen (§3.4).
       gates: ['manageDrivers', 'crewNote', 'manageCrewLogins', 'manageStaff',
               'logIncident', 'money', 'bulkArchiveCrew', 'viewScoreboard',
-              'people'],
+              'people', 'sendClaim'],
     },
     duty: {
       title: 'Duty board', word: 'scDuty', order: 9, nav: true, mark: 'seat',
