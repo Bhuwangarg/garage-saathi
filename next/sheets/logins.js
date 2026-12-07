@@ -170,12 +170,12 @@ var Logins = (function (root) {
       body = '<div class="lg-who">' + k.avatar({ id: data.one.id, name: nm, size: 64 }) + '<h3 class="pf-name">' + esc(nm) + '</h3><p class="pf-role">' +
         esc(roleWord(data.one.role)) + '</p></div>' + pinCardHtml(data.one.pin) + '<p class="k-foot lg-foot">' + esc(w('lgShown', [nm])) + '</p>';
     } else {
-      title = w('lgBusT', [data.batch.reg]);
+      title = data.batch.title || w('lgBusT', [data.batch.reg]);
       var missed = 0;
       body = k.group({
         rows: data.batch.rows.map(function (r) {
           if (!r.pin) missed++;
-          return k.row({ avatar: { id: r.id, name: r.name }, title: r.name, sub: r.seat,
+          return k.row({ avatar: { id: r.id, name: r.name }, title: r.name, sub: r.seat || undefined,
             right: r.pin ? { html: '<span class="lg-pin-s">' + esc(r.pin) + '</span>' } : { text: w('lgNotMade'), tone: 'red' } });
         }),
         foot: missed ? w('lgNotMadeN', [missed]) : undefined
@@ -246,7 +246,9 @@ var Logins = (function (root) {
 
   /* ===== flows ============================================================================================== */
 
-  /* New PIN for one login: the dialog, then the PIN made here and sent, then pinOnce. `el` is the row to mark. */
+  /* New PIN for one login: the dialog, then the PIN made here and sent, then pinOnce. `el` is the row to mark.
+     A crew login whose users row has synced but whose server account was never made answers setPin with 404: that
+     is registerRoster's job (it makes the account and hands the PIN back), as v2's mintPins does for them. */
   function newPinFlow(ctx, user, el) {
     if (busy) return;
     var name = String(user.name || user.id);
@@ -258,25 +260,94 @@ var Logins = (function (root) {
         busy = false; undo();
         openPin({ one: { id: user.id, name: name, role: user.role, pin: pin } });
       }, function (e) {
+        var crew = user.role === 'driver' || user.role === 'conductor';
+        if (crew && /setPin 404/.test(String(e && e.message)) && root.Sync && typeof root.Sync.registerRoster === 'function') {
+          busy = false; undo();
+          hostArgs = null;
+          rosterFlow(ctx, [], [{ id: String(user.id), name: name, role: user.role }], function (pins) {
+            showMade(ctx, [{ id: String(user.id), name: name, role: user.role }], pins);
+          });
+          return;
+        }
         busy = false; undo();
         K().toast(refusedOrFailed(e, 'lgRefused', 'lgFailed'));
       });
     });
   }
 
-  /* registerRoster makes the PINs on the server; they come back once, keyed by login id */
-  function rosterFlow(roster, done) {
+  /* The login records of a crew person with none, written the way the old app's createCrewLogins writes them (and
+     in its order): a synced `users` row { id, name, role }, then drivers.userId. They have to reach the server
+     BEFORE registerRoster: the server finds a crew member's record by `drivers.userId` === their login
+     (_crew_record_for), and without it their gate checks and trip writes are refused. `make` is [{ d, id, role }]. */
+  function writeLogins(ctx, make) {
+    var chain = Promise.resolve();
+    make.forEach(function (m) {
+      chain = chain.then(function () {
+        return userById(ctx, m.id) ? null : ctx.write('users', { id: m.id, name: String(m.d.name || m.d.id), role: m.role });
+      }).then(function () {
+        var rec = {}, k;
+        for (k in m.d) if (Object.prototype.hasOwnProperty.call(m.d, k)) rec[k] = m.d[k];
+        rec.userId = m.id;
+        return ctx.write('drivers', rec);
+      });
+    });
+    return chain.then(function () {
+      var s = root.Sync;
+      /* push now; a failed push is not a failed login, the outbox still holds both rows and sends them next */
+      return (make.length && s && typeof s.tick === 'function') ? Promise.resolve(s.tick()).then(function () {}, function () {}) : null;
+    });
+  }
+
+  /* writeLogins, then registerRoster; the PINs come back once, keyed by login id */
+  function rosterFlow(ctx, make, roster, done) {
     if (busy) return;
     var s = root.Sync;
     busy = true;
     var undo = working(null);
-    Promise.resolve(s.registerRoster(roster)).then(function (r) {
+    writeLogins(ctx, make).then(function () { return s.registerRoster(roster); }).then(function (r) {
       busy = false; undo();
+      refreshHost(ctx);
       done((r && r.pins) || {});
     }, function () {
       busy = false; undo();
       K().toast(w('lgFailed'));
     });
+  }
+
+  /* The sheet under the PIN (a person's, a bus's) is drawn again from the host's own spec, so it shows the login
+     that now exists instead of "Make a PIN". Best effort: the screen behind is redrawn by the write. */
+  function refreshHost(ctx) {
+    try {
+      var host = hostArgs;
+      hostArgs = null;
+      var top = host && K().sheet.top && K().sheet.top();
+      if (!top || !top.el || top.el.getAttribute('data-sheet') !== host.name) return;
+      var fn = root.App && root.App.registry().sheets[host.name];
+      var sp = fn ? fn(host.args, ctx) : null;
+      if (sp && sp.body) top.update(sp.body);
+    } catch (e) { /* the sheet stays as it was */ }
+  }
+  var hostArgs = null;
+
+  /* Show what registerRoster returned: the people asked for, in order, and then anyone else whose PIN it reset (crew
+     still on the old shared PIN get a fresh one on every call, and this is the only time it exists). One person and
+     nobody else is the single card; anything more is the list. */
+  function showMade(ctx, asked, pins, title) {
+    var have = {}, extra = [];
+    asked.forEach(function (a) { have[String(a.id)] = true; });
+    Object.keys(pins || {}).forEach(function (id) { if (!have[id] && pins[id]) extra.push(id); });
+    if (asked.length === 1 && !extra.length && !title) {
+      var a = asked[0];
+      if (pins[a.id]) openPin({ one: { id: a.id, name: a.name, role: a.role, pin: String(pins[a.id]) } });
+      else K().toast(w('lgFailed'));
+      return;
+    }
+    var rows = asked.map(function (a) { return { id: a.id, name: a.name, seat: a.seat, pin: pins[a.id] ? String(pins[a.id]) : '' }; });
+    extra.forEach(function (id) {
+      var u = userById(ctx, id);
+      rows.push({ id: id, name: String((u && u.name) || id), seat: u ? roleWord(u.role) : '', pin: String(pins[id]) });
+    });
+    openPin({ batch: { reg: '', title: title || w('lgPinT'), rows: rows } });
   }
 
   function deny(title) {
@@ -296,16 +367,20 @@ var Logins = (function (root) {
     return null;
   }
 
-  /* slot sheet: "Make a PIN for {name}" (D5): a one-person registerRoster, then pinOnce */
+  /* The login id a new login takes: the old app's 'u-' + the person's id (createCrewLogins), so every crew login in
+     the fleet is spelled alike. */
+  function mintIdOf(d) { return d.userId ? String(d.userId) : 'u-' + d.id; }
+
+  /* slot sheet: "Make a PIN for {name}" (D5): the login records, a one-person registerRoster, then pinOnce */
   function makeOneSheet(args, ctx) {
     if (!ctx.can('manageCrewLogins')) return deny(w('lgHead'));
     if (offline()) { K().toast(w('shOffline')); return null; }
     var d = personOf(ctx, args && args.id);
     if (!d || loginOf(ctx, d)) return null;
-    var id = loginIdOf(d), name = String(d.name || d.id), role = crewRole(d);
-    rosterFlow([{ id: id, name: name, role: role }], function (pins) {
-      if (pins[id]) openPin({ one: { id: id, name: name, role: role, pin: String(pins[id]) } });
-      else K().toast(w('lgFailed'));
+    var id = mintIdOf(d), name = String(d.name || d.id), role = crewRole(d);
+    hostArgs = { name: 'person', args: { id: String(d.id) } };
+    rosterFlow(ctx, [{ d: d, id: id, role: role }], [{ id: id, name: name, role: role }], function (pins) {
+      showMade(ctx, [{ id: id, name: name, role: role }], pins);
     });
     return null;
   }
@@ -322,7 +397,21 @@ var Logins = (function (root) {
     return out;
   }
 
-  /* slot sheet: "Make PINs for this bus": the dialog, registerRoster for the ones without a login, then pinOnce */
+  /* The seat-holders who have a login row: the server may still have no account for them (their row synced, the
+     account was never made), and registerRoster makes it and skips the ones that exist, as v2's mintPins sends the
+     whole bus. Their PINs come back only when one was made or reset, and then show among the others. */
+  function busHeld(ctx, bus) {
+    var S = root.Seats, out = [];
+    if (!S || !bus) return out;
+    var seats = S.of(ctx.rows('drivers').filter(live)).bus(bus.id);
+    ['d1', 'd2', 'con'].forEach(function (k) {
+      var d = seats[k], u = d ? loginOf(ctx, d) : null;
+      if (u && (u.role === 'driver' || u.role === 'conductor')) out.push({ id: String(u.id), name: String(u.name || d.name || u.id), role: String(u.role) });
+    });
+    return out;
+  }
+
+  /* slot sheet: "Make PINs for this bus": the dialog, the login records, registerRoster, then pinOnce */
   function busPinsSheet(args, ctx) {
     if (!ctx.can('manageCrewLogins')) return deny(w('lgHead'));
     if (offline()) { K().toast(w('shOffline')); return null; }
@@ -331,16 +420,16 @@ var Logins = (function (root) {
     var need = busNeeds(ctx, bus);
     if (!need.length) return null;
     var reg = String(bus.regNo || bus.id), n = need.length;
+    hostArgs = { name: 'bus', args: { id: String(bus.id) } };
     K().dialog({
       title: n === 1 ? w('lgBusQ1', [String(need[0].d.name || need[0].d.id), reg]) : w('lgBusQ', [n, reg]),
       body: w('lgOnce'), ok: w('lgMakeAll')
     }).then(function (yes) {
       if (!yes) return;
-      rosterFlow(need.map(function (x) { return { id: loginIdOf(x.d), name: String(x.d.name || x.d.id), role: crewRole(x.d) }; }), function (pins) {
-        openPin({ batch: { reg: reg, rows: need.map(function (x) {
-          var id = loginIdOf(x.d);
-          return { id: id, name: String(x.d.name || x.d.id), seat: w(x.seat), pin: pins[id] ? String(pins[id]) : '' };
-        }) } });
+      var asked = need.map(function (x) { return { d: x.d, id: mintIdOf(x.d), role: crewRole(x.d), name: String(x.d.name || x.d.id), seat: w(x.seat) }; });
+      var roster = asked.map(function (a) { return { id: a.id, name: a.name, role: a.role }; }).concat(busHeld(ctx, bus));
+      rosterFlow(ctx, asked, roster, function (pins) {
+        showMade(ctx, asked, pins, w('lgBusT', [reg]));
       });
     });
     return null;

@@ -732,6 +732,16 @@ var NextFleet = (function (root) {
     };
   }
 
+  /* An expiry is a number of milliseconds (the old app and crewDoc store one) or a date string. Date.parse of a
+     number is NaN, which showed every licence as merely "on file" and never as Expired. (v2/screens/people.js whenOf) */
+  function whenOf(date) {
+    if (typeof date === 'number') return isFinite(date) ? date : null;
+    var str = String(date);
+    if (/^\d{10,}$/.test(str)) return Number(str);
+    var t = Date.parse(str);
+    return t === t ? t : null;
+  }
+
   function personSpec(args, ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     var d = null;
@@ -763,7 +773,7 @@ var NextFleet = (function (root) {
           o.act = 'slot'; o.args = { sheet: 'crewDoc', args: { crewId: String(d.id), kind: def.key } }; o.chevron = true;
           if (!cur || (!cur.photo && !cur.number)) o.right = { text: W.t('n4FlDocMissing'), tone: 'amber' };
           else {
-            var left = def.expiry && cur.expiry ? Math.ceil((Date.parse(cur.expiry) - now) / DAY) : null;
+            var left = def.expiry && cur.expiry ? (whenOf(cur.expiry) === null ? null : Math.ceil((whenOf(cur.expiry) - now) / DAY)) : null;
             if (left === null || !isNum(left)) o.right = { text: W.t('n4FlDocOnFile') };
             else o.right = { text: left < 0 ? W.t('n4FlExpired') : W.t('n4FlInDays', [left]), tone: left < 0 ? 'red' : (left <= SOON ? 'amber' : undefined) };
           }

@@ -35,8 +35,8 @@ global.Caps = require(path.join(__dirname, 'v2', 'caps.js'));
 global.Seats = require(path.join(__dirname, 'v2', 'seats.js'));
 
 /* the overlays, recorded */
-let opened, dialogs, toasts, dialogAnswer;
-function reset() { opened = []; dialogs = []; toasts = []; dialogAnswer = true; }
+let opened, dialogs, toasts, dialogAnswer, writes;
+function reset() { opened = []; dialogs = []; toasts = []; dialogAnswer = true; writes = []; }
 reset();
 Kit.sheet.open = (spec) => {
   const el = { acts: {}, listeners: {}, addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }, querySelector() { return null; } };
@@ -82,9 +82,16 @@ const DRIVERS = [
   { id: 'd9', name: 'Loose Person', crewRole: 'driver' }
 ];
 const BUSES = [{ id: 'b1', regNo: 'RJ14 PB 0001' }];
+
 function ctxFor(role, id) {
-  const cache = { users: USERS, drivers: DRIVERS, buses: BUSES };
+  const cache = { users: USERS.slice(), drivers: DRIVERS.slice(), buses: BUSES };
   return {
+    write: async (store, obj) => {
+      writes.push({ store, obj: JSON.parse(JSON.stringify(obj)) });
+      const i = cache[store].findIndex((x) => x.id === obj.id);
+      if (i >= 0) cache[store][i] = obj; else cache[store].push(obj);
+      return obj;
+    },
     role, user: { id: id || ('u-' + role), role },
     can: (cap) => Caps.can(role, cap), rows: (s) => cache[s] || [],
     open(name, args, el) { opened.push({ ctxOpen: { name, args } }); return null; },
@@ -237,18 +244,86 @@ function assertNowhere(pin) {
   });
 
   /* ------------------------------------------------------------------ one person, no login (D5) and the bus batch */
-  await test('Make a PIN for a person with no login: a one-person registerRoster, then pinOnce', async () => {
-    const sent = [];
-    global.Sync = { registerRoster: async (crew) => { sent.push(crew); return { ok: true, created: 1, pins: { d2: '6071' } }; } };
+  await test('Make a PIN for a person with no login: users row + drivers.userId written and pushed, THEN registerRoster, then pinOnce', async () => {
+    const log = [];
+    global.Sync = {
+      tick: async () => { log.push('push'); },
+      registerRoster: async (crew) => { log.push(['roster', crew]); return { ok: true, created: 1, pins: { 'u-d2': '6071' } }; }
+    };
     const ctx = ctxFor('supervisor');
+    const w0 = ctx.write;
+    ctx.write = async (st, o) => { log.push('write:' + st); return w0(st, o); };
     assert.strictEqual(sheets.lgMakeOne({ id: 'd2' }, ctx), null);
     await settle();
-    assert.deepStrictEqual(sent, [[{ id: 'd2', name: 'Driver Needs', role: 'driver' }]]);
+    assert.deepStrictEqual(log.map((x) => Array.isArray(x) ? x[0] : x), ['write:users', 'write:drivers', 'push', 'roster'], 'the records, the push, then the accounts');
+    assert.deepStrictEqual(log[3][1], [{ id: 'u-d2', name: 'Driver Needs', role: 'driver' }]);
+    const u = writes.filter((x) => x.store === 'users')[0].obj;
+    assert.deepStrictEqual(u, { id: 'u-d2', name: 'Driver Needs', role: 'driver' }, 'the users record is the old app\'s shape');
+    const d = writes.filter((x) => x.store === 'drivers')[0].obj;
+    assert.strictEqual(d.userId, 'u-d2', 'drivers.userId names the login');
+    assert.strictEqual(d.busId, 'b1', 'the rest of the person is kept'); assert.strictEqual(d.driverSlot, 2);
     assert.strictEqual(pinSheets().length, 1);
     assert(pinSheets()[0].spec.body.indexOf('>6071<') >= 0);
     assertNowhere('6071');
     pinSheets()[0].close();
     assert.strictEqual(Logins.isHeld(), false);
+  });
+  await test('Make a PIN: afterwards the person has a login, so the slot no longer offers "Make a PIN"', async () => {
+    global.Sync = { tick: async () => {}, registerRoster: async () => ({ pins: { 'u-d2': '6071' } }) };
+    const ctx = ctxFor('supervisor');
+    const before = App.slotRows('personSignin', ctx, DRIVERS[1]).join('');
+    assert(/Make a PIN for Driver Needs/.test(before) && /No login yet/.test(before));
+    sheets.lgMakeOne({ id: 'd2' }, ctx);
+    await settle();
+    const after = App.slotRows('personSignin', ctx, ctx.rows('drivers').filter((x) => x.id === 'd2')[0]).join('');
+    assert(!/Make a PIN/.test(after) && /Signs in as Driver Needs/.test(after), after);
+  });
+  await test('Make a PIN: if the records cannot be written nothing is sent to registerRoster and no PIN is shown', async () => {
+    let n = 0; global.Sync = { tick: async () => {}, registerRoster: async () => { n++; return { pins: {} }; } };
+    const ctx = ctxFor('supervisor');
+    ctx.write = async () => { throw new Error('no database'); };
+    sheets.lgMakeOne({ id: 'd2' }, ctx);
+    await settle();
+    assert.strictEqual(n, 0); assert.strictEqual(pinSheets().length, 0);
+    assert.deepStrictEqual(toasts, ['No new PIN was made. Try again when there is a signal.']);
+  });
+  await test('Make a PIN: others still on the old default PIN come back too and are all shown, once, nowhere else', async () => {
+    global.Sync = { tick: async () => {}, registerRoster: async () => ({ pins: { 'u-d2': '6071', 'u-d1': '7283' } }) };
+    sheets.lgMakeOne({ id: 'd2' }, ctxFor('supervisor'));
+    await settle();
+    assert.strictEqual(pinSheets().length, 1);
+    const b = pinSheets()[0].spec.body;
+    assert(b.indexOf('>6071<') >= 0 && b.indexOf('>7283<') >= 0, 'both are shown');
+    assert(/Driver Needs/.test(b) && /Driver Has/.test(b), 'each under a name');
+    assertNowhere('6071'); assertNowhere('7283');
+    assert.strictEqual(pinSheets()[0].spec.modal, true);
+    pinSheets()[0].spec.onClose();
+    assert.strictEqual(Logins.isHeld(), false, 'cleared on close');
+  });
+  await test('New PIN: setPin 404 (a users row with no server account) goes through registerRoster and shows the PIN it returns', async () => {
+    const sent = [];
+    global.Sync = {
+      setPin: async () => { throw new Error('setPin 404'); },
+      registerRoster: async (crew) => { sent.push(crew); return { pins: { 'u-d1': '8305' } }; }
+    };
+    drawing([2718]);
+    sheets.lgNewPin({ id: 'u-d1' }, ctxFor('owner'));
+    await settle();
+    assert.deepStrictEqual(sent, [[{ id: 'u-d1', name: 'Driver Has', role: 'driver' }]]);
+    assert.deepStrictEqual(toasts, []);
+    assert.strictEqual(pinSheets().length, 1);
+    assert(pinSheets()[0].spec.body.indexOf('>8305<') >= 0);
+    assert.strictEqual(writes.length, 0, 'the login records already exist, nothing is rewritten');
+    assertNowhere('8305');
+  });
+  await test('New PIN: a 404 for a login that is not crew still just says it failed', async () => {
+    let n = 0;
+    global.Sync = { setPin: async () => { throw new Error('setPin 404'); }, registerRoster: async () => { n++; return { pins: {} }; } };
+    drawing([2718]);
+    sheets.lgNewPin({ id: 'u-st' }, ctxFor('owner'));
+    await settle();
+    assert.strictEqual(n, 0); assert.strictEqual(pinSheets().length, 0);
+    assert.deepStrictEqual(toasts, ['No new PIN was made. Try again when there is a signal.']);
   });
   await test('Make a PIN: a person who already has a login is not sent again', async () => {
     let n = 0; global.Sync = { registerRoster: async () => { n++; return { pins: {} }; } };
@@ -258,33 +333,36 @@ function assertNowhere(pin) {
   });
   await test('bus batch: asks, sends only the seat-holders without a login, shows a row each and "Not made"', async () => {
     const sent = [];
-    global.Sync = { registerRoster: async (crew) => { sent.push(crew); return { ok: true, pins: { d2: '6071' } }; } };
+    global.Sync = { tick: async () => {}, registerRoster: async (crew) => { sent.push(crew); return { ok: true, pins: { 'u-d2': '6071', 'u-d1': '7283' } }; } };
     const ctx = ctxFor('owner');
     sheets.lgBusPins({ busId: 'b1' }, ctx);
     await settle();
     assert.strictEqual(dialogs.length, 1);
     assert(/2 people on RJ14 PB 0001/.test(dialogs[0].title), dialogs[0].title);
     assert.strictEqual(dialogs[0].body, 'Each PIN is shown once.');
-    assert.deepStrictEqual(sent[0].map((x) => x.id), ['d2', 'c1'], 'Driver Has already has one');
-    assert.deepStrictEqual(sent[0].map((x) => x.role), ['driver', 'conductor']);
+    assert.deepStrictEqual(sent[0].map((x) => x.id), ['u-d2', 'u-c1', 'u-d1'], 'the two without a login, then Driver Has, whose server account may be missing');
+    assert.deepStrictEqual(sent[0].map((x) => x.role), ['driver', 'conductor', 'driver']);
+    assert.deepStrictEqual(writes.filter((x) => x.store === 'users').map((x) => x.obj.id), ['u-d2', 'u-c1'], 'a users row for each new login only');
+    assert.deepStrictEqual(writes.filter((x) => x.store === 'drivers').map((x) => [x.obj.id, x.obj.userId]), [['d2', 'u-d2'], ['c1', 'u-c1']]);
     const b = pinSheets()[0].spec;
     assert.strictEqual(b.title, 'PINs for RJ14 PB 0001');
     assert(b.body.indexOf('>6071<') >= 0, 'the made PIN is shown');
+    assert(b.body.indexOf('>7283<') >= 0, 'a PIN reset for someone else on the bus is shown too');
     assert(/Not made/.test(b.body) && /1 not made\. Try again from the bus\./.test(b.body), 'the missing one says so');
     assert(/Driver 2/.test(b.body) && /Conductor/.test(b.body));
-    assertNowhere('6071');
+    assertNowhere('6071'); assertNowhere('7283');
     b.onClose();
     assert.strictEqual(Logins.isHeld(), false);
   });
   await test('bus batch: a failed call shows no sheet', async () => {
-    global.Sync = { registerRoster: async () => { throw new Error('registerRoster 500'); } };
+    global.Sync = { tick: async () => {}, registerRoster: async () => { throw new Error('registerRoster 500'); } };
     sheets.lgBusPins({ busId: 'b1' }, ctxFor('owner'));
     await settle();
     assert.strictEqual(pinSheets().length, 0);
     assert.deepStrictEqual(toasts, ['No new PIN was made. Try again when there is a signal.']);
   });
   await test('bus batch: one without a login asks the singular question', async () => {
-    global.Sync = { registerRoster: async () => ({ pins: {} }) };
+    global.Sync = { tick: async () => {}, registerRoster: async () => ({ pins: {} }) };
     const ctx = ctxFor('owner');
     const withLogins = USERS.concat([{ id: 'c1', name: 'Conductor Needs', role: 'conductor' }]);
     ctx.rows = (s) => ({ users: withLogins, drivers: DRIVERS, buses: BUSES })[s] || [];

@@ -416,6 +416,18 @@ test('the person sheet hides papers from a login without manageDrivers, and draw
   assert.ok(!/NaN|undefined/.test(own));
 });
 
+test('a licence expiry stored as milliseconds (the old app, crewDoc) shows Expired or the days left, as a date string does', () => {
+  const lic = (expiry) => {
+    const cache = fixture();
+    cache.drivers = cache.drivers.map((d) => d.id === 'd1' ? Object.assign({}, d, { docs: { license: { number: 'L1', expiry } } }) : d);
+    return reg.sheets.person({ id: 'd1' }, ctxOf('owner', cache)).body;
+  };
+  assert.ok(/Expired/.test(lic(NOW - 5 * DAY)), 'a past number is Expired');
+  assert.ok(/Expired/.test(lic(String(NOW - 5 * DAY))), 'a past number as text is Expired');
+  assert.ok(/Expired/.test(lic('2020-01-01')), 'a past date string is Expired');
+  assert.ok(!/Expired/.test(lic(NOW + 300 * DAY)) && /300 days|in 300/i.test(lic(NOW + 300 * DAY)), 'a future number shows the days left');
+});
+
 test('money category sheet lists the records of that category and its total is the category figure', () => {
   const cache = fixture();
   const body = reg.sheets.moneyCategory({ id: 'fuel', period: 'this' }, ctxOf('owner', cache)).body;
