@@ -507,6 +507,9 @@ var NextTonight = (function (root) {
     var sub = state === 'ready' ? (list.figures.total === 1 ? tt('flTSubOne', [dateLine(list.date)]) : tt('flTSub', [dateLine(list.date), list.figures.total])) : dateLine(list.date);
     var html = '<div class="fl fl-tonight">' + K1.header({ title: tt('tonight'), sub: sub, avatar: { id: u.id, name: u.name } });
 
+    /* ui.md 7.9: the crew manager's Tonight carries the fuel button; the supervisor adds fuel from Fleet. It is drawn
+       whatever the duty board says: a fill at the pump does not wait for tonight's seats to be set (owner, 7 Dec). */
+    if (ctx.role === 'crewmanager' && ctx.can('addFuel')) html += '<div class="fl-cta">' + K1.button({ label: tt('flTAddFuel'), icon: 'fuel', kind: 'secondary', act: 'flFuel', control: 'tonight-fuel' }) + '</div>';
     if (state === 'loading') html += K1.skeleton(3);
     else if (state === 'unset' || state === 'none') {
       html += K1.empty({ icon: state === 'none' ? 'moon' : 'warning', title: tt(state === 'none' ? 'flTNoneTitle' : 'flTUnsetTitle'), sub: state === 'unset' ? tt('flTUnsetSub') : '' });
@@ -519,8 +522,6 @@ var NextTonight = (function (root) {
         { id: 'notChecked', label: tt('flTChipNot'), count: list.chips.notChecked }
       ] });
       html += ringHtml(list.figures);
-      /* ui.md 7.9: the crew manager's Tonight carries the fuel button; the supervisor adds fuel from Fleet. */
-      if (ctx.role === 'crewmanager' && ctx.can('addFuel')) html += '<div class="fl-cta">' + K1.button({ label: tt('flTAddFuel'), icon: 'fuel', kind: 'secondary', act: 'flFuel', control: 'tonight-fuel' }) + '</div>';
       html += '<div class="k-section"><h2 class="k-section-t">' + esc(tt('flTRunning')) + '</h2></div>';
       html += '<div id="fl-tn-list">' + listHtml(list, ctx) + '</div>';
       if (ctx.can('assignDriver')) html += K1.group({ rows: [K1.row({ act: 'flList', title: { html: '<span class="fl-tinttext">' + esc(tt('flTChange')) + '</span>' }, chevron: true })] });

@@ -343,6 +343,11 @@ test('three different empties: not loaded, nobody has decided tonight, and no bu
 test('the Tonight screen: Add fuel is the crew manager\'s; seats and the gate head are caps; the head is not a button without gateCheck', () => {
   const cm = draw('tonight', ctxFor('crewmanager', null, null, 'u-cm'));
   assert.ok(control(cm, 'tonight-fuel') && has(cm, 'Add fuel'), 'the crew manager carries Add fuel');
+  /* owner, 7 Dec: the crew manager could not add fuel while tonight's list was unset, empty or loading */
+  [Object.assign({}, CACHE, { nightlist: [] }), Object.assign({}, CACHE, { nightlist: [{ id: 'nl-' + TODAY_IST, date: TODAY_IST, buses: {} }] }), {}].forEach((c, i) => {
+    const d = draw('tonight', ctxFor('crewmanager', null, null, 'u-cm'), c);
+    assert.ok(control(d, 'tonight-fuel') && has(d, 'Add fuel'), 'Add fuel is there whatever the list says (case ' + i + ')');
+  });
   assert.ok(control(cm, 'tonight-seats'), 'and holds assignDriver: the seats are buttons');
   assert.ok(!control(cm, 'tonight-gate'), 'the crew manager does not hold gateCheck: the bus head is not a button');
   assert.ok(has(cm, 'fl-gpill'), 'gate badges still show');
