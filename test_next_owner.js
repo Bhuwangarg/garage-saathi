@@ -390,6 +390,9 @@ test("the fill form: bus, litres over zero, rupees; diesel needs the km reading,
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '4x' }), { last: 1 }).ok, false);
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '1' }), { last: 412000, broken: true }).ok, false, 'lower is refused on a broken-marked bus too');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '0' }), {}).ok, false, '0 is no reading, and diesel needs one');
+  const nk = F.validateFill(Object.assign({}, ok, { odometer: '', noKm: true }), { last: 412000 });
+  assert.strictEqual(nk.ok, true, '"No km reading" ticked saves without one'); assert.strictEqual(nk.odo, null);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '5', noKm: true }), { last: 412000 }).odo, null, 'a reading left in the box is not taken once ticked');
   const def = F.validateFill(Object.assign({}, ok, { kind: 'def', odometer: '1' }), { last: 412000, broken: true });
   assert.strictEqual(def.ok, true); assert.strictEqual(def.odo, null, 'AdBlue on a broken-marked bus is not asked a reading');
 });

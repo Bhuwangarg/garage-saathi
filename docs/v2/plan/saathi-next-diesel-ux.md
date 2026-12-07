@@ -50,3 +50,9 @@ puts 2 or 3 days data together in the log."
   ordered by fill date, each row: date, litres, trip; a second line "Logged {when} by {who}", in amber with
   "{n} d after the fill" when it was typed in on a later day. "Show more" adds 20 at a time.
 - The fill sheet shows **Filled on** and **Logged** (when, who, how late).
+
+## Addendum, 7 Dec 3:52 PM: "No km reading"
+
+Owner: "km reading optional tick option so that form gets submitted". The diesel form (new and edit) gets a
+"No km reading" tick box under the figures. Ticked: the km field goes, the fill saves with no reading and is marked
+`noKm: true`; its litres ride into the bus's next trip, as any fill with no reading does.

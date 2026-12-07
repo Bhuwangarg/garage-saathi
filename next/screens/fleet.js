@@ -121,6 +121,7 @@ var NextFleet = (function (root) {
     n4FlAmount: { en: 'Amount (₹)', hi: 'रकम (₹)' },
     n4FlOdoField: { en: 'Odometer (optional)', hi: 'ओडोमीटर (वैकल्पिक)' },
     n4FlKmField: { en: 'Km reading', hi: 'किमी रीडिंग' },
+    n4FlNoKm: { en: 'No km reading', hi: 'किमी रीडिंग नहीं है' },
     n4FlFillDate: { en: 'Date of fill', hi: 'फ़िल की तारीख' },
     n4FlDateFuture: { en: 'The date cannot be after today.', hi: 'तारीख आज के बाद की नहीं हो सकती।' },
     n4FlDateOld: { en: 'Pick a date in the last 31 days.', hi: 'पिछले 31 दिनों की तारीख चुनें।' },
@@ -635,8 +636,9 @@ var NextFleet = (function (root) {
     var lit = /^(\d+\.?\d*|\.\d+)$/.test(String(v.litres == null ? '' : v.litres).trim()) ? Number(String(v.litres).trim()) : null;
     var cost = /^(\d+\.?\d*|\.\d+)$/.test(String(v.cost == null ? '' : v.cost).trim()) ? Number(String(v.cost).trim()) : null;
     /* diesel: the reading is always asked and required (owner, 7 Dec); AdBlue: optional, skipped on a bus marked broken */
-    var needOdo = v.kind !== 'def';
-    var odoText = c.broken && !needOdo ? '' : String(v.odometer == null ? '' : v.odometer).trim();
+    /* "No km reading" ticked (owner, 7 Dec 3:52 PM): the fill is saved without one; its litres ride into the next trip */
+    var needOdo = v.kind !== 'def' && !v.noKm;
+    var odoText = v.noKm || (c.broken && v.kind === 'def') ? '' : String(v.odometer == null ? '' : v.odometer).trim();
     var odo = null;
     if (!v.busId) { out.reason = W.t('n4FlNeedBus'); return out; }
     /* the day of the fill (yyyy-mm-dd), when the form has one: not after today, not more than 31 days back */
@@ -677,6 +679,10 @@ var NextFleet = (function (root) {
     }
     return best;
   }
+  function noKmBox(on) {
+    return '<label class="fl-switch"><input type="checkbox" id="n4-nokm" data-control="fuel-nokm"' + (on ? ' checked' : '') + '><span>' + esc(W.t('n4FlNoKm')) + '</span></label>';
+  }
+
   /* the moment a fill dated `day` (yyyy-mm-dd) is put at: now for today, else that day at the same time of day, so
      two fills typed for one day keep the order they were typed in. null for a day that is not a date. */
   function fillAt(day, now) {
@@ -1034,7 +1040,7 @@ var NextFleet = (function (root) {
   function entrySpec(args, ctx) {
     var K = Kt(), u = T();
     var cache = u.cacheNow();
-    var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', busy: false, day: ymd(ctx.now()) };
+    var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', busy: false, day: ymd(ctx.now()), noKm: false };
     var buses = (list(cache.buses) || []).filter(live);
     /* Pump and Where (UI 4.7) are drawn and read by next/sheets/busadmin.js, the same code fuelEdit uses; without that file the form is as it was. */
     var BA = root.NextBusAdmin;
@@ -1046,7 +1052,8 @@ var NextFleet = (function (root) {
       return K.segmented({ id: 'n4Kind', on: form.kind, items: [{ id: 'fuel', label: W.t('n4FlDiesel') }, { id: 'def', label: W.t('n4FlAdblue') }] }) +
         K.group({ rows: [K.row({ act: 'n4PickBus', title: W.t('n4FlBusField'), right: { text: b ? String(b.regNo || b.id) : W.t('n4FlPickBus') }, chevron: true })] }) +
         '<div class="k-group n4-fields">' + K.field({ id: 'n4-day', label: W.t('n4FlFillDate'), type: 'date', value: form.day }) + K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal' }) + K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal' }) +
-        (broken ? '' : K.field({ id: 'n4-odo', label: W.t(form.kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric' })) + '</div>' +
+        (broken || (form.kind === 'fuel' && form.noKm) ? '' : K.field({ id: 'n4-odo', label: W.t(form.kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric' })) + '</div>' +
+        (form.kind === 'fuel' ? noKmBox(form.noKm) : '') +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
         (fx && form.kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '') +
         (fx && !ctx.can('editFuelFill') ? '<p class="k-foot">' + esc(W.t('baNoEdit')) + '</p>' : '') +
@@ -1058,7 +1065,7 @@ var NextFleet = (function (root) {
         var el = h.el, body = function () { return el.querySelector('.k-sheet-body'); };
         function vals() {
           function v(id) { var i = el.querySelector('#' + id); return i ? i.value : ''; }
-          return { busId: form.busId, kind: form.kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), day: v('n4-day') || form.day };
+          return { busId: form.busId, kind: form.kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), day: v('n4-day') || form.day, noKm: form.kind === 'fuel' && form.noKm };
         }
         function bounds(b, fills) {
           var at = fillAt(vals().day, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
@@ -1083,6 +1090,7 @@ var NextFleet = (function (root) {
           check();
         }
         el.addEventListener('input', check);
+        el.addEventListener('change', function (ev) { if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); } });
         if (fx) {
           fx.wire(el);
           /* the pumps come from the fills; with the fills not loaded yet the list is filled in when they are */
@@ -1104,6 +1112,7 @@ var NextFleet = (function (root) {
           var user = ctx.user || {};
           var now = ctx.now(), at = fillAt(vals().day, now);
           var rec = { id: newId(form.kind === 'def' ? 'def-' : 'f-'), busId: form.busId, at: at === null ? now : at, loggedAt: now, by: user.id || null, litres: r.litres, cost: r.cost, odometer: r.odo === null ? 0 : r.odo };
+          if (form.kind === 'fuel' && form.noKm) rec.noKm = true;
           if (form.kind === 'fuel' && fx) { fx.read(el); BA.applyFill(rec, fx.value(), false); }
           /* re-read the readings NOW (another phone may have logged a fill since the sheet opened), then write */
           Promise.resolve(ctx.load(['fuel', 'buses'])).then(function () {
@@ -1147,7 +1156,7 @@ var NextFleet = (function (root) {
 
   var api = {
     segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows,
-    validateFill: validateFill, fillAt: fillAt, lastReading: lastReading, nextReading: nextReading, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
+    validateFill: validateFill, noKmBox: noKmBox, fillAt: fillAt, lastReading: lastReading, nextReading: nextReading, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
