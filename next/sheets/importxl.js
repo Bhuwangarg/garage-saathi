@@ -53,6 +53,8 @@ var NextImport = (function (root) {
     ixAnother: { en: 'Choose another file', hi: 'दूसरी फ़ाइल चुनें' },
     ixAdd: { en: 'Add {0}', hi: '{0} जोड़ें' },
     ixNothing: { en: 'Nothing new to add', hi: 'जोड़ने को कुछ नया नहीं' },
+    ixNotSynced: { en: 'This phone has not finished loading the garage records. Wait for it to finish, then choose Add again.', hi: 'इस फ़ोन पर गैराज के रिकॉर्ड अभी पूरे नहीं आए। पूरे आने दें, फिर जोड़ें दबाएँ।' },
+    ixReplanned: { en: 'The records finished loading, so the counts above are new. Check them, then choose Add.', hi: 'रिकॉर्ड पूरे आ गए, इसलिए ऊपर की गिनती नई है। देखकर जोड़ें दबाएँ।' },
     ixNeedNet: { en: 'Needs a connection to add', hi: 'जोड़ने के लिए इंटरनेट चाहिए' },
     ixAdding: { en: 'Adding', hi: 'जोड़ रहे हैं' },
     ixProgress: { en: '{0} of {1}', hi: '{1} में से {0}' },
@@ -80,6 +82,7 @@ var NextImport = (function (root) {
   var MAX_BYTES = 15 * 1024 * 1024;
   var MAX_ROWS = 5000;
   var MAX_UNZIPPED = 100 * 1024 * 1024;     // an entry that inflates past this is a zip bomb or a wrong file
+  var MAX_TOTAL = 30 * 1024 * 1024;         // and all the entries together: five 20 MB entries are a bomb with no one big entry
   var MAX_SHEET_ROW = 200000;               // a row number past this is a corrupt sheet, not a long one
   var BATCH = 100;
   var FIRST_N = 5;
@@ -146,22 +149,26 @@ var NextImport = (function (root) {
 
   /* The bytes of one entry, or null when the archive does not have it. A local header's own name and extra lengths place
      the data (they can differ from the central ones). Encrypted entries are refused. */
-  function entryBytes(u8, dir, name) {
+  function entryBytes(u8, dir, name, budget) {
     var e = dir[name], n = u8.length;
     if (!e) return Promise.resolve(null);
     if ((e.flags & 1) || e.csize === 0xFFFFFFFF || e.usize === 0xFFFFFFFF || e.usize > MAX_UNZIPPED) return Promise.reject(fail('bad'));
+    if (e.usize > budget.left) return Promise.reject(fail('bad'));
     var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     if (e.off + 30 > n || u32(dv, e.off) !== 0x04034b50) return Promise.reject(fail('bad'));
     var start = e.off + 30 + u16(dv, e.off + 26) + u16(dv, e.off + 28);
     if (start + e.csize > n) return Promise.reject(fail('bad'));
     var slice = u8.subarray(start, start + e.csize);
-    if (e.method === 0) return Promise.resolve(slice);
-    if (e.method === 8) return inflateRaw(slice, MAX_UNZIPPED);
+    /* what comes out is charged to the one budget as it is read, whatever the directory claimed, so the sum of the
+       entries is capped and not only each one */
+    function charge(b) { budget.left -= b.length; if (budget.left < 0) throw fail('bad'); return b; }
+    if (e.method === 0) return Promise.resolve(slice).then(charge);
+    if (e.method === 8) return inflateRaw(slice, Math.min(MAX_UNZIPPED, budget.left)).then(charge);
     return Promise.reject(fail('bad'));
   }
 
-  function entryText(u8, dir, name) {
-    return entryBytes(u8, dir, name).then(function (b) { return b ? utf8(b) : null; });
+  function entryText(u8, dir, name, budget) {
+    return entryBytes(u8, dir, name, budget).then(function (b) { return b ? utf8(b) : null; });
   }
 
   function parseXml(text) {
@@ -243,21 +250,21 @@ var NextImport = (function (root) {
   }
 
   function xlsxRows(u8) {
-    var dir = zipDir(u8);
-    return entryText(u8, dir, 'xl/workbook.xml').then(function (wb) {
+    var dir = zipDir(u8), budget = { left: MAX_TOTAL };
+    return entryText(u8, dir, 'xl/workbook.xml', budget).then(function (wb) {
       if (wb === null) throw fail('bad');
       var sh = parseXml(wb).getElementsByTagName('sheet')[0];
       if (!sh) throw fail('bad');
       var rid = sh.getAttribute('r:id');
-      return entryText(u8, dir, 'xl/_rels/workbook.xml.rels').then(function (rels) {
+      return entryText(u8, dir, 'xl/_rels/workbook.xml.rels', budget).then(function (rels) {
         var target = 'xl/worksheets/sheet1.xml';
         if (rels !== null && rid) {
           var rs = parseXml(rels).getElementsByTagName('Relationship'), i;
           for (i = 0; i < rs.length; i++) if (rs[i].getAttribute('Id') === rid) { target = targetPath(rs[i].getAttribute('Target')); break; }
         }
-        return entryText(u8, dir, 'xl/sharedStrings.xml').then(function (ss) {
+        return entryText(u8, dir, 'xl/sharedStrings.xml', budget).then(function (ss) {
           var shared = ss === null ? [] : sharedStrings(parseXml(ss));
-          return entryText(u8, dir, target).then(function (sx) {
+          return entryText(u8, dir, target, budget).then(function (sx) {
             if (sx === null) throw fail('bad');
             return sheetRows(parseXml(sx), shared);
           });
@@ -471,6 +478,14 @@ var NextImport = (function (root) {
   }
 
   /* what "Add n" adds: new rows, and for a roster the buses that get a blank filled */
+  /* the key a row is told apart by, the one plan() matches on; null where a row has none */
+  function keyOfRow(kind, r) {
+    if (kind === 'parts') return r.name ? partKey(r.name, r.partNo) : null;
+    if (kind === 'vendors') return r.name ? normText(r.name) : null;
+    var nr = r.regNo == null ? '' : normReg(r.regNo);
+    return nr === '' ? null : nr;
+  }
+
   function addCount(p) { return p.fresh.length + p.fills.length; }
   function storeOf(kind) { return kind === 'parts' ? 'parts' : kind === 'vendors' ? 'vendors' : 'buses'; }
 
@@ -480,7 +495,7 @@ var NextImport = (function (root) {
      handled (written or refused). A batch that the database rejects is counted refused and the next one is tried. */
   function runWrites(p, D, hooks) {
     hooks = hooks || {};
-    var store = storeOf(p.kind), n = addCount(p), res = { n: n, done: 0, added: 0, refused: 0, stopped: false };
+    var store = storeOf(p.kind), n = addCount(p), res = { n: n, done: 0, added: 0, refused: 0, already: 0, stopped: false };
     var jobs = [], i;
     for (i = 0; i < p.fresh.length; i += BATCH) jobs.push({ fresh: p.fresh.slice(i, i + BATCH) });
     for (i = 0; i < p.fills.length; i += BATCH) jobs.push({ fills: p.fills.slice(i, i + BATCH) });
@@ -500,12 +515,31 @@ var NextImport = (function (root) {
           res.done += size;
           if (hooks.onBatch) hooks.onBatch(res.done, n);
           setTimeout(step, 0);
-        }, function () { res.refused += 1; res.done += 1; setTimeout(step, 0); });
+        }, function () {
+          var size = job.fresh ? job.fresh.length : job.fills.length;
+          res.refused += size; res.done += size;
+          if (hooks.onBatch) hooks.onBatch(res.done, n);
+          setTimeout(step, 0);
+        });
+      }
+      /* CREATE-ONLY. The preview was planned from this device's copy, which may be a copy that has not finished its
+         first pull; a full record written over a record the server has (qty 0, no shelf) wins last-write-wins and
+         wipes it fleet-wide. So just before each batch every row there is (tombstones too) is read again, and a row
+         whose id or key is there now is not written: it is counted as already there. */
+      function createOnly(rows) {
+        return Promise.resolve(D._rawAll(store)).then(function (raw) {
+          var ix = indexOf(raw, function (r) { return keyOfRow(p.kind, r); }), keep = [];
+          rows.forEach(function (r) {
+            var k = keyOfRow(p.kind, r);
+            if (ix.ids[String(r.id)] || (k !== null && has(ix.keys, k))) res.already++; else keep.push(r);
+          });
+          return keep;
+        });
       }
       /* a fill re-reads the bus and sets a field only while it is still blank; a bus that has been filled, or deleted,
          since the preview is refused, which is the honest word for "not written" */
       function prepare(job) {
-        if (job.fresh) return Promise.resolve({ rows: job.fresh, refused: 0 });
+        if (job.fresh) return createOnly(job.fresh).then(function (keep) { return { rows: keep, refused: 0 }; });
         return Promise.all(job.fills.map(function (f) {
           return Promise.resolve(D.get('buses', f.id)).then(function (b) {
             if (!b) return null;
@@ -544,6 +578,12 @@ var NextImport = (function (root) {
   /* ===== The sheet ========================================================================================== */
 
   var ACCEPT = '.xlsx,.xls,.xml,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv';
+
+  /* has this device finished its first pull? Session's replica() is v2/boot.js's: tableMax 0 (no pull ever came back)
+     and a store it could not read both read as not complete. No answer at all is not complete either. */
+  function synced() {
+    try { var b = root.Boot; return !!(b && b.replica && b.replica().complete); } catch (e) { return false; }
+  }
 
   function offline() { return typeof navigator !== 'undefined' && navigator.onLine === false; }
   function kindWord(k) { return W.t(k === 'parts' ? 'ixParts' : k === 'vendors' ? 'ixVendors' : 'ixRoster'); }
@@ -614,7 +654,7 @@ var NextImport = (function (root) {
     var K = root.Kit;
     var out = K.group({ rows: [
       infoRow(W.t('ixAdded'), fmtN(res.added)),
-      infoRow(W.t('ixHere'), fmtN(p.here)),
+      infoRow(W.t('ixHere'), fmtN(p.here + (res.already || 0))),
       infoRow(W.t('ixRefusedN'), fmtN(res.refused), res.refused > 0 ? 'red' : undefined)
     ] });
     if (res.stopped) out += '<p class="sh-fact">' + esc(W.t('ixStopped', [fmtN(res.done), fmtN(res.n)])) + '</p>';
@@ -654,7 +694,7 @@ var NextImport = (function (root) {
 
   function wire(h, ctx, cc, live) {
     var K = root.Kit, el = h.el, D = root.DB;
-    var state = 'choose', found = null, plan0 = null, errMsg = '', result = null;
+    var state = 'choose', found = null, plan0 = null, errMsg = '', result = null, parsed = null, syncedAtPlan = false, store0 = '';
 
     function q(sel) { return el.querySelector(sel); }
 
@@ -705,6 +745,7 @@ var NextImport = (function (root) {
           return Promise.resolve(D._rawAll(store)).then(function (raw) {
             if (live.closed) return;
             var exist = {}; exist[store] = raw;
+            parsed = f; store0 = store; syncedAtPlan = synced();
             found = { name: name }; plan0 = plan(f, exist, ctx.now());
             state = 'found'; draw(); markDirty();
           });
@@ -726,7 +767,20 @@ var NextImport = (function (root) {
       if (state !== 'found' || !plan0) return;
       var n = addCount(plan0);
       if (n === 0) return;
-      if (offline()) { var e = q('#ix-err'); if (e) { e.textContent = W.t('ixNeedNet'); e.hidden = false; } return; }
+      function say(w) { var e = q('#ix-err'); if (e) { e.textContent = W.t(w); e.hidden = false; } }
+      if (offline()) { say('ixNeedNet'); return; }
+      /* nothing is added from a copy that has not finished its first pull: what looks new may be the server's */
+      if (!synced()) { say('ixNotSynced'); return; }
+      if (!syncedAtPlan) {
+        /* planned before the pull finished: plan again from the complete copy and let the owner see the true counts */
+        Promise.resolve(D._rawAll(store0)).then(function (raw) {
+          if (live.closed) return;
+          var exist = {}; exist[store0] = raw;
+          plan0 = plan(parsed, exist, ctx.now()); syncedAtPlan = true; state = 'found'; draw();
+          var e2 = q('#ix-err'); if (e2) { e2.textContent = W.t('ixReplanned'); e2.hidden = false; }
+        }, function () { say('ixBad'); });
+        return;
+      }
       if (root.App && root.App.count) root.App.count('importExcel:add');
       state = 'adding'; live.adding = true; draw();
       cc.title = W.t('ixStopQ'); cc.ok = W.t('ixStop'); cc.cancel = W.t('ixKeepAdding');
@@ -763,7 +817,7 @@ var NextImport = (function (root) {
 
   var api = {
     readRows: readRows, loadFile: loadFile, commit: commit, xlsxRows: xlsxRows, excelXmlRows: excelXmlRows, csvRows: csvRows, detect: detect, plan: plan, runWrites: runWrites,
-    addCount: addCount, hash: hash, normReg: normReg, canInflate: canInflate, numText: numText, colIndex: colIndex, errText: errText, spec: spec,
+    addCount: addCount, keyOfRow: keyOfRow, synced: synced, hash: hash, normReg: normReg, canInflate: canInflate, numText: numText, colIndex: colIndex, errText: errText, spec: spec,
     MAX_BYTES: MAX_BYTES, MAX_ROWS: MAX_ROWS, BATCH: BATCH
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

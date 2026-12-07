@@ -456,7 +456,7 @@ test('4. 250 rows go in as 100 + 100 + 50, the store is reloaded once, and progr
 });
 
 test('4b. a batch between two others is a macrotask: the page is not starved', async () => {
-  const fresh = []; for (let i = 0; i < 300; i++) fresh.push({ id: 'p' + i, name: 'P' });
+  const fresh = []; for (let i = 0; i < 300; i++) fresh.push({ id: 'p' + i, name: 'P' + i });
   const db = fakeDB({ parts: [] }); let ticks = 0, during = 0;
   const timer = setInterval(() => { ticks++; }, 0);
   const res = await IMP.runWrites({ kind: 'parts', fresh, fills: [] }, db, { onBatch: () => { during = ticks; } });
@@ -466,7 +466,7 @@ test('4b. a batch between two others is a macrotask: the page is not starved', a
 });
 
 test('4c. Stop halts after the batch in flight; a rejected batch is counted refused and the next one still runs', async () => {
-  const fresh = []; for (let i = 0; i < 350; i++) fresh.push({ id: 'p' + i, name: 'P' });
+  const fresh = []; for (let i = 0; i < 350; i++) fresh.push({ id: 'p' + i, name: 'P' + i });
   let db = fakeDB({ parts: [] }), stop = false;
   let res = await IMP.runWrites({ kind: 'parts', fresh, fills: [] }, db, { stop: () => stop, onBatch: () => { stop = true; } });
   assert.strictEqual(res.stopped, true); assert.strictEqual(res.done, 100); assert.strictEqual(res.added, 100); assert.strictEqual(db.batches.length, 1);
@@ -501,6 +501,81 @@ test('4e. the sheet opens for the owner only; offline it is the connection row a
   const off = body(yes);
   delete globalThis.navigator;
   assert.ok(!/type="file"/.test(off) && off.indexOf(W.t('shOffline')) >= 0 && /cloud-off|k-tile-ic/.test(off));
+});
+
+/* ---- review fixes: create-only writes, the first-pull gate, the cumulative zip cap ---- */
+
+test('4f. HALF-SYNCED: a record the server had, which arrives between the preview and the batch, is never written over (id or key), and is counted already there', async () => {
+  const db = fakeDB({ parts: [] });                                  // the preview was planned from this empty copy
+  const p = await planOf('ID,Parts Name\n1,Brake pad\n2,Oil filter\n3,Clutch plate\n', { parts: [] });
+  assert.strictEqual(p.fresh.length, 3);
+  db.stores.parts.push({ id: 'part-1', name: 'Brake pad', qty: 50, unitCost: 120, shelf: 'A3', updatedAt: 5 });      // pull lands, same id
+  db.stores.parts.push({ id: 'srv-77', name: 'Oil Filter', partNo: '', qty: 9, unitCost: 80, updatedAt: 5 });         // pull lands, other id, same name
+  const res = await IMP.runWrites(p, db, {});
+  assert.strictEqual(res.added, 1, 'only the clutch plate');
+  assert.strictEqual(res.already, 2);
+  assert.strictEqual(res.refused, 0);
+  const bp = db.stores.parts.find((x) => x.id === 'part-1');
+  assert.strictEqual(bp.qty, 50); assert.strictEqual(bp.shelf, 'A3'); assert.strictEqual(bp.updatedAt, 5);
+  assert.strictEqual(db.stores.parts.filter((x) => /oil filter/i.test(x.name)).length, 1);
+  const body = IMP.spec(undefined, { can: () => true, now: () => 1 });
+  assert.ok(body);
+});
+
+test('4g. create-only holds for vendors and the roster too, and a deleted row counts as there', async () => {
+  let db = fakeDB({ vendors: [{ id: 'vend-1', name: 'Sharma Motors', phone: '99', _deleted: true }] });
+  let res = await IMP.runWrites({ kind: 'vendors', fresh: [{ id: 'vend-1', name: 'Sharma Motors' }, { id: 'vend-2', name: 'New Co' }], fills: [] }, db, {});
+  assert.strictEqual(res.added, 1); assert.strictEqual(res.already, 1);
+  assert.strictEqual(db.stores.vendors.find((v) => v.id === 'vend-1').phone, '99');
+  db = fakeDB({ buses: [{ id: 'srv-bus-9', regNo: 'MH 12 AB 1234', company: 'Mahalaxmi', model: 'Volvo', chassis: 'C1', engine: 'E1' }] });
+  res = await IMP.runWrites({ kind: 'roster', fresh: [{ id: 'bus-MH12AB1234', regNo: 'MH12AB1234', company: '', model: '', chassis: '', engine: '' }], fills: [] }, db, {});
+  assert.strictEqual(res.added, 0); assert.strictEqual(res.already, 1);
+  assert.strictEqual(db.stores.buses.length, 1); assert.strictEqual(db.stores.buses[0].model, 'Volvo');
+});
+
+test('4h. the sheet refuses Add until this device has finished its first pull, then re-plans before adding anything', async () => {
+  assert.strictEqual(IMP.synced(), false, 'no Boot at all is not synced');
+  global.Boot = { replica: () => ({ complete: false }) };
+  assert.strictEqual(IMP.synced(), false);
+  global.Boot = { replica: () => { throw new Error('x'); } };
+  assert.strictEqual(IMP.synced(), false);
+  global.Boot = { replica: () => ({ complete: true }) };
+  assert.strictEqual(IMP.synced(), true);
+  // the sheet itself, driven by a fake element
+  const db = fakeDB({ parts: [] }); global.DB = db;
+  let complete = false; global.Boot = { replica: () => ({ complete }) };
+  const L = {}, errEl = { textContent: '', hidden: true }, upd = [];
+  const el = { __x: 1, addEventListener(t, f) { (L[t] = L[t] || []).push(f); }, contains: () => true, querySelector: (s) => (s === '#ix-err' ? errEl : null),
+    ownerDocument: null, dispatchEvent() {} };
+  const fire = (t, ev) => (L[t] || []).forEach((f) => f(ev));
+  const spec = IMP.spec(undefined, { can: () => true, now: () => 1000, load: async () => {}, redraw() {} });
+  spec.onOpen({ el, update: (h) => upd.push(h), close() {} });
+  fire('change', { target: { type: 'file', files: [{ name: 'p.csv', size: 30, arrayBuffer: async () => ab(Buffer.from('ID,Parts Name\n1,Brake pad\n2,Oil filter\n')) }] } });
+  await new Promise((r) => setTimeout(r, 20));
+  const add = { closest: () => add, getAttribute: (a) => (a === 'data-act' ? 'ixAdd' : null) };
+  fire('click', { target: add });
+  assert.strictEqual(errEl.textContent, W.t('ixNotSynced'));
+  assert.strictEqual(db.batches.length, 0, 'nothing written');
+  db.stores.parts.push({ id: 'part-1', name: 'Brake pad', qty: 50 });
+  complete = true; errEl.hidden = true; errEl.textContent = '';
+  fire('click', { target: add });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(db.batches.length, 0, 'planned before the pull finished: re-planned, not written');
+  fire('click', { target: add });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(db.stores.parts.find((x) => x.id === 'part-1').qty, 50);
+  assert.strictEqual(db.stores.parts.length, 2, 'only the oil filter was added');
+  delete global.DB; delete global.Boot;
+});
+
+test('2e. the zip is capped in total: two entries each under the cap but over it together are refused as a bad file', async () => {
+  const pad = (n) => '<!--' + ' '.repeat(n) + '-->';
+  const wb = '<?xml version="1.0"?><workbook xmlns="x" xmlns:r="r"><sheets><sheet r:id="rId1"/></sheets></workbook>';
+  const mk = (n) => makeZip([{ name: 'xl/workbook.xml', data: wb, method: 8 }, { name: 'xl/sharedStrings.xml', data: '<sst>' + pad(n) + '</sst>', method: 8 },
+    { name: 'xl/worksheets/sheet1.xml', data: '<worksheet><sheetData>' + pad(n) + '</sheetData></worksheet>', method: 8 }]);
+  const code = async (p) => { try { await p; } catch (e) { return e.ixCode; } return 'read'; };
+  assert.strictEqual(await code(IMP.readRows(ab(mk(16 * 1024 * 1024)))), 'bad', '2 x 16 MB is over 30 MB');
+  assert.strictEqual(await code(IMP.readRows(ab(mk(10 * 1024 * 1024)))), 'read', '2 x 10 MB is under it');
 });
 
 /* =========================================================================================== 5. garage setup */
