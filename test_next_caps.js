@@ -56,8 +56,6 @@ const ALLOW = [
     why: '"people" is a v2 tab name, not an action; Saathi Next gates its People segment on crewPerf' },
   { roles: ['owner'], caps: ['assignDriver', 'gateCheck'],
     why: 'the owner has no Tonight tab (UX "Owner: three places", four tabs at most); grep -n "tonight" next/app.js next/desk.js shows Tonight only in the supervisor and crew manager homes. Gate decisions reach him through Inbox (gateDecide). Whether to add a Tonight place for him is his call' },
-  { roles: ['crewmanager'], caps: ['crewReviews'],
-    why: 'UX "Crew manager": reviews are a section of a person (the person sheet\'s reviews group), not a place of their own; two tabs only' },
   { roles: ['owner'], caps: ['bulkArchiveCrew'],
     why: 'never built in v2 (a v1 button that empties every bus); the owner decides whether to build it or drop the cap' }
 ];
