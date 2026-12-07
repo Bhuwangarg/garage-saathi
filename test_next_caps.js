@@ -38,27 +38,15 @@ fs.readdirSync(path.join(NEXT, 'sheets')).filter((f) => /\.js$/.test(f)).sort().
 
 /* ---------------------------------------------------------------------------------------------- the allowlist */
 const ALLOW = [
-  /* No next/ code asks ctx.can() for these and no control declares them: the v2 screen that used them is not rebuilt
-     in Saathi Next yet. grep -n "can('<cap>')" next/ is empty for each. */
-  { roles: ['owner', 'supervisor'], caps: ['addBus', 'manageCrewLogins', 'editFuelFill', 'logService', 'manageRoutes', 'liveMap',
-      'viewScoreboard', 'viewCompanyBilling', 'people'],
-    why: 'no UI in next/ yet (no can() call, no control): v2 screens buses/people/fuel/routes/map/scoreboard are not re-implemented. '
-      + '"people" is a v2 tab name; Saathi Next gates its People segment on crewPerf' },
-  { roles: ['owner'], caps: ['bulkArchiveCrew'], why: 'no UI in next/ (no can() call): crew bulk archive, owner only in v2' },
-  { roles: ['owner', 'supervisor', 'store', 'crewmanager'], caps: ['gatePass'],
-    why: 'no UI in next/: the gate pass is a v2 sheet, not re-implemented (no can(\'gatePass\') in next/)' },
-  { roles: ['owner', 'supervisor', 'store'], caps: ['viewWarranty'], why: 'no UI in next/: the warranty screen is not re-implemented' },
-  { roles: ['crewmanager'], caps: ['liveMap'], why: 'no live map screen in next/ (no can(\'liveMap\') call); the crew manager\'s Tonight has no map' },
-  { roles: ['owner', 'store'], caps: ['viewJobs'],
-    why: 'no job list for them in next/ yet: the owner\'s "In the workshop" tile and the store\'s Job cards row open the workshop sheet (S6); '
-      + 'Yard and My work declare viewJobs for the supervisor and the mechanic' },
-  { roles: ['store', 'mechanic'], caps: ['viewScoreboard'],
-    why: 'no can() call: the mechanic/store scoreboard is not a separate screen in next/ (the workshop and score sheets are S6)' },
-
-  /* Code that does check the capability, but whose control carries no declared id, so this check cannot see it. These
-     are the ones to fix by declaring an id, not by waiting. */
-  { roles: ['owner', 'supervisor', 'mechanic'], caps: ['viewStore'],
-    why: 'only the store\'s Counter draws the stock-count row (counter.js:597); the others reach no stock screen in next/' }
+  /* Owner's decisions (saathi-next-gaps-ux.md section 8), not gaps to park: each stays out until he answers. */
+  { roles: ['owner', 'supervisor'], caps: ['manageRoutes'],
+    why: 'routes were retired in v2 on purpose (v2/caps.js RETIRED); the owner decides whether they come back' },
+  { roles: ['owner', 'supervisor'], caps: ['viewCompanyBilling'],
+    why: 'v2 checks this cap but draws nothing (v2/screens/money.js:901); the owner decides whether a By company figure is wanted' },
+  { roles: ['owner', 'supervisor'], caps: ['people'],
+    why: '"people" is a v2 tab name, not an action; Saathi Next gates its People segment on crewPerf' },
+  { roles: ['owner'], caps: ['bulkArchiveCrew'],
+    why: 'never built in v2 (a v1 button that empties every bus); the owner decides whether to build it or drop the cap' }
 ];
 const ALLOWLIST = {};
 ALLOW.forEach((e) => e.roles.forEach((r) => e.caps.forEach((c) => { ALLOWLIST[r + ':' + c] = e.why; })));

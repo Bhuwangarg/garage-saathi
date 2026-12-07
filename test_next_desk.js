@@ -47,11 +47,11 @@ const ids = (role) => Desk.places(role).map((p) => p.id);
 /* ================================================================= part 1: places */
 
 test('owner: Today, Inbox, Money, Buses, People, Fuel, Reviews', () => {
-  assert.deepStrictEqual(ids('owner'), ['today', 'inbox', 'money', 'buses', 'people', 'fuel', 'reviews']);
+  assert.deepStrictEqual(ids('owner'), ['today', 'inbox', 'money', 'buses', 'people', 'fuel', 'stock', 'reviews']);
 });
 
 test('supervisor: Yard, Tonight, Inbox, Buses, People, Fuel, Money (Money as a Fleet segment)', () => {
-  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'people', 'fuel', 'fmoney']);
+  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'people', 'fuel', 'stock', 'fmoney']);
   const m = Desk.places('supervisor').filter((p) => p.id === 'fmoney')[0];
   assert.strictEqual(m.screen, 'fleet');
   assert.strictEqual(m.seg, 'money');
@@ -153,7 +153,7 @@ test('in a real page: sheets go to the detail pane, the picker stays a modal, un
     /* owner */
     await page.evaluate(() => Desk.mount(document.getElementById('screen'), mk('owner')));
     const items = await page.$$eval('.dk-item', (e) => e.map((x) => x.querySelector('span span').textContent));
-    assert.deepStrictEqual(items, ['Today', 'Inbox', 'Money', 'Buses', 'People', 'Fuel', 'Reviews']);
+    assert.deepStrictEqual(items, ['Today', 'Inbox', 'Money', 'Buses', 'People', 'Fuel', 'Stock', 'Reviews']);
     assert.strictEqual(await text('.dk-item.on'), 'Today');
     assert.strictEqual(await text('.dk-nav .dk-item[data-args="inbox"] .dk-count'), '7', 'the Inbox count is the screen\'s own count()');
 

@@ -225,7 +225,7 @@ var NextYard = (function (root) {
 
   var FILTER_WORD = { notStarted: 'flYChipNot', started: 'flYChipStarted', part: 'flYChipPart' };
 
-  function listHtml(cache, now, ctx) {
+  function listHtml(cache, now, ctx, view) {
     var K1 = K(), seg = view.seg, me = ctx.user;
     var all = rows(cache, seg, now, { q: view.q, filter: view.filter, me: me });
     if (!all.length) {
@@ -257,56 +257,67 @@ var NextYard = (function (root) {
   }
 
   var asked = {};
-  function ensureLoaded(ctx) {
+  function ensureLoaded(ctx, redraw) {
     var key = ctx.user ? ctx.user.id : '';
     if (asked[key]) return;
     asked[key] = true;
-    ctx.load(STORES).then(function () { ctx.redraw(); }, function () { asked[key] = false; });
+    ctx.load(STORES).then(function () { redraw(); }, function () { asked[key] = false; });
   }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
 
-  function render(el, ctx) {
-    var K1 = K(), cache = cacheNow(), now = ctx.now(), u = ctx.user || {};
-    ensureLoaded(ctx);
+  /* The Yard below its header: search, segments, chips, the cards, the Mechanics group. Drawn into `el` and wired there,
+     so the screen and S6's `workshop` sheet (next/sheets/workshop.js) share one body. `o.view` is the state of the
+     segment, filter and search (the sheet keeps its own, so opening it does not move the screen's), `o.redraw` repaints
+     the host (the sheet redraws only itself), `o.head` is html drawn above the search (the screen's header). */
+  function body(el, ctx, o) {
+    var K1 = K(), opts = o || {}, v = opts.view || view, redraw = opts.redraw || ctx.redraw;
+    var cache = cacheNow(), now = ctx.now(), u = ctx.user || {};
+    ensureLoaded(ctx, redraw);
     var loaded = STORES.every(function (n) { return Array.isArray(cache[n]); });
     var n = counts(cache, now, u);
     var segs = [{ id: 'yard', label: tt('flYSegYard') }];
     if (ctx.can('outsideJob')) segs.push({ id: 'away', label: tt('flYSegAway') });
     segs.push({ id: 'done', label: tt('flYSegDone') });
-    if (!segs.some(function (s) { return s.id === view.seg; })) view.seg = 'yard';
+    if (!segs.some(function (s) { return s.id === v.seg; })) v.seg = 'yard';
+    var list = function () { return listHtml(cacheNow(), ctx.now(), ctx, v); };
 
-    var html = '<div class="fl fl-yard">' + K1.header({ title: tt('flYTitle'), sub: n.buses === 1 ? tt('flYSubOne') : tt('flYSub', [n.buses]), avatar: { id: u.id, name: u.name } });
-    if (ctx.can('addJob')) html += '<div class="fl-cta">' + K1.button({ label: tt('flYNew'), icon: 'plus', act: 'flNew', control: 'yard-new' }) + '</div>';
-    html += K1.search({ id: 'fl-yard-q', placeholder: tt('flYSearch') });
-    html += K1.segmented({ id: 'flSeg', items: segs, on: view.seg }).replace('data-args="away"', 'data-args="away" data-control="yard-seg-away"');
-    if (view.seg === 'yard') {
-      html += K1.chips({ id: 'flChip', on: view.filter, items: [
+    var html = '<div class="fl fl-yard">' + (opts.head || '') + K1.search({ id: 'fl-yard-q', placeholder: tt('flYSearch') });
+    html += K1.segmented({ id: 'flSeg', items: segs, on: v.seg }).replace('data-args="away"', 'data-args="away" data-control="yard-seg-away"');
+    if (v.seg === 'yard') {
+      html += K1.chips({ id: 'flChip', on: v.filter, items: [
         { id: 'notStarted', label: tt('flYChipNot'), count: n.notStarted },
         { id: 'started', label: tt('flYChipStarted'), count: n.started },
         { id: 'part', label: tt('flYChipPart'), count: n.part }
       ] });
     }
-    if (view.seg === 'away' && typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('yardAway', ctx);
-    html += '<div class="fl-list" id="fl-yard-list" data-control="yard-list">' + (loaded ? listHtml(cache, now, ctx) : K1.skeleton(3)) + '</div>';
-    if (view.seg === 'yard' && loaded && !view.q) html += mechHtml(cache, ctx);
-    html += '</div>';
-    el.innerHTML = html;
+    if (v.seg === 'away' && typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('yardAway', ctx);
+    html += '<div class="fl-list" id="fl-yard-list" data-control="yard-list">' + (loaded ? list() : K1.skeleton(3)) + '</div>';
+    if (v.seg === 'yard' && loaded && !v.q) html += mechHtml(cache, ctx);
+    el.innerHTML = html + '</div>';
 
     var q = el.querySelector('#fl-yard-q');
     if (q) {
-      q.value = view.q;
+      q.value = v.q;
       /* The list alone is redrawn as someone types, so the field keeps focus (and the keyboard stays up). */
       q.addEventListener('input', function () {
-        view.q = q.value;
-        el.querySelector('#fl-yard-list').innerHTML = listHtml(cacheNow(), ctx.now(), ctx);
+        v.q = q.value;
+        el.querySelector('#fl-yard-list').innerHTML = list();
       });
     }
-    K1.on(el, 'flSeg', function (b) { view.seg = String(b.args); view.filter = null; ctx.redraw(); });
-    K1.on(el, 'flChip', function (b) { view.filter = view.filter === String(b.args) ? null : String(b.args); ctx.redraw(); });
-    K1.on(el, 'flNew', function (b) { ctx.open('newJob', {}); });
+    K1.on(el, 'flSeg', function (b) { v.seg = String(b.args); v.filter = null; redraw(); });
+    K1.on(el, 'flChip', function (b) { v.filter = v.filter === String(b.args) ? null : String(b.args); redraw(); });
     K1.on(el, 'flOpen', function (b) { ctx.open('job', { id: String(b.args) }, b); });
     if (typeof App !== 'undefined' && App.slotRows) K1.on(el, 'slot', App.slotOpen(ctx));
     K1.on(el, 'flMech', function (b) { ctx.open('yardMech', { id: String(b.args) }, b); });
+  }
+
+  function render(el, ctx) {
+    var K1 = K(), cache = cacheNow(), now = ctx.now(), u = ctx.user || {};
+    var n = counts(cache, now, u);
+    var head = K1.header({ title: tt('flYTitle'), sub: n.buses === 1 ? tt('flYSubOne') : tt('flYSub', [n.buses]), avatar: { id: u.id, name: u.name } });
+    if (ctx.can('addJob')) head += '<div class="fl-cta">' + K1.button({ label: tt('flYNew'), icon: 'plus', act: 'flNew', control: 'yard-new' }) + '</div>';
+    body(el, ctx, { head: head });
+    K1.on(el, 'flNew', function (b) { ctx.open('newJob', {}); });
   }
 
   /* "Open cards of {name}": the cards that mechanic is on, as the Yard's own rows. A card opens as the second sheet. */
@@ -336,7 +347,7 @@ var NextYard = (function (root) {
     App.defineSheet('yardMech', mechSheet);
   }
 
-  var api = { rows: rows, counts: counts, mechanics: mechanics, view: view, STORES: STORES, CAP: CAP };
+  var api = { body: body, rows: rows, counts: counts, mechanics: mechanics, view: view, STORES: STORES, CAP: CAP };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

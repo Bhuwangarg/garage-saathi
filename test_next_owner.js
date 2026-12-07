@@ -264,8 +264,8 @@ const can = (role) => (cap) => Caps.can(role, cap);
 test("the supervisor's Fleet has Money as a segment, the owner's does not (the owner has the tab); neither is a tab for the other", () => {
   const sup = F.segments('supervisor', can('supervisor'));
   const own = F.segments('owner', can('owner'));
-  assert.deepStrictEqual(sup, ['buses', 'people', 'fuel', 'money']);
-  assert.deepStrictEqual(own, ['buses', 'people', 'fuel', 'reviews']);
+  assert.deepStrictEqual(sup, ['buses', 'people', 'fuel', 'money', 'stock']);
+  assert.deepStrictEqual(own, ['buses', 'people', 'fuel', 'reviews', 'stock']);
   assert.ok(F.segments('crewmanager', can('crewmanager')).indexOf('money') < 0);
   assert.ok(F.segments('office', can('office')).indexOf('money') < 0);
 });

@@ -1,8 +1,654 @@
 /* Saathi Next -- logins and PINs. Plain script, ES5. Styles: next/sheets/logins.css (prefix lg-). Words: prefix lg.
- * Owned by slice S3 of saathi-next-gaps (docs/v2/plan/saathi-next-gaps-ui.md section 6); empty until that slice lands.
+ * Slice S3 of saathi-next-gaps. Spec: docs/v2/plan/saathi-next-gaps-ui.md section 6 (and UX F5), decisions D3, D4, D5, D14.
  *
- * S0 made this file so the slice owns only files that already exist: index.html loads it, sw.js keeps it and
- * test_next_caps.js requires it. A slice registers here, through the seams in next/app.js:
- *   App.defineSheet(name, fn, { cap: { id, where } })     a sheet, with the control it declares
- *   App.slot(slotName, { cap, sheet, args, title, icon, order, ... })    a row on a screen that drew a hook for it
- * A slot entry with no cap is drawn for nobody. */
+ * WHAT IS HERE. The "Signing in" group on the person sheet and "Make PINs for this bus" on the bus sheet (both slots,
+ * drawn through App.slot), the `staffLogins` register that the Profile row opens, and its three small sheets: `lgStaff`
+ * (one login), `lgAdd` (a new login), `lgRename`. Every control needs the network and nothing is queued.
+ *
+ * THE PIN. A PIN is a credential, and a PIN in the wrong place is a stored PIN, so the rules are blunt:
+ *   - made on this device with crypto.getRandomValues and sent with Sync.setPin (the server keeps a hash). A bus batch is
+ *     the exception: Sync.registerRoster makes those on the server and hands them back once.
+ *   - shown by `pinOnce`, opened from THIS file with Kit.sheet.open and never through ctx.open: ctx.open puts its args
+ *     in a data attribute, a history entry and the desk's back stack, and the PIN would be in all three. On the desk the
+ *     sheet is `modal` (D3) so the detail pane never keeps it.
+ *   - held in one closure variable (`shown`), nulled by the sheet's onClose. Never in a toast, a word, a data attribute,
+ *     storage or the console. No Copy and no Share (D4): a PIN in a clipboard or a chat is a stored PIN.
+ *   - this file has no console call at all, and no Math.random. test_next_s3.js reads the source for both.
+ *
+ * WHO MAY ACT ON WHOM mirrors sync_server.py and the server stays the judge (a 403 still shows its toast):
+ *   new PIN  may_manage(): owner any login but their own; supervisor store, mechanic, driver, conductor.
+ *   rename   /auth/users/rename: owner any; supervisor any but an owner's. It is NOT the PIN rule (the supervisor may
+ *            rename a crew manager or an office login), and v2/screens/people.js mayRename says the same.
+ *   delete   owner only, never their own.
+ *   add      may_manage() again: owner supervisor/crew manager/store/mechanic/office; supervisor store/mechanic. */
+var Logins = (function (root) {
+  'use strict';
+
+  /* ===== Words (prefix lg) ================================================================================= */
+
+  W.register({
+    lgHead: { en: 'Signing in', hi: 'लॉगिन' },
+    lgSignsAs: { en: 'Signs in as {0}', hi: '{0} नाम से लॉगिन' },
+    lgNone: { en: 'No login yet', hi: 'अभी लॉगिन नहीं' },
+    lgNewPin: { en: 'New PIN', hi: 'नया PIN' },
+    lgRename: { en: 'Rename the login', hi: 'लॉगिन का नाम बदलें' },
+    lgMakeOne: { en: 'Make a PIN for {0}', hi: '{0} का PIN बनाएँ' },
+    lgNewQ: { en: 'Give {0} a new PIN?', hi: '{0} को नया PIN दें?' },
+    lgStops: { en: 'Their current PIN stops working at once.', hi: 'उनका अभी का PIN तुरंत बंद हो जाएगा।' },
+    lgMake: { en: 'Make a new PIN', hi: 'नया PIN बनाएँ' },
+    lgWorking: { en: 'Working', hi: 'हो रहा है' },
+    lgRefused: { en: 'You cannot change this login.', hi: 'आप यह लॉगिन नहीं बदल सकते।' },
+    lgFailed: { en: 'No new PIN was made. Try again when there is a signal.', hi: 'नया PIN नहीं बना। सिग्नल मिलने पर फिर कोशिश करें।' },
+    lgBusRow: { en: 'Make PINs for this bus ({0})', hi: 'इस बस के PIN बनाएँ ({0})' },
+    lgBusQ: { en: 'Make PINs for {0} people on {1}?', hi: '{1} के {0} लोगों के PIN बनाएँ?' },
+    lgBusQ1: { en: 'Make a PIN for {0} on {1}?', hi: '{1} पर {0} का PIN बनाएँ?' },
+    lgOnce: { en: 'Each PIN is shown once.', hi: 'हर PIN एक ही बार दिखेगा।' },
+    lgMakeAll: { en: 'Make the PINs', hi: 'PIN बनाएँ' },
+    lgPinT: { en: 'New PIN', hi: 'नया PIN' },
+    lgBusT: { en: 'PINs for {0}', hi: '{0} के PIN' },
+    lgShown: { en: 'Shown once. Tell {0} now or write it down.', hi: 'एक ही बार दिखेगा। {0} को अभी बताएँ या लिख लें।' },
+    lgDone: { en: 'Done', hi: 'हो गया' },
+    lgNotMade: { en: 'Not made', hi: 'नहीं बना' },
+    lgNotMadeN: { en: '{0} not made. Try again from the bus.', hi: '{0} नहीं बने। बस से फिर कोशिश करें।' },
+    lgCloseQ: { en: 'Close without the PIN?', hi: 'PIN के बिना बंद करें?' },
+    lgCloseMsg: { en: 'You cannot see it again. You would have to make a new one.', hi: 'यह फिर नहीं दिखेगा। नया बनाना पड़ेगा।' },
+    lgKeep: { en: 'Keep it open', hi: 'खुला रखें' },
+    lgClose: { en: 'Close', hi: 'बंद करें' },
+    lgStaff: { en: 'Staff logins', hi: 'स्टाफ़ लॉगिन' },
+    lgCount: { en: '{0} logins', hi: '{0} लॉगिन' },
+    lgYou: { en: '{0}, you', hi: '{0}, आप' },
+    lgAdd: { en: 'Add a login', hi: 'लॉगिन जोड़ें' },
+    lgNew: { en: 'New login', hi: 'नया लॉगिन' },
+    lgRole: { en: 'Role', hi: 'काम' },
+    lgPin: { en: 'PIN', hi: 'PIN' },
+    lgPinPh: { en: '4 digits', hi: '4 अंक' },
+    lgAddSave: { en: 'Add the login', hi: 'लॉगिन जोड़ें' },
+    lgNeedRole: { en: 'Choose the role', hi: 'काम चुनें' },
+    lgNeedPin: { en: 'Type a 4-digit PIN', hi: '4 अंकों का PIN लिखें' },
+    lgAdded: { en: 'Login added for {0}', hi: '{0} का लॉगिन जुड़ गया' },
+    lgEasy: { en: 'This PIN is too easy to guess. Choose another.', hi: 'यह PIN आसानी से पहचाना जा सकता है। दूसरा चुनें।' },
+    lgHas: { en: '{0} already has a login.', hi: '{0} का लॉगिन पहले से है।' },
+    lgDelete: { en: 'Delete this login', hi: 'यह लॉगिन हटाएँ' },
+    lgDeleteQ: { en: 'Delete {0}\'s login?', hi: '{0} का लॉगिन हटाएँ?' },
+    lgDeleteMsg: { en: 'They cannot sign in any more. Their past work stays.', hi: 'वे अब लॉगिन नहीं कर पाएँगे। उनका पुराना काम रहेगा।' },
+    lgDeleted: { en: 'Login deleted', hi: 'लॉगिन हटाया गया' },
+    lgSaveName: { en: 'Save the name', hi: 'नाम सहेजें' },
+    lgNameSaved: { en: 'Name saved', hi: 'नाम सहेजा गया' },
+    lgNoStaff: { en: 'No staff logins yet', hi: 'अभी कोई स्टाफ़ लॉगिन नहीं' },
+    /* not in the spec's table, needed by it: the singular count (UI 3.4 "every count string has a singular"), the
+       "Name" label and its hint (UI 6.5 names the hints but gives no id for this one), and the three seat names */
+    lgCount1: { en: '1 login', hi: '1 लॉगिन' },
+    lgName: { en: 'Name', hi: 'नाम' },
+    lgNeedName: { en: 'Type the name', hi: 'नाम लिखें' },
+    lgSeat1: { en: 'Driver 1', hi: 'ड्राइवर 1' },
+    lgSeat2: { en: 'Driver 2', hi: 'ड्राइवर 2' },
+    lgSeatC: { en: 'Conductor', hi: 'कंडक्टर' }
+  });
+
+  /* ===== small lookups ===================================================================================== */
+
+  function K() { return root.Kit; }
+  function A() { return root.App; }
+  function esc(s) { return K().esc(s); }
+  function w(id, a) { return W.t(id, a); }
+  function live(x) { return !!x && !x._deleted; }
+  function offline() { return !!(root.navigator && root.navigator.onLine === false); }
+  function doc() { return root.document || null; }
+
+  var ROLE_WORD = { owner: 'roleOwner', supervisor: 'roleSupervisor', crewmanager: 'roleCrewManager', store: 'roleStore',
+    mechanic: 'roleMechanic', driver: 'roleDriver', conductor: 'roleConductor', office: 'roleOffice' };
+  function roleWord(r) { return ROLE_WORD[String(r)] ? w(ROLE_WORD[String(r)]) : String(r || ''); }
+
+  /* the staff register's groups, in this order (UI 6.5); crew are not listed */
+  var STAFF_ORDER = ['owner', 'supervisor', 'crewmanager', 'store', 'mechanic', 'office'];
+  var SUPERVISOR_MANAGES = ['store', 'mechanic', 'driver', 'conductor'];
+  var ADD_OWNER = ['supervisor', 'crewmanager', 'store', 'mechanic', 'office'];
+  var ADD_SUPERVISOR = ['store', 'mechanic'];
+
+  /* ===== who may act on whom (mirrors sync_server.py; the server stays the judge) ========================= */
+
+  function mayPin(role, targetRole, targetId, selfId) {
+    if (targetId === undefined || targetId === null || String(targetId) === String(selfId)) return false;
+    if (role === 'owner') return STAFF_ORDER.indexOf(String(targetRole)) >= 0 || SUPERVISOR_MANAGES.indexOf(String(targetRole)) >= 0;
+    return role === 'supervisor' && SUPERVISOR_MANAGES.indexOf(String(targetRole)) >= 0;
+  }
+  function mayRename(role, targetRole) {
+    if (role === 'owner') return true;
+    return role === 'supervisor' && String(targetRole) !== 'owner';
+  }
+  function mayDelete(role, targetId, selfId) { return role === 'owner' && String(targetId) !== String(selfId); }
+  function addRoles(role) { return role === 'owner' ? ADD_OWNER.slice() : (role === 'supervisor' ? ADD_SUPERVISOR.slice() : []); }
+
+  /* ===== the PIN ============================================================================================ */
+
+  /* The old app's list (v2/screens/people.js EASY_PINS): the server refuses these as "choose a different PIN". */
+  var EASY_PINS = ['0001', '0002', '0003', '0010', '0123', '1234', '2345', '3456', '4567', '5678', '6789', '9876', '4321'];
+  /* floor(2^32 / 10000) * 10000: a draw at or above it is thrown away, so every PIN is as likely as every other */
+  var LIMIT = 4294960000;
+
+  /* Four digits from crypto.getRandomValues, or null. There is no other source: no Math.random, ever. */
+  function freshPin() {
+    var c = root.crypto, i, a, pin;
+    if (!c || typeof c.getRandomValues !== 'function') return null;
+    for (i = 0; i < 60; i++) {
+      a = new Uint32Array(1);
+      c.getRandomValues(a);
+      if (a[0] >= LIMIT) continue;
+      pin = String(a[0] % 10000);
+      while (pin.length < 4) pin = '0' + pin;
+      if (EASY_PINS.indexOf(pin) === -1 && !/^(\d)\1{3}$/.test(pin)) return pin;
+    }
+    return null;
+  }
+
+  /* Make a PIN and send it; a server 400 is "choose a different PIN" (a demo or the old shared one), so make another.
+     Three tries, as v2 does. Resolves the PIN; rejects with the server's error (the caller reads only its status). */
+  function setPinFor(userId) {
+    var s = root.Sync;
+    var attempt = function (left) {
+      var made = freshPin();
+      if (!made) return Promise.reject(new Error('no random'));
+      return Promise.resolve(s.setPin(userId, made)).then(function () { return made; }, function (e) {
+        if (left > 1 && /setPin 400/.test(String(e && e.message))) return attempt(left - 1);
+        throw e;
+      });
+    };
+    return attempt(3);
+  }
+
+  /* The one place a PIN is held. Set when pinOnce draws, nulled by its onClose. */
+  var shown = null;
+
+  function pinCardHtml(pin) { return '<div class="lg-pin">' + esc(pin) + '</div>'; }
+
+  /* pinOnce (UI 6.3). data is { one: { id, name, role, pin } } or { batch: { reg, rows: [{ id, name, seat, pin }] } }. */
+  function openPin(data) {
+    var k = K(), body, title, nm;
+    if (data.one) {
+      nm = data.one.name;
+      title = w('lgPinT');
+      body = '<div class="lg-who">' + k.avatar({ id: data.one.id, name: nm, size: 64 }) + '<h3 class="pf-name">' + esc(nm) + '</h3><p class="pf-role">' +
+        esc(roleWord(data.one.role)) + '</p></div>' + pinCardHtml(data.one.pin) + '<p class="k-foot lg-foot">' + esc(w('lgShown', [nm])) + '</p>';
+    } else {
+      title = w('lgBusT', [data.batch.reg]);
+      var missed = 0;
+      body = k.group({
+        rows: data.batch.rows.map(function (r) {
+          if (!r.pin) missed++;
+          return k.row({ avatar: { id: r.id, name: r.name }, title: r.name, sub: r.seat,
+            right: r.pin ? { html: '<span class="lg-pin-s">' + esc(r.pin) + '</span>' } : { text: w('lgNotMade'), tone: 'red' } });
+        }),
+        foot: missed ? w('lgNotMadeN', [missed]) : undefined
+      });
+    }
+    shown = data;
+    var go = function () {
+      var h = k.sheet.open({
+        name: 'pinOnce', modal: true, detent: 'large', title: title, body: body,
+        actions: [k.button({ label: w('lgDone'), act: 'lgPinDone' })],
+        confirmClose: { title: w('lgCloseQ'), body: w('lgCloseMsg'), cancel: w('lgKeep'), ok: w('lgClose') },
+        onClose: function () { shown = null; }
+      });
+      k.on(h.el, 'lgPinDone', function () { h.close(); });
+      body = null;
+    };
+    /* The kit holds two sheets at most and a third overwrites the second's content, which here would draw the PIN
+       inside another sheet that nothing ever clears. With two already up, the top one closes first. */
+    var d = doc();
+    if (d && d.querySelectorAll && d.querySelectorAll('.k-sheet').length >= 2) {
+      k.sheet.close();
+      root.setTimeout(go, 300);
+    } else go();
+  }
+
+  /* ===== the row that says "Working" ======================================================================= */
+
+  var busy = false;
+
+  /* A slot row opens a sheet function, which is handed no element, so the tapped row is the focused one. Sheets in
+     this file pass their own element. Returns a function that puts the row back. */
+  function working(el) {
+    var d = doc();
+    if (!el && d && d.activeElement && d.activeElement.classList && d.activeElement.classList.contains('k-row')) el = d.activeElement;
+    if (!el || !el.setAttribute) return function () {};
+    var r = el.querySelector('.k-row-r'), made = null, was = null;
+    if (r) { was = r.innerHTML; r.textContent = w('lgWorking'); }
+    else { made = d.createElement('span'); made.className = 'k-row-r'; made.textContent = w('lgWorking'); el.insertBefore(made, el.querySelector('.k-chev')); }
+    el.setAttribute('aria-disabled', 'true');
+    return function () {
+      el.removeAttribute('aria-disabled');
+      if (made && made.parentNode) made.parentNode.removeChild(made);
+      else if (r && was !== null) r.innerHTML = was;
+    };
+  }
+
+  function refusedOrFailed(e, refusedId, failedId) {
+    return /\b403\b|forbidden|only the owner/.test(String(e && e.message)) ? w(refusedId) : w(failedId);
+  }
+
+  /* ===== the login of a crew person ======================================================================== */
+
+  function usersOf(ctx) { return ctx.rows('users').filter(live); }
+  function userById(ctx, id) {
+    var us = usersOf(ctx), i;
+    for (i = 0; i < us.length; i++) if (String(us[i].id) === String(id)) return us[i];
+    return null;
+  }
+  /* a crew person's login is the users row with their userId, and a login made for one takes the person's own id */
+  function loginIdOf(d) { return String(d.userId || d.id); }
+  function crewRole(d) { return d && d.crewRole === 'conductor' ? 'conductor' : 'driver'; }
+  function loginOf(ctx, d) { return userById(ctx, loginIdOf(d)); }
+  function personOf(ctx, id) {
+    var ds = ctx.rows('drivers'), i;
+    for (i = 0; i < ds.length; i++) if (live(ds[i]) && String(ds[i].id) === String(id)) return ds[i];
+    return null;
+  }
+
+  /* ===== flows ============================================================================================== */
+
+  /* New PIN for one login: the dialog, then the PIN made here and sent, then pinOnce. `el` is the row to mark. */
+  function newPinFlow(ctx, user, el) {
+    if (busy) return;
+    var name = String(user.name || user.id);
+    K().dialog({ title: w('lgNewQ', [name]), body: w('lgStops'), ok: w('lgMake'), danger: true }).then(function (yes) {
+      if (!yes || busy) return;
+      busy = true;
+      var undo = working(el);
+      setPinFor(user.id).then(function (pin) {
+        busy = false; undo();
+        openPin({ one: { id: user.id, name: name, role: user.role, pin: pin } });
+      }, function (e) {
+        busy = false; undo();
+        K().toast(refusedOrFailed(e, 'lgRefused', 'lgFailed'));
+      });
+    });
+  }
+
+  /* registerRoster makes the PINs on the server; they come back once, keyed by login id */
+  function rosterFlow(roster, done) {
+    if (busy) return;
+    var s = root.Sync;
+    busy = true;
+    var undo = working(null);
+    Promise.resolve(s.registerRoster(roster)).then(function (r) {
+      busy = false; undo();
+      done((r && r.pins) || {});
+    }, function () {
+      busy = false; undo();
+      K().toast(w('lgFailed'));
+    });
+  }
+
+  function deny(title) {
+    return { title: title, detent: 'medium', body: K().empty({ icon: 'lock', title: w('shNoOpen'), sub: w('shAsk') }) };
+  }
+  function offlineRow() {
+    return K().row({ icon: { name: 'cloud-off', tone: 'grey' }, title: { html: '<span class="k-muted">' + esc(w('shOffline')) + '</span>' } });
+  }
+
+  /* slot sheet: New PIN on a person's login (no sheet of its own: the dialog is the whole step) */
+  function newPinSheet(args, ctx) {
+    if (!ctx.can('manageCrewLogins')) return deny(w('lgNewPin'));
+    if (offline()) { K().toast(w('shOffline')); return null; }
+    var u = userById(ctx, args && args.id);
+    if (!u || !mayPin(ctx.role, u.role, u.id, ctx.user && ctx.user.id)) return deny(w('lgNewPin'));
+    newPinFlow(ctx, u, null);
+    return null;
+  }
+
+  /* slot sheet: "Make a PIN for {name}" (D5): a one-person registerRoster, then pinOnce */
+  function makeOneSheet(args, ctx) {
+    if (!ctx.can('manageCrewLogins')) return deny(w('lgHead'));
+    if (offline()) { K().toast(w('shOffline')); return null; }
+    var d = personOf(ctx, args && args.id);
+    if (!d || loginOf(ctx, d)) return null;
+    var id = loginIdOf(d), name = String(d.name || d.id), role = crewRole(d);
+    rosterFlow([{ id: id, name: name, role: role }], function (pins) {
+      if (pins[id]) openPin({ one: { id: id, name: name, role: role, pin: String(pins[id]) } });
+      else K().toast(w('lgFailed'));
+    });
+    return null;
+  }
+
+  /* the seat-holders of a bus who have no login, in seat order */
+  function busNeeds(ctx, bus) {
+    var S = root.Seats, out = [];
+    if (!S || !bus) return out;
+    var seats = S.of(ctx.rows('drivers').filter(live)).bus(bus.id);
+    [['d1', 'lgSeat1'], ['d2', 'lgSeat2'], ['con', 'lgSeatC']].forEach(function (s) {
+      var d = seats[s[0]];
+      if (d && !loginOf(ctx, d)) out.push({ d: d, seat: s[1] });
+    });
+    return out;
+  }
+
+  /* slot sheet: "Make PINs for this bus": the dialog, registerRoster for the ones without a login, then pinOnce */
+  function busPinsSheet(args, ctx) {
+    if (!ctx.can('manageCrewLogins')) return deny(w('lgHead'));
+    if (offline()) { K().toast(w('shOffline')); return null; }
+    var bus = null;
+    ctx.rows('buses').forEach(function (b) { if (live(b) && String(b.id) === String(args && args.busId)) bus = b; });
+    var need = busNeeds(ctx, bus);
+    if (!need.length) return null;
+    var reg = String(bus.regNo || bus.id), n = need.length;
+    K().dialog({
+      title: n === 1 ? w('lgBusQ1', [String(need[0].d.name || need[0].d.id), reg]) : w('lgBusQ', [n, reg]),
+      body: w('lgOnce'), ok: w('lgMakeAll')
+    }).then(function (yes) {
+      if (!yes) return;
+      rosterFlow(need.map(function (x) { return { id: loginIdOf(x.d), name: String(x.d.name || x.d.id), role: crewRole(x.d) }; }), function (pins) {
+        openPin({ batch: { reg: reg, rows: need.map(function (x) {
+          var id = loginIdOf(x.d);
+          return { id: id, name: String(x.d.name || x.d.id), seat: w(x.seat), pin: pins[id] ? String(pins[id]) : '' };
+        }) } });
+      });
+    });
+    return null;
+  }
+
+  /* ===== sheet plumbing ===================================================================================== */
+
+  /* redraw a part of an open sheet when the connection comes or goes; the listener is removed in onClose */
+  function watchOnline(draw) {
+    var r = root;
+    if (!r.addEventListener) return function () {};
+    r.addEventListener('online', draw);
+    r.addEventListener('offline', draw);
+    return function () { r.removeEventListener('online', draw); r.removeEventListener('offline', draw); };
+  }
+  function setAct(h, html) {
+    var a = h && h.el && h.el.querySelector ? h.el.querySelector('.k-sheet-act') : null;
+    if (a) a.innerHTML = html;
+  }
+
+  /* what the reader has seen change this session, until the next pull says the same: a rename, a delete, a new login */
+  var seen = { names: {}, gone: {}, added: [] };
+  var redrawList = null;
+
+  function staffRows(ctx) {
+    var out = [], have = {};
+    usersOf(ctx).forEach(function (u) {
+      have[String(u.id)] = true;
+      if (seen.gone[String(u.id)]) return;
+      out.push({ id: String(u.id), name: String(seen.names[String(u.id)] || u.name || u.id), role: String(u.role) });
+    });
+    seen.added.forEach(function (u) { if (!have[u.id] && !seen.gone[u.id]) out.push({ id: u.id, name: String(seen.names[u.id] || u.name), role: u.role }); });
+    return out.filter(function (u) { return STAFF_ORDER.indexOf(u.role) >= 0; });
+  }
+
+  /* ===== staffLogins (UI 6.5) =============================================================================== */
+
+  function staffListBody(ctx, limit) {
+    var k = K(), me = ctx.user ? String(ctx.user.id) : '', off = offline();
+    var rows = staffRows(ctx), html = '', drawn = 0, left = 0;
+    if (off) html += k.group({ rows: [offlineRow()] });
+    if (!rows.length) return html + k.empty({ icon: 'key', title: w('lgNoStaff') });
+    STAFF_ORDER.forEach(function (role) {
+      var mine = rows.filter(function (u) { return u.role === role; }).sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+      var shownRows = [];
+      mine.forEach(function (u) {
+        if (drawn >= limit) { left++; return; }
+        drawn++;
+        var act = !off && (mayPin(ctx.role, u.role, u.id, me) || mayRename(ctx.role, u.role));
+        var o = { avatar: { id: u.id, name: u.name }, title: u.id === me ? w('lgYou', [u.name]) : u.name, sub: roleWord(u.role) };
+        if (act) { o.act = 'lgStaffOpen'; o.args = u.id; o.chevron = true; o.control = 'lg-staff-row'; }
+        shownRows.push(k.row(o));
+      });
+      if (shownRows.length) html += k.group({ head: roleWord(role), rows: shownRows });
+    });
+    if (left) html += '<button type="button" class="k-btn k-btn-plain n4-more" data-act="lgMore"><span>' + esc(w('shMore', [left])) + '</span></button>';
+    return html;
+  }
+
+  function staffActions(ctx) {
+    if (offline() || !ctx.can('manageStaff') || !addRoles(ctx.role).length) return '';
+    return K().button({ label: w('lgAdd'), act: 'lgAddOpen', control: 'lg-add' });
+  }
+
+  function staffSpec(args, ctx) {
+    var k = K();
+    if (!ctx.can('manageStaff')) return deny(w('lgStaff'));
+    var limit = 200, off = null;
+    var count = staffRows(ctx).length;
+    return {
+      name: 'staffLogins', title: w('lgStaff'), sub: count === 1 ? w('lgCount1') : w('lgCount', [count]), detent: 'large',
+      body: staffListBody(ctx, limit),
+      actions: staffActions(ctx) ? [staffActions(ctx)] : undefined,
+      onOpen: function (h) {
+        var draw = function () {
+          h.update(staffListBody(ctx, limit));
+          setAct(h, staffActions(ctx));
+        };
+        off = watchOnline(draw);
+        redrawList = function () {
+          draw();
+          var t = h.el.querySelector('.k-sheet-sub');
+          var n = staffRows(ctx).length;
+          if (t) t.textContent = n === 1 ? w('lgCount1') : w('lgCount', [n]);
+        };
+        k.on(h.el, 'lgStaffOpen', function (b) { ctx.open('lgStaff', { id: String(b.args) }, b); });
+        k.on(h.el, 'lgAddOpen', function (b) { ctx.open('lgAdd', undefined, b); });
+        k.on(h.el, 'lgMore', function () { limit += 200; draw(); });
+      },
+      onClose: function () { if (off) off(); off = null; redrawList = null; }
+    };
+  }
+
+  /* ===== lgStaff: one login ================================================================================= */
+
+  function staffOneSpec(args, ctx) {
+    var k = K(), me = ctx.user ? String(ctx.user.id) : '';
+    var u = null;
+    staffRows(ctx).forEach(function (x) { if (x.id === String(args && args.id)) u = x; });
+    if (!ctx.can('manageStaff') || !u) return deny(w('lgStaff'));
+    var pin = mayPin(ctx.role, u.role, u.id, me), ren = mayRename(ctx.role, u.role), del = mayDelete(ctx.role, u.id, me);
+    if (!pin && !ren) return deny(u.name);
+    var off = null;
+    var draw = function () {
+      if (offline()) return k.group({ rows: [offlineRow()] });
+      var rows = [];
+      if (pin) rows.push(k.row({ icon: { name: 'key', tone: 'grey' }, title: w('lgNewPin'), act: 'lgNewPinGo', chevron: true, control: 'lg-newpin' }));
+      if (ren) rows.push(k.row({ icon: { name: 'person', tone: 'grey' }, title: w('lgRename'), act: 'lgRenameGo', chevron: true, control: 'lg-rename' }));
+      var out = k.group({ rows: rows });
+      if (del) out += k.group({ rows: [k.row({ title: { html: '<span class="fl-danger">' + esc(w('lgDelete')) + '</span>' }, act: 'lgDeleteGo', control: 'lg-delete' })] });
+      return out;
+    };
+    return {
+      name: 'lgStaff', title: u.name, sub: roleWord(u.role), detent: 'large', body: draw(),
+      onClose: function () { if (off) off(); off = null; },
+      onOpen: function (h) {
+        off = watchOnline(function () { h.update(draw()); });
+        k.on(h.el, 'lgNewPinGo', function (b) { newPinFlow(ctx, { id: u.id, name: u.name, role: u.role }, b); });
+        k.on(h.el, 'lgRenameGo', function (b) { ctx.open('lgRename', { id: u.id }, b); });
+        k.on(h.el, 'lgDeleteGo', function () {
+          k.dialog({ title: w('lgDeleteQ', [u.name]), body: w('lgDeleteMsg'), ok: w('lgDelete'), danger: true }).then(function (yes) {
+            if (!yes || busy) return;
+            busy = true;
+            Promise.resolve(root.Sync.deleteStaff(u.id)).then(function () {
+              busy = false;
+              seen.gone[u.id] = true;
+              k.toast(w('lgDeleted'));
+              if (redrawList) redrawList();
+              h.close();
+            }, function (e) { busy = false; k.toast(refusedOrFailed(e, 'lgRefused', 'shNotSaved')); });
+          });
+        });
+      }
+    };
+  }
+
+  /* ===== lgRename =========================================================================================== */
+
+  function renameSpec(args, ctx) {
+    var k = K(), off = null;
+    var id = String(args && args.id), cur = null;
+    staffRows(ctx).forEach(function (x) { if (x.id === id) cur = x; });
+    if (!cur) { var cu = userById(ctx, id); if (cu) cur = { id: id, name: String(cu.name || cu.id), role: String(cu.role) }; }
+    if (!ctx.can('manageCrewLogins') || !cur || !mayRename(ctx.role, cur.role)) return deny(w('lgRename'));
+    var val = cur.name, saving = false;
+    var form = function () {
+      return offline() ? k.group({ rows: [offlineRow()] })
+        : k.group({ rows: [k.field({ id: 'lg-name', label: w('lgName'), value: cur.name, stack: true })] });
+    };
+    var acts = function () {
+      if (offline()) return '';
+      var ok = String(val).replace(/\s+/g, ' ').replace(/^ | $/g, '') !== '';
+      return k.button({ label: saving ? w('shSaving') : w('lgSaveName'), act: 'lgSaveGo', disabled: !ok || saving, hint: ok ? undefined : w('lgNeedName') });
+    };
+    return {
+      name: 'lgRename', title: w('lgRename'), sub: cur.name, detent: 'medium', body: form(), actions: [acts()],
+      onClose: function () { if (off) off(); off = null; },
+      onOpen: function (h) {
+        off = watchOnline(function () { h.update(form()); setAct(h, acts()); });
+        h.el.addEventListener('input', function (ev) {
+          if (ev.target && ev.target.id === 'lg-name') { val = ev.target.value; setAct(h, acts()); }
+        });
+        k.on(h.el, 'lgSaveGo', function (b) {
+          if (saving) return;
+          var nm = String(val).replace(/\s+/g, ' ').replace(/^ | $/g, '');
+          if (!nm) { k.shake(b); return; }
+          saving = true; setAct(h, acts());
+          Promise.resolve(root.Sync.renameStaff(id, nm)).then(function () {
+            seen.names[id] = nm;
+            k.toast(w('lgNameSaved'));
+            if (redrawList) redrawList();
+            h.close();
+          }, function (e) {
+            saving = false; setAct(h, acts());
+            k.toast(refusedOrFailed(e, 'lgRefused', 'shNotSaved'));
+          });
+        });
+      }
+    };
+  }
+
+  /* ===== lgAdd ============================================================================================== */
+
+  function addSpec(args, ctx) {
+    var k = K(), off = null;
+    var roles = addRoles(ctx.role);
+    if (!ctx.can('manageStaff') || !roles.length) return deny(w('lgNew'));
+    /* name, role and PIN are typed into this closure and nowhere else; the PIN is cleared before the sheet closes */
+    var st = { name: '', role: '', pin: '', saving: false, err: '' };
+    var okPin = function () { return /^\d{4}$/.test(st.pin); };
+    var missing = function () {
+      if (!String(st.name).replace(/\s+/g, '')) return w('lgNeedName');
+      if (!st.role) return w('lgNeedRole');
+      if (!okPin()) return w('lgNeedPin');
+      return '';
+    };
+    var form = function () {
+      if (offline()) return k.group({ rows: [offlineRow()] });
+      return k.group({ rows: [k.field({ id: 'lg-name', label: w('lgName'), value: st.name, stack: true })] }) +
+        '<div class="k-section"><h2 class="k-section-t">' + esc(w('lgRole')) + '</h2></div>' +
+        k.chips({ id: 'lgRole', on: st.role, items: roles.map(function (r) { return { id: r, label: roleWord(r) }; }) }) +
+        '<div class="sh-gap"></div>' +
+        k.group({ rows: [k.field({ id: 'lg-pin', label: w('lgPin'), type: 'text', inputmode: 'numeric', maxlength: 4, placeholder: w('lgPinPh'), value: st.pin })] }) +
+        '<p class="sh-err" id="lg-err"' + (st.err ? '' : ' hidden') + '>' + esc(st.err) + '</p>';
+    };
+    var acts = function () {
+      if (offline()) return '';
+      var m = missing();
+      return k.button({ label: st.saving ? w('shSaving') : w('lgAddSave'), act: 'lgAddGo', disabled: !!m || st.saving, hint: m || undefined });
+    };
+    return {
+      name: 'lgAdd', title: w('lgNew'), detent: 'large', body: form(), actions: [acts()],
+      onClose: function () { if (off) off(); off = null; st.pin = ''; st.name = ''; },
+      onOpen: function (h) {
+        off = watchOnline(function () { h.update(form()); setAct(h, acts()); });
+        var showErr = function (t) {
+          st.err = t;
+          var e = h.el.querySelector('#lg-err');
+          if (e) { e.textContent = t; if (t) e.removeAttribute('hidden'); else e.setAttribute('hidden', ''); }
+        };
+        h.el.addEventListener('input', function (ev) {
+          var t = ev.target;
+          if (!t) return;
+          if (t.id === 'lg-name') st.name = t.value;
+          else if (t.id === 'lg-pin') {
+            var digits = String(t.value).replace(/\D/g, '').slice(0, 4);
+            if (digits !== t.value) t.value = digits;
+            st.pin = digits;
+            if (st.err) showErr('');
+          } else return;
+          setAct(h, acts());
+        });
+        k.on(h.el, 'lgRole', function (b) { st.role = String(b.args); setAct(h, acts()); });
+        k.on(h.el, 'lgAddGo', function (b) {
+          if (st.saving) return;
+          if (missing()) { k.shake(b); return; }
+          var name = String(st.name).replace(/\s+/g, ' ').replace(/^ | $/g, '');
+          st.saving = true; setAct(h, acts());
+          Promise.resolve(root.Sync.addStaff({ name: name, role: st.role, pin: st.pin })).then(function (u) {
+            var f = h.el.querySelector('#lg-pin');
+            if (f) f.value = '';
+            st.pin = '';
+            if (u && u.id) seen.added.push({ id: String(u.id), name: String(u.name || name), role: String(u.role || st.role) });
+            k.toast(w('lgAdded', [name]));
+            if (redrawList) redrawList();
+            h.close();
+          }, function (e) {
+            st.saving = false; setAct(h, acts());
+            var msg = String(e && e.message);
+            if (/\b403\b/.test(msg)) k.toast(w('lgRefused'));
+            else if (/\b409\b/.test(msg)) showErr(w('lgHas', [name]));
+            else if (/\b400\b/.test(msg)) showErr(w('lgEasy'));
+            else k.toast(w('shNotSaved'));
+          });
+        });
+      }
+    };
+  }
+
+  /* ===== slots and registration ============================================================================= */
+
+  function selfId(ctx) { return ctx.user ? String(ctx.user.id) : ''; }
+  var offlineTitle = function () { return { html: '<span class="k-muted">' + esc(w('shOffline')) + '</span>' }; };
+
+  if (typeof App !== 'undefined') {
+    /* the sheets each carry the control they declare; manageStaff's is Profile's own row (profile-staff) */
+    App.defineSheet('staffLogins', staffSpec, { manageStaff: { id: 'lg-add', where: 'sheet:staffLogins' } });
+    App.defineSheet('lgStaff', staffOneSpec, { manageCrewLogins: { id: 'lg-newpin', where: 'sheet:lgStaff' } });
+    App.defineSheet('lgAdd', addSpec);
+    App.defineSheet('lgRename', renameSpec);
+    App.defineSheet('lgNewPin', newPinSheet);
+    App.defineSheet('lgMakeOne', makeOneSheet);
+    App.defineSheet('lgBusPins', busPinsSheet);
+
+    /* personSignin: rec is the person (a drivers row). Offline, the first action row says "Needs a connection" and
+       the others vanish: the slot cannot draw a row without its chevron, so that row still opens a sheet, and the
+       sheet says the same in a toast. */
+    var action = function (ctx, d) { var u = loginOf(ctx, d); return !u || mayPin(ctx.role, u.role, u.id, selfId(ctx)) || mayRename(ctx.role, u.role); };
+    App.slot('personSignin', [
+      { cap: 'manageCrewLogins', order: 10, icon: 'key',
+        title: function (ctx, d) { var u = loginOf(ctx, d); return u ? w('lgSignsAs', [String(u.name || u.id)]) : w('lgNone'); },
+        sub: function (ctx, d) { var u = loginOf(ctx, d); return u ? roleWord(u.role) : null; } },
+      { cap: 'manageCrewLogins', order: 20, icon: 'key', sheet: 'lgNewPin', control: 'person-signin',
+        args: function (ctx, d) { return { id: loginIdOf(d) }; },
+        title: function (ctx, d) {
+          var u = loginOf(ctx, d);
+          if (offline()) return action(ctx, d) ? offlineTitle() : null;
+          return u && mayPin(ctx.role, u.role, u.id, selfId(ctx)) ? w('lgNewPin') : null;
+        } },
+      { cap: 'manageCrewLogins', order: 30, icon: 'person', sheet: 'lgRename', control: 'person-rename',
+        args: function (ctx, d) { return { id: loginIdOf(d) }; },
+        title: function (ctx, d) { var u = loginOf(ctx, d); return !offline() && u && mayRename(ctx.role, u.role) ? w('lgRename') : null; } },
+      { cap: 'manageCrewLogins', order: 40, icon: 'key', sheet: 'lgMakeOne', control: 'person-makepin',
+        args: function (ctx, d) { return { id: String(d.id) }; },
+        title: function (ctx, d) { return !offline() && !loginOf(ctx, d) ? w('lgMakeOne', [String(d.name || d.id)]) : null; } }
+    ]);
+
+    /* busCrew: rec is the bus; the row is gone when every seat-holder already has a login */
+    App.slot('busCrew', { cap: 'manageCrewLogins', order: 10, icon: 'key', sheet: 'lgBusPins', control: 'bus-makepins',
+      args: function (ctx, bus) { return { busId: String(bus.id) }; },
+      title: function (ctx, bus) {
+        var n = busNeeds(ctx, bus).length;
+        if (!n) return null;
+        return offline() ? offlineTitle() : w('lgBusRow', [n]);
+      } });
+  }
+
+  var api = { freshPin: freshPin, mayPin: mayPin, mayRename: mayRename, mayDelete: mayDelete, addRoles: addRoles, isHeld: function () { return shown !== null; } };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  return api;
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

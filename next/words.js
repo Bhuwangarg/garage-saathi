@@ -88,6 +88,7 @@ W.register({
   counter: { en: 'Counter', hi: 'काउंटर' },
   buses: { en: 'Buses', hi: 'बसें' },
   fuel: { en: 'Fuel', hi: 'ईंधन' },
+  fleetStock: { en: 'Stock', hi: 'स्टॉक' },
   reviews: { en: 'Reviews', hi: 'रिव्यू' },
   thisMonth: { en: 'This month', hi: 'इस माह' },
   lastMonth: { en: 'Last month', hi: 'पिछला माह' },

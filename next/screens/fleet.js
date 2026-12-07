@@ -188,6 +188,7 @@ var NextFleet = (function (root) {
     if (can('addFuel')) out.push('fuel');
     if (role === 'owner') { if (can('crewReviews')) out.push('reviews'); }
     else if (can('money')) out.push('money');
+    if (can('viewStore')) out.push('stock');
     return out;
   }
 
@@ -550,7 +551,9 @@ var NextFleet = (function (root) {
       (r.crew || []).forEach(function (c) { tags += '<span class="k-badge k-b-grey">' + esc(names[c.crewId] || W.t('n4FlRvNobody')) + '</span>'; });
       if (!tags) tags = '<span class="k-badge k-b-grey">' + esc(W.t('n4FlRvNobody')) + '</span>';
       return '<div class="n4-card n4-rv">' + '<div class="n4-rv-h">' + (isNum(r.stars) ? stars(r.stars) : '') + '<span class="n4-rv-w">' + esc(reviewDay(r).text) + '</span></div>' +
-        (r.comment ? '<p class="n4-rv-t">“' + esc(String(r.comment)) + '”</p>' : '') + '<div class="n4-rv-g">' + tags + '</div></div>';
+        (r.comment ? '<p class="n4-rv-t">“' + esc(String(r.comment)) + '”</p>' : '') + '<div class="n4-rv-g">' + tags + '</div>' +
+        /* reviewActions (gaps UI 2.2): S2's button row under the tags, '' for a review traced to nobody or a reader with neither cap */
+        (typeof NextCrew !== 'undefined' && NextCrew.reviewButtons ? NextCrew.reviewButtons(ctx, r) : '') + '</div>';
     }).join('');
     var more = which.length > shown.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="n4FlMore">' + esc(W.t('n4FlRvSeeAll', [which.length - shown.length])) + '</button>' : '';
     return '<div class="n4-chiprow">' + chips + '</div>' +
@@ -572,6 +575,7 @@ var NextFleet = (function (root) {
     if (seg === 'fuel') return '<div data-control="fleet-fuel">' + fuelBody(ctx) + '</div>';
     if (seg === 'reviews') return '<div data-control="fleet-reviews">' + reviewsBody(ctx) + '</div>';
     if (seg === 'money') return root.NextMoney ? root.NextMoney.body(ctx) : '';
+    if (seg === 'stock') return '<div data-control="fleet-stock">' + (root.NextStock ? root.NextStock.body(ctx) : '') + '</div>';
     return '<div data-control="fleet-buses">' + busesBody(ctx) + '</div>';
   }
 
@@ -599,13 +603,14 @@ var NextFleet = (function (root) {
     K.on(el, 'n4FuelNew', function (b) { ctx.open('fuelEntry', {}, b); });
     K.on(el, 'n4Fill', function (b) { ctx.open('fuelFill', { key: String(b.args) }, b); });
     if (seg === 'money' && root.NextMoney) root.NextMoney.wire(el, ctx, repaintAll);
+    if (seg === 'stock' && root.NextStock) root.NextStock.wire(el, ctx);
   }
 
   function drawFleet(el, ctx) {
     var K = Kt(), u = ctx.user || {};
     var segs = segments(ctx.role, ctx.can);
     if (segs.indexOf(state.seg) < 0) state.seg = segs[0] || 'buses';
-    var labels = { buses: W.t('buses'), people: W.t('people'), fuel: W.t('fuel'), reviews: W.t('reviews'), money: W.t('money') };
+    var labels = { buses: W.t('buses'), people: W.t('people'), fuel: W.t('fuel'), reviews: W.t('reviews'), money: W.t('money'), stock: W.t('fleetStock') };
     var top = '<div class="n4 n4-fleet">' + K.header({ title: W.t('fleet'), avatar: { id: u.id, name: T().avatarName(u) } }) +
       (segs.length > 1 ? '<div data-control="fleet-segments">' + K.segmented({ id: 'n4Seg', on: state.seg, items: segs.map(function (s) { return { id: s, label: labels[s] }; }) }) + '</div>' : '') +
       '<div data-n4-body></div></div>';
@@ -822,6 +827,9 @@ var NextFleet = (function (root) {
     var cache = u.cacheNow();
     var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', full: null, busy: false };
     var buses = (list(cache.buses) || []).filter(live);
+    /* Pump and Where (UI 4.7) are drawn and read by next/sheets/busadmin.js, the same code fuelEdit uses; without that file the form is as it was. */
+    var BA = root.NextBusAdmin;
+    var fx = BA && BA.fillExtra ? BA.fillExtra({ pumps: BA.knownPumps(list(cache.fuel) || []) }) : null;
     function busOf(id) { for (var i = 0; i < buses.length; i++) if (buses[i].id === id) return buses[i]; return null; }
     function html() {
       var b = busOf(form.busId);
@@ -831,8 +839,10 @@ var NextFleet = (function (root) {
         '<div class="k-group n4-fields">' + K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal' }) + K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal' }) +
         (broken ? '' : K.field({ id: 'n4-odo', label: W.t('n4FlOdoField'), inputmode: 'numeric' })) + '</div>' +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
+        (fx && form.kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '') +
         (form.kind === 'fuel' ? '<div class="n4-full">' + K.chips({ id: 'n4Full', on: form.full || '', items: [{ id: 'full', label: W.t('n4FlFull') }, { id: 'part', label: W.t('n4FlPart') }] }) +
           '<p class="k-foot">' + esc(form.full === 'part' ? W.t('n4FlFactPart') : W.t('n4FlFactFull')) + '</p></div>' : '') +
+        (fx && !ctx.can('editFuelFill') ? '<p class="k-foot">' + esc(W.t('baNoEdit')) + '</p>' : '') +
         '<div class="n4-fuelsave" data-control="fuel-save">' + K.button({ label: W.t('n4FlSave'), act: 'n4Save', disabled: true, hint: W.t('n4FlNeedBus') }) + '</div>';
     }
     return {
@@ -854,11 +864,17 @@ var NextFleet = (function (root) {
         }
         function redraw() {
           var keep = vals();
+          if (fx) fx.read(el);
           h.update(html());
           ['n4-lit', 'n4-amt', 'n4-odo'].forEach(function (id) { var i = el.querySelector('#' + id); if (i) i.value = keep[{ 'n4-lit': 'litres', 'n4-amt': 'cost', 'n4-odo': 'odometer' }[id]] || ''; });
           check();
         }
         el.addEventListener('input', check);
+        if (fx) {
+          fx.wire(el);
+          /* the pumps come from the fills; with the fills not loaded yet the list is filled in when they are */
+          Promise.resolve(ctx.load(['fuel'])).then(function () { fx.setPumps(el, BA.knownPumps(list(u.cacheNow().fuel) || [])); }, function () { /* the box still takes any pump typed */ });
+        }
         K.on(el, 'n4Kind', function (b) { form.kind = String(b.args); redraw(); });
         K.on(el, 'n4Full', function (b) { form.full = String(b.args); redraw(); });
         K.on(el, 'n4PickBus', function () {
@@ -876,6 +892,7 @@ var NextFleet = (function (root) {
           var user = ctx.user || {};
           var rec = { id: newId(form.kind === 'def' ? 'def-' : 'f-'), busId: form.busId, at: ctx.now(), by: user.id || null, litres: r.litres, cost: r.cost, odometer: r.odo === null ? 0 : r.odo };
           if (form.kind === 'fuel') rec.full = r.full === true;
+          if (form.kind === 'fuel' && fx) { fx.read(el); BA.applyFill(rec, fx.value(), false); }
           /* re-read the readings NOW (another phone may have logged a fill since the sheet opened), then write */
           Promise.resolve(ctx.load(['fuel', 'buses'])).then(function () {
             var cur = u.cacheNow(), bus = null;

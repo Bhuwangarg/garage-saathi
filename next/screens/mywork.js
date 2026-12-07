@@ -211,8 +211,13 @@ var NextMyWork = (function (root) {
     var j = J(), n = String(q).toLowerCase().replace(/\s+/g, '');
     var pool = st.next.concat(st.hero ? [st.hero] : []).concat(st.done.map(function (d) { return d.card; }));
     var hits = pool.filter(function (c) { return (regOf(buses, c.busId) + ' ' + (c.problem || '')).toLowerCase().replace(/\s+/g, '').indexOf(n) >= 0; });
-    if (!hits.length) return '<p class="k-foot fl-empty">' + esc(tt('flMNoMatch')) + '</p>';
-    return '<div class="fl-mlist">' + hits.map(function (c) { return rowHtml(c, users, buses, now, j.stage(c).closed ? '' : undefined); }).join('') + '</div>';
+    /* A mechanic with viewStore also finds parts (S5, stock.js): loaded on the first query, not when My work opens. The
+       cards' heading shows only when both groups have something to say. */
+    var parts = root.NextStock && typeof App !== 'undefined' && App.context ? root.NextStock.partsGroup(App.context(), q) : '';
+    if (!hits.length && !parts) return '<p class="k-foot fl-empty">' + esc(tt('flMNoMatch')) + '</p>';
+    var cards = hits.length ? '<div class="fl-mlist">' + hits.map(function (c) { return rowHtml(c, users, buses, now, j.stage(c).closed ? '' : undefined); }).join('') + '</div>' : '';
+    if (parts && hits.length) cards = '<div class="k-section"><h2 class="k-section-t">' + esc(tt('skYourCards')) + '</h2></div>' + cards;
+    return cards + parts;
   }
 
   function render(el, ctx) {
