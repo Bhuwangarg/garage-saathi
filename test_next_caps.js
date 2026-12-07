@@ -39,10 +39,6 @@ fs.readdirSync(path.join(NEXT, 'sheets')).filter((f) => /\.js$/.test(f)).sort().
 /* ---------------------------------------------------------------------------------------------- the allowlist */
 const ALLOW = [
   /* Owner's decisions (saathi-next-gaps-ux.md section 8), not gaps to park: each stays out until he answers. */
-  { roles: ['owner', 'supervisor'], caps: ['manageRoutes'],
-    why: 'routes were retired in v2 on purpose (v2/caps.js RETIRED); the owner decides whether they come back' },
-  { roles: ['owner', 'supervisor'], caps: ['viewCompanyBilling'],
-    why: 'v2 checks this cap but draws nothing (v2/screens/money.js:901); the owner decides whether a By company figure is wanted' },
   { roles: ['owner', 'supervisor'], caps: ['people'],
     why: '"people" is a v2 tab name, not an action; Saathi Next gates its People segment on crewPerf' },
   { roles: ['owner'], caps: ['bulkArchiveCrew'],

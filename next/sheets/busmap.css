@@ -1,0 +1,37 @@
+/* where the buses are (bm-). Tokens only: colours as var(--token), motion on transform and opacity, nothing over 300ms
+   (scripts/check-css-floor.sh). Nothing here animates: the refresh changes in place, and the hover follows the pointer. */
+.bm-go { display: flex; align-items: center; gap: 4px; min-height: var(--hit); padding: 0 10px; margin-right: -10px; border-radius: var(--r-12); font-size: var(--fs-13); line-height: 18px; font-weight: 500; color: var(--ink); text-decoration: none; white-space: nowrap; background: none; border: 0; cursor: pointer; font-family: inherit; transition: transform var(--d-press) var(--e-press); }
+.bm-go:active { transform: scale(0.94); background-color: var(--fill); }
+.bm-go:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.bm-go[aria-disabled="true"] { color: var(--text-4); }
+@media (prefers-reduced-motion: reduce) { .bm-go:active { transform: none; } }
+.bm-acts { display: flex; align-items: center; gap: 0; }
+.bm-acts .bm-go + .bm-go { margin-left: 10px; }
+
+.bm-pic { padding: 12px; background-color: var(--surface); border: 1px solid var(--border-card); border-radius: var(--r-20); }
+.bm-sq { position: relative; width: 100%; aspect-ratio: 1 / 1; }
+.bm-svg { display: block; width: 100%; height: 100%; }
+.bm-ring { fill: none; stroke: var(--hairline); stroke-width: 1; }
+.bm-axis { stroke: var(--hairline); stroke-width: 1; }
+.bm-rl { font-size: var(--fs-10); fill: var(--text-3); }
+.bm-cmp { font-size: var(--fs-11); font-weight: 600; fill: var(--text-2); text-anchor: middle; dominant-baseline: middle; }
+.bm-home { fill: var(--ink); }
+.bm-hl { font-size: var(--fs-11); fill: var(--text-2); text-anchor: middle; }
+.bm-p { stroke: var(--surface); stroke-width: 1.5; }
+.bm-p-night { fill: var(--red); }
+.bm-p-moving { fill: var(--green); }
+.bm-p-standing { fill: var(--amber); }
+.bm-p-parked { fill: var(--slate); }
+.bm-p-sel, .bm-p-hi { stroke: var(--ink); stroke-width: 2; }
+.bm-sl { font-size: var(--fs-11); font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.bm-leg { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.bm-leg span { display: flex; align-items: center; gap: 6px; }
+:lang(hi) .bm-leg { line-height: 20px; }
+
+.bm-split { display: block; }
+.bm-side { margin-bottom: 14px; }
+.dk .bm-wide.bm-split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.dk .bm-wide .bm-side { position: sticky; top: 0; margin-bottom: 0; order: 2; }
+.bm-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.bm-bar .bm-when { margin: 0; }
+.bm-side[hidden] { display: none; }

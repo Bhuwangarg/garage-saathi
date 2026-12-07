@@ -274,11 +274,19 @@ var Desk = (function (root) {
     return A ? A.registry().screens[p.screen] : null;
   }
 
+  /* Who opened what: a place counts once when it is chosen, not on every redraw a sync causes */
+  var lastCounted = null;
   function renderInto(el, p) {
     var def = screenDef(p);
     try {
       if (!def) throw new Error('no screen ' + p.screen);
       def.render(el, up.ctx);
+      if (lastCounted !== p.id) {
+        lastCounted = p.id;
+        var A0 = app();
+        try { if (A0 && typeof A0.opened === 'function') A0.opened(p.screen); } catch (e0) { /* counting never blocks a draw */ }
+        try { if (p.seg && A0 && typeof A0.count === 'function') A0.count('seg:' + p.seg); } catch (e1) { /* same */ }
+      }
       /* the Fleet screen is titled Fleet; here it is two places, and the sidebar says which */
       var ti = p.seg ? el.querySelector('.k-title') : null;
       if (ti) ti.textContent = t(p.word);

@@ -310,6 +310,8 @@ var NextMoney = (function (root) {
     var K = Kt(), rows = [];
     if (ctx.can('challans')) rows.push(K.row({ act: 'n4Challans', title: W.t('n4MChallans'), icon: { name: 'receipt', tone: 'red' }, chevron: true, control: 'money-challans' }));
     if (ctx.can('money')) rows.push(K.row({ act: 'n4Trips', title: W.t('n4MTrips'), icon: { name: 'money', tone: 'blue' }, chevron: true, control: 'money-trips' }));
+    /* the slice rows ("By company"); the guard is fleet.js's, so a node test of this file alone still draws */
+    if (typeof App !== 'undefined' && App.slotRows) rows = rows.concat(App.slotRows('moneyMore', ctx));
     return rows.length ? K.group({ rows: rows }) : '';
   }
 
@@ -356,6 +358,9 @@ var NextMoney = (function (root) {
     K.on(el, 'n4Bills', function (b) { ctx.open('n4Bills', {}, b); });
     K.on(el, 'n4Challans', function (b) { ctx.open('n4Challans', {}, b); });
     K.on(el, 'n4Trips', function (b) { ctx.open('n4Trips', { period: state.period }, b); });
+    /* Kit.on keeps one handler per act per element, so this and fleet.js's own 'slot' handler on the same element are
+       one listener calling one function: a tap opens the sheet once (test_next_s9.js holds it). */
+    if (typeof App !== 'undefined' && App.slotRows) K.on(el, 'slot', App.slotOpen(ctx));
   }
 
   /* After a tap on "Owed" in Today: the owed group is brought into view once. */

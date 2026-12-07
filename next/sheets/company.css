@@ -1,0 +1,5 @@
+/* by company (co-). Tokens only: colours as var(--token), motion on transform and opacity,
+   nothing over 300ms (scripts/check-css-floor.sh). Shared pieces are in sheets.css (sh-). */
+.co-strong { font-weight: 600; color: var(--ink); }
+.co-strong.co-big { font-size: var(--fs-15); }
+.co-text { font-variant-numeric: tabular-nums; white-space: pre; overflow-x: auto; }

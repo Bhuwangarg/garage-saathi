@@ -195,7 +195,120 @@ var App = (function (root) {
 
   /* The one handler every slot host wires: Kit.on(el, 'slot', App.slotOpen(ctx)). */
   function slotOpen(ctx) {
-    return function (b) { var a = b.args || {}; ctx.open(a.sheet, a.args, b); };
+    return function (b) { var a = b.args || {}; usageCount('acts', 'slot:' + a.sheet); ctx.open(a.sheet, a.args, b); };
+  }
+
+  /* ===== The usage counter (saathi-next-owner-yes S10, ui 6.4) ================================================== */
+
+  /* Saathi Next writes the `usage` store in v1's row shape, so "Who opened what" has something to read. Three rules,
+     each of which a later edit could break without anyone seeing it:
+       1. CODE NAMES ONLY. A key is a registered screen id or sheet name plus a fixed suffix, checked by usageKey()
+          against the registry. Nothing typed, no label, no argument and no id from `args` is ever a key: nothing here
+          listens to `input`, and the only event read is the tap on a sheet's primary button, for the button and not for
+          what the person typed. test_next_s10.js types a marker into three sheets and fails if it reaches the row.
+       2. THE `n:` PREFIX on every key tells Saathi Next use apart from v1's rows, which share the store and the shape.
+       3. WRITES ARE LOW-RATE: counts collect in memory, and go out every 20 s while there is anything new, and when
+          the page is hidden. The row is read again before the put and the counts are added to what is there (the
+          server merges with max, so one person on two phones on one day is under-counted; the sheet says so). */
+  var USAGE_ACTS = ['importExcel:add', 'companyBill:copy', 'seg:money', 'seg:stock', 'seg:people', 'seg:fuel', 'seg:reviews', 'seg:buses'];       // the named acts that are not a slot tap or a save
+  var USAGE_MS = 20000;
+  var usageQ = {};                                          // row id -> counts not yet written
+  var usageTimer = null, usageWired = false;
+
+  function usageDay(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + '-' + (d.getMonth() < 9 ? '0' : '') + (d.getMonth() + 1) + '-' + (d.getDate() < 10 ? '0' : '') + d.getDate();
+  }
+
+  /* bucket 'screens': a registered screen id or sheet name. bucket 'acts': 'slot:' + a sheet, a sheet or screen +
+     ':save', or one of the two named acts. Anything else is not counted (null). */
+  function usageKey(bucket, name) {
+    name = String(name);
+    if (bucket === 'screens') return (screens[name] || sheets[name]) ? 'n:' + name : null;
+    var m = /^slot:(.+)$/.exec(name);
+    if (m) return sheets[m[1]] ? 'n:' + name : null;
+    m = /^(.+):save$/.exec(name);
+    if (m) return (sheets[m[1]] || screens[m[1]]) ? 'n:' + name : null;
+    return USAGE_ACTS.indexOf(name) >= 0 ? 'n:' + name : null;
+  }
+
+  function usageCount(bucket, name) {
+    var u = state().user;
+    if (!u || !u.id) return;                                // nothing is counted before sign-in
+    var key = usageKey(bucket, name);
+    if (key === null) return;
+    var now = Date.now(), date = usageDay(now), id = u.id + '|' + date;
+    var q = usageQ[id];
+    if (!q) q = usageQ[id] = { id: id, userId: u.id, name: u.name, role: u.role, date: date, screens: {}, acts: {}, taps: 0, firstAt: now, lastAt: now };
+    q[bucket][key] = (q[bucket][key] || 0) + 1;
+    if (bucket === 'acts') q.taps++;
+    q.lastAt = now;
+    usageStart();
+  }
+
+  function usageStart() {
+    if (usageWired) return;
+    usageWired = true;
+    if (typeof setInterval === 'function') {
+      usageTimer = setInterval(function () { usageFlush(); }, USAGE_MS);
+      if (usageTimer && typeof usageTimer.unref === 'function') usageTimer.unref();
+    }
+    var d = doc();
+    if (d && d.addEventListener) {
+      d.addEventListener('visibilitychange', function () { if (d.hidden) usageFlush(); });
+      if (root.addEventListener) root.addEventListener('pagehide', function () { usageFlush(); });
+    }
+  }
+
+  function usageAdd(into, from) {
+    ['screens', 'acts'].forEach(function (b) {
+      var o = into[b] = into[b] || {};
+      Object.keys(from[b] || {}).forEach(function (k) { o[k] = (Number(o[k]) || 0) + from[b][k]; });
+    });
+    into.taps = (Number(into.taps) || 0) + (from.taps || 0);
+    into.lastAt = Math.max(Number(into.lastAt) || 0, from.lastAt || 0);
+    into.firstAt = into.firstAt ? Math.min(Number(into.firstAt), from.firstAt) : from.firstAt;
+  }
+
+  /* Never throws and never blocks a tap: counting must not break the app (v1's own rule). A write that fails puts the
+     counts back, but only for the person still signed in: a copy that has been switched away is not written into. */
+  function usageFlush() {
+    var D = root.DB, ids = Object.keys(usageQ), jobs = [];
+    if (!D || !ids.length) return Promise.resolve();
+    ids.forEach(function (id) {
+      var q = usageQ[id];
+      delete usageQ[id];
+      jobs.push(Promise.resolve().then(function () { return D.get('usage', id); }).then(function (cur) {
+        var row = cur || { id: id, userId: q.userId, name: q.name, role: q.role, date: q.date, screens: {}, acts: {}, slow: {}, taps: 0 };
+        if (!row.slow) row.slow = {};
+        usageAdd(row, q);
+        return D.put('usage', row);
+      }).then(null, function () {
+        var u = state().user;
+        if (!u || u.id !== q.userId) return;
+        var back = usageQ[id];
+        if (back) usageAdd(back, q); else usageQ[id] = q;
+      }));
+    });
+    return Promise.all(jobs).then(function () { return undefined; });
+  }
+
+  /* Hooked on a sheet's own element: a tap on its primary button, then the sheet closing within 10 s, is a save.
+     A Save that fails leaves the sheet open, so it is not counted; a primary that only closes ("Done") is counted
+     as a save of that sheet, which is a fair thing to call the person finishing it. */
+  function usageWatch(name, spec) {
+    var st = { tapped: 0 }, orig = spec.onClose;
+    spec.onClose = function () {
+      if (st.tapped && Date.now() - st.tapped < 10000) usageCount('acts', name + ':save');
+      if (orig) orig();
+    };
+    return function (el) {
+      if (!el || !el.addEventListener) return;
+      el.addEventListener('click', function (ev) {
+        var b = ev && ev.target && ev.target.closest ? ev.target.closest('.k-sheet-act .k-btn-primary') : null;
+        if (b && b.getAttribute('aria-disabled') !== 'true') st.tapped = Date.now();
+      });
+    };
   }
 
   /* ===== Lookups ============================================================================================= */
@@ -263,6 +376,7 @@ var App = (function (root) {
       return null;
     }
     var K = kit();
+    usageCount('screens', name);
     var spec = fn(args, context(isDesk()));
     if (!spec) return null;
     /* A sheet function may return the spec (the contract), or a handle it opened itself (it has .el and
@@ -275,7 +389,9 @@ var App = (function (root) {
       for (var k in s) o[k] = s[k];
       if (!o.name) o.name = name;
       if (originEl && !o.origin) o.origin = originEl;
+      var wire = usageWatch(o.name, o);
       var h = K.sheet.open(o);
+      if (h) wire(h.el);
       if (h && typeof s.onOpen === 'function') s.onOpen(h);
       return h;
     };
@@ -370,6 +486,7 @@ var App = (function (root) {
     var K = kit();
     if (shown) scrolls[shown] = el.scrollTop;
     el.setAttribute('data-screen', id);
+    if (shown !== id) usageCount('screens', id);     // a screen is opened when it changes, not on every redraw of it
     if (!def) {
       el.innerHTML = '<div class="fr-pad">' + K.empty({ icon: 'warning', title: t('frNoScreen') }) + '</div>';
     } else {
@@ -560,7 +677,12 @@ var App = (function (root) {
     slotOpen: slotOpen,
     context: context,
     start: start,
+    /* the usage counter: App.count('importExcel:add') for the two named acts, App.opened(id) for a place a host draws
+       itself (the desk renders screens without drawScreen). Both take code names only; anything else is dropped. */
+    count: function (act) { usageCount('acts', act); },
+    opened: function (id) { usageCount('screens', id); },
     /* test seams */
+    _usage: { key: usageKey, queue: function () { return usageQ; }, flush: usageFlush },
     _draw: draw,
     _askPin: askPin,
     _resetSlots: function () { slots = {}; },

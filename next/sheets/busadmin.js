@@ -566,7 +566,7 @@ var NextBusAdmin = (function (root) {
     var bus = busById(ctx, args && args.busId);
     if (!bus) return goneSpec(W.t('baLinkGps'));
     var body = pendingBadge('buses', bus.id) +
-      K.group({ rows: [K.field({ id: 'ba-gps', label: W.t('baTrackerReg'), stack: true, autocap: 'characters', value: String(bus.regNo || '') })] }) +
+      K.group({ rows: [K.field({ id: 'ba-gps', label: W.t('baTrackerReg'), stack: true, autocap: 'characters', value: String((args && args.regNo) || bus.regNo || '') })] }) +
       '<p class="sh-err" id="ba-dup" role="alert" hidden></p>';
     return {
       name: 'busGps', title: W.t('baLinkGps'), sub: String(bus.regNo || bus.id), detent: 'medium', body: body,

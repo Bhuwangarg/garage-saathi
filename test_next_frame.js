@@ -495,7 +495,7 @@ test('every sheet stub index.html loads is on disk, and every slot name the host
     assert.ok(fs.existsSync(path.join(NEXT, 'sheets', n + '.js')) && fs.existsSync(path.join(NEXT, 'sheets', n + '.css')), n);
   });
   assert.ok(idx.indexOf('href="sheets/sheets.css"') >= 0);
-  const LISTED = ['busTop', 'busCrew', 'busesTool', 'peopleTool', 'peopleTop', 'personSignin', 'personNotes', 'personActions', 'fillActions', 'fuelFoot',
+  const LISTED = ['busTop', 'busesTop', 'moneyMore', 'busCrew', 'busesTool', 'peopleTool', 'peopleTop', 'personSignin', 'personNotes', 'personActions', 'fillActions', 'fuelFoot',
     'counterMore', 'partActions', 'yardAway', 'yardMech', 'tonightFoot', 'myworkFoot', 'jobActions', 'reviewActions'];
   const used = {};
   fs.readdirSync(path.join(NEXT, 'screens')).filter((f) => /\.js$/.test(f)).forEach((f) => {

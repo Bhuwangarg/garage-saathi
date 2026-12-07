@@ -290,6 +290,7 @@ var NextFleet = (function (root) {
     }).join('') + '</div>';
     if (!cache.buses) return K.skeleton(5);
     return toolbar(K.search({ id: 'n4-fq', placeholder: W.t('n4FlSearchBus') }), ctx, 'busesTool') +
+      slotGroup('busesTop', ctx) +
       '<p class="n4-count">' + esc(count) + '</p>' + (m.known ? legend : '') + '<div data-n4-list>' + busListHtml(m) + '</div>';
   }
 
@@ -621,7 +622,7 @@ var NextFleet = (function (root) {
       wire(el, ctx, state.seg, paint);
       if (state.seg === 'money' && root.NextMoney) root.NextMoney.settle(el);
     }
-    K.on(el, 'n4Seg', function (b) { state.seg = String(b.args); state.q = ''; state.chip = null; state.limit = CAP; paint(); });
+    K.on(el, 'n4Seg', function (b) { state.seg = String(b.args); if (typeof App !== 'undefined' && App.count) { try { App.count('seg:' + state.seg); } catch (e) { /* counting never blocks */ } } state.q = ''; state.chip = null; state.limit = CAP; paint(); });
     paint();
   }
 
