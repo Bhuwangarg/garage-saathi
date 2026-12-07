@@ -927,7 +927,7 @@ var NextBusAdmin = (function (root) {
     }).then(function (rec) {
       if (!rec) throw new Error('gone');
       var bus = busById(ctx, rec.busId), broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-      var v = { busId: rec.busId, kind: kind, litres: o.vals.litres, cost: o.vals.cost, odometer: o.vals.odometer };
+      var v = { busId: rec.busId, kind: kind, litres: o.vals.litres, cost: o.vals.cost, odometer: o.vals.odometer, noKm: kind === 'fuel' && o.vals.noKm === true };
       var r = NF.validateFill(v, { last: floorFor(bus, rowsOf(ctx, kind), rec, kind), broken: broken });
       if (!r.ok) return { ok: false, reason: r.reason };
       rec.litres = r.litres;
@@ -935,7 +935,7 @@ var NextBusAdmin = (function (root) {
       /* a bus marked broken since this fill was made: the field was not offered, so it was not blank; keep what it holds */
       if (!broken) rec.odometer = r.odo === null ? 0 : r.odo;
       /* no full/part any more (owner, 7 Dec): a corrected fill is a whole trip, so an old part-fill mark is dropped */
-      if (kind === 'fuel') { delete rec.full; applyFill(rec, o.extra || {}, true); }
+      if (kind === 'fuel') { delete rec.full; if (v.noKm) rec.noKm = true; else delete rec.noKm; applyFill(rec, o.extra || {}, true); }
       return ctx.write(kind, rec).then(function () { return { ok: true, rec: rec }; });
     });
   }
@@ -949,7 +949,7 @@ var NextBusAdmin = (function (root) {
     if (!r) return goneSpec(W.t('baEditFill'));
     var bus = busById(ctx, r.busId), reg = bus ? String(bus.regNo || bus.id) : String(r.busId || '');
     var broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-    var form = { busy: false };
+    var form = { busy: false, noKm: kind === 'fuel' && r.noKm === true };
     var fx = kind === 'fuel' ? fillExtra({ pumps: knownPumps(rowsOf(ctx, 'fuel')), pump: r.pump, place: r.place || (isNum(r.lat) && isNum(r.lng) ? r.lat + ', ' + r.lng : '') }) : null;
     var NF = root.NextFleet;
     function num(v) { return isNum(v) ? String(Math.round(v * 100) / 100) : ''; }
@@ -960,7 +960,8 @@ var NextBusAdmin = (function (root) {
         '<div class="k-group">' +
         K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal', value: num(r.litres) }) +
         K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal', value: num(r.cost) }) +
-        (broken ? '' : K.field({ id: 'n4-odo', label: W.t(kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric', value: reading(r.odometer) !== null ? String(r.odometer) : '' })) + '</div>' +
+        (broken || form.noKm ? '' : K.field({ id: 'n4-odo', label: W.t(kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric', value: reading(r.odometer) !== null ? String(r.odometer) : '' })) + '</div>' +
+        (kind === 'fuel' && NF && NF.noKmBox ? NF.noKmBox(form.noKm) : '') +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
         (kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '');
     }
@@ -970,10 +971,10 @@ var NextBusAdmin = (function (root) {
       onOpen: function (h) {
         var el = h.el;
         function v(i) { var n = el.querySelector('#' + i); return n ? n.value : ''; }
-        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo') }; }
+        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm }; }
         function check() {
           var cur = busById(ctx, r.busId);
-          var res = NF.validateFill({ busId: r.busId, kind: kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo') }, { last: floorFor(cur, rowsOf(ctx, kind), r, kind), broken: broken });
+          var res = NF.validateFill({ busId: r.busId, kind: kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm }, { last: floorFor(cur, rowsOf(ctx, kind), r, kind), broken: broken });
           paint(el, res.ok ? null : res.reason, form.busy);
           return res;
         }
@@ -985,6 +986,7 @@ var NextBusAdmin = (function (root) {
           check();
         }
         el.addEventListener('input', check);
+        el.addEventListener('change', function (ev) { if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); } });
         if (fx) fx.wire(el, check);
         K.on(el, 'baSave', function (b) {
           if (form.busy) return;
