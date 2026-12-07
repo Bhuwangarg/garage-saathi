@@ -23,8 +23,9 @@
  *     (capped at 40). A part with no reading leaves the blend and the score says how many parts it came from; an unknown
  *     score sorts last and is never drawn as 0. The passenger-review part comes from the server's answer (CrewRv) and is
  *     added only when that answer holds a score (ten or more rated reviews);
- *   - a fill (fuel.js validateFill/writeFill): bus, litres over zero, rupees, full or part for diesel; a reading is
- *     optional, never lower than the last (Odo.check), and a bus marked broken is never asked for one. */
+ *   - a fill (fuel.js validateFill/writeFill): bus, litres over zero, rupees; for diesel the km reading is required
+ *     (owner, 7 Dec: no full/part choice and no "odometer broken" skip), never lower than the last (Odo.check). AdBlue keeps
+ *     the reading optional. A trip is the run between two diesel fills of a bus (trips(), saathi-next-diesel-ux.md). */
 var NextFleet = (function (root) {
   'use strict';
 
@@ -119,10 +120,24 @@ var NextFleet = (function (root) {
     n4FlLitres: { en: 'Litres', hi: 'लीटर' },
     n4FlAmount: { en: 'Amount (₹)', hi: 'रकम (₹)' },
     n4FlOdoField: { en: 'Odometer (optional)', hi: 'ओडोमीटर (वैकल्पिक)' },
-    n4FlFull: { en: 'Full tank', hi: 'फुल टैंक' },
-    n4FlPart: { en: 'Part fill', hi: 'आंशिक' },
-    n4FlFactFull: { en: 'Mileage is worked out from the last full tank.', hi: 'माइलेज पिछले फुल टैंक से निकलता है।' },
-    n4FlFactPart: { en: 'Counted into the next full tank.', hi: 'अगले फुल टैंक में गिना जाएगा।' },
+    n4FlKmField: { en: 'Km reading', hi: 'किमी रीडिंग' },
+    n4FlNeedKm: { en: 'Type the km reading.', hi: 'किमी रीडिंग लिखें।' },
+    n4FlMonthL: { en: 'Diesel this month', hi: 'इस महीने डीज़ल' },
+    n4FlMonthRs: { en: 'Spent this month', hi: 'इस महीने खर्च' },
+    n4FlFleetKmpl: { en: 'Fleet km/l', hi: 'फ्लीट किमी/ली' },
+    n4FlLitresV: { en: '{0} L', hi: '{0} ली' },
+    n4FlByBus: { en: 'By bus, last 30 days', hi: 'बस के हिसाब से, पिछले 30 दिन' },
+    n4FlLastTrip: { en: 'Last trip {0}', hi: 'पिछला ट्रिप {0}' },
+    n4FlToCheck: { en: 'Readings to check', hi: 'जाँचने लायक रीडिंग' },
+    n4FlTrip: { en: 'Trip', hi: 'ट्रिप' },
+    n4FlTripKm: { en: '{0} km', hi: '{0} किमी' },
+    n4FlTripNoPrev: { en: 'First reading for this bus', hi: 'इस बस की पहली रीडिंग' },
+    n4FlTripNoOdo: { en: 'No km reading on this fill', hi: 'इस फ़िल पर किमी रीडिंग नहीं' },
+    n4FlTripPart: { en: 'Old part fill, counted into the next trip', hi: 'पुरानी आंशिक फ़िल, अगले ट्रिप में गिनी गई' },
+    n4FlTripBack: { en: 'Reading lower than the last one', hi: 'रीडिंग पिछली से कम' },
+    n4FlTripSame: { en: 'Reading did not move', hi: 'रीडिंग नहीं बदली' },
+    n4FlTripOdd: { en: 'Does not fit: {0} km on {1} L', hi: 'मेल नहीं खाता: {0} किमी पर {1} ली' },
+    n4FlTripsNone: { en: 'No trips yet', hi: 'अभी कोई ट्रिप नहीं' },
     n4FlSave: { en: 'Save the fill', hi: 'फ़िल सहेजें' },
     n4FlSaving: { en: 'Saving', hi: 'सहेज रहे हैं' },
     n4FlSaved: { en: 'Saved', hi: 'सहेजा गया' },
@@ -130,7 +145,6 @@ var NextFleet = (function (root) {
     n4FlNeedBus: { en: 'Choose the bus and type the litres and amount.', hi: 'बस चुनें और लीटर व रकम लिखें।' },
     n4FlNeedLitres: { en: 'Type the litres.', hi: 'लीटर लिखें।' },
     n4FlNeedRupees: { en: 'Type the amount.', hi: 'रकम लिखें।' },
-    n4FlNeedKind: { en: 'Choose full tank or part fill.', hi: 'फुल टैंक या आंशिक चुनें।' },
     n4FlOdoDigits: { en: 'Type the reading as digits only.', hi: 'रीडिंग सिर्फ़ अंकों में लिखें।' },
     n4FlOdoLower: { en: 'This is lower than the last reading, {0} km.', hi: 'यह पिछली रीडिंग {0} किमी से कम है।' },
     n4FlOdoBroken: { en: 'The odometer on this bus is marked broken, so no reading is asked.', hi: 'इस बस का ओडोमीटर खराब दर्ज है, इसलिए रीडिंग नहीं पूछी जा रही।' },
@@ -177,7 +191,7 @@ var NextFleet = (function (root) {
   function esc(s) { return Kt().esc(s); }
   function normReg(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 
-  var state = { seg: 'buses', chip: null, q: '', limit: CAP, view: 'worst', rv: 'all', fuelKind: 'fuel' };
+  var state = { seg: 'buses', chip: null, q: '', limit: CAP, view: 'worst', rv: 'all', fuelKind: 'fuel', fuelAll: false };
 
   /* ===== which segments ==================================================================================== */
 
@@ -454,22 +468,120 @@ var NextFleet = (function (root) {
     return out;
   }
 
+  /* TRIPS (saathi-next-diesel-ux.md 4). A trip is the run between two diesel fills of one bus: km is this fill's reading
+     less the last reading before it, litres are this fill's plus any fill in between with no reading (or an old record
+     marked part fill), which ride into it. km/l only inside Odo's band (Odo rule 1: a denominator is never defaulted).
+     fills: the fuel store. -> {byFill: {fillId: trip}, byBus: {busId: [trip, oldest first]}}
+     trip: {id, busId, at, km, litres, kmpl, why}; why '' when there is a figure, else first|noodo|part|back|same|odd. */
+  function trips(fills) {
+    var band = root.Odo && root.Odo.BAND ? root.Odo.BAND : { min: 1.5, max: 12 };
+    var groups = {}, byFill = {}, byBus = {}, i;
+    for (i = 0; i < (fills || []).length; i++) {
+      var f = fills[i];
+      if (!live(f) || !isNum(f.at) || f.busId == null) continue;
+      (groups[f.busId] || (groups[f.busId] = [])).push(f);
+    }
+    Object.keys(groups).forEach(function (k) {
+      var seq = groups[k].sort(function (a, b) { return a.at - b.at; }), prev = null, pend = 0, out = [];
+      seq.forEach(function (f) {
+        var l = isNum(f.litres) && f.litres > 0 ? f.litres : 0, odo = isNum(f.odometer) && f.odometer > 0 ? f.odometer : null;
+        var t = { id: f.id, busId: f.busId, at: f.at, km: null, litres: null, kmpl: null, why: '' };
+        if (odo === null) { pend += l; t.why = 'noodo'; }
+        else if (f.full === false) { pend += l; t.why = 'part'; }
+        else if (prev === null) { t.why = 'first'; prev = odo; pend = 0; }
+        else if (odo < prev) { t.why = 'back'; prev = odo; pend = 0; }
+        else if (odo === prev) { t.why = 'same'; pend += l; }
+        else {
+          t.km = odo - prev; t.litres = pend + l;
+          var q = t.litres > 0 ? t.km / t.litres : null;
+          if (q !== null && q >= band.min && q <= band.max) t.kmpl = q; else t.why = 'odd';
+          prev = odo; pend = 0;
+        }
+        byFill[f.id] = t; out.push(t);
+      });
+      byBus[k] = out;
+    });
+    return { byFill: byFill, byBus: byBus };
+  }
+
+  /* km over litres of the trips that have a figure, at or after `since` -> {km, litres, kmpl} or null */
+  function tripsKmpl(list_, since) {
+    var km = 0, lit = 0;
+    (list_ || []).forEach(function (t) { if (t.kmpl !== null && t.at >= since) { km += t.km; lit += t.litres; } });
+    return lit > 0 ? { km: km, litres: lit, kmpl: km / lit } : null;
+  }
+
+  function kmplText(q) { return W.t('n4FlKmpl', [root.fmt && root.fmt.oneDecimal ? root.fmt.oneDecimal(q) : String(Math.round(q * 10) / 10)]); }
+
+  function tripWhy(t) {
+    if (!t) return '';
+    if (t.why === 'odd') return W.t('n4FlTripOdd', [T().group(t.km), T().group(Math.round(t.litres * 10) / 10)]);
+    return W.t({ first: 'n4FlTripNoPrev', noodo: 'n4FlTripNoOdo', part: 'n4FlTripPart', back: 'n4FlTripBack', same: 'n4FlTripSame' }[t.why] || 'n4FlTripNoOdo');
+  }
+
+  function monthStart(now) { var d = new Date(now); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }
+
+  /* The Fuel page's figures. -> {monthL, monthRs, fleet, buses: [{busId, reg, last, kmpl30}], check: [{busId, reg, why}]} */
+  function fuelStats(cache, now) {
+    var fuel = list(cache.fuel) || [], tr = trips(fuel), ms = monthStart(now), since30 = now - 30 * DAY;
+    var regOf = {};
+    (list(cache.buses) || []).forEach(function (b) { if (live(b)) regOf[b.id] = String(b.regNo || b.id); });
+    var monthL = 0, monthRs = 0, any = false;
+    fuel.forEach(function (f) {
+      if (!live(f) || !isNum(f.at) || f.at < ms) return;
+      any = true;
+      if (isNum(f.litres)) monthL += f.litres;
+      if (isNum(f.cost)) monthRs += f.cost;
+    });
+    var all = [], buses = [], check = [];
+    Object.keys(tr.byBus).forEach(function (k) {
+      var ts = tr.byBus[k]; all = all.concat(ts);
+      var recent = ts.filter(function (t) { return t.at >= since30; });
+      if (!recent.length) return;
+      var agg = tripsKmpl(ts, since30), lastOk = null, lastAny = recent[recent.length - 1], i;
+      for (i = ts.length - 1; i >= 0; i--) if (ts[i].kmpl !== null) { lastOk = ts[i]; break; }
+      var busId = recent[0].busId, reg = regOf[busId] || String(busId);
+      if (agg) buses.push({ busId: busId, reg: reg, last: lastOk, kmpl30: agg.kmpl });
+      else check.push({ busId: busId, reg: reg, why: tripWhy(lastAny) });
+    });
+    buses.sort(function (a, b) { return a.kmpl30 - b.kmpl30 || a.reg.localeCompare(b.reg); });
+    check.sort(function (a, b) { return a.reg.localeCompare(b.reg); });
+    var fleet = tripsKmpl(all, ms);
+    return { monthL: any ? monthL : null, monthRs: any ? monthRs : null, fleet: fleet, buses: buses, check: check, trips: tr };
+  }
+
   function fuelBody(ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     u.ensureLoaded(ctx, FUEL_STORES);
     if (!cache.fuel || !cache.buses) return K.skeleton(4);
     var regOf = {};
     (list(cache.buses) || []).forEach(function (b) { if (live(b)) regOf[b.id] = String(b.regNo || b.id); });
+    var st = fuelStats(cache, now);
+    var tiles = '<div class="k-tiles">' +
+      K.tile({ label: W.t('n4FlMonthL'), value: st.monthL === null ? '—' : W.t('n4FlLitresV', [u.group(Math.round(st.monthL))]) }) +
+      (ctx.can('money') ? K.tile({ label: W.t('n4FlMonthRs'), value: st.monthRs === null ? '—' : u.lakh(st.monthRs, 2) }) : '') +
+      K.tile({ label: W.t('n4FlFleetKmpl'), value: st.fleet ? kmplText(st.fleet.kmpl) : '—' }) + '</div>';
+    var shown = state.fuelAll ? st.buses : st.buses.slice(0, 8);
+    var busRowsH = shown.map(function (b) {
+      return K.row({ act: 'n4Bus', args: String(b.busId), title: b.reg, sub: b.last ? W.t('n4FlLastTrip', [kmplText(b.last.kmpl)]) : undefined, right: { text: kmplText(b.kmpl30) }, chevron: true });
+    });
+    var byBus = busRowsH.length ? K.group({ head: W.t('n4FlByBus'), rows: busRowsH }) +
+      (st.buses.length > shown.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="n4FuelAll">' + esc(W.t('n4FlMore', [st.buses.length - shown.length])) + '</button>' : '') : '';
+    var toCheck = st.check.length ? K.group({ head: W.t('n4FlToCheck'), rows: st.check.map(function (c) {
+      return K.row({ act: 'n4Bus', args: String(c.busId), title: c.reg, sub: c.why, chevron: true });
+    }) }) : '';
     var rows = fuelRows(cache).slice(0, 10).map(function (e) {
-      var r = e.r;
+      var r = e.r, t = e.kind === 'fuel' ? st.trips.byFill[r.id] : null;
+      var trip = t && t.km !== null ? ' · ' + W.t('n4FlTripKm', [u.group(t.km)]) + (t.kmpl !== null ? ' · ' + kmplText(t.kmpl) : '') : '';
       return K.row({
         act: 'n4Fill', args: e.kind + ':' + r.id, title: regOf[r.busId] || String(r.busId || ''),
-        sub: W.t('n4FlFuelRow', [isNum(r.litres) ? u.group(Math.round(r.litres * 10) / 10) : '—', K.ago(r.at, now)]) + (e.kind === 'def' ? ' · ' + W.t('n4FlAdblue') : ''),
+        sub: W.t('n4FlFuelRow', [isNum(r.litres) ? u.group(Math.round(r.litres * 10) / 10) : '—', K.ago(r.at, now)]) + (e.kind === 'def' ? ' · ' + W.t('n4FlAdblue') : trip),
         right: { text: isNum(r.cost) ? u.rupees(r.cost) : '—' }, chevron: true
       });
     });
     var logBtn = ctx.can('addFuel') ? '<div class="n4-fuelbtn">' + K.button({ label: W.t('n4FlFuelLog'), icon: 'plus', act: 'n4FuelNew' }) + '</div>' : '';
-    return logBtn + (rows.length ? K.group({ head: W.t('n4FlFuelHead'), rows: rows }) : K.empty({ icon: 'fuel', title: W.t('n4FlFuelNone') })) +
+    return logBtn + tiles + byBus + toCheck +
+      (rows.length ? K.group({ head: W.t('n4FlFuelHead'), rows: rows }) : K.empty({ icon: 'fuel', title: W.t('n4FlFuelNone') })) +
       slotGroup('fuelFoot', ctx);
   }
 
@@ -480,12 +592,14 @@ var NextFleet = (function (root) {
     var out = { ok: false, reason: '', litres: null, cost: null, odo: null, full: null };
     var lit = /^(\d+\.?\d*|\.\d+)$/.test(String(v.litres == null ? '' : v.litres).trim()) ? Number(String(v.litres).trim()) : null;
     var cost = /^(\d+\.?\d*|\.\d+)$/.test(String(v.cost == null ? '' : v.cost).trim()) ? Number(String(v.cost).trim()) : null;
-    var odoText = c.broken ? '' : String(v.odometer == null ? '' : v.odometer).trim();
+    /* diesel: the reading is always asked and required (owner, 7 Dec); AdBlue: optional, skipped on a bus marked broken */
+    var needOdo = v.kind !== 'def';
+    var odoText = c.broken && !needOdo ? '' : String(v.odometer == null ? '' : v.odometer).trim();
     var odo = null;
     if (!v.busId) { out.reason = W.t('n4FlNeedBus'); return out; }
     if (lit === null || !(lit > 0)) { out.reason = W.t('n4FlNeedLitres'); return out; }
     if (cost === null) { out.reason = W.t('n4FlNeedRupees'); return out; }
-    if (v.kind !== 'def' && v.full !== 'full' && v.full !== 'part') { out.reason = W.t('n4FlNeedKind'); return out; }
+    if (needOdo && odoText === '') { out.reason = W.t('n4FlNeedKm'); return out; }
     if (odoText !== '') {
       if (!/^\d+$/.test(odoText)) { out.reason = W.t('n4FlOdoDigits'); return out; }
       var n = Number(odoText);
@@ -493,14 +607,15 @@ var NextFleet = (function (root) {
         var O = root.Odo;
         if (isNum(c.last) && c.last > 0 && O && O.check(c.last, n, 0)) { out.reason = W.t('n4FlOdoLower', [T().group(c.last)]); return out; }
         odo = n;
-      }
+      } else if (needOdo) { out.reason = W.t('n4FlNeedKm'); return out; }
     }
-    out.ok = true; out.litres = lit; out.cost = cost; out.odo = odo; out.full = v.kind === 'def' ? null : v.full === 'full';
+    out.ok = true; out.litres = lit; out.cost = cost; out.odo = odo;
     return out;
   }
 
+  /* the floor for a new reading; the diesel form asks a broken-marked bus too (owner, 7 Dec), so the flag is not read here */
   function lastReading(bus, fills) {
-    if (!bus || (root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus))) return null;
+    if (!bus) return null;
     var best = isNum(bus.odometer) && bus.odometer > 0 ? bus.odometer : null;
     for (var i = 0; i < fills.length; i++) {
       var f = fills[i];
@@ -605,6 +720,7 @@ var NextFleet = (function (root) {
     K.on(el, 'n4FlMore', function () { state.limit += CAP; repaintAll(); });
     K.on(el, 'n4FuelNew', function (b) { ctx.open('fuelEntry', {}, b); });
     K.on(el, 'n4Fill', function (b) { ctx.open('fuelFill', { key: String(b.args) }, b); });
+    K.on(el, 'n4FuelAll', function () { state.fuelAll = true; repaintAll(); });
     if (seg === 'money' && root.NextMoney) root.NextMoney.wire(el, ctx, repaintAll);
     if (seg === 'stock' && root.NextStock) root.NextStock.wire(el, ctx);
   }
@@ -666,10 +782,11 @@ var NextFleet = (function (root) {
       var m = M.totals(cache, 'this', now);
       if (!m.missing.length) m.perBus.forEach(function (r) { if (String(r.busId) === id && r.complete) cost = u.lakh(r.total, 2); });
     }
-    var kmpl = '—', O = root.Odo;
-    if (O && O.mileage && list(cache.fuel)) {
-      var mi = O.mileage(bus, list(cache.fuel).filter(function (f) { return live(f) && f.busId === bus.id; }));
-      if (mi && mi.ok === true && isNum(mi.kmpl)) kmpl = W.t('n4FlKmpl', [root.fmt && root.fmt.oneDecimal ? root.fmt.oneDecimal(mi.kmpl) : String(Math.round(mi.kmpl * 10) / 10)]);
+    /* the bus's km/l over its trips of the last 30 days (saathi-next-diesel-ux.md), a dash when no trip gives a figure */
+    var kmpl = '—';
+    if (list(cache.fuel)) {
+      var agg = tripsKmpl(trips(list(cache.fuel).filter(function (f) { return live(f) && f.busId === bus.id; })).byBus[bus.id], now - 30 * DAY);
+      if (agg) kmpl = kmplText(agg.kmpl);
     }
     var monthName = ''; try { monthName = new Date(now).toLocaleDateString(W.lang() === 'hi' ? 'hi-IN' : 'en-IN', { month: 'long' }); } catch (e) { /* none */ }
     var tiles = '<div class="k-tiles">' + K.tile({ label: W.t('n4FlOdo'), value: odo }) + K.tile({ label: W.t('n4FlService'), value: service }) +
@@ -825,6 +942,11 @@ var NextFleet = (function (root) {
       K.row({ title: W.t('n4FlReadingOf'), right: { text: isNum(r.odometer) && r.odometer > 0 ? u.group(r.odometer) + ' km' : '—' } }),
       K.row({ title: W.t('n4FlFillWhen'), right: { text: K.ago(r.at, now) } })
     ];
+    if (kind === 'fuel') {
+      var t = trips((list(cache.fuel) || []).filter(function (f) { return live(f) && f.busId === r.busId; })).byFill[r.id];
+      rows.push(K.row({ title: W.t('n4FlTrip'), right: { text: t && t.km !== null ? W.t('n4FlTripKm', [u.group(t.km)]) : '—' } }));
+      rows.push(K.row({ title: W.t('n4FlMileage'), sub: t && t.kmpl === null ? tripWhy(t) : undefined, right: { text: t && t.kmpl !== null ? kmplText(t.kmpl) : '—' } }));
+    }
     if (r.pump) rows.push(K.row({ title: W.t('n4FlFillPump'), right: { text: String(r.pump) } }));
     return {
       name: 'fuelFill', title: W.t(kind === 'def' ? 'n4FlAdblue' : 'n4FlDiesel'), detent: 'medium',
@@ -838,7 +960,7 @@ var NextFleet = (function (root) {
   function entrySpec(args, ctx) {
     var K = Kt(), u = T();
     var cache = u.cacheNow();
-    var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', full: null, busy: false };
+    var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', busy: false };
     var buses = (list(cache.buses) || []).filter(live);
     /* Pump and Where (UI 4.7) are drawn and read by next/sheets/busadmin.js, the same code fuelEdit uses; without that file the form is as it was. */
     var BA = root.NextBusAdmin;
@@ -846,15 +968,13 @@ var NextFleet = (function (root) {
     function busOf(id) { for (var i = 0; i < buses.length; i++) if (buses[i].id === id) return buses[i]; return null; }
     function html() {
       var b = busOf(form.busId);
-      var broken = !!(b && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(b));
+      var broken = form.kind === 'def' && !!(b && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(b));
       return K.segmented({ id: 'n4Kind', on: form.kind, items: [{ id: 'fuel', label: W.t('n4FlDiesel') }, { id: 'def', label: W.t('n4FlAdblue') }] }) +
         K.group({ rows: [K.row({ act: 'n4PickBus', title: W.t('n4FlBusField'), right: { text: b ? String(b.regNo || b.id) : W.t('n4FlPickBus') }, chevron: true })] }) +
         '<div class="k-group n4-fields">' + K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal' }) + K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal' }) +
-        (broken ? '' : K.field({ id: 'n4-odo', label: W.t('n4FlOdoField'), inputmode: 'numeric' })) + '</div>' +
+        (broken ? '' : K.field({ id: 'n4-odo', label: W.t(form.kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric' })) + '</div>' +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
         (fx && form.kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '') +
-        (form.kind === 'fuel' ? '<div class="n4-full">' + K.chips({ id: 'n4Full', on: form.full || '', items: [{ id: 'full', label: W.t('n4FlFull') }, { id: 'part', label: W.t('n4FlPart') }] }) +
-          '<p class="k-foot">' + esc(form.full === 'part' ? W.t('n4FlFactPart') : W.t('n4FlFactFull')) + '</p></div>' : '') +
         (fx && !ctx.can('editFuelFill') ? '<p class="k-foot">' + esc(W.t('baNoEdit')) + '</p>' : '') +
         '<div class="n4-fuelsave" data-control="fuel-save">' + K.button({ label: W.t('n4FlSave'), act: 'n4Save', disabled: true, hint: W.t('n4FlNeedBus') }) + '</div>';
     }
@@ -864,11 +984,11 @@ var NextFleet = (function (root) {
         var el = h.el, body = function () { return el.querySelector('.k-sheet-body'); };
         function vals() {
           function v(id) { var i = el.querySelector('#' + id); return i ? i.value : ''; }
-          return { busId: form.busId, kind: form.kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), full: form.full };
+          return { busId: form.busId, kind: form.kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo') };
         }
         function check() {
           var b = busOf(form.busId), fills = list(u.cacheNow().fuel) || [];
-          var broken = !!(b && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(b));
+          var broken = form.kind === 'def' && !!(b && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(b));
           var r = validateFill(vals(), { last: lastReading(b, fills), broken: broken });
           var btn = el.querySelector('[data-act="n4Save"]'), hint = el.querySelector('.n4-fuelsave .k-hint');
           if (btn) btn.setAttribute('aria-disabled', r.ok && !form.busy ? 'false' : 'true');
@@ -889,7 +1009,6 @@ var NextFleet = (function (root) {
           Promise.resolve(ctx.load(['fuel'])).then(function () { fx.setPumps(el, BA.knownPumps(list(u.cacheNow().fuel) || [])); }, function () { /* the box still takes any pump typed */ });
         }
         K.on(el, 'n4Kind', function (b) { form.kind = String(b.args); redraw(); });
-        K.on(el, 'n4Full', function (b) { form.full = String(b.args); redraw(); });
         K.on(el, 'n4PickBus', function () {
           K.picker({
             title: W.t('n4FlPickBus'), search: true,
@@ -904,13 +1023,12 @@ var NextFleet = (function (root) {
           var lbl = el.querySelector('[data-act="n4Save"] span'); if (lbl) lbl.textContent = W.t('n4FlSaving');
           var user = ctx.user || {};
           var rec = { id: newId(form.kind === 'def' ? 'def-' : 'f-'), busId: form.busId, at: ctx.now(), by: user.id || null, litres: r.litres, cost: r.cost, odometer: r.odo === null ? 0 : r.odo };
-          if (form.kind === 'fuel') rec.full = r.full === true;
           if (form.kind === 'fuel' && fx) { fx.read(el); BA.applyFill(rec, fx.value(), false); }
           /* re-read the readings NOW (another phone may have logged a fill since the sheet opened), then write */
           Promise.resolve(ctx.load(['fuel', 'buses'])).then(function () {
             var cur = u.cacheNow(), bus = null;
             (list(cur.buses) || []).forEach(function (x) { if (x.id === form.busId) bus = x; });
-            var again = validateFill(vals(), { last: lastReading(bus, list(cur.fuel) || []), broken: !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus)) });
+            var again = validateFill(vals(), { last: lastReading(bus, list(cur.fuel) || []), broken: form.kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus)) });
             if (!again.ok) { form.busy = false; check(); return null; }
             return ctx.write(form.kind === 'def' ? 'def' : 'fuel', rec).then(function () { K.toast(W.t('n4FlSaved')); h.close(); });
           }).then(null, function () { form.busy = false; var l = el.querySelector('[data-act="n4Save"] span'); if (l) l.textContent = W.t('n4FlSave'); check(); K.toast(W.t('n4FlSaveFailed')); });
@@ -931,6 +1049,8 @@ var NextFleet = (function (root) {
       }
     });
     App.screen('people', { word: 'people', icon: 'people', render: drawSolo('people', 'people'), controls: { crewPerf: { id: 'fleet-people', where: 'screen' } } });
+    /* the crew manager's Diesel tab: the Fuel segment on its own (saathi-next-diesel-ui.md) */
+    App.screen('diesel', { word: 'fuel', icon: 'fuel', render: drawSolo('fuel', 'fuel'), controls: { addFuel: { id: 'fleet-fuel', where: 'screen' } } });
     App.screen('reviews', { word: 'reviews', icon: 'star', render: drawSolo('reviews', 'reviews'), controls: { crewReviews: { id: 'fleet-reviews', where: 'screen' } } });
     App.defineSheet('bus', busSpec, { addJob: { id: 'bus-newjob', where: 'sheet:bus' } });
     /* UX F14: the person sheet's own groups, by the capability each is behind (the ids are on the groups' sections) */
@@ -945,7 +1065,7 @@ var NextFleet = (function (root) {
 
   var api = {
     segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows,
-    validateFill: validateFill, show: show, STORES: BUS_STORES, _state: state
+    validateFill: validateFill, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

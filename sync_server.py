@@ -1549,6 +1549,9 @@ MANAGER_ROLES = ("owner", "supervisor")
 # shortfall, fuel that shows a mileage drop. Once written, only a manager changes
 # or removes them — the ledger's append-only rule, extended to its siblings.
 APPEND_ONLY_FOR_STAFF = ("audits", "fuel", "def")
+# Who besides a manager may correct or remove a fill (caps.js editFuelFill). The owner
+# gave the crew manager this on 7 Dec; audits stay manager-only.
+FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
 # What a non-manager may change on a supplier bill after it is entered: marking it
 # paid (togglePaid in app.js). The amount and lines are fixed.
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
@@ -1952,7 +1955,7 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
                 data["atUnverified"] = True
         return None
 
-    if store in APPEND_ONLY_FOR_STAFF and not manager:
+    if store in APPEND_ONLY_FOR_STAFF and not manager and actor["role"] not in FILL_EDITORS.get(store, ()):
         if old:
             return "%s entries cannot be changed once recorded" % store
         if data.get("_deleted"):

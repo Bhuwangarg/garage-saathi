@@ -61,7 +61,7 @@ var App = (function (root) {
   var HOMES = {
     owner:       { home: 'today',   tabs: ['today', 'inbox', 'money', 'fleet'] },
     supervisor:  { home: 'yard',    tabs: ['yard', 'tonight', 'inbox', 'fleet'] },
-    crewmanager: { home: 'tonight', tabs: ['tonight', 'people', 'reviews'] },
+    crewmanager: { home: 'tonight', tabs: ['tonight', 'diesel', 'people', 'reviews'] },
     office:      { home: 'people',  tabs: ['people', 'reviews'] },
     mechanic:    { home: 'mywork',  tabs: null },
     store:       { home: 'counter', tabs: null },

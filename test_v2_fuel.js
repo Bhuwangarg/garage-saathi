@@ -796,12 +796,13 @@ test('5.6 no age on a figure inside a row: a list states its freshness once', ()
   assert(!/figure-note/.test(html), 'a figure carries an `at` inside a row');
 });
 
-test('5.7 an edit control for owner and supervisor; ABSENT, not disabled, for store and crew manager', () => {
-  ['owner', 'supervisor'].forEach((role) => {
+/* CHANGED ON PURPOSE, 7 Dec 2026: the owner gave the crew manager editFuelFill. */
+test('5.7 an edit control for owner, supervisor and crew manager; ABSENT, not disabled, for store', () => {
+  ['owner', 'supervisor', 'crewmanager'].forEach((role) => {
     const html = html5(load(), { role: role });
     assert(/data-act="ftEditFill"/.test(html), role + ' has no edit');
   });
-  ['store', 'crewmanager'].forEach((role) => {
+  ['store'].forEach((role) => {
     const html = html5(load(), { role: role });
     assert(!/ftEditFill/.test(html), role + ' was given an edit control');
     assert(!/aria-disabled/.test(html), role + ' was given a disabled control');
@@ -1367,8 +1368,8 @@ async function saveThrough(role, onLine) {
   return { l, btn };
 }
 
-test('12.1 a crew manager\'s save toasts the append-only sentence, and closes the sheet', async () => {
-  const { l } = await saveThrough('crewmanager');
+test('12.1 a store login\'s save toasts the append-only sentence, and closes the sheet', async () => {
+  const { l } = await saveThrough('store');
   assert(l.toasts.some((t) => t.text === 'Saved. A fill cannot be changed. Add a correcting fill if this was wrong.'), JSON.stringify(l.toasts));
   assert(l.sheets.some((s) => s.closed));
   assert.strictEqual(l.db.rows('fuel').length, fleet().fuel.length + 1);

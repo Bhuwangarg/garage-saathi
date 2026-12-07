@@ -357,9 +357,18 @@ print("\n  Diesel, AdBlue, a tyre, a check-in, a report, the settings")
 check("a fuel fill  ->  allowed",
       verdict(CREWM, "fuel", {"id": "fu-1", "busId": "bus-1", "litres": 200, "at": now,
                               "amount": 18000}) == "allowed")
-check("  …append-only for a non-manager  ->  refused",
+check("  …the crew manager may correct it (owner, 7 Dec)  ->  allowed",
       verdict(CREWM, "fuel", {"id": "fu-1", "busId": "bus-1", "litres": 150, "at": now,
-                              "amount": 18000}) == "fuel entries cannot be changed once recorded")
+                              "amount": 18000}) == "allowed")
+check("a fill by the store  ->  allowed",
+      verdict(STORE, "fuel", {"id": "fu-2", "busId": "bus-1", "litres": 100, "at": now,
+                              "amount": 9000}) == "allowed")
+check("  …append-only for the store  ->  refused",
+      verdict(STORE, "fuel", {"id": "fu-2", "busId": "bus-1", "litres": 90, "at": now,
+                              "amount": 9000}) == "fuel entries cannot be changed once recorded")
+check("  …and the store cannot delete it  ->  refused",
+      verdict(STORE, "fuel", {"id": "fu-2", "busId": "bus-1", "litres": 100, "at": now,
+                              "amount": 9000, "_deleted": True}) == "fuel entries cannot be changed once recorded")
 check("an AdBlue entry  ->  allowed",
       verdict(CREWM, "def", {"id": "df-1", "busId": "bus-1", "litres": 20, "at": now}) == "allowed")
 check("fitting a tyre  ->  allowed",

@@ -904,9 +904,10 @@ var NextBusAdmin = (function (root) {
 
   /* The highest reading a correction must not go below: other live fills of this bus that are not later than this one.
      (v2 skips the lower-reading check on an edit altogether; UX F4 asks that a lower reading saved meanwhile still blocks, and
-     a later fill's higher reading is no reason to refuse a fix to an earlier fill.) A bus marked broken has none. */
-  function floorFor(bus, fills, rec) {
-    if (!bus || (root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus))) return null;
+     a later fill's higher reading is no reason to refuse a fix to an earlier fill.) Diesel is asked a reading on every bus
+     (owner, 7 Dec); an AdBlue fill on a bus marked broken has no floor. */
+  function floorFor(bus, fills, rec, kind) {
+    if (!bus || (kind === 'def' && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus))) return null;
     var best = null, i;
     for (i = 0; i < fills.length; i++) {
       var f = fills[i];
@@ -925,15 +926,16 @@ var NextBusAdmin = (function (root) {
       return Promise.resolve(D.get(kind, o.id));
     }).then(function (rec) {
       if (!rec) throw new Error('gone');
-      var bus = busById(ctx, rec.busId), broken = !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-      var v = { busId: rec.busId, kind: kind, litres: o.vals.litres, cost: o.vals.cost, odometer: o.vals.odometer, full: o.vals.full };
-      var r = NF.validateFill(v, { last: floorFor(bus, rowsOf(ctx, kind), rec), broken: broken });
+      var bus = busById(ctx, rec.busId), broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
+      var v = { busId: rec.busId, kind: kind, litres: o.vals.litres, cost: o.vals.cost, odometer: o.vals.odometer };
+      var r = NF.validateFill(v, { last: floorFor(bus, rowsOf(ctx, kind), rec, kind), broken: broken });
       if (!r.ok) return { ok: false, reason: r.reason };
       rec.litres = r.litres;
       rec.cost = r.cost;
       /* a bus marked broken since this fill was made: the field was not offered, so it was not blank; keep what it holds */
       if (!broken) rec.odometer = r.odo === null ? 0 : r.odo;
-      if (kind === 'fuel') { rec.full = r.full === true; applyFill(rec, o.extra || {}, true); }
+      /* no full/part any more (owner, 7 Dec): a corrected fill is a whole trip, so an old part-fill mark is dropped */
+      if (kind === 'fuel') { delete rec.full; applyFill(rec, o.extra || {}, true); }
       return ctx.write(kind, rec).then(function () { return { ok: true, rec: rec }; });
     });
   }
@@ -946,8 +948,8 @@ var NextBusAdmin = (function (root) {
     rowsOf(ctx, kind).forEach(function (x) { if (String(x.id) === String(id)) r = x; });
     if (!r) return goneSpec(W.t('baEditFill'));
     var bus = busById(ctx, r.busId), reg = bus ? String(bus.regNo || bus.id) : String(r.busId || '');
-    var broken = !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-    var form = { full: kind === 'fuel' ? (r.full === true ? 'full' : 'part') : null, busy: false };
+    var broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
+    var form = { busy: false };
     var fx = kind === 'fuel' ? fillExtra({ pumps: knownPumps(rowsOf(ctx, 'fuel')), pump: r.pump, place: r.place || (isNum(r.lat) && isNum(r.lng) ? r.lat + ', ' + r.lng : '') }) : null;
     var NF = root.NextFleet;
     function num(v) { return isNum(v) ? String(Math.round(v * 100) / 100) : ''; }
@@ -958,9 +960,9 @@ var NextBusAdmin = (function (root) {
         '<div class="k-group">' +
         K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal', value: num(r.litres) }) +
         K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal', value: num(r.cost) }) +
-        (broken ? '' : K.field({ id: 'n4-odo', label: W.t('n4FlOdoField'), inputmode: 'numeric', value: reading(r.odometer) !== null ? String(r.odometer) : '' })) + '</div>' +
+        (broken ? '' : K.field({ id: 'n4-odo', label: W.t(kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric', value: reading(r.odometer) !== null ? String(r.odometer) : '' })) + '</div>' +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
-        (kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() + '<div class="n4-full">' + K.chips({ id: 'n4Full', on: form.full || '', items: [{ id: 'full', label: W.t('n4FlFull') }, { id: 'part', label: W.t('n4FlPart') }] }) + '</div>' : '');
+        (kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '');
     }
     return {
       name: 'fuelEdit', title: W.t('baEditFill'), sub: W.t(kind === 'def' ? 'n4FlAdblue' : 'n4FlDiesel'), detent: 'large', body: html(),
@@ -968,10 +970,10 @@ var NextBusAdmin = (function (root) {
       onOpen: function (h) {
         var el = h.el;
         function v(i) { var n = el.querySelector('#' + i); return n ? n.value : ''; }
-        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), full: form.full }; }
+        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo') }; }
         function check() {
           var cur = busById(ctx, r.busId);
-          var res = NF.validateFill({ busId: r.busId, kind: kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), full: form.full }, { last: floorFor(cur, rowsOf(ctx, kind), r), broken: broken });
+          var res = NF.validateFill({ busId: r.busId, kind: kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo') }, { last: floorFor(cur, rowsOf(ctx, kind), r, kind), broken: broken });
           paint(el, res.ok ? null : res.reason, form.busy);
           return res;
         }
@@ -984,7 +986,6 @@ var NextBusAdmin = (function (root) {
         }
         el.addEventListener('input', check);
         if (fx) fx.wire(el, check);
-        K.on(el, 'n4Full', function (b) { form.full = String(b.args); redraw(); });
         K.on(el, 'baSave', function (b) {
           if (form.busy) return;
           if (!check().ok) { K.shake(b.el || primaryOf(el)); return; }
