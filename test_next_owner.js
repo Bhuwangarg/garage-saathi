@@ -394,6 +394,27 @@ test("the fill form: bus, litres over zero, rupees; diesel needs the km reading,
   assert.strictEqual(def.ok, true); assert.strictEqual(def.odo, null, 'AdBlue on a broken-marked bus is not asked a reading');
 });
 
+test('a fill dated back (owner, 7 Dec): the day is checked, placed at that day, and bounded by the readings either side of it', () => {
+  const D = 86400000, now = new Date(2026, 11, 7, 14, 30).getTime();
+  const ok = { busId: 'b1', kind: 'fuel', litres: '100', cost: '9000', odometer: '10500' };
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-08' }), { now }).ok, false, 'a date after today');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-10-01' }), { now }).ok, false, 'older than 31 days');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-05' }), { now }).ok, true);
+  assert.strictEqual(F.fillAt('2026-12-07', now), now, 'today is now');
+  assert.strictEqual(F.fillAt('2026-12-05', now), now - 2 * D, 'a day back keeps the time of day');
+  assert.strictEqual(F.fillAt('', now), null);
+  const bus = { id: 'b1', odometer: 11000 };
+  const fills = [{ id: 'a', busId: 'b1', at: now - 4 * D, odometer: 10000 }, { id: 'b', busId: 'b1', at: now - 1 * D, odometer: 11000 }];
+  const at = F.fillAt('2026-12-05', now);
+  assert.strictEqual(F.lastReading(bus, fills, at), 10000, 'only the fills before the day count, not the bus or a later fill');
+  assert.strictEqual(F.nextReading(bus, fills, at), 11000);
+  assert.strictEqual(F.lastReading(bus, fills), 11000, 'a fill for today is bounded by everything');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-05', odometer: '11200' }), { now, last: 10000, next: 11000 }).ok, false, 'above the later fill');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-05', odometer: '10600' }), { now, last: 10000, next: 11000 }).ok, true);
+  assert.strictEqual(F.daysLate({ at: now - 3 * D, loggedAt: now }), 3);
+  assert.strictEqual(F.daysLate({ at: now - 3 * D }), 0, 'an old record was typed in when it happened');
+});
+
 test('trips: km since the last reading over this fill\'s litres; readingless and old part fills ride into the next; odd figures are not figures', () => {
   const D = 86400000, T0 = 1700000000000;
   const f = (id, d, litres, odo, extra) => Object.assign({ id: id, busId: 'b1', at: T0 + d * D, litres: litres, cost: litres * 90, odometer: odo }, extra || {});
