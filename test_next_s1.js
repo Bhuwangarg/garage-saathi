@@ -137,8 +137,8 @@ test('slot rows: each is drawn only to a role that holds its capability', () => 
   ['store', 'office', 'mechanic', 'crewmanager'].forEach((r) => assert.strictEqual(App.slotTool('busesTool', env(r, {}).ctx), '', r + ' has a +'));
   // the fill sheet's Edit, and the Counter's Log diesel
   const fill = { kind: 'fuel', id: 'f1', rec: {} };
-  ['owner', 'supervisor'].forEach((r) => assert(/Edit this fill/.test(text(rowsFor(r, 'fillActions', fill))), r + ' has no Edit this fill'));
-  ['store', 'office', 'mechanic', 'crewmanager'].forEach((r) => assert.strictEqual(rowsFor(r, 'fillActions', fill).length, 0, r + ' can edit a fill'));
+  ['owner', 'supervisor', 'crewmanager'].forEach((r) => assert(/Edit this fill/.test(text(rowsFor(r, 'fillActions', fill))), r + ' has no Edit this fill'));
+  ['store', 'office', 'mechanic'].forEach((r) => assert.strictEqual(rowsFor(r, 'fillActions', fill).length, 0, r + ' can edit a fill'));
   ['store', 'owner', 'supervisor'].forEach((r) => assert(/Log diesel/.test(text(rowsFor(r, 'counterMore'))), r + ' has no Log diesel'));
   assert.strictEqual(rowsFor('mechanic', 'counterMore').length, 0, 'a mechanic has Log diesel');
 });
@@ -335,7 +335,7 @@ test('doEditFill: keeps the id and untouched fields, rewrites the changed ones, 
   assert(r.ok, JSON.stringify(r));
   assert.deepStrictEqual(e.log, [['put', 'fuel', 'f2']]);
   const f = e.store('fuel').get('f2');
-  assert.deepStrictEqual([f.id, f.busId, f.at, f.litres, f.cost, f.odometer, f.full, f.pump], ['f2', 'b1', NOW - 2 * DAY, 85.5, 7700, 99900, false, 'IOC']);
+  assert.deepStrictEqual([f.id, f.busId, f.at, f.litres, f.cost, f.odometer, f.full, f.pump], ['f2', 'b1', NOW - 2 * DAY, 85.5, 7700, 99900, undefined, 'IOC'], 'no full/part any more (owner, 7 Dec)');
   assert(f.place === undefined && f.lat === undefined, 'place emptied: place, lat, lng go');
   assert.strictEqual(e.store('fuel').size, 3, 'a correction never adds or deletes a fill');
   const bad = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '', cost: '1', odometer: '', full: 'full' }, extra: {} });
@@ -353,14 +353,18 @@ test('doEditFill re-reads: a lower reading saved meanwhile still blocks; a later
   assert(early.ok, 'fixing the earliest fill was refused: ' + JSON.stringify(early));
 });
 
-test('doEditFill: AdBlue has no odometer, pump or place; a bus marked broken keeps the fill\'s reading', async () => {
+test('doEditFill: AdBlue has no odometer, pump or place; diesel asks the reading even on a bus marked broken (owner, 7 Dec)', async () => {
   const e = env('owner', { buses: [bus({ odoBroken: true })], fuel: FILLS, def: [{ id: 'd1', busId: 'b1', at: NOW, litres: 5, cost: 400, odometer: 0 }] });
   const r = await BA.doEditFill(e.ctx, { kind: 'def', id: 'd1', vals: { litres: '6', cost: '450' }, extra: { pump: 'nope', place: 'nope' } });
   assert(r.ok, JSON.stringify(r));
   const d = e.store('def').get('d1');
   assert(d.litres === 6 && d.cost === 450 && d.pump === undefined && d.place === undefined && d.full === undefined, JSON.stringify(d));
-  const k = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '80', cost: '7200', odometer: '1', full: 'full' }, extra: {} });
-  assert(k.ok && e.store('fuel').get('f2').odometer === 99800, 'a broken-odometer bus lost the reading the fill carries');
+  const low = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '80', cost: '7200', odometer: '1' }, extra: {} });
+  assert(!low.ok, 'a lower reading on a broken-marked bus was taken: ' + JSON.stringify(low));
+  const blank = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '80', cost: '7200', odometer: '' }, extra: {} });
+  assert(!blank.ok && /km reading/i.test(blank.reason), 'a diesel fill saved with no reading: ' + JSON.stringify(blank));
+  const k = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '80', cost: '7200', odometer: '99850' }, extra: {} });
+  assert(k.ok && e.store('fuel').get('f2').odometer === 99850, 'the corrected reading was not written');
 });
 
 test('fuelEdit sheet: fixed bus not tappable, fields filled, no Diesel/AdBlue segment, no delete, one primary button', () => {

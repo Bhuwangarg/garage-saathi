@@ -375,21 +375,46 @@ test('the crew score is the mean of the parts that have a reading; an unknown sc
   assert.strictEqual(F.scores(noInc, NOW, null).d2.score, 100 === F.scores(noInc, NOW, null).d2.score ? 100 : null);
 });
 
-test("the fill form's rules are v2's: bus, litres over zero, rupees, full or part; a reading is optional but never lower", () => {
-  const ok = { busId: 'b1', kind: 'fuel', litres: '100', cost: '9000', full: 'full', odometer: '' };
+test("the fill form: bus, litres over zero, rupees; diesel needs the km reading, never lower; no full/part (owner, 7 Dec)", () => {
+  const ok = { busId: 'b1', kind: 'fuel', litres: '100', cost: '9000', odometer: '412500' };
   assert.strictEqual(F.validateFill(ok, {}).ok, true);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '' }), {}).ok, false, 'diesel with no reading');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '' }), { broken: true }).ok, false, 'a broken-marked bus is still asked');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { kind: 'def', odometer: '' }), {}).ok, true, 'AdBlue reading stays optional');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { busId: null }), {}).ok, false);
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { litres: '0' }), {}).ok, false);
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { litres: '' }), {}).ok, false);
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { cost: '' }), {}).ok, false);
-  assert.strictEqual(F.validateFill(Object.assign({}, ok, { full: null }), {}).ok, false, 'diesel must say full or part');
-  assert.strictEqual(F.validateFill(Object.assign({}, ok, { kind: 'def', full: null }), {}).ok, true, 'AdBlue has no full/part');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '411000' }), { last: 412000 }).ok, false, 'lower than the last');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '412000' }), { last: 412000 }).ok, true, 'equal is a bus that has not moved');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '4x' }), { last: 1 }).ok, false);
-  const broken = F.validateFill(Object.assign({}, ok, { odometer: '1' }), { last: 412000, broken: true });
-  assert.strictEqual(broken.ok, true); assert.strictEqual(broken.odo, null, 'a broken odometer is never asked for a reading');
-  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '0' }), {}).odo, null, '0 is no reading');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '1' }), { last: 412000, broken: true }).ok, false, 'lower is refused on a broken-marked bus too');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '0' }), {}).ok, false, '0 is no reading, and diesel needs one');
+  const def = F.validateFill(Object.assign({}, ok, { kind: 'def', odometer: '1' }), { last: 412000, broken: true });
+  assert.strictEqual(def.ok, true); assert.strictEqual(def.odo, null, 'AdBlue on a broken-marked bus is not asked a reading');
+});
+
+test('trips: km since the last reading over this fill\'s litres; readingless and old part fills ride into the next; odd figures are not figures', () => {
+  const D = 86400000, T0 = 1700000000000;
+  const f = (id, d, litres, odo, extra) => Object.assign({ id: id, busId: 'b1', at: T0 + d * D, litres: litres, cost: litres * 90, odometer: odo }, extra || {});
+  const tr = F.trips([
+    f('a', 0, 100, 10000), f('b', 1, 100, 10400), f('c', 2, 50, 0), f('d', 3, 50, 10800),
+    f('e', 4, 60, 11000, { full: false }), f('g', 5, 40, 11200), f('h', 6, 10, 11100), f('i', 7, 10, 11100), f('j', 8, 5, 12100),
+    f('x', 9, 100, 99999, { _deleted: true }), { id: 'k', busId: 'b2', at: T0, litres: 10, odometer: 500 }
+  ]);
+  const by = tr.byFill;
+  assert.strictEqual(by.a.why, 'first');
+  assert.deepStrictEqual([by.b.km, by.b.litres, by.b.kmpl], [400, 100, 4]);
+  assert.strictEqual(by.c.why, 'noodo');
+  assert.deepStrictEqual([by.d.km, by.d.litres, by.d.kmpl], [400, 100, 4], 'a fill with no reading rides into the next trip');
+  assert.strictEqual(by.e.why, 'part');
+  assert.deepStrictEqual([by.g.km, by.g.litres, by.g.kmpl], [400, 100, 4], 'an old part fill rides into the next trip');
+  assert.strictEqual(by.h.why, 'back'); assert.strictEqual(by.i.why, 'same');
+  assert.strictEqual(by.j.why, 'odd', '1000 km on 15 L is outside the band'); assert.strictEqual(by.j.kmpl, null);
+  assert.strictEqual(by.x, undefined, 'a deleted fill is no trip');
+  assert.strictEqual(tr.byBus.b2.length, 1);
+  const st = F.fuelStats({ fuel: [f('a', 0, 100, 10000), f('b', 1, 100, 10400), f('c', 2, 100, 10900)], buses: [{ id: 'b1', regNo: 'RJ14 A 1' }] }, T0 + 3 * D);
+  assert.strictEqual(st.buses.length, 1); assert.strictEqual(st.buses[0].kmpl30, 4.5); assert.strictEqual(st.buses[0].last.kmpl, 5);
 });
 
 /* ------------------------------------------------------------------ the sheets */
