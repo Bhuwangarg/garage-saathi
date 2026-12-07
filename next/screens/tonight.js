@@ -525,6 +525,8 @@ var NextTonight = (function (root) {
       html += '<div id="fl-tn-list">' + listHtml(list, ctx) + '</div>';
       if (ctx.can('assignDriver')) html += K1.group({ rows: [K1.row({ act: 'flList', title: { html: '<span class="fl-tinttext">' + esc(tt('flTChange')) + '</span>' }, chevron: true })] });
     }
+    /* tonightFoot: its own group at the very foot, whatever Tonight is showing */
+    if (typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('tonightFoot', ctx);
     html += '</div>';
     el.innerHTML = html;
 
@@ -536,6 +538,7 @@ var NextTonight = (function (root) {
         el.querySelector('#fl-tn-list').innerHTML = listHtml(rows(cacheNow(), ctx.now(), { q: view.q, chip: view.chip === 'all' ? null : view.chip }), ctx);
       });
     }
+    if (typeof App !== 'undefined' && App.slotRows) K1.on(el, 'slot', App.slotOpen(ctx));
     K1.on(el, 'flTChip', function (b) { view.chip = String(b.args); ctx.redraw(); });
     K1.on(el, 'flGate', function (b) { ctx.open('gate', { busId: String(b.args) }, b); });
     K1.on(el, 'flSeat', function (b) { ctx.open('seatPicker', b.args, b); });

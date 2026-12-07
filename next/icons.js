@@ -44,6 +44,12 @@ var Icon = (function () {
     lock: [D, 2, '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'],
     'cloud-off': [D, 2, '<path d="M3 3l18 18M8.5 8.6A5 5 0 0 0 6 18h11M19.4 16.2A4 4 0 0 0 17 9h-.6A6 6 0 0 0 10 5.3"/>'],
     chat: [D, 2, '<path d="M4 5h16v11H9l-5 4z"/>'],
+    /* S0 for the gaps slices (saathi-next-gaps-ui.md 1.3) */
+    key: [D, 1.8, '<path d="M15.5 7.5l2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>'],
+    print: [D, 1.8, '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>'],
+    tyre: [D, 1.8, '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v5m0 8v5M3 12h5m8 0h5"/>'],
+    shield: [D, 1.8, '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'],
+    pin: [D, 1.8, '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>'],
     box: [D, 1.8, '<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>'],
     star: [D, 0, '<path d="M12 2.5l2.9 6.2 6.6.7-5 4.5 1.4 6.6L12 17.2l-5.9 3.3 1.4-6.6-5-4.5 6.6-.7z" fill="currentColor" stroke="none"/>'],
     /* the filled bus of the sign-in screens; the windows are the surface colour (.k-logo-win in kit.css) */

@@ -232,5 +232,21 @@ test('Kit.on is one delegated listener per root and hands over typed args', () =
   assert.deepStrictEqual(got, [['a', '7'], ['b', { id: 7 }]], 'a string arg stays a string; an object comes back an object');
 });
 
+test('Kit.field: the gaps options (placeholder, maxlength, list, autocap, unit, stack) draw, and a plain call draws as it did', () => {
+  const plain = Kit.field({ id: 'f1', label: 'Litres', inputmode: 'decimal', value: '5' });
+  assert.strictEqual(plain, '<label class="k-field" for="f1"><span class="k-field-l">Litres</span><input class="k-field-in" id="f1" type="text" value="5" inputmode="decimal" autocomplete="off"></label>');
+  const f = Kit.field({ id: 'f2', label: 'Registration', placeholder: 'RJ14 PA 0000', maxlength: 12, list: 'regs', autocap: 'characters', unit: 'km', stack: true });
+  ['placeholder="RJ14 PA 0000"', 'maxlength="12"', 'list="regs"', 'autocapitalize="characters"', 'spellcheck="false"', '<span class="sh-unit">km</span>', 'class="k-field sh-stack"']
+    .forEach((x) => assert.ok(f.indexOf(x) >= 0, x + ' missing in ' + f));
+  assert.ok(Kit.field({ id: 'f3', label: 'x', autocap: 'words' }).indexOf('autocapitalize') < 0, 'only "characters" sets autocapitalize');
+  assert.ok(Kit.field({ id: 'f4', label: 'x', placeholder: '"><b>' }).indexOf('<b>') < 0, 'the placeholder is escaped');
+});
+
+test('the five gaps icons exist, and --fs-44 is in tokens.css', () => {
+  ['key', 'print', 'tyre', 'shield', 'pin'].forEach((n) => assert.ok(Icon.names().indexOf(n) >= 0, 'icon ' + n));
+  const tokens = fs.readFileSync(path.join(__dirname, 'next', 'tokens.css'), 'utf8');
+  assert.ok(/--fs-44:\s*44px;/.test(tokens));
+});
+
 console.log(fails ? '\n' + fails + ' failed' : '\nall passed');
 process.exit(fails ? 1 : 0);

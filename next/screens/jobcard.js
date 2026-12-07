@@ -595,6 +595,8 @@ var NextJob = (function (root) {
     }
     if (mayMove(c, ctx.can)) acts += K().row({ act: 'jMove', title: tt('flJMove'), icon: { name: 'bus', tone: 'grey' }, chevron: true, control: 'job-move' });
     if (ctx.can('deleteJob')) acts += K().row({ act: 'jDelete', title: { html: '<span class="fl-danger">' + esc(tt('flJDelete')) + '</span>' }, icon: { name: 'close', tone: 'red' }, control: 'job-delete' });
+    /* jobActions: the last rows of this group (S4's "Send a unit out"); the card is the rec */
+    if (typeof App !== 'undefined' && App.slotRows) acts += App.slotRows('jobActions', ctx, c).join('');
     if (acts) out += '<div class="fl-actions">' + K().group({ rows: [acts] }) + '</div>';
     return out;
   }
@@ -659,6 +661,7 @@ var NextJob = (function (root) {
     /* the gate passes of an away card (for Outside.gateMet) are not in the first copy of the device */
     ensure(ctx, ['gatepasses']).then(paint);
 
+    if (typeof App !== 'undefined' && App.slotOpen) KT.on(el, 'slot', App.slotOpen(ctx));
     KT.on(el, 'jEdit', function (b) { A().sheet('newJob', { id: id }, b); });
     KT.on(el, 'jCrew', function (b) {
       var c = current();

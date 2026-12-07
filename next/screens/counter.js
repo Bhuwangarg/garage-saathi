@@ -593,7 +593,8 @@ var NextCounter = (function (root) {
       }
     }
 
-    var more = [];
+    /* counterMore (UI 2.2): the gaps slices' rows come first (their orders are 10-50, Count and Bills keep 80, 90) */
+    var more = typeof App !== 'undefined' && App.slotRows ? App.slotRows('counterMore', ctx) : [];
     if (ctx.can('viewStore')) more.push(K.row({ act: 'ctCount', title: W.t('ctCountShelf'), icon: { name: 'box', tone: 'grey' }, chevron: true, control: 'counter-count' }));
     if (ctx.can('bills')) more.push(K.row({ act: 'ctBills', title: W.t('ctBills'), icon: { name: 'receipt', tone: 'grey' }, chevron: true, control: 'counter-bills' }));
     if (more.length) out += '<div class="ct-lows">' + K.group({ rows: more }) + '</div>';
@@ -615,6 +616,7 @@ var NextCounter = (function (root) {
     if (el.__ctWired) return;
     el.__ctWired = true;
     var K = root.Kit;
+    if (typeof App !== 'undefined' && App.slotRows) K.on(el, 'slot', function (b) { App.slotOpen(cur.ctx)(b); });
     K.on(el, 'ctIssue', function (b) { cur.ctx.open('issue', undefined, b); });
     K.on(el, 'ctStockIn', function (b) { cur.ctx.open('stockIn', undefined, b); });
     K.on(el, 'ctHand', function (b) { cur.ctx.open('issue', { reqId: String(b.args) }, b); });
@@ -904,6 +906,7 @@ var NextCounter = (function (root) {
       }
     }
     var hist = historyRows(cache, p, now);
+    if (typeof App !== 'undefined' && App.slotRows) { var pa = App.slotGroup('partActions', ctx, p); if (pa) out += '<div class="ct-gap"></div>' + pa; }
     out += '<div class="ct-gap"></div>' + K.group({ head: W.t('ctHistory'), rows: hist.length ? hist : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('ctNoHistory')) + '</span>' } })] });
     out += '<div class="ct-gap"></div>' + K.group({ rows: [K.row({ act: 'ctCountThis', title: { html: '<span class="ct-tint">' + esc(W.t('ctCountThis')) + '</span>' } })] });
     return out;
@@ -927,6 +930,7 @@ var NextCounter = (function (root) {
       onOpen: function (h) {
         var again = function () { var c = cacheOf(ctx), q = byId(c.parts, p.id); if (q) h.update(partBody(q, c, ctx)); };
         ctx.load(['ledger', 'purchases', 'components', 'jobcards']).then(again, again);
+        if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx));
         K.on(h.el, 'ctCountThis', function () { swap(h, ctx, 'countShelf', { partId: String(p.id) }); });
         K.on(h.el, 'ctIssueThis', function () { swap(h, ctx, 'issue', { partId: String(p.id) }); });
       }
@@ -1310,9 +1314,10 @@ var NextCounter = (function (root) {
       issuePart: { id: 'part-issue', where: 'sheet:part' },
       manageComponents: { id: 'part-pieces', where: 'sheet:part' }
     });
-    App.defineSheet('stockIn', stockSpec, { receiveStock: { id: 'stockin-save', where: 'sheet:stockIn' } });
+    /* a stock-in is a purchase being written (receiveWrites), so the same save button is addPurchase's control */
+    App.defineSheet('stockIn', stockSpec, { receiveStock: { id: 'stockin-save', where: 'sheet:stockIn' }, addPurchase: { id: 'stockin-save', where: 'sheet:stockIn' } });
     App.defineSheet('countShelf', countSpec);
-    App.defineSheet('bills', billsSpec, { bills: { id: 'bills-list', where: 'sheet:bills' } });
+    App.defineSheet('bills', billsSpec, { bills: { id: 'bills-list', where: 'sheet:bills' }, addPurchase: { id: 'bills-list', where: 'sheet:bills' } });
     App.defineSheet('ctBill', billSpec);
     App.defineSheet('ctItem', itemSpec);
     App.defineSheet('ctLow', lowSpec);

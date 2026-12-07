@@ -422,6 +422,92 @@ test('every word profile.js and app.js register has English and Hindi', () => {
   assert.ok(Object.keys(global.W.all()).filter((id) => /^pf[A-Z]/.test(id)).length > 20);
 });
 
+/* ------------------------------------------------------------------ the slot seam (S0 of saathi-next-gaps) */
+
+function slotCtx(held) { return { can: (c) => held.indexOf(c) >= 0, role: 'owner' }; }
+function slotApp() { const A = freshApp(); A._resetSlots(); return A; }
+const titles = (rows) => rows.map((r) => (/k-row-title">([^<]*)</.exec(r) || [])[1]);
+
+test('slot: a row that names no capability is drawn for nobody, and a held-nothing reader sees nothing', () => {
+  const A = slotApp();
+  A.slot('busTop', [{ title: 'No cap, no row' }, { cap: '', title: 'Empty cap' }, { cap: 'addBus', title: 'Held' }, { cap: 'liveMap', title: 'Not held' }]);
+  assert.deepStrictEqual(titles(A.slotRows('busTop', slotCtx(['addBus', 'liveMap']), {})), ['Held', 'Not held']);
+  assert.deepStrictEqual(titles(A.slotRows('busTop', slotCtx(['addBus']), {})), ['Held']);
+  /* deny by default is the entry's own missing cap, not whatever can() happens to answer: a reader who may do everything
+     (can() true for any string, undefined included) still gets no row for an entry that names none */
+  assert.deepStrictEqual(titles(A.slotRows('busTop', { can: () => true }, {})), ['Held', 'Not held']);
+  assert.deepStrictEqual(A.slotRows('busTop', slotCtx([]), {}), []);
+  assert.strictEqual(A.slotGroup('busTop', slotCtx([]), {}), '', 'an empty slot is no group at all');
+  assert.deepStrictEqual(A.slotRows('nobody-drew-this', slotCtx(['addBus']), {}), []);
+});
+test('slot: order sorts ascending whatever the registration order; equal orders keep registration order', () => {
+  const A = slotApp();
+  A.slot('counterMore', { cap: 'addBus', title: 'C', order: 30 });
+  A.slot('counterMore', { cap: 'addBus', title: 'A', order: 10 });
+  A.slot('counterMore', { cap: 'addBus', title: 'B2', order: 20 });
+  A.slot('counterMore', { cap: 'addBus', title: 'B1', order: 20 });
+  A.slot('counterMore', { cap: 'addBus', title: 'Last' });
+  assert.deepStrictEqual(titles(A.slotRows('counterMore', slotCtx(['addBus']))), ['A', 'B2', 'B1', 'C', 'Last']);
+});
+test('slot: title, sub, right and args may be functions of (ctx, rec); a title of null drops the row', () => {
+  const A = slotApp();
+  A.slot('busTop', [
+    { cap: 'addBus', title: (ctx, rec) => (rec.matched ? null : 'Link GPS'), sheet: 'busGps', args: (ctx, rec) => ({ busId: rec.id }), sub: (c, r) => 'for ' + r.id, right: () => '2' },
+    { cap: 'addBus', title: () => null, sheet: 'never' }
+  ]);
+  const unmatched = A.slotRows('busTop', slotCtx(['addBus']), { id: 'b1', matched: false });
+  assert.strictEqual(unmatched.length, 1);
+  assert.ok(/data-act="slot"/.test(unmatched[0]) && /k-chev/.test(unmatched[0]) && /for b1/.test(unmatched[0]));
+  assert.ok(unmatched[0].indexOf(JSON.stringify({ sheet: 'busGps', args: { busId: 'b1' } }).replace(/"/g, '&quot;')) >= 0, unmatched[0]);
+  assert.deepStrictEqual(A.slotRows('busTop', slotCtx(['addBus']), { id: 'b1', matched: true }), []);
+});
+test('slot: no sheet is an information row (no act, no chevron); an icon and a control carry through', () => {
+  const A = slotApp();
+  A.slot('busTop', { cap: 'liveMap', title: 'Last seen 2 h ago', icon: 'clock', control: 'bus-lastseen' });
+  const r = A.slotRows('busTop', slotCtx(['liveMap']))[0];
+  assert.ok(!/data-act/.test(r) && !/k-chev/.test(r) && /data-control="bus-lastseen"/.test(r) && /<svg/.test(r), r);
+});
+test('slot: link:true is the group head\'s link and never a row', () => {
+  const A = slotApp();
+  A.slot('yardMech', { cap: 'viewScoreboard', title: 'See all', sheet: 'mechBoard', link: true, control: 'yard-mech-all' });
+  assert.deepStrictEqual(A.slotRows('yardMech', slotCtx(['viewScoreboard'])), []);
+  assert.deepStrictEqual(A.slotLink('yardMech', slotCtx(['viewScoreboard'])), { label: 'See all', act: 'slot', args: { sheet: 'mechBoard', args: undefined }, control: 'yard-mech-all' });
+  assert.strictEqual(A.slotLink('yardMech', slotCtx([])), null, 'no cap, no link');
+});
+test('slot: the + beside a search is drawn only for a reader who has an entry', () => {
+  const A = slotApp();
+  A.slot('busesTool', { cap: 'addBus', title: 'Add a bus', sheet: 'busAdd' });
+  assert.strictEqual(A.slotTool('busesTool', slotCtx([])), '');
+  const plus = A.slotTool('busesTool', slotCtx(['addBus']));
+  assert.ok(/class="sh-plus"/.test(plus) && /aria-label="Add a bus"/.test(plus) && /data-act="slot"/.test(plus) && /<svg/.test(plus), plus);
+});
+test('slot: the one handler opens the named sheet with its args, from the tapped element', () => {
+  const A = slotApp();
+  const calls = [];
+  A.slotOpen({ open: (n, a, el) => calls.push([n, a, el]) })({ args: { sheet: 'busGps', args: { busId: 'b1' } } });
+  assert.deepStrictEqual(calls.map((c) => [c[0], c[1]]), [['busGps', { busId: 'b1' }]]);
+});
+test('every sheet stub index.html loads is on disk, and every slot name the hosts draw is one the UI doc lists', () => {
+  const idx = read(path.join(NEXT, 'index.html'));
+  const stubs = ['busadmin', 'crew', 'logins', 'passes', 'stock', 'workshop'];
+  stubs.forEach((n) => {
+    assert.ok(idx.indexOf('src="sheets/' + n + '.js"') >= 0 && idx.indexOf('href="sheets/' + n + '.css"') >= 0, n + ' not in index.html');
+    assert.ok(fs.existsSync(path.join(NEXT, 'sheets', n + '.js')) && fs.existsSync(path.join(NEXT, 'sheets', n + '.css')), n);
+  });
+  assert.ok(idx.indexOf('href="sheets/sheets.css"') >= 0);
+  const LISTED = ['busTop', 'busCrew', 'busesTool', 'peopleTool', 'peopleTop', 'personSignin', 'personNotes', 'personActions', 'fillActions', 'fuelFoot',
+    'counterMore', 'partActions', 'yardAway', 'yardMech', 'tonightFoot', 'myworkFoot', 'jobActions', 'reviewActions'];
+  const used = {};
+  fs.readdirSync(path.join(NEXT, 'screens')).filter((f) => /\.js$/.test(f)).forEach((f) => {
+    const src = read(path.join(NEXT, 'screens', f));
+    src.replace(/slot(?:Rows|Group|Tool|Link)\('([A-Za-z]+)'/g, (m, n) => { used[n] = f; return m; });
+    src.replace(/toolbar\([^\n]*, '([A-Za-z]+)'\)/g, (m, n) => { used[n] = f; return m; });
+  });
+  Object.keys(used).forEach((n) => assert.ok(LISTED.indexOf(n) >= 0, 'host ' + used[n] + ' draws an unlisted slot "' + n + '"'));
+  const missing = LISTED.filter((n) => !used[n]);
+  assert.deepStrictEqual(missing, ['reviewActions'], 'every slot but the review card\'s is drawn by a host');
+});
+
 Promise.all(pending).then(() => {
   console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok');
   process.exit(fails ? 1 : 0);

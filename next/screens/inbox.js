@@ -615,6 +615,10 @@ var NextInbox = (function (root) {
 
   function offline() { return !!(root.navigator && root.navigator.onLine === false); }
 
+  /* A control id for a capability whose row is data-dependent (a breakdown row exists only on a day with a breakdown):
+     the wrapper names the control while the list is loading or empty, as Fleet's segments do. Absent without the cap. */
+  function wrapControl(held, id, html) { return held ? '<div data-control="' + id + '">' + html + '</div>' : html; }
+
   function render(el, ctx) {
     var K = Kt(), u = ctx.user || {};
     var names = stores(ctx.role);
@@ -624,6 +628,13 @@ var NextInbox = (function (root) {
     var ix = indexMemo(cache, ctx.role, now, u.id);
     var at = root.NextToday ? root.NextToday.util.lastSyncAt() : null;
     var sub = at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]);
+    /* The supervisor's "This week, in a sentence" (UX F14): a reader with dashboard whose home is not Today has no other
+       place to see it. The owner's home is Today, which already draws it. */
+    var summary = '';
+    if (ctx.can('dashboard') && root.NextToday && root.NextToday.summaryBlock && root.App && typeof root.App.homes === 'function' && root.App.homes(ctx.role) && root.App.homes(ctx.role).home !== 'today') {
+      root.NextToday.util.ensureLoaded(ctx, ['digest']);
+      summary = root.NextToday.summaryBlock(cache, now);
+    }
     var loading = names.length && ix.skipped.length === holdsCount(ctx.role) && ix.skipped.length > 0;
 
     var html = '<div class="n4 n4-inbox">' + K.header({ title: W.t('inbox'), sub: sub, avatar: { id: u.id, name: T().avatarName(u) } }) +
@@ -632,7 +643,9 @@ var NextInbox = (function (root) {
         items: CHIPS.map(function (c) { return { id: c, label: chipWord(c), count: ix.counts[c] }; })
       }) + '</div>' +
       '<div' + (ctx.can('insights') ? ' data-control="inbox-ask"' : '') + '>' + K.search({ id: 'n4-inbox-q', placeholder: ctx.can('insights') ? W.t('n4ISearchAsk') : W.t('n4ISearch') }) + '</div>' +
-      '<div class="n4-list" data-n4-list data-control="inbox-list">' + (loading ? K.skeleton(4) : listHtml(ix, ctx)) + '</div></div>';
+      wrapControl(ctx.can('logIncident'), 'inbox-breakdown',
+        '<div class="n4-list" data-n4-list data-control="inbox-list">' + (loading ? K.skeleton(4) : listHtml(ix, ctx)) + '</div>') +
+      wrapControl(ctx.can('dashboard'), 'inbox-summary', summary) + '</div>';
     el.innerHTML = html;
 
     var box = el.querySelector('#n4-inbox-q');
@@ -867,7 +880,10 @@ var NextInbox = (function (root) {
       },
       controls: {
         viewAttention: { id: 'inbox-list', where: 'screen' },
-        insights: { id: 'inbox-ask', where: 'screen' }
+        insights: { id: 'inbox-ask', where: 'screen' },
+        /* UX F14: the breakdown rows are behind logIncident; the supervisor's summary card is behind dashboard */
+        logIncident: { id: 'inbox-breakdown', where: 'screen' },
+        dashboard: { id: 'inbox-summary', where: 'screen' }
       }
     });
     App.defineSheet('inboxItem', itemSpec, {

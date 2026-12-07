@@ -239,7 +239,9 @@ var Desk = (function (root) {
   function host(spec) {
     if (!up) return null;
     /* the picker is a modal question, not a place: let the kit draw it, with the host stepped out of the way */
-    if (spec && spec.name === 'picker') {
+    /* pinOnce (D3) is the same: a shown PIN must not sit in the pane's back stack, where it would be kept and
+       drawn again. spec.modal opts a sheet out of the pane the way the picker is. */
+    if (spec && (spec.name === 'picker' || spec.modal === true)) {
       K().sheet.setHost(null);
       try { return K().sheet.open(spec); } finally { if (up) K().sheet.setHost(host); }
     }

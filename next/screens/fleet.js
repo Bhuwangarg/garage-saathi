@@ -28,6 +28,13 @@
 var NextFleet = (function (root) {
   'use strict';
 
+  /* S0's two shared words, drawn by this file: the bus sheet's five paper rows (UI 2.2) say "Not recorded" for a paper
+     nobody has entered, and the person sheet's slot group takes its head from here (the Hindi is the UI doc's lgHead). */
+  W.register({
+    shNotRecorded: { en: 'Not recorded', hi: 'दर्ज नहीं' },
+    shSigningIn: { en: 'Signing in', hi: 'लॉगिन' }
+  });
+
   W.register({
     n4FlBuses: { en: '{0} buses', hi: '{0} बसें' },
     n4FlBusesRoad: { en: '{0} buses · {1} on the road now', hi: '{0} बसें · {1} अभी सड़क पर' },
@@ -259,6 +266,18 @@ var NextFleet = (function (root) {
     return html;
   }
 
+  /* A group that carries a control id on its own section (no wrapper: `.k-groupw + .k-groupw` spacing needs siblings). */
+  function named(html, id) { return html ? html.replace('<section class="k-groupw"', '<section class="k-groupw" data-control="' + id + '"') : html; }
+
+  /* The search box, with the slice's + beside it when the reader has one (App.slotTool; nothing changes without). */
+  function toolbar(searchHtml, ctx, slotName) {
+    var plus = typeof App !== 'undefined' && App.slotRows ? App.slotTool(slotName, ctx) : '';
+    return plus ? '<div class="sh-tool">' + searchHtml + plus + '</div>' : searchHtml;
+  }
+
+  /* A slot's group, '' without App (a node test of this file alone) or without entries. */
+  function slotGroup(name, ctx, rec, head) { return typeof App !== 'undefined' && App.slotRows ? App.slotGroup(name, ctx, rec, head) : ''; }
+
   function busesBody(ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     u.ensureLoaded(ctx, BUS_STORES);
@@ -269,7 +288,7 @@ var NextFleet = (function (root) {
         '<span class="k-dot-s k-bg-' + WHERE_DOT[w] + '"></span>' + esc(W.t(WHERE_WORD[w])) + '</button>';
     }).join('') + '</div>';
     if (!cache.buses) return K.skeleton(5);
-    return K.search({ id: 'n4-fq', placeholder: W.t('n4FlSearchBus') }) +
+    return toolbar(K.search({ id: 'n4-fq', placeholder: W.t('n4FlSearchBus') }), ctx, 'busesTool') +
       '<p class="n4-count">' + esc(count) + '</p>' + (m.known ? legend : '') + '<div data-n4-list>' + busListHtml(m) + '</div>';
   }
 
@@ -413,8 +432,8 @@ var NextFleet = (function (root) {
     if (!chips.some(function (c) { return c.id === state.view; })) state.view = 'worst';
     var current = rows.filter(function (r) { return !r.gone; }).length;
     var at = u.lastSyncAt();
-    return K.search({ id: 'n4-fq', placeholder: W.t('n4FlSearchCrew') }) +
-      '<div class="n4-chiprow">' + K.chips({ id: 'n4View', on: state.view, items: chips }) + '</div>' +
+    return toolbar(K.search({ id: 'n4-fq', placeholder: W.t('n4FlSearchCrew') }), ctx, 'peopleTool') +
+      '<div class="n4-chiprow">' + K.chips({ id: 'n4View', on: state.view, items: chips }) + '</div>' + slotGroup('peopleTop', ctx) +
       '<p class="n4-count">' + esc(W.t('n4FlCrewCount', [u.group(current)])) + '</p>' +
       '<div data-n4-list>' + peopleListHtml(rows, ctx.can) + '</div>' +
       '<p class="k-foot">' + esc(W.t('n4FlScoreFoot', [at ? K.ago(at, now) : W.t('justNow')])) + '</p>';
@@ -446,7 +465,8 @@ var NextFleet = (function (root) {
       });
     });
     var logBtn = ctx.can('addFuel') ? '<div class="n4-fuelbtn">' + K.button({ label: W.t('n4FlFuelLog'), icon: 'plus', act: 'n4FuelNew' }) + '</div>' : '';
-    return logBtn + (rows.length ? K.group({ head: W.t('n4FlFuelHead'), rows: rows }) : K.empty({ icon: 'fuel', title: W.t('n4FlFuelNone') }));
+    return logBtn + (rows.length ? K.group({ head: W.t('n4FlFuelHead'), rows: rows }) : K.empty({ icon: 'fuel', title: W.t('n4FlFuelNone') })) +
+      slotGroup('fuelFoot', ctx);
   }
 
   /* fuel.js validateFill, for this form: strings as typed -> {ok, reason, litres, cost, odo, full}. `last` is the
@@ -569,6 +589,7 @@ var NextFleet = (function (root) {
       box.value = state.q;
       box.addEventListener('input', function () { state.q = box.value; state.limit = CAP; repaintList(); });
     }
+    if (typeof App !== 'undefined' && App.slotRows) K.on(el, 'slot', App.slotOpen(ctx));
     K.on(el, 'n4Bus', function (b) { ctx.open('bus', { id: String(b.args) }, b); });
     K.on(el, 'n4Person', function (b) { ctx.open('person', { id: String(b.args) }, b); });
     K.on(el, 'n4Chip', function (b) { var w = String(b.args); state.chip = state.chip === w ? null : w; state.limit = CAP; repaintAll(); });
@@ -653,13 +674,23 @@ var NextFleet = (function (root) {
         var d = seats[s[0]];
         return K.row({ act: 'n4Person', args: String(d.id), avatar: { id: d.id, name: d.name }, title: String(d.name || d.id), sub: W.t(s[1]), chevron: true });
       });
-      crewRowsH = K.group({ head: W.t('n4FlCrewTonight'), rows: seatRows.length ? seatRows : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoCrew')) + '</span>' } })] });
+      var crewSlot = typeof App !== 'undefined' && App.slotRows ? App.slotRows('busCrew', ctx, bus) : [];
+      crewRowsH = K.group({ head: W.t('n4FlCrewTonight'), rows: (seatRows.length ? seatRows : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoCrew')) + '</span>' } })]).concat(crewSlot) });
     }
 
-    var papers = papersOf(bus, now).map(function (p) {
-      return K.row({ title: p.label, right: { text: p.days < 0 ? W.t('n4FlExpired') : (p.days === 0 ? W.t('n4FlToday') : W.t('n4FlInDays', [p.days])), tone: p.days < 0 ? 'red' : (p.days <= SOON ? 'amber' : undefined) } });
+    /* All five kinds always draw (UI 2.2): a paper nobody recorded says so, and with addBus every row opens
+       busPaper, which is the only way a missing paper gets recorded. Absent S1's sheet the tap says "not available". */
+    var have = {};
+    papersOf(bus, now).forEach(function (p) { have[p.kind] = p; });
+    var canPaper = ctx.can('addBus');
+    var papers = PAPER_KINDS.map(function (k) {
+      var p = have[k], o = { title: p ? p.label : k.charAt(0).toUpperCase() + k.slice(1) };
+      if (p) o.right = { text: p.days < 0 ? W.t('n4FlExpired') : (p.days === 0 ? W.t('n4FlToday') : W.t('n4FlInDays', [p.days])), tone: p.days < 0 ? 'red' : (p.days <= SOON ? 'amber' : undefined) };
+      else o.right = { html: '<span class="k-muted">' + esc(W.t('shNotRecorded')) + '</span>' };
+      if (canPaper) { o.act = 'slot'; o.args = { sheet: 'busPaper', args: { busId: id, kind: k } }; o.chevron = true; }
+      return K.row(o);
     });
-    var papersH = K.group({ head: W.t('n4FlPapers'), rows: papers.length ? papers : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoPapers')) + '</span>' } })] });
+    var papersH = K.group({ head: W.t('n4FlPapers'), rows: papers });
 
     var hist = '';
     if (list(cache.jobcards)) {
@@ -686,8 +717,9 @@ var NextFleet = (function (root) {
     var btn = ctx.can('addJob') ? '<div class="n4-bus-act" data-control="bus-newjob">' + K.button({ label: W.t('n4FlNewJob'), act: 'n4NewJob', args: id }) + '</div>' : '';
     return {
       name: 'bus', title: String(bus.regNo || bus.id), detent: 'large',
-      body: head + tiles + crewRowsH + papersH + hist + chal + btn,
+      body: head + tiles + slotGroup('busTop', ctx, bus) + crewRowsH + papersH + hist + chal + btn,
       onOpen: function (h) {
+        if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx));
         K.on(h.el, 'n4Person', function (b) { ctx.open('person', { id: String(b.args) }, b); });
         K.on(h.el, 'n4Job', function (b) { ctx.open('job', { id: String(b.args) }, b); });
         K.on(h.el, 'n4NewJob', function (b) { ctx.open('newJob', { busId: id }, b); });
@@ -721,11 +753,16 @@ var NextFleet = (function (root) {
       docs = K.group({
         head: W.t('n4FlDocs'),
         rows: DOCS.map(function (def) {
-          var cur = held[def.key];
-          if (!cur || (!cur.photo && !cur.number)) return K.row({ title: W.t(def.word), right: { text: W.t('n4FlDocMissing'), tone: 'amber' } });
-          var left = def.expiry && cur.expiry ? Math.ceil((Date.parse(cur.expiry) - now) / DAY) : null;
-          if (left === null || !isNum(left)) return K.row({ title: W.t(def.word), right: { text: W.t('n4FlDocOnFile') } });
-          return K.row({ title: W.t(def.word), right: { text: left < 0 ? W.t('n4FlExpired') : W.t('n4FlInDays', [left]), tone: left < 0 ? 'red' : (left <= SOON ? 'amber' : undefined) } });
+          var cur = held[def.key], o = { title: W.t(def.word) };
+          /* manageDrivers (or the reader's own record, once there is one) opens crewDoc: S2's sheet */
+          o.act = 'slot'; o.args = { sheet: 'crewDoc', args: { crewId: String(d.id), kind: def.key } }; o.chevron = true;
+          if (!cur || (!cur.photo && !cur.number)) o.right = { text: W.t('n4FlDocMissing'), tone: 'amber' };
+          else {
+            var left = def.expiry && cur.expiry ? Math.ceil((Date.parse(cur.expiry) - now) / DAY) : null;
+            if (left === null || !isNum(left)) o.right = { text: W.t('n4FlDocOnFile') };
+            else o.right = { text: left < 0 ? W.t('n4FlExpired') : W.t('n4FlInDays', [left]), tone: left < 0 ? 'red' : (left <= SOON ? 'amber' : undefined) };
+          }
+          return K.row(o);
         })
       });
     }
@@ -743,11 +780,15 @@ var NextFleet = (function (root) {
     var notes = '';
     if (ctx.can('crewNote') && list(cache.crewnotes)) {
       var ns = list(cache.crewnotes).filter(function (n) { return live(n) && String(n.crewId || n.driverId) === String(d.id); }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); }).slice(0, 5);
-      notes = K.group({ head: W.t('n4FlNotes'), rows: ns.length ? ns.map(function (n) { return K.row({ title: String(n.text || n.note || ''), sub: isNum(n.at) ? K.ago(n.at, now) : undefined }); }) : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoNotes')) + '</span>' } })] });
+      var noteSlot = typeof App !== 'undefined' && App.slotRows ? App.slotRows('personNotes', ctx, d) : [];
+      notes = K.group({ head: W.t('n4FlNotes'), rows: (ns.length ? ns.map(function (n) { return K.row({ title: String(n.text || n.note || ''), sub: isNum(n.at) ? K.ago(n.at, now) : undefined }); }) : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoNotes')) + '</span>' } })]).concat(noteSlot) });
     }
     return {
-      name: 'person', title: String(d.name || d.id), detent: 'large', body: head + stat + docs + rvH + notes,
-      onOpen: function () { /* read-only: nothing to wire */ }
+      name: 'person', title: String(d.name || d.id), detent: 'large',
+      /* UI 5.1: head, 90 days, Signing in, papers, reviews, notes, then S2's action groups */
+      body: head + stat + slotGroup('personSignin', ctx, d, W.t('shSigningIn')) + (ctx.can('manageDrivers') ? named(docs, 'person-docs') : docs) +
+        (ctx.can('crewReviews') ? named(rvH, 'person-reviews') : rvH) + named(notes, 'person-notes') + slotGroup('personActions', ctx, d),
+      onOpen: function (h) { if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx)); }
     };
   }
 
@@ -767,7 +808,11 @@ var NextFleet = (function (root) {
       K.row({ title: W.t('n4FlFillWhen'), right: { text: K.ago(r.at, now) } })
     ];
     if (r.pump) rows.push(K.row({ title: W.t('n4FlFillPump'), right: { text: String(r.pump) } }));
-    return { name: 'fuelFill', title: W.t(kind === 'def' ? 'n4FlAdblue' : 'n4FlDiesel'), detent: 'medium', body: K.group({ rows: rows }) };
+    return {
+      name: 'fuelFill', title: W.t(kind === 'def' ? 'n4FlAdblue' : 'n4FlDiesel'), detent: 'medium',
+      body: K.group({ rows: rows }) + slotGroup('fillActions', ctx, { kind: kind, id: id, rec: r }),
+      onOpen: function (h) { if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx)); }
+    };
   }
 
   /* The fill form. Save stays disabled (aria-disabled, with the reason beside it) until fuel.js's validateFill passes;
@@ -857,7 +902,12 @@ var NextFleet = (function (root) {
     App.screen('people', { word: 'people', icon: 'people', render: drawSolo('people', 'people'), controls: { crewPerf: { id: 'fleet-people', where: 'screen' } } });
     App.screen('reviews', { word: 'reviews', icon: 'star', render: drawSolo('reviews', 'reviews'), controls: { crewReviews: { id: 'fleet-reviews', where: 'screen' } } });
     App.defineSheet('bus', busSpec, { addJob: { id: 'bus-newjob', where: 'sheet:bus' } });
-    App.defineSheet('person', personSpec);
+    /* UX F14: the person sheet's own groups, by the capability each is behind (the ids are on the groups' sections) */
+    App.defineSheet('person', personSpec, {
+      manageDrivers: { id: 'person-docs', where: 'sheet:person' },
+      crewReviews: { id: 'person-reviews', where: 'sheet:person' },
+      crewNote: { id: 'person-notes', where: 'sheet:person' }
+    });
     App.defineSheet('fuelEntry', entrySpec, { addFuel: { id: 'fuel-save', where: 'sheet:fuelEntry' } });
     App.defineSheet('fuelFill', fillSpec);
   }

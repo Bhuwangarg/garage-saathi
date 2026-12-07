@@ -24,6 +24,9 @@
  *   App.registry()        -> { screens: { id: def }, sheets: { name: fn } }
  *   App.context(desk)     -> a ctx, the same one a screen is handed, for the desk to hand its own panes
  * and one optional field on a screen def, `count(ctx) -> number`, for a tab's badge (Inbox).
+ * and the slot seam the gaps slices draw through (saathi-next-gaps-ui.md 2.1):
+ *   App.slot(name, entry | [entry])      a slice adds a row to a place an existing screen drew a hook for
+ *   App.slotRows(name, ctx, rec)         the host asks for the Kit.row strings (or the group's link) of that hook
  * defineSheet takes an optional third argument, a controls object shaped like a screen's, so a sheet module's
  * controls are reachable by App.controls() without registering a place that is not one. */
 var App = (function (root) {
@@ -37,6 +40,18 @@ var App = (function (root) {
       frNoScreen: { en: 'This screen is not available', hi: 'यह स्क्रीन उपलब्ध नहीं है' },
       frNoHome: { en: 'There is no screen for your role. Ask the owner.', hi: 'आपकी भूमिका के लिए कोई स्क्रीन नहीं है। मालिक से पूछें।' },
       frNoSignIn: { en: 'Sign-in did not load', hi: 'साइन-इन नहीं खुला' },
+      /* Shared words for the gaps slices (saathi-next-gaps-ui.md 10), prefix sh. */
+      shSaving: { en: 'Saving', hi: 'सहेज रहे हैं' },
+      shNotSaved: { en: 'Not saved. Try again.', hi: 'सहेजा नहीं गया। फिर कोशिश करें।' },
+      shSavedPhone: { en: 'Saved on this phone. It will send when there is a signal.', hi: 'इस फ़ोन पर सहेजा। सिग्नल मिलने पर चला जाएगा।' },
+      shOffline: { en: 'Needs a connection', hi: 'इंटरनेट चाहिए' },
+      shNotSent: { en: 'Not sent yet', hi: 'अभी भेजा नहीं गया' },
+      shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
+      shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
+      shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
+      shRefresh: { en: 'Could not refresh · {0}', hi: 'ताज़ा नहीं हुआ · {0}' },
+      shNoOpen: { en: 'You cannot open this', hi: 'आप इसे नहीं खोल सकते' },
+      shAsk: { en: 'Ask the owner if you need it.', hi: 'ज़रूरत हो तो मालिक से पूछें।' },
       frSessionEnded: { en: 'Your session ended. Enter your passcode to carry on.', hi: 'आपका सत्र खत्म हो गया। आगे बढ़ने के लिए पासकोड डालें।' }
     });
   }
@@ -90,6 +105,98 @@ var App = (function (root) {
   }
 
   function registry() { return { screens: screens, sheets: sheets }; }
+
+  /* ===== Slots ================================================================================================ */
+
+  /* A slot is a named hook an existing screen draws once; a slice adds rows to it from its own file and never edits
+     the host. An entry is { cap, sheet, args, title, sub, icon, right, control, order, link }:
+       cap      required. The entry is dropped unless ctx.can(cap). No cap, no row: deny by default, so a slice that
+                forgets its capability draws for nobody, not for everybody.
+       title / sub / right / args   a value, or a function (ctx, rec) -> value. A title that gives null drops the row
+                ("Make PINs (0)", "Link GPS" on a matched bus).
+       order    integer, ascending. The order does not depend on which script loaded first; ties keep load order.
+       link     true: the entry is the group head's link (slotLink), not a row.
+       sheet    absent: an information row, no act and no chevron.
+     The host wires one Kit.on(el, 'slot', ...) that calls ctx.open(b.args.sheet, b.args.args, b). */
+  var slots = {};
+
+  function slot(name, entry) {
+    if (!name) throw new Error('App.slot: needs a slot name');
+    var list = Array.isArray(entry) ? entry : [entry];
+    list.forEach(function (e) {
+      if (!e || typeof e !== 'object') throw new Error('App.slot: "' + name + '" needs an entry object');
+      (slots[name] = slots[name] || []).push(e);
+    });
+  }
+
+  function val(v, ctx, rec) { return typeof v === 'function' ? v(ctx, rec) : v; }
+
+  /* the entries that survive the cap test and the null-title test, in order, resolved to plain values */
+  function slotEntries(name, ctx, rec) {
+    var out = [];
+    (slots[name] || []).forEach(function (e, i) {
+      if (typeof e.cap !== 'string' || !e.cap || !ctx || typeof ctx.can !== 'function' || !ctx.can(e.cap)) return;
+      var title;
+      try { title = val(e.title, ctx, rec); } catch (x) { title = null; }
+      if (title === null || title === undefined || title === '') return;
+      out.push({ e: e, i: i, title: title, ord: typeof e.order === 'number' ? e.order : 1000 });
+    });
+    out.sort(function (a, b) { return a.ord - b.ord || a.i - b.i; });
+    return out;
+  }
+
+  function slotRows(name, ctx, rec) {
+    var K = kit();
+    return slotEntries(name, ctx, rec).filter(function (x) { return !x.e.link; }).map(function (x) {
+      var e = x.e, o = { title: x.title, act: undefined };
+      var sub = val(e.sub, ctx, rec), right = val(e.right, ctx, rec);
+      if (sub !== null && sub !== undefined && sub !== '') o.sub = sub;
+      if (right !== null && right !== undefined && right !== '') o.right = right;
+      if (e.icon) o.icon = { name: e.icon, tone: 'grey' };
+      if (e.control) o.control = e.control;
+      if (e.sheet) {
+        o.act = 'slot';
+        o.chevron = true;
+        o.args = { sheet: e.sheet, args: val(e.args, ctx, rec) };
+      }
+      return K.row(o);
+    });
+  }
+
+  /* The group head's link, for an entry with link:true: { label, act, args } in the shape Kit.group takes as
+     head.link, or null when there is none for this reader. The host passes it as head: { title, link }. */
+  function slotLink(name, ctx, rec) {
+    var found = slotEntries(name, ctx, rec).filter(function (x) { return x.e.link; })[0];
+    if (!found) return null;
+    var e = found.e;
+    var l = { label: found.title, act: 'slot', args: { sheet: e.sheet, args: val(e.args, ctx, rec) } };
+    if (e.control) l.control = e.control;
+    return l;
+  }
+
+  /* A whole slot as its own group (no head unless the host gives one), or '' when no entry survives: the host
+     pastes the result in and never has to test for emptiness. */
+  function slotGroup(name, ctx, rec, head) {
+    var rows = slotRows(name, ctx, rec);
+    if (!rows.length) return '';
+    return kit().group({ head: head, rows: rows });
+  }
+
+  /* The + beside a search box (busesTool, peopleTool): the first entry that survives, drawn as the sh-plus button
+     (next/sheets/sheets.css), its title as the aria-label. '' when the reader has no entry, so a role without the
+     capability sees the search box alone, exactly as before. */
+  function slotTool(name, ctx, rec) {
+    var found = slotEntries(name, ctx, rec).filter(function (x) { return !x.e.link && x.e.sheet; })[0];
+    if (!found) return '';
+    var e = found.e, K = kit();
+    return '<button type="button" class="sh-plus" data-act="slot" data-args="' + K.esc(JSON.stringify({ sheet: e.sheet, args: val(e.args, ctx, rec) })) + '" data-json="1"' +
+      (e.control ? ' data-control="' + K.esc(e.control) + '"' : '') + ' aria-label="' + K.esc(found.title) + '">' + root.Icon('plus', 18) + '</button>';
+  }
+
+  /* The one handler every slot host wires: Kit.on(el, 'slot', App.slotOpen(ctx)). */
+  function slotOpen(ctx) {
+    return function (b) { var a = b.args || {}; ctx.open(a.sheet, a.args, b); };
+  }
 
   /* ===== Lookups ============================================================================================= */
 
@@ -445,11 +552,18 @@ var App = (function (root) {
     signOut: signOut,
     isDesk: isDesk,
     registry: registry,
+    slot: slot,
+    slotRows: slotRows,
+    slotLink: slotLink,
+    slotTool: slotTool,
+    slotGroup: slotGroup,
+    slotOpen: slotOpen,
     context: context,
     start: start,
     /* test seams */
     _draw: draw,
     _askPin: askPin,
+    _resetSlots: function () { slots = {}; },
     HOMES: HOMES
   };
 

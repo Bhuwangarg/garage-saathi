@@ -145,7 +145,9 @@ var NextMyWork = (function (root) {
     } else if (kind === 'working') {
       h += '<div class="fl-strip"><i class="fl-strip-dot"></i><span>' + esc(tt('flMStartedStrip', [j.clock(c.startAt || j.stage(c).at)])) + '</span></div>' +
         '<div class="fl-hero-btns">';
-      if (ctx.can('requestPart')) {
+      /* A mechanic asks for parts by role, as v2 does (jobcard.js: isMech || can('requestPart')); he does not hold the
+         capability, so gating on can() alone hid the button from the one role the sheet exists for. */
+      if (ctx.role === 'mechanic' || ctx.can('requestPart')) {
         var asked = j.hasRequested(c);
         h += '<button type="button" class="k-btn k-btn-secondary fl-hero-b' + (asked ? ' fl-btn-asked' : '') + '" data-act="flPart" data-args="' + esc(c.id) + '" data-control="mywork-part"><span>' + esc(tt(asked ? 'flMAsked' : 'flMNeedPart')) + '</span></button>';
       }
@@ -220,7 +222,7 @@ var NextMyWork = (function (root) {
     var P = root.Profile, at = null;
     if (P && typeof P.state === 'function') { var ps = P.state(cache.attendance || [], u.id, now); at = ps.checkedIn ? ps.at : null; }
     var sub = at !== null ? tt('flMEyeIn', [u.name || '', j.clock(at)]) : tt('flMEyeOut', [u.name || '']);
-    var html = '<div class="fl fl-mywork">' + K1.header({ title: tt('myWork'), sub: sub, avatar: { id: u.id, name: u.name } }) +
+    var html = '<div class="fl fl-mywork" data-control="mywork-list">' + K1.header({ title: tt('myWork'), sub: sub, avatar: { id: u.id, name: u.name } }) +
       K1.search({ id: 'fl-mw-q', placeholder: tt('flMSearch') });
     function mainHtml() {
       var st2 = state(cacheNow(), u.id, { now: ctx.now(), finished: view.finished }), n2 = ctx.now();
@@ -230,13 +232,24 @@ var NextMyWork = (function (root) {
     }
     if (!loaded) html += K1.skeleton(3);
     else html += '<div id="fl-mw-main">' + mainHtml() + '</div>';
+    /* myworkFoot: its own group at the foot, not while searching (the results are the whole screen then) */
+    var foot = typeof App !== 'undefined' && App.slotRows ? App.slotGroup('myworkFoot', ctx) : '';
+    if (loaded && foot) html += '<div id="fl-mw-foot">' + foot + '</div>';
     html += '</div>';
     el.innerHTML = html;
 
     var q = el.querySelector('#fl-mw-q');
     q.value = view.q;
     /* only the body under the field is redrawn as someone types, so the field keeps its focus */
-    q.addEventListener('input', function () { view.q = q.value; var m = el.querySelector('#fl-mw-main'); if (m) m.innerHTML = mainHtml(); });
+    q.addEventListener('input', function () {
+      view.q = q.value;
+      var m = el.querySelector('#fl-mw-main'), f = el.querySelector('#fl-mw-foot');
+      if (m) m.innerHTML = mainHtml();
+      if (f) f.hidden = !!view.q;
+    });
+    var fo = el.querySelector('#fl-mw-foot');
+    if (fo) fo.hidden = !!view.q;
+    if (typeof App !== 'undefined' && App.slotRows) K1.on(el, 'slot', App.slotOpen(ctx));
 
     K1.on(el, 'flHeroOpen', function (b) { ctx.open('job', { id: String(b.args) }, b); });
     K1.on(el, 'flOpen', function (b) { ctx.open('job', { id: String(b.args) }, b); });
@@ -267,7 +280,9 @@ var NextMyWork = (function (root) {
     App.screen('mywork', {
       word: 'myWork', icon: 'wrench', render: render,
       controls: {
-        requestPart: { id: 'mywork-part', where: 'screen' }
+        requestPart: { id: 'mywork-part', where: 'screen' },
+        /* My work is the mechanic's job list (UX F14) */
+        viewJobs: { id: 'mywork-list', where: 'screen' }
       }
     });
   }

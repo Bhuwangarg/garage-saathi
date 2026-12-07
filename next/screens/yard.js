@@ -242,11 +242,14 @@ var NextYard = (function (root) {
 
   function openWord(n) { return n === 1 ? tt('flYOpenOne') : tt('flYOpenN', [n]); }
 
-  function mechHtml(cache) {
+  function mechHtml(cache, ctx) {
     var K1 = K(), ms = mechanics(cache);
-    if (!ms.length) return K1.group({ head: tt('flYMechanics'), rows: [K1.row({ title: { html: '<span class="k-muted">' + esc(tt('flYNoMech')) + '</span>' } })] });
+    /* S6's "See all" is the head's link (slot yardMech, link: true); null for anyone who does not hold its cap */
+    var link = typeof App !== 'undefined' && App.slotRows ? App.slotLink('yardMech', ctx) : null;
+    var head = link ? { title: tt('flYMechanics'), link: link } : tt('flYMechanics');
+    if (!ms.length) return K1.group({ head: head, rows: [K1.row({ title: { html: '<span class="k-muted">' + esc(tt('flYNoMech')) + '</span>' } })] });
     return K1.group({
-      head: tt('flYMechanics'),
+      head: head,
       rows: ms.map(function (m) {
         return K1.row({ act: 'flMech', args: m.id, avatar: { id: m.id, name: m.name }, title: m.name, right: openWord(m.open), chevron: true });
       })
@@ -283,8 +286,9 @@ var NextYard = (function (root) {
         { id: 'part', label: tt('flYChipPart'), count: n.part }
       ] });
     }
-    html += '<div class="fl-list" id="fl-yard-list">' + (loaded ? listHtml(cache, now, ctx) : K1.skeleton(3)) + '</div>';
-    if (view.seg === 'yard' && loaded && !view.q) html += mechHtml(cache);
+    if (view.seg === 'away' && typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('yardAway', ctx);
+    html += '<div class="fl-list" id="fl-yard-list" data-control="yard-list">' + (loaded ? listHtml(cache, now, ctx) : K1.skeleton(3)) + '</div>';
+    if (view.seg === 'yard' && loaded && !view.q) html += mechHtml(cache, ctx);
     html += '</div>';
     el.innerHTML = html;
 
@@ -301,6 +305,7 @@ var NextYard = (function (root) {
     K1.on(el, 'flChip', function (b) { view.filter = view.filter === String(b.args) ? null : String(b.args); ctx.redraw(); });
     K1.on(el, 'flNew', function (b) { ctx.open('newJob', {}); });
     K1.on(el, 'flOpen', function (b) { ctx.open('job', { id: String(b.args) }, b); });
+    if (typeof App !== 'undefined' && App.slotRows) K1.on(el, 'slot', App.slotOpen(ctx));
     K1.on(el, 'flMech', function (b) { ctx.open('yardMech', { id: String(b.args) }, b); });
   }
 
@@ -323,7 +328,9 @@ var NextYard = (function (root) {
       word: 'yard', icon: 'wrench', render: render,
       controls: {
         addJob: { id: 'yard-new', where: 'screen' },
-        outsideJob: { id: 'yard-seg-away', where: 'screen' }
+        outsideJob: { id: 'yard-seg-away', where: 'screen' },
+        /* the list of open cards is the job list (UX F14): viewJobs is what it is for */
+        viewJobs: { id: 'yard-list', where: 'screen' }
       }
     });
     App.defineSheet('yardMech', mechSheet);

@@ -19,7 +19,7 @@
  * This file is not in SHELL: a worker that can serve itself from a cache is a device that can pin an old worker,
  * and it is served no-cache. */
 
-const CACHE = 'garage-saathi-next-1';
+const CACHE = 'garage-saathi-next-2';
 const PREFIX = 'garage-saathi-next-';
 
 /* SHELL is index.html's <link rel="stylesheet"> and <script src> list, in the same order, plus the document itself.
@@ -35,6 +35,13 @@ const SHELL = [
   'screens/fleet.css',
   'screens/floor.css',
   'screens/counter.css',
+  'sheets/sheets.css',
+  'sheets/busadmin.css',
+  'sheets/crew.css',
+  'sheets/logins.css',
+  'sheets/passes.css',
+  'sheets/stock.css',
+  'sheets/workshop.css',
   'desk.css',
   'kit.js',
   'words.js',
@@ -66,6 +73,12 @@ const SHELL = [
   'screens/counter.js',
   'screens/me.js',
   'screens/profile.js',
+  'sheets/busadmin.js',
+  'sheets/crew.js',
+  'sheets/logins.js',
+  'sheets/passes.js',
+  'sheets/stock.js',
+  'sheets/workshop.js',
   'desk.js',
 ];
 

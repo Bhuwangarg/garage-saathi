@@ -18,6 +18,7 @@
  * code when this file was written (the grep is named in the reason). It is not a place to park a gap: an entry that
  * is no longer a gap is red too (stale), so the list cannot outlive the fix. */
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
 
 const NEXT = path.join(__dirname, 'next');
@@ -31,37 +32,31 @@ global.Kit = require(path.join(NEXT, 'kit.js'));
 global.App = require(path.join(NEXT, 'app.js'));
 ['today', 'inbox', 'money', 'fleet', 'yard', 'jobcard', 'tonight', 'mywork', 'counter', 'me', 'profile']
   .forEach((s) => require(path.join(NEXT, 'screens', s + '.js')));
+/* The gaps slices' sheets (saathi-next-gaps): every file in next/sheets/ is loaded, so a sheet a slice defines is read
+   for its controls and a slot it registers is in the registry, with no edit to this file. Empty stubs load as nothing. */
+fs.readdirSync(path.join(NEXT, 'sheets')).filter((f) => /\.js$/.test(f)).sort().forEach((f) => require(path.join(NEXT, 'sheets', f)));
 
 /* ---------------------------------------------------------------------------------------------- the allowlist */
 const ALLOW = [
   /* No next/ code asks ctx.can() for these and no control declares them: the v2 screen that used them is not rebuilt
      in Saathi Next yet. grep -n "can('<cap>')" next/ is empty for each. */
   { roles: ['owner', 'supervisor'], caps: ['addBus', 'manageCrewLogins', 'editFuelFill', 'logService', 'manageRoutes', 'liveMap',
-      'viewJobs', 'viewScoreboard', 'viewCompanyBilling', 'people'],
+      'viewScoreboard', 'viewCompanyBilling', 'people'],
     why: 'no UI in next/ yet (no can() call, no control): v2 screens buses/people/fuel/routes/map/scoreboard are not re-implemented. '
       + '"people" is a v2 tab name; Saathi Next gates its People segment on crewPerf' },
   { roles: ['owner'], caps: ['bulkArchiveCrew'], why: 'no UI in next/ (no can() call): crew bulk archive, owner only in v2' },
   { roles: ['owner', 'supervisor', 'store', 'crewmanager'], caps: ['gatePass'],
     why: 'no UI in next/: the gate pass is a v2 sheet, not re-implemented (no can(\'gatePass\') in next/)' },
-  { roles: ['owner', 'supervisor', 'store'], caps: ['addPurchase'],
-    why: 'no screen UI for a purchase; only profile.js:279 mentions it, behind viewAdoption (an owner-only extra row), with no control id' },
   { roles: ['owner', 'supervisor', 'store'], caps: ['viewWarranty'], why: 'no UI in next/: the warranty screen is not re-implemented' },
   { roles: ['crewmanager'], caps: ['liveMap'], why: 'no live map screen in next/ (no can(\'liveMap\') call); the crew manager\'s Tonight has no map' },
-  { roles: ['store', 'mechanic'], caps: ['viewJobs', 'viewScoreboard'],
-    why: 'no can() call: the mechanic/store jobs list and scoreboard are not separate screens in next/ (Yard, My work and Counter are)' },
+  { roles: ['owner', 'store'], caps: ['viewJobs'],
+    why: 'no job list for them in next/ yet: the owner\'s "In the workshop" tile and the store\'s Job cards row open the workshop sheet (S6); '
+      + 'Yard and My work declare viewJobs for the supervisor and the mechanic' },
+  { roles: ['store', 'mechanic'], caps: ['viewScoreboard'],
+    why: 'no can() call: the mechanic/store scoreboard is not a separate screen in next/ (the workshop and score sheets are S6)' },
 
   /* Code that does check the capability, but whose control carries no declared id, so this check cannot see it. These
      are the ones to fix by declaring an id, not by waiting. */
-  { roles: ['owner', 'supervisor', 'crewmanager', 'office'], caps: ['crewNote'],
-    why: 'fleet.js:744 draws crew notes in the person sheet behind ctx.can(\'crewNote\'); no controls declared for the person sheet. '
-      + 'Adding a note is not built (read only)' },
-  { roles: ['owner', 'supervisor', 'crewmanager'], caps: ['manageDrivers'],
-    why: 'fleet.js:352/411/718 and inbox.js:481 gate the documents chip and crew papers behind it; no declared id on the person sheet' },
-  { roles: ['owner', 'supervisor'], caps: ['logIncident'], why: 'inbox.js:483 gates the breakdown row on it; the row has no declared id' },
-  { roles: ['owner', 'supervisor'], caps: ['viewSpendTotals'], why: 'money.js:298 gates the spend totals on it (or bills); the money declarations name bills, not this' },
-  { roles: ['supervisor'], caps: ['dashboard'], why: 'declared only on Today (owner); the supervisor has no Today, and Inbox rows gated by it are not controls' },
-  { roles: ['crewmanager'], caps: ['crewReviews'],
-    why: 'fleet.js:182: the Reviews segment is the owner\'s; a crew manager has Tonight and People only, and People declares crewPerf, not this' },
   { roles: ['owner', 'supervisor', 'mechanic'], caps: ['viewStore'],
     why: 'only the store\'s Counter draws the stock-count row (counter.js:597); the others reach no stock screen in next/' }
 ];

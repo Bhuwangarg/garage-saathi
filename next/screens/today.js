@@ -405,6 +405,9 @@ var NextToday = (function (root) {
     K.on(el, 'n4Tile', function (b) {
       var a = String(b.args), F = root.NextFleet, M = root.NextMoney;
       if (a === 'road') { if (F) F.show({ seg: 'buses', chip: 'road' }); ctx.go('fleet'); }
+      /* "In the workshop" opens S6's workshop sheet once it is defined (checked at the tap, so the order of scripts
+         does not matter); until then, and without it, the tile keeps filtering Buses to the shop. */
+      else if (a === 'shop' && typeof App !== 'undefined' && App.registry().sheets.workshop) ctx.open('workshop', undefined, b);
       else if (a === 'shop') { if (F) F.show({ seg: 'buses', chip: 'shop' }); ctx.go('fleet'); }
       else if (a === 'diesel') { if (F) F.show({ seg: 'fuel' }); ctx.go('fleet'); }
       else { if (M) M.show({ period: 'this', focus: 'owed' }); ctx.go('money'); }
@@ -425,6 +428,8 @@ var NextToday = (function (root) {
 
   var api = {
     figures: figures, summaryOf: summaryOf, STORES: STORES,
+    /* the Monday summary as Inbox draws it for a reader whose home is not Today (the supervisor) */
+    summaryBlock: function (cache, now) { return summaryHtml(summaryOf(cache, now), now); },
     util: {
       isNum: isNum, live: live, list: list, lakh: lakh, rupees: rupees, group: group, dayKey: dayKey, weekKey: weekKey,
       sigOf: sigOf, unread: unread, bucketByBus: bucketByBus, rowsFor: rowsFor, fleetOver: fleetOver, standing: standing,

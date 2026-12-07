@@ -196,6 +196,25 @@ test('in a real page: sheets go to the detail pane, the picker stays a modal, un
     await page.waitForFunction(() => window.__pick && window.__pick.id === 'x');
     await page.waitForTimeout(400);
 
+    /* spec.modal (decision D3: a shown PIN) is drawn as a real sheet over the desk and the pane keeps what it had, so
+       nothing the sheet shows lands in the pane's back stack. spec.confirmClose makes it ask, in its own words, on every
+       way out except its own handle.close(). */
+    await page.evaluate(() => { window.__m = Kit.sheet.open({ name: 'pinOnce', title: 'Modal one', body: 'shown once', modal: true,
+      confirmClose: { title: 'Close without noting it?', body: 'It cannot be shown again.', ok: 'Close it', cancel: 'Keep it open' } }); });
+    assert.strictEqual(await q('.k-sheet[data-sheet="pinOnce"]'), 1, 'a modal sheet was not drawn as a sheet');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row B', 'a modal sheet replaced the detail');
+    await page.click('.k-sheet[data-sheet="pinOnce"] .k-close');
+    assert.strictEqual(await text('.k-dialog-t'), 'Close without noting it?', 'confirmClose did not ask, or asked in the kit\'s words');
+    assert.strictEqual(await text('.k-dlg-ok'), 'Close it');
+    assert.strictEqual(await text('.k-dlg-b[data-v="0"]'), 'Keep it open');
+    await page.click('.k-dlg-b[data-v="0"]');
+    await page.waitForTimeout(400);
+    assert.strictEqual(await q('.k-sheet[data-sheet="pinOnce"]'), 1, 'keeping it open closed it');
+    await page.evaluate(() => window.__m.close());
+    await page.waitForTimeout(400);
+    assert.strictEqual(await q('.k-sheet[data-sheet="pinOnce"]'), 0, 'the sheet\'s own close() must not ask');
+    assert.strictEqual(await q('.k-dialog'), 0);
+
     /* a redraw keeps the chosen row and the open sheet */
     await page.evaluate(() => Desk.redraw(mk('owner')));
     assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row B');

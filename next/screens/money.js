@@ -328,7 +328,9 @@ var NextMoney = (function (root) {
     u.ensureLoaded(ctx, names);
     var cache = u.cacheNow(), now = ctx.now();
     var m = totals(cache, state.period, now);
-    var html = '<div class="n4-seg-wrap" data-control="money-period">' + periodBar() + '</div>' + totalCard(m, now);
+    var html = '<div class="n4-seg-wrap" data-control="money-period">' + periodBar() + '</div>' +
+      /* viewSpendTotals is what this card is (UX F14); the wrapper names the control through loading and no-spend states */
+      (ctx.can('viewSpendTotals') ? '<div data-control="money-total">' + totalCard(m, now) + '</div>' : totalCard(m, now));
     if (!m.missing.length) {
       var anySpend = m.parts.some(function (p) { return isNum(p.value) && p.value > 0; });
       if (anySpend || m.total === null) {
@@ -387,7 +389,7 @@ var NextMoney = (function (root) {
       return K.row({ act: e.busId != null ? 'n4Bus' : undefined, args: e.busId != null ? String(e.busId) : undefined, title: e.what, sub: e.reg + ' · ' + K.ago(e.at, now), right: { text: u.rupees(e.amount) } });
     });
     var name = W.t('n4MPart_' + id);
-    var html = '<div class="n4-sheet-total">' + esc(part && isNum(part.value) ? u.lakh(part.value, 2) : '—') + '</div>' +
+    var html = '<div class="n4-sheet-total"' + (ctx.can('viewSpendTotals') ? ' data-control="money-sheet-total"' : '') + '>' + esc(part && isNum(part.value) ? u.lakh(part.value, 2) : '—') + '</div>' +
       (rows.length ? K.group({ rows: rows, foot: list2.length > ENTRY_CAP ? W.t('n4MMore', [ENTRY_CAP, list2.length - ENTRY_CAP]) : undefined })
         : K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4MNoEntries', [name])) + '</span>' } })] }));
     return {
@@ -483,11 +485,14 @@ var NextMoney = (function (root) {
       word: 'money', icon: 'money', render: render,
       controls: {
         money: { id: 'money-categories', where: 'screen' },
+        viewSpendTotals: { id: 'money-total', where: 'screen' },
         bills: { id: 'money-bills', where: 'screen' },
         challans: { id: 'money-challans', where: 'screen' }
       }
     });
-    App.defineSheet('moneyCategory', categorySpec);
+    /* the supervisor reaches Money as a Fleet segment, not as the Money screen, so the capability is also declared on the
+       sheet that shows a category's total (sheets count for every role in test_next_caps) */
+    App.defineSheet('moneyCategory', categorySpec, { viewSpendTotals: { id: 'money-sheet-total', where: 'sheet:moneyCategory' } });
     App.defineSheet('n4Costliest', costliestSpec);
     App.defineSheet('n4Bills', billsSpec);
     App.defineSheet('n4Challans', challansSpec);

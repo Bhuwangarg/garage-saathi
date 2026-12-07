@@ -267,10 +267,19 @@ var Kit = (function () {
     return t('kitDateAt', [d.getDate(), mon, hm]);
   }
 
+  /* Optional extras, all backwards compatible (a call with only id, label, type, value, inputmode draws as it
+     always did): placeholder, maxlength, list (a datalist id), autocap 'characters', unit (text after the input),
+     stack (label above a full-width input). Their styles are next/sheets/sheets.css (sh-). */
   function field(o) {
-    return '<label class="k-field" for="' + esc(o.id) + '"><span class="k-field-l">' + txt(o.label) + '</span>' +
+    var caps = o.autocap === 'characters';
+    return '<label class="k-field' + (o.stack ? ' sh-stack' : '') + '" for="' + esc(o.id) + '"><span class="k-field-l">' + txt(o.label) + '</span>' +
       '<input class="k-field-in" id="' + esc(o.id) + '" type="' + esc(o.type || 'text') + '"' +
-      (has(o.value) ? ' value="' + esc(o.value) + '"' : '') + (o.inputmode ? ' inputmode="' + esc(o.inputmode) + '"' : '') + ' autocomplete="off"></label>';
+      (has(o.value) ? ' value="' + esc(o.value) + '"' : '') + (o.inputmode ? ' inputmode="' + esc(o.inputmode) + '"' : '') +
+      (has(o.placeholder) ? ' placeholder="' + esc(o.placeholder) + '"' : '') +
+      (has(o.maxlength) ? ' maxlength="' + esc(o.maxlength) + '"' : '') +
+      (has(o.list) ? ' list="' + esc(o.list) + '"' : '') +
+      (caps ? ' autocapitalize="characters" spellcheck="false"' : '') + ' autocomplete="off">' +
+      (has(o.unit) ? '<span class="sh-unit">' + esc(o.unit) + '</span>' : '') + '</label>';
   }
 
   function photo(o) {
@@ -354,7 +363,10 @@ var Kit = (function () {
   function requestClose(e) {
     /* every way a person closes a sheet, except Save, asks first when they typed something */
     if (e.dirty) {
-      dialog({ title: t('kitDiscardTitle'), body: t('kitDiscardMsg'), ok: t('kitDiscard'), cancel: t('kitKeepEditing'), danger: true }).then(function (ok) {
+      /* a sheet that opened with confirmClose says its own words (a show-once PIN is not "Discard this?") */
+      var cc = e.confirmClose || {};
+      dialog({ title: has(cc.title) ? cc.title : t('kitDiscardTitle'), body: has(cc.body) ? cc.body : t('kitDiscardMsg'),
+        ok: has(cc.ok) ? cc.ok : t('kitDiscard'), cancel: has(cc.cancel) ? cc.cancel : t('kitKeepEditing'), danger: true }).then(function (ok) {
         if (ok) closeEntry(e, false);
         else snapBack(e);
       });
@@ -492,7 +504,7 @@ var Kit = (function () {
       '<button type="button" class="k-close" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button></div>' +
       '<div class="k-sheet-body">' + (spec.body || '') + '</div>' + actionsHtml(spec.actions);
 
-    var e = { id: id, el: el, scrim: scrim, detent: spec.detent === 'medium' ? 'medium' : 'large', origin: spec.origin || null, dirty: false, pushed: false, popped: false, rest: '', onClose: spec.onClose };
+    var e = { id: id, el: el, scrim: scrim, detent: spec.detent === 'medium' ? 'medium' : 'large', origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, popped: false, rest: '', onClose: spec.onClose };
     stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
     stack.push(e);
     setInert(true);

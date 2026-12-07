@@ -470,12 +470,16 @@ test('done today lists what is closed today (signed off or not) and what I finis
   const s = My.state(CACHE, 'u-m1', { now: NOW });
   assert.deepStrictEqual(s.done.map((d) => [d.card.id, d.signed]), [['j5', false]], 'j6 was signed off yesterday');
 });
-test('"Need a part" is drawn only with `requestPart`; the hero says "Asked the store" once a request is open', () => {
+test('"Need a part" is drawn to a mechanic by role (as the job sheet does) and to others only with `requestPart`; the hero says "Asked the store" once a request is open', () => {
   const working = Object.assign({}, CACHE, { jobcards: jobcards.map((j) => j.id === 'j1' ? Object.assign({}, j, { startAt: NOW - HR }) : j) });
   const without = draw('mywork', ctxFor('mechanic', null, null, 'u-m1'), working);
   assert.ok(has(without, 'Working on') && has(without, 'data-act="flDone"'), 'the working hero has Done');
-  assert.ok(!has(without, 'Need a part') && !has(without, 'data-act="flPart"') && !control(without, 'mywork-part'), 'a mechanic does not hold requestPart: no button that can only fail');
-  const withCap = draw('mywork', ctxFor('mechanic', { can: heldOnly(['requestPart']) }, null, 'u-m1'), working);
+  /* A mechanic does not hold requestPart (v2/caps.js is not changed): v2 and the job sheet allow him by role, so My work
+     must too. This test used to assert the opposite and so pinned the bug that hid the button from the one role it is for. */
+  assert.ok(has(without, 'Need a part') && has(without, 'data-act="flPart"') && control(without, 'mywork-part'), 'a mechanic is offered Need a part by role');
+  const noRole = draw('mywork', ctxFor('mechanic', { role: 'supervisor', can: heldOnly([]) }, null, 'u-m1'), working);
+  assert.ok(!has(noRole, 'Need a part') && !control(noRole, 'mywork-part'), 'a non-mechanic without requestPart gets no button that can only fail');
+  const withCap = draw('mywork', ctxFor('mechanic', { role: 'supervisor', can: heldOnly(['requestPart']) }, null, 'u-m1'), working);
   assert.ok(has(withCap, 'Need a part') && control(withCap, 'mywork-part'));
   const asked = Object.assign({}, CACHE, { jobcards: jobcards.map((j) => j.id === 'j3' ? Object.assign({}, j, { startAt: NOW - HR, assignees: [{ userId: 'u-m1', task: '' }] }) : j.id === 'j1' ? Object.assign({}, j, { status: 'done', closedAt: NOW }) : j) });
   assert.ok(has(draw('mywork', ctxFor('mechanic', { can: heldOnly(['requestPart']) }, null, 'u-m1'), asked), 'Asked the store'));
@@ -500,9 +504,9 @@ test('the mechanic\'s screen never draws another mechanic\'s card', () => {
 /* ------------------------------------------------------------------ 5. the rest */
 
 test('every screen and sheet declares a control for each cap it draws', () => {
-  assert.deepStrictEqual(Object.keys(reg.screens.yard.controls).sort(), ['addJob', 'outsideJob']);
+  assert.deepStrictEqual(Object.keys(reg.screens.yard.controls).sort(), ['addJob', 'outsideJob', 'viewJobs']);
   assert.deepStrictEqual(Object.keys(reg.screens.tonight.controls).sort(), ['addFuel', 'assignDriver', 'gateCheck']);
-  assert.deepStrictEqual(Object.keys(reg.screens.mywork.controls), ['requestPart']);
+  assert.deepStrictEqual(Object.keys(reg.screens.mywork.controls), ['requestPart', 'viewJobs']);
   assert.ok(reg.controls.newJob.writeBusOdometer, 'the odometer-broken switch is writeBusOdometer\'s');
   assert.ok(reg.controls.seatPicker.assignDriver && reg.controls.nightList.assignDriver);
   Object.keys(reg.controls).forEach((n) => Object.keys(reg.controls[n]).forEach((cap) => {
