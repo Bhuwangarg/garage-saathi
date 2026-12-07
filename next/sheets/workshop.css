@@ -1,0 +1,12 @@
+/* workshop and scoreboard (ws-). Tokens only: colours as var(--token), motion on transform and opacity,
+   nothing over 300ms (scripts/check-css-floor.sh). Shared pieces are in sheets.css (sh-). */
+.ws-table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); line-height: 18px; }
+.ws-table th { padding: 8px 10px; text-align: right; font-size: var(--fs-11); font-weight: 500; color: var(--text-2); border-bottom: 1px solid var(--hairline); }
+.ws-table td { height: 44px; padding: 0 10px; text-align: right; font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--hairline); }
+.ws-table th:first-child, .ws-table td:first-child { text-align: left; font-weight: 600; }
+.ws-table tr[data-act] { cursor: pointer; }
+.ws-table tr[data-act]:hover td { background-color: var(--bg); }
+.ws-phone { display: block; } .ws-desk { display: none; }
+.dk .ws-phone { display: none; } .dk .ws-desk { display: block; }
+.ws-fig { font-size: var(--fs-15); font-weight: 600; font-variant-numeric: tabular-nums; }
+:lang(hi) .ws-table { line-height: 22px; }

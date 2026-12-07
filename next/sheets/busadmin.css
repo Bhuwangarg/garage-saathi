@@ -1,0 +1,7 @@
+/* buses and fuel: add a bus, papers, tracker, service, fill correction (ba-). Tokens only: colours as var(--token), motion on transform and opacity,
+   nothing over 300ms (scripts/check-css-floor.sh). Shared pieces are in sheets.css (sh-); the photo slots are the Counter's (ct-slot) and the job card's (fl-thumbs). */
+.ba-ph { display: block; position: relative; cursor: pointer; }
+.ba-ph .fl-thumb { display: block; }
+.ba-locate { margin-top: 4px; }
+.ba-note { min-height: 16px; }
+:lang(hi) .ba-note { min-height: 20px; }

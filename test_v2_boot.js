@@ -106,7 +106,9 @@ const STYLES = ['ui/tokens.css', 'ui/components.css', 'ui/screens.css', 'ui/logi
                 'ui/buses.css', 'ui/fuel.css', 'ui/money.css', 'ui/people.css', 'ui/reviews.css',
                 // CHANGED ON PURPOSE, insurance-claim-mail: the claim's sheets' own stylesheet (v2/ui/claims.js).
                 'ui/claims.css',
-                'ui/store.css', 'ui/me.css'];
+                'ui/store.css', 'ui/me.css',
+                // The Saathi design system (docs/v2/plan/saathi-design-ui.md), linked last.
+                'ui/saathi.css'];
 
 /* What must already have run when a file runs. Not "what it imports" — there are
  * no imports — but what has to have declared itself before this file's own

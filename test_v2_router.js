@@ -535,8 +535,8 @@ function main() {
   /* Each minted one is checked against the server line it came from, not just
    * counted -- a count notices a capability appearing and says nothing about
    * whether its role list is right, which is the half that leaks. */
-  check('editFuelFill is owner and supervisor: a fill is append-only for everyone else',
-        Caps.PERMS.editFuelFill.slice().sort().join(',') === 'owner,supervisor');
+  check('editFuelFill is owner, supervisor and crew manager (owner, 7 Dec): a fill is append-only for everyone else',
+        Caps.PERMS.editFuelFill.slice().sort().join(',') === 'crewmanager,owner,supervisor');
   check('writeBusOdometer mirrors WRITE_ROLES[buses], which is two roles',
         Caps.PERMS.writeBusOdometer.slice().sort().join(',') === 'owner,supervisor');
   ['closeJob', 'moveJobBus'].forEach(function (c) {

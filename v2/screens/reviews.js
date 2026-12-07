@@ -833,6 +833,13 @@
    * (`v2-foundation-ui.md §2.3` rules 2 and 6).
    *
    * `.act` carries exactly one thing, the stars, and NO `at`. */
+  /* The star's tile reads the rating before the words do (the Reviews artboard tints a low rating red and a good one
+   * green): one or two stars red, three orange, four and five green, and none given the default. */
+  function toneOf(stars) {
+    if (!isNum(stars)) return '';
+    return stars <= 2 ? ' tone-bad' : (stars === 3 ? ' tone-warn' : ' tone-ok');
+  }
+
   function reviewRows(v) {
     var out = '', i, r, t;
     for (i = 0; i < v.rows.length; i++) {
@@ -857,7 +864,7 @@
                r.reg || null,
                firstWords(r.comment) || null].filter(function (x) { return x; }).join(' · '));
       out += '<button class="v2row rv-row" type="button" data-review="' + esc(r.id) + '">'
-        + '<span class="lead">' + draw('star', v.density === 'desk' ? 16 : 20) + '</span>'
+        + '<span class="lead' + toneOf(r.stars) + '">' + draw('star', v.density === 'desk' ? 16 : 20) + '</span>'
         + '<div class="txt"><div class="t">' + t + '</div></div>'
         + '<div class="act">' + fig(r.stars, { unit: say('rvStarUnit') }) + '</div></button>';
     }

@@ -131,7 +131,8 @@ function box(b) { BOXES.push(b); }
 
 box({ name: 'Store catalogue', dev: 'st', q: 'fuel filte', rows: 'a.st-row', min: 20,
   box: 'document.querySelector(\'[data-field="stSearch"]\')',
-  ready: async (t) => { await go(t, 'store'); } });
+  // Store opens on the Counter (the Store artboard has no search there); the catalogue, and its box, is a tab.
+  ready: async (t) => { await go(t, 'store'); await t.pressFor('[data-tab="catalogue"]', '!!document.querySelector(\'[data-tab="catalogue"][aria-selected="true"]\')', 'the Catalogue tab'); } });
 box({ name: 'Store, Pieces', dev: 'st', q: 'MRF 7700 0', rows: 'a[data-open-piece]', exact: 9,
   box: 'document.querySelector(\'[data-field="stSearch"]\')',
   ready: async (t) => { await go(t, 'store'); await t.pressFor('[data-tab="pieces"]', '!!document.querySelector(\'[data-tab="pieces"][aria-selected="true"]\')', 'the Pieces tab'); } });

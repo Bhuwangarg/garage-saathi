@@ -155,7 +155,7 @@
      * owner and supervisor, so a storekeeper's or crew manager's odometer
      * write would be refused -- which FT found by reading the server rather
      * than the spec, and skipped the control for them. */
-    editFuelFill: ['owner', 'supervisor'],
+    editFuelFill: ['owner', 'supervisor', 'crewmanager'], // crew manager: owner's ask, 7 Dec
     writeBusOdometer: ['owner', 'supervisor'],
     logService: ['owner', 'supervisor'],       // resets service + writes a verified job
     manageRoutes: ['owner', 'supervisor'],     // routes, stops, go-times, punctuality

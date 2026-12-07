@@ -58,7 +58,6 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  margin-inline: calc(var(--pad) * -1);
 }
 
 /* Mechanic workload at desk. Three numbers in three columns — the office reads
@@ -98,6 +97,92 @@
 [data-v2] .jb-open {
   min-height: auto;
   padding-block: 0;
+}
+
+/* ---- the Saathi look of the yard (canvas: Yard) ---------------------------
+ * The list is one inset group at the page gutter; saathi.css rounds its first and last row and draws the hairlines.
+ * The row reads plate first, fault under it, then who has it; the figure on the right is the wait, large, and red
+ * once the bus has stood too long. The words are kept: the plate and the fault are still one title, the dash between
+ * them is only hidden at yard. */
+[data-v2] .jb .jb-fresh {
+  padding-inline: var(--s1);
+  font-size: var(--t6);
+}
+
+[data-v2] .jb .jb-reg {
+  font-weight: 600;
+}
+
+[data-v2] .jb .jb-list .v2row > .lead > svg {
+  color: var(--accent-ink);
+}
+
+[data-v2] .jb .jb-list .v2row[data-tone="ok"] > .lead:has(> svg) {
+  background: var(--tint-green);
+}
+
+[data-v2] .jb .jb-list .v2row[data-tone="warn"] > .lead:has(> svg) {
+  background: var(--tint-orange);
+}
+
+[data-v2] .jb .jb-list .v2row[data-tone="bad"] > .lead:has(> svg) {
+  background: var(--tint-red);
+}
+
+[data-v2] .jb .jb-list .v2row[data-tone="dim"] > .lead:has(> svg) {
+  background: var(--tint-grey);
+}
+
+[data-v2]:not([data-density="desk"]) .jb .jb-list .jb-fault,
+[data-v2]:not([data-density="desk"]) .jb .jb-list .jb-who,
+[data-v2] .split-list .jb .jb-list .jb-fault,
+[data-v2] .split-list .jb .jb-list .jb-who {
+  display: block;
+}
+
+[data-v2]:not([data-density="desk"]) .jb .jb-list .jb-fault,
+[data-v2] .split-list .jb .jb-list .jb-fault {
+  color: var(--ink-2);
+}
+
+[data-v2]:not([data-density="desk"]) .jb .jb-list .v2row > .act,
+[data-v2] .split-list .jb .jb-list .v2row > .act {
+  font-size: var(--t3);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+[data-v2] .jb .jb-list .v2row > .act.jb-bad {
+  color: var(--bad);
+}
+
+[data-v2] .jb .jb-list .v2row > .act.jb-warn {
+  color: var(--warn);
+}
+
+/* The wait stays beside the words, at the row's right, as in the canvas: components.css wraps an action under the words
+ * when they do not fit beside it on a line, and the second line is long enough ("Mukesh — Electrical · being worked
+ * on") that it always did, leaving the figure alone on a line of its own. The words take what is left and wrap. */
+[data-v2]:not([data-density="desk"]) .jb-list .v2row:has(> .act):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note),
+[data-v2] .split-list .jb-list .v2row:has(> .act):not([hidden]):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) {
+  flex-wrap: nowrap;
+}
+
+[data-v2]:not([data-density="desk"]) .jb-list .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt,
+[data-v2]:not([data-density="desk"]) .jb-list .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt,
+[data-v2] .split-list .jb-list .v2row:has(> .act):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt,
+[data-v2] .split-list .jb-list .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt {
+  flex: 1 1 0;
+  width: auto;
+  max-width: none;
+}
+
+[data-v2] .jb .jb-tabs [role="tab"] {
+  padding-inline: var(--s2);
+}
+
+[data-v2] .jb .jb-new {
+  min-height: calc(var(--tap) + var(--s1));
 }
 
 /* ---------- the Job card (#4) ----------------------------------------------
@@ -361,6 +446,125 @@
 [data-v2] .oj-sheet [hidden] { display: none; }
 
 [data-v2] .jc-out { display: block; }
+
+/* ---- the Saathi look of the card (canvas: JobCard) ----------------------
+ * The plate is the page's title: the status capsule above it, the plate large. Each block is a group with its small
+ * grey head outside it; the four times are drawn first as a line of four dots, and the rows with their gaps follow. */
+[data-v2] .jc .jc-id {
+  flex-wrap: wrap;
+  row-gap: var(--s2);
+  padding-inline: var(--s1);
+}
+
+[data-v2] .jc .jc-id .badge {
+  order: 1;
+}
+
+[data-v2] .jc .jc-id .jc-reg {
+  order: 2;
+  flex: 0 0 100%;
+  font-size: var(--t2);
+  font-weight: 700;
+  line-height: var(--lh);
+}
+
+[data-v2] .jc .jc-fresh {
+  padding-inline: var(--s1);
+}
+
+[data-v2] .jc .jc-fault {
+  font-weight: 600;
+}
+
+[data-v2] .jc .jc-head {
+  margin: 0 var(--s1) var(--s2);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+[data-v2] .jc .jc-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0 0 var(--s2);
+  padding: var(--s4) var(--s2) var(--s3);
+  list-style: none;
+  background: var(--surface-raised);
+  border-radius: var(--r-group);
+}
+
+[data-v2] .jc .jc-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+/* The line to the next dot, behind both: a border, so it is a real hairline and no size of its own. */
+[data-v2] .jc .jc-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: var(--s2);
+  left: 50%;
+  width: 100%;
+  border-top: 2px solid var(--line);
+}
+
+[data-v2] .jc .jc-step.jc-step-link:not(:last-child)::after {
+  border-top-color: var(--tint-green);
+}
+
+[data-v2] .jc .jc-dot {
+  position: relative;
+  z-index: 1;
+  width: var(--s4);
+  height: var(--s4);
+  border-radius: 999px;
+  background: var(--line);
+  box-shadow: 0 0 0 3px var(--surface-raised);
+}
+
+[data-v2] .jc .jc-step-on .jc-dot {
+  background: var(--tint-green);
+}
+
+[data-v2] .jc .jc-sl {
+  font-size: var(--t7);
+  font-weight: 600;
+}
+
+[data-v2] .jc .jc-st {
+  color: var(--ink-dim);
+  font-size: var(--t6);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-v2] .jc .jc-step-on .jc-st {
+  color: var(--ink);
+}
+
+/* A row whose action has gone under its words (components.css wraps it when they do not fit on a line with it) had
+ * 7.8 px above its words and 4 below the action: the sweep's "lines" fault, at the times' Change and a part's cost. The
+ * words were one short line, the lead tile (30 px: saathi.css) taller than they are, so the first flex line was the
+ * tile's height with the words centred in it, 3.9 px down. The words are given the tile's height, and centred in
+ * their own box, so they start where the line does. 30 px is --s7 less half of --s1. */
+[data-v2]:not([data-density="desk"]) .jc-block .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: calc(var(--s7) - var(--s1) / 2);
+}
+
+/* The close is the card's one primary action when it can be pressed: the filled tint, a big target. */
+[data-v2] .jc .jc-actions [data-act="jobClose"]:not([aria-disabled="true"]) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+[data-v2] .jc .jc-actions .jc-wide {
+  min-height: calc(var(--tap) + var(--s1));
+}
 
 /* ---------- desk ----------------------------------------------------------
  * 864px of content on a 1024px screen is two columns with a --s4 gutter, and

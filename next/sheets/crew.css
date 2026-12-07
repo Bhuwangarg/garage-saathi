@@ -1,0 +1,8 @@
+/* crew records: people, documents, notes, incidents, names to confirm (cr-). Tokens only: colours as var(--token), motion on transform and opacity,
+   nothing over 300ms (scripts/check-css-floor.sh). Shared pieces are in sheets.css (sh-); the photo slot (ct-), the cards (fl-) and the long text (me-text) are reused by name. */
+.cr-rv-a { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px -12px -8px; }
+.cr-lic[hidden] { display: none; }
+.cr-slot-wrap { margin-bottom: 14px; }
+.cr-addr { min-height: 64px; padding: 4px 0 0; }
+.fl-ibtns .cr-wide { grid-column: 1 / 3; }
+:lang(hi) .k-sheet[data-sheet="coachNote"] .k-sheet-act { grid-template-columns: 1fr; }

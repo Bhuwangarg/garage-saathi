@@ -1678,8 +1678,10 @@ test('F8 Store\'s read redraws when it lands, without waiting for the four-secon
 
   // A part lands on disk. `DB.put` marks the store dirty, exactly as a pull
   // applying a record does, so the next `Cache.load` has something to re-read.
+  /* Store now opens on the COUNTER (the Store artboard), which names a part only when it is running low: the part is
+   * under its reorder level (2 of 4), so the first view that draws names it, and only if it was drawn from the read. */
   await p.win.DB.put('parts', { id: 'p1', name: 'Brake Pad Set', partNo: 'BP-1',
-                                unit: 'set', qty: 12, reorderLevel: 4, updatedAt: 2 });
+                                unit: 'set', qty: 2, reorderLevel: 4, updatedAt: 2 });
   const timersBefore = p.timers.filter((t) => !t.dead).length;
   p.win.Store.mount();                 // what `Shell.mount` calls on an entry
   /* NO `p.run()`. Microtasks only: `Cache.load` awaits one `getAll` per store

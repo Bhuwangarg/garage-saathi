@@ -141,8 +141,10 @@ test('attention.css declares no colour of its own — every colour is a token re
   assert.deepEqual(literalColour(CSS), []);
 });
 
-test('every selector in attention.css starts with [data-v2], so the file is inert in the live app', () => {
-  assert.deepEqual(selectorsOf(CSS).filter((s) => s.indexOf('[data-v2]') !== 0), []);
+test('every selector in attention.css starts with the v2 attribute (:is(html, dialog)[data-v2]), so the file is inert in the live app', () => {
+  // Split on the commas OUTSIDE parentheses: `:is(html, dialog)` holds one.
+  const sels = rulesOf(CSS).reduce((a, r) => a.concat(r.selector.split(/,(?![^()]*\))/).map((x) => x.trim())), []);
+  assert.deepEqual(sels.filter((s) => s.indexOf('[data-v2]') !== 0 && s.indexOf(':is(html, dialog)[data-v2]') !== 0), []);
 });
 
 test('attention.css is inside the Chrome 109 floor: no nesting, no oklch, no color-mix, no subgrid, no @starting-style', () => {
@@ -1394,6 +1396,27 @@ test('every class the screen renders has a rule in attention.css, components.css
   const missing = Object.keys(seen).filter((c) => all.indexOf('.' + c) === -1 && WRAPPERS.indexOf(c) === -1).sort();
   assert.deepEqual(missing, [], 'a class is rendered with no rule anywhere');
   assert(/class="txt"/.test(COMP_CSS), 'the .txt wrapper has left components.css\'s markup contract');
+});
+
+/* The Inbox artboard: the list is one inset group per band, its heading carrying the band's WHOLE count (not the
+ * slice on screen), the rows after the heading of their own band, and the rule the footer states stays on screen.
+ * MUTATION: draw the rows as one flat list again (drop the `<div class="card att-list"><h3>` heading). */
+test('the list is grouped by band under a heading with its count, and the "never your own card" rule stays', () => {
+  const l = load({ role: 'owner' });
+  const got = idx(l, 'owner');
+  const html = l.win.Attention.render(got, 'all');
+  const groups = html.split('<div class="card att-list"><h3>').slice(1);
+  assert(groups.length >= 2, 'the rows are not in groups: ' + groups.length);
+  let seen = 0;
+  for (const g of groups) {
+    const m = /^([^<]*) <span class="att-n">(\d+)<\/span><\/h3>/.exec(g);
+    assert(m, 'a group heading carries no count: ' + g.slice(0, 80));
+    const rows = g.split('</div>')[0].split('class="v2row v2row-why').length - 1;
+    assert(rows >= 1, 'a group of ' + m[1] + ' draws no rows');
+    seen += Number(m[2]);
+  }
+  assert.strictEqual(seen, got.rows.length, 'the group counts do not add up to the ranked rows');
+  assert(/A card you closed yourself never appears here\./.test(html), 'the sign-off rule left the screen');
 });
 
 /* =====================================================================================================

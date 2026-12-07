@@ -257,6 +257,10 @@
     attClaimLate: { en: '{0}. {1} gives {2} hours.', hi: '{0}। {1} {2} घंटे देती है।' },  // NEW (draft)
     attClaimTheInsurer: { en: 'the insurer', hi: 'बीमा कंपनी' },  // NEW (draft)
     attClaimNoIns: { en: 'No insurer chosen yet: 48 hours assumed.', hi: 'अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए।' },  // NEW (draft)
+    /* The Saathi design (Inbox artboard): one line under the title, and the rule the footer states. */
+    attLede: { en: 'Only what needs your decision, worst first.', hi: 'सिर्फ़ वही जो आपके फ़ैसले का इंतज़ार कर रहा है, सबसे ज़रूरी पहले।' },
+    attOwnNote: { en: 'A card you closed yourself never appears here. Someone else always signs it off.',
+                  hi: 'जो कार्ड आपने खुद बंद किया वह यहाँ नहीं दिखता। उसे हमेशा कोई और साइन-ऑफ़ करता है।' },
   };
   /* Registered at load when ui/words.js is already on the page, and on first
    * use when it is not — the idiom of `ui/states.js`, and for the same reason:
@@ -1313,6 +1317,21 @@
     return out;
   }
 
+  function bandWord(band) {
+    for (let i = 0; i < BANDS.length; i++) if (BANDS[i].band === band) return say(BANDS[i].word);
+    return '';
+  }
+
+  // The group's count is the band's whole count, not the capped slice on screen.
+  function bandCount(index, band, rows) {
+    for (let i = 0; i < BANDS.length; i++) {
+      if (BANDS[i].band === band && index.counts && typeof index.counts[BANDS[i].filter] === 'number') return index.counts[BANDS[i].filter];
+    }
+    let n = 0;
+    for (let i = 0; i < rows.length; i++) if (rows[i].band === band) n++;
+    return n;
+  }
+
   function wordForFilter(f) {
     if (f === 'all') return say('attAll');
     for (let i = 0; i < BANDS.length; i++) if (BANDS[i].filter === f) return say(BANDS[i].word);
@@ -1332,7 +1351,7 @@
       const on = f === filter;
       out += '<button type="button" role="tab" data-act="filter" data-f="' + f + '"'
         + ' aria-selected="' + (on ? 'true' : 'false') + '">'
-        + esc(wordForFilter(f)) + ' ' + fig(counts ? counts[f] : null, {}) + '</button>';
+        + esc(wordForFilter(f)) + ' <span class="att-n">' + fig(counts ? counts[f] : null, {}) + '</span></button>';
     }
     return out + '</div>';
   }
@@ -1369,9 +1388,9 @@
   function drawRow(r) {
     return '<a class="v2row v2row-why ' + r.tone + '" href="#" data-act="go" data-i="' + esc(r.id) + '">'
       + '<span class="lead">' + mark(r.mark, 16) + '</span>'
-      + '<div class="txt"><div class="t">' + esc(r.t) + '</div>'
-      + '<div class="sub">' + esc(r.sub) + '</div></div>'
-      + '<div class="act">' + r.act + '</div></a>';
+      + '<div class="txt"><div class="t"><span class="att-tt">' + esc(r.t) + '</span>'
+      + (r.act ? '<span class="att-amt">' + r.act + '</span>' : '') + '</div>'
+      + '<div class="sub">' + esc(r.sub) + '</div></div></a>';
   }
 
   /* The whole body as ONE string, set with ONE insertAdjacentHTML by
@@ -1387,7 +1406,8 @@
      * person came for -- which put the question box 118 rows and 7,000 px down at 1366, where nobody found it. At a
      * desk it is one line (the box and its button side by side, attention.css), so the list still starts near the
      * top; on a phone it is the card it was. What it does is unchanged. */
-    let out = tabs(index.counts) + fresh(index, opts.offline === true) + ask(opts.offline === true);
+    let out = '<p class="att-lede">' + esc(say('attLede')) + '</p>' + tabs(index.counts)
+      + fresh(index, opts.offline === true) + ask(opts.offline === true);
 
     if (!rows.length) {
       out += use === 'all'
@@ -1395,9 +1415,22 @@
         : empty(fill('attEmptyFilter', [wordForFilter(use)]), 'ok');
     } else {
       const shown = rows.length > CAP ? CAP : rows.length;
+      /* One inset group per band, its heading and its count outside (the Inbox artboard). The rows arrive sorted
+       * band first, so a group is a run of neighbours and nothing is re-sorted here. */
       let list = '';
-      for (let i = 0; i < shown; i++) list += drawRow(rows[i]);
-      out += '<div class="att-list">' + list + '</div>';
+      let open = 0;
+      for (let i = 0; i < shown; i++) {
+        const r = rows[i];
+        if (r.band !== open) {
+          if (open) list += '</div>';
+          open = r.band;
+          list += '<div class="card att-list"><h3>' + esc(bandWord(open)) + ' <span class="att-n">'
+            + esc(String(bandCount(index, open, rows))) + '</span></h3>';
+        }
+        list += drawRow(r);
+      }
+      if (open) list += '</div>';
+      out += list;
       /* A capped list with a stated remainder is NOT a count that cannot reach
        * zero: it says what is not shown and what to do about it. Never a longer
        * list, never an infinite scroll, never a page control. */
@@ -1416,9 +1449,11 @@
       let list = '';
       const n = index.unranked.length > CAP ? CAP : index.unranked.length;
       for (let i = 0; i < n; i++) list += drawRow(index.unranked[i]);
-      out += '<h2 class="att-unranked">' + esc(fill('attUnranked', [String(index.unranked.length)]))
-        + '</h2><div class="att-list">' + list + '</div>';
+      out += '<div class="card att-list"><h3 class="att-unranked">'
+        + esc(fill('attUnranked', [String(index.unranked.length)])) + '</h3>' + list + '</div>';
     }
+
+    if (rows.length || (use === 'all' && index.unranked.length)) out += '<p class="att-foot">' + esc(say('attOwnNote')) + '</p>';
 
     return out;
   }

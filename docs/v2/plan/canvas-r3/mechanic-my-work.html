@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mechanic, my work</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.press:active{background:#E5E5EA}
+.scroll::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <p style="margin: 0 4px; font-size: 13px; font-weight: 600; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">Imran · checked in 08:02</p>
+    <h1 style="margin: 2px 4px 0; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">My work</h1>
+
+    <div style="margin-top: 18px; background: #FFFFFF; border-radius: 26px; padding: 20px; box-shadow: 0 1px 2px rgba(0,0,0,0.04)">
+      <div style="display: flex; align-items: center; justify-content: space-between">
+        <span style="font-size: 15px; font-weight: 600; color: {{headColor}}">{{head}}</span>
+        <span style="font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: #FFF0F0; color: #C4271D">High priority</span>
+      </div>
+      <div style="margin-top: 10px; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">RJ14 PB 8738</div>
+      <div style="margin-top: 2px; font-size: 20px; color: #3C3C43">Gear shifting hard, 2nd to 3rd</div>
+      <div style="margin-top: 14px; display: flex; gap: 18px; font-size: 15px; color: #6C6C70">
+        <span>Bay 3</span><span>Standing 19 h</span><span>With Suresh</span>
+      </div>
+
+      <sc-if value="{{idle}}" hint-placeholder-val="{{ true }}">
+        <button type="button" onClick="{{start}}" style="margin-top: 20px; width: 100%; height: 64px; border: 0; border-radius: 18px; background: #007AFF; color: #FFFFFF; font: inherit; font-size: 20px; font-weight: 600; cursor: pointer">I have started</button>
+        <p style="margin: 10px 0 0; font-size: 13px; color: #6C6C70; text-align: center">The time is stamped for you. Nothing to write.</p>
+      </sc-if>
+      <sc-if value="{{working}}" hint-placeholder-val="{{ false }}">
+        <div style="margin-top: 20px; display: flex; align-items: center; justify-content: center; gap: 10px; height: 52px; border-radius: 18px; background: #EAF9EE; color: #1E7A35; font-size: 17px; font-weight: 600">
+          <span style="width: 10px; height: 10px; border-radius: 5px; background: #34C759"></span>Started at 10:02
+        </div>
+        <div style="margin-top: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+          <button type="button" onClick="{{needPart}}" style="height: 64px; border: 0; border-radius: 18px; background: {{partBg}}; color: {{partFg}}; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">{{partLabel}}</button>
+          <button type="button" onClick="{{finish}}" style="height: 64px; border: 0; border-radius: 18px; background: #34C759; color: #FFFFFF; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">I am done</button>
+        </div>
+      </sc-if>
+      <sc-if value="{{done}}" hint-placeholder-val="{{ false }}">
+        <div style="margin-top: 20px; padding: 16px; border-radius: 18px; background: #F2F2F7; display: flex; gap: 12px; align-items: center">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#34C759" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M8 12.5l2.5 2.5L16 9.5"></path></svg>
+          <span style="font-size: 17px; line-height: 1.35">Done at 15:50. The supervisor closes it with the after photos.</span>
+        </div>
+        <button type="button" onClick="{{reset}}" style="margin-top: 12px; width: 100%; height: 52px; border: 0; border-radius: 18px; background: #E5E5EA; color: #007AFF; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">Show the next job</button>
+      </sc-if>
+    </div>
+
+    <h2 style="margin: 28px 4px 8px; font-size: 22px; font-weight: 700; letter-spacing: -0.4px">After this</h2>
+    <div style="background: #FFFFFF; border-radius: 22px; overflow: hidden">
+      <sc-for list="{{later}}" as="l" hint-placeholder-count="3">
+        <a href="JobCard.dc.html" class="press" style="display: flex; align-items: center; gap: 12px; padding: 0 16px; color: #1C1C1E">
+          <span style="flex: 1; display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: {{l.sep}}">
+            <span style="flex: 1; display: flex; flex-direction: column">
+              <span style="font-size: 17px; font-weight: 600">{{l.reg}}</span>
+              <span style="font-size: 15px; color: #6C6C70">{{l.fault}}</span>
+            </span>
+            <span style="font-size: 15px; color: #6C6C70">{{l.idle}}</span>
+            <svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#C4C4C7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6-6 6"></path></svg>
+          </span>
+        </a>
+      </sc-for>
+    </div>
+    <p style="margin: 10px 16px 0; font-size: 13px; color: #6C6C70">Only your own jobs. Unfinished ones stay here tomorrow.</p>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="mechanic" active="work" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { s: 'idle', asked: false }; }
+  renderVals() {
+    const { s, asked } = this.state;
+    const l = [['AR06 A 5355', 'AC not cooling', '6 d'], ['RJ14 PE 2621', 'Alternator not charging', '12 h'], ['NL01 B 1090', 'AC not cooling', '36 h']];
+    return {
+      idle: s === 'idle', working: s === 'working', done: s === 'done',
+      head: s === 'idle' ? 'Up next' : (s === 'working' ? 'Working on' : 'Finished'),
+      headColor: s === 'working' ? '#1E7A35' : '#007AFF',
+      start: () => this.setState({ s: 'working' }),
+      finish: () => this.setState({ s: 'done' }),
+      reset: () => this.setState({ s: 'idle', asked: false }),
+      needPart: () => this.setState({ asked: true }),
+      partLabel: asked ? 'Asked the store' : 'I need a part',
+      partBg: asked ? '#FFF4E5' : '#E5E5EA', partFg: asked ? '#A35200' : '#007AFF',
+      later: l.map((x, i) => ({ reg: x[0], fault: x[1], idle: x[2], sep: i < l.length - 1 ? '0.5px solid #D1D1D6' : '0' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

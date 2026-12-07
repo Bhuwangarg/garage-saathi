@@ -67,7 +67,11 @@ function test(name, fn) {
   note(name, null);
 }
 
-const ME_CSS = read(V2('ui', 'me.css'));
+/* The Saathi rules are written `:is(html, dialog)[data-v2] ...` (to outrank components.css) and `html[data-density="desk"] ...`:
+ * both are scoped to [data-v2] / the v2 page, and both are read here as the `[data-v2]` they stand for, so every
+ * check below still runs on every rule. */
+const saathiScope = (css) => css.replace(/:is\(html, dialog\)\[data-v2\]/g, '[data-v2]').replace(/html\[data-density="desk"\] /g, '[data-v2][data-density="desk"] ');
+const ME_CSS = saathiScope(read(V2('ui', 'me.css')));
 const ME_JS = read(V2('screens', 'me.js'));
 
 /* =====================================================================================================
@@ -1333,8 +1337,8 @@ test('MUTANT must fail: the device card claiming everything else was sent', () =
 });
 
 test('MUTANT must fail: a fixed word hard-coded instead of registered, so a Hindi reader is shown English', () => {
-  const src = mutate("+ draw('warn', MARK) + ' ' + esc(say('meBusWrong')) + '</button>');",
-    "+ draw('warn', MARK) + ' Something is wrong with my bus</button>');");
+  const src = mutate("'<div class=\"txt\"><div class=\"t\">' + esc(say('meBusWrong')) + '</div>'",
+    "'<div class=\"txt\"><div class=\"t\">Something is wrong with my bus</div>'");
   const e = red(src, (l) => {
     const html = l.Me.render(Object.assign(mdl(l, {}), { cache: fullCache('driver') }));
     assert.deepEqual(englishLeaks(html), [], 'unregistered English reached a Hindi reader');

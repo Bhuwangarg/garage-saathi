@@ -1,0 +1,68 @@
+/* Saathi Next -- owner screens: Today, Inbox, Money (and the pieces Fleet reuses). Tokens only, no nesting.
+ * The look is docs/v2/plan/juice/owner.html; every size below is read off that file and written in the kit's tokens. */
+
+.n4 { padding-bottom: 8px; }
+.n4-hero, .n4-cat { font: inherit; color: inherit; }
+
+/* a white card on the page: the hero, the money total, the category list, the cost per km */
+.n4-card { background-color: var(--surface); border: 1px solid var(--border-card); border-radius: var(--r-20); box-shadow: var(--sh-card); }
+.n4-eyebrow { display: block; font-size: var(--fs-12); line-height: 16px; font-weight: 500; color: var(--text-2); }
+.n4-sub { margin-top: 4px; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.n4-warn { margin-top: 10px; font-size: var(--fs-12); line-height: 16px; font-weight: 500; }
+
+/* ---- Today ---- */
+.n4-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; width: 100%; padding: 16px; text-align: left; }
+.n4-hero-m { display: flex; flex-direction: column; min-width: 0; }
+.n4-hero-v { margin-top: 4px; font-size: var(--fs-28); line-height: 32px; font-weight: 600; letter-spacing: -0.9px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.n4-delta { margin-top: 5px; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); line-height: 16px; font-weight: 500; }
+.n4-bars { display: flex; align-items: flex-end; gap: 7px; height: 52px; padding-bottom: 2px; flex-shrink: 0; }
+.n4-bar-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.n4-bar { width: 14px; border-radius: 5px; background-color: var(--track); }
+.n4-bar.on { background-color: var(--ink); }
+.n4-bar-l { font-size: var(--fs-10); line-height: 12px; font-weight: 500; color: var(--text-3); }
+.n4-today .k-tiles { margin-top: 12px; }
+.n4-summary { padding: 14px 16px; }
+.n4-sentence { font-size: var(--fs-14); line-height: 19px; letter-spacing: -0.1px; color: var(--ink); }
+
+/* ---- Inbox ---- */
+.n4-chipbar { margin-bottom: 12px; }
+.n4-inbox .k-search { margin-bottom: 12px; }
+.n4-list .k-groupw + .k-groupw { margin-top: 12px; }
+.n4-agepill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--r-pill); background-color: var(--fill); font-size: var(--fs-11); line-height: 14px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.n4-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.n4-item-t { margin: 12px 0 0; font-size: var(--fs-20); line-height: 25px; font-weight: 600; letter-spacing: -0.4px; color: var(--ink); }
+.n4-item-s { margin: 6px 0 14px; font-size: var(--fs-14); line-height: 19px; color: var(--text-2); }
+.n4-reason { display: block; width: 100%; margin: 12px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-14); background-color: var(--surface); font: inherit; font-size: var(--fs-15); line-height: 20px; color: var(--ink); resize: none; }
+.n4-q { margin: 0 0 10px; font-size: var(--fs-16); line-height: 21px; font-weight: 600; color: var(--ink); }
+.n4-answer { padding: 14px 16px; font-size: var(--fs-14); line-height: 20px; color: var(--ink); }
+
+/* ---- Money ---- */
+.n4-seg-wrap { margin-top: 2px; }
+.n4-total { padding: 18px 16px 16px; }
+.n4-total-v { display: block; margin-top: 4px; font-size: var(--fs-32); line-height: 36px; font-weight: 600; letter-spacing: -1px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.n4-nospend { padding: 22px 16px; font-size: var(--fs-14); line-height: 19px; color: var(--text-2); text-align: center; }
+.n4-stack { display: flex; gap: 2px; height: 12px; margin-top: 16px; border-radius: 6px; overflow: hidden; background-color: var(--bg); }
+.n4-seg { display: block; height: 100%; min-width: 3px; }
+.n4-sw { display: block; width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
+.n4-sw-ink { background-color: var(--ink); }
+.n4-sw-amber { background-color: var(--amber); }
+.n4-sw-green { background-color: var(--green); }
+.n4-sw-blue { background-color: var(--blue); }
+.n4-sw-light { background-color: var(--text-4); }
+.n4-sw-slate { background-color: var(--slate); }
+.n4-cats { margin-top: 12px; overflow: hidden; }
+.n4-cat { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 15px; min-height: var(--hit); text-align: left; background-color: transparent; }
+.n4-cat:not(:last-child) { border-bottom: 1px solid var(--hairline); }
+.n4-cat:active { background-color: var(--fill); }
+.n4-cat-n { flex: 1; min-width: 0; font-size: var(--fs-13); line-height: 17px; font-weight: 500; color: var(--ink); }
+.n4-cat-r { display: flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; }
+.n4-cat-a { font-size: var(--fs-13); line-height: 17px; font-weight: 600; color: var(--ink); }
+.n4-cat-a.zero { font-weight: 400; color: var(--text-4); }
+.n4-cat-p { min-width: 26px; text-align: right; font-size: var(--fs-11); line-height: 15px; font-weight: 500; color: var(--text-2); }
+.n4-cpk { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding: 15px 16px; }
+.n4-cpk-l { font-size: var(--fs-13); font-weight: 500; color: var(--text-2); }
+.n4-cpk-v { font-size: var(--fs-20); line-height: 24px; font-weight: 600; letter-spacing: -0.5px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.n4-money .k-groupw { margin-top: 6px; }
+.n4-money .k-foot { text-align: left; }
+.n4-rank { display: inline-block; min-width: 18px; margin-right: 8px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n4-sheet-total { margin: 4px 2px 14px; font-size: var(--fs-32); line-height: 36px; font-weight: 600; letter-spacing: -1px; color: var(--ink); font-variant-numeric: tabular-nums; }

@@ -178,6 +178,26 @@ SESSION_TTL = int(os.environ.get("SESSION_TTL_SEC", str(12 * 3600)))   # 12h
 V2_AT_ROOT = True
 
 
+_RETIRE_V2_SW = b"""/* Served in place of v2/sw.js while NEXT_AT_ROOT=1 (sync_server.py): retires v2's worker. */
+self.addEventListener('install', function () { self.skipWaiting(); });
+self.addEventListener('activate', function (e) {
+  e.waitUntil(
+    caches.keys()
+      .then(function (keys) { return Promise.all(keys.filter(function (k) { return k.indexOf('garage-saathi-v2-') === 0; }).map(function (k) { return caches.delete(k); })); })
+      .then(function () { return self.registration.unregister(); })
+      .then(function () { return self.clients.matchAll({ type: 'window' }); })
+      .then(function (list) { list.forEach(function (c) { try { c.navigate(c.url); } catch (err) {} }); })
+  );
+});
+"""
+
+
+def _next_at_root():
+    """Saathi Next answers "/" only when NEXT_AT_ROOT=1 is in the environment. Read per request, not at import, so
+    the switch is the process's environment and nothing else (test_next_serve.py turns it on and off)."""
+    return os.environ.get("NEXT_AT_ROOT", "") == "1"
+
+
 def _build_id():
     """The deployed commit, short -- what /health reports as `commit`. Written into
     v2's page AND v2's worker as they are served, and sent with every file of v2
@@ -921,6 +941,12 @@ def bootstrap():
             rebuild_disabled_logins()
             if ENABLE_DEMO_SEED:
                 seed_users()
+                # A throwaway preview's invented fleet (demo_fleet.py): only with DEMO_FLEET=1, only on a local SQLite
+                # file, only into an empty one. Production sets none of this and never reaches the import.
+                if os.environ.get("DEMO_FLEET", "") == "1" and not _USE_PG and not _USE_TURSO:
+                    import sys as _sys
+                    import demo_fleet
+                    demo_fleet.seed(_sys.modules[__name__])
             elif PURGE_DEMO_USERS:
                 purge_demo_users()
             _BOOTSTRAPPED = True
@@ -1532,6 +1558,9 @@ MANAGER_ROLES = ("owner", "supervisor")
 # shortfall, fuel that shows a mileage drop. Once written, only a manager changes
 # or removes them — the ledger's append-only rule, extended to its siblings.
 APPEND_ONLY_FOR_STAFF = ("audits", "fuel", "def")
+# Who besides a manager may correct or remove a fill (caps.js editFuelFill). The owner
+# gave the crew manager this on 7 Dec; audits stay manager-only.
+FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
 # What a non-manager may change on a supplier bill after it is entered: marking it
 # paid (togglePaid in app.js). The amount and lines are fixed.
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
@@ -1939,7 +1968,7 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
                 data["atUnverified"] = True
         return None
 
-    if store in APPEND_ONLY_FOR_STAFF and not manager:
+    if store in APPEND_ONLY_FOR_STAFF and not manager and actor["role"] not in FILL_EDITORS.get(store, ()):
         if old:
             return "%s entries cannot be changed once recorded" % store
         if data.get("_deleted"):
@@ -6748,6 +6777,14 @@ class Handler(BaseHTTPRequestHandler):
         # Both branches are spelled out rather than folded into one expression:
         # the way back has to be as visible as the way forward, and
         # check-v2-isolation.sh reads both lines to prove neither was deleted.
+        # Saathi Next (docs/v2/plan/saathi-next-*.md) is a third app, built at /next/ beside the other two. For the
+        # day it replaces v2 at "/" it has its own switch, NEXT_AT_ROOT=1 in the environment, off unless set. It sits
+        # ABOVE the two V2_AT_ROOT lines and leaves them as they are: they are read by check-v2-isolation.sh, and
+        # with the switch off this branch is never taken, so "/" is exactly what it was.
+        if u.path == "/" and _next_at_root() and self._serve_static("/next/index.html"):
+            return
+        if u.path in ("/next", "/next/") and self._serve_static("/next/index.html"):
+            return
         if u.path == "/":
             if not V2_AT_ROOT and self._serve_static("/index.html"):
                 return
@@ -7113,6 +7150,14 @@ class Handler(BaseHTTPRequestHandler):
         build = _build_id() if segs[0] == "v2" else None
         if rel in ("v2/index.html", "v2/sw.js"):
             body = body.replace(b"__GS_BUILD__", build.encode("ascii", "replace"))
+        # The day Saathi Next is the app at "/" (NEXT_AT_ROOT=1), a phone that ever opened v2 still has v2's worker
+        # controlling "/", and that worker answers "/" from its own cache: the phone keeps drawing v2 however often
+        # it is reloaded. The browser re-fetches this file to look for an update, so here it gets a worker that
+        # retires v2's: it takes over, deletes v2's caches, unregisters itself and reloads its pages once, and the
+        # next load of "/" comes from the network, which is Saathi Next. Off (the default), v2's worker is served
+        # unchanged.
+        if rel == "v2/sw.js" and _next_at_root():
+            body = _RETIRE_V2_SW
         # The service worker must never be cached, or a device pins an old app.js
         # forever.
         #
@@ -7144,6 +7189,10 @@ class Handler(BaseHTTPRequestHandler):
         # any other file, so nothing else gains scope it was not reviewed for.
         extra = ({"Service-Worker-Allowed": "/"}
                  if V2_AT_ROOT and rel == "v2/sw.js" else None)
+        # Saathi Next's worker may control "/" only on the day it is the app at "/" (NEXT_AT_ROOT=1). Off, it has no
+        # such header and the browser caps it at /next/, as it caps v2's before the cutover.
+        if _next_at_root() and rel == "next/sw.js":
+            extra = {"Service-Worker-Allowed": "/"}
         if build:
             extra = dict(extra or {}, **{"X-GS-Build": build})
         # Written out, and left alone. predeploy-gate.sh greps for this exact

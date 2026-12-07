@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Driver, me</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.press:active{background:#E5E5EA}
+.scroll::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 40px">
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 6px">
+      <span style="width: 84px; height: 84px; border-radius: 42px; background: #AF52DE; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 34px; font-weight: 600">R</span>
+      <h1 style="margin: 6px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.5px">Rajendra Prasad</h1>
+      <p style="margin: 0; font-size: 15px; color: #6C6C70">Driver · RJ45 CC 8890 tonight</p>
+    </div>
+
+    <div style="margin-top: 22px; background: #FFFFFF; border-radius: 26px; padding: 22px; display: flex; flex-direction: column; align-items: center; gap: 12px">
+      <button type="button" onClick="{{toggle}}" aria-pressed="{{inPressed}}" style="width: 156px; height: 156px; border-radius: 78px; border: 0; background: {{ringBg}}; color: {{ringFg}}; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; box-shadow: {{ringShadow}}">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ringIcon}}"></path></svg>
+        <span style="font-size: 20px; font-weight: 600">{{ringLabel}}</span>
+      </button>
+      <span style="font-size: 15px; color: #3C3C43; text-align: center">{{ringNote}}</span>
+    </div>
+
+    <a href="JobCard.dc.html" class="press" style="margin-top: 12px; display: flex; align-items: center; gap: 14px; background: #FFFFFF; border-radius: 22px; padding: 16px; color: #1C1C1E">
+      <span style="width: 40px; height: 40px; border-radius: 12px; background: #FF3B30; display: flex; align-items: center; justify-content: center; flex: none">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5M12 16v.5"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg>
+      </span>
+      <span style="flex: 1; display: flex; flex-direction: column">
+        <span style="font-size: 17px; font-weight: 600">Something is wrong with my bus</span>
+        <span style="font-size: 15px; color: #6C6C70">Say it, or take a photo</span>
+      </span>
+      <svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#C4C4C7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6-6 6"></path></svg>
+    </a>
+
+    <p style="margin: 24px 16px 8px; font-size: 13px; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">How I am doing</p>
+    <div style="background: #FFFFFF; border-radius: 22px; padding: 16px; display: flex; gap: 16px; align-items: center">
+      <div style="display: flex; flex-direction: column; align-items: center; width: 76px">
+        <span style="font-size: 34px; font-weight: 700; letter-spacing: -0.8px">52</span>
+        <span style="font-size: 13px; color: #6C6C70">out of 100</span>
+      </div>
+      <div style="flex: 1; font-size: 15px; line-height: 1.4; color: #3C3C43">Passengers liked the driving on the Delhi run. This week: slow down on the ghat section after Ajmer.</div>
+    </div>
+
+    <p style="margin: 24px 16px 8px; font-size: 13px; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">My papers</p>
+    <div style="background: #FFFFFF; border-radius: 22px; overflow: hidden">
+      <sc-for list="{{docs}}" as="d" hint-placeholder-count="3">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 52px; border-bottom: {{d.sep}}">
+          <span style="flex: 1; font-size: 17px">{{d.name}}</span>
+          <span style="font-size: 15px; font-weight: {{d.weight}}; color: {{d.color}}">{{d.when}}</span>
+        </div>
+      </sc-for>
+    </div>
+
+    <a href="Main.dc.html" style="display: block; margin-top: 24px; text-align: center; font-size: 17px; color: #FF3B30">Sign out</a>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { inn: false }; }
+  renderVals() {
+    const inn = this.state.inn;
+    const d = [['Driving licence', 'Expires in 8 days', '#C4271D', '600'], ['Badge', 'Valid to Mar 2027', '#6C6C70', '400'], ['Medical', 'Valid to Aug 2027', '#6C6C70', '400']];
+    return {
+      toggle: () => this.setState({ inn: !inn }),
+      inPressed: inn ? 'true' : 'false',
+      ringBg: inn ? '#EAF9EE' : '#34C759', ringFg: inn ? '#1E7A35' : '#FFFFFF',
+      ringShadow: inn ? 'inset 0 0 0 6px #34C759' : '0 10px 30px rgba(52,199,89,0.35)',
+      ringIcon: inn ? 'M5 12.5l4.5 4.5L19 7.5' : 'M12 3v9M7.5 6.5a7 7 0 1 0 9 0',
+      ringLabel: inn ? 'Checked in' : 'Check in',
+      ringNote: inn ? '07:58 at the Jaipur garage. Tap again to check out.' : 'A quick selfie and your location. Your pay starts here.',
+      docs: d.map((x, i) => ({ name: x[0], when: x[1], color: x[2], weight: x[3], sep: i < d.length - 1 ? '0.5px solid #D1D1D6' : '0' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

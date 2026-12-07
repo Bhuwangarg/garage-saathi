@@ -676,7 +676,7 @@
     const open = r.press ? ' type="button" data-act="open" data-bus="' + esc(r.id) + '"' : '';
     return '<' + tag + ' class="v2row"' + open + '>'
       + '<span class="lead" data-gate="' + st.tone + '">' + draw(st.mark) + '</span>'
-      + '<div class="txt"><div class="t">' + esc(r.regNo || r.id) + ' · ' + esc(st.t) + '</div>'
+      + '<div class="txt"><div class="t"><span class="gate-reg">' + esc(r.regNo || r.id) + '</span> · ' + esc(st.t) + '</div>'
       + '<div class="sub">' + esc(st.sub) + '</div></div>'
       + '<div class="act"></div>'
       + '</' + tag + '>';

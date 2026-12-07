@@ -236,7 +236,8 @@ check('3. point 2, People: "Find a person" typed while the answer is on its way 
     assert(after && after.value === FIND && after.focused === false && rowsAfter === rowsMid,
       'drawn again after the box let go: the box ' + J(after) + ' over ' + rowsAfter + ' rows (it had "' + FIND + '" over ' + rowsMid + ')');
     // A found person, pressed: that person opens.
-    const first = await t.eval('(function(){ var e = document.querySelector("#app .pe-list [data-person]"); return e ? { id: e.getAttribute("data-person"), t: (e.innerText || "").replace(/\\s+/g, " ").trim() } : null; })()');
+    const first = await t.eval('(function(){ var e = document.querySelector("#app .pe-list [data-person]"); return e ? { id: e.getAttribute("data-person"), t: ((e.querySelector(".t") || e).innerText || "").replace(/\\s+/g, " ").trim() } : null; })()');
+    // The row's NAME (its .t): the Saathi design puts the person's initial in a tile ahead of it, and that letter is not part of the name.
     assert(first && first.t.indexOf(FIND) === 0, 'the first row is not one the words found: ' + J(first));
     await t.press('#app .pe-list [data-person]', 'the first person found');
     await t.waitFor('window.Router && Router.current().id === "people" && Router.current().params && Router.current().params.id === ' + J(first.id), 8000, first.t + ' opened');

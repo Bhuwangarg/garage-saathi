@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- Saathi Next, the app at /next/. A third app beside v1 (/index.html) and v2 (/v2/): its own page, its own
+     styles, its own worker, v2's DATA modules and nothing else of v2's (no v2/ui/*, no v2/screens/*: the check in
+     test_next_frame.js reads this file for exactly that).
+
+     The language this device was last set to is put back BEFORE anything is drawn, so the first paint is already
+     in it and the Hindi font is already switched on through :lang(hi). W.setLang (next/words.js) keeps it under
+     this key. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>try { if (localStorage.getItem('nextLang') === 'hi') document.documentElement.setAttribute('lang', 'hi'); } catch (e) {}</script>
+<!-- Every relative URL below resolves against THIS, not against where the document happens to be served: at
+     /next/ it is the directory itself, and when the server answers "/" with this file (NEXT_AT_ROOT=1) the same
+     names still resolve to next/ and never to v1's files of the same name (db.js, sync.js, sw.js). -->
+<base href="/next/">
+<title>Garage Saathi</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="frame.css">
+<link rel="stylesheet" href="signin.css">
+<!-- The screen slices' stylesheets, listed here up front so those slices never touch this file. -->
+<link rel="stylesheet" href="screens/owner.css">
+<link rel="stylesheet" href="screens/fleet.css">
+<link rel="stylesheet" href="screens/floor.css">
+<link rel="stylesheet" href="screens/counter.css">
+<!-- The gaps slices' stylesheets (saathi-next-gaps): shared pieces first, then one per slice, so those slices never touch this file. -->
+<link rel="stylesheet" href="sheets/sheets.css">
+<link rel="stylesheet" href="sheets/busadmin.css">
+<link rel="stylesheet" href="sheets/crew.css">
+<link rel="stylesheet" href="sheets/logins.css">
+<link rel="stylesheet" href="sheets/passes.css">
+<link rel="stylesheet" href="sheets/stock.css">
+<link rel="stylesheet" href="sheets/workshop.css">
+<link rel="stylesheet" href="sheets/routes.css">
+<link rel="stylesheet" href="sheets/busmap.css">
+<link rel="stylesheet" href="sheets/company.css">
+<link rel="stylesheet" href="sheets/importxl.css">
+<link rel="stylesheet" href="sheets/adoption.css">
+<link rel="stylesheet" href="desk.css">
+</head>
+<body>
+<noscript>This app needs JavaScript.</noscript>
+<div id="app"></div>
+
+<!-- THE SCRIPT ORDER. Classic scripts, nothing deferred: the parser runs them in this sequence. Every module
+     looks its neighbours up when it is CALLED, never at load, so the order is a dependency order and not a
+     load-time coupling -- with the one exception that session.js declares `S` before any v2 module is asked for
+     it, and app.js starts the app only after the document is parsed (DOMContentLoaded), by which time every
+     script below has run.
+
+     This list and sw.js's precache list are THE SAME LIST (test_next_frame.js compares them entry for entry): a
+     file served here and not precached there works until the yard goes offline and nothing else notices. -->
+<script src="kit.js"></script>
+<script src="words.js"></script>
+<script src="icons.js"></script>
+
+<!-- v2's data layer, unchanged: the same IndexedDB, the same sync, the same capability table.
+
+     ONE SEAM FIRST. v2/cost.js and v2/odo.js register their own messages into the global `W` as they load, in v2's
+     table shape, where `en` may be a plural pair { one, other } (v2/ui/words.js allowed that). Saathi Next's W
+     (next/words.js) takes a string, throws on anything else, and a throw there stops cost.js before it sets
+     `Cost`: the whole module silently missing. So W.register is wrapped for the duration of the v2 modules: a
+     string entry passes through untouched; a plural pair is registered as two plain words, `<id>` for the
+     many form and `<id>One` for the single form, which is what a screen that draws those messages asks W for.
+     Taken off again after cache.js, so nothing of next/ is registered through it. -->
+<script>
+(function () {
+  var real = W.register;
+  W.register = function (table) {
+    var out = {};
+    Object.keys(table).forEach(function (id) {
+      var w = table[id];
+      if (w && w.en && typeof w.en === 'object') {
+        out[id] = { en: w.en.other, hi: typeof w.hi === 'string' ? w.hi : (w.hi && w.hi.other) || '' };
+        out[id + 'One'] = { en: w.en.one, hi: typeof w.hi === 'string' ? w.hi : (w.hi && w.hi.one) || '' };
+      } else out[id] = w;
+    });
+    return real.call(W, out);
+  };
+  W.__v2Register = real;
+})();
+</script>
+<script src="/v2/db.js"></script>
+<script src="/v2/sync.js"></script>
+<script src="/v2/pullapply.js"></script>
+<script src="/v2/night.js"></script>
+<script src="/v2/fmt.js"></script>
+<script src="/v2/odo.js"></script>
+<script src="/v2/cost.js"></script>
+<script src="/v2/outside.js"></script>
+<script src="/v2/seats.js"></script>
+<script src="/v2/crewrv.js"></script>
+<script src="/v2/caps.js"></script>
+<script src="/v2/history.js"></script>
+<script src="/v2/cache.js"></script>
+<script>W.register = W.__v2Register; delete W.__v2Register;</script>
+
+<script src="session.js"></script>
+<script src="app.js"></script>
+<script src="signin.js"></script>
+<script src="screens/today.js"></script>
+<script src="screens/inbox.js"></script>
+<script src="screens/money.js"></script>
+<script src="screens/fleet.js"></script>
+<script src="screens/yard.js"></script>
+<script src="screens/jobcard.js"></script>
+<script src="screens/tonight.js"></script>
+<script src="screens/mywork.js"></script>
+<script src="screens/counter.js"></script>
+<script src="screens/me.js"></script>
+<script src="screens/profile.js"></script>
+<!-- The gaps slices' sheets: after the screens whose slots they fill, before the desk. Empty until their slice lands. -->
+<script src="sheets/busadmin.js"></script>
+<script src="sheets/crew.js"></script>
+<script src="sheets/logins.js"></script>
+<script src="sheets/passes.js"></script>
+<script src="sheets/stock.js"></script>
+<script src="sheets/workshop.js"></script>
+<script src="sheets/routes.js"></script>
+<script src="sheets/busmap.js"></script>
+<script src="sheets/company.js"></script>
+<script src="sheets/setup.js"></script>
+<script src="sheets/importxl.js"></script>
+<script src="sheets/adoption.js"></script>
+<script src="desk.js"></script>
+
+<script>
+  /* 'sw.js' resolves against the <base> above: always /next/sw.js. Its scope is /next/ -- the most the browser
+     allows a worker served from there -- except on the day the server answers "/" with this page
+     (NEXT_AT_ROOT=1): then it asks for "/", which the server grants for this one file and only in that mode
+     (Service-Worker-Allowed; test_next_serve.py). A worker that cannot control "/" cannot make "/" work offline. */
+  if ('serviceWorker' in navigator) {
+    addEventListener('load', function () {
+      var atRoot = location.pathname === '/';
+      navigator.serviceWorker.register('sw.js', atRoot ? { scope: '/' } : undefined).catch(function () {});
+    });
+  }
+</script>
+</body>
+</html>

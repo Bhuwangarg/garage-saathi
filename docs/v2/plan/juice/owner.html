@@ -1,0 +1,1652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Garage Saathi — Owner Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ground: #d4c3b3;
+      --ground-deep: #b6a492;
+      --screen-bg: #f6f4f3;
+      --card-bg: #ffffff;
+      --frame: #000000;
+      --ink: #090909;
+      --ink-stroke: #050505;
+      --muted-subtitle: #666666;
+      --muted-search: #626262;
+      --muted-link: #777777;
+      --lang-track: #ece9e8;
+      --lang-pill: #ffffff;
+      --lang-shadow: rgba(0, 0, 0, 0.08);
+      --lang-inactive: #767676;
+      --action-bg: #1c1c1e;
+      --action-hover: #2a2a2c;
+      --action-text: #ffffff;
+      --surface-input: #eceae9;
+      --hairline: rgba(9, 9, 9, 0.07);
+      --owner-avatar: #b9df77;
+
+      /* Semantic iOS-calibrated accents */
+      --red: #d93829;
+      --red-soft: #fdecea;
+      --amber: #c96a08;
+      --amber-soft: #fef3e2;
+      --green: #1f8a4c;
+      --green-soft: #e7f5ec;
+      --blue: #2563eb;
+      --blue-soft: #eaf1fe;
+      --purple: #7c3aed;
+      --purple-soft: #f3ecfe;
+      --slate: #6b7280;
+      --slate-soft: #eeeff1;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--ground);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      background-color: var(--ground);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 72px 28px 84px;
+    }
+
+    .stage {
+      width: 100%;
+      max-width: 1644px; /* 4 * 390 + 3 * 28 */
+      display: grid;
+      grid-template-columns: repeat(4, 390px);
+      gap: 28px;
+      justify-content: center;
+      align-items: start;
+    }
+
+    .phone-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      opacity: 0;
+      transform: translateY(24px);
+      animation: phoneArrive 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .phone-col:nth-child(1) { animation-delay: 0ms; }
+    .phone-col:nth-child(2) { animation-delay: 90ms; }
+    .phone-col:nth-child(3) { animation-delay: 180ms; }
+    .phone-col:nth-child(4) { animation-delay: 270ms; }
+
+    @keyframes phoneArrive {
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Device Frame */
+    .phone {
+      position: relative;
+      width: 390px;
+      height: 844px;
+      border: 6px solid var(--frame);
+      border-radius: 62px;
+      background-color: var(--ground-deep);
+      overflow: visible;
+      flex-shrink: 0;
+    }
+
+    .side-btn {
+      position: absolute;
+      width: 3px;
+      background-color: var(--frame);
+      pointer-events: none;
+    }
+
+    .side-btn.left-1 { left: -9px; top: 136px; height: 28px; border-radius: 2px 0 0 2px; }
+    .side-btn.left-2 { left: -9px; top: 184px; height: 52px; border-radius: 2px 0 0 2px; }
+    .side-btn.left-3 { left: -9px; top: 250px; height: 52px; border-radius: 2px 0 0 2px; }
+    .side-btn.right-1 { right: -9px; top: 164px; height: 42px; border-radius: 0 2px 2px 0; }
+    .side-btn.right-2 { right: -9px; top: 228px; height: 74px; border-radius: 0 2px 2px 0; }
+
+    .screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 56px;
+      overflow: hidden;
+      background-color: var(--screen-bg);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* iOS Status Bar */
+    .status-bar {
+      height: 44px;
+      padding: 14px 28px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .status-time {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ink);
+    }
+
+    /* Scrollable App Body */
+    .app-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 20px 104px;
+      scrollbar-width: none;
+    }
+
+    .app-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* Top Header */
+    .app-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+
+    .app-header-titles {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .screen-title {
+      font-size: 28px;
+      line-height: 32px;
+      font-weight: 600;
+      letter-spacing: -0.8px;
+      color: var(--ink);
+    }
+
+    .screen-date {
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 400;
+      color: var(--muted-subtitle);
+    }
+
+    .owner-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: none;
+      background-color: var(--owner-avatar);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .owner-avatar:hover {
+      transform: scale(1.06);
+    }
+
+    .owner-avatar:active {
+      transform: scale(0.95);
+    }
+
+    /* Shared Card */
+    .card {
+      background-color: var(--card-bg);
+      border-radius: 20px;
+      padding: 16px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+      border: 1px solid rgba(9, 9, 9, 0.04);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin: 18px 2px 8px;
+    }
+
+    .section-label {
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 600;
+      letter-spacing: -0.1px;
+      color: var(--ink);
+    }
+
+    .section-link {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+      background: none;
+      border: none;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .section-link:hover {
+      color: var(--ink);
+    }
+
+    .num {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Floating Tab Bar */
+    .tab-bar {
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 22px;
+      height: 58px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-radius: 30px;
+      border: 1px solid rgba(9, 9, 9, 0.07);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      align-items: center;
+      padding: 0 6px;
+      z-index: 10;
+    }
+
+    .tab-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      height: 46px;
+      border-radius: 23px;
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 10px;
+      line-height: 12px;
+      font-weight: 500;
+      color: var(--lang-inactive);
+      cursor: pointer;
+      transition: color 150ms ease, background-color 150ms ease;
+    }
+
+    .tab-item svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .tab-item.active {
+      color: var(--ink);
+      background-color: var(--screen-bg);
+    }
+
+    .home-indicator {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 118px;
+      height: 4px;
+      border-radius: 4px;
+      background-color: var(--frame);
+      z-index: 15;
+      pointer-events: none;
+    }
+
+    .caption {
+      margin-top: 28px;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--ink);
+      text-align: center;
+    }
+
+    /* ---------------- Screen 1: Today ---------------- */
+    .hero-card {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .hero-meta {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .hero-eyebrow {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .hero-value {
+      margin-top: 4px;
+      font-size: 28px;
+      line-height: 32px;
+      font-weight: 600;
+      letter-spacing: -0.9px;
+      color: var(--ink);
+    }
+
+    .hero-delta {
+      margin-top: 5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--amber);
+    }
+
+    .weekly-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 7px;
+      height: 52px;
+      padding-bottom: 2px;
+      flex-shrink: 0;
+    }
+
+    .w-bar-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .w-bar {
+      width: 14px;
+      border-radius: 5px;
+      background-color: var(--lang-track);
+    }
+
+    .w-bar.current {
+      background-color: var(--action-bg);
+    }
+
+    .w-label {
+      font-size: 10px;
+      line-height: 12px;
+      color: var(--lang-inactive);
+      font-weight: 500;
+    }
+
+    .kpi-grid {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .kpi-tile {
+      background-color: var(--card-bg);
+      border-radius: 18px;
+      padding: 13px 14px;
+      border: 1px solid rgba(9, 9, 9, 0.04);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .kpi-val {
+      font-size: 19px;
+      line-height: 22px;
+      font-weight: 600;
+      letter-spacing: -0.5px;
+      color: var(--ink);
+    }
+
+    .kpi-val-sub {
+      font-size: 13px;
+      font-weight: 400;
+      color: var(--muted-subtitle);
+      letter-spacing: -0.1px;
+    }
+
+    .list-card {
+      background-color: var(--card-bg);
+      border-radius: 20px;
+      border: 1px solid rgba(9, 9, 9, 0.04);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+      overflow: hidden;
+    }
+
+    .waiting-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .waiting-row:last-child {
+      border-bottom: none;
+    }
+
+    .row-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .row-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .row-title {
+      font-size: 13px;
+      line-height: 17px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-sub {
+      margin-top: 2px;
+      font-size: 12px;
+      line-height: 15px;
+      font-weight: 400;
+      color: var(--muted-subtitle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-chev {
+      width: 14px;
+      height: 14px;
+      color: #b4b4b4;
+      flex-shrink: 0;
+    }
+
+    .summary-card {
+      background-color: var(--card-bg);
+      border-radius: 18px;
+      padding: 14px 15px;
+      border: 1px solid rgba(9, 9, 9, 0.04);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+      font-size: 13px;
+      line-height: 19px;
+      font-weight: 400;
+      color: var(--ink);
+      letter-spacing: -0.1px;
+    }
+
+    /* ---------------- Screen 2: Inbox ---------------- */
+    .chips-row {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding-bottom: 12px;
+      scrollbar-width: none;
+    }
+
+    .chips-row::-webkit-scrollbar {
+      display: none;
+    }
+
+    .chip {
+      border: none;
+      border-radius: 18px;
+      padding: 7px 12px;
+      background-color: var(--card-bg);
+      border: 1px solid rgba(9, 9, 9, 0.06);
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 15px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    .chip-count {
+      font-size: 11px;
+      opacity: 0.72;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chip.active {
+      background-color: var(--action-bg);
+      color: var(--action-text);
+      border-color: var(--action-bg);
+    }
+
+    .chip.active .chip-count {
+      opacity: 0.85;
+    }
+
+    .inbox-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .inbox-row:last-child {
+      border-bottom: none;
+    }
+
+    .inbox-row.hidden {
+      display: none;
+    }
+
+    .cat-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .cat-icon svg {
+      width: 17px;
+      height: 17px;
+    }
+
+    .cat-safety { background-color: var(--red-soft); color: var(--red); }
+    .cat-money { background-color: var(--blue-soft); color: var(--blue); }
+    .cat-papers { background-color: var(--purple-soft); color: var(--purple); }
+    .cat-waiting { background-color: var(--amber-soft); color: var(--amber); }
+
+    .inbox-age {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 600;
+      color: var(--muted-subtitle);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+      text-align: right;
+    }
+
+    .inbox-age.urgent {
+      color: var(--red);
+    }
+
+    .inbox-age.warn {
+      color: var(--amber);
+    }
+
+    /* ---------------- Screen 3: Money ---------------- */
+    .segmented {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background-color: var(--lang-track);
+      border-radius: 14px;
+      padding: 3px;
+      margin-bottom: 14px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      border-radius: 11px;
+      padding: 7px 4px;
+      font-family: inherit;
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 500;
+      color: var(--lang-inactive);
+      cursor: pointer;
+      transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+      white-space: nowrap;
+    }
+
+    .seg-btn.active {
+      background-color: var(--lang-pill);
+      color: var(--ink);
+      box-shadow: 0 1px 3px var(--lang-shadow);
+    }
+
+    .money-total-card {
+      padding: 18px 16px 16px;
+    }
+
+    .money-total-val {
+      font-size: 32px;
+      line-height: 36px;
+      font-weight: 600;
+      letter-spacing: -1px;
+      color: var(--ink);
+    }
+
+    .stacked-bar {
+      margin-top: 16px;
+      height: 12px;
+      width: 100%;
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      gap: 2px;
+      background-color: var(--screen-bg);
+    }
+
+    .sb-seg {
+      height: 100%;
+      transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .money-list {
+      margin-top: 12px;
+    }
+
+    .money-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 15px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .money-row:last-child {
+      border-bottom: none;
+    }
+
+    .money-row-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+
+    .money-cat {
+      font-size: 13px;
+      line-height: 17px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .money-row-right {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .money-amt {
+      font-size: 13px;
+      line-height: 17px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .money-amt.zero {
+      color: var(--lang-inactive);
+      font-weight: 400;
+    }
+
+    .money-pct {
+      font-size: 11px;
+      line-height: 15px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+      min-width: 26px;
+      text-align: right;
+    }
+
+    .cpk-card {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 15px 16px;
+    }
+
+    .cpk-label {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .cpk-val {
+      font-size: 20px;
+      line-height: 24px;
+      font-weight: 600;
+      letter-spacing: -0.5px;
+      color: var(--ink);
+    }
+
+    /* ---------------- Screen 4: Fleet ---------------- */
+    .search-box {
+      width: 100%;
+      height: 40px;
+      background-color: var(--surface-input);
+      border-radius: 12px;
+      padding: 0 13px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 12px;
+    }
+
+    .search-icon {
+      width: 15px;
+      height: 15px;
+      color: var(--muted-search);
+      flex-shrink: 0;
+    }
+
+    .search-input {
+      width: 100%;
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 14px;
+      line-height: 18px;
+      font-weight: 400;
+      color: var(--ink);
+      outline: none;
+    }
+
+    .search-input::placeholder {
+      color: var(--muted-search);
+    }
+
+    .fleet-legend {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin: 0 4px 10px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .dot-road { background-color: var(--green); }
+    .dot-shop { background-color: var(--amber); }
+    .dot-away { background-color: var(--slate); }
+
+    .bus-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .bus-row:last-child {
+      border-bottom: none;
+    }
+
+    .bus-row.hidden {
+      display: none;
+    }
+
+    .bus-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .bus-reg {
+      font-size: 13px;
+      line-height: 17px;
+      font-weight: 600;
+      letter-spacing: -0.15px;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bus-model {
+      margin-top: 2px;
+      font-size: 12px;
+      line-height: 15px;
+      color: var(--muted-subtitle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .bus-status-tag {
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+      flex-shrink: 0;
+    }
+
+    /* ---------------- Responsive ---------------- */
+    @media (max-width: 1680px) {
+      .stage {
+        grid-template-columns: repeat(4, minmax(0, 390px));
+        gap: 20px;
+      }
+      .phone {
+        width: 100%;
+        aspect-ratio: 390 / 844;
+        height: auto;
+      }
+    }
+
+    @media (max-width: 1380px) {
+      body {
+        padding: 56px 24px 72px;
+      }
+      .stage {
+        grid-template-columns: repeat(2, 390px);
+        gap: 40px 32px;
+      }
+      .phone {
+        width: 390px;
+        height: 844px;
+      }
+    }
+
+    @media (max-width: 860px) {
+      body {
+        padding: 44px 16px 64px;
+      }
+      .stage {
+        grid-template-columns: 1fr;
+        gap: 48px;
+        justify-items: center;
+      }
+      .phone {
+        width: 100%;
+        max-width: 390px;
+        height: 844px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .phone-col {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      .sb-seg {
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <!-- ==================== PHONE 1: TODAY ==================== -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <div class="status-bar" aria-hidden="true">
+            <span class="status-time">9:41</span>
+            <div class="status-icons">
+              <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.3" y="5" width="3" height="6" rx="1"/><rect x="8.6" y="2.5" width="3" height="8.5" rx="1"/><rect x="13" y="0" width="3" height="11" rx="1"/></svg>
+              <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.75" y="0.75" width="18" height="9.5" rx="2.5" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8V7.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </div>
+          </div>
+
+          <div class="app-scroll">
+            <header class="app-header">
+              <div class="app-header-titles">
+                <h1 class="screen-title">Today</h1>
+                <p class="screen-date">Monday, 7 December</p>
+              </div>
+              <button type="button" class="owner-avatar" aria-label="Bhuwan profile" title="Bhuwan — Owner">B</button>
+            </header>
+
+            <!-- Running cost 30 days -->
+            <section class="card hero-card" aria-label="Running cost for 30 days">
+              <div class="hero-meta">
+                <span class="hero-eyebrow">Running cost · 30 days</span>
+                <span class="hero-value num">₹11.40 lakh</span>
+                <span class="hero-delta">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12L12 4"/><path d="M6 4H12V10"/></svg>
+                  6% more than November
+                </span>
+              </div>
+              <div class="weekly-bars" aria-label="Weekly spend">
+                <div class="w-bar-col">
+                  <div class="w-bar" style="height: 26px;"></div>
+                  <span class="w-label">W1</span>
+                </div>
+                <div class="w-bar-col">
+                  <div class="w-bar" style="height: 34px;"></div>
+                  <span class="w-label">W2</span>
+                </div>
+                <div class="w-bar-col">
+                  <div class="w-bar" style="height: 30px;"></div>
+                  <span class="w-label">W3</span>
+                </div>
+                <div class="w-bar-col">
+                  <div class="w-bar current" style="height: 44px;"></div>
+                  <span class="w-label">W4</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- Four KPI tiles -->
+            <section class="kpi-grid" aria-label="Key numbers">
+              <div class="kpi-tile">
+                <span class="kpi-label">Buses on road</span>
+                <span class="kpi-val num">71 <span class="kpi-val-sub">of 106</span></span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">In the workshop</span>
+                <span class="kpi-val num">28</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">Owed to suppliers</span>
+                <span class="kpi-val num">₹20.6 lakh</span>
+              </div>
+              <div class="kpi-tile">
+                <span class="kpi-label">Diesel this week</span>
+                <span class="kpi-val num">₹3.8 lakh</span>
+              </div>
+            </section>
+
+            <!-- Waiting for you -->
+            <div class="section-head">
+              <h2 class="section-label">Waiting for you</h2>
+              <button type="button" class="section-link">See all</button>
+            </div>
+            <section class="list-card" aria-label="Waiting for you">
+              <div class="waiting-row">
+                <span class="row-dot" style="background-color: var(--red);"></span>
+                <div class="row-main">
+                  <div class="row-title num">UP78 CT 7433</div>
+                  <div class="row-sub">Brakes reported 32 days ago, no job card</div>
+                </div>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+              <div class="waiting-row">
+                <span class="row-dot" style="background-color: var(--red);"></span>
+                <div class="row-main">
+                  <div class="row-title num">RJ14 PA 4161</div>
+                  <div class="row-sub">Tyres, 29 days</div>
+                </div>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+              <div class="waiting-row">
+                <span class="row-dot" style="background-color: var(--purple);"></span>
+                <div class="row-main">
+                  <div class="row-title num">Insurance · AR06 A 2257</div>
+                  <div class="row-sub">Expires in 5 days</div>
+                </div>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+            </section>
+
+            <!-- This week, in a sentence -->
+            <div class="section-head">
+              <h2 class="section-label">This week, in a sentence</h2>
+            </div>
+            <p class="summary-card">
+              Diesel is 61% of the month. Three buses stood more than a week, two waiting for a radiator.
+            </p>
+          </div>
+
+          <nav class="tab-bar" aria-label="Main navigation">
+            <button type="button" class="tab-item active">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+              <span>Today</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+              <span>Inbox</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+              <span>Money</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="3"/><path d="M3 11h18M7 17v2m10-2v2"/></svg>
+              <span>Fleet</span>
+            </button>
+          </nav>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Today</p>
+    </div>
+
+    <!-- ==================== PHONE 2: INBOX ==================== -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <div class="status-bar" aria-hidden="true">
+            <span class="status-time">9:41</span>
+            <div class="status-icons">
+              <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.3" y="5" width="3" height="6" rx="1"/><rect x="8.6" y="2.5" width="3" height="8.5" rx="1"/><rect x="13" y="0" width="3" height="11" rx="1"/></svg>
+              <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.75" y="0.75" width="18" height="9.5" rx="2.5" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8V7.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </div>
+          </div>
+
+          <div class="app-scroll">
+            <header class="app-header">
+              <div class="app-header-titles">
+                <h1 class="screen-title">Inbox</h1>
+              </div>
+              <button type="button" class="owner-avatar" aria-label="Bhuwan profile" title="Bhuwan — Owner">B</button>
+            </header>
+
+            <!-- Filter chips -->
+            <div class="chips-row" id="inboxChips" role="tablist" aria-label="Filter inbox">
+              <button type="button" class="chip active" data-filter="all">All <span class="chip-count">149</span></button>
+              <button type="button" class="chip" data-filter="safety">Safety <span class="chip-count">18</span></button>
+              <button type="button" class="chip" data-filter="money">Money <span class="chip-count">37</span></button>
+              <button type="button" class="chip" data-filter="papers">Papers <span class="chip-count">90</span></button>
+              <button type="button" class="chip" data-filter="waiting">Waiting <span class="chip-count">4</span></button>
+            </div>
+
+            <!-- Worst-first decision rows -->
+            <section class="list-card" id="inboxList" aria-label="Items needing decision">
+              <div class="inbox-row" data-cat="safety">
+                <div class="cat-icon cat-safety" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3L12 3z"/><path d="M12 9v4"/><circle cx="12" cy="16.5" r="0.7" fill="currentColor"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">UP78 CT 7433</div>
+                  <div class="row-sub">Brakes reported, no job card</div>
+                </div>
+                <span class="inbox-age urgent">32d</span>
+              </div>
+
+              <div class="inbox-row" data-cat="safety">
+                <div class="cat-icon cat-safety" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3L12 3z"/><path d="M12 9v4"/><circle cx="12" cy="16.5" r="0.7" fill="currentColor"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">RJ14 PA 4161</div>
+                  <div class="row-sub">Front tyres worn past limit</div>
+                </div>
+                <span class="inbox-age urgent">29d</span>
+              </div>
+
+              <div class="inbox-row" data-cat="papers">
+                <div class="cat-icon cat-papers" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">AR06 A 2257</div>
+                  <div class="row-sub">Insurance expires in 5 days</div>
+                </div>
+                <span class="inbox-age urgent">5d left</span>
+              </div>
+
+              <div class="inbox-row" data-cat="waiting">
+                <div class="cat-icon cat-waiting" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">RJ14 PA 8820</div>
+                  <div class="row-sub">Standing for radiator</div>
+                </div>
+                <span class="inbox-age warn">11d</span>
+              </div>
+
+              <div class="inbox-row" data-cat="money">
+                <div class="cat-icon cat-money" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title">Bharat Spares</div>
+                  <div class="row-sub">Bill ₹1.42 lakh overdue</div>
+                </div>
+                <span class="inbox-age warn">18d</span>
+              </div>
+
+              <div class="inbox-row" data-cat="waiting">
+                <div class="cat-icon cat-waiting" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">UP78 CT 5109</div>
+                  <div class="row-sub">Standing for radiator</div>
+                </div>
+                <span class="inbox-age warn">9d</span>
+              </div>
+
+              <div class="inbox-row" data-cat="papers">
+                <div class="cat-icon cat-papers" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">RJ14 PB 3312</div>
+                  <div class="row-sub">Fitness certificate renewal</div>
+                </div>
+                <span class="inbox-age">9d left</span>
+              </div>
+
+              <div class="inbox-row" data-cat="money">
+                <div class="cat-icon cat-money" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">UP78 CT 6044</div>
+                  <div class="row-sub">Outside gearbox work ₹39,000</div>
+                </div>
+                <span class="inbox-age">4d</span>
+              </div>
+            </section>
+          </div>
+
+          <nav class="tab-bar" aria-label="Main navigation">
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+              <span>Today</span>
+            </button>
+            <button type="button" class="tab-item active">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+              <span>Inbox</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+              <span>Money</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="3"/><path d="M3 11h18M7 17v2m10-2v2"/></svg>
+              <span>Fleet</span>
+            </button>
+          </nav>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Inbox</p>
+    </div>
+
+    <!-- ==================== PHONE 3: MONEY ==================== -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <div class="status-bar" aria-hidden="true">
+            <span class="status-time">9:41</span>
+            <div class="status-icons">
+              <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.3" y="5" width="3" height="6" rx="1"/><rect x="8.6" y="2.5" width="3" height="8.5" rx="1"/><rect x="13" y="0" width="3" height="11" rx="1"/></svg>
+              <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.75" y="0.75" width="18" height="9.5" rx="2.5" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8V7.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </div>
+          </div>
+
+          <div class="app-scroll">
+            <header class="app-header">
+              <div class="app-header-titles">
+                <h1 class="screen-title">Money</h1>
+              </div>
+              <button type="button" class="owner-avatar" aria-label="Bhuwan profile" title="Bhuwan — Owner">B</button>
+            </header>
+
+            <!-- Segmented period control -->
+            <div class="segmented" id="moneyPeriod" role="tablist" aria-label="Time period">
+              <button type="button" class="seg-btn active" data-period="this">This month</button>
+              <button type="button" class="seg-btn" data-period="last">Last month</button>
+              <button type="button" class="seg-btn" data-period="3m">3 months</button>
+              <button type="button" class="seg-btn" data-period="year">Year</button>
+            </div>
+
+            <!-- Total + Stacked bar -->
+            <section class="card money-total-card" aria-label="Total spend">
+              <div class="money-total-val num" id="moneyTotal">₹19.92 lakh</div>
+              <div class="stacked-bar" aria-label="Spend breakdown">
+                <div class="sb-seg" id="barFuel" style="width: 78%; background-color: var(--action-bg);"></div>
+                <div class="sb-seg" id="barParts" style="width: 17%; background-color: var(--amber);"></div>
+                <div class="sb-seg" id="barMisc" style="width: 2.6%; background-color: #9ca3af;"></div>
+                <div class="sb-seg" id="barOutside" style="width: 1.9%; background-color: var(--blue);"></div>
+                <div class="sb-seg" id="barLabour" style="width: 0.9%; background-color: var(--green);"></div>
+              </div>
+            </section>
+
+            <!-- Breakdown rows -->
+            <section class="list-card money-list" aria-label="Spend categories">
+              <div class="money-row">
+                <div class="money-row-left">
+                  <span class="swatch" style="background-color: var(--action-bg);"></span>
+                  <span class="money-cat">Fuel &amp; AdBlue</span>
+                </div>
+                <div class="money-row-right">
+                  <span class="money-amt" id="valFuel">₹15.48 lakh</span>
+                  <span class="money-pct" id="pctFuel">78%</span>
+                </div>
+              </div>
+
+              <div class="money-row">
+                <div class="money-row-left">
+                  <span class="swatch" style="background-color: var(--amber);"></span>
+                  <span class="money-cat">Parts</span>
+                </div>
+                <div class="money-row-right">
+                  <span class="money-amt" id="valParts">₹3.34 lakh</span>
+                  <span class="money-pct" id="pctParts">17%</span>
+                </div>
+              </div>
+
+              <div class="money-row">
+                <div class="money-row-left">
+                  <span class="swatch" style="background-color: var(--green);"></span>
+                  <span class="money-cat">Labour</span>
+                </div>
+                <div class="money-row-right">
+                  <span class="money-amt" id="valLabour">₹18,450</span>
+                  <span class="money-pct"></span>
+                </div>
+              </div>
+
+              <div class="money-row">
+                <div class="money-row-left">
+                  <span class="swatch" style="background-color: var(--blue);"></span>
+                  <span class="money-cat">Outside work</span>
+                </div>
+                <div class="money-row-right">
+                  <span class="money-amt" id="valOutside">₹39,000</span>
+                  <span class="money-pct"></span>
+                </div>
+              </div>
+
+              <div class="money-row">
+                <div class="money-row-left">
+                  <span class="swatch" style="background-color: #d4d4d8;"></span>
+                  <span class="money-cat">Trip cash</span>
+                </div>
+                <div class="money-row-right">
+                  <span class="money-amt zero" id="valTrip">₹0</span>
+                  <span class="money-pct"></span>
+                </div>
+              </div>
+
+              <div class="money-row">
+                <div class="money-row-left">
+                  <span class="swatch" style="background-color: #9ca3af;"></span>
+                  <span class="money-cat">Misc</span>
+                </div>
+                <div class="money-row-right">
+                  <span class="money-amt" id="valMisc">₹52,500</span>
+                  <span class="money-pct"></span>
+                </div>
+              </div>
+            </section>
+
+            <!-- Cost per km -->
+            <section class="card cpk-card" aria-label="Cost per kilometre">
+              <span class="cpk-label">Cost per km</span>
+              <span class="cpk-val num" id="valCpk">₹59.2</span>
+            </section>
+          </div>
+
+          <nav class="tab-bar" aria-label="Main navigation">
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+              <span>Today</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+              <span>Inbox</span>
+            </button>
+            <button type="button" class="tab-item active">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+              <span>Money</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="3"/><path d="M3 11h18M7 17v2m10-2v2"/></svg>
+              <span>Fleet</span>
+            </button>
+          </nav>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Money</p>
+    </div>
+
+    <!-- ==================== PHONE 4: FLEET ==================== -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <div class="status-bar" aria-hidden="true">
+            <span class="status-time">9:41</span>
+            <div class="status-icons">
+              <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.3" y="5" width="3" height="6" rx="1"/><rect x="8.6" y="2.5" width="3" height="8.5" rx="1"/><rect x="13" y="0" width="3" height="11" rx="1"/></svg>
+              <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.75" y="0.75" width="18" height="9.5" rx="2.5" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8V7.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </div>
+          </div>
+
+          <div class="app-scroll">
+            <header class="app-header">
+              <div class="app-header-titles">
+                <h1 class="screen-title">Fleet</h1>
+              </div>
+              <button type="button" class="owner-avatar" aria-label="Bhuwan profile" title="Bhuwan — Owner">B</button>
+            </header>
+
+            <!-- Segmented control -->
+            <div class="segmented" id="fleetSeg" role="tablist" aria-label="Fleet sections">
+              <button type="button" class="seg-btn active" data-fleet="buses">Buses</button>
+              <button type="button" class="seg-btn" data-fleet="people">People</button>
+              <button type="button" class="seg-btn" data-fleet="fuel">Fuel</button>
+              <button type="button" class="seg-btn" data-fleet="reviews">Reviews</button>
+            </div>
+
+            <!-- Search field -->
+            <label class="search-box" aria-label="Search buses">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="16.65" y1="16.65" x2="21" y2="21" />
+              </svg>
+              <input type="search" class="search-input" id="fleetSearch" placeholder="Search bus number or model" autocomplete="off" />
+            </label>
+
+            <!-- Status legend -->
+            <div class="fleet-legend" aria-hidden="true">
+              <span class="legend-item"><span class="status-dot dot-road"></span>On road</span>
+              <span class="legend-item"><span class="status-dot dot-shop"></span>Workshop</span>
+              <span class="legend-item"><span class="status-dot dot-away"></span>Away</span>
+            </div>
+
+            <!-- Bus list -->
+            <section class="list-card" id="busList" aria-label="Buses">
+              <div class="bus-row" data-search="ar06 a 2257 eicher skyline pro">
+                <span class="status-dot dot-road" title="On road"></span>
+                <div class="bus-meta">
+                  <div class="bus-reg">AR06 A 2257</div>
+                  <div class="bus-model">Eicher Skyline Pro</div>
+                </div>
+                <span class="bus-status-tag">On road</span>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+
+              <div class="bus-row" data-search="rj14 pa 4161 volvo 9600 sleeper">
+                <span class="status-dot dot-shop" title="In workshop"></span>
+                <div class="bus-meta">
+                  <div class="bus-reg">RJ14 PA 4161</div>
+                  <div class="bus-model">Volvo 9600 Sleeper</div>
+                </div>
+                <span class="bus-status-tag">Workshop</span>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+
+              <div class="bus-row" data-search="up78 ct 7433 bharatbenz 1624">
+                <span class="status-dot dot-shop" title="In workshop"></span>
+                <div class="bus-meta">
+                  <div class="bus-reg">UP78 CT 7433</div>
+                  <div class="bus-model">BharatBenz 1624</div>
+                </div>
+                <span class="bus-status-tag">Workshop</span>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+
+              <div class="bus-row" data-search="rj14 pa 8820 volvo 9600 multi-axle">
+                <span class="status-dot dot-shop" title="In workshop"></span>
+                <div class="bus-meta">
+                  <div class="bus-reg">RJ14 PA 8820</div>
+                  <div class="bus-model">Volvo 9600 Multi-Axle</div>
+                </div>
+                <span class="bus-status-tag">Workshop</span>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+
+              <div class="bus-row" data-search="rj14 pb 3312 ashok leyland 12m">
+                <span class="status-dot dot-road" title="On road"></span>
+                <div class="bus-meta">
+                  <div class="bus-reg">RJ14 PB 3312</div>
+                  <div class="bus-model">Ashok Leyland 12M</div>
+                </div>
+                <span class="bus-status-tag">On road</span>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+
+              <div class="bus-row" data-search="up78 ct 5109 eicher skyline pro">
+                <span class="status-dot dot-away" title="Away"></span>
+                <div class="bus-meta">
+                  <div class="bus-reg">UP78 CT 5109</div>
+                  <div class="bus-model">Eicher Skyline Pro</div>
+                </div>
+                <span class="bus-status-tag">Away</span>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+
+              <div class="bus-row" data-search="ar06 a 1194 bharatbenz 1624">
+                <span class="status-dot dot-road" title="On road"></span>
+                <div class="bus-meta">
+                  <div class="bus-reg">AR06 A 1194</div>
+                  <div class="bus-model">BharatBenz 1624</div>
+                </div>
+                <span class="bus-status-tag">On road</span>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+
+              <div class="bus-row" data-search="up78 ct 6044 tata starbus ultra">
+                <span class="status-dot dot-away" title="Away"></span>
+                <div class="bus-meta">
+                  <div class="bus-reg">UP78 CT 6044</div>
+                  <div class="bus-model">Tata Starbus Ultra</div>
+                </div>
+                <span class="bus-status-tag">Away</span>
+                <svg class="row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+              </div>
+            </section>
+          </div>
+
+          <nav class="tab-bar" aria-label="Main navigation">
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+              <span>Today</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+              <span>Inbox</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+              <span>Money</span>
+            </button>
+            <button type="button" class="tab-item active">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="3"/><path d="M3 11h18M7 17v2m10-2v2"/></svg>
+              <span>Fleet</span>
+            </button>
+          </nav>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Fleet</p>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      // 1. Inbox filter chips
+      const inboxChips = document.getElementById('inboxChips');
+      const inboxRows = document.querySelectorAll('#inboxList .inbox-row');
+
+      inboxChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('.chip');
+        if (!chip) return;
+        const filter = chip.dataset.filter;
+        inboxChips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === chip));
+        inboxRows.forEach((row) => {
+          const match = filter === 'all' || row.dataset.cat === filter;
+          row.classList.toggle('hidden', !match);
+        });
+      });
+
+      // 2. Money segmented period switcher
+      const periodData = {
+        this: {
+          total: '₹19.92 lakh',
+          fuel: '₹15.48 lakh', fuelPct: '78%', barFuel: 78,
+          parts: '₹3.34 lakh', partsPct: '17%', barParts: 17,
+          labour: '₹18,450', barLabour: 0.9,
+          outside: '₹39,000', barOutside: 1.9,
+          trip: '₹0',
+          misc: '₹52,500', barMisc: 2.6,
+          cpk: '₹59.2'
+        },
+        last: {
+          total: '₹18.74 lakh',
+          fuel: '₹14.42 lakh', fuelPct: '77%', barFuel: 77,
+          parts: '₹3.18 lakh', partsPct: '17%', barParts: 17,
+          labour: '₹21,200', barLabour: 1.1,
+          outside: '₹44,600', barOutside: 2.4,
+          trip: '₹0',
+          misc: '₹48,200', barMisc: 2.5,
+          cpk: '₹57.8'
+        },
+        '3m': {
+          total: '₹58.40 lakh',
+          fuel: '₹45.10 lakh', fuelPct: '77%', barFuel: 77,
+          parts: '₹9.82 lakh', partsPct: '17%', barParts: 17,
+          labour: '₹56,800', barLabour: 1.0,
+          outside: '₹1.38 lakh', barOutside: 2.4,
+          trip: '₹0',
+          misc: '₹1.53 lakh', barMisc: 2.6,
+          cpk: '₹58.4'
+        },
+        year: {
+          total: '₹2.31 crore',
+          fuel: '₹1.78 crore', fuelPct: '77%', barFuel: 77,
+          parts: '₹39.40 lakh', partsPct: '17%', barParts: 17,
+          labour: '₹2.34 lakh', barLabour: 1.0,
+          outside: '₹5.42 lakh', barOutside: 2.3,
+          trip: '₹0',
+          misc: '₹6.18 lakh', barMisc: 2.7,
+          cpk: '₹58.1'
+        }
+      };
+
+      const moneyPeriod = document.getElementById('moneyPeriod');
+      moneyPeriod.addEventListener('click', (e) => {
+        const btn = e.target.closest('.seg-btn');
+        if (!btn) return;
+        const d = periodData[btn.dataset.period];
+        if (!d) return;
+
+        moneyPeriod.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        document.getElementById('moneyTotal').textContent = d.total;
+        document.getElementById('valFuel').textContent = d.fuel;
+        document.getElementById('pctFuel').textContent = d.fuelPct;
+        document.getElementById('valParts').textContent = d.parts;
+        document.getElementById('pctParts').textContent = d.partsPct;
+        document.getElementById('valLabour').textContent = d.labour;
+        document.getElementById('valOutside').textContent = d.outside;
+        document.getElementById('valTrip').textContent = d.trip;
+        document.getElementById('valMisc').textContent = d.misc;
+        document.getElementById('valCpk').textContent = d.cpk;
+
+        document.getElementById('barFuel').style.width = d.barFuel + '%';
+        document.getElementById('barParts').style.width = d.barParts + '%';
+        document.getElementById('barMisc').style.width = d.barMisc + '%';
+        document.getElementById('barOutside').style.width = d.barOutside + '%';
+        document.getElementById('barLabour').style.width = d.barLabour + '%';
+      });
+
+      // 3. Fleet segmented highlight & live bus search
+      const fleetSeg = document.getElementById('fleetSeg');
+      fleetSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('.seg-btn');
+        if (!btn) return;
+        fleetSeg.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+
+      const fleetSearch = document.getElementById('fleetSearch');
+      const busRows = document.querySelectorAll('#busList .bus-row');
+      fleetSearch.addEventListener('input', () => {
+        const q = fleetSearch.value.trim().toLowerCase();
+        busRows.forEach((row) => {
+          const match = !q || row.dataset.search.includes(q);
+          row.classList.toggle('hidden', !match);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

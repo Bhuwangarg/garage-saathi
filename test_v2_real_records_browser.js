@@ -387,7 +387,7 @@ function listNow() {
     what = text('h3.jb-listh') || ('the ' + text('.jb-tabs [aria-selected="true"]') + ' tab' + (q && q.value ? ', search "' + q.value + '"' : ''));
   } else if (id === 'store') {
     var tb = app.querySelector('.st-tabs [aria-selected="true"]'), k = tb ? tb.getAttribute('data-tab') : '';
-    n = k === 'requests' ? vis('[data-act="stFulfil"]') : k === 'catalogue' ? vis('a.st-row')
+    n = k === 'requests' || k === 'counter' ? vis('[data-act="stFulfil"]')  /* the counter lists the requests waiting (Store's front view) */ : k === 'catalogue' ? vis('a.st-row')
       : k === 'bills' ? vis('[data-act="stOpenBill"]') : k === 'pieces' ? vis('[data-open-piece]') : -1;
     what = 'the ' + k + ' tab' + (text('.st-filter') ? ' (' + text('.st-filter') + ')' : '');
   } else if (id === 'gate') {

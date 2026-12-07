@@ -1218,13 +1218,36 @@
   function crewRow(m, d, sc) {
     var at = seatOf(m, d);
     var reg = at ? regOf(m, at.busId) : '';
+    /* The name is the row's title and the role and bus are its first line under it (the People artboard): they ride
+     * in the `.sub`, after its words in the markup and before them on screen (people.css), so the title beside the
+     * score stays a name and a long one is never three lines. */
     var head = [d.name || d.id, say(crewRoleOf(d) === 'conductor' ? 'peRoleConductor' : 'peRoleDriver')];
     if (reg) head.push(reg);
+    // The Saathi row (People artboard): a face where this device holds one, else the first letter of the name on a
+    // round tint, and the score as a capsule whose tint is the score's own band (under 55, under 70, the rest).
+    var faced = face(m, d, FACE_ROW);
+    var lead = faced ? '<span class="lead">' + faced + '</span>'
+      : '<span class="lead pe-ini pe-c' + tintOf(d.id || d.name) + '">' + esc(initialOf(d)) + '</span>';
+    var score = sc && typeof sc.score === 'number' ? sc.score : null;
+    var band = score === null ? '' : (score < 55 ? ' pe-s-bad' : (score < 70 ? ' pe-s-warn' : ' pe-s-ok'));
     return '<a class="v2row pe-person" href="#" data-person="' + esc(d.id) + '">'
-      + '<span class="lead">' + (face(m, d, FACE_ROW) || draw('person', MARK)) + '</span>'
-      + '<div class="txt"><div class="t">' + esc(head.join(' · ')) + '</div>'
-      + '<div class="sub">' + esc(rowSub(m, d, sc)) + '</div></div>'
-      + '<div class="act">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</div></a>';
+      + lead
+      + '<div class="txt"><div class="t">' + esc(head[0]) + '</div>'
+      + '<div class="sub">' + esc(rowSub(m, d, sc)) + '<span class="pe-rl">' + esc(head.slice(1).join(' · '))
+      + '</span></div></div>'
+      + '<div class="act pe-score' + band + '">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</div></a>';
+  }
+
+  // One of six tints for a person, the same every time: the sum of the id's characters.
+  function tintOf(key) {
+    var k = String(key == null ? '' : key), n = 0, i;
+    for (i = 0; i < k.length; i++) n += k.charCodeAt(i);
+    return n % 6;
+  }
+
+  function initialOf(d) {
+    var nm = String((d && (d.name || d.id)) || '').replace(/^\s+/, '');
+    return nm ? nm.charAt(0).toUpperCase() : '';
   }
 
   function crewList(m, v) {
@@ -1295,9 +1318,12 @@
    * early on — so a tap on the search box belongs to the box and can never
    * reach a row's handler. The mark is inside the label beside the words. */
   function findBox(typed) {
-    return '<label class="num pe-find"><span class="num-l">' + draw('search', DMARK) + ' '
-      + esc(say('peFind')) + '</span>'
+    // The search capsule (People artboard): the glass on the left, the words as the placeholder. The label's own words
+    // stay in the markup for a screen reader and are not drawn (people.css).
+    return '<label class="num pe-find"><span class="num-l">' + draw('search', DMARK)
+      + '<span class="pe-find-w"> ' + esc(say('peFind')) + '</span></span>'
       + '<input class="field num-in" type="search" autocomplete="off" enterkeyhint="search"'
+      + ' placeholder="' + esc(say('peFind')) + '" aria-label="' + esc(say('peFind')) + '"'
       + (typed ? ' value="' + esc(typed) + '"' : '') + '></label>';
   }
 
@@ -2114,7 +2140,7 @@
     else if (id) {
       /* Master–detail at desk: the list stays beside the person (§2.2). At yard
        * the person replaces the list — one screen's width, one thing on it. */
-      body = desk ? split(mo, personPane(mo, id)) : personPane(mo, id);
+      body = desk ? split(mo, personPane(mo, id), id) : personPane(mo, id);
     } else if (!unread(store) && desk && live(store).length === 1) {
       // One person at desk opens that person rather than an empty right pane.
       body = split(mo, personPane(mo, live(store)[0].id));
@@ -2130,8 +2156,10 @@
   }
 
   // The desk's list beside a person: the list's heading across both columns, then the list and the person.
-  function split(mo, person) {
+  function split(mo, person, sel) {
     var parts = crewParts(mo);
+    // The person shown is tinted in the list (aria-current, the stylesheet's), once, on the first row that holds it.
+    if (sel != null) parts.list = parts.list.replace('data-person="' + esc(sel) + '"', 'data-person="' + esc(sel) + '" aria-current="true"');
     return parts.head + '<div class="pe-split"><div class="pe-master">' + parts.list + '</div>'
       + '<div class="pe-slave">' + person + '</div></div>';
   }

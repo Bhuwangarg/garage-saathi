@@ -186,9 +186,10 @@ check("crew manager CANNOT write parts", push_one(CREWMGR, "parts", "p-cm")["rej
 check("crew manager CANNOT write purchases", push_one(CREWMGR, "purchases", "pu-cm")["rejected"] == 1)
 check("crew manager CANNOT write job cards", push_one(CREWMGR, "jobcards", "j-cm")["rejected"] == 1)
 check("crew manager CANNOT write buses", push_one(CREWMGR, "buses", "b-cm")["rejected"] == 1)
-# A fuel entry is evidence of a mileage drop: its author cannot go back and edit it.
-check("crew manager CANNOT edit a fuel entry afterwards",
-      push_one(CREWMGR, "fuel", "fu-cm1", {"id": "fu-cm1", "busId": "b1", "litres": 20, "cost": 1900, "odometer": 120000})["rejected"] == 1)
+# A fuel entry is evidence of a mileage drop: only a manager corrects it. The owner
+# added the crew manager to who may (7 Dec, caps.js editFuelFill); the store still cannot.
+check("crew manager CAN correct a fuel entry afterwards (owner, 7 Dec)",
+      push_one(CREWMGR, "fuel", "fu-cm1", {"id": "fu-cm1", "busId": "b1", "litres": 20, "cost": 1900, "odometer": 120000})["applied"] == 1)
 check("a supervisor still can", push_one(SUPER, "fuel", "fu-cm1", {"id": "fu-cm1", "busId": "b1", "litres": 61, "cost": 5800, "odometer": 120000})["applied"] == 1)
 
 print()

@@ -1050,22 +1050,24 @@
    * what happens most. Absent without the capability, never disabled. The group
    * carries data-density="yard" so the buttons stay at --tap 48px at desk too. */
   function buttons(v) {
-    var out = '';
+    var tiles = '', list = '';
     if (v.can.fuel) {
-      out += '<button type="button" class="btn btn-primary" data-act="ftLog" data-kind="fuel">'
-        + draw('fuel', 20) + ' ' + esc(say('ftLogDiesel')) + '</button>'
-        + '<button type="button" class="btn" data-act="ftLog" data-kind="def">'
-        + esc(say('ftLogDef')) + '</button>';
+      tiles += '<button type="button" class="ft-tile btn btn-primary" data-act="ftLog" data-kind="fuel">'
+        + draw('fuel', 28) + '<span>' + esc(say('ftLogDiesel')) + '</span></button>'
+        + '<button type="button" class="ft-tile btn" data-act="ftLog" data-kind="def">'
+        + draw('fuel', 28) + '<span>' + esc(say('ftLogDef')) + '</span></button>';
     }
     if (v.can.comp) {
       // Round 8 (items 6 and 7): several tyres or batteries in one save, with what each replaces; and a piece of any kind.
-      out += '<button type="button" class="btn" data-act="ftFitMany" data-kind="tyre">'
-        + draw('tyre', 20) + ' ' + esc(say('ftFitTyre')) + '</button>'
-        + '<button type="button" class="btn" data-act="ftFitMany" data-kind="battery">'
-        + draw('battery', 20) + ' ' + esc(say('ftFitBattery')) + '</button>'
-        + '<button type="button" class="btn" data-act="ftAddPiece">'
-        + draw('part', 20) + ' ' + esc(say('ftAddPiece')) + '</button>';
+      list += '<button type="button" class="ft-li btn" data-act="ftFitMany" data-kind="tyre">'
+        + draw('tyre', 20) + '<span>' + esc(say('ftFitTyre')) + '</span></button>'
+        + '<button type="button" class="ft-li btn" data-act="ftFitMany" data-kind="battery">'
+        + draw('battery', 20) + '<span>' + esc(say('ftFitBattery')) + '</span></button>'
+        + '<button type="button" class="ft-li btn" data-act="ftAddPiece">'
+        + draw('part', 20) + '<span>' + esc(say('ftAddPiece')) + '</span></button>';
     }
+    // Diesel and AdBlue are the two big tiles; the pieces are one inset group of rows under them (the Fuel artboard).
+    var out = (tiles ? '<div class="ft-tiles">' + tiles + '</div>' : '') + (list ? '<div class="ft-list">' + list + '</div>' : '');
     return out ? '<div class="ft-top" data-density="yard">' + out + '</div>' : '';
   }
 

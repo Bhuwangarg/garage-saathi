@@ -1,0 +1,222 @@
+/* A small Chrome DevTools client for the test_next_* suites. Not a check (no `test_` prefix).
+ *
+ * This repository carries no browser-automation package: its browser suites drive a real Chrome over the DevTools
+ * protocol with node 22's built-in WebSocket (test_ui_overlay.js, v2_browser_kit.js), and CI installs nothing. These
+ * suites were first written against one and failed on the runner with "Cannot find module", so this gives them the
+ * few calls they used, with the same meaning:
+ *
+ *   const { launch } = require('./next_cdp.js');
+ *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
+ *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
+ *   page: goto, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, waitForSelector,
+ *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'), context()
+ *
+ * Only what the two suites call is here. click() waits for the element to be drawn, scrolls
+ * it into view, waits for it to hold still, and presses at its middle with real mouse events, as those libraries do, so a control covered by
+ * something else is a failed click rather than a silent pass. Chrome is found the way the other kits find it
+ * (CHROME_BIN first) and is ended with this process by v2_proc_guard.js however the process ends. */
+'use strict';
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const GUARD = require('./v2_proc_guard.js');
+
+function chromePath() {
+  const c = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'];
+  return c.find((p) => p && fs.existsSync(p)) || null;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const lit = (v) => (v === undefined ? 'undefined' : JSON.stringify(v));
+
+async function launch() {
+  const exe = chromePath();
+  if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
+  if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'next-chrome-'));
+  /* the --blink-settings give headless Linux Chrome the mouse an office PC has (it reports no pointer at all otherwise) */
+  const proc = spawn(exe, ['--headless=new', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
+    '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+    '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  GUARD.watchAfterMe(proc.pid, '--user-data-dir=' + dir);
+  const url = await new Promise((resolve, reject) => {
+    let buf = '';
+    const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + buf.slice(0, 300))), 20000);
+    proc.stderr.on('data', (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) { clearTimeout(timer); resolve(m[1]); } });
+    proc.on('error', (e) => { clearTimeout(timer); reject(e); });
+    proc.on('exit', () => { clearTimeout(timer); reject(new Error('Chrome exited early: ' + buf.slice(0, 300))); });
+  });
+  proc.stderr.removeAllListeners('data'); proc.stderr.destroy();
+  const ws = new WebSocket(url);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('could not open the DevTools socket')); });
+  const b = { id: 0, pending: new Map(), listeners: new Set() };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && b.pending.has(m.id)) { const { res, rej } = b.pending.get(m.id); b.pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
+    else if (m.method) b.listeners.forEach((l) => l(m));
+  };
+  const send = (method, params, sessionId) => new Promise((res, rej) => { const id = ++b.id; b.pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params: params || {}, sessionId })); });
+
+  const browser = {
+    async newContext(o) {
+      o = o || {};
+      const { browserContextId } = await send('Target.createBrowserContext');
+      const ctx = { initScripts: [], pages: [] };
+      ctx.addInitScript = async (fn, arg) => { ctx.initScripts.push('(' + fn + ')(' + lit(arg) + ');'); };
+      ctx.newPage = async () => {
+        const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
+        const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+        const page = makePage(send, b, sessionId, ctx);
+        ctx.pages.push(page);
+        await page._init(o, ctx.initScripts);
+        return page;
+      };
+      ctx.close = async () => { await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {}); };
+      return ctx;
+    },
+    async newPage(o) { const ctx = await browser.newContext(o); return ctx.newPage(); },
+    async close() {
+      try { ws.close(); } catch (e) { /* already closed */ }
+      const gone = new Promise((res) => proc.once('exit', res));
+      proc.kill();
+      const t = setTimeout(() => proc.kill('SIGKILL'), 3000);
+      await gone; clearTimeout(t);
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ }
+    }
+  };
+  return browser;
+}
+
+function makePage(send, b, sessionId, ctx) {
+  const S = (method, params) => send(method, params, sessionId);
+  const handlers = { console: [], pageerror: [], requestfailed: [], response: [] };
+  const emit = (ev, v) => handlers[ev].forEach((h) => h(v));
+  const reqs = new Map();
+  const waiters = new Set();
+  b.listeners.add((m) => {
+    if (m.sessionId !== sessionId) return;
+    const p = m.params;
+    if (m.method === 'Runtime.consoleAPICalled') {
+      emit('console', { type: () => p.type, text: () => p.args.map((a) => (a.value !== undefined ? String(a.value) : a.description || '')).join(' ') });
+    } else if (m.method === 'Log.entryAdded') {
+      /* the browser's own errors ("Failed to load resource: ... 404") come here, and such libraries report them as console errors too */
+      emit('console', { type: () => (p.entry.level === 'error' ? 'error' : p.entry.level), text: () => p.entry.text });
+    } else if (m.method === 'Runtime.exceptionThrown') {
+      const d = p.exceptionDetails;
+      emit('pageerror', { message: (d.exception && (d.exception.description || d.exception.value)) || d.text });
+    } else if (m.method === 'Network.requestWillBeSent') {
+      reqs.set(p.requestId, p.request.url);
+    } else if (m.method === 'Network.loadingFailed') {
+      const u = reqs.get(p.requestId) || '';
+      emit('requestfailed', { url: () => u, failure: () => ({ errorText: p.errorText }) });
+    } else if (m.method === 'Network.responseReceived') {
+      emit('response', { url: () => p.response.url, status: () => p.response.status });
+    } else if (m.method === 'Page.loadEventFired') {
+      waiters.forEach((w) => w());
+    }
+  });
+
+  async function evaluate(fn, arg) {
+    const expression = typeof fn === 'function' ? '(' + fn + ')(' + lit(arg) + ')' : String(fn);
+    const r = await S('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) {
+      const d = r.exceptionDetails;
+      throw new Error((d.exception && (d.exception.description || d.exception.value)) || d.text);
+    }
+    return r.result.value;
+  }
+  /* The first element for `sel` that is drawn: a box, not visibility:hidden. Its middle is returned for click(). */
+  const boxOf = (sel) => evaluate((s) => {
+    const e = document.querySelector(s);
+    if (!e) return null;
+    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    if (!r.width || !r.height || cs.visibility === 'hidden') return null;
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, sel);
+  const frames = () => evaluate('new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(function () { r(true); }); }); })');
+
+  const page = {
+    context: () => ctx,
+    on(ev, h) { handlers[ev].push(h); },
+    evaluate,
+    async _init(o, initScripts) {
+      const v = o.viewport || { width: 1280, height: 720 };
+      await S('Page.enable'); await S('Runtime.enable'); await S('Network.enable'); await S('Log.enable');
+      await S('Emulation.setDeviceMetricsOverride', { width: v.width, height: v.height, deviceScaleFactor: o.deviceScaleFactor || 1, mobile: false });
+      for (const source of initScripts) await S('Page.addScriptToEvaluateOnNewDocument', { source });
+    },
+    async goto(u) {
+      const loaded = new Promise((res) => waiters.add(res));
+      const r = await S('Page.navigate', { url: u });
+      if (r.errorText) throw new Error('navigation to ' + u + ' failed: ' + r.errorText);
+      await Promise.race([loaded, sleep(30000).then(() => { throw new Error('no load event for ' + u); })]);
+    },
+    async setContent(html) { await evaluate('document.open(); document.write(' + JSON.stringify(html) + '); document.close(); true'); },
+    async addStyleTag(o) { await evaluate((c) => { const s = document.createElement('style'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
+    async addScriptTag(o) { await evaluate((c) => { const s = document.createElement('script'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
+    async waitForTimeout(ms) { await sleep(ms); },
+    async waitForSelector(sel, o) {
+      const end = Date.now() + ((o && o.timeout) || 30000);
+      for (;;) {
+        if (await boxOf(sel)) return { selector: sel, click: () => page.click(sel) };
+        if (Date.now() > end) throw new Error('timeout waiting for selector ' + sel);
+        await sleep(30);
+      }
+    },
+    async waitForFunction(fn, arg, o) {
+      const end = Date.now() + ((o && o.timeout) || 30000);
+      for (;;) {
+        const v = await evaluate(fn, arg);
+        if (v) return { jsonValue: async () => v };
+        if (Date.now() > end) throw new Error('timeout waiting for function');
+        await sleep(30);
+      }
+    },
+    async $(sel) { return (await evaluate((s) => !!document.querySelector(s), sel)) ? { selector: sel, click: () => page.click(sel) } : null; },
+    async $$(sel) { const n = await evaluate((s) => document.querySelectorAll(s).length, sel); return Array.from({ length: n }, () => ({ selector: sel })); },
+    $$eval(sel, fn, arg) {
+      return evaluate('(function () { var els = Array.prototype.slice.call(document.querySelectorAll(' + JSON.stringify(sel) + ')); return (' + fn + ')(els, ' + lit(arg) + '); })()');
+    },
+    async click(sel, o) {
+      const end = Date.now() + ((o && o.timeout) || 30000);
+      for (;;) {
+        if (await boxOf(sel)) {
+          await evaluate((s) => { document.querySelector(s).scrollIntoView({ block: 'center', inline: 'center' }); return true; }, sel);
+          /* stable: the same place on three frames running (a sheet sliding in is not yet where it will be pressed) */
+          let p = null, still = 0;
+          for (let i = 0; i < 100 && still < 3; i++) {
+            await frames();
+            const q = await boxOf(sel);
+            if (q && p && Math.abs(q.x - p.x) < 0.5 && Math.abs(q.y - p.y) < 0.5) still++; else still = 0;
+            p = q;
+          }
+          if (p && still >= 3) {
+            /* the press lands on whatever is on top at that point; it must be the element or inside it, or this is not a click on it */
+            const hit = await evaluate((a) => { const e = document.querySelector(a.s), t = document.elementFromPoint(a.x, a.y); return !!t && (e === t || e.contains(t)); }, { s: sel, x: p.x, y: p.y });
+            if (hit) {
+              await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+              await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
+              await S('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 });
+              return;
+            }
+          }
+        }
+        if (Date.now() > end) throw new Error('timeout clicking ' + sel + ' (not drawn, or covered)');
+        await sleep(50);
+      }
+    },
+    async screenshot(o) {
+      const r = await S('Page.captureScreenshot', { format: 'png' });
+      const buf = Buffer.from(r.data, 'base64');
+      if (o && o.path) fs.writeFileSync(o.path, buf);
+      return buf;
+    }
+  };
+  return page;
+}
+
+module.exports = { launch, chromePath };

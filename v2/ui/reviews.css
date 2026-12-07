@@ -282,3 +282,71 @@
     padding: 0 var(--pad);
   }
 }
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * The Saathi Reviews (the Reviews artboard). saathi.css draws the segmented tabs, the inset group, the tinted star
+ * tile (reviews.js gives it the rating's tone) and the buttons; this is what is the screen's own: the count as a
+ * lede, the filters as chips, the search capsule. The list's rows keep their one fixed height (components.css: the
+ * window places them by arithmetic), so nothing here sets a row's height or padding. Selectors start
+ * `:is(html, dialog)[data-v2]` so they outrank components.css's `[data-v2] .x`; colours are tokens only.
+ * --------------------------------------------------------------------------------------------------------------- */
+
+/* The count and its age: a lede under the title. */
+:is(html, dialog)[data-v2] .rv-fresh {
+  margin: 0 var(--s1);
+  color: var(--ink-dim);
+  font-size: var(--t6);
+}
+
+:is(html, dialog)[data-v2] .rv-fresh .figure > span:first-child {
+  color: var(--ink);
+  font-size: var(--t5);
+  font-weight: 600;
+}
+
+/* The filters are chips, not a second segmented control: the dark one is the one chosen. */
+:is(html, dialog)[data-v2] .tabs.rv-filters {
+  gap: var(--s2);
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+:is(html, dialog)[data-v2] .tabs.rv-filters [role="tab"] {
+  flex: 0 0 auto;
+  padding-inline: var(--s3);
+  background: var(--fill);
+  border-radius: var(--s8);
+  font-weight: 600;
+}
+
+:is(html, dialog)[data-v2] .tabs.rv-filters [role="tab"][aria-selected="true"] {
+  background: var(--ink);
+  color: var(--surface);
+  box-shadow: none;
+}
+
+/* The search capsule. */
+:is(html, dialog)[data-v2] .rv-find {
+  min-height: var(--s7);
+  padding: 0 var(--s3);
+  background: var(--fill);
+  border-radius: var(--r-field);
+}
+
+:is(html, dialog)[data-v2] .rv-find .field {
+  min-height: var(--s7);
+  padding-inline: var(--s2);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+:is(html, dialog)[data-v2] .v2row.rv-row .t {
+  font-weight: 400;
+}
+
+:is(html, dialog)[data-v2] .v2row.rv-row > .act {
+  color: var(--ink-dim);
+  font-size: var(--t6);
+}

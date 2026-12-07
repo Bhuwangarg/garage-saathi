@@ -158,7 +158,9 @@ test('people.css declares no colour of its own — every colour is a token refer
 });
 
 test('every selector in people.css starts with [data-v2], so the file is inert in the live app', () => {
-  assert.deepEqual(selectorsOf(PE_CSS).filter((s) => s.indexOf('[data-v2]') !== 0), []);
+  // Split on the commas OUTSIDE parentheses (`:is(html, dialog)` holds one); the new rules start `:is(html, dialog)[data-v2]`.
+  const sels = rulesOf(PE_CSS).reduce((a, r) => a.concat(r.selector.split(/,(?![^()]*\))/).map((x) => x.trim())), []);
+  assert.deepEqual(sels.filter((x) => x.indexOf('[data-v2]') !== 0 && x.indexOf(':is(html, dialog)[data-v2]') !== 0), []);
 });
 
 test('people.css pins nothing to any edge: no position declaration at all', () => {
@@ -928,6 +930,25 @@ test('one person draws no count line, and more than one does', () => {
   assert(/pe-count/.test(many.People.render(mdl(many, {}))), 'three rows drew no count line');
 });
 
+/* The People artboard: a person with no photograph is their name's first letter on a round tint, and the score is a
+ * capsule tinted by its band (under 55, under 70, the rest); a person WITH a face keeps the face. The role and bus
+ * ride in the row's second line (after its words in the markup), so the title beside the capsule is the name alone.
+ * MUTATION: drop the band class from `crewRow`, or put the role back in `.t`. */
+test('a person row: the name alone as its title, an initial or the face as its lead, the score a banded capsule', () => {
+  const l = load({ role: 'owner', cache: fullCache() });
+  const html = l.People.render(mdl(l, {}));
+  const rows = html.split('<a class="v2row pe-person"').slice(1).map((r) => r.slice(0, r.indexOf('</a>')));
+  assert(rows.length >= 2, 'no person rows');
+  for (const r of rows) {
+    assert(/<span class="lead( pe-ini pe-c\d)?">/.test(r), 'the lead is neither a face nor an initial: ' + r.slice(0, 120));
+    assert(!/<div class="t">[^<]*·/.test(r), 'the role and bus are back in the title: ' + r.slice(0, 200));
+    assert(/<span class="pe-rl">[^<]+<\/span><\/div>/.test(r), 'the role and bus are not the second line');
+    assert(/<div class="act pe-score( pe-s-(bad|warn|ok))?">/.test(r), 'the score is not a capsule');
+  }
+  assert(rows.some((r) => / pe-s-(bad|warn|ok)"/.test(r)), 'no score carries its band');
+  assert(rows.some((r) => /class="lead pe-ini/.test(r) && />[^<\s]<\/span><div class="txt">/.test(r)), 'no initial is drawn');
+});
+
 test('far too many: the cap is 200 rows with the remainder stated, and the list is still one string', () => {
   const cache = fullCache();
   const crew = [];
@@ -1487,8 +1508,9 @@ test('MUTANT must fail: the score rebuilt on every render', () => {
 
 test('MUTANT must fail: an age put on a figure inside a row', () => {
   // Round 7: the row is the one markup (div.act), so the anchor moved with it (changed on purpose).
-  const src = mutate("      + '<div class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</div></a>';",
-    "      + '<div class=\"act\">' + fig(sc ? sc.score : null, { unit: '/100', at: Date.now() }) + '</div></a>';");
+  // Changed on purpose (the Saathi redesign): the score's cell is `act pe-score` plus its band, so the anchor moved.
+  const src = mutate("      + '<div class=\"act pe-score' + band + '\">' + fig(sc ? sc.score : null, { unit: '/100' }) + '</div></a>';",
+    "      + '<div class=\"act pe-score' + band + '\">' + fig(sc ? sc.score : null, { unit: '/100', at: Date.now() }) + '</div></a>';");
   const e = red(src, function () {
     const l = load({ role: 'owner', cache: fullCache(), src: src });
     const html = l.People.render(mdl(l, {}));
@@ -2007,8 +2029,8 @@ const R6B_P_MUTANTS = [
    'R6B the score\'s reviews part'],
   ['fewer than ten counted as a figure', "    if (typeof p.score !== 'number' || !isFinite(p.score)) {", "    if (false) {", 'R6B the score\'s reviews part'],
   ['the score memo forgets the answer', "    parts.push('rv:' + (rv ? String(rv.state) + ':' + String(rv.at || 0) : 'none'));", '', 'R6B a new answer is a new score'],
-  ['no face on the list row', "      + '<span class=\"lead\">' + (face(m, d, FACE_ROW) || draw('person', MARK)) + '</span>'",
-   "      + '<span class=\"lead\">' + draw('person', MARK) + '</span>'", 'R6B the face is drawn'],
+  // Changed on purpose (the Saathi redesign): the row's lead is the face, else the name's first letter on a tint.
+  ['no face on the list row', "    var faced = face(m, d, FACE_ROW);", "    var faced = '';", 'R6B the face is drawn'],
   ['the Photograph document a face for the office', '    return root.faceHtml(canDocs(m, d) ? d : { photo: d.photo }, px);',
    '    return root.faceHtml(d, px);', 'R6B the face is drawn'],
   ['the note cut to a line again', '          body += \'<div class="v2row pe-note"><span class="lead">\'', '          body += \'<div class="v2row"><span class="lead">\'', 'R6B the conversation log'],

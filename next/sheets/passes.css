@@ -1,0 +1,46 @@
+/* tyres, batteries and gate passes (gp-). Tokens only: colours as var(--token), motion on transform and opacity,
+   nothing over 300ms (scripts/check-css-floor.sh). Shared pieces are in sheets.css (sh-). Spec: saathi-next-gaps-ui.md 7.3, 7.6. */
+
+/* the slip, as it reads on screen and as the printed copies are drawn */
+.gp-slip { padding: 18px 16px; background-color: var(--surface); border: 1px solid var(--border); border-radius: var(--r-20); }
+.gp-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.gp-org { font-size: var(--fs-15); line-height: 20px; font-weight: 600; }
+.gp-no { font-size: var(--fs-12); line-height: 16px; color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gp-kind { margin-top: 2px; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.gp-kv { display: grid; grid-template-columns: 40% 60%; row-gap: 8px; margin-top: 14px; font-size: var(--fs-13); line-height: 18px; }
+.gp-kv dt { color: var(--text-2); }
+.gp-kv dd { margin: 0; font-weight: 500; word-break: break-word; }
+.gp-sig { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 22px; font-size: var(--fs-11); line-height: 14px; color: var(--text-2); }
+.gp-sig span { display: block; padding-top: 22px; border-bottom: 1px solid var(--ink); color: var(--ink); font-size: var(--fs-12); }
+:lang(hi) .gp-kv, :lang(hi) .gp-sig { line-height: 20px; }
+
+/* two-button footer stacks in Hindi (UI 3.6) */
+:lang(hi) .k-sheet[data-sheet="pass"] .k-sheet-act { grid-template-columns: 1fr; }
+
+/* rows whose sub-line carries facts joined by a dot wrap instead of cutting (UI 3.6; same rule as .sh-wrap) */
+.gp-wrap .k-row-sub { white-space: normal; overflow: visible; }
+.gp-wrap .k-row-title { overflow: visible; }
+.gp-tint { color: var(--action); font-weight: 500; }
+.gp-dim { color: var(--text-2); font-weight: 400; }
+.gp-red { color: var(--red); }
+.gp-green { color: var(--green); }
+.gp-bad { color: var(--red); font-weight: 600; }
+.gp-pending { margin-bottom: 12px; }
+
+/* The printed copy. It is a separate element on the body, never the sheet: printing from the fixed, transformed sheet
+   would fight the frame's overflow: hidden. */
+.gp-print { display: none; }
+@media print {
+  @page { size: A4 portrait; margin: 12mm; }
+  html, body { height: auto; overflow: visible; background-color: var(--surface); }
+  body > * { display: none !important; }
+  body > .gp-print { display: block !important; color: var(--ink); font-family: var(--font); }
+  .gp-print .gp-copy { height: 128mm; padding: 6mm 2mm; page-break-inside: avoid; break-inside: avoid; }
+  .gp-print .gp-copy + .gp-copy { border-top: 1px dashed var(--ink); }
+  .gp-print .gp-copy-t { font-size: var(--fs-11); line-height: 14px; color: var(--ink); text-align: right; }
+  .gp-print .gp-slip { border: 1px solid var(--ink); border-radius: 0; padding: 6mm; }
+  .gp-print .gp-org { font-size: var(--fs-20); line-height: 26px; }
+  .gp-print .gp-kv { font-size: var(--fs-14); line-height: 20px; row-gap: 6px; }
+  .gp-print .gp-kv dt, .gp-print .gp-no, .gp-print .gp-kind, .gp-print .gp-sig { color: var(--ink); }
+  .gp-print .gp-sig span { padding-top: 14mm; }
+}
