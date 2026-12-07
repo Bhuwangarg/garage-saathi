@@ -186,8 +186,10 @@ var NextFleet = (function (root) {
     if (can('fleet')) out.push('buses');
     if (can('crewPerf')) out.push('people');
     if (can('addFuel')) out.push('fuel');
-    if (role === 'owner') { if (can('crewReviews')) out.push('reviews'); }
-    else if (can('money')) out.push('money');
+    /* the supervisor's Money is a segment (no Money tab), so Reviews follows it; v2 gives the supervisor crewReviews, and a
+       person's reviews group is one person, not "the reviews" */
+    if (role !== 'owner' && can('money')) out.push('money');
+    if (can('crewReviews')) out.push('reviews');
     if (can('viewStore')) out.push('stock');
     return out;
   }
@@ -924,6 +926,7 @@ var NextFleet = (function (root) {
       controls: {
         fleet: { id: 'fleet-buses', where: 'screen' }, crewPerf: { id: 'fleet-people', where: 'screen' },
         addFuel: { id: 'fleet-fuel', where: 'screen' }, crewReviews: { id: 'fleet-reviews', where: 'screen' },
+        issuePart: { id: 'stock-issue', where: 'screen' }, receiveStock: { id: 'stock-in', where: 'screen' }, viewStore: { id: 'fleet-stock', where: 'screen' },
         money: { id: 'fleet-segments', where: 'screen' }, bills: { id: 'money-bills', where: 'screen' }, challans: { id: 'money-challans', where: 'screen' }
       }
     });

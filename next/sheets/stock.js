@@ -259,7 +259,18 @@ var NextStock = (function (root) {
     var plus = ctx.can('receiveStock')
       ? '<button type="button" class="sh-plus" data-act="skIn" data-control="stock-in" aria-label="' + esc(W.t('skArrived')) + '">' + root.Icon('plus', 18) + '</button>' : '';
     return '<div class="sh-tool">' + K.search({ id: 'sk-q', placeholder: W.t('skSearch') }) + plus + '</div>' +
-      '<div id="sk-res">' + resultsHtml(ctx) + '</div>';
+      '<div id="sk-res">' + resultsHtml(ctx) + '</div>' + doorsHtml(ctx);
+  }
+
+  /* The store's other doors, for whoever holds the capability behind each (Counter's own sheets, Counter's own words):
+     v2 let an owner or supervisor walk up to the store screen and issue a part, count a shelf, open the bills; Next's
+     Counter is the storekeeper's home only, so without these a supervisor could issue only from an Inbox request. */
+  function doorsHtml(ctx) {
+    var K = root.Kit, rows = [];
+    if (ctx.can('issuePart')) rows.push(K.row({ act: 'skIssue', title: W.t('issueAPart'), icon: { name: 'issue', tone: 'grey' }, chevron: true, control: 'stock-issue' }));
+    if (ctx.can('viewStore')) rows.push(K.row({ act: 'skCount', title: W.t('ctCountShelf'), icon: { name: 'box', tone: 'grey' }, chevron: true, control: 'stock-count' }));
+    if (ctx.can('bills')) rows.push(K.row({ act: 'skBills', title: W.t('ctBills'), icon: { name: 'receipt', tone: 'grey' }, chevron: true, control: 'stock-bills' }));
+    return rows.length ? K.group({ rows: rows }) : '';
   }
 
   /* Wired on every paint of the segment (Fleet replaces the body's markup, so the old listeners went with it). Typing
@@ -275,6 +286,9 @@ var NextStock = (function (root) {
       });
     }
     K.on(el, 'skIn', function (b) { ctx.open('stockIn', undefined, b); });
+    K.on(el, 'skIssue', function (b) { ctx.open('issue', undefined, b); });
+    K.on(el, 'skCount', function (b) { ctx.open('countShelf', undefined, b); });
+    K.on(el, 'skBills', function (b) { ctx.open('bills', undefined, b); });
     K.on(el, 'skLowAll', function (b) { ctx.open('ctLow', undefined, b); });
     K.on(el, 'skWarranty', function (b) { ctx.open('warranty', undefined, b); });
     K.on(el, 'skRetry', function () { ui.key = null; ctx.redraw(); });

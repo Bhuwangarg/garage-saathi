@@ -264,7 +264,7 @@ const can = (role) => (cap) => Caps.can(role, cap);
 test("the supervisor's Fleet has Money as a segment, the owner's does not (the owner has the tab); neither is a tab for the other", () => {
   const sup = F.segments('supervisor', can('supervisor'));
   const own = F.segments('owner', can('owner'));
-  assert.deepStrictEqual(sup, ['buses', 'people', 'fuel', 'money', 'stock']);
+  assert.deepStrictEqual(sup, ['buses', 'people', 'fuel', 'money', 'reviews', 'stock']);   // v2 gives the supervisor crewReviews, so the segment
   assert.deepStrictEqual(own, ['buses', 'people', 'fuel', 'reviews', 'stock']);
   assert.ok(F.segments('crewmanager', can('crewmanager')).indexOf('money') < 0);
   assert.ok(F.segments('office', can('office')).indexOf('money') < 0);
@@ -320,7 +320,7 @@ test('Money draws no Owed or Challans row for a login without bills / challans',
 test('every control a screen declares is in its markup when the role holds the cap, and absent when it does not', () => {
   const cache = fixture();
   /* Fleet draws one segment at a time, so a control is expected only on the segment it lives on. */
-  const SEG_OF = { 'fleet-buses': 'buses', 'fleet-people': 'people', 'fleet-fuel': 'fuel', 'fleet-reviews': 'reviews', 'money-bills': 'money', 'money-challans': 'money' };
+  const SEG_OF = { 'fleet-buses': 'buses', 'fleet-people': 'people', 'fleet-fuel': 'fuel', 'fleet-reviews': 'reviews', 'fleet-stock': 'stock', 'stock-issue': 'stock', 'stock-in': 'stock', 'money-bills': 'money', 'money-challans': 'money' };
   const check = (screenId, role, seg) => {
     const def = reg.screens[screenId];
     const el = fake();
@@ -339,7 +339,7 @@ test('every control a screen declares is in its markup when the role holds the c
   check('inbox', 'owner'); check('inbox', 'supervisor');
   check('money', 'owner');
   check('fleet', 'owner', 'buses'); check('fleet', 'owner', 'people'); check('fleet', 'owner', 'fuel'); check('fleet', 'owner', 'reviews');
-  check('fleet', 'supervisor', 'money');
+  check('fleet', 'supervisor', 'money'); check('fleet', 'supervisor', 'reviews');
 });
 
 test('the bus list: workshop first, then away, then papers due soonest; a status is not guessed when the jobs are unread', () => {
