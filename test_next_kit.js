@@ -117,7 +117,10 @@ test('Kit.esc escapes the five characters and tolerates null', () => {
 
 /* ---- 4. no colour literal outside tokens.css ------------------------------------------------------------ */
 test('no hex or rgba() in next/*.css outside tokens.css', () => {
-  const css = walk(NEXT).filter((p) => p.endsWith('.css') && path.basename(p) !== 'tokens.css');
+  /* next/vendor/ is third-party code kept byte-for-byte (Leaflet, sha256 in its README); its colours are not ours to
+     move into tokens. Loaded only by the map sheet, never by the shell. Our own CSS stays under this rule. */
+  const VENDOR = path.join(NEXT, 'vendor') + path.sep;
+  const css = walk(NEXT).filter((p) => p.endsWith('.css') && path.basename(p) !== 'tokens.css' && p.indexOf(VENDOR) !== 0);
   assert.ok(css.some((p) => path.basename(p) === 'kit.css'), 'next/kit.css exists');
   const hits = [];
   css.forEach((p) => {
