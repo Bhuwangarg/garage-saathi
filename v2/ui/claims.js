@@ -971,12 +971,17 @@
   }
   // The field a bad_request names (contract 12.7), in this sheet's words, or null.
   var FIELD_WORD = { 'insurer email': 'pcClaimAddress', 'copy addresses': 'pcCopyTo', subject: 'pcSubject', note: 'pcWhat',
-                     sender: 'pcFrom', address: 'pcToAddr', 'Insurance paper': 'pcAttPaper',
-                     'Driving licence, front': 'pcAttLicFront', 'Driving licence, back': 'pcAttLicBack' };
+                     sender: 'pcFrom', address: 'pcToAddr' };
   function fieldWords(f) {
     f = text(f);
     if (!f) return null;
     if (has(FIELD_WORD, f)) return say(FIELD_WORD[f]);
+    // An attachment's name is the server's value (claim_mail.py), matched here, never drawn: the sheet says its own words.
+    switch (f) {
+      case 'Insurance paper': return say('pcAttPaper');
+      case 'Driving licence, front': return say('pcAttLicFront');
+      case 'Driving licence, back': return say('pcAttLicBack');
+    }
     var m = /^Damage photo (\d+)$/.exec(f);
     return m ? say('pcAttDamage', { n: Number(m[1]) }) : null;
   }

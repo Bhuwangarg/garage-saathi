@@ -477,6 +477,8 @@ check("to the insurer", msg["To"] == "claims@insurer.example")
 check("copied to the agent and the company mailbox", msg["Cc"] == "agent@broker.example, office@garage.example"
       and sorted(m["rcpts"]) == sorted(["claims@insurer.example", "agent@broker.example", "office@garage.example"]))
 check("the subject is the preview's", msg["Subject"] == pv["subject"])
+check("...and is on the Subject line itself, not folded before its first word",
+      ("\r\nSubject: " + pv["subject"] + "\r\n").encode() in m["raw"])
 text = msg.get_body(preferencelist=("plain",)).get_content()
 check("the body is the preview's, byte for byte", text.replace("\r\n", "\n") == pv["body"])
 names = [a.get_filename() for a in msg.iter_attachments()]
