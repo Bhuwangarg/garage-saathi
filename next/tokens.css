@@ -120,7 +120,7 @@
   --d-fast: 150ms;
   --d-base: 200ms;
   --d-exit: 250ms;
-  --d-sheet: 300ms;
+  --d-sheet: 250ms;
   --d-shake: 300ms;
   --e-sheet: cubic-bezier(0.32, 0.72, 0, 1);
   --e-out: cubic-bezier(0.22, 1, 0.36, 1);
