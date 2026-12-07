@@ -49,7 +49,7 @@ var Desk = (function (root) {
     { id: 'people', screen: 'people', word: 'people', icon: 'people', roles: ['owner', 'supervisor', 'office'], caps: ['crewPerf'], sec: { owner: 'fleet', supervisor: 'fleet', office: 'fleet' } },
     { id: 'fuel', screen: 'fleet', seg: 'fuel', word: 'fuel', icon: 'fuel', roles: ['owner', 'supervisor'], caps: ['addFuel'], sec: { owner: 'fleet', supervisor: 'fleet' } },
     { id: 'stock', screen: 'fleet', seg: 'stock', word: 'fleetStock', icon: 'box', roles: ['owner', 'supervisor'], caps: ['viewStore'], sec: { owner: 'fleet', supervisor: 'fleet' } },
-    { id: 'reviews', screen: 'reviews', word: 'reviews', icon: 'star', roles: ['owner', 'office'], caps: ['crewReviews'], sec: { owner: 'fleet', office: 'fleet' } },
+    { id: 'reviews', screen: 'reviews', word: 'reviews', icon: 'star', roles: ['owner', 'supervisor', 'office'], caps: ['crewReviews'], sec: { owner: 'fleet', supervisor: 'fleet', office: 'fleet' } },
     { id: 'fmoney', screen: 'fleet', seg: 'money', word: 'money', icon: 'money', roles: ['supervisor'], caps: ['money'], sec: { supervisor: 'fleet' } }
   ];
   var SEC_WORD = { today: 'today', inbox: 'inbox', money: 'money', fleet: 'fleet', workshop: 'dkWorkshop' };

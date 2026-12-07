@@ -50,8 +50,8 @@ test('owner: Today, Inbox, Money, Buses, People, Fuel, Reviews', () => {
   assert.deepStrictEqual(ids('owner'), ['today', 'inbox', 'money', 'buses', 'people', 'fuel', 'stock', 'reviews']);
 });
 
-test('supervisor: Yard, Tonight, Inbox, Buses, People, Fuel, Money (Money as a Fleet segment)', () => {
-  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'people', 'fuel', 'stock', 'fmoney']);
+test('supervisor: Yard, Tonight, Inbox, Buses, People, Fuel, Stock, Reviews, Money (Money as a Fleet segment)', () => {
+  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'people', 'fuel', 'stock', 'reviews', 'fmoney']);
   const m = Desk.places('supervisor').filter((p) => p.id === 'fmoney')[0];
   assert.strictEqual(m.screen, 'fleet');
   assert.strictEqual(m.seg, 'money');

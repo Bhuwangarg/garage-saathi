@@ -89,7 +89,7 @@ const count = (html, re) => (html.match(re) || []).length;
 test('Stock is the fifth Fleet segment, last, for owner and supervisor, and not for anyone without viewStore', () => {
   const can = (role) => (cap) => Caps.can(role, cap);
   assert.deepStrictEqual(Fleet.segments('owner', can('owner')), ['buses', 'people', 'fuel', 'reviews', 'stock']);
-  assert.deepStrictEqual(Fleet.segments('supervisor', can('supervisor')), ['buses', 'people', 'fuel', 'money', 'stock']);
+  assert.deepStrictEqual(Fleet.segments('supervisor', can('supervisor')), ['buses', 'people', 'fuel', 'money', 'reviews', 'stock']);
   ['office', 'crewmanager', 'driver'].forEach((r) => assert.ok(Fleet.segments(r, can(r)).indexOf('stock') < 0, r + ' got Stock'));
   const desk = read(path.join(NEXT, 'desk.js'));
   assert.ok(/\{ id: 'stock', screen: 'fleet', seg: 'stock', word: 'fleetStock', icon: 'box', roles: \['owner', 'supervisor'\], caps: \['viewStore'\]/.test(desk), 'the desk ITEMS line');
@@ -127,6 +127,19 @@ test('the Stock row and + follow the caps: supervisor has Under warranty, nobody
   const no = ctxOf('owner', { can: (c) => c !== 'viewWarranty' && c !== 'receiveStock' });
   const h2 = Stock.body(no);
   assert.ok(!/data-act="skWarranty"/.test(h2) && !/data-act="skIn"/.test(h2));
+});
+
+test('the Stock segment is the store for an owner or supervisor: Issue a part, Count a shelf and Bills rows open Counter\'s own sheets, each behind its capability', () => {
+  reset();
+  S.cache = Object.assign({}, fixture);
+  ['owner', 'supervisor'].forEach((role) => {
+    const c = ctxOf(role), html = Stock.body(c);
+    ['stock-issue', 'stock-count', 'stock-bills'].forEach((id) => assert.ok(html.indexOf('data-control="' + id + '"') >= 0, role + ' has no ' + id));
+    assert.ok(/data-act="skIssue"/.test(html) && /data-act="skCount"/.test(html) && /data-act="skBills"/.test(html));
+  });
+  const none = Stock.body(ctxOf('owner', { can: (c) => c === 'viewStore' }));
+  assert.ok(none.indexOf('stock-issue') < 0 && none.indexOf('stock-bills') < 0 && none.indexOf('stock-count') >= 0, 'rows follow their caps');
+  ['issue', 'countShelf', 'bills'].forEach((n) => assert.ok(/ctx\.open\('/.test(read(path.join(NEXT, 'sheets', 'stock.js'))) && read(path.join(NEXT, 'sheets', 'stock.js')).indexOf("ctx.open('" + n + "'") >= 0, 'wired to ' + n));
 });
 
 test('Stock search is Counter\'s partHits: capped at 50 with the foot, a muted row on no match, one row for one hit', () => {
