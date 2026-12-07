@@ -23,6 +23,9 @@
 
 /* fuel */
 .n4-fuelbtn { margin-bottom: 12px; }
+/* fill history: the second line of a fill row says when it was typed in and by whom */
+.n4-fleet .k-row-sub .n4-l2, .k-sheet .k-row-sub .n4-l2 { display: block; white-space: normal; }
+.n4-late { color: var(--amber); }
 .n4-fuelsave { margin-top: 18px; }
 .n4-full { margin-top: 12px; }
 .n4-full .k-foot { margin-top: 8px; }

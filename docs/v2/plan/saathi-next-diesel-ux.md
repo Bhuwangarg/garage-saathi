@@ -35,3 +35,18 @@ Reading taken (sent to the owner the same day; build went ahead on it):
 - Full/Part chips and their two footnotes. Old records keep their `full` field; it is only read to ride an old part
   fill's litres into the next trip.
 - The odometer-broken skip on fuel forms. The job card's "Odometer not working" switch is untouched (not asked).
+
+## Addendum, 7 Dec 2:32 PM: when a fill was logged
+
+Owner: "Show when was the last fuel logged. Also show ... the fuel history logging details ... because sometimes he
+puts 2 or 3 days data together in the log."
+
+- The fill form gets **Date of fill** (today by default; not after today, not more than 31 days back). The record's
+  `at` is that day (at the time of day it was typed, so fills typed for one day keep their order); a new
+  `loggedAt` is when it was typed. Old records have no `loggedAt`: they were typed in when they happened.
+- A fill dated back is checked against the readings either side of it: not lower than the last fill before that day,
+  not higher than the first fill after it.
+- Fuel page: a **Last fill logged** row at the top (bus, who, how long ago). **Fill history** replaces Recent fills,
+  ordered by fill date, each row: date, litres, trip; a second line "Logged {when} by {who}", in amber with
+  "{n} d after the fill" when it was typed in on a later day. "Show more" adds 20 at a time.
+- The fill sheet shows **Filled on** and **Logged** (when, who, how late).
