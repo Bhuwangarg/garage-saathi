@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Owner Today</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.press:active{background:#E5E5EA}
+.scroll::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; padding: 0 4px">
+      <div>
+        <p style="margin: 0; font-size: 13px; font-weight: 600; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">Sunday, 6 December</p>
+        <h1 style="margin: 2px 0 0; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">Today</h1>
+      </div>
+      <a href="Driver.dc.html" aria-label="Your profile" style="width: 36px; height: 36px; border-radius: 18px; background: #1C1C1E; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600; margin-bottom: 4px">B</a>
+    </div>
+
+    <a href="Money.dc.html" class="press" style="display: block; margin-top: 18px; background: #FFFFFF; border-radius: 22px; padding: 18px 18px 16px; color: #1C1C1E">
+      <div style="display: flex; justify-content: space-between; align-items: center">
+        <span style="font-size: 15px; font-weight: 600; color: #FF9500">Running cost · 30 days</span>
+        <svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#C4C4C7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6-6 6"></path></svg>
+      </div>
+      <div style="display: flex; align-items: flex-end; justify-content: space-between; margin-top: 8px">
+        <div>
+          <div style="font-size: 40px; font-weight: 700; letter-spacing: -1px; line-height: 1">₹11.40<span style="font-size: 22px; color: #6C6C70; font-weight: 600"> lakh</span></div>
+          <div style="margin-top: 8px; font-size: 15px; color: #3C3C43">6% more than November</div>
+        </div>
+        <svg width="112" height="56" viewBox="0 0 112 56" role="img" aria-label="Cost per week, last eight weeks, rising">
+          <rect x="0" y="30" width="10" height="26" rx="3" fill="#FFD9A8"></rect>
+          <rect x="14" y="26" width="10" height="30" rx="3" fill="#FFD9A8"></rect>
+          <rect x="28" y="34" width="10" height="22" rx="3" fill="#FFD9A8"></rect>
+          <rect x="42" y="22" width="10" height="34" rx="3" fill="#FFD9A8"></rect>
+          <rect x="56" y="28" width="10" height="28" rx="3" fill="#FFD9A8"></rect>
+          <rect x="70" y="18" width="10" height="38" rx="3" fill="#FFD9A8"></rect>
+          <rect x="84" y="14" width="10" height="42" rx="3" fill="#FFB050"></rect>
+          <rect x="98" y="6" width="10" height="50" rx="3" fill="#FF9500"></rect>
+        </svg>
+      </div>
+      <div style="margin-top: 12px; font-size: 13px; color: #6C6C70">Updated 4 minutes ago</div>
+    </a>
+
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px">
+      <sc-for list="{{tiles}}" as="t" hint-placeholder-count="4">
+        <a href="{{t.href}}" class="press" style="background: #FFFFFF; border-radius: 22px; padding: 14px 16px 16px; color: #1C1C1E; display: flex; flex-direction: column; gap: 6px">
+          <span style="width: 30px; height: 30px; border-radius: 15px; background: {{t.tint}}; display: flex; align-items: center; justify-content: center">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.icon}}"></path></svg>
+          </span>
+          <span style="font-size: 13px; font-weight: 600; color: #6C6C70; margin-top: 4px">{{t.label}}</span>
+          <span style="font-size: 26px; font-weight: 700; letter-spacing: -0.5px">{{t.value}}<span style="font-size: 15px; color: #6C6C70; font-weight: 600">{{t.unit}}</span></span>
+        </a>
+      </sc-for>
+    </div>
+
+    <div style="display: flex; justify-content: space-between; align-items: baseline; margin: 28px 4px 8px">
+      <h2 style="margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.4px">Waiting for you</h2>
+      <a href="Inbox.dc.html" style="font-size: 17px">See all</a>
+    </div>
+    <div style="background: #FFFFFF; border-radius: 22px; overflow: hidden">
+      <sc-for list="{{waiting}}" as="w" hint-placeholder-count="3">
+        <a href="{{w.href}}" class="press" style="display: flex; align-items: center; gap: 12px; padding: 0 16px; color: #1C1C1E">
+          <span style="width: 30px; height: 30px; border-radius: 8px; background: {{w.tint}}; display: flex; align-items: center; justify-content: center; flex: none">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{w.icon}}"></path></svg>
+          </span>
+          <span style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: {{w.sep}}">
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+              <span style="font-size: 17px">{{w.title}}</span>
+              <span style="font-size: 15px; color: #6C6C70">{{w.sub}}</span>
+            </span>
+            <span style="font-size: 15px; color: #6C6C70; white-space: nowrap">{{w.right}}</span>
+            <svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#C4C4C7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6-6 6"></path></svg>
+          </span>
+        </a>
+      </sc-for>
+    </div>
+
+    <h2 style="margin: 28px 4px 8px; font-size: 22px; font-weight: 700; letter-spacing: -0.4px">This week, in a sentence</h2>
+    <div style="background: #FFFFFF; border-radius: 22px; padding: 16px 18px">
+      <p style="margin: 0; font-size: 17px; line-height: 1.45">Diesel is 61% of the month. Three buses stood more than a week, two of them waiting for a radiator. The store count held: nothing unexplained.</p>
+      <p style="margin: 10px 0 0; font-size: 13px; color: #6C6C70">Written by Claude from this week's records · Monday 30 Nov</p>
+    </div>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="owner" active="today" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const tiles = [
+      { label: 'On the road', value: '71', unit: ' of 106', tint: '#34C759', href: 'Yard.dc.html', icon: 'M3 7h13v9H3zM16 10h3l2 3v3h-5M7 19a1.5 1.5 0 1 0 0-.1M17 19a1.5 1.5 0 1 0 0-.1' },
+      { label: 'In the workshop', value: '28', unit: ' buses', tint: '#007AFF', href: 'Yard.dc.html', icon: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z' },
+      { label: 'Owed to suppliers', value: '₹20.6', unit: ' lakh', tint: '#FF9500', href: 'Money.dc.html', icon: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6' },
+      { label: 'Waiting for you', value: '4', unit: ' items', tint: '#FF3B30', href: 'Inbox.dc.html', icon: 'M3 13l3-8h12l3 8v6H3zM3 13h5l1 2h6l1-2h5' }
+    ];
+    const rows = [
+      { title: 'RJ14 PB 8117 · Clutch', sub: 'Closed by Suresh · sign off', right: '2 h', tint: '#007AFF', href: 'JobCard.dc.html', icon: 'M20 6L9 17l-5-5' },
+      { title: 'Coolant, 4 litres short', sub: 'Store count did not match', right: '₹1,880', tint: '#FF9500', href: 'Inbox.dc.html', icon: 'M12 3v10M12 17v.5M4 21h16L12 3z' },
+      { title: 'UP78 CT 7433 held at gate', sub: 'Brakes failed the check · go or hold', right: '20:14', tint: '#FF3B30', href: 'Inbox.dc.html', icon: 'M12 8v5M12 16v.5M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z' }
+    ];
+    return { tiles, waiting: rows.map((r, i) => ({ ...r, sep: i < rows.length - 1 ? '0.5px solid #D1D1D6' : '0' })) };
+  }
+}
+</script>
+</body>
+</html>

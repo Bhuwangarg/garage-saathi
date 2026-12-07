@@ -1,0 +1,2171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Garage Saathi — Office Desk, Driver &amp; Supervisor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ground: #d4c3b3;
+      --ground-deep: #b6a492;
+      --screen-bg: #f6f4f3;
+      --card-bg: #ffffff;
+      --frame: #000000;
+      --ink: #090909;
+      --ink-stroke: #050505;
+      --muted-subtitle: #666666;
+      --muted-search: #626262;
+      --muted-link: #777777;
+      --lang-track: #ece9e8;
+      --lang-pill: #ffffff;
+      --lang-shadow: rgba(0, 0, 0, 0.08);
+      --lang-inactive: #767676;
+      --action-bg: #1c1c1e;
+      --action-hover: #2a2a2c;
+      --action-text: #ffffff;
+      --surface-input: #eceae9;
+      --hairline: rgba(9, 9, 9, 0.07);
+      --hairline-strong: rgba(9, 9, 9, 0.11);
+
+      /* Staff avatars from Sign-in Flow */
+      --avatar-owner: #b9df77;
+      --avatar-supervisor: #6ab0dc;
+      --avatar-driver: #e0c69e;
+
+      /* Semantic accents */
+      --red: #d93829;
+      --red-soft: #fdecea;
+      --amber: #c96a08;
+      --amber-soft: #fef3e2;
+      --green: #1f8a4c;
+      --green-soft: #e7f5ec;
+      --blue: #2563eb;
+      --blue-soft: #eaf1fe;
+      --purple: #7c3aed;
+      --purple-soft: #f3ecfe;
+      --slate: #6b7280;
+      --slate-soft: #eeeff1;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--ground);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      background-color: var(--ground);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 64px 28px 92px;
+      gap: 64px;
+    }
+
+    .num {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .caption {
+      margin-top: 24px;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--ink);
+      text-align: center;
+    }
+
+    /* ==================== SECTION 1: WINDOWS PC OFFICE DESK ==================== */
+    .desk-stage {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      opacity: 0;
+      transform: translateY(20px);
+      animation: arrive 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .win-scroll-wrap {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      overflow-x: auto;
+      padding-bottom: 6px;
+    }
+
+    .win-window {
+      width: 1366px;
+      height: 768px;
+      flex-shrink: 0;
+      background-color: var(--screen-bg);
+      border-radius: 12px;
+      border: 1px solid rgba(9, 9, 9, 0.16);
+      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.06);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Windows 11 Title Bar */
+    .win-titlebar {
+      height: 36px;
+      background-color: #f1efee;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-left: 14px;
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .win-titlebar-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .win-app-badge {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      background-color: #ffffff;
+      border: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .win-title-sub {
+      color: var(--muted-subtitle);
+      font-weight: 400;
+    }
+
+    .win-controls {
+      display: flex;
+      height: 100%;
+    }
+
+    .win-ctrl-btn {
+      width: 46px;
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 120ms ease;
+    }
+
+    .win-ctrl-btn:hover {
+      background-color: rgba(9, 9, 9, 0.06);
+    }
+
+    .win-ctrl-btn.close:hover {
+      background-color: #c42b1c;
+      color: #ffffff;
+    }
+
+    /* Three-Pane Workspace */
+    .desk-panes {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 228px 392px 1fr;
+      min-height: 0;
+    }
+
+    /* Pane 1: Sidebar */
+    .desk-sidebar {
+      background-color: #f1efee;
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      padding: 18px 12px 14px;
+      min-height: 0;
+    }
+
+    .desk-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 10px 18px;
+    }
+
+    .desk-brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background-color: #ffffff;
+      border: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .desk-brand-name {
+      font-size: 14px;
+      line-height: 18px;
+      font-weight: 600;
+      letter-spacing: -0.3px;
+      color: var(--ink);
+    }
+
+    .desk-brand-sub {
+      font-size: 11px;
+      line-height: 14px;
+      color: var(--muted-subtitle);
+    }
+
+    .desk-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+    }
+
+    .desk-nav-item {
+      width: 100%;
+      border: none;
+      background: transparent;
+      border-radius: 10px;
+      padding: 9px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    .desk-nav-item:hover {
+      background-color: rgba(9, 9, 9, 0.04);
+      color: var(--ink);
+    }
+
+    .desk-nav-item.active {
+      background-color: var(--card-bg);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+
+    .desk-nav-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .desk-nav-left svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
+    }
+
+    .desk-nav-badge {
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 10px;
+      background-color: var(--action-bg);
+      color: var(--action-text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .desk-user {
+      margin-top: auto;
+      padding: 10px;
+      border-radius: 12px;
+      background-color: rgba(255, 255, 255, 0.65);
+      border: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .desk-user-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background-color: var(--avatar-owner);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .desk-user-name {
+      font-size: 12px;
+      line-height: 15px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .desk-user-role {
+      font-size: 11px;
+      line-height: 14px;
+      color: var(--muted-subtitle);
+    }
+
+    /* Pane 2: Inbox List */
+    .desk-list-pane {
+      background-color: var(--screen-bg);
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .desk-list-header {
+      padding: 18px 18px 12px;
+      border-bottom: 1px solid var(--hairline);
+      flex-shrink: 0;
+    }
+
+    .desk-list-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .desk-list-title {
+      font-size: 20px;
+      line-height: 24px;
+      font-weight: 600;
+      letter-spacing: -0.5px;
+      color: var(--ink);
+    }
+
+    .desk-list-sort {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .desk-chips {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .desk-chips::-webkit-scrollbar {
+      display: none;
+    }
+
+    .chip {
+      border: 1px solid rgba(9, 9, 9, 0.07);
+      border-radius: 16px;
+      padding: 5px 10px;
+      background-color: var(--card-bg);
+      font-family: inherit;
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    .chip-count {
+      opacity: 0.72;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chip.active {
+      background-color: var(--action-bg);
+      color: var(--action-text);
+      border-color: var(--action-bg);
+    }
+
+    .desk-list-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .desk-row {
+      width: 100%;
+      text-align: left;
+      border: 1px solid transparent;
+      background-color: transparent;
+      border-radius: 12px;
+      padding: 11px 12px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+
+    .desk-row:hover {
+      background-color: rgba(255, 255, 255, 0.65);
+    }
+
+    .desk-row.selected {
+      background-color: var(--card-bg);
+      border-color: rgba(9, 9, 9, 0.08);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    }
+
+    .desk-row.hidden {
+      display: none;
+    }
+
+    .cat-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .cat-icon svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    .cat-safety { background-color: var(--red-soft); color: var(--red); }
+    .cat-money { background-color: var(--blue-soft); color: var(--blue); }
+    .cat-papers { background-color: var(--purple-soft); color: var(--purple); }
+    .cat-waiting { background-color: var(--amber-soft); color: var(--amber); }
+
+    .row-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .row-title {
+      font-size: 13px;
+      line-height: 17px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-sub {
+      margin-top: 2px;
+      font-size: 12px;
+      line-height: 15px;
+      font-weight: 400;
+      color: var(--muted-subtitle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .inbox-age {
+      font-size: 11px;
+      line-height: 15px;
+      font-weight: 600;
+      color: var(--muted-subtitle);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+      text-align: right;
+    }
+
+    .inbox-age.urgent { color: var(--red); }
+    .inbox-age.warn { color: var(--amber); }
+
+    /* Pane 3: Selected Detail */
+    .desk-detail-pane {
+      background-color: var(--card-bg);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .detail-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 28px 34px 24px;
+    }
+
+    .detail-top-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .detail-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 14px;
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 600;
+    }
+
+    .detail-pill.safety { background-color: var(--red-soft); color: var(--red); }
+    .detail-pill.papers { background-color: var(--purple-soft); color: var(--purple); }
+    .detail-pill.waiting { background-color: var(--amber-soft); color: var(--amber); }
+    .detail-pill.money { background-color: var(--blue-soft); color: var(--blue); }
+
+    .detail-age {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .detail-title {
+      font-size: 26px;
+      line-height: 32px;
+      font-weight: 600;
+      letter-spacing: -0.7px;
+      color: var(--ink);
+    }
+
+    .detail-subtitle {
+      margin-top: 6px;
+      font-size: 15px;
+      line-height: 22px;
+      color: var(--muted-subtitle);
+    }
+
+    .detail-facts {
+      margin-top: 22px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+
+    .fact-box {
+      background-color: var(--screen-bg);
+      border-radius: 14px;
+      padding: 12px 14px;
+      border: 1px solid rgba(9, 9, 9, 0.04);
+    }
+
+    .fact-label {
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .fact-val {
+      margin-top: 4px;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .detail-section {
+      margin-top: 24px;
+    }
+
+    .detail-section-label {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 600;
+      color: var(--ink);
+      margin-bottom: 10px;
+    }
+
+    .detail-note-card {
+      background-color: var(--screen-bg);
+      border-radius: 14px;
+      padding: 14px 16px;
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink);
+      border: 1px solid rgba(9, 9, 9, 0.04);
+    }
+
+    .detail-timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      border-left: 1.5px solid var(--hairline-strong);
+      margin-left: 6px;
+      padding-left: 16px;
+    }
+
+    .tl-item {
+      position: relative;
+    }
+
+    .tl-item::before {
+      content: "";
+      position: absolute;
+      left: -20.5px;
+      top: 5px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: var(--ink);
+    }
+
+    .tl-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .tl-what {
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .tl-when {
+      font-size: 11px;
+      color: var(--muted-subtitle);
+      white-space: nowrap;
+    }
+
+    .tl-who {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--muted-subtitle);
+    }
+
+    .detail-actions-bar {
+      padding: 16px 34px 20px;
+      border-top: 1px solid var(--hairline);
+      background-color: var(--card-bg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .detail-btn-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn-desk-primary {
+      height: 40px;
+      padding: 0 18px;
+      border: none;
+      border-radius: 20px;
+      background-color: var(--action-bg);
+      color: var(--action-text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 140ms ease, transform 100ms ease;
+    }
+
+    .btn-desk-primary:hover {
+      background-color: var(--action-hover);
+    }
+
+    .btn-desk-primary:active {
+      transform: scale(0.98);
+    }
+
+    .btn-desk-secondary {
+      height: 40px;
+      padding: 0 16px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 20px;
+      background-color: var(--card-bg);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 140ms ease;
+    }
+
+    .btn-desk-secondary:hover {
+      background-color: var(--screen-bg);
+    }
+
+    .decision-feedback {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--green);
+      opacity: 0;
+      transition: opacity 180ms ease;
+    }
+
+    .decision-feedback.show {
+      opacity: 1;
+    }
+
+    /* ==================== SECTION 2: TWO PHONES ==================== */
+    .phones-stage {
+      width: 100%;
+      max-width: 822px; /* 2 * 390 + 42 */
+      display: grid;
+      grid-template-columns: repeat(2, 390px);
+      gap: 42px;
+      justify-content: center;
+      align-items: start;
+    }
+
+    .phone-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      opacity: 0;
+      transform: translateY(24px);
+      animation: arrive 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .phone-col:nth-child(1) { animation-delay: 140ms; }
+    .phone-col:nth-child(2) { animation-delay: 260ms; }
+
+    @keyframes arrive {
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .phone {
+      position: relative;
+      width: 390px;
+      height: 844px;
+      border: 6px solid var(--frame);
+      border-radius: 62px;
+      background-color: var(--ground-deep);
+      overflow: visible;
+      flex-shrink: 0;
+    }
+
+    .side-btn {
+      position: absolute;
+      width: 3px;
+      background-color: var(--frame);
+      pointer-events: none;
+    }
+
+    .side-btn.left-1 { left: -9px; top: 136px; height: 28px; border-radius: 2px 0 0 2px; }
+    .side-btn.left-2 { left: -9px; top: 184px; height: 52px; border-radius: 2px 0 0 2px; }
+    .side-btn.left-3 { left: -9px; top: 250px; height: 52px; border-radius: 2px 0 0 2px; }
+    .side-btn.right-1 { right: -9px; top: 164px; height: 42px; border-radius: 0 2px 2px 0; }
+    .side-btn.right-2 { right: -9px; top: 228px; height: 74px; border-radius: 0 2px 2px 0; }
+
+    .screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 56px;
+      overflow: hidden;
+      background-color: var(--screen-bg);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .status-bar {
+      height: 44px;
+      padding: 14px 28px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .status-time {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ink);
+    }
+
+    .app-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 20px 36px;
+      scrollbar-width: none;
+    }
+
+    .app-scroll.with-tabs {
+      padding-bottom: 104px;
+    }
+
+    .app-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    .app-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .app-header-titles {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .screen-title {
+      font-size: 28px;
+      line-height: 32px;
+      font-weight: 600;
+      letter-spacing: -0.8px;
+      color: var(--ink);
+    }
+
+    .screen-date {
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 400;
+      color: var(--muted-subtitle);
+    }
+
+    .user-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: none;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .card {
+      background-color: var(--card-bg);
+      border-radius: 20px;
+      padding: 16px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+      border: 1px solid rgba(9, 9, 9, 0.04);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin: 20px 2px 9px;
+    }
+
+    .section-label {
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 600;
+      letter-spacing: -0.1px;
+      color: var(--ink);
+    }
+
+    .section-meta {
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .home-indicator {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 118px;
+      height: 4px;
+      border-radius: 4px;
+      background-color: var(--frame);
+      z-index: 15;
+      pointer-events: none;
+    }
+
+    /* ---------------- Phone 1: Driver, Me ---------------- */
+    .checkin-btn {
+      width: 100%;
+      height: 76px;
+      border: none;
+      border-radius: 24px;
+      background-color: var(--action-bg);
+      color: var(--action-text);
+      font-family: inherit;
+      font-size: 20px;
+      line-height: 24px;
+      font-weight: 600;
+      letter-spacing: -0.4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(28, 28, 30, 0.16);
+      transition: background-color 180ms ease, transform 120ms ease;
+    }
+
+    .checkin-btn:hover {
+      background-color: var(--action-hover);
+    }
+
+    .checkin-btn:active {
+      transform: scale(0.98);
+    }
+
+    .checkin-btn.checked {
+      background-color: var(--green);
+      box-shadow: 0 8px 20px rgba(31, 138, 76, 0.2);
+    }
+
+    .bus-tonight-card {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .bus-tonight-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .bus-tonight-reg {
+      font-size: 20px;
+      line-height: 24px;
+      font-weight: 600;
+      letter-spacing: -0.5px;
+      color: var(--ink);
+    }
+
+    .bus-tonight-model {
+      margin-top: 3px;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--muted-subtitle);
+    }
+
+    .bus-time-pill {
+      padding: 5px 10px;
+      border-radius: 12px;
+      background-color: var(--screen-bg);
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .route-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .route-cities {
+      font-size: 15px;
+      line-height: 20px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--ink);
+    }
+
+    .route-leave {
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--muted-subtitle);
+    }
+
+    .driver-actions {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .driver-action-btn {
+      background-color: var(--card-bg);
+      border: 1px solid rgba(9, 9, 9, 0.05);
+      border-radius: 20px;
+      padding: 16px 14px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 140ms ease, transform 100ms ease;
+    }
+
+    .driver-action-btn:hover {
+      background-color: #fbfafa;
+    }
+
+    .driver-action-btn:active {
+      transform: scale(0.98);
+    }
+
+    .driver-action-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .driver-action-icon svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .driver-action-label {
+      font-size: 14px;
+      line-height: 18px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--ink);
+    }
+
+    .driver-action-sub {
+      margin-top: 2px;
+      font-size: 11px;
+      line-height: 14px;
+      color: var(--muted-subtitle);
+    }
+
+    .attendance-card {
+      padding: 16px;
+    }
+
+    .att-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 6px;
+      text-align: center;
+    }
+
+    .att-day {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .att-dow {
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 500;
+      color: var(--muted-subtitle);
+    }
+
+    .att-circle {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .att-present {
+      background-color: var(--green-soft);
+      color: var(--green);
+    }
+
+    .att-off {
+      background-color: var(--screen-bg);
+      color: var(--lang-inactive);
+    }
+
+    .att-today {
+      background-color: var(--card-bg);
+      border: 1.5px dashed var(--action-bg);
+      color: var(--ink);
+    }
+
+    .att-today.checked {
+      background-color: var(--green);
+      border-style: solid;
+      border-color: var(--green);
+      color: #ffffff;
+    }
+
+    .att-date {
+      font-size: 10px;
+      line-height: 12px;
+      color: var(--muted-subtitle);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ---------------- Phone 2: Supervisor, Tonight ---------------- */
+    .chips-row {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding-bottom: 12px;
+      scrollbar-width: none;
+    }
+
+    .chips-row::-webkit-scrollbar {
+      display: none;
+    }
+
+    .list-card {
+      background-color: var(--card-bg);
+      border-radius: 20px;
+      border: 1px solid rgba(9, 9, 9, 0.04);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+      overflow: hidden;
+    }
+
+    .dep-row {
+      padding: 13px 15px;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      transition: background-color 120ms ease;
+    }
+
+    .dep-row:last-child {
+      border-bottom: none;
+    }
+
+    .dep-row:hover {
+      background-color: #fbfafa;
+    }
+
+    .dep-row.hidden {
+      display: none;
+    }
+
+    .dep-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .dep-bus-block {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .dep-time {
+      font-size: 13px;
+      line-height: 17px;
+      font-weight: 600;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .dep-reg {
+      font-size: 13px;
+      line-height: 17px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gate-pill {
+      padding: 3px 9px;
+      border-radius: 10px;
+      font-size: 11px;
+      line-height: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .gate-passed {
+      background-color: var(--green-soft);
+      color: var(--green);
+    }
+
+    .gate-pending {
+      background-color: var(--slate-soft);
+      color: var(--slate);
+    }
+
+    .gate-held {
+      background-color: var(--red-soft);
+      color: var(--red);
+    }
+
+    .dep-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--muted-subtitle);
+    }
+
+    .dep-crew {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .dep-route {
+      flex-shrink: 0;
+      color: var(--ink);
+      font-weight: 500;
+      font-size: 11px;
+    }
+
+    /* Floating Tab Bar */
+    .tab-bar {
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 22px;
+      height: 58px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-radius: 30px;
+      border: 1px solid rgba(9, 9, 9, 0.07);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      align-items: center;
+      padding: 0 6px;
+      z-index: 10;
+    }
+
+    .tab-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      height: 46px;
+      border-radius: 23px;
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 10px;
+      line-height: 12px;
+      font-weight: 500;
+      color: var(--lang-inactive);
+      cursor: pointer;
+      transition: color 150ms ease, background-color 150ms ease;
+    }
+
+    .tab-item svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .tab-item.active {
+      color: var(--ink);
+      background-color: var(--screen-bg);
+    }
+
+    /* ---------------- Responsive ---------------- */
+    @media (max-width: 1420px) {
+      .win-scroll-wrap {
+        justify-content: flex-start;
+      }
+    }
+
+    @media (max-width: 880px) {
+      body {
+        padding: 40px 16px 64px;
+        gap: 48px;
+      }
+      .phones-stage {
+        grid-template-columns: 1fr;
+        gap: 48px;
+        justify-items: center;
+      }
+      .phone {
+        width: 100%;
+        max-width: 390px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .desk-stage,
+      .phone-col {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ==================== 1. OFFICE DESK ON WINDOWS PC (1366 x 768) ==================== -->
+  <section class="desk-stage" aria-label="Office desk on Windows PC">
+    <div class="win-scroll-wrap">
+      <div class="win-window">
+        <!-- Windows Title Bar -->
+        <div class="win-titlebar">
+          <div class="win-titlebar-left">
+            <div class="win-app-badge" aria-hidden="true">
+              <svg width="13" height="6" viewBox="0 0 62 26" fill="none">
+                <path d="M4 3C4 1.89543 4.89543 1 6 1H51.5C53.6 1 55.5 2.1 56.5 3.9L60.2 10.5C60.7 11.4 61 12.4 61 13.5V19C61 20.1046 60.1046 21 59 21H55.5C55.5 18.8 53.7 17 51.5 17C49.3 17 47.5 18.8 47.5 21H41.5C41.5 18.8 39.7 17 37.5 17C35.3 17 33.5 18.8 33.5 21H27.5C27.5 18.8 25.7 17 23.5 17C21.3 17 19.5 18.8 19.5 21H14.5C14.5 18.8 12.7 17 10.5 17C8.3 17 6.5 18.8 6.5 21H4C2.89543 21 2 20.1046 2 19V5C2 3.89543 2.89543 3 4 3Z" fill="#090909"/>
+                <circle cx="10.5" cy="21" r="2.8" fill="#090909"/>
+                <circle cx="51.5" cy="21" r="2.8" fill="#090909"/>
+              </svg>
+            </div>
+            <span>Garage Saathi</span>
+            <span class="win-title-sub">— Mahalaxmi Travels</span>
+          </div>
+          <div class="win-controls" aria-hidden="true">
+            <button type="button" class="win-ctrl-btn" tabindex="-1">
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><line x1="1" y1="5" x2="9" y2="5"/></svg>
+            </button>
+            <button type="button" class="win-ctrl-btn" tabindex="-1">
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="1.5" y="1.5" width="7" height="7" rx="0.5"/></svg>
+            </button>
+            <button type="button" class="win-ctrl-btn close" tabindex="-1">
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><line x1="1.5" y1="1.5" x2="8.5" y2="8.5"/><line x1="8.5" y1="1.5" x2="1.5" y2="8.5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Mac-style Three Panes -->
+        <div class="desk-panes">
+          <!-- Pane 1: Sidebar -->
+          <aside class="desk-sidebar" aria-label="Workspace navigation">
+            <div class="desk-brand">
+              <div class="desk-brand-icon" aria-hidden="true">
+                <svg width="22" height="10" viewBox="0 0 62 26" fill="none">
+                  <path d="M4 3C4 1.89543 4.89543 1 6 1H51.5C53.6 1 55.5 2.1 56.5 3.9L60.2 10.5C60.7 11.4 61 12.4 61 13.5V19C61 20.1046 60.1046 21 59 21H55.5C55.5 18.8 53.7 17 51.5 17C49.3 17 47.5 18.8 47.5 21H41.5C41.5 18.8 39.7 17 37.5 17C35.3 17 33.5 18.8 33.5 21H27.5C27.5 18.8 25.7 17 23.5 17C21.3 17 19.5 18.8 19.5 21H14.5C14.5 18.8 12.7 17 10.5 17C8.3 17 6.5 18.8 6.5 21H4C2.89543 21 2 20.1046 2 19V5C2 3.89543 2.89543 3 4 3Z" fill="#090909"/>
+                  <rect x="6" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="16" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="26" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="36" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <path d="M46 4H51.2L54.8 10H46V4Z" fill="#ffffff"/>
+                  <circle cx="10.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="23.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="37.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="51.5" cy="21" r="2.8" fill="#090909"/>
+                </svg>
+              </div>
+              <div>
+                <div class="desk-brand-name">Garage Saathi</div>
+                <div class="desk-brand-sub">Mahalaxmi Travels</div>
+              </div>
+            </div>
+
+            <nav class="desk-nav" id="deskNav">
+              <button type="button" class="desk-nav-item active">
+                <span class="desk-nav-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+                  <span>Inbox</span>
+                </span>
+                <span class="desk-nav-badge">149</span>
+              </button>
+
+              <button type="button" class="desk-nav-item">
+                <span class="desk-nav-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+                  <span>Money</span>
+                </span>
+              </button>
+
+              <button type="button" class="desk-nav-item">
+                <span class="desk-nav-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="3"/><path d="M3 11h18M7 17v2m10-2v2"/></svg>
+                  <span>Fleet</span>
+                </span>
+              </button>
+
+              <button type="button" class="desk-nav-item">
+                <span class="desk-nav-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  <span>People</span>
+                </span>
+              </button>
+
+              <button type="button" class="desk-nav-item">
+                <span class="desk-nav-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <span>Reviews</span>
+                </span>
+              </button>
+            </nav>
+
+            <div class="desk-user">
+              <div class="desk-user-avatar">B</div>
+              <div>
+                <div class="desk-user-name">Bhuwan</div>
+                <div class="desk-user-role">Owner · Office desk</div>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Pane 2: Inbox List (Worst First) -->
+          <section class="desk-list-pane" aria-label="Inbox list">
+            <div class="desk-list-header">
+              <div class="desk-list-top">
+                <h2 class="desk-list-title">Inbox</h2>
+                <span class="desk-list-sort">Worst first</span>
+              </div>
+              <div class="desk-chips" id="deskChips" role="tablist">
+                <button type="button" class="chip active" data-filter="all">All <span class="chip-count">149</span></button>
+                <button type="button" class="chip" data-filter="safety">Safety <span class="chip-count">18</span></button>
+                <button type="button" class="chip" data-filter="money">Money <span class="chip-count">37</span></button>
+                <button type="button" class="chip" data-filter="papers">Papers <span class="chip-count">90</span></button>
+                <button type="button" class="chip" data-filter="waiting">Waiting <span class="chip-count">4</span></button>
+              </div>
+            </div>
+
+            <div class="desk-list-scroll" id="deskList">
+              <button type="button" class="desk-row selected" data-id="0" data-cat="safety">
+                <div class="cat-icon cat-safety" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3L12 3z"/><path d="M12 9v4"/><circle cx="12" cy="16.5" r="0.7" fill="currentColor"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">UP78 CT 7433</div>
+                  <div class="row-sub">Brakes reported, no job card</div>
+                </div>
+                <span class="inbox-age urgent">32d</span>
+              </button>
+
+              <button type="button" class="desk-row" data-id="1" data-cat="safety">
+                <div class="cat-icon cat-safety" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3L12 3z"/><path d="M12 9v4"/><circle cx="12" cy="16.5" r="0.7" fill="currentColor"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">RJ14 PA 4161</div>
+                  <div class="row-sub">Front tyres worn past limit</div>
+                </div>
+                <span class="inbox-age urgent">29d</span>
+              </button>
+
+              <button type="button" class="desk-row" data-id="2" data-cat="papers">
+                <div class="cat-icon cat-papers" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">AR06 A 2257</div>
+                  <div class="row-sub">Insurance expires in 5 days</div>
+                </div>
+                <span class="inbox-age urgent">5d left</span>
+              </button>
+
+              <button type="button" class="desk-row" data-id="3" data-cat="waiting">
+                <div class="cat-icon cat-waiting" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">RJ14 PA 8820</div>
+                  <div class="row-sub">Standing for radiator</div>
+                </div>
+                <span class="inbox-age warn">11d</span>
+              </button>
+
+              <button type="button" class="desk-row" data-id="4" data-cat="money">
+                <div class="cat-icon cat-money" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title">Bharat Spares</div>
+                  <div class="row-sub">Bill ₹1.42 lakh overdue</div>
+                </div>
+                <span class="inbox-age warn">18d</span>
+              </button>
+
+              <button type="button" class="desk-row" data-id="5" data-cat="waiting">
+                <div class="cat-icon cat-waiting" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">UP78 CT 5109</div>
+                  <div class="row-sub">Standing for radiator</div>
+                </div>
+                <span class="inbox-age warn">9d</span>
+              </button>
+
+              <button type="button" class="desk-row" data-id="6" data-cat="papers">
+                <div class="cat-icon cat-papers" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">RJ14 PB 3312</div>
+                  <div class="row-sub">Fitness certificate renewal</div>
+                </div>
+                <span class="inbox-age">9d left</span>
+              </button>
+
+              <button type="button" class="desk-row" data-id="7" data-cat="money">
+                <div class="cat-icon cat-money" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 9h12M14 4c0 5-3 7-8 7l7 9"/></svg>
+                </div>
+                <div class="row-main">
+                  <div class="row-title num">UP78 CT 6044</div>
+                  <div class="row-sub">Outside gearbox work ₹39,000</div>
+                </div>
+                <span class="inbox-age">4d</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Pane 3: Selected Detail -->
+          <section class="desk-detail-pane" aria-label="Selected inbox item detail">
+            <div class="detail-scroll" id="detailContent">
+              <!-- Populated by JS (default: item 0) -->
+            </div>
+            <div class="detail-actions-bar">
+              <div class="detail-btn-group" id="detailButtons">
+                <!-- Populated by JS -->
+              </div>
+              <span class="decision-feedback" id="decisionFeedback">Saved</span>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <p class="caption">Office desk — Windows</p>
+  </section>
+
+  <!-- ==================== 2 & 3. DRIVER (ME) & SUPERVISOR (TONIGHT) ==================== -->
+  <section class="phones-stage" aria-label="Mobile screens">
+
+    <!-- ==================== PHONE 1: DRIVER, ME (NO TAB BAR) ==================== -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <div class="status-bar" aria-hidden="true">
+            <span class="status-time">9:41</span>
+            <div class="status-icons">
+              <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.3" y="5" width="3" height="6" rx="1"/><rect x="8.6" y="2.5" width="3" height="8.5" rx="1"/><rect x="13" y="0" width="3" height="11" rx="1"/></svg>
+              <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.75" y="0.75" width="18" height="9.5" rx="2.5" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8V7.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </div>
+          </div>
+
+          <div class="app-scroll">
+            <header class="app-header">
+              <div class="app-header-titles">
+                <h1 class="screen-title">Ramlal</h1>
+                <p class="screen-date">Monday, 7 December · Driver</p>
+              </div>
+              <div class="user-avatar" style="background-color: var(--avatar-driver);" title="Ramlal — Driver">R</div>
+            </header>
+
+            <!-- Huge Check in button -->
+            <button type="button" class="checkin-btn" id="checkinBtn">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <span id="checkinLabel">Check in</span>
+            </button>
+
+            <!-- Your bus tonight -->
+            <div class="section-head">
+              <h2 class="section-label">Your bus tonight</h2>
+              <span class="section-meta">Bay 4</span>
+            </div>
+            <section class="card bus-tonight-card" aria-label="Your bus tonight">
+              <div class="bus-tonight-top">
+                <div>
+                  <div class="bus-tonight-reg num">RJ14 PA 4161</div>
+                  <div class="bus-tonight-model">Volvo 9600 Sleeper · Conductor: Pappu</div>
+                </div>
+                <span class="bus-time-pill num">9:30 PM</span>
+              </div>
+              <div class="route-bar">
+                <span class="route-cities">Jaipur to Delhi</span>
+                <span class="route-leave">Leaves 9:30 PM</span>
+              </div>
+            </section>
+
+            <!-- Report a problem & Add fuel -->
+            <div class="driver-actions">
+              <button type="button" class="driver-action-btn" id="reportProblemBtn">
+                <div class="driver-action-icon" style="background-color: var(--red-soft); color: var(--red);" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3L12 3z"/><path d="M12 9v4"/><circle cx="12" cy="16.5" r="0.7" fill="currentColor"/></svg>
+                </div>
+                <div>
+                  <div class="driver-action-label">Report a problem</div>
+                  <div class="driver-action-sub">Brakes, tyres, lights</div>
+                </div>
+              </button>
+
+              <button type="button" class="driver-action-btn" id="addFuelBtn">
+                <div class="driver-action-icon" style="background-color: var(--amber-soft); color: var(--amber);" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17"/><path d="M15 11h2a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h0"/><path d="M6 7h6v5H6z"/><line x1="2" y1="22" x2="16" y2="22"/></svg>
+                </div>
+                <div>
+                  <div class="driver-action-label">Add fuel</div>
+                  <div class="driver-action-sub">Diesel &amp; AdBlue slip</div>
+                </div>
+              </button>
+            </div>
+
+            <!-- Your attendance (Last 7 days) -->
+            <div class="section-head">
+              <h2 class="section-label">Your attendance</h2>
+              <span class="section-meta" id="attSummary">5 of 7 days</span>
+            </div>
+            <section class="card attendance-card" aria-label="Attendance last 7 days">
+              <div class="att-grid">
+                <div class="att-day">
+                  <span class="att-dow">Tue</span>
+                  <div class="att-circle att-present" title="Present">P</div>
+                  <span class="att-date">1</span>
+                </div>
+                <div class="att-day">
+                  <span class="att-dow">Wed</span>
+                  <div class="att-circle att-present" title="Present">P</div>
+                  <span class="att-date">2</span>
+                </div>
+                <div class="att-day">
+                  <span class="att-dow">Thu</span>
+                  <div class="att-circle att-present" title="Present">P</div>
+                  <span class="att-date">3</span>
+                </div>
+                <div class="att-day">
+                  <span class="att-dow">Fri</span>
+                  <div class="att-circle att-off" title="Off">Off</div>
+                  <span class="att-date">4</span>
+                </div>
+                <div class="att-day">
+                  <span class="att-dow">Sat</span>
+                  <div class="att-circle att-present" title="Present">P</div>
+                  <span class="att-date">5</span>
+                </div>
+                <div class="att-day">
+                  <span class="att-dow">Sun</span>
+                  <div class="att-circle att-present" title="Present">P</div>
+                  <span class="att-date">6</span>
+                </div>
+                <div class="att-day">
+                  <span class="att-dow">Mon</span>
+                  <div class="att-circle att-today" id="attToday" title="Today">—</div>
+                  <span class="att-date">7</span>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Driver — Me</p>
+    </div>
+
+    <!-- ==================== PHONE 2: SUPERVISOR, TONIGHT ==================== -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <div class="status-bar" aria-hidden="true">
+            <span class="status-time">9:41</span>
+            <div class="status-icons">
+              <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.3" y="5" width="3" height="6" rx="1"/><rect x="8.6" y="2.5" width="3" height="8.5" rx="1"/><rect x="13" y="0" width="3" height="11" rx="1"/></svg>
+              <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.75" y="0.75" width="18" height="9.5" rx="2.5" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="2.5" width="13.5" height="6" rx="1.2" fill="currentColor"/><path d="M20.2 3.8V7.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </div>
+          </div>
+
+          <div class="app-scroll with-tabs">
+            <header class="app-header">
+              <div class="app-header-titles">
+                <h1 class="screen-title">Tonight</h1>
+                <p class="screen-date">Monday, 7 December · 7 departures</p>
+              </div>
+              <div class="user-avatar" style="background-color: var(--avatar-supervisor);" title="Vajid — Supervisor">V</div>
+            </header>
+
+            <!-- Gate check filter chips -->
+            <div class="chips-row" id="tonightChips" role="tablist" aria-label="Filter departures">
+              <button type="button" class="chip active" data-gate="all">All <span class="chip-count">7</span></button>
+              <button type="button" class="chip" data-gate="passed">Passed <span class="chip-count">3</span></button>
+              <button type="button" class="chip" data-gate="pending">Not checked <span class="chip-count">3</span></button>
+              <button type="button" class="chip" data-gate="held">Held <span class="chip-count">1</span></button>
+            </div>
+
+            <!-- Departures list -->
+            <section class="list-card" id="tonightList" aria-label="Tonight's departures">
+              <div class="dep-row" data-gate="passed">
+                <div class="dep-top">
+                  <div class="dep-bus-block">
+                    <span class="dep-time">8:30 PM</span>
+                    <span class="dep-reg num">AR06 A 2257</span>
+                  </div>
+                  <span class="gate-pill gate-passed">Passed</span>
+                </div>
+                <div class="dep-bottom">
+                  <span class="dep-crew">Brijesh Kumar · Suresh</span>
+                  <span class="dep-route">Jaipur – Agra</span>
+                </div>
+              </div>
+
+              <div class="dep-row" data-gate="passed">
+                <div class="dep-top">
+                  <div class="dep-bus-block">
+                    <span class="dep-time">9:00 PM</span>
+                    <span class="dep-reg num">RJ14 PB 3312</span>
+                  </div>
+                  <span class="gate-pill gate-passed">Passed</span>
+                </div>
+                <div class="dep-bottom">
+                  <span class="dep-crew">Mahesh · Salim</span>
+                  <span class="dep-route">Jaipur – Udaipur</span>
+                </div>
+              </div>
+
+              <div class="dep-row" data-gate="pending">
+                <div class="dep-top">
+                  <div class="dep-bus-block">
+                    <span class="dep-time">9:30 PM</span>
+                    <span class="dep-reg num">RJ14 PA 4161</span>
+                  </div>
+                  <span class="gate-pill gate-pending">Not checked</span>
+                </div>
+                <div class="dep-bottom">
+                  <span class="dep-crew">Ramlal · Pappu</span>
+                  <span class="dep-route">Jaipur – Delhi</span>
+                </div>
+              </div>
+
+              <div class="dep-row" data-gate="held">
+                <div class="dep-top">
+                  <div class="dep-bus-block">
+                    <span class="dep-time">9:45 PM</span>
+                    <span class="dep-reg num">UP78 CT 7433</span>
+                  </div>
+                  <span class="gate-pill gate-held">Held</span>
+                </div>
+                <div class="dep-bottom">
+                  <span class="dep-crew">Devendra · Irfan</span>
+                  <span class="dep-route">Jaipur – Kanpur</span>
+                </div>
+              </div>
+
+              <div class="dep-row" data-gate="passed">
+                <div class="dep-top">
+                  <div class="dep-bus-block">
+                    <span class="dep-time">10:00 PM</span>
+                    <span class="dep-reg num">AR06 A 1194</span>
+                  </div>
+                  <span class="gate-pill gate-passed">Passed</span>
+                </div>
+                <div class="dep-bottom">
+                  <span class="dep-crew">Harish · Latif</span>
+                  <span class="dep-route">Jaipur – Ahmedabad</span>
+                </div>
+              </div>
+
+              <div class="dep-row" data-gate="pending">
+                <div class="dep-top">
+                  <div class="dep-bus-block">
+                    <span class="dep-time">10:30 PM</span>
+                    <span class="dep-reg num">UP78 CT 5109</span>
+                  </div>
+                  <span class="gate-pill gate-pending">Not checked</span>
+                </div>
+                <div class="dep-bottom">
+                  <span class="dep-crew">Kailash · Deepak</span>
+                  <span class="dep-route">Jaipur – Lucknow</span>
+                </div>
+              </div>
+
+              <div class="dep-row" data-gate="pending">
+                <div class="dep-top">
+                  <div class="dep-bus-block">
+                    <span class="dep-time">11:00 PM</span>
+                    <span class="dep-reg num">UP78 CT 6044</span>
+                  </div>
+                  <span class="gate-pill gate-pending">Not checked</span>
+                </div>
+                <div class="dep-bottom">
+                  <span class="dep-crew">Ramesh · Vinod</span>
+                  <span class="dep-route">Jaipur – Indore</span>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Supervisor Tab Bar: Yard, Tonight, Inbox, Fleet -->
+          <nav class="tab-bar" aria-label="Supervisor navigation">
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              <span>Yard</span>
+            </button>
+            <button type="button" class="tab-item active">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              <span>Tonight</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+              <span>Inbox</span>
+            </button>
+            <button type="button" class="tab-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="3"/><path d="M3 11h18M7 17v2m10-2v2"/></svg>
+              <span>Fleet</span>
+            </button>
+          </nav>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Supervisor — Tonight</p>
+    </div>
+  </section>
+
+  <script>
+    (function () {
+      // 1. Office Desk: Inbox Master-Detail Data & Interaction
+      const inboxItems = [
+        {
+          cat: 'safety',
+          catLabel: 'Safety',
+          age: 'Open 32 days',
+          title: 'UP78 CT 7433',
+          subtitle: 'Brakes reported, no job card opened',
+          facts: [
+            { label: 'Model', val: 'BharatBenz 1624' },
+            { label: 'Current status', val: 'Held at gate' },
+            { label: 'Reported by', val: 'Devendra (Driver)' }
+          ],
+          note: 'Rear air brake pressure drops on long downhill stretches. Driver reported the issue after the Kanpur run 32 days ago. No job card has been created yet and the bus is scheduled for 9:45 PM tonight.',
+          timeline: [
+            { what: 'Held at gate check by Vajid', when: 'Today, 7:15 PM', who: 'Supervisor flagged unresolved brake report' },
+            { what: 'Reminder escalated to Owner Inbox', when: '14 days ago', who: 'System · Unresolved > 14 days' },
+            { what: 'Brake fault logged', when: '5 Nov, 6:40 AM', who: 'Devendra · Jaipur–Kanpur return' }
+          ],
+          primaryBtn: 'Open job card & hold bus',
+          secondaryBtns: ['Assign to Mukesh', 'Call Vajid']
+        },
+        {
+          cat: 'safety',
+          catLabel: 'Safety',
+          age: 'Open 29 days',
+          title: 'RJ14 PA 4161',
+          subtitle: 'Front tyres worn past safe tread limit',
+          facts: [
+            { label: 'Model', val: 'Volvo 9600 Sleeper' },
+            { label: 'Current status', val: 'Scheduled 9:30 PM' },
+            { label: 'Reported by', val: 'Ramlal (Driver)' }
+          ],
+          note: 'Both front tyres show uneven outer shoulder wear below 2 mm. Store has two new 295/80R22.5 tyres in stock under Latif. Alignment check recommended after fitting.',
+          timeline: [
+            { what: 'Assigned to Jaipur–Delhi 9:30 PM', when: 'Today, 4:00 PM', who: 'Dispatch desk' },
+            { what: 'Tyre tread photo uploaded', when: '8 Nov, 11:20 AM', who: 'Ramlal · Bay 4' }
+          ],
+          primaryBtn: 'Approve tyre replacement',
+          secondaryBtns: ['Hold tonight’s trip', 'Ask Store']
+        },
+        {
+          cat: 'papers',
+          catLabel: 'Papers',
+          age: 'Expires in 5 days',
+          title: 'AR06 A 2257',
+          subtitle: 'Third-party & comprehensive insurance due 12 December',
+          facts: [
+            { label: 'Model', val: 'Eicher Skyline Pro' },
+            { label: 'Policy provider', val: 'New India Assurance' },
+            { label: 'Renewal quote', val: '₹64,800' }
+          ],
+          note: 'Current policy expires at midnight on 12 December. Broker has sent the renewal quote with 20% No Claim Bonus. Bus is currently on the Jaipur–Agra route.',
+          timeline: [
+            { what: 'Renewal quote received', when: 'Yesterday, 2:10 PM', who: 'Sharma Insurance Agency' },
+            { what: '15-day expiry alert sent', when: '27 Nov, 9:00 AM', who: 'Garage Saathi' }
+          ],
+          primaryBtn: 'Approve ₹64,800 renewal',
+          secondaryBtns: ['Request alternate quote', 'Download policy']
+        },
+        {
+          cat: 'waiting',
+          catLabel: 'Waiting',
+          age: 'Standing 11 days',
+          title: 'RJ14 PA 8820',
+          subtitle: 'Standing in workshop for radiator assembly',
+          facts: [
+            { label: 'Model', val: 'Volvo 9600 Multi-Axle' },
+            { label: 'Mechanic', val: 'Imran' },
+            { label: 'Supplier', val: 'Bharat Spares' }
+          ],
+          note: 'Radiator core cracked beyond recoring. Replacement part was ordered 10 days ago from Bharat Spares; delivery delayed due to pending overdue bill.',
+          timeline: [
+            { what: 'Follow-up call with supplier', when: 'Yesterday, 5:30 PM', who: 'Suresh (Store)' },
+            { what: 'Job card #412 opened', when: '26 Nov, 10:15 AM', who: 'Vajid (Supervisor)' }
+          ],
+          primaryBtn: 'Source from alternate dealer',
+          secondaryBtns: ['Release supplier payment', 'Message Imran']
+        },
+        {
+          cat: 'money',
+          catLabel: 'Money',
+          age: 'Overdue 18 days',
+          title: 'Bharat Spares',
+          subtitle: 'Invoice #BS-2914 for ₹1.42 lakh overdue',
+          facts: [
+            { label: 'Invoice amount', val: '₹1,42,000' },
+            { label: 'Parts covered', val: '14 job cards (Oct–Nov)' },
+            { label: 'Verified by', val: 'Suresh (Store)' }
+          ],
+          note: 'All 14 part receipts matched against store register. Supplier has paused radiator dispatch for RJ14 PA 8820 until partial or full settlement.',
+          timeline: [
+            { what: 'Store register verified', when: '3 Dec, 1:45 PM', who: 'Suresh (Store)' },
+            { what: 'Payment due date passed', when: '19 Nov', who: '30-day credit terms' }
+          ],
+          primaryBtn: 'Approve ₹1.42 lakh payment',
+          secondaryBtns: ['Pay ₹75,000 now', 'View invoice']
+        },
+        {
+          cat: 'waiting',
+          catLabel: 'Waiting',
+          age: 'Standing 9 days',
+          title: 'UP78 CT 5109',
+          subtitle: 'Standing for radiator hose & core',
+          facts: [
+            { label: 'Model', val: 'Eicher Skyline Pro' },
+            { label: 'Mechanic', val: 'Vijay' },
+            { label: 'Est. cost', val: '₹18,500' }
+          ],
+          note: 'Coolant leak traced to lower radiator tank. Local recoring shop quoted 2 days turnaround once approved.',
+          timeline: [
+            { what: 'Estimate submitted', when: '2 days ago', who: 'Vijay (Mechanic)' },
+            { what: 'Bus towed to yard', when: '28 Nov, 8:00 PM', who: 'Mohan Ji' }
+          ],
+          primaryBtn: 'Approve ₹18,500 repair',
+          secondaryBtns: ['Assign to Salim Khan']
+        },
+        {
+          cat: 'papers',
+          catLabel: 'Papers',
+          age: 'Due in 9 days',
+          title: 'RJ14 PB 3312',
+          subtitle: 'RTO fitness certificate renewal',
+          facts: [
+            { label: 'Model', val: 'Ashok Leyland 12M' },
+            { label: 'RTO office', val: 'Jaipur RTO' },
+            { label: 'Est. fee', val: '₹11,200' }
+          ],
+          note: 'Bus needs reflective tape refresh and speedometer calibration before RTO inspection slot on 14 December.',
+          timeline: [
+            { what: 'Inspection slot booked', when: '4 Dec, 11:00 AM', who: 'Office desk' }
+          ],
+          primaryBtn: 'Schedule yard prep',
+          secondaryBtns: ['Approve RTO fee']
+        },
+        {
+          cat: 'money',
+          catLabel: 'Money',
+          age: '4 days ago',
+          title: 'UP78 CT 6044',
+          subtitle: 'Outside gearbox overhaul ₹39,000',
+          facts: [
+            { label: 'Model', val: 'Tata Starbus Ultra' },
+            { label: 'Workshop', val: 'Vishwakarma Gear Works' },
+            { label: 'Amount', val: '₹39,000' }
+          ],
+          note: '3rd and 4th gear synchromesh rings replaced outside. Bus returned to yard and passed road test with Mohan Ji.',
+          timeline: [
+            { what: 'Road test passed', when: 'Yesterday, 3:20 PM', who: 'Mohan Ji' },
+            { what: 'Bill submitted', when: '3 Dec, 6:00 PM', who: 'Vishwakarma Gear Works' }
+          ],
+          primaryBtn: 'Approve ₹39,000 bill',
+          secondaryBtns: ['Query labour charge']
+        }
+      ];
+
+      const detailContent = document.getElementById('detailContent');
+      const detailButtons = document.getElementById('detailButtons');
+      const decisionFeedback = document.getElementById('decisionFeedback');
+      const deskRows = document.querySelectorAll('#deskList .desk-row');
+
+      function renderDetail(index) {
+        const item = inboxItems[index];
+        if (!item) return;
+
+        detailContent.innerHTML = `
+          <div class="detail-top-meta">
+            <span class="detail-pill ${item.cat}">${item.catLabel}</span>
+            <span class="detail-age">${item.age}</span>
+          </div>
+          <h1 class="detail-title num">${item.title}</h1>
+          <p class="detail-subtitle">${item.subtitle}</p>
+
+          <div class="detail-facts">
+            ${item.facts.map(f => `
+              <div class="fact-box">
+                <div class="fact-label">${f.label}</div>
+                <div class="fact-val num">${f.val}</div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="detail-section">
+            <div class="detail-section-label">Summary</div>
+            <div class="detail-note-card">${item.note}</div>
+          </div>
+
+          <div class="detail-section">
+            <div class="detail-section-label">Activity</div>
+            <div class="detail-timeline">
+              ${item.timeline.map(t => `
+                <div class="tl-item">
+                  <div class="tl-head">
+                    <span class="tl-what">${t.what}</span>
+                    <span class="tl-when">${t.when}</span>
+                  </div>
+                  <div class="tl-who">${t.who}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+
+        detailButtons.innerHTML = `
+          <button type="button" class="btn-desk-primary" data-action="${item.primaryBtn}">${item.primaryBtn}</button>
+          ${item.secondaryBtns.map(b => `<button type="button" class="btn-desk-secondary" data-action="${b}">${b}</button>`).join('')}
+        `;
+
+        decisionFeedback.classList.remove('show');
+      }
+
+      renderDetail(0);
+
+      document.getElementById('deskList').addEventListener('click', (e) => {
+        const row = e.target.closest('.desk-row');
+        if (!row) return;
+        deskRows.forEach(r => r.classList.toggle('selected', r === row));
+        renderDetail(Number(row.dataset.id));
+      });
+
+      detailButtons.addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        decisionFeedback.textContent = btn.dataset.action + ' — recorded';
+        decisionFeedback.classList.add('show');
+      });
+
+      // Office Desk filter chips
+      const deskChips = document.getElementById('deskChips');
+      deskChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('.chip');
+        if (!chip) return;
+        const filter = chip.dataset.filter;
+        deskChips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c === chip));
+        let firstVisible = null;
+        deskRows.forEach(row => {
+          const match = filter === 'all' || row.dataset.cat === filter;
+          row.classList.toggle('hidden', !match);
+          if (match && !firstVisible) firstVisible = row;
+        });
+        if (firstVisible) {
+          deskRows.forEach(r => r.classList.toggle('selected', r === firstVisible));
+          renderDetail(Number(firstVisible.dataset.id));
+        }
+      });
+
+      // Office Desk sidebar active state
+      const deskNav = document.getElementById('deskNav');
+      deskNav.addEventListener('click', (e) => {
+        const item = e.target.closest('.desk-nav-item');
+        if (!item) return;
+        deskNav.querySelectorAll('.desk-nav-item').forEach(n => n.classList.toggle('active', n === item));
+      });
+
+      // 2. Driver: Check in toggle
+      const checkinBtn = document.getElementById('checkinBtn');
+      const checkinLabel = document.getElementById('checkinLabel');
+      const attToday = document.getElementById('attToday');
+      const attSummary = document.getElementById('attSummary');
+      let checkedIn = false;
+
+      checkinBtn.addEventListener('click', () => {
+        checkedIn = !checkedIn;
+        checkinBtn.classList.toggle('checked', checkedIn);
+        checkinLabel.textContent = checkedIn ? 'Checked in · 9:41 PM' : 'Check in';
+        attToday.classList.toggle('checked', checkedIn);
+        attToday.textContent = checkedIn ? 'P' : '—';
+        attSummary.textContent = checkedIn ? '6 of 7 days' : '5 of 7 days';
+      });
+
+      // 3. Supervisor: Tonight gate filter chips
+      const tonightChips = document.getElementById('tonightChips');
+      const depRows = document.querySelectorAll('#tonightList .dep-row');
+
+      tonightChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('.chip');
+        if (!chip) return;
+        const gate = chip.dataset.gate;
+        tonightChips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c === chip));
+        depRows.forEach(row => {
+          const match = gate === 'all' || row.dataset.gate === gate;
+          row.classList.toggle('hidden', !match);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

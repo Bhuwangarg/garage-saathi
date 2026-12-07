@@ -167,3 +167,56 @@
      mouse target and still reads as a keypad. */
   [data-v2] .lg-pad .btn { min-height: 52px; }
 }
+
+/* ==========================================================================
+   THE SAATHI LOOK (Main.dc.html): the app's mark, then "who is signing in" as
+   one inset group. Same markup as before; only how it is drawn changes.
+   Prefixed `:is(html, dialog)[data-v2]` to outrank the rules above.
+   ========================================================================== */
+:is(html, dialog)[data-v2] .lg-mark {
+  width: 88px;
+  height: 88px;
+  margin-bottom: var(--s3);
+  border: 0;
+  border-radius: var(--r-group);
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-float);
+}
+:is(html, dialog)[data-v2] .lg-mark svg { width: 48px; height: 48px; }
+:is(html, dialog)[data-v2] .lg-biz { font-size: var(--t2); font-weight: 700; letter-spacing: -0.02em; }
+:is(html, dialog)[data-v2] .lg-tag { font-size: var(--t4); }
+
+/* The group head: small, upper case, grey, a little in from the group's edge. */
+:is(html, dialog)[data-v2] .lg-label {
+  margin: var(--s7) var(--s4) var(--s2);
+  font-size: var(--t7);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+:is(html, dialog)[data-v2] .lg-list { border: 0; border-radius: var(--r-group); }
+
+/* Each role carries its own tint in its icon tile, as the canvas gives each its colour. */
+:is(html, dialog)[data-v2] .lg-list > [data-role="owner"] > .lead:has(> svg) { background: var(--tint-indigo); }
+:is(html, dialog)[data-v2] .lg-list > [data-role="supervisor"] > .lead:has(> svg) { background: var(--tint-blue); }
+:is(html, dialog)[data-v2] .lg-list > [data-role="crewmanager"] > .lead:has(> svg) { background: var(--tint-teal); }
+:is(html, dialog)[data-v2] .lg-list > [data-role="office"] > .lead:has(> svg) { background: var(--tint-grey); }
+:is(html, dialog)[data-v2] .lg-list > [data-role="store"] > .lead:has(> svg) { background: var(--tint-green); }
+:is(html, dialog)[data-v2] .lg-list > [data-role="mechanic"] > .lead:has(> svg) { background: var(--tint-orange); }
+:is(html, dialog)[data-v2] .lg-list > [data-role="driver"] > .lead:has(> svg) { background: var(--tint-red); }
+:is(html, dialog)[data-v2] .lg-list > [data-role="conductor"] > .lead:has(> svg) { background: var(--tint-red); }
+
+/* The PIN: the same mark smaller, and keys as soft tiles. */
+:is(html, dialog)[data-v2] .lg-dot { width: 14px; height: 14px; }
+:is(html, dialog)[data-v2] .lg-pad .btn { border-radius: var(--r-btn); font-size: var(--t2); font-weight: 500; }
+/* The digits are the ink on a white key, as a phone's own keypad; the accent is for the one key that sends. */
+:is(html, dialog)[data-v2] .lg-pad .btn:not(.btn-primary):not(.btn-quiet) { background: var(--surface-raised); color: var(--ink); }
+:is(html, dialog)[data-v2] .lg-pad .btn-primary { font-size: var(--t3); }
+
+@media (min-width: 64em) {
+  :is(html, dialog)[data-v2].lg { border: 0; border-radius: var(--r-group); }
+}
+
+/* "Nobody has signed in on this phone yet": a quiet line in the group's own inset, not a centred sentence. */
+:is(html, dialog)[data-v2] .lg-label + .lg-tag { margin: 0 var(--s4); font-size: var(--t6); text-align: start; }

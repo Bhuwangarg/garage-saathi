@@ -1,0 +1,7 @@
+/* import from Excel (ix-). Tokens only. The progress bar moves by transform with no transition: it is a readout of a
+   count that changes in steps, not a motion (saathi-next-owner-yes-ui.md 1). */
+.ix-bar { height: 4px; margin: 0 14px 12px; overflow: hidden; border-radius: var(--r-pill); background-color: var(--track); }
+.ix-bar i { display: block; height: 100%; background-color: var(--action); transform-origin: left center; transform: scaleX(0); }
+.ix-pick { width: 100%; margin-top: 14px; cursor: pointer; }
+.ix-pick:focus-within { outline: 2px solid var(--action); outline-offset: 2px; }
+.ix-pick[aria-disabled="true"] { pointer-events: none; }

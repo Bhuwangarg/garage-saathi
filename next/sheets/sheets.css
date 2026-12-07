@@ -1,0 +1,18 @@
+/* The pieces every gaps slice shares (prefix sh-). Spec: docs/v2/plan/saathi-next-gaps-ui.md 2.4. Tokens only. */
+.sh-tool { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.sh-tool .k-search { flex: 1; margin-bottom: 0; }
+.sh-plus { width: 40px; height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--r-12); background-color: var(--fill); color: var(--ink); transition: transform var(--d-press) var(--e-press); }
+.sh-plus:active { transform: scale(0.94); }
+.dk-list .sh-tool { margin-bottom: 10px; }
+.dk-list .sh-plus { width: 32px; height: 32px; border-radius: var(--r-10); }
+.k-field.sh-stack { flex-direction: column; align-items: stretch; gap: 4px; padding: 10px 14px; }
+.sh-stack .k-field-l { font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.sh-stack .k-field-in { width: 100%; text-align: left; }
+.sh-unit { flex-shrink: 0; font-size: var(--fs-15); line-height: 20px; color: var(--text-2); }
+.sh-err { margin: 8px 4px 0; font-size: var(--fs-12); line-height: 16px; color: var(--red); }
+.sh-gap { height: 14px; }
+.sh-wrap { white-space: normal; overflow: visible; }
+.sh-fact { margin: 4px 4px 0; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.sh-gone { opacity: 0; transition: opacity var(--d-fast) var(--e-out); }
+:lang(hi) .sh-stack .k-field-l, :lang(hi) .sh-err, :lang(hi) .sh-fact { line-height: 20px; }
+@media (prefers-reduced-motion: reduce) { .sh-plus:active { transform: none; opacity: 0.7; } .sh-gone { transition: none; } }

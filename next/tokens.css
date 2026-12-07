@@ -1,0 +1,137 @@
+/* Saathi Next tokens: the Juice look, extracted from docs/v2/plan/juice/*.html (owner, floor, signin, desk).
+ * One :root block, custom properties only. This is the only stylesheet in next/ allowed to contain a hex or
+ * rgba() literal (test_next_kit.js enforces it); every other next/*.css reads a token from here.
+ *
+ * Where the four Juice files disagree (they do, by a shade: screen #f6f4f3 in owner, #f8f6f6 in floor and
+ * signin; track #ece9e8 vs #f1eeee; inactive #767676 vs #888) the page colour is the one #f7f5f4 that
+ * saathi-next-juice.md asks for, and the rest take the floor.html / signin.html value, the two files that
+ * draw the most screens. saathi-next-ui.md's own colour tokens (iOS blue tint and so on) are superseded.
+ *
+ * No brand hue: black is the only primary. The semantic colours are for state, never for decoration. */
+:root {
+  /* surfaces */
+  --bg: #f7f5f4;
+  --surface: #ffffff;
+  --fill: #f2f0f0;
+  --fill-key: #f0f0f0;
+  --fill-hover: #e6e3e3;
+  --track: #f1eeee;
+  --grabber: #d4d1d1;
+
+  /* ink */
+  --ink: #090909;
+  --text-2: #666666;
+  --text-3: #777777;
+  --text-4: #888888;
+  --text-search: #626262;
+  --chevron: #b4b4b4;
+
+  /* the one primary action */
+  --action: #1c1c1e;
+  --action-hover: #2a2a2c;
+  --on-action: #ffffff;
+
+  /* lines */
+  --hairline: rgba(9, 9, 9, 0.07);
+  --border: rgba(9, 9, 9, 0.06);
+  --border-card: rgba(9, 9, 9, 0.04);
+  --scrim: rgba(9, 9, 9, 0.28);
+
+  /* state: ink + soft pair, from owner.html (semantic) and floor.html (age pills) */
+  --red: #d93829;
+  --red-soft: #fdecea;
+  --amber: #c96a08;
+  --amber-soft: #fef3e2;
+  --green: #1f8a4c;
+  --green-soft: #e7f5ec;
+  --blue: #2563eb;
+  --blue-soft: #eaf1fe;
+  --purple: #7c3aed;
+  --purple-soft: #f3ecfe;
+  --slate: #6b7280;
+  --slate-soft: #eeeff1;
+  --age-fresh: #2e6b27;
+  --age-fresh-soft: #eef5ec;
+  --age-warn: #9a5b00;
+  --age-warn-soft: #fdf3e3;
+  --age-old: #b42318;
+  --age-old-soft: #fdeaea;
+
+  /* avatar palette: eight pastels taken from the circles in signin.html, index 0-7 (Kit.avatarColour) */
+  --av-0: #b9df77;
+  --av-1: #6ab0dc;
+  --av-2: #d4b978;
+  --av-3: #c988c6;
+  --av-4: #d99870;
+  --av-5: #8ccfc8;
+  --av-6: #9bb8e8;
+  --av-7: #66b874;
+
+  /* tab bar and sheet footer: solid by default; the blur is added only on touch devices (kit.css) */
+  --tabbar-bg: rgba(255, 255, 255, 0.97);
+  --tabbar-glass: rgba(255, 255, 255, 0.92);
+  --toast-bg: #1c1c1e;
+
+  /* shadow */
+  --sh-card: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --sh-tabbar: 0 8px 24px rgba(0, 0, 0, 0.08);
+  --sh-thumb: 0 2px 4px #dddddd;
+  --sh-sheet: 0 -12px 32px rgba(0, 0, 0, 0.14);
+  --sh-toast: 0 8px 24px rgba(0, 0, 0, 0.18);
+
+  /* type */
+  --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans Devanagari', 'Nirmala UI', Mangal, system-ui, sans-serif;
+  --fs-10: 10px;
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-15: 15px;
+  --fs-16: 16px;
+  --fs-18: 18px;
+  --fs-19: 19px;
+  --fs-20: 20px;
+  --fs-22: 22px;
+  --fs-24: 24px;
+  --fs-28: 28px;
+  --fs-32: 32px;
+  --fs-44: 44px;
+
+  /* radius */
+  --r-10: 10px;
+  --r-12: 12px;
+  --r-14: 14px;
+  --r-16: 16px;
+  --r-18: 18px;
+  --r-20: 20px;
+  --r-24: 24px;
+  --r-30: 30px;
+  --r-pill: 40px;
+  --r-full: 50%;
+
+  /* layout */
+  --gutter: 20px;
+  --phone-max: 600px;
+  --sheet-top: 74px;
+  --hit: 44px;
+
+  /* motion: transform and opacity only, nothing over 300ms, every exit 250ms or less */
+  --d-press: 100ms;
+  --d-release: 250ms;
+  --d-fast: 150ms;
+  --d-base: 200ms;
+  --d-exit: 250ms;
+  --d-sheet: 250ms;
+  --d-shake: 300ms;
+  --e-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --e-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --e-press: cubic-bezier(0.2, 0, 0, 1);
+
+  /* layers */
+  --z-tabbar: 20;
+  --z-scrim: 30;
+  --z-sheet: 40;
+  --z-sheet-2: 50;
+  --z-toast: 60;
+  --z-dialog: 70;
+}

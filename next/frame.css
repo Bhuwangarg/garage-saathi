@@ -1,0 +1,74 @@
+/* Saathi Next -- the frame: the stage the screens and the sign-in are drawn on, and the Profile sheet's own bits.
+ * Every colour, radius, duration and easing is a token (tokens.css, kit.css); no hex or rgba() here (test_next_kit.js
+ * checks). Chrome 109 floor (scripts/check-css-floor.sh next): no nesting, no inset shorthand.
+ *
+ * ui.md 1.5: the document never scrolls. #screen is a fixed full-viewport box with the ONE scroll container in it,
+ * so a sheet can open over it and close back to the same scroll position. `height: 100vh` is declared first and
+ * `100dvh` after it: a browser that knows dvh takes it, one that does not keeps vh. */
+
+:root { --d-unlock: 250ms; }
+
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+#app { position: fixed; top: 0; right: 0; bottom: 0; left: 0; }
+
+.fr-frame { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background-color: var(--bg); }
+.fr-frame[hidden], .fr-gate[hidden] { display: none; }
+
+.fr-screen { position: absolute; top: 0; right: 0; bottom: 0; left: 0; height: 100vh; height: 100dvh; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; outline: none; }
+
+/* A screen's content column. On a window wider than the phone it stays one centred column (ui.md 9.1), and the
+   tab bar's room is added at the foot so the last row is never behind the pill. */
+.fr-screen > * { max-width: var(--phone-max); margin-left: auto; margin-right: auto; padding-left: var(--gutter); padding-right: var(--gutter); }
+.fr-screen > :first-child { padding-top: calc(18px + env(safe-area-inset-top, 0px)); }
+.fr-has-tabs .fr-screen > :last-child { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
+.fr-screen > :last-child { padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
+
+/* The desk is the three-pane window of N7: it owns the whole box and its own padding. */
+.fr-desk .fr-screen { overflow: hidden; }
+.fr-desk .fr-screen > * { max-width: none; margin: 0; padding: 0; }
+
+.fr-pad { padding-top: 40px; display: grid; gap: 16px; }
+
+/* ---------------------------------------------------------------- the gate (sign-in) and the unlock, row M11 */
+.fr-gate { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: var(--z-sheet); background-color: var(--bg); overflow-y: auto; }
+
+/* A chosen sign-out comes back to the pad as a crossfade (--d-base). */
+.fr-gate-in { opacity: 0; }
+.fr-gate-in.fr-gate-on { opacity: 1; transition: opacity var(--d-base) var(--e-out); }
+
+/* The frame waits at 96% and transparent (no transition: it is placed, not moved), then both move together: the
+   gate goes down and out, the frame comes up and in. Transform and opacity only. */
+.fr-frame.fr-unlock-pre { transform: scale(0.96); opacity: 0; }
+.fr-frame.fr-unlock-in { transition: transform var(--d-unlock) var(--e-out), opacity var(--d-unlock) var(--e-out); }
+.fr-gate.fr-unlock-out { transform: scale(0.96); opacity: 0; pointer-events: none; transition: transform var(--d-unlock) var(--e-out), opacity var(--d-unlock) var(--e-out); }
+
+@media (prefers-reduced-motion: reduce) {
+  .fr-frame.fr-unlock-pre { transform: none; }
+  .fr-frame.fr-unlock-in, .fr-gate.fr-unlock-out { transition: opacity var(--d-base) var(--e-out); }
+  .fr-gate.fr-unlock-out { transform: none; }
+}
+
+/* ---------------------------------------------------------------- Profile sheet (ui.md 7.2) */
+.pf-top { display: flex; flex-direction: column; align-items: center; padding: 6px 0 18px; }
+.pf-name { margin-top: 12px; font-size: var(--fs-20); line-height: 26px; font-weight: 600; letter-spacing: -0.4px; text-align: center; }
+.pf-role { margin-top: 2px; font-size: var(--fs-14); line-height: 18px; color: var(--text-3); text-align: center; }
+.pf-lang { display: block; width: 168px; }
+.pf-lang .k-seg { margin-bottom: 0; }
+.pf-danger { color: var(--red); }
+.pf-pills { display: inline-flex; gap: 8px; }
+.pf-pill { height: 30px; padding: 0 14px; border-radius: var(--r-pill); background-color: var(--fill); color: var(--ink); font-size: var(--fs-13); line-height: 30px; font-weight: 600; white-space: nowrap; transition: transform var(--d-press) var(--e-press); }
+.pf-pill:active { transform: scale(0.97); }
+.pf-pill-red { color: var(--red); }
+
+/* A group with no heading (the owner's extras, Sign out) needs the air a heading would have given it. */
+.k-sheet-body .k-groupw + .k-groupw { margin-top: 16px; }
+
+/* The selfie slot, once a photo is taken: the picture itself, a little larger so the person can see their face. */
+.pf-has { width: 96px; height: 96px; background-size: cover; background-position: center; border-style: solid; }
+.pf-has svg { display: none; }
+
+:lang(hi) .pf-name { line-height: 32px; letter-spacing: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-pill:active { transform: none; opacity: 0.7; }
+}

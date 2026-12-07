@@ -218,3 +218,66 @@
 [data-v2] .ft-pc-n.jb-bad { color: var(--bad); }
 [data-v2] .ft-passfind { display: block; margin: 0 0 var(--s3); }
 [data-v2] .ft-more { width: 100%; margin-top: var(--s3); }
+
+/* ======================================================================== *
+ * Saathi (the Fuel artboard). Same buttons, same actions: Diesel and AdBlue are
+ * two tiles, the piece actions one inset group, the readings and lists the
+ * shared groups.
+ * ======================================================================== */
+:is(html, dialog)[data-v2] .ft-top { display: block; padding: 0 var(--pad) var(--s3); }
+:is(html, dialog)[data-v2] .ft-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); margin: 0 0 var(--s3); }
+:is(html, dialog)[data-v2] .ft-top .ft-tile {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: var(--s4);
+  flex: none; min-height: calc(var(--tap) * 2); padding: var(--s4); border-radius: var(--r-group);
+  text-align: start; font-size: var(--t4); font-weight: 600; line-height: 1.2;
+  background: var(--surface-raised); color: var(--ink);
+}
+:is(html, dialog)[data-v2] .ft-top .ft-tile svg { width: calc(var(--s7) - var(--s1)); height: calc(var(--s7) - var(--s1)); color: var(--tint-orange); }
+:is(html, dialog)[data-v2] .ft-top .ft-tile.btn-primary { background: var(--accent); color: var(--accent-ink); }
+:is(html, dialog)[data-v2] .ft-top .ft-tile.btn-primary svg { color: var(--accent-ink); }
+/* Only one tile (a storekeeper without diesel never reaches here, but a role with AdBlue alone would): full width. */
+:is(html, dialog)[data-v2] .ft-tiles > .ft-tile:only-child { grid-column: 1 / -1; }
+:is(html, dialog)[data-v2] .ft-list { display: block; border-radius: var(--r-group); background: var(--surface-raised); overflow: hidden; }
+:is(html, dialog)[data-v2] .ft-top .ft-li {
+  display: flex; align-items: center; justify-content: flex-start; gap: var(--s3); width: 100%; flex: none;
+  min-height: var(--tap); border-radius: 0; background: transparent; color: var(--ink);
+  font-size: var(--t5); font-weight: 400; text-align: start;
+}
+:is(html, dialog)[data-v2] .ft-top .ft-li + .ft-li {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+:is(html, dialog)[data-v2] .ft-top .ft-li svg { color: var(--accent); }
+html[data-density="desk"] .ft-top .ft-tile { min-height: calc(var(--tap) * 1.5); flex-direction: row; align-items: center; padding: var(--s3); }
+html[data-density="desk"] .ft-top .ft-tile svg { width: var(--s5); height: var(--s5); }
+
+/* The last fill is the subtitle under the title. */
+:is(html, dialog)[data-v2] .ft-last { padding-top: 0; }
+:is(html, dialog)[data-v2] .ft-cap { padding-inline: var(--s4); }
+
+/* At a desk the header is one band, not a stack: the two tiles and the piece actions side by side, so a result of
+ * "Find a piece" stays in the top half of the window (the layout sweep's `found`). */
+@media (min-width: 1024px) {
+  html[data-density="desk"] .ft-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s3); align-items: stretch; }
+  html[data-density="desk"] .ft-top .ft-tiles { margin: 0; }
+  html[data-density="desk"] .ft-top .ft-tile { min-height: 0; }
+  html[data-density="desk"] .ft-top .ft-li { min-height: var(--s7); }
+  html[data-density="desk"] .ft-top .ft-tiles:only-child,
+  html[data-density="desk"] .ft-top .ft-list:only-child { grid-column: 1 / -1; }
+}
+
+/* A bus in the pick list is a row with a round mark at its end that fills when it is the one chosen, not the browser's
+ * radio blown up to the 48px tap: the whole row is the target (it is a label), the mark only says which. */
+:is(html, dialog)[data-v2] .ft-bus-r {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--s5);
+  height: var(--s5);
+  border: 2px solid var(--ink-dim);
+  border-radius: 50%;
+  background: transparent;
+}
+:is(html, dialog)[data-v2] .ft-bus-r:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 4px var(--surface-raised);
+}

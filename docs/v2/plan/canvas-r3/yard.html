@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Yard</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.press:active{background:#E5E5EA}
+.scroll::-webkit-scrollbar{display:none}
+input::placeholder{color:#8A8A8E}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 4px">
+      <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">Yard</h1>
+      <a href="JobCard.dc.html" aria-label="New job card" style="width: 36px; height: 36px; border-radius: 18px; background: #007AFF; display: flex; align-items: center; justify-content: center">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+      </a>
+    </div>
+    <p style="margin: 4px 4px 0; font-size: 15px; color: #6C6C70">28 buses standing · the longest wait first</p>
+
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px">
+      <sc-for list="{{stats}}" as="s" hint-placeholder-count="3">
+        <button type="button" aria-pressed="{{s.on}}" onClick="{{s.pick}}" style="border: 0; text-align: left; border-radius: 18px; padding: 12px 12px 10px; background: {{s.bg}}; color: {{s.fg}}; font: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 2px">
+          <span style="font-size: 26px; font-weight: 700; letter-spacing: -0.5px">{{s.n}}</span>
+          <span style="font-size: 13px; font-weight: 600; opacity: 0.85">{{s.label}}</span>
+        </button>
+      </sc-for>
+    </div>
+
+    <label style="margin-top: 14px; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 12px; background: #E3E3E8">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A8A8E" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Search buses</span>
+      <input type="search" placeholder="Bus, fault or mechanic" style="flex: 1; border: 0; background: transparent; font: inherit; font-size: 17px; outline: none; color: #1C1C1E">
+    </label>
+
+    <div style="margin-top: 16px; background: #FFFFFF; border-radius: 22px; overflow: hidden">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="6">
+        <a href="JobCard.dc.html" class="press" style="display: flex; gap: 12px; padding: 0 16px; color: #1C1C1E">
+          <span style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: {{r.sep}}">
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+              <span style="font-size: 17px; font-weight: 600">{{r.reg}}</span>
+              <span style="font-size: 15px; color: #3C3C43; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.fault}}</span>
+              <span style="display: flex; align-items: center; gap: 6px; margin-top: 2px">
+                <span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: {{r.stateBg}}; color: {{r.stateFg}}">{{r.state}}</span>
+                <span style="font-size: 13px; color: #6C6C70">{{r.who}}</span>
+              </span>
+            </span>
+            <span style="display: flex; flex-direction: column; align-items: flex-end">
+              <span style="font-size: 22px; font-weight: 700; letter-spacing: -0.4px; color: {{r.idleColor}}">{{r.idle}}</span>
+              <span style="font-size: 12px; color: #6C6C70">standing</span>
+            </span>
+            <svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#C4C4C7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6-6 6"></path></svg>
+          </span>
+        </a>
+      </sc-for>
+    </div>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="supervisor" active="yard" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { f: '' }; }
+  renderVals() {
+    const f = this.state.f;
+    const all = [
+      ['RJ14 PC 4331', 'Engine oil leak, low pickup', 'wait', 'Mukesh', '9 d'],
+      ['AR06 A 5355', 'AC not cooling, compressor noise', 'parts', 'Imran', '6 d'],
+      ['UP78 ET 5034', 'Diesel leak near the injector pump', 'new', 'Nobody yet', '4 d'],
+      ['RJ14 PB 8117', 'Clutch slipping', 'started', 'Suresh, Mukesh', '2 d'],
+      ['NL01 B 1090', 'AC not cooling', 'new', 'Nobody yet', '36 h'],
+      ['RJ14 PB 8738', 'Gear shifting hard, 2nd to 3rd', 'started', 'Imran', '19 h'],
+      ['RJ14 PE 2621', 'Alternator not charging', 'parts', 'Suresh', '12 h'],
+      ['RJ14 PB 1386', 'Body panel dent, rear left', 'new', 'Nobody yet', '2 h']
+    ];
+    const look = {
+      new: ['Not started', '#FFF0F0', '#C4271D'], started: ['Started', '#EAF9EE', '#1E7A35'],
+      parts: ['Waiting for a part', '#FFF4E5', '#A35200'], wait: ['Not started', '#FFF0F0', '#C4271D']
+    };
+    const group = (k) => (k === 'wait' ? 'new' : k);
+    const shown = all.filter((r) => !f || group(r[2]) === f);
+    const stats = [['new', 'Not started', '#FF3B30'], ['started', 'Started', '#34C759'], ['parts', 'Need a part', '#FF9500']].map(([id, label, c]) => ({
+      label, n: String(all.filter((r) => group(r[2]) === id).length),
+      on: f === id ? 'true' : 'false', bg: f === id ? c : '#FFFFFF', fg: f === id ? '#FFFFFF' : '#1C1C1E',
+      pick: () => this.setState({ f: f === id ? '' : id })
+    }));
+    const rows = shown.map((r, i) => ({
+      reg: r[0], fault: r[1], state: look[r[2]][0], stateBg: look[r[2]][1], stateFg: look[r[2]][2], who: r[3], idle: r[4],
+      idleColor: /d$/.test(r[4]) && parseInt(r[4], 10) >= 4 ? '#C4271D' : '#1C1C1E',
+      sep: i < shown.length - 1 ? '0.5px solid #D1D1D6' : '0'
+    }));
+    return { stats, rows };
+  }
+}
+</script>
+</body>
+</html>

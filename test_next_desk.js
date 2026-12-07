@@ -1,0 +1,239 @@
+/* Tests for next/ slice N7: desk.js (the three-pane desk the owner, supervisor and office get from 1280px).
+ * Run: node test_next_desk.js   (part 1 needs no browser; part 2 drives a real Chrome over the DevTools protocol (next_cdp.js) on a page
+ * it builds itself -- no server, no port -- and exits non-zero on any failure)
+ *
+ * What the slice cut (saathi-next-frontend-slices.md, N7) asks this file to hold:
+ *   1. places per role come from caps: the office has People and Reviews and nothing else under today's caps
+ *   2. a sheet opened while the desk is mounted renders into the detail pane, not as a sheet over the page
+ *   3. unmounting puts sheets back
+ * and what the desk has to get right and nothing else would notice:
+ *   - the owner and the supervisor have their places, and only the places their caps reach (a place whose cap is
+ *     taken away is gone)
+ *   - every place opens a screen some slice registered (a typo in a screen id is a sidebar item that draws nothing)
+ *   - the picker stays a modal (it asks a question and resolves a promise; drawn in the detail it would replace the
+ *     form it was asked from)
+ *   - a second sheet opened from inside the detail puts a "Back to ..." above it, and back brings the first one again
+ *   - close() on a sheet empties the pane; a redraw keeps the chosen row and the open sheet; 220 / 400 / the rest
+ *
+ * Each claim was broken once, alone, and watched go red; the build report names which. */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const NEXT = path.join(ROOT, 'next');
+const read = (p) => fs.readFileSync(p, 'utf8');
+
+let fails = 0;
+const QUEUE = [];
+function test(name, fn) { QUEUE.push({ name, fn }); }
+async function runAll() {
+  for (const t of QUEUE) {
+    try { await t.fn(); console.log('  ok  ' + t.name); }
+    catch (e) { console.log(' FAIL ' + t.name + '\n        ' + String(e && e.message).split('\n').join('\n        ')); fails++; }
+  }
+  console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok');
+  process.exit(fails ? 1 : 0);
+}
+
+global.W = require(path.join(NEXT, 'words.js'));
+global.Icon = require(path.join(NEXT, 'icons.js'));
+global.Kit = require(path.join(NEXT, 'kit.js'));
+global.Caps = require(path.join(ROOT, 'v2', 'caps.js'));
+const Desk = require(path.join(NEXT, 'desk.js'));
+
+const ids = (role) => Desk.places(role).map((p) => p.id);
+
+/* ================================================================= part 1: places */
+
+test('owner: Today, Inbox, Money, Buses, People, Fuel, Reviews', () => {
+  assert.deepStrictEqual(ids('owner'), ['today', 'inbox', 'money', 'buses', 'people', 'fuel', 'stock', 'reviews']);
+});
+
+test('supervisor: Yard, Tonight, Inbox, Buses, People, Fuel, Money (Money as a Fleet segment)', () => {
+  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'people', 'fuel', 'stock', 'fmoney']);
+  const m = Desk.places('supervisor').filter((p) => p.id === 'fmoney')[0];
+  assert.strictEqual(m.screen, 'fleet');
+  assert.strictEqual(m.seg, 'money');
+});
+
+test('office sees only People and Reviews under today\'s caps (ux.md "Office")', () => {
+  assert.deepStrictEqual(ids('office'), ['people', 'reviews']);
+});
+
+test('the roles that keep the phone layout have no desk places', () => {
+  ['crewmanager', 'store', 'mechanic', 'driver', 'conductor', '', undefined].forEach((r) => assert.deepStrictEqual(ids(r), [], String(r)));
+});
+
+test('a place is drawn only while its cap is held', () => {
+  const real = global.Caps.can;
+  try {
+    global.Caps.can = (role, cap) => cap !== 'viewAttention' && real(role, cap);
+    assert.ok(ids('owner').indexOf('inbox') < 0, 'Inbox still there without viewAttention');
+    assert.ok(ids('owner').indexOf('money') >= 0);
+    global.Caps.can = (role, cap) => cap !== 'crewReviews' && real(role, cap);
+    assert.deepStrictEqual(ids('office'), ['people']);
+    global.Caps.can = () => false;
+    assert.deepStrictEqual(ids('owner'), []);
+  } finally { global.Caps.can = real; }
+});
+
+test('every place opens a screen some slice registers', () => {
+  const src = fs.readdirSync(path.join(NEXT, 'screens')).filter((f) => /\.js$/.test(f))
+    .map((f) => read(path.join(NEXT, 'screens', f))).join('\n');
+  const reg = {};
+  src.replace(/App\.screen\('([a-z]+)'/g, (m, id) => { reg[id] = true; return m; });
+  Desk.ITEMS.forEach((it) => assert.ok(reg[it.screen], it.id + ' opens screen "' + it.screen + '" and nobody registers it'));
+});
+
+test('every place has a word with English and Hindi, and an icon', () => {
+  Desk.ITEMS.forEach((it) => {
+    assert.ok(W.t(it.word) && W.t(it.word) !== it.word, 'no word ' + it.word);
+    assert.ok(Icon.names().indexOf(it.icon) >= 0, 'no icon ' + it.icon);
+  });
+  ['dkWorkshop', 'dkNothing', 'dkMenu', 'dkBack'].forEach((id) => {
+    assert.ok(W.missing().indexOf(id) < 0, id + ' has no Hindi');
+    assert.ok(W.t(id) && W.t(id) !== id, id + ' is not registered');
+  });
+});
+
+test('desk.css: 220 / 400 / the rest; tokens only; nothing blurs; no desk rule outside .dk', () => {
+  const css = read(path.join(NEXT, 'desk.css'));
+  assert.ok(/grid-template-columns:\s*220px 400px minmax\(0, 1fr\)/.test(css), 'sidebar 220, list 400, detail the rest');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'hex literal');
+  assert.ok(!/rgba?\(/.test(css), 'rgba literal');
+  assert.ok(!/backdrop-filter|blur\(/.test(css), 'blur on a mouse PC');
+  css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').forEach((rule) => {
+    const sel = rule.split('{')[0].trim();
+    if (!sel || /^@/.test(sel)) return;
+    sel.split(',').forEach((s) => assert.ok(/\.dk\b|\.dk-/.test(s), 'selector outside the desk: ' + s.trim()));
+  });
+});
+
+/* ================================================================= part 2: a real page */
+
+test('in a real page: sheets go to the detail pane, the picker stays a modal, unmount restores sheets', async () => {
+  const browser = await require('./next_cdp.js').launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.setContent('<!doctype html><html lang="en"><head><base href="/next/"></head><body><div id="app"><main id="screen"></main></div></body></html>');
+    for (const css of ['tokens.css', 'kit.css', 'frame.css', 'desk.css']) await page.addStyleTag({ content: read(path.join(NEXT, css)).replace(/url\('fonts[^)]*\)/g, 'local(x)') });
+    for (const js of ['kit.js', 'words.js', 'icons.js'].map((f) => path.join(NEXT, f)).concat([path.join(ROOT, 'v2', 'caps.js'), path.join(NEXT, 'desk.js')])) await page.addScriptTag({ content: read(js) });
+    await page.addScriptTag({ content: `
+      window.S = { user: { id: 'u-test', name: 'Test Owner (owner)', role: 'owner' }, cache: {}, route: null };
+      var rowsOf = function (el) {
+        el.innerHTML = '<div class="k-header"><h1 class="k-title">Inbox</h1></div>' + Kit.group({ rows: [
+          Kit.row({ act: 'item', args: 'a', title: 'Row A', sub: 'first' }), Kit.row({ act: 'item', args: 'b', title: 'Row B', sub: 'second' })] });
+        Kit.on(el, 'item', function (b) {
+          var name = b.args === 'a' ? 'Row A' : 'Row B';
+          window.__h = Kit.sheet.open({ name: 'inboxItem', title: name, body: '<button class="k-btn" data-act="more" id="more">More</button>', origin: b,
+            actions: Kit.button({ label: 'Go', kind: 'primary', act: 'go' }), onClose: function () { window.__closed = (window.__closed || 0) + 1; } });
+          Kit.on(window.__h.el, 'more', function (m) { window.__h2 = Kit.sheet.open({ name: 'second', title: 'Second', body: 'two', origin: m }); });
+        });
+      };
+      var plain = function (t) { return function (el) { el.innerHTML = '<div class="k-header"><h1 class="k-title">' + t + '</h1></div>'; }; };
+      var defs = { inbox: { render: rowsOf, count: function () { return 7; } }, today: { render: plain('Today') }, money: { render: plain('Money') },
+        fleet: { render: plain('Fleet') }, people: { render: plain('People') }, reviews: { render: plain('Reviews') } };
+      window.App = { registry: function () { return { screens: defs, sheets: {} }; } };
+      window.mk = function (role) { return { user: { id: 'u-test', name: 'Test Owner (owner)', role: role }, role: role, can: function (c) { return Caps.can(role, c); },
+        now: function () { return Date.now(); }, rows: function () { return []; }, redraw: function () {}, desk: true }; };
+    ` });
+
+    const q = (sel) => page.evaluate((s) => document.querySelectorAll(s).length, sel);
+    const text = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return e ? e.textContent.trim() : null; }, sel);
+
+    /* office first: two places, no more */
+    await page.evaluate(() => Desk.mount(document.getElementById('screen'), mk('office')));
+    assert.deepStrictEqual(await page.$$eval('.dk-item', (e) => e.map((x) => x.querySelector('span span').textContent)), ['People', 'Reviews']);
+    await page.evaluate(() => { Desk.unmount(); S.route = null; });
+
+    /* owner */
+    await page.evaluate(() => Desk.mount(document.getElementById('screen'), mk('owner')));
+    const items = await page.$$eval('.dk-item', (e) => e.map((x) => x.querySelector('span span').textContent));
+    assert.deepStrictEqual(items, ['Today', 'Inbox', 'Money', 'Buses', 'People', 'Fuel', 'Stock', 'Reviews']);
+    assert.strictEqual(await text('.dk-item.on'), 'Today');
+    assert.strictEqual(await text('.dk-nav .dk-item[data-args="inbox"] .dk-count'), '7', 'the Inbox count is the screen\'s own count()');
+
+    const w = await page.evaluate(() => ({ s: document.querySelector('.dk-side').offsetWidth, d: document.querySelector('.dk-detail').offsetWidth }));
+    assert.strictEqual(w.s, 220);
+    assert.strictEqual(w.d, 1366 - 220, 'Today has no list: the detail is the rest');
+
+    await page.click('.dk-item[data-args="inbox"]');
+    const w2 = await page.evaluate(() => ({ l: document.querySelector('.dk-list').offsetWidth, d: document.querySelector('.dk-detail').offsetWidth }));
+    assert.strictEqual(w2.l, 400);
+    assert.strictEqual(w2.d, 1366 - 220 - 400);
+    assert.strictEqual(await text('.dk-detail'), 'Nothing selected');
+
+    /* a sheet opened while mounted is the detail, not a sheet */
+    await page.click('.dk-list [data-args="a"]');
+    assert.strictEqual(await q('.k-sheet'), 0, 'a sheet was drawn over the page');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row A');
+    assert.strictEqual(await q('.dk-list .k-row.dk-sel'), 1);
+    assert.strictEqual(await q('.dk-back'), 0, 'the first sheet has nothing to go back to');
+    assert.ok(await q('.dk-detail .k-sheet-act [data-act="go"]') === 1, 'the footer buttons are in the pane');
+
+    /* a second sheet from inside the detail: back above it, and back brings the first */
+    await page.click('.dk-detail #more');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Second');
+    assert.strictEqual(await text('.dk-back'), 'Back to Row A');
+    await page.click('.dk-back');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row A');
+
+    /* another row replaces it */
+    await page.click('.dk-list [data-args="b"]');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row B');
+    assert.strictEqual(await page.evaluate(() => document.querySelector('.dk-list .dk-sel .k-row-title').textContent), 'Row B');
+    assert.strictEqual(await q('.dk-back'), 0);
+
+    /* the picker is the one sheet that stays a modal, and the form under it stays */
+    await page.evaluate(() => { window.__pick = null; Kit.picker({ title: 'Pick a bus', items: [{ id: 'x', title: 'Bus X' }] }).then(function (it) { window.__pick = it; }); });
+    assert.strictEqual(await q('.k-sheet[data-sheet="picker"]'), 1, 'the picker is not a modal');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row B', 'the picker replaced the detail');
+    await page.click('.k-sheet[data-sheet="picker"] [data-act="pick"]');
+    await page.waitForFunction(() => window.__pick && window.__pick.id === 'x');
+    await page.waitForTimeout(400);
+
+    /* spec.modal (decision D3: a shown PIN) is drawn as a real sheet over the desk and the pane keeps what it had, so
+       nothing the sheet shows lands in the pane's back stack. spec.confirmClose makes it ask, in its own words, on every
+       way out except its own handle.close(). */
+    await page.evaluate(() => { window.__m = Kit.sheet.open({ name: 'pinOnce', title: 'Modal one', body: 'shown once', modal: true,
+      confirmClose: { title: 'Close without noting it?', body: 'It cannot be shown again.', ok: 'Close it', cancel: 'Keep it open' } }); });
+    assert.strictEqual(await q('.k-sheet[data-sheet="pinOnce"]'), 1, 'a modal sheet was not drawn as a sheet');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row B', 'a modal sheet replaced the detail');
+    await page.click('.k-sheet[data-sheet="pinOnce"] .k-close');
+    assert.strictEqual(await text('.k-dialog-t'), 'Close without noting it?', 'confirmClose did not ask, or asked in the kit\'s words');
+    assert.strictEqual(await text('.k-dlg-ok'), 'Close it');
+    assert.strictEqual(await text('.k-dlg-b[data-v="0"]'), 'Keep it open');
+    await page.click('.k-dlg-b[data-v="0"]');
+    await page.waitForTimeout(400);
+    assert.strictEqual(await q('.k-sheet[data-sheet="pinOnce"]'), 1, 'keeping it open closed it');
+    await page.evaluate(() => window.__m.close());
+    await page.waitForTimeout(400);
+    assert.strictEqual(await q('.k-sheet[data-sheet="pinOnce"]'), 0, 'the sheet\'s own close() must not ask');
+    assert.strictEqual(await q('.k-dialog'), 0);
+
+    /* a redraw keeps the chosen row and the open sheet */
+    await page.evaluate(() => Desk.redraw(mk('owner')));
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row B');
+    assert.strictEqual(await q('.dk-list .k-row.dk-sel'), 1, 'the chosen row was forgotten by a redraw');
+
+    /* the sheet's own close() empties the pane and unmarks the row */
+    await page.evaluate(() => window.__h.close());
+    assert.strictEqual(await text('.dk-detail'), 'Nothing selected');
+    assert.strictEqual(await q('.dk-list .k-row.dk-sel'), 0);
+
+    /* unmount puts the sheets back */
+    await page.click('.dk-list [data-args="a"]');
+    await page.evaluate(() => Desk.unmount());
+    assert.strictEqual(await q('.dk'), 0);
+    assert.strictEqual(await q('body.dk-on'), 0);
+    await page.evaluate(() => { window.__h = Kit.sheet.open({ name: 'inboxItem', title: 'After', body: 'x' }); });
+    assert.strictEqual(await q('.k-sheet'), 1, 'after unmount a sheet is a sheet again');
+    assert.deepStrictEqual(errors, [], 'page errors: ' + errors.join(' | '));
+  } finally { await browser.close(); }
+});
+
+runAll();

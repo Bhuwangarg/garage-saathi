@@ -815,7 +815,7 @@ test('5.8 the states: loading, empty, error, offline', () => {
   assert(/data-act="ftLog" data-kind="fuel"/.test(loading), 'the five buttons wait for a store');
   /* CHANGED ON PURPOSE, round 8 (29 Nov 2026), items 6 and 7: the two Fit buttons open the old app's several-at-once
    * sheet (ftFitMany), and "Add a piece" is the fifth; none of the five waits for a store. */
-  assert.strictEqual(count(loading, /class="btn[^"]*"[^>]*data-act="ft(Log|FitMany|AddPiece)"/g), 5);
+  assert.strictEqual(count(loading, /class="(?:ft-[a-z]+ )?btn[^"]*"[^>]*data-act="ft(Log|FitMany|AddPiece)"/g), 5);
   const empty = l.Fuel.render(shell({ cache: { buses: [], fuel: [], def: [], components: [] } }));
   assert(/No fills recorded yet/.test(empty) && /Log the first diesel fill\./.test(empty));
   const off = l.Fuel.render(shell({ cache: cacheOf(), offline: true }));
@@ -1480,10 +1480,10 @@ test('13.5 render is pure: the same model twice is the same string, and it reads
 
 test('13.6 the stylesheet respects the floor: hsl via tokens, px only in borders, outlines and shadows', () => {
   const css = read(V2('ui/fuel.css')).replace(/\/\*[\s\S]*?\*\//g, '');
-  const bad = css.split('\n').filter((l) => /\d+px/.test(l) && !/^\s*(border|outline|box-shadow)/.test(l) && !/^\s*outline-offset/.test(l));
+  const bad = css.split('\n').filter((l) => /\d+px/.test(l) && !/^\s*(border|outline|box-shadow)/.test(l) && !/^\s*outline-offset/.test(l) && !/^@media \(min-width: 1024px\) \{$/.test(l));
   assert.deepStrictEqual(bad, []);
   assert(!/transition|animation|@keyframes/.test(css), 'this screen animates nothing of its own');
-  assert(!/^\s*[^{}\n]*\{/m.test(css.split('\n').filter((l) => /^[^\s/@}]/.test(l) && !/^\[data-v2\]/.test(l)).join('\n')), 'a selector not scoped to [data-v2]');
+  assert(!/^\s*[^{}\n]*\{/m.test(css.split('\n').filter((l) => /^[^\s/@}]/.test(l) && !/^(\[data-v2\]|:is\(html, dialog\)\[data-v2\]|html\[data-density="desk"\] )/.test(l)).join('\n')), 'a selector not scoped to [data-v2]');
 });
 
 /* ===================================================================================================

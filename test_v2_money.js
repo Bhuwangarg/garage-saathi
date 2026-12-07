@@ -708,6 +708,24 @@ test('§1.4 the money pit opens on "By total", because rupees are knowable and p
  * 4. THE ROWS: no age in one, and none a person may not act on
  * ===================================================================================================== */
 
+/* The Money artboard: the total is ONE hero, the parts it is made of are a stacked bar (each segment as wide as its
+ * share) with a legend line each (swatch, name, share, figure), and "these six add up to the total" stays on screen as
+ * the footnote. MUTATION: draw the parts as bare rows again (drop `.mo-bar` / `.mo-leg`), or drop `moReconcile`. */
+test('the total is one hero over a stacked bar and a legend, and the six-add-up rule stays as a footnote', () => {
+  const l = asRole('u-own');
+  const html = l.win.Money.render(l.model);
+  const bar = /<div class="mo-bar" role="img" aria-label="([^"]*)">([\s\S]*?)<\/div>/.exec(html);
+  assert(bar, 'no stacked bar under the total');
+  const segs = bar[2].match(/<span class="mo-seg mo-c-[a-z]+" style="flex:[0-9.]+"><\/span>/g) || [];
+  assert(segs.length >= 2, 'the bar has ' + segs.length + ' segments');
+  assert.strictEqual(segs.length, (bar[1].match(/%/g) || []).length, 'the bar and its spoken label disagree');
+  const legend = html.split('<div class="mo-leg">').length - 1;
+  assert.strictEqual(legend, 6, 'the legend has ' + legend + ' lines, not one for each of the six parts');
+  assert(html.indexOf('mo-bar') < html.indexOf('mo-legend'), 'the legend is above the bar');
+  assert(spoken(html).includes('These six add up to the total'), 'the rule that the six add up left the screen');
+  assert.strictEqual(html.split('class="stat"').length - 1 >= 1, true, 'the hero figure is gone');
+});
+
 test('foundation §2.3 rule 4: no figure inside a row or a table cell carries an age note', () => {
   const l = asRole('u-own', { density: 'desk' });
   l.win.Money.render(l.model);

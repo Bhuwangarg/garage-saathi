@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Store counter</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.press:active{opacity:0.7}
+.scroll::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <h1 style="margin: 0 4px; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">Counter</h1>
+    <p style="margin: 4px 4px 0; font-size: 15px; color: #6C6C70">Every part goes out against a job card.</p>
+
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px">
+      <a href="JobCard.dc.html" class="press" style="background: #007AFF; color: #FFFFFF; border-radius: 22px; padding: 16px; display: flex; flex-direction: column; gap: 22px">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"></path><path d="M4 21h16"></path></svg>
+        <span style="font-size: 17px; font-weight: 600">Issue a part</span>
+      </a>
+      <a href="Store.dc.html" class="press" style="background: #FFFFFF; color: #1C1C1E; border-radius: 22px; padding: 16px; display: flex; flex-direction: column; gap: 22px">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#34C759" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
+        <span style="font-size: 17px; font-weight: 600">Stock arrived<br><span style="font-size: 13px; font-weight: 500; color: #6C6C70">Photograph the bill</span></span>
+      </a>
+    </div>
+
+    <div style="display: flex; justify-content: space-between; align-items: baseline; margin: 26px 4px 8px">
+      <h2 style="margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.4px">Waiting at the counter</h2>
+      <span style="font-size: 15px; color: #6C6C70">{{left}} left</span>
+    </div>
+    <div style="background: #FFFFFF; border-radius: 22px; overflow: hidden">
+      <sc-for list="{{reqs}}" as="r" hint-placeholder-count="3">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 0 16px">
+          <span style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: {{r.sep}}">
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+              <span style="font-size: 17px; font-weight: 600; color: {{r.titleColor}}">{{r.part}}</span>
+              <span style="font-size: 15px; color: #6C6C70">{{r.forJob}}</span>
+              <span style="font-size: 13px; color: #6C6C70">{{r.stock}}</span>
+            </span>
+            <button type="button" onClick="{{r.give}}" aria-label="{{r.aria}}" style="height: 34px; padding: 0 14px; border: 0; border-radius: 17px; background: {{r.btnBg}}; color: {{r.btnFg}}; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; white-space: nowrap">{{r.btn}}</button>
+          </span>
+        </div>
+      </sc-for>
+    </div>
+
+    <h2 style="margin: 26px 4px 8px; font-size: 22px; font-weight: 700; letter-spacing: -0.4px">The shelf</h2>
+    <div style="background: #FFFFFF; border-radius: 22px; padding: 16px; display: flex; align-items: center; gap: 16px">
+      <svg width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="98 percent of parts match the book">
+        <circle cx="32" cy="32" r="26" fill="none" stroke="#E5E5EA" stroke-width="8"></circle>
+        <circle cx="32" cy="32" r="26" fill="none" stroke="#34C759" stroke-width="8" stroke-linecap="round" stroke-dasharray="160 164" transform="rotate(-90 32 32)"></circle>
+      </svg>
+      <div style="flex: 1">
+        <div style="font-size: 22px; font-weight: 700">98% match</div>
+        <div style="font-size: 15px; color: #3C3C43">Counted parts agree with the book. One does not: coolant, 4 litres.</div>
+      </div>
+    </div>
+    <div style="margin-top: 12px; background: #FFFFFF; border-radius: 22px; overflow: hidden">
+      <sc-for list="{{low}}" as="l" hint-placeholder-count="3">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 52px; border-bottom: {{l.sep}}">
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: #FF9500"></span>
+          <span style="flex: 1; font-size: 17px">{{l.name}}</span>
+          <span style="font-size: 15px; color: #A35200; font-weight: 600">{{l.qty}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="store" active="counter" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { given: {} }; }
+  renderVals() {
+    const given = this.state.given;
+    const r = [
+      ['a', 'Clutch plate × 1', 'RJ14 PB 8117 · Suresh is waiting', '6 on the shelf'],
+      ['b', 'Alternator belt × 1', 'RJ14 PE 2621 · Imran', '2 on the shelf'],
+      ['c', 'AC gas, 1 can', 'AR06 A 5355 · Imran', 'None left · order it']
+    ];
+    const reqs = r.map((x, i) => {
+      const g = !!given[x[0]], none = /None/.test(x[3]);
+      return {
+        part: x[1], forJob: x[2], stock: x[3], sep: i < r.length - 1 ? '0.5px solid #D1D1D6' : '0',
+        titleColor: g ? '#8E8E93' : '#1C1C1E',
+        btn: g ? 'Handed over' : (none ? 'Order' : 'Hand over'),
+        btnBg: g ? '#EAF9EE' : (none ? '#FFF4E5' : '#007AFF'),
+        btnFg: g ? '#1E7A35' : (none ? '#A35200' : '#FFFFFF'),
+        aria: (g ? 'Handed over: ' : 'Hand over ') + x[1],
+        give: () => this.setState({ given: { ...given, [x[0]]: true } })
+      };
+    });
+    const low = [['Engine oil 15W-40', '12 L · reorder at 40'], ['Brake liners', '4 sets · reorder at 10'], ['Coolant', '6 L · reorder at 20']];
+    return {
+      reqs, left: String(r.filter((x) => !given[x[0]]).length),
+      low: low.map((x, i) => ({ name: x[0], qty: x[1], sep: i < low.length - 1 ? '0.5px solid #D1D1D6' : '0' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

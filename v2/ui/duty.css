@@ -294,3 +294,63 @@
   border-bottom: 1px solid var(--line);
 }
 [data-v2] .dt-seatnow-t { margin: 0; }
+
+/* ---- the Saathi look (canvas: Duty) -------------------------------------------
+ * The count is a white card with a ring: buses staffed over buses tonight, the words beside it. The ring takes the
+ * count's tone (orange while a bus needs somebody, green at zero). A bus is its plate and route above its seats. */
+[data-v2] .dt .dt-count {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 var(--s4);
+  margin: 0 0 var(--s4);
+  padding: var(--s4);
+  background: var(--surface-raised);
+  border-radius: var(--r-group);
+}
+
+[data-v2] .dt .dt-count-m {
+  grid-row: 1 / span 3;
+  align-self: center;
+}
+
+[data-v2] .dt .dt-count-s {
+  font-size: var(--t3);
+  font-weight: 700;
+}
+
+[data-v2] .dt .dt-ring-t {
+  stroke: var(--fill);
+}
+
+[data-v2] .dt .dt-ring-a {
+  stroke: var(--accent);
+}
+
+[data-v2] .dt .dt-count-m.dt-need .dt-ring-a {
+  stroke: var(--tint-orange);
+}
+
+[data-v2] .dt .dt-count-m.dt-zero .dt-ring-a {
+  stroke: var(--tint-green);
+}
+
+[data-v2] .dt .tabs {
+  padding: calc(var(--s1) / 2);
+}
+
+[data-v2] .dt .dt-pane {
+  padding-inline: 0;
+}
+
+[data-v2] .dt .dt-bus-h {
+  padding-inline: var(--s1);
+}
+
+[data-v2] .dt .dt-reg {
+  font-size: var(--t3);
+  font-weight: 700;
+}
+
+[data-v2] .dt .dt-bus {
+  margin-bottom: var(--s5);
+}

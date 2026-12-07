@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Garage Saathi — Mahalaxmi Travels Sign-in Flow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ground: #d4c3b3;
+      --ground-deep: #b6a492;
+      --screen-bg: #f8f6f6;
+      --frame: #000000;
+      --ink: #090909;
+      --ink-stroke: #050505;
+      --muted-subtitle: #666666;
+      --muted-search: #626262;
+      --muted-link: #777777;
+      --lang-track: #f1eeee;
+      --lang-pill: #ffffff;
+      --lang-shadow: #dddddd;
+      --lang-inactive: #888888;
+      --action-bg: #1c1c1e;
+      --action-hover: #2a2a2c;
+      --action-text: #ffffff;
+      --surface-input: #f2f0f0;
+      --surface-key: #f0f0f0;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--ground);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      background-color: var(--ground);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 110px 42px;
+    }
+
+    .stage {
+      width: 100%;
+      max-width: 1254px; /* 3 * 390 + 2 * 42 */
+      display: grid;
+      grid-template-columns: repeat(3, 390px);
+      gap: 42px;
+      justify-content: center;
+      align-items: start;
+    }
+
+    .phone-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      opacity: 0;
+      transform: translateY(24px);
+      animation: phoneArrive 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .phone-col:nth-child(1) { animation-delay: 0ms; }
+    .phone-col:nth-child(2) { animation-delay: 120ms; }
+    .phone-col:nth-child(3) { animation-delay: 240ms; }
+
+    @keyframes phoneArrive {
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Device Frame */
+    .phone {
+      position: relative;
+      width: 390px;
+      aspect-ratio: 390 / 844;
+      height: 844px;
+      border: 6px solid var(--frame);
+      border-radius: 62px;
+      background-color: var(--ground-deep);
+      overflow: visible;
+      flex-shrink: 0;
+    }
+
+    /* Side buttons */
+    .side-btn {
+      position: absolute;
+      width: 3px;
+      background-color: var(--frame);
+      pointer-events: none;
+    }
+
+    .side-btn.left-1 { left: -9px; top: 136px; height: 28px; border-radius: 2px 0 0 2px; }
+    .side-btn.left-2 { left: -9px; top: 184px; height: 52px; border-radius: 2px 0 0 2px; }
+    .side-btn.left-3 { left: -9px; top: 250px; height: 52px; border-radius: 2px 0 0 2px; }
+    .side-btn.right-1 { right: -9px; top: 164px; height: 42px; border-radius: 0 2px 2px 0; }
+    .side-btn.right-2 { right: -9px; top: 228px; height: 74px; border-radius: 0 2px 2px 0; }
+
+    .screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 56px;
+      overflow: hidden;
+      background-color: var(--screen-bg);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .screen-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .screen-content {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .home-indicator {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 118px;
+      height: 4px;
+      border-radius: 4px;
+      background-color: var(--frame);
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    .caption {
+      margin-top: 44px;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--ink);
+      text-align: center;
+    }
+
+    /* ---------------- Screen 1: Welcome ---------------- */
+    .welcome-screen {
+      align-items: center;
+      padding: 58px 28px 36px;
+      justify-content: space-between;
+    }
+
+    .lang-switch {
+      position: relative;
+      display: inline-grid;
+      grid-template-columns: 1fr 1fr;
+      background-color: var(--lang-track);
+      border-radius: 20px;
+      padding: 4px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .lang-pill {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      width: calc(50% - 4px);
+      height: calc(100% - 8px);
+      background-color: var(--lang-pill);
+      border-radius: 16px;
+      box-shadow: 0 2px 4px var(--lang-shadow);
+      transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1);
+      z-index: 0;
+    }
+
+    .lang-switch[data-lang="hi"] .lang-pill {
+      transform: translateX(100%);
+    }
+
+    .lang-btn {
+      position: relative;
+      z-index: 1;
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 400;
+      padding: 8px 12px;
+      border-radius: 16px;
+      cursor: pointer;
+      color: var(--lang-inactive);
+      transition: color 180ms ease;
+      text-align: center;
+    }
+
+    .lang-btn.active {
+      color: var(--ink);
+    }
+
+    .welcome-lower {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin-bottom: 42px;
+    }
+
+    .app-icon {
+      width: 106px;
+      height: 106px;
+      border-radius: 28px;
+      background-color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: scale(0.94);
+      opacity: 0;
+      animation: iconSettle 450ms cubic-bezier(0.22, 1, 0.36, 1) 420ms forwards;
+    }
+
+    @keyframes iconSettle {
+      to {
+        transform: scale(1);
+        opacity: 1;
+      }
+    }
+
+    .name-block {
+      margin-top: 22px;
+      text-align: center;
+    }
+
+    .app-title-wrap, .app-sub-wrap {
+      overflow: hidden;
+    }
+
+    .app-title {
+      font-size: 32px;
+      line-height: 38px;
+      font-weight: 600;
+      letter-spacing: -1px;
+      color: var(--ink);
+      transform: translateY(100%);
+      animation: textUncover 420ms cubic-bezier(0.22, 1, 0.36, 1) 520ms forwards;
+    }
+
+    .app-subtitle {
+      margin-top: 14px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 400;
+      color: var(--muted-subtitle);
+      transform: translateY(100%);
+      animation: textUncover 420ms cubic-bezier(0.22, 1, 0.36, 1) 600ms forwards;
+    }
+
+    @keyframes textUncover {
+      to {
+        transform: translateY(0);
+      }
+    }
+
+    .btn-primary {
+      margin-top: 40px;
+      width: 100%;
+      max-width: 326px;
+      height: 54px;
+      border: none;
+      border-radius: 40px;
+      background-color: var(--action-bg);
+      color: var(--action-text);
+      font-family: inherit;
+      font-size: 16px;
+      line-height: 20px;
+      font-weight: 400;
+      padding: 18px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      opacity: 0;
+      animation: fadeIn 300ms ease 750ms forwards;
+      transition: background-color 150ms ease, transform 120ms ease;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--action-hover);
+    }
+
+    .btn-primary:active {
+      transform: scale(0.97);
+    }
+
+    @keyframes fadeIn {
+      to { opacity: 1; }
+    }
+
+    /* ---------------- Screen 2: Who are you? ---------------- */
+    .profile-screen {
+      padding: 28px 26px 24px;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+
+    .profile-screen::-webkit-scrollbar {
+      display: none;
+    }
+
+    .search-box {
+      width: 100%;
+      height: 46px;
+      background-color: var(--surface-input);
+      border-radius: 14px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+
+    .search-icon {
+      width: 18px;
+      height: 18px;
+      color: var(--ink-stroke);
+      flex-shrink: 0;
+    }
+
+    .search-input {
+      width: 100%;
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 18px;
+      line-height: 22px;
+      font-weight: 400;
+      color: var(--ink);
+      outline: none;
+    }
+
+    .search-input::placeholder {
+      color: var(--muted-search);
+    }
+
+    .role-groups {
+      margin-top: 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 38px;
+      padding-bottom: 18px;
+    }
+
+    .role-group {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .role-group.hidden {
+      display: none;
+    }
+
+    .role-heading {
+      font-size: 20px;
+      line-height: 24px;
+      font-weight: 600;
+      letter-spacing: -0.4px;
+      color: var(--ink);
+      margin-bottom: 26px;
+    }
+
+    .avatar-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 65px);
+      gap: 14px 16px;
+    }
+
+    .avatar-btn {
+      width: 65px;
+      height: 65px;
+      border-radius: 50%;
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--ink);
+      cursor: pointer;
+      transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+      opacity: 0;
+      transform: scale(0.92);
+      animation: avatarPop 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .avatar-btn.hidden {
+      display: none;
+    }
+
+    .avatar-btn:hover {
+      transform: scale(1.06);
+    }
+
+    .avatar-btn span {
+      pointer-events: none;
+    }
+
+    @keyframes avatarPop {
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    /* ---------------- Screen 3: Passcode ---------------- */
+    .passcode-screen {
+      padding: 64px 26px 32px;
+      align-items: center;
+    }
+
+    .passcode-header {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .app-icon-sm {
+      width: 58px;
+      height: 58px;
+      border-radius: 16px;
+      background-color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .profile-name {
+      font-size: 24px;
+      line-height: 30px;
+      font-weight: 600;
+      letter-spacing: -0.7px;
+      color: var(--ink);
+    }
+
+    .dots-row {
+      margin-top: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+    }
+
+    .dot {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background-color: var(--surface-input);
+      border: 2px solid var(--action-bg);
+      position: relative;
+      overflow: hidden;
+      opacity: 0;
+      animation: fadeIn 250ms ease forwards;
+    }
+
+    .dot:nth-child(1) { animation-delay: 300ms; }
+    .dot:nth-child(2) { animation-delay: 370ms; }
+    .dot:nth-child(3) { animation-delay: 440ms; }
+    .dot:nth-child(4) { animation-delay: 510ms; }
+
+    .dot::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background-color: var(--action-bg);
+      transform: scale(0);
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .dot.filled::after {
+      transform: scale(1);
+    }
+
+    .keypad {
+      margin-top: 54px;
+      width: 222px;
+      display: grid;
+      grid-template-columns: repeat(3, 62px);
+      gap: 24px 18px;
+      justify-content: center;
+    }
+
+    .key-btn {
+      width: 62px;
+      height: 62px;
+      border-radius: 50%;
+      border: none;
+      background-color: var(--surface-key);
+      font-family: inherit;
+      font-size: 20px;
+      line-height: 24px;
+      font-weight: 400;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 100ms ease, transform 100ms ease;
+      user-select: none;
+    }
+
+    .key-btn:active,
+    .key-btn.pressed {
+      background-color: var(--ground);
+      transform: scale(0.94);
+    }
+
+    .key-empty {
+      width: 62px;
+      height: 62px;
+      pointer-events: none;
+    }
+
+    .not-user-link {
+      margin-top: 68px;
+      width: 100%;
+      text-align: center;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 400;
+      color: var(--muted-link);
+      text-decoration: none;
+      cursor: pointer;
+      background: none;
+      border: none;
+      font-family: inherit;
+    }
+
+    .not-user-link:hover {
+      color: var(--ink);
+    }
+
+    /* ---------------- Responsive ---------------- */
+    @media (max-width: 1280px) {
+      .stage {
+        grid-template-columns: repeat(3, minmax(0, 390px));
+        gap: 32px;
+      }
+      .phone {
+        width: 100%;
+        height: auto;
+      }
+    }
+
+    @media (max-width: 1100px) {
+      body {
+        padding: 64px 24px;
+      }
+      .stage {
+        gap: 32px;
+      }
+      .profile-screen {
+        padding: 28px 22px 24px;
+      }
+      .avatar-grid {
+        grid-template-columns: repeat(4, minmax(0, 65px));
+        gap: 12px;
+      }
+      .avatar-btn {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1 / 1;
+      }
+    }
+
+    @media (max-width: 700px) {
+      body {
+        padding: 56px 16px;
+      }
+      .stage {
+        grid-template-columns: 1fr;
+        gap: 56px;
+        justify-items: center;
+      }
+      .phone {
+        width: 100%;
+        max-width: 360px;
+        height: 780px;
+        border-width: 5px;
+        border-radius: 48px;
+      }
+      .screen {
+        border-radius: 43px;
+      }
+      .app-icon {
+        width: 88px;
+        height: 88px;
+        border-radius: 24px;
+      }
+      .app-title {
+        font-size: 28px;
+        line-height: 34px;
+      }
+      .app-icon-sm {
+        width: 50px;
+        height: 50px;
+        border-radius: 14px;
+      }
+      .keypad {
+        width: 196px;
+        grid-template-columns: repeat(3, 56px);
+        gap: 20px 14px;
+      }
+      .key-btn, .key-empty {
+        width: 56px;
+        height: 56px;
+      }
+      .caption {
+        margin-top: 36px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .phone-col,
+      .app-icon,
+      .app-title,
+      .app-subtitle,
+      .btn-primary,
+      .avatar-btn,
+      .dot {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      .dot::after {
+        transition: none !important;
+      }
+      .lang-pill {
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <!-- Phone 1: Welcome -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <img
+            class="screen-bg"
+            src="https://images.tryjuice.ai/assets/gen_na0fFF_YKkG_KatEaq_Lngnl/0.jpg"
+            alt="Softly blurred yellow-green mechanic workwear in natural light"
+            data-img="0"
+          />
+          <div class="screen-content welcome-screen">
+            <div class="lang-switch" id="langSwitch" data-lang="en" role="group" aria-label="Language">
+              <div class="lang-pill"></div>
+              <button type="button" class="lang-btn active" data-lang-btn="en">English</button>
+              <button type="button" class="lang-btn" data-lang-btn="hi">हिन्दी</button>
+            </div>
+
+            <div class="welcome-lower">
+              <div class="app-icon" aria-hidden="true">
+                <svg width="62" height="26" viewBox="0 0 62 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M4 3C4 1.89543 4.89543 1 6 1H51.5C53.6 1 55.5 2.1 56.5 3.9L60.2 10.5C60.7 11.4 61 12.4 61 13.5V19C61 20.1046 60.1046 21 59 21H55.5C55.5 18.8 53.7 17 51.5 17C49.3 17 47.5 18.8 47.5 21H41.5C41.5 18.8 39.7 17 37.5 17C35.3 17 33.5 18.8 33.5 21H27.5C27.5 18.8 25.7 17 23.5 17C21.3 17 19.5 18.8 19.5 21H14.5C14.5 18.8 12.7 17 10.5 17C8.3 17 6.5 18.8 6.5 21H4C2.89543 21 2 20.1046 2 19V5C2 3.89543 2.89543 3 4 3Z" fill="#090909"/>
+                  <rect x="6" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="16" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="26" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="36" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <path d="M46 4H51.2L54.8 10H46V4Z" fill="#ffffff"/>
+                  <circle cx="10.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="23.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="37.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="51.5" cy="21" r="2.8" fill="#090909"/>
+                </svg>
+              </div>
+
+              <div class="name-block">
+                <div class="app-title-wrap">
+                  <h1 class="app-title" id="welcomeTitle">Garage Saathi</h1>
+                </div>
+                <div class="app-sub-wrap">
+                  <p class="app-subtitle" id="welcomeSubtitle">Mahalaxmi Travels</p>
+                </div>
+              </div>
+
+              <button type="button" class="btn-primary" id="getStartedBtn">Get started</button>
+            </div>
+          </div>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Welcome</p>
+    </div>
+
+    <!-- Phone 2: Who are you? -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <img
+            class="screen-bg"
+            src="https://images.tryjuice.ai/assets/gen_na0fFF_YKkG_KatEaq_Lngnl/1.jpg"
+            alt="Soft-focus abstract of warm ochre and sand workshop walls"
+            data-img="1"
+          />
+          <div class="screen-content profile-screen">
+            <label class="search-box" aria-label="Search staff">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="16.65" y1="16.65" x2="21" y2="21" />
+              </svg>
+              <input type="search" class="search-input" id="staffSearch" placeholder="Search..." autocomplete="off" />
+            </label>
+
+            <div class="role-groups" id="roleGroups">
+              <section class="role-group" data-group>
+                <h2 class="role-heading">Owner</h2>
+                <div class="avatar-grid">
+                  <button type="button" class="avatar-btn" data-name="Bhuwan" style="background-color: #b9df77; animation-delay: 200ms;" aria-label="Bhuwan"><span>B</span></button>
+                </div>
+              </section>
+
+              <section class="role-group" data-group>
+                <h2 class="role-heading">Supervisors</h2>
+                <div class="avatar-grid">
+                  <button type="button" class="avatar-btn" data-name="Vajid" style="background-color: #6ab0dc; animation-delay: 240ms;" aria-label="Vajid"><span>V</span></button>
+                  <button type="button" class="avatar-btn" data-name="Mohan Ji" style="background-color: #d4b978; animation-delay: 280ms;" aria-label="Mohan Ji"><span>M</span></button>
+                </div>
+              </section>
+
+              <section class="role-group" data-group>
+                <h2 class="role-heading">Store</h2>
+                <div class="avatar-grid">
+                  <button type="button" class="avatar-btn" data-name="Suresh" style="background-color: #c988c6; animation-delay: 320ms;" aria-label="Suresh"><span>S</span></button>
+                  <button type="button" class="avatar-btn" data-name="Latif" style="background-color: #d1e88c; animation-delay: 360ms;" aria-label="Latif"><span>L</span></button>
+                </div>
+              </section>
+
+              <section class="role-group" data-group>
+                <h2 class="role-heading">Mechanics</h2>
+                <div class="avatar-grid">
+                  <button type="button" class="avatar-btn" data-name="Mukesh" style="background-color: #d99870; animation-delay: 400ms;" aria-label="Mukesh"><span>M</span></button>
+                  <button type="button" class="avatar-btn" data-name="Imran" style="background-color: #d5c56a; animation-delay: 440ms;" aria-label="Imran"><span>I</span></button>
+                  <button type="button" class="avatar-btn" data-name="Vijay" style="background-color: #8ccfc8; animation-delay: 480ms;" aria-label="Vijay"><span>V</span></button>
+                  <button type="button" class="avatar-btn" data-name="Salim Khan" style="background-color: #66b874; animation-delay: 520ms;" aria-label="Salim Khan"><span>S</span></button>
+                </div>
+              </section>
+
+              <section class="role-group" data-group>
+                <h2 class="role-heading">Drivers and conductors</h2>
+                <div class="avatar-grid">
+                  <button type="button" class="avatar-btn" data-name="Ramlal" style="background-color: #e0c69e; animation-delay: 560ms;" aria-label="Ramlal"><span>R</span></button>
+                  <button type="button" class="avatar-btn" data-name="Brijesh Kumar" style="background-color: #e6c68f; animation-delay: 600ms;" aria-label="Brijesh Kumar"><span>B</span></button>
+                  <button type="button" class="avatar-btn" data-name="Pappu" style="background-color: #9bb8e8; animation-delay: 640ms;" aria-label="Pappu"><span>P</span></button>
+                </div>
+              </section>
+            </div>
+          </div>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Who are you?</p>
+    </div>
+
+    <!-- Phone 3: Enter passcode -->
+    <div class="phone-col">
+      <div class="phone">
+        <span class="side-btn left-1"></span>
+        <span class="side-btn left-2"></span>
+        <span class="side-btn left-3"></span>
+        <span class="side-btn right-1"></span>
+        <span class="side-btn right-2"></span>
+
+        <div class="screen">
+          <img
+            class="screen-bg"
+            src="https://images.tryjuice.ai/assets/gen_na0fFF_YKkG_KatEaq_Lngnl/2.jpg"
+            alt="Softly blurred pale blue-grey surface with diagonal warm light"
+            data-img="2"
+          />
+          <div class="screen-content passcode-screen">
+            <div class="passcode-header">
+              <div class="app-icon-sm" aria-hidden="true">
+                <svg width="34" height="15" viewBox="0 0 62 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M4 3C4 1.89543 4.89543 1 6 1H51.5C53.6 1 55.5 2.1 56.5 3.9L60.2 10.5C60.7 11.4 61 12.4 61 13.5V19C61 20.1046 60.1046 21 59 21H55.5C55.5 18.8 53.7 17 51.5 17C49.3 17 47.5 18.8 47.5 21H41.5C41.5 18.8 39.7 17 37.5 17C35.3 17 33.5 18.8 33.5 21H27.5C27.5 18.8 25.7 17 23.5 17C21.3 17 19.5 18.8 19.5 21H14.5C14.5 18.8 12.7 17 10.5 17C8.3 17 6.5 18.8 6.5 21H4C2.89543 21 2 20.1046 2 19V5C2 3.89543 2.89543 3 4 3Z" fill="#090909"/>
+                  <rect x="6" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="16" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="26" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <rect x="36" y="4" width="8" height="6" rx="1" fill="#ffffff"/>
+                  <path d="M46 4H51.2L54.8 10H46V4Z" fill="#ffffff"/>
+                  <circle cx="10.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="23.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="37.5" cy="21" r="2.8" fill="#090909"/>
+                  <circle cx="51.5" cy="21" r="2.8" fill="#090909"/>
+                </svg>
+              </div>
+              <h2 class="profile-name" id="passcodeName">Welcome back, Vajid</h2>
+            </div>
+
+            <div class="dots-row" id="dotsRow" aria-label="Passcode progress">
+              <span class="dot"></span>
+              <span class="dot"></span>
+              <span class="dot"></span>
+              <span class="dot"></span>
+            </div>
+
+            <div class="keypad" id="keypad">
+              <button type="button" class="key-btn" data-key="1">1</button>
+              <button type="button" class="key-btn" data-key="2">2</button>
+              <button type="button" class="key-btn" data-key="3">3</button>
+              <button type="button" class="key-btn" data-key="4">4</button>
+              <button type="button" class="key-btn" data-key="5">5</button>
+              <button type="button" class="key-btn" data-key="6">6</button>
+              <button type="button" class="key-btn" data-key="7">7</button>
+              <button type="button" class="key-btn" data-key="8">8</button>
+              <button type="button" class="key-btn" data-key="9">9</button>
+              <span class="key-empty" aria-hidden="true"></span>
+              <button type="button" class="key-btn" data-key="0">0</button>
+              <button type="button" class="key-btn" data-key="del" aria-label="Delete">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 6H9l-7 6 7 6h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z" />
+                  <line x1="17" y1="9" x2="12" y2="15" />
+                  <line x1="12" y1="9" x2="17" y2="15" />
+                </svg>
+              </button>
+            </div>
+
+            <button type="button" class="not-user-link" id="notUserBtn">Not Vajid?</button>
+          </div>
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+      <p class="caption">Enter passcode</p>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // 1. Language Switch
+      const langSwitch = document.getElementById('langSwitch');
+      const langBtns = langSwitch.querySelectorAll('.lang-btn');
+      const welcomeTitle = document.getElementById('welcomeTitle');
+      const welcomeSubtitle = document.getElementById('welcomeSubtitle');
+      const getStartedBtn = document.getElementById('getStartedBtn');
+
+      const copy = {
+        en: {
+          title: 'Garage Saathi',
+          subtitle: 'Mahalaxmi Travels',
+          cta: 'Get started'
+        },
+        hi: {
+          title: 'गैरेज साथी',
+          subtitle: 'महालक्ष्मी ट्रैवल्स',
+          cta: 'शुरू करें'
+        }
+      };
+
+      langBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const lang = btn.dataset.langBtn;
+          langSwitch.dataset.lang = lang;
+          langBtns.forEach(b => b.classList.toggle('active', b === btn));
+          welcomeTitle.textContent = copy[lang].title;
+          welcomeSubtitle.textContent = copy[lang].subtitle;
+          getStartedBtn.textContent = copy[lang].cta;
+        });
+      });
+
+      // 2. Staff Search Filter & Selection
+      const searchInput = document.getElementById('staffSearch');
+      const roleGroups = document.querySelectorAll('[data-group]');
+      const passcodeName = document.getElementById('passcodeName');
+      const notUserBtn = document.getElementById('notUserBtn');
+
+      searchInput.addEventListener('input', () => {
+        const q = searchInput.value.trim().toLowerCase();
+        roleGroups.forEach(group => {
+          const avatars = group.querySelectorAll('.avatar-btn');
+          let visibleCount = 0;
+          avatars.forEach(av => {
+            const name = av.dataset.name.toLowerCase();
+            const match = !q || name.includes(q);
+            av.classList.toggle('hidden', !match);
+            if (match) visibleCount++;
+          });
+          group.classList.toggle('hidden', visibleCount === 0);
+        });
+      });
+
+      document.querySelectorAll('.avatar-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const name = btn.dataset.name;
+          passcodeName.textContent = `Welcome back, ${name}`;
+          notUserBtn.textContent = `Not ${name}?`;
+        });
+      });
+
+      // 3. Passcode Signature Animation & Keypad Interaction
+      const dots = Array.from(document.querySelectorAll('#dotsRow .dot'));
+      let filledCount = 3;
+
+      function renderDots() {
+        dots.forEach((dot, idx) => {
+          dot.classList.toggle('filled', idx < filledCount);
+        });
+      }
+
+      if (reducedMotion) {
+        renderDots();
+      } else {
+        setTimeout(() => dots[0].classList.add('filled'), 680);
+        setTimeout(() => dots[1].classList.add('filled'), 800);
+        setTimeout(() => dots[2].classList.add('filled'), 920);
+      }
+
+      document.getElementById('keypad').addEventListener('click', e => {
+        const btn = e.target.closest('.key-btn');
+        if (!btn) return;
+        const key = btn.dataset.key;
+        if (key === 'del') {
+          if (filledCount > 0) filledCount--;
+        } else {
+          if (filledCount < 4) filledCount++;
+          if (filledCount === 4) {
+            renderDots();
+            setTimeout(() => {
+              filledCount = 3;
+              renderDots();
+            }, 420);
+            return;
+          }
+        }
+        renderDots();
+      });
+    })();
+  </script>
+</body>
+</html>

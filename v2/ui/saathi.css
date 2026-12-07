@@ -1,0 +1,831 @@
+/* Garage Saathi v2 -- the Saathi design system (docs/v2/plan/saathi-design-ui.md).
+ *
+ * Built from the approved canvas, from scratch, the way an iOS app is drawn: a grey grouped page, white rounded
+ * groups with their headings outside, large titles, tinted icon tiles, a floating glass tab bar and sheets. This
+ * file is loaded LAST and draws every shared component itself; tokens.css and components.css stay as the base
+ * that v1 shares, and this file does not depend on how they look.
+ *
+ * Every rule here is written `S .thing`, where S is `:is(html, dialog)[data-v2]`: the page's root and the overlay
+ * dialogs (which carry data-v2 themselves). :is() takes its strongest argument, so S is one attribute and one
+ * element, and S .thing outranks components.css's `[data-v2] .thing` without !important.
+ *
+ * Floor: Chrome 109. :has() (105) and backdrop-filter (76) are used; no oklch, color-mix, nesting or
+ * @starting-style. Motion is transform and opacity only, 300 ms at most. */
+
+/* ---------------------------------------------------------------- tokens */
+:is(html, dialog)[data-v2],
+html[data-theme="light"] dialog[data-v2] {
+  --surface: #F2F2F7;          /* the grouped page */
+  --surface-raised: #FFFFFF;   /* groups, tiles, fields */
+  --fill: #E3E3E8;             /* segmented track, quiet fills */
+  --fill-press: #E5E5EA;       /* a row under the finger */
+  --ink: #1C1C1E;
+  --ink-2: #3C3C43;
+  --ink-dim: #6C6C70;
+  --ink-faint: #C4C4C7;        /* chevrons */
+  --line: #D1D1D6;
+  --accent: #007AFF;
+  --accent-ink: #FFFFFF;       /* text on the tint */
+  --accent-text: #0062CC;
+  --accent-wash: rgba(0, 122, 255, 0.12);
+  --ok: #248A3D;
+  --warn: #B25000;
+  --bad: #D70015;
+  --ok-wash: rgba(52, 199, 89, 0.15);
+  --warn-wash: rgba(255, 149, 0, 0.16);
+  --bad-wash: rgba(255, 59, 48, 0.13);
+  --tint-blue: #007AFF;
+  --tint-green: #34C759;
+  --tint-orange: #FF9500;
+  --tint-red: #FF3B30;
+  --tint-indigo: #5856D6;
+  --tint-teal: #30B0C7;
+  --tint-grey: #8E8E93;
+  --glass: rgba(250, 250, 252, 0.78);
+  --glass-line: rgba(0, 0, 0, 0.06);
+  --shadow-float: 0 8px 30px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-seg: 0 3px 8px rgba(0, 0, 0, 0.10), 0 1px 1px rgba(0, 0, 0, 0.06);
+  --scrim: rgba(0, 0, 0, 0.4);
+  --paper: #FFFFFF;
+  --paper-ink: #111111;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, Arial, sans-serif;
+  --hair: 1px;
+  --r-group: 22px;
+  --r-btn: 14px;
+  --r-field: 12px;
+  --r-tile: 8px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :is(html, dialog)[data-v2]:not([data-theme="light"]),
+  html:not([data-theme="light"]) dialog[data-v2] {
+    --surface: #000000;
+    --surface-raised: #1C1C1E;
+    --fill: #2C2C2E;
+    --fill-press: #2C2C2E;
+    --ink: #FFFFFF;
+    --ink-2: #EBEBF5;
+    --ink-dim: #98989F;
+    --ink-faint: #5A5A5E;
+    --line: #38383A;
+    --accent: #0A84FF;
+    --accent-ink: #FFFFFF;
+    --accent-text: #409CFF;
+    --accent-wash: rgba(10, 132, 255, 0.22);
+    --ok: #30D158;
+    --warn: #FF9F0A;
+    --bad: #FF453A;
+    --ok-wash: rgba(48, 209, 88, 0.2);
+    --warn-wash: rgba(255, 159, 10, 0.2);
+    --bad-wash: rgba(255, 69, 58, 0.2);
+    --glass: rgba(30, 30, 32, 0.78);
+    --glass-line: rgba(255, 255, 255, 0.08);
+    --scrim: rgba(0, 0, 0, 0.6);
+    color-scheme: dark;
+  }
+}
+
+:is(html, dialog)[data-v2][data-theme="dark"],
+html[data-theme="dark"] dialog[data-v2] {
+  --surface: #000000;
+  --surface-raised: #1C1C1E;
+  --fill: #2C2C2E;
+  --fill-press: #2C2C2E;
+  --ink: #FFFFFF;
+  --ink-2: #EBEBF5;
+  --ink-dim: #98989F;
+  --ink-faint: #5A5A5E;
+  --line: #38383A;
+  --accent: #0A84FF;
+  --accent-ink: #FFFFFF;
+  --accent-text: #409CFF;
+  --accent-wash: rgba(10, 132, 255, 0.22);
+  --ok: #30D158;
+  --warn: #FF9F0A;
+  --bad: #FF453A;
+  --ok-wash: rgba(48, 209, 88, 0.2);
+  --warn-wash: rgba(255, 159, 10, 0.2);
+  --bad-wash: rgba(255, 69, 58, 0.2);
+  --glass: rgba(30, 30, 32, 0.78);
+  --glass-line: rgba(255, 255, 255, 0.08);
+  --scrim: rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+/* Sizes. A phone reads 17px body, as iOS does; a desk keeps the office's denser scale. The floating bar is 64px
+ * and floats 12px up, and --nav-h is the room the page leaves under its last row for it. */
+:is(html, dialog)[data-v2] {
+  --t1: 34px;
+  --t2: 28px;
+  --t3: 22px;
+  --t4: 17px;
+  --t5: 17px;
+  --t6: 15px;
+  --t7: 13px;
+  --row-h: 52px;
+  --nav-h: 96px;
+  --bar-h: 64px;
+}
+
+html[data-v2][data-density="desk"],
+html[data-density="desk"] dialog[data-v2] {
+  --t1: 28px;
+  --t2: 24px;
+  --t3: 20px;
+  --t4: 15px;
+  --t5: 15px;
+  --t6: 13px;
+  --t7: 12px;
+  --row-h: 36px;
+  --nav-h: 44px;
+  --r-group: 12px;
+  --r-btn: 8px;
+  --r-field: 8px;
+  --rail-w: 220px;
+}
+
+@media (min-resolution: 2dppx) {
+  :is(html, dialog)[data-v2] { --hair: 0.5px; }
+}
+
+/* ---------------------------------------------------------------- page */
+:is(html, dialog)[data-v2] {
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+html[data-v2]:not(.lg) body {
+  background: var(--surface);
+  font-size: var(--t5);
+}
+
+/* ---------------------------------------------------------------- the large-title header */
+/* Two lines: Back and the one trailing control on top, then the eyebrow and the 34px title. The three cells of
+ * the old bar are kept in the markup (shell.js head()) and laid out as a grid. */
+:is(html, dialog)[data-v2] .apphead {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "lead . trail"
+    "eye eye trail2"
+    "title title trail2";
+  align-items: end;
+  gap: 0 var(--s2);
+  min-height: 0;
+  padding: var(--s3) var(--s1) var(--s2);
+  background: transparent;
+}
+
+:is(html, dialog)[data-v2] .apphead-lead { grid-area: lead; min-height: var(--s7); }
+:is(html, dialog)[data-v2] .apphead-trail { grid-area: trail2; align-self: end; padding-bottom: var(--s1); }
+:is(html, dialog)[data-v2] .apphead-eye {
+  grid-area: eye;
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--t7);
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(html, dialog)[data-v2] .apphead h1 {
+  grid-area: title;
+  font-size: var(--t1);
+  font-weight: 700;
+  letter-spacing: -0.8px;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+:is(html, dialog)[data-v2] .apphead:not(:has(.apphead-back)) .apphead-lead { display: none; }
+
+:is(html, dialog)[data-v2] .apphead-back {
+  min-height: var(--s7);
+  padding: 0 var(--s1) 0 0;
+  margin-inline-start: calc(var(--s1) * -1);
+  color: var(--accent);
+  font-size: var(--t5);
+  font-weight: 400;
+}
+
+:is(html, dialog)[data-v2] .apphead-back svg { width: 22px; height: 22px; }
+
+:is(html, dialog)[data-v2] .appbody { padding-top: var(--s3); }
+
+/* The round avatar at the end of the title line (Me), and any one trailing control. */
+:is(html, dialog)[data-v2] .apphead-av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--surface-raised);
+  font-size: var(--t6);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* ---------------------------------------------------------------- groups (cards) */
+/* A card that holds rows is an inset group: no box of its own, its heading outside as a section title, its rows
+ * in one white rounded block. A card that holds anything else is a white rounded panel. */
+:is(html, dialog)[data-v2] .card {
+  margin: 0 0 var(--s6);
+  padding: var(--s4);
+  background: var(--surface-raised);
+  border: 0;
+  border-radius: var(--r-group);
+  box-shadow: none;
+}
+
+:is(html, dialog)[data-v2] .card > h3,
+:is(html, dialog)[data-v2] .card .ptitle h3 {
+  margin: 0 0 var(--s2);
+  font-size: var(--t4);
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  color: var(--ink);
+}
+
+:is(html, dialog)[data-v2] .card:has(> .v2row),
+:is(html, dialog)[data-v2] .card:has(> .drow) {
+  padding: 0;
+  background: transparent;
+}
+
+:is(html, dialog)[data-v2] .card:has(> .v2row) > h3,
+:is(html, dialog)[data-v2] .card:has(> .drow) > h3 {
+  margin: 0 var(--s1) var(--s2);
+  font-size: var(--t3);
+  font-weight: 700;
+  letter-spacing: -0.4px;
+}
+
+:is(html, dialog)[data-v2] .card:has(> .v2row) > :not(.v2row):not(.drow):not(h3):not(.btn) {
+  margin-inline: var(--s1);
+}
+
+:is(html, dialog)[data-v2] .card:has(> .v2row) > .btn-quiet {
+  margin-top: var(--s1);
+  padding-inline: var(--s1);
+  min-height: var(--s7);
+}
+
+html[data-density="desk"] .card { margin-bottom: var(--s4); }
+
+/* ---------------------------------------------------------------- rows */
+/* White, inset hairline that starts after the icon, the run's first and last rows rounded. A run is the rows
+ * standing next to each other; a heading, a paragraph or a button ends it. */
+:is(html, dialog)[data-v2] .v2row {
+  position: relative;
+  min-height: var(--row-h);
+  padding: 0 var(--s4);
+  background: var(--surface-raised);
+  color: var(--ink);
+  box-shadow: none;
+  font-size: var(--t5);
+}
+
+:is(html, dialog)[data-v2] .v2row:not(.v2row + .v2row) {
+  border-top-left-radius: var(--r-group);
+  border-top-right-radius: var(--r-group);
+}
+
+:is(html, dialog)[data-v2] .v2row:not(:has(+ .v2row)) {
+  border-bottom-left-radius: var(--r-group);
+  border-bottom-right-radius: var(--r-group);
+}
+
+:is(html, dialog)[data-v2] .v2row:has(+ .v2row)::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: var(--s4);
+  height: var(--hair);
+  background: var(--line);
+  pointer-events: none;
+}
+
+:is(html, dialog)[data-v2] .v2row:has(> .lead > svg):has(+ .v2row)::after {
+  left: calc(var(--s4) + 30px + var(--s3));
+}
+
+html[data-density="desk"] .v2row:has(> .lead > svg):has(+ .v2row)::after {
+  left: calc(var(--s4) + 22px + var(--s3));
+}
+
+:is(html, dialog)[data-v2] a.v2row:active,
+:is(html, dialog)[data-v2] button.v2row:active:not(:disabled) {
+  transform: none;
+  background: var(--fill-press);
+}
+
+:is(html, dialog)[data-v2] .v2row .t { font-weight: 400; color: var(--ink); }
+:is(html, dialog)[data-v2] .v2row .sub { font-size: var(--t6); color: var(--ink-dim); }
+
+/* The lead: a tinted tile with a white glyph, the tile's colour carrying the row's tone. */
+:is(html, dialog)[data-v2] .v2row > .lead { margin-inline-end: var(--s3); color: var(--accent-ink); }
+
+:is(html, dialog)[data-v2] .v2row > .lead:has(> svg) {
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--r-tile);
+  background: var(--tint-blue);
+}
+
+:is(html, dialog)[data-v2] .v2row > .lead > svg { width: 18px; height: 18px; }
+
+html[data-density="desk"] .v2row > .lead:has(> svg) { width: 22px; height: 22px; border-radius: 6px; }
+html[data-density="desk"] .v2row > .lead > svg { width: 14px; height: 14px; }
+
+:is(html, dialog)[data-v2] .v2row.ok > .lead:has(> svg),
+:is(html, dialog)[data-v2] .v2row > .lead.tone-ok:has(> svg) { background: var(--tint-green); }
+:is(html, dialog)[data-v2] .v2row.warn > .lead:has(> svg),
+:is(html, dialog)[data-v2] .v2row > .lead.tone-warn:has(> svg) { background: var(--tint-orange); }
+:is(html, dialog)[data-v2] .v2row.bad > .lead:has(> svg),
+:is(html, dialog)[data-v2] .v2row.crit > .lead:has(> svg),
+:is(html, dialog)[data-v2] .v2row > .lead.tone-bad:has(> svg) { background: var(--tint-red); }
+:is(html, dialog)[data-v2] .v2row.dim > .lead:has(> svg) { background: var(--tint-grey); }
+
+:is(html, dialog)[data-v2] .v2row > .act { color: var(--ink-dim); }
+
+/* A row that opens something ends in a chevron. */
+:is(html, dialog)[data-v2] a.v2row,
+:is(html, dialog)[data-v2] button.v2row { padding-inline-end: calc(var(--s4) + var(--s4)); }
+
+:is(html, dialog)[data-v2] a.v2row::before,
+:is(html, dialog)[data-v2] button.v2row::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: var(--s4);
+  width: 7px;
+  height: 7px;
+  margin-top: -4px;
+  border-top: 2px solid var(--ink-faint);
+  border-right: 2px solid var(--ink-faint);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+:is(html, dialog)[data-v2] .v2row[aria-current="page"] { background: var(--accent-wash); }
+
+/* Facts in a panel (label, value). */
+:is(html, dialog)[data-v2] .drow {
+  position: relative;
+  min-height: var(--row-h);
+  padding: var(--s2) var(--s4);
+  background: var(--surface-raised);
+  border-top: 0;
+}
+
+:is(html, dialog)[data-v2] .drow + .drow { border-top: 0; }
+:is(html, dialog)[data-v2] .drow:not(.drow + .drow) { border-top-left-radius: var(--r-group); border-top-right-radius: var(--r-group); }
+:is(html, dialog)[data-v2] .drow:not(:has(+ .drow)) { border-bottom-left-radius: var(--r-group); border-bottom-right-radius: var(--r-group); }
+:is(html, dialog)[data-v2] .drow:has(+ .drow)::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: var(--s4);
+  height: var(--hair);
+  background: var(--line);
+}
+:is(html, dialog)[data-v2] .card:not(:has(> .v2row)) .drow { padding-inline: 0; background: transparent; }
+:is(html, dialog)[data-v2] .card:not(:has(> .v2row)) .drow::after { left: 0; }
+:is(html, dialog)[data-v2] .drow-i { color: var(--ink-dim); }
+:is(html, dialog)[data-v2] .drow-v { margin-inline-start: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- tiles (the figures) */
+:is(html, dialog)[data-v2] .kpirow { gap: var(--s3); margin-bottom: var(--s6); }
+
+@media (max-width: 420px) {
+  :is(html, dialog)[data-v2] .kpirow { grid-template-columns: 1fr 1fr; }
+  :is(html, dialog)[data-v2] .kpirow > .kpi:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+}
+
+:is(html, dialog)[data-v2] .kpi {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4) var(--s4);
+  background: var(--surface-raised);
+  border: 0;
+  border-radius: var(--r-group);
+}
+
+:is(html, dialog)[data-v2] .kpi-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--tint-blue);
+  color: var(--accent-ink);
+}
+
+:is(html, dialog)[data-v2] .kpi-ic svg { width: 16px; height: 16px; }
+:is(html, dialog)[data-v2] .kpi:nth-child(4n + 1) .kpi-ic { background: var(--tint-orange); }
+:is(html, dialog)[data-v2] .kpi:nth-child(4n + 2) .kpi-ic { background: var(--tint-green); }
+:is(html, dialog)[data-v2] .kpi:nth-child(4n + 3) .kpi-ic { background: var(--tint-indigo); }
+:is(html, dialog)[data-v2] .kpi:nth-child(4n + 4) .kpi-ic { background: var(--tint-teal); }
+:is(html, dialog)[data-v2] .kpi-b { min-width: 0; max-width: 100%; }
+:is(html, dialog)[data-v2] .kpi-l { font-size: var(--t7); font-weight: 600; color: var(--ink-dim); }
+:is(html, dialog)[data-v2] .kpi-v { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; overflow-wrap: anywhere; }
+html[data-density="desk"] .kpi-v { font-size: var(--t2); }
+
+/* The one big figure a screen leads with (a lone tile). */
+:is(html, dialog)[data-v2] .kpirow.one .kpi { padding: var(--s4) var(--s4) var(--s4); }
+:is(html, dialog)[data-v2] .kpirow.one .kpi-v { font-size: 40px; letter-spacing: -1px; }
+:is(html, dialog)[data-v2] .kpirow.one .kpi-l { font-size: var(--t6); color: var(--tint-orange); }
+
+:is(html, dialog)[data-v2] .stat .k { font-size: var(--t7); font-weight: 600; color: var(--ink-dim); }
+:is(html, dialog)[data-v2] .stat .v { font-weight: 700; letter-spacing: -0.5px; }
+
+/* ---------------------------------------------------------------- buttons */
+:is(html, dialog)[data-v2] .btn {
+  min-height: 44px;
+  padding: var(--s2) var(--s4);
+  background: var(--fill);
+  color: var(--accent);
+  border: 0;
+  border-radius: var(--r-btn);
+  font-size: var(--t5);
+  font-weight: 600;
+}
+
+:is(html, dialog)[data-v2] .btn-primary {
+  min-height: 50px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+:is(html, dialog)[data-v2] .btn-quiet {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 400;
+}
+
+:is(html, dialog)[data-v2] .btn-danger { background: var(--bad-wash); color: var(--bad); }
+
+:is(html, dialog)[data-v2] .btn:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(0.98); opacity: 0.85; }
+
+html[data-density="desk"] .btn { min-height: 32px; padding: var(--s1) var(--s3); }
+html[data-density="desk"] .btn-primary { min-height: 32px; }
+
+@media (hover: hover) {
+  :is(html, dialog)[data-v2] .btn:hover { border-color: transparent; opacity: 0.9; }
+  :is(html, dialog)[data-v2] a.v2row:hover,
+  :is(html, dialog)[data-v2] button.v2row:hover:not(:disabled) { background: var(--fill-press); }
+}
+
+/* ---------------------------------------------------------------- fields */
+:is(html, dialog)[data-v2] .field,
+:is(html, dialog)[data-v2] .select {
+  min-height: 44px;
+  padding: var(--s2) var(--s3);
+  background: var(--surface-raised);
+  color: var(--ink);
+  border: 0;
+  border-radius: var(--r-field);
+  font-size: var(--t5);
+}
+
+:is(html, dialog)[data-v2] .card .field,
+:is(html, dialog)[data-v2] .card .select { background: var(--surface); }
+
+:is(html, dialog)[data-v2] .field::placeholder { color: var(--ink-dim); }
+:is(html, dialog)[data-v2] .field[aria-invalid="true"] { box-shadow: inset 0 0 0 2px var(--bad); }
+
+:is(html, dialog)[data-v2] .field:focus-visible,
+:is(html, dialog)[data-v2] .select:focus-visible,
+:is(html, dialog)[data-v2] .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+html[data-density="desk"] .field,
+html[data-density="desk"] .select { min-height: 32px; padding: var(--s1) var(--s2); border: 1px solid var(--line); }
+
+:is(html, dialog)[data-v2] .v2form label,
+:is(html, dialog)[data-v2] label.lbl {
+  color: var(--ink-dim);
+  font-size: var(--t7);
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+/* ---------------------------------------------------------------- segmented control (tabs) */
+:is(html, dialog)[data-v2] .tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 var(--s4);
+  padding: 2px;
+  background: var(--fill);
+  border: 0;
+  border-radius: 9px;
+}
+
+:is(html, dialog)[data-v2] .tabs [role="tab"] {
+  flex: 1 1 auto;
+  min-height: 32px;
+  padding: var(--s1) var(--s3);
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-radius: 7px;
+  font-size: var(--t6);
+  font-weight: 500;
+}
+
+:is(html, dialog)[data-v2] .tabs [role="tab"][aria-selected="true"] {
+  background: var(--surface-raised);
+  color: var(--ink);
+  border: 0;
+  box-shadow: var(--shadow-seg);
+  font-weight: 600;
+}
+
+:is(html, dialog)[data-v2] .tabs [role="tab"]:active:not(:disabled) { transform: none; opacity: 0.7; }
+
+html[data-density="desk"] .tabs [role="tab"] { min-height: 26px; flex: 0 1 auto; }
+
+/* ---------------------------------------------------------------- badges and chips */
+:is(html, dialog)[data-v2] .badge {
+  padding: 2px var(--s2);
+  background: var(--fill);
+  color: var(--ink-dim);
+  border: 0;
+  border-radius: 999px;
+  font-size: var(--t7);
+  font-weight: 600;
+}
+
+:is(html, dialog)[data-v2] .badge-ok { background: var(--ok-wash); color: var(--ok); }
+:is(html, dialog)[data-v2] .badge-warn { background: var(--warn-wash); color: var(--warn); }
+:is(html, dialog)[data-v2] .badge-bad { background: var(--bad-wash); color: var(--bad); }
+
+/* ---------------------------------------------------------------- the floating tab bar */
+:is(html, dialog)[data-v2] .nav {
+  left: 50%;
+  right: auto;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  width: calc(100% - var(--s4) * 2);
+  max-width: 480px;
+  height: var(--bar-h);
+  padding: var(--s1);
+  gap: 2px;
+  background: var(--glass);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid var(--glass-line);
+  border-radius: 999px;
+  box-shadow: var(--shadow-float);
+  transform: translateX(-50%);
+}
+
+:is(html, dialog)[data-v2] .nav-i {
+  flex: 1 1 0;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 2px;
+  color: var(--ink-dim);
+  border: 0;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+:is(html, dialog)[data-v2] .nav-ic svg { width: 22px; height: 22px; }
+:is(html, dialog)[data-v2] .nav-l { -webkit-line-clamp: 1; text-overflow: ellipsis; }
+
+:is(html, dialog)[data-v2] .nav-i[aria-current="page"] {
+  color: var(--accent);
+  border: 0;
+  background: var(--accent-wash);
+}
+
+/* Desk: a translucent sidebar with rows, the current one in a tint pill. */
+@media (min-width: 1024px) {
+  html[data-v2][data-density="desk"] .nav {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: var(--rail-w);
+    max-width: none;
+    height: auto;
+    padding: var(--s6) var(--s2) var(--s2);
+    gap: 1px;
+    background: var(--fill);
+    border: 0;
+    border-inline-end: 1px solid var(--line);
+    border-radius: 0;
+    box-shadow: none;
+    transform: none;
+  }
+
+  html[data-v2][data-density="desk"] .nav-i {
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: var(--s1) var(--s2);
+    gap: var(--s2);
+    color: var(--ink);
+    border: 0;
+    border-radius: 8px;
+    font-size: var(--t5);
+    font-weight: 500;
+  }
+
+  html[data-v2][data-density="desk"] .nav-ic { color: var(--accent); }
+  html[data-v2][data-density="desk"] .nav-ic svg { width: 18px; height: 18px; }
+
+  html[data-v2][data-density="desk"] .nav-i[aria-current="page"] {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: 0;
+  }
+
+  html[data-v2][data-density="desk"] .nav-i[aria-current="page"] .nav-ic { color: var(--accent-ink); }
+}
+
+/* ---------------------------------------------------------------- sheets and dialogs */
+:is(html, dialog)[data-v2] .ov-scrim { background: var(--scrim); }
+:is(html, dialog)[data-v2].ov-modal[data-mounted] .ov-scrim { opacity: 1; }
+
+:is(html, dialog)[data-v2] .ov-panel {
+  background: var(--surface);
+  border: 0;
+}
+
+:is(html, dialog)[data-v2].ov-sheet .ov-panel {
+  border-radius: var(--r-group) var(--r-group) 0 0;
+  box-shadow: var(--shadow-float);
+}
+
+:is(html, dialog)[data-v2].ov-sheet .ov-panel::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 36px;
+  height: 5px;
+  margin-left: -18px;
+  border-radius: 999px;
+  background: var(--ink-faint);
+}
+
+:is(html, dialog)[data-v2].ov-confirm .ov-panel {
+  background: var(--surface-raised);
+  border-radius: 14px;
+}
+
+:is(html, dialog)[data-v2] .ov-head {
+  min-height: 56px;
+  padding: var(--s3) var(--s4) var(--s1);
+  border-bottom: 0;
+}
+
+:is(html, dialog)[data-v2] .ov-title { font-size: var(--t3); font-weight: 700; letter-spacing: -0.4px; }
+:is(html, dialog)[data-v2].ov-confirm .ov-title { font-size: var(--t4); font-weight: 600; }
+:is(html, dialog)[data-v2] .ov-close { color: var(--accent); font-weight: 600; }
+:is(html, dialog)[data-v2] .ov-body { padding: var(--s2) var(--s4) calc(var(--s6) + env(safe-area-inset-bottom)); }
+:is(html, dialog)[data-v2] .ov-body .btn-primary { width: 100%; }
+
+html[data-density="desk"].ov-sheet .ov-panel,
+html[data-density="desk"] dialog.ov-sheet .ov-panel { border-radius: 12px; }
+html[data-density="desk"] dialog.ov-sheet .ov-panel::before { display: none; }
+
+/* Toasts: a dark capsule, iOS's banner. */
+:is(html, dialog)[data-v2] .ov-toast {
+  background: var(--surface-raised);
+  border: 0;
+  border-left: 0;
+  border-radius: 14px;
+  box-shadow: var(--shadow-float);
+}
+
+/* ---------------------------------------------------------------- states, notes, freshness */
+:is(html, dialog)[data-v2] .today-fresh,
+:is(html, dialog)[data-v2] .state-hint,
+:is(html, dialog)[data-v2] .figure-note {
+  color: var(--ink-dim);
+  font-size: var(--t7);
+}
+
+:is(html, dialog)[data-v2] .today-fresh { margin: 0 var(--s1) var(--s3); }
+:is(html, dialog)[data-v2] .today-fresh svg { width: 13px; height: 13px; }
+
+:is(html, dialog)[data-v2] .empty,
+:is(html, dialog)[data-v2] .state {
+  color: var(--ink-dim);
+}
+
+/* ---------------------------------------------------------------- tables (desk) */
+:is(html, dialog)[data-v2] .table { background: var(--surface-raised); border-radius: var(--r-group); overflow: hidden; }
+:is(html, dialog)[data-v2] .table th { color: var(--ink-dim); font-size: var(--t7); font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; }
+:is(html, dialog)[data-v2] .table th,
+:is(html, dialog)[data-v2] .table td { border-bottom: var(--hair) solid var(--line); }
+
+/* ---------------------------------------------------------------- reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  :is(html, dialog)[data-v2] .btn:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
+}
+
+/* A phone row with an action is a wrapping flex line (components.css, round 7): its words are kept to the row less
+ * the lead, and the lead is a 30px tile here, not the old 24px mark. */
+html[data-v2]:not([data-density="desk"]) .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt,
+html:not([data-density="desk"]) dialog[data-v2] .v2row:has(> .act):has(> .lead):not(.st-row):not(.rv-row):not(.rv-q):not(.pe-note) > .txt {
+  max-width: calc(100% - 30px - var(--s3));
+}
+
+html[data-v2]:not([data-density="desk"]) .v2row.v2row-why,
+html:not([data-density="desk"]) dialog[data-v2] .v2row.v2row-why {
+  padding-block: var(--s2);
+}
+
+/* A tab label takes two short lines rather than being cut ("Fuel & tyres" in six slots at 360). */
+html[data-v2]:not([data-density="desk"]) .nav-l {
+  -webkit-line-clamp: 2;
+  font-size: 10px;
+  line-height: 1.1;
+  overflow-wrap: normal;
+}
+
+/* Beside a 30px icon tile a one-line title is shorter than its tile: the words take the tile's height and sit in
+ * its middle, so a wrapped row keeps equal room above and below (found on the job card's times, builder D). */
+html[data-v2]:not([data-density="desk"]) .v2row:has(> .lead > svg) > .txt,
+html:not([data-density="desk"]) dialog[data-v2] .v2row:has(> .lead > svg) > .txt {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 30px;
+}
+
+/* Desk: the page keeps a gutter from the sidebar and from the window's edge, as a Mac window's content does. */
+@media (min-width: 1024px) {
+  html[data-v2][data-density="desk"][data-frame="bar"]:not(.lg) body {
+    padding-inline-start: calc(var(--rail-w) + var(--s6));
+    padding-inline-end: var(--s6);
+  }
+}
+
+/* The desk sidebar, as the canvas's Desk artboard: the app's name over the list, each screen's mark in a small tile of
+ * its own colour, the current one a tint pill. The name is the product's, the same in both languages. */
+@media (min-width: 1024px) {
+  html[data-v2][data-density="desk"] .nav::before {
+    content: "Garage Saathi";
+    display: block;
+    padding: 0 var(--s2) var(--s3);
+    color: var(--ink);
+    font-size: var(--t4);
+    font-weight: 700;
+    letter-spacing: -0.2px;
+  }
+
+  html[data-v2][data-density="desk"] .nav-ic {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    border-radius: 6px;
+    background: var(--tint-grey);
+    color: var(--accent-ink);
+  }
+
+  html[data-v2][data-density="desk"] .nav-ic svg { width: 15px; height: 15px; }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="attention"] .nav-ic { background: var(--tint-red); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="jobs"] .nav-ic { background: var(--tint-blue); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="store"] .nav-ic { background: var(--tint-green); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="fuel"] .nav-ic,
+  html[data-v2][data-density="desk"] .nav-i[data-nav="money"] .nav-ic { background: var(--tint-orange); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="buses"] .nav-ic { background: var(--tint-indigo); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="duty"] .nav-ic,
+  html[data-v2][data-density="desk"] .nav-i[data-nav="gate"] .nav-ic { background: var(--tint-teal); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="people"] .nav-ic { background: var(--tint-red); }
+
+  html[data-v2][data-density="desk"] .nav-i[aria-current="page"] {
+    background: var(--accent-wash);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  html[data-v2][data-density="desk"] .nav-i[aria-current="page"] .nav-ic { color: var(--accent-ink); }
+  html[data-v2][data-density="desk"] .nav-i[data-nav="me"] { margin-top: auto; }
+}
+
+/* The split's chosen row keeps its blue under the pointer and the finger (the hover grey of a pressable row was
+ * stronger, and left white words on grey: seen at 1366). */
+html[data-v2] .split-list .v2row[aria-current="true"]:is(:hover, :active, :focus-visible),
+html[data-v2] .pe-master .v2row[aria-current="true"]:is(:hover, :active, :focus-visible) {
+  background: var(--accent);
+}

@@ -155,7 +155,9 @@ test('reviews.css declares no colour of its own — every colour is a token refe
 });
 
 test('every selector in reviews.css starts with [data-v2], so the file is inert in the live app', () => {
-  assert.deepEqual(selectorsOf(CSS).filter((s) => s.indexOf('[data-v2]') !== 0), []);
+  // Split on the commas OUTSIDE parentheses (`:is(html, dialog)` holds one); the new rules start `:is(html, dialog)[data-v2]`.
+  const sels = rulesOf(CSS).reduce((a, r) => a.concat(r.selector.split(/,(?![^()]*\))/).map((x) => x.trim())), []);
+  assert.deepEqual(sels.filter((x) => x.indexOf('[data-v2]') !== 0 && x.indexOf(':is(html, dialog)[data-v2]') !== 0), []);
 });
 
 test('reviews.css is inside the Chrome 109 floor and adds no animation', () => {
@@ -908,6 +910,19 @@ test('a review row carries exactly one thing in its action column, and it is the
   assert(act, 'no action column');
   assert.equal((act[1].match(/class="figure"/g) || []).length, 1);
   assert(!/badge|btn/.test(act[1]), 'the review row grew a second thing in .act');
+});
+
+/* The Reviews artboard: the star's tile reads the rating before the words (one or two stars red, three orange, four
+ * and five green); the tone rides on the lead, so the row's own class string, which the window and the sweep match,
+ * is untouched. MUTATION: drop `toneOf(r.stars)` from reviewRows. */
+test('a review row\'s star tile carries the rating\'s tone, and the row\'s class is still exactly v2row rv-row', () => {
+  const { Reviews } = load();
+  const html = Reviews.render(S('crewmanager'));
+  const leads = html.split('class="v2row rv-row"').slice(1).map((r) => /<span class="lead([^"]*)">/.exec(r)[1]);
+  assert(leads.length >= 2, 'no review rows drawn');
+  assert(leads.every((x) => /^ tone-(bad|warn|ok)$/.test(x)), 'a rated row has no tone: ' + JSON.stringify(leads));
+  assert(leads.some((x) => x === ' tone-bad'), 'a low rating is not red');
+  assert(leads.some((x) => x === ' tone-ok'), 'a good rating is not green');
 });
 
 /* ===================================================================================================

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Buses</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.press:active{background:#E5E5EA}
+.scroll::-webkit-scrollbar{display:none}
+input::placeholder{color:#8A8A8E}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <h1 style="margin: 0 4px; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">Buses</h1>
+    <p style="margin: 4px 4px 0; font-size: 15px; color: #6C6C70">106 buses · 71 on the road now</p>
+
+    <label style="margin-top: 14px; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 12px; background: #E3E3E8">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A8A8E" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Search buses</span>
+      <input type="search" placeholder="Number, route or model" style="flex: 1; border: 0; background: transparent; font: inherit; font-size: 17px; outline: none">
+    </label>
+
+    <div role="tablist" aria-label="Show" style="display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap">
+      <sc-for list="{{chips}}" as="c" hint-placeholder-count="4">
+        <button type="button" role="tab" aria-selected="{{c.on}}" onClick="{{c.pick}}" style="border: 0; height: 34px; padding: 0 14px; border-radius: 17px; background: {{c.bg}}; color: {{c.fg}}; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer">{{c.label}}</button>
+      </sc-for>
+    </div>
+
+    <div style="margin-top: 14px; background: #FFFFFF; border-radius: 22px; overflow: hidden">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="7">
+        <a href="Bus.dc.html" class="press" style="display: flex; align-items: center; gap: 12px; padding: 0 16px; color: #1C1C1E">
+          <span style="width: 36px; height: 36px; border-radius: 10px; background: {{r.tileBg}}; display: flex; align-items: center; justify-content: center; flex: none">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{r.tileFg}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="3"></rect><path d="M3 11h18M7 20v-3M17 20v-3"></path></svg>
+          </span>
+          <span style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 11px 0; border-bottom: {{r.sep}}">
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px">
+              <span style="font-size: 17px; font-weight: 600">{{r.reg}}</span>
+              <span style="font-size: 15px; color: #6C6C70; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.where}}</span>
+            </span>
+            <sc-if value="{{r.hasFlag}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: #FFF4E5; color: #A35200; white-space: nowrap">{{r.flag}}</span></sc-if>
+            <svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#C4C4C7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6-6 6"></path></svg>
+          </span>
+        </a>
+      </sc-for>
+    </div>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="supervisor" active="yard" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { f: 'all' }; }
+  renderVals() {
+    const f = this.state.f;
+    const all = [
+      ['RJ14 PB 8117', 'In the workshop · clutch', 'shop', ''],
+      ['RJ45 CC 8890', 'On the road · Jaipur to Delhi', 'road', ''],
+      ['RJ14 PA 4161', 'On the road · Jaipur to Agra', 'road', 'Insurance in 3 d'],
+      ['NL01 B 6504', 'Parked at Jaipur · 2.9 km/l lately', 'park', ''],
+      ['UP78 CT 7433', 'Held at the gate · brakes', 'shop', ''],
+      ['AR06 A 2257', 'On the road · Jaipur to Varanasi', 'road', 'Service due'],
+      ['RJ14 PF 6088', 'Parked at Delhi', 'park', 'Fitness in 9 d']
+    ];
+    const look = { road: ['#EAF9EE', '#1E7A35'], shop: ['#EAF2FF', '#0058B8'], park: ['#F2F2F7', '#6C6C70'] };
+    const kinds = [['all', 'All'], ['road', 'On the road'], ['shop', 'Workshop'], ['papers', 'Papers due']];
+    const shown = all.filter((r) => f === 'all' || (f === 'papers' ? !!r[3] : r[2] === f));
+    return {
+      chips: kinds.map(([id, label]) => ({ label, on: id === f ? 'true' : 'false', bg: id === f ? '#1C1C1E' : '#E5E5EA', fg: id === f ? '#FFFFFF' : '#1C1C1E', pick: () => this.setState({ f: id }) })),
+      rows: shown.map((r, i) => ({ reg: r[0], where: r[1], tileBg: look[r[2]][0], tileFg: look[r[2]][1], hasFlag: !!r[3], flag: r[3], sep: i < shown.length - 1 ? '0.5px solid #D1D1D6' : '0' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

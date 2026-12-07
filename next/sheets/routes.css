@@ -1,0 +1,7 @@
+/* routes: the stops and go-times of one bus (rt-). Tokens only: colours as var(--token), no animation of its own.
+   Shared pieces are in sheets.css (sh-). */
+.rt-locate { margin-top: 4px; }
+.rt-dim { color: var(--text-2); }
+.rt-danger { color: var(--red); }
+#rt-note { min-height: 16px; }
+:lang(hi) #rt-note { min-height: 20px; }

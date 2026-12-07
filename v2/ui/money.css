@@ -231,9 +231,6 @@
  * and they are declared together so a row that needs one does not invent a
  * class. Never colour alone: every row that takes one also carries its reason
  * in words. */
-[data-v2] .v2row > .lead.tone-warn { color: var(--warn); }
-[data-v2] .v2row > .lead.tone-bad { color: var(--bad); }
-[data-v2] .v2row > .lead.tone-ok { color: var(--ok); }
 
 /* THE PERIOD REPORT IS THIS SCREEN WITH THE PERIOD FIXED AND THE NAV ABSENT AT
  * PRINT WIDTH (§1.6) — not a new screen and not a download. So the print rules
@@ -265,4 +262,168 @@
  * the strip, as every other screen has under its own. */
 [data-v2] .mo-tabs {
   margin-bottom: var(--s3);
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * The Saathi Money (the Money artboard). saathi.css draws the segmented period control, the inset groups and the
+ * tinted tiles; this is what is the screen's own: the hero card (one total, the cost per km under it, a stacked bar
+ * of the parts and a legend), the rank in front of a costliest bus, and the footnotes. Selectors start with
+ * `:is(html, dialog)[data-v2]` so they outrank components.css's `[data-v2] .x`; colours are tokens only.
+ * --------------------------------------------------------------------------------------------------------------- */
+
+/* The period strip is one line wherever it fits; Hindi may wrap it to two. */
+:is(html, dialog)[data-v2] .tabs.mo-tabs [role="tab"] {
+  padding-inline: var(--s2);
+  font-size: var(--t7);
+  white-space: nowrap;
+}
+
+:is(html, dialog)[data-v2] .tabs.mo-tabs [role="tab"] svg {
+  display: none;
+}
+
+/* The hero: the label, then the figure at 40 (the tile figure's big sibling). */
+:is(html, dialog)[data-v2] .mo-total {
+  padding: var(--s4);
+}
+
+:is(html, dialog)[data-v2] .mo-total > .stat {
+  display: block;
+  margin: 0;
+}
+
+:is(html, dialog)[data-v2] .mo-total > .stat .k {
+  display: block;
+  font-size: var(--t6);
+  font-weight: 600;
+  color: var(--ink-dim);
+}
+
+:is(html, dialog)[data-v2] .mo-total > .stat .v {
+  display: block;
+  margin-top: var(--s1);
+  font-size: calc(var(--t1) + var(--s1) + var(--s1) / 2);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+/* Cost per km: the artboard's second line, "31.4 a kilometre and the km it was worked over". */
+:is(html, dialog)[data-v2] .mo-perkm-b {
+  margin-top: var(--s2);
+}
+
+:is(html, dialog)[data-v2] .mo-perkm-b > .stat {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  margin: 0;
+}
+
+:is(html, dialog)[data-v2] .mo-perkm-b > .stat .k {
+  font-size: var(--t6);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+:is(html, dialog)[data-v2] .mo-perkm-b > .stat .v {
+  font-size: var(--t5);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+:is(html, dialog)[data-v2] .mo-perkm-b > .mo-note {
+  margin-top: var(--s1);
+  font-size: var(--t7);
+}
+
+/* The stacked bar: each segment as wide as its share (inline flex), a hairline gap between them. */
+:is(html, dialog)[data-v2] .mo-bar {
+  display: flex;
+  gap: calc(var(--s1) / 2);
+  margin-top: var(--s4);
+  border-radius: var(--s2);
+  overflow: hidden;
+}
+
+:is(html, dialog)[data-v2] .mo-seg {
+  display: block;
+  min-width: 0;
+  padding-block: var(--s2);
+}
+
+:is(html, dialog)[data-v2] .mo-c-fuel { background: var(--tint-orange); }
+:is(html, dialog)[data-v2] .mo-c-parts { background: var(--tint-blue); }
+:is(html, dialog)[data-v2] .mo-c-labour { background: var(--tint-green); }
+:is(html, dialog)[data-v2] .mo-c-outside { background: var(--tint-indigo); }
+:is(html, dialog)[data-v2] .mo-c-trip { background: var(--tint-teal); }
+:is(html, dialog)[data-v2] .mo-c-misc { background: var(--tint-grey); }
+
+/* The legend: swatch, name, share, figure. A name may take two lines in Hindi; the figure never wraps. */
+:is(html, dialog)[data-v2] .mo-legend {
+  margin-top: var(--s3);
+}
+
+:is(html, dialog)[data-v2] .mo-leg {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: var(--row-h);
+  border-top: var(--hair) solid var(--line);
+}
+
+:is(html, dialog)[data-v2] .mo-leg:first-child {
+  border-top: 0;
+}
+
+:is(html, dialog)[data-v2] .mo-dot {
+  flex: none;
+  padding: var(--s1);
+  border-radius: 50%;
+}
+
+:is(html, dialog)[data-v2] .mo-leg-l {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--t5);
+}
+
+:is(html, dialog)[data-v2] .mo-leg-p {
+  flex: none;
+  color: var(--ink-dim);
+  font-size: var(--t6);
+  text-align: end;
+}
+
+:is(html, dialog)[data-v2] .mo-leg-v {
+  flex: none;
+  font-size: var(--t5);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* The footnotes: the arithmetic and the rule it proves, said small, under the legend. */
+:is(html, dialog)[data-v2] .mo-total .mo-arith,
+:is(html, dialog)[data-v2] .mo-total .mo-note {
+  font-size: var(--t7);
+}
+
+:is(html, dialog)[data-v2] .mo-total .mo-arith {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* The rank where a bus's tile would be: a number, not a glyph. */
+:is(html, dialog)[data-v2] .v2row > .lead.mo-rank {
+  justify-content: center;
+  min-width: var(--s5);
+  color: var(--ink-dim);
+  font-size: var(--t6);
+  font-weight: 600;
+}
+
+:is(html, dialog)[data-v2] .mo-fresh {
+  margin: var(--s2) 0 0;
+  font-size: var(--t7);
 }

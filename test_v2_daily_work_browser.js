@@ -225,6 +225,9 @@ check('both mechanics have the new card in their own list, and the real-shaped c
   }
   await m2.eval('Router.go("jobcard", { id: "j-dw-two" })');
   await sees(m2, 'Wiring and brakes', 8000, 'the real-shaped card');
+  /* At 1366 the Jobs list stands beside a card (the split view) and carries the same fault words, so `sees` above can be
+   * answered by the list's row before the card is drawn: wait for the card's own crew block, then read it. */
+  await m2.waitFor('/Electrical/.test((document.querySelector(".jc-crew") || {}).innerText || "")', 8000, 'the real-shaped card\'s crew block');
   const crewText = await m2.eval('(document.querySelector(".jc-crew") || {}).innerText || ""');
   assert(/Mukesh/.test(crewText) && /Electrical/.test(crewText) && /Imran/.test(crewText) && /Brakes/.test(crewText),
     'the real-shaped card does not show both mechanics and their tasks: ' + JSON.stringify(crewText));
@@ -267,14 +270,15 @@ check('the mechanic types ten letters, one every 2 s, into the part picker: all 
   await sees(t, 'Oil filter 0001 x3', 15000, 'the request after a reload');
   const st = await storeDevice();
   await go(st, 'store');
-  await st.press('[data-tab="requests"]', 'the Requests tab');
+  // Requests are the top of the Counter now (the Store artboard): the tab is the Counter.
+  await st.press('[data-tab="counter"]', 'the Counter tab');
   await sees(st, 'Oil filter 0001', 15000, 'the request where the store sees requests');
 });
 
 check('the store receives 5 of a part by hand from a new supplier, with a part not in the catalogue on a second line: stock up by 5, a ledger row, a bill row and the supplier, at once and after a reload', async () => {
   const t = await storeDevice();
   if ((await t.eval('Router.current() && Router.current().id')) !== 'store') await go(t, 'store');
-  await t.press('[data-tab="catalogue"]', 'the Catalogue tab');
+  await t.pressFor('[data-tab="catalogue"]', '!!document.querySelector(\'[data-tab="catalogue"][aria-selected="true"]\')', 'the Catalogue tab');
   await t.pressFor('[data-act="stReceive"]', inSheet('[data-sheet="receive"]'), 'Receive stock');
   await t.press('dialog.ov-sheet[open] [data-act="stHandBill"]', 'Enter the bill by hand');
   await t.waitFor(inSheet('[data-field="stBillSupplier"]'), 6000, 'the bill fields');
@@ -324,6 +328,8 @@ check('the store receives 5 of a part by hand from a new supplier, with a part n
   await t.reload();
   await t.waitFor(SIGNED_IN('u-store'), 30000, 'still signed in after the reload');
   await go(t, 'store');
+  // A reload opens Store on its Counter again (the Store artboard): the catalogue is a tab.
+  await t.pressFor('[data-tab="catalogue"]', '!!document.querySelector(\'[data-tab="catalogue"][aria-selected="true"]\')', 'the Catalogue tab');
   await t.fill('document.querySelector(\'[data-field="stSearch"]\')', 'air filter 0003', 'the catalogue search');
   await t.waitFor('/Air filter 0003[\\s\\S]*11/.test((document.querySelector(".st-view") || {}).innerText || "")', 15000, 'the part at 11 after a reload');
 });

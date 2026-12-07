@@ -1,0 +1,900 @@
+/* Saathi Next -- Inbox: what needs the owner's (or the supervisor's) decision. Plain script, ES5; global NextInbox.
+ * Styles: next/screens/owner.css. Test: test_next_owner.js.
+ * Spec: saathi-next-ui.md 7.3.2, ux.md "Owner", saathi-next-juice.md (decision 18: no Dismiss); the look is
+ * docs/v2/plan/juice/owner.html (Inbox).
+ *
+ * THE RULE IS v2's ATTENTION, MOVED INTO A MODULE (ui.md 7.3.2 "that rule moves into the shared inbox module"):
+ * v2/screens/attention.js index(), KINDS, the twelve row builders and compare(). Same kinds, same capability per kind
+ * checked BEFORE the query, same declared stores (a builder that reads an undeclared store throws: that is what makes
+ * a kind's declaration more than a comment), same identity rules (a gate check you ran, a card you closed yourself,
+ * are never in your queue), same four bands and the same comparator (band, then the band's own basis, then id).
+ * A kind whose stores are not all read is not built at all: a count drawn off a gap is the lie that file is about.
+ *
+ *   NextInbox.index(cache, role, now, meId)  -> { rows, unranked, counts, skipped }   (v2 Attention.index)
+ *   NextInbox.rows(cache, role, now, meId)   -> the rows in the order the list draws them: ranked, then unranked
+ *   NextInbox.stores(role)                   -> the stores a role's held kinds read (v2 Attention.stores)
+ * `meId` defaults to the signed-in user (S.user), because the frame's tab badge calls rows(cache, role, now).
+ *
+ * WHAT IS DIFFERENT FROM ATTENTION, ON PURPOSE. The list is flat, as Juice draws it and ux.md says ("one list, worst
+ * first"), with the four chips; ui.md's per-kind group headers would put the bands in a different order from the
+ * ranking and so contradict "worst first". Dismiss is not built (juice.md decision 18: it needs a server rule). */
+var NextInbox = (function (root) {
+  'use strict';
+
+  W.register({
+    n4CAll: { en: 'All', hi: 'सब' },
+    n4CSafety: { en: 'Safety', hi: 'सुरक्षा' },
+    n4CMoney: { en: 'Money', hi: 'पैसा' },
+    n4CPapers: { en: 'Papers', hi: 'कागज़ात' },
+    n4CWaiting: { en: 'Waiting', hi: 'इंतज़ार' },
+    n4CSignOff: { en: 'Sign-off', hi: 'साइन-ऑफ़' },
+    n4IWaitingN: { en: '{0} waiting', hi: '{0} इंतज़ार में' },
+    n4IUpdated: { en: '{0} waiting · updated {1}', hi: '{0} इंतज़ार में · {1} अपडेट हुआ' },
+    n4ISearch: { en: 'Search', hi: 'खोजें' },
+    n4ISearchAsk: { en: 'Search, or ask about the business', hi: 'खोजें, या कारोबार के बारे में पूछें' },
+    n4IEmpty: { en: 'Nothing needs you', hi: 'आपके लिए कुछ नहीं है' },
+    n4IChecked: { en: 'Checked {0}', hi: '{0} जाँचा गया' },
+    n4INothingUnder: { en: 'Nothing under {0}.', hi: '{0} में कुछ नहीं है।' },
+    n4IMore: { en: '{0} shown. {1} more. Use the filters above.', hi: '{0} दिख रहे हैं। {1} और हैं। ऊपर के फ़िल्टर इस्तेमाल करें।' },
+    n4IUnranked: { en: 'Could not be ranked ({0})', hi: 'क्रम तय नहीं हो सका ({0})' },
+    n4INoTime: { en: 'no time recorded', hi: 'समय दर्ज नहीं' },
+    n4ILoadFail: { en: 'Could not load the inbox', hi: 'इनबॉक्स नहीं खुला' },
+    n4IHours: { en: '{0}h', hi: '{0} घं' },
+    n4IDaysShort: { en: '{0}d', hi: '{0} दि' },
+    n4ILeft: { en: '{0}d left', hi: '{0} दिन बाकी' },
+    n4IOver: { en: '{0}d over', hi: '{0} दिन ऊपर' },
+    n4ISeatsShort: { en: '{0} empty', hi: '{0} खाली' },
+    n4IDay: { en: '{0} day', hi: '{0} दिन' },
+    n4IDays: { en: '{0} days', hi: '{0} दिन' },
+    n4IGateWaits: { en: 'Waits for go or hold.', hi: 'जाने या रोकने के फ़ैसले का इंतज़ार।' },
+    n4IGateFail: { en: '{0} failed the check. Waits for go or hold.', hi: '{0} चेक में फ़ेल। जाने या रोकने के फ़ैसले का इंतज़ार।' },
+    n4IUnsafe: { en: '{0}. Reported {1} ago, no job card yet.', hi: '{0}। {1} पहले बताया गया, जॉब कार्ड अभी नहीं।' },
+    n4IStockN: { en: '{0} missing', hi: '{0} कम' },
+    n4IStockWhy: { en: 'The shelf count on {0} was {1} under the book. Nobody has explained it.', hi: '{0} की शेल्फ़ गिनती किताब से {1} कम थी। किसी ने वजह नहीं बताई।' },
+    n4IPilfer: { en: 'parts off the book', hi: 'बिना एंट्री के पुर्ज़े' },
+    n4IPilferWhy: { en: '{0} issues with no card in 30 days, against a team average of {1}.', hi: '30 दिन में बिना कार्ड के {0} पुर्ज़े, टीम का औसत {1}।' },
+    n4IChallanN: { en: '{0} unpaid challans', hi: '{0} बिना भरे चालान' },
+    n4IChallanOne: { en: '1 unpaid challan', hi: '1 बिना भरा चालान' },
+    n4IChallanWhy: { en: 'Oldest is from {0}. Checked {1} ago.', hi: 'सबसे पुराना {0} का है। {1} पहले जाँचा गया।' },
+    n4IChallanOnly: { en: 'Checked {0} ago.', hi: '{0} पहले जाँचा गया।' },
+    n4IPaperIn: { en: '{0} expires in {1}.', hi: '{0} {1} में खत्म होगा।' },
+    n4IPaperGone: { en: '{0} expired {1} ago.', hi: '{0} {1} पहले खत्म हो गया।' },
+    n4ISecond: { en: '{0}. Closed {1} ago by {2}. Needs a second signature.', hi: '{0}। {1} पहले {2} ने बंद किया। दूसरे दस्तख़त चाहिए।' },
+    n4IBreakN: { en: '{0} breakdowns', hi: '{0} ब्रेकडाउन' },
+    n4IBreakWhy: { en: '{0} in 30 days, all {1}. The fleet average is {2}.', hi: '30 दिन में {0}, सब {1}। बेड़े का औसत {2} है।' },
+    n4INoDriver: { en: 'No driver tonight', hi: 'आज रात ड्राइवर नहीं' },
+    n4INoConductor: { en: 'No conductor tonight', hi: 'आज रात कंडक्टर नहीं' },
+    n4INoCrew: { en: 'No crew tonight', hi: 'आज रात क्रू नहीं' },
+    n4ISeatWhy: { en: '{0}. Picked to run tonight, {1} still empty.', hi: '{0}। आज रात चलने के लिए चुनी गई, {1} अभी खाली।' },
+    n4ISeats1: { en: '1 seat', hi: '1 सीट' },
+    n4ISeats2: { en: '2 seats', hi: '2 सीट' },
+    n4IOutside: { en: 'At {0}. Out {1} days, the limit is {2}.', hi: '{0} के पास। {1} दिन से बाहर, सीमा {2} है।' },
+    n4IOldBill: { en: 'Bill of {0}. Unpaid for {1} days.', hi: '{0} का बिल। {1} दिन से बकाया।' },
+    n4IBillNoName: { en: 'A supplier bill', hi: 'सप्लायर का बिल' },
+    n4ILicence: { en: 'Licence', hi: 'लाइसेंस' },
+    n4IPolice: { en: 'Police verification', hi: 'पुलिस वेरिफ़िकेशन' },
+    n4IMedical: { en: 'Medical', hi: 'मेडिकल' }
+  });
+
+  var HOUR = 3600000, DAY = 86400000;
+  var CAP = 200;
+  var EXPIRY_DAYS = 30, PILFER_DAYS = 30, PILFER_MIN = 2, PILFER_OVER = 3, BREAK_DAYS = 30, BREAK_MIN = 3;
+  var EMPTY = [];
+
+  /* chip -> the dot colour the kit knows, the tile tone, the icon; shared with Today's three rows */
+  var TONE = { safety: 'red', money: 'blue', waiting: 'amber', papers: 'purple' };
+  var ICON = { safety: 'warning', money: 'money', waiting: 'clock', papers: 'doc' };
+  var BANDS = [
+    { filter: 'safety', band: 1, word: 'n4CSafety' },
+    { filter: 'money', band: 2, word: 'n4CMoney' },
+    { filter: 'waiting', band: 3, word: 'n4CWaiting' },
+    { filter: 'papers', band: 4, word: 'n4CPapers' }
+  ];
+  var CHIPS = ['all', 'safety', 'money', 'papers', 'waiting'];
+
+  function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
+  function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function live(arr) { var out = []; for (var i = 0; i < arr.length; i++) if (arr[i] && !arr[i]._deleted) out.push(arr[i]); return out; }
+  function indexById(arr) { var m = Object.create(null); for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id) m[arr[i].id] = arr[i]; return m; }
+  function busName(buses, id) { var b = buses[id]; return b && b.regNo ? String(b.regNo) : String(id == null ? '' : id); }
+  function personName(users, id) { var u = users[id]; return u && u.name ? String(u.name) : String(id == null ? '' : id); }
+  function pad(s, n) { var out = String(s); while (out.length < n) out = '0' + out; return out; }
+  /* attention.js normReg: the `challans` store is keyed by it and a bus by its own id */
+  function normReg(s) {
+    var n = String(s == null ? '' : s).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    var m = /^([A-Z]{2})(\d{1,2})([A-Z]{1,3})(\d{1,4})$/.exec(n);
+    return m ? m[1] + pad(m[2], 2) + m[3] + pad(m[4], 4) : n;
+  }
+  function whenMs(v) {
+    if (typeof v === 'number' && isFinite(v)) return v;
+    if (typeof v !== 'string' || v === '') return null;
+    var t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v + 'T00:00:00Z' : v);
+    return isFinite(t) ? t : null;
+  }
+  function daysBetween(a, b) { return Math.round((b - a) / DAY); }
+  function caps() { return root.Caps || null; }
+  function T() { return root.NextToday ? root.NextToday.util : null; }
+
+  function locale() { return W.lang() === 'hi' ? 'hi-IN' : 'en-IN'; }
+  function dateName(ms) {
+    if (ms === null || ms === undefined) return '';
+    try { return new Date(ms).toLocaleDateString(locale(), { day: 'numeric', month: 'long' }); } catch (e) { return String(ms); }
+  }
+  function dayName(ms) {
+    if (ms === null || ms === undefined) return '';
+    try { return new Date(ms).toLocaleDateString(locale(), { weekday: 'long' }); } catch (e) { return dateName(ms); }
+  }
+  function dayCount(n) { return W.t(n === 1 ? 'n4IDay' : 'n4IDays', [n]); }
+  function agoDays(at, now) { return at === null ? '' : dayCount(Math.max(0, Math.round((now - at) / DAY))); }
+  function money(v) { var t = T(); return t ? t.lakh(v, 1) : String(v); }
+
+  /* ===== the rows ========================================================================================== */
+
+  /* `rank` is the band's own basis with its direction folded in, so the comparator is numeric (attention.js row()):
+     bands 1 and 3 read longest-standing first, band 2 biggest money first, band 4 nearest to today first on either
+     side of it. `act` is the figure on the right: { text, tone }. */
+  function row(kind, o) {
+    var basis = num(o.basis);
+    return {
+      id: kind.key + ':' + o.id, kind: kind.key, band: kind.band, chip: kind.chip, tone: o.tone || kind.tone,
+      title: o.title, why: o.why, act: o.act || null, facts: o.facts || [], links: o.links || [], busId: o.busId || null,
+      ref: o.ref || null, basis: basis,
+      rank: basis === null ? null : (kind.band === 4 ? Math.abs(basis) : -basis)
+    };
+  }
+
+  function actHours(h) { return h === null ? null : { text: W.t('n4IHours', [Math.round(h)]) }; }
+  function actDays(d) { return d === null ? null : { text: W.t('n4IDaysShort', [Math.round(d)]) }; }
+  function actMoney(v) { return v === null ? null : { text: money(Math.round(v)) }; }
+
+  var fact = function (id, v) { return { label: id, value: v }; };
+
+  function gateRows(read, me, now) {
+    var buses = indexById(read('buses')), checks = live(read('gatechecks')), out = [], bad = [];
+    for (var i = 0; i < checks.length; i++) {
+      var g = checks[i];
+      if (g.status !== 'awaiting') continue;
+      if (me && g.userId === me.id) continue;          // you ran this check, so somebody else decides
+      var since = num(g.sentAt) || num(g.startedAt);
+      var hours = since === null ? null : (now - since) / HOUR;
+      var failed = failedItems(g.items);
+      var reg = busName(buses, g.busId);
+      var r = row(KINDS[0], {
+        id: g.id, basis: hours, title: reg,
+        why: failed ? W.t('n4IGateFail', [failed]) : W.t('n4IGateWaits'),
+        act: actHours(hours), busId: g.busId, ref: { checkId: g.id },
+        facts: [fact('n4FBus', reg), fact('n4FWhen', since === null ? '' : clock(since)), fact('n4FFailed', failed)],
+        links: [{ word: 'n4LBus', sheet: 'bus', args: { id: g.busId } }]
+      });
+      (r.rank === null ? bad : out).push(r);
+    }
+    return { rows: out, unranked: bad };
+  }
+  function failedItems(items) {
+    if (!items || typeof items !== 'object') return '';
+    var keys = Object.keys(items), out = [];
+    for (var i = 0; i < keys.length; i++) { var it = items[keys[i]]; if (it && it.ok === false) out.push(String(it.label || keys[i])); }
+    return out.join(', ');
+  }
+  function clock(ms) {
+    try { return new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+  }
+
+  function unsafeRows(read, me, now) {
+    var buses = indexById(read('buses')), reports = live(read('driverreports')), out = [], bad = [];
+    for (var i = 0; i < reports.length; i++) {
+      var r = reports[i];
+      if (r.status !== 'open' || r.jobId) continue;        // answered, or being answered
+      var at = num(r.at), hours = at === null ? null : (now - at) / HOUR;
+      var reg = busName(buses, r.busId), what = String(r.category || r.problem || '');
+      var made = row(KINDS[1], {
+        id: r.id, basis: hours, title: reg, why: W.t('n4IUnsafe', [what || String(r.problem || ''), agoDays(at, now)]),
+        act: actDays(hours === null ? null : hours / 24), busId: r.busId, ref: { busId: r.busId, fault: String(r.problem || what), reportId: r.id },
+        facts: [fact('n4FBus', reg), fact('n4FWhat', String(r.problem || what)), fact('n4FWhen', at === null ? '' : dateName(at))],
+        links: [{ word: 'n4LBus', sheet: 'bus', args: { id: r.busId } }]
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  function stockRows(read, me, now) {
+    var parts = indexById(read('parts')), audits = live(read('audits')), moves = live(read('stockmoves')), newest = null, i;
+    for (i = 0; i < audits.length; i++) { var a = audits[i]; if (num(a.at) === null) continue; if (!newest || a.at > newest.at) newest = a; }
+    if (!newest) return { rows: [], unranked: [] };
+    var explained = Object.create(null);
+    for (i = 0; i < moves.length; i++) { var m = moves[i]; if (m.justified === true && num(m.at) !== null && m.at > newest.at) explained[m.partId] = true; }
+    var lines = newest.lines || EMPTY, out = [], bad = [];
+    for (i = 0; i < lines.length; i++) {
+      var l = lines[i], short = -num(l.variance);
+      if (!(short > 0) || explained[l.partId]) continue;
+      var p = parts[l.partId];
+      var value = num(l.value) || (p && num(p.unitCost) !== null ? short * p.unitCost : null);
+      var name = String((p && p.name) || l.partId);
+      var made = row(KINDS[2], {
+        id: newest.id + '/' + l.partId, basis: value, title: name, why: W.t('n4IStockWhy', [dayName(newest.at), String(short)]),
+        act: actMoney(value), ref: { partId: l.partId },
+        facts: [fact('n4FPart', name), fact('n4FMissing', W.t('n4IStockN', [short])), fact('n4FAmount', value === null ? '' : money(value))],
+        links: [{ word: 'n4LPart', sheet: 'part', args: { id: l.partId } }]
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  function pilferRows(read, me, now) {
+    var users = indexById(read('users')), ledger = live(read('ledger')), since = now - PILFER_DAYS * DAY;
+    var byPerson = Object.create(null), value = Object.create(null), total = 0, people = 0, i;
+    for (i = 0; i < ledger.length; i++) {
+      var l = ledger[i];
+      if (l.type !== 'out' || l.jobId || num(l.at) === null || l.at < since) continue;
+      var k = String(l.by == null ? '' : l.by);
+      if (!has(byPerson, k)) { byPerson[k] = 0; value[k] = 0; people++; }
+      byPerson[k]++;
+      value[k] += Math.abs(num(l.qty) || 0) * (num(l.unitCost) || 0);
+      total++;
+    }
+    if (people < 2) return { rows: [], unranked: [] };      // one person and no peers is no baseline
+    var keys = Object.keys(byPerson), out = [], bad = [];
+    for (i = 0; i < keys.length; i++) {
+      var key = keys[i], n = byPerson[key], avg = (total - n) / (people - 1);
+      if (n < PILFER_MIN || n < Math.max(avg, 1) * PILFER_OVER) continue;
+      var v = value[key] > 0 ? value[key] : null, who = personName(users, key);
+      var made = row(KINDS[3], {
+        id: key, basis: v, title: who, why: W.t('n4IPilferWhy', [String(n), String(Math.round(avg))]),
+        act: actMoney(v), ref: { userId: key },
+        facts: [fact('n4FWho', who), fact('n4FWhat', W.t('n4IPilfer')), fact('n4FAmount', v === null ? '' : money(v))]
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  function oldestPending(list) {
+    if (!list || !list.length) return null;
+    var min = null;
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (!c || c.status !== 'Pending') continue;
+      var t = whenMs(c.date);
+      if (t !== null && (min === null || t < min)) min = t;
+    }
+    return min;
+  }
+  function challanRows(read, me, now) {
+    var buses = live(read('buses')), snaps = live(read('challans')), byReg = Object.create(null), out = [], bad = [], i;
+    for (i = 0; i < buses.length; i++) byReg[normReg(buses[i].regNo)] = buses[i];
+    for (i = 0; i < snaps.length; i++) {
+      var c = snaps[i], n = num(c.pendingCount);
+      if (!(n > 0)) continue;
+      var b = byReg[normReg(c.rc)], fine = num(c.pendingFine), checked = num(c.fetchedAt), oldest = oldestPending(c.challans);
+      var reg = String((b && b.regNo) || c.rc);
+      var made = row(KINDS[4], {
+        id: String(c.rc), basis: fine, title: reg,
+        why: (n === 1 ? W.t('n4IChallanOne') : W.t('n4IChallanN', [n])) + '. ' +
+          (oldest === null ? W.t('n4IChallanOnly', [agoDays(checked, now)]) : W.t('n4IChallanWhy', [dateName(oldest), agoDays(checked, now)])),
+        act: actMoney(fine), busId: b ? b.id : null,
+        facts: [fact('n4FBus', reg), fact('n4FCount', String(n)), fact('n4FAmount', fine === null ? '' : money(fine))],
+        links: [{ word: 'n4LChallans', sheet: 'n4Challans', args: {} }].concat(b ? [{ word: 'n4LBus', sheet: 'bus', args: { id: b.id } }] : [])
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  function oldBillRows(read, me, now) {
+    var rows = live(read('purchases')), out = [], bad = [];
+    for (var i = 0; i < rows.length; i++) {
+      var p = rows[i];
+      if (p.paymentStatus === 'paid') continue;
+      var age = num(p.at) !== null ? Math.floor((now - p.at) / DAY) : null;
+      if (age === null || age <= 30) continue;          // v2/screens/money.js oldBills(): more than 30 days
+      var amt = num(p.amount), who = String(p.supplier || W.t('n4IBillNoName'));
+      var made = row(KINDS[11], {
+        id: String(p.id), basis: amt, title: who, why: W.t('n4IOldBill', [dateName(p.at), age]),
+        act: actMoney(amt), ref: { billId: p.id },
+        facts: [fact('n4FWho', who), fact('n4FWhen', dateName(p.at)), fact('n4FAmount', amt === null ? '' : money(amt))],
+        links: [{ word: 'n4LBills', sheet: 'n4Bills', args: {} }]
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* attention.js papersInForce(): the paper that runs out last per type; a paper marked removed is not there */
+  function papersInForce(docs) {
+    var by = {}, order = [];
+    for (var j = 0; j < docs.length; j++) {
+      var d = docs[j];
+      if (!d || d.removedAt) continue;
+      var k = String(d.type == null ? '' : d.type).replace(/^\s+|\s+$/g, '').toLowerCase();
+      var cur = by[k];
+      if (!cur) { by[k] = d; order.push(k); continue; }
+      var a = whenMs(d.expiry), b = whenMs(cur.expiry);
+      if (a !== null && (b === null || a > b)) by[k] = d;
+    }
+    return order.map(function (k) { return by[k]; });
+  }
+
+  /* attention.js paperRow(): a paper with a RECORDED expiry inside 30 days of today, either side of it. A paper nobody
+     has entered is not a row: that is a count nobody could ever clear. */
+  function paperRow(kind, holder, label, expiry, now, id, o) {
+    var at = whenMs(expiry);
+    if (at === null) return null;
+    var days = daysBetween(now, at);
+    if (days > EXPIRY_DAYS) return null;
+    var over = days < 0, n = over ? -days : days;
+    return row(kind, {
+      id: id, basis: days, tone: over ? 'crit' : 'warn', title: String(holder == null ? '' : holder),
+      why: over ? W.t('n4IPaperGone', [label, dayCount(n)]) : W.t('n4IPaperIn', [label, dayCount(n)]),
+      act: { text: over ? W.t('n4IOver', [n]) : W.t('n4ILeft', [n]) }, busId: o.busId || null, ref: o.ref,
+      facts: [fact(o.whoLabel, String(holder == null ? '' : holder)), fact('n4FPaper', label), fact('n4FExpiry', dateName(at))],
+      links: o.links
+    });
+  }
+  function busPaperRows(read, me, now) {
+    var buses = live(read('buses')), out = [], bad = [];
+    for (var i = 0; i < buses.length; i++) {
+      var b = buses[i], docs = papersInForce(b.docs || EMPTY);
+      for (var j = 0; j < docs.length; j++) {
+        var d = docs[j];
+        if (!d) continue;
+        var made = paperRow(KINDS[5], b.regNo, paperLabel(d.type), d.expiry, now, b.id + '/' + (d.type || j),
+          { busId: b.id, whoLabel: 'n4FBus', ref: { busId: b.id }, links: [{ word: 'n4LBus', sheet: 'bus', args: { id: b.id } }] });
+        if (made) (made.rank === null ? bad : out).push(made);
+      }
+    }
+    return { rows: out, unranked: bad };
+  }
+  /* a paper's type is the text the record carries ("insurance", "road tax"): shown with a capital, as typed */
+  function paperLabel(type) {
+    var s = String(type == null ? '' : type).replace(/^\s+|\s+$/g, '');
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+  }
+
+  var CREW_DOC = { license: 'n4ILicence', police: 'n4IPolice', medical: 'n4IMedical' };
+  function crewPaperRows(read, me, now) {
+    var crew = live(read('drivers')), out = [], bad = [];
+    for (var i = 0; i < crew.length; i++) {
+      var d = crew[i], docs = d.docs || null;
+      if (!docs) continue;
+      for (var key in CREW_DOC) {
+        if (!has(CREW_DOC, key)) continue;
+        var cur = docs[key];
+        if (!cur) continue;
+        var made = paperRow(KINDS[6], d.name, W.t(CREW_DOC[key]), cur.expiry, now, d.id + '/' + key,
+          { whoLabel: 'n4FWho', ref: { crewId: d.id }, links: [{ word: 'n4LPerson', sheet: 'person', args: { id: d.id } }] });
+        if (made) (made.rank === null ? bad : out).push(made);
+      }
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  function verifyRows(read, me, now) {
+    var buses = indexById(read('buses')), users = indexById(read('users')), cards = live(read('jobcards')), out = [], bad = [];
+    for (var i = 0; i < cards.length; i++) {
+      var j = cards[i];
+      if (j.status !== 'done' || j.verifiedBy) continue;
+      if (me && j.closedBy === me.id) continue;          // never your own close, whatever your role
+      var at = num(j.closedAt), hours = at === null ? null : (now - at) / HOUR;
+      var reg = busName(buses, j.busId), who = personName(users, j.closedBy);
+      var made = row(KINDS[7], {
+        id: j.id, basis: hours, title: reg, why: W.t('n4ISecond', [String(j.problem || ''), agoDays(at, now), who]),
+        act: actDays(hours === null ? null : hours / 24), busId: j.busId, ref: { jobId: j.id },
+        facts: [fact('n4FBus', reg), fact('n4FWhat', String(j.problem || '')), fact('n4FWho', who), fact('n4FWhen', at === null ? '' : dateName(at))],
+        links: [{ word: 'n4LJob', sheet: 'job', args: { id: j.id, jobId: j.id } }, { word: 'n4LBus', sheet: 'bus', args: { id: j.busId } }]
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  function outsideUnitRows(read, me, now) {
+    var O = root.Outside, passes = live(read('gatepasses'));
+    if (!O) return { rows: [], unranked: [] };
+    var limit = O.OVERDUE_DAYS, out = [];
+    for (var i = 0; i < passes.length; i++) {
+      var p = passes[i];
+      if (p.status !== 'out') continue;
+      var d = O.daysOut(p, now);
+      if (d === null) continue;
+      var days = Math.floor(d);
+      if (days < limit) continue;
+      var unit = (String(p.unitName || '') + ' ' + String(p.unitSerial || '')).replace(/^\s+|\s+$/g, '');
+      out.push(row(KINDS[10], {
+        id: p.id, basis: limit - days, title: unit || String(p.id), why: W.t('n4IOutside', [String(p.vendorName || ''), days, limit]),
+        act: actDays(days), busId: p.busId || null, ref: { passId: p.id },
+        facts: [fact('n4FUnit', unit), fact('n4FVendor', String(p.vendorName || '')), fact('n4FDays', dayCount(days))],
+        links: p.jobId ? [{ word: 'n4LJob', sheet: 'job', args: { id: p.jobId, jobId: p.jobId } }] : (p.busId ? [{ word: 'n4LBus', sheet: 'bus', args: { id: p.busId } }] : [])
+      }));
+    }
+    return { rows: out, unranked: [] };
+  }
+
+  function breakdownRows(read, me, now) {
+    var buses = indexById(read('buses')), list = live(read('breakdowns')), since = now - BREAK_DAYS * DAY;
+    var per = Object.create(null), total = 0, fleet = 0, i;
+    for (i = 0; i < list.length; i++) {
+      var b = list[i];
+      if (num(b.at) === null || b.at < since) continue;
+      var k = String(b.busId == null ? '' : b.busId);
+      if (!has(per, k)) { per[k] = { n: 0, last: 0, systems: {} }; fleet++; }
+      per[k].n++;
+      if (b.at > per[k].last) per[k].last = b.at;
+      per[k].systems[String(b.system || '')] = true;
+      total++;
+    }
+    if (!fleet) return { rows: [], unranked: [] };
+    var avg = total / fleet, keys = Object.keys(per), out = [], bad = [];
+    for (i = 0; i < keys.length; i++) {
+      var key = keys[i], e = per[key];
+      if (e.n < BREAK_MIN || e.n <= avg) continue;
+      var systems = Object.keys(e.systems), hours = (now - e.last) / HOUR, reg = busName(buses, key);
+      var made = row(KINDS[8], {
+        id: key, basis: hours, title: reg, why: W.t('n4IBreakWhy', [String(e.n), systems.join(', '), String(Math.round(avg))]),
+        act: { text: String(e.n) }, busId: key,
+        facts: [fact('n4FBus', reg), fact('n4FCount', W.t('n4IBreakN', [e.n])), fact('n4FWhat', systems.join(', '))],
+        links: [{ word: 'n4LBus', sheet: 'bus', args: { id: key } }]
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* attention.js seatRows() over duty.js tonight(): only buses somebody picked to run tonight are a denominator, and a
+     bus is short exactly when Driver 1 or the conductor seat is empty on the one seat rule (v2/seats.js). */
+  function seatRows(read, me, now) {
+    var buses = indexById(read('buses')), S = root.Seats, N = root.Night;
+    if (!S || !N) return { rows: [], unranked: [] };
+    var date = N.dayKey(now), rec = null, nl = read('nightlist'), i;
+    for (i = 0; i < nl.length; i++) if (nl[i] && nl[i].id != null && !nl[i]._deleted && String(nl[i].date) === date) rec = nl[i];
+    if (!rec) return { rows: [], unranked: [] };
+    var seats = S.of(live(read('drivers'))), busesRec = rec.buses || {};
+    var ids = Object.keys(busesRec).filter(function (b) { return busesRec[b] && busesRec[b].running === true; });
+    var at = num(rec.updatedAt) || num(rec.at), hours = at === null ? null : (now - at) / HOUR, out = [], bad = [];
+    for (i = 0; i < ids.length; i++) {
+      var st = seats.bus(ids[i]);
+      if (st.d1 && st.con) continue;
+      var empty = (st.d1 ? 0 : 1) + (st.con ? 0 : 1);
+      var label = empty === 2 ? 'n4INoCrew' : (st.d1 ? 'n4INoConductor' : 'n4INoDriver');
+      var reg = busName(buses, ids[i]);
+      var made = row(KINDS[9], {
+        id: ids[i], basis: hours, title: reg, why: W.t('n4ISeatWhy', [W.t(label), W.t(empty === 1 ? 'n4ISeats1' : 'n4ISeats2')]),
+        act: { text: W.t('n4ISeatsShort', [empty]) }, busId: ids[i],
+        facts: [fact('n4FBus', reg), fact('n4FWhat', W.t(label))],
+        links: [{ word: 'n4LBus', sheet: 'bus', args: { id: ids[i] } }]
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* The twelve kinds, in attention.js's order (the builders above index into it). `cap` is the narrowest capability
+     that already guards the thing the row is about; `stores` is the declaration the reader enforces. */
+  var KINDS = [
+    { key: 'gateDecide', cap: 'gateDecide', band: 1, chip: 'safety', tone: 'crit', stores: ['gatechecks', 'buses'], build: gateRows },
+    { key: 'unsafe', cap: 'fleet', band: 1, chip: 'safety', tone: 'crit', stores: ['driverreports', 'buses'], build: unsafeRows },
+    { key: 'stock', cap: 'issuePart', band: 2, chip: 'money', tone: 'crit', stores: ['audits', 'parts', 'stockmoves'], build: stockRows },
+    { key: 'pilferage', cap: 'insights', band: 2, chip: 'money', tone: 'crit', stores: ['ledger', 'users'], build: pilferRows },
+    { key: 'challan', cap: 'challans', band: 2, chip: 'money', tone: 'crit', stores: ['challans', 'buses'], build: challanRows },
+    { key: 'busPaper', cap: 'fleet', band: 4, chip: 'papers', tone: 'warn', stores: ['buses'], build: busPaperRows },
+    { key: 'crewPaper', cap: 'manageDrivers', band: 4, chip: 'papers', tone: 'warn', stores: ['drivers'], build: crewPaperRows },
+    { key: 'verifyJob', cap: 'verifyJob', band: 3, chip: 'waiting', tone: 'ok', stores: ['jobcards', 'buses', 'users'], build: verifyRows },
+    { key: 'breakdown', cap: 'logIncident', band: 3, chip: 'waiting', tone: 'warn', stores: ['breakdowns', 'buses'], build: breakdownRows },
+    { key: 'seat', cap: 'assignDriver', band: 3, chip: 'waiting', tone: 'warn', stores: ['nightlist', 'drivers', 'dutylog', 'buses'], build: seatRows },
+    { key: 'outsideUnit', cap: 'outsideJob', band: 4, chip: 'papers', tone: 'warn', stores: ['gatepasses', 'buses'], build: outsideUnitRows },
+    { key: 'oldBill', cap: 'money', band: 2, chip: 'money', tone: 'warn', stores: ['purchases'], build: oldBillRows }
+  ];
+
+  function holds(kind, role) { var C = caps(); return !!(C && role && C.can(role, kind.cap)); }
+
+  function stores(role) {
+    var out = [];
+    for (var i = 0; i < KINDS.length; i++) {
+      if (!holds(KINDS[i], role)) continue;
+      for (var j = 0; j < KINDS[i].stores.length; j++) if (out.indexOf(KINDS[i].stores[j]) < 0) out.push(KINDS[i].stores[j]);
+    }
+    return out.sort();
+  }
+
+  function reader(kind, cache) {
+    return function (name) {
+      if (kind.stores.indexOf(name) === -1) throw new Error('inbox: kind ' + kind.key + ' read an undeclared store: ' + name);
+      var a = cache && cache[name];
+      return (a && a.length) ? a : EMPTY;
+    };
+  }
+
+  function unreadNames() {
+    var C = root.Cache;
+    try { return (C && C.unread) ? C.unread() : []; } catch (e) { return []; }
+  }
+
+  function compare(a, b) {
+    if (a.band !== b.band) return a.band - b.band;
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  }
+
+  function currentUserId() { return (typeof S !== 'undefined' && S && S.user) ? S.user.id : null; }
+
+  function index(cache, role, now, meId, unread) {
+    var id = meId === undefined ? currentUserId() : meId;
+    var me = { id: id, role: role };
+    var un = {}, i;
+    var names = unread === undefined ? unreadNames() : unread;
+    for (i = 0; i < names.length; i++) un[names[i]] = true;
+    var ranked = [], unranked = [], skipped = [];
+    for (i = 0; i < KINDS.length; i++) {
+      var k = KINDS[i];
+      if (!holds(k, role)) continue;                    // BEFORE the query: an unheld kind reads nothing
+      var miss = false;
+      for (var j = 0; j < k.stores.length; j++) if (!cache || cache[k.stores[j]] === undefined || un[k.stores[j]]) miss = true;
+      if (miss) { skipped.push(k.key); continue; }      // a kind that cannot see its own rows is not built
+      var got = k.build(reader(k, cache), me, now);
+      ranked = ranked.concat(got.rows);
+      unranked = unranked.concat(got.unranked);
+    }
+    ranked.sort(compare);
+    var counts = { all: ranked.length + unranked.length };
+    for (i = 0; i < BANDS.length; i++) counts[BANDS[i].filter] = 0;
+    for (i = 0; i < ranked.length; i++) counts[ranked[i].chip]++;
+    return { rows: ranked, unranked: unranked, counts: counts, skipped: skipped.sort(), at: now };
+  }
+
+  /* The index is rebuilt only when a store it reads has a new signature, or the minute turns (attention.js
+     cachedIndex: never from a draw function). The Inbox tab's badge and the Today list ask for it on every redraw. */
+  var memo = { key: null, out: null };
+  function rows(cache, role, now, meId) {
+    var t = T(), names = stores(role);
+    var sig = t ? t.sigOf(names) : null;
+    var key = sig === null ? null : role + '|' + (meId === undefined ? currentUserId() : meId) + '|' + sig + '|' + Math.floor(now / 60000) + '|' + W.lang() + '|' + (cache ? 1 : 0) + '|' + unreadNames().join(',');
+    var ix;
+    if (key !== null && memo.key === key) ix = memo.out;
+    else { ix = index(cache, role, now, meId); if (key !== null) memo = { key: key, out: ix }; }
+    return ix.rows.concat(ix.unranked);
+  }
+  function indexMemo(cache, role, now, meId) { rows(cache, role, now, meId); return memo.out || index(cache, role, now, meId); }
+
+  /* ===== the screen ======================================================================================== */
+
+  function Kt() { return root.Kit; }
+  function Ic(n, s) { return root.Icon(n, s); }
+  function esc(s) { return Kt().esc(s); }
+
+  var state = { chip: 'all', q: '' };
+  var askState = { busy: false };
+
+  function chipWord(c) {
+    return W.t(c === 'all' ? 'n4CAll' : c === 'safety' ? 'n4CSafety' : c === 'money' ? 'n4CMoney' : c === 'papers' ? 'n4CPapers' : 'n4CWaiting');
+  }
+
+  function rowHtml(r, ranked) {
+    var K = Kt();
+    var tone = r.act && r.act.tone ? r.act.tone : (r.tone === 'crit' ? 'red' : (r.tone === 'warn' ? 'amber' : 'grey'));
+    return K.row({
+      act: 'n4Item', args: r.id, icon: { name: ICON[r.chip], tone: TONE[r.chip] }, title: r.title,
+      sub: ranked === false ? r.why + ' · ' + W.t('n4IUnranked', [W.t('n4INoTime')]) : r.why,
+      right: r.act ? { text: r.act.text, tone: tone } : undefined
+    });
+  }
+
+  function matches(r, q) {
+    if (!q) return true;
+    return (String(r.title) + ' ' + String(r.why)).toLowerCase().indexOf(q) >= 0;
+  }
+
+  function listHtml(ix, ctx) {
+    var K = Kt();
+    var q = state.q.replace(/^\s+|\s+$/g, '').toLowerCase();
+    var all = ix.rows.concat(ix.unranked), shown = [], i;
+    for (i = 0; i < all.length; i++) {
+      var r = all[i];
+      if (state.chip !== 'all' && r.chip !== state.chip) continue;
+      if (!matches(r, q)) continue;
+      shown.push({ r: r, ranked: ix.rows.indexOf(r) >= 0 });
+    }
+    var out = '';
+    if (q && ctx.can('insights')) {
+      out += K.group({ head: W.t('n4AskHead'), rows: [K.row({
+        act: 'n4Ask', icon: { name: 'chat', tone: 'blue' }, title: W.t('n4AskTitle', [state.q.replace(/^\s+|\s+$/g, '')]),
+        sub: offline() ? W.t('n4AskOffline') : W.t('n4AskSub'), chevron: true
+      })] });
+    }
+    if (!shown.length) {
+      if (!q && state.chip === 'all') return out + K.empty({ icon: 'check-circle', title: W.t('n4IEmpty'), sub: W.t('n4IChecked', [W.t('justNow')]) });
+      return out + K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(state.chip === 'all' ? W.t('kitNoResults', [state.q]) : W.t('n4INothingUnder', [chipWord(state.chip)])) + '</span>' } })] });
+    }
+    var cut = shown.slice(0, CAP);
+    out += K.group({
+      rows: cut.map(function (s) { return rowHtml(s.r, s.ranked); }),
+      foot: shown.length > CAP ? W.t('n4IMore', [CAP, shown.length - CAP]) : undefined
+    });
+    return out;
+  }
+
+  function offline() { return !!(root.navigator && root.navigator.onLine === false); }
+
+  /* A control id for a capability whose row is data-dependent (a breakdown row exists only on a day with a breakdown):
+     the wrapper names the control while the list is loading or empty, as Fleet's segments do. Absent without the cap. */
+  function wrapControl(held, id, html) { return held ? '<div data-control="' + id + '">' + html + '</div>' : html; }
+
+  function render(el, ctx) {
+    var K = Kt(), u = ctx.user || {};
+    var names = stores(ctx.role);
+    if (root.NextToday) root.NextToday.util.ensureLoaded(ctx, names);
+    var cache = root.NextToday ? root.NextToday.util.cacheNow() : {};
+    var now = ctx.now();
+    var ix = indexMemo(cache, ctx.role, now, u.id);
+    var at = root.NextToday ? root.NextToday.util.lastSyncAt() : null;
+    var sub = at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]);
+    /* The supervisor's "This week, in a sentence" (UX F14): a reader with dashboard whose home is not Today has no other
+       place to see it. The owner's home is Today, which already draws it. */
+    var summary = '';
+    if (ctx.can('dashboard') && root.NextToday && root.NextToday.summaryBlock && root.App && typeof root.App.homes === 'function' && root.App.homes(ctx.role) && root.App.homes(ctx.role).home !== 'today') {
+      root.NextToday.util.ensureLoaded(ctx, ['digest']);
+      summary = root.NextToday.summaryBlock(cache, now);
+    }
+    var loading = names.length && ix.skipped.length === holdsCount(ctx.role) && ix.skipped.length > 0;
+
+    var html = '<div class="n4 n4-inbox">' + K.header({ title: W.t('inbox'), sub: sub, avatar: { id: u.id, name: T().avatarName(u) } }) +
+      '<div class="n4-chipbar">' + K.chips({
+        id: 'n4Chip', on: state.chip,
+        items: CHIPS.map(function (c) { return { id: c, label: chipWord(c), count: ix.counts[c] }; })
+      }) + '</div>' +
+      '<div' + (ctx.can('insights') ? ' data-control="inbox-ask"' : '') + '>' + K.search({ id: 'n4-inbox-q', placeholder: ctx.can('insights') ? W.t('n4ISearchAsk') : W.t('n4ISearch') }) + '</div>' +
+      wrapControl(ctx.can('logIncident'), 'inbox-breakdown',
+        '<div class="n4-list" data-n4-list data-control="inbox-list">' + (loading ? K.skeleton(4) : listHtml(ix, ctx)) + '</div>') +
+      wrapControl(ctx.can('dashboard'), 'inbox-summary', summary) + '</div>';
+    el.innerHTML = html;
+
+    var box = el.querySelector('#n4-inbox-q');
+    if (!box) return;
+    box.value = state.q;
+    var paint = function () {
+      var host = el.querySelector('[data-n4-list]');
+      if (host) host.innerHTML = listHtml(ix, ctx);
+    };
+    box.addEventListener('input', function () { state.q = box.value; paint(); });
+    box.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ctx.can('insights') && box.value.replace(/\s+/g, '')) ask(ctx); });
+
+    K.on(el, 'n4Chip', function (b) { state.chip = String(b.args); render(el, ctx); });
+    K.on(el, 'n4Item', function (b) { ctx.open('inboxItem', { id: String(b.args) }, b); });
+    K.on(el, 'n4Ask', function () { ask(ctx); });
+  }
+  function holdsCount(role) { var n = 0; for (var i = 0; i < KINDS.length; i++) if (holds(KINDS[i], role)) n++; return n; }
+
+  /* ===== Ask (the advisor): v2/screens/attention.js send() -- Sync.ai({question}); the answer is text ========== */
+
+  W.register({
+    n4AskHead: { en: 'ASK', hi: 'पूछें' },
+    n4AskTitle: { en: 'Ask: “{0}”', hi: 'पूछें: “{0}”' },
+    n4AskSub: { en: 'Answer from your records', hi: 'आपके रिकॉर्ड से जवाब' },
+    n4AskOffline: { en: 'Needs a connection', hi: 'कनेक्शन चाहिए' },
+    n4AnswerTitle: { en: 'Answer', hi: 'जवाब' },
+    n4AnswerThinking: { en: 'Thinking', hi: 'सोच रहा है' },
+    n4AnswerFail: { en: 'The answer did not come back. Try again.', hi: 'जवाब नहीं आया। फिर कोशिश करें।' },
+    n4AnswerFoot: { en: 'Written by Claude from your records · {0}', hi: 'आपके रिकॉर्ड से Claude ने लिखा · {0}' },
+    n4TryAgain: { en: 'Try again', hi: 'फिर कोशिश करें' }
+  });
+
+  function ask(ctx) {
+    var q = state.q.replace(/^\s+|\s+$/g, '');
+    if (!q) return;
+    if (offline()) { Kt().toast(W.t('n4AskOffline')); return; }
+    ctx.open('n4Answer', { q: q });
+  }
+
+  function answerSpec(args, ctx) {
+    var K = Kt(), q = String(args && args.q || '');
+    var body = function (inner, foot, again) {
+      return '<h3 class="n4-q">' + esc(q) + '</h3><div class="n4-card n4-answer">' + inner + '</div>' + (foot ? '<p class="k-foot">' + esc(foot) + '</p>' : '') +
+        (again ? K.button({ label: W.t('n4TryAgain'), kind: 'secondary', act: 'n4Again' }) : '');
+    };
+    return {
+      name: 'n4Answer', title: W.t('n4AnswerTitle'), detent: 'large',
+      body: body('<span class="k-muted">' + esc(W.t('n4AnswerThinking')) + '</span>'),
+      onOpen: function (h) {
+        var run = function () {
+          h.update(body('<span class="k-muted">' + esc(W.t('n4AnswerThinking')) + '</span>'));
+          var s = root.Sync;
+          if (!s || typeof s.ai !== 'function') { h.update(body(esc(W.t('n4AnswerFail')), '', true)); return; }
+          Promise.resolve(s.ai({ question: q })).then(function (res) {
+            var text = res && res.text ? String(res.text) : '';
+            if (text) h.update(body(esc(text), W.t('n4AnswerFoot', [W.t('justNow')]), false));
+            else h.update(body(esc(W.t('n4AnswerFail')), '', true));
+          }, function () { h.update(body(esc(W.t('n4AnswerFail')), '', true)); });
+        };
+        K.on(h.el, 'n4Again', run);
+        run();
+      }
+    };
+  }
+
+  /* ===== the item sheet ==================================================================================== */
+
+  W.register({
+    n4FBus: { en: 'Bus', hi: 'बस' },
+    n4FWho: { en: 'Who', hi: 'कौन' },
+    n4FWhen: { en: 'When', hi: 'कब' },
+    n4FWhat: { en: 'What', hi: 'क्या' },
+    n4FAmount: { en: 'Amount', hi: 'रकम' },
+    n4FFailed: { en: 'Failed', hi: 'फ़ेल' },
+    n4FPart: { en: 'Part', hi: 'पुर्ज़ा' },
+    n4FMissing: { en: 'Missing', hi: 'कम' },
+    n4FCount: { en: 'Count', hi: 'गिनती' },
+    n4FPaper: { en: 'Paper', hi: 'कागज़' },
+    n4FExpiry: { en: 'Runs out', hi: 'खत्म होता है' },
+    n4FUnit: { en: 'Unit', hi: 'यूनिट' },
+    n4FVendor: { en: 'Vendor', hi: 'वेंडर' },
+    n4FDays: { en: 'Out for', hi: 'बाहर' },
+    n4LBus: { en: 'Open the bus', hi: 'बस खोलें' },
+    n4LJob: { en: 'Open the job card', hi: 'जॉब कार्ड खोलें' },
+    n4LPart: { en: 'Open the part', hi: 'पुर्ज़ा खोलें' },
+    n4LPerson: { en: 'Open the person', hi: 'व्यक्ति खोलें' },
+    n4LChallans: { en: 'Open challans', hi: 'चालान खोलें' },
+    n4LBills: { en: 'Open the bills', hi: 'बिल खोलें' },
+    n4LTonight: { en: 'Open Tonight', hi: 'आज रात खोलें' },
+    n4AgeBadge: { en: '{0}', hi: '{0}' },
+    n4AllowOut: { en: 'Allow out', hi: 'जाने दें' },
+    n4Hold: { en: 'Hold', hi: 'रोकें' },
+    n4Reason: { en: 'Reason', hi: 'वजह' },
+    n4ReasonPh: { en: 'For example: AC will be fixed at the Mathura stop', hi: 'जैसे: AC मथुरा स्टॉप पर ठीक होगा' },
+    n4ReasonFirst: { en: 'Write a reason first', hi: 'पहले वजह लिखें' },
+    n4HoldAsk: { en: 'Hold this bus?', hi: 'यह बस रोकें?' },
+    n4HoldAskMsg: { en: '{0} will not leave until it is cleared.', hi: '{0} तब तक नहीं जाएगी जब तक उसे मंज़ूरी न मिले।' },
+    n4MayGo: { en: '{0} may go.', hi: '{0} जा सकती है।' },
+    n4IsHeld: { en: '{0} is held.', hi: '{0} रोकी गई।' },
+    n4SignOff: { en: 'Sign off', hi: 'साइन-ऑफ़ करें' },
+    n4SignedOff: { en: 'Signed off', hi: 'साइन-ऑफ़ हो गया' },
+    n4MakeJob: { en: 'Make a job card', hi: 'जॉब कार्ड बनाएं' },
+    n4Gone: { en: 'This has already been decided.', hi: 'इसका फ़ैसला हो चुका है।' },
+    n4NotSaved: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। फिर कोशिश करें।' },
+    n4SavedPhone: { en: 'Saved on this phone. It will send when there is a signal.', hi: 'इस फ़ोन पर सेव हुआ। सिग्नल मिलने पर चला जाएगा।' }
+  });
+
+  function findRow(id, ctx) {
+    var cache = root.NextToday ? root.NextToday.util.cacheNow() : {};
+    var all = rows(cache, ctx.role, ctx.now(), ctx.user && ctx.user.id);
+    for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i];
+    return null;
+  }
+
+  function itemTitle(r) { return W.t(r.kind === 'verifyJob' ? 'n4CSignOff' : chipKey(r.chip)); }
+  function chipKey(c) { return c === 'safety' ? 'n4CSafety' : c === 'money' ? 'n4CMoney' : c === 'papers' ? 'n4CPapers' : 'n4CWaiting'; }
+
+  function factsGroup(r) {
+    var K = Kt(), rowsH = [];
+    r.facts.forEach(function (f) {
+      if (f.value === '' || f.value === null || f.value === undefined) return;
+      rowsH.push(K.row({ title: { html: '<span class="k-muted">' + esc(W.t(f.label)) + '</span>' }, right: { text: String(f.value) } }));
+    });
+    return rowsH.length ? K.group({ rows: rowsH }) : '';
+  }
+
+  function linksGroup(r) {
+    var K = Kt();
+    if (!r.links.length) return '';
+    return K.group({ rows: r.links.map(function (l, i) { return K.row({ act: 'n4Link', args: String(i), title: W.t(l.word), chevron: true }); }) });
+  }
+
+  function itemBody(r, ctx) {
+    var K = Kt();
+    var age = r.act ? '<span class="n4-agepill">' + esc(r.act.text) + '</span>' : '';
+    var head = '<div class="n4-badges">' + K.badge(itemTitle(r), r.chip === 'safety' ? 'red' : r.chip === 'money' ? 'blue' : r.chip === 'papers' ? 'purple' : 'amber') + age + '</div>' +
+      '<h3 class="n4-item-t">' + esc(r.title) + '</h3><p class="n4-item-s">' + esc(r.why) + '</p>';
+    var extra = '';
+    if (r.kind === 'gateDecide' && ctx.can('gateDecide')) {
+      extra = '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('n4Reason')) + '</h2></div>' +
+        '<textarea class="n4-reason" id="n4-reason" rows="3" placeholder="' + esc(W.t('n4ReasonPh')) + '"></textarea>' +
+        '<p class="k-hint" id="n4-reason-hint">' + esc(W.t('n4ReasonFirst')) + '</p>';
+    }
+    return head + factsGroup(r) + extra + linksGroup(r);
+  }
+
+  /* The decision footer by kind (ui.md 7.3.2 table, minus Dismiss: juice.md decision 18). Each button is drawn only
+     where the person may press it: gate go/hold needs gateDecide, sign-off needs verifyJob, a job card needs addJob. */
+  function itemActions(r, ctx) {
+    var K = Kt();
+    if (r.kind === 'gateDecide' && ctx.can('gateDecide')) {
+      return [
+        K.button({ label: W.t('n4AllowOut'), kind: 'primary', act: 'n4Go', disabled: true, control: 'inbox-gate-go' }),
+        K.button({ label: W.t('n4Hold'), kind: 'secondary', act: 'n4HoldIt', disabled: true, control: 'inbox-gate-hold' })
+      ];
+    }
+    if (r.kind === 'verifyJob' && ctx.can('verifyJob')) return [K.button({ label: W.t('n4SignOff'), kind: 'primary', act: 'n4Sign', control: 'inbox-signoff' })];
+    if (r.kind === 'unsafe' && ctx.can('addJob')) return [K.button({ label: W.t('n4MakeJob'), kind: 'primary', act: 'n4MakeJob', control: 'inbox-makejob' })];
+    return null;
+  }
+
+  function itemSpec(args, ctx) {
+    var r = findRow(String(args && args.id), ctx);
+    var K = Kt();
+    if (!r) return { name: 'inboxItem', title: W.t('inbox'), detent: 'medium', body: K.empty({ icon: 'check-circle', title: W.t('n4Gone') }) };
+    var me = ctx.user && ctx.user.id;
+    var acts = itemActions(r, ctx);
+    return {
+      name: 'inboxItem', title: itemTitle(r), detent: 'large',
+      body: itemBody(r, ctx), actions: acts || undefined,
+      onOpen: function (h) { wireItem(h, r, ctx, me); }
+    };
+  }
+
+  function wireItem(h, r, ctx, me) {
+    var K = Kt(), el = h.el;
+    K.on(el, 'n4Link', function (b) {
+      var l = r.links[Number(b.args)];
+      if (l) ctx.open(l.sheet, l.args, b);
+    });
+    var box = el.querySelector('#n4-reason');
+    var goB = el.querySelector('[data-act="n4Go"]'), holdB = el.querySelector('[data-act="n4HoldIt"]');
+    var hint = el.querySelector('#n4-reason-hint');
+    var reason = function () { return box ? box.value.replace(/^\s+|\s+$/g, '') : ''; };
+    if (box) box.addEventListener('input', function () {
+      var ok = !!reason();
+      [goB, holdB].forEach(function (x) { if (!x) return; if (ok) x.removeAttribute('aria-disabled'); else x.setAttribute('aria-disabled', 'true'); });
+      if (hint) hint.hidden = ok;
+    });
+    var decide = function (v) {
+      var D = root.DB;
+      if (!D || !reason()) return;
+      Promise.resolve(D.get('gatechecks', r.ref.checkId)).then(function (c) {
+        /* gate.js saveDecide(): the check read again -- still waiting, not this person's own, and theirs to decide */
+        if (!c || c.status !== 'awaiting' || String(c.userId || '') === String(me || '') || !ctx.can('gateDecide')) { K.toast(W.t('n4Gone')); h.close(); ctx.redraw(); return null; }
+        var rec = Object.assign({}, c, { status: v === 'go' ? 'approved' : 'held', decision: { reason: reason() }, updatedAt: Date.now() });
+        return ctx.write('gatechecks', rec).then(function () {
+          K.toast(W.t(v === 'go' ? 'n4MayGo' : 'n4IsHeld', [r.title]));
+          if (root.Sync && root.Sync.kick) root.Sync.kick();
+          h.close();
+        });
+      }).then(null, function () { K.toast(W.t('n4NotSaved')); });
+    };
+    K.on(el, 'n4Go', function () { decide('go'); });
+    K.on(el, 'n4HoldIt', function () {
+      if (!reason()) return;
+      K.dialog({ title: W.t('n4HoldAsk'), body: W.t('n4HoldAskMsg', [r.title]), ok: W.t('n4Hold'), danger: true }).then(function (yes) { if (yes) decide('hold'); });
+    });
+    K.on(el, 'n4Sign', function (b) {
+      var D = root.DB;
+      if (!D || b.getAttribute('aria-disabled') === 'true') return;
+      b.setAttribute('aria-disabled', 'true');
+      /* jobcard.js verify(): read again; the closer never signs; three fields and nothing else */
+      Promise.resolve(D.get('jobcards', r.ref.jobId)).then(function (c) {
+        if (!c || c.status !== 'done' || c.verifiedBy || String(c.closedBy || '') === String(me || '')) { K.toast(W.t('n4Gone')); h.close(); ctx.redraw(); return null; }
+        c.status = 'verified'; c.verifiedBy = me; c.verifiedAt = Date.now(); c.updatedAt = Date.now();
+        return ctx.write('jobcards', c).then(function () { K.toast(W.t('n4SignedOff')); if (root.Sync && root.Sync.kick) root.Sync.kick(); h.close(); });
+      }).then(null, function () { b.removeAttribute('aria-disabled'); K.toast(W.t('n4NotSaved')); });
+    });
+    K.on(el, 'n4MakeJob', function (b) {
+      /* N5's `newJob` sheet; bus and fault are handed under both the names a job form would use */
+      ctx.open('newJob', { busId: r.ref.busId, bus: r.ref.busId, fault: r.ref.fault, problem: r.ref.fault, reportId: r.ref.reportId }, b);
+    });
+  }
+
+  if (typeof App !== 'undefined') {
+    App.screen('inbox', {
+      word: 'inbox', icon: 'inbox', render: render,
+      count: function (ctx) {
+        var cache = root.NextToday ? root.NextToday.util.cacheNow() : {};
+        return rows(cache, ctx.role, ctx.now(), ctx.user && ctx.user.id).length;
+      },
+      controls: {
+        viewAttention: { id: 'inbox-list', where: 'screen' },
+        insights: { id: 'inbox-ask', where: 'screen' },
+        /* UX F14: the breakdown rows are behind logIncident; the supervisor's summary card is behind dashboard */
+        logIncident: { id: 'inbox-breakdown', where: 'screen' },
+        dashboard: { id: 'inbox-summary', where: 'screen' }
+      }
+    });
+    App.defineSheet('inboxItem', itemSpec, {
+      gateDecide: { id: 'inbox-gate-go', where: 'sheet:inboxItem' },
+      verifyJob: { id: 'inbox-signoff', where: 'sheet:inboxItem' },
+      addJob: { id: 'inbox-makejob', where: 'sheet:inboxItem' }
+    });
+    App.defineSheet('n4Answer', answerSpec);
+  }
+
+  var api = { index: index, rows: rows, stores: stores, compare: compare, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  return api;
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

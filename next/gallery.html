@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saathi Next kit gallery</title>
+<!-- A development page, not part of the app: every Kit component and state in one scroll, so a change to
+     kit.css can be looked at in 390px without signing in. ?lang=hi draws it in Hindi; ?open=sheet|picker|dialog|toast
+     opens that overlay on load (the build screenshots use these). Its own styles only arrange the demo. -->
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+  .g { max-width: 390px; margin: 0 auto; padding: 24px var(--gutter) 40px; }
+  .g-h { margin: 34px 0 10px; font-size: var(--fs-11); font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; color: var(--text-4); }
+  .g-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .g-bars { display: flex; align-items: flex-end; gap: 7px; height: 52px; padding-bottom: 2px; flex-shrink: 0; }
+  .g-bars div { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .g-bars i { display: block; width: 14px; border-radius: 5px; background-color: var(--track); }
+  .g-bars i.cur { background-color: var(--action); }
+  .g-bars span { font-size: var(--fs-10); line-height: 12px; font-weight: 500; color: var(--text-4); }
+  .g-gap { height: 10px; }
+  .g-box { position: relative; height: 96px; margin-top: 8px; }
+  .g-box .k-tabbar { position: absolute; padding-bottom: 18px; }
+  .g-pad { padding: 28px 0 8px; display: flex; flex-direction: column; align-items: center; gap: 36px; }
+  .g-stack { display: flex; flex-direction: column; gap: 10px; }
+  .g-av { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+  .g-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+</style>
+</head>
+<body>
+<div class="g" id="g"></div>
+<script src="words.js"></script>
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  if (q.get('lang') === 'hi') W.setLang('hi');
+  var g = document.getElementById('g');
+  var h = function (t) { return '<h3 class="g-h">' + t + '</h3>'; };
+  var out = '';
+
+  out += h('Header, search');
+  out += Kit.header({ title: 'Today', sub: 'Monday, 7 December', avatar: { id: 'u-owner', name: 'Bhuwan' } });
+  out += Kit.search({ id: 'g-q', placeholder: 'Search bus number or model' });
+
+  out += h('Hero (figure), tiles, group with link');
+  out += Kit.hero({
+    label: 'Running cost · 30 days', value: '₹11.40 lakh', sub: { html: Icon('trend', 12) + ' 6% more than November' }, tone: 'amber',
+    aside: '<span class="g-bars"><div><i style="height:26px"></i><span>W1</span></div><div><i style="height:34px"></i><span>W2</span></div><div><i style="height:30px"></i><span>W3</span></div><div><i class="cur" style="height:44px"></i><span>W4</span></div></span>'
+  });
+  out += '<div class="k-tiles">' +
+    Kit.tile({ label: 'Buses on road', value: '71', unit: 'of 106', act: 'x' }) +
+    Kit.tile({ label: 'In the workshop', value: '28', act: 'x' }) +
+    Kit.tile({ label: 'Owed to suppliers', value: '₹20.6 lakh', act: 'x' }) +
+    Kit.tile({ label: 'Diesel this week', value: '₹3.8 lakh' }) + '</div>';
+  out += Kit.group({
+    head: { title: 'Waiting for you', link: { label: 'See all', act: 'all' } },
+    rows: [
+      Kit.row({ act: 'r', args: 1, dot: 'red', title: 'UP78 CT 7433', sub: 'Brakes reported 32 days ago, no job card', chevron: true }),
+      Kit.row({ act: 'r', args: 2, dot: 'red', title: 'RJ14 PA 4161', sub: 'Tyres, 29 days', chevron: true }),
+      Kit.row({ act: 'r', args: 3, dot: 'purple', title: 'Insurance · AR06 A 2257', sub: 'Expires in 5 days', chevron: true })
+    ],
+    foot: 'Updated 4 min ago'
+  });
+
+  out += h('Chips, inbox rows (icon tiles, tinted ages)');
+  out += Kit.chips({ id: 'f', on: 'all', items: [{ id: 'all', label: 'All', count: 149 }, { id: 's', label: 'Safety', count: 18 }, { id: 'm', label: 'Money', count: 37 }, { id: 'p', label: 'Papers', count: 0 }] });
+  out += Kit.group({ rows: [
+    Kit.row({ act: 'r', title: 'UP78 CT 7433', sub: 'Brakes reported, no job card', icon: { name: 'warning', tone: 'red' }, right: { text: '32d', tone: 'red' } }),
+    Kit.row({ act: 'r', title: 'AR06 A 2257', sub: 'Insurance expires in 5 days', icon: { name: 'doc', tone: 'purple' }, right: { text: '5d left', tone: 'amber' } }),
+    Kit.row({ act: 'r', title: 'RJ14 PA 8820', sub: 'Standing for radiator', icon: { name: 'clock', tone: 'amber' }, right: { text: '11d', tone: 'amber' } }),
+    Kit.row({ act: 'r', title: 'Bharat Spares', sub: 'Bill ₹1.42 lakh overdue', icon: { name: 'money', tone: 'blue' }, right: '18d' })
+  ] });
+
+  out += h('Segmented control, fleet rows');
+  out += Kit.segmented({ id: 'seg', on: 'buses', items: [{ id: 'buses', label: 'Buses' }, { id: 'people', label: 'People' }, { id: 'fuel', label: 'Fuel' }, { id: 'rev', label: 'Reviews' }] });
+  out += Kit.group({ rows: [
+    Kit.row({ act: 'r', dot: 'green', title: 'AR06 A 2257', sub: 'Eicher Skyline Pro', right: { text: 'On road' }, chevron: true }),
+    Kit.row({ act: 'r', dot: 'amber', title: 'RJ14 PA 4161', sub: 'Volvo 9600 Sleeper', right: { text: 'Workshop' }, chevron: true }),
+    Kit.row({ act: 'r', dot: 'grey', title: 'UP78 CT 5109', sub: 'Eicher Skyline Pro', right: { text: 'Away' }, chevron: true })
+  ] });
+
+  out += h('Badges (age pills and tones)');
+  out += '<div class="g-row">' + [['2 days', 'green'], ['9 days', 'amber'], ['32 days', 'red'], ['Not checked', 'grey'], ['Sign-off', 'blue'], ['Papers', 'purple'], ['Workshop', 'orange']].map(function (b) { return Kit.badge(b[0], b[1]); }).join('') + '</div>';
+
+  out += h('Buttons: primary, secondary, plain, disabled with hint');
+  out += '<div class="g-stack">' + Kit.button({ label: 'New job card', kind: 'primary', icon: 'plus', act: 'x' }) +
+    '<div class="g-two">' + Kit.button({ label: 'Send outside', kind: 'secondary', act: 'x' }) + Kit.button({ label: 'Close job', kind: 'primary', act: 'x' }) + '</div>' +
+    Kit.button({ label: 'Not Vajid?', kind: 'plain', act: 'x' }) +
+    Kit.button({ label: 'Save the fill', kind: 'primary', act: 'x', disabled: true, hint: 'Choose a bus first' }) + '</div>';
+
+  out += h('Counter tiles (dark / light), action hero');
+  out += '<div class="g-two">' + Kit.tile({ label: 'Issue a part', icon: 'issue', tone: 'dark', act: 'x' }) + Kit.tile({ label: 'Stock arrived', icon: 'receive', act: 'x' }) + '</div>';
+  out += '<div class="g-gap"></div>' + Kit.hero({ kind: 'action', label: 'In hand', value: 'XX00 RR 0102', sub: 'clutch slipping', tone: 'grey',
+    body: '<span class="k-hero-sub k-tone-grey">Started 9:40</span><span class="g-two" style="margin-top:18px"><span class="k-btn k-btn-secondary">Need a part</span><span class="k-btn k-btn-primary">Done</span></span>' });
+
+  out += h('Avatars (34, 40, 65, 84) and the eight colours');
+  out += '<div class="g-av">' + [34, 40, 65, 84].map(function (s) { return Kit.avatar({ id: 's' + s, name: 'Vajid', size: s }); }).join('') + '</div><div class="g-gap"></div>';
+  out += '<div class="g-av">' + ['Bhuwan', 'Vajid', 'Mohan Ji', 'Suresh', 'Latif', 'Mukesh', 'Imran', 'Vijay', 'Salim Khan', 'Ramlal'].map(function (n) { return Kit.avatar({ name: n, size: 44 }); }).join('') +
+    Kit.avatar({ name: 'राम', size: 44 }) + '</div>';
+
+  out += h('Passcode: dots (0 to 4), keypad');
+  out += '<div class="g-pad">' + Kit.dots(4, 0) + Kit.dots(4, 2) + Kit.dots(4, 4) + Kit.keypad() + '</div>';
+
+  out += h('Form fields, photo slot');
+  out += Kit.group({ rows: [Kit.field({ id: 'f1', label: 'Litres', inputmode: 'decimal', value: '120' }), Kit.field({ id: 'f2', label: 'Odometer', inputmode: 'numeric' })] });
+  out += '<div class="g-gap"></div>' + Kit.photo({ id: 'p1', label: 'Bill' });
+
+  out += h('Empty, loading, error');
+  out += Kit.empty({ icon: 'check-circle', title: 'All clear', sub: 'Nothing is waiting for you.' });
+  out += '<div class="g-gap"></div>' + Kit.skeleton(2) + '<div class="g-gap"></div>' + Kit.error({ title: 'Could not load buses', act: 'retry' });
+
+  out += h('Tab bar (the floating white pill)');
+  out += '<div class="g-box">' + Kit.tabbar({ on: 'inbox', items: [
+    { id: 'today', label: W.t('today'), icon: 'today' }, { id: 'inbox', label: W.t('inbox'), icon: 'inbox', count: 12 },
+    { id: 'money', label: W.t('money'), icon: 'money' }, { id: 'fleet', label: W.t('fleet'), icon: 'bus' }] }) + '</div>';
+
+  out += h('Overlays');
+  out += '<div class="g-stack">' +
+    Kit.button({ label: 'Open the job card sheet', kind: 'secondary', act: 'o-sheet' }) +
+    Kit.button({ label: 'Open the picker', kind: 'secondary', act: 'o-picker' }) +
+    Kit.button({ label: 'Open the dialog', kind: 'secondary', act: 'o-dialog' }) +
+    Kit.button({ label: 'Show a toast', kind: 'secondary', act: 'o-toast' }) + '</div>';
+
+  g.innerHTML = out;
+
+  function sheet(origin) {
+    return Kit.sheet.open({
+      name: 'job', title: 'XX00 RR 0102', sub: 'clutch slipping', origin: origin,
+      body: '<div class="g-stack">' +
+        Kit.group({ head: 'Parts used', rows: [Kit.row({ title: 'Clutch plate', right: { text: '1' } })] }) +
+        Kit.group({ head: 'Notes', rows: [Kit.row({ title: { html: '<span style="font-weight:400">Driver reported slip on incline. Flywheel surface looks clean; replacing plate and release bearing.</span>' } })] }) +
+        Kit.group({ head: 'Cost', rows: [Kit.field({ id: 's-l', label: 'Labour hours', inputmode: 'decimal' })] }) + '</div>',
+      actions: [Kit.button({ label: 'Send outside', kind: 'secondary', act: 'x' }), Kit.button({ label: 'Close job', kind: 'primary', act: 'x' })]
+    });
+  }
+  function picker() {
+    return Kit.picker({ title: 'Choose a bus', search: true, items: [
+      { id: 1, title: 'RJ14 PB 8117', sub: 'Volvo 9600' }, { id: 2, title: 'UP78 CT 7433', sub: 'BharatBenz 1624' }, { id: 3, title: 'AR06 A 2257', sub: 'Eicher Skyline Pro' }] });
+  }
+  Kit.on(g, 'o-sheet', function (el) { sheet(el); });
+  Kit.on(g, 'o-picker', function () { picker(); });
+  Kit.on(g, 'o-dialog', function () { Kit.dialog({ title: 'Delete this job card?', body: 'This cannot be undone.', ok: 'Delete', cancel: 'Cancel', danger: true }); });
+  Kit.on(g, 'o-toast', function () { Kit.toast('Saved'); });
+
+  var open = q.get('open');
+  if (open === 'sheet') sheet();
+  if (open === 'picker') picker();
+  if (open === 'dialog') Kit.dialog({ title: 'Delete this job card?', body: 'This cannot be undone.', ok: 'Delete', cancel: 'Cancel', danger: true });
+  if (open === 'toast') Kit.toast('Saved on this phone. It will send when there is a signal.');
+}());
+</script>
+</body>
+</html>

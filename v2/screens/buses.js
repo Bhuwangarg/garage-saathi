@@ -793,6 +793,8 @@
     var o = ordered(rows);
     return {
       loading: loading, role: role, density: (m && m.density) || 'yard',
+      // The bus the desk's detail pane is showing (the split view, shell.js), so its row can be tinted.
+      sel: m && m.sel != null ? String(m.sel) : null,
       offline: !!(m && m.offline), stale: !!(m && m.stale), at: lastSyncAt(),
       total: buses.length, rows: o.rows, unranked: o.unranked,
       search: search, sort: sort,
@@ -851,6 +853,8 @@
     return {
       loading: false, missing: false, role: role,
       density: (m && m.density) || 'yard',
+      // A bus drawn beside the register as the list route's preview (shell.js): it has no page to go Back from.
+      pane: !!(m && m.pane),
       offline: !!(m && m.offline), stale: !!(m && m.stale), at: lastSyncAt(),
       bus: bus,
       odo: reading(bus.odometer), odoAt: num(bus.odometerAt),
@@ -1189,6 +1193,9 @@
     return out + '</div>';
   }
 
+  // The row the detail pane shows (wide desk), for the stylesheet to tint.
+  function cur(v, id) { return v.sel !== null && v.sel === String(id) ? ' aria-current="true"' : ''; }
+
   function registerRows(v) {
     var desk = v.density === 'desk';
     var out = '', i;
@@ -1198,7 +1205,8 @@
       // the badge's word: a figure note inside a desk row is forbidden, and the
       // list header already stated the age once.
       var act = desk ? fig(r.odo, { unit: 'km', format: group }) + badgeHtml(r.badge) : badgeHtml(r.badge);
-      out += '<a class="v2row bs-row" href="#" data-bs-open="' + esc(r.id) + '">'
+      // The tile takes the badge's tone (red for an expired paper, orange for one coming due): the register reads at a glance.
+      out += '<a class="v2row bs-row' + (r.badge ? ' ' + r.badge.tone : '') + '" href="#" data-bs-open="' + esc(r.id) + '"' + cur(v, r.id) + '>'
         + '<span class="lead">' + draw('bus', desk ? 16 : 20) + '</span>'
         + '<div class="txt"><div class="t">' + esc(r.reg) + '</div>'
         + (desk ? '' : '<div class="sub">' + esc(r.sub) + '</div>') + '</div>'
@@ -1208,7 +1216,7 @@
       out += '<p class="bs-unranked">' + esc(say('bsSortUnranked')) + '</p>';
       for (i = 0; i < v.unranked.length; i++) {
         var u = v.unranked[i];
-        out += '<a class="v2row bs-row" href="#" data-bs-open="' + esc(u.id) + '">'
+        out += '<a class="v2row bs-row' + (u.badge ? ' ' + u.badge.tone : '') + '" href="#" data-bs-open="' + esc(u.id) + '"' + cur(v, u.id) + '>'
           + '<span class="lead">' + draw('bus', desk ? 16 : 20) + '</span>'
           + '<div class="txt"><div class="t">' + esc(u.reg) + '</div>'
           + (desk ? '' : '<div class="sub">' + esc(u.sub) + '</div>') + '</div>'
@@ -1266,8 +1274,8 @@
           : (typeof root.w === 'function' ? root.w('odoNone') : '')) + '</span>'
       : fig(v.odo, { unit: 'km', at: v.odoAt, format: group });
     var body = '<div class="bs-top">'
-      + '<button type="button" class="btn btn-quiet bs-back" data-act="busBack">'
-      + draw('back', 20) + ' ' + esc(say('bsBack')) + '</button>'
+      + (v.pane ? '' : '<button type="button" class="btn btn-quiet bs-back" data-act="busBack">'
+        + draw('back', 20) + ' ' + esc(say('bsBack')) + '</button>')
       + '<p class="bs-reg">' + esc(String(b.regNo || b.id)) + '</p></div>'
       + kv(say('bsOdoLabel'), odo)
       + kv(say('bsCompany'), esc(text(b.company) || say('bsNotRecorded')))
@@ -1971,6 +1979,9 @@
     }
   }
   function here() {
+    // Beside the register at wide desk (the split view): the bus the pane shows, not the route's.
+    var pane = root.Shell && typeof root.Shell.paneOf === 'function' ? root.Shell.paneOf(ID) : null;
+    if (pane != null) return pane;
     var c = root.Router && root.Router.current ? root.Router.current() : null;
     var p = c && c.params;
     return p ? (p.busId != null ? p.busId : p.id) : null;

@@ -1,0 +1,97 @@
+/* Saathi Next -- the desk (N7). Tokens only, no hex or rgba (test_next_kit.js); Chrome 109 floor: no nesting, no
+ * inset shorthand. The look is docs/v2/plan/juice/desk-driver-tonight.html, the Windows window, 1:1 without its
+ * title bar. Every rule is under .dk, so nothing here touches the phone layout. */
+
+.dk { display: grid; grid-template-columns: 220px 400px minmax(0, 1fr); width: 100%; height: 100vh; height: 100dvh; background-color: var(--bg); color: var(--ink); overflow: hidden; }
+.dk.dk-wide { grid-template-columns: 220px minmax(0, 1fr); }
+.dk.dk-wide .dk-list { display: none; }
+
+/* ---------------------------------------------------------------- sidebar */
+.dk-side { display: flex; flex-direction: column; min-height: 0; padding: 18px 12px 14px; background-color: var(--track); border-right: 1px solid var(--hairline); overflow-y: auto; }
+.dk-brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 14px; }
+.dk-brand-i { width: 34px; height: 34px; border-radius: var(--r-10); background-color: var(--surface); border: 1px solid var(--hairline); display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--ink); }
+.dk-brand-t { display: flex; flex-direction: column; min-width: 0; }
+.dk-brand-n { font-size: var(--fs-14); line-height: 18px; font-weight: 600; letter-spacing: -0.3px; }
+.dk-brand-s { font-size: var(--fs-11); line-height: 14px; color: var(--text-2); }
+.dk-brand-s:empty { display: none; }
+.dk-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.dk-sec { padding: 12px 11px 4px; font-size: var(--fs-11); line-height: 14px; font-weight: 500; color: var(--text-4); }
+.dk-nav .dk-sec:first-child { padding-top: 4px; }
+.dk-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 9px 11px; border-radius: var(--r-10); font-size: var(--fs-13); line-height: 18px; font-weight: 500; color: var(--text-2); }
+.dk-item:hover { background-color: var(--fill-hover); color: var(--ink); }
+.dk-item.on { background-color: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--sh-card); }
+.dk-item-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dk-item-l .k-icon { flex-shrink: 0; }
+.dk-count { font-size: var(--fs-11); line-height: 14px; font-weight: 500; color: var(--text-4); font-variant-numeric: tabular-nums; }
+.dk-count-ink { padding: 2px 7px; border-radius: var(--r-10); background-color: var(--action); color: var(--on-action); font-weight: 600; }
+.dk-user { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 10px; padding: 10px; border-radius: var(--r-12); background-color: var(--surface); border: 1px solid var(--hairline); }
+.dk-user:hover { background-color: var(--bg); }
+.dk-user-t { display: flex; flex-direction: column; min-width: 0; }
+.dk-user-n { font-size: var(--fs-12); line-height: 15px; font-weight: 600; }
+.dk-user-r { font-size: var(--fs-11); line-height: 14px; color: var(--text-2); }
+
+/* ---------------------------------------------------------------- list pane: the screen's own render, restyled */
+.dk-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; background-color: var(--bg); border-right: 1px solid var(--hairline); }
+.dk-list-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; padding: 0 10px 12px; }
+.dk-list-body > * { padding-left: 0; padding-right: 0; }
+.dk-list .k-header { position: sticky; top: 0; z-index: 2; align-items: baseline; margin: 0 -10px 0; padding: 18px 18px 12px; background-color: var(--bg); }
+.dk-list .k-title { font-size: var(--fs-20); line-height: 24px; letter-spacing: -0.5px; }
+.dk-list .k-sub { font-size: var(--fs-11); line-height: 14px; font-weight: 500; }
+.dk-list .k-avatar-btn { display: none; }
+.dk-list .k-chips { flex-wrap: nowrap; overflow-x: auto; gap: 6px; margin: 0 -10px 10px; padding: 0 18px; scrollbar-width: none; }
+.dk-list .k-chips::-webkit-scrollbar { display: none; }
+.dk-list .k-chip { padding: 5px 10px; border-radius: var(--r-16); font-size: var(--fs-11); line-height: 14px; }
+.dk-list .k-search { height: 32px; margin: 0 0 10px; border-radius: var(--r-10); }
+.dk-list .k-search-in { font-size: var(--fs-13); }
+.dk-list .k-seg { margin: 0 0 10px; border-radius: var(--r-12); }
+.dk-list [data-control="fleet-segments"] { display: none; }
+
+/* rows: Juice's inbox row. The phone's grouped card is flattened; a row is 62px so a list of any length is arithmetic */
+.dk-list .k-group { background-color: transparent; border: 0; border-radius: 0; box-shadow: none; overflow: visible; display: flex; flex-direction: column; gap: 4px; }
+.dk-list .k-row { height: 62px; min-height: 62px; padding: 0 12px; gap: 11px; border: 1px solid transparent; border-radius: var(--r-12); overflow: hidden; }
+.dk-list .k-row:not(:last-child) { border-bottom: 1px solid transparent; }
+.dk-list .k-row::after { display: none; }
+.dk-list .k-row-tap:hover { background-color: var(--surface); }
+.dk-list .n4-cat.dk-sel { background-color: var(--bg); }
+.dk-list .fl-card.dk-sel { border-color: var(--ink); }
+.dk-list .k-row.dk-sel { background-color: var(--surface); border-color: var(--border); box-shadow: var(--sh-card); }
+.dk-list .k-row-title { -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis; }
+.dk-list .k-chev { display: none; }
+:lang(hi) .dk-list .k-row { height: 72px; min-height: 72px; }
+
+/* ---------------------------------------------------------------- detail pane: the sheet, as a page */
+.dk-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; background-color: var(--surface); outline: none; overflow: hidden; }
+.dk-none { margin: auto; font-size: var(--fs-14); line-height: 20px; color: var(--text-3); }
+.dk-d { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.dk-back { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin: 20px 34px 0; font-size: var(--fs-13); line-height: 18px; color: var(--ink); font-weight: 500; }
+.dk-back:hover { color: var(--text-2); }
+.dk .dk-d-head { padding: 28px 34px 0; }
+.dk-back + .dk-d-head { padding-top: 12px; }
+.dk .k-sheet-title { font-size: var(--fs-28); line-height: 32px; letter-spacing: -0.7px; }
+.dk .k-sheet-sub { margin-top: 6px; font-size: var(--fs-15); line-height: 22px; font-weight: 400; color: var(--text-2); }
+.dk .dk-d-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 34px 24px; scrollbar-width: auto; }
+.dk .dk-d-body::-webkit-scrollbar { display: block; }
+.dk .k-sheet-act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 16px 34px 20px; border-top: 1px solid var(--hairline); background-color: var(--surface); }
+.dk .k-sheet-act:empty { display: none; }
+.dk .k-sheet-act .k-btn { width: auto; height: 40px; padding: 0 18px; font-size: var(--fs-13); }
+.dk .k-sheet-act .k-btn-secondary { background-color: var(--surface); border: 1px solid var(--hairline); }
+.dk .k-sheet-act .k-btn-secondary:hover { background-color: var(--bg); }
+.dk .k-sheet-act .k-btn-plain { padding: 0 12px; }
+.dk .k-sheet-act .k-hint { flex-basis: 100%; margin: 0; font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
+
+/* Today: no list, so it is the detail itself */
+.dk-base { flex: 1; min-height: 0; overflow-y: auto; padding: 28px 34px 24px; }
+.dk-base .k-avatar-btn { display: none; }
+
+/* ui.md 9.5: hero and tiles on the left, Waiting for you and the week's sentence on the right. Today's markup is
+   header, hero, tiles, the waiting group, a heading, the summary: placed by line so N4's file stays as it is. */
+.dk-base > .n4 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-items: start; }
+.dk-base > .n4 > .k-header { grid-column: 1 / -1; }
+.dk-base > .n4 > .k-press { grid-column: 1; grid-row: 2; }
+.dk-base > .n4 > .k-tiles { grid-column: 1; grid-row: 3; }
+.dk-base > .n4 > .k-groupw { grid-column: 2; grid-row: 2 / span 2; margin-top: -2px; }
+.dk-base > .n4 > .k-section { grid-column: 2; grid-row: 4; }
+.dk-base > .n4 > .n4-summary { grid-column: 2; grid-row: 5; }
+
+/* toasts sit over the detail pane, not the middle of the window */
+.dk-on .k-toast { left: 620px; }

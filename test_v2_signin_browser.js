@@ -352,6 +352,13 @@ async function signIn(d, role, uid) {
   await typePin(d, PINS[uid]);
 }
 
+// Store opens on its Counter (the Store artboard); the parts, and their search box, are on the Catalogue tab.
+async function catalogueTab(d) {
+  await d.waitFor('!!document.querySelector(\'[data-tab="catalogue"]\')', 8000, 'the Catalogue tab');
+  await d.eval('document.querySelector(\'[data-tab="catalogue"]\').click()');
+  await d.waitFor('!!document.querySelector(\'[data-tab="catalogue"][aria-selected="true"]\')', 8000, 'the Catalogue tab pressed');
+}
+
 async function nav(d, id, titleRe) {
   await d.eval('document.querySelector(\'[data-nav="' + id + '"]\').click()');
   await d.waitFor(titleRe + '.test(document.title)', 8000, 'the ' + id + ' screen');
@@ -447,6 +454,8 @@ check('A5 a server that answers with an error is not "No signal": the network is
   await signIn(d, 'supervisor', 'u-sup');
   await d.waitFor('/^Today/.test(document.title)', 8000, 'Today');
   await nav(d, 'store', '/^Store/');
+  // Store opens on its Counter (the Store artboard); the parts are on the Catalogue tab, pressed first.
+  await catalogueTab(d);
   const ROWS = 'document.querySelectorAll("#screen [data-open-part]").length > 0';
   await d.waitFor(ROWS, 8000, 'the Store list');
   // From here every /pull is answered by "the server" with a 500, as a struggling function would.
@@ -543,6 +552,8 @@ check('A2 a session the server refuses while the app is open: the PIN pad within
   await signIn(d, 'supervisor', 'u-sup');
   await d.waitFor('/^Today/.test(document.title)', 8000, 'Today');
   await nav(d, 'store', '/^Store/');
+  // Store opens on its Counter (the Store artboard); the parts are on the Catalogue tab, pressed first.
+  await catalogueTab(d);
   const STORE_ROWS = '/^Store/.test(document.title) && document.querySelectorAll("#screen [data-open-part]").length > 0';
   await d.waitFor(STORE_ROWS, 8000, 'the Store list');
   // The PIN is changed from another device: every session issued under the old one is refused from now on.
@@ -831,6 +842,8 @@ check('A4 ten letters typed into the Store search over 11 s all land, in the sam
   await signIn(d, 'owner', 'u-owner');
   await d.waitFor(FILLED, 8000, 'the home figures');
   await nav(d, 'store', '/^Store/');
+  // Store opens on its Counter (the Store artboard); the parts are on the Catalogue tab, pressed first.
+  await catalogueTab(d);
   await d.waitFor('document.querySelectorAll("#screen [data-open-part]").length > 0 && !!document.querySelector(\'#screen input[data-field="stSearch"]\')', 8000, 'the Store list and its search box');
   await d.eval('(function(){ var i = document.querySelector(\'#screen input[data-field="stSearch"]\'); window.__in = i; i.focus(); return document.activeElement === i; })()');
   await d.send('Page.bringToFront');
@@ -913,6 +926,7 @@ check('A4 a change from another device while somebody types in the Store search 
   await signIn(d, 'owner', 'u-owner');
   await d.waitFor(FILLED, 8000, 'the home figures');
   await nav(d, 'store', '/^Store/');
+  await catalogueTab(d);
   await d.waitFor('!!document.querySelector(\'#screen input[data-field="stSearch"]\')', 8000, 'the Store search box');
   await d.eval('(function(){ var i = document.querySelector(\'#screen input[data-field="stSearch"]\'); window.__in = i; i.focus(); return true; })()');
   await d.send('Page.bringToFront');

@@ -1,0 +1,6 @@
+/* stock and warranty (sk-). Slice S5, spec saathi-next-gaps-ui.md section 8. Tokens only: colours as var(--token), motion on
+   transform and opacity, nothing over 300ms (scripts/check-css-floor.sh).
+   Nothing here draws a new look: the Stock segment and the warranty register are Kit rows, groups, chips and the shared
+   sh- pieces (sheets.css: the search + plus, sh-wrap for the sub-lines that carry facts). The one rule below is for Hindi:
+   a wrapped sub-line in Devanagari needs the taller line the kit's nowrap sub never had. */
+:lang(hi) .sh-wrap { line-height: 20px; }

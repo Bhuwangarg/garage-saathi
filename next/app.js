@@ -1,0 +1,702 @@
+/* Saathi Next -- the frame. Plain script, ES5, one global (App). Styles: next/frame.css. Test: test_next_frame.js.
+ * Spec: saathi-next-frontend-slices.md "N2", saathi-next-ui.md 4.12 (tab bar), 4.13 (sheet), 6 (motion, row M11),
+ * 9.1 (which layout), saathi-next-ux.md "Principles" and "Sign-in".
+ *
+ * WHAT THE FRAME IS. A registry and a stage. Every other slice registers what it draws at load:
+ *
+ *   App.screen(id, { word, icon, render(el, ctx), controls })    a place: a tab, or the one home of a role
+ *   App.defineSheet(name, fn(args, ctx) -> Kit.sheet.open spec)  a thing that slides up over a place
+ *
+ * and the frame draws the one of each that the signed-in person is on: the role's tabs (the kit's floating pill),
+ * one #screen box that scrolls (the document never does, ui.md 1.5), sheets over it. Nothing here knows what a bus
+ * is. A screen reaches data only through ctx, so the same screen runs on a phone and in the desk's detail pane.
+ *
+ * TWO ROOTS. #frame holds the signed-in app; #gate holds the sign-in (SignIn.mount draws into it). They are
+ * siblings so the unlock (row M11) can run: the gate scales down and fades while the frame scales up from 96%.
+ * The gate belongs to N3 for what is inside it and to this file for the move between them: SignIn never animates
+ * its own exit, it calls App.enter(user) and this file does the rest.
+ *
+ * WHAT IS RESOLVED WHEN. Everything outside this file (SignIn, Desk, NextInbox, Profile) is looked up at the moment
+ * it is used, never at load, so the script order in index.html is not a dependency and a slice that has not landed
+ * is a missing word on screen, not a blank page.
+ *
+ * Two names the contract does not list, for N7 (the desk) and N8 (tests), which have to read the registry:
+ *   App.registry()        -> { screens: { id: def }, sheets: { name: fn } }
+ *   App.context(desk)     -> a ctx, the same one a screen is handed, for the desk to hand its own panes
+ * and one optional field on a screen def, `count(ctx) -> number`, for a tab's badge (Inbox).
+ * and the slot seam the gaps slices draw through (saathi-next-gaps-ui.md 2.1):
+ *   App.slot(name, entry | [entry])      a slice adds a row to a place an existing screen drew a hook for
+ *   App.slotRows(name, ctx, rec)         the host asks for the Kit.row strings (or the group's link) of that hook
+ * defineSheet takes an optional third argument, a controls object shaped like a screen's, so a sheet module's
+ * controls are reachable by App.controls() without registering a place that is not one. */
+var App = (function (root) {
+  'use strict';
+
+  /* The frame's own words, prefix fr (a slice registers its own ids and never reuses another's, so two slices
+     cannot collide in W.register). Guarded: node tests read HOMES without the word table. */
+  if (typeof W !== 'undefined') {
+    W.register({
+      frNoSheet: { en: 'That is not available yet', hi: 'यह अभी उपलब्ध नहीं है' },
+      frNoScreen: { en: 'This screen is not available', hi: 'यह स्क्रीन उपलब्ध नहीं है' },
+      frNoHome: { en: 'There is no screen for your role. Ask the owner.', hi: 'आपकी भूमिका के लिए कोई स्क्रीन नहीं है। मालिक से पूछें।' },
+      frNoSignIn: { en: 'Sign-in did not load', hi: 'साइन-इन नहीं खुला' },
+      /* Shared words for the gaps slices (saathi-next-gaps-ui.md 10), prefix sh. */
+      shSaving: { en: 'Saving', hi: 'सहेज रहे हैं' },
+      shNotSaved: { en: 'Not saved. Try again.', hi: 'सहेजा नहीं गया। फिर कोशिश करें।' },
+      shSavedPhone: { en: 'Saved on this phone. It will send when there is a signal.', hi: 'इस फ़ोन पर सहेजा। सिग्नल मिलने पर चला जाएगा।' },
+      shOffline: { en: 'Needs a connection', hi: 'इंटरनेट चाहिए' },
+      shNotSent: { en: 'Not sent yet', hi: 'अभी भेजा नहीं गया' },
+      shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
+      shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
+      shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
+      shRefresh: { en: 'Could not refresh · {0}', hi: 'ताज़ा नहीं हुआ · {0}' },
+      shNoOpen: { en: 'You cannot open this', hi: 'आप इसे नहीं खोल सकते' },
+      shAsk: { en: 'Ask the owner if you need it.', hi: 'ज़रूरत हो तो मालिक से पूछें।' },
+      frSessionEnded: { en: 'Your session ended. Enter your passcode to carry on.', hi: 'आपका सत्र खत्म हो गया। आगे बढ़ने के लिए पासकोड डालें।' }
+    });
+  }
+
+  /* ===== Homes: UX "The app, by role", fixed in the slice cut ================================================ */
+
+  var HOMES = {
+    owner:       { home: 'today',   tabs: ['today', 'inbox', 'money', 'fleet'] },
+    supervisor:  { home: 'yard',    tabs: ['yard', 'tonight', 'inbox', 'fleet'] },
+    crewmanager: { home: 'tonight', tabs: ['tonight', 'people'] },
+    office:      { home: 'people',  tabs: ['people', 'reviews'] },
+    mechanic:    { home: 'mywork',  tabs: null },
+    store:       { home: 'counter', tabs: null },
+    driver:      { home: 'me',      tabs: null },
+    conductor:   { home: 'me',      tabs: null }
+  };
+  /* ui.md 9.1: from 1280px these three get the three-pane desk. Crew manager, store, mechanic and driver keep the
+     centred phone layout at every width. */
+  var DESK_ROLES = ['owner', 'supervisor', 'office'];
+  var DESK_QUERY = '(min-width: 1280px)';
+
+  function homes(role) {
+    var h = HOMES[String(role)];
+    return h ? { home: h.home, tabs: h.tabs ? h.tabs.slice() : null } : null;
+  }
+
+  /* ===== The registry ======================================================================================== */
+
+  var screens = {};
+  var sheets = {};
+  var sheetControls = {};
+
+  function screen(id, def) {
+    if (!id || !def || typeof def.render !== 'function') throw new Error('App.screen: ' + id + ' needs a render(el, ctx)');
+    if (screens[id]) throw new Error('App.screen: "' + id + '" is registered twice');
+    screens[id] = def;
+  }
+
+  function defineSheet(name, fn, controls) {
+    if (!name || typeof fn !== 'function') throw new Error('App.defineSheet: ' + name + ' needs a function');
+    if (sheets[name]) throw new Error('App.defineSheet: "' + name + '" is registered twice');
+    sheets[name] = fn;
+    if (controls) sheetControls[name] = controls;
+  }
+
+  function controls() {
+    var o = {}, k;
+    for (k in screens) o[k] = screens[k].controls || {};
+    for (k in sheetControls) o[k] = sheetControls[k];
+    return o;
+  }
+
+  function registry() { return { screens: screens, sheets: sheets }; }
+
+  /* ===== Slots ================================================================================================ */
+
+  /* A slot is a named hook an existing screen draws once; a slice adds rows to it from its own file and never edits
+     the host. An entry is { cap, sheet, args, title, sub, icon, right, control, order, link }:
+       cap      required. The entry is dropped unless ctx.can(cap). No cap, no row: deny by default, so a slice that
+                forgets its capability draws for nobody, not for everybody.
+       title / sub / right / args   a value, or a function (ctx, rec) -> value. A title that gives null drops the row
+                ("Make PINs (0)", "Link GPS" on a matched bus).
+       order    integer, ascending. The order does not depend on which script loaded first; ties keep load order.
+       link     true: the entry is the group head's link (slotLink), not a row.
+       sheet    absent: an information row, no act and no chevron.
+     The host wires one Kit.on(el, 'slot', ...) that calls ctx.open(b.args.sheet, b.args.args, b). */
+  var slots = {};
+
+  function slot(name, entry) {
+    if (!name) throw new Error('App.slot: needs a slot name');
+    var list = Array.isArray(entry) ? entry : [entry];
+    list.forEach(function (e) {
+      if (!e || typeof e !== 'object') throw new Error('App.slot: "' + name + '" needs an entry object');
+      (slots[name] = slots[name] || []).push(e);
+    });
+  }
+
+  function val(v, ctx, rec) { return typeof v === 'function' ? v(ctx, rec) : v; }
+
+  /* the entries that survive the cap test and the null-title test, in order, resolved to plain values */
+  function slotEntries(name, ctx, rec) {
+    var out = [];
+    (slots[name] || []).forEach(function (e, i) {
+      if (typeof e.cap !== 'string' || !e.cap || !ctx || typeof ctx.can !== 'function' || !ctx.can(e.cap)) return;
+      var title;
+      try { title = val(e.title, ctx, rec); } catch (x) { title = null; }
+      if (title === null || title === undefined || title === '') return;
+      out.push({ e: e, i: i, title: title, ord: typeof e.order === 'number' ? e.order : 1000 });
+    });
+    out.sort(function (a, b) { return a.ord - b.ord || a.i - b.i; });
+    return out;
+  }
+
+  function slotRows(name, ctx, rec) {
+    var K = kit();
+    return slotEntries(name, ctx, rec).filter(function (x) { return !x.e.link; }).map(function (x) {
+      var e = x.e, o = { title: x.title, act: undefined };
+      var sub = val(e.sub, ctx, rec), right = val(e.right, ctx, rec);
+      if (sub !== null && sub !== undefined && sub !== '') o.sub = sub;
+      if (right !== null && right !== undefined && right !== '') o.right = right;
+      if (e.icon) o.icon = { name: e.icon, tone: 'grey' };
+      if (e.control) o.control = e.control;
+      if (e.sheet) {
+        o.act = 'slot';
+        o.chevron = true;
+        o.args = { sheet: e.sheet, args: val(e.args, ctx, rec) };
+      }
+      return K.row(o);
+    });
+  }
+
+  /* The group head's link, for an entry with link:true: { label, act, args } in the shape Kit.group takes as
+     head.link, or null when there is none for this reader. The host passes it as head: { title, link }. */
+  function slotLink(name, ctx, rec) {
+    var found = slotEntries(name, ctx, rec).filter(function (x) { return x.e.link; })[0];
+    if (!found) return null;
+    var e = found.e;
+    var l = { label: found.title, act: 'slot', args: { sheet: e.sheet, args: val(e.args, ctx, rec) } };
+    if (e.control) l.control = e.control;
+    return l;
+  }
+
+  /* A whole slot as its own group (no head unless the host gives one), or '' when no entry survives: the host
+     pastes the result in and never has to test for emptiness. */
+  function slotGroup(name, ctx, rec, head) {
+    var rows = slotRows(name, ctx, rec);
+    if (!rows.length) return '';
+    return kit().group({ head: head, rows: rows });
+  }
+
+  /* The + beside a search box (busesTool, peopleTool): the first entry that survives, drawn as the sh-plus button
+     (next/sheets/sheets.css), its title as the aria-label. '' when the reader has no entry, so a role without the
+     capability sees the search box alone, exactly as before. */
+  function slotTool(name, ctx, rec) {
+    var found = slotEntries(name, ctx, rec).filter(function (x) { return !x.e.link && x.e.sheet; })[0];
+    if (!found) return '';
+    var e = found.e, K = kit();
+    return '<button type="button" class="sh-plus" data-act="slot" data-args="' + K.esc(JSON.stringify({ sheet: e.sheet, args: val(e.args, ctx, rec) })) + '" data-json="1"' +
+      (e.control ? ' data-control="' + K.esc(e.control) + '"' : '') + ' aria-label="' + K.esc(found.title) + '">' + root.Icon('plus', 18) + '</button>';
+  }
+
+  /* The one handler every slot host wires: Kit.on(el, 'slot', App.slotOpen(ctx)). */
+  function slotOpen(ctx) {
+    return function (b) { var a = b.args || {}; usageCount('acts', 'slot:' + a.sheet); ctx.open(a.sheet, a.args, b); };
+  }
+
+  /* ===== The usage counter (saathi-next-owner-yes S10, ui 6.4) ================================================== */
+
+  /* Saathi Next writes the `usage` store in v1's row shape, so "Who opened what" has something to read. Three rules,
+     each of which a later edit could break without anyone seeing it:
+       1. CODE NAMES ONLY. A key is a registered screen id or sheet name plus a fixed suffix, checked by usageKey()
+          against the registry. Nothing typed, no label, no argument and no id from `args` is ever a key: nothing here
+          listens to `input`, and the only event read is the tap on a sheet's primary button, for the button and not for
+          what the person typed. test_next_s10.js types a marker into three sheets and fails if it reaches the row.
+       2. THE `n:` PREFIX on every key tells Saathi Next use apart from v1's rows, which share the store and the shape.
+       3. WRITES ARE LOW-RATE: counts collect in memory, and go out every 20 s while there is anything new, and when
+          the page is hidden. The row is read again before the put and the counts are added to what is there (the
+          server merges with max, so one person on two phones on one day is under-counted; the sheet says so). */
+  var USAGE_ACTS = ['importExcel:add', 'companyBill:copy', 'seg:money', 'seg:stock', 'seg:people', 'seg:fuel', 'seg:reviews', 'seg:buses'];       // the named acts that are not a slot tap or a save
+  var USAGE_MS = 20000;
+  var usageQ = {};                                          // row id -> counts not yet written
+  var usageTimer = null, usageWired = false;
+
+  function usageDay(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + '-' + (d.getMonth() < 9 ? '0' : '') + (d.getMonth() + 1) + '-' + (d.getDate() < 10 ? '0' : '') + d.getDate();
+  }
+
+  /* bucket 'screens': a registered screen id or sheet name. bucket 'acts': 'slot:' + a sheet, a sheet or screen +
+     ':save', or one of the two named acts. Anything else is not counted (null). */
+  function usageKey(bucket, name) {
+    name = String(name);
+    if (bucket === 'screens') return (screens[name] || sheets[name]) ? 'n:' + name : null;
+    var m = /^slot:(.+)$/.exec(name);
+    if (m) return sheets[m[1]] ? 'n:' + name : null;
+    m = /^(.+):save$/.exec(name);
+    if (m) return (sheets[m[1]] || screens[m[1]]) ? 'n:' + name : null;
+    return USAGE_ACTS.indexOf(name) >= 0 ? 'n:' + name : null;
+  }
+
+  function usageCount(bucket, name) {
+    var u = state().user;
+    if (!u || !u.id) return;                                // nothing is counted before sign-in
+    var key = usageKey(bucket, name);
+    if (key === null) return;
+    var now = Date.now(), date = usageDay(now), id = u.id + '|' + date;
+    var q = usageQ[id];
+    if (!q) q = usageQ[id] = { id: id, userId: u.id, name: u.name, role: u.role, date: date, screens: {}, acts: {}, taps: 0, firstAt: now, lastAt: now };
+    q[bucket][key] = (q[bucket][key] || 0) + 1;
+    if (bucket === 'acts') q.taps++;
+    q.lastAt = now;
+    usageStart();
+  }
+
+  function usageStart() {
+    if (usageWired) return;
+    usageWired = true;
+    if (typeof setInterval === 'function') {
+      usageTimer = setInterval(function () { usageFlush(); }, USAGE_MS);
+      if (usageTimer && typeof usageTimer.unref === 'function') usageTimer.unref();
+    }
+    var d = doc();
+    if (d && d.addEventListener) {
+      d.addEventListener('visibilitychange', function () { if (d.hidden) usageFlush(); });
+      if (root.addEventListener) root.addEventListener('pagehide', function () { usageFlush(); });
+    }
+  }
+
+  function usageAdd(into, from) {
+    ['screens', 'acts'].forEach(function (b) {
+      var o = into[b] = into[b] || {};
+      Object.keys(from[b] || {}).forEach(function (k) { o[k] = (Number(o[k]) || 0) + from[b][k]; });
+    });
+    into.taps = (Number(into.taps) || 0) + (from.taps || 0);
+    into.lastAt = Math.max(Number(into.lastAt) || 0, from.lastAt || 0);
+    into.firstAt = into.firstAt ? Math.min(Number(into.firstAt), from.firstAt) : from.firstAt;
+  }
+
+  /* Never throws and never blocks a tap: counting must not break the app (v1's own rule). A write that fails puts the
+     counts back, but only for the person still signed in: a copy that has been switched away is not written into. */
+  function usageFlush() {
+    var D = root.DB, ids = Object.keys(usageQ), jobs = [];
+    if (!D || !ids.length) return Promise.resolve();
+    ids.forEach(function (id) {
+      var q = usageQ[id];
+      delete usageQ[id];
+      jobs.push(Promise.resolve().then(function () { return D.get('usage', id); }).then(function (cur) {
+        var row = cur || { id: id, userId: q.userId, name: q.name, role: q.role, date: q.date, screens: {}, acts: {}, slow: {}, taps: 0 };
+        if (!row.slow) row.slow = {};
+        usageAdd(row, q);
+        return D.put('usage', row);
+      }).then(null, function () {
+        var u = state().user;
+        if (!u || u.id !== q.userId) return;
+        var back = usageQ[id];
+        if (back) usageAdd(back, q); else usageQ[id] = q;
+      }));
+    });
+    return Promise.all(jobs).then(function () { return undefined; });
+  }
+
+  /* Hooked on a sheet's own element: a tap on its primary button, then the sheet closing within 10 s, is a save.
+     A Save that fails leaves the sheet open, so it is not counted; a primary that only closes ("Done") is counted
+     as a save of that sheet, which is a fair thing to call the person finishing it. */
+  function usageWatch(name, spec) {
+    var st = { tapped: 0 }, orig = spec.onClose;
+    spec.onClose = function () {
+      if (st.tapped && Date.now() - st.tapped < 10000) usageCount('acts', name + ':save');
+      if (orig) orig();
+    };
+    return function (el) {
+      if (!el || !el.addEventListener) return;
+      el.addEventListener('click', function (ev) {
+        var b = ev && ev.target && ev.target.closest ? ev.target.closest('.k-sheet-act .k-btn-primary') : null;
+        if (b && b.getAttribute('aria-disabled') !== 'true') st.tapped = Date.now();
+      });
+    };
+  }
+
+  /* ===== Lookups ============================================================================================= */
+
+  function words() { return typeof W !== 'undefined' ? W : null; }
+  function t(id, a) { return words().t(id, a); }
+  function kit() { return typeof Kit !== 'undefined' ? Kit : null; }
+  function sess() { return typeof Session !== 'undefined' ? Session : null; }
+  function state() { return typeof S !== 'undefined' ? S : { user: null, route: null, cache: {} }; }
+  function caps() { return root.Caps || null; }
+  function role() { var u = state().user; return u && u.role ? String(u.role) : ''; }
+  function doc() { return root.document; }
+  function reduced() { return typeof root.matchMedia === 'function' && root.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+
+  /* ===== ctx: what a screen or a sheet is handed ============================================================= */
+
+  /* Every field is read live (rows from S.cache at the moment of the call), so a ctx kept by a sheet across a sync
+     still sees the new rows. `write` is DB.put and then a re-read of that one store, so the person's own save
+     is on screen before the server has heard of it (the local-first rule v2 states). */
+  function context(desk) {
+    var r = role();
+    var st = state();
+    var c = {
+      user: st.user,
+      role: r,
+      can: function (cap) { var C = caps(); return !!(C && C.can(r, cap)); },
+      now: function () {
+        var s = root.Sync;
+        try { return (s && s.now) ? s.now() : Date.now(); } catch (e) { return Date.now(); }
+      },
+      rows: function (store) { var a = state().cache && state().cache[store]; return a || []; },
+      load: function (names) {
+        var Ca = root.Cache;
+        return Promise.resolve(Ca ? Ca.load(names) : null).then(function () { return undefined; });
+      },
+      write: function (store, obj) {
+        var D = root.DB;
+        if (!D) return Promise.reject(new Error('no database'));
+        return Promise.resolve(D.put(store, obj)).then(function (saved) {
+          var Ca = root.Cache;
+          return Promise.resolve(Ca ? Ca.load([store]) : null).then(function () {
+            if (sess()) sess().redraw();
+            return saved || obj;
+          });
+        });
+      },
+      open: function (name, args, originEl) { return sheet(name, args, originEl); },
+      go: function (id) { return go(id); },
+      redraw: function () { if (sess()) sess().redraw(); },
+      desk: !!desk
+    };
+    return c;
+  }
+
+  /* ===== Sheets ============================================================================================== */
+
+  /* App.sheet opens any module's sheet by name, resolved at the tap. A name nobody defined is the typo a
+     cross-slice call can make and nothing checks until someone taps: it says so on screen and in the console,
+     and does not throw into the tap handler. */
+  function sheet(name, args, originEl) {
+    var fn = sheets[name];
+    if (!fn) {
+      if (typeof console !== 'undefined' && console.warn) console.warn('[next] no sheet named "' + name + '"');
+      if (kit() && words()) kit().toast(t('frNoSheet'));
+      return null;
+    }
+    var K = kit();
+    usageCount('screens', name);
+    var spec = fn(args, context(isDesk()));
+    if (!spec) return null;
+    /* A sheet function may return the spec (the contract), or a handle it opened itself (it has .el and
+       .close): both work. A spec may carry `onOpen(handle)`, called here right after the kit opens it, which is
+       where a sheet wires Kit.on(handle.el, ...) -- the spec is all the sheet function has handed over, so
+       without this nothing could be tapped. The kit ignores keys it does not know. */
+    if (spec.el && typeof spec.close === 'function') return spec;
+    var open = function (s) {
+      var o = {};
+      for (var k in s) o[k] = s[k];
+      if (!o.name) o.name = name;
+      if (originEl && !o.origin) o.origin = originEl;
+      var wire = usageWatch(o.name, o);
+      var h = K.sheet.open(o);
+      if (h) wire(h.el);
+      if (h && typeof s.onOpen === 'function') s.onOpen(h);
+      return h;
+    };
+    if (typeof spec.then === 'function') return spec.then(function (s) { return s ? open(s) : null; });
+    return open(spec);
+  }
+
+  /* ===== Layout ============================================================================================== */
+
+  var mm = null;
+  function wide() {
+    if (typeof root.matchMedia !== 'function') return false;
+    if (!mm) mm = root.matchMedia(DESK_QUERY);
+    return !!mm.matches;
+  }
+  /* The desk is N7's. Without it (not loaded, not landed) the phone layout stands in, which is the honest failure:
+     a person at a wide screen still has every place. */
+  function deskAvailable() { return !!(root.Desk && typeof root.Desk.mount === 'function'); }
+  function isDesk() { return !!state().user && DESK_ROLES.indexOf(role()) >= 0 && wide() && deskAvailable(); }
+
+  /* ===== Drawing ============================================================================================= */
+
+  var els = { app: null, frame: null, screen: null, tabs: null, gate: null };
+  var wired = false;
+  var deskUp = false;
+  var scrolls = {};            // each tab keeps its own scroll position (4.12)
+  var shown = null;            // the screen id now in #screen
+  var lastUser = null;         // who was signed in when a session ended, and where they were: the PIN returns them
+  var lastRoute = null;
+
+  function build() {
+    var app = doc().getElementById('app');
+    if (!app) return false;
+    els.app = app;
+    if (!els.frame) {
+      app.innerHTML =
+        '<div id="frame" class="fr-frame" hidden>' +
+        '<main id="screen" class="fr-screen" tabindex="-1"></main>' +
+        '<div id="tabs"></div></div>' +
+        '<div id="gate" class="fr-gate" hidden></div>';
+      els.frame = doc().getElementById('frame');
+      els.screen = doc().getElementById('screen');
+      els.tabs = doc().getElementById('tabs');
+      els.gate = doc().getElementById('gate');
+    }
+    if (!wired) {
+      wired = true;
+      var K = kit();
+      /* One delegated click on the whole app. The screens wire their own roots; these two acts belong to the
+         frame whatever the screen is: the avatar every home header carries, and the tab bar. */
+      K.on(app, 'profile', function (el) { sheet('profile', undefined, el); });
+      K.on(app, 'tab', function (el) { tab(String(el.args)); });
+      K.on(app, 'signOutNow', function () { signOut(); });
+      if (typeof root.matchMedia === 'function') {
+        wide();
+        var q = mm;
+        var onSwitch = function () { if (state().user && sess()) sess().redraw({ route: true }); };
+        if (q.addEventListener) q.addEventListener('change', onSwitch); else if (q.addListener) q.addListener(onSwitch);
+      }
+    }
+    return true;
+  }
+
+  function tabItems(h) {
+    var ctx = context(false);
+    return h.tabs.map(function (id) {
+      var d = screens[id];
+      var count = 0;
+      if (d && typeof d.count === 'function') { try { count = Number(d.count(ctx)) || 0; } catch (e) { count = 0; } }
+      else if (id === 'inbox') count = inboxCount(ctx);
+      return { id: id, label: d && d.word ? t(d.word) : id, icon: d && d.icon ? d.icon : 'list', count: count };
+    });
+  }
+
+  /* The Inbox tab's badge is how many things need the owner (4.12). N4 exports the pure rule; it is asked at
+     draw time so a missing module is a tab with no badge, not an error. */
+  function inboxCount(ctx) {
+    var N = root.NextInbox;
+    if (!N || typeof N.rows !== 'function') return 0;
+    try { var rows = N.rows(state().cache || {}, ctx.role, ctx.now()); return rows ? rows.length : 0; } catch (e) { return 0; }
+  }
+
+  function place(h) {
+    var id = state().route;
+    if (id && (id === h.home || (h.tabs && h.tabs.indexOf(id) >= 0))) return id;
+    return h.home;
+  }
+
+  function drawScreen(id, ctx) {
+    var el = els.screen;
+    var def = screens[id];
+    var K = kit();
+    if (shown) scrolls[shown] = el.scrollTop;
+    el.setAttribute('data-screen', id);
+    if (shown !== id) usageCount('screens', id);     // a screen is opened when it changes, not on every redraw of it
+    if (!def) {
+      el.innerHTML = '<div class="fr-pad">' + K.empty({ icon: 'warning', title: t('frNoScreen') }) + '</div>';
+    } else {
+      def.render(el, ctx);
+    }
+    el.scrollTop = scrolls[id] || 0;
+    shown = id;
+  }
+
+  /* draw: the first paint after a sign-in, a tab, a redraw after data arrived, a switch across 1280px. Session
+     calls it (hooks.draw) and never writes markup itself. */
+  function draw(opts) {
+    if (!build()) return;
+    var st = state();
+    if (!st.user) return;
+    var h = homes(st.user.role);
+    var K = kit();
+    els.frame.hidden = false;
+    if (!h) {
+      /* A role this app has no home for. Said, with the one way out: never a blank frame. */
+      els.frame.className = 'fr-frame';
+      els.screen.innerHTML = '<div class="fr-pad">' + K.empty({ icon: 'lock', title: t('frNoHome') }) +
+        K.button({ label: t('signOut'), kind: 'secondary', act: 'signOutNow' }) + '</div>';
+      els.tabs.innerHTML = '';
+      return;
+    }
+    var wasDesk = deskUp;
+    if (isDesk()) {
+      els.frame.className = 'fr-frame fr-desk';
+      els.tabs.innerHTML = '';
+      var dctx = context(true);
+      /* Mounted once; later draws ask it to redraw if it can. A desk without redraw() is mounted again, which is
+         correct and loses its selection: said in the report so N7 can offer one. */
+      if (deskUp && typeof root.Desk.redraw === 'function') root.Desk.redraw(dctx);
+      else { if (deskUp) root.Desk.unmount(); root.Desk.mount(els.screen, dctx); }
+      deskUp = true;
+    } else {
+      if (wasDesk) { if (root.Desk && root.Desk.unmount) root.Desk.unmount(); deskUp = false; shown = null; }
+      var id = place(h);
+      state().route = id;
+      els.frame.className = 'fr-frame' + (h.tabs ? ' fr-has-tabs' : '');
+      var ctx = context(false);
+      drawScreen(id, ctx);
+      els.tabs.innerHTML = h.tabs ? K.tabbar({ items: tabItems(h), on: id }) : '';
+    }
+    if (opts && opts.entered) unlock();
+  }
+
+  /* A tab. Instant, nothing animates (4.12). Tapping the one already open goes to its top and clears its search. */
+  function tab(id) {
+    var st = state();
+    var h = homes(st.user && st.user.role);
+    if (!h || !h.tabs || h.tabs.indexOf(id) < 0) return;
+    if (id === st.route) {
+      var behavior = reduced() ? 'auto' : 'smooth';
+      if (els.screen.scrollTo) els.screen.scrollTo({ top: 0, behavior: behavior }); else els.screen.scrollTop = 0;
+      var box = els.screen.querySelector('.k-search-in');
+      if (box && box.value) {
+        box.value = '';
+        var ev = doc().createEvent('Event');
+        ev.initEvent('input', true, false);
+        box.dispatchEvent(ev);
+      }
+      return;
+    }
+    st.route = id;
+    if (sess()) sess().redraw({ route: true });
+  }
+
+  function go(id) {
+    var st = state();
+    var h = homes(st.user && st.user.role);
+    if (!h || (id !== h.home && (!h.tabs || h.tabs.indexOf(id) < 0))) {
+      if (typeof console !== 'undefined' && console.warn) console.warn('[next] ' + role() + ' has no place "' + id + '"');
+      return false;
+    }
+    st.route = id;
+    if (sess()) sess().redraw({ route: true });
+    return true;
+  }
+
+  /* ===== The gate: sign-in, and the unlock ================================================================== */
+
+  function closeSheets() {
+    var K = kit();
+    var guard = 4;
+    while (guard-- > 0 && K.sheet.top()) K.sheet.close();
+  }
+
+  /* Session.hooks.askPin: nobody is signed in. user is the person to open the PIN pad on (a chosen sign-out, or a
+     session that ended -- note 'ended' says why), or null for a device that has no one yet: the last person
+     who signed in here if there is one (UX Sign-in B), else the welcome (A). */
+  function askPin(user, note) {
+    if (!build()) return;
+    var K = kit();
+    if (note === 'ended' && user) { lastUser = user.id; lastRoute = state().route || shown; } else if (!note) { lastUser = null; lastRoute = null; }
+    closeSheets();
+    if (deskUp && root.Desk && root.Desk.unmount) { root.Desk.unmount(); }
+    deskUp = false;
+    shown = null;
+    var wasUp = !els.frame.hidden;
+    els.frame.hidden = true;
+    els.screen.innerHTML = '';
+    els.tabs.innerHTML = '';
+    var g = els.gate;
+    g.className = 'fr-gate';
+    g.innerHTML = '';
+    g.hidden = false;
+    var SI = root.SignIn;
+    if (!SI || typeof SI.mount !== 'function') {
+      g.innerHTML = '<div class="fr-pad">' + K.error({ title: t('frNoSignIn') }) + '</div>';
+      return;
+    }
+    var spec;
+    if (user && user.id) {
+      spec = { step: 'back', userId: user.id };
+      if (note === 'ended') spec.note = t('frSessionEnded');
+    } else {
+      var recent = [];
+      try { recent = (SI.recent && SI.recent()) || []; } catch (e) { recent = []; }
+      spec = recent.length ? { step: 'back', userId: recent[0] } : { step: 'welcome' };
+    }
+    /* Back to the pad for the same person after a chosen sign-out is a crossfade (UX Sign-in D, --d-base). */
+    if (wasUp && !reduced()) { g.classList.add('fr-gate-in'); void g.offsetWidth; g.classList.add('fr-gate-on'); }
+    SI.mount(g, spec);
+  }
+
+  /* Row M11. The frame has been drawn under the gate (draw(opts.entered)), so the gate goes out and the frame
+     comes in together, starting only after the frame has painted once: two animation frames. */
+  function unlock() {
+    var f = els.frame, g = els.gate;
+    if (!g || g.hidden || !g.firstChild) { if (g) g.hidden = true; return; }
+    f.classList.add('fr-unlock-pre');
+    var raf = root.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    raf(function () { raf(function () {
+      f.classList.remove('fr-unlock-pre');
+      f.classList.add('fr-unlock-in');
+      g.classList.add('fr-unlock-out');
+      setTimeout(function () {
+        f.classList.remove('fr-unlock-in');
+        g.className = 'fr-gate';
+        g.innerHTML = '';
+        g.hidden = true;
+        if (els.screen && els.screen.focus) els.screen.focus({ preventScroll: true });
+      }, 280);
+    }); });
+  }
+
+  /* ===== Entering and leaving ================================================================================ */
+
+  /* SignIn.mount calls this with the person it has let in. A session that ended and was answered by the same
+     person returns them to the place they were on, if their role still has it. */
+  function enter(user) {
+    if (user && lastUser === user.id && lastRoute) state().route = lastRoute;
+    else state().route = null;
+    lastUser = null; lastRoute = null;
+    return sess().enter(user);
+  }
+
+  function signOut() { return sess().signOut(); }
+
+  /* ===== start =============================================================================================== */
+
+  var started = false;
+  function start() {
+    if (started) return;
+    started = true;
+    if (!build()) { started = false; return; }
+    /* The two hooks are the whole of the frame's side of Session. */
+    sess().start({ draw: draw, askPin: askPin });
+  }
+
+  var api = {
+    screen: screen,
+    defineSheet: defineSheet,
+    sheet: sheet,
+    homes: homes,
+    controls: controls,
+    enter: enter,
+    signOut: signOut,
+    isDesk: isDesk,
+    registry: registry,
+    slot: slot,
+    slotRows: slotRows,
+    slotLink: slotLink,
+    slotTool: slotTool,
+    slotGroup: slotGroup,
+    slotOpen: slotOpen,
+    context: context,
+    start: start,
+    /* the usage counter: App.count('importExcel:add') for the two named acts, App.opened(id) for a place a host draws
+       itself (the desk renders screens without drawScreen). Both take code names only; anything else is dropped. */
+    count: function (act) { usageCount('acts', act); },
+    opened: function (id) { usageCount('screens', id); },
+    /* test seams */
+    _usage: { key: usageKey, queue: function () { return usageQ; }, flush: usageFlush },
+    _draw: draw,
+    _askPin: askPin,
+    _resetSlots: function () { slots = {}; },
+    HOMES: HOMES
+  };
+
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; return api; }
+
+  /* Started when the document has been parsed, not when this file ends: the screens, sign-in and desk are scripts
+     after this one, and a microtask between two scripts is enough to call SignIn before it exists. */
+  if (root && root.document && root.document.getElementById) {
+    var boot = function () { if (root.document.getElementById('app')) start(); };
+    if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+  }
+  return api;
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

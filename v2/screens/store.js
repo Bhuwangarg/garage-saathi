@@ -79,6 +79,13 @@
     stNoLevels: { en: '{v} parts have no reorder level. Set one to get a warning.', hi: '' },
     stSetLevel: { en: 'Set a level', hi: '' },
     stIssueBtn: { en: 'Issue part', hi: '' },
+    // The counter's two big tiles (the Store artboard): the verb as a person says it, and one line under the second.
+    stIssueTile: { en: 'Issue a part', hi: 'पुर्जा दीजिए' },
+    stArrivedTile: { en: 'Stock arrived', hi: 'स्टॉक आया' },
+    stArrivedHint: { en: 'Photograph the bill', hi: 'बिल की फ़ोटो लीजिए' },
+    stWaitingHead: { en: 'Waiting at the counter', hi: 'काउंटर पर इंतज़ार में' },
+    stShelfHead: { en: 'The shelf', hi: 'शेल्फ़' },
+    stShelfPctAria: { en: '{v} percent of counted lines match the book', hi: 'गिनी गई लाइनों में से {v} प्रतिशत किताब से मिलती हैं' },
     stReceiveBtn: { en: 'Receive stock', hi: '' },
     stSearchLabel: { en: 'Search a part', hi: '' },
     // Round 9, item 5: the box scrolls to every row, so search is not the only way (round9-change-and-refuse-ui.md 5).
@@ -87,6 +94,8 @@
     stTabCatalogue: { en: 'Catalogue', hi: '' },
     stTabPieces: { en: 'Pieces', hi: '' },
     stTabRequests: { en: 'Requests', hi: '' },
+    stTabCounter: { en: 'Counter', hi: 'काउंटर' },
+    stLowAll: { en: 'Everything running low', hi: 'कम होते सारे पुर्जे' },
     stTabBills: { en: 'Bills', hi: '' },
     stTabCounts: { en: 'Counts', hi: '' },
 
@@ -513,8 +522,11 @@
    * a back press walk through filters instead of leaving the screen.
    * ---------------------------------------------------------------------- */
 
-  var TABS = ['catalogue', 'pieces', 'requests', 'bills', 'counts'];
-  var tab = 'catalogue';
+  /* The COUNTER is the front view of a storekeeper (the Store artboard): the two verbs, the requests waiting, the
+   * shelf. 'requests' and 'counts' are no longer tabs of their own, they are what the counter shows; the ids stay
+   * valid in setTab and fold into it, so Today's "Parts asked for" and every older caller land on the counter. */
+  var TABS = ['counter', 'catalogue', 'pieces', 'bills'];
+  var tab = '';                  // '' = the first tab the role may use: the counter, or the catalogue for a mechanic
   var query = '';
   /* PAST THE CAP, THE REST ARE A PRESS AWAY (round 9, item 5), as Jobs' Completed: each list grows by LIST_CAP on
    * "Show {n} more"; a new search or another tab starts them again at the first 200. */
@@ -530,12 +542,11 @@
 
   function tabsFor(role) {
     var out = ['catalogue', 'pieces'], i;
+    if (can(role, 'issuePart')) out.push('counter');
     // A tab the reader may not use is ABSENT, not disabled. A mechanic holds
     // viewStore and nothing else here, so Requests, Bills and Counts are not
     // tabs they can see — "I need a part" is on their job card.
-    if (can(role, 'issuePart')) out.push('requests');
     if (can(role, 'bills')) out.push('bills');
-    if (can(role, 'issuePart')) out.push('counts');
     var order = [];
     for (i = 0; i < TABS.length; i++) if (out.indexOf(TABS[i]) >= 0) order.push(TABS[i]);
     return order;
@@ -543,6 +554,7 @@
 
   function setTab(role, id) {
     var allowed = tabsFor(role);
+    if (id === 'requests' || id === 'counts') id = 'counter';
     if (allowed.indexOf(String(id)) >= 0 && tab !== String(id)) {
       tab = String(id);
       first = 0;
@@ -736,7 +748,7 @@
     var p = m && m.params;
     if (!p || (p.tab == null && p.filter == null) || arrivalOf(p) === arrived) return;
     arrived = arrivalOf(p);
-    fromCount = { tab: p.tab != null ? String(p.tab) : null, filter: p.filter != null ? String(p.filter) : null };
+    fromCount = { tab: p.tab != null ? (String(p.tab) === 'requests' ? 'counter' : String(p.tab)) : null, filter: p.filter != null ? String(p.filter) : null };
     query = '';
     first = 0;
     if (p.tab != null) setTab(role, String(p.tab));
@@ -805,7 +817,7 @@
     if (fromCount && fromCount.tab === base.tab && !String(query || '').trim()) {
       if (fromCount.tab === 'catalogue' && fromCount.filter === 'low' && catFilter === 'low') {
         base.countList = { key: 'low', word: 'stListLow', n: base.counts.low };
-      } else if (fromCount.tab === 'requests') {
+      } else if (fromCount.tab === 'counter') {
         base.countList = { key: 'requests', word: 'stListAsked', n: base.counts.requests };
       }
     }
@@ -882,6 +894,13 @@
         rows: sessionRows(session, parts, moved), typedCount: typedCount(session)
       } : null
     };
+    /* The shelf's short list on the counter: what is at or under its reorder level, the emptiest first, five of them.
+     * The whole list is the catalogue's Low filter, a press away. */
+    var lowParts = low(parts).slice().sort(function (a, b) {
+      return (Number(a.qty) / (Number(a.reorderLevel) || 1)) - (Number(b.qty) / (Number(b.reorderLevel) || 1));
+    }).slice(0, 5), lowRows = [];
+    for (i = 0; i < lowParts.length; i++) lowRows.push(catRow(lowParts[i], moved));
+    base.lowRows = lowRows;
     base.vendors = vendors;
     return base;
   }
@@ -941,14 +960,15 @@
       + (v.counts.requests ? ' · ' + esc(say('stReqN', null, v.counts.requests)) : '')
       + '</p>';
     var acts = '';
-    // Absent, never disabled: a control the person may not use is not drawn.
+    // Absent, never disabled: a control the person may not use is not drawn. Two tiles, the verb big and nothing else.
     if (v.may.issue) {
-      acts += '<button type="button" class="btn btn-primary" data-act="stIssue">'
-        + esc(say('stIssueBtn')) + '</button>';
+      acts += '<button type="button" class="st-tile st-tile-main" data-act="stIssue">'
+        + draw('part', 28) + '<span class="st-tile-t">' + esc(say('stIssueTile')) + '</span></button>';
     }
     if (v.may.receive) {
-      acts += '<button type="button" class="btn" data-act="stReceive">'
-        + draw('add', 20) + ' ' + esc(say('stReceiveBtn')) + '</button>';
+      acts += '<button type="button" class="st-tile" data-act="stReceive">'
+        + draw('camera', 28) + '<span class="st-tile-t">' + esc(say('stArrivedTile'))
+        + '<span class="st-tile-s">' + esc(say('stArrivedHint')) + '</span></span></button>';
     }
     var search = '<label class="num st-find"><span class="sr-only">' + esc(say('stSearchLabel')) + '</span>'
       + '<span class="st-find-m">' + draw('search', 20) + '</span>'
@@ -959,9 +979,10 @@
      * way" hint and Filter stood between. Filter is now beside the box, on the catalogue's tab, and the notice and the
      * hint are not drawn while a search is typed (catalogue(), below). */
     var filt = v.tab === 'catalogue' ? filterBtn(v) : '';
+    // The counter is a front page, not a list: nothing there to search. The catalogue tab is the search.
     return '<div class="st-head">' + facts
-      + (acts ? '<div class="st-acts">' + acts + '</div>' : '')
-      + (filt ? '<div class="st-findrow">' + search + filt + '</div>' : search) + '</div>';
+      + (acts ? '<div class="st-acts' + (v.may.issue && v.may.receive ? ' st-acts-2' : '') + '">' + acts + '</div>' : '')
+      + (v.tab === 'counter' ? '' : filt ? '<div class="st-findrow">' + search + filt + '</div>' : search) + '</div>';
   }
 
   // On the whole catalogue, not on what a search found: the head is not drawn again while a search is typed.
@@ -974,14 +995,12 @@
   }
 
   function tabStrip(v) {
-    var label = { catalogue: 'stTabCatalogue', pieces: 'stTabPieces', requests: 'stTabRequests',
-                  bills: 'stTabBills', counts: 'stTabCounts' };
+    var label = { counter: 'stTabCounter', catalogue: 'stTabCatalogue', pieces: 'stTabPieces', bills: 'stTabBills' };
     var out = '', i, id;
     for (i = 0; i < v.tabs.length; i++) {
       id = v.tabs[i];
       out += '<button type="button" role="tab" aria-selected="' + (id === v.tab ? 'true' : 'false') + '"'
         + ' data-tab="' + id + '">' + esc(say(label[id]))
-        + (id === 'requests' && v.counts.requests ? ' (' + esc(String(v.counts.requests)) + ')' : '')
         + '</button>';
     }
     return '<div class="tabs st-tabs" role="tablist">' + out + '</div>';
@@ -1146,7 +1165,8 @@
     if (!v.requests.rows.length) {
       return root.emptyState(say('stEmptyReq'), { icon: 'ok', hint: say('stEmptyReqHint') });
     }
-    var out = '', i, r;
+    var out = '<div class="st-sect"><span class="st-sect-t">' + esc(say('stWaitingHead')) + '</span>'
+      + '<span class="st-sect-n">' + esc(group(v.requests.total)) + '</span></div>', i, r;
     for (i = 0; i < v.requests.rows.length; i++) {
       r = v.requests.rows[i];
       out += '<button type="button" class="v2row" data-act="stFulfil" data-req="' + esc(r.id) + '">'
@@ -1257,11 +1277,29 @@
       at: t.at, stale: t.stale,
       format: function (n) { return say('stTrust', { m: group(n), t: group(t.lines) }); }
     });
-    return '<p class="st-trust">' + f + '</p>'
+    return '<div class="st-shelf">' + ringHtml(t) + '<div class="st-shelf-b">'
+      + '<p class="st-trust">' + f + '</p>'
       + '<div class="st-trust-v">'
       + '<span class="st-owed-l">' + esc(say('stShrinkL')) + '</span>' + fig(t.shrink, { format: rupees })
       + '<span class="st-owed-l">' + esc(say('stFoundL')) + '</span>' + fig(t.found, { format: rupees })
-      + '</div>';
+      + '</div></div></div>';
+  }
+
+  /* The shelf ring of the Store artboard: the share of counted lines the book matched. Drawn only from the two
+   * numbers the trust line already states, and not at all when no line was counted: a ring at 0% would be a claim
+   * that nothing matches, the unknown-as-zero this repo has been bitten by. Stroke lengths are on a circle of r 26,
+   * so 100 percent is one circumference, 163.4 units. */
+  function ringHtml(t) {
+    var lines = Number(t.lines), m = Number(t.matched);
+    if (!isNum(lines) || !isNum(m) || lines <= 0) return '';
+    var pct = Math.max(0, Math.min(100, Math.round(m / lines * 100)));
+    var dash = (pct * 163.36 / 100).toFixed(1);
+    return '<div class="st-ring" data-pct="' + pct + '"><svg width="64" height="64" viewBox="0 0 64 64" role="img"'
+      + ' aria-label="' + esc(say('stShelfPctAria', { v: pct })) + '">'
+      + '<circle class="st-ring-t" cx="32" cy="32" r="26" fill="none" stroke-width="8"></circle>'
+      + '<circle class="st-ring-v" cx="32" cy="32" r="26" fill="none" stroke-width="8" stroke-linecap="round"'
+      + ' stroke-dasharray="' + dash + ' 164" transform="rotate(-90 32 32)"></circle></svg>'
+      + '<span class="st-ring-n">' + esc(String(pct)) + '%' + '</span></div>';
   }
 
   function counts(v) {
@@ -1287,6 +1325,33 @@
     return out;
   }
 
+  /* THE COUNTER (the Store artboard): waiting requests as one group, then the shelf: ring, what is low, Start a count.
+   * While a count is open it is the whole view, as it was on its own tab: the typed numbers are not to be lost under
+   * a queue the person scrolled past. */
+  function counter(v) {
+    if (v.count.session) return counts(v);
+    var out = requests(v);
+    out += '<div class="st-sect"><span class="st-sect-t">' + esc(say('stShelfHead')) + '</span></div>';
+    var t = v.count.trust;
+    out += trustHtml(t);
+    if (!t.ever) out += root.emptyState(say('stEmptyCounts'), { icon: 'count', hint: say('stEmptyCountsHint') });
+    var i, r, lows = '';
+    for (i = 0; i < (v.lowRows || []).length; i++) {
+      r = v.lowRows[i];
+      lows += '<div class="v2row warn st-low-row"><span class="lead">' + draw('warn', 20) + '</span>'
+        + '<div class="txt"><div class="t">' + esc(r.name) + '</div>'
+        + (r.level == null ? '' : '<div class="sub">' + esc(say('stReorderAt', { v: group(r.level) })) + '</div>') + '</div>'
+        + '<div class="act">' + fig(r.qty, { unit: r.unit }) + '</div></div>';
+    }
+    if (v.counts.low > (v.lowRows || []).length || lows) {
+      lows += '<button type="button" class="v2row" data-act="stLowAll"><span class="lead">' + draw('filter', 20) + '</span>'
+        + '<div class="txt"><div class="t">' + esc(say('stLowAll')) + ' (' + esc(group(v.counts.low)) + ')</div></div></button>';
+    }
+    if (lows) out += '<div class="card st-lowcard">' + lows + '</div>';
+    return out + '<button type="button" class="btn btn-primary st-wide" data-act="stStartCount">'
+      + draw('count', 20) + ' ' + esc(say('stStartCount')) + '</button>';
+  }
+
   function body(v) {
     if (v.kind === 'loading') {
       return typeof root.skeleton === 'function'
@@ -1296,9 +1361,8 @@
       return typeof root.errorState === 'function' ? root.errorState(say('stErrCat'), reload) : '';
     }
     if (v.tab === 'pieces') return pieces(v);
-    if (v.tab === 'requests') return requests(v);
+    if (v.tab === 'counter') return counter(v);
     if (v.tab === 'bills') return bills(v);
-    if (v.tab === 'counts') return counts(v);
     return catalogue(v);
   }
 
@@ -1314,7 +1378,7 @@
     var v = model(m);
     lastView = v;
     if (receive) later(followSignal);
-    return '<div class="st" data-screen="store">' + header(v) + tabStrip(v) + countHead(v)
+    return '<div class="st" data-screen="store">' + header(v) + tabStrip(v) + (v.tab === 'counter' ? '' : countHead(v))
       + '<div class="st-view"' + (v.density === 'desk' ? ' data-density="desk"' : '') + '>'
       + body(v) + '</div></div>';
   }
@@ -2068,6 +2132,7 @@
       if (root.Passes && typeof root.Passes.openPass === 'function') root.Passes.openPass(el.getAttribute('data-pass'), { onSaved: redraw });
       return null;
     }
+    if (what === 'stLowAll') { fromCount = null; tab = 'catalogue'; catFilter = 'low'; first = 0; openVendor = null; resetLimits(); return redraw(); }
     if (what === 'stListAll') { fromCount = null; catFilter = 'all'; first = 0; return redraw(); }
     if (what === 'stListMore') {
       var which = el && el.getAttribute ? el.getAttribute('data-list') : null;
@@ -2904,7 +2969,7 @@
     // Test seam only, the shape of Router._reset: a node suite cannot reload a
     // classic script per case.
     _reset: function () {
-      bound = false; tab = 'catalogue'; query = ''; catFilter = 'all'; first = 0;
+      bound = false; tab = ''; query = ''; catFilter = 'all'; first = 0;
       openVendor = null; session = null; issue = null; receive = null; lastView = null;
       arrived = null; fromCount = null; visits = 0;
     },

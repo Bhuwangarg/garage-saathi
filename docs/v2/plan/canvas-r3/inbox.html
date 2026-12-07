@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#007AFF;text-decoration:none}
+.press:active{background:#E5E5EA}
+.scroll::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; background: #F2F2F7; color: #1C1C1E; overflow: hidden">
+  <div class="scroll" style="height: 844px; overflow-y: auto; box-sizing: border-box; padding: 56px 16px 120px">
+    <h1 style="margin: 0 4px; font-size: 34px; font-weight: 700; letter-spacing: -0.8px">Inbox</h1>
+    <p style="margin: 4px 4px 0; font-size: 15px; color: #6C6C70">Only what needs your decision, worst first.</p>
+
+    <div role="tablist" aria-label="Filter" style="display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap">
+      <sc-for list="{{chips}}" as="c" hint-placeholder-count="4">
+        <button type="button" role="tab" aria-selected="{{c.on}}" onClick="{{c.pick}}" style="border: 0; height: 34px; padding: 0 14px; border-radius: 17px; background: {{c.bg}}; color: {{c.fg}}; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer">{{c.label}} <span style="opacity: 0.6; font-weight: 500">{{c.n}}</span></button>
+      </sc-for>
+    </div>
+
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+      <p style="margin: 24px 16px 8px; font-size: 13px; color: #6C6C70; text-transform: uppercase; letter-spacing: 0.3px">{{g.head}}</p>
+      <div style="background: #FFFFFF; border-radius: 22px; overflow: hidden">
+        <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="2">
+          <a href="{{r.href}}" class="press" style="display: flex; gap: 12px; padding: 0 16px; color: #1C1C1E">
+            <span style="width: 10px; height: 10px; border-radius: 5px; background: {{r.dot}}; flex: none; margin-top: 19px"></span>
+            <span style="flex: 1; min-width: 0; display: flex; gap: 8px; padding: 12px 0; border-bottom: {{r.sep}}">
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                <span style="font-size: 17px; font-weight: 600">{{r.title}}</span>
+                <span style="font-size: 15px; color: #3C3C43; line-height: 1.35">{{r.why}}</span>
+                <span style="font-size: 13px; color: #6C6C70">{{r.meta}}</span>
+              </span>
+              <span style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px">
+                <span style="font-size: 15px; font-weight: 600; white-space: nowrap">{{r.amount}}</span>
+                <svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#C4C4C7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l6 6-6 6"></path></svg>
+              </span>
+            </span>
+          </a>
+        </sc-for>
+      </div>
+    </sc-for>
+    <p style="margin: 14px 16px 0; font-size: 13px; color: #6C6C70; line-height: 1.4">A card you closed yourself never appears here. Someone else always signs it off.</p>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0">
+    <dc-import name="TabBar" role="owner" active="inbox" hint-size="390px,96px"></dc-import>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { f: 'all' }; }
+  renderVals() {
+    const f = this.state.f;
+    const all = [
+      { k: 'safety', head: 'Safety', title: 'UP78 CT 7433 held at the gate', why: 'Brakes failed the departure check. Go or hold.', meta: 'Checked by Rakesh · 20:14', amount: '', dot: '#FF3B30', href: 'JobCard.dc.html' },
+      { k: 'safety', head: 'Safety', title: 'RJ14 PA 4161 · insurance', why: 'Expires in 3 days. The bus runs tonight.', meta: 'Papers', amount: '', dot: '#FF3B30', href: 'Yard.dc.html' },
+      { k: 'work', head: 'Sign-offs', title: 'RJ14 PB 8117 · clutch replaced', why: 'Closed by Suresh with before and after photos.', meta: '6 h 40 m in the workshop · 3 parts', amount: '₹14,200', dot: '#007AFF', href: 'JobCard.dc.html' },
+      { k: 'work', head: 'Sign-offs', title: 'AR06 A 2257 · speedometer cable', why: 'Closed by Imran. One photo missing after.', meta: '2 h 05 m · 1 part', amount: '₹1,150', dot: '#007AFF', href: 'JobCard.dc.html' },
+      { k: 'money', head: 'Money', title: 'Coolant, 4 litres short', why: 'The shelf count is lower than the book. Nobody issued it.', meta: 'Store count · this morning', amount: '₹1,880', dot: '#FF9500', href: 'Store.dc.html' },
+      { k: 'money', head: 'Money', title: 'Diesel, NL01 B 6504', why: 'Mileage fell to 2.9 km/l from 3.6 over five fills.', meta: 'Fuel', amount: '₹6,300', dot: '#FF9500', href: 'Money.dc.html' }
+    ];
+    const kinds = [['all', 'All'], ['safety', 'Safety'], ['work', 'Sign-offs'], ['money', 'Money']];
+    const chips = kinds.map(([id, label]) => ({
+      label, n: String(id === 'all' ? all.length : all.filter((x) => x.k === id).length),
+      on: id === f ? 'true' : 'false',
+      bg: id === f ? '#1C1C1E' : '#E5E5EA', fg: id === f ? '#FFFFFF' : '#1C1C1E',
+      pick: () => this.setState({ f: id })
+    }));
+    const shown = all.filter((x) => f === 'all' || x.k === f);
+    const heads = [];
+    shown.forEach((x) => { if (heads.indexOf(x.head) < 0) heads.push(x.head); });
+    const groups = heads.map((h) => {
+      const rows = shown.filter((x) => x.head === h);
+      return { head: h, rows: rows.map((r, i) => ({ ...r, sep: i < rows.length - 1 ? '0.5px solid #D1D1D6' : '0' })) };
+    });
+    return { chips, groups };
+  }
+}
+</script>
+</body>
+</html>

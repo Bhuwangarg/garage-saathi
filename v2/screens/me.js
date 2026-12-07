@@ -211,6 +211,7 @@
     /* THE HIGHEST-VALUE HINDI STRING IN THE PRODUCT (§4.6): one of two writes
      * on the one screen two whole roles ever see. It is the owner's own
      * sentence, already in v1. */
+    meBusWrongHint: { en: 'Say it, or take a photo', hi: 'बोलकर बताइए, या फ़ोटो लीजिए' },  // NEW (the Driver artboard's line)
     meBusWrong: { en: 'Something is wrong with my bus', hi: 'मेरी बस में समस्या बताएं' },  // FROM i18n-hi.js line 149 (reportProblem)
     meReportArea: { en: 'Which part', hi: 'हिस्सा' },             // FROM i18n-hi.js line 150 (reportArea)
     meChooseArea: { en: 'Choose the part of the bus', hi: 'बस का हिस्सा चुनिए' },  // round 5
@@ -691,7 +692,9 @@
     if (word) parts.push(say(word));
     const g = garageName(model);
     if (g) parts.push(g);
-    return '<div class="greet"><span class="greet-av">' + draw('me', MARK) + '</span>'
+    // The avatar is the person's initial, as the artboards draw it; no name, the mark the screen always had.
+    const initial = String(u.name || '').replace(/^\s+/, '').charAt(0);
+    return '<div class="greet"><span class="greet-av">' + (initial ? esc(initial.toUpperCase()) : draw('me', MARK)) + '</span>'
       + '<div><div class="greet-hi">' + esc(u.name || '') + '</div>'
       + '<div class="small">' + esc(parts.join(' · ')) + '</div></div></div>';
   }
@@ -727,6 +730,15 @@
      * arrives. */
     const note = (model && model.offline)
       ? '<p class="photos-hint">' + esc(say('meSendsOnWifi')) + '</p>' : '';
+    /* A driver and a conductor came to Me for this one press, so it is the page's hero: a round button, filled when
+     * the next thing is a check in, ringed when the person is already in (the press then checks out). Everyone else
+     * keeps the full-width button. The same control, the same data-act, the same record. */
+    if (isCrew(model && model.role)) {
+      return '<div class="card me-check">'
+        + '<button type="button" class="me-ring' + (out ? ' me-ring-in' : '') + '" data-act="meCheck"'
+        + ' data-kind="' + (out ? 'out' : 'in') + '">'
+        + draw(out ? 'ok' : 'me', 40) + '<span class="me-ring-t">' + esc(label) + '</span></button>' + note + '</div>';
+    }
     return card(null,
       '<button type="button" class="btn btn-primary me-wide" data-act="meCheck"'
       + ' data-kind="' + (out ? 'out' : 'in') + '">' + esc(label) + '</button>' + note);
@@ -810,8 +822,10 @@
    * this block is own-record like everything else here. */
   function busWrongBlock() {
     return card(null,
-      '<button type="button" class="btn me-wide" data-act="meReport">'
-      + draw('warn', MARK) + ' ' + esc(say('meBusWrong')) + '</button>');
+      '<button type="button" class="v2row bad" data-act="meReport">'
+      + '<span class="lead tone-bad">' + draw('warn', MARK) + '</span>'
+      + '<div class="txt"><div class="t">' + esc(say('meBusWrong')) + '</div>'
+      + '<div class="sub">' + esc(say('meBusWrongHint')) + '</div></div></button>');
   }
 
   /* Round 9, item 11: HIS BUS AND SEAT, under the greeting, from the one seat rule (v2/seats.js) over what this
@@ -1300,7 +1314,7 @@
   /* ---------- block 9: sign out ----------------------------------------- */
 
   function signOutBlock() {
-    return '<button type="button" class="btn btn-danger me-wide" data-act="meSignOut">'
+    return '<button type="button" class="btn btn-danger me-wide me-out" data-act="meSignOut">'
       + esc(say('meSignOut')) + '</button>';
   }
 

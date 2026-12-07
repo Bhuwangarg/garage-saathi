@@ -140,3 +140,40 @@
   font-size: var(--t6);
 }
 [data-v2] .me-err[hidden] { display: none; }
+
+/* ======================================================================== *
+ * Saathi (the Driver artboard; for the other roles an iOS settings page).
+ * Same blocks, same actions; what is drawn changes.
+ * ======================================================================== */
+
+/* The header: a round avatar with the initial, the name and the role under it, centred. */
+:is(html, dialog)[data-v2] .me .greet { flex-direction: column; text-align: center; gap: var(--s1); margin: var(--s2) 0 0; }
+:is(html, dialog)[data-v2] .me .greet-av {
+  width: calc(var(--s8) + var(--s7) + var(--s1)); height: calc(var(--s8) + var(--s7) + var(--s1)); border: 0; background: var(--tint-indigo); color: var(--accent-ink);
+  font-size: var(--t1); font-weight: 600; margin-bottom: var(--s2);
+}
+:is(html, dialog)[data-v2] .me .greet-av svg { width: calc(var(--s8) - var(--s2)); height: calc(var(--s8) - var(--s2)); }
+:is(html, dialog)[data-v2] .me .greet-hi { font-size: var(--t2); font-weight: 700; letter-spacing: -0.02em; }
+:is(html, dialog)[data-v2] .me .greet .small { font-size: var(--t6); }
+html[data-density="desk"] .me .greet-av { width: calc(var(--s8) + var(--s4)); height: calc(var(--s8) + var(--s4)); font-size: var(--t2); }
+
+/* The groups sit closer than the old column's gap: the headings carry the rhythm. */
+:is(html, dialog)[data-v2] .me { gap: var(--s4); }
+
+/* The hero: the round check-in button, 156px, green; once in, pale with a ring. */
+:is(html, dialog)[data-v2] .me-check { display: flex; flex-direction: column; align-items: center; gap: var(--s3); padding: var(--s5); border-radius: var(--r-group); background: var(--surface-raised); }
+:is(html, dialog)[data-v2] .me-ring {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2);
+  width: calc(var(--s8) * 3 + var(--s3)); height: calc(var(--s8) * 3 + var(--s3)); padding: var(--s3); border: 0; border-radius: 50%;
+  font: inherit; cursor: pointer; text-align: center; box-sizing: border-box;
+  background: var(--tint-green); color: var(--accent-ink); box-shadow: 0 10px 30px var(--ok-wash);
+}
+:is(html, dialog)[data-v2] .me-ring svg { width: calc(var(--s8) - var(--s2)); height: calc(var(--s8) - var(--s2)); }
+:is(html, dialog)[data-v2] .me-ring-t { font-size: var(--t4); font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
+:is(html, dialog)[data-v2] .me-ring-in { background: var(--ok-wash); color: var(--ok); box-shadow: inset 0 0 0 6px var(--tint-green); }
+:is(html, dialog)[data-v2] .me-ring:active { transform: scale(0.98); opacity: 0.85; }
+:is(html, dialog)[data-v2] .me-ring:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+:is(html, dialog)[data-v2] .me-check .photos-hint { margin: 0; text-align: center; }
+
+/* Sign out: red text on the page, as the artboard has it, not a box. */
+:is(html, dialog)[data-v2] .me > .me-out { background: transparent; color: var(--bad); min-height: var(--tap); }
