@@ -12,6 +12,11 @@
 @font-face { font-family: 'Inter'; font-weight: 400; font-style: normal; font-display: swap; src: url('fonts/inter-400.woff2') format('woff2'); }
 @font-face { font-family: 'Inter'; font-weight: 500; font-style: normal; font-display: swap; src: url('fonts/inter-500.woff2') format('woff2'); }
 @font-face { font-family: 'Inter'; font-weight: 600; font-style: normal; font-display: swap; src: url('fonts/inter-600.woff2') format('woff2'); }
+/* The rupee sign. The subset above has no U+20B9 and Windows 7's Segoe UI has none either, so the rupee sign drew a box
+   on the office PCs (owner's recording, 8 Dec). These faces carry that one glyph; declared later, they win for it alone. */
+@font-face { font-family: 'Inter'; font-weight: 400; font-style: normal; font-display: swap; src: url('fonts/inter-400-rupee.woff2') format('woff2'); unicode-range: U+20B9; }
+@font-face { font-family: 'Inter'; font-weight: 500; font-style: normal; font-display: swap; src: url('fonts/inter-500-rupee.woff2') format('woff2'); unicode-range: U+20B9; }
+@font-face { font-family: 'Inter'; font-weight: 600; font-style: normal; font-display: swap; src: url('fonts/inter-600-rupee.woff2') format('woff2'); unicode-range: U+20B9; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { font-family: var(--font); background-color: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }

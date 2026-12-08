@@ -153,6 +153,12 @@ test('no fonts.googleapis (or gstatic) anywhere in next/, and Inter 400/500/600 
   assert.ok(/SIL OPEN FONT LICENSE/i.test(read(path.join(NEXT, 'fonts', 'OFL.txt'))), 'OFL.txt carries the licence');
   const css = read(path.join(NEXT, 'kit.css'));
   ['400', '500', '600'].forEach((w) => assert.ok(css.indexOf("fonts/inter-" + w + ".woff2") >= 0, 'kit.css loads weight ' + w));
+  // the rupee sign: the subset has none and Windows 7's Segoe UI has none (owner's recording, 8 Dec: "Amount" drew a box)
+  ['400', '500', '600'].forEach((w) => {
+    const b = fs.readFileSync(path.join(NEXT, 'fonts', 'inter-' + w + '-rupee.woff2'));
+    assert.ok(b.length > 300 && b.slice(0, 4).toString() === 'wOF2', 'inter-' + w + '-rupee.woff2 is a real woff2 file');
+    assert.ok(new RegExp("fonts/inter-" + w + "-rupee\\.woff2'\\) format\\('woff2'\\); unicode-range: U\\+20B9;").test(css), 'kit.css loads the rupee face for weight ' + w + ', for that one character');
+  });
 });
 
 /* ---- 6. the Chrome 109 floor --------------------------------------------------------------------------- */

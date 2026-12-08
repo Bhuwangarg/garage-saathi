@@ -126,6 +126,7 @@ var NextFleet = (function (root) {
     n4FlDateFuture: { en: 'The date cannot be after today.', hi: 'तारीख आज के बाद की नहीं हो सकती।' },
     n4FlDateOld: { en: 'Pick a date in the last 31 days.', hi: 'पिछले 31 दिनों की तारीख चुनें।' },
     n4FlOdoHigher: { en: 'This is higher than the reading of a later fill, {0} km.', hi: 'यह बाद की फ़िल की रीडिंग {0} किमी से ज़्यादा है।' },
+    n4FlOdoHigherOn: { en: 'This is higher than the {1} fill\'s reading, {0} km. Check this reading, or open the {1} fill in Fill history and fix it.', hi: 'यह {1} की फ़िल की रीडिंग {0} किमी से ज़्यादा है। यह रीडिंग जाँचें, या फ़िल इतिहास में {1} की फ़िल खोलकर ठीक करें।' },
     n4FlLastLogged: { en: 'Last fill logged', hi: 'आखिरी फ़िल दर्ज' },
     n4FlLastLoggedSub: { en: '{0} · by {1}', hi: '{0} · {1} ने' },
     n4FlHistory: { en: 'Fill history', hi: 'फ़िल का इतिहास' },
@@ -657,7 +658,10 @@ var NextFleet = (function (root) {
       if (n > 0) {
         var O = root.Odo;
         if (isNum(c.last) && c.last > 0 && O && O.check(c.last, n, 0)) { out.reason = W.t('n4FlOdoLower', [T().group(c.last)]); return out; }
-        if (isNum(c.next) && c.next > 0 && n > c.next) { out.reason = W.t('n4FlOdoHigher', [T().group(c.next)]); return out; }
+        if (isNum(c.next) && c.next > 0 && n > c.next) {
+          out.reason = isNum(c.nextAt) ? W.t('n4FlOdoHigherOn', [T().group(c.next), dayShort(c.nextAt)]) : W.t('n4FlOdoHigher', [T().group(c.next)]);
+          return out;
+        }
         odo = n;
       } else if (needOdo) { out.reason = W.t('n4FlNeedKm'); return out; }
     }
@@ -666,15 +670,18 @@ var NextFleet = (function (root) {
   }
 
   /* the floor for a new reading; the diesel form asks a broken-marked bus too (owner, 7 Dec), so the flag is not read here */
-  /* `at` (optional): a fill dated back is checked against the fills before that day only, and nextReading gives the
-     lowest reading after it, which it may not pass. The bus's own reading is today's, so it bounds only a fill for today. */
+  /* `at` (optional): a fill dated back is checked against the fills of the days before it only, and nextReading gives
+     the lowest reading of the days after it, which it may not pass. Fills on the SAME day bound it neither way: a fill
+     typed for a past day is put at that day plus the time of day it was typed (fillAt), so its order against another
+     fill of that day says nothing (owner's recording, 8 Dec: a 2 Dec slip typed at 12:28 was refused against the 2 Dec
+     fill before it). The bus's own reading is today's, so it bounds only a fill for today. */
   function lastReading(bus, fills, at) {
     if (!bus) return null;
     var best = !isNum(at) && isNum(bus.odometer) && bus.odometer > 0 ? bus.odometer : null;
     for (var i = 0; i < fills.length; i++) {
       var f = fills[i];
       if (!live(f) || f.busId !== bus.id || !isNum(f.odometer) || !(f.odometer > 0)) continue;
-      if (isNum(at) && isNum(f.at) && f.at > at) continue;
+      if (isNum(at) && isNum(f.at) && dayStart(f.at) >= dayStart(at)) continue;
       if (best === null || f.odometer > best) best = f.odometer;
     }
     return best;
@@ -691,16 +698,18 @@ var NextFleet = (function (root) {
     var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
     return d === dayStart(now) ? now : d + (now - dayStart(now));
   }
-  function nextReading(bus, fills, at) {
+  /* the fill of a later day with the lowest reading (the one a back-dated reading may not pass), or null */
+  function nextFill(bus, fills, at) {
     if (!bus || !isNum(at)) return null;
     var best = null;
     for (var i = 0; i < fills.length; i++) {
       var f = fills[i];
-      if (!live(f) || f.busId !== bus.id || !isNum(f.odometer) || !(f.odometer > 0) || !isNum(f.at) || f.at <= at) continue;
-      if (best === null || f.odometer < best) best = f.odometer;
+      if (!live(f) || f.busId !== bus.id || !isNum(f.odometer) || !(f.odometer > 0) || !isNum(f.at) || dayStart(f.at) <= dayStart(at)) continue;
+      if (best === null || f.odometer < best.odometer) best = f;
     }
     return best;
   }
+  function nextReading(bus, fills, at) { var f = nextFill(bus, fills, at); return f ? f.odometer : null; }
 
   function newId(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
@@ -1040,7 +1049,7 @@ var NextFleet = (function (root) {
   function entrySpec(args, ctx) {
     var K = Kt(), u = T();
     var cache = u.cacheNow();
-    var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', busy: false, day: ymd(ctx.now()), noKm: false };
+    var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', busy: false, day: ymd(ctx.now()), noKm: false, odo: '' };
     var buses = (list(cache.buses) || []).filter(live);
     /* Pump and Where (UI 4.7) are drawn and read by next/sheets/busadmin.js, the same code fuelEdit uses; without that file the form is as it was. */
     var BA = root.NextBusAdmin;
@@ -1069,7 +1078,8 @@ var NextFleet = (function (root) {
         }
         function bounds(b, fills) {
           var at = fillAt(vals().day, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
-          return { now: ctx.now(), last: lastReading(b, fills, back ? at : undefined), next: back ? nextReading(b, fills, at) : null };
+          var nf = back ? nextFill(b, fills, at) : null;
+          return { now: ctx.now(), last: lastReading(b, fills, back ? at : undefined), next: nf ? nf.odometer : null, nextAt: nf ? nf.at : null };
         }
         function check() {
           var b = busOf(form.busId), fills = list(u.cacheNow().fuel) || [];
@@ -1084,6 +1094,8 @@ var NextFleet = (function (root) {
         function redraw() {
           var keep = vals();
           form.day = keep.day;
+          /* the km box is not drawn while "No km reading" is ticked: keep what was typed, for when it is unticked */
+          if (el.querySelector('#n4-odo')) form.odo = keep.odometer; else keep.odometer = form.odo;
           if (fx) fx.read(el);
           h.update(html());
           ['n4-lit', 'n4-amt', 'n4-odo'].forEach(function (id) { var i = el.querySelector('#' + id); if (i) i.value = keep[{ 'n4-lit': 'litres', 'n4-amt': 'cost', 'n4-odo': 'odometer' }[id]] || ''; });
@@ -1156,7 +1168,7 @@ var NextFleet = (function (root) {
 
   var api = {
     segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows,
-    validateFill: validateFill, noKmBox: noKmBox, fillAt: fillAt, lastReading: lastReading, nextReading: nextReading, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
+    validateFill: validateFill, noKmBox: noKmBox, fillAt: fillAt, lastReading: lastReading, nextReading: nextReading, nextFill: nextFill, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
