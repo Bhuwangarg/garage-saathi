@@ -918,6 +918,19 @@ var NextBusAdmin = (function (root) {
     return best;
   }
 
+  /* the latest reading among this bus's other fills that are not later than `rec` -> {km, at, from} or null */
+  function lastBefore(bus, fills, rec) {
+    if (!bus) return null;
+    var best = null, i;
+    for (i = 0; i < fills.length; i++) {
+      var f = fills[i];
+      if (!live(f) || String(f.id) === String(rec.id) || f.busId !== rec.busId || reading(f.odometer) === null) continue;
+      if (isNum(f.at) && isNum(rec.at) && f.at > rec.at) continue;
+      if (best === null || f.odometer > best.km) best = { km: f.odometer, at: isNum(f.at) ? f.at : null, from: 'fill' };
+    }
+    return best;
+  }
+
   /* o: { kind, id, vals: {litres, cost, odometer, full}, extra: {pump, place} }  -> { ok, reason? }
      Re-reads the fills and the bus first, so a reading saved meanwhile still blocks (UX section 6). */
   function doEditFill(ctx, o) {
@@ -928,13 +941,14 @@ var NextBusAdmin = (function (root) {
       if (!rec) throw new Error('gone');
       var bus = busById(ctx, rec.busId), broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
       var v = { busId: rec.busId, kind: kind, litres: o.vals.litres, cost: o.vals.cost, odometer: o.vals.odometer, noKm: kind === 'fuel' && o.vals.noKm === true };
-      var r = NF.validateFill(v, { last: floorFor(bus, rowsOf(ctx, kind), rec, kind), broken: broken });
+      var r = NF.validateFill(v, { last: floorFor(bus, rowsOf(ctx, kind), rec, kind), broken: broken, allowLower: o.vals.allowLower === true });
       if (!r.ok) return { ok: false, reason: r.reason };
       rec.litres = r.litres;
       rec.cost = r.cost;
       /* a bus marked broken since this fill was made: the field was not offered, so it was not blank; keep what it holds */
       if (!broken) rec.odometer = r.odo === null ? 0 : r.odo;
       /* no full/part any more (owner, 7 Dec): a corrected fill is a whole trip, so an old part-fill mark is dropped */
+      if (isNum(r.belowLast)) rec.odoBelowLast = r.belowLast; else delete rec.odoBelowLast;
       if (kind === 'fuel') { delete rec.full; if (v.noKm) rec.noKm = true; else delete rec.noKm; applyFill(rec, o.extra || {}, true); }
       return ctx.write(kind, rec).then(function () { return { ok: true, rec: rec }; });
     });
@@ -961,6 +975,7 @@ var NextBusAdmin = (function (root) {
         K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal', value: num(r.litres) }) +
         K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal', value: num(r.cost) }) +
         (broken || form.noKm ? '' : K.field({ id: 'n4-odo', label: W.t(kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric', value: reading(r.odometer) !== null ? String(r.odometer) : '' })) + '</div>' +
+        (!broken && !form.noKm ? '<p class="k-foot" id="n4-lastkm"></p><div id="n4-lowerbox"></div>' : '') +
         (kind === 'fuel' && NF && NF.noKmBox ? NF.noKmBox(form.noKm) : '') +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
         (kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '');
@@ -971,22 +986,36 @@ var NextBusAdmin = (function (root) {
       onOpen: function (h) {
         var el = h.el;
         function v(i) { var n = el.querySelector('#' + i); return n ? n.value : ''; }
-        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm }; }
+        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm, allowLower: !!form.allowLower }; }
         function check() {
-          var cur = busById(ctx, r.busId);
-          var res = NF.validateFill({ busId: r.busId, kind: kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm }, { last: floorFor(cur, rowsOf(ctx, kind), r, kind), broken: broken });
+          var cur = busById(ctx, r.busId), fills = rowsOf(ctx, kind);
+          var vv = { busId: r.busId, kind: kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm };
+          var res = NF.validateFill(vv, { last: floorFor(cur, fills, r, kind), broken: broken });
+          /* the reading before this fill, said under the field, and the box that saves one lower than it (owner, 11 Dec) */
+          var lk = el.querySelector('#n4-lastkm');
+          if (lk && NF.lastKmText) lk.textContent = NF.lastKmText(lastBefore(cur, fills, r), !!cur);
+          var lb = el.querySelector('#n4-lowerbox');
+          if (lb && NF.lowerBox) {
+            if (isNum(res.lower)) { if (form.lowerFor !== res.lower) { form.lowerFor = res.lower; form.allowLower = false; lb.innerHTML = NF.lowerBox(res.lower, false); } }
+            else if (!form.allowLower && lb.innerHTML) { lb.innerHTML = ''; form.lowerFor = null; }
+          }
+          if (form.allowLower && isNum(form.lowerFor)) res = NF.validateFill(vv, { last: floorFor(cur, fills, r, kind), broken: broken, allowLower: true });
           paint(el, res.ok ? null : res.reason, form.busy);
           return res;
         }
         function redraw() {
           var keep = vals();
+          form.lowerFor = null; form.allowLower = false;
           if (fx) fx.read(el);
           h.update(html());
           [['n4-lit', 'litres'], ['n4-amt', 'cost'], ['n4-odo', 'odometer']].forEach(function (p) { var n = el.querySelector('#' + p[0]); if (n) n.value = keep[p[1]]; });
           check();
         }
         el.addEventListener('input', check);
-        el.addEventListener('change', function (ev) { if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); } });
+        el.addEventListener('change', function (ev) {
+          if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); }
+          if (ev.target && ev.target.id === 'n4-lowerok') { form.allowLower = !!ev.target.checked; check(); }
+        });
         if (fx) fx.wire(el, check);
         K.on(el, 'baSave', function (b) {
           if (form.busy) return;

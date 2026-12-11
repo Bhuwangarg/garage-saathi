@@ -418,6 +418,20 @@ test('a fill dated back (owner, 7 Dec): the day is checked, placed at that day, 
   assert.strictEqual(F.daysLate({ at: now - 3 * D }), 0, 'an old record was typed in when it happened');
 });
 
+test('a reading below the last saves once the person says the last one is wrong; numbers typed with commas count (owner, 11 Dec)', () => {
+  const ok = { busId: 'b1', kind: 'fuel', litres: '1,20', cost: '₹ 9,000', odometer: '1,23,456' };
+  const r = F.validateFill(ok, {});
+  assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.strictEqual(r.odo, 123456); assert.strictEqual(r.cost, 9000); assert.strictEqual(r.litres, 120);
+  const low = F.validateFill(ok, { last: 200000 });
+  assert.strictEqual(low.ok, false); assert.strictEqual(low.lower, 200000, 'the form needs the last reading to offer the box');
+  const saved = F.validateFill(ok, { last: 200000, allowLower: true });
+  assert.strictEqual(saved.ok, true); assert.strictEqual(saved.belowLast, 200000); assert.strictEqual(saved.odo, 123456);
+  const info = F.lastInfo({ id: 'b1', odometer: 200000, odometerAt: 5 }, [{ id: 'f', busId: 'b1', at: 9, odometer: 150000 }]);
+  assert.deepStrictEqual(info, { km: 200000, at: 5, from: 'bus' }, 'the bus record is the highest reading, and is named');
+  assert.ok(/Last reading 2,00,000 km|Last reading 200,000 km/.test(F.lastKmText(info, true)), F.lastKmText(info, true));
+  assert.strictEqual(F.lastKmText(null, true), 'No earlier reading for this bus');
+});
+
 test('trips: km since the last reading over this fill\'s litres; readingless and old part fills ride into the next; odd figures are not figures', () => {
   const D = 86400000, T0 = 1700000000000;
   const f = (id, d, litres, odo, extra) => Object.assign({ id: id, busId: 'b1', at: T0 + d * D, litres: litres, cost: litres * 90, odometer: odo }, extra || {});
