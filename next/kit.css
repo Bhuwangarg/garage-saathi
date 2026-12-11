@@ -146,6 +146,8 @@ h1, h2, p { margin: 0; font-weight: inherit; }
 .k-btn-primary[aria-disabled="true"] { background-color: var(--fill-hover); color: var(--text-4); }
 .k-btn-secondary[aria-disabled="true"] { color: var(--text-4); }
 .k-hint { margin-top: 8px; text-align: center; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+/* the hint after a tap on a disabled control: the reason, said where the person is looking (kit.js whyNot) */
+.k-hint.k-hint-err { color: var(--red); }
 
 /* ---------------------------------------------------------------- tab bar: the floating white pill */
 .k-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-tabbar); padding: 0 18px calc(22px + env(safe-area-inset-bottom, 0px)); display: flex; justify-content: center; pointer-events: none; }
