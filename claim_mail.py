@@ -677,7 +677,11 @@ def _flat(msg, international):
     """The message as smtplib's send_message would put it on the wire."""
     out = io.BytesIO()
     policy = msg.policy.clone(utf8=True) if international else msg.policy
-    email.generator.BytesGenerator(out, False, policy=policy.clone(linesep="\r\n")).flatten(msg, linesep="\r\n")
+    # Headers fold at RFC 5322's 998, not the default 78: at 78 a subject a little over 69 characters is folded
+    # BEFORE its first word ("Subject:" CRLF " Claim ..."), and newer Pythons and some mail clients read that
+    # back with a leading space, so the insurer's subject is not the one the person saw.
+    policy = policy.clone(linesep="\r\n", max_line_length=998)
+    email.generator.BytesGenerator(out, False, policy=policy).flatten(msg, linesep="\r\n")
     return out.getvalue()
 
 
