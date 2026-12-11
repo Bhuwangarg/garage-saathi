@@ -650,10 +650,29 @@ var App = (function (root) {
 
   /* ===== start =============================================================================================== */
 
+  /* An error nobody caught used to be silence: a button that did nothing (owner, 11 Dec). Now the person is told, once
+     in 20 s at most. A lost connection is not this: sync says that itself, and a fetch that failed is left out. */
+  var lastOops = 0;
+  function oops(err) {
+    var m = String((err && (err.message || err.name)) || err || '');
+    if (/Failed to fetch|NetworkError|AbortError|Load failed|ResizeObserver/i.test(m)) return;
+    if (typeof console !== 'undefined' && console.error) console.error('[next] uncaught', err);
+    var now = Date.now();
+    if (now - lastOops < 20000 || !kit() || !words()) return;
+    lastOops = now;
+    kit().toast(t('kitWentWrong'));
+  }
+  function watchErrors() {
+    if (!root.addEventListener) return;
+    root.addEventListener('error', function (ev) { if (ev && ev.target && ev.target !== root) return; oops(ev && (ev.error || ev.message)); });
+    root.addEventListener('unhandledrejection', function (ev) { oops(ev && ev.reason); });
+  }
+
   var started = false;
   function start() {
     if (started) return;
     started = true;
+    watchErrors();
     if (!build()) { started = false; return; }
     /* The two hooks are the whole of the frame's side of Session. */
     sess().start({ draw: draw, askPin: askPin });

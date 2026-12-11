@@ -135,6 +135,8 @@ W.register({
   kitProfile: { en: 'Your profile', hi: 'आपकी प्रोफ़ाइल' },
   kitLoading: { en: 'Loading', hi: 'लोड हो रहा है' },
   kitTapRetry: { en: 'Tap to try again', hi: 'फिर कोशिश करने के लिए छुएं' },
+  kitNotYet: { en: 'Something on this form is still missing. Check each field.', hi: 'इस फ़ॉर्म में कुछ अभी बाकी है। हर खाना देखें।' },
+  kitWentWrong: { en: 'Something went wrong. Try again. If it keeps happening, tell the office.', hi: 'कुछ गड़बड़ हुई। फिर कोशिश करें। बार-बार हो तो ऑफ़िस को बताएं।' },
   kitDelete: { en: 'Delete the last digit', hi: 'आख़िरी अंक मिटाएं' },
   kitDigits: { en: '{0} of {1} digits entered', hi: '{1} में से {0} अंक डाले' },
   kitClear: { en: 'Clear', hi: 'मिटाएं' },
