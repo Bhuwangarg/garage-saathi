@@ -157,6 +157,9 @@ test('no fonts.googleapis (or gstatic) anywhere in next/, and Inter 400/500/600 
   ['400', '500', '600'].forEach((w) => {
     const b = fs.readFileSync(path.join(NEXT, 'fonts', 'inter-' + w + '-rupee.woff2'));
     assert.ok(b.length > 300 && b.slice(0, 4).toString() === 'wOF2', 'inter-' + w + '-rupee.woff2 is a real woff2 file');
+    /* TrueType outlines, like the inter-*.woff2 faces the office PCs already draw (staff recording, 12 Dec 5:46 PM: the
+       CFF-outlined rupee faces still drew a box on a Windows 7 desk). A woff2 header's flavor says which: 0x00010000 or 'OTTO'. */
+    assert.strictEqual(b.readUInt32BE(4), 0x00010000, 'inter-' + w + '-rupee.woff2 has TrueType outlines, not CFF');
     assert.ok(new RegExp("fonts/inter-" + w + "-rupee\\.woff2'\\) format\\('woff2'\\); unicode-range: U\\+20B9;").test(css), 'kit.css loads the rupee face for weight ' + w + ', for that one character');
   });
 });

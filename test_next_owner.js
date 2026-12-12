@@ -434,6 +434,27 @@ test('a back-dated reading above a later fill saves once the person says the lat
   assert.ok(/id="n4-higherok"/.test(F.higherBox(451978, now - 5 * D, false)));
 });
 
+test('a fill dated back to a day that has a fill goes after it when its reading is higher (staff recording, 12 Dec 5:46 PM)', () => {
+  const D = 86400000, now = new Date(2026, 11, 12, 17, 46).getTime();
+  const bus = { id: 'b1', odometer: 63000 };
+  const sevenEvening = new Date(2026, 11, 7, 21, 10).getTime();
+  const fills = [{ id: 'a', busId: 'b1', at: new Date(2026, 10, 30, 9, 0).getTime(), odometer: 61644 }, { id: 'b', busId: 'b1', at: sevenEvening, odometer: 62713 }];
+  assert.ok(F.fillAt('2026-12-07', now) < sevenEvening, 'by the time of day alone it would go before the 9:10 PM fill');
+  const at = F.placeAt(bus, fills, '2026-12-07', now, 63844);
+  assert.ok(at > sevenEvening && at < new Date(2026, 11, 8).getTime(), 'after that day\'s lower reading, still on 7 Dec');
+  assert.strictEqual(F.nextReading(bus, fills, at), null, 'so 62,713 is not a later reading');
+  assert.strictEqual(F.lastReading(bus, fills, at), 62713, 'it is this fill\'s last reading');
+  const ok = { busId: 'b1', kind: 'fuel', litres: '248.04', cost: '24228.55', odometer: '63844', day: '2026-12-07' };
+  const r = F.validateFill(ok, { now, last: F.lastReading(bus, fills, at), next: F.nextReading(bus, fills, at) });
+  assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.strictEqual(r.aboveNext, undefined, 'nothing is marked wrong');
+  const early = F.placeAt(bus, fills, '2026-12-07', now, 62000);
+  assert.ok(early < sevenEvening && early >= new Date(2026, 11, 7).getTime(), 'a lower reading that day goes before it');
+  assert.strictEqual(F.placeAt(bus, fills, '2026-12-05', now, 63844), F.fillAt('2026-12-05', now), 'a day with no fill keeps the time of day');
+  assert.strictEqual(F.placeAt(bus, fills, '2026-12-12', now, 63844), now, 'today is now');
+  const off = F.validateFill(Object.assign({}, ok, { day: '2026-12-05' }), { now, last: 61644, next: 62713, nextAt: sevenEvening });
+  assert.strictEqual(off.ok, false); assert.ok(/7 /.test(off.reason) && /date/.test(off.reason), 'a different day: the reason names the later fill\'s day and asks for the date: ' + off.reason);
+});
+
 test('a reading below the last saves once the person says the last one is wrong; numbers typed with commas count (owner, 11 Dec)', () => {
   const ok = { busId: 'b1', kind: 'fuel', litres: '1,20', cost: '₹ 9,000', odometer: '1,23,456' };
   const r = F.validateFill(ok, {});

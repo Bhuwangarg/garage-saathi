@@ -126,6 +126,7 @@ var NextFleet = (function (root) {
     n4FlDateFuture: { en: 'The date cannot be after today.', hi: 'तारीख आज के बाद की नहीं हो सकती।' },
     n4FlDateOld: { en: 'Pick a date in the last 31 days.', hi: 'पिछले 31 दिनों की तारीख चुनें।' },
     n4FlOdoHigher: { en: 'This is higher than the reading of a later fill, {0} km.', hi: 'यह बाद की फ़िल की रीडिंग {0} किमी से ज़्यादा है।' },
+    n4FlOdoHigherOn: { en: 'This is higher than the {1} fill\'s reading, {0} km. If this fill came after {1}, put that date above.', hi: 'यह {1} की फ़िल की रीडिंग {0} किमी से ज़्यादा है। अगर यह फ़िल {1} के बाद की है, तो ऊपर वह तारीख डालें।' },
     n4FlLastLogged: { en: 'Last fill logged', hi: 'आखिरी फ़िल दर्ज' },
     n4FlLastLoggedSub: { en: '{0} · by {1}', hi: '{0} · {1} ने' },
     n4FlHistory: { en: 'Fill history', hi: 'फ़िल का इतिहास' },
@@ -671,7 +672,9 @@ var NextFleet = (function (root) {
         /* higher than a later fill (a fill dated back): refused, unless the person says the later reading is the wrong one
            (owner's video, 12 Dec: a back-dated fill above a wrong later reading could not be saved at all) */
         if (isNum(c.next) && c.next > 0 && n > c.next) {
-          if (!c.allowHigher) { out.reason = W.t('n4FlOdoHigher', [T().group(c.next)]); out.higher = c.next; return out; }
+          /* the date is the likelier mistake than the later reading (staff recording, 12 Dec 5:46 PM: the sheet had the later
+             reading as this fill's previous one), so the reason names that fill's day and asks for the date first */
+          if (!c.allowHigher) { out.reason = isNum(c.nextAt) ? W.t('n4FlOdoHigherOn', [T().group(c.next), dayShort(c.nextAt)]) : W.t('n4FlOdoHigher', [T().group(c.next)]); out.higher = c.next; return out; }
           out.aboveNext = c.next;
         }
         odo = n;
@@ -729,6 +732,26 @@ var NextFleet = (function (root) {
     if (!m) return null;
     var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
     return d === dayStart(now) ? now : d + (now - dayStart(now));
+  }
+  /* where a fill dated back goes. fillAt puts it at the time of day it is typed; when that day already has a fill for the
+     bus, the km reading decides which came first, since a reading only goes up: after every fill that day with a reading
+     at or below it, before every one above it (staff recording, 12 Dec 5:46 PM: a fill typed in the evening for a day
+     whose own fill was logged later in that day was put first, and that fill's correct, lower reading read as "later"
+     and wrong). Readings that day already out of order leave fillAt's moment. A fill for today is now. */
+  function placeAt(bus, fills, day, now, km) {
+    var at = fillAt(day, now);
+    if (at === null || !bus || !isNum(km) || !(km > 0) || dayStart(at) >= dayStart(now)) return at;
+    var d0 = dayStart(at), after = null, before = null;
+    for (var i = 0; i < fills.length; i++) {
+      var f = fills[i];
+      if (!live(f) || f.busId !== bus.id || !isNum(f.odometer) || !(f.odometer > 0) || !isNum(f.at) || dayStart(f.at) !== d0) continue;
+      if (f.odometer <= km) { if (after === null || f.at > after) after = f.at; }
+      else if (before === null || f.at < before) before = f.at;
+    }
+    if (after !== null && before !== null && after >= before - 1) return at;
+    if (after !== null && at <= after) at = after + 1;
+    if (before !== null && at >= before) at = before - 1;
+    return Math.max(d0, Math.min(at, d0 + DAY - 1));
   }
   function nextInfo(bus, fills, at) {
     if (!bus || !isNum(at)) return null;
@@ -1108,9 +1131,14 @@ var NextFleet = (function (root) {
           function v(id) { var i = el.querySelector('#' + id); return i ? i.value : ''; }
           return { busId: form.busId, kind: form.kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), day: v('n4-day') || form.day, noKm: form.kind === 'fuel' && form.noKm };
         }
+        /* the moment the fill goes at: its day, and within a day that has other fills, its reading (placeAt) */
+        function atOf(b, fills, now) {
+          var v = vals(), t = String(v.odometer == null ? '' : v.odometer).replace(/[,\s]/g, '');
+          return placeAt(b, fills, v.day, now, !v.noKm && /^\d+$/.test(t) ? Number(t) : null);
+        }
         function bounds(b, fills) {
-          var at = fillAt(vals().day, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
-          return { now: ctx.now(), last: lastReading(b, fills, back ? at : undefined), next: back ? nextReading(b, fills, at) : null };
+          var at = atOf(b, fills, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now()), ni = back ? nextInfo(b, fills, at) : null;
+          return { now: ctx.now(), last: lastReading(b, fills, back ? at : undefined), next: ni ? ni.km : null, nextAt: ni ? ni.at : null };
         }
         function check() {
           var b = busOf(form.busId), fills = list(u.cacheNow().fuel) || [];
@@ -1118,7 +1146,7 @@ var NextFleet = (function (root) {
           var c = bounds(b, fills); c.broken = broken;
           var r = validateFill(vals(), c);
           /* the last reading, said under the field; and when the new one is lower, the box that lets it be saved */
-          var at = fillAt(vals().day, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
+          var at = atOf(b, fills, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
           var lk = el.querySelector('#n4-lastkm'); if (lk) lk.textContent = lastKmText(lastInfo(b, fills, back ? at : undefined), !!b);
           var lb = el.querySelector('#n4-lowerbox');
           if (lb) {
@@ -1183,6 +1211,7 @@ var NextFleet = (function (root) {
             c2.allowLower = !!form.allowLower; c2.allowHigher = !!form.allowHigher;
             var again = validateFill(vals(), c2);
             if (!again.ok) { form.busy = false; check(); return null; }
+            var at2 = atOf(bus, list(cur.fuel) || [], now); if (at2 !== null) rec.at = at2;
             return ctx.write(form.kind === 'def' ? 'def' : 'fuel', rec).then(function () { K.toast(W.t('n4FlSaved')); h.close(); });
           }).then(null, function () { form.busy = false; var l = el.querySelector('[data-act="n4Save"] span'); if (l) l.textContent = W.t('n4FlSave'); check(); K.toast(W.t('n4FlSaveFailed')); });
         });
@@ -1218,7 +1247,7 @@ var NextFleet = (function (root) {
 
   var api = {
     segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows,
-    validateFill: validateFill, noKmBox: noKmBox, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
+    validateFill: validateFill, noKmBox: noKmBox, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
