@@ -286,6 +286,19 @@ test('fit date: the reason the Fit it button gives', () => {
   if (moved) assert(/^This piece came off on /.test(P.fitReason(st({ newKind: '', pieceId: shelf.id, day: day(moved - 3 * DAY) }), cache, NOW)), 'not before it came off');
 });
 
+test('fit: a remould tyre (owner, 12 Dec) is a tyre with its number, marked remould and named so', () => {
+  const r = P.buildFit({ bus: buses[0], newKind: 'remould', number: ' z6r 418501 ', cost: '9000', position: 'RR-outer', now: NOW }).piece;
+  assert.strictEqual(r.kind, 'tyre'); assert.strictEqual(r.remould, true); assert.strictEqual(r.serial, 'z6r 418501');
+  assert.strictEqual(r.label, 'Remould tyre RR-outer'); assert.strictEqual(r.lifeKm, 60000); assert.strictEqual(r.history[0].note, 'Fitted (remould)');
+  assert.strictEqual(r.refurbCount, 0, 'the server derives refurbCount from return entries; a remould bought in has none');
+  const n = P.buildFit({ bus: buses[0], newKind: 'tyre', number: 'T', position: 'FR', now: NOW }).piece;
+  assert.strictEqual(n.remould, undefined); assert.strictEqual(n.label, 'Tyre FR');
+  const st = { newKind: 'remould', number: '', busId: 'b1', position: 'FR', day: '2026-12-07' };
+  assert.strictEqual(P.fitReason(st, { components: [], buses }, NOW), 'Type the number on it', 'the number is asked for a remould too');
+  const body = P.fitBody(Object.assign({}, st, { number: 'X' }), { components: [], buses });
+  assert(/A remould tyre, not on the list/.test(body)); assert(/RR-outer/.test(body), 'a remould gets the tyre positions'); assert(/gp-number/.test(body));
+});
+
 test('positions: the old app\'s lists, tyre and battery; other kinds have none', () => {
   assert.deepStrictEqual(P.positionsFor('tyre'), ['FR', 'FL', 'RR-outer', 'RR-inner', 'RL-outer', 'RL-inner', 'Spare']);
   assert.deepStrictEqual(P.positionsFor('battery'), ['Battery 1', 'Battery 2', 'Spare']);
