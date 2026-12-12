@@ -418,6 +418,22 @@ test('a fill dated back (owner, 7 Dec): the day is checked, placed at that day, 
   assert.strictEqual(F.daysLate({ at: now - 3 * D }), 0, 'an old record was typed in when it happened');
 });
 
+test('a back-dated reading above a later fill saves once the person says the later one is wrong (owner\'s video, 12 Dec)', () => {
+  const D = 86400000, now = new Date(2026, 11, 12, 15, 0).getTime();
+  const ok = { busId: 'b1', kind: 'fuel', litres: '422.09', cost: '40483.92', odometer: '453634', day: '2026-12-02' };
+  const c = { now, last: 450332, next: 451978 };
+  const r = F.validateFill(ok, c);
+  assert.strictEqual(r.ok, false, 'refused while nobody has said the later reading is wrong');
+  assert.strictEqual(r.higher, 451978, 'the form is told which reading to offer to override');
+  const y = F.validateFill(ok, Object.assign({ allowHigher: true }, c));
+  assert.strictEqual(y.ok, true, JSON.stringify(y)); assert.strictEqual(y.odo, 453634); assert.strictEqual(y.aboveNext, 451978);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '451532' }), c).aboveNext, undefined, 'a reading between the two needs no box');
+  const bus = { id: 'b1' }, at = F.fillAt('2026-12-02', now);
+  const fills = [{ id: 'a', busId: 'b1', at: now - 12 * D, odometer: 450332 }, { id: 'b', busId: 'b1', at: now - 5 * D, odometer: 451978 }, { id: 'c', busId: 'b1', at: now - 1 * D, odometer: 460000 }];
+  assert.deepStrictEqual(F.nextInfo(bus, fills, at), { km: 451978, at: now - 5 * D }, 'the lowest later reading, with its day');
+  assert.ok(/id="n4-higherok"/.test(F.higherBox(451978, now - 5 * D, false)));
+});
+
 test('a reading below the last saves once the person says the last one is wrong; numbers typed with commas count (owner, 11 Dec)', () => {
   const ok = { busId: 'b1', kind: 'fuel', litres: '1,20', cost: '₹ 9,000', odometer: '1,23,456' };
   const r = F.validateFill(ok, {});
