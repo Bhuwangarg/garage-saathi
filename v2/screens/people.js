@@ -1605,8 +1605,8 @@
             body += '<button type="button" class="v2row" data-act="peIncClaim" data-incident="' + esc(r.id) + '">'
               + '<span class="lead">' + draw('warn', MARK) + '</span>'
               + '<div class="txt"><div class="t">' + esc(say(kind)) + '</div>'
-              + '<div class="sub">' + esc(sub ? sub + ' · ' + cl.words : cl.words) + '</div></div>'
-              + '<div class="act">' + cl.badge + (cost ? ' ' + cost : '') + '</div></button>';
+              + '<div class="sub">' + (sub ? esc(sub) + ' · ' : '') + '<span class="pe-claim-' + cl.tone + '">' + esc(cl.words) + '</span></div></div>'
+              + '<div class="act">' + cost + '</div></button>';
             continue;
           }
           body += '<div class="v2row"><span class="lead">' + draw('warn', MARK) + '</span>'
@@ -1621,7 +1621,10 @@
   }
 
   /* The claim's state on an Accident's row (insurance-claim-mail-ui.md 1.4), from the one rule in v2/ui/claims.js:
-   * not told with the hours left or late, sent, or told another way. null when the row stays a plain row. */
+   * not told with the hours left or late, sent, or told another way. null when the row stays a plain row.
+   * The state is said in its tone at the end of the second line, not as a badge in .act beside the cost (UI 1.4): the
+   * Incidents card is a narrow column at a desk, and a badge there left the title "Accident" 8 lines of one letter
+   * each at 1024 (test_v2_layout_1024_*, 12 Dec). */
   function claimRow(m, r) {
     var C = root.Claim;
     if (!C || typeof C.rowState !== 'function' || !can(m, 'logIncident')) return null;
@@ -1630,14 +1633,14 @@
     for (i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === 'garage') garage = meta[i];
     var st = C.rowState(r, cl, garage, list(m, 'buses'), Date.now());
     if (st.state === 'sent') {
-      return { words: say('peIncClaimSent', { date: dateWords(st.at) }), badge: badge('ok', 'ok', say('pcStateSent')) };
+      return { words: say('peIncClaimSent', { date: dateWords(st.at) }), tone: 'ok' };
     }
     if (st.state === 'told') {
-      return { words: say('peIncClaimTold', { date: dateWords(st.at) }), badge: badge('ok', 'ok', say('pcStateToldShort')) };
+      return { words: say('peIncClaimTold', { date: dateWords(st.at) }), tone: 'ok' };
     }
     var hw = C.hoursWords(st.h);
     var late = !!(st.h && st.h.late);
-    return { words: say('peIncClaimLeft', { hours: hw }), badge: badge(late ? 'bad' : 'warn', late ? 'alert' : 'clock', hw) };
+    return { words: say('peIncClaimLeft', { hours: hw }), tone: late ? 'bad' : 'warn' };
   }
 
   /* THEIR REVIEWS (round 6b, item 4): the reviews the server traced to this person in the last 90 days, newest

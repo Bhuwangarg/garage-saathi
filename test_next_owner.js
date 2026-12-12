@@ -414,6 +414,16 @@ test('a fill dated back (owner, 7 Dec): the day is checked, placed at that day, 
   assert.strictEqual(F.lastReading(bus, fills), 11000, 'a fill for today is bounded by everything');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-05', odometer: '11200' }), { now, last: 10000, next: 11000 }).ok, false, 'above the later fill');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-05', odometer: '10600' }), { now, last: 10000, next: 11000 }).ok, true);
+  // owner's recording, 8 Dec: a slip for an earlier day typed at a later time of day than another fill of that day was
+  // refused against it. A fill of the same day bounds a back-dated one neither way; one of a later day still does.
+  const sameDay = [{ id: 'p', busId: 'b1', at: F.fillAt('2026-12-02', now) + 3 * 3600000, odometer: 497470 },
+    { id: 'q', busId: 'b1', at: F.fillAt('2026-12-01', now), odometer: 496300 }, { id: 'r', busId: 'b1', at: F.fillAt('2026-12-04', now), odometer: 499900 }];
+  const at2 = F.fillAt('2026-12-02', now);
+  assert.strictEqual(F.nextReading(bus, sameDay, at2), 499900, 'a later fill of the same day is not "a later fill"');
+  assert.strictEqual(F.lastReading(bus, sameDay, at2), 496300, 'an earlier fill of the same day is not the floor either');
+  assert.strictEqual(F.nextInfo(bus, sameDay, at2).at, F.fillAt('2026-12-04', now), 'the later day it names is the 4th');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-02', odometer: '498632' }), { now, last: 496300, next: 499900 }).ok, true, 'the recording\'s 498,632 saves');
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-02', odometer: '500000' }), { now, last: 496300, next: 499900 }).ok, false, 'above a later day\'s fill still stops');
   assert.strictEqual(F.daysLate({ at: now - 3 * D, loggedAt: now }), 3);
   assert.strictEqual(F.daysLate({ at: now - 3 * D }), 0, 'an old record was typed in when it happened');
 });
