@@ -125,6 +125,8 @@ var NextPasses = (function (root) {
     gpBackVendor: { en: 'Back from the vendor', hi: 'मिस्त्री से वापस' },
     gpNewTyre: { en: 'A new tyre, not on the list', hi: 'नया टायर, सूची में नहीं' },
     gpNewBattery: { en: 'A new battery, not on the list', hi: 'नई बैटरी, सूची में नहीं' },
+    /* owner, 12 Dec: "remode tyre option bhi aana chahiye" - staff were typing RIMOD into the number */
+    gpNewRemould: { en: 'A remould tyre, not on the list', hi: 'रिमोल्ड टायर, सूची में नहीं' },
     gpNumberOn: { en: 'Number on it', hi: 'उस पर लिखा नंबर' },
     gpNumberPh: { en: 'Type it as written on the piece', hi: 'पीस पर जैसा लिखा है वैसा लिखें' },
     gpCost: { en: 'Cost', hi: 'क़ीमत' },
@@ -474,8 +476,11 @@ var NextPasses = (function (root) {
   }
 
   function newPiece(kind, o, at, odo) {
+    /* a remould tyre is a tyre, marked remould: true and named so, with the tyre's positions and life */
+    var remould = kind === 'remould';
+    if (remould) kind = 'tyre';
     var k = LIFE[kind];
-    return {
+    var rec = {
       id: 'cmp-' + at.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
       kind: kind, label: posLabel(k.name, o.position), serial: trim(o.number), partId: null, partExtId: '',
       busId: o.busId, position: o.position, state: 'in-service', installedAt: at, installedOdo: odo,
@@ -485,6 +490,8 @@ var NextPasses = (function (root) {
       history: [{ type: 'install', at: at, odo: odo, busId: o.busId, position: o.position, note: 'Fitted' }],
       createdAt: at, updatedAt: at
     };
+    if (remould) { rec.remould = true; rec.label = posLabel('Remould tyre', o.position); rec.history[0].note = 'Fitted (remould)'; }
+    return rec;
   }
 
   function busOdo(bus) { var n = bus ? Number(bus.odometer) : 0; return isFinite(n) && n > 0 ? Math.round(n) : 0; }
@@ -1202,7 +1209,7 @@ var NextPasses = (function (root) {
   /* ===== gpFit: fit one ======================================================================================= */
 
   function fitKind(st, cache) {
-    if (st.newKind) return st.newKind;
+    if (st.newKind) return st.newKind === 'remould' ? 'tyre' : st.newKind;
     var c = st.pieceId ? byId(cache.components, st.pieceId) : null;
     return c ? (c.kind || 'other') : '';
   }
@@ -1222,7 +1229,7 @@ var NextPasses = (function (root) {
 
   function fitBody(st, cache) {
     var k = K(), kind = fitKind(st, cache), out = '';
-    var piece = st.newKind ? t(st.newKind === 'tyre' ? 'gpNewTyre' : 'gpNewBattery') : (st.pieceId && byId(cache.components, st.pieceId) ? pieceTitle(byId(cache.components, st.pieceId)) : '');
+    var piece = st.newKind ? t(st.newKind === 'tyre' ? 'gpNewTyre' : (st.newKind === 'remould' ? 'gpNewRemould' : 'gpNewBattery')) : (st.pieceId && byId(cache.components, st.pieceId) ? pieceTitle(byId(cache.components, st.pieceId)) : '');
     out += k.group({ rows: [k.row({ act: 'gpPickFitPiece', title: t('gpFitPieceHead'), right: piece || t('gpChoose'), chevron: true })] });
     if (st.newKind) {
       var rows = [k.field({ id: 'gp-number', label: t('gpNumberOn'), stack: true, autocap: 'characters', value: st.number, placeholder: t('gpNumberPh') }),
@@ -1284,10 +1291,10 @@ var NextPasses = (function (root) {
           live(cacheOf(ctx).components).filter(function (c) { return c.state === 'removed' || c.state === 'refurbished'; })
             .sort(function (a, b) { return changedAt(b) - changedAt(a); })
             .forEach(function (c) { items.push({ id: c.id, title: pieceTitle(c), sub: str(c.kind) }); });
-          items.push({ id: 'new-tyre', title: t('gpNewTyre') }, { id: 'new-battery', title: t('gpNewBattery') });
+          items.push({ id: 'new-tyre', title: t('gpNewTyre') }, { id: 'new-remould', title: t('gpNewRemould') }, { id: 'new-battery', title: t('gpNewBattery') });
           st.choose = { items: items, q: '', search: items.length > 12 ? t('gpSearchP') : '', done: function (it) {
             var before = fitKind(st, cacheOf(ctx));
-            if (it.id === 'new-tyre' || it.id === 'new-battery') { st.newKind = it.id === 'new-tyre' ? 'tyre' : 'battery'; st.pieceId = ''; }
+            if (it.id === 'new-tyre' || it.id === 'new-remould' || it.id === 'new-battery') { st.newKind = it.id.slice(4); st.pieceId = ''; }
             else { st.pieceId = String(it.id); st.newKind = ''; }
             if (fitKind(st, cacheOf(ctx)) !== before) st.position = '';
           } };
