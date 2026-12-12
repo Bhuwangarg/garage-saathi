@@ -49,6 +49,25 @@ var Kit = (function () {
     return a;
   }
 
+  /* the reason a disabled control gives: its data-why, the hint line drawn after it (button()), or the hint of the
+     sheet's action bar; the generic sentence when none says anything */
+  function whyNot(el) {
+    var hint = null, why = el.getAttribute('data-why') || '';
+    if (!why) {
+      var n = el.nextElementSibling;
+      if (n && n.classList && n.classList.contains('k-hint')) hint = n;
+      if (!hint && el.parentElement) hint = el.parentElement.querySelector('.k-hint');
+      if (!hint && el.closest) { var sh = el.closest('.k-sheet'); if (sh) hint = sh.querySelector('.k-sheet-act .k-hint'); }
+      why = hint && hint.textContent ? hint.textContent.replace(/^\s+|\s+$/g, '') : '';
+    }
+    if (hint && why) {
+      hint.classList.add('k-hint-err');
+      if (hint.scrollIntoView) { try { hint.scrollIntoView({ block: 'nearest' }); } catch (e) { hint.scrollIntoView(false); } }
+    }
+    shake(el);
+    toast(why || t('kitNotYet'));
+  }
+
   function on(root, act, fn) {
     var m = root.__kitActs;
     if (!m) {
@@ -58,8 +77,10 @@ var Kit = (function () {
         while (el && root.contains(el)) {
           var f = m[el.getAttribute('data-act')];
           if (f) {
-            /* a disabled control is still tappable (so it can say why) but does nothing else */
-            if (el.getAttribute('aria-disabled') === 'true') return;
+            /* a disabled control is still tappable so it can say why (owner, 11 Dec: a Save that would not save, with
+               the reason off the bottom of the screen, looked like a broken app): the reason as a toast, the line
+               under the button turned red and scrolled into view, and a shake. Nothing else runs. */
+            if (el.getAttribute('aria-disabled') === 'true') { whyNot(el); return; }
             el.args = parseArgs(el);
             f(el, ev);
             return;

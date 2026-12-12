@@ -125,7 +125,10 @@ var NextPasses = (function (root) {
     gpBackVendor: { en: 'Back from the vendor', hi: 'मिस्त्री से वापस' },
     gpNewTyre: { en: 'A new tyre, not on the list', hi: 'नया टायर, सूची में नहीं' },
     gpNewBattery: { en: 'A new battery, not on the list', hi: 'नई बैटरी, सूची में नहीं' },
+    /* owner, 12 Dec: "remode tyre option bhi aana chahiye" - staff were typing RIMOD into the number */
+    gpNewRemould: { en: 'A remould tyre, not on the list', hi: 'रिमोल्ड टायर, सूची में नहीं' },
     gpNumberOn: { en: 'Number on it', hi: 'उस पर लिखा नंबर' },
+    gpNumberPh: { en: 'Type it as written on the piece', hi: 'पीस पर जैसा लिखा है वैसा लिखें' },
     gpCost: { en: 'Cost', hi: 'क़ीमत' },
     gpMonths: { en: 'months', hi: 'महीने' },
     gpFitIt: { en: 'Fit it', hi: 'लगाएँ' },
@@ -133,6 +136,13 @@ var NextPasses = (function (root) {
     gpNeedNo: { en: 'Type the number on it', hi: 'उस पर लिखा नंबर लिखें' },
     gpNeedBus: { en: 'Choose the bus', hi: 'बस चुनें' },
     gpNeedPos: { en: 'Choose the position', hi: 'जगह चुनें' },
+    /* owner, 12 Dec: "konsi date me gaadi me tyre lage" - the day the piece went on the bus, for pieces fitted before
+       they were entered here */
+    gpFitDate: { en: 'Fitted on', hi: 'किस तारीख को लगा' },
+    gpFitDateFuture: { en: 'The date cannot be after today', hi: 'तारीख आज के बाद की नहीं हो सकती' },
+    gpFitDateBad: { en: 'Choose the date it was fitted', hi: 'लगने की तारीख चुनें' },
+    gpFitDateBefore: { en: 'This piece came off on {0}. Pick that day or later', hi: 'यह पीस {0} को उतरा था। वह दिन या उसके बाद चुनें' },
+    gpFitDateTaken: { en: 'The piece there now went on on {0}. Pick that day or later', hi: 'अभी लगा पीस {0} को लगा था। वह दिन या उसके बाद चुनें' },
     gpTakenT: { en: '{0} on {1} has {2}', hi: '{1} पर {0} में {2} लगा है' },
     gpTakenM: { en: 'It comes off and goes on the shelf.', hi: 'वह उतरकर शेल्फ़ पर जाएगा।' },
     gpSwap: { en: 'Swap them', hi: 'बदल दें' },
@@ -199,6 +209,10 @@ var NextPasses = (function (root) {
   function normSerial(s) { return str(s).toUpperCase().replace(/[\s-]/g, ''); }
   function dm(ms) { var d = new Date(ms); return d.getDate() + ' ' + t('kitMon' + d.getMonth()); }
   function dmy(ms) { return dm(ms) + ' ' + new Date(ms).getFullYear(); }
+  function ymd(ms) { var d = new Date(ms); return d.getFullYear() + '-' + (d.getMonth() < 9 ? '0' : '') + (d.getMonth() + 1) + '-' + (d.getDate() < 10 ? '0' : '') + d.getDate(); }
+  function dayStart(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  /* 'yyyy-mm-dd' -> local midnight, or NaN */
+  function parseDay(s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str(s)); return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : NaN; }
   function dmyEn(ms) { var d = new Date(ms); return d.getDate() + ' ' + MON_EN[d.getMonth()] + ' ' + d.getFullYear(); }
   function mint(prefix, now) { return prefix + now.toString(36) + '-' + Math.floor(Math.random() * 1e9).toString(36); }
   function fill(s, a) { return s.replace(/\{(\d+)\}/g, function (m, k) { return a && a[k] !== undefined ? String(a[k]) : m; }); }
@@ -462,8 +476,11 @@ var NextPasses = (function (root) {
   }
 
   function newPiece(kind, o, at, odo) {
+    /* a remould tyre is a tyre, marked remould: true and named so, with the tyre's positions and life */
+    var remould = kind === 'remould';
+    if (remould) kind = 'tyre';
     var k = LIFE[kind];
-    return {
+    var rec = {
       id: 'cmp-' + at.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
       kind: kind, label: posLabel(k.name, o.position), serial: trim(o.number), partId: null, partExtId: '',
       busId: o.busId, position: o.position, state: 'in-service', installedAt: at, installedOdo: odo,
@@ -473,6 +490,8 @@ var NextPasses = (function (root) {
       history: [{ type: 'install', at: at, odo: odo, busId: o.busId, position: o.position, note: 'Fitted' }],
       createdAt: at, updatedAt: at
     };
+    if (remould) { rec.remould = true; rec.label = posLabel('Remould tyre', o.position); rec.history[0].note = 'Fitted (remould)'; }
+    return rec;
   }
 
   function busOdo(bus) { var n = bus ? Number(bus.odometer) : 0; return isFinite(n) && n > 0 ? Math.round(n) : 0; }
@@ -480,22 +499,56 @@ var NextPasses = (function (root) {
   /* Fit. `o.piece` is a shelf piece (removed or refurbished) or null with `o.newKind`; `o.taken` is the piece in that
      position on that bus that has to come off first. A fitting does not write `buses`: a tyre fit must not be a path that
      clobbers an odometer. */
+  /* The moment a fitting is recorded at. Today (or no day): now. An earlier day (owner, 12 Dec: tyres fitted before they
+     were entered): noon of that day, so it sorts inside its own day whatever the time zone. */
+  function fitAt(day, now) {
+    var d = parseDay(day);
+    if (!isNum(d) || d >= dayStart(now)) return now;
+    return d + 12 * 3600000;
+  }
+  /* The bus's km reading on the day of a back-dated fitting: the last diesel reading of that bus on or before that day.
+     With none, the bus's reading now (what every fitting used before the date was asked). */
+  function odoOn(bus, fills, at, now) {
+    if (at >= dayStart(now)) return busOdo(bus);
+    var end = dayStart(at) + 86400000, best = null;
+    live(fills).forEach(function (f) {
+      if (String(f.busId) !== String(bus.id) || !isNum(f.at) || f.at >= end || !(isNum(f.odometer) && f.odometer > 0)) return;
+      if (!best || f.at > best.at) best = f;
+    });
+    return best ? Math.round(best.odometer) : busOdo(bus);
+  }
+  /* The last day a shelf piece (or the piece in the way) was moved: a fitting cannot be dated before it. */
+  function lastMoved(c) {
+    var h = (c && c.history) || [], at = 0;
+    for (var i = 0; i < h.length; i++) if (h[i] && isNum(h[i].at) && h[i].at > at) at = h[i].at;
+    if (!at && c && isNum(c.installedAt)) at = c.installedAt;
+    return at;
+  }
+
   function buildFit(o) {
-    var now = o.now, odo = busOdo(o.bus), entries = [], rec;
+    var now = o.now, at = fitAt(o.day, now), odo = odoOn(o.bus, o.fills, at, now), entries = [], rec;
+    var logged = at === now ? null : now;
     if (o.taken) {
       if (o.taken.state !== 'in-service' || String(o.taken.busId) !== String(o.bus.id)) return { ok: false, reason: 'changed' };
       var off = clone(o.taken);
       off.state = 'removed'; off.busId = null;
-      off.history = (off.history || []).concat([{ type: 'remove', at: now, odo: odo, busId: o.taken.busId, position: o.taken.position }]);
+      var offH = { type: 'remove', at: at, odo: odo, busId: o.taken.busId, position: o.taken.position };
+      if (logged) offH.loggedAt = logged;
+      off.history = (off.history || []).concat([offH]);
+      off.updatedAt = now;
       entries.push({ store: 'components', obj: off });
     }
     if (o.piece) {
       if (o.piece.state !== 'removed' && o.piece.state !== 'refurbished') return { ok: false, reason: 'changed' };
       rec = clone(o.piece);
-      rec.busId = o.bus.id; rec.position = o.position; rec.state = 'in-service'; rec.installedAt = now; rec.installedOdo = odo;
-      rec.history = (rec.history || []).concat([{ type: 'install', at: now, odo: odo, busId: o.bus.id, position: o.position }]);
+      rec.busId = o.bus.id; rec.position = o.position; rec.state = 'in-service'; rec.installedAt = at; rec.installedOdo = odo;
+      var inH = { type: 'install', at: at, odo: odo, busId: o.bus.id, position: o.position };
+      if (logged) inH.loggedAt = logged;
+      rec.history = (rec.history || []).concat([inH]);
+      rec.updatedAt = now;
     } else {
-      rec = newPiece(o.newKind, { number: o.number, busId: o.bus.id, position: o.position, cost: o.cost, months: o.months }, now, odo);
+      rec = newPiece(o.newKind, { number: o.number, busId: o.bus.id, position: o.position, cost: o.cost, months: o.months }, at, odo);
+      if (logged) { rec.history[0].loggedAt = logged; rec.createdAt = now; rec.updatedAt = now; }
     }
     entries.push({ store: 'components', obj: rec });
     return { ok: true, piece: rec, entries: entries };
@@ -583,7 +636,7 @@ var NextPasses = (function (root) {
       st.takenId ? fresh(ctx, 'components', st.takenId) : null]).then(function (r) {
       if (!r[0] || (st.pieceId && !r[1]) || (st.takenId && !r[2])) return { ok: false, reason: 'changed' };
       var res = buildFit({ bus: r[0], piece: r[1], newKind: st.newKind, number: st.number, cost: st.cost, months: st.months,
-        position: st.position, taken: r[2], now: ctx.now() });
+        position: st.position, taken: r[2], now: ctx.now(), day: st.day, fills: ctx.rows('fuel') });
       if (!res.ok) return res;
       return commit(ctx, res.entries).then(function () { return res; });
     });
@@ -1156,31 +1209,37 @@ var NextPasses = (function (root) {
   /* ===== gpFit: fit one ======================================================================================= */
 
   function fitKind(st, cache) {
-    if (st.newKind) return st.newKind;
+    if (st.newKind) return st.newKind === 'remould' ? 'tyre' : st.newKind;
     var c = st.pieceId ? byId(cache.components, st.pieceId) : null;
     return c ? (c.kind || 'other') : '';
   }
 
-  function fitReason(st, cache) {
+  function fitReason(st, cache, now) {
     if (!st.pieceId && !st.newKind) return t('gpNeedPiece');
     if (st.newKind && !trim(st.number)) return t('gpNeedNo');
     if (!st.busId) return t('gpNeedBus');
     if (!trim(st.position)) return t('gpNeedPos');
+    var d = parseDay(st.day);
+    if (!isNum(d) || d < new Date(2000, 0, 1).getTime()) return t('gpFitDateBad');
+    if (isNum(now) && d > dayStart(now)) return t('gpFitDateFuture');
+    var piece = st.pieceId ? byId(cache.components, st.pieceId) : null, moved = lastMoved(piece);
+    if (moved && d < dayStart(moved)) return t('gpFitDateBefore', [dm(moved)]);
     return '';
   }
 
   function fitBody(st, cache) {
     var k = K(), kind = fitKind(st, cache), out = '';
-    var piece = st.newKind ? t(st.newKind === 'tyre' ? 'gpNewTyre' : 'gpNewBattery') : (st.pieceId && byId(cache.components, st.pieceId) ? pieceTitle(byId(cache.components, st.pieceId)) : '');
+    var piece = st.newKind ? t(st.newKind === 'tyre' ? 'gpNewTyre' : (st.newKind === 'remould' ? 'gpNewRemould' : 'gpNewBattery')) : (st.pieceId && byId(cache.components, st.pieceId) ? pieceTitle(byId(cache.components, st.pieceId)) : '');
     out += k.group({ rows: [k.row({ act: 'gpPickFitPiece', title: t('gpFitPieceHead'), right: piece || t('gpChoose'), chevron: true })] });
     if (st.newKind) {
-      var rows = [k.field({ id: 'gp-number', label: t('gpNumberOn'), stack: true, autocap: 'characters', value: st.number }),
+      var rows = [k.field({ id: 'gp-number', label: t('gpNumberOn'), stack: true, autocap: 'characters', value: st.number, placeholder: t('gpNumberPh') }),
         k.field({ id: 'gp-fcost', label: t('gpCost'), inputmode: 'numeric', unit: '₹', value: st.cost })];
       if (st.newKind === 'battery') rows.push(k.field({ id: 'gp-months', label: t('gpWarranty'), inputmode: 'numeric', unit: t('gpMonths'), value: st.months }));
       out += '<div class="sh-gap"></div>' + k.group({ rows: rows });
     }
     var bus = st.busId ? byId(cache.buses, st.busId) : null;
-    out += '<div class="sh-gap"></div>' + k.group({ rows: [k.row({ act: 'gpPickBus', title: t('gpBus'), right: bus ? str(bus.regNo || bus.id) : t('gpChoose'), chevron: true })] });
+    out += '<div class="sh-gap"></div>' + k.group({ rows: [k.row({ act: 'gpPickBus', title: t('gpBus'), right: bus ? str(bus.regNo || bus.id) : t('gpChoose'), chevron: true }),
+      k.field({ id: 'gp-fday', label: t('gpFitDate'), type: 'date', value: st.day })] });
     if (kind) {
       var list = positionsFor(kind);
       out += '<div class="sh-gap"></div>';
@@ -1200,16 +1259,21 @@ var NextPasses = (function (root) {
     args = args || {};
     var cache0 = cacheOf(ctx), k = K();
     var st = { pieceId: args.pieceId && byId(cache0.components, args.pieceId) ? String(args.pieceId) : '', newKind: '', number: '', cost: '', months: '',
-      busId: '', position: '', choose: null, working: false };
+      busId: '', position: '', day: ymd(ctx.now()), choose: null, working: false };
     return {
       name: 'gpFit', title: t('gpFitA'), detent: 'large',
       body: fitBody(st, cache0),
-      actions: [k.button({ label: t('gpFitIt'), kind: 'primary', act: 'gpFitSave', disabled: true, control: 'pieces-fit-save', hint: fitReason(st, cache0) })],
+      actions: [k.button({ label: t('gpFitIt'), kind: 'primary', act: 'gpFitSave', disabled: true, control: 'pieces-fit-save', hint: fitReason(st, cache0, ctx.now()) })],
       onOpen: function (h) {
         var el = h.el;
-        var foot = function () { var r = fitReason(st, cacheOf(ctx)); setFoot(el, 'gpFitSave', !r && !st.working, r); };
-        var draw = function () { h.update(st.choose ? chooserHtml(st.choose) : fitBody(st, cacheOf(ctx))); foot(); };
+        var foot = function () { var r = fitReason(st, cacheOf(ctx), ctx.now()); setFoot(el, 'gpFitSave', !r && !st.working, r); };
+        /* the date input: no day after today in the browser's own picker either */
+        var capDay = function () { var i = el.querySelector('#gp-fday'); if (i) i.setAttribute('max', ymd(ctx.now())); };
+        var draw = function () { h.update(st.choose ? chooserHtml(st.choose) : fitBody(st, cacheOf(ctx))); capDay(); foot(); };
+        capDay();
         ctx.load(PIECE_STORES).then(draw, function () {});
+        /* diesel readings date a back-dated fitting's km; a role that cannot read them fits with the bus's reading now */
+        Promise.resolve().then(function () { return ctx.load(['fuel']); }).then(function () {}, function () {});
         wireChooser(h, st, draw);
         el.addEventListener('input', function (ev) {
           var i = ev.target && ev.target.id;
@@ -1217,6 +1281,7 @@ var NextPasses = (function (root) {
           else if (i === 'gp-fcost') st.cost = ev.target.value;
           else if (i === 'gp-months') st.months = ev.target.value;
           else if (i === 'gp-position') st.position = ev.target.value;
+          else if (i === 'gp-fday') st.day = ev.target.value;
           else return;
           foot();
         });
@@ -1226,10 +1291,10 @@ var NextPasses = (function (root) {
           live(cacheOf(ctx).components).filter(function (c) { return c.state === 'removed' || c.state === 'refurbished'; })
             .sort(function (a, b) { return changedAt(b) - changedAt(a); })
             .forEach(function (c) { items.push({ id: c.id, title: pieceTitle(c), sub: str(c.kind) }); });
-          items.push({ id: 'new-tyre', title: t('gpNewTyre') }, { id: 'new-battery', title: t('gpNewBattery') });
+          items.push({ id: 'new-tyre', title: t('gpNewTyre') }, { id: 'new-remould', title: t('gpNewRemould') }, { id: 'new-battery', title: t('gpNewBattery') });
           st.choose = { items: items, q: '', search: items.length > 12 ? t('gpSearchP') : '', done: function (it) {
             var before = fitKind(st, cacheOf(ctx));
-            if (it.id === 'new-tyre' || it.id === 'new-battery') { st.newKind = it.id === 'new-tyre' ? 'tyre' : 'battery'; st.pieceId = ''; }
+            if (it.id === 'new-tyre' || it.id === 'new-remould' || it.id === 'new-battery') { st.newKind = it.id.slice(4); st.pieceId = ''; }
             else { st.pieceId = String(it.id); st.newKind = ''; }
             if (fitKind(st, cacheOf(ctx)) !== before) st.position = '';
           } };
@@ -1241,7 +1306,7 @@ var NextPasses = (function (root) {
         });
         K().on(el, 'gpFitSave', function (b) {
           if (st.working) return;
-          var cache = cacheOf(ctx), r = fitReason(st, cache);
+          var cache = cacheOf(ctx), r = fitReason(st, cache, ctx.now());
           if (r) { k.shake(b); return; }
           var kind = fitKind(st, cache), bus = byId(cache.buses, st.busId), reg = bus ? str(bus.regNo || bus.id) : '';
           var taken = null;
@@ -1259,6 +1324,10 @@ var NextPasses = (function (root) {
               k.toast(res.reason === 'changed' ? t('gpChanged') : t('shNotSaved'));
             }, function () { st.working = false; setBusy(b, false, t('gpFitIt')); k.toast(t('shNotSaved')); });
           };
+          /* the piece in the way comes off on the fitting's day: not before it went on */
+          if (taken && parseDay(st.day) < dayStart(lastMoved(taken))) {
+            k.shake(b); k.toast(t('gpFitDateTaken', [dm(lastMoved(taken))])); return;
+          }
           if (taken) {
             k.dialog({ title: t('gpTakenT', [posWord(st.position), reg, str(taken.serial || taken.label || taken.id)]), body: t('gpTakenM'), cancel: t('cancel'), ok: t('gpSwap') })
               .then(function (yes) { if (yes) go(taken.id); });
@@ -1312,7 +1381,7 @@ var NextPasses = (function (root) {
     slipModel: slipModel, slipHtml: slipHtml, printHtml: printHtml, buildIssue: buildIssue, buildReturn: buildReturn,
     buildFit: buildFit, buildRemove: buildRemove, positionsFor: positionsFor, issueFlow: issueFlow, returnFlow: returnFlow,
     fitFlow: fitFlow, removeFlow: removeFlow, passesBody: passesBody, piecesBody: piecesBody, pieceBody: pieceBody, issueBody: issueBody,
-    backBody: backBody, fitBody: fitBody, printSlip: printSlip, _refreshers: refreshers
+    backBody: backBody, fitBody: fitBody, fitReason: fitReason, printSlip: printSlip, _refreshers: refreshers
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

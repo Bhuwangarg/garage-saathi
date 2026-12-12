@@ -56,3 +56,11 @@ puts 2 or 3 days data together in the log."
 Owner: "km reading optional tick option so that form gets submitted". The diesel form (new and edit) gets a
 "No km reading" tick box under the figures. Ticked: the km field goes, the fill saves with no reading and is marked
 `noKm: true`; its litres ride into the bus's next trip, as any fill with no reading does.
+
+## Addendum, 11 Dec: the form would not save, and the last reading was not shown
+
+Owner: in Mohan ji's login the km reading was filled and the form gave no way to save, and did not show the earlier
+reading. Under the km field the form now says "Last reading {km} km, {day}" (the bus's own reading or its fills').
+A reading lower than that is still refused, but a tick box appears, "The last reading ({km} km) is wrong. Save mine.",
+and ticking it saves the fill (marked `odoBelowLast`). Litres, amount and km typed with commas, spaces or ₹ are read
+as numbers. Same on the edit form.

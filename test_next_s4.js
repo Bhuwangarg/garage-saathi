@@ -255,6 +255,50 @@ test('fit: a new battery is the old app\'s record, with warranty months; a new t
   assert.strictEqual(t.warrantyMonths, 0); assert.strictEqual(t.lifeKm, 60000); assert.strictEqual(t.label, 'Tyre FR'); assert.strictEqual(t.installedOdo, 0);
 });
 
+test('fit date (owner, 12 Dec): a back-dated fitting is dated that day at noon, with the diesel reading of that day', () => {
+  const day = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const d10 = new Date(new Date(ago(10)).setHours(0, 0, 0, 0)).getTime();
+  const fills = [{ id: 'f1', busId: 'b1', at: ago(15), odometer: 110000 }, { id: 'f2', busId: 'b1', at: d10 + 3600000 * 20, odometer: 112000 },
+    { id: 'f3', busId: 'b1', at: ago(5), odometer: 115000 }, { id: 'f4', busId: 'b2', at: ago(10), odometer: 99000 }];
+  const t = P.buildFit({ bus: buses[0], newKind: 'tyre', number: 'T1', position: 'FR', now: NOW, day: day(ago(10)), fills }).piece;
+  assert.strictEqual(t.installedAt, d10 + 12 * 3600000, 'noon of the chosen day');
+  assert.strictEqual(t.history[0].at, t.installedAt); assert.strictEqual(t.history[0].loggedAt, NOW, 'when it was entered is kept');
+  assert.strictEqual(t.installedOdo, 112000, 'the last reading of that bus on or before that day');
+  const today = P.buildFit({ bus: buses[0], newKind: 'tyre', number: 'T2', position: 'FR', now: NOW, day: day(NOW), fills }).piece;
+  assert.strictEqual(today.installedAt, NOW); assert.strictEqual(today.installedOdo, 120500); assert.strictEqual(today.history[0].loggedAt, undefined);
+  const none = P.buildFit({ bus: buses[0], newKind: 'tyre', number: 'T3', position: 'FR', now: NOW, day: day(ago(40)), fills }).piece;
+  assert.strictEqual(none.installedOdo, 120500, 'no reading that old: the bus reading now');
+  const shelf = comps()[2], taken = comps()[0];
+  const r = P.buildFit({ bus: buses[0], piece: shelf, position: 'FL', taken, now: NOW, day: day(ago(10)), fills });
+  assert.strictEqual(r.entries[0].obj.history.slice(-1)[0].at, d10 + 12 * 3600000, 'the piece in the way comes off that day too');
+  assert.strictEqual(r.piece.installedAt, d10 + 12 * 3600000);
+});
+
+test('fit date: the reason the Fit it button gives', () => {
+  const day = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const cache = { components: comps(), buses };
+  const st = (o) => Object.assign({ newKind: 'tyre', number: 'T1', busId: 'b1', position: 'FR', day: day(NOW) }, o);
+  assert.strictEqual(P.fitReason(st(), cache, NOW), '');
+  assert.strictEqual(P.fitReason(st({ day: day(ago(400)) }), cache, NOW), '', 'a tyre fitted a year ago can be entered');
+  assert.strictEqual(P.fitReason(st({ day: day(NOW + 2 * DAY) }), cache, NOW), 'The date cannot be after today');
+  assert.strictEqual(P.fitReason(st({ day: '' }), cache, NOW), 'Choose the date it was fitted');
+  const shelf = comps()[2], moved = Math.max.apply(null, (shelf.history || []).map((h) => h.at).concat([shelf.installedAt || 0]));
+  if (moved) assert(/^This piece came off on /.test(P.fitReason(st({ newKind: '', pieceId: shelf.id, day: day(moved - 3 * DAY) }), cache, NOW)), 'not before it came off');
+});
+
+test('fit: a remould tyre (owner, 12 Dec) is a tyre with its number, marked remould and named so', () => {
+  const r = P.buildFit({ bus: buses[0], newKind: 'remould', number: ' z6r 418501 ', cost: '9000', position: 'RR-outer', now: NOW }).piece;
+  assert.strictEqual(r.kind, 'tyre'); assert.strictEqual(r.remould, true); assert.strictEqual(r.serial, 'z6r 418501');
+  assert.strictEqual(r.label, 'Remould tyre RR-outer'); assert.strictEqual(r.lifeKm, 60000); assert.strictEqual(r.history[0].note, 'Fitted (remould)');
+  assert.strictEqual(r.refurbCount, 0, 'the server derives refurbCount from return entries; a remould bought in has none');
+  const n = P.buildFit({ bus: buses[0], newKind: 'tyre', number: 'T', position: 'FR', now: NOW }).piece;
+  assert.strictEqual(n.remould, undefined); assert.strictEqual(n.label, 'Tyre FR');
+  const st = { newKind: 'remould', number: '', busId: 'b1', position: 'FR', day: '2026-12-07' };
+  assert.strictEqual(P.fitReason(st, { components: [], buses }, NOW), 'Type the number on it', 'the number is asked for a remould too');
+  const body = P.fitBody(Object.assign({}, st, { number: 'X' }), { components: [], buses });
+  assert(/A remould tyre, not on the list/.test(body)); assert(/RR-outer/.test(body), 'a remould gets the tyre positions'); assert(/gp-number/.test(body));
+});
+
 test('positions: the old app\'s lists, tyre and battery; other kinds have none', () => {
   assert.deepStrictEqual(P.positionsFor('tyre'), ['FR', 'FL', 'RR-outer', 'RR-inner', 'RL-outer', 'RL-inner', 'Spare']);
   assert.deepStrictEqual(P.positionsFor('battery'), ['Battery 1', 'Battery 2', 'Spare']);

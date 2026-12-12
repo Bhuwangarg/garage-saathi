@@ -126,7 +126,6 @@ var NextFleet = (function (root) {
     n4FlDateFuture: { en: 'The date cannot be after today.', hi: 'तारीख आज के बाद की नहीं हो सकती।' },
     n4FlDateOld: { en: 'Pick a date in the last 31 days.', hi: 'पिछले 31 दिनों की तारीख चुनें।' },
     n4FlOdoHigher: { en: 'This is higher than the reading of a later fill, {0} km.', hi: 'यह बाद की फ़िल की रीडिंग {0} किमी से ज़्यादा है।' },
-    n4FlOdoHigherOn: { en: 'This is higher than the {1} fill\'s reading, {0} km. Check this reading, or open the {1} fill in Fill history and fix it.', hi: 'यह {1} की फ़िल की रीडिंग {0} किमी से ज़्यादा है। यह रीडिंग जाँचें, या फ़िल इतिहास में {1} की फ़िल खोलकर ठीक करें।' },
     n4FlLastLogged: { en: 'Last fill logged', hi: 'आखिरी फ़िल दर्ज' },
     n4FlLastLoggedSub: { en: '{0} · by {1}', hi: '{0} · {1} ने' },
     n4FlHistory: { en: 'Fill history', hi: 'फ़िल का इतिहास' },
@@ -160,6 +159,10 @@ var NextFleet = (function (root) {
     n4FlNeedRupees: { en: 'Type the amount.', hi: 'रकम लिखें।' },
     n4FlOdoDigits: { en: 'Type the reading as digits only.', hi: 'रीडिंग सिर्फ़ अंकों में लिखें।' },
     n4FlOdoLower: { en: 'This is lower than the last reading, {0} km.', hi: 'यह पिछली रीडिंग {0} किमी से कम है।' },
+    n4FlLastKm: { en: 'Last reading {0} km, {1}', hi: 'पिछली रीडिंग {0} किमी, {1}' },
+    n4FlLastKmNone: { en: 'No earlier reading for this bus', hi: 'इस बस की कोई पिछली रीडिंग नहीं' },
+    n4FlLowerOk: { en: 'The last reading ({0} km) is wrong. Save mine.', hi: 'पिछली रीडिंग ({0} किमी) गलत है। मेरी सहेजें।' },
+    n4FlHigherOk: { en: 'The later reading ({0} km, {1}) is wrong. Save mine.', hi: 'बाद की रीडिंग ({0} किमी, {1}) गलत है। मेरी सहेजें।' },
     n4FlOdoBroken: { en: 'The odometer on this bus is marked broken, so no reading is asked.', hi: 'इस बस का ओडोमीटर खराब दर्ज है, इसलिए रीडिंग नहीं पूछी जा रही।' },
     n4FlFillSheet: { en: 'Fill', hi: 'फ़िल' },
     n4FlFillPump: { en: 'Pump', hi: 'पंप' },
@@ -634,12 +637,14 @@ var NextFleet = (function (root) {
   function validateFill(v, c) {
     c = c || {};
     var out = { ok: false, reason: '', litres: null, cost: null, odo: null, full: null };
-    var lit = /^(\d+\.?\d*|\.\d+)$/.test(String(v.litres == null ? '' : v.litres).trim()) ? Number(String(v.litres).trim()) : null;
-    var cost = /^(\d+\.?\d*|\.\d+)$/.test(String(v.cost == null ? '' : v.cost).trim()) ? Number(String(v.cost).trim()) : null;
+    /* "1,23,456", "9 000" and "₹9,000" are numbers as people type them (owner, 11 Dec: the form would not save) */
+    function clean(x) { return String(x == null ? '' : x).replace(/[,\s\u20B9]/g, ''); }
+    var lit = /^(\d+\.?\d*|\.\d+)$/.test(clean(v.litres)) ? Number(clean(v.litres)) : null;
+    var cost = /^(\d+\.?\d*|\.\d+)$/.test(clean(v.cost)) ? Number(clean(v.cost)) : null;
     /* diesel: the reading is always asked and required (owner, 7 Dec); AdBlue: optional, skipped on a bus marked broken */
     /* "No km reading" ticked (owner, 7 Dec 3:52 PM): the fill is saved without one; its litres ride into the next trip */
     var needOdo = v.kind !== 'def' && !v.noKm;
-    var odoText = v.noKm || (c.broken && v.kind === 'def') ? '' : String(v.odometer == null ? '' : v.odometer).trim();
+    var odoText = v.noKm || (c.broken && v.kind === 'def') ? '' : clean(v.odometer);
     var odo = null;
     if (!v.busId) { out.reason = W.t('n4FlNeedBus'); return out; }
     /* the day of the fill (yyyy-mm-dd), when the form has one: not after today, not more than 31 days back */
@@ -657,10 +662,17 @@ var NextFleet = (function (root) {
       var n = Number(odoText);
       if (n > 0) {
         var O = root.Odo;
-        if (isNum(c.last) && c.last > 0 && O && O.check(c.last, n, 0)) { out.reason = W.t('n4FlOdoLower', [T().group(c.last)]); return out; }
+        /* lower than the last: refused, unless the person says the last reading is the wrong one (owner, 11 Dec: a wrong
+           reading on the bus, from a photo or a typo, had stopped every fill for it) */
+        if (isNum(c.last) && c.last > 0 && O && O.check(c.last, n, 0)) {
+          if (!c.allowLower) { out.reason = W.t('n4FlOdoLower', [T().group(c.last)]); out.lower = c.last; return out; }
+          out.belowLast = c.last;
+        }
+        /* higher than a later fill (a fill dated back): refused, unless the person says the later reading is the wrong one
+           (owner's video, 12 Dec: a back-dated fill above a wrong later reading could not be saved at all) */
         if (isNum(c.next) && c.next > 0 && n > c.next) {
-          out.reason = isNum(c.nextAt) ? W.t('n4FlOdoHigherOn', [T().group(c.next), dayShort(c.nextAt)]) : W.t('n4FlOdoHigher', [T().group(c.next)]);
-          return out;
+          if (!c.allowHigher) { out.reason = W.t('n4FlOdoHigher', [T().group(c.next)]); out.higher = c.next; return out; }
+          out.aboveNext = c.next;
         }
         odo = n;
       } else if (needOdo) { out.reason = W.t('n4FlNeedKm'); return out; }
@@ -671,7 +683,7 @@ var NextFleet = (function (root) {
 
   /* the floor for a new reading; the diesel form asks a broken-marked bus too (owner, 7 Dec), so the flag is not read here */
   /* `at` (optional): a fill dated back is checked against the fills of the days before it only, and nextReading gives
-     the lowest reading of the days after it, which it may not pass. Fills on the SAME day bound it neither way: a fill
+     the lowest reading of the days after it, which it may not pass. Fills of the SAME day bound it neither way: a fill
      typed for a past day is put at that day plus the time of day it was typed (fillAt), so its order against another
      fill of that day says nothing (owner's recording, 8 Dec: a 2 Dec slip typed at 12:28 was refused against the 2 Dec
      fill before it). The bus's own reading is today's, so it bounds only a fill for today. */
@@ -686,6 +698,29 @@ var NextFleet = (function (root) {
     }
     return best;
   }
+  /* the reading the new one is checked against, with its day and where it came from -> {km, at, from} or null */
+  function lastInfo(bus, fills, at) {
+    if (!bus) return null;
+    var best = !isNum(at) && isNum(bus.odometer) && bus.odometer > 0 ? { km: bus.odometer, at: isNum(bus.odometerAt) ? bus.odometerAt : null, from: 'bus' } : null;
+    for (var i = 0; i < fills.length; i++) {
+      var f = fills[i];
+      if (!live(f) || f.busId !== bus.id || !isNum(f.odometer) || !(f.odometer > 0)) continue;
+      if (isNum(at) && isNum(f.at) && dayStart(f.at) >= dayStart(at)) continue;
+      if (best === null || f.odometer > best.km) best = { km: f.odometer, at: isNum(f.at) ? f.at : null, from: 'fill' };
+    }
+    return best;
+  }
+  function lastKmText(info, hasBus) {
+    if (!hasBus) return '';
+    if (!info) return W.t('n4FlLastKmNone');
+    return W.t('n4FlLastKm', [T().group(info.km), info.at !== null ? dayShort(info.at) : '—']);
+  }
+  function lowerBox(km, on) {
+    return '<label class="fl-switch"><input type="checkbox" id="n4-lowerok" data-control="fuel-lowerok"' + (on ? ' checked' : '') + '><span>' + esc(W.t('n4FlLowerOk', [T().group(km)])) + '</span></label>';
+  }
+  function higherBox(km, at, on) {
+    return '<label class="fl-switch"><input type="checkbox" id="n4-higherok" data-control="fuel-higherok"' + (on ? ' checked' : '') + '><span>' + esc(W.t('n4FlHigherOk', [T().group(km), isNum(at) ? dayShort(at) : '—'])) + '</span></label>';
+  }
   function noKmBox(on) {
     return '<label class="fl-switch"><input type="checkbox" id="n4-nokm" data-control="fuel-nokm"' + (on ? ' checked' : '') + '><span>' + esc(W.t('n4FlNoKm')) + '</span></label>';
   }
@@ -698,18 +733,17 @@ var NextFleet = (function (root) {
     var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
     return d === dayStart(now) ? now : d + (now - dayStart(now));
   }
-  /* the fill of a later day with the lowest reading (the one a back-dated reading may not pass), or null */
-  function nextFill(bus, fills, at) {
+  function nextInfo(bus, fills, at) {
     if (!bus || !isNum(at)) return null;
     var best = null;
     for (var i = 0; i < fills.length; i++) {
       var f = fills[i];
       if (!live(f) || f.busId !== bus.id || !isNum(f.odometer) || !(f.odometer > 0) || !isNum(f.at) || dayStart(f.at) <= dayStart(at)) continue;
-      if (best === null || f.odometer < best.odometer) best = f;
+      if (best === null || f.odometer < best.km) best = { km: f.odometer, at: f.at };
     }
     return best;
   }
-  function nextReading(bus, fills, at) { var f = nextFill(bus, fills, at); return f ? f.odometer : null; }
+  function nextReading(bus, fills, at) { var n = nextInfo(bus, fills, at); return n ? n.km : null; }
 
   function newId(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
@@ -1062,6 +1096,7 @@ var NextFleet = (function (root) {
         K.group({ rows: [K.row({ act: 'n4PickBus', title: W.t('n4FlBusField'), right: { text: b ? String(b.regNo || b.id) : W.t('n4FlPickBus') }, chevron: true })] }) +
         '<div class="k-group n4-fields">' + K.field({ id: 'n4-day', label: W.t('n4FlFillDate'), type: 'date', value: form.day }) + K.field({ id: 'n4-lit', label: W.t('n4FlLitres'), inputmode: 'decimal' }) + K.field({ id: 'n4-amt', label: W.t('n4FlAmount'), inputmode: 'decimal' }) +
         (broken || (form.kind === 'fuel' && form.noKm) ? '' : K.field({ id: 'n4-odo', label: W.t(form.kind === 'def' ? 'n4FlOdoField' : 'n4FlKmField'), inputmode: 'numeric' })) + '</div>' +
+        (b && !broken && !(form.kind === 'fuel' && form.noKm) ? '<p class="k-foot" id="n4-lastkm"></p><div id="n4-lowerbox"></div>' : '') +
         (form.kind === 'fuel' ? noKmBox(form.noKm) : '') +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
         (fx && form.kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '') +
@@ -1078,14 +1113,26 @@ var NextFleet = (function (root) {
         }
         function bounds(b, fills) {
           var at = fillAt(vals().day, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
-          var nf = back ? nextFill(b, fills, at) : null;
-          return { now: ctx.now(), last: lastReading(b, fills, back ? at : undefined), next: nf ? nf.odometer : null, nextAt: nf ? nf.at : null };
+          return { now: ctx.now(), last: lastReading(b, fills, back ? at : undefined), next: back ? nextReading(b, fills, at) : null };
         }
         function check() {
           var b = busOf(form.busId), fills = list(u.cacheNow().fuel) || [];
           var broken = form.kind === 'def' && !!(b && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(b));
           var c = bounds(b, fills); c.broken = broken;
           var r = validateFill(vals(), c);
+          /* the last reading, said under the field; and when the new one is lower, the box that lets it be saved */
+          var at = fillAt(vals().day, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
+          var lk = el.querySelector('#n4-lastkm'); if (lk) lk.textContent = lastKmText(lastInfo(b, fills, back ? at : undefined), !!b);
+          var lb = el.querySelector('#n4-lowerbox');
+          if (lb) {
+            if (isNum(r.lower)) {
+              if (form.lowerFor !== r.lower) { form.lowerFor = r.lower; form.allowLower = false; form.higherFor = null; form.allowHigher = false; lb.innerHTML = lowerBox(r.lower, false); }
+            } else if (isNum(r.higher)) {
+              if (form.higherFor !== r.higher) { var ni = nextInfo(b, fills, at); form.higherFor = r.higher; form.allowHigher = false; form.lowerFor = null; form.allowLower = false; lb.innerHTML = higherBox(r.higher, ni ? ni.at : null, false); }
+            } else if (!form.allowLower && !form.allowHigher && lb.innerHTML) { lb.innerHTML = ''; form.lowerFor = null; form.higherFor = null; }
+          }
+          if (form.allowLower && isNum(form.lowerFor)) { c.allowLower = true; r = validateFill(vals(), c); if (!isNum(r.belowLast)) { form.allowLower = false; form.lowerFor = null; if (lb) lb.innerHTML = ''; } }
+          if (form.allowHigher && isNum(form.higherFor)) { c.allowHigher = true; r = validateFill(vals(), c); if (!isNum(r.aboveNext) && !isNum(r.higher)) { form.allowHigher = false; form.higherFor = null; if (lb) lb.innerHTML = ''; } }
           var btn = el.querySelector('[data-act="n4Save"]'), hint = el.querySelector('.n4-fuelsave .k-hint');
           if (btn) btn.setAttribute('aria-disabled', r.ok && !form.busy ? 'false' : 'true');
           if (hint) hint.textContent = r.ok ? '' : r.reason;
@@ -1094,6 +1141,7 @@ var NextFleet = (function (root) {
         function redraw() {
           var keep = vals();
           form.day = keep.day;
+          form.lowerFor = null; form.allowLower = false; form.higherFor = null; form.allowHigher = false;
           /* the km box is not drawn while "No km reading" is ticked: keep what was typed, for when it is unticked */
           if (el.querySelector('#n4-odo')) form.odo = keep.odometer; else keep.odometer = form.odo;
           if (fx) fx.read(el);
@@ -1102,7 +1150,11 @@ var NextFleet = (function (root) {
           check();
         }
         el.addEventListener('input', check);
-        el.addEventListener('change', function (ev) { if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); } });
+        el.addEventListener('change', function (ev) {
+          if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); }
+          if (ev.target && ev.target.id === 'n4-lowerok') { form.allowLower = !!ev.target.checked; check(); }
+          if (ev.target && ev.target.id === 'n4-higherok') { form.allowHigher = !!ev.target.checked; check(); }
+        });
         if (fx) {
           fx.wire(el);
           /* the pumps come from the fills; with the fills not loaded yet the list is filled in when they are */
@@ -1125,12 +1177,15 @@ var NextFleet = (function (root) {
           var now = ctx.now(), at = fillAt(vals().day, now);
           var rec = { id: newId(form.kind === 'def' ? 'def-' : 'f-'), busId: form.busId, at: at === null ? now : at, loggedAt: now, by: user.id || null, litres: r.litres, cost: r.cost, odometer: r.odo === null ? 0 : r.odo };
           if (form.kind === 'fuel' && form.noKm) rec.noKm = true;
+          if (isNum(r.belowLast)) rec.odoBelowLast = r.belowLast;
+          if (isNum(r.aboveNext)) rec.odoAboveNext = r.aboveNext;
           if (form.kind === 'fuel' && fx) { fx.read(el); BA.applyFill(rec, fx.value(), false); }
           /* re-read the readings NOW (another phone may have logged a fill since the sheet opened), then write */
           Promise.resolve(ctx.load(['fuel', 'buses'])).then(function () {
             var cur = u.cacheNow(), bus = null;
             (list(cur.buses) || []).forEach(function (x) { if (x.id === form.busId) bus = x; });
             var c2 = bounds(bus, list(cur.fuel) || []); c2.broken = form.kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
+            c2.allowLower = !!form.allowLower; c2.allowHigher = !!form.allowHigher;
             var again = validateFill(vals(), c2);
             if (!again.ok) { form.busy = false; check(); return null; }
             return ctx.write(form.kind === 'def' ? 'def' : 'fuel', rec).then(function () { K.toast(W.t('n4FlSaved')); h.close(); });
@@ -1168,7 +1223,7 @@ var NextFleet = (function (root) {
 
   var api = {
     segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows,
-    validateFill: validateFill, noKmBox: noKmBox, fillAt: fillAt, lastReading: lastReading, nextReading: nextReading, nextFill: nextFill, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
+    validateFill: validateFill, noKmBox: noKmBox, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
