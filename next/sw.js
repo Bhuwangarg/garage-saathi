@@ -19,7 +19,7 @@
  * This file is not in SHELL: a worker that can serve itself from a cache is a device that can pin an old worker,
  * and it is served no-cache. */
 
-const CACHE = 'garage-saathi-next-3';
+const CACHE = 'garage-saathi-next-4';
 const PREFIX = 'garage-saathi-next-';
 
 /* SHELL is index.html's <link rel="stylesheet"> and <script src> list, in the same order, plus the document itself.
@@ -99,6 +99,9 @@ const ALSO = [
   'fonts/inter-400.woff2',
   'fonts/inter-500.woff2',
   'fonts/inter-600.woff2',
+  'fonts/inter-400-rupee.woff2',
+  'fonts/inter-500-rupee.woff2',
+  'fonts/inter-600-rupee.woff2',
 ];
 
 const HERE = self.location.href;
