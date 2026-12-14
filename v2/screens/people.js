@@ -1635,6 +1635,11 @@
     if (st.state === 'told') {
       return { words: say('peIncClaimTold', { date: dateWords(st.at) }), badge: badge('ok', 'ok', say('pcStateToldShort')) };
     }
+    /* Closed as not claimed (insurance-tracker-ui.md 6.6): no hours are left on it, so none are said. A plain badge,
+     * no colour and no mark: nothing is wrong and nothing is done (Claim's own badge for it is the same). */
+    if (st.state === 'notclaimed') {
+      return { words: say('pcClosedNot'), badge: '<span class="badge">' + esc(say('pcClosedNot')) + '</span>' };
+    }
     var hw = C.hoursWords(st.h);
     var late = !!(st.h && st.h.late);
     return { words: say('peIncClaimLeft', { hours: hw }), badge: badge(late ? 'bad' : 'warn', late ? 'alert' : 'clock', hw) };
