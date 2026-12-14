@@ -50,7 +50,7 @@ let _dbGen = 0;
  * started again at 1 would throw VersionError on exactly the devices doing the
  * testing. Contract §5 says 28 -> 29 for the same reason. A fresh device creates
  * every store in one upgrade either way, so the higher number costs nothing. */
-const DB_VERSION = 30;  // v30 adds claims (insurance claims, one per accident incident); v29 adds nightlist (tonight's running list) and outboxbase (device-local, never synced); v28 adds crewnotes; v27 adds digest; v26 adds coachai; v25 adds reportai; v24 adds coreai; v23 adds gateai; v22 adds rbaliasai; v21 adds rbreviewai; v20 adds itslookup; v19 adds rbalias; v18 adds the redPro stores; v17 adds gatechecks; v16 adds dutylog (dated crew seat changes); v12 adds the usage store (daily per-person feature counters) — onupgradeneeded creates any missing
+const DB_VERSION = 31;  // v31 adds policies (insurance policy terms and per-bus marks) and claimnotes (claim follow-ups, append-only); v30 adds claims (insurance claims, one per accident incident); v29 adds nightlist (tonight's running list) and outboxbase (device-local, never synced); v28 adds crewnotes; v27 adds digest; v26 adds coachai; v25 adds reportai; v24 adds coreai; v23 adds gateai; v22 adds rbaliasai; v21 adds rbreviewai; v20 adds itslookup; v19 adds rbalias; v18 adds the redPro stores; v17 adds gatechecks; v16 adds dutylog (dated crew seat changes); v12 adds the usage store (daily per-person feature counters) — onupgradeneeded creates any missing
 
 const STORES = {
   users: 'id',
@@ -127,6 +127,12 @@ const STORES = {
                         //   the draft (busId, accidentAt, place, note, photos[], attach{}), "told another way",
                         //   the insurer's claim number, and the sent* record the SERVER alone writes after the
                         //   mail server accepts. Owner and supervisor only. New store, so v1 never has it.
+  policies: 'id',      // insurance-tracker-contract.md §4.1: one record per bus per policy term, 'po-<busId>-<expiry>'
+                        //   (number, start, expiry, premium, idv, cover, pdf [at most one link]), and the two
+                        //   marks 'off-<busId>' (not on the road) and 'hand-<busId>' (renewal in hand). A term is
+                        //   never deleted but as a correction's tombstone (correctedTo). Owner and supervisor only.
+  claimnotes: 'id',    // insurance-tracker-contract.md §4.2: a claim's follow-ups, 'cn-<device id>', one record each,
+                        //   append-only (never edited, never deleted). Owner and supervisor only.
   outboxbase: 'key',   // DEVICE-LOCAL, never synced: what a pending change is measured against.
                         // Deliberately absent from sync.js's STORES, so markDirty() returns
                         // early for it exactly as it does for meta.seeded.

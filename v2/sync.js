@@ -66,6 +66,10 @@ const Sync = (function () {
                   // "told another way" and the claim number are ordinary writes; the sent record is the
                   // server's alone and arrives here through the pull.
                   'claims',
+                  // The insurance tracker (insurance-tracker-contract.md §4.1, §4.2): policy terms and the two
+                  // per-bus marks, and a claim's follow-ups. Ordinary writes, owner and supervisor only; the
+                  // server stamps who and when. New stores, so the old app never has them.
+                  'policies', 'claimnotes',
                   // redPro data, written only by the server from the office collector.
                   // Pulled, never pushed (the server refuses any client write).
                   'rbservices', 'rbreviews', 'rbcomplaints', 'rbassign',
@@ -1920,6 +1924,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // A copy with private fields removed must never be written back: the
       // server would store the gaps as the record.
       if (rec.data && rec.data._redacted) { dropKey(key); saveOutbox(); continue; }
+      /* A RECORD DELETED IN FAVOUR OF ANOTHER GOES ONCE THE SERVER HAS THE OTHER (insurance-tracker-contract.md §4.1.3,
+       * §5.2). A policy corrected to another run-out day is a new record plus a tombstone of the old one naming it
+       * (`correctedTo`). Measured (test_v2_insurance_db.js check 4), the tombstone could go first: the list keeps a key
+       * where it was FIRST written, so an old record still waiting to go (saved with no signal, then corrected) stood
+       * ahead of its replacement. And when the two went in one push and the server refused the replacement, the
+       * tombstone was taken all the same, and every device was left with neither term for that bus. So a tombstone
+       * waits while its replacement is still on the list to send: a tick after the replacement lands, or for as long
+       * as the server refuses it -- the old term stays meanwhile, which is the side to fail on. (The server keeps the
+       * right enteredBy in either order; this is about never having neither.) */
+      const to = rec.data && rec.data._deleted && typeof rec.data.correctedTo === 'string' ? rec.data.correctedTo : '';
+      if (to && to !== rec.id && outbox.has(rec.store + '|' + to)) continue;
       /* A CARD IS NOT SENT AS CLOSED WHILE A PHOTO OF IT IS STILL WAITING (round 3, returned a third time: the audit's
        * point 1). Its photos go as links only (outgoing), so a close sent before they had gone reached the server with
        * empty photo lists, and the server's close rule refused it: the person was told the server did not take it, to
@@ -2071,6 +2086,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * keeper until its upload works, and then its link is put on the record (swapOne) and goes. A pull keeps a waiting
    * photo's bytes on this device's copy (withWaiting), so another device's change never takes it off the screen. */
   const JOINED = { jobcards: ['beforePhotos', 'afterPhotos', 'billPhotos'], buses: ['photos'] };
+  /* A policy's PDF (insurance-tracker-contract.md §4.1.1, §8): a list of one link, so that a PDF taken with no signal
+   * waits on this device as a photo does -- its bytes never in a push, put back after a pull -- until its link is on
+   * the record. Not a list the server joins; the same keeping of bytes off the wire is what it needs. */
+  JOINED.policies = ['pdf'];
   /* THIS DEVICE'S OWN MARKS ON A RECORD, NEVER SENT (round 3, returned a third time). Two things only this device knows,
    * kept on the record itself, in its database (the small storage beside it can be full: the audit's point 4):
    *   _unsent      { field: [fingerprint] }: photos this phone took that have not reached the server. The waiting list
@@ -2207,8 +2226,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * is put back on the list. The first tick waits for this (unsentReady). Every store a photo is queued for: the job
    * card's and the bus's lists, and a purchase's bill photo (one picture, not a list). insurance-claim-mail: an
    * incident's photo list and a claim's added damage photos, queued the same way; left off, a reload would leave the
-   * claim sheet saying "photos still uploading" for ever. */
-  const PHOTO_STORES = ['jobcards', 'buses', 'purchases', 'incidents', 'claims'];
+   * claim sheet saying "photos still uploading" for ever. insurance-tracker: a policy's PDF (`pdf`, a list of one),
+   * queued the same way when it cannot be sent at once (contract §8). */
+  const PHOTO_STORES = ['jobcards', 'buses', 'purchases', 'incidents', 'claims', 'policies'];
   let unsentReady = Promise.resolve();
   async function requeueUnsent() {
     const gen = copyGen;
