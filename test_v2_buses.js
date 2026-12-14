@@ -1516,7 +1516,8 @@ test('I1 every mark this screen draws is one of the 34, and no icon was added', 
   const unknown = asked.filter((k) => known.indexOf(k) < 0);
   assert.deepStrictEqual(unknown.filter((v, i, a) => a.indexOf(v) === i), [],
     'the icon set is at its cap: ' + unknown.join(', '));
-  assert.strictEqual(known.length, 34, 'the set is 34 marks and this slice spent none of a 35th');
+  // CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026): the 35th mark `shield` was approved for Policies and Attention's insurance rows (insurance-tracker-ui.md section 0 "Icons"); two `doc` marks side by side on the owner's rail is the tyre/battery problem icons.js records.
+  assert.strictEqual(known.length, 35, 'the set is 35 marks: the 35th is shield, added for the insurance tracker (UI spec section 0), and this slice spent none of a 36th');
 });
 
 /* ===================================================================================================

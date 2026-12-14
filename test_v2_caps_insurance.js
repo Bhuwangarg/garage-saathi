@@ -1,0 +1,83 @@
+'use strict';
+/* IN0 of the insurance tracker: the `insurance` capability and the two screens Policies and Claims
+ * (insurance-tracker-ui.md sections 0 and 1). Data only -- caps.js has no DOM -- so this reads
+ * Caps directly. test_v2_router.js owns the counts and the desk/yard shapes; this file owns the
+ * facts of the new rows, so a one-word slip in any of them reddens here by name.
+ *
+ * Run: node test_v2_caps_insurance.js */
+const assert = require('assert');
+const Caps = require('./v2/caps.js');
+const fs = require('fs');
+
+let failed = 0;
+function test(name, fn) {
+  try { fn(); console.log('  ok  ' + name); }
+  catch (e) { failed++; console.log(' FAIL ' + name + '\n        ' + e.message); }
+}
+const sorted = (a) => a.slice().sort();
+const ROLES = ['owner', 'supervisor', 'mechanic', 'store', 'crewmanager', 'office', 'driver', 'conductor'];
+const OTHERS = ['store', 'mechanic', 'crewmanager', 'office', 'driver', 'conductor'];
+
+test('insurance is exactly owner and supervisor, and equals fleet as a set', () => {
+  assert.deepStrictEqual(sorted(Caps.PERMS.insurance), ['owner', 'supervisor']);
+  assert.deepStrictEqual(sorted(Caps.PERMS.insurance), sorted(Caps.PERMS.fleet),
+    'insurance and fleet were meant to be the same two roles');
+});
+
+test('Policies declares insurance, Claims declares logIncident, with the spec marks and gates', () => {
+  const p = Caps.SCREENS.policies, c = Caps.SCREENS.claims;
+  assert(p && c, 'a screen is missing');
+  assert.deepStrictEqual(p.declares, ['insurance']);
+  assert.deepStrictEqual(c.declares, ['logIncident']);
+  assert.strictEqual(p.mark, 'shield'); assert.strictEqual(c.mark, 'doc');
+  assert.deepStrictEqual(p.gates, ['addBus']); assert.deepStrictEqual(c.gates, ['sendClaim']);
+  assert.strictEqual(p.title, 'Policies'); assert.strictEqual(p.word, 'scPolicies');
+  assert.strictEqual(c.title, 'Claims'); assert.strictEqual(c.word, 'scClaims');
+  assert(p.nav === true && c.nav === true);
+});
+
+test('orders: Policies 6 and Claims 7 directly after Buses, everything later moved down by two, Me 15', () => {
+  const o = (id) => Caps.SCREENS[id].order;
+  assert.strictEqual(o('buses'), 5);
+  assert.strictEqual(o('policies'), 6);
+  assert.strictEqual(o('claims'), 7);
+  assert.deepStrictEqual(['store', 'money', 'people', 'duty', 'gate', 'fuel', 'reviews', 'me'].map(o),
+    [8, 9, 10, 11, 12, 13, 14, 15]);
+  const all = Object.keys(Caps.SCREENS).map(o);
+  assert.strictEqual(new Set(all).size, all.length, 'two screens share an order');
+});
+
+test('only owner and supervisor hold either screen; nobody else does', () => {
+  OTHERS.forEach((r) => {
+    assert.strictEqual(Caps.holds(r, 'policies'), false, r + ' holds policies');
+    assert.strictEqual(Caps.holds(r, 'claims'), false, r + ' holds claims');
+  });
+  ['owner', 'supervisor'].forEach((r) => {
+    assert(Caps.holds(r, 'policies') && Caps.holds(r, 'claims'), r + ' lost a screen');
+  });
+});
+
+test('RAIL_OFF.supervisor carries policies and claims; the owner has no RAIL_OFF', () => {
+  assert(Caps.RAIL_OFF.supervisor.indexOf('policies') >= 0, 'policies not behind More at the supervisor desk');
+  assert(Caps.RAIL_OFF.supervisor.indexOf('claims') >= 0, 'claims not behind More at the supervisor desk');
+  assert.strictEqual(Caps.RAIL_OFF.owner, undefined);
+});
+
+test('Buses and Attention list insurance in their gates; Policies and Claims are in no NAV_SLOTS', () => {
+  assert(Caps.SCREENS.buses.gates.indexOf('insurance') >= 0);
+  assert(Caps.SCREENS.attention.gates.indexOf('insurance') >= 0);
+  ROLES.forEach((r) => {
+    const slots = Caps.NAV_SLOTS[r] || [];
+    assert(slots.indexOf('policies') < 0 && slots.indexOf('claims') < 0, r + ' has them in the bar');
+  });
+});
+
+test('the shield mark exists in the icon set as one path on the 24 grid', () => {
+  const src = fs.readFileSync(require('path').join(__dirname, 'v2/ui/icons.js'), 'utf8');
+  const m = /\bshield:\s*'([^']+)'/.exec(src);
+  assert(m, 'no shield mark in v2/ui/icons.js');
+  assert.strictEqual(m[1], 'M12 2.6 4.2 5.6v6c0 4.7 3.3 8.5 7.8 9.8 4.5-1.3 7.8-5.1 7.8-9.8v-6z M8.6 12l2.4 2.4 4.4-4.6');
+});
+
+if (failed) { console.log('\n' + failed + ' failure(s)'); process.exit(1); }
+console.log('\nall ok');

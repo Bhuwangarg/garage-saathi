@@ -570,7 +570,8 @@ test('More is never a destination: its item carries no aria-current, and the she
   l.win.Shell.mount('today');
   assert(!/data-nav="more"[^>]*aria-current/.test(l.app.html));
   const items = l.win.Caps.navFor('owner', 'yard');
-  assert.strictEqual(items.items.length + items.more.length, 13, 'five bar slots plus More plus seven rows');
+  // CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 1: Policies and Claims make 15 screens.
+  assert.strictEqual(items.items.length + items.more.length, 15, 'five bar slots plus More plus nine rows');
   assert(l.win.navMore(items.more, 'store').indexOf('aria-current') > 0, 'the sheet\'s rows are the destinations');
 });
 
@@ -605,7 +606,7 @@ test('More opens a sheet of the remaining destinations, and the offline button o
   clickOn(l, 'data-nav', 'more');
   assert.strictEqual(l.sheets.length, 1, 'More opens a sheet');
   assert.strictEqual(l.sheets[0].title, 'More');
-  assert.strictEqual((l.sheets[0].body.match(/class="v2row"/g) || []).length, 7, 'the owner\'s seven remaining');
+  assert.strictEqual((l.sheets[0].body.match(/class="v2row"/g) || []).length, 9, 'the owner\'s nine remaining (was seven; Policies and Claims, insurance-tracker 14 Dec 2026)');
   assert(!/class="act"/.test(l.sheets[0].body), 'nothing in .act: a More row is a destination and no more');
   clickOn(l, 'data-off');
   assert.strictEqual(l.sheets.length, 2);
