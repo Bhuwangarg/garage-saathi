@@ -35,6 +35,12 @@ WORKSHOP = frozenset({"owner", "supervisor", "store", "mechanic"})
 STOREROOM = frozenset({"owner", "supervisor", "store"})
 # The people who read what a passenger said and act on it.
 REVIEWERS = frozenset({"owner", "supervisor", "crewmanager", "office"})
+# Who keeps the insurance policies (insurance-tracker-contract.md §1, the owner's
+# decision 5): a policy carries the premium and the policy PDF's link. Named here,
+# above the table, because the table's `policies` row IS this set; narrowing it to
+# the owner is this one line, and assert_insurance_roles then moves the server's
+# write set with it or refuses to start.
+INSURANCE_ROLES = MANAGERS
 
 
 # What the v2 screens entitle a role to, derived from `v2-ux.md` §4.1/§4.2 and
@@ -79,6 +85,15 @@ STORE_READ_ROLES = {
     # receive claims (insurance-claim-mail-ux.md §6). CLAIM_DRAFTERS below is the
     # same set, asserted.
     "claims":        MANAGERS,
+    # What has happened on a claim since the insurer was told (insurance-tracker-
+    # contract.md §3, §4.2): read by exactly the claim's readers, which
+    # assert_claim_roles holds to CLAIM_DRAFTERS.
+    "claimnotes":    MANAGERS,
+    # A policy term per bus, and the two per-bus marks "not on the road" and
+    # "renewal in hand" (insurance-tracker-contract.md §3, §4.1). The bus's
+    # Insurance paper is NOT this: it stays on `buses` and keeps reaching every
+    # login, a driver's phone included. assert_insurance_roles holds this row.
+    "policies":      INSURANCE_ROLES,
     # "gatepasses" is assigned from "components" below the table (PAPER_FOLLOWS_UNIT).
     "gatechecks":    frozenset({"owner", "supervisor", "crewmanager"}),
     "dutylog":       frozenset({"owner", "supervisor", "crewmanager"}),
@@ -149,6 +164,10 @@ def assert_claim_roles(write_roles):
         "V1_COMPAT_READ[claims]+read": set(read_roles("claims")),
         "WRITE_ROLES[claims]": set(write_roles.get("claims", ())),
         "WRITE_ROLES[incidents]": set(write_roles.get("incidents", ())),
+        # A claim's follow-up notes go with the claim (insurance-tracker-contract.md §3).
+        "STORE_READ_ROLES[claimnotes]": set(STORE_READ_ROLES.get("claimnotes", ())),
+        "V1_COMPAT_READ[claimnotes]+read": set(read_roles("claimnotes")),
+        "WRITE_ROLES[claimnotes]": set(write_roles.get("claimnotes", ())),
         "CLAIM_DRAFTERS": set(CLAIM_DRAFTERS),
     }
     first = sets["CLAIM_DRAFTERS"]
@@ -157,6 +176,40 @@ def assert_claim_roles(write_roles):
         raise RuntimeError("claim roles have drifted from CLAIM_DRAFTERS=%s: %s" % (sorted(first), odd))
     if not set(CLAIM_SENDERS) <= first:
         raise RuntimeError("a claim sender must be a drafter: %s" % sorted(set(CLAIM_SENDERS) - first))
+
+
+def may_insure(role):
+    """THE single place that decides who may keep insurance policies: the
+    Policies screen, the walk, the policy sheets and /push to `policies`. The
+    client's `insurance` capability (v2/caps.js) is its mirror."""
+    return role in INSURANCE_ROLES
+
+
+def assert_insurance_roles(write_roles):
+    """Raise unless the policies' readers, as the table says and as read_roles
+    answers, their writers and INSURANCE_ROLES are one set -- and unless no
+    other table grants, narrows or trims `policies`. Called at import.
+
+    The second half is what keeps the first honest: a v1-compat row would widen
+    the readers past the table, and an own-rows or field-redaction row would
+    mean some reader gets a partial policy that looks like a whole one. None of
+    those is a decision this store has been given, so any of them is drift."""
+    sets = {
+        "STORE_READ_ROLES[policies]": set(STORE_READ_ROLES.get("policies", ())),
+        "read_roles(policies)": set(read_roles("policies")),
+        "WRITE_ROLES[policies]": set(write_roles.get("policies", ())),
+        "INSURANCE_ROLES": set(INSURANCE_ROLES),
+    }
+    first = sets["INSURANCE_ROLES"]
+    odd = {k: sorted(v) for k, v in sets.items() if v != first}
+    if odd:
+        raise RuntimeError("insurance roles have drifted from INSURANCE_ROLES=%s: %s" % (sorted(first), odd))
+    named = [name for name, table in (("V1_COMPAT_READ", V1_COMPAT_READ), ("OWN_ROWS_ONLY", OWN_ROWS_ONLY),
+                                      ("OWN_ROWS_MEMBER", OWN_ROWS_MEMBER), ("FIELD_REDACT", FIELD_REDACT))
+             if "policies" in table]
+    if named:
+        raise RuntimeError("policies is read by INSURANCE_ROLES whole and nothing else, but is named in %s"
+                           % ", ".join(named))
 
 
 # The card fields only a manager may change on a job card (contract 6.1).

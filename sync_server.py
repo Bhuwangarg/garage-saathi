@@ -42,6 +42,7 @@ import v2_perms
 import v2_outside
 import wa_client
 import claim_mail
+import insurance_rules
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -1342,6 +1343,9 @@ def set_pin(user_id, pin):
 # /health reports it (permsOk) for anyone who cannot read a traceback.
 _PIECE_WRITERS = {"owner", "supervisor", "store", "crewmanager"}
 _INCIDENT_WRITERS = {"owner", "supervisor"}
+# Who keeps the insurance policies. v2_perms.assert_insurance_roles holds this to
+# v2_perms.INSURANCE_ROLES and to the store's readers, at import and on /health.
+_INSURANCE_WRITERS = {"owner", "supervisor"}
 WRITE_ROLES = {
     "ledger":        {"owner", "supervisor", "store"},
     "purchases":     {"owner", "supervisor", "store"},
@@ -1371,6 +1375,13 @@ WRITE_ROLES = {
     # it again at import. Its `sent*` fields are the server's alone (claimSend);
     # see _guard_claim (insurance-claim-mail-contract.md §6.2).
     "claims":        _INCIDENT_WRITERS,
+    # What has happened on a claim since the insurer was told: written by whoever
+    # may write the claim, the same set object again (insurance-tracker-contract.md
+    # §3), and append-only -- see insurance_rules.guard_claimnote.
+    "claimnotes":    _INCIDENT_WRITERS,
+    # A policy term per bus and the two per-bus marks (insurance-tracker-contract.md
+    # §3, §6.1). What a record may say is insurance_rules.guard_policy's.
+    "policies":      _INSURANCE_WRITERS,
     # A breakdown is written at the roadside by whoever is dealing with it, which
     # in practice is the supervisor or the owner. The driver reports the symptom
     # through driverreports; this is the record of the failure itself.
@@ -1424,14 +1435,18 @@ WRITE_ROLES = {
 # Loud at import, in CI and in a test. /health re-asks it per request (perms_ok).
 v2_perms.assert_write_roles_follow(WRITE_ROLES)
 v2_perms.assert_claim_roles(WRITE_ROLES)
+v2_perms.assert_insurance_roles(WRITE_ROLES)
 
 
 def perms_ok():
-    """The two derived equalities, as a boolean for /health (contract 2.5): the
-    write roles of the slip and the piece agree, and so do their read roles."""
+    """The derived equalities, as a boolean for /health (contract 2.5): the write
+    roles of the slip and the piece agree, and so do their read roles; the claim's
+    and its follow-ups' sets are one; so are the policies' (insurance-tracker-
+    contract.md §3)."""
     try:
         v2_perms.assert_write_roles_follow(WRITE_ROLES)
         v2_perms.assert_claim_roles(WRITE_ROLES)
+        v2_perms.assert_insurance_roles(WRITE_ROLES)
     except Exception:
         return False
     # The TABLE, not read_roles(): `components` also carries the mechanic's v1
@@ -1581,7 +1596,13 @@ _REPLAY_STAMPED = {
     # The claim's server stamps and the whole sent record: a device pushing back a
     # claim it pulled, with any of these missing or different, changed nothing a
     # person typed -- and the sent record is never the device's to change anyway.
-    "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS,
+    # The close history is the server's alone (insurance-tracker-contract.md §6.3).
+    "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS
+                  + insurance_rules.CLAIM_REPLAY_EXTRA,
+    # A follow-up's retry after a lost response is ONE note, never "cannot be
+    # changed" (§5.1); a policy's and a mark's who-and-when likewise.
+    "policies":   insurance_rules.REPLAY_STAMPED["policies"],
+    "claimnotes": insurance_rules.REPLAY_STAMPED["claimnotes"],
 }
 
 
@@ -2067,6 +2088,21 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
     if store == "claims":
         return _guard_claim(rid, data, actor, old)
 
+    # The insurance tracker's rules are insurance_rules' (contract §6); these lines
+    # only hand them the stored copy, a way to read another record, and the clock.
+    # The reader is _store_row's, so a deleted record reads as nothing.
+    read = (lambda s, i: _store_row(c, s, i)) if c is not None else (lambda s, i: None)
+    if store == "policies":
+        return _guard_policy(rid, data, actor, old, read, c)
+    if store == "claimnotes":
+        return insurance_rules.guard_claimnote(rid, data, actor, old, read, now_ms())
+    if store == "buses":
+        # A PDF on the Insurance paper's photo (§6.4). Before any other bus rule,
+        # and it returns only on a problem: the paper is judged where it changed.
+        why = insurance_rules.paper_pdf_problem(data.get("docs"), old.get("docs"))
+        if why:
+            return why
+
     if store == "incidents":
         # v2 adds damage photos and writes the bus (contract §6.3). Only what v2
         # adds is judged, and `busId` only when it changes, so a v1 save of an old
@@ -2372,6 +2408,57 @@ def _guard_claim(rid, data, actor, old):
         data["claimNoAt"] = now_ms()
     else:
         keep(("claimNoBy", "claimNoAt"))
+    # What has happened since the insurer was told: the steps, the close and its
+    # server-written log (insurance-tracker-contract.md §6.3). Last, so it judges
+    # the claim after the sent and told fields above have been put back.
+    return insurance_rules.guard_claim_tracking(data, actor, old, sent or told or told_now, now_ms())
+
+
+# A policy's who-and-when, which a tombstone keeps from the term it retires (see _guard_policy).
+_POLICY_STAMPS = ("enteredBy", "enteredAt", "changedBy", "changedAt")
+
+
+def _guard_policy(rid, data, actor, old, read, c):
+    """`policies` (insurance-tracker-contract.md §6.1): insurance_rules.guard_policy
+    decides, and this adds the one thing that needs the table.
+
+    A correction that moves the expiry is two records -- the new term, naming the
+    old in `correctedFrom`, and a tombstone of the old, naming the new in
+    `correctedTo` -- and each is judged on its own (§5.2). The rule takes the new
+    term's enteredBy from the old one, which it can only read while the old one is
+    live. A device sends the new term first, but nothing on the wire promises that,
+    and the other order quietly named the corrector as the person who entered the
+    policy. So the tombstone keeps the stamps of the term it retires, from the
+    stored copy and never from the body, and a new term finding its predecessor
+    already a tombstone that names it takes them from there: the same record
+    whichever lands first."""
+    now = now_ms()
+    why = insurance_rules.guard_policy(rid, data, actor, old, read, now)
+    if why or data.get("kind") != "policy":
+        return why
+    if data.get("_deleted"):
+        # The rule accepts the tombstone without touching its stamps; a tombstone
+        # whose enteredBy came from a body would lend that name to the next term.
+        for f in _POLICY_STAMPS:
+            if f in old:
+                data[f] = old[f]
+            else:
+                data.pop(f, None)
+        return None
+    src = data.get("correctedFrom")
+    if c is None or not src or (old and not old.get("_deleted")):
+        return None
+    row = c.execute("SELECT data FROM records WHERE store='policies' AND id=?", (src,)).fetchone()
+    try:
+        was = json.loads(row[0]) if row else None
+    except Exception:
+        was = None
+    if (isinstance(was, dict) and was.get("_deleted") and was.get("correctedTo") == rid
+            and was.get("enteredBy")):
+        data["enteredBy"], data["enteredAt"] = was["enteredBy"], was.get("enteredAt")
+        # A correction that moved the expiry is a change, by whoever corrected it:
+        # what the rule stamps when it reads the old term live.
+        data["changedBy"], data["changedAt"] = actor["id"], now
     return None
 
 
@@ -2457,6 +2544,13 @@ def _claim_sent_answer(claim):
                  "sentByName": claim.get("sentByName") or claim.get("sentBy"), "sentAt": claim.get("sentAt")}
 
 
+def _not_claimed(claim):
+    """The stored close when the claim is closed as "not claiming this one" (insurance-tracker-contract.md §4.3),
+    else None. The sheet offers no Send on one, so only a stale sheet asks the routes about it."""
+    closed = (claim or {}).get("closed")
+    return closed if isinstance(closed, dict) and closed.get("how") == "notclaimed" else None
+
+
 def _claim_incident_refusal(inp):
     if inp["state"] == "missing":
         return _claim_refusal("incident_not_on_server", 404,
@@ -2509,6 +2603,11 @@ def claim_preview(me, body):
     if refused:
         return refused
     preview, _ = _claim_build(inp, draft, me, cfg)
+    nc = _not_claimed(claim)
+    if nc:
+        # The first stopper: nothing else on the sheet matters until it is reopened (insurance-tracker-contract.md
+        # §2.1). It does not move the digest, so the mail shown is still the mail a reopened claim would send.
+        preview["stoppers"] = [{"code": "not_claimed", "by": nc.get("by"), "at": nc.get("at")}] + preview["stoppers"]
     return 200, dict(head, state="told" if claim.get("toldOtherWayAt") else "draft", **preview)
 
 
@@ -2718,6 +2817,11 @@ def claim_send(me, body):
     refused = _claim_incident_refusal(inp)
     if refused:
         return refused
+    nc = _not_claimed(inp["claim"])
+    if nc:
+        # After "already sent?" and the incident checks, before told_other_way (insurance-tracker-contract.md §2.1).
+        return _claim_refusal("not_claimed", 409, "This claim is closed as not claimed. Reopen it first. Nothing is sent.",
+                              by=nc.get("by"), at=nc.get("at"))
     if inp["claim"].get("toldOtherWayAt"):
         return _claim_refusal("told_other_way", 409, "This claim is recorded as told another way. Nothing is sent.",
                               toldOtherWayAt=inp["claim"]["toldOtherWayAt"])
@@ -4488,6 +4592,9 @@ _MERGE_REFUSE = {
     "buses":      ("regNo", "company", "model", "chassis", "engine"),
     "drivers":    ("busId", "driverSlot"),
     "components": ("state",),
+    # Two people saving one term for one bus write one id; what they typed off the
+    # paper is theirs to disagree on (insurance-tracker-contract.md §5.3).
+    "policies":   insurance_rules.MERGE_REFUSE_POLICIES,
 }
 # Server stamps, the redaction marker and the delete flag. Carrying `_deleted`
 # over from the stored copy would make un-deleting a record impossible.
@@ -4499,11 +4606,12 @@ _MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted"}
 # a person's write clears the AI's `auto`/`reason`/`evidence` and `history` is
 # server-accumulated — is already enforced in `_guard_rbalias`, and where a
 # carry-over would undo that clearing; and every store no client pushes.
+# `claimnotes` is append-only, as `crewnotes`, so it is not here either.
 _MERGE_STORES = frozenset({
     "jobcards", "audits", "fuel", "def", "attendance", "purchases", "buses",
     "drivers", "meta", "users", "trips", "components", "gatechecks",
     "driverreports", "incidents", "breakdowns", "vendors", "gatepasses",
-    "routes", "usage", "claims",
+    "routes", "usage", "claims", "policies",
 })
 
 
