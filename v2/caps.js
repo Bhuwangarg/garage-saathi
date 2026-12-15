@@ -106,6 +106,11 @@
     // whoever logs the accident (`logIncident`); sent by these two, the server's v2_perms.CLAIM_SENDERS.
     // "Owner only" is this one line and that one (insurance-claim-mail-contract.md §1). NEW, not v1's.
     sendClaim: ['owner', 'supervisor'],
+    // Not claiming (the owner's answer 7, 15 Dec 2026; insurance-tracker-owner-answers.md section 6): only the owner
+    // marks a claim "not claiming" or takes the mark off, and the server refuses it from any other role; the supervisor
+    // may suggest it, with a reason. Two capabilities, so a screen never works one out from the other.
+    notClaim: ['owner'],
+    suggestNotClaim: ['owner', 'supervisor'],
     // Issuing the slip that lets a unit out of the gate, and signing off what
     // comes back against it. The supervisor sends the work out, so it is theirs.
     outsideJob: ['owner', 'supervisor'],
@@ -179,7 +184,10 @@
     // Policies: the register of every bus's insurance policy, and the one policy sheet. Declared by
     // Policies; Buses (its Insurance row) and Attention (its insurance rows) list it in `gates`.
     // insurance-tracker-ui.md section 0. NEW, not v1's.
-    insurance: ['owner', 'supervisor'],
+    // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026, answers 3 and 4): the office keeps the policies,
+    // so it is the third role -- and the last: nobody else sees a policy's document or its premium. The server's copy
+    // is v2_perms.INSURANCE_ROLES. `fleet` did not move with it: the office still does not open Buses.
+    insurance: ['owner', 'supervisor', 'office'],
     people: ['owner', 'supervisor'],           // People tab (owner-weighted)
     bills: ['owner', 'supervisor', 'store'],   // Bills tab (store manages supplier bills)
     // Sheet-only actions in v1. These had no route of their own, so v1's
@@ -301,7 +309,7 @@
        * `insights` and `dashboard` are v1's five "what is wrong?" screens
        * folded into these rows (v2-ux.md §5.1: pilferage, insights, safety,
        * breakdowns, alerts, storehealth, gatechecks all become rows here). */
-      gates: ['gateDecide', 'verifyJob', 'challans', 'insights', 'dashboard', 'insurance'],
+      gates: ['gateDecide', 'verifyJob', 'challans', 'insights', 'dashboard', 'insurance', 'notClaim'],
     },
     jobs: {
       title: 'Jobs', word: 'scJobs', order: 3, nav: true, mark: 'job',
@@ -346,7 +354,8 @@
     /* Policies and Claims (insurance-tracker-ui.md section 1). CHANGED ON PURPOSE, insurance-tracker
      * (14 Dec 2026): two screens enter the rail directly after Buses, every later `order` moves down
      * by two, and the pinned "thirteen screens" in test_v2_router.js / test_v2_shell.js / test_v2_ui.js
-     * become fifteen. Neither is in NAV_SLOTS, so on a phone both sit in More. */
+     * become fifteen. Neither is in the owner's or the supervisor's NAV_SLOTS, so on their phones both sit in More;
+     * Policies is in the office's own (NAV_SLOTS below), who keeps the policies. */
     policies: {
       title: 'Policies', word: 'scPolicies', order: 6, nav: true, mark: 'shield',
       declares: ['insurance'],
@@ -355,7 +364,7 @@
     claims: {
       title: 'Claims', word: 'scClaims', order: 7, nav: true, mark: 'doc',
       declares: ['logIncident'],
-      gates: ['sendClaim'],
+      gates: ['sendClaim', 'notClaim', 'suggestNotClaim'],
     },
     store: {
       title: 'Store', word: 'scStore', order: 8, nav: true, mark: 'part',
@@ -381,7 +390,7 @@
       // score. Salary is behind `money` — the gate, not the screen (§3.4).
       gates: ['manageDrivers', 'crewNote', 'manageCrewLogins', 'manageStaff',
               'logIncident', 'money', 'bulkArchiveCrew', 'viewScoreboard',
-              'people', 'sendClaim'],
+              'people', 'sendClaim', 'notClaim', 'suggestNotClaim'],
     },
     duty: {
       title: 'Duty board', word: 'scDuty', order: 11, nav: true, mark: 'seat',
@@ -481,7 +490,9 @@
     mechanic: ['today', 'jobs', 'store', 'me'],
     store: ['today', 'store', 'jobs', 'fuel', 'me'],
     crewmanager: ['today', 'duty', 'people', 'fuel', 'reviews', 'me'],
-    office: ['today', 'people', 'reviews', 'me'],
+    // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026): the office keeps the policies, so Policies is in
+    // its bar, second as Store is the storekeeper's. Left out, it would be a More with one row in it.
+    office: ['today', 'policies', 'people', 'reviews', 'me'],
   };
 
   /* The capabilities v2's screen set genuinely retires: held by a role, used by

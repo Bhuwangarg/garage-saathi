@@ -432,6 +432,48 @@ test('nobody but the owner gets that row, the supervisor who made the suggestion
 mutant('the suggestion row on the supervisor\'s capability', ATT, "{ key: 'notClaim', cap: 'notClaim',", "{ key: 'notClaim', cap: 'suggestNotClaim',", (src) => suggestRoleCheck({ att: src }));
 
 /* =====================================================================================================
+ * 3.9 ONLY BUSES IN SERVICE (insurance-tracker-owner-answers.md section 1)
+ * Opening Attention asks which buses are in service, through Policy.refreshActive: what it asks of whom and how often is
+ * Policy's rule (test_v2_policy.js 18). A bus not seen in 30 days is warned about nowhere.
+ * ===================================================================================================== */
+
+const openCheck = (o) => {
+  for (const role of ['owner', 'supervisor', 'office', 'mechanic']) {
+    const sb = load(Object.assign({ role: role }, o));
+    let asks = 0;
+    sb.DB.putRaw = () => Promise.resolve();
+    sb.DB.get = (s, id) => { if (id === 'insActive') asks++; return Promise.resolve(null); };   // the first thing an ask that is allowed does
+    sb.Attention.mount();
+    const first = asks;
+    sb.Attention.unmount(); sb.Attention.mount();
+    same([first, asks], [0, 0], role + ': no way to ask, and nothing was asked');
+    sb.Policy._reset();
+    sb.Sync.insuranceActive = () => Promise.resolve({ offline: true });
+    sb.Attention.unmount(); sb.Attention.mount();
+    const once = asks;
+    sb.Attention.unmount(); sb.Attention.mount();
+    same([once, asks], role === 'mechanic' ? [0, 0] : [1, 1], role + ': asked as the list opens, and not again when it is opened again at once');
+  }
+};
+test('opening Attention asks which buses are in service: for a holder of insurance, once in ten minutes', () => openCheck());
+mutant('Attention never asks', ATT, "if (p && typeof p.refreshActive === 'function') p.refreshActive();", '', (src) => openCheck({ att: src }));
+mutant('asked each time it opens', POLICY, 'var ACTIVE_EVERY = 600000;', 'var ACTIVE_EVERY = 0;', (src) => openCheck({ policy: src }));
+mutant('asked for somebody who keeps no policies', POLICY, "if (!can('insurance') || offline() || !S", 'if (offline() || !S', (src) => openCheck({ policy: src }));
+
+/* The live shape with 96 buses running (the count the owner's answer was measured on): the one row counts those. */
+const runningCheck = (o) => {
+  const sb = load(o);
+  const d = liveShape();
+  const run = d.buses.slice(0, 96).map((b) => ({ busId: b.id, reg: b.regNo.replace(/ /g, ''), sources: ['gps'], lastSeen: NOW - DAY }));
+  d.meta.push({ key: 'insActive', asOf: NOW, days: 30, at: NOW, buses: run });
+  const rows = rowsOf(sb.Attention.index(d, me('owner'), NOW), 'insurance');
+  same(rows.length, 1, 'one row');
+  assert.strictEqual(rows[0].t, '96 buses have no current insurance recorded', 'it counts the 96 in service, not 273');
+};
+test('the live shape with 96 buses in service: one row, of 96', () => runningCheck());
+mutant('a parked bus warned about', POLICY, 'if (st.notSeen) continue;                    // parked or gone: nothing to warn about', '', (src) => runningCheck({ policy: src }));
+
+/* =====================================================================================================
  * 4. WORDS
  * ===================================================================================================== */
 

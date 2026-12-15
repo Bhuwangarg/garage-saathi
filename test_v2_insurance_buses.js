@@ -4,7 +4,8 @@
  *   1. the Insurance row opens the policy sheet (Policy.open) for a holder of `insurance`; every other paper, and every
  *      other login, keeps round 9's paper sheet;
  *   2. Insurance alone is "expiring" inside Policy.SOON_DAYS (45), the other four papers inside 30;
- *   3. a .pdf on a paper is a document tile, never an <img> and never a link;
+ *   3. a .pdf on a paper is a document tile, never an <img> and never a link; on Insurance there is no picture and no
+ *      document at all (insurance-tracker-owner-answers.md 3): its document is on the policy sheet;
  *   4. the claims card says "Not claimed" for a not-claimed accident.
  * test_v2_buses.js is not touched and must stay green.
  */
@@ -89,6 +90,10 @@ const model = (cache, role) => ({
   cache, replica: { behind: 0, complete: true }, stale: false, offline: false,
 });
 const owner = { id: 'u-owner', role: 'owner' }, office = { id: 'u-office', role: 'office' };
+/* A login without `insurance`. CHANGED ON PURPOSE, insurance-tracker owner answers (2, 15 Dec 2026): this was the office.
+ * Nobody without it can open a bus's page today (v2/caps.js: the page is the owner's and the supervisor's, who hold
+ * both), so these checks draw the page for a storekeeper to hold the rule for whoever is given it next. */
+const store = { id: 'u-store', role: 'store' };
 const ownerP = (o) => load(Object.assign({ user: owner }, o));
 
 // The five papers, all 40 days out: past 30, inside 45.
@@ -108,31 +113,32 @@ const rowOfDiv = (html, label) => {   // a login with no press draws <div class=
 /* ---- 1. the window --------------------------------------------------------------------------------------------- */
 function windows(src) {
   const cache = cacheOf(FORTY());
-  // The office holds no `insurance`: its row is the paper's own reading, so this is the window alone, with nothing
+  // CHANGED ON PURPOSE, insurance-tracker owner answers (2): the office keeps policies now, so the login without
+  // `insurance` is a storekeeper. Its row is the paper's own reading, so this is the window alone, with nothing
   // from Policy.stateOf to cover for it.
-  const l = load({ user: office, cache, src });
-  const html = l.Buses.render(model(cache, 'office'));
+  const l = load({ user: store, cache, src });
+  const html = l.Buses.render(model(cache, 'store'));
   assert(/Insurance<\/div><div class="sub">N-0 · Expires in 40 days/.test(html), 'Insurance at 40 days is expiring (45): ' + rowOfDiv(html, 'Insurance'));
   ['Fitness', 'PUC', 'Permit', 'Road tax'].forEach((w) => {
     assert(!/Expires in/.test(rowOfDiv(html, w)), w + ' at 40 days stays valid (30)');
   });
   // 31 days is inside Insurance's window, outside the other four.
   const c2 = cacheOf(FORTY().map((d) => Object.assign(d, { expiry: T + 31 * DAY })));
-  const html2 = load({ user: office, cache: c2, src }).Buses.render(model(c2, 'office'));
+  const html2 = load({ user: store, cache: c2, src }).Buses.render(model(c2, 'store'));
   assert(/Expires in 31 days/.test(rowOfDiv(html2, 'Insurance')) && !/Expires in/.test(rowOfDiv(html2, 'Fitness')), 'the 30-day line still holds for the rest');
   // 46 days is outside both.
   const c3 = cacheOf(FORTY().map((d) => Object.assign(d, { expiry: T + 46 * DAY })));
-  assert(!/Expires in/.test(rowOfDiv(load({ user: office, cache: c3, src }).Buses.render(model(c3, 'office')), 'Insurance')), '46 days is not expiring');
+  assert(!/Expires in/.test(rowOfDiv(load({ user: store, cache: c3, src }).Buses.render(model(c3, 'store')), 'Insurance')), '46 days is not expiring');
 }
 test('W1 Insurance is expiring inside 45 days, the other four papers inside 30', () => windows());
 test('W2 the window is Policy.SOON_DAYS, read from Policy', () => {
   const cache = cacheOf(FORTY());
-  const l = load({ user: office, cache });
+  const l = load({ user: store, cache });
   assert.strictEqual(l.win.Policy.SOON_DAYS, 45, 'the register\'s constant moved: this check\'s fixture assumes 45');
 });
 test('W3 without policy.js loaded the window is still 45, not 30', () => {
   const cache = cacheOf(FORTY());
-  const html = load({ user: office, cache, policy: false }).Buses.render(model(cache, 'office'));
+  const html = load({ user: store, cache, policy: false }).Buses.render(model(cache, 'store'));
   assert(/Expires in 40 days/.test(rowOfDiv(html, 'Insurance')), 'a missing Policy fell back to the wrong window');
 });
 test('W4 MUTANT must fail: Insurance back at 30 days', () => {
@@ -159,6 +165,14 @@ test('S2 a bus off the road keeps the page\'s own paper reading and no policy-on
   assert(!/premium|Premium|insurer|Insurer/.test(html.replace(/Insurance claims/g, '')), 'a policy-only field on the bus page');
 });
 
+// A changed copy of buses.js must turn the check red; its anchor is in the file exactly once.
+function broken(check, from, to) {
+  assert.strictEqual(SCREEN.split(from).length, 2, 'mutation target not in buses.js exactly once: ' + from);
+  let red = false;
+  try { check(SCREEN.replace(from, () => to)); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with: ' + to);
+}
+
 /* ---- 3. the press -------------------------------------------------------------------------------------------------- */
 function hit(act, type) {
   return { target: { closest(sel) { return sel === '[data-act]' ? { getAttribute: (k) => (k === 'data-act' ? act : k === 'data-bs-type' ? type : null) } : null; } },
@@ -177,7 +191,7 @@ function press(src) {
   // The row's markup is round 9's, unchanged.
   assert.strictEqual((l.Buses.render(model(cache, 'owner')).match(/data-act="busPaper" data-bs-type="/g) || []).length, 5);
   // A login without `insurance` keeps the paper sheet, and never reaches the policy sheet.
-  const o = load({ user: office, cache, src });
+  const o = load({ user: store, cache, src });
   o.clicks[o.clicks.length - 1](hit('busPaper', 'bsPaperIns'));
   assert.strictEqual(o.opened.length, 0, 'a login without `insurance` reached the policy sheet');
   assert.strictEqual(o.sheets.length, 1, 'a login without `insurance` lost the paper sheet');
@@ -190,25 +204,43 @@ test('P2 MUTANT must fail: Insurance opens the paper sheet again', () => {
   try { press(SCREEN.replace(from, 'void 0;')); } catch (e) { red = true; }
   assert(red, 'the check stayed green with the press unwired');
 });
-test('P3 an office login sees the paper row with no policy fields and no policy store read', () => {
+test('P3 a login without `insurance` sees the paper row with no policy fields and no policy store read', () => {
   const cache = cacheOf(FORTY());
-  const html = load({ user: office, cache }).Buses.render(model(cache, 'office'));
-  assert(/Insurance/.test(html) && !/data-act="busPaper"/.test(html), 'the row is a plain row for the office');
-  assert(!/premium|Premium|Policy/.test(html), 'a policy-only field reached the office');
+  const html = load({ user: store, cache }).Buses.render(model(cache, 'store'));
+  assert(/Insurance/.test(html) && !/data-act="busPaper"/.test(html), 'the row is a plain row for a storekeeper');
+  assert(!/premium|Premium|Policy/.test(html), 'a policy-only field reached a storekeeper');
 });
+/* CHANGED ON PURPOSE, insurance-tracker owner answers (2): the office keeps policies. It is not given the Buses screen;
+ * were it given a bus's page, the Insurance row would open the policy sheet there, and nothing else would be a press. */
+function officePage(src) {
+  const cache = cacheOf(FORTY());
+  const l = load({ user: office, cache, src });
+  assert.strictEqual(l.win.Caps.can('office', 'insurance'), true);
+  assert.strictEqual(l.win.Caps.holds('office', 'buses'), false, 'the office was given the Buses screen: say so here, and look at what else it can do on it');
+  const html = l.Buses.render(model(cache, 'office'));
+  assert.strictEqual((html.match(/data-act="busPaper" data-bs-type="[^"]*"/g) || []).join(), 'data-act="busPaper" data-bs-type="bsPaperIns"', 'the office presses Insurance, and no other paper');
+  assert(!/data-act="busPaperFirst"/.test(load({ user: office, cache: cacheOf([]), src }).Buses.render(model(cacheOf([]), 'office'))), 'nor adds one');
+  l.clicks[l.clicks.length - 1](hit('busPaper', 'bsPaperIns'));
+  assert.strictEqual(JSON.stringify([l.opened, l.sheets.length]), JSON.stringify([[BUS], 0]), 'and it is the policy sheet, not the paper sheet');
+}
+test('P4 the office is not given a bus\'s page; were it, its Insurance row opens the policy sheet and no other paper is a press', () => officePage());
+test('P5 MUTANT must fail: the Insurance row a press only for who may change papers', () => broken(officePage, 'policy = p.word === PAPERS[0] && v.mayPolicy;', 'policy = false;'));
+test('P6 MUTANT must fail: every paper a press for who keeps policies', () => broken(officePage, 'policy = p.word === PAPERS[0] && v.mayPolicy;', 'policy = v.mayPolicy;'));
 
-/* ---- 4. a PDF is a document, not a picture ------------------------------------------------------------------------ */
+/* ---- 4. a PDF is a document, not a picture ------------------------------------------------------------------------
+ * CHANGED ON PURPOSE, insurance-tracker owner answers (3): on Fitness, since Insurance draws neither now (D3). */
 function pdf(src) {
-  const docs = [{ type: 'Insurance', number: 'N-0', expiry: T + 300 * DAY, photo: 'https://x.example/policy.pdf' }];
+  const docs = [{ type: 'Fitness', number: 'N-0', expiry: T + 300 * DAY, photo: 'https://x.example/policy.pdf' }];
   const cache = cacheOf(docs);
   const l = ownerP({ cache, src });
-  const sheet = l.Buses.paperSheet(cache.buses[0], 'bsPaperIns');
+  const sheet = l.Buses.paperSheet(cache.buses[0], 'bsPaperFit');
   assert(/photo-blank/.test(sheet), 'a PDF is not the document tile: ' + sheet.slice(0, 300));
   assert(!/<img/.test(sheet), 'a PDF drawn as an <img>');
   assert(!/<a\b/.test(sheet) && !/href=/.test(sheet), 'a PDF drawn as a link');
-  const png = cacheOf([{ type: 'Insurance', number: 'N-0', expiry: T + 300 * DAY, photo: 'https://x.example/p.jpg' }]);
-  const pic = ownerP({ cache: png, src }).Buses.paperSheet(png.buses[0], 'bsPaperIns');
+  const png = cacheOf([{ type: 'Fitness', number: 'N-0', expiry: T + 300 * DAY, photo: 'https://x.example/p.jpg' }]);
+  const pic = ownerP({ cache: png, src }).Buses.paperSheet(png.buses[0], 'bsPaperFit');
   assert(!/photo-blank/.test(pic), 'a picture became a document tile');
+  assert(/<img/.test(pic) && /name="paperPhoto"/.test(sheetOf('Fitness', 'bsPaperFit', '', src)), 'the other papers lost their picture');
 }
 test('D1 a .pdf paper photo is a document tile: no <img>, no link', () => pdf());
 test('D2 MUTANT must fail: the PDF guard dropped', () => {
@@ -218,6 +250,59 @@ test('D2 MUTANT must fail: the PDF guard dropped', () => {
   try { pdf(SCREEN.replace(from, 'if (false) {')); } catch (e) { red = true; }
   assert(red, 'the check stayed green with the PDF guard gone');
 });
+
+/* INSURANCE: no picture, no document and no way to add one, on the page or the paper sheet, whoever is signed in. */
+function sheetOf(type, word, photo, src, user) {
+  const c = cacheOf([{ type, number: 'N-0', expiry: T + 300 * DAY, photo }]);
+  return load({ user: user || owner, cache: c, src }).Buses.paperSheet(c.buses[0], word);
+}
+function noTile(src) {
+  const shown = (html, who) => {
+    assert(!/photo-|<img|bs-pdf|type="file"|data-bs-paperphoto/.test(html), who + ': a document or picture for Insurance: ' + html.slice(0, 400));
+    assert(html.indexOf('x.example') < 0, who + ': the address of the document is in the markup');
+  };
+  for (const photo of ['https://x.example/policy.pdf', 'https://x.example/p.jpg', '']) {
+    for (const user of [store, owner]) {
+      const html = sheetOf('Insurance', 'bsPaperIns', photo, src, user);
+      shown(html, user.role + '\'s paper sheet');
+      assert(/value="N-0"/.test(html) && /type="date"/.test(html), 'the number and the expiry are still there');
+    }
+    const cache = cacheOf([{ type: 'Insurance', number: 'N-0', expiry: T + 300 * DAY, photo }]);
+    const page = load({ user: store, cache, src }).Buses.render(model(cache, 'store'));
+    const at = page.indexOf('>Insurance<'), row = page.slice(page.lastIndexOf('<div class="v2row', at), page.indexOf('<div class="act">', at));
+    shown(row, 'the page\'s row');
+    assert(/N-0 · /.test(row), 'the row says the number and the day: ' + row);
+    assert(page.indexOf('x.example') < 0, 'the address is nowhere on the page');
+  }
+}
+test('D3 Insurance shows its number and its expiry on a bus\'s page and paper sheet, never a document, a picture or a way to add one', () => noTile());
+test('D4 MUTANT must fail: the document tile drawn for Insurance', () => broken(noTile, 'function paperHasPhoto(word) { return word !== PAPERS[0]; }', 'function paperHasPhoto(word) { return true; }'));
+
+/* The paper sheet's own save (nobody can open it on Insurance today): what the old app left on the paper stays, and a
+ * picture chosen on another sheet cannot land on it. */
+async function savedPhoto(src, o) {
+  const cache = cacheOf([{ type: 'Insurance', number: 'N-0', expiry: T + 10 * DAY, photo: o.had }, { type: 'Fitness', number: 'F-0', expiry: T + 10 * DAY, photo: 'https://x.example/f.jpg' }]);
+  const l = load({ user: owner, cache, src });
+  const puts = [];
+  l.win.DB = { get: () => Promise.resolve(JSON.parse(JSON.stringify(cache.buses[0]))), put: (s, r) => { puts.push(r); return Promise.resolve(r); } };
+  l.Buses.paperSheet(cache.buses[0], 'bsPaperFit');        // the last sheet drawn was Fitness's, with its picture
+  if (o.word === 'bsPaperIns') l.Buses.paperSheet(cache.buses[0], 'bsPaperIns');
+  const attrs = { 'data-bs-type': o.word, 'data-bs-bus': BUS, 'data-bs-number': o.number, 'data-bs-had': 'true' };
+  const form = { getAttribute: (k) => attrs[k], querySelector: () => null,
+                 querySelectorAll: () => [['number', o.to || o.number], ['expiry', '2027-11-05']].map((f) => ({ getAttribute: () => f[0], value: f[1] })) };
+  l.win.document.querySelector = (sel) => (sel === '[data-sheet="paper"]' ? form : null);
+  const btn = { getAttribute: (k) => (k === 'data-act' ? 'busPaperSave' : null), setAttribute() {}, removeAttribute() {} };
+  l.clicks[l.clicks.length - 1]({ target: { closest: (sel) => (sel === '[data-act]' ? btn : null) }, preventDefault() {} });
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.strictEqual(puts.length, 1, 'the paper was not saved');
+  const type = o.word === 'bsPaperIns' ? 'Insurance' : 'Fitness';
+  return puts[0].docs.filter((d) => d.type === type && !d.removedAt).map((d) => d.photo).join();
+}
+async function saves(src) {
+  assert.strictEqual(await savedPhoto(src, { word: 'bsPaperIns', number: 'N-0', had: '' }), '', 'an Insurance paper was given a picture');
+  assert.strictEqual(await savedPhoto(src, { word: 'bsPaperIns', number: 'N-0', had: 'https://x.example/old.jpg' }), 'https://x.example/old.jpg', 'what was on it was lost');
+  assert.strictEqual(await savedPhoto(src, { word: 'bsPaperFit', number: 'F-0', had: '' }), 'https://x.example/f.jpg', 'another paper lost its picture');
+}
 
 /* ---- 5. the claims card -------------------------------------------------------------------------------------------- */
 function notClaimed(src) {
@@ -242,5 +327,20 @@ test('C2 MUTANT must fail: the notclaimed branch dropped', () => {
   assert(red, 'the check stayed green with the branch gone');
 });
 
+(async () => {
+const later = async (name, fn) => {
+  try { await fn(); console.log('  ok  ' + name); }
+  catch (e) { console.log(' FAIL ' + name + '\n        ' + String(e.message).split('\n').join('\n        ')); fails++; }
+};
+await later('D5 a save of the Insurance paper writes no picture onto it, and loses none that was there', () => saves());
+await later('D6 MUTANT must fail: what was on the paper lost', async () => {
+  const from = "photo = was >= 0 ? text(row.docs[was].photo) || '' : '';";
+  assert.strictEqual(SCREEN.split(from).length, 2, 'mutation target not in buses.js exactly once');
+  let red = false;
+  try { await saves(SCREEN.replace(from, "photo = '';")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the old picture dropped');
+});
+
 if (fails) { console.log('FAIL ' + fails + ' Insurance-on-Buses check(s) failed'); process.exit(1); }
 console.log('PASS Insurance row on the bus page');
+})();

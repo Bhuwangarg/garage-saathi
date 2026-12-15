@@ -911,6 +911,7 @@
       mayChallans: ctx.mayChallans,
       mayJob: can(role, 'addJob'),
       mayLink: can(role, 'addBus'),
+      mayPolicy: can(role, 'insurance') && !!P,
       mayDuty: can(role, 'assignDriver'),
       /* `liveMap` is what survives of v1's full-screen fleet map: the bus's own
        * position, declared per action rather than inherited from `fleet`,
@@ -1403,13 +1404,16 @@
     for (var i = 0; i < v.papers.length; i++) {
       var p = v.papers[i];
       /* For the owner and the supervisor each row is a press: "Change {paper}", or "Add {paper}" when nothing is
-       * recorded (round 9, item 1). For every other login the row is drawn as before: no control, not a greyed one. */
-      out += (v.mayLink ? '<button type="button" class="v2row bs-paper" data-act="busPaper" data-bs-type="' + esc(p.word) + '">'
-                        : '<div class="v2row bs-paper">')
+       * recorded (round 9, item 1). Insurance opens the policy sheet, so it is a press for whoever keeps policies. For
+       * every other login the row is drawn as before: no control, not a greyed one, and for Insurance the number and the
+       * day it runs out and nothing else (insurance-tracker-owner-answers.md 3). */
+      var act = ' data-act="busPaper" data-bs-type="' + esc(p.word) + '">', policy = p.word === PAPERS[0] && v.mayPolicy;
+      out += (v.mayLink ? '<button type="button" class="v2row bs-paper"' + act
+            : policy ? '<button type="button" class="v2row bs-paper"' + act : '<div class="v2row bs-paper">')
         + '<span class="lead bs-' + PAPER_TONE[p.state] + '">' + draw('doc', 20) + '</span>'
         + '<div class="txt"><div class="t">' + esc(say(p.word)) + '</div>'
         + '<div class="sub">' + esc((p.number || say('bsPaperNoNum')) + ' · ' + paperWords(p)) + '</div></div>'
-        + '<div class="act"></div>' + (v.mayLink ? '</button>' : '</div>');
+        + '<div class="act"></div>' + (v.mayLink || policy ? '</button>' : '</div>');
     }
     // The papers marked removed, on request: kept on the bus, not counted anywhere (round 9, item 1).
     if (v.removedPapers && v.removedPapers.length) {
@@ -2150,7 +2154,12 @@
   /* (e) A BUS'S PAPERS (round 9, item 1; round9-change-and-refuse-ui.md section 1): add, change and remove, as the old
    * app's sheetAddDoc, saveDoc and deleteDoc, for the owner and the supervisor. The expiry is asked, as there; the
    * number and the photo may be empty, as there. The photo is sent before the paper is saved and the paper keeps its
-   * link: never the picture itself, which would travel to every login (every login is sent buses). */
+   * link: never the picture itself, which would travel to every login (every login is sent buses).
+   *
+   * INSURANCE HAS NO PHOTO HERE (insurance-tracker-owner-answers.md 3). Its document is on the policy record, which only
+   * the owner, the supervisor and the office are sent, and they see it on the policy sheet (openPaper). This sheet draws
+   * none for Insurance and puts none on it: a picture the old app left there stays as it was and is not shown. */
+  function paperHasPhoto(word) { return word !== PAPERS[0]; }
   var paperPhoto = null;       // {bus, word, url, state: '' | 'sending' | 'failed'}
 
   function dayValue(ms) {
@@ -2188,7 +2197,7 @@
   function paperSheet(bus, word) {
     var cur = paperInForce(bus && bus.docs, word);
     var exp = cur ? whenMs(cur.expiry) : null;
-    paperPhoto = { bus: bus.id, word: word, url: (cur && text(cur.photo)) || '', state: '' };
+    paperPhoto = paperHasPhoto(word) ? { bus: bus.id, word: word, url: (cur && text(cur.photo)) || '', state: '' } : null;
     var need = exp === null ? 'bsPaperNeedsExpiry' : null;
     return '<form class="bs-sheet" data-sheet="paper" data-bs-bus="' + esc(bus.id) + '" data-bs-type="' + esc(word) + '"'
       + ' data-bs-number="' + esc(cur ? text(cur.number) || '' : '') + '" data-bs-had="' + (cur ? 'true' : '') + '">'
@@ -2196,7 +2205,7 @@
       + '<input class="field" type="text" autocomplete="off" data-field="number" value="' + esc(cur ? text(cur.number) || '' : '') + '"></label>'
       + '<label class="num"><span class="num-l">' + esc(say('bsPaperExpiry')) + '</span>'
       + '<input class="field" type="date" data-field="expiry" value="' + esc(dayValue(exp)) + '"></label>'
-      + '<div data-bs-paperphoto>' + paperPhotoBox(word) + '</div>'
+      + (paperHasPhoto(word) ? '<div data-bs-paperphoto>' + paperPhotoBox(word) + '</div>' : '')
       + '<p class="bs-why" data-bs-need>' + (need ? esc(say(need)) : '') + '</p>'
       + '<button type="button" class="btn btn-primary bs-wideb"' + (need ? ' aria-disabled="true"' : '')
       + ' data-act="busPaperSave">' + esc(say('bsSave')) + '</button>'
@@ -2560,9 +2569,13 @@
     try {
       var row = await db.get('buses', form.getAttribute('data-bs-bus'));
       if (!row) throw new Error('no bus');
-      var now = Date.now();
+      var now = Date.now(), photo = (paperPhoto && paperPhoto.url) || '';
+      if (!paperHasPhoto(word)) {
+        var was = paperIndex(row.docs || [], word, had ? oldNumber : number, !had);
+        photo = was >= 0 ? text(row.docs[was].photo) || '' : '';       // as it was on the bus, never one from here
+      }
       var docs = paperDocsSaved(row.docs, { word: word, oldNumber: oldNumber, had: had, number: number, expiry: expiry,
-                                             photo: (paperPhoto && paperPhoto.url) || '', who: String(me.id), now: now });
+                                             photo: photo, who: String(me.id), now: now });
       row.docs = docs;
       row.updatedAt = now;
       await db.put('buses', row);

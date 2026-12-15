@@ -16,12 +16,26 @@ function test(name, fn) {
 }
 const sorted = (a) => a.slice().sort();
 const ROLES = ['owner', 'supervisor', 'mechanic', 'store', 'crewmanager', 'office', 'driver', 'conductor'];
-const OTHERS = ['store', 'mechanic', 'crewmanager', 'office', 'driver', 'conductor'];
+const OTHERS = ['store', 'mechanic', 'crewmanager', 'driver', 'conductor'];
 
-test('insurance is exactly owner and supervisor, and equals fleet as a set', () => {
-  assert.deepStrictEqual(sorted(Caps.PERMS.insurance), ['owner', 'supervisor']);
-  assert.deepStrictEqual(sorted(Caps.PERMS.insurance), sorted(Caps.PERMS.fleet),
-    'insurance and fleet were meant to be the same two roles');
+/* CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026), answers 3 and 4: the office keeps the policies, so
+ * `insurance` is three roles. It was "exactly owner and supervisor, and equals fleet as a set": the office still does not
+ * hold `fleet` (Buses), so the two are the same set but for the office. */
+test('insurance is exactly owner, supervisor and office: fleet and the office, nobody else', () => {
+  assert.deepStrictEqual(sorted(Caps.PERMS.insurance), ['office', 'owner', 'supervisor']);
+  assert.deepStrictEqual(sorted(Caps.PERMS.insurance), sorted(Caps.PERMS.fleet.concat('office')),
+    'insurance was meant to be fleet and the office');
+  ROLES.forEach((r) => assert.strictEqual(Caps.can(r, 'insurance'), ['owner', 'supervisor', 'office'].indexOf(r) >= 0, r));
+});
+
+/* Answer 7: the owner alone marks a claim "not claiming"; the supervisor may suggest it. The server refuses the mark from
+ * anybody else, so a client that offered it to the supervisor would offer a press that cannot work. */
+test('notClaim is the owner alone; suggestNotClaim is the owner and the supervisor', () => {
+  assert.deepStrictEqual(Caps.PERMS.notClaim, ['owner']);
+  assert.deepStrictEqual(sorted(Caps.PERMS.suggestNotClaim), ['owner', 'supervisor']);
+  ['claims', 'people'].forEach((id) => ['notClaim', 'suggestNotClaim'].forEach((cap) => {
+    assert(Caps.SCREENS[id].gates.indexOf(cap) >= 0, id + ' opens the claim sheet and does not list ' + cap);
+  }));
 });
 
 test('Policies declares insurance, Claims declares logIncident, with the spec marks and gates', () => {
@@ -30,7 +44,9 @@ test('Policies declares insurance, Claims declares logIncident, with the spec ma
   assert.deepStrictEqual(p.declares, ['insurance']);
   assert.deepStrictEqual(c.declares, ['logIncident']);
   assert.strictEqual(p.mark, 'shield'); assert.strictEqual(c.mark, 'doc');
-  assert.deepStrictEqual(p.gates, ['addBus']); assert.deepStrictEqual(c.gates, ['sendClaim']);
+  assert.deepStrictEqual(p.gates, ['addBus']);
+  // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026): not claiming joins Send on the claim sheet.
+  assert.deepStrictEqual(c.gates, ['sendClaim', 'notClaim', 'suggestNotClaim']);
   assert.strictEqual(p.title, 'Policies'); assert.strictEqual(p.word, 'scPolicies');
   assert.strictEqual(c.title, 'Claims'); assert.strictEqual(c.word, 'scClaims');
   assert(p.nav === true && c.nav === true);
@@ -47,7 +63,8 @@ test('orders: Policies 6 and Claims 7 directly after Buses, everything later mov
   assert.strictEqual(new Set(all).size, all.length, 'two screens share an order');
 });
 
-test('only owner and supervisor hold either screen; nobody else does', () => {
+// CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026): the office left OTHERS, for Policies only.
+test('owner and supervisor hold both screens, the office holds Policies and not Claims, nobody else holds either', () => {
   OTHERS.forEach((r) => {
     assert.strictEqual(Caps.holds(r, 'policies'), false, r + ' holds policies');
     assert.strictEqual(Caps.holds(r, 'claims'), false, r + ' holds claims');
@@ -55,6 +72,8 @@ test('only owner and supervisor hold either screen; nobody else does', () => {
   ['owner', 'supervisor'].forEach((r) => {
     assert(Caps.holds(r, 'policies') && Caps.holds(r, 'claims'), r + ' lost a screen');
   });
+  assert.strictEqual(Caps.holds('office', 'policies'), true, 'the office does not hold policies');
+  assert.strictEqual(Caps.holds('office', 'claims'), false, 'the office holds claims');
 });
 
 test('RAIL_OFF.supervisor carries policies and claims; the owner has no RAIL_OFF', () => {
@@ -63,12 +82,15 @@ test('RAIL_OFF.supervisor carries policies and claims; the owner has no RAIL_OFF
   assert.strictEqual(Caps.RAIL_OFF.owner, undefined);
 });
 
-test('Buses and Attention list insurance in their gates; Policies and Claims are in no NAV_SLOTS', () => {
+// CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026): Policies is in the office's bar (it would be a More with one
+// row in it otherwise), and still in nobody else's.
+test('Buses and Attention list insurance in their gates; Policies is in the office bar alone, Claims in none', () => {
   assert(Caps.SCREENS.buses.gates.indexOf('insurance') >= 0);
   assert(Caps.SCREENS.attention.gates.indexOf('insurance') >= 0);
   ROLES.forEach((r) => {
     const slots = Caps.NAV_SLOTS[r] || [];
-    assert(slots.indexOf('policies') < 0 && slots.indexOf('claims') < 0, r + ' has them in the bar');
+    assert.strictEqual(slots.indexOf('policies') >= 0, r === 'office', r + ' and Policies in the bar');
+    assert(slots.indexOf('claims') < 0, r + ' has Claims in the bar');
   });
 });
 

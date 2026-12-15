@@ -347,5 +347,65 @@ for (const [what, to] of [['a field carried forward collides again (the base ign
   check('R4 MUTANT must fail: ' + what, SRC_PA.indexOf(RULE) >= 0 && checkBases(paFrom(SRC_PA.replace(RULE, to)), false) > 0);
 }
 
+/* ---- the office's policy save, still to be sent (insurance-tracker-owner-answers.md 2) --------------------------
+ * The one pending `_redacted` copy that is not replaced by the server's: a bus, or the garage row, that Policy.save marked
+ * `_insurancePart`. Its insurance part goes back on top of the copy that arrived, saying what it was made on
+ * (`_insuranceSeen`) as this device had it. The wiring, through a real push and pull, is test_v2_insurance_db.js 8. */
+function checkOffice(P2, say) {
+  const ok = [];
+  const ins = (number, expiry, more) => Object.assign({ type: 'Insurance', number, expiry }, more || {});
+  const fit = (number) => ({ type: 'Fitness', number, expiry: 9 });
+  const run = (store, id, local, remote, opts) => {
+    const key = store + '|' + id, idf = store === 'meta' ? { key: id } : { id };
+    const l = local && Object.assign({ updatedAt: NOW - 1000 }, idf, local);
+    const d2 = P2.decidePage([{ store, id, rev: 7, data: Object.assign({ updatedAt: NOW - 10 }, idf, remote) }], { [key]: l }, Object.assign({ now: NOW }, owed(key), opts || {}));
+    return { d: d2, row: d2.winners[0] && d2.winners[0].data, kept: d2.merges.indexOf(key) >= 0 };
+  };
+  const MARKED = { _redacted: true, _insurancePart: true };
+  const mine = { odometer: 1, docs: [ins('A', 5), ins('B', 6), fit('old')], _insuranceSeen: { A: 5 } };
+  const theirs = { odometer: 2, docs: [ins('A', 5), fit('new')], _insuranceSeen: { A: 5, C: 1 } };
+  const red = Object.assign({ _redacted: true }, theirs);
+  const nums = (row) => row.docs.map((x) => x.number).join(' ');
+  let x = run('buses', 'b1', Object.assign({}, mine, MARKED), red);
+  ok.push(['P1 a marked bus still owed: its Insurance papers on top of the copy that arrived, the key kept', x.kept && x.d.conflicts.length === 0 && nums(x.row) === 'new A B' && x.row.odometer === 2 && x.row.updatedAt === NOW - 10]);
+  ok.push(['P2 ...still marked and still _redacted, and _insuranceSeen is this device\'s', x.row._redacted === true && x.row._insurancePart === true && JSON.stringify(x.row._insuranceSeen) === '{"A":5}']);
+  x = run('buses', 'b1', Object.assign({}, mine, MARKED), theirs);
+  ok.push(['P3 ...and when the copy that arrived has nothing taken out, the guard is still on', nums(x.row) === 'new A B' && x.row._redacted === true && x.row._insurancePart === true]);
+  x = run('buses', 'b1', mine, red);
+  ok.push(['P4 a save made on a whole copy, when the one that arrived is cut: kept, and marked so that it goes', nums(x.row) === 'new A B' && x.row._insurancePart === true]);
+  const bare = Object.assign({}, mine, MARKED); delete bare._insuranceSeen;
+  x = run('buses', 'b1', bare, red);
+  ok.push(['P5 a save that cannot say what it was made on is not given the arriving copy\'s word for it', nums(x.row) === 'new A B' && !('_insuranceSeen' in x.row)]);
+  x = run('meta', 'garage', Object.assign({ policyInsurer: { A: 'i1', B: 'i2', D: 'i1' }, _insuranceSeen: { A: 'i1', D: 'i1' } }, MARKED), { _redacted: true, policyInsurer: { A: 'i9', C: 'i3', D: 'i1' }, _insuranceSeen: { A: 'i9', C: 'i3', D: 'i1' }, name: 'new' });
+  ok.push(['P6 the garage row: the link made here, and everything else of the copy that arrived', x.kept && x.row.name === 'new' && JSON.stringify(x.row.policyInsurer) === '{"A":"i9","C":"i3","D":"i1","B":"i2"}' && JSON.stringify(x.row._insuranceSeen) === '{"A":"i1","D":"i1"}']);
+  // Everything else as before: the server's copy, whole.
+  const whole = (y, what) => ok.push(['P7 the server\'s copy whole, as before: ' + what, !!y.row && nums(y.row) === 'A new' && !('_insurancePart' in y.row) && JSON.stringify(y.row._insuranceSeen) === '{"A":5,"C":1}']);
+  whole(run('buses', 'b1', Object.assign({}, mine, MARKED), red, { inOutbox: () => false }), 'the save has been sent');
+  whole(run('buses', 'b1', Object.assign({}, mine, MARKED), red, { refused: () => true }), 'the server turned it down');
+  whole(run('buses', 'b1', Object.assign({}, mine, { _redacted: true }), red), 'a _redacted copy nobody marked');
+  whole(run('drivers', 'd1', Object.assign({}, mine, MARKED), red), 'the mark on another store');
+  whole(run('meta', 'seeded', Object.assign({}, mine, MARKED), red), 'the mark on another row of meta');
+  x = run('buses', 'b1', Object.assign({}, mine, MARKED, { updatedAt: NOW - 5 }), red);
+  ok.push(['P8 a copy older than the save changes nothing', x.d.winners.length === 0 && x.d.merges.length === 0]);
+  if (say) ok.forEach(([n, c]) => check(n, c));
+  return ok.filter(([, c]) => !c).map(([n]) => n.slice(0, 2));
+}
+checkOffice(P, true);
+for (const [what, from, to, red] of [
+  ['the server\'s copy over the pending save', 'if (inOutbox(key) && !refused(key) && insuranceSave(r.store, r.id, local)) {', 'if (false) {', 'P1'],
+  ['_insuranceSeen from the copy that arrived', 'if (seen === undefined) delete data._insuranceSeen; else data._insuranceSeen = seen;', '', 'P2'],
+  ['the guard taken off', 'if (local._redacted) data._redacted = true;', '', 'P3'],
+  ['a cut copy left unmarked, so never sent', 'if (data._redacted) data._insurancePart = true;', '', 'P4'],
+  ['a link nobody changed here put over the server\'s', 'if (!seen || mine[k] !== seen[k]) data.policyInsurer[k]', 'data.policyInsurer[k]', 'P6'],
+  ['a save kept after it was sent', 'if (inOutbox(key) && !refused(key) && insuranceSave', 'if (!refused(key) && insuranceSave', 'P7'],
+  ['a save kept after it was refused', 'if (inOutbox(key) && !refused(key) && insuranceSave', 'if (inOutbox(key) && insuranceSave', 'P7'],
+  ['a _redacted copy nobody marked kept', 'return row._redacted === true ? row._insurancePart === true : !!row._insuranceSeen;', 'return !!row._insuranceSeen;', 'P7'],
+  ['the mark meaning something everywhere', "if (!row || (store !== 'buses' && !(store === 'meta' && id === 'garage'))) return false;", 'if (!row) return false;', 'P7'],
+]) {
+  const n = SRC_PA.split(from).length - 1;
+  const said = n === 1 ? checkOffice(paFrom(SRC_PA.replace(from, () => to)), false) : [];
+  check('P MUTANT must fail: ' + what, n === 1 && said.indexOf(red) >= 0);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');
 process.exit(fails ? 1 : 0);

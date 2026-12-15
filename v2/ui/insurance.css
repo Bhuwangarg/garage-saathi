@@ -23,6 +23,18 @@
 [data-v2] [data-density="desk"] .po-row .txt { display: grid; grid-template-columns: calc(var(--tap) * 4) minmax(0, 1fr); gap: var(--s3); align-items: baseline; }
 [data-v2][data-density="desk"] .po-row .sub,
 [data-v2] [data-density="desk"] .po-row .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What the counts do not say (a bus running with no record; nobody could say which are running). At a desk it stands beside
+ * the count of buses, where the line is empty, so it pushes the list down only past two lines; and the space round the
+ * tiles is closed up, so a search's first result starts in the top half of a 768 px screen, in Hindi too. */
+[data-v2] .po-notes { display: grid; gap: var(--s1); margin: 0; min-width: 0; }
+[data-v2] .po-notes .pe-claim-why > span { min-width: 0; overflow-wrap: anywhere; }
+@media (min-width: 1024px) {
+  [data-v2] .po-top { display: flex; align-items: flex-start; gap: var(--s4); }
+  [data-v2] .po-top > .bs-fresh { flex: 0 0 auto; }
+  [data-v2] .po-notes { flex: 1 1 0; }
+  [data-v2] .po-counts { grid-template-columns: repeat(5, minmax(0, 1fr)); margin: var(--s2) 0; }
+  [data-v2] .po-bar { margin-bottom: var(--s2); }
+}
 @media (min-width: 640px) {
   [data-v2] .po-bar { grid-template-columns: minmax(0, var(--field-max)) auto; justify-content: start; align-items: center; }
 }
@@ -35,10 +47,16 @@
 [data-v2] .po-carried { color: var(--ink-dim); font-weight: 400; }
 [data-v2] .po-acts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
 [data-v2] .po-acts > .btn { width: 100%; white-space: normal; }
+/* The walk at a desk: one column, the bus a strip above the form (the integrator, 15 Dec 2026, over UI 3.1's left third,
+ * which stood beside 245 to 467 px of nothing). Still sticky, so the registration stays in view; the form as wide as it was. */
 @media (min-width: 1024px) {
-  [data-v2] .po-walk { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; }
-  [data-v2] .po-walk-top { grid-column: 1 / -1; }
   [data-v2] .po-who { position: sticky; top: 0; }
+  [data-v2] .po-who { z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); padding: var(--s3) var(--pad); }
+  [data-v2] .po-who > p { margin: 0; }
+  [data-v2] .po-walk > [data-po-walk-main] { max-width: calc(var(--field-max) * 1.5); }
+  /* Shift+Tab up the form in a short window: what gets the focus stops below the strip, not under it. */
+  [data-v2] .po-walk > [data-po-walk-main] input, [data-v2] .po-walk > [data-po-walk-main] select,
+  [data-v2] .po-walk > [data-po-walk-main] button { scroll-margin-top: calc(var(--tap) * 4); }
   [data-v2] .po-acts { grid-template-columns: repeat(3, auto); justify-content: start; }
   [data-v2] .po-acts > .btn { width: auto; max-width: var(--btn-max); }
 }

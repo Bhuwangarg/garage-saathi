@@ -1764,6 +1764,10 @@
       rt.onChange(onRoute);
     }
     load(me());
+    /* Which buses are in service decides the insurance rows (insurance-tracker-owner-answers.md 1), so opening this list
+     * asks. Policy holds the rule: holders of `insurance` only, once in ten minutes, a redraw only on another answer. */
+    const p = policy();
+    if (p && typeof p.refreshActive === 'function') p.refreshActive();
     return true;
   }
 

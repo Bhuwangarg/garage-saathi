@@ -125,6 +125,12 @@ function fakeDB(h, seed) {
     rows: (s) => [...stores[s].values()].map(clone),
     get(s, id) { const r = stores[s] && stores[s].get(id); return Promise.resolve(live(r) ? clone(r) : null); },
     all(s) { return Promise.resolve(stores[s] ? [...stores[s].values()].filter(live).map(clone) : []); },
+    gen: () => h.gen,
+    // db.js's putRaw: kept, and nothing on the list to send; it fails if another person's copy was opened since `gen`.
+    putRaw(s, o, base, gen) {
+      if (gen !== undefined && gen !== h.gen) return Promise.reject(new Error('another copy is open'));
+      h.raws.push({ store: s, obj: clone(o), gen }); stores[s].set(keyOf(s, o), clone(o)); return Promise.resolve(o);
+    },
     put(s, o) { h.events.push('put:' + s); h.puts.push({ store: s, obj: clone(o) }); stores[s].set(keyOf(s, o), clone(o)); return Promise.resolve(o); },
     putMany(entries) {
       h.events.push('putMany');
@@ -180,7 +186,8 @@ for (const f of ORDER) SOURCES[f] = read(V2(f));
 function load(o) {
   o = o || {};
   const h = { events: [], puts: [], putManys: [], uploads: [], queued: [], marks: [], sheets: [], toasts: [], refused: {}, shrinks: [],
-              reads: 0, offline: !!o.offline, uploadErr: '', uploadAnswer: null, failPutMany: false };
+              reads: 0, offline: !!o.offline, uploadErr: '', uploadAnswer: null, failPutMany: false,
+              now: NOW, gen: 7, raws: [], loads: [], redraws: 0, asks: 0, active: o.active || null };
   const db = fakeDB(h, o.seed);
   const html = { lang: 'en', setAttribute() {}, getAttribute() { return null; } };
   function FileReader() { this.result = null; this.onload = null; this.onerror = null; }
@@ -206,11 +213,11 @@ function load(o) {
     console: { warn() {}, error() {}, info() {}, log() {} },
     FileReader,
     S: { user: o.user || { id: 'u1', role: 'owner', name: 'Asha' }, route: null, stack: [], cache: { users: USERS } },
-    Boot: { density: () => (o.density || 'yard'), replica: () => ({ behind: 0, complete: true }) },
-    Cache: { load: () => Promise.resolve({}), sig: () => '' },
+    Boot: { density: () => (o.density || 'yard'), replica: () => ({ behind: 0, complete: true }), redraw() { h.redraws++; } },
+    Cache: { load: (names) => { h.loads.push(names.slice()); for (const n of names) sb.S.cache[n] = db.rows(n); return Promise.resolve({}); }, sig: () => '' },
     Sync: {
       info: () => ({ status: h.offline ? 'offline' : 'synced', pending: 0, lastError: '', lastSyncAt: NOW - 60000, lastRev: 1, tableMax: 1, notStored: 0 }),
-      now: () => NOW,
+      now: () => h.now,
       uploadPhoto(d) {
         h.events.push('upload'); h.uploads.push(d);
         return Promise.resolve(h.uploadAnswer ? h.uploadAnswer(d) : (/^data:application\/pdf/.test(d) ? PDF_URL : IMG_URL));
@@ -229,6 +236,8 @@ function load(o) {
     },
     DB: db
   };
+  // GET /insurance/active, as v2/sync.js answers it: { ok, body } | { offline } | { failed }. The route is the server's.
+  if (o.active) sb.Sync.insuranceActive = () => { h.asks++; return Promise.resolve().then(() => h.active()); };
   sb.window = sb;
   const ctx = vm.createContext(sb);
   for (const f of ORDER) vm.runInContext(SOURCES[f], ctx, { filename: V2(f) });
@@ -353,6 +362,8 @@ const docStateCheck = (src) => {
   const b = busWith(paperAt(30, { photo: IMG_URL }));
   let st = P.stateOf(b, [rec(plus(30))], NOW, GARAGE);
   same([st.doc.type, st.doc.url, st.docState], ['pdf', OLD_PDF, 'sent'], 'the record\'s PDF before the paper\'s photo');
+  st = P.stateOf(b, [rec(plus(30), { pdf: [PHOTO_URL] })], NOW, GARAGE);
+  same([st.doc.type, st.doc.url, st.docState], ['image', PHOTO_URL, 'sent'], 'a picture on the record is a picture, and before the paper\'s');
   st = P.stateOf(b, [rec(plus(30), { pdf: [] })], NOW, GARAGE);
   same([st.doc.type, st.doc.url, st.docState], ['image', IMG_URL, 'sent'], 'else the paper\'s photo');
   const bytes = [rec(plus(30), { pdf: [PDF_BYTES] })];
@@ -366,7 +377,9 @@ const docStateCheck = (src) => {
   st = P.stateOf(busWith(paperAt(30)), bytes, NOW, GARAGE);
   same([st.docState, st.missing], ['failed', ['document']], 'refused otherwise: not sent');
 };
-check('4.2 the document: the record\'s PDF, else the paper\'s photo; sending, big (413) and failed told apart', () => docStateCheck());
+check('4.2 the document: the record\'s, picture or PDF, else the paper\'s photo; sending, big (413) and failed told apart', () => docStateCheck());
+mutant('4.2b everything on the record taken for a PDF', POLICY, ["return url ? { url: url, type: isPdf(url) ? 'pdf' : 'image' } : null;",
+                                                                "return url ? { url: url, type: record && record.pdf && record.pdf[0] ? 'pdf' : 'image' } : null;"], docStateCheck);
 mutant('4.2a a 413 shown as a plain failure', POLICY, ["return why === 'toobig' ? 'big' : (why ? 'failed' : 'sending');", "return why ? 'failed' : 'sending';"], docStateCheck);
 
 /* =====================================================================================================
@@ -534,7 +547,9 @@ check('8.2 a write that fails is said, and nothing after it runs', async () => {
 });
 
 /* =====================================================================================================
- * 9. A PICTURE GOES ON THE PAPER, A PDF ON THE RECORD (integrator decision 1)
+ * 9. EVERY DOCUMENT GOES ON THE RECORD, A PICTURE AS A PDF DOES
+ * CHANGED ON PURPOSE, insurance-tracker owner answers (3, 15 Dec 2026): a picture used to go on the bus's Insurance
+ * paper, which every login is sent. Now no document is ever written there.
  * ===================================================================================================== */
 const routeCheck = async (src) => {
   const live = (bus) => insurance(bus).filter((d) => !d.removedAt);
@@ -553,15 +568,72 @@ const routeCheck = async (src) => {
   t = load({ src, seed: seedOf({ n: 30 }) });
   await t.P.save({ mode: 'correct', busId: 'b1', vals: vals({ number: NUMBER, expiry: plus(30), doc: { type: 'image', url: IMG_URL, state: 'sent' } }), now: NOW });
   e = t.h.putManys[0];
-  same([live(e[0].obj).map((d) => d.photo), e[1].obj.pdf], [[IMG_URL], [OLD_PDF]], 'a picture: on the paper, the record\'s PDF as it was');
+  same([live(e[0].obj).map((d) => d.photo), e[1].obj.pdf], [[PHOTO_URL], [IMG_URL]], 'a picture: on the record, the paper\'s photo as it was');
+  t = load({ src, seed: seedOf() });
+  await t.P.save({ mode: 'renew', busId: 'b1', vals: vals({ number: 'NEW 77', start: rd.start, expiry: rd.expiry, doc: { type: 'image', url: IMG_URL, state: 'sent' } }), now: NOW });
+  e = t.h.putManys[0];
+  same([insurance(e[0].obj).filter((d) => d.number === 'NEW 77')[0].photo, e[1].obj.pdf], ['', [IMG_URL]], 'renewed with a picture: the new paper has no photo');
+  // A picture still uploading when Save is pressed: its bytes on the record, marked and queued, and nothing on the bus.
+  t = load({ src, seed: seedOf() });
+  await t.P.save({ mode: 'renew', busId: 'b1', vals: vals({ number: 'NEW 77', start: rd.start, expiry: rd.expiry,
+                                                            doc: { type: 'image', data: IMG_BYTES, url: '', state: 'sending', pending: Promise.resolve(IMG_URL) } }), now: NOW });
+  await settle();
+  same([t.h.putManys[0][1].obj.pdf, t.h.queued.map((q) => q[0] + '.' + q[2]), t.h.events.filter((x) => /^(put|patch):buses/.test(x)).length], [[IMG_BYTES], ['policies.pdf'], 0],
+       'a picture saved while it uploads waits in the queue, on the record');
+  assert(JSON.stringify(t.db.row('buses', 'b1')).indexOf('data:') < 0 && JSON.stringify(t.db.row('buses', 'b1')).indexOf(IMG_URL) < 0, 'and is nowhere on the bus');
   t = load({ src, seed: seedOf({ n: 30 }) });
   await t.P.save({ mode: 'correct', busId: 'b1', vals: vals({ number: NUMBER, expiry: plus(30), doc: { type: 'pdf', data: PDF_BYTES, state: 'big', mb: '3.4' } }), now: NOW });
   same([t.h.putManys[0][1].obj.pdf, t.h.marks.length, t.h.queued.length], [[OLD_PDF], 0, 0], 'a document refused as too large is not saved');
 };
-check('9. PDF save -> record.pdf = [url], paper.photo unchanged; picture save -> paper.photo, record.pdf unchanged', () => routeCheck());
-mutant('9a a PDF written to paper.photo', POLICY, ["var photo = doc && doc.type === 'image' && doc.url ? doc.url : kept;", 'var photo = doc && doc.url ? doc.url : kept;'], routeCheck);
-mutant('9b a picture written to record.pdf', POLICY, ["if (doc && doc.type === 'pdf' && usable(doc)) {", 'if (doc && usable(doc)) {'], routeCheck);
+check('9. a PDF or a picture saved -> record.pdf = [it], the paper\'s photo as it was', () => routeCheck());
+mutant('9a a PDF written to paper.photo', POLICY, ['expiry: msOf(expiry), photo: kept, who: who', "expiry: msOf(expiry), photo: doc && doc.type === 'pdf' && doc.url ? doc.url : kept, who: who"], routeCheck);
+mutant('9b a picture written to the Insurance paper', POLICY, ['expiry: msOf(expiry), photo: kept, who: who', "expiry: msOf(expiry), photo: doc && doc.type === 'image' && doc.url ? doc.url : kept, who: who"], routeCheck);
+mutant('9d a picture left off the record', POLICY, ["      if (doc) {\n        rec.pdf = [doc.url || doc.data];", "      if (doc && doc.type === 'pdf') {\n        rec.pdf = [doc.url || doc.data];"], routeCheck);
 mutant('9c a too-large document saved', POLICY, ["doc.state !== 'big' && ", ''], routeCheck);
+
+/* The sheet's own attach control, pressed as a person presses it: a file chosen in the dialog. */
+const attachCheck = async (src) => {
+  const choose = async (t, file) => {
+    const s = t.h.sheets[t.h.sheets.length - 1];
+    const input = { type: 'file', files: [file], value: 'x', getAttribute: (k) => (k === 'name' ? 'poAttach' : null), hasAttribute: () => false, closest: () => null };
+    for (const fn of (s.dlg._ls.change || []).slice()) fn({ type: 'change', target: input });
+    await settle(); await settle();
+  };
+  const PIC = { name: 'p.jpg', type: 'image/jpeg', size: 900000 };
+  let t = load({ src, seed: { buses: [busWith(paperAt(30))], policies: [rec(plus(30), { pdf: [] })], meta: [GARAGE], users: USERS } });
+  await t.P.open('b1');
+  assert(/name="poAttach"/.test(t.h.sheets[0].body), 'a policy with no document: Attach');
+  await choose(t, PIC);
+  same(t.h.putManys.map((m) => m.map((e) => e.store + ':' + e.obj.id)), [['policies:po-b1-' + plus(30)]], 'one write, the record, and the bus not written');
+  same([t.db.row('policies', 'po-b1-' + plus(30)).pdf, t.db.row('buses', 'b1').docs[0].photo], [[IMG_URL], ''], 'the picture is the record\'s');
+  // A paper with no record: one is made from it. Offline: the picture waits on it, marked and queued.
+  t = load({ src, offline: true, seed: { buses: [busWith(paperAt(30))], policies: [], meta: [GARAGE], users: USERS } });
+  await t.P.open('b1');
+  await choose(t, PIC);
+  const made = t.db.row('policies', 'po-b1-' + plus(30));
+  same([made && made.pdf, made && made.number, t.h.marks, t.h.queued.map((q) => q[1])], [[IMG_BYTES], NUMBER, [['po-b1-' + plus(30), 'pdf']], ['po-b1-' + plus(30)]],
+       'offline, on a record made from the paper, marked and queued');
+  same(t.h.putManys[0].map((e) => e.store), ['policies'], 'and the bus not written');
+  // The live papers have no number, and a record cannot be made without one: said, with no control that would fail.
+  t = load({ src, seed: { buses: [busWith(paperAt(30, { number: '' }))], policies: [], meta: [GARAGE], users: USERS } });
+  await t.P.open('b1');
+  assert(!/name="poAttach"/.test(t.h.sheets[0].body) && t.h.sheets[0].body.indexOf('first fill in the number and the date') >= 0, 'no number: what to do first, and no Attach');
+};
+check('9.2 attached on the policy sheet: a picture goes on the record, made from the paper if need be; the bus is not written', () => attachCheck());
+mutant('9.2a the attached picture put on the paper too', POLICY, ['return Promise.resolve(D.putMany([{ store: STORE, obj: rec }]))',
+  'var b2 = copy(bus); b2.docs = copy(bus.docs); b2.docs[0] = copy(bus.docs[0]); b2.docs[0].photo = doc.url || doc.data; return Promise.resolve(D.putMany([{ store: STORE, obj: rec }, { store: \'buses\', obj: b2 }]))'], attachCheck);
+mutant('9.2b Attach drawn where no record can be made', POLICY, ["(canAttach(st) ? attachHtml('poDocAttach', 'poAttach')", "(true ? attachHtml('poDocAttach', 'poAttach')"], attachCheck);
+
+/* One document at a time: correcting a policy whose document still waits offers nothing to attach over it. */
+const waitsCheck = (src) => {
+  const { P } = load({ src });
+  const b = busWith(paperAt(30)), form = (pdf, o) => P.formHtml(Object.assign({ mode: 'correct', bus: b, st: P.stateOf(b, [rec(plus(30), { pdf })], NOW, GARAGE), garage: GARAGE, online: true, now: NOW, buses: [b] }, o));
+  const waiting = form([IMG_BYTES]), there = form([IMG_URL]);
+  assert(waiting.indexOf('Document still uploading') >= 0 && !/name="poDoc"/.test(waiting), 'still uploading: said, and no attach control');
+  assert(/name="poDoc"/.test(there) && there.indexOf('Document still uploading') < 0, 'uploaded: it can be replaced');
+};
+check('9.3 correcting while the document is still uploading: it says so and offers no second one', () => waitsCheck());
+mutant('9.3a a second document offered over one that waits', POLICY, ["var waits = mode === 'correct' && st.docState === 'sending' && !v.doc;", 'var waits = false;'], waitsCheck);
 
 /* =====================================================================================================
  * 10. A CORRECTION THAT MOVES THE EXPIRY: A NEW RECORD, THEN A TOMBSTONE NAMING IT, IN ONE WRITE (decision 2)
@@ -645,13 +717,16 @@ const docCheck = async (src) => {
   const local = await P.takeDoc({ name: 'p.pdf', type: 'application/pdf', size: 2000 });
   same([local.state, h.uploads.length], ['local', n], 'offline: not tried, kept for the queue');
   const pic = await P.takeDoc({ name: 'p.jpg', type: 'image/jpeg', size: 6000000 });
-  same([pic.type, pic.state], ['image', 'failed'], 'offline, a picture cannot wait in the queue (its place is inside the bus\'s papers)');
+  // CHANGED ON PURPOSE, insurance-tracker owner answers (3): its place is the record, where the queue reaches.
+  same([pic.type, pic.state, pic.data, h.uploads.length], ['image', 'local', IMG_BYTES, n], 'offline, a picture is kept for the queue, as a PDF is');
   h.offline = false;
   const img = await P.takeDoc({ name: 'p.jpg', type: 'image/jpeg', size: 6000000 });
   same([img.type, img.state, img.url, h.shrinks[h.shrinks.length - 1]], ['image', 'sent', IMG_URL, 1400], 'a 6 MB picture is made small (1,400 px), not refused');
   same(P.DOC_MAX_MB, 3, 'contract 12.1: 3 MB');
 };
 check('12. takeDoc: a 3.1 MB PDF refused before reading; 413 final; a PDF never shrunk; a picture shrunk and sent', () => docCheck());
+mutant('12c a picture offline not kept', POLICY, ["      doc.state = 'local';            // it waits in the queue (contract 8), a picture as a PDF does",
+                                                  "      doc.state = doc.type === 'pdf' ? 'local' : 'failed';"], docCheck);
 mutant('12a DOC_MAX_MB raised', POLICY, ['var DOC_MAX_MB = 3;', 'var DOC_MAX_MB = 4;'], docCheck);
 mutant('12b a 413 treated as offline', POLICY, ["if (why === 'toobig') { doc.state = 'big'; doc.mb = mbOf(doc.size); }", "if (false) { doc.state = 'big'; }"], docCheck);
 
@@ -855,12 +930,17 @@ mutant('16a back on the road forgets why', POLICY, ["rec.id = offId(busId); rec.
 /* =====================================================================================================
  * 17. THE STYLES: UI 9.1 VERBATIM, WITHIN THE CHROME 109 FLOOR
  * ===================================================================================================== */
+/* CHANGED ON PURPOSE, the integrator (15 Dec 2026): the walk's bus card beside the form left 245 to 467 px of its column
+ * blank at 1024 and 1366 (the layout sweep's `columns` rule), so it is a strip above the form now. */
+const REPLACED = ['  [data-v2] .po-walk { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; }', '  [data-v2] .po-walk-top { grid-column: 1 / -1; }'];
 const cssCheck = (css) => {
   const block = /```css\n(\/\* insurance-tracker-ui\.md section 9\. Tokens only\.[\s\S]*?)```/.exec(UI_SPEC);
   assert(block, 'the UI spec\'s section 9.1 block is found');
-  for (const l of block[1].split('\n').filter((x) => x.trim())) assert(css.indexOf(l) >= 0, 'insurance.css carries the spec\'s line verbatim: ' + l);
+  for (const l of block[1].split('\n').filter((x) => x.trim() && REPLACED.indexOf(x) < 0)) assert(css.indexOf(l) >= 0, 'insurance.css carries the spec\'s line verbatim: ' + l);
+  for (const l of REPLACED) assert(block[1].indexOf(l) >= 0 && css.indexOf(l) < 0, 'a line that was replaced is back, or is no longer in the spec: ' + l);
 };
-check('17. insurance.css carries UI 9.1 verbatim', () => cssCheck(CSS));
+check('17. insurance.css carries UI 9.1 verbatim, but for the walk\'s two columns at a desk', () => cssCheck(CSS));
+mutant('17b the walk back in two columns', CSS, ['  [data-v2] .po-who > p { margin: 0; }', '  [data-v2] .po-walk { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; }'], cssCheck);
 mutant('17a a line of 9.1 missing', CSS, ['[data-v2] .po { padding: 0 var(--pad); }\n', ''], cssCheck);
 
 const floorCheck = (css) => {
@@ -876,6 +956,184 @@ const floorCheck = (css) => {
 check('17.2 scripts/check-css-floor.sh is clean on insurance.css', () => floorCheck(CSS));
 mutant('17.2a a color-mix() in insurance.css', CSS, ['[data-v2] .po { padding: 0 var(--pad); }',
   '[data-v2] .po { padding: 0 var(--pad); }\n[data-v2] .po-x { color: color-mix(in srgb, var(--ink) 50%, white); }'], floorCheck);
+
+/* =====================================================================================================
+ * 18. ONLY BUSES IN SERVICE ARE COUNTED (owner answers 1)
+ * In service: seen by GPS, redBus or a fuel fill in 30 days, as GET /insurance/active says. A bus that is not is in the
+ * last section and in no count, no walk and no warning. With no answer ever, every bus is in service.
+ * ===================================================================================================== */
+const entry = (busId, reg) => ({ busId, reg, sources: ['fuel'], lastSeen: NOW - DAY });
+const answer = (buses) => ({ asOf: NOW - 60000, days: 30, buses });
+const held = (buses, o) => Object.assign({ key: 'insActive', at: NOW, updatedAt: NOW }, answer(buses), o || {});
+// fleet() with an answer: b1 (lapsed 60 days) and b5 (runs out in 30) not seen; b3 running, named by registration only,
+// as a bus added since the answer is; one registration running with no record at all.
+const RUNNING = [entry('b2', 'MP09A0002'), entry('b4', 'MP09A0004'), entry('b6', 'MP09A0006'), entry('b8', 'MP09A0008'), entry(null, 'MP09A0003'), entry(null, 'RJ14PA0077')];
+
+const activeCheck = (src) => {
+  const { P } = load({ src });
+  const f = fleet();
+  f.meta = [GARAGE, held(RUNNING)];
+  const rd = (s) => f[s] || [];
+  const l = P.listOf(rd, NOW);
+  same(l.counts, { expired: 2, none: 1, soon: 1, insured: 1, offroad: 1 }, 'counted: only what is in service, and a bus marked off the road');
+  same(l.sections.map((s) => s.key + ':' + s.rows.map((x) => x.bus.id).join(',')),
+       ['expired:b2,b8', 'none:b3', 'soon:b4', 'insured:b6', 'offroad:b7', 'notseen:b1,b5'], 'not seen in 30 days: the last section, by registration');
+  same([l.notSeen, l.checked, l.unlisted], [2, true, ['RJ14PA0077']], 'its count, that it was checked, and what runs with no record');
+  same(P.walkList(rd, NOW), ['b2', 'b8', 'b3'], 'the walk leaves the not seen out');
+  same(P.attentionItems(rd, NOW).map((x) => x.kind + ':' + (x.busId || x.count)), ['urgent:b4', 'expired:b8', 'none:2'], 'and so does Attention');
+  const st = P.stateOf(f.buses[0], [], NOW, GARAGE, P.active(rd));
+  same([st.state, st.notSeen, st.days], ['expired', true, 60], 'its own state is still known');
+  assert(/^<span class="badge">Not seen</.test(P.badgeHtml(st)), 'its badge says Not seen, in no warning\'s colour: ' + P.badgeHtml(st));
+  // The server's form of a registration: read from the start, separators ignored, padded.
+  const act = P.active((s) => (s === 'meta' ? [held([entry(null, 'RJ09PA0042'), entry('b2', 'MP09A0002')])] : []));
+  const seen = (regNo, id) => !P.stateOf({ id: id || 'x', regNo, docs: [] }, [], NOW, GARAGE, act).notSeen;
+  same(['RJ 9 PA 42', 'rj-09-pa-0042', 'RJ09PA0042 (Volvo)', 'RJ09PA00421', 'Bus RJ09PA0042'].map((r) => seen(r)), [true, true, true, false, false], 'one registration however it is written');
+  same([seen('MP09 A 2', 'b2'), seen('MP 09 A 0002', 'b99')], [true, false], 'a second record of a bus that has one is not in service twice');
+};
+check('18. in service: counts, sections, the walk and Attention leave out a bus not seen in 30 days; a running one with no record is listed', () => activeCheck());
+mutant('18a a bus not seen counted with the uninsured', POLICY, ['if (all[i].st.notSeen) { by.notseen.push(all[i]); continue; }', ''], activeCheck);
+mutant('18b the walk takes a bus not seen', POLICY, ["      if (all[i].st.notSeen) continue;\n      if (all[i].st.state === 'expired') exp.push(all[i]);", "      if (all[i].st.state === 'expired') exp.push(all[i]);"], activeCheck);
+mutant('18c Attention warns about a bus not seen', POLICY, ['if (st.notSeen) continue;                    // parked or gone: nothing to warn about', ''], activeCheck);
+mutant('18d registrations not padded', POLICY, ["('0' + m[2]).slice(-2)", 'm[2]'], activeCheck);
+mutant('18e a repeated record in service by its registration', POLICY, ['if (e && e.busId) { act.ids[e.busId] = true; n++; }', 'if (e && e.busId) { act.ids[e.busId] = true; act.regs[reg] = true; n++; }'], activeCheck);
+mutant('18f not seen drawn as a warning', POLICY, ["if (st.notSeen) return '<span class=\"badge\">'", "if (st.notSeen) return '<span class=\"badge badge-warn\">'"], activeCheck);
+
+const unknownCheck = (src) => {
+  const { P } = load({ src });
+  const none = fleet(), l0 = P.listOf((s) => none[s] || [], NOW), items0 = P.attentionItems((s) => none[s] || [], NOW);
+  same([l0.checked, l0.notSeen, l0.unlisted, l0.counts], [false, 0, [], { expired: 3, none: 1, soon: 2, insured: 1, offroad: 1 }], 'no answer ever: not checked, every bus counted');
+  // An answer naming no bus is a feed that has stopped, not a fleet that has.
+  const empty = fleet(); empty.meta = [GARAGE, held([])];
+  const l1 = P.listOf((s) => empty[s] || [], NOW);
+  same([l1.checked, l1.counts], [false, l0.counts], 'an empty answer is no answer');
+  same(P.attentionItems((s) => empty[s] || [], NOW), items0, 'and Attention warns about every bus');
+};
+check('18.2 before any answer, and on an empty one, every bus counts as in service and the list says it was not checked', () => unknownCheck());
+mutant('18.2a no answer read as nothing running', POLICY, ['return !act || has(act.ids, bus && bus.id) || has(act.regs, canonReg(bus && bus.regNo));', 'return !!act && (has(act.ids, bus && bus.id) || has(act.regs, canonReg(bus && bus.regNo)));'], unknownCheck);
+mutant('18.2b an empty answer taken as the fleet parked', POLICY, ['return n ? act : null;', 'return row ? act : null;'], unknownCheck);
+
+const refreshCheck = async (src) => {
+  const MIN = 60000, yes = () => ({ ok: true, body: answer([entry('b1', 'MP09AB1234')]) });
+  let t = load({ src, seed: seedOf(), active: yes });
+  same([await t.P.refreshActive(), t.h.asks], [true, 1], 'asked, and kept');
+  const row = t.db.row('meta', 'insActive');
+  same([row && row.at, row && row.buses.length, t.h.raws.map((r) => r.store + ':' + r.gen)], [NOW, 1, ['meta:7']], 'this device\'s own row in meta, written raw, in the copy that asked');
+  assert(!t.h.puts.length && !t.h.putManys.length && !t.h.events.filter((e) => /^put/.test(e)).length, 'nothing put on the list to send');
+  same([t.h.loads, t.h.redraws, Object.keys(t.P.active().ids)], [[['meta']], 1, ['b1']], 're-read, drawn once, and Policy.active() gives it');
+  same([await t.P.refreshActive(), t.h.asks], [false, 1], 'again at once: not asked');
+  t.h.now = NOW + 10 * MIN - 1000;
+  same([await t.P.refreshActive(), t.h.asks], [false, 1], 'nor within ten minutes');
+  t.h.now = NOW + 10 * MIN;
+  same([await t.P.refreshActive(), t.h.asks, t.h.redraws, t.db.row('meta', 'insActive').at], [false, 2, 1, NOW + 10 * MIN], 'at ten minutes, asked; the same buses: the time kept, nothing drawn');
+  t.h.now += 10 * MIN; t.h.active = () => ({ ok: true, body: answer([entry('b1', 'MP09AB1234'), entry('b2', 'MP09AB1235')]) });
+  same([await t.P.refreshActive(), t.h.redraws], [true, 2], 'another answer is drawn');
+  // Reopened a minute later: the row says when it was asked.
+  t.P._reset(); t.h.now += MIN;
+  same([await t.P.refreshActive(), t.h.asks], [false, 3], 'a reload does not ask again inside the ten minutes');
+
+  // What fails leaves what was held.
+  t = load({ src, seed: Object.assign(seedOf(), { meta: [GARAGE, held([entry('b1', 'MP09AB1234')], { at: NOW - 60 * MIN })] }), active: () => ({ failed: 500 }) });
+  same([await t.P.refreshActive(), t.h.raws.length, t.db.row('meta', 'insActive').buses.length], [false, 0, 1], 'a refusal keeps the old answer');
+  t.h.now += 10 * MIN; t.h.active = () => ({ ok: true, body: answer([]) });
+  same([await t.P.refreshActive(), t.h.raws.length], [false, 0], 'so does an empty one');
+  t.h.now += 10 * MIN; t.h.active = () => ({ offline: true });
+  await t.P.refreshActive(); t.h.now += MIN; t.h.active = yes;
+  await t.P.refreshActive();
+  same([t.h.asks, t.h.raws.length], [4, 1], 'a try that never reached the server is repeated after a minute');
+
+  // Who does not ask, and whose answer it is.
+  t = load({ src, seed: seedOf(), active: yes, offline: true });
+  same([await t.P.refreshActive(), t.h.asks], [false, 0], 'offline: not asked');
+  for (const role of ['store', 'mechanic', 'driver', 'crewmanager']) {
+    t = load({ src, seed: seedOf(), active: yes, user: { id: 'u9', role, name: 'X' } });
+    same([await t.P.refreshActive(), t.h.asks], [false, 0], role + ': not asked');
+  }
+  t = load({ src, seed: seedOf(), active: yes, user: { id: 'u9', role: 'office', name: 'X' } });
+  same([await t.P.refreshActive(), t.h.asks], [true, 1], 'the office asks');
+  t = load({ src, seed: seedOf(), active: yes });
+  t.h.active = () => { t.sb.S.user = { id: 'u2', role: 'owner', name: 'Vikram' }; return yes(); };
+  same([await t.P.refreshActive(), t.h.raws.length], [false, 0], 'another person signed in meanwhile: not written into their copy');
+};
+check('18.3 refreshActive: at most once in ten minutes, by a holder with a connection; kept on this device, never sent; a failure keeps the last', () => refreshCheck());
+mutant('18.3a asked every time', POLICY, ['var ACTIVE_EVERY = 600000;', 'var ACTIVE_EVERY = 0;'], refreshCheck);
+mutant('18.3b put on the list to send', POLICY, ["D.putRaw('meta', {", "D.put('meta', {"], refreshCheck);
+mutant('18.3c asked by anybody', POLICY, ["if (!can('insurance') || offline() || !S", 'if (offline() || !S'], refreshCheck);
+mutant('18.3d drawn again for the same answer', POLICY, ['if (!changed) return false;', ''], refreshCheck);
+mutant('18.3e kept for whoever is signed in now', POLICY, ['if (!act || (me() || {}).id !== u.id) return false;', 'if (!act) return false;'], refreshCheck);
+
+/* =====================================================================================================
+ * 19. THE OFFICE KEEPS POLICIES TOO (owner answers 2)
+ * It writes the insurance part of a bus and of the garage row and nothing else of either: the server takes only that,
+ * and the device offers only that.
+ * ===================================================================================================== */
+const OFFICE = { id: 'u5', role: 'office', name: 'Ritu' };
+const officeFormCheck = async (src) => {
+  const bus = busWith(paperAt(10)), sel = (user, garage) => {
+    const { P } = load({ src, user });
+    const html = P.formHtml({ mode: 'renew', bus, st: P.stateOf(bus, [], NOW, garage), garage, online: true, now: NOW, buses: [bus] });
+    return (/<select class="select" data-po-f="insurer"[\s\S]*?<\/select>/.exec(html) || [''])[0].match(/value="[^"]*"/g).join(' ');
+  };
+  for (const role of ['owner', 'supervisor']) assert(sel({ id: 'u1', role, name: 'A' }, GARAGE).indexOf('"_new"') >= 0, role + ' adds an insurer');
+  const of = sel(OFFICE, GARAGE);
+  assert(of.indexOf('"ins1"') >= 0 && of.indexOf('"_nk"') >= 0 && of.indexOf('"_new"') < 0, 'the office chooses one and adds none: ' + of);
+  // An empty list: nothing to choose, and the policy still saves and says what is missing.
+  const bare = { key: 'garage', insurers: [], policyInsurer: {} };
+  assert(sel(OFFICE, bare).indexOf('"_new"') < 0, 'an empty list is no reason to offer it');
+  const t = load({ src, user: OFFICE, seed: { buses: [bus], policies: [], meta: [bare], users: USERS } });
+  const rd = t.P.renewDates(plus(10));
+  const r = await t.P.save({ mode: 'renew', busId: 'b1', vals: vals({ insurer: '_nk', number: 'NEW 77', start: rd.start, expiry: rd.expiry }), now: NOW });
+  const st = t.P.stateOf(t.db.row('buses', 'b1'), t.db.rows('policies'), NOW, t.db.row('meta', 'garage'));
+  same([r.ok, st.state, st.paper && st.paper.number, st.missing.indexOf('insurer') >= 0, t.P.stateSentence(st).indexOf('Details missing') >= 0], [true, 'insured', 'NEW 77', true, true], 'saved, Details missing');
+  // However it came by the value, it adds none.
+  const r2 = await t.P.save({ mode: 'correct', busId: 'b1', vals: vals({ insurer: '_new', newInsurer: 'Made Up', number: 'NEW 77', start: rd.start, expiry: rd.expiry }), now: NOW });
+  same([r2.ok, r2.linked, t.db.row('meta', 'garage').insurers], [true, false, []], 'and writes no insurer');
+};
+check('19. the office picks from the insurers there are and adds none; with none the policy still saves and says Details missing', () => officeFormCheck());
+mutant('19a the office offered a new insurer', POLICY, ["function mayAddInsurer() { return can('garageSetup'); }", "function mayAddInsurer() { return can('insurance'); }"], officeFormCheck);
+
+/* Its copies come with fields taken out. What is written from them says so still, and carries the one mark sync.js lets
+ * through (test_v2_insurance_db.js 6): only from this save, only on a copy that was cut. */
+const officeSaveCheck = async (src) => {
+  const cutBus = busWith(paperAt(10), { _redacted: true, model: 'Volvo' }), cutGarage = Object.assign({}, GARAGE, { _redacted: true, name: 'The garage' });
+  const go = async (user, bus, garage) => {
+    const t = load({ src, user, seed: { buses: [bus], policies: [rec(plus(10))], meta: [garage], users: USERS } });
+    const rd = t.P.renewDates(plus(10));
+    const r = await t.P.save({ mode: 'renew', busId: 'b1', vals: vals({ insurer: 'ins1', number: 'NEW 77', start: rd.start, expiry: rd.expiry }), now: NOW });
+    assert(r.ok, 'the save went through');
+    return { t, r, bus: t.h.putManys[0][0].obj, garage: t.h.puts.filter((p) => p.store === 'meta').map((p) => p.obj), others: t.h.putManys[0].slice(1).map((e) => e.obj) };
+  };
+  let x = await go(OFFICE, cutBus, cutGarage);
+  same([x.bus._redacted, x.bus._insurancePart, x.bus.model, insurance(x.bus).length], [true, true, 'Volvo', 2], 'the bus: still says what it is, marked, its paper on it');
+  same([x.r.linked, x.garage.length], [true, 1], 'the garage row written once');
+  same(x.garage[0], Object.assign({}, cutGarage, { policyInsurer: { 'AB12/34': 'ins1', NEW77: 'ins1' }, _insurancePart: true }), 'the link, the mark, and nothing else changed');
+  assert(x.others.every((o) => !('_insurancePart' in o)), 'no mark on the policy itself');
+  x = await go(OFFICE, busWith(paperAt(10)), GARAGE);
+  assert(!('_insurancePart' in x.bus) && x.garage.length === 1 && !('_insurancePart' in x.garage[0]), 'a copy that was never cut carries no mark');
+  x = await go({ id: 'u1', role: 'owner', name: 'Asha' }, busWith(paperAt(10)), GARAGE);
+  assert(!('_insurancePart' in x.bus) && x.garage.length === 1 && !('_insurancePart' in x.garage[0]), 'nor does the owner\'s');
+};
+check('19.2 the office\'s save on copies with fields taken out: the bus and the garage row keep _redacted and carry the mark; no other record does', () => officeSaveCheck());
+mutant('19.2a the save not marked, so never sent', POLICY, ['if (row._redacted === true) row._insurancePart = true;', ''], officeSaveCheck);
+mutant('19.2b _redacted taken off', POLICY, ['if (row._redacted === true) row._insurancePart = true;', 'if (row._redacted === true) { row._insurancePart = true; delete row._redacted; }'], officeSaveCheck);
+mutant('19.2c every save marked', POLICY, ['if (row._redacted === true) row._insurancePart = true;', 'row._insurancePart = true;'], officeSaveCheck);
+mutant('19.2d the cut garage row handed to the writer that refuses it', POLICY, ['if (g0 && g0._redacted === true) {', 'if (false) {'], officeSaveCheck);
+
+/* Keeping policies opened the policy sheet to the office, and nothing else of a bus. */
+const officeSheetCheck = async (src) => {
+  const t = load({ src, user: OFFICE, seed: seedOf({ n: 10 }) });
+  await t.P.open('b1'); await t.P.renew('b1');
+  same(t.h.sheets.length, 2, 'the office opens the policy and Renew');
+  const said = t.h.sheets.map((s) => s.body).join('').match(/data-po="[^"]*"/g).map((a) => a.slice(9, -1));
+  const own = ['poPdfOpen', 'poRenew', 'poHandMark', 'poCorrect', 'poOffBtn', 'poRenewSave', 'poBackToPolicy'];
+  same(said.filter((a, i) => own.indexOf(a) < 0 && said.indexOf(a) === i), [], 'every control on them is the policy\'s own');
+  for (const cap of ['addBus', 'garageSetup']) assert.strictEqual(t.sb.Caps.can('office', cap), false, 'the office does not hold ' + cap);
+  assert.strictEqual(t.sb.Caps.can('office', 'insurance'), true);
+};
+check('19.3 the office opens the policy sheet and Renew, and gets no other control over a bus', () => officeSheetCheck());
+mutant('19.3a a control of the bus page on the policy sheet', POLICY, ["var back = '<button type=\"button\" class=\"btn btn-quiet\" data-po=\"poBackToPolicy\">'",
+  "var back = '<button type=\"button\" class=\"btn\" data-po=\"bsEdit\">Edit the bus</button><button type=\"button\" class=\"btn btn-quiet\" data-po=\"poBackToPolicy\">'"], officeSheetCheck);
+mutant('19.3b the sheet kept from the office', POLICY, ["    if (!busId || !can('insurance')) return Promise.resolve(null);\n    var V = overlay();\n    if (!V || typeof V.openSheet !== 'function') return Promise.resolve(null);\n    return load(busId).then(function (d) {\n      if (!d.bus) return null;\n      var c = sheetCtx(d, busId, 'policy');",
+  "    if (!busId || !can('addBus')) return Promise.resolve(null);\n    var V = overlay();\n    if (!V || typeof V.openSheet !== 'function') return Promise.resolve(null);\n    return load(busId).then(function (d) {\n      if (!d.bus) return null;\n      var c = sheetCtx(d, busId, 'policy');"], officeSheetCheck);
 
 (async () => {
   for (const [name, fn] of QUEUE) {

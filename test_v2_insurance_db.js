@@ -44,7 +44,10 @@ const ROOT = __dirname;
 const SRC = {
   db: fs.readFileSync(process.env.INSURANCE_DB_DB || path.join(ROOT, 'v2', 'db.js'), 'utf8'),
   sync: fs.readFileSync(process.env.INSURANCE_DB_SYNC || path.join(ROOT, 'v2', 'sync.js'), 'utf8'),
+  pull: fs.readFileSync(path.join(ROOT, 'v2', 'pullapply.js'), 'utf8'),
 };
+// v2/pullapply.js from SRC.pull, so a check can break it as it breaks sync.js.
+const pullApply = () => { const box = { module: { exports: {} } }; vm.runInNewContext(SRC.pull, box, { filename: 'v2/pullapply.js' }); return box.module.exports; };
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const noComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, ' ');
@@ -178,12 +181,21 @@ async function serve(srv, url, opts) {
   }
   if (u.indexOf('/push') >= 0) {
     const b = JSON.parse(opts.body);
+    if (srv.down) throw new TypeError('Failed to fetch');
     srv.pushes.push(clone(b.records));
     // srv.refuse(record): the server's reason for turning one record away, as sync_server.py names it, or null.
-    const refused = b.records.map((r) => (srv.refuse ? { store: r.store, id: r.id, reason: srv.refuse(r) } : null)).filter((r) => r && r.reason);
+    // srv.extra(record): what a refusal carries besides, as the server's own copy on a stale one.
+    const refused = b.records.map((r) => (srv.refuse ? Object.assign({ store: r.store, id: r.id, reason: srv.refuse(r) }, srv.extra ? srv.extra(r) : null) : null)).filter((r) => r && r.reason);
     return res(200, { ok: true, applied: b.records.length - refused.length, rejected: refused.length, refused, maxRev: 1 });
   }
-  if (u.indexOf('/pull') >= 0) { srv.pulls++; return res(200, { records: [], maxRev: 1, more: false, tableMax: 1 }); }
+  if (u.indexOf('/pull') >= 0) {
+    srv.pulls++;
+    if (!srv.table) return res(200, { records: [], maxRev: 1, more: false, tableMax: 1 });
+    // srv.table: { 'store|id': { store, id, rev, data } }, answered by rev and by store as the server does.
+    const q = new URL(u).searchParams, only = (q.get('store') || '').split(',').filter(Boolean), since = Number(q.get('since') || 0);
+    const all = Object.keys(srv.table).map((k) => srv.table[k]), max = Math.max(1, ...all.map((r) => r.rev));
+    return res(200, { records: clone(all.filter((r) => r.rev > since && (!only.length || only.indexOf(r.store) >= 0))), maxRev: max, more: false, tableMax: max });
+  }
   return res(200, { ok: true });
 }
 
@@ -210,7 +222,7 @@ function page(dev, srv, o) {
     clearInterval: (id) => { timers.delete(id); clearInterval(id); },
     location: { hostname: 'localhost', protocol: 'http:', origin: 'http://localhost' },
     AbortController: undefined,
-    PullApply: require(path.join(ROOT, 'v2', 'pullapply.js')),
+    PullApply: pullApply(),
     // The picture shrinker, counted: a PDF must never be handed to it (contract §8).
     V2: { shrinkDataUrl: async (d) => { srv.shrunk.push(d); return ''; } },
     fetch: (url, opts) => serve(srv, url, opts),
@@ -247,6 +259,17 @@ const BUS = (extra) => Object.assign({ id: 'b1', regNo: 'RJ14 PA 0001', updatedA
   docs: [{ type: 'Insurance', number: 'TEST/0001', expiry: Date.UTC(2026, 2, 15), photo: '' }] }, extra || {});
 const POLICY = (expiry, extra) => Object.assign({ id: 'po-b1-' + expiry, kind: 'policy', busId: 'b1', number: 'TEST/0001',
   start: null, expiry, premium: 12000, idv: null, cover: 'comp', pdf: [], how: 'walk', renews: null, correctedFrom: null }, extra || {});
+
+/* Break one line of sync.js ('sync') or pullapply.js ('pull') at a time, in memory: the scenario must say the thing that
+ * line is there for. */
+async function mutants(n, run, list) {
+  for (const [file, what, from, to, says] of list) {
+    const whole = SRC[file], times = whole.split(from).length - 1;
+    let red = [];
+    if (times === 1) { SRC[file] = whole.replace(from, () => to); try { red = await run(); } finally { SRC[file] = whole; } }
+    check(n + '. MUTANT must fail: ' + what, times === 1 && red.some((x) => x.indexOf(says) >= 0), times === 1 ? 'said: ' + red.join('; ') : 'the anchor is in ' + file + ' ' + times + ' times, not once');
+  }
+}
 
 async function main() {
   /* ---- 1. the stores ------------------------------------------------------------------------------------------- */
@@ -494,6 +517,180 @@ async function main() {
       /'policies'/.test(photo) && /'incidents'/.test(photo) && /'claims'/.test(photo), photo);
     check('5. db.js keys both by id and creates no index',
       /\bpolicies:\s*'id'/.test(SRC.db) && /\bclaimnotes:\s*'id'/.test(SRC.db) && !/createIndex/.test(SRC.db));
+  }
+
+  /* ---- 6. THE OFFICE'S POLICY SAVE (insurance-tracker-owner-answers.md 2) ------------------------------------------
+   * The office's copies of the garage row and of a bus with a crew phone come `_redacted`, and no `_redacted` copy is
+   * pushed: the server would store the gaps. One exception, for the one write the server cuts down to its insurance part
+   * (insurance_rules.part_write): a `_redacted` bus, or meta/garage, that Policy.save marked `_insurancePart`. What goes
+   * still says `_redacted`, which is what the server refuses from a login that may write the whole record. */
+  const officeSave = async () => {
+    const dev = device(), srv = newServer(), bad = [];
+    const want = (ok, what) => { if (!ok) bad.push(what); };
+    srv.refuse = (r) => (r.store === 'buses' && r.id === 'b3' ? 'that insurer is not in the list' : null);
+    const h = await started(dev, srv);
+    const red = (o) => Object.assign({ _redacted: true }, o), mark = (o) => Object.assign({ _insurancePart: true }, o);
+    await h.DB.put('buses', mark(red(BUS())));
+    await h.DB.put('meta', mark(red({ key: 'garage', name: 'Test Garage', policyInsurer: { 'TEST/0001': 'ins1' } })));
+    await h.DB.put('buses', red(BUS({ id: 'b2' })));                    // a redacted bus nobody marked
+    await h.DB.put('drivers', mark(red({ id: 'd1', name: 'Test' })));   // the mark on a store it means nothing on
+    await h.DB.put('buses', mark(red(BUS({ id: 'b3' }))));              // marked, and the server turns it away
+    await ticks(h, 3);
+    const bus = sentOf(srv, 'buses', 'b1')[0], garage = sentOf(srv, 'meta', 'garage')[0];
+    want(bus && bus.data.docs[0].number === 'TEST/0001', 'the office\'s marked bus was not pushed');
+    want(garage && garage.data.policyInsurer['TEST/0001'] === 'ins1', 'the office\'s marked garage row was not pushed');
+    want(bus && garage && bus.data._redacted === true && garage.data._redacted === true, 'a pushed copy no longer says _redacted');
+    want(!sentOf(srv, 'buses', 'b2').length, 'an unmarked _redacted bus was pushed');
+    want(!sentOf(srv, 'drivers', 'd1').length, 'a marked _redacted crew record was pushed');
+    const turned = h.Sync.refused();
+    want(turned.length === 1 && turned[0].store === 'buses' && turned[0].id === 'b3' && turned[0].reason === 'that insurer is not in the list',
+      'the refused save is not on the refused list with its reason: ' + JSON.stringify(turned));
+    await stopped(h);
+    return bad;
+  };
+  {
+    const bad = await officeSave();
+    check('6. the office\'s policy save is pushed (its _redacted bus and garage row, still saying _redacted); no other _redacted copy is; a refusal is on the refused list', !bad.length, bad.join('; '));
+    // Which copies are such a save is PullApply.insuranceSave's to say, for the push and for the pull (check 8).
+    const LINE = 'if (rec.data && rec.data._redacted && !PullApply.insuranceSave(rec.store, rec.id, rec.data)) { dropKey(key); saveOutbox(); continue; }';
+    const PART = "if (!row || (store !== 'buses' && !(store === 'meta' && id === 'garage'))) return false;";
+    await mutants('6', officeSave, [
+      ['sync', 'the exception gone: the save lost without a word', LINE, LINE.replace(' && !PullApply.insuranceSave(rec.store, rec.id, rec.data)', ''), 'marked bus was not pushed'],
+      ['sync', 'every _redacted copy let through', LINE, '', 'unmarked _redacted bus was pushed'],
+      ['pull', 'the mark let through on any store', PART, 'if (!row) return false;', 'crew record was pushed'],
+      ['pull', 'the garage row left out of the exception', PART, PART.replace("id === 'garage'", 'false'), 'garage row was not pushed'],
+      ['sync', '_redacted taken off on the way out', '      rec = outgoing(rec); ', '      rec = outgoing(rec); rec.data = Object.assign({}, rec.data); delete rec.data._redacted; ', 'no longer says _redacted'],
+    ]);
+  }
+
+  /* ---- 8. AN OFFICE SAVE STILL WAITING TO BE SENT OUTLIVES A PULL (insurance-tracker-owner-answers.md 2) ----------------
+   * The sends fail, a pull gets through (after a rewind the pull goes first) and brings a newer copy of the same bus and
+   * of the garage row: somebody typed an odometer, somebody linked another policy. The renewal is put back on top with
+   * `_insuranceSeen` as it was when the office edited, and goes when a send gets through. Then the server's copy is
+   * taken as ever. Every other _redacted copy is replaced, as before. `o.plain`: a bus with nothing taken out, which
+   * carries no mark and is known by `_insuranceSeen`. */
+  const EXP = Date.UTC(2026, 2, 15), NEXT = Date.UTC(2027, 2, 15);
+  const paper = (number, expiry) => ({ type: 'Insurance', number, expiry, photo: '' });
+  const fitness = (number) => ({ type: 'Fitness', number, expiry: NEXT, photo: '' });
+  const heldSave = async (o) => {
+    o = o || {};
+    const dev = device(), srv = newServer(), bad = [], want = (ok, what) => { if (!ok) bad.push(what); };
+    const red = o.plain ? {} : { _redacted: true }, mark = o.plain ? {} : { _insurancePart: true };
+    const t0 = Date.now() - 3 * DAY;
+    const at = (rev, store, id, data) => { srv.table[store + '|' + id] = { store, id, rev, data }; };
+    const bus = (rev, t, more) => at(rev, 'buses', 'b1', Object.assign(BUS({ updatedAt: t, odometer: rev, docs: [paper('TEST/0001', EXP), fitness('F' + rev)] }), red, { _insuranceSeen: { 'TEST/0001': EXP } }, more));
+    const garage = (rev, t, links) => at(rev, 'meta', 'garage', { key: 'garage', name: 'Test Garage', updatedAt: t, _redacted: true, policyInsurer: links, _insuranceSeen: links });
+    srv.table = {};
+    bus(10, t0); garage(11, t0, { 'TEST/0001': 'ins1' });
+    at(12, 'buses', 'b2', Object.assign(BUS({ id: 'b2', updatedAt: t0, odometer: 12 }), { _redacted: true, _insuranceSeen: {} }));
+    const h = await started(dev, srv);
+    await ticks(h, 3);                                                 // the device's own one-time rewind (healOnce) is over
+    // The office renews, and the sends fail.
+    const mine = rowOf(dev, 'buses', 'b1'), g0 = rowOf(dev, 'meta', 'garage'), b2 = rowOf(dev, 'buses', 'b2');
+    want(!!mine && !!g0 && !!b2, 'the first pull did not bring the rows');
+    if (bad.length) { await stopped(h); return bad; }
+    srv.down = true;
+    await h.DB.put('buses', Object.assign(mine, mark, { docs: mine.docs.concat([paper('TEST/0002', NEXT)]) }));
+    await h.DB.put('meta', Object.assign(g0, { _insurancePart: true, policyInsurer: { 'TEST/0001': 'ins1', 'TEST/0002': 'ins2' } }));
+    await h.DB.put('buses', Object.assign(b2, { docs: [paper('TEST/0099', NEXT)] }));   // a _redacted copy that is no such save
+    // Somebody else's changes, and the pull that brings them.
+    const t1 = Date.now() + 1000, theirs = o.theirs ? { docs: [paper('TEST/0001', EXP), paper('TEST/0009', NEXT), fitness('F20')], _insuranceSeen: { 'TEST/0001': EXP, 'TEST/0009': NEXT } } : {};
+    bus(20, t1, theirs); garage(21, t1, { 'TEST/0001': 'ins1', 'TEST/0007': 'ins1' });
+    at(22, 'buses', 'b2', Object.assign(BUS({ id: 'b2', updatedAt: t1, odometer: 22 }), { _redacted: true, _insuranceSeen: {} }));
+    const pulls = srv.pulls;
+    await h.Sync.reset();
+    for (let i = 0; i < 400 && srv.pulls === pulls; i++) { await h.Sync.tick(); await sleep(5); }
+    await sleep(60); await dev.idb.quiet();
+    want(srv.pulls > pulls && !srv.pushes.length, 'the pull did not run with the sends failing');
+    const held = rowOf(dev, 'buses', 'b1'), gHeld = rowOf(dev, 'meta', 'garage'), numbers = (b) => b.docs.map((d) => d.number).join(' ');
+    want(numbers(held).indexOf('TEST/0002') >= 0, 'the pull took the renewal off the bus: ' + numbers(held));
+    want(held.odometer === 20 && numbers(held).indexOf('F20') >= 0 && numbers(held).indexOf('F10') < 0, 'the rest of the bus is not the copy that arrived');
+    want(JSON.stringify(held._insuranceSeen) === JSON.stringify({ 'TEST/0001': EXP }), '_insuranceSeen on the bus is not as it was: ' + JSON.stringify(held._insuranceSeen));
+    want(gHeld.policyInsurer['TEST/0002'] === 'ins2' && gHeld.policyInsurer['TEST/0007'] === 'ins1', 'the garage row does not hold both links: ' + JSON.stringify(gHeld.policyInsurer));
+    want(JSON.stringify(gHeld._insuranceSeen) === JSON.stringify({ 'TEST/0001': 'ins1' }), '_insuranceSeen on the garage row is not as it was: ' + JSON.stringify(gHeld._insuranceSeen));
+    want(numbers(rowOf(dev, 'buses', 'b2')) === 'TEST/0001', 'another _redacted copy was kept over the server\'s');
+    // The sends get through. `o.theirs`: somebody else renewed it too, and the server says stale.
+    const copy = srv.table['buses|b1'].data;
+    if (o.theirs) {
+      srv.refuse = (r) => (r.store === 'buses' && r.id === 'b1' ? 'stale' : null);
+      srv.extra = (r) => (o.theirs === 'big' || r.id !== 'b1' ? null : { server: { data: clone(copy), updatedAt: copy.updatedAt, rev: 20 } });
+    }
+    srv.down = false;
+    await ticks(h, 3);
+    const out = sentOf(srv, 'buses', 'b1')[0], gOut = sentOf(srv, 'meta', 'garage')[0];
+    want(out && numbers(out.data).indexOf('TEST/0002') >= 0, 'the renewal was not sent');
+    want(gOut && gOut.data.policyInsurer['TEST/0002'] === 'ins2', 'the link was not sent');
+    want(out && gOut && JSON.stringify(out.data._insuranceSeen) === JSON.stringify({ 'TEST/0001': EXP }) && gOut.data._redacted === true && (o.plain || out.data._redacted === true), 'what was sent does not say what it was made on');
+    if (o.theirs) {
+      const b = rowOf(dev, 'buses', 'b1'), turned = h.Sync.refused();
+      want(sentOf(srv, 'buses', 'b1').length === 1, 'a refused save was sent again: ' + sentOf(srv, 'buses', 'b1').length);
+      want(turned.length === 1 && turned[0].id === 'b1', 'the refusal is not on the refused list: ' + JSON.stringify(turned));
+      want(numbers(b) === numbers(copy) && JSON.stringify(b._insuranceSeen) === JSON.stringify(copy._insuranceSeen) && !b._insurancePart, 'the server\'s copy did not take its place: ' + JSON.stringify(b));
+    } else {
+      // Landed: the server restamps its own copy, and that is what the device holds, its marks gone.
+      bus(30, Date.now() + 2000, { docs: [paper('TEST/0001', EXP), paper('TEST/0002', NEXT), fitness('F30')], _insuranceSeen: { 'TEST/0001': EXP, 'TEST/0002': NEXT } });
+      await ticks(h, 2);
+      const b = rowOf(dev, 'buses', 'b1');
+      want(b.odometer === 30 && !b._insurancePart && JSON.stringify(b._insuranceSeen) === JSON.stringify({ 'TEST/0001': EXP, 'TEST/0002': NEXT }), 'once landed, the device does not hold the server\'s copy: ' + JSON.stringify(b));
+      want(!h.Sync.pendingIds('buses').length && !h.Sync.refused().length, 'something is still on a list');
+    }
+    await stopped(h);
+    return bad;
+  };
+  {
+    for (const [what, o] of [['a _redacted bus and the garage row', {}], ['a bus with nothing taken out', { plain: true }]]) {
+      const bad = await heldSave(o);
+      check('8. an office save not sent yet is kept through a pull and sent, saying what it was made on; then the server\'s copy is taken: ' + what, !bad.length, bad.join('; '));
+    }
+    for (const [what, o] of [['the server\'s copy comes with the refusal', { theirs: 'small' }], ['the copy is too big to come, and is fetched', { theirs: 'big' }]]) {
+      const bad = await heldSave(o);
+      check('8. somebody else renewed it meanwhile: sent once, on the refused list, and the device holds what is stored: ' + what, !bad.length, bad.join('; '));
+    }
+    const KEEP = 'if (inOutbox(key) && !refused(key) && insuranceSave(r.store, r.id, local)) {';
+    const SEENLINE = 'if (seen === undefined) delete data._insuranceSeen; else data._insuranceSeen = seen;';
+    await mutants('8', heldSave, [
+      ['pull', 'the server\'s copy over the pending save, as before', KEEP, 'if (false) {', 'the pull took the renewal off the bus'],
+      ['pull', '_insuranceSeen taken from the copy that arrived', SEENLINE, '', '_insuranceSeen on the garage row is not as it was'],
+      ['pull', 'the device\'s links over the server\'s', 'data.policyInsurer = Object.assign({}, r.data.policyInsurer);', 'data.policyInsurer = {};', 'does not hold both links'],
+      ['pull', 'the bus\'s other papers kept old', '.filter(function (d) { return !isIns(d); }).concat(docsOf(local).filter(isIns))', '.slice(0, 0).concat(docsOf(local))', 'is not the copy that arrived'],
+      ['pull', 'every pending _redacted copy kept', 'return row._redacted === true ? row._insurancePart === true : !!row._insuranceSeen;', 'return true;', 'another _redacted copy was kept'],
+    ]);
+    await mutants('8', () => heldSave({ plain: true }), [
+      ['pull', 'a bus with nothing taken out not known for a save', ' : !!row._insuranceSeen;', ' : false;', 'the pull took the renewal off the bus'],
+    ]);
+    const TAKE = 'await DB.putRaw(mine.store, srv || Object.assign({}, mine.data, { updatedAt: 0 }), undefined, dgPush);';
+    await mutants('8', () => heldSave({ theirs: 'small' }), [
+      ['sync', 'the refused save left on the device', TAKE, '', 'the server\'s copy did not take its place'],
+    ]);
+    await mutants('8', () => heldSave({ theirs: 'big' }), [
+      ['sync', 'the copy that did not come never fetched', 'if (!srv) addRefetch(mine.store);', '', 'the server\'s copy did not take its place'],
+      ['sync', 'a refused save held against the copy fetched for it', 'refused: (k) => !!quarantine[k], touched: touched, bases: bases', 'touched: touched, bases: bases', 'the server\'s copy did not take its place'],
+    ]);
+  }
+
+  /* ---- 7. WHICH BUSES ARE IN SERVICE STAYS ON THE DEVICE (insurance-tracker-owner-answers.md 1) ------------------------
+   * Policy.refreshActive keeps the server's answer as this device's own row in `meta`. It is never sent: putRaw lists
+   * nothing, and of `meta` the garage row alone is listed even by a plain put. */
+  const staysHere = async () => {
+    const dev = device(), srv = newServer();
+    const h = await started(dev, srv);
+    const row = (at) => ({ key: 'insActive', asOf: at, days: 30, at, updatedAt: at, buses: [{ busId: 'b1', reg: 'MP09AB1234', sources: ['gps'], lastSeen: at }] });
+    await h.DB.putRaw('meta', row(1), undefined, h.DB.gen());
+    await h.DB.put('meta', row(2));
+    await h.DB.put('meta', { key: 'garage', name: 'Test Garage' });
+    await ticks(h, 3);
+    const out = { kept: rowOf(dev, 'meta', 'insActive'), sent: sentOf(srv, 'meta', 'insActive').length, garage: sentOf(srv, 'meta', 'garage').length, left: h.Sync.pendingIds('meta') };
+    await stopped(h);
+    return out;
+  };
+  {
+    const good = (o) => !!o.kept && o.kept.at === 2 && o.sent === 0 && o.garage > 0 && !o.left.length;
+    const a = await staysHere();
+    check('7. the in-service answer is on the device and never pushed; the garage row beside it is', good(a), JSON.stringify(a));
+    const whole = SRC.sync, from = "if (store === 'meta' && id !== 'garage') return;", n = whole.split(from).length - 1;
+    let b = null;
+    if (n === 1) { SRC.sync = whole.replace(from, ''); try { b = await staysHere(); } finally { SRC.sync = whole; } }
+    check('7. MUTANT must fail: every row of meta put on the list to send', n === 1 && !!b && b.sent > 0, n === 1 ? JSON.stringify(b) : 'the anchor is in sync.js ' + n + ' times, not once');
   }
 
   console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok');

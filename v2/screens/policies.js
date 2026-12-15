@@ -6,6 +6,11 @@
  * need order: Expired (longest first), No policy recorded, Renew soon, Insured, Not on the road. The order IS the
  * filter: there are no tabs, no filter and no sort, only a search by registration.
  *
+ * ONLY BUSES IN SERVICE ARE COUNTED (insurance-tracker-owner-answers.md 1): seen by GPS, redBus or a fuel fill in 30
+ * days. The others are the last section, "Not seen in 30 days", in no count. Opening the screen asks the server which
+ * those are (Policy.refreshActive); until this device has had an answer every bus is counted and the register says so.
+ * Buses running with no record are one line at the top, for whoever may add a bus.
+ *
  * THIS FILE DECIDES NOTHING ABOUT INSURANCE. v2/ui/policy.js (`Policy`) is the one place that knows whether a bus is
  * insured, how long ago it lapsed, which section it is in, the order inside a section, which buses the walk takes
  * and in what order, how a row reads and how its badge looks. The screen asks (listOf, walkList, stateOf,
@@ -69,6 +74,15 @@
     poSecSoon: { en: 'Renew soon ({n})', hi: 'जल्दी रिन्यू करें ({n})' },  // [HI DRAFT]
     poSecInsured: { en: 'Insured ({n})', hi: 'बीमा है ({n})' },  // [HI DRAFT]
     poSecOff: { en: 'Not on the road ({n})', hi: 'सड़क पर नहीं ({n})' },  // [HI DRAFT]
+    poSecNotSeen: { en: 'Not seen in 30 days ({n})', hi: '30 दिन से नहीं दिखीं ({n})' },  // NEW (draft)
+    poNotSeenWhy: { en: 'No GPS, redBus duty or fuel fill in 30 days. These are not counted above.',
+                    hi: '30 दिन में न GPS, न redBus ड्यूटी, न डीज़ल। ये ऊपर की गिनती में नहीं हैं।' },  // NEW (draft)
+    poNotChecked: { en: 'Could not check which buses are running, so every bus is counted.',
+                    hi: 'कौन सी बसें चल रही हैं, यह पता नहीं चल सका, इसलिए हर बस गिनी गई है।' },  // NEW (draft)
+    poUnlisted: { en: { one: '1 bus is running but is not in the bus list: {regs}', other: '{n} buses are running but are not in the bus list: {regs}' },
+                  hi: '{n} बसें चल रही हैं पर बसों की सूची में नहीं हैं: {regs}' },  // NEW (draft)
+    poRegsMore: { en: 'and {n} more', hi: 'और {n}' },  // NEW (draft)
+    poRegsFewer: { en: 'Show fewer', hi: 'कम दिखाएँ' },  // NEW (draft)
     poShown: { en: '{shown} shown. {more} more.', hi: '{shown} दिखाई गईं। {more} और।' },  // [HI DRAFT]
     poEmpty: { en: 'No buses yet', hi: 'अभी कोई बस नहीं' },  // [HI DRAFT]
     poEmptyHint: { en: 'Buses added on the Buses screen appear here.', hi: 'बसें स्क्रीन पर जोड़ी गई बसें यहाँ दिखेंगी।' },  // [HI DRAFT]
@@ -231,12 +245,17 @@
     { key: 'insured', word: 'poCInsured', tone: 'ok' },
     { key: 'offroad', word: 'poCOff', tone: 'dim' }
   ];
-  var SEC_WORD = { expired: 'poSecExpired', none: 'poSecNone', soon: 'poSecSoon', insured: 'poSecInsured', offroad: 'poSecOff' };
+  var SEC_WORD = { expired: 'poSecExpired', none: 'poSecNone', soon: 'poSecSoon', insured: 'poSecInsured', offroad: 'poSecOff', notseen: 'poSecNotSeen' };
 
   var shown = CAP;                     // rows drawn across the sections; "Show {n} more" raises it
   var failed = false;                  // the device read was refused: drawn as the error state, not as "no buses"
   var query = '';                      // the search box, kept here so a redraw keeps it
   var cacheRef = null;                 // the cache the last draw read (the walk's names, seats, and other buses)
+
+  function mayAddBus() {
+    var C = root.Caps, u = root.S && root.S.user;
+    return !!(C && typeof C.can === 'function' && u && C.can(u.role, 'addBus'));
+  }
 
   function model(m) {
     register();
@@ -245,12 +264,15 @@
     var base = {
       loading: loading, failed: failed, density: (m && m.density) || 'yard',
       offline: !!(m && m.offline), stale: !!(m && m.stale), at: lastSyncAt(),
-      buses: 0, counts: null, sections: [], q: text(query), matched: 0
+      buses: 0, counts: null, sections: [], q: text(query), matched: 0, notSeen: 0, checked: true, unlisted: []
     };
     if (loading) return base;
     var read = function (name) { return rowsOf(m, name); };
     var l = P.listOf(read, nowMs()), i;
     base.counts = l.counts;
+    base.notSeen = l.notSeen;
+    base.checked = l.checked;
+    if (mayAddBus()) base.unlisted = l.unlisted;
     for (i = 0; i < TILES.length; i++) base.buses += l.counts[TILES[i].key] || 0;
     // Search filters every bus before the cap; the sections keep Policy's order and Policy's order inside each.
     for (i = 0; i < l.sections.length; i++) {
@@ -279,6 +301,21 @@
     return '<p class="bs-fresh">' + count + off + '</p>';
   }
 
+  // What the counts below do not say: the buses running with no record, and that nobody could say which are running.
+  // Of those buses REGS are named and the rest are behind a press: on a phone every one is more of a line the list is under.
+  var REGS = 4, regsOpen = false;
+  function notesHtml(v) {
+    var n = v.unlisted.length, rest = n - REGS, out = '';
+    if (n) {
+      out += '<p class="pe-claim-why">' + draw('warn', 14) + ' <span>'
+        + esc(say('poUnlisted', { regs: (regsOpen ? v.unlisted : v.unlisted.slice(0, REGS)).join(', ') }, n))
+        + (rest > 0 ? ' <button type="button" class="btn btn-quiet" data-act="poRegs" aria-expanded="' + regsOpen + '">'
+          + esc(regsOpen ? say('poRegsFewer') : say('poRegsMore', null, rest)) + '</button>' : '') + '</span></p>';
+    }
+    if (!v.checked) out += '<p class="pe-claim-src">' + esc(say('poNotChecked')) + '</p>';
+    return out ? '<div class="po-notes">' + out + '</div>' : '';
+  }
+
   function tilesHtml(v) {
     var out = '<div class="po-counts">', i;
     for (i = 0; i < TILES.length; i++) {
@@ -290,8 +327,9 @@
     return out + '</div>';
   }
 
-  // The row's colour: bad expired or urgent, warn none or soon, ok insured, dim off the road (UI 2.2).
+  // The row's colour: bad expired or urgent, warn none or soon, ok insured, dim off the road (UI 2.2) or not seen.
   function toneOf(st) {
+    if (st.notSeen) return 'dim';
     if (st.state === 'expired' || (st.state === 'soon' && st.urgent)) return 'bad';
     if (st.state === 'none' || st.state === 'soon') return 'warn';
     return st.state === 'insured' ? 'ok' : 'dim';
@@ -315,6 +353,7 @@
     for (i = 0; i < v.sections.length && left > 0; i++) {
       var s = v.sections[i], take = Math.min(left, s.rows.length);
       out += '<h2 class="po-sec" tabindex="-1" data-po-sec="' + s.key + '">' + esc(say(SEC_WORD[s.key], { n: s.rows.length })) + '</h2>';
+      if (s.key === 'notseen') out += '<p class="pe-claim-src">' + esc(say('poNotSeenWhy')) + '</p>';
       for (j = 0; j < take; j++) out += rowHtml(s.rows[j], desk);
       left -= take;
     }
@@ -331,8 +370,9 @@
     // A refused read wins over loading: the store never arrives, and a skeleton for ever is not an answer.
     if (v.failed) return typeof root.errorState === 'function' ? root.errorState(say('poReadFail'), retry) : '';
     if (v.loading) return head(v) + (typeof root.skeleton === 'function' ? root.skeleton(v.density === 'desk' ? 20 : 8) : '');
-    if (!v.buses && v.offline) return typeof root.offlineState === 'function' ? root.offlineState() : '';
-    if (!v.buses) {
+    var none = !v.buses && !v.notSeen;
+    if (none && v.offline) return typeof root.offlineState === 'function' ? root.offlineState() : '';
+    if (none) {
       return typeof root.emptyState === 'function' ? root.emptyState(say('poEmpty'), { icon: 'bus', hint: say('poEmptyHint') }) : '';
     }
     var n = (v.counts.expired || 0) + (v.counts.none || 0);
@@ -341,7 +381,7 @@
     var box = '<label class="field bs-find"><span class="sr-only">' + esc(say('poSearch')) + '</span>'
       + '<input type="search" autocomplete="off" data-po-find value="' + esc(query) + '"'
       + ' placeholder="' + esc(say('poSearch')) + '"></label>';
-    var out = head(v) + tilesHtml(v);
+    var out = '<div class="po-top">' + head(v) + notesHtml(v) + '</div>' + tilesHtml(v);
     // A phone: Fill above the search. A desk: beside it in .po-bar, the hint under the bar (UI 2.1, 2.3).
     if (v.density === 'desk') out += '<div class="po-bar">' + box + fillBtn + '</div>' + hint;
     else out += fillBtn + hint + '<div class="po-bar">' + box + '</div>';
@@ -545,8 +585,8 @@
   }
 
   /* The card comes AFTER the form in the markup, so the Drive link is the last stop of Tab (UI 3.5: an Enter on it in
-   * the middle of typing would lose his place), and `grid-row: 2` puts it back where the eye wants it: above the form
-   * on a phone, the left third at a desk (insurance.css .po-walk). */
+   * the middle of typing would lose his place), and `grid-row: 2` puts it back where the eye wants it: above the form,
+   * on a phone and, as a strip, at a desk (insurance.css .po-who). */
   function cardHtml(cur) {
     return '<div class="card po-who" data-po-who style="grid-row: 2">' + cardInner(cur) + '</div>';
   }
@@ -699,14 +739,13 @@
     }
   }
 
-  // A document still on its way when he moved on keeps going; one that fails then is said, by registration (UI 3.4).
-  function follow(w, vals, r, reg) {
-    var d = vals && vals.doc, wait = null;
-    if (r && r.later) wait = Promise.resolve(r.later).then(function (s) { return s !== 'failed'; });
-    else if (d && d.type === 'pdf' && d.state === 'sending' && d.pending) {
-      wait = Promise.resolve(d.pending).then(function () { return d.state !== 'big' && d.state !== 'failed'; });
-    }
-    if (!wait) return;
+  /* A document still on its way when he moved on keeps going, and is on its record for the queue as well; one that will
+   * never go is said, by registration (UI 3.4). That is a PDF the server finds too large: the queue tries anything else
+   * again, and makes a picture smaller. */
+  function follow(w, vals, reg) {
+    var d = vals && vals.doc;
+    if (!d || d.state !== 'sending' || !d.pending) return;
+    var wait = Promise.resolve(d.pending).then(function () { return d.type !== 'pdf' || d.state !== 'big'; });
     w.uploading++;
     wait.then(function (ok) {
       w.uploading = Math.max(0, w.uploading - 1);
@@ -736,7 +775,7 @@
       w.tally.saved++;
       w.line = say('poSavedLine', { reg: reg });
       w.carried = carryFrom(vals, reg);
-      follow(w, vals, r, reg);
+      follow(w, vals, reg);
       if (walk !== w) return true;
       w.focus = 'next';
       return advance().then(function () { return true; });
@@ -911,6 +950,8 @@
   function mount() {
     // The read is the first statement, above the listener guard (duty.js's mount says why).
     load();
+    // Which buses are in service: Policy's to ask, at most once in ten minutes, and to redraw if the answer is another.
+    if (root.Policy && typeof root.Policy.refreshActive === 'function') root.Policy.refreshActive();
     openFromRoute();
     if (bound) return onClick;
     bound = true;
@@ -931,6 +972,7 @@
     bound = false;
     opened = null;
     shown = CAP;
+    regsOpen = false;
     query = '';
     pendingFocus = null;
     endWalk();
@@ -943,6 +985,15 @@
     if (Sh && typeof Sh.into === 'function' && typeof Sh.model === 'function'
         && Sh.into('[data-po-results]', listHtml(model(Sh.model(ID, c ? c.params : null))))) return;
     remount();
+  }
+
+  // The notes alone are drawn again, and the press keeps the focus: what was typed in the search is not touched.
+  function toggleRegs() {
+    regsOpen = !regsOpen;
+    var Sh = root.Shell, c = root.Router && root.Router.current ? root.Router.current() : null, box = find('.po-notes');
+    if (box && Sh && typeof Sh.model === 'function') box.outerHTML = notesHtml(model(Sh.model(ID, c ? c.params : null)));
+    else remount();
+    focusEl(find('[data-act="poRegs"]'));
   }
 
   function onInput(ev) {
@@ -994,6 +1045,7 @@
       var rows = screenNode() && screenNode().querySelectorAll ? screenNode().querySelectorAll('.po-row') : [];
       focusEl(rows[before]);
     } else if (act === 'poCount') toSection(el.getAttribute('data-po-sec'));
+    else if (act === 'poRegs') toggleRegs();
     else if (act === 'poFill') { if (root.Router && typeof root.Router.go === 'function') root.Router.go(ID, { walk: 1 }); }
     else if (act === 'poStop') stop();
     else if (act === 'poSkip') skip();
@@ -1018,7 +1070,7 @@
       stop: stop,
       again: walkAgain
     },
-    _reset: function () { bound = false; shown = CAP; failed = false; loading = false; opened = null; query = ''; pendingFocus = null; endWalk(); }
+    _reset: function () { bound = false; shown = CAP; regsOpen = false; failed = false; loading = false; opened = null; query = ''; pendingFocus = null; endWalk(); }
   };
 
   if (root.Router && typeof root.Router.register === 'function') root.Router.register(ID, api);

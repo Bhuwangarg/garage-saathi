@@ -39,6 +39,8 @@
    *                 when this device started its change (DB.touchedMany's base), read
    *                 in the same bulk read. Without it a field collides whenever the
    *                 server's copy is not ours, as before.
+   * opts.refused:   (key) => boolean, whether the server has turned that record down and its
+   *                 author has not yet sent it again: insuranceSave() below is then done with.
    *
    * Returns { winners, merges, conflicts }:
    *   winners   - records to write, in page order. A record whose key is still in
@@ -72,6 +74,7 @@
     const o = opts || {};
     const now = typeof o.now === 'number' ? o.now : Date.now();
     const inOutbox = typeof o.inOutbox === 'function' ? o.inOutbox : function () { return false; };
+    const refused = typeof o.refused === 'function' ? o.refused : function () { return false; };
     const touched = o.touched || {};
     const bases = o.bases || {};
     const ls = locals || {};
@@ -95,10 +98,53 @@
       const remoteTs = (r.data && r.data.updatedAt) || 0;
 
       if (!local || unredact || remoteTs > localAt) {
-        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key]) : r);
+        if (inOutbox(key) && !refused(key) && insuranceSave(r.store, r.id, local)) {
+          merges.push(key);
+          winners.push(insuranceOnTop(r, local));
+        } else {
+          winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key]) : r);
+        }
       }
     }
     return { winners: winners, merges: merges, conflicts: conflicts };
+  }
+
+  /* Is this row the office's policy save: its copy of a bus, or of the garage row, with the insurance part changed
+   * (insurance-tracker-owner-answers.md 2)? The office may write that part of those two records and nothing else of
+   * them, and the server takes nothing else from what it sends (insurance_rules.part_write). Most of its copies come
+   * `_redacted`, and of those only one Policy.save marked is a save. One that had nothing to take out is known by
+   * `_insuranceSeen`, which the server puts on the office's copies alone: its docs are no more in DB.touched()'s list
+   * than a redacted one's, so keepPending would lose it the same way.
+   * THE ONE RULE for this, read by push() too: a `_redacted` copy goes to the server when this says so, and never else. */
+  function insuranceSave(store, id, row) {
+    if (!row || (store !== 'buses' && !(store === 'meta' && id === 'garage'))) return false;
+    return row._redacted === true ? row._insurancePart === true : !!row._insuranceSeen;
+  }
+
+  /* The server's copy with the office's unsent insurance part on top of it: what is written while that save has still
+   * to be sent. Before this the server's copy replaced the row whole, which was right while no `_redacted` copy was ever
+   * pushed and lost the renewal once one was: the key stayed on the list and then sent the server its own data.
+   *
+   * `_insuranceSeen` stays THIS device's, as it was when the person edited. The server reads from it what they changed
+   * and whether somebody else has changed that since; the arriving copy's would call an edit made blind an informed one,
+   * and it would undo the other person's. With none, none is given, and the server goes by the stamp. `_redacted` stays
+   * on as well: by it the server refuses this copy from a login that may write the whole record. */
+  function insuranceOnTop(r, local) {
+    const data = Object.assign({}, r.data);
+    const seen = local._insuranceSeen;
+    if (r.store === 'buses') {
+      const isIns = function (d) { return !!d && typeof d.type === 'string' && d.type.trim().toLowerCase() === 'insurance'; };
+      const docsOf = function (row) { return Array.isArray(row.docs) ? row.docs : []; };
+      data.docs = docsOf(r.data).filter(function (d) { return !isIns(d); }).concat(docsOf(local).filter(isIns));
+    } else {
+      const mine = local.policyInsurer || {};
+      data.policyInsurer = Object.assign({}, r.data.policyInsurer);
+      for (const k of Object.keys(mine)) if (!seen || mine[k] !== seen[k]) data.policyInsurer[k] = mine[k];
+    }
+    if (seen === undefined) delete data._insuranceSeen; else data._insuranceSeen = seen;
+    if (local._redacted) data._redacted = true;
+    if (data._redacted) data._insurancePart = true;
+    return { store: r.store, id: r.id, rev: r.rev, data: data };
   }
 
   /* The remote record to write for a key we still owe the server, and which bucket
@@ -316,7 +362,7 @@
                         'vendors', 'components', 'attendance', 'stockmoves', 'breakdowns',
                         'gatechecks', 'driverreports', 'crewnotes', 'nightlist'];
 
-  const api = { decidePage: decidePage, byStore: byStore, drainPlan: drainPlan,
+  const api = { decidePage: decidePage, insuranceSave: insuranceSave, byStore: byStore, drainPlan: drainPlan,
                 FIRST_STORES: FIRST_STORES,
                 replicaState: replicaState, FUTURE_MS: FUTURE_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

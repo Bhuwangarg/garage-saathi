@@ -84,10 +84,11 @@ function registerAll() {
  *   mechanic    Today, Jobs, Store, Me        4 tabs, 5 destinations w/ the card
  *   store       Today, Store, Jobs, Fuel, Me  5 tabs, 6 destinations w/ the card
  *   crewmanager Today, Duty, People, Fuel, Reviews, Me   6
- *   office      Today, People, Reviews, Me    4
+ *   office      Today, Policies, People, Reviews, Me   5
  *   supervisor  all fourteen destinations
  *   owner       all fourteen destinations
  * CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 1: Policies and Claims are two new screens, so the pinned counts move 13 -> 15 (14 destinations).
+ * CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026): the office keeps the policies, so it holds Policies (4 -> 5 screens) and has it in its bar, second.
  * `jobcard` is held wherever `jobs` is: it declares `viewJobs` too and is
  * reached from Jobs (DECISIONS.md §15, screens-shell.md §1.3).
  * ---------------------------------------------------------------------- */
@@ -99,7 +100,7 @@ const EXPECTED = {
   store: ['today', 'jobs', 'jobcard', 'store', 'fuel', 'me'],
   mechanic: ['today', 'jobs', 'jobcard', 'store', 'me'],
   crewmanager: ['today', 'people', 'duty', 'fuel', 'reviews', 'me'],
-  office: ['today', 'people', 'reviews', 'me'],
+  office: ['today', 'policies', 'people', 'reviews', 'me'],   // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026)
   driver: ['me'],
   conductor: ['me'],
 };
@@ -111,7 +112,7 @@ const EXPECTED_YARD = {
   mechanic: ['today', 'jobs', 'store', 'me'],
   store: ['today', 'store', 'jobs', 'fuel', 'me'],
   crewmanager: ['today', 'duty', 'people', 'fuel', 'reviews', 'me'],
-  office: ['today', 'people', 'reviews', 'me'],
+  office: ['today', 'policies', 'people', 'reviews', 'me'],   // CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026)
   driver: [],
   conductor: [],
 };
@@ -522,10 +523,14 @@ function main() {
    * server's v2_perms.CLAIM_SENDERS, read from that file, not against itself.
    *
    * CHANGED ON PURPOSE, insurance-tracker (14 Dec 2026), insurance-tracker-ui.md section 0 "New
-   * capability": 47 -> 48. The 48th is `insurance` (owner, supervisor), which Policies declares. */
-  check('48 capabilities: v1\'s 37, four v2 names, the four minted from the '
+   * capability": 47 -> 48. The 48th is `insurance` (owner, supervisor), which Policies declares.
+   *
+   * CHANGED ON PURPOSE, insurance-tracker owner answers (15 Dec 2026): 48 -> 50. `insurance` gains the
+   * office (answer 3), and not claiming (answer 7) is two more: `notClaim`, the owner's alone, and `suggestNotClaim`,
+   * the owner's and the supervisor's. Their role lists are held in test_v2_caps_insurance.js. */
+  check('50 capabilities: v1\'s 37, four v2 names, the four minted from the '
         + 'server\'s own rules -- closeJob, moveJobBus, editFuelFill, '
-        + 'writeBusOdometer -- gatePass, sendClaim and insurance (got ' + caps.length + ')', caps.length === 48);
+        + 'writeBusOdometer -- gatePass, sendClaim, insurance, notClaim and suggestNotClaim (got ' + caps.length + ')', caps.length === 50);
   check('the 46th is gatePass, and nothing else arrived with it',
         caps.indexOf('gatePass') >= 0);
   {

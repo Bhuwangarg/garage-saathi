@@ -370,6 +370,114 @@ const readFailCheck = async (src) => {
 };
 check('2.4 a refused read is the error state with its words', () => readFailCheck(SCREEN));
 
+/* ---------- 2.5 only buses in service are counted (insurance-tracker-owner-answers.md 1) ----------
+ * The answer is this device's own row in `meta` (Policy.refreshActive). Of mixed(): e2 (the longest lapse) and s1 not
+ * seen in 30 days; two registrations running with no bus record. */
+const seenRow = (ids, regs) => ({ key: 'insActive', asOf: NOW - 60000, days: 30, at: NOW, updatedAt: NOW,
+  buses: ids.map((id) => ({ busId: id, reg: 'MP09ZZ9999', sources: ['gps'], lastSeen: NOW })).concat(regs.map((reg) => ({ busId: null, reg, sources: ['redbus'], lastSeen: NOW }))) });
+const withSeen = (seed, ids, regs) => { seed.meta = seed.meta.concat([seenRow(ids, regs || [])]); return seed; };
+const UNLISTED = ['RJ14PA0077', 'NL07B0687'];
+
+const inServiceCheck = (src) => {
+  const of = (role, seed) => load({ src, seed: seed || withSeen(mixed(), ['e1', 'n1', 'i1'], UNLISTED), user: { id: 'u1', role, name: 'Asha' } }).draw();
+  const html = of('owner');
+  assert.deepStrictEqual(tiles(html).map((t) => t.key + ':' + t.n), ['expired:1', 'none:1', 'soon:0', 'insured:1', 'offroad:1'], 'the tiles count buses in service');
+  assert(/data-act="poFill">Fill in policies \(2 buses\)</.test(html), 'so does Fill in policies');
+  assert(/<p class="bs-fresh">[\s\S]*?4 buses/.test(html), 'and the line above them');
+  assert.deepStrictEqual(secKeys(html), ['expired', 'none', 'insured', 'offroad', 'notseen'], 'the others in the last section');
+  assert.deepStrictEqual(rowIds(html), ['e1', 'n1', 'i1', 'o1', 's1', 'e2']);
+  assert(html.indexOf('>Not seen in 30 days (2)</h2>') >= 0, 'with its heading');
+  assert(html.indexOf('These are not counted above.') > html.indexOf('>Not seen in 30 days (2)</h2>'), 'and what that means');
+  const row = html.slice(html.indexOf('data-po-bus="e2"'));
+  assert(/class="lead dim"/.test(row.slice(0, row.indexOf('</button>'))) && row.indexOf('>Not seen</span>') >= 0 && row.indexOf('badge-bad') < 0, 'a lapsed bus not seen is in no warning\'s colour');
+  // The running buses with no record: one line, above the counts, for whoever may add a bus.
+  const LINE = '2 buses are running but are not in the bus list: NL07B0687, RJ14PA0077';
+  for (const role of ['owner', 'supervisor']) {
+    const h2 = of(role);
+    assert(h2.split(LINE).length === 2 && h2.indexOf(LINE) < h2.indexOf('class="po-counts"'), role + ' reads the line at the top');
+  }
+  assert(of('office').indexOf('not in the bus list') < 0, 'the office adds no bus: not told to');
+  assert(of('owner', withSeen(mixed(), ['e1'], ['RJ14PA0077'])).indexOf('1 bus is running but is not in the bus list: RJ14PA0077') >= 0, 'one');
+  assert(of('owner', withSeen(mixed(), ['e1'])).indexOf('not in the bus list') < 0, 'none: no line');
+  assert(html.indexOf('Could not check') < 0, 'it was checked');
+  // Every bus parked is still not "no buses".
+  const parked = of('owner', withSeen({ buses: [bus('p1', 'MP09 AA 0001')], policies: [], meta: [GARAGE], users: USERS, drivers: [] }, ['gone']));
+  assert(parked.indexOf('No buses yet') < 0 && rowIds(parked).join() === 'p1', 'a fleet not seen is drawn, not "No buses yet"');
+};
+check('2.5 in service: the tiles, Fill and the count leave out a bus not seen in 30 days; its own section; the running buses with no record for who may add one', () => inServiceCheck(SCREEN));
+mutant('2.5a the section without its words', ["if (s.key === 'notseen') out += ", 'if (false) out += '], inServiceCheck);
+mutant('2.5b the line shown to who cannot add a bus', ['if (mayAddBus()) base.unlisted = l.unlisted;', 'base.unlisted = l.unlisted;'], inServiceCheck);
+mutant('2.5c the line not drawn', ["var out = '<div class=\"po-top\">' + head(v) + notesHtml(v) + '</div>' + tilesHtml(v);", 'var out = head(v) + tilesHtml(v);'], inServiceCheck);
+mutant('2.5d a lapsed bus not seen in red', ["    if (st.notSeen) return 'dim';\n", ''], inServiceCheck);
+mutant('2.5e a parked fleet called no buses', ['var none = !v.buses && !v.notSeen;', 'var none = !v.buses;'], inServiceCheck);
+check('2.5f Policy counting a bus not seen with the uninsured turns the tiles red', () => {
+  const pairs = [['if (all[i].st.notSeen) { by.notseen.push(all[i]); continue; }', '']];
+  const t = load({ seed: withSeen(mixed(), ['e1', 'n1', 'i1'], []), policySrc: (() => { const n = POLICY.split(pairs[0][0]).length - 1; assert.strictEqual(n, 1, 'anchor'); return POLICY.replace(pairs[0][0], ''); })() });
+  assert.notStrictEqual(tiles(t.draw())[0].n, '1', 'the count would be wrong, and 2.5 would say so');
+});
+
+const notCheckedCheck = (src) => {
+  const WHY = 'Could not check which buses are running, so every bus is counted.';
+  const html = load({ src, seed: mixed() }).draw();
+  assert(html.indexOf(WHY) >= 0 && html.indexOf(WHY) < html.indexOf('class="po-counts"'), 'no answer ever: said above the counts');
+  assert.deepStrictEqual(rowIds(html), NEED_ORDER, 'and every bus is counted');
+  assert(secKeys(html).indexOf('notseen') < 0);
+  assert(load({ src, seed: withSeen(mixed(), ['e1']) }).draw().indexOf(WHY) < 0, 'an answer held: not said');
+};
+check('2.6 before any answer every bus is counted and the register says it could not check', () => notCheckedCheck(SCREEN));
+mutant('2.6a it does not say so', ['if (!v.checked) out += ', 'if (false) out += '], notCheckedCheck);
+
+const asksCheck = (src) => {
+  const t = load({ src, seed: mixed() });
+  let asks = 0;
+  t.sb.Policy.refreshActive = () => { asks++; return Promise.resolve(false); };
+  t.draw();
+  assert.strictEqual(asks, 0, 'a draw asks nothing');
+  t.S.mount();
+  assert.strictEqual(asks, 1, 'opening the screen asks which buses are in service');
+  t.S.unmount();
+};
+check('2.7 opening Policies asks which buses are in service; a draw does not', () => asksCheck(SCREEN));
+mutant('2.7a never asked', ["if (root.Policy && typeof root.Policy.refreshActive === 'function') root.Policy.refreshActive();", ''], asksCheck);
+
+const hindiCheck = (src) => {
+  const t = load({ src, lang: 'hi', seed: withSeen(mixed(), ['e1'], UNLISTED) });
+  const html = t.draw() + load({ src, lang: 'hi', seed: mixed() }).draw();
+  for (const en of ['Not seen', 'No GPS', 'running', 'Could not check']) assert(html.indexOf(en) < 0, 'in Hindi, still in English: ' + en);
+  assert(html.indexOf('30 दिन से नहीं दिखीं') >= 0 && html.indexOf('NL07B0687, RJ14PA0077') >= 0);
+};
+check('2.8 the new words have their Hindi drafts', () => hindiCheck(SCREEN));
+
+/* The line names four of the running buses with no record, and a press names the rest (the integrator, 15 Dec 2026: nine
+ * of them took a third of a phone's first screen). The count is always the whole one. */
+const REGS9 = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => 'RJ14PA010' + i);
+const regsCheck = async (src) => {
+  const of = (regs, lang) => load({ src, lang, seed: withSeen(mixed(), ['e1'], regs) });
+  const t = of(REGS9);
+  const four = '9 buses are running but are not in the bus list: ' + REGS9.slice(0, 4).join(', ') + ' and 5 more';
+  assert(plain(t.draw()).indexOf(four) >= 0, 'nine: four named and "and 5 more": ' + plain(t.h.html).slice(0, 260));
+  assert(t.h.html.indexOf(REGS9[4]) < 0, 'the fifth is not drawn');
+  assert(/<button type="button"[^>]*data-act="poRegs" aria-expanded="false">and 5 more<\/button>/.test(t.h.html), 'it is a button, and says it is closed');
+  t.S.mount();
+  t.click({ 'data-act': 'poRegs' });
+  assert(plain(t.h.html).indexOf(REGS9.join(', ') + ' Show fewer') >= 0 && /data-act="poRegs" aria-expanded="true"/.test(t.h.html), 'pressed: all nine');
+  t.click({ 'data-act': 'poRegs' });
+  assert(plain(t.h.html).indexOf(four) >= 0, 'pressed again: four');
+  t.click({ 'data-act': 'poRegs' });
+  t.S.unmount();
+  assert(plain(t.draw()).indexOf(four) >= 0, 'left and opened again: four');
+  await settle();
+  const at4 = of(REGS9.slice(0, 4)).draw(), at5 = of(REGS9.slice(0, 5)).draw();
+  assert(at4.indexOf(REGS9[3]) >= 0 && at4.indexOf('poRegs') < 0, 'four: all named, nothing to press');
+  assert(at5.indexOf(REGS9[4]) < 0 && at5.indexOf('>and 1 more<') >= 0, 'five: four and "and 1 more"');
+  assert(of(REGS9, 'hi').draw().indexOf('>और 5<') >= 0, 'in Hindi');
+};
+check('2.9 the line names four registrations and "and N more"; a press names them all, another four again', () => regsCheck(SCREEN));
+mutant('2.9a every registration drawn', ['(regsOpen ? v.unlisted : v.unlisted.slice(0, REGS))', 'v.unlisted'], regsCheck);
+mutant('2.9b nothing to press for the rest', ['+ (rest > 0 ? ', '+ (false ? '], regsCheck);
+mutant('2.9c the press does nothing', ['    regsOpen = !regsOpen;\n', ''], regsCheck);
+mutant('2.9d left open for the next visit', ['    regsOpen = false;\n', ''], regsCheck);
+
 /* =====================================================================================================
  * 3. MOUNT, UNMOUNT, PRESSES, ROUTE PARAMS
  * ===================================================================================================== */
@@ -516,6 +624,31 @@ const offlineCarryCheck = async (src) => {
   assert(/data-po-from="expiry"/.test(t.h.html), 'the dates still are');
 };
 check('4.3 offline the insurer is not carried', () => offlineCarryCheck(SCREEN));
+
+/* A document still uploading when Save and next is pressed: it goes on its record for the queue, and the walk says so
+ * and goes on. A picture as a PDF (owner answers 3); only a PDF the server finds too large is never going to go. */
+const uploadingCheck = async (src) => {
+  const IMG = 'data:image/jpeg;base64,AA==', PDF = 'data:application/pdf;base64,JVBERi0=';
+  for (const [type, data, end, told] of [['image', IMG, 'sent', 0], ['image', IMG, 'big', 0], ['pdf', PDF, 'local', 0], ['pdf', PDF, 'big', 1]]) {
+    const t = await walkOpen({ src });
+    let done;
+    const doc = { type, data, url: '', name: 'p', size: 10, state: 'sending', pending: new Promise((r) => { done = r; }) };
+    assert.strictEqual(await t.S._walk.save(fullVals({ doc })), true);
+    await settle();
+    const rec = t.db.row('policies', 'po-wA-' + plus(363));
+    assert.deepStrictEqual(rec && rec.pdf.slice(), [data], type + ': on its record while it goes');
+    assert(JSON.stringify(t.db.row('buses', 'wA')).indexOf('data:') < 0, type + ': nothing of it on the bus');
+    assert.strictEqual(t.S._walk.state().uploading, 1, type + ': counted');
+    assert(plain(t.h.html).indexOf('1 document still uploading') >= 0, type + ': and said');
+    doc.state = end; done('');
+    await settle();
+    assert.strictEqual(t.h.toasts.filter((x) => x.text.indexOf('the document did not send') >= 0).length, told, type + ' ending ' + end + ': told ' + told + ' times');
+    assert.strictEqual(t.S._walk.state().uploading, 0, 'and no longer counted');
+  }
+};
+check('4.3b Save and next while the document uploads: on its record, a picture too; only a PDF too large is told as not sent', () => uploadingCheck(SCREEN));
+mutant('4.3c a picture not followed', ["if (!d || d.state !== 'sending' || !d.pending) return;", "if (!d || d.type !== 'pdf' || d.state !== 'sending' || !d.pending) return;"], uploadingCheck);
+mutant('4.3d a PDF too large not told', ["return d.type !== 'pdf' || d.state !== 'big'; });", 'return true; });'], uploadingCheck);
 
 const skipCheck = async (src) => {
   const t = await walkOpen({ src });

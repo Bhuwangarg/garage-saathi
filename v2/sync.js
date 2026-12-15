@@ -1511,6 +1511,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       return { ok: true, body: await res.json() };
     } catch (e) { return { offline: true }; }
   }
+  /* Which buses are in service (insurance-tracker-owner-answers.md 1), worked out on the server for the logins that keep
+   * the insurance policies: GET /insurance/active. crewReviews() in every way but the path, and the same three answers.
+   * v2/ui/policy.js asks, and keeps the last answer on this device. */
+  async function insuranceActive() {
+    if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return { offline: true };
+    try {
+      const res = await fetch(ownAnswer('/insurance/active'), { headers: authHeaders(), cache: 'no-store' });
+      return res.ok ? { ok: true, body: await res.json() } : { failed: res.status };
+    } catch (e) { return { offline: true }; }
+  }
   // A driver/conductor's own redBus reviews, traced on the server (their phone is not sent the
   // reviews themselves). null when offline or signed out: the app keeps showing the last copy.
   async function myReviews() {
@@ -1921,9 +1931,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         if (rec && carriesHosted(rec.data)) swapHosted(rec.data);   // an older db.js: at least the server gets links
       }
       if (!rec) { dropKey(key); saveOutbox(); continue; }   // row vanished
-      // A copy with private fields removed must never be written back: the
-      // server would store the gaps as the record.
-      if (rec.data && rec.data._redacted) { dropKey(key); saveOutbox(); continue; }
+      /* A copy with private fields removed must never be written back: the server would store the gaps as the record.
+       * ONE EXCEPTION, the office's policy save (insurance-tracker-owner-answers.md 2). The office is sent the garage row
+       * without its money fields, and a bus without its crew phone, and a policy saved there is also the bus's Insurance
+       * paper and the garage row's link to the insurer: held here, the policy would be on that one device and nowhere
+       * else, with nothing said. It is safe because the server stores none of this copy: insurance_rules.part_write()
+       * builds on the STORED record and takes only those papers, or only `policyInsurer`, from the body. The record goes
+       * with its `_redacted` still on it, and that is the second guard: from a login that may write the whole record (the
+       * owner signed in here with the office's row still waiting) the server refuses a `_redacted` copy. The mark is set
+       * by Policy.save (v2/ui/policy.js), kept by the pull on a save still waiting to go (PullApply.insuranceOnTop), and
+       * means something on these two records only (PullApply.insuranceSave). */
+      if (rec.data && rec.data._redacted && !PullApply.insuranceSave(rec.store, rec.id, rec.data)) { dropKey(key); saveOutbox(); continue; }
       /* A RECORD DELETED IN FAVOUR OF ANOTHER GOES ONCE THE SERVER HAS THE OTHER (insurance-tracker-contract.md §4.1.3,
        * §5.2). A policy corrected to another run-out day is a new record plus a tombstone of the old one naming it
        * (`correctedTo`). Measured (test_v2_insurance_db.js check 4), the tombstone could go first: the list keeps a key
@@ -1994,14 +2012,28 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
        * copy: re-apply and push again. Quarantining it would be the old bug with a
        * message attached — the change would still never reach the server. */
       const refusals = [];
+      let theirs = 0;                            // rows the server's copy has just replaced: the screens read again
       for (const r of body.refused) {
         const mapKey = r.store + '|' + r.id;
         const key = byKey.get(mapKey);
         if (!key) continue;
         byKey.delete(mapKey);
         if (r.reason === 'stale') {
-          // Still in play: the key stays in the outbox and goes out next tick.
-          if (await reapplyStale(key, r, dgPush)) continue;
+          /* THE OFFICE'S POLICY SAVE, and somebody else has changed that insurance since the copy it was made on. It is
+           * never re-applied: what it was made on goes with it (`_insuranceSeen`), so it can only be refused again, and so
+           * would every later save made on this row. The server's copy takes its place, and the person is told, as below.
+           * Not left to the next pull: that copy may have been pulled already (insuranceOnTop) or carry an older stamp
+           * than this save's. A copy too big to come with the refusal is fetched with its store. */
+          const mine = await recordForKey(key);
+          if (mine && PullApply.insuranceSave(mine.store, mine.id, mine.data)) {
+            if (!settled(key)) continue;                     // saved again while this was out: that one is judged next tick
+            const srv = r.server && r.server.data && typeof r.server.data === 'object' ? r.server.data : null;
+            await DB.putRaw(mine.store, srv || Object.assign({}, mine.data, { updatedAt: 0 }), undefined, dgPush);
+            if (!srv) addRefetch(mine.store);
+            theirs++;
+          } else if (await reapplyStale(key, r, dgPush)) {
+            continue;                  // still in play: the key stays in the outbox and goes out next tick
+          }
           // Two rounds and it still will not land, or we cannot say what this
           // device changed. That is the residual contract §4.1 calls **R**, and it
           // is the one case a person is told about — with a reason and a Retry
@@ -2026,6 +2058,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // applied nothing at all, so on one nothing leaves the list here.)
       if (res.ok) for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
       saveOutbox();
+      if (theirs && cbApplied) await cbApplied(theirs);
       return;
     }
 
@@ -2516,7 +2549,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const d = PullApply.decidePage([r], one,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched || {}, bases: bases || {} });
+        { now: Date.now(), inOutbox: (k) => outbox.has(k), refused: (k) => !!quarantine[k], touched: touched || {}, bases: bases || {} });
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
       if (!d.winners.length) continue;
@@ -2701,7 +2734,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
 
       const d = PullApply.decidePage(rows, locals,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched, bases: bases });
+        { now: Date.now(), inOutbox: (k) => outbox.has(k), refused: (k) => !!quarantine[k], touched: touched, bases: bases });
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
@@ -2985,7 +3018,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { return null; }
   }
 
-  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, insuranceActive, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.

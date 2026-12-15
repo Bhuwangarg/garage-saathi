@@ -2,9 +2,12 @@
  * Spec: docs/v2/plan/insurance-tracker-ui.md (0, 2.2, 3.2, 3.3, 4, 5.1, 7.1, 7.2, 8, 9.1), built against
  * docs/v2/plan/insurance-tracker-contract.md (4.1, 5.2, 6.1, 8), cut as slice IN2 of
  * docs/v2/plan/insurance-tracker-frontend-slices.md (2.2). Test: test_v2_policy.js.
+ * AMENDED by docs/v2/plan/insurance-tracker-owner-answers.md (15 Dec 2026), which wins where they disagree: only buses in
+ * service are counted (1), the office keeps policies too (2), every document is on the policy record (3).
  *
  *   Policy.stateOf(bus, records, now, garage)   "is this bus insured": THE one rule (contract 4.1.6)
  *   Policy.listOf / walkList / attentionItems    what Policies, the walk and Attention read
+ *   Policy.active(read) / refreshActive()        which buses are in service: the last answer held, and asking again
  *   Policy.badgeHtml / stateSentence / docTile   the row's pieces, drawn the same everywhere
  *   Policy.formHtml / formVals / formReason / formWarnings / formWire / takeDoc
  *                                                the one policy form (UI 3.2), the walk's and the three sheets'
@@ -42,6 +45,9 @@
   var PAPER_SIDE = 1400;              // a document photo, made small as the paper sheet makes one (buses.js)
   var PAPER_WORD = 'bsPaperIns';      // round 9's label id for the Insurance paper (Buses.paperDocsSaved's `word`)
   var INS_NK = '_nk', INS_NEW = '_new';   // the insurer select's two values that are not an insurer id
+  var ACTIVE_KEY = 'insActive';       // this device's own row in `meta`: the last answer on which buses are in service
+  var ACTIVE_EVERY = 600000;          // asked at most once in ten minutes (owner answers 1)
+  var ACTIVE_AGAIN = 60000;           // a try that never reached the server is not an ask: again after a minute
   /* Asked of Chrome's PDF viewer in the frame: no toolbar, so no download or print button (a request to the viewer, not
    * a lock: what guards the file is that its address is never drawn as a link or as text). Never sent to the server. */
   var PDF_VIEW = '#toolbar=0&navpanes=0';
@@ -62,6 +68,7 @@
     poBInsured: { en: 'Insured', hi: 'बीमा है' },  // NEW (draft)
     poBNone: { en: 'None', hi: 'नहीं' },  // NEW (draft)
     poBOff: { en: 'Off road', hi: 'सड़क से बाहर' },  // NEW (draft)
+    poBNotSeen: { en: 'Not seen', hi: 'नहीं दिखी' },  // NEW (draft)
     poSubExpired: { en: { one: 'Expired {date}, 1 day ago', other: 'Expired {date}, {n} days ago' }, hi: '{date} को खत्म, {n} दिन पहले' },  // NEW (draft)
     // A paper whose run-out day cannot be read: the spec has no sentence for it, and it is not "insured" (round 9).
     poSubNoExpiry: { en: 'Run-out date not recorded', hi: 'खत्म होने की तारीख़ दर्ज नहीं' },  // NEW (draft)
@@ -101,7 +108,6 @@
     poDoc: { en: 'Policy document', hi: 'पॉलिसी का कागज़' },  // NEW (draft)
     poDocAttach: { en: 'Attach the policy (photo or PDF)', hi: 'पॉलिसी लगाइए (फोटो या PDF)' },  // NEW (draft)
     poDocPhoto: { en: 'Take a photo of it', hi: 'इसकी फोटो लीजिए' },  // NEW (draft)
-    poDocRetry: { en: 'Try again', hi: 'फिर कोशिश कीजिए' },  // NEW (draft)
     poDocRemove: { en: 'Remove', hi: 'हटाइए' },  // NEW (draft)
     // contract 12.1: 3 MB, not the spec's 4.
     poDocBig: { en: 'Too large to send: {size} MB. The limit is 3 MB. Take a photo of the first page instead.',
@@ -115,6 +121,9 @@
     poDocNotSent: { en: 'Document not sent', hi: 'कागज़ नहीं गया' },  // NEW (draft)
     poDocAgain: { en: 'Attach it again', hi: 'फिर लगाइए' },  // NEW (draft)
     poDocNone: { en: 'No document', hi: 'कोई कागज़ नहीं' },  // NEW (draft)
+    // A document is kept with the policy's record, and a record needs the number and the day it runs out.
+    poDocNeedsNumber: { en: 'To attach it, first fill in the number and the date with Correct a mistake.',
+                        hi: 'इसे लगाने के लिए पहले "गलती ठीक कीजिए" से नंबर और तारीख़ भरिए।' },  // NEW (draft)
     poFrom: { en: ' · from {reg}', hi: ' · {reg} से' },  // NEW (draft)
     poCarriedHint: { en: "Insurer, cover and dates are from {reg}. Check them against this bus's policy.",
                      hi: 'बीमा कंपनी, कवर और तारीख़ें {reg} से ली गई हैं। इस बस की पॉलिसी से मिलाइए।' },  // NEW (draft)
@@ -306,20 +315,21 @@
     if (s.indexOf('data:application/pdf') === 0) return true;
     return /\.pdf$/.test(s.split(/[?#]/)[0]);
   }
-  // contract 4.1.2: the record's PDF, else the paper's picture. Its kind is where it came from.
+  /* The policy's document: the one on its record, picture or PDF (owner answers 3). The field is still called `pdf`, the
+   * name the server and sync.js know it by; what is in it says which it is. A picture on the paper is only ever READ, and
+   * only when the record has nothing: the old app can still put one there, and nothing here does. */
   function docOf(record, paper) {
-    var pdf = record && Array.isArray(record.pdf) ? record.pdf[0] : null;
-    if (typeof pdf === 'string' && text(pdf)) return { url: pdf, type: 'pdf' };
-    var photo = paper ? text(paper.photo) : '';
-    return photo ? { url: photo, type: 'image' } : null;
+    var url = record && Array.isArray(record.pdf) && typeof record.pdf[0] === 'string' ? text(record.pdf[0]) : '';
+    if (!url) url = paper ? text(paper.photo) : '';
+    return url ? { url: url, type: isPdf(url) ? 'pdf' : 'image' } : null;
   }
   function refusedHere(record) {
     var r = record && record._refusedHere;
     return !!(r && Array.isArray(r.pdf) && r.pdf.length);
   }
   /* A document whose bytes are still on this device is "sending" until the queue swaps its link in, unless refused.
-   * Refused, it is 'failed'; refused as too large (the server's 413, final for a PDF: the queue makes only pictures
-   * smaller) it is 'big', said as the device's own size check says it. */
+   * Refused, it is 'failed'; refused as too large (the server's 413: a PDF is never made smaller, a picture already was
+   * and is still too large) it is 'big', said as the device's own size check says it. */
   function refusalOf(doc, record) {
     var S = root.Sync, why = '';
     if (S && typeof S.photoRefused === 'function') { try { why = String(S.photoRefused(doc.url) || ''); } catch (e) { why = ''; } }
@@ -334,12 +344,50 @@
   function keyOf(rec) { return text(rec.numberKey) || claim().policyKey(rec.number); }
   function stampAt(r) { return num(r.at) ? r.at : (num(r.updatedAt) ? r.updatedAt : null); }
 
+  /* IN SERVICE (owner answers 1): a bus seen by GPS, on a redBus assignment or at a fuel fill in the last 30 days. The
+   * server works it out, because the office is not sent the fuel records; the device keeps the last answer (refreshActive)
+   * and the rules read it as they read every other row, so they stay pure.
+   *
+   * NO ANSWER YET IS EVERY BUS IN SERVICE: warning about a parked bus costs a look, staying quiet about a running one
+   * costs an accident with no policy. An answer naming no bus at all is taken the same way: with about a hundred buses
+   * that is a feed that has stopped, not a fleet that has.
+   *
+   * The registration, in the server's one form (insurance_jobs.canon_reg): read from the START of the name, separators
+   * ignored, two-digit district, four-digit number; '' for a name that does not start with one. */
+  var REG = /^\s*([A-Za-z]{2})[\W_]*([0-9]{1,2})[\W_]*([A-Za-z]{1,3})[\W_]*([0-9]{1,4})(?![0-9])/;
+  function canonReg(name) {
+    var m = REG.exec(String(name == null ? '' : name));
+    return m ? (m[1] + ('0' + m[2]).slice(-2) + m[3] + ('000' + m[4]).slice(-4)).toUpperCase() : '';
+  }
+  /* { asOf, ids: {busId: true}, regs: {registration: true} } or null. `regs` are the buses running with no record
+   * (busId null). A bus added since is in service by its registration; a second record of a bus that has one is not,
+   * so a repeat is not counted twice. */
+  function activeFrom(row) {
+    var list = row && Array.isArray(row.buses) ? row.buses : [], act = { asOf: row && num(row.asOf) ? row.asOf : null, ids: {}, regs: {} }, n = 0, i;
+    for (i = 0; i < list.length; i++) {
+      var e = list[i], reg = e ? canonReg(e.reg) : '';
+      if (e && e.busId) { act.ids[e.busId] = true; n++; }
+      else if (reg) { act.regs[reg] = true; n++; }
+    }
+    return n ? act : null;
+  }
+  function cached(store) { return (root.S && root.S.cache && root.S.cache[store]) || []; }
+  // The last answer this device holds, from the rows given (or the page's own), or null when it never had one.
+  function active(read) {
+    var meta = (typeof read === 'function' ? read : cached)('meta') || [], i;
+    for (i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === ACTIVE_KEY) return activeFrom(meta[i]);
+    return null;
+  }
+  function inService(bus, act) { return !act || has(act.ids, bus && bus.id) || has(act.regs, canonReg(bus && bus.regNo)); }
+
   /* THE STATE OF ONE BUS: contract 4.1.6, steps 1 to 5, in that order and nothing else.
    * `records` are this bus's `policies` rows, all three kinds. `days` is whole local days: to the expiry when it is
    * ahead (soon, insured), since it when it has passed (expired); null when there is nothing to count from. A record
    * matches the paper by number (numberKey, the server's; policyKey for a row not pulled back yet), so a record whose
-   * paper did not land matches nothing and changes no state: the bus reads as not insured (contract 5.2). */
-  function stateOf(bus, records, now, garage) {
+   * paper did not land matches nothing and changes no state: the bus reads as not insured (contract 5.2).
+   * `act` is active()'s answer. `notSeen` says the bus is not in service, beside its state and not instead of it: its own
+   * sheet still says what its policy is, and whoever counts or warns leaves it out. Off the road is said first. */
+  function stateOf(bus, records, now, garage, act) {
     var C = claim(), id = bus && bus.id, list = Array.isArray(records) ? records : [], terms = [], off = null, hand = null, i;
     for (i = 0; i < list.length; i++) {
       var r = list[i];
@@ -349,7 +397,7 @@
       else if (r.kind === 'policy' && String(r.id).indexOf('po-') === 0) terms.push(r);
     }
     var st = { state: 'none', days: null, urgent: false, paper: null, record: null, insurer: null, inHand: null, offroad: null,
-               detailsMissing: false, missing: [], oldAppDates: false, docState: 'none', doc: null };
+               detailsMissing: false, missing: [], oldAppDates: false, docState: 'none', doc: null, notSeen: false };
     if (hand && hand.on === true) st.inHand = { by: hand.by || null, at: stampAt(hand), note: text(hand.note) };
     var paper = bus ? C.paperInForce(bus) : null, pday = null;
     if (paper) {
@@ -374,6 +422,7 @@
       st.offroad = { reason: off.reason || null, otherWhy: text(off.otherWhy), by: off.by || null, at: stampAt(off) };
       return st;
     }
+    st.notSeen = !inService(bus, act);
     if (!paper) return st;
     if (!pday) {
       // A paper with no day it runs out is not a policy anybody can rely on (round 9): it is counted with the lapsed.
@@ -397,7 +446,7 @@
     var x = regOf(a.bus).toUpperCase(), y = regOf(b.bus).toUpperCase();
     return x < y ? -1 : (x > y ? 1 : 0);
   }
-  // The rows every reader needs once: live buses, each bus's records, the garage row.
+  // The rows every reader needs once: live buses, each bus's records, the garage row, which buses are in service.
   function rowsOf(read) {
     var buses = read('buses') || [], recs = read(STORE) || [], meta = read('meta') || [], byBus = {}, live = [], g = null, i;
     for (i = 0; i < recs.length; i++) {
@@ -406,22 +455,35 @@
     }
     for (i = 0; i < meta.length; i++) if (meta[i] && meta[i].key === 'garage') g = meta[i];
     for (i = 0; i < buses.length; i++) if (buses[i] && buses[i].id && !buses[i]._deleted) live.push(buses[i]);
-    return { buses: live, byBus: byBus, garage: g };
+    return { buses: live, byBus: byBus, garage: g, act: active(read) };
   }
-  function eachState(read, now) {
-    var r = rowsOf(read), out = [], i;
-    for (i = 0; i < r.buses.length; i++) out.push({ bus: r.buses[i], st: stateOf(r.buses[i], r.byBus[r.buses[i].id] || [], now, r.garage) });
+  function eachState(r, now) {
+    var out = [], i;
+    for (i = 0; i < r.buses.length; i++) out.push({ bus: r.buses[i], st: stateOf(r.buses[i], r.byBus[r.buses[i].id] || [], now, r.garage, r.act) });
     return out;
   }
+  // The registrations running with no bus record: as the server said it, less any bus added on this device since.
+  function unlistedOf(r) {
+    var out = [], known = {}, i, k;
+    for (i = 0; i < r.buses.length; i++) known[canonReg(r.buses[i].regNo)] = true;
+    if (r.act) for (k in r.act.regs) if (has(r.act.regs, k) && !has(known, k)) out.push(k);
+    return out.sort();
+  }
 
-  var SECTIONS = ['expired', 'none', 'soon', 'insured', 'offroad'];
-  /* The register (UI 2.1): counts of all five and the sections in order. Expired longest first; soon and insured
-   * nearest first; none and off the road by registration; ties by registration. An expired paper with no day to
-   * count from goes after the ones that have one. */
+  var SECTIONS = ['expired', 'none', 'soon', 'insured', 'offroad', 'notseen'];
+  /* The register (UI 2.1; owner answers 1): { counts, sections, notSeen, checked, unlisted }. `counts` are the five, of
+   * buses in service; a bus not seen in 30 days is in the last section whatever its policy, and in no count but its own
+   * (`notSeen`). `checked` is false until this device has had an answer. `unlisted` is unlistedOf's.
+   * Expired longest first; soon and insured nearest first; none, off the road and not seen by registration; ties by
+   * registration. An expired paper with no day to count from goes after the ones that have one. */
   function listOf(read, now) {
-    var all = eachState(read, now), counts = { expired: 0, none: 0, soon: 0, insured: 0, offroad: 0 }, by = {}, i;
+    var r = rowsOf(read), all = eachState(r, now), counts = { expired: 0, none: 0, soon: 0, insured: 0, offroad: 0 }, by = {}, i;
     for (i = 0; i < SECTIONS.length; i++) by[SECTIONS[i]] = [];
-    for (i = 0; i < all.length; i++) { counts[all[i].st.state]++; by[all[i].st.state].push(all[i]); }
+    for (i = 0; i < all.length; i++) {
+      if (all[i].st.notSeen) { by.notseen.push(all[i]); continue; }
+      counts[all[i].st.state]++;
+      by[all[i].st.state].push(all[i]);
+    }
     var far = function (a, b) {
       var x = a.st.days, y = b.st.days;
       if (x === y) return byReg(a, b);
@@ -430,15 +492,16 @@
       return y - x;
     };
     var near = function (a, b) { return a.st.days === b.st.days ? byReg(a, b) : a.st.days - b.st.days; };
-    by.expired.sort(far); by.none.sort(byReg); by.soon.sort(near); by.insured.sort(near); by.offroad.sort(byReg);
+    by.expired.sort(far); by.none.sort(byReg); by.soon.sort(near); by.insured.sort(near); by.offroad.sort(byReg); by.notseen.sort(byReg);
     var sections = [];
     for (i = 0; i < SECTIONS.length; i++) if (by[SECTIONS[i]].length) sections.push({ key: SECTIONS[i], rows: by[SECTIONS[i]] });
-    return { counts: counts, sections: sections };
+    return { counts: counts, sections: sections, notSeen: by.notseen.length, checked: !!r.act, unlisted: unlistedOf(r) };
   }
-  // The walk's list (UI 3): expired then none, by registration inside each; a bus off the road is left out.
+  // The walk's list (UI 3): expired then none, by registration inside each; a bus off the road or not seen is left out.
   function walkList(read, now) {
-    var all = eachState(read, now), exp = [], none = [], i;
+    var all = eachState(rowsOf(read), now), exp = [], none = [], i;
     for (i = 0; i < all.length; i++) {
+      if (all[i].st.notSeen) continue;
       if (all[i].st.state === 'expired') exp.push(all[i]);
       else if (all[i].st.state === 'none') none.push(all[i]);
     }
@@ -447,11 +510,12 @@
   }
   /* Attention's insurance items (UI 5.1): one per bus running out in SOON_DAYS (urgent inside URGENT_DAYS) or lapsed
    * no more than SAFETY_DAYS ago, and ONE counted item for every bus with none at all (a) or lapsed longer ago (b).
-   * A bus off the road gives nothing. Attention words, bands and ranks them. */
+   * A bus off the road, or not seen in 30 days, gives nothing. Attention words, bands and ranks them. */
   function attentionItems(read, now) {
-    var all = eachState(read, now), users = read('users') || [], out = [], a = 0, b = 0, i;
+    var all = eachState(rowsOf(read), now), users = read('users') || [], out = [], a = 0, b = 0, i;
     for (i = 0; i < all.length; i++) {
       var st = all[i].st, bus = all[i].bus, kind = null;
+      if (st.notSeen) continue;                    // parked or gone: nothing to warn about
       if (st.state === 'none') { a++; continue; }
       if (st.state === 'expired') {
         if (st.days === null || st.days <= SAFETY_DAYS) kind = 'expired';
@@ -471,6 +535,8 @@
 
   function badgeHtml(st) {
     st = st || {};
+    // Not in service: never in a warning's colour. What its policy is, is the sentence beside it.
+    if (st.notSeen) return '<span class="badge">' + esc(say('poBNotSeen')) + '</span>';
     if (st.state === 'expired') return '<span class="badge badge-bad">' + esc(say('poBExpired')) + '</span>';
     if (st.state === 'soon') return '<span class="badge ' + (st.urgent ? 'badge-bad' : 'badge-warn') + '">' + esc(say('poBDays', null, st.days)) + '</span>';
     if (st.state === 'insured') return '<span class="badge badge-ok">' + esc(say('poBInsured')) + '</span>';
@@ -619,9 +685,13 @@
     for (i = 0; i < list.length; i++) {
       out += '<option value="' + esc(list[i].id) + '"' + (pick === list[i].id ? ' selected' : '') + '>' + esc(text(list[i].name)) + '</option>';
     }
-    return out + '<option value="' + INS_NK + '"' + (pick === INS_NK ? ' selected' : '') + '>' + esc(say('poInsNotKnown')) + '</option>'
-      + '<option value="' + INS_NEW + '"' + (pick === INS_NEW ? ' selected' : '') + '>' + esc(say('poInsNew')) + '</option></select>';
+    out += '<option value="' + INS_NK + '"' + (pick === INS_NK ? ' selected' : '') + '>' + esc(say('poInsNotKnown')) + '</option>';
+    if (mayAddInsurer()) out += '<option value="' + INS_NEW + '"' + (pick === INS_NEW ? ' selected' : '') + '>' + esc(say('poInsNew')) + '</option>';
+    return out + '</select>';
   }
+  /* An insurer is a name and the address claims are mailed to: the garage's settings, so only who holds those adds one.
+   * The office chooses from the list; with none to choose the policy still saves, and says Details missing. */
+  function mayAddInsurer() { return can('garageSetup'); }
   function newInsurerHtml(name) {
     return '<label class="num" data-po-newins><span class="num-l">' + esc(say('poInsNewName')) + '</span>'
       + '<input class="field" type="text" autocomplete="off" maxlength="120" data-po-f="newInsurer" placeholder="' + esc(say('meInsNamePh'))
@@ -657,11 +727,8 @@
     var shown = { url: doc.url || doc.data, type: doc.type };
     var out2 = docTile(shown, { name: doc.name, size: doc.size, state: doc.state });
     if (doc.state === 'sending' || doc.state === 'reading') out2 += '<span class="photo-note">' + esc(photoWord('phSending')) + '</span>';
-    else if (doc.state === 'local') out2 += '<span class="photo-note">' + draw('offline', SMALL) + ' ' + esc(photoWord('phOnPhone')) + '</span>';
-    else if (doc.state === 'failed') {
-      out2 += '<span class="badge badge-bad">' + draw('offline', SMALL) + ' ' + esc(photoWord('phNotSent')) + '</span>'
-        + '<button type="button" class="btn btn-quiet" data-po="poDocRetry">' + esc(say('poDocRetry')) + '</button>';
-    }
+    // A picture held on this phone says so on its own tile (photoGrid).
+    else if (doc.state === 'local' && doc.type === 'pdf') out2 += '<span class="photo-note">' + draw('offline', SMALL) + ' ' + esc(photoWord('phOnPhone')) + '</span>';
     return out2 + '<button type="button" class="btn btn-quiet" data-po="poDocRemove">' + esc(say('poDocRemove')) + '</button>';
   }
   function fieldLabel(word, from, input, after) {
@@ -714,7 +781,11 @@
       + '<option value=""' + (COVER_WORD[v.cover] ? '' : ' selected') + '>' + esc(say('poCoverNK')) + '</option>'
       + '<option value="comp"' + (v.cover === 'comp' ? ' selected' : '') + '>' + esc(say('poCoverComp')) + '</option>'
       + '<option value="tp"' + (v.cover === 'tp' ? ' selected' : '') + '>' + esc(say('poCoverTP')) + '</option></select>');
-    out += '<div><p class="pe-claim-src">' + esc(say('poDoc')) + '</p><div class="po-docbox" data-po-doc>' + docBoxHtml(v.doc) + '</div></div>';
+    /* Correcting a policy whose document is still on its way: it is said, and there is nothing to attach over it. The
+     * queue would put the first one's link on the record beside the second, and the server takes one document only. */
+    var waits = mode === 'correct' && st.docState === 'sending' && !v.doc;
+    out += '<div><p class="pe-claim-src">' + esc(say('poDoc')) + '</p><div class="po-docbox" data-po-doc>'
+      + (waits ? '<span class="pe-claim-fact">' + esc(say('poDocSending')) + '</span>' : docBoxHtml(v.doc)) + '</div></div>';
     var act = o.submitAct || (mode === 'renew' ? 'poRenewSave' : (mode === 'walk' ? 'poSaveNext' : 'poSave'));
     var word = o.submitWord || say(mode === 'renew' ? 'poRenewSave' : 'poSave');
     out += '<div class="po-acts"><button type="submit" class="btn btn-primary" data-po="' + esc(act) + '"' + (reason ? ' aria-disabled="true"' : '') + '>'
@@ -734,11 +805,12 @@
   }
 
   /* ---------- the document, chosen (UI 3.2 part 6; contract 8) ---------- *
-   * A picture is made small (1,400 px) and sent at once: its link goes on the paper's photo. A PDF is sent as it is,
-   * after the size check on the device (DOC_MAX_MB, final: a PDF is never made smaller); its link, or while it cannot
-   * go its bytes for the queue, goes on the record's `pdf`. Nothing is shown as attached before the upload answers.
+   * A picture is made small (1,400 px) and a PDF is taken as it is, after the size check on the device (DOC_MAX_MB, final:
+   * a PDF is never made smaller); then both go the same way. Sent at once; its link, or while it cannot go its bytes for
+   * the queue, goes on the policy record's `pdf` and nowhere else (owner answers 3: the paper is sent to every login, the
+   * record to the three that keep policies). Nothing is shown as attached before the upload answers.
    * o: { onState(doc) } is told each state as it changes. Resolves the doc: { type, name, size, data, url, state, mb,
-   * pending }, state one of big, unread, local, sending, sent, failed. `pending` resolves to the link or ''. */
+   * pending }, state one of big, unread, local, sending, sent. `pending` resolves to the link or ''. */
   function readFile(file) {
     return new Promise(function (resolve) {
       try {
@@ -754,9 +826,7 @@
   function sendDoc(doc, tell) {
     var S = sync();
     if (offline() || !S || typeof S.uploadPhoto !== 'function') {
-      // A PDF waits in the queue (contract 8). A picture cannot: its place is inside the bus's papers, where the queue
-      // does not reach, so it says Not sent and can be tried again.
-      doc.state = doc.type === 'pdf' ? 'local' : 'failed';
+      doc.state = 'local';            // it waits in the queue (contract 8), a picture as a PDF does
       doc.pending = Promise.resolve('');
       tell(doc);
       return Promise.resolve(doc);
@@ -770,10 +840,10 @@
       if (url) { doc.url = url; doc.state = 'sent'; }
       else {
         var why = uploadError();
-        // A 413 is final: the server's own size refusal, said as the device's would be (UI 3.2). Any other failure of
-        // a PDF (no signal, storage down, a lapsed session) leaves it to the queue, which tries again by itself.
+        // A 413 is final: the server's own size refusal, said as the device's would be (UI 3.2). Any other failure (no
+        // signal, storage down, a lapsed session) leaves it to the queue, which tries again by itself.
         if (why === 'toobig') { doc.state = 'big'; doc.mb = mbOf(doc.size); }
-        else doc.state = doc.type === 'pdf' ? 'local' : 'failed';
+        else doc.state = 'local';
       }
       tell(doc);
       return doc;
@@ -893,11 +963,6 @@
     var btn = t && typeof t.closest === 'function' ? t.closest('[data-po]') : null;
     if (!btn || btn.type === 'submit') return;
     var act = btn.getAttribute('data-po'), form = formOf(btn);
-    if (act === 'poDocRetry' && form) {
-      var d = form._poDoc;
-      if (d && d.data) { var mine = {}; form._poTake = mine; sendDoc(d, function (x) { if (form._poTake === mine) { form._poDoc = x; drawDoc(form); } }); }
-      return;
-    }
     if (act === 'poDocRemove' && form) { form._poTake = null; form._poDoc = null; drawDoc(form); return; }
     if (act === 'poCarriedClear' && form) {
       var keys = ['insurer', 'start', 'expiry', 'cover'], i;
@@ -1035,9 +1100,47 @@
     return out;
   }
   function load(busId) {
-    return Promise.all([get('buses', busId), all(STORE), get('meta', 'garage'), all('users'), all('buses')]).then(function (r) {
-      return { bus: r[0], records: busRecords(r[1], busId), garage: r[2], users: r[3], buses: r[4] };
+    return Promise.all([get('buses', busId), all(STORE), get('meta', 'garage'), all('users'), all('buses'), get('meta', ACTIVE_KEY)]).then(function (r) {
+      return { bus: r[0], records: busRecords(r[1], busId), garage: r[2], users: r[3], buses: r[4], act: activeFrom(r[5]) };
     });
+  }
+
+  /* ASK WHICH BUSES ARE IN SERVICE (owner answers 1): GET /insurance/active, through Sync.insuranceActive, since sync.js
+   * is the one file that asks the server anything. At most once in ten minutes, counted on this page and on the answer
+   * held, and only by a holder of `insurance` with a connection.
+   *
+   * Kept as this device's own row in `meta`, as db.js keeps `seeded`: DB.putRaw puts nothing on the list to send, and of
+   * `meta` sync.js sends the garage row alone, so it never leaves the device. It is in the person's own copy, so another
+   * login here does not see it, and the write fails if another copy was opened while the answer was on its way (`gen`).
+   * Policies and Attention call this as they open. Resolves true when the answer names other buses than the one held, and
+   * only then is the screen showing drawn again, by the frame's own redraw. */
+  function sameKey(act) { return act ? Object.keys(act.ids).sort().join() + '|' + Object.keys(act.regs).sort().join() : ''; }
+  var asked = { by: null, until: 0 };
+  function refreshActive() {
+    var S = sync(), D = db(), u = me(), t = now();
+    if (!can('insurance') || offline() || !S || typeof S.insuranceActive !== 'function' || !D || typeof D.putRaw !== 'function') return Promise.resolve(false);
+    // (A wait of more than ten minutes is a clock put back, not a wait.)
+    if (asked.by === u.id && t < asked.until && asked.until - t <= ACTIVE_EVERY) return Promise.resolve(false);
+    asked = { by: u.id, until: t + ACTIVE_EVERY };
+    var mine = asked, gen = typeof D.gen === 'function' ? D.gen() : undefined;
+    return get('meta', ACTIVE_KEY).then(function (row) {
+      if (row && num(row.at) && Math.abs(t - row.at) < ACTIVE_EVERY) return false;
+      return Promise.resolve(S.insuranceActive()).then(function (a) {
+        if (a && a.offline) { mine.until = t + ACTIVE_AGAIN; return false; }
+        var b = a && a.ok && a.body ? a.body : null;
+        var act = activeFrom(b), changed = sameKey(act) !== sameKey(activeFrom(row));
+        if (!act || (me() || {}).id !== u.id) return false;     // what was held stays held
+        return Promise.resolve(D.putRaw('meta', { key: ACTIVE_KEY, asOf: b.asOf, buses: b.buses, at: t, updatedAt: t }, undefined, gen)).then(function () {
+          if (!changed) return false;
+          var c = root.Cache;
+          return Promise.resolve(c && typeof c.load === 'function' ? c.load(['meta']) : null).then(function () {
+            var B = root.Boot;
+            if (B && typeof B.redraw === 'function') B.redraw();
+            return true;
+          });
+        });
+      });
+    }).then(null, function () { return false; });
   }
 
   /* ====================================================================== *
@@ -1061,7 +1164,7 @@
     if (!B || typeof B.paperDocsSaved !== 'function') throw new Error('policy.js needs screens/buses.js for the paper rule');
     return B;
   }
-  /* The PDF's bytes, while they wait (contract 8): the record carries them, MARKED as this phone's in the same write
+  /* The document's bytes, while they wait (contract 8): the record carries them, MARKED as this phone's in the same write
    * (Sync.markTaken, before DB.putMany), and only then are they put on the queue. A send between the two never sees
    * unmarked bytes, so it never carries them. */
   function markBytes(rec) {
@@ -1075,12 +1178,21 @@
     if (bytes && S && typeof S.queuePhoto === 'function') { try { S.queuePhoto(STORE, id, 'pdf', bytes); } catch (e) { /* on the record, marked */ } }
   }
 
+  /* THE OFFICE'S COPIES (owner answers 2). The office may write the insurance part of a bus and of the garage row and
+   * nothing else of either, and it is sent both with fields taken out (`_redacted`). Such a copy is never pushed, but for
+   * one marked so: a policy save's, which the server cuts down to that part (insurance_rules.part_write). `_redacted`
+   * stays on it: by that the server refuses it from a login that may write the whole record. The mark is set here, kept
+   * by a pull that comes before the save has gone (PullApply.insuranceOnTop), and is gone with the server's copy after. */
+  function partOf(row) {
+    if (row._redacted === true) row._insurancePart = true;
+    return row;
+  }
+
   /* THE ONE SAVE (contract 5.2): the walk's Save and next, Add, Renew and Correct. ONE DB.putMany: the bus with its
    * Insurance paper through round 9's rule (Buses.paperDocsSaved), the policy record, on a correction that moved the
    * expiry the old record's tombstone, and on a new term the in-hand mark cleared. Then, online only and with an
-   * insurer chosen, the garage row's link for the number (Claim.writeGarage, the one writer of meta/garage). Then a
-   * sync turn. o: { mode, busId, vals, now, who }. Resolves { ok, record, paper, reason?, linked, later } where `later`
-   * resolves when a picture still uploading at the press has reached its paper ('sent') or not ('failed'). */
+   * insurer chosen, the garage row's link for the number (linkAfter). Then a sync turn.
+   * o: { mode, busId, vals, now, who }. Resolves { ok, record, paper, reason?, linked }. */
   function save(o) {
     o = o || {};
     var mode = o.mode, busId = o.busId, vals = o.vals || {};
@@ -1096,18 +1208,17 @@
       if (reason) return { ok: false, reason: reason };
       var st = stateOf(bus, recs, t, garage), correcting = mode === 'correct' && !!st.paper;
       var number = text(vals.number), expiry = vals.expiry, id = idOf(busId, expiry), doc = usable(vals.doc) ? vals.doc : null;
-      // The paper: a picture's link on it, else its photo as it was (decision 1: a PDF never goes here).
+      // The paper keeps the picture the old app may have put on it, and is never given one: the document is the record's.
       var kept = '';
       if (correcting) kept = text(st.paper.photo);
       else {
         var same = insuranceDocs(bus).filter(function (d) { return samePaperNumber(d.number, number); })[0];
         kept = same ? text(same.photo) : '';
       }
-      var photo = doc && doc.type === 'image' && doc.url ? doc.url : kept;
       // Renew, the walk and Add write a NEW paper (or move the same number's forward): the old paper is never removed.
       var docs = buses().paperDocsSaved(bus.docs, { word: PAPER_WORD, oldNumber: correcting ? text(st.paper.number) : '',
-                                                    had: correcting, number: number, expiry: msOf(expiry), photo: photo, who: who, now: t });
-      var nextBus = copy(bus);
+                                                    had: correcting, number: number, expiry: msOf(expiry), photo: kept, who: who, now: t });
+      var nextBus = partOf(copy(bus));
       nextBus.docs = docs;
       // The record. A correction keeps what it does not change; anything else starts from the same term if stored.
       var base = correcting ? (st.record || {}) : (recs.filter(function (x) { return x.id === id && x.kind === 'policy'; })[0] || {});
@@ -1121,7 +1232,7 @@
       rec.how = mode || null;
       if (mode === 'renew') rec.renews = st.record ? st.record.id : null;
       if (!has(rec, 'renews')) rec.renews = null;
-      if (doc && doc.type === 'pdf' && usable(doc)) {
+      if (doc) {
         rec.pdf = [doc.url || doc.data];
         delete rec._refusedHere;
       } else if (!Array.isArray(rec.pdf)) rec.pdf = [];
@@ -1143,22 +1254,30 @@
         queueBytes(id, bytes);
         var paper = null, i;
         for (i = 0; i < docs.length; i++) if (docs[i] && !docs[i].removedAt && text(docs[i].type).toLowerCase() === 'insurance' && samePaperNumber(docs[i].number, number)) paper = docs[i];
-        var later = pictureLater(busId, number, msOf(expiry), doc);
         return linkAfter(online, vals, number, garage).then(function (linked) {
           kick();
-          return { ok: true, record: rec, paper: paper, linked: linked, later: later };
+          return { ok: true, record: rec, paper: paper, linked: linked };
         });
       }, function () { return { ok: false, reason: { id: 'poNotSaved' } }; });
     }, function () { return { ok: false, reason: { id: 'poNotSaved' } }; });
   }
   /* The insurer link (contract 5.2): online only, never as a second copy on the record. A new insurer is added to the
-   * garage's list by name only; if the list already holds that name by now, the link goes to that one. */
+   * garage's list by name only; if the list already holds that name by now, the link goes to that one. Written by
+   * Claim.writeGarage, the one writer of meta/garage -- but for the office's copy, which writeGarage refuses (its money
+   * fields are out): there the link, and nothing else, is changed on the copy as it is (partOf says why that is safe). */
   function linkAfter(online, vals, number, garage) {
     var C = claim(), choice = vals.insurer;
     if (!online || !choice || choice === INS_NK || !text(number)) return Promise.resolve(false);
+    if (choice === INS_NEW && !mayAddInsurer()) return Promise.resolve(false);
     var key = C.policyKey(number);
     if (choice !== INS_NEW && garage && garage.policyInsurer && garage.policyInsurer[key] === choice) return Promise.resolve(true);
-    return Promise.resolve().then(function () {
+    return get('meta', 'garage').then(function (g0) {
+      if (g0 && g0._redacted === true) {
+        var part = partOf(copy(g0)), all1 = copy(g0.policyInsurer && typeof g0.policyInsurer === 'object' ? g0.policyInsurer : {});
+        all1[key] = choice;
+        part.policyInsurer = all1;
+        return db().put('meta', part);
+      }
       return C.writeGarage(function (g) {
         var id = choice;
         if (choice === INS_NEW) {
@@ -1175,26 +1294,6 @@
         g.policyInsurer = links;
       });
     }).then(function () { return true; }, function () { return false; });
-  }
-  // A picture still uploading when Save was pressed (the walk does not wait): its link goes on its paper when it comes.
-  function pictureLater(busId, number, expiryMs, doc) {
-    if (!doc || doc.type !== 'image' || doc.url || !doc.pending) return null;
-    var D = db();
-    return Promise.resolve(doc.pending).then(function (url) {
-      if (!url || !D || typeof D.patch !== 'function') return 'failed';
-      return Promise.resolve(D.patch('buses', busId, function (row) {
-        var docs = Array.isArray(row.docs) ? row.docs : [], i;
-        for (i = 0; i < docs.length; i++) {
-          var d = docs[i];
-          if (!d || d.removedAt || text(d.type).toLowerCase() !== 'insurance' || !samePaperNumber(d.number, number) || d.expiry !== expiryMs) continue;
-          if (d.photo === url) return false;
-          var next = copy(d); next.photo = url;
-          row.docs = docs.slice(); row.docs[i] = next;
-          return true;
-        }
-        return false;
-      })).then(function () { return 'sent'; }, function () { return 'failed'; });
-    });
   }
 
   /* The two marks (contract 4.1.4, 4.1.5): one record per bus each, cleared by `on: false`, never deleted, never on the
@@ -1227,26 +1326,19 @@
     });
   }
 
-  /* A document attached on the policy sheet (UI 4.1 part 5): onto the policy in force and nothing else. A picture goes
-   * on its paper's photo; a PDF on its record's `pdf`, a record made from the paper if there is none yet. */
+  // There is a record, or one can be made from this paper: what a document needs before it can be attached.
+  function canAttach(st) { return !!(st.record || (st.paper && text(st.paper.number) && dayOf(st.paper.expiry))); }
+  /* A document attached on the policy sheet (UI 4.1 part 5): onto the record of the policy in force and nothing else,
+   * picture or PDF; a record made from the paper if there is none yet. The bus is not written. */
   function attachDoc(busId, doc) {
     var D = db();
     return Promise.all([get('buses', busId), all(STORE), get('meta', 'garage')]).then(function (r) {
       var bus = r[0], recs = busRecords(r[1], busId), st = bus ? stateOf(bus, recs, now(), r[2]) : null;
       if (!st || !st.paper || !D) throw new Error('no policy in force');
-      var paper = st.paper;
-      if (doc.type === 'image') {
-        if (!doc.url) throw new Error('not sent');
-        var nextBus = copy(bus);
-        nextBus.docs = buses().paperDocsSaved(bus.docs, { word: PAPER_WORD, oldNumber: text(paper.number), had: true, number: text(paper.number),
-                                                          expiry: paper.expiry, photo: doc.url, who: String((me() || {}).id || ''), now: now() });
-        return Promise.resolve(D.put('buses', nextBus));
-      }
-      var rec = st.record ? clean(st.record) : null;
+      if (!canAttach(st)) throw new Error('no record can be made from this paper');
+      var paper = st.paper, rec = st.record ? clean(st.record) : null;
       if (!rec) {
-        var id = idOf(busId, paper.expiry);
-        if (!id || !text(paper.number)) throw new Error('no record can be made from this paper');
-        rec = { id: id, kind: 'policy', busId: busId, number: text(paper.number), start: null, expiry: dayOf(paper.expiry), premium: null, idv: null,
+        rec = { id: idOf(busId, paper.expiry), kind: 'policy', busId: busId, number: text(paper.number), start: null, expiry: dayOf(paper.expiry), premium: null, idv: null,
                 cover: null, how: 'add', renews: null, correctedFrom: null };
       }
       rec.pdf = [doc.url || doc.data];
@@ -1300,7 +1392,7 @@
     else if (st.docState === 'sent') out = openDocHtml(st.doc, 'poDocOpen', docWhat(st.paper && st.paper.number, st.record && st.record.start, st.paper && st.paper.expiry));
     else if (st.docState === 'sending') out = esc(say('poDocSending'));
     else if (st.docState === 'failed' || st.docState === 'big' || (a && a.state === 'failed')) out = '<span class="pe-claim-bad">' + esc(say('poDocNotSent')) + '</span> ' + attachHtml('poDocAgain', 'poAttach');
-    else out = esc(say('poDocNone')) + ' ' + attachHtml('poDocAttach', 'poAttach');
+    else out = esc(say('poDocNone')) + ' ' + (canAttach(st) ? attachHtml('poDocAttach', 'poAttach') : '<span class="pe-claim-src">' + esc(say('poDocNeedsNumber')) + '</span>');
     // Too large: the device's own check on a new file, or the server's 413 on one that waited in the queue.
     var big = a && a.state === 'big' ? a.mb : (st.docState === 'big' && st.doc ? mbOf(Math.round(String(st.doc.url).length * 3 / 4)) : '');
     if (big) out += '<span class="pe-claim-why">' + draw('warn', SMALL) + ' <span>' + esc(say('poDocBig', { size: big })) + '</span></span>';
@@ -1439,7 +1531,7 @@
   }
 
   function sheetCtx(d, busId, kind) {
-    return { busId: busId, kind: kind, d: d, st: stateOf(d.bus, d.records, now(), d.garage), earlier: EARLIER_PAGE, offOpen: false, fade: false, attach: null, link: null };
+    return { busId: busId, kind: kind, d: d, st: stateOf(d.bus, d.records, now(), d.garage, d.act), earlier: EARLIER_PAGE, offOpen: false, fade: false, attach: null, link: null };
   }
   function bodyOf(c) { return c && c.dlg && c.dlg.querySelector ? c.dlg.querySelector('.ov-body') : null; }
   function focusIn(c, sel) {
@@ -1471,7 +1563,7 @@
     return load(c.busId).then(function (d) {
       if (cur !== c || !d.bus) return;
       c.d = d;
-      c.st = stateOf(d.bus, d.records, now(), d.garage);
+      c.st = stateOf(d.bus, d.records, now(), d.garage, d.act);
       var b = bodyOf(c);
       if (b) b.innerHTML = policyHtml(c);
       mountState(c);
@@ -1562,8 +1654,7 @@
       if (reg && reg.outerHTML !== undefined && reg.parentNode && reg.insertAdjacentHTML) { reg.insertAdjacentHTML('afterend', docFactHtml(c)); reg.parentNode.removeChild(reg); }
     } }).then(function (doc) {
       if (!doc || cur !== c) return;
-      var ready = doc.url || (doc.type === 'pdf' && doc.data && (doc.state === 'local' || doc.state === 'failed'));
-      if (!ready) return;
+      if (!usable(doc)) return;       // too large, or not read: said on the sheet already
       attachDoc(c.busId, doc).then(function () { c.attach = null; c.fade = true; return redraw(c, '[data-po-region="doc"]'); },
         function () { c.attach = { state: 'failed' }; redraw(c, '[data-po-region="doc"]'); });
     });
@@ -1584,7 +1675,6 @@
       var reg = regOf(c.d.bus);
       if (mode === 'correct') toast(say('poCorrected'), 'ok');
       else toast(say('poRenewed', { reg: reg, date: dayWords(vals.expiry) }), 'ok');
-      if (r.later) r.later.then(function (s) { if (s === 'failed') toast(say('poDocNotSent'), 'bad'); });
       open(c.busId, { fade: true });
     });
   }
@@ -1633,6 +1723,7 @@
     SOON_DAYS: SOON_DAYS, URGENT_DAYS: URGENT_DAYS, SAFETY_DAYS: SAFETY_DAYS, DOC_MAX_MB: DOC_MAX_MB, STORE: STORE,
     idOf: idOf, offId: offId, handId: handId, docOf: docOf, say: say,
     stateOf: stateOf, listOf: listOf, walkList: walkList, attentionItems: attentionItems, renewDates: renewDates,
+    active: active, refreshActive: refreshActive,
     badgeHtml: badgeHtml, stateSentence: stateSentence, docTile: docTile, isPdf: isPdf,
     formHtml: formHtml, formVals: formVals, formReason: formReason, formWarnings: formWarnings,
     // Beyond slices 2.2: the form's own listeners and the document's one path, so the walk (IN3) does not write either
@@ -1641,7 +1732,7 @@
     save: save, markOff: markOff, backOn: backOn, markInHand: markInHand, clearInHand: clearInHand, offPanelHtml: offPanelHtml,
     open: open, renew: renew, add: add, correct: correct,
     _cur: function () { return cur; },
-    _reset: function () { if (cur && cur.unwire) cur.unwire(); cur = null; }
+    _reset: function () { if (cur && cur.unwire) cur.unwire(); cur = null; asked = { by: null, until: 0 }; }
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
