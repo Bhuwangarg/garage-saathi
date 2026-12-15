@@ -56,20 +56,20 @@ Live data (OA §0): about 76 to 78 buses running, **0** with a current policy re
 
 | | Owner, phone | Supervisor, phone | Office, phone | Desk (1280 px and up) |
 |---|---|---|---|---|
-| **Insurance** (the list) | Fleet, then the Insurance row above the buses | Same | A tab, first, and the screen he opens on | Sidebar item "Insurance" for all three; the office opens on it |
+| **Insurance** (the list) | Fleet, then the Insurance row above the buses | Same | A tab, after People, with the count on it | Sidebar item "Insurance" for all three; the office still opens on People |
 | **Fill in policies** | Button on Insurance; the Inbox's counted row | Same | Button on Insurance | Same |
 | **One bus's policy** | From Insurance, the bus sheet, or the Inbox | Same | From Insurance | Same; opens in the detail pane |
-| **Claims** (the list) | Fleet, then the Insurance claims row, under Insurance | Same | Never | Buses, then the same row |
+| **Claims** (the list) | Money, then the Insurance claims row | Fleet, Money, then the same row | Never, though it has Money at the desk | Money, then the same row; the supervisor as on the phone |
 | **One claim** | The Inbox; after logging an accident; Claims | Same | Never | Same |
 | **Insurers** | Profile, Garage setup, Insurers; or from a claim that lacks one | Same | Never (OA §6a) | Same |
 
 Why there:
 - **Fleet, not a new tab:** owner and supervisor already have four tabs, and N-UX allows no fifth and no More.
 - **A row, not a Fleet segment:** the supervisor already has six segments (`fleet.js` `segments`).
-- **Claims beside Insurance, not under Money:** it costs the owner the same 2 taps and the supervisor one fewer
-  (his Money is a segment inside Fleet), and one place to look is easier to teach than two.
+- **Claims under Money, not beside Insurance** (decided 2026-12-15): what the insurer is holding is money owed to us. One
+  row in `NextMoney.body`, which the supervisor's Money segment draws too.
 - **The Claims row is drawn only once a claim has been told or closed.** Today it would open an empty list.
-- **The office needs no Inbox.** Insurance is its only open work, and its tab carries the count.
+- **The office needs no Inbox.** Insurance is its only open work, and its tab carries the count, so it is seen from People.
 
 ### 3.1 Insurance: "which buses are not insured?"
 
@@ -184,15 +184,15 @@ place, and saving or going back returns to what was there.
 | Job | Taps, plus typing | Today in Next |
 |---|---|---|
 | **Renew from the Inbox** | **2** (row, Save); **4** with the document | 4; 6 with a photo |
-| Renew from Insurance, office at the desk | 3 (bus, Renew, Save); 5 with the document | Not possible |
+| Renew from Insurance, office at the desk | 4 (Insurance, bus, Renew, Save); 6 with the document | Not possible |
 | Renew from Insurance, owner or supervisor, phone | 5 (Fleet, Insurance, bus, Renew, Save); 7 with it | Not possible |
 | **Next bus in the walk** | **1** (Save and next), or Enter; 3 with the document | Not possible |
-| Start the walk, office | 1 | Not possible |
+| Start the walk, office | 2 (Insurance, Fill in policies) | Not possible |
 | **Send a claim, from the Inbox** | **2** (row, Send) when nothing is missing | Not possible |
 | Send a claim, straight after logging the accident | 2 (Prepare, Send) | Not possible |
 | Write a claim step, from a quiet row | 3 (row, step, Save) | Not possible |
-| Write a claim step, the surveyor has just rung | 5 (Fleet, Insurance claims, claim, step, Save) | Not possible |
-| See what the insurer is holding | 2 (Fleet, Insurance claims) | Not possible |
+| Write a claim step, the surveyor has just rung | 5 (Money, Insurance claims, claim, step, Save); 6 for the supervisor, through Fleet | Not possible |
+| See what the insurer is holding | 2 (Money, Insurance claims); 3 for the supervisor | Not possible |
 | Owner marks not claiming, plus the reason | 3 (row, Not claiming, Save) | Not possible |
 
 ## 4. Screens
@@ -250,7 +250,7 @@ From Next today:
 Considered, not built:
 - **A Fleet segment for Insurance.** The supervisor has six already.
 - **An insurance tile on Today.** The Inbox already ranks it, and Today shows the top three.
-- **An Inbox for the office.** It would hold insurance only, which is its home screen.
+- **An Inbox for the office.** It would hold insurance only, which is one of its three tabs.
 - **Entering several policies from a sheet or reading the PDF by AI.** OA §7 and T-UX §5 stand. The seconds per bus in
   §7 decide whether that comes next.
 
@@ -295,14 +295,10 @@ The rules are in T-UX §6 and C-UX §6. What Next must do about them:
 | People who opened Insurance in a week ("Who opened what") | 0 | The office every working week; owner or a supervisor at least once |
 | `test_next_caps.js` and the Inbox parity test | 3 and 1 failing | 0, with the parity fixture raising all four new kinds |
 
-## Owner must decide
+## Decided, 2026-12-15 (by Harsh; they replace this document's first defaults)
 
-Nothing waits on these. The default is built unless he says otherwise.
-
-1. **Should the office open on Insurance?** It opens on People today. **Default: yes**, with People and Reviews one tap
-   away. It is the office's only open work, and it has no Inbox to remind it. Undoing it is one line.
-2. **Should Claims sit under Fleet, beside Insurance, or under Money?** **Default: Fleet.** It is 2 taps for the owner
-   either way, and one fewer for the supervisor, who does the writing.
+1. **The office opens on People**, as today. Insurance is a tab beside it.
+2. **Claims sit under Money**, not under Fleet.
 
 Needed from him before the first claim can be mailed (not a decision): each insurer's name and claim address, entered in
 Insurers, and the mail settings on the server.
@@ -326,7 +322,7 @@ Insurers, and the mail settings on the server.
    desk is needed.
 4. **The parity test proves nothing about the new kinds yet.** Its v2 sandbox loads neither `policy.js` nor `claims.js`
    (`test_next_owner.js` `loadAttention`), so v2 gives no rows for them. Load both, and give the fixture one of each kind.
-5. **Tests that change on purpose:** the office's home and tabs (`test_next_frame.js` `UX`), the desk's places for all
-   three roles (`test_next_desk.js`). Both Claims and Insurance use the existing `busesTop` slot, so no new slot name.
+5. **Tests that change on purpose:** the office's tabs, not its home (`test_next_frame.js` `UX`), the desk's places for all
+   three roles (`test_next_desk.js`). Insurance uses the existing `busesTop` slot; the Claims row is drawn in `NextMoney.body`.
 6. **The server:** no change found to be needed. Next already shares `v2/sync.js`, which has the calls for which buses
    run, the claim preview and Send, and the office's narrow save.
