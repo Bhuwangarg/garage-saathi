@@ -42,6 +42,9 @@
   var PAPER_SIDE = 1400;              // a document photo, made small as the paper sheet makes one (buses.js)
   var PAPER_WORD = 'bsPaperIns';      // round 9's label id for the Insurance paper (Buses.paperDocsSaved's `word`)
   var INS_NK = '_nk', INS_NEW = '_new';   // the insurer select's two values that are not an insurer id
+  /* Asked of Chrome's PDF viewer in the frame: no toolbar, so no download or print button (a request to the viewer, not
+   * a lock: what guards the file is that its address is never drawn as a link or as text). Never sent to the server. */
+  var PDF_VIEW = '#toolbar=0&navpanes=0';
   var OFF_REASONS = ['sold', 'scrapped', 'duplicate', 'notours', 'other'];
   var OFF_WORD = { sold: 'poOffSold', scrapped: 'poOffScrap', duplicate: 'poOffDup', notours: 'poOffNotOurs', other: 'poOffOther' };
   var COVER_WORD = { comp: 'poCoverComp', tp: 'poCoverTP' };
@@ -106,6 +109,9 @@
     // A PDF's tile, "policy.pdf, 1.2 MB" (UI 3.2): the spec gives the shape and no id.
     poDocName: { en: '{name}, {size} MB', hi: '{name}, {size} MB' },  // NEW (draft)
     poDocOpen: { en: 'Open the policy', hi: 'पॉलिसी खोलिए' },  // NEW (draft)
+    // The PDF's own sheet (the integrator's ruling over UI 4.1: never a link). Its title, and the line above the PDF.
+    poDocViewTitle: { en: 'Policy document: {reg}', hi: 'पॉलिसी का कागज़: {reg}' },  // NEW (draft)
+    poDocViewWhat: { en: 'Policy {number}', hi: 'पॉलिसी {number}' },  // NEW (draft)
     poDocNotSent: { en: 'Document not sent', hi: 'कागज़ नहीं गया' },  // NEW (draft)
     poDocAgain: { en: 'Attach it again', hi: 'फिर लगाइए' },  // NEW (draft)
     poDocNone: { en: 'No document', hi: 'कोई कागज़ नहीं' },  // NEW (draft)
@@ -1270,19 +1276,28 @@
     if (!e) return '';
     return isDay(start) ? say('poPeriod', { start: dayWords(start), expiry: e }) : say('poPeriodTo', { expiry: e });
   }
-  function openDocHtml(doc, word) {
-    if (!doc || String(doc.url).slice(0, 5) === 'data:') return '';
+  /* A document's Open. NEVER A LINK (photos.js rule 1, which the integrator ruled wins over UI 4.1): an upload's
+   * address is the only thing that guards it, so it is never an <a>, never opened in another tab, never a download and
+   * never drawn as text to copy. A picture opens in the photo viewer (photos.js); a PDF in a sheet of its own
+   * (pdfSheet), from this button, which only the policy's sheets listen to (data-po). `what` is the words its sheet
+   * shows above the PDF. */
+  function openDocHtml(doc, word, what) {
+    if (!doc || !doc.url || String(doc.url).slice(0, 5) === 'data:') return '';
     if (doc.type === 'pdf' || isPdf(doc.url)) {
-      return '<a class="btn btn-quiet" href="' + esc(doc.url) + '" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">'
-        + draw('doc', SMALL) + ' ' + esc(say(word)) + '</a>';
+      if (!hostedUrl(doc.url)) return '';
+      return '<button type="button" class="btn btn-quiet" data-po="poPdfOpen" data-po-pdf="' + esc(doc.url) + '" data-po-what="' + esc(what || '') + '">'
+        + draw('doc', SMALL) + ' ' + esc(say(word)) + '</button>';
     }
-    // A picture opens in the app's own viewer (photos.js): never a link to an upload (its rule 1).
     return '<button type="button" class="btn btn-quiet" data-photo-src="' + esc(doc.url) + '" data-photo-caption="">' + draw('doc', SMALL) + ' ' + esc(say(word)) + '</button>';
+  }
+  function docWhat(number, start, expiry) {
+    var p = periodWords(start, expiry);
+    return say('poDocViewWhat', { number: text(number) || say('poNoNumber') }) + (p ? ' · ' + p : '');
   }
   function docFactHtml(c) {
     var st = c.st, a = c.attach, out;
     if (a && (a.state === 'reading' || a.state === 'sending')) out = esc(say('poDocSending'));
-    else if (st.docState === 'sent') out = openDocHtml(st.doc, 'poDocOpen');
+    else if (st.docState === 'sent') out = openDocHtml(st.doc, 'poDocOpen', docWhat(st.paper && st.paper.number, st.record && st.record.start, st.paper && st.paper.expiry));
     else if (st.docState === 'sending') out = esc(say('poDocSending'));
     else if (st.docState === 'failed' || st.docState === 'big' || (a && a.state === 'failed')) out = '<span class="pe-claim-bad">' + esc(say('poDocNotSent')) + '</span> ' + attachHtml('poDocAgain', 'poAttach');
     else out = esc(say('poDocNone')) + ' ' + attachHtml('poDocAttach', 'poAttach');
@@ -1375,7 +1390,7 @@
     var ins = e.number ? claim().insurerFor(c.d.garage, e.number) : null;
     var t = e.number ? e.number + (ins ? ' · ' + text(ins.name) : '') : say('poNoNumber');
     var sub = periodWords(e.start, e.expiry) + (e.removed ? ' · ' + say('poRemoved') : '');
-    var open = openDocHtml(e.doc, 'poOpen');
+    var open = openDocHtml(e.doc, 'poOpen', docWhat(e.number, e.start, e.expiry));
     return '<div class="v2row" data-po-earlier><span class="lead pe-claim-dim">' + draw('doc', MARK) + '</span><div class="txt"><div class="t">' + esc(t)
       + '</div><div class="sub">' + esc(sub) + '</div></div>' + (open ? '<div class="act">' + open + '</div>' : '') + '</div>';
   }
@@ -1405,6 +1420,22 @@
     else if (st.state !== 'offroad') out += '<button type="button" class="btn btn-primary" data-po="poRenew">' + esc(say('poRenew')) + '</button>';
     out += inForceHtml(c) + earlierHtml(c) + offRegionHtml(c);
     return out + '</div>';
+  }
+
+  /* THE PDF'S SHEET. Through V2.openSheet, the one sheet mechanism the photo viewer also uses, so its Close button, Esc,
+   * focus trap and the focus given back are overlay.js's, and it replaces the sheet it was opened from as a photo does.
+   * The words first (the title, then which policy), then the PDF in an iframe that sends no referrer; Chrome 109 draws a
+   * PDF in a frame. Focus is left where overlay.js puts it (the Close button), never in the frame, where Esc would go to
+   * the PDF viewer and not to the sheet. Only an upload's own address is framed: never bytes, never another scheme. */
+  function pdfSheet(c, url, what) {
+    var V = overlay();
+    if (!c || !hostedUrl(url) || !isPdf(url) || !V || typeof V.openSheet !== 'function') return null;
+    var v = { busId: c.busId, kind: 'policydoc', d: c.d, st: c.st, earlier: EARLIER_PAGE, offOpen: false, fade: false, attach: null, link: null };
+    var html = '<div class="v2form" data-sheet="policydoc" data-bus="' + esc(c.busId) + '">'
+      + (text(what) ? '<p class="pe-claim-fact">' + esc(text(what)) + '</p>' : '')
+      + '<iframe class="po-pdf" src="' + esc(String(url).split('#')[0] + PDF_VIEW) + '" title="' + esc(say('poDoc')) + '" referrerpolicy="no-referrer"></iframe>'
+      + '<button type="button" class="btn btn-quiet" data-po="poBackToPolicy">' + esc(say('poBackToPolicy')) + '</button></div>';
+    return show(v, say('poDocViewTitle', { reg: regOf(c.d.bus) }), html, null);
   }
 
   function sheetCtx(d, busId, kind) {
@@ -1479,6 +1510,7 @@
     poCorrect: function (c) { correct(c.busId); },
     poOldAppFix: function (c) { correct(c.busId, { expiry: c.st.paper ? dayOf(c.st.paper.expiry) : null }); },
     poBackToPolicy: function (c) { open(c.busId); },
+    poPdfOpen: function (c, el) { pdfSheet(c, el.getAttribute('data-po-pdf'), el.getAttribute('data-po-what')); },
     poMore: function (c) {
       var at = c.earlier;
       c.earlier += EARLIER_PAGE;

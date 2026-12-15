@@ -145,7 +145,32 @@ function fakeDB(h, seed) {
     }
   };
 }
-const fakeDialog = () => ({ querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+// A sheet's dialog: its listeners kept, so a press on one of its controls can be heard as the dialog hears it (press).
+function fakeDialog() {
+  const ls = {};
+  return { _ls: ls, querySelector: () => null, querySelectorAll: () => [],
+           addEventListener(t, fn) { (ls[t] = ls[t] || []).push(fn); },
+           removeEventListener(t, fn) { ls[t] = (ls[t] || []).filter((f) => f !== fn); } };
+}
+// A press on a sheet's control, given the control's attributes as drawn: the click its dialog's own listener gets.
+function press(dlg, attrs) {
+  const btn = { type: 'button', getAttribute: (k) => (k in attrs ? attrs[k] : null), hasAttribute: (k) => k in attrs,
+                setAttribute() {}, removeAttribute() {}, closest: (sel) => (sel === '[data-po]' ? btn : null) };
+  for (const fn of (dlg._ls.click || []).slice()) fn({ target: btn });
+}
+// Every <button> drawn with data-po="<act>", as a map of its attributes.
+function buttonsOf(html, act) {
+  const out = [], re = /<button\b[^>]*>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const attrs = {}, are = /([\w-]+)="([^"]*)"/g;
+    let a;
+    while ((a = are.exec(m[0]))) attrs[a[1]] = a[2];
+    if (attrs['data-po'] === act) out.push(attrs);
+  }
+  return out;
+}
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 
 const ORDER = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js', 'odo.js', 'cost.js', 'seats.js', 'caps.js',
                'router.js', 'ui/claims.js', 'screens/buses.js'];
@@ -197,7 +222,7 @@ function load(o) {
       kick() { h.events.push('kick'); }
     },
     V2: {
-      openSheet(title, body, opts) { h.sheets.push({ title, body, opts }); return fakeDialog(); },
+      openSheet(title, body, opts) { const dlg = fakeDialog(); h.sheets.push({ title, body, opts, dlg }); return dlg; },
       closeSheet() {},
       toast(text, opts) { h.toasts.push({ text, kind: opts && opts.kind }); },
       confirmDialog: () => Promise.resolve(true)
@@ -707,7 +732,7 @@ const sheetCheck = async (src) => {
   assert(s.body.indexOf('data-sheet="policy" data-bus="b1"') >= 0);
   assert(s.body.indexOf('data-po="poRenew"') >= 0, 'a policy running out: Renew');
   assert(s.body.indexOf('United India') >= 0, 'the linked insurer');
-  assert(s.body.indexOf('href="' + OLD_PDF + '" target="_blank" rel="noopener noreferrer"') >= 0, 'the PDF opens in the browser\'s own viewer (UI 4.1)');
+  same(buttonsOf(s.body, 'poPdfOpen').map((a) => a['data-po-pdf']), [OLD_PDF], 'the PDF opens from a button, in the app (the integrator\'s ruling over UI 4.1)');
   assert(s.body.indexOf('data-po="poHandMark"') >= 0, 'running out: In hand can be marked');
   assert(s.body.indexOf('data-po="poCorrect"') >= 0 && s.body.indexOf('data-po="poOffBtn"') >= 0);
   assert(!/data-act=/.test(s.body), 'data-po, never data-act');
@@ -735,6 +760,72 @@ mutant('15a the cap not asked', POLICY,
   ["    if (!busId || !can('insurance')) return Promise.resolve(null);\n    var V = overlay();\n    if (!V || typeof V.openSheet !== 'function') return Promise.resolve(null);\n    return load(busId).then(function (d) {\n      if (!d.bus) return null;\n      var c = sheetCtx(d, busId, 'policy');",
    "    if (!busId) return Promise.resolve(null);\n    var V = overlay();\n    if (!V || typeof V.openSheet !== 'function') return Promise.resolve(null);\n    return load(busId).then(function (d) {\n      if (!d.bus) return null;\n      var c = sheetCtx(d, busId, 'policy');"],
   sheetCheck);
+
+/* =====================================================================================================
+ * 15.2 A PDF IS NEVER A LINK (photos.js rule 1, the integrator's ruling over UI 4.1)
+ * An upload's address is the only thing that guards it, so it is never drawn as <a href>, never with a target that
+ * opens a tab, never as a download, and never as text that can be copied. A PDF opens in a sheet of the app's own
+ * overlay, in an <iframe> that sends no referrer, its words first.
+ * ===================================================================================================== */
+const noLink = (html, where) => {
+  assert(!/<a\b[^>]*\shref\s*=/i.test(html), where + ': no <a href> at all, let alone to an upload');
+  assert(!/\starget\s*=\s*["']?_blank/i.test(html), where + ': nothing opens in a new tab');
+  assert(!/<[^>]+\sdownload[\s=>]/i.test(html), where + ': no download attribute');
+  assert(html.replace(/<[^>]*>/g, ' ').indexOf('/uploads/') < 0, where + ': the address is never shown as text');
+};
+const pdfCheck = async (src) => {
+  const seed = seedOf({ n: 10 });
+  seed.buses[0].docs.push(paperAt(-355, { number: 'OLD 1' }));
+  seed.policies.push(rec(plus(-355), { number: 'OLD 1', pdf: [PDF_URL] }));
+  const t = load({ src, seed });
+  await t.P.open('b1');
+  const sheet = t.h.sheets[0];
+  noLink(sheet.body, 'the policy sheet');
+  const opens = buttonsOf(sheet.body, 'poPdfOpen');
+  same(opens.map((a) => a['data-po-pdf']), [OLD_PDF, PDF_URL], 'the PDF in force and the earlier one: each a button');
+  assert(opens.every((a) => !('data-photo-src' in a)), 'not handed to the photo viewer, which would draw a PDF as an <img>');
+  press(sheet.dlg, opens[0]);
+  await settle();
+  const v = t.h.sheets[1];
+  assert(v, 'the button opens a sheet (V2.openSheet: overlay.js\'s close button, Esc and focus return, no new modal kind)');
+  assert.strictEqual(v.title, 'Policy document: MP09 AB 1234', 'the sheet\'s title says what it is');
+  noLink(v.body, 'the PDF sheet');
+  const frame = /<iframe\b[^>]*>/.exec(v.body);
+  assert(frame, 'the PDF in an <iframe> inside the sheet');
+  assert(/\ssrc="\/uploads\/f{32}\.pdf#toolbar=0[^"]*"/.test(frame[0]), 'its src is the upload, asking the viewer for no toolbar: ' + frame[0]);
+  assert(/\sreferrerpolicy="no-referrer"/.test(frame[0]), 'it sends no referrer: ' + frame[0]);
+  assert(/\stitle="[^"]+"/.test(frame[0]), 'it is named for a screen reader');
+  assert(!/\sautofocus/.test(frame[0]), 'focus is never put inside it, where Esc would go to the PDF viewer');
+  const words = v.body.indexOf('Policy ' + NUMBER);
+  assert(words >= 0 && words < v.body.indexOf('<iframe'), 'the words come before the document');
+  assert(buttonsOf(v.body, 'poBackToPolicy').length === 1, 'and a way back to the policy');
+  press(v.dlg, { 'data-po': 'poBackToPolicy' });
+  await settle();
+  assert.strictEqual((t.h.sheets[2] || {}).title, 'Insurance: MP09 AB 1234', 'Back to the policy reopens it');
+  press(t.h.sheets[2].dlg, buttonsOf(t.h.sheets[2].body, 'poPdfOpen')[1]);
+  await settle();
+  assert(/<iframe\b[^>]*\ssrc="\/uploads\/0123456789abcdef0123456789abcdef\.pdf#/.test((t.h.sheets[3] || {}).body || ''), 'the earlier policy\'s PDF opens the same way');
+  assert(/Policy OLD 1/.test(t.h.sheets[3].body), 'with its own words');
+  const n = t.h.sheets.length;
+  press(t.h.sheets[3].dlg, { 'data-po': 'poPdfOpen', 'data-po-pdf': 'javascript:alert(1)' });
+  press(t.h.sheets[3].dlg, { 'data-po': 'poPdfOpen', 'data-po-pdf': PDF_BYTES });
+  await settle();
+  assert.strictEqual(t.h.sheets.length, n, 'only an upload\'s address is ever framed');
+  noLink(t.P.docTile({ url: PDF_URL, type: 'pdf' }, { name: 'policy.pdf', size: 120000 }), 'docTile');
+  const b = t.db.row('buses', 'b1'), st = t.P.stateOf(b, t.db.rows('policies'), NOW, GARAGE);
+  noLink(t.P.formHtml({ mode: 'correct', bus: b, st, garage: GARAGE, online: true, now: NOW,
+                        values: vals({ number: NUMBER, expiry: plus(10), doc: { type: 'pdf', url: PDF_URL, state: 'sent', name: 'policy.pdf', size: 1000 } }) }), 'the form');
+};
+check('15.2 a PDF is never a link: a button, then an in-app sheet with the PDF in a no-referrer iframe, words first', () => pdfCheck());
+mutant('15.2a the PDF back as a link to a new tab', POLICY,
+  ["      return '<button type=\"button\" class=\"btn btn-quiet\" data-po=\"poPdfOpen\" data-po-pdf=\"' + esc(doc.url) + '\" data-po-what=\"' + esc(what || '') + '\">'",
+   "      return '<a class=\"btn btn-quiet\" href=\"' + esc(doc.url) + '\" target=\"_blank\" rel=\"noopener noreferrer\" data-po=\"poPdfOpen\" data-po-pdf=\"' + esc(doc.url) + '\">'"], pdfCheck);
+mutant('15.2b the PDF handed to the photo viewer', POLICY, ['data-po="poPdfOpen" data-po-pdf=', 'data-photo-src='], pdfCheck);
+mutant('15.2c the frame sends a referrer', POLICY, ['\'" referrerpolicy="no-referrer"></iframe>\'', '\'"></iframe>\''], pdfCheck);
+mutant('15.2d the viewer\'s toolbar not asked away', POLICY, ["esc(String(url).split('#')[0] + PDF_VIEW)", 'esc(String(url))'], pdfCheck);
+mutant('15.2e no words before the document', POLICY, ["(text(what) ? '<p class=\"pe-claim-fact\">'", "(false ? '<p class=\"pe-claim-fact\">'"], pdfCheck);
+mutant('15.2f the address drawn as text', POLICY, ["'<p class=\"pe-claim-fact\">' + esc(text(what)) + '</p>'", "'<p class=\"pe-claim-fact\">' + esc(text(what) + ' ' + url) + '</p>'"], pdfCheck);
+mutant('15.2g any address framed', POLICY, ['if (!c || !hostedUrl(url) || !isPdf(url) || !V', 'if (!c || !V'], pdfCheck);
 
 /* =====================================================================================================
  * 16. THE TWO MARKS (contract 4.1.4, 4.1.5)
