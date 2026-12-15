@@ -51,3 +51,14 @@
 .n4-fleet .k-tiles + .k-groupw, .k-sheet-body .k-tiles + .k-groupw { margin-top: 6px; }
 .n4-fields { margin-top: 12px; }
 .k-sheet-body .k-groupw + .n4-fields { margin-top: 12px; }
+
+/* the fill form's live panel (the original app's fuelOdoPanel): the last fill, the run since it, this tank */
+.n4-fpanel { margin: 10px 0 0; padding: 10px 14px; border-radius: var(--r-12); background-color: var(--surface); border: 1px solid var(--border-card); }
+.n4-fp-r { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: var(--fs-13); line-height: 18px; }
+.n4-fp-r span { flex: 1 0 auto; max-width: 62%; color: var(--text-2); }
+.n4-fp-r b, .n4-fp-r i { flex: 0 1 auto; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.n4-fp-r b { font-weight: 600; color: var(--ink); }
+.n4-fp-r i { font-style: normal; font-size: var(--fs-12); color: var(--text-3); }
+.n4-fp-r .n4-fp-red { color: var(--red); }
+.n4-fp-usual { margin: 2px 0 0; font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
+.n4-fp-one { margin: 0; font-size: var(--fs-13); line-height: 18px; color: var(--text-2); }

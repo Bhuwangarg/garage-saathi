@@ -384,7 +384,9 @@ test("the fill form: bus, litres over zero, rupees; diesel needs the km reading,
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { busId: null }), {}).ok, false);
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { litres: '0' }), {}).ok, false);
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { litres: '' }), {}).ok, false);
-  assert.strictEqual(F.validateFill(Object.assign({}, ok, { cost: '' }), {}).ok, false);
+  const noRs = F.validateFill(Object.assign({}, ok, { cost: '' }), {});
+  assert.strictEqual(noRs.ok, true, 'the amount may be left empty, as in the original app (owner, 14 Dec)'); assert.strictEqual(noRs.cost, 0);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { cost: 'abc' }), {}).ok, false, 'an amount that is not a number');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '411000' }), { last: 412000 }).ok, false, 'lower than the last');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '412000' }), { last: 412000 }).ok, true, 'equal is a bus that has not moved');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '4x' }), { last: 1 }).ok, false);
@@ -395,6 +397,37 @@ test("the fill form: bus, litres over zero, rupees; diesel needs the km reading,
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '5', noKm: true }), { last: 412000 }).odo, null, 'a reading left in the box is not taken once ticked');
   const def = F.validateFill(Object.assign({}, ok, { kind: 'def', odometer: '1' }), { last: 412000, broken: true });
   assert.strictEqual(def.ok, true); assert.strictEqual(def.odo, null, 'AdBlue on a broken-marked bus is not asked a reading');
+});
+
+test("the fill form's live panel is the original app's (owner, 14 Dec): last fill, run since it, this tank, usual", () => {
+  const D = 86400000, now = new Date(2026, 11, 14, 12, 0).getTime(), bus = { id: 'b1' };
+  const fills = [
+    { id: 'a', busId: 'b1', at: now - 3 * D, litres: 100, odometer: 10000 },
+    { id: 'b', busId: 'b1', at: now - 2 * D, litres: 100, odometer: 10400 },
+    { id: 'c', busId: 'b1', at: now - 1 * D, litres: 100, odometer: 10800, pump: 'HP' }
+  ];
+  const txt = (h) => h.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  assert.strictEqual(F.panelHtml(null, fills, {}), '', 'no bus, no panel');
+  assert(/First fill for this bus/.test(txt(F.panelHtml(bus, [], { at: now }))));
+  assert(/Odometer marked not working/.test(txt(F.panelHtml(bus, fills, { at: now, off: true }))));
+  const t0 = txt(F.panelHtml(bus, fills, { at: now }));
+  assert(/Last fill · \d+ \w+ · HP 10,800 km · 100 L/.test(t0), t0);
+  assert(/Run since that fill type the reading above/.test(t0) && /usual 4(\.0)? km\/l/.test(t0), t0);
+  const t1 = txt(F.panelHtml(bus, fills, { at: now, odo: 11200 }));
+  assert(/Run since that fill 400 km/.test(t1) && /This tank type the litres above/.test(t1), t1);
+  const t2 = F.panelHtml(bus, fills, { at: now, odo: 11200, litres: 100 });
+  assert(/This tank 4(\.0)? km\/l/.test(txt(t2)) && !/n4-fp-red/.test(t2), t2);
+  const low = F.panelHtml(bus, fills, { at: now, odo: 11200, litres: 200 });
+  assert(/This tank 2(\.0)? km\/l/.test(txt(low)) && /n4-fp-red/.test(low), 'below 80% of usual is red');
+  const back = F.panelHtml(bus, fills, { at: now, odo: 10500, litres: 50 });
+  assert(/Lower than the last fill\. Check the reading\./.test(txt(back)) && /n4-fp-red/.test(back));
+  assert(/part fill — counted in the next full tank/.test(txt(F.panelHtml(bus, fills, { at: now, odo: 11200, litres: 50, full: false }))));
+  const part = fills.concat([{ id: 'p', busId: 'b1', at: now - 3600000, litres: 50, odometer: 11000, full: false }]);
+  assert(/This tank 4(\.0)? km\/l/.test(txt(F.panelHtml(bus, part, { at: now, odo: 11400, litres: 100 }))), 'a part fill since the last full tank rides into this one, as on the Diesel page');
+  const rf = txt(F.panelHtml(bus, fills, { at: now, odo: 11500, ref: { km: 11000, at: now - 3600000, from: 'bus' } }));
+  assert(/Bus reading since · \d+ \w+ 11,000 km/.test(rf) && /Run since that fill 500 km/.test(rf), 'a higher bus reading is said and counted from: ' + rf);
+  const bd = txt(F.panelHtml(bus, fills, { at: now - 1.5 * D, odo: 10600 }));
+  assert(/10,400 km/.test(bd) && /Run since that fill 200 km/.test(bd) && !/HP/.test(bd), 'a back-dated fill is measured from the fill before its day: ' + bd);
 });
 
 test('a fill dated back (owner, 7 Dec): the day is checked, placed at that day, and bounded by the readings either side of it', () => {

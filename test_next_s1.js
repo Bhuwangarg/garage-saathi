@@ -390,6 +390,31 @@ test('the new-fill form (fleet.js entrySpec): Pump and Where after the figures; 
   assert(!/id="ba-pump"/.test(def), 'AdBlue has no pump or place');
 });
 
+test("the new-fill form follows the original app (owner, 14 Dec): reading filled in, odometer and full-tank ticks, date last", () => {
+  const e = env('owner', { buses: [bus(), bus({ id: 'b2', regNo: 'B2', odoBroken: true })], fuel: FILLS });
+  const s = App.registry().sheets.fuelEntry({ busId: 'b1' }, e.ctx).body;
+  assert(/id="n4-odo"[^>]*value="100400"/.test(s), 'the reading is filled in from the bus and its fills');
+  assert(/Odometer now \(km\)/.test(s) && /Odometer not working on this bus/.test(s) && !/No km reading/.test(s));
+  assert(/id="n4-full"[^>]*checked/.test(s) && /Filled to full \(needed for accurate km\/l\)/.test(s), 'full tank, on by default');
+  const order = ['id="n4-lit"', 'id="n4-amt"', 'id="n4-odo"', 'id="n4-panelhost"', 'id="n4-nokm"', 'id="ba-pump"', 'id="n4-full"', 'id="n4-day"', 'data-control="fuel-save"'].map((k) => s.indexOf(k));
+  assert(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), 'order ' + order);
+  assert(!/n4-lowerok|n4-higherok/.test(s), 'no tick boxes for a lower reading: the second Save records it');
+  const br = App.registry().sheets.fuelEntry({ busId: 'b2' }, e.ctx).body;
+  assert(/id="n4-nokm"[^>]*checked/.test(br) && !/id="n4-odo"/.test(br), 'a bus marked broken comes ticked, no reading asked');
+  const def = App.registry().sheets.fuelEntry({ busId: 'b1', kind: 'def' }, e.ctx).body;
+  assert(!/id="n4-full"|id="n4-nokm"|n4-panelhost/.test(def), 'AdBlue keeps its own form');
+});
+
+test('fuelEdit keeps a part fill a part fill, and can put it right', async () => {
+  const e = env('owner', { buses: [bus()], fuel: FILLS });
+  assert(/id="n4-full"(?![^>]*checked)/.test(BA.sheets.fuelEdit({ kind: 'fuel', id: 'f3' }, e.ctx).body), 'f3 is a part fill: unticked');
+  assert(/id="n4-full"[^>]*checked/.test(BA.sheets.fuelEdit({ kind: 'fuel', id: 'f2' }, e.ctx).body));
+  let r = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '80', cost: '7200', odometer: '99800', full: false }, extra: {} });
+  assert(r.ok && e.store('fuel').get('f2').full === false, 'unticked saves a part fill');
+  r = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '80', cost: '7200', odometer: '99800', full: true }, extra: {} });
+  assert(r.ok && e.store('fuel').get('f2').full === undefined, 'ticked is a full tank again');
+});
+
 /* ------------------------------------------------------------------ the sheets draw */
 
 test('busAdd draws Registration, then Details with Service every = 10000 km, one primary button with its hint', () => {
