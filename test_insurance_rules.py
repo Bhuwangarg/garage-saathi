@@ -39,7 +39,7 @@ HEX = "0123456789abcdef0123456789abcdef"
 PDF_URL = "https://files.example/" + HEX + ".pdf"
 
 BAD_ID = "a policy record must be po-<bus>-<expiry>, off-<bus> or hand-<bus>"
-BAD_PDF = "a policy holds at most one PDF, and only as this server's upload"
+BAD_PDF = "a policy holds at most one document, and only as this server's upload"
 NOT_DELETED = "a policy is history: it is not deleted, only corrected"
 OFF_WHY = "say why the bus is not on the road"
 MARK_LONG = "the reason is at most 120 characters"
@@ -200,7 +200,14 @@ policy_refused("cover 'full'", policy(cover="full"), "cover is comp, tp or not k
 check("cover tp and cover not known are accepted", gp(policy(cover="tp")) is None and gp(policy(cover=None)) is None)
 policy_refused("two PDFs", policy(pdf=[PDF_URL, PDF_URL]), BAD_PDF)
 policy_refused("a data: PDF", policy(pdf=["data:application/pdf;base64,JVBERi0xLjQK"]), BAD_PDF)
-policy_refused("a picture in pdf", policy(pdf=["https://x/a.jpg"]), BAD_PDF)
+# CHANGED ON PURPOSE, the owner's answers (15 Dec 2026), section 3: a picture goes on the policy record too. It was refused
+# here while the form had begun to send it, so a policy saved with a photo never landed.
+for _ext in ("jpg", "png"):
+    check("one uploaded picture is accepted (.%s)" % _ext, gp(policy(pdf=["https://files.example/" + HEX + "." + _ext])) is None)
+policy_refused("a picture not named as this server names an upload", policy(pdf=["https://x/a.jpg"]), BAD_PDF)
+policy_refused("a picture's bytes", policy(pdf=["data:image/jpeg;base64,/9j/4AAQ"]), BAD_PDF)
+policy_refused("a type /upload never gives", policy(pdf=["https://files.example/" + HEX + ".svg"]), BAD_PDF)
+policy_refused("a picture and a PDF together", policy(pdf=[PDF_URL, "https://files.example/" + HEX + ".jpg"]), BAD_PDF)
 policy_refused("a PDF not named as this server names an upload", policy(pdf=["https://x/policy.pdf"]), BAD_PDF)
 policy_refused("pdf as a bare string, not a list of one", policy(pdf=PDF_URL), BAD_PDF)
 check("one upload PDF is accepted", gp(policy(pdf=[PDF_URL])) is None)

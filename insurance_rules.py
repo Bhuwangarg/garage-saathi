@@ -61,8 +61,9 @@ _WHO_SUGGESTS = "only the owner or the supervisor can suggest not claiming"
 # [0-9], not \d: \d also matches other scripts' digits, which int() then reads. Matched with fullmatch, because `$`
 # also matches before a trailing newline (claim_mail's review finding 5).
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-# The name /upload gives a PDF: uuid4().hex + ".pdf".
-_UPLOAD_PDF = re.compile(r"[0-9a-f]{32}\.pdf")
+# The names /upload gives a policy's document: uuid4().hex and the type it read from the bytes (_UPLOAD_NAME in
+# sync_server.py). A picture as well as a PDF: the owner's answer 3 put both on the policy record.
+_UPLOAD_DOC = re.compile(r"[0-9a-f]{32}\.(?:jpg|png|pdf)")
 _NOTE_ID = re.compile(r"cn-[A-Za-z0-9_-]{6,64}")
 _PHONE = re.compile(r"[0-9 +-]{0,15}")
 
@@ -132,15 +133,16 @@ def _term_of(rid, bus):
     return isinstance(rid, str) and rid.startswith(head) and is_day(rid[len(head):])
 
 
-def _pdf_ok(v):
-    # A LIST of one, so v2/sync.js JOINED can keep a waiting PDF's bytes off the wire (contract §4.1.1). Never a
+def _doc_ok(v):
+    # The field is still called `pdf`; it holds the one document, picture or PDF (insurance-tracker-owner-answers.md §3).
+    # A LIST of one, so v2/sync.js JOINED can keep a waiting document's bytes off the wire (contract §4.1.1). Never a
     # data: URL: the bytes belong in /upload, not in a record every manager's device pulls.
     if v is None or v == []:
         return True
     if not isinstance(v, list) or len(v) != 1 or not isinstance(v[0], str):
         return False
     url = v[0].strip()
-    return not url.lower().startswith("data:") and bool(_UPLOAD_PDF.fullmatch(_last_segment(url)))
+    return not url.lower().startswith("data:") and bool(_UPLOAD_DOC.fullmatch(_last_segment(url)))
 
 
 def _policy_changed(data, base):
@@ -195,8 +197,8 @@ def guard_policy(rid, data, actor, old, read, now_ms):
             return "premium and IDV are whole rupees"
     if data.get("cover") is not None and data["cover"] not in COVERS:
         return "cover is comp, tp or not known"
-    if not _pdf_ok(data.get("pdf")):
-        return "a policy holds at most one PDF, and only as this server's upload"
+    if not _doc_ok(data.get("pdf")):
+        return "a policy holds at most one document, and only as this server's upload"
     for f in ("renews", "correctedFrom"):
         v = data.get(f)
         if v is not None and not (isinstance(v, str) and v.startswith("po-")):

@@ -110,7 +110,7 @@ word for word (tests match them):
 | `policies` | `a policy cannot start after it runs out` |
 | `policies` | `premium and IDV are whole rupees` |
 | `policies` | `cover is comp, tp or not known` |
-| `policies` | `a policy holds at most one PDF, and only as this server's upload` |
+| `policies` | `a policy holds at most one document, and only as this server's upload` (a picture or a PDF, owner answers §3) |
 | `policies` | `a policy is history: it is not deleted, only corrected` |
 | `policies` | `a mark is on or off` |
 | `policies` | `say why the bus is not on the road` |
