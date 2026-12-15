@@ -59,7 +59,7 @@ Live data (OA §0): about 76 to 78 buses running, **0** with a current policy re
 | **Insurance** (the list) | Fleet, then the Insurance row above the buses | Same | A tab, after People, with the count on it | Sidebar item "Insurance" for all three; the office still opens on People |
 | **Fill in policies** | Button on Insurance; the Inbox's counted row | Same | Button on Insurance | Same |
 | **One bus's policy** | From Insurance, the bus sheet, or the Inbox | Same | From Insurance | Same; opens in the detail pane |
-| **Claims** (the list) | Money, then the Insurance claims row | Fleet, Money, then the same row | Never, though it has Money at the desk | Money, then the same row; the supervisor as on the phone |
+| **Claims** (the list) | Money, then the Insurance claims row | Fleet, Money, then the same row | Never | Money, then the same row; the supervisor as on the phone |
 | **One claim** | The Inbox; after logging an accident; Claims | Same | Never | Same |
 | **Insurers** | Profile, Garage setup, Insurers; or from a claim that lacks one | Same | Never (OA §6a) | Same |
 

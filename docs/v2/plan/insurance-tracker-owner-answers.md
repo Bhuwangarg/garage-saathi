@@ -72,7 +72,11 @@ and crew manager see neither.
   roles (field redaction, both v1 and v2 clients pull through it). Live data holds no such photo today; this closes
   the old app's paper picker as a way round. The roles that write bus records (owner, supervisor) are all insurance
   roles, so no redacted copy is ever written back over the stored one; the backend checks this claim and says so.
-- The claim mail still attaches no policy document (unchanged).
+- **The claim mail's "Insurance paper" is the policy's document** (integrator, 2026-12-15; this line said "no policy
+  document" before). The approved claim design attaches the Insurance paper's photo, and this section moved that photo to
+  the policy record, so the mail would have gone without it. The item keeps its key (`paper`), its name and its default
+  tick; its source is the document on the policy in force, picture or PDF, else an old photo still on the paper. The
+  sender sees it in the preview and can untick it. Only owner and supervisor can send.
 
 ## 4. Renewal dates (answer 5) and claim money (answer 6)
 
