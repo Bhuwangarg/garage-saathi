@@ -339,6 +339,47 @@ r = push1(SUP, "policies", "po-bus-c1-2027-02-28", {"kind": "policy", "busId": "
 check("a policy deleted without a correction is still refused",
       reasons(r) == ["a policy is history: it is not deleted, only corrected"])
 
+print("\n5c. A term corrected away and back again: A -> B -> A")
+# The way back writes A's id again, over A's tombstone. A tombstone is the device's whole copy of the term plus
+# `_deleted` and `correctedTo` (v2/db.js softDel), and the merge carried whatever the new body left out from it -- so
+# the revived term came back saying it had been corrected to B, which is what marks a term as history.
+SUP2 = {"id": "u-sup2", "role": "supervisor"}
+
+
+def term(bus, expiry, **extra):
+    return dict({"kind": "policy", "busId": bus, "number": "TEST/R/1", "expiry": expiry}, **extra)
+
+
+for order in ("new record first", "tombstone first"):
+    bus = "bus-r1" if order == "new record first" else "bus-r2"
+    a, b = "po-%s-2027-01-31" % bus, "po-%s-2027-02-28" % bus
+    push1(OWNER, "policies", a, term(bus, "2027-01-31", how="add"))
+    first = stored("policies", a)[0]
+    push(SUP, [("policies", b, term(bus, "2027-02-28", how="correct", correctedFrom=a)),
+               ("policies", a, term(bus, "2027-01-31", how="add", _deleted=True, correctedTo=b))])
+    back = ("policies", a, term(bus, "2027-01-31", how="correct", correctedFrom=b))
+    tomb = ("policies", b, term(bus, "2027-02-28", how="correct", correctedFrom=a, _deleted=True, correctedTo=a))
+    r = push(SUP2, [back, tomb] if order == "new record first" else [tomb, back])
+    got = stored("policies", a)[0] or {}
+    check("%s: the way back lands, and A is a live term again" % order,
+          r["applied"] == 2 and not r["refused"] and not got.get("_deleted"))
+    check("  ...without its tombstone's correctedTo", "correctedTo" not in got)
+    check("  ...naming the term it replaces", got.get("correctedFrom") == b)
+    check("  ...still entered by whoever entered it first",
+          got.get("enteredBy") == "u-own" and got.get("enteredAt") == first.get("enteredAt"))
+    check("  ...changed by the last corrector", got.get("changedBy") == "u-sup2")
+    check("  ...and B is the tombstone now, pointing back at A", (stored("policies", b)[0] or {}).get("correctedTo") == a)
+# The device may write the way back over its own copy of A's tombstone, and then the body brings correctedTo itself.
+bus, a, b = "bus-r3", "po-bus-r3-2027-01-31", "po-bus-r3-2027-02-28"
+push1(OWNER, "policies", a, term(bus, "2027-01-31"))
+push(SUP, [("policies", b, term(bus, "2027-02-28", correctedFrom=a)),
+           ("policies", a, term(bus, "2027-01-31", _deleted=True, correctedTo=b))])
+r = push(SUP2, [("policies", a, term(bus, "2027-01-31", correctedFrom=b, correctedTo=b, _deleted=False)),
+                ("policies", b, term(bus, "2027-02-28", _deleted=True, correctedTo=a))])
+got = stored("policies", a)[0] or {}
+check("a way back written over the device's own tombstone lands", r["applied"] == 2 and not r["refused"])
+check("  ...and the correctedTo it brought is dropped", "correctedTo" not in got and not got.get("_deleted"))
+
 print("\n6. A claim closed as not claimed is not sent")
 push1(SUP, "incidents", "inc-9", dict(INC))
 r = push1(SUP, "claims", "cl-inc-9", {"incidentId": "inc-9", "closed": {"how": "notclaimed", "why": "Below the excess",

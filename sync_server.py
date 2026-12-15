@@ -2445,6 +2445,9 @@ def _guard_policy(rid, data, actor, old, read, c):
             else:
                 data.pop(f, None)
         return None
+    # `correctedTo` belongs to a tombstone (§4.1.3). A live term that brings one is a way back written over the
+    # device's own copy of the tombstone, A -> B -> A, and kept, it would read as history on every device.
+    data.pop("correctedTo", None)
     src = data.get("correctedFrom")
     if c is None or not src or (old and not old.get("_deleted")):
         return None
@@ -4741,6 +4744,13 @@ def _merge_stale_fields(store, data, old):
         return
     if data.get("_deleted"):
         return                       # a delete is not a partial write to merge into
+    if store == "policies" and old.get("_deleted"):
+        # A policy term written again at the id of its own tombstone -- a correction taken back, A -> B -> A -- is a
+        # whole new write, and there is nothing live to merge it with. The tombstone is the device's old copy plus
+        # `_deleted` and `correctedTo` (v2/db.js softDel), and carrying from it put `correctedTo` back on a live term,
+        # which is what marks a term as history. What a revived term does keep from before, its enteredBy and
+        # enteredAt, _guard_policy has already decided.
+        return
     for field, fields in (_MERGE_UNION_BY.get(store) or {}).items():
         if isinstance(old.get(field), list) or isinstance(data.get(field), list):
             union = _MERGE_UNION_FN.get((store, field), _union_by)
