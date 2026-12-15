@@ -269,6 +269,20 @@ check('6.1 the attachments, in the mail\'s order, as ticked', () => {
   same(C.attachmentsFor(INC, { photos: ['c1'], attach: { 'inc:1': false, licFront: true } }, PAPER, C.licenceOf(DRIVER)).map((a) => [a.key, a.ticked]),
        [['inc:0', true], ['inc:1', false], ['cl:0', true], ['paper', true], ['licFront', true], ['licBack', false]]);
 });
+const docCheck = (src) => {
+  const C = load({ src }).C, bare = Object.assign({}, BUS, { docs: [Object.assign({}, PAPER, { photo: undefined })] });
+  const day = C.paperDay(PAPER.expiry), t = (o) => Object.assign({ id: 'po-b1-' + day, kind: 'policy', busId: 'b1', number: 'ab-12-34', numberKey: C.policyKey(PAPER.number), expiry: day, pdf: ['/uploads/now.pdf'] }, o);
+  same(C.documentOf(BUS, [t({ expiry: '2099-01-01', pdf: ['/uploads/later.pdf'] }), t()]), '/uploads/now.pdf');       // the paper's own day first
+  same(C.documentOf(BUS, [t({ expiry: '2001-01-01', pdf: ['/uploads/old.pdf'] }), t({ expiry: '2002-01-01' })]), '/uploads/now.pdf');   // else the latest
+  same([C.documentOf(BUS, [t({ busId: 'b2' })]), C.documentOf(BUS, [t({ numberKey: 'OTHER' })]), C.documentOf(BUS, [t({ kind: 'off' })]), C.documentOf(BUS, [t({ _deleted: true })]), C.documentOf(BUS, null)],
+       ['/uploads/paper.jpg', '/uploads/paper.jpg', '/uploads/paper.jpg', '/uploads/paper.jpg', '/uploads/paper.jpg']);
+  same([C.documentOf(bare, [t({ pdf: ['data:application/pdf;base64,JVBE'] })]), C.documentOf(bare, [t({ pdf: [] })]), C.documentOf(null, [t()])], [null, null, null]);
+  const item = (doc) => C.attachmentsFor(INC, {}, PAPER, {}, doc).filter((a) => a.key === 'paper').map((a) => [a.held, a.ticked, a.src, a.pdf])[0];
+  same([item('/uploads/now.pdf'), item(null), item(undefined)], [[true, true, '/uploads/now.pdf', true], [false, false, null, false], [true, true, '/uploads/paper.jpg', false]]);
+};
+check('6.1b the Insurance paper is the policy in force\'s document, hosted, of this bus; else an old photo on the paper', docCheck);
+mutant('6.1c another bus\'s policy', " || r.busId !== bus.id) continue;", ") continue;", docCheck);
+mutant('6.1d a document still on this device called held', "if (url && url.slice(0, 5) !== 'data:') return url;", 'if (url) return url;', docCheck);
 check('6.2 what stops Send, each a code with its values', () => {
   const C = load().C, f = C.resolve(INC, null, null);
   const st = (o) => C.stoppersFor(Object.assign({ fields: f, bus: BUS, garage: GARAGE, uploading: 0, now: NOW }, o)).map((s) => s.code);

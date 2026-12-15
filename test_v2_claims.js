@@ -230,7 +230,18 @@ const licCheck = (src) => {
 };
 test('2.1 the licence is unticked and not loaded by default; damage and paper are ticked', () => licCheck());
 mutant('2.1a', CLAIMS, "add('licFront', 'licFront', (lic || {}).photo, false);", "add('licFront', 'licFront', (lic || {}).photo, true);", licCheck);
-mutant('2.1b', CLAIMS, "var pic = lic && !a.ticked ? draw('doc', MARK)", "var pic = false ? draw('doc', MARK)", licCheck);
+mutant('2.1b', CLAIMS, "var pic = (lic && !a.ticked) || a.pdf ? draw('doc', MARK)", "var pic = a.pdf ? draw('doc', MARK)", licCheck);
+
+const pdfCheck = (src) => {
+  const C = loadClaim(src).Claim, R = C.policyKey(BUS.docs[0].number);
+  const pol = { id: 'po-x', kind: 'policy', busId: BUS.id, number: BUS.docs[0].number, numberKey: R, expiry: '2099-01-01', pdf: ['/uploads/POLICYDOC.pdf'] };
+  const html = C.bodyHtml(ctxFor({ policies: [pol] }));
+  assert(!/<img[^>]*POLICYDOC/.test(html), 'a PDF is no picture: it is drawn as its mark');
+  assert(/data-pc-tick="paper" checked/.test(html), 'and it goes unless it is unticked');
+  assert(/<img[^>]*POLICYDOC\.jpg/.test(C.bodyHtml(ctxFor({ policies: [Object.assign({}, pol, { pdf: ['/uploads/POLICYDOC.jpg'] })] }))), 'a photo of it is drawn');
+};
+test('2.1c the Insurance paper is the policy\'s document, a PDF drawn as its mark', () => pdfCheck());
+mutant('2.1d', CLAIMS, "Rules.documentOf(ctx.bus, ctx.policies));", "undefined);", pdfCheck);
 
 const orderCheck = (src) => {
   const C = loadClaim(src).Claim;

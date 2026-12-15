@@ -709,7 +709,7 @@
   }
 
   function attHtml(ctx) {
-    var f = fieldsOf(ctx), list = attachmentsFor(ctx.inc, f, paperOf(ctx), licenceOf(ctx.driver));
+    var f = fieldsOf(ctx), list = attachmentsFor(ctx.inc, f, paperOf(ctx), licenceOf(ctx.driver), Rules.documentOf(ctx.bus, ctx.policies));
     var big = (ctx.result && ctx.result.tooBig) || null, bigKeys = {}, i;
     if (big) for (i = 0; i < (big.items || []).length; i++) bigKeys[big.items[i].key] = true;
     var pending = ctx.pendingKeys || {};
@@ -724,7 +724,7 @@
         continue;
       }
       // The licence is not loaded until its row is ticked (photos.js rule 3): a picture nobody asked for is a request.
-      var pic = lic && !a.ticked ? draw('doc', MARK)
+      var pic = (lic && !a.ticked) || a.pdf ? draw('doc', MARK)           // a PDF is no picture: its mark
         : '<img class="photo-img" src="' + esc(a.src) + '" alt="" referrerpolicy="no-referrer">';
       var subs = [];
       if (lic) subs.push(say('pcAttLicWhy'));
@@ -1196,7 +1196,7 @@
   var askSeq = 0;
 
   function ctxOf(c) {
-    return { inc: c.inc, claim: c.sentClaim || c.claim, bus: c.bus, driver: c.driver, garage: c.garage, users: c.users,
+    return { inc: c.inc, claim: c.sentClaim || c.claim, bus: c.bus, driver: c.driver, garage: c.garage, users: c.users, policies: c.policies,
              vals: { draft: c.draft, date: c.date, time: c.time }, preview: c.preview, pstate: c.pstate,
              canSend: can('sendClaim'), canNotClaim: can('notClaim'), canSuggest: can('suggestNotClaim'), offline: offline(), sending: !!inFlight[c.incId], result: results[c.incId] || null,
              uploading: c.uploading || 0, pendingKeys: c.pendingKeys || {}, now: now(), insChange: c.insChange, fixBus: c.fixBus,
@@ -1265,7 +1265,7 @@
     return load(incId).then(function (o) {
       if (cur !== c) return c;
       if (!o.inc) { c.gone = true; c.inc = { id: incId }; drawAll(); return c; }
-      c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users;
+      c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users; c.policies = o.policies;
       var rs = results[incId];
       if (rs && rs.kind === 'sent' && !(c.claim && c.claim.sentAt)) c.sentClaim = rs.claim;
       c.bus = busOf(c);
@@ -1363,7 +1363,7 @@
     return load(c.incId).then(function (o) {
       if (cur !== c) return;
       if (!o.inc) { c.gone = true; drawAll(); return; }
-      c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users;
+      c.inc = o.inc; c.claim = o.claim; c.garage = o.garage; c.buses = o.buses; c.users = o.users; c.policies = o.policies;
       c.bus = busOf(c);
       var up = uploadingOf(c); c.uploading = up.n; c.pendingKeys = up.keys;
       return sinceRows(c).then(function () { if (cur === c) { retitle(); drawAll(); } });

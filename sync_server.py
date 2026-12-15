@@ -2526,8 +2526,8 @@ def _claim_request(body):
 
 
 def _claim_inputs(c, iid, draft):
-    """Every record the claim is built from. No fleet-wide read: one incident, one claim, one bus,
-    one crew record, the settings row (UX §6, "the slowest machine")."""
+    """Every record the claim is built from. No fleet-wide read: one incident, one claim, one bus and its
+    policies, one crew record, the settings row (UX §6, "the slowest machine")."""
     row = c.execute("SELECT data FROM records WHERE store='incidents' AND id=?", (iid,)).fetchone()
     incident, state = None, "missing"
     if row is not None:
@@ -2542,12 +2542,27 @@ def _claim_inputs(c, iid, draft):
     driver = _store_row(c, "drivers", (incident or {}).get("driverId")) if (incident or {}).get("driverId") else None
     garage = _store_row(c, "meta", "garage") or {}
     return {"incident": incident if state == "live" else None, "state": state, "claim": claim,
-            "bus": bus, "driver": driver, "garage": garage}
+            "bus": bus, "driver": driver, "garage": garage, "policies": _bus_policies(c, fields["busId"]) if bus else []}
+
+
+def _bus_policies(c, bus_id):
+    """The live policy records of one bus. LIKE is only a pre-filter (an underscore in a bus id matches any letter),
+    so the record's own busId decides."""
+    out = []
+    for raw, in c.execute("SELECT data FROM records WHERE store='policies' AND id LIKE ?",
+                          ("po-%s-%%" % bus_id,)).fetchall():
+        try:
+            d = json.loads(raw)
+        except Exception:
+            continue
+        if isinstance(d, dict) and not d.get("_deleted") and d.get("busId") == bus_id:
+            out.append(d)
+    return out
 
 
 def _claim_build(inp, draft, me, cfg):
     return claim_mail.build(inp["incident"], inp["claim"], draft, inp["bus"], inp["driver"], inp["garage"],
-                            (me or {}).get("name") or "", now_ms(), company_cc=cfg["cc"])
+                            (me or {}).get("name") or "", now_ms(), company_cc=cfg["cc"], policies=inp["policies"])
 
 
 def _claim_sent_answer(claim):

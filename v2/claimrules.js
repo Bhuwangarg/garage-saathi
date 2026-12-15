@@ -16,6 +16,7 @@
  *
  * THE `ctx` the sheet rules take (fieldsOf, paperOf, insurerOf, stoppersOf, whyNot, expiredOf, sendState, serverBehind):
  *   { inc, claim, bus, garage     the records, each or null
+ *     policies                    the policy records, for documentOf
  *     vals: { draft }             what is typed and not stored yet, by the claim's own field names
  *     uploading, now              ticked photos still on their way (uploadingOf), and the time
  *     canSend, offline, sending   may this login send; is there a connection; is a Send out
@@ -102,6 +103,24 @@
       if (a !== null && (b === null || a > b)) best = d;
     }
     return best;
+  }
+  /* The document of the policy in force on this bus, at the server's own address, or null: the claim mail's "Insurance
+   * paper". Owner's answer 3 (15 Dec 2026) keeps it on the policy record, not on the paper every login is sent. The same
+   * rule as claim_mail.policy_document: the same number, the record that runs out on the paper's day first, else the one
+   * that runs out last; with none held there, an old photo still on the paper. One still waiting on this device is not
+   * the server's yet, and the mail is sent from there, so it is not held. */
+  function documentOf(bus, policies) {
+    var paper = paperInForce(bus), key = policyKey((paper || {}).number), day = paper ? paperDay(paper.expiry) : null, best = null, i;
+    for (i = 0; key && i < (policies || []).length; i++) {
+      var r = policies[i];
+      if (!r || r._deleted || r.kind !== 'policy' || r.busId !== bus.id) continue;
+      if ((text(r.numberKey) || policyKey(r.number)) !== key) continue;
+      if (day && r.expiry === day) { best = r; break; }
+      if (!best || String(r.expiry) > String(best.expiry)) best = r;
+    }
+    var url = best && Array.isArray(best.pdf) ? text(best.pdf[0]) : '';
+    if (url && url.slice(0, 5) !== 'data:') return url;
+    return text((paper || {}).photo) || null;
   }
   function licenceOf(driver) {
     var docs = driver && driver.docs;
@@ -371,18 +390,19 @@
   }
 
   // Every item the claim could carry, held or not, in the mail's order (claim_mail.attachment_list).
-  function attachmentsFor(inc, fields, paper, lic) {
+  // `doc` is documentOf(): left out, it is the paper's own photo. `pdf` says the item is a file, not a picture.
+  function attachmentsFor(inc, fields, paper, lic, doc) {
     var ticks = (fields && fields.attach) || {}, out = [], n = 0, i;
     function add(key, kind, src, def, idx) {
       var held = typeof src === 'string' && !!text(src);
       var on = typeof ticks[key] === 'boolean' ? ticks[key] : def;
-      out.push({ key: key, kind: kind, held: held, ticked: !!(held && on), src: held ? src : null, n: idx || 0 });
+      out.push({ key: key, kind: kind, held: held, ticked: !!(held && on), src: held ? src : null, n: idx || 0, pdf: !!held && /\.pdf$/i.test(src.split(/[?#]/)[0]) });
     }
     var ip = incidentPhotos(inc);
     for (i = 0; i < ip.length; i++) { n++; add('inc:' + i, 'damage', ip[i], true, n); }
     var cp = (fields && fields.photos) || [];
     for (i = 0; i < cp.length; i++) { n++; add('cl:' + i, 'damage', cp[i], true, n); }
-    add('paper', 'paper', (paper || {}).photo, true);
+    add('paper', 'paper', doc === undefined ? (paper || {}).photo : doc, true);
     add('licFront', 'licFront', (lic || {}).photo, false);
     add('licBack', 'licBack', (lic || {}).photoBack, false);
     return out;
@@ -670,9 +690,9 @@
 
   function load(incId) {
     var cid = claimIdOf(incId);
-    return Promise.all([get('incidents', incId), get('claims', cid), get('meta', 'garage'), all('buses'), all('users')]).then(function (r) {
+    return Promise.all([get('incidents', incId), get('claims', cid), get('meta', 'garage'), all('buses'), all('users'), allOrNull('policies')]).then(function (r) {
       var inc = r[0], cl = r[1];
-      var o = { inc: inc && !inc._deleted ? inc : null, claim: cl && !cl._deleted ? cl : null, garage: r[2], buses: r[3], users: r[4] };
+      var o = { inc: inc && !inc._deleted ? inc : null, claim: cl && !cl._deleted ? cl : null, garage: r[2], buses: r[3], users: r[4], policies: r[5] || [] };
       // A sent or told claim outlives its incident (UX 6): drawn from the claim alone.
       if (!o.inc && o.claim && stateOf(o.claim) !== 'draft') o.inc = { id: incId, driverId: o.claim.driverId, busId: o.claim.busId };
       return o;
@@ -916,7 +936,7 @@
     // Lists for Attention and Claims.
     attentionItems: attentionItems, quietItems: quietItems, suggestItems: suggestItems,
     // The mail: what is in it, what stops it, what its button says.
-    attachmentsFor: attachmentsFor, stoppersFor: stoppersFor, fieldsOf: fieldsOf, paperOf: paperOf, insurerOf: insurerOf,
+    documentOf: documentOf, attachmentsFor: attachmentsFor, stoppersFor: stoppersFor, fieldsOf: fieldsOf, paperOf: paperOf, insurerOf: insurerOf,
     stoppersOf: stoppersOf, whyNot: whyNot, expiredOf: expiredOf, sendState: sendState, serverBehind: serverBehind, draftOf: draftOf,
     // What cannot be saved, and why.
     insurerProblem: insurerProblem, stepProblem: stepProblem, toldProblem: toldProblem, formStart: formStart, mayReopen: mayReopen,
