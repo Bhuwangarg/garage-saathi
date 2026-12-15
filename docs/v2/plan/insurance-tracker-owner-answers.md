@@ -12,11 +12,11 @@ again on 2026-12-15 as the owner, read-only:
 |---|---|
 | Bus records that are live (not deleted) | **105** |
 | Live records with an Insurance paper | 30, every one expired, none with a number or a picture |
-| Buses in service by the rule in §1 (last 30 days) | **77** |
-| ... of which have a bus record | 68 |
+| Registrations in service by the rule in §1 (last 30 days) | **about 76 to 78**, depending on two AirFi records that look like repeats of other buses |
+| ... of which have a bus record | all but the next row |
 | ... seen on redBus only, with **no bus record** | 9 |
 | ... in service and holding an (expired) Insurance paper | 24 |
-| Live records not in service | 36 (short route-import ids such as `1217`, `5920`; AirFi copies; two `- hault` entries; two cab registrations) |
+| Live records not in service, repeats or cabs | listed for the office to confirm (sent to the owner 2026-12-15) |
 
 The owner confirms what the numbers suggested: "every insurance paper in the app currently shows an expired date,
 including buses that are running, so I think the renewals were never entered." The office will upload the current
@@ -30,8 +30,12 @@ days**.
 - Sources: `fuel` records (`at` within 30 days, `busId` a live bus), `rbassign` records (`date` within 30 days, any
   `obs[].vehicleNo`), and the GPS feed (`lastPing` within 30 days, `LIVE_GPS` / what `/gps/fleet` serves).
 - Registrations are compared in one canonical form: letters and digits only, upper case, state code + two-digit
-  district + series letters + four-digit number (`NL07B687` and `NL07B0687` are the same bus). Anything that does
-  not parse (`NL07B0684 - hault`) is not a bus.
+  district + series letters + four-digit number (`NL07B687` and `NL07B0687` are the same bus). The registration is
+  read from the **start** of the name and a trailing suffix is ignored: `NL07B0684 - hault` is `NL07B0684`. That bus is
+  running (fuel and GPS in the window) and its only record carries the suffix, so treating the name as "not a bus"
+  would drop a running bus. A name that does not start with a registration (`1217`) is not a bus.
+- Two live records with one canonical registration give one entry with one `busId`: the record with fuel fills in
+  the window, else the one already written canonically, else the lowest id.
 - **Computed on the server, once.** The office login does not read `fuel`, and the WhatsApp reminder (§5) runs on
   the server and needs the same answer, so there is one rule in one place.
 - New read route **`GET /insurance/active`**, for the insurance roles only (401 without a session, 403 for any
