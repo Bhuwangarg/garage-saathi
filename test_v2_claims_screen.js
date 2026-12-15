@@ -233,6 +233,63 @@ test('one claim: one row, the totals are its figures', () => {
   assert(/1 open claim\b/.test(plain(h)));
 });
 
+/* ---------- suggested, not decided (insurance-tracker-owner-answers.md 6) ---------- */
+
+// i7 is the fixture's draft; i8 is another, with no bus. Both are waiting for the owner.
+function suggestFixture() {
+  const c = fixture();
+  c.claims[6] = { id: 'cl-i7', incidentId: 'i7', driverId: 'd1', updatedAt: ago(1), notClaimSuggest: { why: 'Cheaper to repair ourselves', by: 'u2', at: ago(1) } };
+  c.claims.push({ id: 'cl-i8', incidentId: 'i8', driverId: 'd2', updatedAt: ago(4), notClaimSuggest: { why: 'A scratch', by: 'u2', at: ago(4) } });
+  c.incidents.push({ id: 'i8', type: 'accident', driverId: 'd2', busId: null, at: ago(6), note: 'x' });
+  c.users = [{ id: 'u1', name: 'Asha' }, { id: 'u2', name: 'Vikram' }];
+  return c;
+}
+const asRole = (role, cache) => Object.assign(shellModel({ cache: cache }), { role: role, user: { id: role === 'owner' ? 'u-own' : 'u2', role: role, name: 'X' } });
+const sugOf = (h) => { const a = h.indexOf('Suggested: not claiming'), b = h.indexOf('class="cs-totals"'); return a < 0 ? '' : h.slice(a, b > a ? b : h.length); };
+
+const SUGGEST_CHECK = (o) => {
+  const h = load(o).Claims.render(asRole('owner', suggestFixture())), sec = sugOf(h);
+  assert(sec, 'the owner is not shown the suggestions waiting for him');
+  assert(/Suggested: not claiming \(2\)/.test(plain(h)), 'with their count');
+  assert(h.indexOf('Suggested: not claiming') < h.indexOf('class="cs-totals"') && h.indexOf('Suggested: not claiming') < h.indexOf('Open (4)'), 'at the top, above the totals and the claims');
+  assert.deepStrictEqual(rowIds(sec), ['i8', 'i7'], 'longest waiting first');
+  assert(/Vikram suggests not claiming: Cheaper to repair ourselves/.test(plain(sec)), 'who, and why');
+  assert(/MP09 AB 1111 · accident/.test(plain(sec)) && /Suresh · accident/.test(plain(sec)), 'the bus, or the driver when there is none');
+  assert(/v2row-why/.test(sec) && !/po-row/.test(sec), 'the reason wraps at a desk too (.po-row holds it to one line)');
+  // Not a claim of the list's: the counts and the totals are as they were.
+  assert(/4 open claims/.test(plain(h)) && stat(h, 'Claimed') === '₹90,000', 'the suggestions are counted as open claims');
+  assert.deepStrictEqual(rowIds(h.slice(h.indexOf('class="cs-totals"'))), ['i3', 'i1', 'i2', 'i4', 'i5', 'i6']);
+};
+test('the owner sees the suggestions waiting for him at the top of Claims, who and why, longest waiting first', () => SUGGEST_CHECK({}));
+
+const SUGGEST_ROLE_CHECK = (o) => {
+  const h = load(o).Claims.render(asRole('supervisor', suggestFixture()));
+  assert.strictEqual(sugOf(h), '', 'a supervisor is shown a decision that is not his');
+  assert(!rowIds(h).includes('i7'));
+};
+test('a supervisor does not see them here: they are the owner\'s to decide', () => SUGGEST_ROLE_CHECK({}));
+
+const SUGGEST_ONLY_CHECK = (o) => {
+  const c = suggestFixture(); c.claims = c.claims.slice(6);
+  const h = load(o).Claims.render(asRole('owner', c));
+  assert.deepStrictEqual(rowIds(h), ['i8', 'i7'], 'a suggestion is hidden when no claim has been told yet');
+  assert(!/No claims yet/.test(plain(h)) && !/cs-totals/.test(h), 'not "No claims yet", and no totals of nothing');
+  const off = Object.assign(asRole('owner', c), { offline: true });
+  assert.deepStrictEqual(rowIds(load(o).Claims.render(off)), ['i8', 'i7'], 'offline too');
+};
+test('suggestions and no told claim yet: the suggestions are the list', () => SUGGEST_ONLY_CHECK({}));
+
+test('answered, it leaves the list: marked not claimed, sent, told or withdrawn', () => {
+  for (const over of [{ closed: { how: 'notclaimed', why: 'x', by: 'u-own', at: ago(0) } }, { sentAt: ago(0) }, { toldOtherWayAt: ago(0) }, { notClaimSuggest: null }]) {
+    const c = suggestFixture(); c.claims = [Object.assign({}, c.claims[6], over)];
+    assert.strictEqual(sugOf(load().Claims.render(asRole('owner', c))), '', JSON.stringify(over));
+  }
+});
+
+mutant('the suggestions dropped from the list', 'screen', 'base.suggest = decides(m) ? CL.suggestItems(read, now) : [];', 'base.suggest = [];', SUGGEST_CHECK);
+mutant('the suggestions shown to whoever opens Claims', 'screen', 'base.suggest = decides(m) ?', 'base.suggest = true ?', SUGGEST_ROLE_CHECK);
+mutant('a suggestion hidden behind "No claims yet"', 'screen', '    if (!v.claims && v.suggest.length) return suggestHtml(v);\n', '', SUGGEST_ONLY_CHECK);
+
 /* ---------- the states ---------- */
 
 const EMPTY_CHECK = (o) => {
@@ -386,7 +443,7 @@ mutant('days counted without the follow-up notes', 'screen',
   (o) => ORDER_CHECK(o));
 
 mutant('the count line dropped from over the totals', 'screen',
-  "(!v.failed && (v.loading || v.claims) ? head(v) : '')", "''",
+  "(!v.failed && (v.loading || v.claims || v.suggest.length) ? head(v) : '')", "''",
   (o) => COUNT_CHECK(o));
 
 mutant('totals drawn on an empty list', 'screen',

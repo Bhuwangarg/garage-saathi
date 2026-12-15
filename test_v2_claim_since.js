@@ -1,5 +1,6 @@
 /* Tests for the claim after the insurer was told: "What has happened since" in v2/ui/claims.js (its steps, its
- * follow-ups, its close and reopen), "Not claiming this one", and the rules Claims and Attention read
+ * follow-ups, its close and reopen), "Not claiming this one" and the supervisor's suggestion of it
+ * (insurance-tracker-owner-answers.md 6), and the rules Claims and Attention read
  * (stageOf, stageWords, quietItems, lastWritten, repairSoFar, notesOf, addNote). Frontend slice IN1.
  * Run: node test_v2_claim_since.js
  *
@@ -119,7 +120,7 @@ const JOBCARDS = [
 
 function ctxFor(o) {
   return Object.assign({ inc: INC, claim: TOLD, bus: BUS, driver: DRIVER, garage: GARAGE, users: USERS, vals: { draft: {} },
-                         preview: null, pstate: 'none', canSend: true, offline: false, sending: false, result: null, uploading: 0,
+                         preview: null, pstate: 'none', canSend: true, canNotClaim: true, canSuggest: true, offline: false, sending: false, result: null, uploading: 0,
                          pendingKeys: {}, now: NOW, notes: [], rows: null, form: null, fv: null, noteText: '', noteLook: '',
                          notesShown: 10, desk: false }, o || {});
 }
@@ -335,7 +336,8 @@ function sheet(src, o) {
                                                                           querySelector: (sel) => d.boxes[sel] || null };
                                           dialogs.push(d); return d; },
             toast: (t) => toasts.push(t) };
-  sb.Caps = { can: () => true };
+  sb.Caps = { can: o.can || (() => true) };
+  if (o.user) sb.S.user = o.user;
   const rows = { incidents: { i1: INC }, claims: {}, meta: { garage: GARAGE }, drivers: { d1: DRIVER },
                  claimnotes: {}, jobcards: {}, ledger: {} };
   if (o.claim) rows.claims[o.claim.id] = JSON.parse(JSON.stringify(o.claim));
@@ -498,6 +500,195 @@ mutantAsync('5.3a written over a claim already told', CLAIMS,
             "", notClaimRaceCheck);
 
 /* =====================================================================================================
+ * 5b. SUGGESTED, NOT DECIDED (insurance-tracker-owner-answers.md 6): the supervisor suggests, only the owner marks
+ * ===================================================================================================== */
+
+// The capabilities this section turns on, as caps.js declares them, stubbed so each case names its own roles.
+const ROLES = { logIncident: ['owner', 'supervisor'], sendClaim: ['owner', 'supervisor'], notClaim: ['owner'], suggestNotClaim: ['owner', 'supervisor'] };
+const canDo = (role, cap) => (ROLES[cap] || []).indexOf(role) >= 0;
+const OWNER = { id: 'u1', role: 'owner', name: 'Asha' }, SUP = { id: 'u2', role: 'supervisor', name: 'Vikram' };
+const WHY = 'Cheaper to repair ourselves';
+const suggested = (o) => Object.assign({ id: 'cl-i1', incidentId: 'i1', driverId: 'd1', busId: 'b1', updatedAt: NOW - H,
+                                         notClaimSuggest: { why: WHY, by: 'u2', at: NOW - 3 * H } }, o || {});
+// The sheet as `user` reads it: his capabilities in the context, and himself signed in.
+function bodyAs(src, user, o) {
+  const sb = loadClaim(src);
+  sb.S.user = user;
+  return sb.Claim.bodyHtml(ctxFor(Object.assign({ canNotClaim: canDo(user.role, 'notClaim'), canSuggest: canDo(user.role, 'suggestNotClaim') }, o || {})));
+}
+const times = (html, what) => html.split(what).length - 1;
+
+const whoMarksCheck = (src) => {
+  const sup = bodyAs(src, SUP, { claim: null });
+  assert.strictEqual(times(sup, 'data-pc="pcNotClaim"'), 0, 'a supervisor is offered the owner\'s mark');
+  assert(!/Not claiming this one|Mark not claiming/.test(sup), 'nor its words');
+  assert(/data-pc="pcSuggest">Suggest not claiming<\/button>/.test(sup), 'he is offered "Suggest not claiming"');
+  const own = bodyAs(src, OWNER, { claim: null });
+  assert.strictEqual(times(own, 'data-pc="pcNotClaim"'), 1, 'the owner marks it');
+  assert(!/data-pc="pcSuggest"/.test(own), 'and has nobody to suggest it to');
+  // With a suggestion waiting the supervisor still has no way to mark it.
+  const mine = bodyAs(src, SUP, { claim: suggested() });
+  assert(!/data-pc="pcNotClaim"|data-pc="pcClaimIt"|Mark not claiming/.test(mine), 'a supervisor is offered the decision on his own suggestion');
+  // Marked: the way back is the owner's too.
+  const nc = suggested({ closed: { how: 'notclaimed', date: null, why: WHY, by: 'u1', at: NOW - H } });
+  assert(!/data-pc="pcReopen"/.test(bodyAs(src, SUP, { claim: nc })), 'a supervisor is offered Reopen on what the owner marked');
+  assert(/data-pc="pcReopen"/.test(bodyAs(src, OWNER, { claim: nc })), 'the owner takes it back');
+  // A claim the insurer was told of, then closed, is still reopened by either: that is not "not claiming".
+  const wd = told({ closed: { how: 'withdrawn', date: TODAY, why: 'x', by: 'u1', at: NOW - H } });
+  assert(/data-pc="pcReopen"/.test(bodyAs(src, SUP, { claim: wd })), 'a withdrawn claim is still reopened by a supervisor');
+};
+test('5.4 only the owner is offered "not claiming" and its Reopen; a supervisor is offered "Suggest not claiming"', () => whoMarksCheck());
+// TRIPWIRE (a): the mark shown to a supervisor, at the foot of the draft and on the suggestion itself.
+mutant('5.4a "Not claiming this one" shown to a supervisor', CLAIMS, "(ctx.canNotClaim ? 'pcNotClaim' : (ctx.canSuggest", "(true ? 'pcNotClaim' : (ctx.canSuggest", whoMarksCheck);
+mutant('5.4b "Mark not claiming" shown to a supervisor on his suggestion', CLAIMS, "var acts = ctx.canNotClaim ? b('pcNotClaim'", "var acts = true ? b('pcNotClaim'", whoMarksCheck);
+mutant('5.4c Reopen on a not-claimed claim shown to a supervisor', CLAIMS, "(ctx.canNotClaim ? pcBtn('pcReopen', say('pcReopen'), 'btn-quiet') : '')", "pcBtn('pcReopen', say('pcReopen'), 'btn-quiet')", whoMarksCheck);
+
+const panelCheck = (src) => {
+  const own = bodyAs(src, OWNER, { claim: suggested() });
+  assert(/Vikram suggests not claiming: Cheaper to repair ourselves/.test(own), 'the owner reads who suggests it, and why');
+  assert(/data-pc="pcNotClaim">Mark not claiming<\/button>/.test(own) && /data-pc="pcClaimIt">Claim it<\/button>/.test(own), 'with both answers beside it');
+  assert.strictEqual(times(own, 'data-pc="pcNotClaim"'), 1, 'the mark is offered once, not again at the foot');
+  assert(/data-pc="pcSend"/.test(own), 'the claim can still be sent');
+  assert(own.indexOf('data-pc-suggest') < own.indexOf('data-pc-region="stop"'), 'it is read before the rest of the sheet');
+  const mine = bodyAs(src, SUP, { claim: suggested() });
+  assert(/You suggested not claiming: Cheaper to repair ourselves/.test(mine), 'the supervisor reads his own back');
+  assert(/data-pc="pcSuggestDrop">Withdraw the suggestion<\/button>/.test(mine), 'and can withdraw it');
+  assert(!/data-pc="pcSuggest"/.test(mine), 'and is not asked to suggest it twice');
+  // Written here and not stamped yet: no `by`, and it is still his.
+  assert(/You suggested not claiming/.test(bodyAs(src, SUP, { claim: suggested({ notClaimSuggest: { why: WHY } }) })), 'before the stamp comes back too');
+  const other = bodyAs(src, { id: 'u3', role: 'supervisor', name: 'Imran' }, { claim: suggested() });
+  assert(/Vikram suggests not claiming/.test(other) && !/You suggested/.test(other), 'another supervisor reads whose it is');
+  // Typed by a person, so drawn as text.
+  assert(/&lt;b&gt;x/.test(bodyAs(src, OWNER, { claim: suggested({ notClaimSuggest: { why: '<b>x', by: 'u2', at: NOW } }) })), 'the reason is escaped');
+  const busy = bodyAs(src, OWNER, { claim: suggested(), sending: true });
+  assert(/data-pc="pcNotClaim" aria-disabled="true"/.test(busy) && /data-pc="pcClaimIt" aria-disabled="true"/.test(busy), 'neither can be pressed while the mail is going');
+  assert(!/data-pc-suggest/.test(bodyAs(src, OWNER, { claim: suggested(), result: { kind: 'went', address: 'a@b.example' } })), 'a mail that went asks nothing');
+};
+test('5.5 a waiting suggestion: the owner reads who and why with both answers; the supervisor reads his own and can withdraw it', () => panelCheck());
+mutant('5.5a the suggestion not drawn', CLAIMS, "      + '<div data-pc-region=\"suggest\">' + suggestHtml(ctx) + '</div>'\n", "", panelCheck);
+mutant('5.5b the mark offered twice', CLAIMS, "var not = suggestOf(ctx.claim) ? null : (", "var not = (", panelCheck);
+
+const suggestRuleCheck = (src) => {
+  const C = loadClaim(src).Claim;
+  const closed = { how: 'notclaimed', date: null, why: 'x', by: 'u1', at: NOW - H };
+  assert(C.suggestOf(suggested()), 'waiting on a draft');
+  assert.strictEqual(C.suggestOf(suggested({ closed: closed })), null, 'marked not claimed: answered');
+  assert.strictEqual(C.suggestOf(suggested({ sentAt: NOW - H })), null, 'sent: answered');
+  assert.strictEqual(C.suggestOf(suggested({ toldOtherWayAt: NOW - H })), null, 'told another way: answered');
+  assert.strictEqual(C.suggestOf(suggested({ notClaimSuggest: null })), null, 'withdrawn');
+  assert.strictEqual(C.suggestOf(suggested({ _deleted: true })), null, 'a deleted claim');
+  assert.strictEqual(C.suggestOf(null), null);
+  const inc = (n, o) => Object.assign({}, INC, { id: 'i' + n }, o || {});
+  const cl = (n, at, o) => suggested(Object.assign({ id: 'cl-i' + n, incidentId: 'i' + n, notClaimSuggest: { why: 'why ' + n, by: 'u2', at: at } }, o || {}));
+  const rows = { incidents: [inc(1), inc(2), inc(3), inc(4, { _deleted: true }), inc(5, { type: 'challan' }), inc(6, { busId: null })],
+                 claims: [cl(1, NOW - H), cl(2, ago(3)), cl(3, ago(5), { sentAt: NOW }), cl(4, ago(6)), cl(5, ago(6)), cl(7, ago(6)),
+                          Object.assign(cl(6, 0), { busId: null, notClaimSuggest: { why: 'why 6' }, updatedAt: ago(1) })],
+                 buses: [BUS], drivers: [DRIVER], users: USERS };
+  const got = C.suggestItems((s) => rows[s] || [], NOW);
+  same(got.map((x) => x.incidentId), ['i2', 'i6', 'i1'], 'longest waiting first; none sent, none whose accident is gone or is not one');
+  same([got[0].by, got[0].why, got[0].days, got[0].reg, got[0].at], ['Vikram', 'why 2', 3, 'MP09 AB 1234', ago(3)]);
+  same([got[1].reg, got[1].driver, got[1].by, got[1].at], ['', 'Ramesh', 'Asha', ago(1)], 'not stamped yet: this device\'s own name and time');
+};
+test('5.6 suggestOf and suggestItems: waiting only on a draft, longest waiting first', () => suggestRuleCheck());
+mutant('5.6a an answered suggestion still waiting', CLAIMS, "cl && !cl._deleted && stateOf(cl) === 'draft' ? cl.notClaimSuggest : null", "cl && !cl._deleted ? cl.notClaimSuggest : null", suggestRuleCheck);
+mutant('5.6b a claim whose accident is gone', CLAIMS, "      if (!inc || inc.type !== 'accident') continue;\n      var f = resolve(inc, cl, null), bus = byBus[f.busId], drv",
+       "      inc = inc || {};\n      var f = resolve(inc, cl, null), bus = byBus[f.busId], drv", suggestRuleCheck);
+
+const suggestFlowCheck = async (src) => {
+  const s = sheet(src, { user: SUP, can: canDo });
+  await s.open();
+  await s.act('pcNotClaim');
+  assert.strictEqual(s.dialogs.length, 1, 'a supervisor\'s press on the owner\'s mark (a stale sheet) opens nothing');
+  await s.act('pcSuggest');
+  assert.strictEqual(s.dialogs.length, 2, '"Suggest not claiming" opens its small sheet');
+  assert.strictEqual(s.dialogs[1].title, 'Suggest not claiming');
+  assert(/The owner decides\./.test(s.dialogs[1].body) && /data-pc="pcSuggestSave" aria-disabled="true"/.test(s.dialogs[1].body)
+         && /Write why\./.test(s.dialogs[1].body), 'it says who decides, and waits for why');
+  await s.act('pcNotClaimSave');
+  await s.act('pcSuggestSave');
+  assert.strictEqual(s.claimPuts().length, 0, 'nothing written without why');
+  s.dialogs[1].boxes['[data-pc-nc="why"]'] = { value: '  ' + WHY + ' ' };
+  await s.act('pcSuggestSave');
+  let w = s.claimPuts();
+  assert.strictEqual(w.length, 1, 'written once');
+  same(w[0].notClaimSuggest, { why: WHY }, 'the reason alone: who and when are the server\'s');
+  assert(!('closed' in w[0]), 'and nothing is marked');
+  assert(s.toasts.indexOf('Suggested to the owner') >= 0);
+  assert.strictEqual(s.dialogs.length, 3, 'the claim sheet opens again');
+  assert(/You suggested not claiming: Cheaper to repair ourselves/.test(s.html()), 'and says so');
+  await s.act('pcClaimIt');
+  assert.strictEqual(s.claimPuts().length, 1, 'the owner\'s answer is not his to press');
+  await s.act('pcSuggestDrop');
+  w = s.claimPuts();
+  assert.strictEqual(w.length, 2);
+  assert.strictEqual(w[1].notClaimSuggest, null, 'withdrawn');
+  assert(s.toasts.indexOf('Suggestion withdrawn') >= 0);
+  assert(/data-pc="pcSuggest"/.test(s.html()) && !/data-pc-suggest/.test(s.html()), 'he may suggest it again');
+};
+testAsync('5.7 a supervisor suggests with a reason and withdraws it; who and when are never written here', () => suggestFlowCheck());
+mutantAsync('5.7a the client stamps who suggested it', CLAIMS, "rec.notClaimSuggest = { why: reason };", "rec.notClaimSuggest = { why: reason, by: (me() || {}).id, at: t };", suggestFlowCheck);
+mutantAsync('5.7b the owner\'s sheet opens for anybody who presses', CLAIMS, "if (!c || !V || inFlight[c.incId] || !can(m.cap)) return;", "if (!c || !V || inFlight[c.incId]) return;", suggestFlowCheck);
+
+const decideFlowCheck = async (src) => {
+  const s = sheet(src, { claim: suggested(), user: OWNER, can: canDo });
+  await s.open();
+  await s.act('pcNotClaim');
+  assert(/data-pc-nc="why"[^>]*>Cheaper to repair ourselves<\/textarea>/.test(s.dialogs[1].body), 'the suggested reason is in the box');
+  assert(/data-pc="pcNotClaimSave">/.test(s.dialogs[1].body) && !/Write why\./.test(s.dialogs[1].body), 'so it can be recorded as it is');
+  s.dialogs[1].boxes['[data-pc-nc="why"]'] = { value: WHY };
+  await s.act('pcNotClaimSave');
+  let w = s.claimPuts();
+  same(w[0].closed, { how: 'notclaimed', date: null, why: WHY }, 'marked');
+  same(w[0].notClaimSuggest, { why: WHY, by: 'u2', at: NOW - 3 * H }, 'the suggestion stays on the record');
+  assert(!/data-pc-suggest/.test(s.html()), 'and is no longer waiting');
+  await s.act('pcReopen');
+  w = s.claimPuts();
+  same([w[1].closed, w[1].notClaimSuggest], [null, null], 'reopened by the owner: the suggestion he has overruled does not come back');
+  assert.strictEqual(s.C.stateOf(s.ctx().claim), 'draft');
+
+  const c = sheet(src, { claim: suggested(), user: OWNER, can: canDo });
+  await c.open();
+  await c.act('pcClaimIt');
+  w = c.claimPuts();
+  assert.strictEqual(w.length, 1);
+  assert.strictEqual(w[0].notClaimSuggest, null, '"Claim it" clears the suggestion');
+  assert(!('closed' in w[0]) && !('sentAt' in w[0]), 'and marks and sends nothing by itself');
+  assert(/data-pc="pcSend"/.test(c.html()) && !/data-pc-suggest/.test(c.html()) && /data-pc="pcNotClaim"/.test(c.html()), 'the draft as it is today, Send in its foot');
+
+  // What the owner marked, a supervisor does not take back, even from a sheet drawn before.
+  const r = sheet(src, { claim: suggested({ closed: { how: 'notclaimed', date: null, why: WHY, by: 'u1', at: NOW - H } }), user: SUP, can: canDo });
+  await r.open();
+  await r.act('pcReopen');
+  assert.strictEqual(r.claimPuts().length, 0, 'a supervisor reopened a claim the owner marked not claiming');
+
+  // Told meanwhile on another device: nothing is written over it.
+  const t = sheet(src, { claim: suggested(), user: OWNER, can: canDo });
+  await t.open();
+  t.rows.claims['cl-i1'] = told({ notClaimSuggest: { why: WHY, by: 'u2', at: NOW - 3 * H } });
+  await t.act('pcClaimIt');
+  assert.strictEqual(t.claimPuts().length, 0, 'a claim told meanwhile is written over');
+  assert.strictEqual(t.C.stateOf(t.ctx().claim), 'told', 'the sheet draws it as it stands');
+};
+testAsync('5.8 the owner marks it with the suggested reason, or claims it; only he takes the mark back', () => decideFlowCheck());
+mutantAsync('5.8a a supervisor may reopen what the owner marked', CLAIMS, "(stateOf(cl) !== 'notclaimed' || can('notClaim'))", "true", decideFlowCheck);
+mutantAsync('5.8b an overruled suggestion comes back on reopening', CLAIMS, "      if (stateOf(rec) === 'notclaimed' && rec.notClaimSuggest) rec.notClaimSuggest = null;\n", "", decideFlowCheck);
+mutantAsync('5.8c "Claim it" leaves the suggestion waiting', CLAIMS, "function (rec) { rec.notClaimSuggest = null; }", "function (rec) { void rec; }", decideFlowCheck);
+
+// Two supervisors at once: the first suggestion stands, with its own reason and name.
+const suggestRaceCheck = async (src) => {
+  const s = sheet(src, { user: { id: 'u3', role: 'supervisor', name: 'Imran' }, can: canDo });
+  await s.open();
+  await s.act('pcSuggest');
+  s.rows.claims['cl-i1'] = suggested();
+  s.dialogs[1].boxes['[data-pc-nc="why"]'] = { value: 'Another reason' };
+  await s.act('pcSuggestSave');
+  assert.strictEqual(s.claimPuts().length, 0, 'a suggestion already waiting is written over');
+  assert(/Vikram suggests not claiming: Cheaper/.test(s.html()), 'the sheet shows the one that stands');
+};
+testAsync('5.9 a suggestion that came in meanwhile is not written over', () => suggestRaceCheck());
+mutantAsync('5.9a written over', CLAIMS, "      if (mode === 'suggest' && suggestOf(base)) return base;\n", "", suggestRaceCheck);
+
+/* =====================================================================================================
  * 6. EXPORTS AND CSS
  * ===================================================================================================== */
 
@@ -505,7 +696,7 @@ const exportsCheck = (src) => {
   const C = loadClaim(src).Claim;
   assert.strictEqual(C.NOTE_STORE, 'claimnotes', 'the follow-ups store, by the contract\'s name');
   for (const f of ['stateOf', 'rowState', 'isOpen', 'isClosed', 'addNote', 'stageOf', 'stageWords', 'notesOf', 'lastWritten', 'amountsOf',
-                   'repairSoFar', 'quietItems', 'writeGarage']) {
+                   'repairSoFar', 'quietItems', 'writeGarage', 'suggestOf', 'suggestItems']) {
     assert.strictEqual(typeof C[f], 'function', 'Claim.' + f + ' is exported');
   }
 };

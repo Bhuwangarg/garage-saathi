@@ -72,3 +72,9 @@
 [data-v2] .pc-pay input[type="radio"] { width: var(--s5); height: var(--s5); margin: 0; accent-color: var(--accent); }
 [data-v2] .pc-close { display: flex; flex-wrap: wrap; gap: var(--s2); }
 [data-v2] .pc-note-t { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* insurance-tracker-owner-answers.md section 6: a suggestion waiting for the owner, under the claim's state line. */
+[data-v2] .pc-suggest { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+[data-v2] .pc-suggest .pe-claim-why > span { min-width: 0; overflow-wrap: anywhere; }
+/* With nothing suggested its region is empty, and an empty part of the form would still take the gap round it. */
+[data-v2] [data-pc-region="suggest"]:empty { display: none; }

@@ -450,9 +450,12 @@ test('there are nine row kinds over TEN capability paths, and kind 3\'s two halv
    * which the papers already use, so the count of distinct marks does not move. */
   /* CHANGED ON PURPOSE, insurance-tracker (15 Dec 2026, insurance-tracker-ui.md section 5, slice IN6): fifteen, with
    * `insurance` on `insurance` and `quietClaim` on `logIncident`, appended last so the builders' KINDS[n] indexes hold. */
-  assert.strictEqual(K.length, 15, 'the spec counts ten paths, not nine, plus outsideUnit, oldBill, claim, insurance and quietClaim: a bus paper is fleet and a crew document is manageDrivers');
+  /* CHANGED ON PURPOSE, the owner's answer 7 (15 Dec 2026, insurance-tracker-owner-answers.md section 6): sixteen, with
+   * `notClaim` on `notClaim`, the owner's alone: a supervisor's suggestion not to claim, waiting for him. Last again,
+   * and its mark is `doc`, so the count of distinct marks does not move. */
+  assert.strictEqual(K.length, 16, 'the spec counts ten paths, not nine, plus outsideUnit, oldBill, claim, insurance, quietClaim and notClaim: a bus paper is fleet and a crew document is manageDrivers');
   assert.strictEqual(K[12].key, 'claim', 'the claim kind moved, so an earlier KINDS[n] index moved');
-  assert.deepEqual([K[13].key, K[14].key], ['insurance', 'quietClaim'], 'the two insurance-tracker kinds are not last');
+  assert.deepEqual([K[13].key, K[14].key, K[15].key], ['insurance', 'quietClaim', 'notClaim'], 'the three insurance-tracker kinds are not last');
   const marks = K.map((k) => k.mark).filter((m, i, a) => a.indexOf(m) === i);
   /* CHANGED ON PURPOSE, insurance-tracker (IN6): ten distinct marks. `shield` is new (the insurance rows); the quiet
    * claim draws `doc`, which the papers already share, so `doc` stays the one mark several paths share. */
@@ -522,9 +525,12 @@ test('Attention.stores(me) is the union over HELD kinds only, so an unheld kind\
   // A storekeeper holds exactly ONE of the ten: issuePart, which is kind 5.
   assert.deepEqual(St(me('store')), ['audits', 'parts', 'stockmoves']);
   assert.strictEqual(St(me('store')).indexOf('drivers'), -1, 'a storekeeper would be fetching crew documents');
-  // A mechanic, an office login, a driver and a conductor hold none of the ten.
-  for (const role of ['mechanic', 'office', 'driver', 'conductor'])
+  // A mechanic, a driver and a conductor hold none of the ten.
+  for (const role of ['mechanic', 'driver', 'conductor'])
     assert.deepEqual(St(me(role)), [], role + ' asks for a store');
+  // CHANGED ON PURPOSE, the owner's answer 3 (15 Dec 2026, insurance-tracker-owner-answers.md section 2): the office
+  // keeps policies, so it holds the one insurance kind and reads that kind's stores, and no other kind's.
+  assert.deepEqual(St(me('office')), ['buses', 'meta', 'policies', 'users']);
   assert.deepEqual(St(null), [], 'a signed-out device asks for a store');
   // Owner and supervisor hold all ten, which §3.7 says makes the "no row kinds"
   // state unreachable for the two roles who have this screen.
@@ -851,6 +857,8 @@ test('four bands in §3.3\'s order, each kind in the band the spec gives it', ()
      * band 4, and a lapse of 60 days or less goes to band 1, set per row; a quiet claim is band 3, Waiting
      * (test_v2_insurance_attention.js holds both). */
     insurance: 4, quietClaim: 3,
+    /* CHANGED ON PURPOSE, the owner's answer 7 (15 Dec 2026): a suggestion not to claim is work waiting on the owner. */
+    notClaim: 3,
   });
   assert.deepEqual(l.win.Attention.BANDS.map((b) => b.band), [1, 2, 3, 4], 'the tabs are not in the bands\' own order');
 });

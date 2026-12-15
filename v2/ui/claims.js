@@ -12,6 +12,8 @@
  * test_v2_claim_since.js): the claim after the insurer was told -- "What has happened since" (its steps, its
  * follow-ups, its close and reopen), "Not claiming this one" on a draft, and the rules Claims and Attention read:
  *   Claim.stageOf / stageWords / isOpen / isClosed / lastWritten / amountsOf / repairSoFar / quietItems / notesOf
+ *   Claim.suggestOf / suggestItems        a supervisor's "suggest not claiming", waiting for the owner
+ *                                         (insurance-tracker-owner-answers.md 6)
  * No other file reads a claim step field or a follow-up note: they ask here (frontend slices 0.3).
  *
  * WHY A ui/ FILE AND NOT screens/claim.js. The UI spec lets the claim's code live in its own file "under
@@ -338,6 +340,18 @@
     pcNeedWhy: { en: 'Write why.', hi: 'कारण लिखिए।' },  // NEW (draft)
     pcNotClaimLine: { en: 'Not claimed: {why}. {name}, {date}.', hi: 'क्लेम नहीं: {why}। {name}, {date}।' },  // NEW (draft)
     pcNotClaimed: { en: 'Recorded: not claiming', hi: 'दर्ज हुआ: क्लेम नहीं' },  // NEW (draft)
+    // The owner's answer 7 (insurance-tracker-owner-answers.md 6): a supervisor suggests it, only the owner marks it.
+    pcSuggest: { en: 'Suggest not claiming', hi: 'क्लेम न करने का सुझाव दें' },  // NEW (draft)
+    pcSuggestWhy: { en: 'The owner decides. Until then the claim can still be sent.', hi: 'फ़ैसला मालिक का है। तब तक क्लेम भेजा जा सकता है।' },  // NEW (draft)
+    pcSuggestSave: { en: 'Suggest it to the owner', hi: 'मालिक को सुझाव दें' },  // NEW (draft)
+    pcSuggested: { en: 'Suggested to the owner', hi: 'मालिक को सुझाव दिया' },  // NEW (draft)
+    pcSuggestLine: { en: '{name} suggests not claiming: {why}', hi: '{name} का सुझाव, क्लेम न करें: {why}' },  // NEW (draft)
+    pcSuggestMine: { en: 'You suggested not claiming: {why}', hi: 'आपने क्लेम न करने का सुझाव दिया: {why}' },  // NEW (draft)
+    pcSuggestDrop: { en: 'Withdraw the suggestion', hi: 'सुझाव वापस लें' },  // NEW (draft)
+    pcSuggestDropped: { en: 'Suggestion withdrawn', hi: 'सुझाव वापस लिया' },  // NEW (draft)
+    pcMarkNot: { en: 'Mark not claiming', hi: 'क्लेम नहीं, दर्ज करें' },  // NEW (draft)
+    pcClaimIt: { en: 'Claim it', hi: 'क्लेम करें' },  // NEW (draft)
+    pcClaimingIt: { en: 'Suggestion cleared. The claim goes ahead.', hi: 'सुझाव हटाया। क्लेम आगे बढ़ेगा।' },  // NEW (draft)
 
     // ---- Me -> Garage setup -> Insurers (UI 5) --------------------------------------------------
     meIns: { en: 'Insurers', hi: 'बीमा कंपनियाँ' },  // NEW (draft)
@@ -497,6 +511,12 @@
    * sent and told: a record the server would have refused still reads as what it was sent or told as. */
   function stateOf(cl) { return cl && cl.sentAt ? 'sent' : (cl && cl.toldOtherWayAt ? 'told' : (notClaimed(cl) ? 'notclaimed' : 'draft')); }
   function notClaimed(cl) { var d = isClosed(cl); return !!(d && d.how === 'notclaimed'); }
+  /* A SUGGESTION WAITING FOR THE OWNER (owner-answers 6): notClaimSuggest on a claim still a draft. Marked not claimed,
+   * sent or told another way, the question is answered: the suggestion stays on the record and is no longer waiting. */
+  function suggestOf(cl) {
+    var s = cl && !cl._deleted && stateOf(cl) === 'draft' ? cl.notClaimSuggest : null;
+    return s && typeof s === 'object' && text(s.why) ? s : null;
+  }
 
   /* ---------- after the insurer was told (insurance-tracker-ui.md 6; contract 4.2, 4.3) ---------- */
 
@@ -676,6 +696,34 @@
     }
     return out;
   }
+
+  /* SUGGESTED, NOT DECIDED (owner-answers 6), for the top of Claims and for Attention: one item per claim whose
+   * suggestion is waiting, longest waiting first. Only an accident still on this device: its claim is a draft, and a
+   * draft without its incident does not open. Who may see the list is the caller's question (cap `notClaim`). One
+   * written on this device and not stamped yet counts the record's own time and the person signed in, as a step does. */
+  function suggestItems(read, now) {
+    var t = num(now) ? now : Date.now();
+    var claims = read('claims') || [], incs = read('incidents') || [], buses = read('buses') || [];
+    var drivers = read('drivers') || [], users = read('users') || [];
+    var byInc = {}, byBus = {}, byDriver = {}, out = [], i;
+    for (i = 0; i < incs.length; i++) if (incs[i] && incs[i].id && !incs[i]._deleted) byInc[incs[i].id] = incs[i];
+    for (i = 0; i < buses.length; i++) if (buses[i] && buses[i].id && !buses[i]._deleted) byBus[buses[i].id] = buses[i];
+    for (i = 0; i < drivers.length; i++) if (drivers[i] && drivers[i].id) byDriver[drivers[i].id] = drivers[i];
+    for (i = 0; i < claims.length; i++) {
+      var cl = claims[i], s = suggestOf(cl);
+      if (!s) continue;
+      var incId = cl.incidentId || String(cl.id).replace(/^cl-/, ''), inc = byInc[incId];
+      if (!inc || inc.type !== 'accident') continue;
+      var f = resolve(inc, cl, null), bus = byBus[f.busId], drv = byDriver[inc.driverId || cl.driverId];
+      var at = num(s.at) ? s.at : (num(cl.updatedAt) ? cl.updatedAt : null);
+      out.push({ incidentId: incId, accidentAt: f.accidentAt, reg: bus ? text(bus.regNo) : '', driver: drv ? text(drv.name) : '',
+                 why: text(s.why), by: suggesterName(s, users), at: at, days: at === null ? null : Math.max(0, daysBetween(at, t)) });
+    }
+    return out.sort(function (a, b) {
+      return ((a.at === null ? 0 : a.at) - (b.at === null ? 0 : b.at)) || String(a.incidentId).localeCompare(String(b.incidentId));
+    });
+  }
+  function suggesterName(s, users) { return s.by ? userName(s.by, users) : text((me() || {}).name); }
 
   // The claim's draft fields: the draft over the stored claim over the defaults (contract 4.1, claim_mail.resolve).
   function resolve(inc, cl, draft) {
@@ -945,6 +993,24 @@
     return out;
   }
 
+  /* A suggestion waiting (owner-answers 6), under the state line. The owner reads who and why, and decides there: "Mark
+   * not claiming" opens the same small sheet with the suggested reason in it, "Claim it" clears the suggestion and
+   * leaves the draft to be sent. A supervisor reads his own back and can withdraw it. Nothing to decide on a mail that
+   * went and was not recorded: it is neither a draft nor sent yet. */
+  function suggestHtml(ctx) {
+    var s = suggestOf(ctx.claim);
+    if (!s || (ctx.result && ctx.result.kind === 'went')) return '';
+    var mine = !ctx.canNotClaim && (!s.by || s.by === (me() || {}).id), off = ctx.sending ? ' aria-disabled="true"' : '';
+    var b = function (act, word, cls) {
+      return '<button type="button" class="btn' + cls + '" data-pc="' + act + '"' + off + '>' + esc(say(word)) + '</button>';
+    };
+    var acts = ctx.canNotClaim ? b('pcNotClaim', 'pcMarkNot', '') + b('pcClaimIt', 'pcClaimIt', '')
+      : (ctx.canSuggest ? b('pcSuggestDrop', 'pcSuggestDrop', ' btn-quiet') : '');
+    return '<div class="card pc-suggest" data-pc-suggest><p class="pe-claim-why">' + draw('clock', SMALL) + ' <span>'
+      + esc(mine ? say('pcSuggestMine', { why: text(s.why) }) : say('pcSuggestLine', { name: suggesterName(s, ctx.users), why: text(s.why) }))
+      + '</span></p>' + (acts ? '<div class="pc-close">' + acts + '</div>' : '') + '</div>';
+  }
+
   function stopHtml(ctx) {
     var list = stoppersOf(ctx), out = '', i;
     if (!list.length) return '';
@@ -1167,8 +1233,11 @@
       if (why.again) out += pcBtn('pcAskAgain', say('pcAskAgain'), 'btn-quiet');
     }
     out += '<button type="button" class="btn btn-quiet" data-pc="pcTold"' + (ctx.sending ? ' aria-disabled="true"' : '') + '>' + esc(say('pcToldBtn')) + '</button>';
-    // UI 6.6: always pressable except while sending. A scratch nobody will claim otherwise sits on Attention for ever.
-    out += '<button type="button" class="btn btn-quiet" data-pc="pcNotClaim"' + (ctx.sending ? ' aria-disabled="true"' : '') + '>' + esc(say('pcNotClaim')) + '</button>';
+    /* UI 6.6: always pressable except while sending. A scratch nobody will claim otherwise sits on Attention for ever.
+     * The owner marks it; a supervisor suggests it (owner-answers 6). With a suggestion waiting, its own buttons are
+     * under the state line, and this one would be the same act twice. */
+    var not = suggestOf(ctx.claim) ? null : (ctx.canNotClaim ? 'pcNotClaim' : (ctx.canSuggest ? 'pcSuggest' : null));
+    if (not) out += '<button type="button" class="btn btn-quiet" data-pc="' + not + '"' + (ctx.sending ? ' aria-disabled="true"' : '') + '>' + esc(say(not)) + '</button>';
     return out;
   }
 
@@ -1176,6 +1245,7 @@
     // data-kept: every field here is kept on the device as it is typed, so the sheet's close asks nothing (overlay.js).
     return '<div class="v2form" data-sheet="claim" data-kept data-incident="' + esc(ctx.inc.id) + '">'
       + '<div data-pc-region="state">' + stateHtml(ctx) + '</div>'
+      + '<div data-pc-region="suggest">' + suggestHtml(ctx) + '</div>'
       + '<div class="v2form" data-pc-region="stop">' + stopHtml(ctx) + '</div>'
       + '<fieldset class="v2form pe-claim-parts" data-pc-parts' + (ctx.sending ? ' disabled' : '') + '>'
       + '<div class="v2form" data-pc-region="to">' + toHtml(ctx) + '</div>'
@@ -1239,13 +1309,14 @@
   }
 
   /* NOT CLAIMED (UI 6.6): the badge, who and why, and the way back to a draft. No Send: the server refuses one
-   * (contract 2.1), and the sheet does not offer what the server would refuse. */
+   * (contract 2.1), and the sheet does not offer what the server would refuse. For the same reason the way back is
+   * drawn for the owner alone, who alone may clear it (owner-answers 6). */
   function notClaimedHtml(ctx) {
     var c = ctx.claim || {}, d = isClosed(c) || {};
     return '<div class="v2form" data-sheet="claim" data-incident="' + esc((ctx.inc && ctx.inc.id) || c.incidentId || '') + '">'
       + '<div data-pc-region="state">' + stateHtml(ctx) + '</div>'
       + '<p class="pe-claim-fact">' + esc(say('pcNotClaimLine', { why: text(d.why), name: closerName(d, ctx), date: dateWords(closerAt(d, c)) })) + '</p>'
-      + pcBtn('pcReopen', say('pcReopen'), 'btn-quiet') + '</div>';
+      + (ctx.canNotClaim ? pcBtn('pcReopen', say('pcReopen'), 'btn-quiet') : '') + '</div>';
   }
 
   /* ---------- "What has happened since" (UI 6.2 to 6.4) ---------------- *
@@ -1599,7 +1670,7 @@
   function ctxOf(c) {
     return { inc: c.inc, claim: c.sentClaim || c.claim, bus: c.bus, driver: c.driver, garage: c.garage, users: c.users,
              vals: { draft: c.draft, date: c.date, time: c.time }, preview: c.preview, pstate: c.pstate,
-             canSend: can('sendClaim'), offline: offline(), sending: !!inFlight[c.incId], result: results[c.incId] || null,
+             canSend: can('sendClaim'), canNotClaim: can('notClaim'), canSuggest: can('suggestNotClaim'), offline: offline(), sending: !!inFlight[c.incId], result: results[c.incId] || null,
              uploading: c.uploading || 0, pendingKeys: c.pendingKeys || {}, now: now(), insChange: c.insChange, fixBus: c.fixBus,
              keptAt: c.keptAt || (c.claim && c.claim.updatedAt) || null, linkState: c.linkState, gone: c.gone,
              stale: (c.pgen || 0) !== (c.gen || 0),
@@ -1629,7 +1700,7 @@
   function repaint(names) {
     if (!cur) return;
     var C = ctxOf(cur), i;
-    var fns = { state: stateHtml, stop: stopHtml, to: toHtml, att: attHtml, mail: mailHtml, send: sendHtml, claimno: claimNoHtml,
+    var fns = { state: stateHtml, suggest: suggestHtml, stop: stopHtml, to: toHtml, att: attHtml, mail: mailHtml, send: sendHtml, claimno: claimNoHtml,
                 since: sinceHtml, steps: stepsHtml, notes: notesHtml, close: closeHtml };
     for (i = 0; i < names.length; i++) {
       var el = regionEl(names[i]);
@@ -1879,7 +1950,7 @@
     inFlight[incId] = true;
     var parts = c.dlg.querySelector ? c.dlg.querySelector('[data-pc-parts]') : null;
     if (parts) parts.disabled = true;
-    repaint(['send']);
+    repaint(['suggest', 'send']);
     var go = function () {
       return Promise.resolve(S.claimSend(incId, draftNow(c), c.preview && c.preview.digest)).then(function (res) { answered(c, incId, res || {}, ins, gen); },
         function () { answered(c, incId, { ok: false, code: 'no_answer' }, ins, gen); });
@@ -1927,7 +1998,7 @@
     if (!here) return;
     var parts = c.dlg && c.dlg.querySelector ? c.dlg.querySelector('[data-pc-parts]') : null;
     if (parts) parts.disabled = false;
-    repaint(['stop', 'att', 'mail', 'send']);
+    repaint(['suggest', 'stop', 'att', 'mail', 'send']);
   }
 
   /* ---------- the insurer chosen for this policy (UI 2.1 part 3) -------- */
@@ -2250,11 +2321,17 @@
   }
 
   /* Reopen: `closed: null`, one press. The server keeps the closing in closeLog and adds the reopening to it. A claim
-   * not claimed goes back to a draft, and the claim mail's Attention row with it if its window still runs (UI 6.6). */
+   * not claimed goes back to a draft, and the claim mail's Attention row with it if its window still runs (UI 6.6). Only
+   * the owner takes that one back, and by doing so he has answered the suggestion behind it: it is cleared with it, or
+   * it would come back asking him what he has just decided (owner-answers 6). */
+  function mayReopen(cl) { return !!isClosed(cl) && (stateOf(cl) !== 'notclaimed' || can('notClaim')); }
   function reopen(el) {
     var c = cur;
-    if (!c || !busy(el)) return;
-    writeClaim(c, function (s) { return !!isClosed(s); }, function (rec) { rec.closed = null; }).then(function (r) {
+    if (!c || !mayReopen(c.sentClaim || c.claim) || !busy(el)) return;
+    writeClaim(c, mayReopen, function (rec) {
+      if (stateOf(rec) === 'notclaimed' && rec.notClaimSuggest) rec.notClaimSuggest = null;
+      rec.closed = null;
+    }).then(function (r) {
       if (cur !== c) return;
       landed(c, r);
       if (r.wrote) toast(say('pcReopened'), 'ok');
@@ -2307,30 +2384,37 @@
     focusIn('[data-pc-note-row="' + from + '"]');
   }
 
-  /* ---------- "Not claiming this one" (UI 6.6) -------------------------- *
-   * A small sheet in place of the claim's, as "Told" is. It writes closed: { how: 'notclaimed', why } on a claim
-   * neither sent nor told (the server refuses it on a told one, contract 6.3), and the claim sheet re-opens on it. */
+  /* ---------- "Not claiming this one" (UI 6.6; owner-answers 6) --------- *
+   * A small sheet in place of the claim's, as "Told" is. The owner's writes closed: { how: 'notclaimed', why } on a
+   * claim neither sent nor told (the server refuses it on a told one, contract 6.3); the supervisor's writes
+   * notClaimSuggest: { why } on the same claim, and its by and at are the server's. The claim sheet re-opens on it. */
   var notClaiming = null;    // its incident id, while it is open
+  var NOT_MODES = {
+    mark: { cap: 'notClaim', title: 'pcNotClaim', label: 'pcNotClaimWhy', save: 'pcNotClaimSave', done: 'pcNotClaimed' },
+    suggest: { cap: 'suggestNotClaim', title: 'pcSuggest', label: 'pcSuggestWhy', save: 'pcSuggestSave', done: 'pcSuggested' }
+  };
 
-  function notClaimSheetHtml() {
+  // `why` is what the box starts with: the suggested reason when the owner marks what a supervisor suggested.
+  function notClaimSheetHtml(mode, why) {
+    var m = NOT_MODES[mode] || NOT_MODES.mark, start = text(why);
     return '<form class="v2form" data-sheet="notclaim">'
-      + '<p class="pe-label">' + esc(say('pcNotClaimWhy')) + '</p>'
+      + '<p class="pe-label">' + esc(say(m.label)) + '</p>'
       + '<label class="num"><span class="num-l">' + esc(say('pcWithdrawWhy')) + '</span><textarea class="field" rows="3" maxlength="' + WHY_MAX
-      + '" data-pc-nc="why" placeholder="' + esc(say('pcNotClaimPh')) + '"></textarea></label>'
-      + '<button type="button" class="btn btn-primary pe-wide" data-pc="pcNotClaimSave" aria-disabled="true">' + esc(say('pcNotClaimSave')) + '</button>'
-      + '<p class="pe-err" data-pc-nc-why>' + esc(say('pcNeedWhy')) + '</p>'
+      + '" data-pc-nc="why" placeholder="' + esc(say('pcNotClaimPh')) + '">' + esc(start) + '</textarea></label>'
+      + '<button type="button" class="btn btn-primary pe-wide" data-pc="' + m.save + '"' + (start ? '' : ' aria-disabled="true"') + '>' + esc(say(m.save)) + '</button>'
+      + '<p class="pe-err" data-pc-nc-why>' + esc(start ? '' : say('pcNeedWhy')) + '</p>'
       + '<button type="button" class="btn btn-quiet pe-wide" data-pc="pcBack">' + esc(say('pcBackToClaim')) + '</button></form>';
   }
 
-  function notClaimOpen() {
-    var c = cur, V = overlay();
-    if (!c || !V || inFlight[c.incId]) return;
-    var incId = c.incId;
+  function notClaimOpen(mode) {
+    var c = cur, V = overlay(), m = NOT_MODES[mode];
+    if (!c || !V || inFlight[c.incId] || !can(m.cap)) return;
+    var incId = c.incId, start = mode === 'mark' ? text((suggestOf(c.claim) || {}).why) : '';
     if (keepTimer) { root.clearTimeout(keepTimer); keepTimer = null; keepNow(c); }
     stopTimers();
     cur = null;
     notClaiming = incId;
-    var dlg = V.openSheet(say('pcNotClaim'), notClaimSheetHtml(), { onClose: function () { if (notClaiming === incId) { notClaiming = null; open(incId); } } });
+    var dlg = V.openSheet(say(m.title), notClaimSheetHtml(mode, start), { onClose: function () { if (notClaiming === incId) { notClaiming = null; open(incId); } } });
     if (!dlg || !dlg.addEventListener) return;
     var why = function () { var e = dlg.querySelector ? dlg.querySelector('[data-pc-nc="why"]') : null; return e ? text(e.value) : ''; };
     dlg.addEventListener('click', function (ev) {
@@ -2338,10 +2422,10 @@
       if (!el) return;
       var a = el.getAttribute('data-pc');
       if (a === 'pcBack') { if (ev.preventDefault) ev.preventDefault(); notClaiming = null; open(incId); }
-      if (a === 'pcNotClaimSave') { if (ev.preventDefault) ev.preventDefault(); saveNotClaim(el, incId, why()); }
+      if (a === m.save) { if (ev.preventDefault) ev.preventDefault(); saveNotClaim(el, incId, why(), mode); }
     });
     dlg.addEventListener('input', function () {
-      var b = dlg.querySelector ? dlg.querySelector('[data-pc="pcNotClaimSave"]') : null, w = dlg.querySelector ? dlg.querySelector('[data-pc-nc-why]') : null;
+      var b = dlg.querySelector ? dlg.querySelector('[data-pc="' + m.save + '"]') : null, w = dlg.querySelector ? dlg.querySelector('[data-pc-nc-why]') : null;
       var has = !!why();
       if (b && b.getAttribute('data-busy') !== 'true') { if (has) b.removeAttribute('aria-disabled'); else b.setAttribute('aria-disabled', 'true'); }
       if (w) w.textContent = has ? '' : say('pcNeedWhy');
@@ -2350,25 +2434,46 @@
     if (box && typeof box.focus === 'function') { try { box.focus(); } catch (e) { /* focus is a courtesy */ } }
   }
 
-  function saveNotClaim(el, incId, why) {
-    var D = db();
-    if (!D || !text(why) || !busy(el)) return;
+  function saveNotClaim(el, incId, why, mode) {
+    var D = db(), m = NOT_MODES[mode];
+    if (!D || !can(m.cap) || !text(why) || !busy(el)) return;
     Promise.all([get('claims', claimIdOf(incId)), get('incidents', incId)]).then(function (r) {
       var base = r[0] && !r[0]._deleted ? r[0] : null, inc = r[1];
       // Told or sent meanwhile, or already not claimed: nothing to write; the claim sheet shows what it is.
       if (base && stateOf(base) !== 'draft') return base;
+      // Somebody else's suggestion came in while this one was being typed: his stands, and the sheet shows it.
+      if (mode === 'suggest' && suggestOf(base)) return base;
       var rec = base ? copy(base) : { id: claimIdOf(incId), incidentId: incId, driverId: (inc && inc.driverId) || null };
-      var t = now();
-      rec.closed = { how: 'notclaimed', date: null, why: text(why).slice(0, WHY_MAX) };
+      var t = now(), reason = text(why).slice(0, WHY_MAX);
+      if (mode === 'suggest') rec.notClaimSuggest = { why: reason };
+      else rec.closed = { how: 'notclaimed', date: null, why: reason };
       rec.busId = resolve(inc, base, null).busId;
       rec.updatedAt = t;
       if (!base) rec.createdAt = t;
-      return Promise.resolve(D.put('claims', rec)).then(function () { toast(say('pcNotClaimed'), 'ok'); return rec; });
+      return Promise.resolve(D.put('claims', rec)).then(function () { toast(say(m.done), 'ok'); return rec; });
     }).then(function () {
       notClaiming = null;
       open(incId);
     }, function () {
-      unbusy(el, 'pcNotClaimSave');
+      unbusy(el, m.save);
+      toast(say('pcSaveFailed'), 'bad');
+    });
+  }
+
+  /* The suggestion cleared (notClaimSuggest: null): withdrawn by a supervisor, or not taken up by the owner, who then
+   * goes on to Send. A claim marked or told meanwhile is drawn as it stands, and nothing is written over it. */
+  function clearSuggest(el, cap, word, done, next) {
+    var c = cur;
+    if (!c || inFlight[c.incId] || !can(cap) || !busy(el)) return;
+    writeClaim(c, function (s) { return !!suggestOf(s); }, function (rec) { rec.notClaimSuggest = null; }).then(function (r) {
+      if (cur !== c) return;
+      landed(c, r);
+      if (r.wrote) toast(say(done), 'ok');
+      if (stateOf(c.claim) !== 'draft') { reloadInto(c); return; }
+      repaint(['suggest', 'send']);
+      focusIn('[data-pc="' + next + '"]');
+    }, function () {
+      unbusy(el, word);
       toast(say('pcSaveFailed'), 'bad');
     });
   }
@@ -2513,7 +2618,10 @@
     pcWithdraw: function () { openForm('withdraw'); },
     pcWithdrawSave: function (el) { closeWith(el, 'withdraw', 'withdrawn', 'pcWithdrawSave'); },
     pcReopen: reopen,
-    pcNotClaim: function () { notClaimOpen(); }
+    pcNotClaim: function () { notClaimOpen('mark'); },
+    pcSuggest: function () { notClaimOpen('suggest'); },
+    pcSuggestDrop: function (el) { clearSuggest(el, 'suggestNotClaim', 'pcSuggestDrop', 'pcSuggestDropped', 'pcSuggest'); },
+    pcClaimIt: function (el) { clearSuggest(el, 'notClaim', 'pcClaimIt', 'pcClaimingIt', 'pcSend'); }
   };
 
   /* ====================================================================== *
@@ -2724,6 +2832,8 @@
     QUIET_DAYS: QUIET_DAYS, NOTE_STORE: NOTE_STORE, isOpen: isOpen, isClosed: isClosed, addNote: addNote,
     stageOf: stageOf, stageWords: stageWords, notesOf: notesOf, lastWritten: lastWritten, amountsOf: amountsOf,
     repairSoFar: repairSoFar, quietItems: quietItems, writeGarage: writeGarage,
+    // Suggested, not decided (insurance-tracker-owner-answers.md 6).
+    suggestOf: suggestOf, suggestItems: suggestItems,
     // The sheet's markup, pure, for the suite.
     bodyHtml: bodyHtml, whyNot: whyNot, sendWords: sendWords, failWords: failWords, listHtml: listHtml,
     insurerFormHtml: insurerFormHtml, toldSheetHtml: toldSheetHtml, titleOf: titleOf,

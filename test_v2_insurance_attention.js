@@ -119,13 +119,18 @@ const me = (role) => ({ id: 'u-own', role: role });
  * 1. THE KINDS, AS THE SPEC DECLARES THEM
  * ===================================================================================================== */
 
-test('the two kinds are appended last, so every builder\'s KINDS[n] index holds, and are declared as UI 5 states', () => {
+/* CHANGED ON PURPOSE, the owner's answer 7 (15 Dec 2026, insurance-tracker-owner-answers.md 6): a third kind after the
+ * two, `notClaim`, on the owner's own capability. */
+test('the insurance kinds are appended last, so every builder\'s KINDS[n] index holds, and are declared as UI 5 states', () => {
   const sb = load();
   const K = sb.Attention.KINDS;
   assert.strictEqual(K[12].key, 'claim', 'an earlier kind moved');
-  const i = K[13], q = K[14];
+  const i = K[13], q = K[14], n = K[15];
+  assert.strictEqual(K.length, 16, 'a kind after the three');
   same([i.key, i.cap, i.band, i.mark, i.tone], ['insurance', 'insurance', 4, 'shield', 'warn']);
   same([q.key, q.cap, q.band, q.mark, q.tone], ['quietClaim', 'logIncident', 3, 'doc', 'warn']);
+  same([n.key, n.cap, n.band, n.mark, n.tone], ['notClaim', 'notClaim', 3, 'doc', 'warn']);
+  same(n.stores.slice().sort(), ['buses', 'claims', 'drivers', 'incidents', 'users']);
   // The store names are the two modules' own, read from them (frontend slices 2.5): never spelled in attention.js.
   same(i.stores.slice().sort(), ['buses', 'meta', sb.Policy.STORE, 'users'].sort());
   same(q.stores.slice().sort(), ['buses', 'claims', sb.Claim.NOTE_STORE, 'drivers', 'incidents', 'users'].sort());
@@ -135,13 +140,17 @@ test('the two kinds are appended last, so every builder\'s KINDS[n] index holds,
   assert(!/'claimnotes'|"claimnotes"/.test(code), 'attention.js spells the note store\'s name instead of reading Claim.NOTE_STORE');
 });
 
-test('the owner and supervisor fetch the two stores; a storekeeper, a crew manager and a mechanic never do', () => {
+/* CHANGED ON PURPOSE, the owner's answer 3 (15 Dec 2026, insurance-tracker-owner-answers.md 2): the office keeps
+ * policies too, so it reads the policy store for the insurance rows, and still no claim's follow-ups. */
+test('the owner and supervisor fetch the two stores, the office the policies alone; a storekeeper, a crew manager and a mechanic neither', () => {
   const sb = load();
   for (const role of ['owner', 'supervisor']) {
     const st = sb.Attention.stores(me(role));
     assert(st.indexOf('policies') >= 0 && st.indexOf('claimnotes') >= 0, role + ': ' + st.join(','));
   }
-  for (const role of ['store', 'crewmanager', 'mechanic', 'office', 'driver', 'conductor']) {
+  const of = sb.Attention.stores(me('office'));
+  assert(of.indexOf('policies') >= 0 && of.indexOf('claimnotes') < 0 && of.indexOf('claims') < 0, 'office: ' + of.join(','));
+  for (const role of ['store', 'crewmanager', 'mechanic', 'driver', 'conductor']) {
     const st = sb.Attention.stores(me(role));
     assert(st.indexOf('policies') < 0 && st.indexOf('claimnotes') < 0, role + ' fetches a policy or note store: ' + st.join(','));
   }
@@ -348,8 +357,8 @@ const quietCheck = (o) => {
   assert.strictEqual(r[0].t, 'Claim on Ramesh: nothing for 14 days');
 };
 test('a told claim with nothing for 14 days is band 3 and presses to claims with { claim }; 13 days and closed are not rows', () => quietCheck());
-mutant('a quiet claim pressing somewhere else', ATT, "to: 'claims',\n        params: { claim: it.incidentId },",
-       "to: 'people',\n        params: { claim: it.incidentId },", (src) => quietCheck({ att: src }));
+mutant('a quiet claim pressing somewhere else', ATT, "act: figureOf(num(it.days), 'attUnitD'),\n        to: 'claims',",
+       "act: figureOf(num(it.days), 'attUnitD'),\n        to: 'people',", (src) => quietCheck({ att: src }));
 
 const lookCheck = (o) => {
   const sb = load(o);
@@ -379,6 +388,50 @@ test('a login without logIncident gets no quiet-claim row', () => {
 });
 
 /* =====================================================================================================
+ * 3b. A SUGGESTION WAITING FOR THE OWNER (insurance-tracker-owner-answers.md 6)
+ * ===================================================================================================== */
+
+const DRAFT = { id: 'cl-i1', incidentId: 'i1', updatedAt: NOW - 5 * HOUR, notClaimSuggest: { why: 'Cheaper to repair ourselves.', by: 'u-sup', at: NOW - 5 * HOUR } };
+const draft = (o) => Object.assign({}, DRAFT, o || {});
+const asked = (sb, d, role) => rowsOf(sb.Attention.index(d, me(role || 'owner'), NOW), 'notClaim');
+
+const suggestCheck = (o) => {
+  const sb = load(o);
+  let r = asked(sb, claimData({ claims: [draft()] }));
+  assert.strictEqual(r.length, 1, 'a suggestion waiting for the owner is not a row');
+  same([r[0].band, r[0].tone, r[0].id], [3, 'warn', 'notClaim:i1'], 'band 3, Waiting');
+  assert.strictEqual(r[0].t, 'Claim on RJ14 PX 0001: Vajid suggests not claiming');
+  assert(/^Suggested .+\. Reason: Cheaper to repair ourselves\.$/.test(r[0].sub), 'the reason: ' + r[0].sub);
+  assert.strictEqual(Math.round(r[0].basis), 5, 'ranked by the hours it has waited');
+  assert.strictEqual(r[0].to, 'claims');
+  same(r[0].params, { claim: 'i1' }, 'the row opens Claims and then the claim, where it is decided');
+  // Beside the accident's own row, not in place of it: the insurer's hours run until somebody decides.
+  const all = sb.Attention.index(claimData({ claims: [draft()] }), me('owner'), NOW);
+  assert.strictEqual(rowsOf(all, 'claim').length, 1, 'the untold accident\'s own row went');
+  assert.strictEqual(all.counts.waiting, all.rows.filter((x) => x.band === 3).length, 'and the Waiting count holds it');
+  // No bus: the driver's name in its place.
+  r = asked(sb, claimData({ claims: [draft()], incidents: [Object.assign({}, INC, { busId: null })] }));
+  assert.strictEqual(r[0].t, 'Claim on Ramesh: Vajid suggests not claiming');
+  // A long reason is drawn whole: this screen does not cut a reason.
+  const long = 'x'.repeat(290);
+  assert(asked(sb, claimData({ claims: [draft({ notClaimSuggest: { why: long, by: 'u-sup', at: NOW - HOUR } })] }))[0].sub.indexOf(long) > 0, 'the reason is cut');
+  // Answered: gone.
+  for (const over of [{ closed: { how: 'notclaimed', why: 'x', by: 'u-own', at: NOW } }, { sentAt: NOW - HOUR }, { toldOtherWayAt: NOW - HOUR }, { notClaimSuggest: null }])
+    same(asked(sb, claimData({ claims: [draft(over)] })), [], 'an answered suggestion is still a row: ' + JSON.stringify(over));
+};
+test('a suggestion not to claim is a band-3 row for the owner with who and why, and goes once it is answered', () => suggestCheck());
+// TRIPWIRE (b): the owner's row for a pending suggestion dropped.
+mutant('the owner\'s row for a waiting suggestion dropped', ATT, 'const items = C.suggestItems(read, now) || EMPTY;', 'const items = EMPTY;', (src) => suggestCheck({ att: src }));
+
+const suggestRoleCheck = (o) => {
+  const sb = load(o);
+  for (const role of ['supervisor', 'office', 'store', 'crewmanager', 'mechanic', 'driver'])
+    same(asked(sb, claimData({ claims: [draft()] }), role), [], role + ' is asked to decide what only the owner may');
+};
+test('nobody but the owner gets that row, the supervisor who made the suggestion included', () => suggestRoleCheck());
+mutant('the suggestion row on the supervisor\'s capability', ATT, "{ key: 'notClaim', cap: 'notClaim',", "{ key: 'notClaim', cap: 'suggestNotClaim',", (src) => suggestRoleCheck({ att: src }));
+
+/* =====================================================================================================
  * 4. WORDS
  * ===================================================================================================== */
 
@@ -386,7 +439,7 @@ test('every IN6 word is registered by attention.js with English and a Hindi draf
   const sb = load();
   const ids = ['attInsSoon', 'attInsToday', 'attInsExpired', 'attUnitBus', 'attInsHand', 'attInsNoneT', 'attInsNoneWhy',
                'attInsNoneA', 'attInsNoneB', 'attClaimQuiet', 'attClaimQuietNoNo', 'attClaimLook', 'attClaimLookNoNo',
-               'attClaimQuietWhy', 'attClaimLookNote'];
+               'attClaimQuietWhy', 'attClaimLookNote', 'attClaimSuggest', 'attClaimSuggestWhy'];
   for (const id of ids) {
     const m = new RegExp('\\n    ' + id + ':\\s*\\{[^\\n]*hi:\\s*(\'[^\']*\'|\\{[^}]*\\})[^\\n]*// NEW \\(draft\\)').exec(ATT);
     assert(m, 'attention.js does not register ' + id + ' with a Hindi draft marked NEW (draft)');

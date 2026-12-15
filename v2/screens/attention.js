@@ -286,6 +286,10 @@
     attClaimLookNoNo: { en: 'Claim on {reg}: look again today', hi: '{reg} का क्लेम: आज फिर देखिए' },  // NEW (draft)
     attClaimQuietWhy: { en: '{stage}. Last written {date} by {name}.', hi: '{stage}। आख़िरी बार {date} को {name} ने लिखा।' },  // NEW (draft)
     attClaimLookNote: { en: 'Note: {text}', hi: 'नोट: {text}' },  // NEW (draft)
+    /* insurance-tracker-owner-answers.md section 6: a supervisor suggests not claiming, and the owner decides. With no
+     * bus, {reg} carries the driver's name, as above. The reason is last, so its own full stop ends the line. */
+    attClaimSuggest: { en: 'Claim on {reg}: {name} suggests not claiming', hi: '{reg} का क्लेम: {name} का सुझाव, क्लेम न करें' },  // NEW (draft)
+    attClaimSuggestWhy: { en: 'Suggested {date}. Reason: {why}', hi: '{date} को सुझाव दिया। कारण: {why}' },  // NEW (draft)
     /* The Saathi design (Inbox artboard): one line under the title, and the rule the footer states. */
     attLede: { en: 'Only what needs your decision, worst first.', hi: 'सिर्फ़ वही जो आपके फ़ैसले का इंतज़ार कर रहा है, सबसे ज़रूरी पहले।' },
     attOwnNote: { en: 'A card you closed yourself never appears here. Someone else always signs it off.',
@@ -422,6 +426,11 @@
      * store both holders of logIncident already read for the claim kind); the note store is Claim.NOTE_STORE. */
     { key: 'quietClaim', cap: 'logIncident', band: 3, mark: 'doc', tone: 'warn',
       get stores() { return withStore(['claims', 'incidents', 'buses', 'drivers', 'users'], noteStore()); }, build: quietClaimRows },
+    /* insurance-tracker-owner-answers.md section 6: a suggestion not to claim, waiting for the one person who may
+     * decide it. On `notClaim`, which is the owner's alone, so the supervisor who made it is not told of it here.
+     * Appended last, so the builders' KINDS[n] indexes hold. */
+    { key: 'notClaim', cap: 'notClaim', band: 3, mark: 'doc', tone: 'warn',
+      stores: ['claims', 'incidents', 'buses', 'drivers', 'users'], build: suggestRows },
   ];
 
   /* A kind's store list with one store another file names: Policy.STORE, Claim.NOTE_STORE, each "the one place the
@@ -1137,6 +1146,34 @@
         t: put(say(word, it.days), { claimNo: it.claimNo || '', reg: on }),
         sub: sub,
         act: figureOf(num(it.days), 'attUnitD'),
+        to: 'claims',
+        params: { claim: it.incidentId },
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* ---------- the suggestion: a supervisor would not claim, the owner decides -- *
+   * insurance-tracker-owner-answers.md section 6. Which claims is Claim.suggestItems's rule, the one the top of Claims
+   * draws: a draft with a suggestion on it, gone from here once the owner marks it, clears it, or the claim is sent.
+   * Band 3, warn; basis the HOURS since it was suggested. The accident's own row (the claim kind) stays beside it: the
+   * insurer's hours run whatever is decided, and only a decision stops them. The reason is drawn whole. */
+  function suggestRows(read, me, now) {
+    const C = claimApi();
+    if (!C || typeof C.suggestItems !== 'function') return { rows: [], unranked: [] };
+    const items = C.suggestItems(read, now) || EMPTY;
+    const out = [], bad = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const at = num(it.at);
+      const hours = at === null ? null : (now - at) / HOUR;
+      const made = row(KINDS[15], {
+        id: it.incidentId,
+        basis: hours,
+        t: put(say('attClaimSuggest'), { reg: it.reg || it.driver || '', name: it.by }),
+        sub: put(say('attClaimSuggestWhy'), { date: dateName(at), why: it.why }),
+        act: figureOf(hours, 'attUnitH'),
         to: 'claims',
         params: { claim: it.incidentId },
       });

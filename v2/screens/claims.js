@@ -5,6 +5,8 @@
  * "Which claims are open, which have gone quiet, and what has come back?" One list, two sections: the claims the
  * insurer was told about and nobody has closed (Open, quietest first), and the ones that are closed (Closed, newest
  * closing first). A claim not yet told, being drafted or sent, is not here: that is Attention's and the claim sheet's.
+ * One exception, above both and for the owner alone (cap `notClaim`): a draft a supervisor suggests not claiming
+ * (insurance-tracker-owner-answers.md 6), because nobody but the owner can decide it. `Claim.suggestItems` says which.
  * There is no search and no filter, on purpose (UX 4): a handful of claims a year does not need either.
  *
  * THIS FILE READS NO CLAIM STEP FIELD. v2/ui/claims.js (`Claim`, the sheet) is the one place that knows what an open
@@ -55,6 +57,8 @@
     csDaysQuiet: { en: { one: '1 day', other: '{n} days' }, hi: '{n} दिन' },  // [HI DRAFT]
     csShown: { en: '{shown} of {total} shown.', hi: '{total} में से {shown} दिखाए।' },  // NEW (draft), Policies' poShown shape
     csMore: { en: 'Show {n} more', hi: '{n} और दिखाएँ' },  // v2's own Hindi (jbMore, bsMore)
+    // insurance-tracker-owner-answers.md 6: the suggestions waiting for the owner, above the totals.
+    csSuggest: { en: 'Suggested: not claiming ({n})', hi: 'सुझाव: क्लेम न करें ({n})' },  // [HI DRAFT]
     csEmpty: { en: 'No claims yet', hi: 'अभी कोई क्लेम नहीं' },  // [HI DRAFT]
     csEmptyHint: { en: 'A claim starts when an accident is logged on a person: People -> the person -> Incidents. An accident from before the app can be logged with the day it happened, then "Told the insurer another way".',
                    hi: 'क्लेम तब शुरू होता है जब किसी व्यक्ति पर दुर्घटना दर्ज होती है: लोग -> वह व्यक्ति -> घटनाएँ। ऐप से पहले की दुर्घटना उसी दिन की तारीख़ से दर्ज करके "दूसरे तरीके से बताया" किया जा सकता है।' },  // [HI DRAFT]
@@ -144,6 +148,12 @@
     return num(cl.updatedAt) ? cl.updatedAt : 0;
   }
 
+  // Who decides a suggestion (owner-answers 6). The supervisor who made it reads it on the claim sheet, not here.
+  function decides(m) {
+    var C = root.Caps;
+    return !!(C && typeof C.can === 'function' && C.can(m && m.role, 'notClaim'));
+  }
+
   function byId(list) {
     var out = {}, i;
     for (i = 0; i < list.length; i++) if (list[i] && list[i].id != null) out[list[i].id] = list[i];
@@ -157,7 +167,7 @@
     var base = {
       loading: loading, failed: failed, density: (m && m.density) || 'yard',
       offline: !!(m && m.offline), stale: !!(m && m.stale), at: lastSyncAt(),
-      claims: 0, open: [], closed: [], totals: null, noAmount: 0, cashless: 0, more: 0, drawn: 0
+      claims: 0, suggest: [], open: [], closed: [], totals: null, noAmount: 0, cashless: 0, more: 0, drawn: 0
     };
     if (loading || !CL) return base;
 
@@ -218,6 +228,7 @@
     });
 
     base.claims = open.length + closed.length;
+    base.suggest = decides(m) ? CL.suggestItems(read, now) : [];
     base.open = open;
     base.closed = closed;
     base.totals = { claimed: tClaimed, approved: tApproved, received: tReceived };
@@ -291,6 +302,24 @@
       + '<div class="act">' + act + '</div></button>';
   }
 
+  /* The suggestions waiting, longest waiting first, in the claim sheet's own sentence. The reason is the whole point of
+   * the row, so it wraps in full at a desk too: `.v2row-why`, and not `.po-row`, which holds a second line to one.
+   * Pressing one opens its claim, where it is decided. */
+  function suggestHtml(v) {
+    var CL = root.Claim, desk = v.density === 'desk', out = '', i;
+    if (!v.suggest.length) return '';
+    for (i = 0; i < v.suggest.length; i++) {
+      var r = v.suggest[i];
+      out += '<button type="button" class="v2row v2row-why cs-row" data-cs-open="' + esc(r.incidentId) + '">'
+        + '<span class="lead warn">' + draw('doc', desk ? 16 : 20) + '</span>'
+        + '<div class="txt"><div class="t">' + esc(titleOf({ reg: r.reg, driver: r.driver, claimNo: '', accidentAt: num(r.accidentAt) ? r.accidentAt : null })) + '</div>'
+        + '<div class="sub">' + esc(CL.say('pcSuggestLine', { name: r.by, why: r.why })) + '</div></div>'
+        + '<div class="act">' + (r.days === null ? '' : '<span class="badge badge-warn">' + draw('clock', 14) + ' ' + esc(say('csDaysQuiet', null, r.days)) + '</span>')
+        + '</div></button>';
+    }
+    return '<h2 class="po-sec">' + esc(say('csSuggest', { n: v.suggest.length })) + '</h2><div class="cs-list" data-cs-suggest>' + out + '</div>';
+  }
+
   function listHtml(v) {
     var desk = v.density === 'desk', left = shown, out = '', i, take;
     var sec = function (word, n) { return '<h2 class="po-sec">' + esc(say(word, { n: n })) + '</h2>'; };
@@ -322,19 +351,21 @@
     if (v.loading) {
       return typeof root.skeleton === 'function' ? root.skeleton(v.density === 'desk' ? 20 : 8) : '';
     }
+    // A suggestion waiting and no claim told yet: the suggestion is the list. Totals of nothing would say nothing.
+    if (!v.claims && v.suggest.length) return suggestHtml(v);
     // A list that HAS claims keeps them offline; only an empty-and-offline list is offlineState().
     if (!v.claims && v.offline) return typeof root.offlineState === 'function' ? root.offlineState() : '';
     if (!v.claims) {
       return typeof root.emptyState === 'function'
         ? root.emptyState(say('csEmpty'), { icon: 'doc', hint: say('csEmptyHint') }) : '';
     }
-    return totalsHtml(v) + '<div class="cs-list">' + listHtml(v) + '</div>';
+    return suggestHtml(v) + totalsHtml(v) + '<div class="cs-list">' + listHtml(v) + '</div>';
   }
 
   function render(m) {
     var v = model(m);
     // No freshness line over the empty state: there is no count to give, and no totals either.
-    return '<div class="cs">' + (!v.failed && (v.loading || v.claims) ? head(v) : '') + body(v) + '</div>';
+    return '<div class="cs">' + (!v.failed && (v.loading || v.claims || v.suggest.length) ? head(v) : '') + body(v) + '</div>';
   }
 
   /* ====================================================================== *
