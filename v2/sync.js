@@ -1867,10 +1867,26 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (!fields.length) return false;
     const merged = Object.assign({}, srv.data);
     for (const f of fields) merged[f] = local[f];
+    /* A bus's papers changed here go back too. They are not among `fields` and never decide whether this record can be
+     * re-applied; but the copy written below replaces the row, and without this a renewal saved together with one of
+     * those fields went with it, and was not sent. */
+    const changed = {};
+    if (DB.touchedMany) await DB.touchedMany(store, [id], null, changed);
+    const papers = PullApply.papersKept(store, srv.data, local, changed[id]);
+    if (papers) merged.docs = papers;
     merged[keyField(store)] = id;                          // the server's copy decides nothing about the key
     merged.updatedAt = Math.max(Number(srv.updatedAt || 0) + 1, now());
     await DB.putRaw(store, merged, srv.data, dg);
     return true;
+  }
+
+  /* Records the server took, each saved again while that push was out and so still on the list: what was sent is what
+   * their papers are measured against from here (DB.papersSent). */
+  async function papersLanded(recs, dg) {
+    if (typeof DB.papersSent !== 'function') return;
+    for (const rec of recs) {
+      try { await DB.papersSent(rec.store, rec.id, rec.data, dg); } catch (e) { /* local note only */ }
+    }
   }
 
   async function push() {
@@ -1971,6 +1987,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       byKey.set(rec.store + '|' + rec.id, key);
     }
     if (!recs.length) return;
+    const againMeanwhile = () => recs.filter((r) => { const k = byKey.get(r.store + '|' + r.id); return !!k && !settled(k); });
 
     let res;
     if (!token) throw noTokenNow();
@@ -2058,6 +2075,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // applied nothing at all, so on one nothing leaves the list here.)
       if (res.ok) for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
       saveOutbox();
+      if (res.ok) await papersLanded(againMeanwhile(), dgPush);
       if (theirs && cbApplied) await cbApplied(theirs);
       return;
     }
@@ -2068,6 +2086,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // would otherwise be resent forever.
       for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
       saveOutbox();
+      await papersLanded(againMeanwhile(), dgPush);
       return;
     }
 
@@ -2092,7 +2111,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
           });
         } finally { bound.clear(); }
       } catch (e) { throw e; }
-      if (one.ok) { if (settled(key)) dropKey(key); saveOutbox(); continue; }
+      if (one.ok) { if (settled(key)) dropKey(key); else await papersLanded([rec], dgPush); saveOutbox(); continue; }
       if (one.status === 401) throw sessionDead('push', sent1);
       if (one.status === 429) throw await throttled(one, 'push');
       if (one.status >= 400 && one.status < 500 && one.status !== 429) {
@@ -2133,12 +2152,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    *                device is offered Sign off on a close the server has not got (the audit's point 2).
    *   _refusedHere { field: [fingerprint] }: photos this phone took that the server will never take. They stay on
    *                this phone's card, saying so, through a pull too, and count for nothing (small things 1 to 3).
+   *   _papersOver  a bus's papers changed here were put back on the server's copy with this stamp (PullApply.keepPending).
+   *                The bus is sent as newer than that copy, by one (outgoing), and is not newer than it here. Not kept
+   *                through a pull as the others are (withMarks): each pull writes its own, or the server's copy has none.
    * The marks are written in the same write that puts a photo's bytes on its record (markTaken, from the screen), and
    * they, not the list in the small storage, say which bytes are this phone's (the audit's point 5): those a send
    * leaves out (outgoing), the tiles call "Sending", a close waits for, and a reload sends again. Bytes with no mark,
    * on no list, are the server's (the old app keeps a photo taken with no signal as bytes): they go as they came, are
    * never sent again, and count as photos. outgoing() takes the marks off every send; a pull keeps them (withMarks). */
-  const LOCAL_MARKS = ['_unsent', '_closedHere', '_refusedHere'];
+  const LOCAL_MARKS = ['_unsent', '_closedHere', '_refusedHere', '_papersOver'];
   const isBytes = (p) => typeof p === 'string' && p.slice(0, 5) === 'data:';
   function once(list) {
     const out = [];
@@ -2165,7 +2187,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (!data) data = Object.assign({}, rec.data);
       data[f] = w;
     }
-    return data ? Object.assign({}, rec, { data: data }) : rec;
+    if (!data) return rec;
+    const over = rec.data._papersOver;
+    const at = typeof over === 'number' ? Math.max(rec.updatedAt || 0, over + 1) : rec.updatedAt;
+    if (at !== rec.updatedAt) data.updatedAt = at;
+    return Object.assign({}, rec, { data: data, updatedAt: at });
   }
   // A record as a pull brings it, with this device's waiting photos put back where they were taken (not sent yet,
   // so the server cannot have them).
@@ -2538,7 +2564,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * wasteful -- it is the only way to learn WHICH row failed, and a record written
    * by another tab between the batch and this retry should win on its own merits
    * rather than be overwritten by a decision taken before it existed. */
-  async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, dg) {
+  async function applyEachInTurn(rows, touched, bases, papers, onStored, onFailed, onMerge, onConflict, dg) {
     const g0 = copyGen;
     for (const r of rows) {
       if (g0 !== copyGen) throw staleCopy();      // another person's copy was opened: not this one's to write
@@ -2549,7 +2575,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const d = PullApply.decidePage([r], one,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), refused: (k) => !!quarantine[k], touched: touched || {}, bases: bases || {} });
+        { now: Date.now(), papers: papers || {}, inOutbox: (k) => outbox.has(k), refused: (k) => !!quarantine[k], touched: touched || {}, bases: bases || {} });
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
       if (!d.winners.length) continue;
@@ -2711,15 +2737,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
        * happens once per store, not once per record. Without this the re-apply is
        * inert. The code reads as though it works and every pending edit is still
        * overwritten, which is the failure mode this whole slice exists to end. */
-      let touched = {}, bases = {};
+      let touched = {}, bases = {}, papers = {};
       try {
         const pend = rows.filter((r) => outbox.has(r.store + '|' + r.id)).map((r) => r.id);
         const was = {};      // what those fields held when this device started its change (round 3, returned 4)
-        const got = (pend.length && DB.touchedMany) ? await DB.touchedMany(store, pend, was) : {};
+        const changed = {};  // the papers of a bus changed here since then
+        const got = (pend.length && DB.touchedMany) ? await DB.touchedMany(store, pend, was, changed) : {};
         // Keyed by the outbox key, which is what decidePage looks up.
         for (const id of Object.keys(got)) touched[store + '|' + id] = got[id];
         for (const id of Object.keys(was)) bases[store + '|' + id] = was[id];
-      } catch (e) { touched = {}; bases = {}; }   // no base readable -> decidePage keeps the key and says nothing
+        for (const id of Object.keys(changed)) papers[store + '|' + id] = changed[id];
+      } catch (e) { touched = {}; bases = {}; papers = {}; }   // no base readable -> decidePage keeps the key and says nothing
       let locals = null;
       try {
         const got = await DB.bulkRawGet(store, rows.map((r) => r.id));
@@ -2731,10 +2759,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // so one unreadable store cannot cost the rest of the page.
         locals = null;
       }
-      if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
+      if (!locals) { await applyEachInTurn(rows, touched, bases, papers, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
 
       const d = PullApply.decidePage(rows, locals,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), refused: (k) => !!quarantine[k], touched: touched, bases: bases });
+        { now: Date.now(), papers: papers, inOutbox: (k) => outbox.has(k), refused: (k) => !!quarantine[k], touched: touched, bases: bases });
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
@@ -2745,9 +2773,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
          * for an ordinary pull and wrong for a pending key: the row just written
          * carries this device's change back on top, and a base taken from it would
          * make DB.touched() report nothing and the next stale refusal unresolvable.
-         * The server's own copy is the base. */
+         * The server's own copy is the base. (A record that did not win was not written: its papers here are not
+         * from that copy, so DB.rebase is told.) */
+        const won = new Set(d.winners.map((w) => w.id));
         for (const r of rows) {
-          if (outbox.has(r.store + '|' + r.id) && DB.rebase) await DB.rebase(store, r.id, r.data, dg);
+          if (outbox.has(r.store + '|' + r.id) && DB.rebase) await DB.rebase(store, r.id, r.data, dg, won.has(r.id));
         }
         d.winners.forEach(noteStored);
       } catch (e) {
@@ -2761,7 +2791,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const origin = {};
         for (const r of rows) origin[r.store + '|' + r.id] = r;
         const again = d.winners.map((w) => origin[w.store + '|' + w.id] || w);
-        await applyEachInTurn(again, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg);
+        await applyEachInTurn(again, touched, bases, papers, noteStored, noteFailure, noteMerge, noteConflict, dg);
       }
     }
     if (g0 !== copyGen) throw staleCopy();

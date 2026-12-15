@@ -407,5 +407,80 @@ for (const [what, from, to, red] of [
   check('P MUTANT must fail: ' + what, n === 1 && said.indexOf(red) >= 0);
 }
 
+/* ---- a bus's papers, still to be sent, from a login that may write the whole bus ---------------------------------
+ * `docs` is no R field, so DB.touched() never names it and the arriving copy replaced it whole: a renewal entered with no
+ * signal was lost. opts.papers names the papers this device changed; those go back, by the server's own rule for two
+ * copies of one paper, and every other paper is the arriving one. The wiring -- the note DB keeps, a real pull and push,
+ * the stale re-apply -- is test_v2_insurance_db.js 9. */
+function checkPapers(P2, say) {
+  const ok = [], say1 = (n, c) => ok.push([n, c]);
+  const pap = (type, number, expiry, more) => Object.assign({ type, number, expiry }, more || {});
+  const INS = (n, e, m) => pap('Insurance', n, e, m), FIT = (n, e, m) => pap('Fitness', n, e, m), PER = (n, e, m) => pap('Permit', n, e, m);
+  const gone = (p, ver) => Object.assign({}, p, { ver, removedAt: 1, removedBy: 'u-x' });
+  const run = (mine, theirs, changed, o) => {
+    o = o || {};
+    const store = o.store || 'buses', key = store + '|b1';
+    const local = Object.assign({ id: 'b1', updatedAt: NOW - 1000, odometer: 1, docs: mine }, o.local || {});
+    const r = { store, id: 'b1', rev: 7, data: Object.assign({ id: 'b1', updatedAt: NOW - 10, odometer: 2, docs: theirs }, o.remote || {}) };
+    const was = JSON.stringify([r, local]);
+    const d2 = P2.decidePage([r], { [key]: local }, Object.assign({ now: NOW }, owed(key, o.fields ? { [key]: o.fields } : {}), changed ? { papers: { [key]: changed } } : {}, o.opts || {}));
+    return { d: d2, row: d2.winners[0].data, same: d2.winners[0] === r, kept: d2.merges.indexOf(key) >= 0, clean: JSON.stringify([r, local]) === was };
+  };
+  const list = (row) => JSON.stringify(row.docs);
+
+  let x = run([INS('A', 5), FIT('F', 1), INS('B', 9)], [INS('A', 5), FIT('F', 2), PER('P', 3)], [['Insurance', 'B']]);
+  say1('U1 a paper added here is put back, and every other paper is the arriving one, in its order', list(x.row) === JSON.stringify([INS('A', 5), FIT('F', 2), PER('P', 3), INS('B', 9)]) && x.row.odometer === 2);
+  say1('U2 ...the key is kept, nothing is called a collision, and the row keeps the copy\'s stamp, saying it stands on it', x.kept && !x.d.conflicts.length && x.row.updatedAt === NOW - 10 && x.row._papersOver === NOW - 10);
+  say1('U3 ...and neither the pulled record nor the local one was changed', x.clean);
+  x = run([FIT('F', 1)], [FIT('F', 2), PER('P', 3)], []);
+  say1('U4 nothing of ours among the papers: the arriving record itself, its own stamp', x.same && x.kept);
+  x = run([FIT('F', 7), PER('P', 3)], [FIT('F', 2), PER('P', 4)], [['Fitness', 'F']]);
+  say1('U5 a paper changed here, in the arriving one\'s place; one only old here is not', list(x.row) === JSON.stringify([FIT('F', 7), PER('P', 4)]));
+  x = run([gone(FIT('F', 1), 1), PER('P', 6)], [FIT('F', 2), gone(PER('P', 3), 1)], [['Fitness', 'F'], ['Permit', 'P']]);
+  say1('U6 two copies of one paper, one marked removed: the higher counter, whichever side it is on', list(x.row) === JSON.stringify([gone(FIT('F', 1), 1), gone(PER('P', 3), 1)]));
+  x = run([FIT('F', 7)], [FIT('F', 2, { ver: 4 })], [['Fitness', 'F']]);
+  say1('U7 ...neither removed: ours, keeping the higher counter, as the server does', list(x.row) === JSON.stringify([FIT('F', 7, { ver: 4 })]));
+  x = run([FIT('F', 7), gone(PER('P', 6), 3), INS('B', 9)], [FIT('F', 2), PER('P', 3, { ver: 2 })], null);
+  say1('U8 no note of the papers: what the copy lacks is kept, a later counter holds, and for the rest the arriving paper stands', list(x.row) === JSON.stringify([FIT('F', 2), gone(PER('P', 6), 3), INS('B', 9)]));
+  x = run([pap('Permit', '', 1), pap('Permit', '', 5)], [pap('Permit', '', 1), pap('Permit', '', 2)], [['Permit', '']]);
+  say1('U9 two papers under one type and number: as the server, ours for both, once', list(x.row) === JSON.stringify([pap('Permit', '', 1), pap('Permit', '', 5)]));
+  x = run([{ type: 'Permit', expiry: 4 }], [{ type: 'Permit', number: null, expiry: 1 }], [['Permit', undefined]]);
+  say1('U10 no number and a null number are one paper, as they are to the server', x.row.docs.length === 1 && x.row.docs[0].expiry === 4);
+  x = run([INS('B', 9), null, 'x'], undefined, [['Insurance', 'B']], {});
+  say1('U11 a copy that arrives with no list at all, and a list here with junk in it', list(x.row) === JSON.stringify([INS('B', 9)]));
+  x = run([INS('B', 9)], [INS('A', 5)], [['Insurance', 'B']], { fields: ['company'], local: { company: 'mine' }, remote: { company: 'theirs' } });
+  say1('U12 a field and a paper changed together: both back on top, and only the field is a collision', x.row.company === 'mine' && list(x.row) === JSON.stringify([INS('A', 5), INS('B', 9)]) && x.d.conflicts.length === 1 && JSON.stringify(cf(x.d, 0).fields) === '["company"]');
+  const asBefore = (o, what) => { const y = run([INS('B', 9)], [INS('A', 5)], [['Insurance', 'B']], o); say1('U13 the server\'s copy whole, as before: ' + what, y.same); };
+  asBefore({ opts: { inOutbox: () => false } }, 'the bus is not waiting');
+  asBefore({ store: 'routes' }, 'another store with a list called docs');
+  asBefore({ remote: { _deleted: true } }, 'the bus was deleted');
+  asBefore({ local: { _deleted: true } }, 'the bus was deleted here');
+  asBefore({ local: { _redacted: true } }, 'a copy with fields missing');
+  asBefore({ local: { _insuranceSeen: {} }, opts: { refused: () => true } }, 'the office\'s save, which the server turned down');
+  if (say) ok.forEach(([n, c]) => check(n, c));
+  return ok.filter(([, c]) => !c).map(([n]) => n.split(' ')[0]);
+}
+checkPapers(P, true);
+for (const [what, from, to, red] of [
+  ['the arriving papers over the pending ones', 'const papers = papersKept(r.store, r.data, local, changed);', 'const papers = null;', 'U1'],
+  ['the row does not say what it stands on', 'data._papersOver = Number(r.data.updatedAt) || 0;', '', 'U2'],
+  ['the row made newer than the copy here', 'data._papersOver = Number(r.data.updatedAt) || 0;', 'data._papersOver = data.updatedAt++;', 'U2'],
+  ['every paper here taken for a change', 'const put = known.has(k) ? ours', 'const put = true ? ours', 'U1'],
+  ['the counter not read', 'const win = a > b && (theirs.removedAt || ours.removedAt) ? theirs : ours;', 'const win = ours;', 'U6'],
+  ['the higher counter always wins', 'const win = a > b && (theirs.removedAt || ours.removedAt) ? theirs : ours;', 'const win = a > b ? theirs : ours;', 'U7'],
+  ['the counter lost', 'return paperVer(win) === Math.max(a, b) ? win : Object.assign({}, win, { ver: Math.max(a, b) });', 'return win;', 'U7'],
+  ['a paper listed twice put back twice', 'if (answered.has(k)) continue;', '', 'U9'],
+  ['the office\'s save put back after a refusal', ' || local._insuranceSeen) return null;', ') return null;', 'U13'],
+  ['a deleted bus given papers', 'arrived._deleted || local._deleted || ', '', 'U13'],
+]) {
+  const n = SRC_PA.split(from).length - 1;
+  const said = n === 1 ? checkPapers(paFrom(SRC_PA.replace(from, () => to)), false) : [];
+  check('U MUTANT must fail: ' + what, n === 1 && said.indexOf(red) >= 0);
+}
+// The rule is the server's, written twice. If it moves there, it must move here (unionPaper).
+check('U14 sync_server.py\'s _union_papers still decides two copies of one paper this way',
+  require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8')
+    .indexOf('win = old if (vo != vn and (_paper_removed(old) or _paper_removed(el)) and vo > vn) else el') >= 0);
+
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');
 process.exit(fails ? 1 : 0);

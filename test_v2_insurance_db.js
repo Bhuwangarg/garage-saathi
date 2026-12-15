@@ -22,6 +22,8 @@
  *      still waiting to go; while the server refuses the new record, the tombstone is not sent at all. (The server
  *      keeps the right enteredBy in either order since B1; the order is the device's good practice, kept because it
  *      costs one line in push().)
+ *   9. a paper of a bus changed on this device and not sent yet is kept when a pull brings a newer copy of that bus, and
+ *      every other paper is the newer copy's; the next push then leaves the server with both people's papers.
  *
  * DOC_MAX_MB = 3 (§0.10, §12.1) is the UI's constant (v2/ui/policy.js, frontend IN2), checked before the upload is
  * tried. Nothing in db.js or sync.js measures a file; their half is check 3's last part: what the server refuses for
@@ -183,9 +185,11 @@ async function serve(srv, url, opts) {
     const b = JSON.parse(opts.body);
     if (srv.down) throw new TypeError('Failed to fetch');
     srv.pushes.push(clone(b.records));
+    const slow = srv.hold || null;                     // srv.hold(): the answer is this long on its way back
     // srv.refuse(record): the server's reason for turning one record away, as sync_server.py names it, or null.
     // srv.extra(record): what a refusal carries besides, as the server's own copy on a stale one.
     const refused = b.records.map((r) => (srv.refuse ? Object.assign({ store: r.store, id: r.id, reason: srv.refuse(r) }, srv.extra ? srv.extra(r) : null) : null)).filter((r) => r && r.reason);
+    if (slow) await slow();
     return res(200, { ok: true, applied: b.records.length - refused.length, rejected: refused.length, refused, maxRev: 1 });
   }
   if (u.indexOf('/pull') >= 0) {
@@ -227,11 +231,14 @@ function page(dev, srv, o) {
     V2: { shrinkDataUrl: async (d) => { srv.shrunk.push(d); return ''; } },
     fetch: (url, opts) => serve(srv, url, opts),
   };
-  sandbox.window = sandbox; sandbox.self = sandbox; sandbox.localStorage = ls; sandbox.addEventListener = () => {};
+  sandbox.window = sandbox; sandbox.self = sandbox; sandbox.localStorage = ls;
+  const heard = {};                                   // what the page listens for: online() is the signal coming back
+  sandbox.addEventListener = (ev, fn) => { (heard[ev] = heard[ev] || []).push(fn); };
   const ctx = vm.createContext(sandbox);
   vm.runInContext(SRC.db, ctx, { filename: 'v2/db.js' });
   vm.runInContext(SRC.sync, ctx, { filename: 'v2/sync.js' });
   return { dev, srv, ctx, DB: vm.runInContext('DB', ctx), Sync: vm.runInContext('Sync', ctx),
+    online: () => (heard.online || []).forEach((fn) => fn()),
     stop: () => { timers.forEach((id) => { clearTimeout(id); clearInterval(id); }); timers.clear(); } };
 }
 async function started(dev, srv, o) {
@@ -264,9 +271,10 @@ const POLICY = (expiry, extra) => Object.assign({ id: 'po-b1-' + expiry, kind: '
  * line is there for. */
 async function mutants(n, run, list) {
   for (const [file, what, from, to, says] of list) {
-    const whole = SRC[file], times = whole.split(from).length - 1;
+    const froms = [].concat(from), tos = [].concat(to);            // one line, or two that only break together
+    const whole = SRC[file], times = froms.reduce((n, f) => (n === 1 ? whole.split(f).length - 1 : n), 1);
     let red = [];
-    if (times === 1) { SRC[file] = whole.replace(from, () => to); try { red = await run(); } finally { SRC[file] = whole; } }
+    if (times === 1) { SRC[file] = froms.reduce((s, f, i) => s.replace(f, () => tos[i]), whole); try { red = await run(); } finally { SRC[file] = whole; } }
     check(n + '. MUTANT must fail: ' + what, times === 1 && red.some((x) => x.indexOf(says) >= 0), times === 1 ? 'said: ' + red.join('; ') : 'the anchor is in ' + file + ' ' + times + ' times, not once');
   }
 }
@@ -666,6 +674,391 @@ async function main() {
       ['sync', 'the copy that did not come never fetched', 'if (!srv) addRefetch(mine.store);', '', 'the server\'s copy did not take its place'],
       ['sync', 'a refused save held against the copy fetched for it', 'refused: (k) => !!quarantine[k], touched: touched, bases: bases', 'touched: touched, bases: bases', 'the server\'s copy did not take its place'],
     ]);
+  }
+
+  /* ---- 9. A BUS'S PAPERS CHANGED HERE AND NOT SENT YET OUTLIVE A PULL, from a login that may write the whole bus --------
+   * A supervisor renews a bus with no signal, and before the save goes a pull brings a newer copy of that bus. The copy's
+   * `docs` used to replace the renewal, the key then sent the server its own papers back, and nobody was told. What is
+   * under test is the whole way: the save's base (db.js), the pull (pullapply.js), the next push, and the server after it.
+   * `lands` is the server's own answer for a bus, from sync_server.py: _union_papers, the odometer that only goes up, the
+   * later stamp a corrected copy is given, and "stale" when the stamp is not above the stored one. */
+  const unionPapers = (old, sent) => {
+    const key = (d) => JSON.stringify([d.type, d.number]), ver = (d) => d.ver || 0, seen = {};
+    const out = sent.map((d) => {
+      seen[key(d)] = 1;
+      const was = old.filter((x) => key(x) === key(d))[0];
+      if (!was) return d;
+      const win = ver(was) > ver(d) && (was.removedAt || d.removedAt) ? was : d, top = Math.max(ver(was), ver(d));
+      return top && ver(win) !== top ? Object.assign({}, win, { ver: top }) : win;
+    });
+    return out.concat(old.filter((d) => !seen[key(d)]));
+  };
+  const R_BUS = ['regNo', 'company', 'model', 'chassis', 'engine'];
+  const lands = (srv) => {
+    const at = (r) => srv.table[r.store + '|' + r.id];
+    srv.refuse = (r) => {
+      const row = at(r), old = row && row.data, data = clone(r.data), before = JSON.stringify(data);
+      if (old) {
+        if (r.store === 'buses') { data.docs = unionPapers(old.docs || [], data.docs || []); data.odometer = Math.max(old.odometer || 0, data.odometer || 0); }
+        Object.keys(old).forEach((k) => { if (!(k in data) && R_BUS.indexOf(k) < 0) data[k] = old[k]; });
+        if (JSON.stringify(Object.assign({}, data, { updatedAt: 0 })) === JSON.stringify(Object.assign({}, old, { updatedAt: 0 }))) return null;
+        if (JSON.stringify(data) !== before) data.updatedAt = Math.max(data.updatedAt + 1, Date.now(), old.updatedAt + 1);
+        if (!(data.updatedAt > old.updatedAt)) return 'stale';
+      }
+      srv.rev = (srv.rev || 100) + 1;
+      srv.table[r.store + '|' + r.id] = { store: r.store, id: r.id, rev: srv.rev, data };
+      return null;
+    };
+    srv.extra = (r) => { const row = at(r); return row ? { server: { data: clone(row.data), updatedAt: row.data.updatedAt, rev: row.rev } } : null; };
+  };
+  const PIC = (n) => 'data:image/jpeg;base64,' + new Array(n + 1).join('A');
+  const of = (bus, number) => (bus.docs || []).filter((d) => d.number === number)[0] || {};
+  const nums = (bus) => (bus.docs || []).map((d) => d.number).join(' ');
+  /* A yard: the bus as the server has it, this device with its copy of it, and the ways the two of them move. */
+  const yard = async (o) => {
+    o = o || {};
+    const dev = device(), srv = newServer();
+    srv.table = {};
+    const docs = [paper('TEST/0001', EXP), { type: 'Fitness', number: 'FIT-1', expiry: 1, photo: '' }, { type: 'Permit', number: 'PER-1', expiry: 1, photo: o.pic || '' }];
+    srv.table['buses|b1'] = { store: 'buses', id: 'b1', rev: 10, data: BUS({ updatedAt: Date.now() - 3 * DAY, odometer: 100, company: 'Test Roadways', docs }) };
+    lands(srv);
+    const h = await started(dev, srv);
+    await ticks(h, 3);                                  // the device's own one-time rewind is over
+    const y = { dev, srv, h, bad: [], want: (ok, what) => { if (!ok) y.bad.push(what); },
+      here: () => rowOf(dev, 'buses', 'b1'), there: () => srv.table['buses|b1'].data, note: () => rowOf(dev, 'outboxbase', 'buses|b1') };
+    // A save here, with the signal gone: what a screen does, a read and then a put.
+    y.save = async (fn, how) => {
+      srv.down = true;
+      const b = await h.DB.get('buses', 'b1');
+      fn(b);
+      if (how === 'many') await h.DB.putMany([{ store: 'buses', obj: b }]);
+      else if (how === 'bulk') await h.DB.bulkPut('buses', [b]);
+      else if (how === 'patch') await h.DB.patch('buses', 'b1', (row) => { fn(row); });
+      else await h.DB.put('buses', b);
+      await dev.idb.quiet();
+    };
+    // Somebody else's save, on the server already. `ahead`: how far its stamp is past now (their clock, or a later save).
+    y.theirs = (fn, ahead, stamp) => {
+      const b = clone(y.there());
+      fn(b);
+      b.updatedAt = stamp !== undefined ? stamp : Date.now() + (ahead === undefined ? 60000 : ahead);
+      srv.rev = (srv.rev || 100) + 1;
+      srv.table['buses|b1'] = { store: 'buses', id: 'b1', rev: srv.rev, data: b };
+    };
+    // The pull gets through, the sends do not.
+    y.pull = async () => {
+      srv.down = true;
+      const n = srv.pulls, sent0 = srv.pushes.length;
+      await h.Sync.reset();
+      for (let i = 0; i < 400 && srv.pulls === n; i++) { h.online(); await sleep(5); }
+      await sleep(30); await dev.idb.quiet();
+      y.want(srv.pulls > n && srv.pushes.length === sent0, 'the pull did not run with the sends failing');
+    };
+    y.signal = async () => { srv.down = false; h.online(); await ticks(h, 3); };
+    y.landed = () => {
+      y.want(!h.Sync.refused().length, 'it is on the refused list: ' + JSON.stringify(h.Sync.refused()));
+      y.want(!h.Sync.pendingIds('buses').length, 'it is still waiting');
+    };
+    y.end = async () => { await stopped(h); return y.bad; };
+    return y;
+  };
+  const renewed = (b) => { b.docs = (b.docs || []).concat([paper('TEST/0002', NEXT)]); };
+  const change = (number, more) => (b) => { b.docs = b.docs.map((d) => (d.number === number ? Object.assign({}, d, more) : d)); };
+  const removed = (number) => (b) => { b.docs = b.docs.map((d) => (d.number === number ? Object.assign({}, d, { ver: (d.ver || 0) + 1, removedAt: Date.now(), removedBy: 'u-x' }) : d)); };
+  const both = (...fns) => (b) => fns.forEach((fn) => fn(b));
+  const full = {
+    // The bug itself, by each way a screen writes a bus.
+    renewal: async (how) => {
+      const y = await yard();
+      await y.save(renewed, how);
+      y.theirs(both(change('FIT-1', { expiry: 2 }), (b) => { b.odometer = 200; b.docs.push({ type: 'PUC', number: 'PUC-9', expiry: 9 }); }));
+      await y.pull();
+      const b = y.here();
+      y.want(nums(b).indexOf('TEST/0002') >= 0, 'the pull took the renewal off the bus: ' + nums(b));
+      y.want(of(b, 'FIT-1').expiry === 2 && nums(b).indexOf('PUC-9') >= 0 && b.odometer === 200, 'the rest is not the copy that arrived: ' + JSON.stringify(b));
+      y.want(y.h.Sync.pendingIds('buses').length === 1, 'the save is not waiting any more');
+      await y.signal();
+      const s = y.there();
+      y.want(nums(s).indexOf('TEST/0002') >= 0 && of(s, 'FIT-1').expiry === 2 && nums(s).indexOf('PUC-9') >= 0, 'the server does not hold both people\'s papers: ' + JSON.stringify(s.docs));
+      y.landed();
+      return y.end();
+    },
+    // An odometer typed here is no claim on any paper -- nor is a paper written back in another key order.
+    odometer: async () => {
+      const y = await yard();
+      await y.save((b) => { b.odometer = 150; b.docs = b.docs.map((d) => ({ photo: d.photo, expiry: d.expiry, number: d.number, type: d.type, removedAt: null })); });
+      y.theirs(both(change('FIT-1', { expiry: 2 }), removed('PER-1')));
+      await y.pull();
+      y.want(of(y.here(), 'FIT-1').expiry === 2 && !!of(y.here(), 'PER-1').removedAt, 'an old paper went over somebody\'s newer one: ' + JSON.stringify(y.here().docs));
+      await y.signal();
+      y.want(of(y.there(), 'FIT-1').expiry === 2 && !!of(y.there(), 'PER-1').removedAt, 'the server got an old paper: ' + JSON.stringify(y.there().docs));
+      return y.end();
+    },
+    // One paper, two people: the server's rule, so the screen shows what the next push will store.
+    removal: async () => {
+      const y = await yard();
+      await y.save(both(removed('PER-1'), change('FIT-1', { expiry: 5 }), change('TEST/0001', { expiry: 7 })));
+      y.theirs(both(change('PER-1', { expiry: 3 }), removed('FIT-1'), change('TEST/0001', { expiry: 8 })));
+      await y.pull();
+      const b = y.here();
+      y.want(!!of(b, 'PER-1').removedAt && of(b, 'PER-1').ver === 1, 'a paper removed here came back: ' + JSON.stringify(of(b, 'PER-1')));
+      y.want(!!of(b, 'FIT-1').removedAt, 'a paper the other person removed came back: ' + JSON.stringify(of(b, 'FIT-1')));
+      y.want(of(b, 'TEST/0001').expiry === 7, 'a paper both changed is not the one the server would keep: ' + JSON.stringify(of(b, 'TEST/0001')));
+      await y.signal();
+      y.want(JSON.stringify(y.there().docs) === JSON.stringify(b.docs), 'the server does not hold what the screen showed: ' + JSON.stringify(y.there().docs));
+      y.landed();
+      return y.end();
+    },
+    // Three edits and two pulls before one push: measured against the papers before the FIRST edit, then against the copy that arrived.
+    several: async () => {
+      const y = await yard();
+      await y.save(renewed);
+      await y.save(change('FIT-1', { expiry: 5 }));
+      await y.save((b) => { b.odometer = 170; });
+      y.theirs(change('PER-1', { expiry: 3 }));
+      await y.pull();
+      y.want(nums(y.here()).indexOf('TEST/0002') >= 0 && of(y.here(), 'FIT-1').expiry === 5 && of(y.here(), 'PER-1').expiry === 3, 'the first pull: ' + JSON.stringify(y.here().docs));
+      y.theirs(change('PER-1', { expiry: 4 }), 120000);
+      await y.pull();
+      y.want(nums(y.here()).indexOf('TEST/0002') >= 0 && of(y.here(), 'FIT-1').expiry === 5 && of(y.here(), 'PER-1').expiry === 4, 'the second pull: ' + JSON.stringify(y.here().docs));
+      await y.signal();
+      y.want(nums(y.there()).indexOf('TEST/0002') >= 0 && of(y.there(), 'FIT-1').expiry === 5 && of(y.there(), 'PER-1').expiry === 4, 'the server: ' + JSON.stringify(y.there().docs));
+      y.landed();
+      return y.end();
+    },
+    // A copy that arrived and was OLDER than the edit is not what the papers here came from.
+    older: async () => {
+      const y = await yard();
+      // Another bus in the same page, whose copy IS taken: a page with nothing to write is not written at all.
+      const other = (t) => { y.srv.rev = (y.srv.rev || 100) + 1; y.srv.table['buses|b2'] = { store: 'buses', id: 'b2', rev: y.srv.rev, data: BUS({ id: 'b2', updatedAt: t }) }; };
+      await y.save((b) => { b.odometer = 150; });
+      y.theirs(change('FIT-1', { expiry: 2 }), -60000);
+      other(Date.now());
+      await y.pull();
+      y.want(of(y.here(), 'FIT-1').expiry === 1, 'the older copy was taken: this checks nothing');
+      y.theirs(change('PER-1', { expiry: 3 }));
+      await y.pull();
+      y.want(of(y.here(), 'FIT-1').expiry === 2 && of(y.here(), 'PER-1').expiry === 3, 'an old paper went over somebody\'s newer one: ' + JSON.stringify(y.here().docs));
+      return y.end();
+    },
+    // An edit made while a push is out: what that push carried is the server's from then on.
+    during: async () => {
+      const y = await yard();
+      await y.save(change('FIT-1', { expiry: 5 }));
+      const land = y.srv.refuse;
+      let second = null;
+      y.srv.refuse = (r) => { if (!second && r.store === 'buses') second = (async () => { const b = await y.h.DB.get('buses', 'b1'); renewed(b); await y.h.DB.put('buses', b); })(); return land(r); };
+      const slow = y.srv.hold = () => new Promise((r) => setTimeout(r, 60));
+      y.srv.down = false; y.h.online();
+      for (let i = 0; i < 400 && !second; i++) await sleep(5);
+      await second; y.srv.down = true;                  // the second edit is in; nothing more goes
+      await sleep(120); await y.dev.idb.quiet();
+      y.want(!!slow && of(y.there(), 'FIT-1').expiry === 5 && nums(y.there()).indexOf('TEST/0002') < 0 && y.h.Sync.pendingIds('buses').length === 1, 'the second edit did not fall inside the push: this checks nothing');
+      y.srv.hold = null;
+      y.theirs(change('FIT-1', { expiry: 6 }));
+      await y.pull();
+      y.want(nums(y.here()).indexOf('TEST/0002') >= 0, 'the edit made during the push was lost: ' + nums(y.here()));
+      y.want(of(y.here(), 'FIT-1').expiry === 6, 'a paper already sent went back over the next person\'s: ' + JSON.stringify(of(y.here(), 'FIT-1')));
+      await y.signal();
+      y.want(nums(y.there()).indexOf('TEST/0002') >= 0 && of(y.there(), 'FIT-1').expiry === 6, 'the server: ' + JSON.stringify(y.there().docs));
+      y.landed();
+      return y.end();
+    },
+    // Waiting since before this release: its snapshot says nothing of the papers.
+    before: async () => {
+      const y = await yard();
+      await y.save(both(renewed, change('FIT-1', { expiry: 5 }), removed('PER-1')));
+      const rows = y.dev.idb.stores.outboxbase.rows, n = clone(rows.get('buses|b1'));
+      y.want(!!n && Array.isArray(n.papers), 'the snapshot has no papers: ' + JSON.stringify(n));
+      delete n.papers; rows.set('buses|b1', n);
+      y.theirs(change('FIT-1', { expiry: 2 }));
+      await y.pull();
+      const b = y.here();
+      y.want(nums(b).indexOf('TEST/0002') >= 0, 'a paper the arriving copy lacks was let go: ' + nums(b));
+      y.want(of(b, 'FIT-1').expiry === 2, 'the same paper is not the arriving one: ' + JSON.stringify(of(b, 'FIT-1')));
+      y.want(!!of(b, 'PER-1').removedAt, 'a paper removed here came back, its counter higher: ' + JSON.stringify(of(b, 'PER-1')));
+      await y.signal();
+      y.want(nums(y.there()).indexOf('TEST/0002') >= 0 && !!of(y.there(), 'PER-1').removedAt, 'the server: ' + JSON.stringify(y.there().docs));
+      y.landed();
+      return y.end();
+    },
+    // NOT waiting, pulled before this release: every bus on every device. Its first edit after it is measured all the same.
+    upgraded: async (how) => {
+      const y = await yard();
+      const rows = y.dev.idb.stores.outboxbase.rows, n = clone(rows.get('buses|b1'));
+      delete n.papers; rows.set('buses|b1', n);
+      await y.save(change('FIT-1', { expiry: 5 }), how);
+      y.theirs(change('PER-1', { expiry: 3 }));
+      await y.pull();
+      y.want(of(y.here(), 'FIT-1').expiry === 5 && of(y.here(), 'PER-1').expiry === 3, 'the first edit on an upgraded device was lost: ' + JSON.stringify(y.here().docs));
+      return y.end();
+    },
+    // A renewal saved together with a field two people can disagree on: the refusal is re-applied, and the papers with it.
+    stale: async () => {
+      const y = await yard();
+      await y.save(both(renewed, (b) => { b.company = 'Mine'; }));
+      y.theirs((b) => { b.company = 'Theirs'; });
+      await y.signal();
+      y.want(y.srv.pushes.length > 1, 'it was not refused as stale first: this checks nothing');
+      y.want(y.there().company === 'Mine' && nums(y.there()).indexOf('TEST/0002') >= 0, 'the server: ' + y.there().company + ', ' + nums(y.there()));
+      y.want(nums(y.here()).indexOf('TEST/0002') >= 0, 'the re-apply took the renewal off the bus: ' + nums(y.here()));
+      y.landed();
+      return y.end();
+    },
+    /* THE NEXT PERSON'S SAVE, ONE MILLISECOND AFTER THE COPY THAT ARRIVED. This device's row, with its papers put back on
+     * that copy, has to be sent as newer than it; kept as newer HERE, it would stand level with that save and the save
+     * would never be taken. (Two saves with one and the same stamp are never both stored: the server takes a stamp above
+     * the stored one, or gives a copy it corrects a later one.) */
+    nextMs: async () => {
+      const y = await yard();
+      await y.save(renewed);
+      y.theirs(change('FIT-1', { expiry: 2 }));
+      await y.pull();
+      const t2 = y.there().updatedAt;
+      y.theirs(both(change('FIT-1', { expiry: 3 }), (b) => { b.company = 'Theirs'; }), 0, t2 + 1);
+      await y.pull();
+      const b = y.here();
+      y.want(of(b, 'FIT-1').expiry === 3 && b.company === 'Theirs', 'the save of one millisecond later was missed: ' + JSON.stringify([b.company, b.docs]));
+      y.want(nums(b).indexOf('TEST/0002') >= 0, 'the renewal went with it: ' + nums(b));
+      await y.signal();
+      const out = sentOf(y.srv, 'buses', 'b1')[0] || { data: {} };
+      y.want(out.updatedAt === t2 + 2 && out.data.updatedAt === t2 + 2 && !('_papersOver' in out.data), 'sent as ' + JSON.stringify([out.updatedAt - t2, out.data.updatedAt - t2, out.data._papersOver]));
+      const s = y.there();
+      y.want(of(s, 'FIT-1').expiry === 3 && s.company === 'Theirs' && nums(s).indexOf('TEST/0002') >= 0, 'the server: ' + JSON.stringify([s.company, s.docs]));
+      y.landed();
+      await ticks(y.h, 1);
+      y.want(!('_papersOver' in y.here()) && y.here().updatedAt === s.updatedAt, 'once sent, the row here is not the server\'s own: ' + JSON.stringify(y.here()));
+      return y.end();
+    },
+    /* The same save, on the server and not pulled here when ours goes. `added`: the server joins the two. Otherwise (a
+     * field, a paper changed in place) ours must NOT go over it unsaid: it is turned down, said, and goes once the copy
+     * has come and the person sends it again. */
+    nextMsThere: async (added) => {
+      const y = await yard();
+      await y.save(renewed);
+      y.theirs(change('FIT-1', { expiry: 2 }));
+      await y.pull();
+      y.theirs(added ? (b) => { b.docs.push({ type: 'PUC', number: 'PUC-9', expiry: 9 }); } : both(change('FIT-1', { expiry: 3 }), (b) => { b.company = 'Theirs'; }), 0, y.there().updatedAt + 1);
+      const theirs = clone(y.there());
+      await y.signal();
+      if (!added) {
+        y.want(y.h.Sync.refused().length === 1 && y.there().company === 'Theirs' && of(y.there(), 'FIT-1').expiry === 3, 'the save of one millisecond later was written over: ' + JSON.stringify(y.there()));
+        y.want(of(y.here(), 'FIT-1').expiry === 3 && nums(y.here()).indexOf('TEST/0002') >= 0, 'here after the refusal: ' + JSON.stringify(y.here().docs));
+        y.h.Sync.retry('buses|b1');
+        await ticks(y.h, 2);
+      }
+      const s = y.there();
+      y.want(nums(s).indexOf('TEST/0002') >= 0 && theirs.docs.every((d) => JSON.stringify(of(s, d.number)) === JSON.stringify(d)) && s.company === theirs.company, 'the server does not hold both: ' + JSON.stringify(s));
+      y.landed();
+      return y.end();
+    },
+    /* The same save, reaching the server AFTER ours, which is stored one above the copy and so level with it. Ours put a
+     * paper on the bus: the server joins that to the save, which is a correction, and takes it. */
+    nextMsLate: async () => {
+      const y = await yard();
+      await y.save(renewed);
+      y.theirs(change('FIT-1', { expiry: 2 }));
+      const copy = clone(y.there());                    // what the other person's device holds
+      await y.pull();
+      await y.signal();
+      y.want(y.there().updatedAt === copy.updatedAt + 1, 'ours is not stored one above the copy: ' + (y.there().updatedAt - copy.updatedAt));
+      const late = (more, t) => y.srv.refuse({ store: 'buses', id: 'b1', data: Object.assign(clone(copy), more, { updatedAt: t }) });
+      y.want(late({ company: 'Theirs' }, copy.updatedAt + 1) === null, 'the other person\'s save was refused as stale');
+      y.want(y.there().company === 'Theirs' && nums(y.there()).indexOf('TEST/0002') >= 0, 'the server does not hold both: ' + JSON.stringify(y.there()));
+      await ticks(y.h, 1);
+      y.want(y.here().company === 'Theirs' && nums(y.here()).indexOf('TEST/0002') >= 0, 'this device missed it: ' + JSON.stringify(y.here()));
+      return y.end();
+    },
+    /* ...and where ours changed a paper in place there is nothing to join: the save carries the old one, the stamps are
+     * level, and the server says stale. That cannot be helped from here -- ours has to be above the copy, and one is the
+     * least there is -- so what is checked is that the other device, a real one, loses nothing by it: a field is
+     * re-applied and both are held; a paper alone is turned down, said, and still on that device. */
+    nextMsLevel: async (what) => {
+      const y = await yard();
+      y.theirs((b) => { b.odometer = 110; }, 0);
+      const other = await started(device(), y.srv);      // the other person's device: it holds the same copy
+      await ticks(other, 3); await ticks(y.h, 1);
+      const t2 = y.there().updatedAt, rows = other.dev.idb.stores.buses.rows;
+      y.want(y.here().updatedAt === t2 && rows.get('b1').updatedAt === t2, 'the two devices do not hold one copy: this checks nothing');
+      y.srv.down = true;
+      const b = await other.DB.get('buses', 'b1');
+      (what === 'field' ? (r) => { r.company = 'Theirs'; } : change('PER-1', { expiry: 3 }))(b);
+      await other.DB.put('buses', b); await other.dev.idb.quiet();
+      rows.set('b1', Object.assign(clone(rows.get('b1')), { updatedAt: t2 + 1 }));       // saved one millisecond after the copy
+      y.srv.refuse({ store: 'buses', id: 'b1', data: Object.assign(clone(y.there()), { updatedAt: t2 + 1, docs: y.there().docs.map((d) => (d.number === 'FIT-1' ? Object.assign({}, d, { expiry: 5 }) : d)) }) });
+      y.want(of(y.there(), 'FIT-1').expiry === 5 && y.there().updatedAt === t2 + 1, 'ours is not stored level with it');
+      y.srv.down = false; other.online(); await ticks(other, 3);
+      const s = y.there(), theirs = rowOf(other.dev, 'buses', 'b1');
+      y.want(of(s, 'FIT-1').expiry === 5, 'ours was written over: ' + JSON.stringify(s.docs));
+      if (what === 'field') y.want(s.company === 'Theirs' && !other.Sync.refused().length, 'the field was not re-applied: ' + JSON.stringify([s.company, other.Sync.refused()]));
+      else y.want(other.Sync.refused().length === 1 && of(theirs, 'PER-1').expiry === 3, 'the paper turned down is not said and kept: ' + JSON.stringify([other.Sync.refused(), theirs.docs]));
+      await stopped(other);
+      return y.end();
+    },
+    // A paper's photo kept as bytes is compared, and is not stored a second time.
+    photo: async () => {
+      const y = await yard({ pic: PIC(300000) });
+      await y.save((b) => { b.docs = b.docs.map((d) => (d.number === 'PER-1' ? Object.assign({}, d, { photo: PIC(299999) + 'B' }) : d)); });
+      const size = JSON.stringify(y.note()).length;
+      y.want(size < 1000, 'the snapshot holds ' + size + ' characters');
+      y.theirs(change('FIT-1', { expiry: 2 }));
+      await y.pull();
+      y.want(of(y.here(), 'PER-1').photo.slice(-1) === 'B' && of(y.here(), 'FIT-1').expiry === 2, 'a new photo on a paper was not kept');
+      y.want(JSON.stringify(y.note()).length < 1000, 'the snapshot after the pull holds the photo');
+      return y.end();
+    },
+  };
+  {
+    for (const [what, run] of [
+      ['a renewal saved in one transaction with its policy (putMany) is kept through the pull, beside every paper that arrived; then the server holds both', () => full.renewal('many')],
+      ['...the same, by a plain put', () => full.renewal('put')], ['...by DB.patch', () => full.renewal('patch')], ['...by bulkPut', () => full.renewal('bulk')],
+      ['an odometer typed here puts no old paper over somebody\'s newer one', full.odometer],
+      ['one paper changed or removed by both: as the server would keep it, here and there', full.removal],
+      ['several edits and two pulls before one push', full.several],
+      ['a copy older than the edit does not move what the papers are measured against', full.older],
+      ['an edit made while a push is out: kept, and what was sent is not put back over the next person\'s change', full.during],
+      ['a bus waiting since before this release: what the arriving copy lacks is kept, and for one paper in both the arriving one stands', full.before],
+      ['a bus this device pulled before this release and did not owe: its first edit is kept', () => full.upgraded('put')],
+      ['...by putMany', () => full.upgraded('many')], ['...by DB.patch', () => full.upgraded('patch')], ['...by bulkPut', () => full.upgraded('bulk')],
+      ['a renewal saved with the company changed, refused as stale and re-applied, keeps its papers', full.stale],
+      ['somebody\'s save one millisecond after the copy that arrived is taken here, under the renewal, and both reach the server', full.nextMs],
+      ['...that save on the server and not pulled yet: a paper added is joined to ours', () => full.nextMsThere(true)],
+      ['...a field or a paper changed: ours is turned down and said, not written over it, and goes after', () => full.nextMsThere(false)],
+      ['...that save reaching the server after ours: taken, not refused as stale, and it arrives here', full.nextMsLate],
+      ['...after ours that changed a paper in place: the stamps are level, and the field is re-applied, both held', () => full.nextMsLevel('field')],
+      ['...the same with a paper alone: turned down, said, and not lost', () => full.nextMsLevel('paper')],
+      ['a photo held as bytes on a paper is compared and not stored again', full.photo],
+    ]) {
+      const bad = await run();
+      check('9. ' + what, !bad.length, bad.join('; '));
+    }
+    const FILL = 'return held && PAPER_FIELD[store] && !held.papers ?';
+    for (const [run, list] of [
+      [() => full.renewal('many'), [
+        ['pull', 'the arriving papers over the renewal, as before', 'const papers = papersKept(r.store, r.data, local, changed);', 'const papers = null;', 'the pull took the renewal off the bus'],
+        ['pull', 'the row does not say what it stands on', 'data._papersOver = Number(r.data.updatedAt) || 0;', '', 'it is on the refused list'],
+        ['sync', 'the bus sent with the stamp of the copy it stands on', 'Math.max(rec.updatedAt || 0, over + 1)', 'rec.updatedAt', 'it is on the refused list'],
+      ]],
+      [full.odometer, [
+        ['pull', 'every paper here taken for this device\'s change', 'const put = known.has(k) ? ours', 'const put = true ? ours', 'an old paper went over'],
+        ['db', 'a paper written back in another order read as changed', 'Object.keys(d).sort()', 'Object.keys(d)', 'an old paper went over'],
+      ]],
+      [full.removal, [
+        ['pull', 'ours always wins, whatever the counter says', 'const win = a > b && (theirs.removedAt || ours.removedAt) ? theirs : ours;', 'const win = ours;', 'a paper the other person removed came back'],
+      ]],
+      [full.several, [['db', 'the papers measured against the last edit, not the first',
+        ['if (held && (held.papers || !PAPER_FIELD[store])) return;', FILL], ['if (held && !PAPER_FIELD[store]) return;', 'return held && PAPER_FIELD[store] ?'], 'the first pull']]],
+      [full.older, [['sync', 'a copy that was not written taken for the base', ', dg, won.has(r.id));', ', dg);', 'an old paper went over']]],
+      [full.during, [['sync', 'what was sent still read as this device\'s change', 'if (res.ok) await papersLanded(againMeanwhile(), dgPush);', '', 'a paper already sent went back over']]],
+      [full.before, [['pull', 'a paper the arriving copy lacks let go', 'here.forEach(function (ours, k) { if (!met.has(k)) ours.forEach(function (p) { out.push(p); }); });', '', 'a paper the arriving copy lacks was let go']]],
+      [() => full.upgraded('put'), [['db', 'a snapshot from before this release never given its papers', FILL, 'return false ?', 'the first edit on an upgraded device was lost']]],
+      [full.nextMs, [
+        ['pull', 'the row made newer than the copy here', 'data._papersOver = Number(r.data.updatedAt) || 0;', 'data._papersOver = data.updatedAt++;', 'the save of one millisecond later was missed'],
+        ['sync', 'the mark sent', "'_refusedHere', '_papersOver'];", "'_refusedHere'];", 'sent as'],
+      ]],
+      [() => full.nextMsThere(false), [['sync', 'the bus sent as saved now', 'Math.max(rec.updatedAt || 0, over + 1)', 'Math.max(Date.now() + 999999, over + 1)', 'was written over']]],
+      [full.stale, [['sync', 'the stale re-apply writes the server\'s papers', 'if (papers) merged.docs = papers;', '', 'the re-apply took the renewal off the bus']]],
+    ]) await mutants('9', run, list);
   }
 
   /* ---- 7. WHICH BUSES ARE IN SERVICE STAYS ON THE DEVICE (insurance-tracker-owner-answers.md 1) ------------------------

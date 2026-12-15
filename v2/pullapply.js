@@ -39,6 +39,8 @@
    *                 when this device started its change (DB.touchedMany's base), read
    *                 in the same bulk read. Without it a field collides whenever the
    *                 server's copy is not ours, as before.
+   * opts.papers:    { "store|id": [[type, number]] }, the papers of a bus this device has changed since its change
+   *                 began (DB.touchedMany again, from its own note of the papers). Without an entry: papersOnTop.
    * opts.refused:   (key) => boolean, whether the server has turned that record down and its
    *                 author has not yet sent it again: insuranceSave() below is then done with.
    *
@@ -77,6 +79,7 @@
     const refused = typeof o.refused === 'function' ? o.refused : function () { return false; };
     const touched = o.touched || {};
     const bases = o.bases || {};
+    const papers = o.papers || {};
     const ls = locals || {};
     const winners = [];
     const merges = [];
@@ -102,7 +105,7 @@
           merges.push(key);
           winners.push(insuranceOnTop(r, local));
         } else {
-          winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key]) : r);
+          winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key], papers[key]) : r);
         }
       }
     }
@@ -147,6 +150,60 @@
     return { store: r.store, id: r.id, rev: r.rev, data: data };
   }
 
+  /* A BUS'S PAPERS WHEN THE SERVER'S COPY LANDS ON A CHANGE NOT SENT YET. `docs` is merged on the server and is never an
+   * R field, so touched() never names it, and the arriving copy used to replace it whole: a renewal entered with no
+   * signal was gone after the next pull, the key then sent the server its own papers back, and nobody was told.
+   *
+   * `changed` is the papers THIS device changed, added or marked removed ([[type, number]], see opts.papers). Those go
+   * back; every other paper is the arriving copy's, so an odometer typed here never puts an old paper over somebody's
+   * newer one. Where both have one paper it is the server's own rule that decides, ours as the write coming in
+   * (_union_papers in sync_server.py: change the two together), so what is shown here is what the next push stores.
+   *
+   * A paper the arriving copy does not have at all is kept, changed here or not: the server never lets one go, so one it
+   * lacks has not reached it. With no `changed` (a bus waiting since before that note was kept) this, and the counter
+   * where either copy is marked removed, is all that can be said, and for the rest the arriving copy stands.
+   *
+   * Returns the list to write, or null when it is the arriving one as it stands. */
+  const isPaper = function (d) { return !!d && typeof d === 'object'; };
+  const paperKey = function (type, number) { return JSON.stringify([type === undefined ? null : type, number === undefined ? null : number]); };
+  const paperVer = function (d) { return Number.isInteger(d.ver) && d.ver > 0 ? d.ver : 0; };
+  function unionPaper(theirs, ours) {
+    const a = paperVer(theirs), b = paperVer(ours);
+    const win = a > b && (theirs.removedAt || ours.removedAt) ? theirs : ours;
+    return paperVer(win) === Math.max(a, b) ? win : Object.assign({}, win, { ver: Math.max(a, b) });
+  }
+  function papersOnTop(theirs, mine, changed) {
+    const arrived = Array.isArray(theirs) ? theirs : [];
+    const known = new Set((Array.isArray(changed) ? changed : []).map(function (c) { return paperKey(c[0], c[1]); }));
+    const here = new Map();
+    for (const d of Array.isArray(mine) ? mine : []) {
+      if (!isPaper(d)) continue;
+      const k = paperKey(d.type, d.number);
+      if (here.has(k)) here.get(k).push(d); else here.set(k, [d]);
+    }
+    const out = [], met = new Set(), answered = new Set();
+    for (const d of arrived) {
+      if (!isPaper(d)) { out.push(d); continue; }
+      const k = paperKey(d.type, d.number), ours = here.get(k) || [];
+      met.add(k);
+      if (answered.has(k)) continue;                   // listed twice there, and ours has taken the place of both
+      const put = known.has(k) ? ours
+        : ours.filter(function (p) { return paperVer(p) > paperVer(d) && (p.removedAt || d.removedAt); }).slice(0, 1);
+      if (!put.length) { out.push(d); continue; }
+      put.forEach(function (p) { out.push(unionPaper(d, p)); });
+      answered.add(k);
+    }
+    here.forEach(function (ours, k) { if (!met.has(k)) ours.forEach(function (p) { out.push(p); }); });
+    return sameVal(out, arrived) ? null : out;
+  }
+  /* papersOnTop for one record: null for every store but `buses`, for a deleted bus on either side, and for a copy with
+   * fields missing or one of the office's (`_insuranceSeen`), whose papers are insuranceOnTop's alone. Read by the stale
+   * re-apply too (v2/sync.js), the other place where the server's copy is written over a change still waiting. */
+  function papersKept(store, arrived, local, changed) {
+    if (store !== 'buses' || !arrived || !local || arrived._deleted || local._deleted || local._redacted || local._insuranceSeen) return null;
+    return papersOnTop(arrived.docs, local.docs, changed);
+  }
+
   /* The remote record to write for a key we still owe the server, and which bucket
    * that key belongs in. Returns a record; pushes the key into `merges` or an entry
    * into `conflicts`. Never mutates what it is handed -- sync.js writes these same
@@ -155,9 +212,10 @@
    * `fields` is what DB.touched() named: the top-level fields this device altered,
    * measured against the base recorded when the edit was made. Only contract §4.4's
    * **R** fields are ever recorded, because every F store is merged on the server
-   * and never reaches a collision at all.
+   * and never reaches a collision at all. `changed` is the one other thing that is:
+   * a bus's papers (papersOnTop, above), which never collide.
    */
-  function keepPending(r, local, unredact, fields, merges, conflicts, base) {
+  function keepPending(r, local, unredact, fields, merges, conflicts, base, changed) {
     /* Nothing of ours to name: either the store has no R fields at all -- the
      * ordinary case -- or the base was never recorded or was too large to hold.
      * Both are the same answer here, and it is the same answer sync.js gives on a
@@ -173,14 +231,15 @@
      * Pull-apply is a different path and an F store does reach it: a pending
      * `routes` or `meta` edit that has not been pushed yet is overwritten by the
      * arriving copy, and the key kept here then pushes the server's own data back.
-     * The key is no longer dropped, which is this slice; the payload behind it is
-     * only as good as the base DB.touched() has. Widening that base to the F
-     * stores is a change to v2/db.js and belongs to whoever owns it. */
+     * So is every F field of an R store. A bus's papers were the one of those that
+     * cost somebody a renewal, and they have their own note now (`changed`); a
+     * bus's photos and service readings, and the rest, are still as said here. */
     const names = Array.isArray(fields) ? fields : [];
+    const papers = papersKept(r.store, r.data, local, changed);
     /* An unredaction is not an edit of ours and the local copy is strictly less
      * information, so putting its fields back would write a stripped value over a
      * full one -- and a `_redacted` copy is never written back. */
-    if (!names.length || unredact || !local || local._redacted) {
+    if ((!names.length && !papers) || unredact || !local || local._redacted) {
       merges.push(r.store + '|' + r.id);
       return r;
     }
@@ -204,6 +263,17 @@
       if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);
       if (local[f] === undefined) delete data[f];
       else data[f] = local[f];
+    }
+
+    if (papers) {
+      data.docs = papers;
+      /* This row is now newer than the copy it stands on, and has to be SENT as newer: the server takes only a stamp
+       * above the stored one, and with the copy's own it answers "stale" -- with nothing in it to re-apply, so the
+       * renewal went on the refused list. But the row keeps the copy's stamp HERE: one above it would stand level with
+       * a change somebody saved a millisecond after that copy, and that change would never be taken. So it says what
+       * it stands on, and the send goes one above that (outgoing, v2/sync.js) and no more: anything stored since is
+       * still newer to the server, which then joins the two or turns this one down, and never loses it unsaid. */
+      data._papersOver = Number(r.data.updatedAt) || 0;
     }
 
     if (collided.length) {
@@ -362,7 +432,7 @@
                         'vendors', 'components', 'attendance', 'stockmoves', 'breakdowns',
                         'gatechecks', 'driverreports', 'crewnotes', 'nightlist'];
 
-  const api = { decidePage: decidePage, insuranceSave: insuranceSave, byStore: byStore, drainPlan: drainPlan,
+  const api = { decidePage: decidePage, insuranceSave: insuranceSave, papersKept: papersKept, byStore: byStore, drainPlan: drainPlan,
                 FIRST_STORES: FIRST_STORES,
                 replicaState: replicaState, FUTURE_MS: FUTURE_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

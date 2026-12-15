@@ -309,11 +309,43 @@ const BASE_STORE = 'outboxbase';
 const baseKey = (store, id) => store + '|' + id;
 const _sameVal = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
 
+/* A BUS'S PAPERS, as they were when a change began: `papers` on the same snapshot row, beside `base` and never in it.
+ * The pull reads it (touchedMany, PullApply.papersOnTop) to tell a paper this device changed from one that is only old
+ * here. It is not an R field: the server merges papers itself and never refuses one, and a name in R_FIELDS is what
+ * touched() reports, so it would change which refusals are re-applied and which are said.
+ * Held as one short print of each paper, whole -- type, number and all -- so a paper's photo kept as a `data:` URL costs
+ * the snapshot about twenty characters, and BASE_MAX_BYTES is never near. The key order of a paper and a value it
+ * holds as null do not count: a screen that writes a paper back as it read it has not changed it. */
+const PAPER_FIELD = { buses: 'docs' };
+function _print(s) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;             // as printOf() in v2/sync.js: the length, then 53 bits of the whole
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507); h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507); h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return s.length + ':' + (4294967296 * (2097151 & h2) + (h1 >>> 0));
+}
+const _papersOf = (store, row) => { const v = row && row[PAPER_FIELD[store]]; return Array.isArray(v) ? v.filter((d) => d && typeof d === 'object') : []; };
+const _paperPrint = (d) => _print(JSON.stringify(Object.keys(d).sort().filter((k) => d[k] != null).map((k) => [k, d[k]])));
+const _paperPrints = (store, row) => _papersOf(store, row).map(_paperPrint);
+/* A snapshot already held, with the papers put on it, or null when it has them (or there is none, or no papers to
+ * have). Every bus a device pulled before this release holds a snapshot without them, waiting or not, and "the first
+ * base wins" would keep it so for good. On a bus that was NOT waiting, `row` is the server's copy and this is its
+ * papers. On one that WAS, it is the papers after the earlier edits: what those added is still kept by the pull, which
+ * never lets go of a paper the arriving copy lacks. */
+function _withPapers(held, store, row) {
+  return held && PAPER_FIELD[store] && !held.papers ? Object.assign({}, held, { papers: _paperPrints(store, row) }) : null;
+}
+
 // The snapshot row for `row`'s R fields, or null for a store that has none.
 function _baseRow(store, id, row) {
   const fields = R_FIELDS[store];
   if (!fields) return null;
   const out = { key: baseKey(store, id), store, id, base: {}, at: Date.now() };
+  if (PAPER_FIELD[store]) out.papers = _paperPrints(store, row);
   for (const f of fields) {
     const v = row ? row[f] : undefined;
     if (v === undefined) continue;                 // absent is itself a base: see touched()
@@ -437,8 +469,8 @@ const DB = {
         const writeAll = (prev, held) => {
           list.forEach((e, i) => {
             const id = e.obj[STORES[e.store]];
-            if (R_FIELDS[e.store] && id != null && !held[i]) {
-              const row = _baseRow(e.store, id, prev[i]);
+            if (R_FIELDS[e.store] && id != null) {
+              const row = held[i] ? _withPapers(held[i], e.store, prev[i]) : _baseRow(e.store, id, prev[i]);
               if (row) t.objectStore(BASE_STORE).put(row);
             }
             t.objectStore(e.store).put(e.obj);
@@ -496,10 +528,12 @@ const DB = {
           const row = a.result;
           if (!row || row._deleted) return;
           // Copied before fn runs: a field fn changes in place must not change the base along with it.
+          const papers = withBase ? _withPapers(b.result, store, row) : null;       // prints, so nothing fn can reach
           const base = withBase && !b.result ? _baseRow(store, id, row) : null;
           const before = base ? JSON.parse(JSON.stringify(base)) : null;
           if (fn(row) === false) return;
           row.updatedAt = Date.now();
+          if (papers) t.objectStore(BASE_STORE).put(papers);
           if (before) t.objectStore(BASE_STORE).put(before);
           t.objectStore(store).put(row);
           wrote = row;
@@ -640,8 +674,10 @@ const DB = {
       if (row) await this._putBase(row, gen);
       return;
     }
-    if (await this._rawGet(BASE_STORE, key)) return;        // first base wins
-    const row = _baseRow(store, id, await this._rawGet(store, id));
+    const held = await this._rawGet(BASE_STORE, key);
+    if (held && (held.papers || !PAPER_FIELD[store])) return;        // first base wins
+    const prev = await this._rawGet(store, id);
+    const row = held ? _withPapers(held, store, prev) : _baseRow(store, id, prev);
     if (row) await this._putBase(row, gen);
   },
   // _rebase for a whole local batch: one read of the prior rows, one read of the
@@ -653,8 +689,8 @@ const DB = {
     const prev = await this.bulkRawGet(store, live);
     const held = await this.bulkRawGet(BASE_STORE, live.map((id) => baseKey(store, id)));
     for (const id of live) {
-      if (held[baseKey(store, id)]) continue;
-      const row = _baseRow(store, id, prev[id]);
+      const had = held[baseKey(store, id)];
+      const row = had ? _withPapers(had, store, prev[id]) : _baseRow(store, id, prev[id]);
       if (row) await this._putBase(row, gen);
     }
   },
@@ -690,8 +726,12 @@ const DB = {
    * `bases`, when given, is filled with { id: { field: value } }: what those fields
    * held when this device started its change, from the same read. The pull needs it
    * to tell a field the other device changed from one it carried forward untouched
-   * (round 3, returned a fourth time). */
-  async touchedMany(store, ids, bases) {
+   * (round 3, returned a fourth time).
+   * `papers`, when given, is filled with { id: [[type, number]] }: the papers of a bus
+   * this device has changed, added or marked removed since the change began, named as
+   * the server keys them. No entry means it cannot be said (a bus waiting since before
+   * this release), which PullApply.papersOnTop reads as no paper known to be ours. */
+  async touchedMany(store, ids, bases, papers) {
     const fields = R_FIELDS[store];
     const out = {};
     const live = (ids || []).filter((id) => id != null);
@@ -701,6 +741,9 @@ const DB = {
     for (const id of live) {
       const snap = snaps[baseKey(store, id)];
       const row = rows[id];
+      if (papers && snap && snap.papers && row) {
+        papers[id] = _papersOf(store, row).filter((d) => snap.papers.indexOf(_paperPrint(d)) < 0).map((d) => [d.type, d.number]);
+      }
       if (!snap || snap.unbounded || !snap.base || !row) continue;   // cannot say: see touched()
       out[id] = fields.filter((f) => !_sameVal(snap.base[f], row[f]));
       if (bases) bases[id] = snap.base;
@@ -714,10 +757,31 @@ const DB = {
    * then carries the local change back on top, a base taken from it would report
    * nothing as pending, and the next stale refusal would be unresolvable. The
    * server's copy is the base. (putRaw's third argument is the same thing for one
-   * record; this is the bulk path, which has to re-base after the write.) */
-  async rebase(store, id, from, gen) {
+   * record; this is the bulk path, which has to re-base after the write.)
+   * `landed` false: the arriving copy was older than the row here and was NOT written. The papers here then do not
+   * come from it, and measured against it a paper that is only old here would read as one this device changed: the
+   * papers stay measured against what they were. */
+  async rebase(store, id, from, gen, landed) {
     const row = _baseRow(store, id, from);
+    if (row && landed === false && row.papers) {
+      const held = await this._rawGet(BASE_STORE, row.key);
+      if (held && held.papers) row.papers = held.papers; else delete row.papers;
+    }
     if (row) await this._putBase(row, gen);
+  },
+  /* The server has taken `row`, and the record was saved again while that push was out, so it is still waiting. From
+   * here its papers are measured against what was sent: a paper changed before the push is the server's now, and the
+   * next person's change to it must not be put back under ours. The R fields' base is left as it was. */
+  async papersSent(store, id, row, gen) {
+    if (!PAPER_FIELD[store]) return;
+    const prints = _paperPrints(store, row);
+    const os = await tx(BASE_STORE, 'readwrite', gen);
+    await new Promise((res, rej) => {
+      os.transaction.oncomplete = () => res();
+      os.transaction.onerror = () => rej(os.transaction.error);
+      const r = os.get(baseKey(store, id));
+      r.onsuccess = () => { if (r.result) os.put(Object.assign({}, r.result, { papers: prints })); };
+    });
   },
   // A key that is no longer pending has no base. Left behind, the next edit to
   // that record would be measured against a state two saves old, and a re-apply
