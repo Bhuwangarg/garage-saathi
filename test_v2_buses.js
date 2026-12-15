@@ -177,7 +177,7 @@ function load(o) {
    * fail is to load the screen without them. */
   /* `o.claims` loads v2/ui/claims.js before the screen, as index.html does (insurance-claim-mail): the claims card
    * is drawn only when that module is there. `o.claimSrc` is a changed copy of it, for the mutants. */
-  const list = o.claims ? SRC.slice(0, -1).concat(['ui/claims.js', 'screens/buses.js']) : SRC;
+  const list = o.claims ? SRC.slice(0, -1).concat(['claimrules.js', 'ui/claims.js', 'screens/buses.js']) : SRC;
   for (const f of list) {
     const src = (o.src && f === 'screens/buses.js') ? o.src : (o.claimSrc && f === 'ui/claims.js') ? o.claimSrc : read(V2(f));
     vm.runInContext(src, ctx, { filename: V2(f) });

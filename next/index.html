@@ -65,7 +65,7 @@
      `Cost`: the whole module silently missing. So W.register is wrapped for the duration of the v2 modules: a
      string entry passes through untouched; a plural pair is registered as two plain words, `<id>` for the
      many form and `<id>One` for the single form, which is what a screen that draws those messages asks W for.
-     Taken off again after cache.js, so nothing of next/ is registered through it. -->
+     Taken off again after insure.js, so nothing of next/ is registered through it. -->
 <script>
 (function () {
   var real = W.register;
@@ -96,6 +96,8 @@
 <script src="/v2/caps.js"></script>
 <script src="/v2/history.js"></script>
 <script src="/v2/cache.js"></script>
+<script src="/v2/claimrules.js"></script>
+<script src="/v2/insure.js"></script>
 <script>W.register = W.__v2Register; delete W.__v2Register;</script>
 
 <script src="session.js"></script>

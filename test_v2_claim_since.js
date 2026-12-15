@@ -22,7 +22,8 @@ const vm = require('vm');
 const ROOT = __dirname;
 const V2 = (...p) => path.join(ROOT, 'v2', ...p);
 const read = (p) => fs.readFileSync(p, 'utf8');
-const CLAIMS = read(V2('ui', 'claims.js'));
+// The claim's rules and writes (claimrules.js) and its sheets, as one text in index.html's order: a mutant breaks either.
+const CLAIMS = read(V2('claimrules.js')) + '\n' + read(V2('ui', 'claims.js'));
 const CSS = read(V2('ui', 'claims.css'));
 const UI_SPEC = read(path.join(ROOT, 'docs', 'v2', 'plan', 'insurance-tracker-ui.md'));
 
@@ -393,8 +394,8 @@ const repairCheck = async (src) => {
 };
 testAsync('4.3 "Our repair cost so far" is shown under the estimate and never written into estimate.amount', () => repairCheck());
 mutantAsync('4.3a estimate.amount defaults to repairSoFar.total', CLAIMS,
-            "if (key === 'estimate') return { amount: amt(s.amount), date: dayStr(s.date) || d };",
-            "if (key === 'estimate') return { amount: amt(s.amount) || String((repairSoFar(cl, cur.inc, { jobcards: cur.rows.jobcards, ledger: cur.rows.ledger, garage: cur.garage }) || {}).total || ''), date: dayStr(s.date) || d };",
+            "    c.fv = formStart(key, c.sentClaim || c.claim, now());\n",
+            "    c.fv = formStart(key, c.sentClaim || c.claim, now());\n    if (key === 'estimate' && !c.fv.amount) c.fv.amount = String((repairSoFar(c.sentClaim || c.claim, c.inc, { jobcards: c.rows.jobcards, ledger: c.rows.ledger, garage: c.garage }) || {}).total || '');\n",
             repairCheck);
 mutantAsync('4.3b a card from before the accident counted', CLAIMS, "      if (day < since) continue;\n", "", repairCheck);
 

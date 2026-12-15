@@ -19,7 +19,7 @@ const ROOT = __dirname;
 const read = (p) => fs.readFileSync(p, 'utf8');
 const V2 = (...p) => path.join(ROOT, 'v2', ...p);
 const SCREEN = read(V2('screens', 'claims.js'));
-const CLAIM = read(V2('ui', 'claims.js'));
+const CLAIM = read(V2('claimrules.js')) + '\n' + read(V2('ui', 'claims.js'));   // its rules, then its sheets
 
 let fails = 0;
 const waiting = [];
@@ -92,7 +92,7 @@ function load(o) {
   for (const f of ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'fmt.js', 'cost.js', 'caps.js', 'router.js', 'ui/claims.js', 'screens/claims.js']) {
     let src = read(V2(f));
     if (f === 'screens/claims.js' && o.screen) src = o.screen;
-    if (f === 'ui/claims.js' && o.claim) src = o.claim;
+    if (f === 'ui/claims.js') src = o.claim || CLAIM;
     vm.runInContext(src, ctx, { filename: V2(f) });
   }
   sandbox.Claim.open = (id) => { opened.push(id); return null; };

@@ -26,7 +26,8 @@ const ROOT = __dirname;
 const V2 = (...p) => path.join(ROOT, 'v2', ...p);
 const read = (p) => fs.readFileSync(p, 'utf8');
 const SCREEN = read(V2('screens', 'policies.js'));
-const POLICY = read(V2('ui', 'policy.js'));
+// The policy's rules and writes (insure.js) and its sheets, as one text in index.html's order: a mutant breaks either.
+const POLICY = read(V2('insure.js')) + '\n' + read(V2('ui', 'policy.js'));
 
 let fails = 0;
 const QUEUE = [];
@@ -142,7 +143,7 @@ function fakeDB(h, seed) {
 }
 
 const ORDER = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js', 'odo.js', 'cost.js', 'seats.js', 'caps.js',
-               'router.js', 'ui/claims.js', 'screens/buses.js'];
+               'router.js', 'claimrules.js', 'ui/claims.js', 'screens/buses.js'];
 const SOURCES = {};
 for (const f of ORDER) SOURCES[f] = read(V2(f));
 

@@ -24,7 +24,8 @@ const ROOT = __dirname;
 const V2 = (...p) => path.join(ROOT, 'v2', ...p);
 const read = (p) => fs.readFileSync(p, 'utf8');
 const ATT = read(V2('screens', 'attention.js'));
-const POLICY = read(V2('ui', 'policy.js'));
+// The policy's rules and writes (insure.js) and its sheets, as one text in index.html's order: a mutant breaks either.
+const POLICY = read(V2('insure.js')) + '\n' + read(V2('ui', 'policy.js'));
 
 let fails = 0;
 function test(name, fn) {
@@ -52,7 +53,7 @@ const NOW = Date.UTC(2026, 11, 14, 6, 30, 0);   // 14 Dec 2026, 12:00 IST: the d
 
 /* ---------- the sandbox: index.html's order, the claim and policy modules under the screen ---------- */
 const SRC = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/nav.js', 'fmt.js', 'caps.js', 'router.js', 'night.js',
-             'seats.js', 'cache.js', 'shell.js', 'ui/claims.js', 'ui/policy.js', 'screens/attention.js'];
+             'seats.js', 'cache.js', 'shell.js', 'claimrules.js', 'ui/claims.js', 'ui/policy.js', 'screens/attention.js'];
 
 function load(o) {
   o = o || {};
@@ -84,7 +85,7 @@ function load(o) {
   for (const f of SRC) {
     let src = read(V2(f));
     if (f === 'screens/attention.js' && o.att) src = o.att;
-    if (f === 'ui/policy.js' && o.policy) src = o.policy;
+    if (f === 'ui/policy.js') src = o.policy || POLICY;
     vm.runInContext(src, ctx, { filename: V2(f) });
     /* Round 9's label for the Insurance paper, `bsPaperIns`, is registered by screens/buses.js, which the page loads
      * after attention.js and well before anything is drawn. Not loaded here (it is another slice's file), so its one

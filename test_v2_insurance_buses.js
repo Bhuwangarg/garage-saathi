@@ -42,7 +42,7 @@ function fixedDate(t) {
 }
 
 const BASE = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js', 'odo.js', 'cost.js', 'seats.js', 'caps.js',
-              'router.js', 'ui/claims.js'];
+              'router.js', 'claimrules.js', 'ui/claims.js'];
 /* o.policy: load v2/ui/policy.js (as index.html will). o.src: a changed copy of buses.js, for the mutants. */
 function load(o) {
   o = o || {};
@@ -67,7 +67,7 @@ function load(o) {
   };
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
-  const files = BASE.concat(o.policy === false ? [] : ['ui/policy.js'], ['screens/buses.js']);
+  const files = BASE.concat(o.policy === false ? [] : ['insure.js', 'ui/policy.js'], ['screens/buses.js']);
   for (const f of files) vm.runInContext((o.src && f === 'screens/buses.js') ? o.src : read(V2(f)), ctx, { filename: V2(f) });
   sandbox.Buses.mount();
   sandbox.Router.go = () => true;

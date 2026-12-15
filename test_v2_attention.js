@@ -308,7 +308,7 @@ function load(o) {
   /* o.insurance: ui/claims.js and ui/policy.js under the screen, in index.html's order (insurance-tracker, IN6). Off by
    * default, as test_v2_claims.js holds the claim kind with its own loader: on, the two insurance-tracker kinds read
    * their real rules and stores. buses.js registers round 9's `bsPaperIns` in the app; its one word stands in here. */
-  const files = o.insurance ? SRC.slice(0, SRC.indexOf('screens/attention.js')).concat(['ui/claims.js', 'ui/policy.js'],
+  const files = o.insurance ? SRC.slice(0, SRC.indexOf('screens/attention.js')).concat(['claimrules.js', 'insure.js', 'ui/claims.js', 'ui/policy.js'],
                                                                                       SRC.slice(SRC.indexOf('screens/attention.js')))
                             : SRC;
   // o.attention: the module's source, so a broken copy can be loaded instead of the file (round 6's breaks).

@@ -29,7 +29,8 @@ const { spawnSync } = require('child_process');
 const ROOT = __dirname;
 const V2 = (...p) => path.join(ROOT, 'v2', ...p);
 const read = (p) => fs.readFileSync(p, 'utf8');
-const POLICY = read(V2('ui', 'policy.js'));
+// The policy's rules and writes (insure.js) and its sheets, as one text in index.html's order: a mutant breaks either.
+const POLICY = read(V2('insure.js')) + '\n' + read(V2('ui', 'policy.js'));
 const CSS = read(V2('ui', 'insurance.css'));
 const UI_SPEC = read(path.join(ROOT, 'docs', 'v2', 'plan', 'insurance-tracker-ui.md'));
 
@@ -179,7 +180,7 @@ function buttonsOf(html, act) {
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 
 const ORDER = ['ui/icons.js', 'ui/words.js', 'ui/states.js', 'ui/photos.js', 'fmt.js', 'odo.js', 'cost.js', 'seats.js', 'caps.js',
-               'router.js', 'ui/claims.js', 'screens/buses.js'];
+               'router.js', 'claimrules.js', 'ui/claims.js', 'screens/buses.js'];
 const SOURCES = {};
 for (const f of ORDER) SOURCES[f] = read(V2(f));
 

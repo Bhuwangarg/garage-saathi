@@ -307,7 +307,7 @@ function load(o) {
    * assert about that file rather than about this one. */
   let base = 0;
   // `o.claims` loads v2/ui/claims.js before the screen, as index.html does (insurance-claim-mail).
-  const list = o.claims ? SRC.slice(0, -1).concat(['ui/claims.js', 'screens/people.js']) : SRC;
+  const list = o.claims ? SRC.slice(0, -1).concat(['claimrules.js', 'ui/claims.js', 'screens/people.js']) : SRC;
   for (const f of list) {
     if (f === 'screens/people.js') base = clicks.length;
     const src = (o.src && f === 'screens/people.js') ? o.src : read(V2(f));

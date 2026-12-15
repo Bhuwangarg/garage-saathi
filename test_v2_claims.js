@@ -21,7 +21,8 @@ const vm = require('vm');
 const ROOT = __dirname;
 const V2 = (...p) => path.join(ROOT, 'v2', ...p);
 const read = (p) => fs.readFileSync(p, 'utf8');
-const CLAIMS = read(V2('ui', 'claims.js'));
+// The claim's rules and writes (claimrules.js) and its sheets, as one text in index.html's order: a mutant breaks either.
+const CLAIMS = read(V2('claimrules.js')) + '\n' + read(V2('ui', 'claims.js'));
 const ATT = read(V2('screens', 'attention.js'));
 const CSS = read(V2('ui', 'claims.css'));
 const OVERLAY = read(V2('ui', 'overlay.js'));
@@ -206,7 +207,7 @@ const insProblemCheck = (src) => {
   assert.strictEqual(C.insurerProblem({ name: 'B', email: 'a@b.example', hours: '72' }, list), null);
 };
 test('1.6 the insurer sheet\'s refusals, first one first (UI 5.3)', () => insProblemCheck());
-mutant('1.6', CLAIMS, "if (mail && !isAddress(mail)) return { word: 'meInsBadMail', field: 'email', arg: mail };", "", insProblemCheck);
+mutant('1.6', CLAIMS, "if (mail && !isAddress(mail)) return { code: 'badMail', field: 'email', arg: mail };", "", insProblemCheck);
 
 /* =====================================================================================================
  * 2. THE CLAIM SHEET
@@ -254,8 +255,8 @@ const whyCheck = (src) => {
   assert.strictEqual(w({}), null, 'nothing stops it: no reason');
 };
 test('2.3 why Send cannot be pressed: the first reason, in the spec\'s order (UI 2.6)', () => whyCheck());
-mutant('2.3a', CLAIMS, "if (!ctx.canSend) return { word: 'pcWhyPerm' };", "", whyCheck);
-mutant('2.3b', CLAIMS, "    if (!held) return { word: ctx.pstate === 'failed' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: ctx.pstate === 'failed' };", "", whyCheck);
+mutant('2.3a', CLAIMS, "if (!ctx.canSend) return { code: 'noPermission' };", "", whyCheck);
+mutant('2.3b', CLAIMS, "    if (!held) return { code: ctx.pstate === 'failed' ? 'noPreview' : 'checking', again: ctx.pstate === 'failed' };", "", whyCheck);
 
 const sendWordsCheck = (src) => {
   const C = loadClaim(src).Claim;
@@ -268,7 +269,7 @@ const sendWordsCheck = (src) => {
   assert(/data-pc="pcSend"[^>]*aria-disabled="true"/.test(C.bodyHtml(ctxFor({ offline: true }))), 'offline, Send is not pressable');
 };
 test('2.4 the Send button names the address, says an expired policy, and is off with a reason', () => sendWordsCheck());
-mutant('2.4a', CLAIMS, "if (ex) return say('pcSendExpired', { expiry: ex.expiry, insurer: text(ins.name), address: mail });", "", sendWordsCheck);
+mutant('2.4a', CLAIMS, "if (ex) return { code: 'expired', insurer: name, address: mail, expiry: ex.expiry };", "", sendWordsCheck);
 mutant('2.4b', CLAIMS, "var off = ctx.sending || !!why;", "var off = ctx.sending;", sendWordsCheck);
 
 const CODES = ['smtp_auth', 'smtp_no_tls', 'smtp_unreachable', 'smtp_address', 'too_large', 'mail_not_set', 'no_permission', 'no_bus',
@@ -499,7 +500,7 @@ const previewFirstCheck = async (src) => {
   assert.strictEqual(ok.sends[0].d.place, 'Near the toll', 'and that draft');
 };
 testAsync('2.11 Send waits for the preview of the draft as it is now, and sends its digest (review finding 3)', () => previewFirstCheck());
-mutantAsync('2.11a', CLAIMS, "    if (!held) return { word: ctx.pstate === 'failed' ? 'pcWhyNoPreview' : 'pcWhyChecking', again: ctx.pstate === 'failed' };", "", previewFirstCheck);
+mutantAsync('2.11a', CLAIMS, "    if (!held) return { code: ctx.pstate === 'failed' ? 'noPreview' : 'checking', again: ctx.pstate === 'failed' };", "", previewFirstCheck);
 mutantAsync('2.11b', CLAIMS, "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);", "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest));", previewFirstCheck);
 mutantAsync('2.11c', CLAIMS, "    var held = !!(p && ctx.pstate === 'ok' && text(p.digest) && !ctx.stale);", "    var held = !!(p && ctx.pstate === 'ok' && !ctx.stale);", previewFirstCheck);
 mutantAsync('2.11d', CLAIMS, "    var c = cur;\n    edited(c);", "    var c = cur;", previewFirstCheck);

@@ -122,7 +122,8 @@ test('the script order is a dependency order', () => {
   const at = (n) => { const i = js.indexOf(n); assert.ok(i >= 0, n + ' is not loaded'); return i; };
   assert.ok(at('kit.js') < at('/v2/db.js') && at('words.js') < at('/v2/db.js') && at('icons.js') < at('/v2/db.js'));
   ['/v2/db.js', '/v2/sync.js', '/v2/pullapply.js', '/v2/night.js', '/v2/fmt.js', '/v2/odo.js', '/v2/cost.js', '/v2/outside.js',
-    '/v2/seats.js', '/v2/crewrv.js', '/v2/caps.js', '/v2/history.js', '/v2/cache.js'].forEach((m) => assert.ok(at(m) < at('session.js'), m));
+    '/v2/seats.js', '/v2/crewrv.js', '/v2/caps.js', '/v2/history.js', '/v2/cache.js',
+    '/v2/claimrules.js', '/v2/insure.js'].forEach((m) => assert.ok(at(m) < at('session.js'), m));
   assert.ok(at('/v2/db.js') < at('/v2/sync.js') && at('/v2/sync.js') < at('/v2/pullapply.js') && at('/v2/pullapply.js') < at('/v2/night.js'));
   assert.ok(at('session.js') < at('app.js') && at('app.js') < at('signin.js'));
   js.filter((r) => /^screens\//.test(r)).forEach((s) => assert.ok(at('signin.js') < at(s), s));

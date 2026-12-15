@@ -106,11 +106,6 @@
      they are a ui/ file and not part of either screen. `Outside` is resolved
      at call time, so outside.js may load after this. -->
 <script src="ui/passes.js"></script>
-<!-- The insurance claim's sheets: the claim, "told another way" and the insurers. Reached from People, from
-     Attention through People, from a bus's page and from Me, which is why they are a ui/ file and not part of a
-     screen (as passes.js above). Everything it calls is resolved at call time. -->
-<script src="ui/claims.js"></script>
-<script src="ui/policy.js"></script>
 <script src="ui/nav.js"></script>
 
 <!-- The data layer. db.js declares DB; sync.js, pullapply.js and night.js all
@@ -141,6 +136,16 @@
 <script src="router.js"></script>
 <script src="history.js"></script>
 <script src="cache.js"></script>
+<!-- The rules and the writes of an insurance claim and of a bus's policy, which draw nothing: Saathi Next loads the same
+     two files. Nothing runs as they load. -->
+<script src="claimrules.js"></script>
+<script src="insure.js"></script>
+<!-- Their sheets: the claim, "told another way" and the insurers; the policy, its form and "not on the road". Reached
+     from People, Attention, Policies, a bus's page and Me, which is why they are ui/ files and not part of a screen (as
+     passes.js above). They take the rules by name as they load, so they come after them and not with the other ui/
+     files; all else they call is resolved at call time. -->
+<script src="ui/claims.js"></script>
+<script src="ui/policy.js"></script>
 <script src="shell.js"></script>
 <!-- The login, beside the frame and not in screens/: it is reached holding no
      capability at all, so it can never be in Caps.SCREENS, and the checks that
