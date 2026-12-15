@@ -1,5 +1,9 @@
 # Insurance tracker — every bus insured, every claim carried to its money
 
+> **Amended 2026-12-15 by the owner's answers:** see `insurance-tracker-owner-answers.md`. Where they disagree, that
+> file wins. It also corrects the live-data counts below: 105 live bus records (not 273, which counted deleted ones),
+> 77 buses in service, 30 Insurance papers, all expired.
+
 **Stage 1 (UX) of `docs/v2/PIPELINE.md`. Slug: `insurance-tracker`.**
 Written 2026-12-14. Input: the owner asked "what's the update on the insurance tracker" right after the claim mail
 shipped (PRs #5, #11). His standing answer to design questions is "just dive in", so every default below is picked on
