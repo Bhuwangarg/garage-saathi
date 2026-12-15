@@ -12,8 +12,10 @@ Three things this file exists to hold, each because getting it wrong is silent:
     write must not move them either.
   * A PDF never lands on a bus's Insurance paper, which every login draws as a
     picture, a driver's phone included. It goes on the policy record, which
-    only owner and supervisor receive.
+    only the owner, the supervisor and the office receive.
   * A follow-up, once written, is never changed or deleted.
+  * Only the owner marks a claim not claimed or takes that back; a supervisor
+    suggests it (insurance-tracker-owner-answers.md §6).
 
 Every check below was broken on purpose and seen to go red (the mutations are
 listed in the build report).
@@ -90,13 +92,14 @@ check("MERGE_REFUSE_POLICIES", R.MERGE_REFUSE_POLICIES == ("number", "start", "p
 check("REPLAY_STAMPED", R.REPLAY_STAMPED == {
     "policies": ("numberKey", "enteredBy", "enteredAt", "changedBy", "changedAt", "by", "at"),
     "claimnotes": ("by", "at")})
-check("CLAIM_REPLAY_EXTRA", R.CLAIM_REPLAY_EXTRA == ("closeLog",))
+check("CLAIM_REPLAY_EXTRA", R.CLAIM_REPLAY_EXTRA == ("closeLog", "suggestLog"))
 check("OFF_REASONS", R.OFF_REASONS == ("sold", "scrapped", "duplicate", "notours", "other"))
 check("COVERS", R.COVERS == ("comp", "tp"))
 check("RUPEES_MAX", R.RUPEES_MAX == 100_000_000)
 
 # The module is imported by sync_server at start-up, so it must not import sync_server back, and it carries no
-# dependency the server does not already have: the standard library and claim_mail (for norm_policy), nothing else.
+# dependency the server does not already have: the standard library, claim_mail (for norm_policy) and v2_perms (who
+# may mark a claim not claimed), nothing else.
 with open(os.path.join(HERE, "insurance_rules.py"), encoding="utf-8") as f:
     tree = ast.parse(f.read())
 imported = set()
@@ -105,8 +108,8 @@ for node in ast.walk(tree):
         imported |= {a.name.split(".")[0] for a in node.names}
     elif isinstance(node, ast.ImportFrom):
         imported.add((node.module or "").split(".")[0])
-foreign = sorted(m for m in imported if m not in sys.stdlib_module_names and m != "claim_mail")
-check("imports only the standard library and claim_mail (got %s)" % foreign, not foreign)
+foreign = sorted(m for m in imported if m not in sys.stdlib_module_names and m not in ("claim_mail", "v2_perms"))
+check("imports only the standard library, claim_mail and v2_perms (got %s)" % foreign, not foreign)
 check("never imports sync_server", "sync_server" not in imported)
 
 print("\nis_day and is_rupees")
@@ -403,8 +406,130 @@ notclaimed = dict(DRAFT, closed={"how": "notclaimed", "date": None, "why": "belo
 check("told now on a not-claimed claim -> 'reopen the claim first'",
       gc({"toldOtherWayAt": LATER, "toldHow": "phone"}, notclaimed, True) == "reopen the claim first")
 d = {"closed": None}
-check("a not-claimed claim reopened is accepted", gc(d, notclaimed, False, SUP, LATER) is None
+check("a not-claimed claim reopened by the owner is accepted", gc(d, notclaimed, False, OWNER, LATER) is None
       and [e.get("what") for e in d.get("closeLog")] == ["close", "reopen"])
+
+print("\n5b. Not claiming: the owner's to mark, a supervisor's to suggest (owner's answer 7)")
+OWNER_MARKS = "only the owner can mark a claim not claimed; suggest it instead"
+OWNER_REOPENS = "only the owner can reopen a claim marked not claimed"
+OFFICE = {"id": "u-off", "role": "office"}
+nc = {"how": "notclaimed", "date": None, "why": "below the excess"}
+for who in (SUP, OFFICE):
+    d = {"closed": dict(nc)}
+    check("not claimed by a %s -> %r" % (who["role"], OWNER_MARKS), gc(d, DRAFT, False, who) == OWNER_MARKS)
+    check("  ...and the refused write is as it came, unstamped and unlogged", d == {"closed": nc})
+    check("  ...reopening one -> %r" % OWNER_REOPENS, gc({"closed": None}, notclaimed, False, who) == OWNER_REOPENS)
+check("a supervisor changing why the owner is not claiming is refused too",
+      gc({"closed": dict(nc, why="my reason")}, notclaimed, False, SUP) == OWNER_MARKS)
+check("a supervisor closing a not-claimed claim another way is refused as the reopen it is",
+      gc({"closed": {"how": "withdrawn", "why": "x"}}, notclaimed, False, SUP) == OWNER_REOPENS)
+d = {"closed": dict(nc, by="u-x", at=1), "note": "a draft edit"}
+check("a supervisor's other edit, carrying the owner's mark unchanged, is accepted",
+      gc(d, notclaimed, False, SUP, LATER) is None and d["closed"].get("by") == "u-own" and d["closed"].get("at") == NOW)
+check("...and so is one that leaves the mark out (the merge carries it)", gc({"note": "x"}, notclaimed, False, SUP) is None)
+check("a supervisor still closes a told claim", gc({"closed": {"how": "withdrawn", "why": "x"}}, TOLD, True, SUP) is None)
+
+d = {"notClaimSuggest": {"why": "Cheaper to repair", "by": "u-forged", "at": 1, "name": "Somebody"}}
+check("a supervisor's suggestion is accepted", gc(d, DRAFT, False, SUP) is None)
+check("...by and at are the server's, and nothing else the body brought is kept",
+      d["notClaimSuggest"] == {"why": "Cheaper to repair", "by": "u-sup", "at": NOW})
+suggested = dict(DRAFT, notClaimSuggest=d["notClaimSuggest"])
+d = {"notClaimSuggest": {"why": "Cheaper to repair", "by": "u-x", "at": 2}}
+check("the same suggestion pushed back keeps who and when", gc(d, suggested, False, OWNER, LATER) is None
+      and d["notClaimSuggest"] == suggested["notClaimSuggest"])
+d = {"notClaimSuggest": {"why": "Below the excess"}}
+check("a changed reason is restamped", gc(d, suggested, False, OWNER, LATER) is None
+      and d["notClaimSuggest"] == {"why": "Below the excess", "by": "u-own", "at": LATER})
+for who in (SUP, OWNER):
+    d = {"notClaimSuggest": None}
+    check("a %s withdraws it" % who["role"], gc(d, suggested, False, who) is None and d["notClaimSuggest"] is None)
+check("the owner suggests too", gc({"notClaimSuggest": {"why": "x"}}, DRAFT, False, OWNER) is None)
+WHO = "only the owner or the supervisor can suggest not claiming"
+check("any other login -> %r" % WHO, gc({"notClaimSuggest": {"why": "x"}}, DRAFT, False, OFFICE) == WHO
+      and gc({"notClaimSuggest": None}, suggested, False, OFFICE) == WHO)
+for bad in ({}, {"why": "  "}, {"why": 5}, "not worth it"):
+    check("a suggestion of %r -> 'say why'" % (bad,), gc({"notClaimSuggest": bad}, DRAFT, False, SUP) == "say why")
+check("a 301-character reason is refused", gc({"notClaimSuggest": {"why": "w" * 301}}, DRAFT, False, SUP)
+      == "the reason is at most 300 characters")
+check("a suggestion written before the claim was told still lands (kept for history)",
+      gc({"notClaimSuggest": {"why": "x"}}, TOLD, True, SUP) is None)
+d = {"closed": dict(nc)}
+check("the owner marking it leaves the suggestion to the merge, which keeps it",
+      gc(d, suggested, False, OWNER) is None and "notClaimSuggest" not in d)
+
+d = {"notClaimSuggest": {"why": "Cheaper to repair"}, "suggestLog": [{"what": "clear", "by": "u-forged", "at": 1}]}
+check("suggesting and clearing are logged by the server, over whatever log the body brought", gc(d, DRAFT, False, SUP) is None
+      and d["suggestLog"] == [{"what": "suggest", "why": "Cheaper to repair", "by": "u-sup", "at": NOW}])
+
+print("\n5c. An old copy of the claim, pushed back whole with something else changed on it")
+MARK = {"how": "notclaimed", "date": None, "why": "below the excess"}
+SUP2 = {"id": "u-sup2", "role": "supervisor"}
+
+
+def step(was, who, at, **change):
+    """The claim after `who` has written `change` on the current copy of it."""
+    d = dict(was, **change)
+    assert gc(d, was, False, who, at) is None
+    return dict(was, **d)
+
+
+s1 = step(DRAFT, SUP, NOW, notClaimSuggest={"why": "Cheaper to repair"})
+s2 = step(s1, OWNER, NOW + 10, notClaimSuggest=None)                        # "Claim it", or withdrawn
+m1 = step(s1, OWNER, NOW + 10, closed=dict(MARK))                           # marked not claimed
+m2 = step(m1, OWNER, NOW + 20, closed=None, notClaimSuggest=None)           # and reopened, which clears both
+s3 = step(s2, SUP, NOW + 30, notClaimSuggest={"why": "A scratch"})
+m3 = step(m2, OWNER, NOW + 30, closed=dict(MARK, why="no third party"))
+
+
+def old_copy(copy, now_is, who=SUP, **change):
+    """(refusal, the close and the suggestion left) of `copy`, changed only in its note, pushed over `now_is`."""
+    d = dict(copy, **dict({"note": "a surveyor's name"}, **change))
+    why = gc(d, now_is, False, who, LATER)
+    return why, d.get("closed"), d.get("notClaimSuggest"), d.get("note"), d.get("suggestLog"), d.get("closeLog")
+
+
+def stands(now_is):
+    return None, now_is.get("closed"), now_is.get("notClaimSuggest"), "a surveyor's name", now_is.get("suggestLog"), now_is.get("closeLog")
+
+
+for name, copy, now_is in (
+        ("a suggestion cleared since stays cleared", s1, s2),
+        ("...and so it does when the owner marked the claim and reopened it", s1, m2),
+        ("...one cleared and then made again in other words is the new one", s1, s3),
+        ("a claim reopened since is not marked not claimed again", m1, m2),
+        ("...nor is the new reason of one marked again put back to the old", m1, m3),
+        ("a claim marked since is not reopened by a copy from before it was", m2, m3),
+        ("...nor is a suggestion made since cleared by a copy from before it", s2, s3)):
+    for who in (SUP, OWNER):
+        got = old_copy(copy, now_is, who)
+        check("%s (the %s's copy), and the other edit lands" % (name, who["role"]), got == stands(now_is))
+check("the same copies with the claim as they have it: nothing moves",
+      all(old_copy(x, x) == stands(x) for x in (s1, s2, m1, m2, s3, m3)))
+
+# The device that suggested, or marked, sends it again: its answer was lost, so it never had the server's stamp or log.
+unsent = dict(DRAFT, notClaimSuggest={"why": "Cheaper to repair"})
+check("a suggestion sent again after its answer was lost, and cleared meanwhile, stays cleared", old_copy(unsent, s2) == stands(s2))
+unsent = dict(s1, closed=dict(MARK))
+check("...and a mark sent again after the claim was reopened does not mark it again", old_copy(unsent, m2, OWNER) == stands(m2))
+
+for name, copy, who, why in (("by the same supervisor in the same words", s2, SUP, "Cheaper to repair"),
+                             ("in other words", s2, SUP, "A scratch"),
+                             ("by somebody else, from a copy with no suggestion yet", DRAFT, SUP2, "Cheaper to repair"),
+                             ("in other words, from a copy with no suggestion yet", DRAFT, SUP, "A scratch")):
+    d = dict(copy, notClaimSuggest={"why": why})
+    check("a new suggestion after the clearing is accepted: %s" % name, gc(d, s2, False, who, LATER) is None
+          and d["notClaimSuggest"] == {"why": why, "by": who["id"], "at": LATER}
+          and d["suggestLog"] == s2["suggestLog"] + [{"what": "suggest", "why": why, "by": who["id"], "at": LATER}])
+d = dict(m2, closed=dict(MARK))
+check("the owner marks a reopened claim again, in the same words", gc(d, m2, False, OWNER, LATER) is None
+      and d["closed"] == dict(MARK, by="u-own", at=LATER) and len(d["closeLog"]) == 3)
+check("...a supervisor marking it is still refused", gc(dict(m2, closed=dict(MARK)), m2, False, SUP, LATER) == OWNER_MARKS)
+check("...and reopening it, from a copy that has the mark, too", gc(dict(m3, closed=None), m3, False, SUP, LATER) == OWNER_REOPENS)
+d = dict(DRAFT, notClaimSuggest=None)
+check("a suggestion withdrawn before its first copy came back is withdrawn", gc(d, s1, False, SUP, LATER) is None
+      and d["notClaimSuggest"] is None and [e["what"] for e in d["suggestLog"]] == ["suggest", "clear"])
+d = dict(s1, closed="x")
+check("a close that is no close is refused, however old the copy", gc(d, m2, False, OWNER, LATER) == "closed: this is not a step")
 
 d = {"closeLog": [{"what": "close", "how": "settled", "by": "u-someone", "at": 1}]}
 check("a forged closeLog with no close is replaced by the stored one",

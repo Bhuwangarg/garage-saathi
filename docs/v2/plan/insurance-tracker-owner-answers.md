@@ -111,6 +111,24 @@ To the owner and the office, **45 days before expiry and again at 15 days**, in 
   and "Claim it" beside it), at the top of the Claims list, and on Attention as a Waiting (band 3) row. A supervisor
   sees "You suggested not claiming" and can withdraw it.
 
+- `suggestLog` on the claim is written by the server alone (like `closeLog`). It is how a supervisor's old offline copy is
+  recognised: such a copy never brings back a suggestion that was cleared, nor undoes or restores `notClaimed`, while the
+  rest of that edit still lands.
+
+## 6a. What an office save may touch (follows from §2)
+
+A policy save also writes the bus's Insurance paper and the garage's insurer link, which only the owner and the supervisor
+may write. The office was given policies, not bus editing, so its write is narrow: the server keeps the **stored** record
+and takes only the Insurance paper (number, expiry) or only `policyInsurer` from the body. The office cannot create or
+delete a bus, change another paper, or add or edit an insurer (their addresses decide where claims are mailed).
+
+- The office's copies are redacted (crew phone, money fields), and a redacted copy is never pushed. The one exception is a
+  record marked `_insurancePart` by the policy save, on `buses` and the garage row only; a full writer's `_redacted` body is
+  still refused.
+- `/pull` adds `_insuranceSeen` to those copies: what the office was shown. A save that would undo a number, expiry or link
+  somebody else has changed since is refused as stale. It is never stored.
+- A reminder number that fails is tried at most 3 times a day (IST).
+
 ## 7. Nothing else changes
 
 Answers 2 (no policy sheet yet) and 9 (no open claims) change nothing. If the office sends a sheet, an import is a

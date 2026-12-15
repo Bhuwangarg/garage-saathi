@@ -111,6 +111,7 @@ ASKED = [
     # CHANGED ON PURPOSE, round 6b (item 1): the server's crew-review answer is one of the new app's own answers. Its
     # body carries the moment it was worked out (`asOf`), so two askings are the same answer less that.
     ("/crew/reviews", "answer"),
+    ("/insurance/active", "status"),
 ]
 
 

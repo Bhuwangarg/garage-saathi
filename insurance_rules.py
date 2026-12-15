@@ -28,6 +28,7 @@ import re
 import urllib.parse
 
 import claim_mail
+import v2_perms
 
 STORES = ("policies", "claimnotes")
 # Two people saving one term for one bus write one id (contract §5.3). These are the fields typed from the paper that
@@ -36,7 +37,7 @@ MERGE_REFUSE_POLICIES = ("number", "start", "premium", "idv", "cover")
 # Set aside when push judges a retry byte-identical: the device never saw them, so their absence is not a change.
 REPLAY_STAMPED = {"policies": ("numberKey", "enteredBy", "enteredAt", "changedBy", "changedAt", "by", "at"),
                   "claimnotes": ("by", "at")}
-CLAIM_REPLAY_EXTRA = ("closeLog",)
+CLAIM_REPLAY_EXTRA = ("closeLog", "suggestLog")
 OFF_REASONS = ("sold", "scrapped", "duplicate", "notours", "other")
 COVERS = ("comp", "tp")
 RUPEES_MAX = 100_000_000
@@ -52,6 +53,10 @@ _POLICY_CHANGES = ("number", "start", "expiry", "premium", "idv", "cover")
 _BAD_ID = "a policy record must be po-<bus>-<expiry>, off-<bus> or hand-<bus>"
 _STEPS_LATER = "a claim's steps are written once the insurer has been told"
 _SAY_WHY = "say why"
+# Who may do these is v2_perms' to say (insurance-tracker-owner-answers.md §6).
+ONLY_OWNER_MARKS = "only the owner can mark a claim not claimed; suggest it instead"
+ONLY_OWNER_REOPENS = "only the owner can reopen a claim marked not claimed"
+_WHO_SUGGESTS = "only the owner or the supervisor can suggest not claiming"
 
 # [0-9], not \d: \d also matches other scripts' digits, which int() then reads. Matched with fullmatch, because `$`
 # also matches before a trailing newline (claim_mail's review finding 5).
@@ -249,6 +254,130 @@ def _guard_mark(kind, data, actor, old, now_ms):
     return None
 
 
+# ------------------------------------------------------------------ the office's part of a bus and of the garage row
+
+_PART_BUS = "the office may change only the Insurance paper of a bus that is in the list"
+_PART_GARAGE = "the office may change only which insurer a policy is with"
+
+
+# What the insurance part of a record was when it was sent: redact_for puts it on the office's copies, and it comes back
+# with the office's write. `updatedAt`, the signal every other store has, is the whole row's: an odometer typed since
+# would refuse a renewal, and an old copy saved today would undo one.
+SEEN = "_insuranceSeen"
+STALE = "stale"
+
+
+def part_seen(store, data):
+    """{policy number: expiry} of a bus's Insurance papers, or the garage row's links. None: the row has no such part."""
+    if store == "meta":
+        return dict(data.get("policyInsurer") or {}) if data.get("key") == "garage" else None
+    out = {}
+    for d in data.get("docs") if isinstance(data.get("docs"), list) else []:
+        if v2_perms.is_insurance_paper(d) and not d.get("removedAt"):
+            out.setdefault(claim_mail.norm_policy(d.get("number")), d.get("expiry"))
+    return out
+
+
+def part_write(store, rid, data, stored, actor, now_ms, newer):
+    """(the record to store, refusal) for a login that may write only the insurance part of it
+    (v2_perms.may_write_insurance_part; insurance-tracker-owner-answers.md §2).
+
+    Built from the STORED record, with nothing taken from the body but that part. So what else the body says
+    cannot matter: a forged field, a field the office is never sent, or the mark of a copy with fields missing.
+
+    Of that part, only what this person changed is taken: what the body says as the copy was sent (SEEN) is not a
+    change, and the stored value stands. Changed here and by somebody else since is STALE. A copy a device got before
+    copies carried SEEN cannot say, and is judged as every other store is: `newer`, its stamp against the row's."""
+    if store == "meta" and rid != "garage":
+        return None, "role may not write this store"
+    if _live(stored) is None or data.get("_deleted"):
+        return None, _PART_BUS if store == "buses" else _PART_GARAGE
+    seen = data.get(SEEN) if isinstance(data.get(SEEN), dict) else None
+    if store == "buses":
+        docs, why = _papers_from(data.get("docs"), seen, stored.get("docs"), newer, actor, now_ms)
+        return (None, why) if why else (dict(stored, docs=docs), None)
+    if "policyInsurer" not in data:
+        return dict(stored), None
+    links, had = data["policyInsurer"], stored.get("policyInsurer") or {}
+    why = claim_mail.policy_links_problem(links)
+    if why:
+        return None, why
+    mine = {k: v for k, v in links.items() if v != had.get(k) and (seen is None or v != seen.get(k))}
+    known = {i["id"] for i in claim_mail.insurers_of(stored)}
+    if any(v is not None and v not in known for v in mine.values()):
+        # A new insurer is a name and an address claims are mailed to: the garage's settings, not a policy.
+        return None, "that insurer is not in the list; the owner or the supervisor adds one"
+    if any((not newer and k in had) if seen is None else seen.get(k) != had.get(k) for k in mine):
+        return None, STALE
+    return dict(stored, policyInsurer=dict(had, **mine)), None
+
+
+def _paper_ver(paper):
+    v = paper.get("ver")
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+def _papers_from(sent, seen, stored, newer, actor, now_ms):
+    """(a bus's papers, refusal): the stored list with the number and expiry of the Insurance papers in `sent`.
+
+    A number changed on a correction is two papers in what the device sends, the old one marked removed and a new
+    one (round 9). So a removal is taken when the same write brings a paper in, and on its own it is not: taking
+    the insurance off a bus was not given to the office. Who removed it, and when, are the server's to say."""
+    docs = [dict(d) if isinstance(d, dict) else d for d in (stored if isinstance(stored, list) else [])]
+    mine = [d for d in docs if v2_perms.is_insurance_paper(d)]
+
+    def key(d):
+        return claim_mail.norm_policy(d.get("number"))
+
+    removed, brought, moved_on = [], False, False
+    for d in sent if isinstance(sent, list) else []:
+        if not v2_perms.is_insurance_paper(d):
+            continue
+        k = key(d)
+        same = [m for m in mine if key(m) == k]
+        live = next((m for m in same if not m.get("removedAt")), None)
+        if d.get("removedAt"):
+            if seen is not None and k not in seen:
+                continue                 # removed in the copy already
+            if live is not None and live.get("expiry") == (d.get("expiry") if seen is None else seen[k]):
+                removed.append(live)
+            elif seen is not None:
+                moved_on = True          # the paper this number corrects was itself changed since
+            continue
+        if live is not None and live.get("expiry") == d.get("expiry"):
+            continue                     # as stored
+        if not k:
+            continue                     # a paper from before numbers were kept, as an older copy of the bus has it
+        if seen is not None and k in seen and seen[k] == d.get("expiry"):
+            continue                     # as the copy was sent: whatever happened to it since stands
+        if not _fits(d["number"], 1, NUMBER_MAX) or claim_mail.day_ms(d.get("expiry")) is None:
+            return None, "a paper must have its number and the date it runs out"
+        if seen is None:
+            if live is None and same and _paper_ver(d) <= _paper_ver(same[0]):
+                continue                 # this device has not seen that it was removed
+            if live is not None and not newer:
+                return None, STALE
+        elif seen.get(k) != (live.get("expiry") if live is not None else None):
+            return None, STALE
+        paper = live or (same[0] if same else None)
+        if paper is None:
+            paper = {"type": "Insurance", "number": d["number"].strip()}
+            docs.append(paper)
+            mine.append(paper)
+            brought = True
+        elif live is None:
+            paper.pop("removedAt")
+            paper.pop("removedBy", None)
+            paper["ver"] = max(_paper_ver(d), _paper_ver(paper) + 1)
+            brought = True
+        paper["expiry"] = d["expiry"]
+    if brought and moved_on:
+        return None, STALE
+    for m in removed if brought else []:
+        m.update(ver=_paper_ver(m) + 1, removedAt=now_ms, removedBy=actor["id"])
+    return docs, None
+
+
 # ------------------------------------------------------------------ claimnotes
 
 def guard_claimnote(rid, data, actor, old, read, now_ms):
@@ -336,6 +465,36 @@ def _close_key(c):
     return (c.get("how"), c.get("date"), c.get("why")) if isinstance(c, dict) else ("not a close", repr(c))
 
 
+def is_not_claimed(close):
+    return isinstance(close, dict) and close.get("how") == "notclaimed"
+
+
+def _suggest_key(s):
+    """A suggestion compared by its reason, never by its stamps, as _close_key."""
+    if s is None:
+        return None
+    return (s.get("why"),) if isinstance(s, dict) else ("not a suggestion", repr(s))
+
+
+def _is_old_copy(said, log, opened, key, copys_log, actor):
+    """Is this close or suggestion, different from the stored one, what an old copy of the claim came with rather than
+    something its sender did?
+
+    `log` is the stored history of the field, `opened` its word for an entry that made one, `copys_log` the history the
+    copy came with, which says how far that copy had got. No clock decides it.
+    - With the server's own stamp: a device never writes one, so it is a copy.
+    - Without: the same words by the same person, in an entry the copy does not have. Sent again after a lost answer.
+    - None: the entry it took back is not the last one. A copy with no history took back what it had just written."""
+    had = len(copys_log) if isinstance(copys_log, list) else 0
+    if said is None:
+        return len(log) > max(had, 1)
+    if not isinstance(said, dict):
+        return False
+    same = [(i, e) for i, e in enumerate(log) if e.get("what") == opened and key(e) == key(said)]
+    return any((said.get("at") is not None and e.get("at") == said["at"]) or (i >= had and e.get("by") == actor["id"])
+               for i, e in same)
+
+
 def _close_problem(new, data, old, told):
     if not isinstance(new, dict):
         return "closed: this is not a step"
@@ -363,7 +522,8 @@ def _close_problem(new, data, old, told):
 
 
 def guard_claim_tracking(data, actor, old, told, now_ms):
-    """A claim's tracking: its steps, its close and closeLog (contract §6.3).
+    """A claim's tracking: its steps, its close and closeLog (contract §6.3), and the suggestion not to claim
+    (insurance-tracker-owner-answers.md §6) with its suggestLog.
 
     Called last from _guard_claim, after the claim mail's own rules. `told` is true when the claim is sent, was told
     another way, or is told in this same write. Everything is judged before anything is written, so a refused write
@@ -385,9 +545,19 @@ def guard_claim_tracking(data, actor, old, told, now_ms):
                 return why
         changed.append(step)
 
+    log, suggest_log = list(old.get("closeLog") or []), list(old.get("suggestLog") or [])
     closing = "closed" in data and _close_key(data["closed"]) != _close_key(old.get("closed"))
     was = old.get("closed") if isinstance(old.get("closed"), dict) else None
     new = data.get("closed")
+    # An old copy of the claim is put right, not refused: what its sender did change is something else, and it lands.
+    old_close = closing and _is_old_copy(new, log, "close", _close_key, data.get("closeLog"), actor)
+    if old_close:
+        closing, new = False, old.get("closed")
+    if closing and not v2_perms.may_mark_not_claimed(actor["role"]):
+        if is_not_claimed(new):
+            return ONLY_OWNER_MARKS
+        if is_not_claimed(was):
+            return ONLY_OWNER_REOPENS
     if closing and new is not None:
         why = _close_problem(new, data, old, told)
         if why:
@@ -396,9 +566,25 @@ def guard_claim_tracking(data, actor, old, told, now_ms):
             return "reopen the claim before closing it another way"
 
     # Told now on a claim closed as not claimed: the two say opposite things, and the close has to be undone first.
-    if (was is not None and was.get("how") == "notclaimed"
+    if (is_not_claimed(was)
             and data.get("toldOtherWayAt") is not None and not old.get("toldOtherWayAt")):
         return "reopen the claim first"
+
+    # Taken on any claim, a sent or closed one too: one written offline before the mail went is moot, not wrong.
+    suggest = data.get("notClaimSuggest")
+    suggesting = "notClaimSuggest" in data and _suggest_key(suggest) != _suggest_key(old.get("notClaimSuggest"))
+    old_suggest = suggesting and _is_old_copy(suggest, suggest_log, "suggest", _suggest_key, data.get("suggestLog"), actor)
+    if old_suggest:
+        suggesting, suggest = False, old.get("notClaimSuggest")
+    if suggesting:
+        if not v2_perms.may_suggest_not_claim(actor["role"]):
+            return _WHO_SUGGESTS
+        if suggest is not None:
+            why = suggest.get("why") if isinstance(suggest, dict) else None
+            if not (isinstance(why, str) and why.strip()):
+                return _SAY_WHY
+            if len(why.strip()) > WHY_MAX:
+                return "the reason is at most %d characters" % WHY_MAX
 
     for step in STEPS:
         s = data.get(step)
@@ -410,9 +596,23 @@ def guard_claim_tracking(data, actor, old, told, now_ms):
         else:
             _carry(s, old.get(step) if isinstance(old.get(step), dict) else {}, ("by", "at"))
 
-    # The close history is the server's alone. A client's copy is replaced by the stored one before anything is added
+    if old_close:
+        data["closed"] = new
+    if old_suggest:
+        data["notClaimSuggest"] = suggest
+    if isinstance(suggest, dict):
+        data["notClaimSuggest"] = {"why": suggest["why"]}
+        if suggesting:
+            _stamp(data["notClaimSuggest"], ("by", "at"), actor, now_ms)
+        else:
+            _carry(data["notClaimSuggest"], old["notClaimSuggest"], ("by", "at"))
+
+    if suggesting:
+        suggest_log.append(dict({"what": "clear"} if suggest is None else {"what": "suggest", "why": suggest["why"]},
+                                by=actor["id"], at=now_ms))
+
+    # Both histories are the server's alone. A client's copy is replaced by the stored one before anything is added
     # to it, so a device can neither rewrite who closed it nor append on its own.
-    log = list(old.get("closeLog") or [])
     if "closed" in data and isinstance(new, dict):
         new = data["closed"] = dict(new)
         if closing:
@@ -425,10 +625,11 @@ def guard_claim_tracking(data, actor, old, told, now_ms):
             _carry(new, was or {}, ("by", "at"))
     elif closing and was is not None:
         log.append({"what": "reopen", "how": was.get("how"), "by": actor["id"], "at": now_ms})
-    if log:
-        data["closeLog"] = log
-    else:
-        data.pop("closeLog", None)
+    for field, entries in (("closeLog", log), ("suggestLog", suggest_log)):
+        if entries:
+            data[field] = entries
+        else:
+            data.pop(field, None)
     return None
 
 

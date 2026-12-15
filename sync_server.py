@@ -42,6 +42,7 @@ import v2_perms
 import v2_outside
 import wa_client
 import claim_mail
+import insurance_jobs
 import insurance_rules
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -417,6 +418,7 @@ OWN_ANSWER_ROUTES = frozenset((
     "/pull", "/my/coaching", "/my/reviews", "/gps", "/gps/latest", "/gps/fleet", "/challans",
     "/health", "/roster",
     "/crew/reviews",      # round 6b: the server's trace of every review, for the logins that read crew performance
+    "/insurance/active",  # which buses are in service, for the logins that keep the insurance policies
 ))
 
 
@@ -1079,8 +1081,9 @@ CREW_ROLES = ("driver", "conductor")
 _SEED_PIN = {uid: pin for uid, _n, _r, pin in SEED_USERS}
 
 
-# `office` is a read-only login: how the drivers and conductors are performing
-# and what passengers said about them, and nothing else. It is deliberately
+# `office` reads how the drivers and conductors are performing and what passengers
+# said about them, and keeps the insurance policies (the owner's answer 3, 15 Dec
+# 2026); it writes nothing else of the business. It is deliberately
 # absent from PII_ROLES below, so the crew records it receives arrive with the
 # phone number, address, licence, documents and salary stripped out — an office
 # clerk comparing ratings has no business holding a driver's Aadhaar.
@@ -1345,7 +1348,7 @@ _PIECE_WRITERS = {"owner", "supervisor", "store", "crewmanager"}
 _INCIDENT_WRITERS = {"owner", "supervisor"}
 # Who keeps the insurance policies. v2_perms.assert_insurance_roles holds this to
 # v2_perms.INSURANCE_ROLES and to the store's readers, at import and on /health.
-_INSURANCE_WRITERS = {"owner", "supervisor"}
+_INSURANCE_WRITERS = {"owner", "supervisor", "office"}
 WRITE_ROLES = {
     "ledger":        {"owner", "supervisor", "store"},
     "purchases":     {"owner", "supervisor", "store"},
@@ -1409,9 +1412,10 @@ WRITE_ROLES = {
     "trips":         {"owner", "supervisor", "driver"},
     "triplog":       {"owner", "supervisor", "driver"},
     # Operational stores every role legitimately writes:
-    # The office login writes two things and only two: its own attendance,
-    # and the usage counters every login writes. No crew record, no rating,
-    # no bus — it is a window, not a desk.
+    # The office login writes its own attendance, the usage counters every login
+    # writes, what was said to a crew member (crewnotes) and the insurance
+    # policies, with the part of the bus and of the garage row a policy needs
+    # (v2_perms.may_write_insurance_part). No crew record, no rating, no bus.
     "attendance":    {"owner", "supervisor", "crewmanager", "office", "store", "mechanic", "driver", "conductor"},
     # Every role records its own daily usage counters; the report is read-only
     # aggregation over them, and nothing here carries business data.
@@ -1596,7 +1600,7 @@ _REPLAY_STAMPED = {
     # The claim's server stamps and the whole sent record: a device pushing back a
     # claim it pulled, with any of these missing or different, changed nothing a
     # person typed -- and the sent record is never the device's to change anyway.
-    # The close history is the server's alone (insurance-tracker-contract.md §6.3).
+    # The close and suggestion histories are the server's alone (insurance-tracker-contract.md §6.3).
     "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS
                   + insurance_rules.CLAIM_REPLAY_EXTRA,
     # A follow-up's retry after a lost response is ONE note, never "cannot be
@@ -2361,6 +2365,10 @@ def _guard_claim(rid, data, actor, old):
     if data.get("_deleted"):
         if (sent or told) and not old.get("_deleted"):
             return "a sent or told claim is never deleted"
+        # A delete takes the mark off as a reopen does, so it is the owner's too.
+        if (insurance_rules.is_not_claimed(old.get("closed")) and not old.get("_deleted")
+                and not v2_perms.may_mark_not_claimed(actor["role"])):
+            return insurance_rules.ONLY_OWNER_REOPENS
         return None
 
     def keep(fields):
@@ -2551,7 +2559,7 @@ def _not_claimed(claim):
     """The stored close when the claim is closed as "not claiming this one" (insurance-tracker-contract.md §4.3),
     else None. The sheet offers no Send on one, so only a stale sheet asks the routes about it."""
     closed = (claim or {}).get("closed")
-    return closed if isinstance(closed, dict) and closed.get("how") == "notclaimed" else None
+    return closed if insurance_rules.is_not_claimed(closed) else None
 
 
 def _claim_incident_refusal(inp):
@@ -3073,8 +3081,9 @@ def _read_secret(env_name, filename):
 REDPRO_INGEST_TOKEN = _read_secret("REDPRO_INGEST_TOKEN", ".redpro_ingest_token")
 _REDPRO_TOKEN_OK = len(REDPRO_INGEST_TOKEN) >= 24
 # The scheduler's token (GitHub Actions, .github/workflows/ai-jobs.yml): it can only START the AI
-# jobs (/ai/reviews, /ai/names, /ai/gate, /ai/core, /ai/reports, /ai/coaching, /ai/digest), never
-# write data, so a leak of it costs at most some Claude calls, which each job caps per day.
+# jobs (/ai/reviews, /ai/names, /ai/gate, /ai/core, /ai/reports, /ai/coaching, /ai/digest,
+# /ai/insurance), never write data, so a leak of it costs at most some Claude calls, which each job
+# caps per day, and an insurance reminder sent to our own numbers when it was due anyway.
 AI_CRON_TOKEN = os.environ.get("AI_CRON_TOKEN", "").strip()
 
 
@@ -4895,6 +4904,30 @@ def login_disabled(user_id):
 _UNSAFE_ID = re.compile(r"[<>\"'`&\x00-\x1f]")
 
 
+def _stale_refusal(store, rid, row, actor=None):
+    """The refusal of a write that lost to the stored `row` (updatedAt, data, rev). `actor`, for a login not sent
+    this store whole: the stored copy goes with it as /pull would send it to them."""
+    entry = {"store": store, "id": rid, "reason": "stale"}
+    stored = row[1] if row is not None else None
+    if stored is not None and len(stored) <= STALE_COPY_MAX_BYTES:
+        # Sent so the client can re-apply on top of it without a
+        # second round trip — and so the fix is correct even when a
+        # rev was skipped, which is why contract §9(d) can hand the
+        # rev collision over instead of blocking on it.
+        try:
+            copy = {"store": store, "id": rid, "data": json.loads(stored)}
+            copy = redact_for(actor, copy) if actor else copy
+            if copy:
+                entry["server"] = {"data": copy["data"], "updatedAt": row[0], "rev": row[2]}
+        except Exception:
+            pass          # an unparseable stored row is still a refusal
+    # Omitted above the cap so one stale job card carrying inline
+    # photos as `data:` URLs cannot turn a refusal into a 6 MiB
+    # response. The client defers the key a tick and lets the next
+    # /pull deliver the copy instead.
+    return entry
+
+
 def push(records, actor=None):
     """Apply pushed records. When `actor` (the authenticated user) is given, enforce
     the write matrix and stamp immutable server-truth provenance (_by/_byRole/_org)
@@ -4918,7 +4951,9 @@ def push(records, actor=None):
             upd = int(r.get("updatedAt") or 0)
             if not store or not rid:
                 continue
-            if actor and not may_write(actor["role"], store):
+            part = bool(actor) and not may_write(actor["role"], store) \
+                and v2_perms.may_write_insurance_part(actor["role"], store)
+            if actor and not part and not may_write(actor["role"], store):
                 rejected += 1
                 refused.append({"store": store, "id": rid, "reason": "role may not write this store"})
                 continue
@@ -4944,7 +4979,7 @@ def push(records, actor=None):
                         data[kp] = rid
                     elif str(data[kp]) != str(rid):
                         why = "record id does not match its data"
-                    elif data.get("_redacted"):
+                    elif data.get("_redacted") and not part:      # a part write stores none of the copy
                         why = "record is a redacted copy"
                 if why:
                     rejected += 1
@@ -4980,6 +5015,20 @@ def push(records, actor=None):
                     existing = json.loads(row[1])
                 except Exception:
                     existing = None
+            if part:
+                # From here on the record is the stored one with the insurance part
+                # taken from the body, so every rule below judges that and the rest
+                # of the body is gone.
+                mine, why = insurance_rules.part_write(store, rid, data, existing, actor, now_ms(),
+                                                       row is None or upd > (row[0] or 0))
+                if why:
+                    rejected += 1
+                    refused.append(_stale_refusal(store, rid, row, actor) if why == insurance_rules.STALE
+                                   else {"store": store, "id": rid, "reason": why})
+                    continue
+                data = dict(mine, **{k: data[k] for k in ("_by", "_byRole", "_org", "updatedAt")})
+            elif isinstance(data, dict):
+                data.pop(insurance_rules.SEEN, None)      # for a part write to read, and never stored
             if actor and isinstance(data, dict):
                 # Who first wrote the record survives every later edit; _by is
                 # only the last writer.
@@ -5026,7 +5075,10 @@ def push(records, actor=None):
                 # OTHER phone and never by the one that needed it, which went on
                 # showing the job card without the part. A changed payload gets
                 # a later timestamp so its author sees it too.
-                if json.dumps(data, sort_keys=True) != before_guard:
+                # A part write is always such a correction: what is stored is never
+                # the copy that was sent. And whether it is stale is part_write's to
+                # say, above: the row's own stamp moves for an odometer too.
+                if part or json.dumps(data, sort_keys=True) != before_guard:
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts
@@ -5093,23 +5145,7 @@ def push(records, actor=None):
                 # is not changed, quarantines it — which is strictly better than
                 # today, where v1 loses the record silently and says it sent.
                 rejected += 1
-                entry = {"store": store, "id": rid, "reason": "stale"}
-                stored = row[1] if row is not None else None
-                if stored is not None and len(stored) <= STALE_COPY_MAX_BYTES:
-                    # Sent so the client can re-apply on top of it without a
-                    # second round trip — and so the fix is correct even when a
-                    # rev was skipped, which is why contract §9(d) can hand the
-                    # rev collision over instead of blocking on it.
-                    try:
-                        entry["server"] = {"data": json.loads(stored),
-                                           "updatedAt": row[0], "rev": row[2]}
-                    except Exception:
-                        pass          # an unparseable stored row is still a refusal
-                # Omitted above the cap so one stale job card carrying inline
-                # photos as `data:` URLs cannot turn a refusal into a 6 MiB
-                # response. The client defers the key a tick and lets the next
-                # /pull deliver the copy instead.
-                refused.append(entry)
+                refused.append(_stale_refusal(store, rid, row))
         if moves:
             rev = _log_stock_moves(c, moves, applied_ledger, actor, rev)
         c.commit()
@@ -5494,7 +5530,7 @@ def redact_for(actor, rec):
     if st == "meta" and role not in v2_perms.META_MONEY_ROLES:
         drop = _META_MONEY
     elif not actor or role in PII_ROLES:
-        return rec
+        drop = ()
     elif st in ("rbreviews", "rbcomplaints") and role == "office":
         # The office may read the review; it may not read the passenger out of
         # it. `itslookup` is withheld at the store level for carrying a PNR, a
@@ -5508,13 +5544,20 @@ def redact_for(actor, rec):
     elif st == "buses":
         drop = v2_perms.FIELD_REDACT["buses"]
     else:
-        return rec
-    if not any(k in d for k in drop):
-        return rec
-    # Marked, so the device knows this copy is partial: it is never pushed back,
-    # and a full copy replaces it if a manager later signs in on that device.
-    d = dict({k: v for k, v in d.items() if k not in drop}, _redacted=True)
-    return dict(rec, data=d)
+        drop = ()
+    # The insurance policy's document goes to INSURANCE_ROLES alone, a set of its own:
+    # the crew manager is in PII_ROLES and not in it, the office the other way round.
+    seen = v2_perms.without_policy_photo(role, d) if st == "buses" else d
+    if seen is not d or any(k in d for k in drop):
+        # Marked, so the device knows this copy is partial: it is never pushed back,
+        # and a full copy replaces it if a manager later signs in on that device.
+        rec = dict(rec, data=dict({k: v for k, v in seen.items() if k not in drop}, _redacted=True))
+    if v2_perms.may_write_insurance_part(role, st):
+        # Comes back with the office's policy save, and says what that save changed.
+        part = insurance_rules.part_seen(st, d)
+        if part is not None:
+            rec = dict(rec, data=dict(rec["data"], **{insurance_rules.SEEN: part}))
+    return rec
 
 
 def pull(since, limit=None, actor=None, only=None, defer=None):
@@ -6296,6 +6339,10 @@ WA_APP_SECRET = os.environ.get("WA_APP_SECRET", "")     # validates X-Hub-Signat
 WA_ALLOW_UNSIGNED = os.environ.get("WA_ALLOW_UNSIGNED", "") == "1"   # local testing only
 WA_PROMPT_TEMPLATE = os.environ.get("WA_PROMPT_TEMPLATE", "")   # approved template for out-of-window sends
 WA_TEMPLATE_LANG = os.environ.get("WA_TEMPLATE_LANG", "en")
+# The insurance reminders (insurance_tick): their approved template, and who gets
+# them, comma-separated numbers with the country code.
+WA_INSURANCE_TEMPLATE = os.environ.get("WA_INSURANCE_TEMPLATE", "")
+INSURANCE_WA_TO = os.environ.get("INSURANCE_WA_TO", "")
 
 
 def wa_send(to, text, last_inbound_ms=None):
@@ -6333,6 +6380,180 @@ def wa_prompt_odometer(to):
         return True
     except wa_client.WAError:
         return False
+
+
+# ----------------------------- insurance: which buses run, and the reminders --
+# insurance-tracker-owner-answers.md §1 and §5. The rules are insurance_jobs'; this
+# is the part that needs the database, the GPS feed and WhatsApp.
+
+def _insurance_active(now):
+    """(the buses in service, the live bus records, the live policy records)."""
+    _gps_hydrate()
+    with _lock:
+        c = db()
+        try:
+            rows = {st: [dict(d, id=rid) for rid, d in _store_rows(c, st).items()]
+                    for st in ("buses", "fuel", "rbassign", "policies")}
+        finally:
+            c.close()
+    gps = [{"reg": v.get("reg") or k, "lastPing": v.get("lastPing")} for k, v in list(LIVE_GPS.items())]
+    active = insurance_jobs.active_buses(rows["buses"], rows["fuel"], rows["rbassign"], gps, now)
+    return active, rows["buses"], rows["policies"]
+
+
+def insurance_active(me):
+    """GET /insurance/active -> (status, body): the buses in service, for the logins that keep the policies."""
+    if not me:
+        return 401, {"error": "unauthorized"}
+    if not v2_perms.may_insure(me.get("role")):
+        return 403, {"error": "forbidden"}
+    now = now_ms()
+    return 200, {"asOf": now, "days": insurance_jobs.ACTIVE_DAYS, "buses": _insurance_active(now)[0]}
+
+
+def insurance_wa_set():
+    """Can the insurance reminders go out at all?"""
+    return bool(WA_TOKEN and WA_PHONE_ID and WA_INSURANCE_TEMPLATE and insurance_jobs.recipients(INSURANCE_WA_TO)[0])
+
+
+# What was sent lives in `sys`, the server's private key/value table, as a claim's
+# send lock does: /pull reads only `records`, so no device ever receives it. One row
+# per (bus, expiry, threshold), holding who it reached, as a digest of the number.
+# Per recipient, because one number failing must neither lose its reminder nor send
+# the other person theirs again every ten minutes.
+_INS_SENT = "insremind:"
+_INS_FAILS = "insremindfail:"             # + a recipient's digest: how many sends to them failed on one day (IST)
+_INS_TRIES_A_DAY = 3                      # a wrong number or a paused template is not asked every ten minutes
+_INS_LOCK = "insremindlock"
+_INS_LOCK_TTL_MS = 6 * 60 * 1000          # longer than the host lets one request run
+
+
+def _insurance_sent(c):
+    """{reminder key: {recipient digest: ms}}"""
+    out = {}
+    for k, v in c.execute("SELECT k,v FROM sys WHERE k LIKE ?", (_INS_SENT + "%",)).fetchall():
+        try:
+            got = json.loads(v)
+        except Exception:
+            got = None
+        out[k[len(_INS_SENT):]] = got if isinstance(got, dict) else {}
+    return out
+
+
+def _insurance_record_sent(keys, who, now):
+    """`keys` reached `who`. Called only once WhatsApp has accepted the message."""
+    with _lock:
+        c = db()
+        try:
+            log = _insurance_sent(c)
+            for key in keys:
+                c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                          (_INS_SENT + key, json.dumps(dict(log.get(key) or {}, **{who: now}))))
+            c.commit()
+        finally:
+            c.close()
+
+
+def _insurance_fails(who, now, failed=False):
+    """How many sends to `who` have failed today (IST), after adding this one if it `failed`. Yesterday's row is
+    written over, so there is one row a recipient."""
+    day = claim_mail.iso_day(now)
+    with _lock:
+        c = db()
+        try:
+            row = c.execute("SELECT v FROM sys WHERE k=?", (_INS_FAILS + who,)).fetchone()
+            was, _, n = str(row[0]).partition(" ") if row else ("", "", "")
+            n = (int(n) if was == day and n.isdigit() else 0) + (1 if failed else 0)
+            if failed:
+                c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                          (_INS_FAILS + who, "%s %d" % (day, n)))
+                c.commit()
+            return n
+        finally:
+            c.close()
+
+
+def _insurance_lock(mine, now):
+    """One run at a time: a press while the scheduler's run is sending would send everything twice."""
+    with _lock:
+        c = db()
+        try:
+            row = c.execute("SELECT v FROM sys WHERE k=?", (_INS_LOCK,)).fetchone()
+            if row and now - int(str(row[0]).split(" ")[0]) > _INS_LOCK_TTL_MS:      # a run that died holding it
+                c.execute("DELETE FROM sys WHERE k=? AND v=?", (_INS_LOCK, row[0]))
+            c.execute("INSERT INTO sys(k,v) VALUES(?,?) ON CONFLICT(k) DO NOTHING", (_INS_LOCK, mine))
+            c.commit()
+            return c.execute("SELECT v FROM sys WHERE k=?", (_INS_LOCK,)).fetchone()[0] == mine
+        finally:
+            c.close()
+
+
+def _insurance_unlock(mine):
+    with _lock:
+        c = db()
+        try:
+            c.execute("DELETE FROM sys WHERE k=? AND v=?", (_INS_LOCK, mine))
+            c.commit()
+        finally:
+            c.close()
+
+
+def insurance_tick(now=None, send=None):
+    """POST /ai/insurance -> (status, body): the WhatsApp reminders due now, one message to each recipient.
+
+    The answer is counts only, since the scheduler prints it in its log."""
+    to, bad = insurance_jobs.recipients(INSURANCE_WA_TO)
+    if not insurance_wa_set():
+        return 200, {"ok": True, "configured": False}
+    now = now or now_ms()
+    send = send or wa_client.send_template
+    out = {"ok": True, "configured": True, "due": 0, "sent": 0, "failed": 0}
+    if bad:
+        out["badNumbers"] = bad            # an entry in INSURANCE_WA_TO that is not a number reaches nobody
+    if not insurance_jobs.in_send_window(now):
+        return 200, dict(out, why="outside 09:00 to 20:00 IST")
+    mine = "%d %s" % (now, uuid.uuid4().hex)
+    if not _insurance_lock(mine, now):
+        return 200, dict(out, why="another run is sending")
+    try:
+        active, buses, policies = _insurance_active(now)
+        # A bus marked not on the road has no policy to renew, whatever its paper says (contract §4.1.6, step 1).
+        off = {p.get("busId") for p in policies if p.get("kind") == "off" and p.get("on") is True}
+        active = [a for a in active if a["busId"] not in off]
+        with _lock:
+            c = db()
+            try:
+                log = _insurance_sent(c)
+            finally:
+                c.close()
+        for n, number in enumerate(to, 1):
+            who = hashlib.sha256(number.encode()).hexdigest()[:16]
+            due = insurance_jobs.due_reminders(active, buses, {k for k, got in log.items() if who in got}, now)
+            out["due"] = max(out["due"], len(due))
+            if not due:
+                continue
+            if _insurance_fails(who, now) >= _INS_TRIES_A_DAY:
+                print("insurance reminder: recipient %d of %d not tried: %d sends failed today, again tomorrow"
+                      % (n, len(to), _INS_TRIES_A_DAY), flush=True)
+                out["failed"] += 1             # not reached is not reached, tried or not
+                continue
+            batch, params = insurance_jobs.one_message(due)
+            try:
+                send(WA_TOKEN, WA_PHONE_ID, number, WA_INSURANCE_TEMPLATE, WA_TEMPLATE_LANG, body_params=params)
+            except Exception as e:
+                # Which recipient by its place in the list, and Meta's reason without any long number in it.
+                print("insurance reminder: recipient %d of %d not sent: %s"
+                      % (n, len(to), re.sub(r"\d{5,}", "#", str(e))[:200]), flush=True)
+                _insurance_fails(who, now, failed=True)
+                out["failed"] += 1
+                continue
+            _insurance_record_sent([d["key"] for d in batch], who, now)
+            out["sent"] += 1
+    finally:
+        _insurance_unlock(mine)
+    # Not 200 when somebody was not reached: the scheduler's run goes red. The next one tries again, up to
+    # _INS_TRIES_A_DAY failures a day for each recipient.
+    return (502 if out["failed"] else 200), dict(out, ok=not out["failed"])
 
 
 def _wa_last_inbound(phone):
@@ -6996,7 +7217,10 @@ class Handler(BaseHTTPRequestHandler):
                                      # Whether a claim can be mailed: a yes/no and the limit,
                                      # never the host, the user, an address or the password.
                                      "mailSet": claim_mail.mail_set(claim_mail.config()),
-                                     "mailMaxMb": claim_mail.config()["maxMb"]})
+                                     "mailMaxMb": claim_mail.config()["maxMb"],
+                                     # Whether the insurance reminders can go out: a yes/no,
+                                     # never a number.
+                                     "insuranceWaSet": insurance_wa_set()})
         if u.path.startswith("/uploads/"):
             name = os.path.basename(u.path)
             fp = os.path.join(UPLOADS, name)
@@ -7065,6 +7289,12 @@ class Handler(BaseHTTPRequestHandler):
             if self._rate_limited(me, "sync"):
                 return None
             status, body = crew_perf_answer(me)
+            return self._send(status, body, cache="no-store")
+        if u.path == "/insurance/active":            # which buses are in service, for whoever keeps the policies
+            me = self._auth_user()
+            if me and self._rate_limited(me, "sync"):
+                return None
+            status, body = insurance_active(me)
             return self._send(status, body, cache="no-store")
         if u.path == "/pull":
             me = self._auth_user()
@@ -7836,6 +8066,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(502, {"error": "Claude answered %s" % e.code})
             except Exception as e:
                 return self._send(502, {"error": "AI upstream error: %s" % type(e).__name__})
+
+        if u.path == "/ai/insurance":                # the insurance reminders on WhatsApp (the scheduler)
+            h = self.headers.get("Authorization") or ""
+            if not (_ai_trigger_ok(h)):
+                me = self._auth_user()
+                if not me:
+                    return self._send(401, {"error": "unauthorized"})
+                if me["role"] not in ("owner", "supervisor"):
+                    return self._send(403, {"error": "forbidden"})
+            try:
+                return self._send(*insurance_tick())
+            except Exception as e:
+                return self._send(502, {"error": "insurance reminders failed: %s" % type(e).__name__})
 
         if u.path == "/ai/names":                    # match typed redBus names to crew (extension or office)
             h = self.headers.get("Authorization") or ""
