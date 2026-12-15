@@ -949,7 +949,8 @@ var NextBusAdmin = (function (root) {
       if (!broken) rec.odometer = r.odo === null ? 0 : r.odo;
       /* no full/part any more (owner, 7 Dec): a corrected fill is a whole trip, so an old part-fill mark is dropped */
       if (isNum(r.belowLast)) rec.odoBelowLast = r.belowLast; else delete rec.odoBelowLast;
-      if (kind === 'fuel') { delete rec.full; if (v.noKm) rec.noKm = true; else delete rec.noKm; applyFill(rec, o.extra || {}, true); }
+      /* the original app's "Filled to full" is back (owner, 14 Dec), so a fill saved as a part fill by mistake can be put right */
+      if (kind === 'fuel') { if (o.vals.full === false) rec.full = false; else delete rec.full; if (v.noKm) rec.noKm = true; else delete rec.noKm; applyFill(rec, o.extra || {}, true); }
       return ctx.write(kind, rec).then(function () { return { ok: true, rec: rec }; });
     });
   }
@@ -963,7 +964,7 @@ var NextBusAdmin = (function (root) {
     if (!r) return goneSpec(W.t('baEditFill'));
     var bus = busById(ctx, r.busId), reg = bus ? String(bus.regNo || bus.id) : String(r.busId || '');
     var broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-    var form = { busy: false, noKm: kind === 'fuel' && r.noKm === true };
+    var form = { busy: false, noKm: kind === 'fuel' && r.noKm === true, full: r.full !== false };
     var fx = kind === 'fuel' ? fillExtra({ pumps: knownPumps(rowsOf(ctx, 'fuel')), pump: r.pump, place: r.place || (isNum(r.lat) && isNum(r.lng) ? r.lat + ', ' + r.lng : '') }) : null;
     var NF = root.NextFleet;
     function num(v) { return isNum(v) ? String(Math.round(v * 100) / 100) : ''; }
@@ -978,7 +979,8 @@ var NextBusAdmin = (function (root) {
         (!broken && !form.noKm ? '<p class="k-foot" id="n4-lastkm"></p><div id="n4-lowerbox"></div>' : '') +
         (kind === 'fuel' && NF && NF.noKmBox ? NF.noKmBox(form.noKm) : '') +
         (broken ? '<p class="k-foot">' + esc(W.t('n4FlOdoBroken')) + '</p>' : '') +
-        (kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '');
+        (kind === 'fuel' ? '<div class="sh-gap"></div>' + fx.html() : '') +
+        (kind === 'fuel' && NF && NF.fullBox ? NF.fullBox(form.full) : '');
     }
     return {
       name: 'fuelEdit', title: W.t('baEditFill'), sub: W.t(kind === 'def' ? 'n4FlAdblue' : 'n4FlDiesel'), detent: 'large', body: html(),
@@ -986,7 +988,7 @@ var NextBusAdmin = (function (root) {
       onOpen: function (h) {
         var el = h.el;
         function v(i) { var n = el.querySelector('#' + i); return n ? n.value : ''; }
-        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm, allowLower: !!form.allowLower }; }
+        function vals() { return { litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm, full: form.full, allowLower: !!form.allowLower }; }
         function check() {
           var cur = busById(ctx, r.busId), fills = rowsOf(ctx, kind);
           var vv = { busId: r.busId, kind: kind, litres: v('n4-lit'), cost: v('n4-amt'), odometer: v('n4-odo'), noKm: form.noKm };
@@ -1015,6 +1017,7 @@ var NextBusAdmin = (function (root) {
         el.addEventListener('change', function (ev) {
           if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); }
           if (ev.target && ev.target.id === 'n4-lowerok') { form.allowLower = !!ev.target.checked; check(); }
+          if (ev.target && ev.target.id === 'n4-full') { form.full = !!ev.target.checked; }
         });
         if (fx) fx.wire(el, check);
         K.on(el, 'baSave', function (b) {
