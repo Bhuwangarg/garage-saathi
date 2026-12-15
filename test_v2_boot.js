@@ -66,6 +66,10 @@ const ORDER = [
    * the insurers -- reached from People, Attention, a bus's page and Me, so a ui/ builder like passes.js and not a
    * screen. Every neighbour is resolved at call time; at load it registers its words and declares `Claim`. */
   'ui/claims.js',
+  /* CHANGED ON PURPOSE, insurance-tracker (15 Dec 2026): the policy sheets and Policy.stateOf, the one answer to
+   * "is this bus insured" (docs/v2/plan/insurance-tracker-frontend-slices.md section 4). It calls Claim.* and
+   * Buses.* at call time, so it follows ui/claims.js. */
+  'ui/policy.js',
   'ui/nav.js',
   'db.js', 'sync.js', 'pullapply.js', 'night.js',
   /* outside.js is pure, like the three above it: rows and `now` go in, a number
@@ -106,6 +110,8 @@ const STYLES = ['ui/tokens.css', 'ui/components.css', 'ui/screens.css', 'ui/logi
                 'ui/buses.css', 'ui/fuel.css', 'ui/money.css', 'ui/people.css', 'ui/reviews.css',
                 // CHANGED ON PURPOSE, insurance-claim-mail: the claim's sheets' own stylesheet (v2/ui/claims.js).
                 'ui/claims.css',
+                // CHANGED ON PURPOSE, insurance-tracker: the Policies register, the walk and the policy sheets.
+                'ui/insurance.css',
                 'ui/store.css', 'ui/me.css',
                 // The Saathi design system (docs/v2/plan/saathi-design-ui.md), linked last.
                 'ui/saathi.css'];
@@ -122,6 +128,8 @@ const STYLES = ['ui/tokens.css', 'ui/components.css', 'ui/screens.css', 'ui/logi
  * adjacent pair throw; it cannot, without introducing the load-time coupling the
  * codebase spent effort removing, so the swap is caught here instead. */
 const DEPS = {
+  /* insurance-tracker: the policy sheets build on the photo viewer, the overlay and the claim rules. */
+  'ui/policy.js': ['ui/icons.js', 'ui/words.js', 'ui/overlay.js', 'ui/photos.js', 'ui/claims.js'],
   'ui/states.js': ['ui/icons.js'],
   'ui/overlay.js': ['ui/icons.js'],
   'ui/photos.js': ['ui/icons.js'],
