@@ -277,7 +277,9 @@
 
   var registered = false;
   function register() {
-    if (registered || !root.W || typeof root.W.register !== 'function') return;
+    // Only in v2, where words.js has put w() on the page. Saathi Next loads this file for its pure rules alone, and
+    // its own W.register rejects v2's plural word objects; it draws the claim with its own cl* words.
+    if (registered || typeof root.w !== 'function' || !root.W || typeof root.W.register !== 'function') return;
     root.W.register(WORDS);
     registered = true;
   }
