@@ -384,7 +384,9 @@ test("the fill form: bus, litres over zero, rupees; diesel needs the km reading,
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { busId: null }), {}).ok, false);
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { litres: '0' }), {}).ok, false);
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { litres: '' }), {}).ok, false);
-  assert.strictEqual(F.validateFill(Object.assign({}, ok, { cost: '' }), {}).ok, false);
+  const noRs = F.validateFill(Object.assign({}, ok, { cost: '' }), {});
+  assert.strictEqual(noRs.ok, true, 'the amount may be left empty, as in the original app (owner, 14 Dec)'); assert.strictEqual(noRs.cost, 0);
+  assert.strictEqual(F.validateFill(Object.assign({}, ok, { cost: 'abc' }), {}).ok, false, 'an amount that is not a number');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '411000' }), { last: 412000 }).ok, false, 'lower than the last');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '412000' }), { last: 412000 }).ok, true, 'equal is a bus that has not moved');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '4x' }), { last: 1 }).ok, false);
@@ -395,6 +397,37 @@ test("the fill form: bus, litres over zero, rupees; diesel needs the km reading,
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { odometer: '5', noKm: true }), { last: 412000 }).odo, null, 'a reading left in the box is not taken once ticked');
   const def = F.validateFill(Object.assign({}, ok, { kind: 'def', odometer: '1' }), { last: 412000, broken: true });
   assert.strictEqual(def.ok, true); assert.strictEqual(def.odo, null, 'AdBlue on a broken-marked bus is not asked a reading');
+});
+
+test("the fill form's live panel is the original app's (owner, 14 Dec): last fill, run since it, this tank, usual", () => {
+  const D = 86400000, now = new Date(2026, 11, 14, 12, 0).getTime(), bus = { id: 'b1' };
+  const fills = [
+    { id: 'a', busId: 'b1', at: now - 3 * D, litres: 100, odometer: 10000 },
+    { id: 'b', busId: 'b1', at: now - 2 * D, litres: 100, odometer: 10400 },
+    { id: 'c', busId: 'b1', at: now - 1 * D, litres: 100, odometer: 10800, pump: 'HP' }
+  ];
+  const txt = (h) => h.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  assert.strictEqual(F.panelHtml(null, fills, {}), '', 'no bus, no panel');
+  assert(/First fill for this bus/.test(txt(F.panelHtml(bus, [], { at: now }))));
+  assert(/Odometer marked not working/.test(txt(F.panelHtml(bus, fills, { at: now, off: true }))));
+  const t0 = txt(F.panelHtml(bus, fills, { at: now }));
+  assert(/Last fill · \d+ \w+ · HP 10,800 km · 100 L/.test(t0), t0);
+  assert(/Run since that fill type the reading above/.test(t0) && /usual 4(\.0)? km\/l/.test(t0), t0);
+  const t1 = txt(F.panelHtml(bus, fills, { at: now, odo: 11200 }));
+  assert(/Run since that fill 400 km/.test(t1) && /This tank type the litres above/.test(t1), t1);
+  const t2 = F.panelHtml(bus, fills, { at: now, odo: 11200, litres: 100 });
+  assert(/This tank 4(\.0)? km\/l/.test(txt(t2)) && !/n4-fp-red/.test(t2), t2);
+  const low = F.panelHtml(bus, fills, { at: now, odo: 11200, litres: 200 });
+  assert(/This tank 2(\.0)? km\/l/.test(txt(low)) && /n4-fp-red/.test(low), 'below 80% of usual is red');
+  const back = F.panelHtml(bus, fills, { at: now, odo: 10500, litres: 50 });
+  assert(/Lower than the last fill\. Check the reading\./.test(txt(back)) && /n4-fp-red/.test(back));
+  assert(/part fill — counted in the next full tank/.test(txt(F.panelHtml(bus, fills, { at: now, odo: 11200, litres: 50, full: false }))));
+  const part = fills.concat([{ id: 'p', busId: 'b1', at: now - 3600000, litres: 50, odometer: 11000, full: false }]);
+  assert(/This tank 4(\.0)? km\/l/.test(txt(F.panelHtml(bus, part, { at: now, odo: 11400, litres: 100 }))), 'a part fill since the last full tank rides into this one, as on the Diesel page');
+  const rf = txt(F.panelHtml(bus, fills, { at: now, odo: 11500, ref: { km: 11000, at: now - 3600000, from: 'bus' } }));
+  assert(/Bus reading since · \d+ \w+ 11,000 km/.test(rf) && /Run since that fill 500 km/.test(rf), 'a higher bus reading is said and counted from: ' + rf);
+  const bd = txt(F.panelHtml(bus, fills, { at: now - 1.5 * D, odo: 10600 }));
+  assert(/10,400 km/.test(bd) && /Run since that fill 200 km/.test(bd) && !/HP/.test(bd), 'a back-dated fill is measured from the fill before its day: ' + bd);
 });
 
 test('a fill dated back (owner, 7 Dec): the day is checked, placed at that day, and bounded by the readings either side of it', () => {
@@ -414,16 +447,6 @@ test('a fill dated back (owner, 7 Dec): the day is checked, placed at that day, 
   assert.strictEqual(F.lastReading(bus, fills), 11000, 'a fill for today is bounded by everything');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-05', odometer: '11200' }), { now, last: 10000, next: 11000 }).ok, false, 'above the later fill');
   assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-05', odometer: '10600' }), { now, last: 10000, next: 11000 }).ok, true);
-  // owner's recording, 8 Dec: a slip for an earlier day typed at a later time of day than another fill of that day was
-  // refused against it. A fill of the same day bounds a back-dated one neither way; one of a later day still does.
-  const sameDay = [{ id: 'p', busId: 'b1', at: F.fillAt('2026-12-02', now) + 3 * 3600000, odometer: 497470 },
-    { id: 'q', busId: 'b1', at: F.fillAt('2026-12-01', now), odometer: 496300 }, { id: 'r', busId: 'b1', at: F.fillAt('2026-12-04', now), odometer: 499900 }];
-  const at2 = F.fillAt('2026-12-02', now);
-  assert.strictEqual(F.nextReading(bus, sameDay, at2), 499900, 'a later fill of the same day is not "a later fill"');
-  assert.strictEqual(F.lastReading(bus, sameDay, at2), 496300, 'an earlier fill of the same day is not the floor either');
-  assert.strictEqual(F.nextInfo(bus, sameDay, at2).at, F.fillAt('2026-12-04', now), 'the later day it names is the 4th');
-  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-02', odometer: '498632' }), { now, last: 496300, next: 499900 }).ok, true, 'the recording\'s 498,632 saves');
-  assert.strictEqual(F.validateFill(Object.assign({}, ok, { day: '2026-12-02', odometer: '500000' }), { now, last: 496300, next: 499900 }).ok, false, 'above a later day\'s fill still stops');
   assert.strictEqual(F.daysLate({ at: now - 3 * D, loggedAt: now }), 3);
   assert.strictEqual(F.daysLate({ at: now - 3 * D }), 0, 'an old record was typed in when it happened');
 });
@@ -442,6 +465,27 @@ test('a back-dated reading above a later fill saves once the person says the lat
   const fills = [{ id: 'a', busId: 'b1', at: now - 12 * D, odometer: 450332 }, { id: 'b', busId: 'b1', at: now - 5 * D, odometer: 451978 }, { id: 'c', busId: 'b1', at: now - 1 * D, odometer: 460000 }];
   assert.deepStrictEqual(F.nextInfo(bus, fills, at), { km: 451978, at: now - 5 * D }, 'the lowest later reading, with its day');
   assert.ok(/id="n4-higherok"/.test(F.higherBox(451978, now - 5 * D, false)));
+});
+
+test('a fill dated back to a day that has a fill goes after it when its reading is higher (staff recording, 12 Dec 5:46 PM)', () => {
+  const D = 86400000, now = new Date(2026, 11, 12, 17, 46).getTime();
+  const bus = { id: 'b1', odometer: 63000 };
+  const sevenEvening = new Date(2026, 11, 7, 21, 10).getTime();
+  const fills = [{ id: 'a', busId: 'b1', at: new Date(2026, 10, 30, 9, 0).getTime(), odometer: 61644 }, { id: 'b', busId: 'b1', at: sevenEvening, odometer: 62713 }];
+  assert.ok(F.fillAt('2026-12-07', now) < sevenEvening, 'by the time of day alone it would go before the 9:10 PM fill');
+  const at = F.placeAt(bus, fills, '2026-12-07', now, 63844);
+  assert.ok(at > sevenEvening && at < new Date(2026, 11, 8).getTime(), 'after that day\'s lower reading, still on 7 Dec');
+  assert.strictEqual(F.nextReading(bus, fills, at), null, 'so 62,713 is not a later reading');
+  assert.strictEqual(F.lastReading(bus, fills, at), 62713, 'it is this fill\'s last reading');
+  const ok = { busId: 'b1', kind: 'fuel', litres: '248.04', cost: '24228.55', odometer: '63844', day: '2026-12-07' };
+  const r = F.validateFill(ok, { now, last: F.lastReading(bus, fills, at), next: F.nextReading(bus, fills, at) });
+  assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.strictEqual(r.aboveNext, undefined, 'nothing is marked wrong');
+  const early = F.placeAt(bus, fills, '2026-12-07', now, 62000);
+  assert.ok(early < sevenEvening && early >= new Date(2026, 11, 7).getTime(), 'a lower reading that day goes before it');
+  assert.strictEqual(F.placeAt(bus, fills, '2026-12-05', now, 63844), F.fillAt('2026-12-05', now), 'a day with no fill keeps the time of day');
+  assert.strictEqual(F.placeAt(bus, fills, '2026-12-12', now, 63844), now, 'today is now');
+  const off = F.validateFill(Object.assign({}, ok, { day: '2026-12-05' }), { now, last: 61644, next: 62713, nextAt: sevenEvening });
+  assert.strictEqual(off.ok, false); assert.ok(/7 /.test(off.reason) && /date/.test(off.reason), 'a different day: the reason names the later fill\'s day and asks for the date: ' + off.reason);
 });
 
 test('a reading below the last saves once the person says the last one is wrong; numbers typed with commas count (owner, 11 Dec)', () => {
