@@ -416,6 +416,7 @@ OWN_ANSWER_ROUTES = frozenset((
     "/pull", "/my/coaching", "/my/reviews", "/gps", "/gps/latest", "/gps/fleet", "/challans",
     "/health", "/roster",
     "/crew/reviews",      # round 6b: the server's trace of every review, for the logins that read crew performance
+    "/changelog",         # 16 Dec: who changed what, the owner's alone (saathi-next-changelog-ui.md)
 ))
 
 
@@ -761,6 +762,17 @@ def db():
         # than kept — see _rate_ok.
         c.execute("""CREATE TABLE IF NOT EXISTS ratelimit(
             k TEXT PRIMARY KEY, n BIGINT, win BIGINT)""")
+        # Who changed what (docs/v2/plan/saathi-next-changelog-ui.md): one row per accepted change a person pushed,
+        # written by push() in the same commit as the record. A table of its own, not a `records` store, so /pull
+        # never sends it and no phone keeps a copy; the owner reads it through GET /changelog.
+        c.execute("""CREATE TABLE IF NOT EXISTS changelog(
+            id TEXT PRIMARY KEY, at BIGINT, store TEXT, recid TEXT, action TEXT, byid TEXT, role TEXT, fields TEXT)""")
+        for _ix in ("CREATE INDEX IF NOT EXISTS changelog_at ON changelog(at)",
+                    "CREATE INDEX IF NOT EXISTS changelog_rec ON changelog(store, recid)"):
+            try:
+                c.execute(_ix)
+            except Exception:
+                pass
         # Record which schema this deploy expects, and say so when it changes.
         # Written after the CREATEs above, so it only lands if they succeeded.
         try:
@@ -4777,6 +4789,103 @@ def login_disabled(user_id):
 _UNSAFE_ID = re.compile(r"[<>\"'`&\x00-\x1f]")
 
 
+# --- change log (docs/v2/plan/saathi-next-changelog-ui.md) ---------------------------------------------------
+# `usage` is screen-open counting, thousands of rows a day and not a change to the business; the stores the server
+# alone writes are never pushed by a person.
+CHANGELOG_SKIP = frozenset({"usage"}) | frozenset(SERVER_INGEST_ONLY)
+CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
+_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id"})
+
+
+def _cl_clip(v):
+    """A value as the log keeps it: a photo is named, long text and big lists are cut."""
+    if isinstance(v, str):
+        if v.startswith("data:"):
+            return "(photo)"
+        return v if len(v) <= 200 else v[:200] + "\u2026"
+    if isinstance(v, (list, dict)):
+        try:
+            j = json.dumps(v, sort_keys=True, ensure_ascii=False)
+        except Exception:
+            return "(changed)"
+        return v if len(j) < 200 else "(changed)"
+    return v
+
+
+def changelog_entry(existing, data):
+    """(action, fields) for one accepted write, or None when nothing a person would call a change moved."""
+    if not isinstance(data, dict):
+        return None
+    old = existing if isinstance(existing, dict) else None
+    keys = [k for k in data if k not in _CL_SKIP_KEYS and not str(k).startswith("_")]
+    if old is None:
+        fields = {}
+        for k in sorted(keys)[:30]:
+            if data.get(k) not in (None, "", [], {}):
+                fields[k] = [None, _cl_clip(data[k])]
+        return ("add", fields)
+    was_del, now_del = bool(old.get("_deleted")), bool(data.get("_deleted"))
+    fields = {}
+    for k in sorted(set(keys) | set(k for k in old if k not in _CL_SKIP_KEYS and not str(k).startswith("_"))):
+        a, b = old.get(k), data.get(k)
+        if json.dumps(a, sort_keys=True, default=str) != json.dumps(b, sort_keys=True, default=str):
+            fields[k] = [_cl_clip(a), _cl_clip(b)]
+    if now_del and not was_del:
+        return ("delete", fields)
+    if was_del and not now_del:
+        return ("restore", fields)
+    return ("edit", fields) if fields else None
+
+
+def _log_change(c, store, rid, existing, data, actor):
+    if not actor or store in CHANGELOG_SKIP:
+        return
+    e = changelog_entry(existing, data)
+    if e is None:
+        return
+    action, fields = e
+    c.execute("INSERT INTO changelog(id,at,store,recid,action,byid,role,fields) VALUES(?,?,?,?,?,?,?,?)",
+              ("cl-" + uuid.uuid4().hex, now_ms(), store, str(rid), action, actor.get("id"), actor.get("role"),
+               json.dumps(fields, ensure_ascii=False, default=str)))
+
+
+def read_changelog(store=None, rid=None, by=None, before=None, limit=200):
+    """Newest first, inside the retention window; the window's older rows are swept, 500 at a time."""
+    limit = max(1, min(int(limit or 200), 500))
+    cutoff = now_ms() - CHANGELOG_DAYS * 86400000
+    where, args = ["at >= ?"], [cutoff]
+    if store:
+        where.append("store = ?"); args.append(store)
+        if rid:
+            where.append("recid = ?"); args.append(str(rid))
+    if by:
+        where.append("byid = ?"); args.append(by)
+    if before:
+        where.append("at < ?"); args.append(int(before))
+    with _lock:
+        c = db()
+        rows = c.execute("SELECT id,at,store,recid,action,byid,role,fields FROM changelog WHERE " + " AND ".join(where) +
+                         " ORDER BY at DESC LIMIT ?", tuple(args + [limit + 1])).fetchall()
+        try:
+            old = c.execute("SELECT id FROM changelog WHERE at < ? LIMIT 500", (cutoff,)).fetchall()
+            for r in old:
+                c.execute("DELETE FROM changelog WHERE id = ?", (r[0],))
+            if old:
+                c.commit()
+        except Exception:
+            pass
+        c.close()
+    out = []
+    for r in rows[:limit]:
+        try:
+            f = json.loads(r[7] or "{}")
+        except Exception:
+            f = {}
+        out.append({"id": r[0], "at": r[1], "store": r[2], "recId": r[3], "action": r[4],
+                    "by": r[5], "byRole": r[6], "fields": f})
+    return {"rows": out, "more": len(rows) > limit}
+
+
 def push(records, actor=None):
     """Apply pushed records. When `actor` (the authenticated user) is given, enforce
     the write matrix and stamp immutable server-truth provenance (_by/_byRole/_org)
@@ -4945,6 +5054,7 @@ def push(records, actor=None):
                 if (store == "gatechecks" and isinstance(data, dict) and data.get("status") == "awaiting"
                         and (existing or {}).get("status") != "awaiting"):
                     gate_alerts.append(data)
+                _log_change(c, store, rid, existing, data, actor)
                 rev = _upsert_record(c, store, rid, data, upd, rev)
                 applied += 1
                 if (store == "incidents" and isinstance(data, dict) and data.get("_deleted")
@@ -6926,6 +7036,22 @@ class Handler(BaseHTTPRequestHandler):
                 rows = c.execute("SELECT id,name,role FROM users ORDER BY role,name").fetchall()
                 c.close()
             return self._send(200, {"users": [{"id": r[0], "name": r[1], "role": r[2]} for r in rows]})
+        if u.path == "/changelog":                   # who changed what: the owner's alone (saathi-next-changelog-ui.md)
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"error": "unauthorized"})
+            if me.get("role") != "owner":
+                return self._send(403, {"error": "forbidden"})
+            if self._rate_limited(me, "sync"):
+                return None
+            q = parse_qs(u.query)
+            one = lambda k: (q.get(k) or [""])[0] or None
+            try:
+                before = int(one("before")) if one("before") else None
+                limit = int(one("limit")) if one("limit") else 200
+            except ValueError:
+                return self._send(400, {"error": "before and limit are numbers"})
+            return self._send(200, read_changelog(one("store"), one("id"), one("by"), before, limit), cache="no-store")
         if u.path == "/my/coaching":                 # a driver/conductor's own approved weekly notes
             me = self._auth_user()
             if not me:

@@ -90,6 +90,7 @@ const SHELL = [
   'sheets/setup.js',
   'sheets/importxl.js',
   'sheets/adoption.js',
+  'sheets/changelog.js',
   'desk.js',
 ];
 

@@ -1,0 +1,159 @@
+"""Who changed what: the server's change log (docs/v2/plan/saathi-next-changelog-ui.md).
+
+Every accepted write a signed-in person pushes leaves one row: what kind of change, who, and each field's old and
+new value. Replays, refusals and stamp-only writes leave none. Only the owner reads it, through GET /changelog, and
+/pull never carries it.
+
+Run: python3 test_changelog.py
+"""
+import json
+import os
+import secrets
+import tempfile
+import threading
+import time
+import urllib.request
+import urllib.error
+
+_tmp = tempfile.mkdtemp(prefix="gs-changelog-")
+os.environ["DB_PATH"] = os.path.join(_tmp, "test.db")
+for _k in ("TURSO_URL", "TURSO_DATABASE_URL", "DATABASE_URL"):
+    os.environ.pop(_k, None)
+
+import sync_server as S  # noqa: E402
+
+fails = []
+
+
+def check(name, cond):
+    print(("  ok  " if cond else " FAIL ") + name)
+    if not cond:
+        fails.append(name)
+
+
+OWNER = {"id": "u-owner", "role": "owner"}
+CREWM = {"id": "u-crewm", "role": "crewmanager"}
+DRIVER = {"id": "u-drv", "role": "driver"}
+
+
+def push(actor, store, data, upd=None):
+    return S.push([{"store": store, "id": data["id"], "updatedAt": upd or S.now_ms(), "data": data}], actor)
+
+
+def log(**kw):
+    return S.read_changelog(**kw)["rows"]
+
+
+AT = S.now_ms() - 86400000
+
+
+def fill(**kw):
+    d = {"id": "f-1", "busId": "bus-1", "litres": 375, "cost": 35562, "odometer": 239965, "at": AT}
+    d.update(kw)
+    return d
+
+
+print("Writes")
+check("crew manager adds a fill", push(CREWM, "fuel", fill())["applied"] == 1)
+rows = log(store="fuel", rid="f-1")
+check("an add is logged once, by the crew manager", len(rows) == 1 and rows[0]["action"] == "add"
+      and rows[0]["by"] == "u-crewm" and rows[0]["byRole"] == "crewmanager")
+check("an add keeps the new values as [null, now]", rows and rows[0]["fields"].get("litres") == [None, 375])
+check("an add keeps no stamp or id", rows and not any(k.startswith("_") or k in ("id", "updatedAt") for k in rows[0]["fields"]))
+
+time.sleep(0.01)
+check("the replay of the same fill is applied", push(CREWM, "fuel", fill())["applied"] == 1)
+check("a replay writes nothing", len(log(store="fuel", rid="f-1")) == 1)
+
+time.sleep(0.01)
+push(OWNER, "fuel", fill(litres=357, cost=33900))
+rows = log(store="fuel", rid="f-1")
+check("an edit is logged, newest first", len(rows) == 2 and rows[0]["action"] == "edit" and rows[0]["by"] == "u-owner")
+check("an edit names each changed field with old and new",
+      rows and rows[0]["fields"] == {"litres": [375, 357], "cost": [35562, 33900]})
+
+time.sleep(0.01)
+push(OWNER, "fuel", fill(litres=357, cost=33900, updatedAt=S.now_ms() + 5))
+check("a stamp-only write logs nothing", len(log(store="fuel", rid="f-1")) == 2)
+
+time.sleep(0.01)
+push(OWNER, "fuel", fill(litres=357, cost=33900, _deleted=True))
+rows = log(store="fuel", rid="f-1")
+check("a delete is logged as delete", rows and rows[0]["action"] == "delete")
+time.sleep(0.01)
+push(OWNER, "fuel", fill(litres=357, cost=33900, _deleted=False))
+rows = log(store="fuel", rid="f-1")
+check("a restore is logged as restore", rows and rows[0]["action"] == "restore")
+
+print("Refusals and skips")
+n = len(log())
+r = push(DRIVER, "fuel", fill(id="f-2"))
+check("a driver's fill is refused", r["rejected"] == 1)
+check("a refused write logs nothing", len(log()) == n)
+push(OWNER, "usage", {"id": "us-1", "userId": "u-owner", "day": "2026-12-16", "counts": {"n:today": 3}})
+check("usage is not logged", not log(store="usage"))
+push(OWNER, "buses", {"id": "bus-9", "regNo": "MP09 AB 1234", "photo": "data:image/jpeg;base64," + "A" * 5000,
+                      "notes": "x" * 500})
+rows = log(store="buses", rid="bus-9")
+check("a photo is named, not copied", rows and rows[0]["fields"].get("photo") == [None, "(photo)"])
+check("long text is cut at 200", rows and len(rows[0]["fields"]["notes"][1]) == 201)
+S.push([{"store": "fuel", "id": "f-3", "updatedAt": S.now_ms(), "data": fill(id="f-3")}])
+check("a write with no person (the server's own) is not logged", not log(store="fuel", rid="f-3"))
+
+print("Reading")
+check("filter by person", all(x["by"] == "u-owner" for x in log(by="u-owner")) and log(by="u-owner"))
+check("limit and more", S.read_changelog(limit=1)["more"] is True and len(S.read_changelog(limit=1)["rows"]) == 1)
+c = S.db()
+c.execute("INSERT INTO changelog(id,at,store,recid,action,byid,role,fields) VALUES(?,?,?,?,?,?,?,?)",
+          ("cl-old", S.now_ms() - (S.CHANGELOG_DAYS + 1) * 86400000, "fuel", "f-1", "edit", "u-owner", "owner", "{}"))
+c.commit()
+c.close()
+check("a row past the window is not returned", not any(x["id"] == "cl-old" for x in log(store="fuel", rid="f-1")))
+c = S.db()
+left = c.execute("SELECT COUNT(*) FROM changelog WHERE id='cl-old'").fetchone()[0]
+c.close()
+check("and is swept on read", left == 0)
+
+
+def pin():
+    while True:
+        p = "%04d" % secrets.randbelow(10000)
+        if len(set(p)) > 2:
+            return p
+
+
+def get(base, path, auth=None):
+    req = urllib.request.Request(base + path, headers={"Authorization": auth} if auth else {})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read() or b"{}"), r.headers.get("Cache-Control", "")
+    except urllib.error.HTTPError as e:
+        return e.code, {}, ""
+
+
+print("GET /changelog")
+from http.server import ThreadingHTTPServer  # noqa: E402
+S.bootstrap()
+srv = ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
+base = "http://127.0.0.1:%d" % srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+time.sleep(0.2)
+tok = {}
+for role in ("owner", "supervisor", "crewmanager", "store"):
+    p = pin()
+    u = S.create_user("Test " + role, role, p)
+    tok[role] = "Bearer " + S.do_login(u["id"], p)["token"]
+check("signed out is 401", get(base, "/changelog")[0] == 401)
+for role in ("supervisor", "crewmanager", "store"):
+    check(role + " is 403", get(base, "/changelog", tok[role])[0] == 403)
+st, body, cc = get(base, "/changelog?store=fuel&id=f-1", tok["owner"])
+check("the owner reads one record's changes", st == 200 and body["rows"] and all(x["recId"] == "f-1" for x in body["rows"]))
+check("the answer is not cached", "no-store" in cc)
+check("a bad number is 400", get(base, "/changelog?limit=abc", tok["owner"])[0] == 400)
+st, body, _ = get(base, "/pull?since=0", tok["owner"])
+check("/pull never carries the change log",
+      st == 200 and not any((r.get("store") == "changelog") for r in (body.get("records") or [])))
+srv.shutdown()
+
+print("\n" + ("%d failed" % len(fails) if fails else "all ok"))
+raise SystemExit(1 if fails else 0)

@@ -111,6 +111,8 @@ ASKED = [
     # CHANGED ON PURPOSE, round 6b (item 1): the server's crew-review answer is one of the new app's own answers. Its
     # body carries the moment it was worked out (`asOf`), so two askings are the same answer less that.
     ("/crew/reviews", "answer"),
+    # 16 Dec: the owner's change log (saathi-next-changelog-ui.md). The same rows either way.
+    ("/changelog?limit=50", "body"),
 ]
 
 
@@ -147,7 +149,7 @@ try:
         check("...and never kept by a cache: Cache-Control: no-store (%s)" % p.split("?")[0],
               own[1].get("cache-control") == "no-store", own[1].get("cache-control"))
     for p in ("/pull?since=0&deviceId=dev-own1234&renew=1", "/my/coaching", "/my/reviews", "/gps?busId=b&reg=x", "/challans?rc_no=x",
-              "/crew/reviews"):
+              "/crew/reviews", "/changelog"):
         plain = ask(p)
         own = ask("/v2/data" + p)
         check("with no session, %s under /v2/data/ is refused as the plain path is (%d), and the refusal is not kept"
