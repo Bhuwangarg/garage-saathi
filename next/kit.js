@@ -374,11 +374,24 @@ var Kit = (function () {
     return '<div class="k-sheet-act k-n' + list.length + '">' + list.join('') + '</div>';
   }
 
+  /* A medium sheet rests showing half the window, or all of its content when that is taller, never less: the part
+     of a sheet below the window cannot be scrolled to, so content cut there was out of reach. On the Windows 7 desk
+     (16 Dec, a crew manager's recording) the diesel fill sheet stopped at "Logged" and "Edit this fill" sat below the
+     taskbar with no way to it. Content taller than the sheet rests at large, where the body scrolls. */
   function restingTransform(e) {
     if (e.detent !== 'medium') return '';
     var h = e.el.offsetHeight;
-    var off = Math.max(0, h - Math.round(window.innerHeight * 0.5));
-    return 'translateY(' + off + 'px)';
+    var b = e.el.querySelector('.k-sheet-body');
+    var need = 0;
+    if (b && b.lastElementChild) {
+      /* the body is flex: 1, so its scrollHeight is never below the sheet's: measure to the end of its last child */
+      var cs = getComputedStyle(b), lc = b.lastElementChild;
+      var used = lc.getBoundingClientRect().bottom - b.getBoundingClientRect().top + b.scrollTop +
+        (parseFloat(getComputedStyle(lc).marginBottom) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      need = h - b.clientHeight + Math.ceil(used);
+    }
+    var off = Math.max(0, h - Math.max(Math.round(window.innerHeight * 0.5), need));
+    return off > 0 ? 'translateY(' + off + 'px)' : '';
   }
 
   function requestClose(e) {
@@ -574,6 +587,8 @@ var Kit = (function () {
         var s = b.scrollTop;
         b.innerHTML = html;
         b.scrollTop = s;
+        /* new content can be taller: a medium sheet grows to keep all of it in reach */
+        if (e.detent === 'medium') { e.rest = restingTransform(e); e.el.style.transform = e.rest; }
       },
       close: function () { closeEntry(e, false); }
     };
