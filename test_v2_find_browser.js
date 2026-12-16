@@ -376,15 +376,21 @@ check('the Duty board\'s lookup: a bus found by typing and a date make Show pres
   await t.waitFor('!!(' + box + ')', 5000, 'the lookup\'s bus search');
   await aim(t, box, 'the lookup\'s bus search');
   await t.type('AR06 KA 4402', 50);
-  await sleep(300);
+  // Enter chooses the ONLY match, so a person presses it once the list under the box has come down to that bus. A
+  // fixed 300 ms was a guess: on a loaded CI runner the list was still drawing the last letters and Enter, with two
+  // rows still under the box, rightly chose nothing.
+  await t.waitFor('(function () { var r = document.querySelectorAll(\'[data-picker="dtLookBus"] [data-pk-id]\'); return r.length === 1 && r[0].getAttribute("data-pk-id") === "b-ar-02"; })()', 5000, 'the list down to AR06 KA 4402');
   await t.enter();
   await t.waitFor('document.querySelector(\'[data-picker="dtLookBus"]\').getAttribute("data-value") === "b-ar-02"', 4000, 'AR06 KA 4402 chosen');
   // The date as a person types it into the date box: the day, the month, the year.
   const d = new Date(Date.now() + 19800000);
   await t.pressEl('document.querySelector(".dt-look-date")', 'the date');
   await t.type(String(d.getUTCDate()).padStart(2, '0') + String(d.getUTCMonth() + 1).padStart(2, '0') + d.getUTCFullYear(), 80);
-  await sleep(400);
-  const go1 = await t.eval('document.querySelector(".dt-look-go").getAttribute("aria-disabled")');
+  // Show turns pressable on the date box's input event. Wait for it, up to 5 s, rather than reading it once after a
+  // fixed 400 ms: the CI runner sometimes had not delivered the last typed digit by then. A Show that never turns
+  // pressable still fails here, with the same words.
+  let go1 = 'true';
+  for (let i = 0; i < 25 && go1 === 'true'; i++) { await sleep(200); go1 = await t.eval('document.querySelector(".dt-look-go").getAttribute("aria-disabled")'); }
   assert(go1 !== 'true', 'with a bus and a date, Show is still greyed');
   await t.press('.dt-look-go', 'Show');
   await t.waitFor('!!document.querySelector(".dt-loglist") || (document.getElementById("app").innerText.indexOf("Nobody was recorded on that bus that day") >= 0)', 8000, 'what Show shows');
