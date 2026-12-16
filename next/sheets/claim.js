@@ -653,6 +653,9 @@ var NextClaim = (function (root) {
     if (ex) out += '<p class="k-foot k-tone-amber">' + esc(t('clExpiredWhy', ex)) + '</p>';
     var why = c.sending ? null : whyNot(c);
     out += K.button({ label: sendLabel(c), icon: 'doc', act: 'clSend', control: 'claim-send', disabled: c.sending || !!why, hint: why || '' });
+    // A preview the server refused leaves Send off until it is asked again: the way to ask is here, as in v2
+    // (pcAskAgain), not "close the claim and open it again".
+    if (why && c.pstate === 'failed' && why === t('clWhyNoPreview')) out += K.button({ kind: 'plain', label: t('clAskAgain'), act: 'clAskAgain' });
     out += K.button({ kind: 'plain', label: t('clToldBtn'), act: 'clTold', disabled: !!c.sending, hint: c.sending ? t('clSending', { insurer: '' }) : '' });
     return out;
   }
@@ -1135,6 +1138,7 @@ var NextClaim = (function (root) {
     });
 
     K.on(el, 'clSend', function () { if (!c.dead) press(c); });
+    K.on(el, 'clAskAgain', function () { if (!c.dead && !c.closed) askPreview(c); });
     K.on(el, 'clTold', function (b) {
       if (c.dead || inFlight[c.incId]) return;
       leave(c, 'claimTold');

@@ -378,6 +378,24 @@ test('offline: Send is disabled with "Needs a connection", and the server is not
   assert.ok(unesc(sh.region('mail')).indexOf(W.t('clMailOffline')) >= 0);
 });
 
+/* 16 Dec review, finding 4: a refused preview left Send off with no way to ask again but closing the claim */
+test('a preview the server refuses: Send off with its reason and a "Try again" that asks again; it goes once the answer comes', async () => {
+  const sh = await openClaim(fixture());
+  assert.ok(sh.actions().indexOf('data-act="clAskAgain"') < 0, 'Try again before anything failed');
+  PREVIEWS[0].d.resolve({ ok: false, code: 'server_error' });
+  await flush();
+  assert.ok(/aria-disabled="true"/.test(sendTag(sh)));
+  assert.strictEqual(hintAfterSend(sh), W.t('clWhyNoPreview'));
+  assert.ok(sh.actions().indexOf('data-act="clAskAgain"') >= 0, 'no Try again under a failed preview: ' + sh.actions());
+  assert.ok(sh.actions().indexOf('>' + W.t('clAskAgain') + '<') >= 0, 'it says Try again');
+  assert.strictEqual(tap(sh, 'clAskAgain'), 'ran');
+  assert.strictEqual(PREVIEWS.length, 2, 'Try again did not ask the server again');
+  PREVIEWS[1].d.resolve(clone(OK_PREVIEW));
+  await flush();
+  assert.ok(!/aria-disabled="true"/.test(sendTag(sh)), 'Send is still off after the second answer: ' + hintAfterSend(sh));
+  assert.ok(sh.actions().indexOf('data-act="clAskAgain"') < 0, 'Try again stays after the preview came');
+});
+
 test('the draft is v2\'s: a draft kept by v2 opens here, and what is typed is kept under the same key', async () => {
   const fx = fixture();
   fx.claims = [{ id: Claim.claimIdOf('i1'), incidentId: 'i1', driverId: 'd1', place: 'NH 48, from the v2 sheet', updatedAt: NOW - H }];

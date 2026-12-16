@@ -109,4 +109,50 @@ test('another person\'s accident does not show on this page', () => {
   assert.strictEqual(rowOf(open(fixture([acc('i1', 'd2', 5)]), ['logIncident'], 'd1').body), null);
 });
 
+/* 16 Dec review, finding 3: the Crew screen does not load `claims` or `meta`. Read before they were there, a sent claim
+   showed "Not told, 18 hours left", and an accident past a 24-hour insurer's window showed amber with hours left. */
+function insured(hoursAgo, claims) {
+  const f = fixture([acc('i2', 'd1', hoursAgo)], claims);
+  f.buses[0].docs = [{ type: 'Insurance', number: 'POL-9', expiry: '2027-12-01' }];
+  f.meta = [{ key: 'garage', insurers: [{ id: 'ins1', name: 'Acme', email: 'c@acme.in', hours: 24 }], policyInsurer: {} }];
+  f.meta[0].policyInsurer[Claim.policyKey('POL-9')] = 'ins1';
+  return f;
+}
+// opens the page over a cache missing `drop`; the ctx's load puts the held stores back, as Cache.load does
+async function openMissing(full, drop) {
+  const cache = Object.assign({}, full); drop.forEach((k) => { delete cache[k]; });
+  S.cache = cache; S.user = { id: 'u-x', role: 'owner' };
+  const loads = [], el = { addEventListener() {}, contains: () => true, isConnected: true, getAttribute: (k) => k === 'data-sheet' ? 'person' : null };
+  const h = { el, body: null, update(html) { h.body = html; } };
+  const ctx = { user: S.user, can: (c) => c === 'logIncident', now: () => NOW, rows: (n) => S.cache[n] || [],
+    load: (names) => { loads.push(names); names.forEach((n) => { if (full[n] !== undefined) S.cache[n] = full[n]; }); return Promise.resolve(); },
+    write: () => Promise.resolve(), open() {}, go() {}, redraw() {} };
+  const spec = reg.sheets.person({ id: 'd1' }, ctx);
+  spec.onOpen(h);
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  return { first: spec.body, then: h.body, loads };
+}
+
+test('claims not loaded yet: no row for a sent claim, before or after the store arrives; onOpen asks for claims and meta', async () => {
+  const sent = [{ id: Claim.claimIdOf('i2'), incidentId: 'i2', sentAt: NOW - 2 * HOUR, sentBy: 'u1' }];
+  const r = await openMissing(insured(30, sent), ['claims']);
+  assert.strictEqual(rowOf(r.first), null, 'a sent claim drawn as untold while claims was not loaded: ' + rowOf(r.first));
+  assert.deepStrictEqual(r.loads, [['claims', 'meta']]);
+  assert.ok(r.then, 'the page is drawn again once they are in');
+  assert.strictEqual(rowOf(r.then), null, 'still no row: the claim was sent');
+});
+
+test('meta not loaded yet: no row on the default window; once it is in, the 24-hour insurer makes it red and late', async () => {
+  const r = await openMissing(insured(30), ['meta']);
+  assert.strictEqual(rowOf(r.first), null, 'a row drawn on the default 48-hour window: ' + rowOf(r.first));
+  const row = rowOf(r.then || '');
+  assert.ok(row && /k-t-red/.test(row) && /late/.test(row), 'after meta arrives the row is red and late: ' + row);
+});
+
+test('both loaded: the 24-hour insurer is late and red at once, and nothing is asked to load', async () => {
+  const r = await openMissing(insured(30), []);
+  assert.ok(/k-t-red/.test(rowOf(r.first)) && /late/.test(rowOf(r.first)), rowOf(r.first));
+  assert.deepStrictEqual(r.loads, []);
+});
+
 runAll();

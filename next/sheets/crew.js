@@ -1072,9 +1072,11 @@ var NextCrew = (function (root) {
     if (body) body.innerHTML = '<div class="k-section"><h2 class="k-section-t">' + esc(t('crIncLogged')) + '</h2></div>' +
       Kt.button({ label: t('clOffer'), act: 'crClaim', icon: 'warning' });
     if (act) act.innerHTML = Kt.button({ label: t('crDone'), act: 'crDone', kind: 'plain' });
-    Kt.on(el, 'crClaim', function () { h.close(); ctx.open('claim', { incidentId: rec.id }, null); });
+    // The person page under this sheet is drawn again once this one is off it (refreshPerson draws only the top
+    // sheet), so its Incidents count and its claim row show the accident. Before the claim opens over it, here; for
+    // Done, the close button, a swipe or Back, by the sheet's onClose (incidentSpec).
+    Kt.on(el, 'crClaim', function () { h.close(); refreshPerson(ctx, personId); ctx.open('claim', { incidentId: rec.id }, null); });
     Kt.on(el, 'crDone', function () { h.close(); });
-    refreshPerson(ctx, personId);
     return true;
   }
 
@@ -1083,7 +1085,7 @@ var NextCrew = (function (root) {
     if (!(args && args.crewId)) { pickFirst('incident', args, ctx, function (p) { return !!p; }); return null; }
     var Kt = K(), d = personOf(ctx, args.crewId);
     if (!d) return noPerson('incident', t('crIncident'));
-    var type = '';
+    var type = '', logged = false;
     ensure(ctx, ['buses']);
     function kindChips() { return Kt.chips({ id: 'crInc', on: type, items: INC_KINDS.map(function (k) { return { id: k[0], label: t(k[1]) }; }) }); }
     var body = '<div class="k-section"><h2 class="k-section-t">' + esc(t('crWhat')) + '</h2></div><div data-crinc>' + kindChips() + '</div>' +
@@ -1098,9 +1100,10 @@ var NextCrew = (function (root) {
         function save() {
           if (!ctx.can('logIncident')) return false;
           var rec = incidentRecord(d.id, type, val(el, 'cr-cost'), val(el, 'cr-inote'), ctx.user && ctx.user.id, ctx.now(), seatedBusId(ctx, d));
-          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); afterIncident(h, ctx, rec, d.id); });
+          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); if (afterIncident(h, ctx, rec, d.id)) logged = true; });
         }
-      }
+      },
+      onClose: function () { if (logged) refreshPerson(ctx, d.id); }
     };
   }
 

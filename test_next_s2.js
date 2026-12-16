@@ -452,6 +452,51 @@ function fakeSheet() {
   return { el, slots, acts, closed: 0, close() { this.closed++; }, restore() { Kit.on = real; } };
 }
 
+/* 16 Dec review, finding 5: the Accident sheet stays open for the offer, so the refresh after the write found the
+   incident sheet on top and drew nothing; the person page kept the old Incidents count and no claim row until reopened. */
+test('after an Accident is logged, the person page under it is drawn again as the incident sheet goes: before the claim opens, and on Done or close', async () => {
+  const realTop = Kit.sheet.top, realReg = App.registry;
+  let drawn = 0;
+  const person = { el: { getAttribute: (k) => (k === 'data-sheet' ? 'person' : null), querySelector: () => null }, body: 'old', update(html) { this.body = html; } };
+  Kit.sheet.top = () => onTop;
+  App.registry = () => ({ sheets: { person: () => ({ body: 'drawn ' + (++drawn), title: 'P' }) } });
+  let onTop = null;
+  async function logAccident(ctx) {
+    const h = fakeSheet();
+    h.el.dispatchEvent = () => {};
+    h.el.getAttribute = (k) => (k === 'data-sheet' ? 'incident' : null);
+    h.close = function () { this.closed++; onTop = person; };    // the kit takes it off the stack at once; onClose comes later
+    onTop = h;
+    const spec = C.specs.incident({ crewId: 'd2' }, ctx);
+    try {
+      spec.onOpen(h);
+      h.acts.crInc({ args: 'accident' });
+      h.acts.crSave({ querySelector: () => null });
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    } finally { h.restore(); }
+    return { h, spec };
+  }
+  try {
+    const opened = [];
+    const ctx = ctxFor('supervisor', null, BASE()); ctx.open = (n, a) => opened.push([n, person.body]);
+    const a = await logAccident(ctx);
+    assert.strictEqual(ctx.writes.filter((w) => w[0] === 'incidents').length, 1, 'the accident was not written');
+    assert.strictEqual(person.body, 'old', 'drawn while the offer still covers it');
+    a.h.acts.crClaim();
+    assert.deepStrictEqual(opened, [['claim', 'drawn 1']], 'the person page must be drawn before the claim opens over it');
+
+    person.body = 'old'; drawn = 0;
+    const b = await logAccident(ctx);
+    b.h.acts.crDone();
+    b.spec.onClose();                                           // the kit, 270 ms after Done, the close button, a swipe or Back
+    assert.strictEqual(person.body, 'drawn 1', 'Done left the person page as it was');
+
+    person.body = 'old'; drawn = 0; onTop = person;
+    C.specs.incident({ crewId: 'd2' }, ctx).onClose();          // closed without saving: nothing to draw
+    assert.strictEqual(person.body, 'old');
+  } finally { Kit.sheet.top = realTop; App.registry = realReg; }
+});
+
 test('Accident save shows the claim offer and Done; other kinds close as before; the offer opens claim with the new id', () => {
   const opened = [];
   const ctx = ctxFor('supervisor', null, BASE()); ctx.open = (n, a) => opened.push([n, a]);

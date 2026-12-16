@@ -513,12 +513,21 @@ var Kit = (function () {
     if (sheetHost) return sheetHost(spec);
     wireGlobal();
 
-    /* at most two sheets: a third replaces the second's content */
+    /* at most two sheets: a third replaces the second's content. Its footer and its name go with it: the footer is
+       where a sheet's Save lives, and a kept footer left the third sheet's form with the second's buttons, which do
+       nothing (16 Dec review, the claim's "Told the insurer another way" on a phone). The name is what a sheet's
+       refresh checks before it redraws the top sheet, so a kept name let the second sheet draw over the third. */
     if (stack.length >= 2) {
       var top = stack[stack.length - 1];
       var h2 = handleOf(top);
       h2.update(spec.body || '');
       if (spec.title !== undefined) top.el.querySelector('.k-sheet-title').innerHTML = txt(spec.title);
+      var oldAct = top.el.querySelector('.k-sheet-act');
+      if (oldAct) oldAct.parentNode.removeChild(oldAct);
+      var act = actionsHtml(spec.actions);
+      if (act) top.el.querySelector('.k-sheet-body').insertAdjacentHTML('afterend', act);
+      if (spec.name) top.el.setAttribute('data-sheet', spec.name);
+      else top.el.removeAttribute('data-sheet');
       return h2;
     }
 

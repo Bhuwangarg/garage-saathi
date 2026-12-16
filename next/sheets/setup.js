@@ -305,7 +305,9 @@ var NextSetup = (function (root) {
 
     K.on(el, 'gsInsurer', function (b) {
       var a = b.args;
-      if (typeof App !== 'undefined' && App.open) App.open('insurer', a && a.id ? { id: a.id } : {});
+      // through the ctx the frame handed this sheet: the frame's global has no `open` (it is App.sheet), and a guard
+      // on one that is not there made every Insurers row a tap that did nothing (16 Dec review)
+      ctx.open('insurer', a && a.id ? { id: a.id } : {}, b);
     });
 
     K.on(el, 'gsSave', function (b) {

@@ -649,10 +649,14 @@ test('5g. insurers: a group under the others, one row per insurer (amber with no
   assert.ok(form.indexOf('Add an insurer') >= 0);
   assert.ok(SETUP.formBody({ key: 'garage' }).indexOf('Add an insurer') >= 0, 'an empty list still offers Add');
   /* the tap: the handler is wired in wire(); drive it through a fake el */
+  /* The opener is the ctx the frame hands every sheet (app.js context().open). Nothing is added to the real App here:
+     an earlier version of this test installed App.open itself, and stayed green while the app had no such method and
+     every tap did nothing (16 Dec review, finding 2). */
+  assert.strictEqual(global.App.open, undefined, 'the real frame has no App.open; if it grows one, look at this test again');
   const opened = [], acts = {};
-  global.App.open = (n, a) => opened.push([n, a]);
   const el = { querySelector: () => null, addEventListener: () => {}, contains: () => true, __kitActs: acts };
-  try { SETUP.spec(undefined, { can: () => true }).onOpen({ el, update() {} }); } catch (e) { /* wire needs a DOM; the act table is what matters */ }
+  const ctx = { can: () => true, open: (n, a) => { opened.push([n, a]); return null; } };
+  try { SETUP.spec(undefined, ctx).onOpen({ el, update() {} }); } catch (e) { /* wire needs a DOM; the act table is what matters */ }
   assert.strictEqual(typeof acts.gsInsurer, 'function', 'the sheet wires the tap');
   acts.gsInsurer({ args: { id: 'i1' } }); acts.gsInsurer({ args: {} });
   assert.deepStrictEqual(opened, [['insurer', { id: 'i1' }], ['insurer', {}]]);
