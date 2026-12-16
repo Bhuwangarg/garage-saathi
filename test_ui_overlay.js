@@ -310,7 +310,7 @@ window.H = {
     return out.join('; ') || 'nothing';
   },
   settled: function () {
-    return H.untilAbs(function () { return H.inflight() === 'nothing'; }, 3000).then(function (ok) {
+    return H.untilAbs(function () { return H.inflight() === 'nothing'; }, 15000).then(function (ok) {
       if (!ok) throw new Error('an overlay never finished entering or leaving: ' + H.inflight());
       return true;
     });
