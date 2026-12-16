@@ -636,6 +636,34 @@ test('5e. the sheet: not for a role without the cap; offline it is the connectio
   assert.ok(/maxlength="80"/.test(form) && /placeholder="06:30"/.test(form) && /value="200"|value="150"/.test(form));
 });
 
+test('5g. insurers: a group under the others, one row per insurer (amber with no address), Add opens insurer with {}, a row opens it with its id; without Claim nothing is drawn', () => {
+  const claims = require(path.join(ROOT, 'v2', 'ui', 'claims.js'));
+  global.Claim = claims; global.NextClaim = {};
+  require(path.join(NEXT, 'sheets', 'claim.js'));   // registers the cl* words (and defines the insurer sheet); loading twice is a no-op in the registry
+  const g = { key: 'garage', biz: 'B', insurers: [{ id: 'i1', name: 'Acme', email: 'c@acme.in' }, { id: 'i2', name: 'NoMail' }] };
+  const form = SETUP.formBody(g);
+  assert.ok(form.indexOf('>Insurers<') > form.indexOf('id="gs-cap"'), 'the group is under the existing ones');
+  assert.strictEqual((form.match(/data-act="gsInsurer"/g) || []).length, 3, 'two insurers and Add');
+  assert.ok(form.indexOf('c@acme.in') >= 0 && form.indexOf('k-tone-amber">No claim email address') >= 0);
+  assert.ok(form.indexOf('data-args="{&quot;id&quot;:&quot;i2&quot;}"') >= 0 && form.indexOf('data-args="{}"') >= 0);
+  assert.ok(form.indexOf('Add an insurer') >= 0);
+  assert.ok(SETUP.formBody({ key: 'garage' }).indexOf('Add an insurer') >= 0, 'an empty list still offers Add');
+  /* the tap: the handler is wired in wire(); drive it through a fake el */
+  /* The opener is the ctx the frame hands every sheet (app.js context().open). Nothing is added to the real App here:
+     an earlier version of this test installed App.open itself, and stayed green while the app had no such method and
+     every tap did nothing (16 Dec review, finding 2). */
+  assert.strictEqual(global.App.open, undefined, 'the real frame has no App.open; if it grows one, look at this test again');
+  const opened = [], acts = {};
+  const el = { querySelector: () => null, addEventListener: () => {}, contains: () => true, __kitActs: acts };
+  const ctx = { can: () => true, open: (n, a) => { opened.push([n, a]); return null; } };
+  try { SETUP.spec(undefined, ctx).onOpen({ el, update() {} }); } catch (e) { /* wire needs a DOM; the act table is what matters */ }
+  assert.strictEqual(typeof acts.gsInsurer, 'function', 'the sheet wires the tap');
+  acts.gsInsurer({ args: { id: 'i1' } }); acts.gsInsurer({ args: {} });
+  assert.deepStrictEqual(opened, [['insurer', { id: 'i1' }], ['insurer', {}]]);
+  delete global.Claim; delete global.NextClaim;
+  assert.ok(SETUP.formBody(g).indexOf('Add an insurer') < 0, 'without Claim loaded nothing is drawn');
+});
+
 test('5f. "Start fresh" is not in any of the three files, and none of them touches another store than its own', () => {
   ['setup.js', 'importxl.js', 'adoption.js'].forEach((f) => {
     const src = fs.readFileSync(path.join(NEXT, 'sheets', f), 'utf8');

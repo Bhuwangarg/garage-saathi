@@ -177,6 +177,7 @@ var NextCrew = (function (root) {
       crIncident: { en: 'Log an incident', hi: 'घटना दर्ज करें' },
       crWhat: { en: 'What happened', hi: 'क्या हुआ' },
       crCost: { en: 'What it cost', hi: 'कितना ख़र्च' },
+      crDone: { en: 'Done', hi: 'हो गया' },
       crLogInc: { en: 'Log the incident', hi: 'घटना दर्ज करें' },
       crNeedWhat: { en: 'Choose what happened', hi: 'क्या हुआ चुनें' },
       crIncLogged: { en: 'Incident logged', hi: 'घटना दर्ज हुई' },
@@ -527,9 +528,17 @@ var NextCrew = (function (root) {
     if (reviewId) r.reviewId = reviewId;
     return r;
   }
-  function incidentRecord(driverId, type, cost, note, by, now) {
+  /* busId is the bus the person is seated on, when it names a live bus; an unseated person gets no key at all (not null),
+     so the claim reads "no bus" from the absence, as a v1 record without one does. */
+  function incidentRecord(driverId, type, cost, note, by, now, busId) {
     var c = Number(digits(cost));
-    return { id: uid('inc-'), driverId: String(driverId), type: type || 'other', at: now, cost: isFinite(c) ? c : 0, note: trim(note), by: by || null };
+    var r = { id: uid('inc-'), driverId: String(driverId), type: type || 'other', at: now, cost: isFinite(c) ? c : 0, note: trim(note), by: by || null };
+    if (busId) r.busId = String(busId);
+    return r;
+  }
+  function seatedBusId(ctx, d) {
+    var b = d && d.busId ? byId(rows(ctx, 'buses'), d.busId) : null;
+    return b && live(b) ? String(b.id) : '';
   }
 
   /* The newest draft coaching note of a person (v2 draftFor): by week, status 'draft'. */
@@ -1054,12 +1063,30 @@ var NextCrew = (function (root) {
     };
   }
 
+  /* After an Accident is saved the sheet stays open for one more step: the offer to prepare the claim, and Done. The kit's
+     toast(text) has no action to hang the offer on, so the spec's fallback applies. Any other kind closes as it always did. */
+  function afterIncident(h, ctx, rec, personId) {
+    var Kt = K(), el = h.el;
+    if (rec.type !== 'accident') { h.close(); refreshPerson(ctx, personId); return false; }
+    var body = el.querySelector('.k-sheet-body'), act = el.querySelector('.k-sheet-act');
+    if (body) body.innerHTML = '<div class="k-section"><h2 class="k-section-t">' + esc(t('crIncLogged')) + '</h2></div>' +
+      Kt.button({ label: t('clOffer'), act: 'crClaim', icon: 'warning' });
+    if (act) act.innerHTML = Kt.button({ label: t('crDone'), act: 'crDone', kind: 'plain' });
+    // The person page under this sheet is drawn again once this one is off it (refreshPerson draws only the top
+    // sheet), so its Incidents count and its claim row show the accident. Before the claim opens over it, here; for
+    // Done, the close button, a swipe or Back, by the sheet's onClose (incidentSpec).
+    Kt.on(el, 'crClaim', function () { h.close(); refreshPerson(ctx, personId); ctx.open('claim', { incidentId: rec.id }, null); });
+    Kt.on(el, 'crDone', function () { h.close(); });
+    return true;
+  }
+
   function incidentSpec(args, ctx) {
     if (!ctx.can('logIncident')) return noOpen();
     if (!(args && args.crewId)) { pickFirst('incident', args, ctx, function (p) { return !!p; }); return null; }
     var Kt = K(), d = personOf(ctx, args.crewId);
     if (!d) return noPerson('incident', t('crIncident'));
-    var type = '';
+    var type = '', logged = false;
+    ensure(ctx, ['buses']);
     function kindChips() { return Kt.chips({ id: 'crInc', on: type, items: INC_KINDS.map(function (k) { return { id: k[0], label: t(k[1]) }; }) }); }
     var body = '<div class="k-section"><h2 class="k-section-t">' + esc(t('crWhat')) + '</h2></div><div data-crinc>' + kindChips() + '</div>' +
       Kt.group({ rows: [Kt.field({ id: 'cr-cost', label: t('crCost'), inputmode: 'numeric', unit: '₹' })] }) +
@@ -1072,10 +1099,11 @@ var NextCrew = (function (root) {
         Kt.on(el, 'crInc', function (b) { type = String(b.args); el.dispatchEvent(new root.Event('input', { bubbles: true })); });
         function save() {
           if (!ctx.can('logIncident')) return false;
-          var rec = incidentRecord(d.id, type, val(el, 'cr-cost'), val(el, 'cr-inote'), ctx.user && ctx.user.id, ctx.now());
-          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); h.close(); refreshPerson(ctx, d.id); });
+          var rec = incidentRecord(d.id, type, val(el, 'cr-cost'), val(el, 'cr-inote'), ctx.user && ctx.user.id, ctx.now(), seatedBusId(ctx, d));
+          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); if (afterIncident(h, ctx, rec, d.id)) logged = true; });
         }
-      }
+      },
+      onClose: function () { if (logged) refreshPerson(ctx, d.id); }
     };
   }
 
@@ -1221,7 +1249,7 @@ var NextCrew = (function (root) {
   var api = {
     reviewButtons: reviewButtons,
     duplicates: duplicates, addHint: addHint, joinerRecord: joinerRecord, editPatch: editPatch, docEntry: docEntry, leftPatch: leftPatch, leftLog: leftLog,
-    archivePatch: archivePatch, backPatch: backPatch, openWork: openWork, archiveBody: archiveBody, noteRecord: noteRecord, incidentRecord: incidentRecord,
+    archivePatch: archivePatch, backPatch: backPatch, openWork: openWork, archiveBody: archiveBody, noteRecord: noteRecord, incidentRecord: incidentRecord, afterIncident: afterIncident, seatedBusId: seatedBusId,
     seatPerson: seatPerson, unseatPerson: unseatPerson, archivePerson: archivePerson, bringBack: bringBack,
     draftOf: draftOf, nameQueue: nameQueue, aliasId: aliasId, aliasRecord: aliasRecord, canDocs: canDocs, canLog: canLog, normReg: normReg,
     specs: { crewAdd: addSpec, crewEdit: editSpec, crewDoc: docSpec, crewLeft: leftSpec, coachNote: coachSpec, crewNote: noteSpec, incident: incidentSpec, rvNames: namesSpec, crewDup: dupSpec },

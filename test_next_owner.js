@@ -63,6 +63,9 @@ const M = require(path.join(NEXT, 'screens', 'money.js'));
 global.NextMoney = M;
 const F = require(path.join(NEXT, 'screens', 'fleet.js'));
 global.NextFleet = F;
+/* the claim kind: v2's rules (root.Claim) and the Saathi Next export that draws from them, as index.html loads them */
+global.Claim = require(path.join(V2, 'ui', 'claims.js'));
+global.NextClaim = require(path.join(NEXT, 'sheets', 'claim.js'));
 
 const DAY = 86400000, HOUR = 3600000;
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();   // 7 December 2026, noon, the device's own day
@@ -104,6 +107,13 @@ const drivers = [
   { id: 'd4', name: 'Pooja New', crewRole: 'driver', busId: 'b3', driverSlot: 1, userId: 'u-d4', status: 'active', docs: {} }
 ];
 const incidents = [{ id: 'i1', driverId: 'd1', busId: 'b1', type: 'dent', cost: 9000, at: NOW - 10 * DAY }];
+/* three accidents no insurer has been told of: past the 48 h window (band 1, Safety), inside it (band 3), no time.
+   Kept out of `incidents` because the crew score counts every incident; only the Inbox tests add them. */
+const accidents = [
+  { id: 'ia1', driverId: 'd1', busId: 'b1', type: 'accident', at: NOW - 100 * HOUR },
+  { id: 'ia2', driverId: 'd2', busId: 'b1', type: 'accident', at: NOW - 5 * HOUR },
+  { id: 'ia3', driverId: 'd2', type: 'accident' }
+];
 const attendance = [
   { id: 'a1', userId: 'u-d1', type: 'in', at: NOW - 1 * DAY, late: false },
   { id: 'a2', userId: 'u-d1', type: 'in', at: NOW - 2 * DAY, late: true }
@@ -131,7 +141,7 @@ function loadAttention() {
     document: { documentElement: { lang: 'en', getAttribute() { return null; }, setAttribute() {} }, addEventListener() {}, getElementById() { return null; } } };
   sb.window = sb; sb.globalThis = sb;
   vm.createContext(sb);
-  ['ui/icons.js', 'ui/words.js', 'fmt.js', 'caps.js', 'night.js', 'seats.js', 'screens/money.js', 'screens/attention.js'].forEach((f) => {
+  ['ui/icons.js', 'ui/words.js', 'fmt.js', 'caps.js', 'night.js', 'seats.js', 'ui/claims.js', 'screens/money.js', 'screens/attention.js'].forEach((f) => {
     vm.runInContext(fs.readFileSync(path.join(V2, f), 'utf8'), sb, { filename: f });
   });
   return sb.Attention;
@@ -142,6 +152,7 @@ const ROLES = ['owner', 'supervisor', 'store', 'mechanic', 'crewmanager', 'offic
 
 test('the Inbox is v2 Attention.index: the same ids in the same order, for every role, on the same records', () => {
   const cache = fixture();
+  cache.incidents = incidents.concat(accidents); cache.claims = [];
   let kinds = {};
   ROLES.forEach((role) => {
     const want = Attention.index(cache, { id: 'u-sup', role }, NOW, []);
@@ -153,6 +164,19 @@ test('the Inbox is v2 Attention.index: the same ids in the same order, for every
     want.rows.forEach((r) => { kinds[r.kind || r.id.split(':')[0]] = true; });
   });
   assert.ok(Object.keys(kinds).length >= 4, 'the fixture must raise at least four kinds of row, or this proves nothing: ' + Object.keys(kinds));
+  assert.ok(kinds.claim, 'the fixture must raise the claim kind too: ' + Object.keys(kinds));
+});
+
+test('claim rows: late is band 1 (Safety, crit) by hours late, in-window is band 3 (waiting), no time is unranked; the link opens the claim', () => {
+  const cache = fixture();
+  cache.incidents = incidents.concat(accidents); cache.claims = [];
+  const got = I.index(cache, 'owner', NOW, 'u-sup', []);
+  const by = (id) => got.rows.concat(got.unranked).find((r) => r.id === 'claim:' + id);
+  assert.strictEqual(by('ia1').band, 1); assert.strictEqual(by('ia1').chip, 'safety'); assert.strictEqual(by('ia1').tone, 'crit');
+  assert.strictEqual(by('ia2').band, 3); assert.strictEqual(by('ia2').chip, 'waiting'); assert.strictEqual(by('ia2').tone, 'warn');
+  assert.ok(got.unranked.some((r) => r.id === 'claim:ia3'), 'no time: unranked');
+  assert.deepStrictEqual(by('ia1').links, [{ word: 'clLink', sheet: 'claim', args: { incidentId: 'ia1' } }]);
+  assert.strictEqual(I.index(cache, 'driver', NOW, 'u-x', []).rows.length, 0, 'no sendClaim, no claim rows');
 });
 
 test('a login that holds no cap for a kind is never read for it (an unheld kind reads no store)', () => {

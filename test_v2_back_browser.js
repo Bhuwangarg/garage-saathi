@@ -405,8 +405,11 @@ check('R4 Esc as the browser\'s own close request, five times on a sheet with so
     if (older) await t.eval('(function(){ var d = document.querySelector("dialog.ov-sheet[open]"); if (d) d.removeAttribute("closedby"); return true; })()');
     for (let i = 1; i <= 5; i++) {
       await t.esc();
-      await sleep(500);
-      const h = await holding(t, s);
+      // Where the browser closes a refused sheet itself (Chrome 120 to 133), the app puts it back; give that up to
+      // 3 s on a loaded runner instead of one look after a fixed 500 ms, which lost now and then on GitHub (the
+      // sheet was read while still gone). A sheet that never comes back still fails here, with the same words.
+      let h = null;
+      for (let w = 0; w < 6; w++) { await sleep(500); h = await holding(t, s); if (h.open && h.value === s.text) break; }
       if (!h.open || h.value !== s.text) { bad.push(as + ': after close request ' + i + ' the sheet is ' + (h.open ? 'open' : 'gone') + ' holding ' + JSON.stringify(h.value) + (h.ask ? ', a question on screen' : '')); break; }
       // On Chrome 134 and later the sheet takes no close requests at all (closedby="none"): a phone's Back goes to the
       // history, which the trail answers (R1). A question here means the request reached the sheet.

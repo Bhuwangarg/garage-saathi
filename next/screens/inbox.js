@@ -4,7 +4,7 @@
  * docs/v2/plan/juice/owner.html (Inbox).
  *
  * THE RULE IS v2's ATTENTION, MOVED INTO A MODULE (ui.md 7.3.2 "that rule moves into the shared inbox module"):
- * v2/screens/attention.js index(), KINDS, the twelve row builders and compare(). Same kinds, same capability per kind
+ * v2/screens/attention.js index(), KINDS, the thirteen row builders and compare(). Same kinds, same capability per kind
  * checked BEFORE the query, same declared stores (a builder that reads an undeclared store throws: that is what makes
  * a kind's declaration more than a comment), same identity rules (a gate check you ran, a card you closed yourself,
  * are never in your queue), same four bands and the same comparator (band, then the band's own basis, then id).
@@ -136,10 +136,10 @@ var NextInbox = (function (root) {
   function row(kind, o) {
     var basis = num(o.basis);
     return {
-      id: kind.key + ':' + o.id, kind: kind.key, band: kind.band, chip: kind.chip, tone: o.tone || kind.tone,
+      id: kind.key + ':' + o.id, kind: kind.key, band: o.band || kind.band, chip: o.chip || kind.chip, tone: o.tone || kind.tone,
       title: o.title, why: o.why, act: o.act || null, facts: o.facts || [], links: o.links || [], busId: o.busId || null,
       ref: o.ref || null, basis: basis,
-      rank: basis === null ? null : (kind.band === 4 ? Math.abs(basis) : -basis)
+      rank: basis === null ? null : ((o.band || kind.band) === 4 ? Math.abs(basis) : -basis)
     };
   }
 
@@ -295,6 +295,27 @@ var NextInbox = (function (root) {
         act: actMoney(amt), ref: { billId: p.id },
         facts: [fact('n4FWho', who), fact('n4FWhen', dateName(p.at)), fact('n4FAmount', amt === null ? '' : money(amt))],
         links: [{ word: 'n4LBills', sheet: 'n4Bills', args: {} }]
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* attention.js claimRows(): an accident the insurer has not been told of. Inside its window it is band 3 by the hours
+     since the accident; past the window it is band 1 (Safety) by the hours late, so the kind's own band is the
+     in-window one and the late override is made here. Without v2/ui/claims.js loaded there is nothing to say. */
+  function claimRows(read, me, now) {
+    var N = root.NextClaim;
+    if (!N || typeof N.inboxItems !== 'function') return { rows: [], unranked: [] };
+    var items = N.inboxItems(read, now), out = [], bad = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i], facts = [];
+      for (var j = 0; j < it.facts.length; j++) facts.push(fact(it.facts[j].word, it.facts[j].value));
+      var made = row(KINDS[12], {
+        id: String(it.incidentId), band: it.late ? 1 : 3, chip: it.late ? 'safety' : 'waiting', tone: it.late ? 'crit' : 'warn',
+        basis: it.basis, title: it.title, why: it.why, act: actHours(it.hours), facts: facts,
+        ref: { incidentId: it.incidentId },
+        links: [{ word: 'clLink', sheet: 'claim', args: { incidentId: it.incidentId } }]
       });
       (made.rank === null ? bad : out).push(made);
     }
@@ -483,7 +504,8 @@ var NextInbox = (function (root) {
     { key: 'breakdown', cap: 'logIncident', band: 3, chip: 'waiting', tone: 'warn', stores: ['breakdowns', 'buses'], build: breakdownRows },
     { key: 'seat', cap: 'assignDriver', band: 3, chip: 'waiting', tone: 'warn', stores: ['nightlist', 'drivers', 'dutylog', 'buses'], build: seatRows },
     { key: 'outsideUnit', cap: 'outsideJob', band: 4, chip: 'papers', tone: 'warn', stores: ['gatepasses', 'buses'], build: outsideUnitRows },
-    { key: 'oldBill', cap: 'money', band: 2, chip: 'money', tone: 'warn', stores: ['purchases'], build: oldBillRows }
+    { key: 'oldBill', cap: 'money', band: 2, chip: 'money', tone: 'warn', stores: ['purchases'], build: oldBillRows },
+    { key: 'claim', cap: 'sendClaim', band: 3, chip: 'waiting', tone: 'warn', stores: ['incidents', 'claims', 'buses', 'drivers', 'meta'], build: claimRows }
   ];
 
   function holds(kind, role) { var C = caps(); return !!(C && role && C.can(role, kind.cap)); }
