@@ -44,8 +44,15 @@ def check(name, cond):
         fails.append(name)
 
 
+_last_upd = [0]
+
+
 def push(actor, store, rid, data, upd=None):
-    return S.push([{"store": store, "id": rid, "updatedAt": upd or S.now_ms(), "data": data}], actor)
+    # Each default stamp is later than the one before: two pushes of one record in the same millisecond made the
+    # second "stale" on a fast CI runner (16 Dec), and the check after it failed for a reason it does not test.
+    if upd is None:
+        upd = _last_upd[0] = max(S.now_ms(), _last_upd[0] + 1)
+    return S.push([{"store": store, "id": rid, "updatedAt": upd, "data": data}], actor)
 
 
 def stored(store, rid):
