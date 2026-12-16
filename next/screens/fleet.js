@@ -1077,13 +1077,22 @@ var NextFleet = (function (root) {
     if (seat) (list(cache.buses) || []).forEach(function (b) { if (live(b) && String(b.id) === String(seat.busId)) regOf = String(b.regNo || b.id); });
     var role = W.t(d.crewRole === 'conductor' ? 'n4FlRoleConductor' : 'n4FlRoleDriver');
     var head = '<div class="n4-person-h">' + K.avatar({ id: d.id, name: d.name, size: 64 }) + '<h3 class="n4-bus-n">' + esc(String(d.name || d.id)) + '</h3><p class="n4-bus-m">' + esc(regOf ? W.t('n4FlOnBus', [role, regOf]) : role) + '</p></div>';
+    /* UI 6: under Incidents, the newest accident nobody has told the insurer about. Only a login that can log the incident
+       may act on it, and only where C1's NextClaim is loaded; `claims` is read from the same cache the Inbox reads. */
+    var untold = null;
+    if (ctx.can('logIncident') && root.NextClaim && root.NextClaim.untoldFor) {
+      try { untold = root.NextClaim.untoldFor(function (s) { return list(cache[s]) || []; }, d.id, now); } catch (e) { untold = null; }
+    }
+    var claimRow = untold ? [K.row({ act: 'n4Claim', args: String(untold.incidentId), icon: { name: 'warning', tone: untold.late ? 'red' : 'amber' },
+      title: W.t('clPersonRow'), sub: untold.sub, chevron: true })] : [];
     var stat = K.group({
       head: W.t('n4FlPeriod90'),
       rows: [
         K.row({ title: W.t('n4FlAttendance'), right: { text: sc && sc.days !== null ? String(sc.days) : '—' } }),
-        K.row({ title: W.t('n4FlIncidents'), right: { text: sc ? String(sc.incidents) : '—' } }),
+        K.row({ title: W.t('n4FlIncidents'), right: { text: sc ? String(sc.incidents) : '—' } })
+      ].concat(claimRow, [
         K.row({ title: W.t('n4FlScore'), sub: sc ? W.t('n4FlScoreOf', [sc.known, sc.total]) : undefined, right: { html: pill(sc ? sc.score : null) } })
-      ]
+      ])
     });
     var docs;
     if (!ctx.can('manageDrivers')) docs = K.group({ head: W.t('n4FlDocs'), rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlDocsHidden')) + '</span>' } })] });
@@ -1127,7 +1136,10 @@ var NextFleet = (function (root) {
       /* UI 5.1: head, 90 days, Signing in, papers, reviews, notes, then S2's action groups */
       body: head + stat + slotGroup('personSignin', ctx, d, W.t('shSigningIn')) + (ctx.can('manageDrivers') ? named(docs, 'person-docs') : docs) +
         (ctx.can('crewReviews') ? named(rvH, 'person-reviews') : rvH) + named(notes, 'person-notes') + slotGroup('personActions', ctx, d),
-      onOpen: function (h) { if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx)); }
+      onOpen: function (h) {
+        if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx));
+        K.on(h.el, 'n4Claim', function (b) { ctx.open('claim', { incidentId: String(b.args) }, b); });
+      }
     };
   }
 

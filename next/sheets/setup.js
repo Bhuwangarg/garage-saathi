@@ -125,6 +125,22 @@ var NextSetup = (function (root) {
     return root.Kit.row({ icon: { name: 'pin', tone: 'grey' }, title: W.t('gsLocRow'), right: { text: set ? W.t('gsSet') : W.t('gsNotSet'), tone: set ? 'green' : 'amber' }, control: 'setup-loc' });
   }
 
+  /* The insurers (slice C5 of saathi-next-claims): the list lives on the garage row and is edited in the `insurer` sheet
+     (next/sheets/claim.js), which this only opens. Their words (clInsurers, clInsAdd...) are registered by claim.js and the
+     rows come from v2's Claim.insurersOf; with no Claim loaded the group is simply not drawn. An insurer with no claim
+     address is amber, because a claim for its buses stops there. */
+  function insurerRows(g) {
+    var K = root.Kit, C = root.Claim, list = C && C.insurersOf ? C.insurersOf(g) : [], rows = [], i, ins, mail, sub;
+    for (i = 0; i < list.length; i++) {
+      ins = list[i];
+      mail = trim(ins.email);
+      sub = C.isAddress && C.isAddress(mail) ? W.t('clInsRowSub', { address: mail, hours: C.windowHours(ins) }) : { html: '<span class="k-tone-amber">' + esc(W.t('clInsNoMail')) + '</span>' };
+      rows.push(K.row({ icon: { name: 'shield', tone: 'grey' }, title: ins.name || '', sub: sub, chevron: true, act: 'gsInsurer', args: { id: ins.id } }));
+    }
+    rows.push(K.row({ icon: { name: 'plus', tone: 'grey' }, title: W.t('clInsAdd'), chevron: true, act: 'gsInsurer', args: {} }));
+    return rows;
+  }
+
   function formBody(g) {
     var K = root.Kit;
     var set = locIsSet(g);
@@ -149,6 +165,7 @@ var NextSetup = (function (root) {
       K.field({ id: 'gs-free', label: W.t('gsFree'), inputmode: 'numeric', value: g.lateGraceDays || 0 }),
       K.field({ id: 'gs-cap', label: W.t('gsCap'), inputmode: 'numeric', unit: '₹', value: g.latePenaltyCap || 0 })
     ] }) +
+    (root.Claim && root.NextClaim ? K.group({ head: W.t('clInsurers'), rows: insurerRows(g) }) : '') +
     '<p class="sh-err" id="gs-saveerr" role="alert" hidden></p>';
   }
 
@@ -284,6 +301,11 @@ var NextSetup = (function (root) {
         if (closed) return;
         line('gs-place', W.t(e && e.code === 1 ? 'gsLocOff' : 'gsNoFind'), 'sh-err');
       }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    });
+
+    K.on(el, 'gsInsurer', function (b) {
+      var a = b.args;
+      if (typeof App !== 'undefined' && App.open) App.open('insurer', a && a.id ? { id: a.id } : {});
     });
 
     K.on(el, 'gsSave', function (b) {
