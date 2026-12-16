@@ -101,8 +101,14 @@ const OTHER_SLICES = new Set([
 ]);
 const abs = (u) => (u.charAt(0) === '/' ? u : '/next/' + u);
 
-test('index.html loads no file of v2/ui/ or v2/screens/', () => {
-  const bad = refs.filter((r) => /\/?v2\/(ui|screens)\//.test(abs(r)));
+// One named exception: /v2/ui/claims.js. Its exported rules (Claim.stoppersFor, attentionItems, insurersOf...) are
+// pure functions of the records, and the insurance claim must be judged by ONE rule in both apps: the owner-signed
+// spec (docs/v2/plan/saathi-next-claims-ui.md, section 0) forbids Saathi Next re-implementing them. Its register()
+// only runs when v2's own w() is on the page, so it draws nothing and registers nothing here. Every other file of
+// v2/ui/ and v2/screens/ stays forbidden.
+const V2_SHARED = ['/v2/ui/claims.js'];
+test('index.html loads no file of v2/ui/ or v2/screens/ (but the one shared claim-rules file)', () => {
+  const bad = refs.filter((r) => /\/?v2\/(ui|screens)\//.test(abs(r)) && V2_SHARED.indexOf(abs(r)) < 0);
   assert.deepStrictEqual(bad, []);
   assert.ok(refs.length > 30, 'the page names ' + refs.length + ' assets: the parse found too few to mean anything');
 });
