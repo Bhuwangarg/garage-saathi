@@ -1,0 +1,19 @@
+/* the insurance claim (cl-). Spec: docs/v2/plan/saathi-next-claims-ui.md 2.6. Tokens only: colours as var(--token), no
+   motion of its own (scripts/check-css-floor.sh). Only what the kit has no part for: the date and time side by side, the
+   attachment's thumbnail and tick, the mail as the insurer gets it, and the two raw fields (textarea, select). */
+.cl-state { margin: 0 4px 8px; }
+.cl-when { display: flex; flex-wrap: wrap; gap: 8px; }
+.cl-when .k-field { flex: 1 1 140px; min-width: 0; }
+.cl-note { min-height: 110px; resize: vertical; font-family: var(--font); line-height: 20px; }
+select.k-field-in { width: 100%; background-color: var(--surface); }
+.cl-change { color: var(--action); font-weight: 600; }
+.cl-att { cursor: pointer; }
+.cl-thumb { width: 40px; height: 40px; flex-shrink: 0; border-radius: var(--r-10); object-fit: cover; background-color: var(--fill); }
+.cl-tick { width: 22px; height: 22px; flex-shrink: 0; margin: 0; accent-color: var(--action); }
+.cl-add { margin-top: 8px; position: relative; }
+.cl-mail { margin: 4px 4px 14px; font-size: var(--fs-13); color: var(--text-2); }
+.cl-mail summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; color: var(--ink); font-weight: 600; }
+.cl-mail pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-13); max-height: 320px; overflow: auto; margin: 0; padding: 12px; border-radius: var(--r-12); background-color: var(--fill); color: var(--ink); }
+.cl-fail { margin-bottom: 8px; }
+.cl-off { border: 0; padding: 0; margin: 0; min-width: 0; }
+:lang(hi) .cl-note { line-height: 24px; }
