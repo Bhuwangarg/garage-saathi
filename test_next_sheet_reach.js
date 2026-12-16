@@ -32,8 +32,10 @@ const PORT = Number(process.env.NEXT_PORT || 8797), ORIGIN = 'http://127.0.0.1:'
     await p.waitForSelector('.k-tabbar'); await p.waitForTimeout(1500);
     await p.evaluate(() => { [...document.querySelectorAll('.k-tabbar .k-tab')].find(t => /Fleet/.test(t.textContent)).click(); }); await p.waitForTimeout(800);
     await p.evaluate(() => { [...document.querySelectorAll('button,[role=tab],[data-act]')].find(t => t.textContent.trim() === 'Fuel').click(); }); await p.waitForTimeout(800);
-    const rows = await p.$$('[data-act="n4Fill"]'); if (!rows.length) throw new Error('no fill rows in the demo fleet');
-    await p.evaluate(() => { const r = document.querySelectorAll('[data-act="n4Fill"]'); r[Math.min(3, r.length - 1)].click(); }); await p.waitForTimeout(900);
+    /* waited for, not slept on: a loaded CI runner drew the Fuel list after a fixed 800ms (16 Dec) */
+    await p.waitForSelector('[data-act="n4Fill"]', { timeout: 30000 });
+    await p.evaluate(() => { const r = document.querySelectorAll('[data-act="n4Fill"]'); r[Math.min(3, r.length - 1)].click(); });
+    await p.waitForSelector('.k-sheet[data-sheet="fuelFill"] .k-sheet-body .k-row', { timeout: 15000 }); await p.waitForTimeout(900);
     const info = await p.evaluate(() => {
       const s = document.querySelector('.k-sheet[data-sheet="fuelFill"]'); const bd = s.querySelector('.k-sheet-body');
       bd.scrollTop = 1e6; const all = [...bd.querySelectorAll('.k-row')]; const last = all[all.length - 1]; const r = last.getBoundingClientRect();
