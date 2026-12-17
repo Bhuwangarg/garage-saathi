@@ -128,8 +128,14 @@ DRIVER = {"id": "u-drvA", "role": "driver"}
 COND = {"id": "u-conB", "role": "conductor"}
 
 
+_last_upd = [0]
+
+
 def push_one(actor, store, rid, data=None):
-    rec = {"store": store, "id": rid, "updatedAt": S.now_ms() + 1, "data": data or {"id": rid}}
+    # Strictly later than the push before: two pushes of one record in the same millisecond made the second "stale"
+    # on a fast CI runner (16 Dec: "a supervisor still can").
+    _last_upd[0] = max(S.now_ms() + 1, _last_upd[0] + 1)
+    rec = {"store": store, "id": rid, "updatedAt": _last_upd[0], "data": data or {"id": rid}}
     return S.push([rec], actor)
 
 

@@ -106,6 +106,8 @@ PORT_VARS = {
     "test_v2_split_browser.js": "V2SPLIT_PORT",
     # Saathi Next in a real browser: every demo login through the face grid and keypad, a wrong PIN, and NEXT_AT_ROOT=1.
     "test_next_browser.js": "NEXT_PORT",
+    # A medium sheet's last row inside a short window (16 Dec: "Edit this fill" below the Windows 7 desk's window).
+    "test_next_sheet_reach.js": "NEXT_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
@@ -115,7 +117,9 @@ PORT_VARS = {
 # PORT_VARS must fail to bind.
 # Sixteen to a block (round 5): fifteen suites take a port now (round 3's return added two, round 5 three), and with
 # eight to a block two runs a few pids apart shared ports. 9200 + 149 * 16 + 15 is still under 11,600.
-PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * 16))
+# Thirty-two to a block (16 Dec): the seventeenth suite would have overrun a block of sixteen into the next pid's.
+# 9200 + 149 * 32 + 31 is 14,199.
+PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * 32))
 
 
 def port_env(name):
