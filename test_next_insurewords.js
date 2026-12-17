@@ -78,7 +78,7 @@ function problems(nextSrc) {
   });
   return { bad, fresh };
 }
-const NEW_IDS = ['inRefChanged', 'inRefNow', 'inRefPlain', 'inRefOwn', 'inRefTake', 'inRefIns', 'inRefAgain', 'inRefLeave', 'inRefHead', 'inRefShort', 'inRefRow', 'inRefInsRow'];
+const NEW_IDS = ['inRefChanged', 'inRefNow', 'inRefPlain', 'inRefOwn', 'inRefTake', 'inRefIns', 'inRefAgain', 'inRefLeave', 'inRefHead', 'inRefShort', 'inRefRow', 'inRefInsRow', 'inRefGarage'];
 
 /* ---- 1. every code has words ------------------------------------------------------------------------------------- */
 
@@ -219,6 +219,35 @@ test('every word registered has English and Hindi (nothing pending), and the one
   ids.forEach((id) => assert.ok(have[id] && have[id].en && have[id].hi, id + ' is not registered with both languages'));
 });
 
+/* the spec's own 8.1 table, row by row: the English and the Hindi it gives, read from the document (inRefGarage is the
+   controller's ruling after the spec was written, so it is in no row) */
+const specSrc = read(path.join(ROOT, 'docs', 'v2', 'plan', 'insurance-tracker-next-ui.md'));
+const specRows = {};
+specSrc.slice(specSrc.indexOf('### 8.1 `next/insurewords.js`'), specSrc.indexOf('### 8.2 ')).split('\n').forEach((l) => {
+  const m = /^\| `(\w+)`(?: new)? \| (.*) \| (.*) \|$/.exec(l);
+  if (m) specRows[m[1]] = { en: m[2], hi: m[3] };
+});
+function specProblems(nextSrc) {
+  const mine = tableOf(nextSrc), bad = [];
+  Object.keys(specRows).forEach((id) => { if (!mine[id] || mine[id].en !== specRows[id].en || mine[id].hi !== specRows[id].hi) bad.push(id); });
+  return bad;
+}
+
+test('every word of the spec\'s 8.1 table is, in English and in Hindi, the text of its row (the new inRef* ones included)', () => {
+  assert.ok(Object.keys(specRows).length > 80, 'read ' + Object.keys(specRows).length + ' rows');
+  NEW_IDS.filter((id) => id !== 'inRefGarage').forEach((id) => assert.ok(specRows[id], id + ' is not a row of 8.1'));
+  assert.deepStrictEqual(specProblems(mySrc), []);
+  assert.ok(tableOf(mySrc).inRefGarage.en && tableOf(mySrc).inRefGarage.hi, 'inRefGarage has both languages');
+});
+
+test('TRIPWIRE: one letter changed in a new inRef word, or in an old one, goes red against the spec\'s table', () => {
+  const flip = (from, to) => { assert.ok(mySrc.indexOf(from) >= 0, from); return mySrc.replace(from, to); };
+  assert.deepStrictEqual(specProblems(flip("en: 'This is what is stored now.'", "en: 'This is what is stored nox.'")), ['inRefNow']);
+  assert.deepStrictEqual(specProblems(flip("en: 'Leave it as it is'", "en: 'Leave it as it iz'")), ['inRefLeave']);
+  assert.deepStrictEqual(specProblems(flip("en: 'Choose why.'", "en: 'Choose whx.'")), ['poOffNeed']);
+  assert.ok(specProblems(flip("hi: 'पहले किसी और ने बदल दिया'", "hi: 'पहले किसी और ने बदल दिए'")).indexOf('inRefShort') >= 0, 'a Hindi letter went unseen');
+});
+
 /* ---- 3. a refused save: the office and the owner are told different things (2.6) ---------------------------------- */
 
 const buses = [
@@ -261,6 +290,18 @@ test('a refusal for any other reason is plain, with the server\'s sentence as it
   assert.strictEqual(rows[1].kind, 'insurer'); assert.strictEqual(rows[1].busId, null);
   assert.strictEqual(rows[1].line, 'The insurer was not saved: somebody else changed the insurers first. Choose it again.');
   assert.strictEqual(rows[2].kind, 'plain');
+});
+
+test('a refused meta|garage never draws an empty registration: stale or not, its line names the insurers, not a bus', () => {
+  const stale = IW.refusals([R('meta|garage')], buses, 'owner', 'u1')[0];
+  const other = IW.refusals([R('meta|garage', 'invalid: bad address')], buses, 'owner', 'u1')[0];
+  assert.strictEqual(other.kind, 'plain'); assert.strictEqual(other.busId, null);
+  assert.strictEqual(other.line, 'Not saved: the server did not take this change to the insurers.');
+  assert.strictEqual(other.more, 'invalid: bad address');
+  [stale, other].forEach((r) => [r.line, r.more].forEach((t) => {
+    assert.ok(!/ \.$|to \.|\{\w+\}/.test(t), 'empty registration or unfilled value in: ' + t);
+  }));
+  inHindi(() => assert.ok(IW.refusals([R('meta|garage', 'x')], buses, 'owner', 'u1')[0].line.length > 10));
 });
 
 test('left out: a key somebody else wrote, a bus with no policy and none refused, and a record that is not insurance\'s', () => {

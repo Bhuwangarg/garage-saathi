@@ -95,7 +95,9 @@ var InsureWords = (function (root) {
     inRefHead: { en: 'Not saved ({n})', hi: 'सेव नहीं हुआ ({n})' },
     inRefShort: { en: 'Somebody else changed it first', hi: 'पहले किसी और ने बदल दिया' },
     inRefRow: { en: '{reg}\'s policy', hi: '{reg} की पॉलिसी' },
-    inRefInsRow: { en: 'An insurer choice', hi: 'बीमा कंपनी का चुनाव' }
+    inRefInsRow: { en: 'An insurer choice', hi: 'बीमा कंपनी का चुनाव' },
+    /* not in the spec's 8.1 table: the controller's ruling for a refused insurer choice that is not a stale one (Hindi is a draft) */
+    inRefGarage: { en: 'Not saved: the server did not take this change to the insurers.', hi: 'सेव नहीं हुआ: सर्वर ने बीमा कंपनियों का यह बदलाव नहीं लिया।' },
   };
   W.register(WORDS);
 
@@ -266,7 +268,7 @@ var InsureWords = (function (root) {
       g = groups[i];
       if (g.garage) {
         rows.push({ busId: null, reg: '', keys: g.keys, kind: g.stale ? 'insurer' : 'plain', reason: g.reason,
-                    line: g.stale ? W.t('inRefIns') : W.t('inRefPlain', { reg: '' }), more: g.stale ? '' : text(g.reason) });
+                    line: g.stale ? W.t('inRefIns') : W.t('inRefGarage'), more: g.stale ? '' : text(g.reason) });
         continue;
       }
       var bus = null, b;
