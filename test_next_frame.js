@@ -437,7 +437,10 @@ test('Profile, refused (insurance 2.6): a policy refusal is "<reg>\'s policy" / 
     assert.deepStrictEqual(store.map((r) => r.opens), ['', '', '', '', '', ''], 'a role without insurance is offered no policy to open');
   } finally { delete global.Sync; }
 });
-test('Profile, refused (insurance 2.6): the row opens the policy through App.swap; Discard lets go of every key of that bus', async () => {
+/* the async Profile checks swap global Kit / App / Sync: they run one after another, never interleaved */
+let profileChain = Promise.resolve();
+const serial = (fn) => () => (profileChain = profileChain.then(fn, fn));
+test('Profile, refused (insurance 2.6): the row opens the policy through App.swap; Discard lets go of every key of that bus', serial(async () => {
   const { defs } = loadProfile();
   const acts = {}, calls = [], realKit = global.Kit;
   global.Sync = { info: () => ({ pending: 0 }), refused: () => REFUSED, discard: (k) => { calls.push('discard:' + k); return Promise.resolve(); }, retry: () => false };
@@ -460,7 +463,39 @@ test('Profile, refused (insurance 2.6): the row opens the policy through App.swa
     acts.pfPolicy({ args: 'b1' });
     assert.deepStrictEqual(calls, [], 'a role without insurance opened the policy');
   } finally { global.Kit = realKit; delete global.Sync; }
-});
+}));
+/* Fix round 1 (5b review, Important 1 and Minor 1). Broken once each and watched go red (report): Fix retrying the joined
+   string instead of each key; Discard's failure swallowed (no word). */
+test('Profile, refused (insurance 2.6): Fix on a bus with two refused keys sends each again, and the row goes once both are taken; a Discard that fails says so', serial(async () => {
+  const { defs } = loadProfile();
+  const acts = {}, retried = [], toasts = [], realKit = global.Kit;
+  let list = [ref('buses|b1', 'invalid: premium too long'), ref('policies|po-b1-2027-01-01', 'invalid: premium too long')];
+  global.Sync = { info: () => ({ pending: 0 }), refused: () => list.slice(),
+    retry: (k) => { retried.push(k); const n = list.length; list = list.filter((r) => r.key !== k); return list.length < n; },
+    discard: () => Promise.reject(new Error('the device could not be written')) };
+  global.Kit = Object.assign(Object.create(realKit), { on: (el, act, fn) => { acts[act] = fn; }, dialog: () => Promise.resolve(true), toast: (w) => toasts.push(w) });
+  global.App = { swap() {}, sheet() {} };
+  try {
+    if (!global.W.all().shNotSaved) freshApp();          // app.js registers the shared sheet words
+    const ctx = ctxFor('office', { buses: REF_BUSES });
+    const spec = defs.pfRefused.fn(undefined, ctx);
+    const first = refusedRows(spec.body);
+    assert.deepStrictEqual(first, [{ title: 'RJ00 XX 0001&#39;s policy', sub: 'invalid: premium too long', fix: true, drop: 'buses|b1\npolicies|po-b1-2027-01-01', opens: 'b1' }]);
+    let body = spec.body;
+    const h = { el: {}, update(b) { body = b; } };
+    spec.onOpen(h);
+    acts.pfFix({ args: first[0].drop });
+    assert.deepStrictEqual(retried, ['buses|b1', 'policies|po-b1-2027-01-01'], 'each key is sent again');
+    assert.deepStrictEqual(toasts, ['Sent again']);
+    assert.strictEqual(refusedRows(body).length, 0, 'the row is still drawn after both keys were taken');
+    list = [ref('buses|b1', 'invalid: premium too long')];
+    toasts.length = 0;
+    acts.pfDrop({ args: 'buses|b1' });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepStrictEqual(toasts, ['Not saved. Try again.'], 'a Discard that failed was not said');
+  } finally { global.Kit = realKit; delete global.Sync; }
+}));
 test('the sign-out question is asked in ui.md 7.2\'s order: work waiting, then records removed, then the plain one', () => {
   const { P } = loadProfile();
   assert.deepStrictEqual(P.signOutMessage({ pending: 2, role: 'store', removeRoles: ['store'] }), { id: 'pfSignOutWaiting', args: [2] });

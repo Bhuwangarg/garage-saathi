@@ -25,7 +25,11 @@
  *
  * ALLOWLIST is the capabilities a role holds that have NO control, each with the reason, each checked against the
  * code when this file was written (the grep is named in the reason). It is not a place to park a gap: an entry that
- * is no longer a gap is red too (stale), so the list cannot outlive the fix. */
+ * is no longer a gap is red too (stale), so the list cannot outlive the fix.
+ *
+ * What is loaded is checked too (insurance slice 5b): every screens/*.js that registers a screen, and v2/claimrules.js
+ * then v2/insure.js in next/index.html's order. Shown red by break-and-run (5b fix round 1): the screen insurance taken
+ * out of SCREENS_LOADED, ClaimRules or Insure taken out of V2_LOADED, the two swapped -- each red, the file restored. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -36,14 +40,16 @@ const V2 = path.join(__dirname, 'v2');
 global.W = require(path.join(NEXT, 'words.js'));
 global.Icon = require(path.join(NEXT, 'icons.js'));
 global.Kit = require(path.join(NEXT, 'kit.js'));
-[['fmt', 'fmt'], ['Night', 'night'], ['Odo', 'odo'], ['Cost', 'cost'], ['Outside', 'outside'], ['Seats', 'seats'],
- ['CrewRv', 'crewrv'], ['Caps', 'caps'], ['ClaimRules', 'claimrules'], ['Insure', 'insure']].forEach((p) => { global[p[0]] = require(path.join(V2, p[1] + '.js')); });
+const V2_LOADED = [['fmt', 'fmt'], ['Night', 'night'], ['Odo', 'odo'], ['Cost', 'cost'], ['Outside', 'outside'], ['Seats', 'seats'],
+ ['CrewRv', 'crewrv'], ['Caps', 'caps'], ['ClaimRules', 'claimrules'], ['Insure', 'insure']];
+V2_LOADED.forEach((p) => { global[p[0]] = require(path.join(V2, p[1] + '.js')); });
 global.App = require(path.join(NEXT, 'app.js'));
 /* record every slot entry as modules register it (the registry keeps them private), for the reachability walk */
 const SLOTS = [];
 const realSlot = App.slot;
 App.slot = function (name, entry) { (Array.isArray(entry) ? entry : [entry]).forEach((e) => SLOTS.push({ name, e })); return realSlot.apply(App, arguments); };
-['today', 'inbox', 'money', 'fleet', 'yard', 'jobcard', 'tonight', 'mywork', 'counter', 'me', 'profile', 'insurance']
+const SCREENS_LOADED = ['today', 'inbox', 'money', 'fleet', 'yard', 'jobcard', 'tonight', 'mywork', 'counter', 'me', 'profile', 'insurance'];
+SCREENS_LOADED
   .forEach((s) => require(path.join(NEXT, 'screens', s + '.js')));
 /* The gaps slices' sheets (saathi-next-gaps): every file in next/sheets/ is loaded, so a sheet a slice defines is read
    for its controls and a slot it registers is in the registry, with no edit to this file. Empty stubs load as nothing. */
@@ -201,6 +207,24 @@ function gaps(role) {
 
 if (process.argv.indexOf('--report') > 0) { roles.forEach((r) => console.log(r + ': ' + gaps(r).join(', '))); process.exit(0); }
 
+/* Insurance slice 5b (spec 11.6: "gains the screen insurance and the two modules in its lists"). The walk is only as true as
+   what is loaded: a screen file left out reads as no controls, and the insurance sheets read v2/claimrules.js and
+   v2/insure.js as next/index.html loads them. Broken once each and watched go red (5b fix round 1): 'insurance' out of
+   SCREENS_LOADED; ClaimRules out of V2_LOADED; Insure out of V2_LOADED; the two swapped. */
+test('the screens and v2 rule modules loaded here are the page\'s: every screens/*.js that registers a screen, and claimrules then insure as index.html loads them', () => {
+  const onDisk = fs.readdirSync(path.join(NEXT, 'screens')).filter((f) => /\.js$/.test(f) && /App\.screen\(\s*'/.test(fs.readFileSync(path.join(NEXT, 'screens', f), 'utf8')))
+    .map((f) => f.replace(/\.js$/, ''));
+  assert.deepStrictEqual(onDisk.filter((f) => SCREENS_LOADED.indexOf(f) < 0), [], 'a screen file that registers a screen is not loaded');
+  const page = fs.readFileSync(path.join(NEXT, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const pageOrder = [];
+  page.replace(/<script\b[^>]*\bsrc="\/v2\/(\w+)\.js"/g, (m, f) => { pageOrder.push(f); return m; });
+  const rules = ['claimrules', 'insure'];
+  rules.forEach((f) => assert.ok(pageOrder.indexOf(f) >= 0, 'index.html does not load v2/' + f + '.js'));
+  assert.deepStrictEqual(V2_LOADED.map((p) => p[1]).filter((f) => rules.indexOf(f) >= 0), rules.slice().sort((a, b) => pageOrder.indexOf(a) - pageOrder.indexOf(b)),
+    'the rule modules are not loaded here, or not in the page\'s order');
+  assert.strictEqual(global.ClaimRules, require(path.join(V2, 'claimrules.js')));
+  assert.strictEqual(global.Insure, require(path.join(V2, 'insure.js')));
+});
 test('every role has a home that is a registered screen, and its tabs are too', () => {
   roles.forEach((r) => {
     const h = App.homes(r);

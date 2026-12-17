@@ -394,12 +394,20 @@ var Profile = (function (root) {
       name: 'pfRefused', title: W.t('pfNotSent'), detent: 'large', body: refusedBody(ctx),
       onOpen: function (h) {
         var s = root.Sync;
-        K.on(h.el, 'pfFix', function (b) { if (s.retry(String(b.args))) K.toast(W.t('pfSentAgain')); h.update(refusedBody(ctx)); });
+        /* a bus's row carries every refused key of that bus, one a line: each is sent again, as Discard lets go of each */
+        K.on(h.el, 'pfFix', function (b) {
+          var keys = String(b.args).split('\n'), any = false;
+          keys.forEach(function (k) { if (s.retry(k)) any = true; });
+          if (any) K.toast(W.t('pfSentAgain'));
+          h.update(refusedBody(ctx));
+        });
         K.on(h.el, 'pfDrop', function (b) {
           K.dialog({ title: W.t('pfDiscardTitle'), body: W.t('pfDiscardMsg'), ok: W.t('pfDiscard'), danger: true }).then(function (yes) {
             if (!yes) return;
             var keys = String(b.args).split('\n');
-            Promise.all(keys.map(function (k) { return Promise.resolve(s.discard(k)); })).then(function () { h.update(refusedBody(ctx)); });
+            /* every key is tried; one that could not be let go of is said (shNotSaved), and the list shows what is still refused */
+            Promise.all(keys.map(function (k) { return Promise.resolve().then(function () { return s.discard(k); }); }))
+              .then(function () { h.update(refusedBody(ctx)); }, function () { K.toast(W.t('shNotSaved')); h.update(refusedBody(ctx)); });
           });
         });
         K.on(h.el, 'pfPolicy', function (b) {
