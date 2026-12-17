@@ -334,7 +334,7 @@ var NextBusAdmin = (function (root) {
     if (!ctx.can('addBus')) return lockedSpec(W.t('baNew'));
     var companies = distinct(rowsOf(ctx, 'buses').map(function (b) { return b.company; }), 40);
     var body =
-      K.group({ rows: [K.field({ id: 'ba-reg', label: W.t('baReg'), stack: true, autocap: 'characters', placeholder: 'RJ14 PB 8117' })] }) +
+      K.group({ rows: [K.field({ id: 'ba-reg', label: W.t('baReg'), stack: true, autocap: 'characters', placeholder: 'RJ14 PB 8117', value: args && args.reg ? String(args.reg) : undefined })] }) +
       '<p class="sh-err" id="ba-dup" role="alert" hidden></p>' +
       '<datalist id="ba-companies">' + options(companies) + '</datalist>' +
       K.group({
@@ -476,6 +476,13 @@ var NextBusAdmin = (function (root) {
   function paperSpec(args, ctx) {
     var K = Kt(), def = paperDef(args && args.kind);
     var title = def ? W.t(def.word) : W.t('baPaperNo');
+    /* spec 4.14: insurance is a policy now. Whoever calls this, it opens the bus's policy for who holds `insurance` and draws nothing
+       itself (no photo box, no Remove, no date box); anybody else gets the lock. The other four papers are below, untouched. */
+    if (def && def.key === 'insurance') {
+      if (!ctx.can('insurance')) return lockedSpec(title);
+      ctx.open('policy', { busId: String(args.busId) });
+      return null;
+    }
     if (!ctx.can('addBus')) return lockedSpec(title);
     var bus = busById(ctx, args && args.busId);
     if (!bus || !def) return goneSpec(title);
