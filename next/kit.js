@@ -511,8 +511,10 @@ var Kit = (function () {
     if (sheetHost) return sheetHost(spec);
     wireGlobal();
 
-    /* at most two sheets: a third replaces the second's content */
-    if (stack.length >= 2) {
+    /* at most two sheets: a third replaces the second's content. The picker is the exception: it is a question about the sheet
+       under it, so it is a layer of its own over both. Drawn into the second sheet's body it wiped what was typed there, and its
+       pick (h.close) closed that sheet. */
+    if (stack.length >= 2 && spec.name !== 'picker') {
       var top = stack[stack.length - 1];
       var h2 = handleOf(top);
       h2.update(spec.body || '');
@@ -522,9 +524,10 @@ var Kit = (function () {
 
     var id = 'k-sheet-' + (++uid);
     var scrim = layer('k-scrim');
-    scrim.style.zIndex = stack.length ? 'var(--z-sheet-2)' : '';
+    var lift = stack.length > 1 ? (stack.length - 1) * 2 : 0;     /* a picker over two sheets: above both, still under the toast */
+    scrim.style.zIndex = stack.length ? 'calc(var(--z-sheet-2) + ' + lift + ')' : '';
     var el = layer('k-sheet k-sheet-' + (spec.detent === 'medium' ? 'medium' : 'large'));
-    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + 1)';
+    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + ' + (lift + 1) + ')';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-labelledby', id);

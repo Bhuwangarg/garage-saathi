@@ -702,6 +702,52 @@ check(N_BUS, async (page) => {
   assert.strictEqual(r.noSeatRec, null); assert.ok(r.noSeatHas);
 });
 
+/* R3: below 1280 px the incident is opened from the person's sheet, so it is the SECOND sheet, and the bus picker is a third. The kit's rule
+ * "a third replaces the second's body" made the picker draw over the incident and its pick close the incident, with what was typed. This
+ * check was red before the fix: the incident was gone after the pick (top was the picker's list, then the person sheet) and the note empty. */
+const N_THIRD = 'incident opened from another sheet (the phone layout, two deep): Find the bus asks in a third layer; the pick, and a closed picker, leave the incident open with the note, cost, kind and the same fields';
+check(N_THIRD, async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = {};
+    function chips(el) { return H.qa('[data-crbus] .k-chip', el).map(function (c) { return c.textContent + (c.classList.contains('on') ? '*' : ''); }); }
+    function saved() { var p = X.puts.filter(function (x) { return x.store === 'incidents'; }); return p.length ? p[p.length - 1].obj : null; }
+    App.defineSheet('walkbase', function () { return { name: 'walkbase', title: 'Base person', detent: 'large', body: '<p>base</p>' }; });
+    H.reset('owner');
+    await H.open('walkbase', {});
+    await H.open('incident', { crewId: 'd1' });
+    var el = H.topEl();
+    out.depthIn = Kit.sheet.depth(); out.sheetIn = el.getAttribute('data-sheet');
+    H.q('[data-act="crInc"][data-args="accident"]', el).click();
+    var note = H.q('#cr-inote', el), cost = H.q('#cr-cost', el);
+    H.input(note, 'bus hit a wall near the gate'); H.input(cost, '4500');
+    H.q('[data-act="crBus"][data-args="pick"]', el).click(); await H.sleep(300);
+    out.depthPick = Kit.sheet.depth(); out.pickRows = H.qa('.k-picker-list .k-row-title').length;
+    out.incidentUnderPicker = H.qa('[data-sheet="incident"]').length;
+    H.q('.k-picker-list [data-act="pick"][data-args="b2"]').click(); await H.sleep(500);
+    out.after = { depth: Kit.sheet.depth(), top: H.topEl() === el, sheet: H.topEl() && H.topEl().getAttribute('data-sheet'), chips: chips(el),
+      note: H.q('#cr-inote', el) && H.q('#cr-inote', el).value, cost: H.q('#cr-cost', el) && H.q('#cr-cost', el).value,
+      sameNote: H.q('#cr-inote', el) === note, kind: H.qa('[data-act="crInc"].on', el).map(function (b) { return b.textContent; }) };
+    /* a picker closed with its own close button changes nothing and does not take the incident with it */
+    var again = H.q('[data-act="crBus"][data-args="pick"]', el); if (again) again.click(); await H.sleep(300);
+    H.q('.k-close', H.topEl()).click(); await H.sleep(500);
+    out.closed = { depth: Kit.sheet.depth(), top: H.topEl() === el, chips: chips(el), note: H.q('#cr-inote', el) && H.q('#cr-inote', el).value };
+    if (H.primary()) H.primary().click(); await H.sleep(500);
+    out.rec = saved() && { busId: saved().busId, note: saved().note, type: saved().type };
+    return out;
+  });
+  assert.strictEqual(r.depthIn, 2); assert.strictEqual(r.sheetIn, 'incident');
+  assert.strictEqual(r.depthPick, 3, 'the picker is a third layer, not the incident\'s body');
+  assert.strictEqual(r.pickRows, 6); assert.strictEqual(r.incidentUnderPicker, 1, 'the incident is still drawn under the picker');
+  assert.deepStrictEqual(r.after.chips, ['ZZ01 TS 0003 (his seat)', 'Not this bus', 'ZZ01 TS 0002*'], 'the bus is chosen: ' + JSON.stringify(r.after));
+  assert.strictEqual(r.after.depth, 2); assert.ok(r.after.top, 'the incident is the sheet on top'); assert.strictEqual(r.after.sheet, 'incident');
+  assert.strictEqual(r.after.note, 'bus hit a wall near the gate', 'the typed note is kept'); assert.strictEqual(r.after.cost, '4500');
+  assert.ok(r.after.sameNote, 'the same note field, not one drawn again'); assert.deepStrictEqual(r.after.kind, ['Accident']);
+  assert.ok(r.closed.top && r.closed.depth === 2, 'a closed picker leaves the incident open: ' + JSON.stringify(r.closed));
+  assert.deepStrictEqual(r.closed.chips, ['ZZ01 TS 0003 (his seat)', 'Not this bus', 'ZZ01 TS 0002*'], 'and the chosen bus');
+  assert.strictEqual(r.closed.note, 'bus hit a wall near the gate');
+  assert.deepStrictEqual(r.rec, { busId: 'b2', note: 'bus hit a wall near the gate', type: 'accident' }, 'what is saved');
+});
+
 const N_LATE = 'incident: opened before the buses are read, the seat chip comes when they arrive (chips only, no field touched); an Accident with no bus chosen is held, not saved as no bus';
 check(N_LATE, async (page) => {
   const r = await page.evaluate(async function () {
@@ -873,6 +919,7 @@ const MUTANTS = [
   { name: 'busAdd ignores the registration it is given', file: BA, from: "value: args && args.reg ? String(args.reg) : undefined", to: 'value: undefined', red: N_BUSADD },
   { name: 'the Insurers row does not open the list', file: SU, from: "App.swap(h, 'insurers', {}, { el: b });", to: '', red: N_SETUP },
   { name: 'an off-the-road bus is badged', file: FL, from: 'if (!st || st.offroad || st.notSeen) return null;', to: 'if (!st) return null;', red: N_FLEET },
+  { name: 'the picker is drawn into the second sheet again (the kit\'s third-sheet rule)', file: 'next/kit.js', from: "if (stack.length >= 2 && spec.name !== 'picker') {", to: 'if (stack.length >= 2) {', red: N_THIRD },
   { name: 'an Accident is saved with no bus chosen', file: CR, from: "(type === 'accident' && !bus.on ? t('peIncFindBus') : '')", to: "''", red: N_LATE },
   { name: 'the seat chip never comes when the buses arrive', file: CR, from: "drawBus(); ws.check();\n        }, function", to: "ws.check();\n        }, function", red: N_LATE },
   { name: 'the buses are not asked for when the sheet opens', file: CR, from: "Promise.resolve(ctx.load(['buses'])).then(function () {\n          findSeat();", to: "Promise.resolve().then(function () {\n          findSeat();", red: N_LATE },
