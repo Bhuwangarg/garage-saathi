@@ -80,6 +80,12 @@ var NextFleet = (function (root) {
     n4FlChipWorst: { en: 'Needs you first', hi: 'पहले आपकी ज़रूरत' },
     n4FlChipDocs: { en: 'Papers missing', hi: 'कागज़ात बाकी' },
     n4FlChipLeft: { en: 'Left', hi: 'छोड़ गए' },
+    n4FlChipExpiring: { en: 'Expiring', hi: 'खत्म होने वाले' },
+    n4FlDocTill: { en: 'till {0}', hi: '{0} तक' },
+    n4FlDocWas: { en: 'ended {0}', hi: '{0} को खत्म' },
+    n4FlDocGone: { en: '{0} expired', hi: '{0} खत्म हो गया' },
+    n4FlDocEnds: { en: '{0} ends in {1} d', hi: '{0} {1} दिन में खत्म' },
+    n4FlDocEndsToday: { en: '{0} ends today', hi: '{0} आज खत्म' },
     n4FlNoCrewList: { en: 'No crew under this filter.', hi: 'इस फ़िल्टर में कोई क्रू नहीं।' },
     n4FlScoreFoot: { en: 'Score out of 100 · updated {0}', hi: '100 में स्कोर · {0} अपडेट हुआ' },
     n4FlInc: { en: '{0} incidents', hi: '{0} घटनाएँ' },
@@ -353,6 +359,34 @@ var NextFleet = (function (root) {
     return false;
   }
 
+  /* The papers that carry a date and are within SOON days of running out, or already have, soonest first: the old
+     app's crewExpiring (app.js), which drove its crew bank's "Expiring" filter and the badge on each row. */
+  function docsExpiring(d, now) {
+    var held = (d && d.docs && typeof d.docs === 'object') ? d.docs : {}, out = [];
+    for (var i = 0; i < DOCS.length; i++) {
+      var cur = held[DOCS[i].key], at = DOCS[i].expiry && cur && cur.expiry ? whenOf(cur.expiry) : null;
+      if (at === null) continue;
+      var left = Math.ceil((at - now) / DAY);
+      if (left <= SOON) out.push({ key: DOCS[i].key, word: DOCS[i].word, days: left, at: at });
+    }
+    out.sort(function (a, b) { return a.days - b.days; });
+    return out;
+  }
+  function expiryNote(x) {
+    var name = W.t(x.word);
+    return x.days < 0 ? W.t('n4FlDocGone', [name]) : x.days === 0 ? W.t('n4FlDocEndsToday', [name]) : W.t('n4FlDocEnds', [name, x.days]);
+  }
+
+  /* A crew member's face: the joining photo, else the Photograph document; never a PDF (v2/ui/photos.js crewFace, the old
+     app's rule: "use the photo as the profile picture everywhere"). The server strips `docs` for a login outside PII, so
+     such a login gets the joining photo or the initials. */
+  function faceOf(d) {
+    if (!d || typeof d !== 'object') return '';
+    var doc = d.docs && typeof d.docs === 'object' && d.docs.photo && typeof d.docs.photo === 'object' ? (d.docs.photo.photo || '') : '';
+    var pick = d.photo || doc;
+    return typeof pick === 'string' ? pick : '';
+  }
+
   var scoreMemo = { key: null, map: null };
 
   /* Scores for the whole crew, once per cache change (people.js scoreIndex). Incidents, attendance and the GPS events are
@@ -418,7 +452,8 @@ var NextFleet = (function (root) {
       var seat = seats ? seats.where(d.id) : null;
       out.push({ d: d, id: d.id, name: String(d.name || d.id), role: d.crewRole === 'conductor' ? 'conductor' : 'driver',
         reg: seat ? regOf[seat.busId] || String(seat.busId) : '', gone: gone, left: d.status === 'left', archived: d.status === 'archived',
-        docs: can('manageDrivers') ? docsMissing(d) : false, sc: sc[d.id] || null });
+        docs: can('manageDrivers') ? docsMissing(d) : false, exp: can('manageDrivers') && !gone ? docsExpiring(d, now) : [],
+        face: faceOf(d), sc: sc[d.id] || null });
     });
     return out;
   }
@@ -427,9 +462,10 @@ var NextFleet = (function (root) {
     var out = rows.filter(function (r) {
       if (view === 'left') return r.left;
       if (r.gone) return false;
-      return view === 'docs' ? r.docs : true;
+      return view === 'docs' ? r.docs : view === 'expiring' ? r.exp.length > 0 : true;
     });
     out.sort(function (a, b) {
+      if (view === 'expiring') return a.exp[0].days - b.exp[0].days || a.name.localeCompare(b.name);
       var x = a.sc && a.sc.score, y = b.sc && b.sc.score;
       var xn = !isNum(x), yn = !isNum(y);
       if (xn && yn) return a.name.localeCompare(b.name);
@@ -455,13 +491,14 @@ var NextFleet = (function (root) {
         var inc = r.sc ? (r.sc.incidents === 1 ? W.t('n4FlIncOne') : W.t('n4FlInc', [r.sc.incidents])) : '';
         var role = W.t(r.role === 'conductor' ? 'n4FlRoleConductor' : 'n4FlRoleDriver');
         var line = r.reg ? W.t('n4FlOnBus', [role, r.reg]) : role;
-        var note = [];
+        var note = [], red = r.sc && isNum(r.sc.score) && r.sc.score < 55;
+        if (r.exp.length) { note.push(expiryNote(r.exp[0])); if (r.exp[0].days < 0) red = true; }
         if (r.docs) note.push(W.t('n4FlDocsMissing'));
         if (r.left) note.push(W.t('n4FlLeft'));
         if (inc && r.sc.incidents > 0) note.push(inc);
         return K.row({
-          act: 'n4Person', args: String(r.id), avatar: { id: r.id, name: r.name }, title: r.name,
-          sub: { html: esc(line) + (note.length ? '<span class="n4-note' + (r.sc && isNum(r.sc.score) && r.sc.score < 55 ? ' red' : '') + '">' + esc(note.join(' · ')) + '</span>' : '') },
+          act: 'n4Person', args: String(r.id), avatar: { id: r.id, name: r.name, src: r.face }, title: r.name,
+          sub: { html: esc(line) + (note.length ? '<span class="n4-note' + (red ? ' red' : '') + '">' + esc(note.join(' · ')) + '</span>' : '') },
           right: { html: pill(r.sc ? r.sc.score : null) }
         });
       })
@@ -477,7 +514,7 @@ var NextFleet = (function (root) {
     if (!cache.drivers) return K.skeleton(5);
     var rows = crewRows(cache, now, ctx.can);
     var chips = [{ id: 'worst', label: W.t('n4FlChipWorst') }];
-    if (ctx.can('manageDrivers')) chips.push({ id: 'docs', label: W.t('n4FlChipDocs') });
+    if (ctx.can('manageDrivers')) chips.push({ id: 'expiring', label: W.t('n4FlChipExpiring') }, { id: 'docs', label: W.t('n4FlChipDocs') });
     chips.push({ id: 'left', label: W.t('n4FlChipLeft') });
     if (!chips.some(function (c) { return c.id === state.view; })) state.view = 'worst';
     var current = rows.filter(function (r) { return !r.gone; }).length;
@@ -507,6 +544,9 @@ var NextFleet = (function (root) {
   function dayStart(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
   function daysLate(r) { return Math.round((dayStart(loggedAt(r)) - dayStart(r.at)) / DAY); }
   function dayShort(ms) { var d = new Date(ms); return d.getDate() + ' ' + W.t('kitMon' + d.getMonth()); }
+  /* The old app's maskAadhaar: only the last four digits are ever drawn. */
+  function maskAadhaar(n) { var d = String(n || '').replace(/\D/g, ''); return d.length < 5 ? '' : 'XXXX XXXX ' + d.slice(-4); }
+  function dayYear(ms) { return dayShort(ms) + ' ' + new Date(ms).getFullYear(); }
   function whoName(cache, id) {
     if (id == null || id === '') return '—';
     var us = list(cache.users) || [], i;
@@ -1001,7 +1041,7 @@ var NextFleet = (function (root) {
     if (seats) {
       var seatRows = [['d1', 'n4FlDriver1'], ['d2', 'n4FlDriver2'], ['con', 'n4FlConductor']].filter(function (s) { return seats[s[0]]; }).map(function (s) {
         var d = seats[s[0]];
-        return K.row({ act: 'n4Person', args: String(d.id), avatar: { id: d.id, name: d.name }, title: String(d.name || d.id), sub: W.t(s[1]), chevron: true });
+        return K.row({ act: 'n4Person', args: String(d.id), avatar: { id: d.id, name: d.name, src: faceOf(d) }, title: String(d.name || d.id), sub: W.t(s[1]), chevron: true });
       });
       var crewSlot = typeof App !== 'undefined' && App.slotRows ? App.slotRows('busCrew', ctx, bus) : [];
       crewRowsH = K.group({ head: W.t('n4FlCrewTonight'), rows: (seatRows.length ? seatRows : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoCrew')) + '</span>' } })]).concat(crewSlot) });
@@ -1076,7 +1116,7 @@ var NextFleet = (function (root) {
     var regOf = '';
     if (seat) (list(cache.buses) || []).forEach(function (b) { if (live(b) && String(b.id) === String(seat.busId)) regOf = String(b.regNo || b.id); });
     var role = W.t(d.crewRole === 'conductor' ? 'n4FlRoleConductor' : 'n4FlRoleDriver');
-    var head = '<div class="n4-person-h">' + K.avatar({ id: d.id, name: d.name, size: 64 }) + '<h3 class="n4-bus-n">' + esc(String(d.name || d.id)) + '</h3><p class="n4-bus-m">' + esc(regOf ? W.t('n4FlOnBus', [role, regOf]) : role) + '</p></div>';
+    var head = '<div class="n4-person-h">' + K.avatar({ id: d.id, name: d.name, src: faceOf(d), size: 64 }) + '<h3 class="n4-bus-n">' + esc(String(d.name || d.id)) + '</h3><p class="n4-bus-m">' + esc(regOf ? W.t('n4FlOnBus', [role, regOf]) : role) + '</p></div>';
     var stat = K.group({
       head: W.t('n4FlPeriod90'),
       rows: [
@@ -1093,11 +1133,18 @@ var NextFleet = (function (root) {
         head: W.t('n4FlDocs'),
         rows: DOCS.map(function (def) {
           var cur = held[def.key], o = { title: W.t(def.word) };
-          /* manageDrivers (or the reader's own record, once there is one) opens crewDoc: S2's sheet */
-          o.act = 'slot'; o.args = { sheet: 'crewDoc', args: { crewId: String(d.id), kind: def.key } }; o.chevron = true;
-          if (!cur || (!cur.photo && !cur.number)) o.right = { text: W.t('n4FlDocMissing'), tone: 'amber' };
+          var has = !!(cur && (cur.photo || cur.number));
+          /* A paper on file opens to be SEEN (crewDocView: its photo, number and expiry, with Update under them); a
+             missing one opens crewDoc to be added. Owner, 17 Dec: tapping a document only offered to update it. */
+          o.act = 'slot'; o.args = { sheet: has ? 'crewDocView' : 'crewDoc', args: { crewId: String(d.id), kind: def.key } }; o.chevron = true;
+          if (!has) o.right = { text: W.t('n4FlDocMissing'), tone: 'amber' };
           else {
-            var left = def.expiry && cur.expiry ? (whenOf(cur.expiry) === null ? null : Math.ceil((whenOf(cur.expiry) - now) / DAY)) : null;
+            var at = def.expiry && cur.expiry ? whenOf(cur.expiry) : null;
+            var left = at === null ? null : Math.ceil((at - now) / DAY);
+            var sub = [];
+            if (cur.number) sub.push(def.key === 'aadhaar' ? maskAadhaar(cur.number) : String(cur.number));
+            if (left !== null && isNum(left)) sub.push(W.t(left < 0 ? 'n4FlDocWas' : 'n4FlDocTill', [dayYear(at)]));
+            if (sub.length) o.sub = sub.join(' · ');
             if (left === null || !isNum(left)) o.right = { text: W.t('n4FlDocOnFile') };
             else o.right = { text: left < 0 ? W.t('n4FlExpired') : W.t('n4FlInDays', [left]), tone: left < 0 ? 'red' : (left <= SOON ? 'amber' : undefined) };
           }
@@ -1355,7 +1402,7 @@ var NextFleet = (function (root) {
   }
 
   var api = {
-    segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows,
+    segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows, faceOf: faceOf, docsExpiring: docsExpiring,
     validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

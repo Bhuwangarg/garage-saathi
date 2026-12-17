@@ -348,6 +348,9 @@ var NextTonight = (function (root) {
     return out;
   }
 
+  /* A crew member's face, the one rule People uses (fleet.js faceOf); '' when Fleet is not loaded. */
+  function crewFace(d) { var F = typeof NextFleet !== 'undefined' ? NextFleet : null; return F && F.faceOf ? F.faceOf(d) : ''; }
+
   /* duty.js freeList(), with the spec's rule (7.5.5): somebody already on a bus that runs tonight is not offered. */
   function freeList(cache, now, busId, seat) {
     var Sx = root.Seats, c = cache || {};
@@ -358,7 +361,7 @@ var NextTonight = (function (root) {
     });
     var want = seat === 'con' ? 'conductor' : 'driver';
     return live(c.drivers).filter(function (p) { return Sx.active(p) && Sx.roleOf(p) === want && !taken[String(p.id)]; })
-      .map(function (p) { return { id: String(p.id), name: p.name || String(p.id), role: want }; })
+      .map(function (p) { return { id: String(p.id), name: p.name || String(p.id), role: want, face: crewFace(p) }; })
       .sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
   }
 
@@ -560,7 +563,7 @@ var NextTonight = (function (root) {
       var people = freeList({ nightlist: ctx.rows('nightlist'), drivers: ctx.rows('drivers') }, ctx.now(), busId, seat)
         .filter(function (p) { return !n || String(p.name).toLowerCase().replace(/\s+/g, '').indexOf(n) >= 0; });
       var rowsHtml = people.length ? people.map(function (p) {
-        return K1.row({ act: 'flPick', args: p.id, avatar: { id: p.id, name: p.name }, title: p.name, right: tt(p.role === 'conductor' ? 'flTRoleCon' : 'flTRoleDriver') });
+        return K1.row({ act: 'flPick', args: p.id, avatar: { id: p.id, name: p.name, src: p.face }, title: p.name, right: tt(p.role === 'conductor' ? 'flTRoleCon' : 'flTRoleDriver') });
       }).join('') : K1.row({ title: { html: '<span class="k-muted">' + esc(tt('flTNobodyFree')) + '</span>' } });
       return '<div class="k-section"><h2 class="k-section-t">' + esc(tt('flTFree')) + '</h2></div><div class="k-group">' + rowsHtml + '</div>' +
         (holder ? '<div class="k-group fl-takeoff">' + K1.row({ act: 'flOff', title: { html: '<span class="fl-danger">' + esc(tt('flTTakeOff', [holder.name || holder.id])) + '</span>' } }) + '</div>' : '');
@@ -693,7 +696,7 @@ var NextTonight = (function (root) {
       return crew.map(function (d, i) {
         var picked = d.id === st.driverId;
         var seatName = Seats_label(d, crew);
-        return K1.row({ act: 'gDriver', args: String(d.id), avatar: { id: d.id, name: d.name }, title: d.name || d.id, sub: seatName,
+        return K1.row({ act: 'gDriver', args: String(d.id), avatar: { id: d.id, name: d.name, src: crewFace(d) }, title: d.name || d.id, sub: seatName,
           right: picked ? { html: '<span class="fl-check">' + ic('check', 18) + '</span>' } : '' });
       }).join('');
     }

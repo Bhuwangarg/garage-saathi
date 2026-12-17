@@ -537,4 +537,30 @@ test('the sheets declare the controls that close manageDrivers, crewNote and log
   ['crewDoc'].forEach((n) => assert(open.indexOf("'" + n + "'") >= 0, 'fleet.js no longer opens ' + n));
 });
 
+test('a paper on file opens to be SEEN: its photos, number (Aadhaar masked), expiry, and Update under them', () => {
+  const cache = BASE();
+  cache.drivers[0].docs = {
+    license: { number: 'RJ1420110012345', expiry: NOW + 20 * 86400000, photo: '/uploads/lic-front.jpg', photoBack: '/uploads/lic-back.jpg', at: NOW - 86400000, by: 'u-owner' },
+    aadhaar: { number: '123412341234', photo: '/uploads/aad.jpg' },
+    police: { expiry: NOW - 3 * 86400000, photo: '/uploads/pol.pdf' }
+  };
+  cache.users = [{ id: 'u-owner', name: 'Bhuwan' }];
+  const c = ctxFor('owner', null, cache);
+  const v = C.specs.crewDocView({ crewId: 'd1', kind: 'license' }, c);
+  assert.strictEqual(v.name, 'crewDocView');
+  assert(/lic-front\.jpg/.test(v.body) && /lic-back\.jpg/.test(v.body), 'both sides are drawn as pictures');
+  assert(/data-act="crDocBig"/.test(v.body), 'a picture can be shown whole');
+  assert(v.body.indexOf('RJ1420110012345') < v.body.indexOf('lic-front.jpg'), 'the facts come before the pictures');
+  assert(!/type="file"/.test(v.body), 'seeing a paper is not a camera');
+  assert(/RJ1420110012345/.test(v.body) && /20 days left/.test(v.body) && /Bhuwan/.test(v.body));
+  assert(/crDocEdit/.test(v.actions.join('')), 'Update is offered under it');
+  const a = C.specs.crewDocView({ crewId: 'd1', kind: 'aadhaar' }, c);
+  assert(/XXXX XXXX 1234/.test(a.body) && !/123412341234/.test(a.body), 'Aadhaar is masked');
+  const p = C.specs.crewDocView({ crewId: 'd1', kind: 'police' }, c);
+  assert(/Expired 3 days ago/.test(p.body) && !/<img/.test(p.body), 'a PDF is not drawn as a picture; the expiry still shows');
+  assert.strictEqual(C.specs.crewDocView({ crewId: 'd1', kind: 'pan' }, c).name, 'crewDoc', 'a missing paper opens to be added');
+  assert.strictEqual(C.specs.crewDocView({ crewId: 'd1', kind: 'license' }, ctxFor('office', null, cache)).name, 'noopen', 'no papers for a login without them');
+  assert(/no-referrer/.test(v.body));
+});
+
 runAll();

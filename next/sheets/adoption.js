@@ -98,6 +98,7 @@ var NextAdoption = (function (root) {
     adPl_crewDup: { en: 'Already in the crew bank', hi: 'पहले से क्रू में है' },
     adPl_crewEdit: { en: 'Edit details', hi: 'ब्योरा बदलें' },
     adPl_crewDoc: { en: 'Crew document', hi: 'क्रू का काग़ज़' },
+    adPl_crewDocView: { en: 'Crew document, seen', hi: 'क्रू का काग़ज़ देखा' },
     adPl_crewLeft: { en: 'Mark as left', hi: 'छोड़ गए दर्ज करें' },
     adPl_crewArchive: { en: 'Archive crew', hi: 'क्रू हटाएँ' },
     adPl_crewBack: { en: 'Bring crew back', hi: 'क्रू वापस लाएँ' },

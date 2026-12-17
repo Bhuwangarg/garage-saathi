@@ -260,5 +260,13 @@ test('the five gaps icons exist, and --fs-44 is in tokens.css', () => {
   assert.ok(/--fs-44:\s*44px;/.test(tokens));
 });
 
+test('avatar: a face photo draws over the initials; a PDF or nothing draws the initials alone', () => {
+  const a = Kit.avatar({ id: 'd1', name: 'Ram Lal', src: '/uploads/face.jpg' });
+  assert.ok(/>RL<img class="k-av-img" src="\/uploads\/face\.jpg"[^>]*referrerpolicy="no-referrer"/.test(a), a);
+  assert.ok(!/<img/.test(Kit.avatar({ id: 'd1', name: 'Ram Lal', src: '/uploads/lic.pdf' })));
+  assert.ok(!/<img/.test(Kit.avatar({ id: 'd1', name: 'Ram Lal' })));
+  assert.ok(/k-av-img/.test(Kit.row({ title: 'x', avatar: { id: 'd1', name: 'Ram Lal', src: '/uploads/face.jpg' } })), 'a row passes the face on');
+});
+
 console.log(fails ? '\n' + fails + ' failed' : '\nall passed');
 process.exit(fails ? 1 : 0);
