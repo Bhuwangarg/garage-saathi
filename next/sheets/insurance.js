@@ -182,9 +182,37 @@ var NextInsuranceSheets = (function (root) {
     if (n && typeof n.focus === 'function') n.focus();
   }
 
+  /* One listener per element and kind, however often onOpen runs on the same handle (2.3: on the desk the sheet is opened
+     again on the same handle). The listener calls the newest function given for the key, so it never stacks. */
+  function onceOn(el, type, key, fn) {
+    var m = el.__inW || (el.__inW = {});
+    if (!m[key]) {
+      m[key] = { fn: null };
+      el.addEventListener(type, function (ev) { if (m[key].fn) m[key].fn(ev); });
+    }
+    m[key].fn = fn;
+  }
+
+  /* spec section 5: every act that writes tests the capability again, at the moment of the write, not as it was at open */
+  function mayWrite() {
+    var ok = false;
+    try { ok = !!(root.App && root.App.context && root.App.context(false).can('insurance')); } catch (e) { ok = false; }
+    if (!ok) Kt().toast(W.t('shNoOpen'));
+    return ok;
+  }
+
+  /* 2.7: could not read the device is this, with a way to try again, and it wins over loading and over gone */
+  function unreadNow() {
+    var C = root.Cache, l = [], i, j, want = ['buses', 'policies', 'meta'];
+    try { l = C && typeof C.unread === 'function' ? C.unread() || [] : []; } catch (e) { l = []; }
+    for (i = 0; i < l.length; i++) for (j = 0; j < want.length; j++) if (l[i] === want[j]) return true;
+    return false;
+  }
+  function failHtml() { return Kt().error({ title: W.t('poReadFail'), act: 'inRetry' }); }
+
   /* 2.8: Enter in a one-line box presses the sheet's primary button, as a click would */
   function enterSaves(el) {
-    el.addEventListener('keydown', function (ev) {
+    onceOn(el, 'keydown', 'enter', function (ev) {
       if (ev.key !== 'Enter') return;
       var t = ev.target;
       if (!t || t.tagName !== 'INPUT' || !/^(text|number|date|time|search|tel|email|url|password|datetime-local|month|week)$/.test(t.type || 'text')) return;
@@ -199,7 +227,7 @@ var NextInsuranceSheets = (function (root) {
 
   /* a press on a disabled primary: the kit shakes it and says why; the cursor goes to the field the reason is about */
   function focusOnDisabled(el, fieldOf) {
-    el.addEventListener('click', function (ev) {
+    onceOn(el, 'click', 'disabled', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('.k-sheet-act .k-btn-primary') : null;
       if (!b || b.getAttribute('aria-disabled') !== 'true') return;
       var id = fieldOf();
@@ -371,13 +399,13 @@ var NextInsuranceSheets = (function (root) {
   function attachForm(h, getF, extra) {
     var el = h.el, K = Kt();
     function inForm(t) { return !!(t && t.closest && t.closest('.in-form')); }
-    el.addEventListener('input', function (ev) {
+    onceOn(el, 'input', 'f-input', function (ev) {
       var f = getF();
       if (!f || !inForm(ev.target)) return;
       if (ev.target.id === 'in-start' || ev.target.id === 'in-exp') f.dateTouched = true;
       refreshForm(el, f);
     });
-    el.addEventListener('change', function (ev) {
+    onceOn(el, 'change', 'f-change', function (ev) {
       var f = getF(), t = ev.target;
       if (!f || !inForm(t)) return;
       if (t.id === 'in-ins') {
@@ -395,11 +423,11 @@ var NextInsuranceSheets = (function (root) {
       refreshForm(el, f);
     });
     /* an amount is digits while it is typed and has its commas after he leaves the box (4.4 row 5) */
-    el.addEventListener('focusin', function (ev) {
+    onceOn(el, 'focusin', 'f-in', function (ev) {
       var t = ev.target;
       if (t && (t.id === 'in-prem' || t.id === 'in-idv') && /,/.test(t.value)) t.value = t.value.replace(/,/g, '');
     });
-    el.addEventListener('focusout', function (ev) {
+    onceOn(el, 'focusout', 'f-out', function (ev) {
       var t = ev.target;
       if (!t || (t.id !== 'in-prem' && t.id !== 'in-idv')) return;
       var r = R().rupees(t.value);
@@ -460,6 +488,7 @@ var NextInsuranceSheets = (function (root) {
           shown = true;
           clearTimeout(timer);
           if (v.closed) return;
+          if (d === 'fail' || unreadNow()) { h.update(failHtml()); setFoot(el, ''); return; }
           if (!d || !d.bus) { h.update(goneHtml()); setFoot(el, ''); return; }
           var st = R().stateOf(d.bus, d.records, ctx.now(), d.garage, d.act), online = !R().offline();
           /* a "renew" that arrives for a bus with no policy is an Add (4.4) */
@@ -474,8 +503,13 @@ var NextInsuranceSheets = (function (root) {
         }
         K.on(el, 'inSave', function () { saveForm(h, ctx, v.f); });
         attachForm(h, function () { return v.f; });
-        timer = setTimeout(function () { if (!shown) h.update(K.skeleton(4)); }, 150);
-        Promise.resolve(R().load(busId)).then(begin, function () { begin(null); });
+        function load() {
+          shown = false; clearTimeout(timer);
+          timer = setTimeout(function () { if (!shown) h.update(K.skeleton(4)); }, 150);
+          Promise.resolve(R().load(busId)).then(begin, function () { begin('fail'); });
+        }
+        K.on(el, 'inRetry', function () { Promise.resolve(ctx.load(['buses', 'policies', 'meta'])).then(load, load); });
+        load();
       }
     };
   }
@@ -483,6 +517,7 @@ var NextInsuranceSheets = (function (root) {
   function saveForm(h, ctx, f) {
     var K = Kt(), el = h.el;
     if (!f || f.saving) return;
+    if (!mayWrite()) return;
     var vals = readVals(el, f), reason = R().formReason(vals, { garage: f.garage });
     if (reason) { K.shake(primaryBtn(el)); showReason(el, reason); return; }
     f.saving = true;
@@ -638,7 +673,9 @@ var NextInsuranceSheets = (function (root) {
           v.drawn = true;
           clearTimeout(timer);
           var body, foot = '';
-          if (!d || !d.bus) {
+          if (d === 'fail' || unreadNow()) {
+            body = failHtml();
+          } else if (!d || !d.bus) {
             /* a discard takes the row off the device until the next pull brings the server's: not "gone" until then (2.6) */
             body = v.waiting ? K.skeleton(4) : goneHtml();
           } else {
@@ -654,7 +691,7 @@ var NextInsuranceSheets = (function (root) {
           if (v.closed) return;
           if (v.chooser) { v.stale = true; return; }                  /* the file chooser is open: drawn when it is closed */
           var t = ++v.token;
-          Promise.resolve(R().load(busId)).then(function (d) { if (t === v.token) paint(d); }, function () { if (t === v.token) paint(null); });
+          Promise.resolve(R().load(busId)).then(function (d) { if (t === v.token) paint(d); }, function () { if (t === v.token) paint('fail'); });
         }
         v.draw = draw;
         function reload(names) {
@@ -669,7 +706,7 @@ var NextInsuranceSheets = (function (root) {
         K.on(el, 'inDocOpen', function (b) { swap('policyDoc', { busId: busId, policyId: b.args && b.args.policyId }, b); });
         K.on(el, 'inMoreEarlier', function () { v.earlierAll = true; v.last = ''; draw(); });
         K.on(el, 'inBackOn', function () {
-          if (v.busy) return;
+          if (v.busy || !mayWrite()) return;
           v.busy = true;
           R().backOn(busId).then(function () {
             return Promise.resolve(ctx.load(['policies'])).then(function () {
@@ -679,7 +716,9 @@ var NextInsuranceSheets = (function (root) {
             });
           }, function () { v.busy = false; K.toast(W.t('shNotSaved')); });
         });
+        K.on(el, 'inRetry', function () { v.last = ''; reload(['buses', 'policies', 'meta']); });
         K.on(el, 'inHandClear', function () {
+          if (!mayWrite()) return;
           R().clearInHand(busId).then(function () { return reload(); }, function () { K.toast(W.t('shNotSaved')); });
         });
         function letGo() {
@@ -692,8 +731,8 @@ var NextInsuranceSheets = (function (root) {
         K.on(el, 'inRefLeave', letGo);
         K.on(el, 'inRefTake', letGo);
         /* a document attached here is sent at once (4.3 part 6) */
-        el.addEventListener('click', function (ev) { if (ev.target && /^in-p(file|photo)$/.test(ev.target.id || '')) v.chooser = true; });
-        el.addEventListener('change', function (ev) {
+        onceOn(el, 'click', 'p-click', function (ev) { if (ev.target && /^in-p(file|photo)$/.test(ev.target.id || '')) v.chooser = true; });
+        onceOn(el, 'change', 'p-change', function (ev) {
           var t = ev.target, f = t && t.files && t.files[0];
           if (!t || !/^in-p(file|photo)$/.test(t.id || '')) return;
           v.chooser = false;
@@ -702,6 +741,7 @@ var NextInsuranceSheets = (function (root) {
           try { t.value = ''; } catch (e) { /* nothing */ }
         });
         function attachHere(file) {
+          if (!mayWrite()) return;
           var doc = { state: 'reading', name: file.name, size: file.size || 0 };
           function upRow(d) {
             if (v.closed) return;
@@ -771,9 +811,10 @@ var NextInsuranceSheets = (function (root) {
           markDirty(el);
           refresh(el);
         });
-        el.addEventListener('input', function (ev) { if (ev.target && ev.target.id === 'in-why') refresh(el); });
+        onceOn(el, 'input', 'm-input', function (ev) { if (ev.target && ev.target.id === 'in-why') refresh(el); });
         K.on(el, 'inMark', function () {
           if (st.saving) return;
+          if (!mayWrite()) return;
           var note = el.querySelector('#in-note'), why = el.querySelector('#in-why');
           if (what === 'off' && problem(el)) return;
           st.saving = true;
@@ -824,7 +865,8 @@ var NextInsuranceSheets = (function (root) {
       name: 'policyDoc', modal: true, detent: 'large', title: W.t('poDocViewTitle', { reg: bus0 ? regOf(bus0) : '' }), sub: ' ', body: '',
       onOpen: function (h) {
         var el = h.el;
-        Promise.resolve(R().load(busId)).then(function (d) {
+        function show() { Promise.resolve(R().load(busId)).then(function (d) {
+          if (unreadNow()) { h.update(failHtml()); return; }
           if (!d.bus) { h.update(goneHtml()); return; }
           var got = docOfArgs(d, policyId, ctx), doc = got.doc;
           setTitle(el, W.t('poDocViewTitle', { reg: regOf(d.bus) }));
@@ -836,7 +878,9 @@ var NextInsuranceSheets = (function (root) {
           h.update(doc.type === 'pdf'
             ? '<iframe class="in-doc" data-control="ins-doc" src="' + esc(doc.url) + '#toolbar=0&amp;navpanes=0" referrerpolicy="no-referrer" title="' + esc(title) + '"></iframe>'
             : '<img class="in-doc in-doc-img" data-control="ins-doc" src="' + esc(doc.url) + '" referrerpolicy="no-referrer" alt="' + esc(title) + '">');
-        }, function () { h.update(K.error({ title: W.t('poReadFail') })); });
+        }, function () { h.update(failHtml()); }); }
+        K.on(el, 'inRetry', function () { Promise.resolve(ctx.load(['buses', 'policies', 'meta'])).then(show, show); });
+        show();
       }
     };
   }
@@ -963,6 +1007,7 @@ var NextInsuranceSheets = (function (root) {
       var id = w.queue.shift();
       return Promise.resolve(ctx.load(['buses', 'policies', 'meta'])).then(function () { return R().load(id); }).then(function (d) {
         if (w.closed || t !== w.token) return null;
+        if (unreadNow()) return failStep(id, t);
         if (!d.bus) return step(t);
         /* read from the device again: a bus filled meanwhile is not in the walk's list any more */
         if (R().walkList(read, ctx.now()).indexOf(id) < 0) {
@@ -971,7 +1016,15 @@ var NextInsuranceSheets = (function (root) {
         }
         show(d);
         return d;
-      }, function () { K.toast(W.t('shNotSaved')); return null; });
+      }, function () { return failStep(id, t); });
+    }
+    /* 2.7: the device could not be read: this bus is kept and the walk waits, with a way to try again */
+    function failStep(id, t) {
+      if (w.closed || t !== w.token) return null;
+      w.queue.unshift(id);
+      w.cur = null; w.f = null;
+      h.update(failHtml()); setFoot(el, '');
+      return null;
     }
     function advance() { return step(++w.token); }
 
@@ -1036,6 +1089,7 @@ var NextInsuranceSheets = (function (root) {
 
     function save() {
       if (w.saving || !w.f || !w.cur) return;
+      if (!mayWrite()) return;
       var f = w.f, vals = readVals(el, f), reason = R().formReason(vals, { garage: f.garage });
       if (reason) { K.shake(primaryBtn(el)); showReason(el, reason); return; }
       w.saving = true;
@@ -1102,14 +1156,17 @@ var NextInsuranceSheets = (function (root) {
       onClose: function () {
         w.closed = true;
         if (w.subOff) { w.subOff(); w.subOff = null; }
-        if (root.NextInsurance) root.NextInsurance.walking(false);
+        if (w.walkOn && root.NextInsurance) root.NextInsurance.walking(false);
+        w.walkOn = false;
       },
       onOpen: function (hh) {
         h = hh; el = h.el; w.h = h;
-        if (root.NextInsurance) root.NextInsurance.walking(true);
+        if (!w.walkOn && root.NextInsurance) { root.NextInsurance.walking(true); w.walkOn = true; }
+        w.closed = false;
         var timer = setTimeout(function () { if (!w.cur && !w.done) h.update(K.skeleton(4)); }, 150);
         K.on(el, 'inSave', save);
         K.on(el, 'inSkip', skip);
+        K.on(el, 'inRetry', function () { h.update(K.skeleton(4)); advance(); });
         K.on(el, 'inStop', function () { h.ask().then(function (ok) { if (ok) h.close(); }); });
         K.on(el, 'inBack', function () { h.close(); });
         K.on(el, 'inAgain', function () {
@@ -1135,6 +1192,7 @@ var NextInsuranceSheets = (function (root) {
         });
         K.on(el, 'inOffSave', function () {
           if (w.saving || !w.cur || !w.off || offProblem()) return;
+          if (!mayWrite()) return;
           w.saving = true;
           var why = el.querySelector('#in-off-why'), reg = w.f.reg, id = w.cur.busId;
           R().markOff(id, w.off.reason, why ? why.value : '').then(function () {
@@ -1144,13 +1202,14 @@ var NextInsuranceSheets = (function (root) {
             return advance();
           }, function () { w.saving = false; K.toast(W.t('shNotSaved')); });
         });
-        el.addEventListener('input', function (ev) {
+        onceOn(el, 'input', 'w-input', function (ev) {
           if (ev.target && ev.target.id === 'in-off-why') offRefresh();
           /* after the kit's own listener (attached first) has marked the sheet dirty: nothing of his own typed means clean again (2.1) */
           afterInput();
         });
         attachForm(h, function () { return w.f; }, {});
         /* a sync landing changes the status line and the counter, and nothing else (2.3) */
+        if (w.subOff) { w.subOff(); w.subOff = null; }
         w.subOff = App.onData(function () {
           if (w.closed) return;
           var rows = refusalRows(ctx), i;

@@ -47,7 +47,7 @@ const STYLES = ['tokens.css', 'kit.css', 'frame.css', 'sheets/sheets.css', 'shee
 
 function sourcesWith(mutant) {
   return SOURCES.map(([f]) => {
-    let s = read(path.join(ROOT, f));
+    let s = read(path.join(ROOT, f)).replace(/\r\n/g, '\n');
     if (mutant && mutant.file === f) {
       if (s.indexOf(mutant.from) < 0) throw new Error('mutant "' + mutant.name + '": its `from` text is not in ' + f + ' any more');
       s = s.replace(mutant.from, () => mutant.to);
@@ -76,15 +76,15 @@ const PAGE = function () {
     l.push(JSON.parse(JSON.stringify(o)));
   }
   window.DB = {
-    all: function (s) { return Promise.resolve((X.stores[s] || []).slice()); },
-    get: function (s, id) { var l = X.stores[s] || [], i; for (i = 0; i < l.length; i++) if (keyOf(s, l[i]) === id) return Promise.resolve(l[i]); return Promise.resolve(null); },
+    all: function (s) { if (X.failRead) return Promise.reject(new Error('read failed')); return Promise.resolve((X.stores[s] || []).slice()); },
+    get: function (s, id) { if (X.failRead) return Promise.reject(new Error('read failed')); var l = X.stores[s] || [], i; for (i = 0; i < l.length; i++) if (keyOf(s, l[i]) === id) return Promise.resolve(l[i]); return Promise.resolve(null); },
     put: function (s, o) { upsert(s, o); return Promise.resolve(o); },
     putMany: function (entries) { X.putMany++; entries.forEach(function (e) { upsert(e.store, e.obj); }); return Promise.resolve(); },
     putRaw: function (s, o) { upsert(s, o); return Promise.resolve(); }, gen: function () { return 1; }
   };
   window.Cache = {
     load: function (names) { names.forEach(function (n) { if (X.unread.indexOf(n) < 0) S.cache[n] = (X.stores[n] || []).slice(); }); return Promise.resolve(); },
-    unread: function () { return X.unread.slice(); }
+    unread: function () { return X.failRead ? ['buses', 'policies', 'meta'] : X.unread.slice(); }
   };
   window.Sync = {
     info: function () { return X.sync; }, now: function () { return NOW; }, kick: function () { X.kicks++; },
@@ -135,7 +135,7 @@ const PAGE = function () {
       W.setLang('en');
       var f = fixture();
       if (mutate) mutate(f);
-      X.stores = f; X.unread = []; X.pending = {}; X.refused = []; X.discarded = []; X.kicks = 0; X.putMany = 0; X.uploads = [];
+      X.failRead = false; X.stores = f; X.unread = []; X.pending = {}; X.refused = []; X.discarded = []; X.kicks = 0; X.putMany = 0; X.uploads = [];
       X.sync = { status: 'online', lastSyncAt: NOW - 1000, lastRev: 1, tableMax: 1 };
       S.user = USERS[role || 'office']; S.route = null; S.cache = {};
       Insure._reset();
@@ -173,17 +173,21 @@ const PAGE = function () {
 const CHECKS = [];
 function check(name, fn) { CHECKS.push({ name, fn }); }
 
-async function runSuite(browser, mutant) {
+async function runSuite(browser, mutant, only) {
   const page = await browser.newPage({ viewport: { width: 360, height: 740 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setContent('<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body></body></html>');
   for (const css of STYLES) await page.addStyleTag({ content: read(path.join(NEXT, css)) });
   const srcs = sourcesWith(mutant);
+  SRC_SCREEN = srcs[SOURCES.findIndex((x) => x[0] === 'next/screens/insurance.js')];
+  SRC_SHEETS = srcs[SOURCES.findIndex((x) => x[0] === 'next/sheets/insurance.js')];
   for (const s of srcs) await page.addScriptTag({ content: s });
   await page.evaluate('(' + PAGE.toString() + ')()');
+  await page.evaluate('(' + WALK_HELPERS.toString() + ')()');
   const out = [];
   for (const c of CHECKS) {
+    if (only && c.name !== only) continue;
     try { await c.fn(page); out.push({ name: c.name, ok: true }); }
     catch (e) { out.push({ name: c.name, ok: false, msg: String(e && e.message).split('\n').slice(0, 6).join('\n        ') }); }
   }
@@ -317,7 +321,6 @@ const WALK_HELPERS = function () {
 };
 
 check('walk: Save and next carries the insurer, cover, start and expiry, and never the number, premium, IDV or document', async (page) => {
-  await page.evaluate('(' + WALK_HELPERS.toString() + ')()');
   const r = await page.evaluate(async function () {
     H.reset('office');
     await H.open('insWalk', {}); await H.sleep(150);
@@ -593,7 +596,7 @@ check('form: Save writes through Insure, says it once, closes; offline it says i
 });
 
 /* ---- a sync landing ---- */
-check('a sync during the walk: the form is the same node, the cursor stays, the list behind is not drawn (and is, when the walk closes)', async (page) => {
+check('a sync during the walk: a real sync (App.onData) leaves the form node, the cursor and the list behind alone; the list is drawn once when the walk closes', async (page) => {
   const r = await page.evaluate(async function () {
     H.reset('office');
     var host = document.createElement('div'); document.body.appendChild(host);
@@ -602,17 +605,23 @@ check('a sync during the walk: the form is the same node, the cursor stays, the 
     await H.open('insWalk', {}); await H.sleep(150);
     var form = H.q('.in-form', H.topEl()), num = H.q('#in-num', H.topEl());
     num.focus(); H.input(num, 'ABCD'); num.setSelectionRange(2, 2);
+    /* another login fills b2 and a pull lands; the frame draws, then tells every sheet (App.onData) */
     var b2 = X.stores.buses.filter(function (b) { return b.id === 'b2'; })[0];
     b2.docs = [H.paper('TESTPOL-B2', 200)]; X.stores.policies.push(H.rec('b2', 'TESTPOL-B2', 200));
     await Cache.load(['buses', 'policies']);
-    NextInsurance.body(host, H.ctx(), 'screen');
-    var out = { same: H.q('.in-form', H.topEl()) === form, activeIsNum: document.activeElement === num, value: num.value, sel: [num.selectionStart, num.selectionEnd],
+    var app = document.createElement('div'); app.id = 'app'; document.body.appendChild(app);
+    var told = 0, off = App.onData(function () { told++; });
+    var drawn = App._draw({}); await H.sleep(200);
+    NextInsurance.body(host, H.ctx(), 'screen');                       /* the list is asked to draw, as the frame would */
+    off();
+    var out = { told: told, same: H.q('.in-form', H.topEl()) === form, activeIsNum: document.activeElement === num, value: num.value, sel: [num.selectionStart, num.selectionEnd],
                 listUntouched: H.q('[data-r="secs"]', host).innerHTML === before };
     Kit.sheet.top().close(); await H.sleep(500);
     var d = H.q('.k-dialog [data-v="1"]'); if (d) { d.click(); await H.sleep(500); }
     out.after = H.q('[data-r="secs"]', host).innerHTML !== before;
     return out;
   });
+  assert.strictEqual(r.told, 1, 'the sheets were told once, by App.onData');
   assert.strictEqual(r.same, true, 'the same form node');
   assert.strictEqual(r.activeIsNum, true, 'the cursor is where it was');
   assert.strictEqual(r.value, 'ABCD');
@@ -787,8 +796,9 @@ check('every control id section 5 gives these sheets is in the body the sheet dr
 });
 
 /* ---- words and the rules not restated ---- */
-const SRC_SCREEN = read(path.join(NEXT, 'screens', 'insurance.js')), SRC_SHEETS = read(path.join(NEXT, 'sheets', 'insurance.js'));
-check('words: the spec\'s 8.2 and 8.7 rows are registered, English and Hindi, as written', async (page) => {
+/* the two sources as the page was given them (a mutant's, when one is in): the static checks read these, not the disk */
+let SRC_SCREEN = '', SRC_SHEETS = '';
+check('words: every row of the spec\'s 8.2 and 8.7 is registered, English and Hindi, as written (a missing, empty or different word is red)', async (page) => {
   const spec = read(path.join(ROOT, 'docs', 'v2', 'plan', 'insurance-tracker-next-ui.md'));
   const a = spec.indexOf('### 8.2'), b = spec.indexOf('### 8.3'), c = spec.indexOf('### 8.7');
   const rows = [];
@@ -796,28 +806,155 @@ check('words: the spec\'s 8.2 and 8.7 rows are registered, English and Hindi, as
   spec.slice(c).split('\n').forEach((l) => { const m = /^\| sheets\/insurance\.js \| `(\w+)` \| (.*) \| (.*) \|$/.exec(l); if (m) rows.push([m[1], m[2], m[3]]); });
   assert.ok(rows.length > 100, 'the spec rows were read: ' + rows.length);
   const r = await page.evaluate(function (rs) {
-    var lack = [], noHi = [];
-    rs.forEach(function (x) { try { W.t(x[0], {}); } catch (e) { if (/not registered|unknown/i.test(String(e.message))) lack.push(x[0]); } });
-    return { lack: lack, noHi: noHi };
+    var all = W.all(), lack = [], noHi = [], wrongEn = [], wrongHi = [];
+    rs.forEach(function (x) {
+      var w = all[x[0]];
+      if (!w) { lack.push(x[0]); return; }
+      if (!w.hi) noHi.push(x[0]);
+      if (w.en !== x[1]) wrongEn.push(x[0]);
+      if (w.hi !== x[2]) wrongHi.push(x[0]);
+    });
+    return { lack: lack, noHi: noHi, wrongEn: wrongEn, wrongHi: wrongHi };
   }, rows);
   assert.deepStrictEqual(r.lack, [], 'in the spec and not registered');
+  assert.deepStrictEqual(r.noHi, [], 'no Hindi');
+  assert.deepStrictEqual(r.wrongEn, [], 'English differs from the spec row');
+  assert.deepStrictEqual(r.wrongHi, [], 'Hindi differs from the spec row');
 });
 
-check('words: every W.t id in the two files is registered (en and hi)', async (page) => {
-  const ids = {};
-  [SRC_SCREEN, SRC_SHEETS].forEach((s) => (s.match(/\bt\('(\w+)'/g) || []).forEach((m) => { ids[/'(\w+)'/.exec(m)[1]] = true; }));
-  const list = Object.keys(ids);
+check('words: every id the two files ask W.t for is registered with English and Hindi, and every id they name has Hindi', async (page) => {
+  const asked = {}, named = {};
+  [SRC_SCREEN, SRC_SHEETS].forEach((s) => {
+    (s.match(/\bt\('(\w+)'/g) || []).forEach((m) => { asked[/'(\w+)'/.exec(m)[1]] = true; });
+    (s.match(/'((?:po|in|sh|rt|adPl_)\w+)'/g) || []).forEach((m) => { named[/'(\w+)'/.exec(m)[1]] = true; });
+  });
+  const list = Object.keys(asked), maybe = Object.keys(named);
   assert.ok(list.length > 40, 'ids found: ' + list.length);
-  const r = await page.evaluate(function (l) {
-    var bad = [];
-    ['en', 'hi'].forEach(function (lang) {
-      W.setLang(lang);
-      l.forEach(function (id) { try { var s = W.t(id, {}); if (!s) bad.push(lang + ':' + id); } catch (e) { bad.push(lang + ':' + id); } });
-    });
-    W.setLang('en');
-    return bad;
-  }, list);
-  assert.deepStrictEqual(r, []);
+  const r = await page.evaluate(function (a) {
+    var all = W.all(), lack = [], noHi = [];
+    a.asked.forEach(function (id) { if (!all[id]) lack.push(id); else if (!all[id].hi) noHi.push(id); });
+    a.named.forEach(function (id) { if (all[id] && !all[id].hi) noHi.push(id); });
+    return { lack: lack, noHi: noHi };
+  }, { asked: list, named: maybe });
+  assert.deepStrictEqual(r.lack, [], 'asked for and not registered');
+  assert.deepStrictEqual(r.noHi, [], 'registered without Hindi');
+});
+
+/* ---- 2.7: could not read the device ---- */
+check('a device read that fails is "could not read" with a way to try again (never "the record is gone"), in the policy, the form, the document and the walk', async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = {};
+    function state() { var e = H.topEl(); return { retry: !!H.q('[data-act="inRetry"]', e), gone: /no longer on the register/.test(e.textContent) }; }
+    async function one(key, name, args, ok) {
+      H.reset('owner'); X.failRead = true;
+      await H.open(name, args); await H.sleep(400);
+      out[key] = state();
+      X.failRead = false;
+      var b = H.q('[data-act="inRetry"]', H.topEl());
+      if (b) b.click();
+      await H.sleep(500);
+      out[key].after = ok();
+      while (Kit.sheet.top()) { Kit.sheet.close(); await H.sleep(350); }
+    }
+    await one('policy', 'policy', { busId: 'b1' }, function () { return !!H.q('.k-hero', H.topEl()); });
+    await one('form', 'insForm', { busId: 'b2', mode: 'add' }, function () { return !!H.q('#in-num', H.topEl()); });
+    await one('doc', 'policyDoc', { busId: 'b4', policyId: 'po-b4-' + H.dayStr(200) }, function () { return !!H.q('iframe.in-doc', H.topEl()); });
+    await one('walk', 'insWalk', {}, function () { return H.reg() === 'ZZ01 TA 0001'; });
+    return out;
+  });
+  ['policy', 'form', 'doc', 'walk'].forEach((k) => {
+    assert.strictEqual(r[k].retry, true, k + ': a retry act is drawn');
+    assert.strictEqual(r[k].gone, false, k + ': not drawn as gone');
+    assert.strictEqual(r[k].after, true, k + ': the retry reads again and draws what it read (the walk back at the bus it lost)');
+  });
+});
+
+/* ---- 2.3: the desk opens a sheet again on the same handle ---- */
+check('onOpen run a second time on the same handle: one attach, one click per Enter (listeners do not stack)', async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = {};
+    var attach = 0, orig = Insure.attachDoc;
+    Insure.attachDoc = function () { attach++; return orig.apply(this, arguments); };
+    H.reset('owner');
+    var h = await H.open('policy', { busId: 'b1' });
+    var again = App.registry().sheets.policy.fn || App.registry().sheets.policy;
+    var spec2 = (typeof again === 'function' ? again : again.fn)({ busId: 'b1' }, H.ctx());
+    spec2.onOpen(h); await H.sleep(300);
+    var el = H.topEl(), inp = H.q('#in-pfile', el);
+    var dt = new DataTransfer(); dt.items.add(new File(['%PDF-1.4 test'], 'a.pdf', { type: 'application/pdf' }));
+    inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
+    await H.sleep(600);
+    out.attach = attach;
+    Insure.attachDoc = orig;
+    while (Kit.sheet.top()) { Kit.sheet.close(); await H.sleep(350); }
+
+    H.reset('owner');
+    var h2 = await H.open('insForm', { busId: 'b2', mode: 'add' });
+    var reg2 = App.registry().sheets.insForm;
+    var sp = (typeof reg2 === 'function' ? reg2 : reg2.fn)({ busId: 'b2', mode: 'add' }, H.ctx());
+    sp.onOpen(h2); await H.sleep(300);
+    var e2 = H.topEl(); H.fill(e2, { 'in-num': 'TESTPOL-D1', 'in-exp': H.dayStr(300) });
+    var clicks = 0; H.primary().addEventListener('click', function () { clicks++; }, true);
+    var n = H.q('#in-num', e2); n.focus(); H.key(n, 'Enter');
+    await H.sleep(400);
+    out.clicks = clicks;
+    out.saved = X.stores.policies.filter(function (p) { return p.busId === 'b2'; }).length;
+    return out;
+  });
+  assert.strictEqual(r.attach, 1, 'a chosen document is attached once');
+  assert.strictEqual(r.clicks, 1, 'Enter presses Save once');
+  assert.strictEqual(r.saved, 1);
+});
+
+/* ---- section 5: every act that writes tests the capability again ---- */
+check('every act that writes tests the insurance capability again: a login without it writes nothing', async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = {}, W0 = function () { return X.putMany + X.stores.policies.length; };
+    function stop() { S.user = { id: 'u-drv', name: 'Test Driver', role: 'driver' }; }
+    async function closeAll() { while (Kit.sheet.top()) { Kit.sheet.close(); await H.sleep(350); } }
+    var attach = 0, orig = Insure.attachDoc;
+    Insure.attachDoc = function () { attach++; return orig.apply(this, arguments); };
+    /* the form */
+    H.reset('office'); await H.open('insForm', { busId: 'b2', mode: 'add' }); await H.sleep(100);
+    H.fill(H.topEl(), { 'in-num': 'TESTPOL-C1', 'in-exp': H.dayStr(300) }); stop(); H.primary().click(); await H.sleep(300);
+    out.form = { puts: X.putMany, recs: X.stores.policies.filter(function (p) { return p.busId === 'b2'; }).length, toast: H.toast() };
+    await closeAll();
+    /* in hand and off the road */
+    H.reset('office'); await H.open('insMark', { busId: 'b1', what: 'hand' }); await H.sleep(100); stop(); H.primary().click(); await H.sleep(300);
+    out.hand = X.stores.policies.filter(function (p) { return p.id === 'hand-b1'; }).length;
+    await closeAll();
+    H.reset('office'); await H.open('insMark', { busId: 'b1', what: 'off' }); await H.sleep(100);
+    H.q('[data-act="inOff"][data-args="sold"]', H.topEl()).click(); stop(); H.primary().click(); await H.sleep(300);
+    out.off = X.stores.policies.filter(function (p) { return p.id === 'off-b1'; }).length;
+    await closeAll();
+    /* back on the road */
+    H.reset('office'); await H.open('policy', { busId: 'b5' }); await H.sleep(150); stop(); H.primary().click(); await H.sleep(300);
+    out.backOn = X.stores.policies.filter(function (p) { return p.id === 'off-b5'; })[0].on;
+    await closeAll();
+    /* a document attached on the policy */
+    H.reset('office'); await H.open('policy', { busId: 'b1' }); await H.sleep(150);
+    var inp = H.q('#in-pfile', H.topEl()), dt = new DataTransfer(); dt.items.add(new File(['%PDF-1.4 test'], 'a.pdf', { type: 'application/pdf' }));
+    stop(); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); await H.sleep(400);
+    out.attach = attach; Insure.attachDoc = orig;
+    await closeAll();
+    /* the walk: save, and not on the road */
+    H.reset('office'); await H.open('insWalk', {}); await H.sleep(150); H.walkFill(1); stop(); await H.walkSave();
+    out.walkSave = { puts: X.putMany, reg: H.reg() };
+    await closeAll();
+    H.reset('office'); await H.open('insWalk', {}); await H.sleep(150);
+    H.q('[data-act="inOffOpen"]', H.topEl()).click(); H.q('[data-act="inOff"][data-args="sold"]', H.topEl()).click(); stop();
+    H.q('[data-act="inOffSave"]', H.topEl()).click(); await H.sleep(300);
+    out.walkOff = X.stores.policies.filter(function (p) { return p.id === 'off-b1'; }).length;
+    return out;
+  });
+  assert.deepStrictEqual([r.form.puts, r.form.recs], [0, 0], 'the form wrote');
+  assert.ok(/cannot open/i.test(r.form.toast), 'and said so: ' + r.form.toast);
+  assert.strictEqual(r.hand, 0, 'in hand wrote');
+  assert.strictEqual(r.off, 0, 'not on the road wrote');
+  assert.strictEqual(r.backOn, true, 'back on the road wrote');
+  assert.strictEqual(r.attach, 0, 'a document was attached');
+  assert.deepStrictEqual(r.walkSave, { puts: 0, reg: 'ZZ01 TA 0001' }, 'the walk saved');
+  assert.strictEqual(r.walkOff, 0, 'the walk marked a bus off the road');
 });
 
 check('the two files restate no rule and carry no colour, emoji or document href (spec 9)', async () => {
@@ -843,7 +980,7 @@ async function main() {
     results.forEach((r) => { if (r.ok) console.log('  ok  ' + r.name); else { fails++; console.log(' FAIL ' + r.name + '\n        ' + r.msg); } });
     if (!fails && process.env.INS_NO_MUTANTS !== '1') {
       for (const m of MUTANTS) {
-        const res = await runSuite(browser, m);
+        const res = await runSuite(browser, m, m.red);
         const red = res.filter((r) => !r.ok).map((r) => r.name);
         if (red.indexOf(m.red) >= 0) console.log('  ok  mutant "' + m.name + '" turns "' + m.red.slice(0, 50) + '..." red');
         else { fails++; console.log(' FAIL mutant "' + m.name + '" did not turn "' + m.red + '" red (red: ' + (red.join(' | ') || 'none') + ')'); }
@@ -854,12 +991,13 @@ async function main() {
   process.exit(fails ? 1 : 0);
 }
 
+const RF = 'a device read that fails is "could not read" with a way to try again (never "the record is gone"), in the policy, the form, the document and the walk';
 const SC = 'next/screens/insurance.js', SH = 'next/sheets/insurance.js';
 const MUTANTS = [
   { name: 'number() ignores whether a sync has landed', file: SC, from: 'if (!info || !info.lastSyncAt) return null;', to: 'if (!info) return null;', red: 'number(): null before a pull, with an unread store, with no buses; expired plus none after' },
   { name: 'number() draws 0 for no buses', file: SC, from: 'if (!liveBuses(c).length) return null;', to: '', red: 'number(): null before a pull, with an unread store, with no buses; expired plus none after' },
   { name: 'an unread store is read as loaded', file: SC, from: "if (un[STORES[i]]) return 'fail';", to: '', red: 'TRIPWIRE: a store marked unread draws no 0 anywhere (the screen, the sheet, the Fleet row)' },
-  { name: 'the list is drawn behind the walk', file: SC, from: 'if (mount && walkOpen) {', to: 'if (false) {', red: 'a sync during the walk: the form is the same node, the cursor stays, the list behind is not drawn (and is, when the walk closes)' },
+  { name: 'the list is drawn behind the walk', file: SC, from: 'if (mount && walkOpen) {', to: 'if (false) {', red: 'a sync during the walk: a real sync (App.onData) leaves the form node, the cursor and the list behind alone; the list is drawn once when the walk closes' },
   { name: 'the search is not forgiving of spaces and dashes', file: SC, from: "replace(/[\\s\\-]+/g, '')", to: "replace(/x/g, '')", red: 'a sync on the list: the search box is the same node and keeps what was typed; the results follow it' },
   { name: 'the walk carries the number', file: SH, from: "return { insurer: trim(c.insurer), newInsurer: '', number: '',", to: "return { insurer: trim(c.insurer), newInsurer: '', number: 'CARRIED',", red: 'walk: Save and next carries the insurer, cover, start and expiry, and never the number, premium, IDV or document' },
   { name: 'Enter while composing saves', file: SH, from: 'if (ev.isComposing || ev.keyCode === 229) return;', to: '', red: 'walk: Enter saves from the number, dates, premium and IDV boxes; not while composing, not held down' },
@@ -868,5 +1006,29 @@ const MUTANTS = [
   { name: 'a skip never leaves the bus', file: SH, from: 'if (w.again[id]) {', to: 'if (false) {', red: 'walk: Skip puts the bus at the end once, and a second Skip leaves it; the end says the tally and offers the skipped again' },
   { name: 'the walk is never clean again after a clear', file: SH, from: 'function afterInput() { if (!touched()) h.clean(); }', to: 'function afterInput() {}', red: 'walk: Stop asks nothing after three saves; after a number is typed it asks, in the walk\'s own words' },
   { name: 'the document viewer sends a referrer', file: SH, from: 'referrerpolicy="no-referrer" title="\' + esc(title)', to: 'title="\' + esc(title)', red: 'policyDoc: an image or a PDF in the viewer, never an href on its address' }
+  ,{ name: 'the sections are drawn in another order', file: SC, from: 'list.sections.forEach(function (sec) {', to: 'list.sections.slice().reverse().forEach(function (sec) {', red: 'the list: sections in the spec\'s order, the sixth outside the counts, "Fill in" counts the walk' }
+  ,{ name: 'the unlisted group is drawn for a login that cannot add a bus', file: SC, from: "if (!regs.length || !ctx.can('addBus')) return '';", to: "if (!regs.length) return '';", red: 'the list: the "running, not in the bus list" group is for addBus only (the owner), not the office' }
+  ,{ name: 'a bus filled meanwhile is not passed over', file: SH, from: 'if (R().walkList(read, ctx.now()).indexOf(id) < 0) {', to: 'if (false) {', red: 'walk: a bus filled meanwhile is passed over, and the status line says who and when (or that it was filled)' }
+  ,{ name: 'the off-road panel saves without a reason', file: SH, from: "return R().offProblem(w.off ? w.off.reason : '', why ? why.value : '');", to: 'return null;', red: 'walk: marking a bus not on the road: the panel, the reason, then on to the next bus' }
+  ,{ name: 'the form hint is never the rule\'s reason', file: SH, from: 'if (!f.saving) setPrimary(el, !!reason, reason ? IW().formWhy(reason) : \'\');', to: "if (!f.saving) setPrimary(el, !!reason, '');", red: 'form: each reason is the hint, the first one in Insure\'s order; a press on a disabled Save puts the cursor in the field' }
+  ,{ name: 'Renew fills in last year\'s premium', file: SH, from: 'vals: R().valuesFor(m, st, d.garage, online, null) });', to: "vals: Object.assign(R().valuesFor(m, st, d.garage, online, null), { premium: '5000' }) });", red: 'form: Renew fills in nothing of last year\'s (number, premium, IDV); the old figures are only said' }
+  ,{ name: 'the form stays open after a save', file: SH, from: "        h.close();\n        ctx.redraw();\n      });\n    }, function () {\n      f.saving = false;", to: "        ctx.redraw();\n      });\n    }, function () {\n      f.saving = false;", red: 'form: Save writes through Insure, says it once, closes; offline it says it is on the phone' }
+  ,{ name: 'an expired policy is drawn as none', file: SH, from: "h = { label: W.t('poBExpired'), value:", to: "h = { label: W.t('poBNone'), value:", red: 'policy: each state has its own hero and footer' }
+  ,{ name: 'a refused save can be let go offline', file: SH, from: "b('inRefAgain', 'inRefAgain', false) + b('inRefLeave', 'inRefLeave', !online)", to: "b('inRefAgain', 'inRefAgain', false) + b('inRefLeave', 'inRefLeave', false)", red: 'policy: a refused save as the office (two buttons) and the owner (one); letting go needs a connection, entering again does not' }
+  ,{ name: 'in hand drops the note', file: SH, from: "R().markInHand(busId, note ? note.value : '')", to: "R().markInHand(busId, '')", red: 'policy: in hand is written through Insure and shown; back on the road writes at once' }
+  ,{ name: 'a control id is not in the body', file: SC, from: "control: frame === 'sheet' ? 'ins-list-fill' : 'ins-fill'", to: "control: frame === 'sheet' ? 'ins-list-fill' : 'ins-fillx'", red: 'every control id section 5 gives these sheets is in the body the sheet draws, and is declared to App' }
+  ,{ name: 'a Hindi word differs from the spec', file: SH, from: "inBackList: { en: 'Back to Insurance', hi: 'बीमा पर वापस' }", to: "inBackList: { en: 'Back to Insurance', hi: 'वापस' }", red: 'words: every row of the spec\'s 8.2 and 8.7 is registered, English and Hindi, as written (a missing, empty or different word is red)' }
+  ,{ name: 'a word is asked for and not registered', file: SH, from: "W.t('poStop')", to: "W.t('poStopX')", red: 'words: every id the two files ask W.t for is registered with English and Hindi, and every id they name has Hindi' }
+  ,{ name: 'a landed sync redraws the walk\'s form', file: SH, from: "if (w.closed) return;\n          var rows = refusalRows(ctx), i;", to: "if (w.closed) return;\n          if (w.cur) h.update(walkBody(w.cur));\n          var rows = refusalRows(ctx), i;", red: 'a sync during the walk: a real sync (App.onData) leaves the form node, the cursor and the list behind alone; the list is drawn once when the walk closes' }
+  ,{ name: 'a landed sync moves the cursor', file: SH, from: "if (w.closed) return;\n          var rows = refusalRows(ctx), i;", to: "if (w.closed) return;\n          var nn = el.querySelector('#in-num'); if (nn && nn.setSelectionRange) nn.setSelectionRange(0, 0);\n          var rows = refusalRows(ctx), i;", red: 'a sync during the walk: a real sync (App.onData) leaves the form node, the cursor and the list behind alone; the list is drawn once when the walk closes' }
+  ,{ name: 'the policy read failure is drawn as gone', file: SH, from: "if (d === 'fail' || unreadNow()) {\n            body", to: "if (d === 'fail') {\n            body", red: RF }
+  ,{ name: 'the form read failure is drawn as gone', file: SH, from: "if (d === 'fail' || unreadNow()) { h.update(failHtml()); setFoot", to: "if (d === 'fail') { h.update(failHtml()); setFoot", red: RF }
+  ,{ name: 'the document read failure is drawn as gone', file: SH, from: 'if (unreadNow()) { h.update(failHtml()); return; }', to: '', red: RF }
+  ,{ name: 'the document read failure has no retry act', file: SH, from: "return Kt().error({ title: W.t('poReadFail'), act: 'inRetry' });", to: "return Kt().error({ title: W.t('poReadFail') });", red: RF }
+  ,{ name: 'the walk does not see the device read failure', file: SH, from: 'if (unreadNow()) return failStep(id, t);', to: '', red: RF }
+  ,{ name: 'the walk loses the bus on a read failure', file: SH, from: 'w.queue.unshift(id);', to: '', red: RF }
+  ,{ name: 'a colour is written into the list', file: SC, from: 'function norm(s) {', to: "var BAD = '#ff0000'; function norm(s) {", red: 'the two files restate no rule and carry no colour, emoji or document href (spec 9)' }
+  ,{ name: 'listeners stack on a second onOpen', file: SH, from: 'if (!m[key]) {', to: 'if (true) {', red: 'onOpen run a second time on the same handle: one attach, one click per Enter (listeners do not stack)' }
+  ,{ name: 'a write does not test the capability again', file: SH, from: "if (!ok) Kt().toast(W.t('shNoOpen'));\n    return ok;", to: 'return true;', red: 'every act that writes tests the insurance capability again: a login without it writes nothing' }
 ];
 main().catch((e) => { console.log(' FAIL ' + (e && e.stack || e)); process.exit(1); });
