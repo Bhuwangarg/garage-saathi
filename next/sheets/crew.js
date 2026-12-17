@@ -1094,7 +1094,10 @@ var NextCrew = (function (root) {
     if (!d) return noPerson('incident', t('crIncident'));
     var type = '';
     /* the bus (4.15): his seat's, one picked by its number, or none. `on` is the chip lit: 'seat', 'none' or 'pick'; nothing is lit with no seat */
-    var seat = seatsOf(ctx) ? seatsOf(ctx).where(d.id) : null, seatBus = seat ? busRow(ctx, seat.busId) : null;
+    var seatBus = null;
+    function findSeat() { var seat = seatsOf(ctx) ? seatsOf(ctx).where(d.id) : null; seatBus = seat ? busRow(ctx, seat.busId) : null; }
+    findSeat();
+    ensure(ctx, ['buses']);      /* the buses may not be read yet: the seat's chip and the picker need them */
     var bus = { on: seatBus ? 'seat' : '', id: seatBus ? String(seatBus.id) : null, reg: seatBus ? busReg(seatBus) : '' };
     var photos = [], saving = false;
     function kindChips() { return Kt.chips({ id: 'crInc', on: type, items: INC_KINDS.map(function (k) { return { id: k[0], label: t(k[1]) }; }) }); }
@@ -1125,7 +1128,14 @@ var NextCrew = (function (root) {
         function drawBus() { var n = el.querySelector('[data-crbus]'); if (n) n.innerHTML = busChips(); }
         function drawPhotos() { var n = el.querySelector('[data-crphotos]'); if (n) n.innerHTML = photoTiles(); }
         drawBus(); drawPhotos();     /* from the state now: the desk runs this again on the same handle */
-        wireSave(h, { check: function () { return type ? '' : t('crNeedWhat'); }, save: save });
+        /* an Accident is a claim: a bus nobody chose is not saved as "no bus" without him saying so ("Not this bus"), spec 4.15 */
+        var ws = wireSave(h, { check: function () { return !type ? t('crNeedWhat') : (type === 'accident' && !bus.on ? t('peIncFindBus') : ''); }, save: save });
+        /* when the buses arrive: his seat's chip appears (only the chips are drawn again, never a field), unless a bus was already chosen */
+        Promise.resolve(ctx.load(['buses'])).then(function () {
+          findSeat();
+          if (!bus.on && seatBus) { bus.on = 'seat'; bus.id = String(seatBus.id); bus.reg = busReg(seatBus); }
+          drawBus(); ws.check();
+        }, function () { /* the chips stay as they were; an Accident still asks for a bus */ });
         Kt.on(el, 'crInc', function (b) { type = String(b.args); el.dispatchEvent(new root.Event('input', { bubbles: true })); });
         Kt.on(el, 'crBus', function (b) {
           var pick = String(b.args), before = { on: bus.on, id: bus.id, reg: bus.reg };

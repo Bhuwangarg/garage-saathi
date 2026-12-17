@@ -69,7 +69,7 @@ const PAGE = function () {
   var NOW = new Date(2026, 11, 17, 12, 0).getTime(), DAY = 86400000;
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function dayStr(off) { var d = new Date(NOW + off * DAY); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  var X = { stores: {}, unread: [], sync: null, puts: [], log: [], kicks: 0, opened: [], photoN: 0, failPut: false, failRead: false };
+  var X = { stores: {}, unread: [], sync: null, puts: [], log: [], kicks: 0, opened: [], photoN: 0, failPut: false, failRead: false, hold: false, waiting: [], release: function () { X.hold = false; var w = X.waiting; X.waiting = []; w.forEach(function (f) { f(); }); } };
   window.X = X;
   window.S = { user: null, route: null, cache: {} };
   W.register({ rtBusGone: { en: 'This bus is no longer on the register', hi: 'यह बस अब रजिस्टर में नहीं है' } });
@@ -87,7 +87,11 @@ const PAGE = function () {
     putMany: function () { return Promise.resolve(); }, gen: function () { return 1; }
   };
   window.Cache = {
-    load: function (names) { names.forEach(function (n) { if (X.unread.indexOf(n) < 0) S.cache[n] = (X.stores[n] || []).slice(); }); return Promise.resolve(); },
+    load: function (names) {
+      function go() { names.forEach(function (n) { if (X.unread.indexOf(n) < 0) S.cache[n] = (X.stores[n] || []).slice(); }); }
+      if (X.hold) return new Promise(function (res) { X.waiting.push(function () { go(); res(); }); });
+      go(); return Promise.resolve();
+    },
     unread: function () { return X.unread.slice(); }
   };
   window.Sync = {
@@ -128,7 +132,7 @@ const PAGE = function () {
       W.setLang('en');
       var f = fixture();
       if (mutate) mutate(f);
-      X.stores = f; X.unread = []; X.puts = []; X.log = []; X.kicks = 0; X.opened = []; X.photoN = 0; X.failPut = false; X.failRead = false;
+      X.stores = f; X.unread = []; X.puts = []; X.log = []; X.kicks = 0; X.opened = []; X.photoN = 0; X.failPut = false; X.failRead = false; X.hold = false; X.waiting = [];
       X.sync = { status: 'online', lastSyncAt: NOW - 1000 };
       S.user = USERS[role || 'owner']; S.route = null; S.cache = {};
       Insure._reset();
@@ -698,6 +702,53 @@ check(N_BUS, async (page) => {
   assert.strictEqual(r.noSeatRec, null); assert.ok(r.noSeatHas);
 });
 
+const N_LATE = 'incident: opened before the buses are read, the seat chip comes when they arrive (chips only, no field touched); an Accident with no bus chosen is held, not saved as no bus';
+check(N_LATE, async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = {};
+    function chips(el) { return H.qa('[data-crbus] .k-chip', el).map(function (c) { return c.textContent + (c.classList.contains('on') ? '*' : ''); }); }
+    function saved() { var p = X.puts.filter(function (x) { return x.store === 'incidents'; }); return p.length ? p[p.length - 1].obj : null; }
+    H.reset('owner');
+    delete S.cache.buses; X.hold = true;
+    await H.open('incident', { crewId: 'd1' });
+    var el = H.topEl();
+    out.before = chips(el);
+    H.q('[data-act="crInc"][data-args="accident"]', el).click();
+    var note = H.q('#cr-inote', el); note.focus(); note.value = 'typed before the buses came'; note.dispatchEvent(new Event('input', { bubbles: true })); note.setSelectionRange(3, 7);
+    out.held = { hint: H.hint(), off: H.primary().getAttribute('aria-disabled') };
+    H.primary().click(); await H.sleep(300); out.writesHeld = X.puts.filter(function (x) { return x.store === 'incidents'; }).length;
+    X.release(); await H.sleep(300);
+    out.after = chips(el);
+    out.field = { same: H.q('#cr-inote', el) === note, active: document.activeElement === note, value: note.value, sel: [note.selectionStart, note.selectionEnd] };
+    out.released = { hint: H.hint(), off: H.primary().getAttribute('aria-disabled') };
+    H.primary().click(); await H.sleep(500);
+    out.rec = saved() && saved().busId;
+    /* the buses never come: "Not this bus" is his word and saves no bus */
+    H.reset('owner'); delete S.cache.buses; X.hold = true;
+    await H.open('incident', { crewId: 'd1' }); el = H.topEl();
+    H.q('[data-act="crInc"][data-args="accident"]', el).click();
+    H.q('[data-act="crBus"][data-args="none"]', el).click();
+    out.chosenNone = { hint: H.hint(), off: H.primary().getAttribute('aria-disabled') };
+    H.primary().click(); await H.sleep(500);
+    out.noneRec = saved() ? saved().busId : 'unwritten';
+    /* another kind needs no bus */
+    H.reset('owner'); delete S.cache.buses; X.hold = true;
+    await H.open('incident', { crewId: 'd1' }); el = H.topEl();
+    H.q('[data-act="crInc"][data-args="dent"]', el).click();
+    out.dent = { hint: H.hint(), off: H.primary().getAttribute('aria-disabled') };
+    return out;
+  });
+  assert.deepStrictEqual(r.before, ['Not this bus', 'Type the bus number'], 'no seat chip while the buses are unread');
+  assert.strictEqual(r.held.hint, 'Type the bus number'); assert.strictEqual(r.held.off, 'true');
+  assert.strictEqual(r.writesHeld, 0, 'an Accident with no bus chosen is not written');
+  assert.deepStrictEqual(r.after, ['ZZ01 TS 0003 (his seat)*', 'Not this bus', 'Type the bus number'], 'the seat chip comes when the buses do, lit');
+  assert.deepStrictEqual(r.field, { same: true, active: true, value: 'typed before the buses came', sel: [3, 7] });
+  assert.strictEqual(r.released.hint, ''); assert.strictEqual(r.released.off, 'false');
+  assert.strictEqual(r.rec, 'b3');
+  assert.strictEqual(r.chosenNone.hint, ''); assert.strictEqual(r.noneRec, null, 'saying "Not this bus" saves no bus');
+  assert.strictEqual(r.dent.hint, '', 'another kind is not held for a bus');
+});
+
 const N_PHOTO = 'incident: up to six photos, marked as this phone\'s in the same write, queued after it; a tap removes one through a question';
 check(N_PHOTO, async (page) => {
   const r = await page.evaluate(async function () {
@@ -822,6 +873,9 @@ const MUTANTS = [
   { name: 'busAdd ignores the registration it is given', file: BA, from: "value: args && args.reg ? String(args.reg) : undefined", to: 'value: undefined', red: N_BUSADD },
   { name: 'the Insurers row does not open the list', file: SU, from: "App.swap(h, 'insurers', {}, { el: b });", to: '', red: N_SETUP },
   { name: 'an off-the-road bus is badged', file: FL, from: 'if (!st || st.offroad || st.notSeen) return null;', to: 'if (!st) return null;', red: N_FLEET },
+  { name: 'an Accident is saved with no bus chosen', file: CR, from: "(type === 'accident' && !bus.on ? t('peIncFindBus') : '')", to: "''", red: N_LATE },
+  { name: 'the seat chip never comes when the buses arrive', file: CR, from: "drawBus(); ws.check();\n        }, function", to: "ws.check();\n        }, function", red: N_LATE },
+  { name: 'the buses are not asked for when the sheet opens', file: CR, from: "Promise.resolve(ctx.load(['buses'])).then(function () {\n          findSeat();", to: "Promise.resolve().then(function () {\n          findSeat();", red: N_LATE },
   { name: 'the seat\'s bus is not what is saved', file: CR, from: "id: seatBus ? String(seatBus.id) : null,", to: 'id: null,', red: N_BUS },
   { name: 'the photos are not marked as this phone\'s', file: CR, from: "if (rec.photos && S && typeof S.markTaken === 'function')", to: 'if (false)', red: N_PHOTO },
   { name: 'the photos are queued before the write', file: CR, from: "return ctx.write('incidents', rec).then(function () {\n            if (rec.photos && S && typeof S.queuePhoto", to: "if (rec.photos && S && typeof S.queuePhoto === 'function') rec.photos.forEach(function (p) { try { S.queuePhoto('incidents', rec.id, 'photos', p); } catch (e) {} });\n          return ctx.write('incidents', rec).then(function () {\n            if (false && rec.photos && S && typeof S.queuePhoto", red: N_PHOTO },
