@@ -722,7 +722,7 @@ var NextClaims = (function (root) {
         return '<option value="' + esc(x.id) + '">' + esc(text(x.name)) + '</option>';
       }).join('');
       var sel = '<label class="k-field sh-stack" for="cl-ins"><span class="k-field-l">' + esc(W.t('pcInsurerPick', { policy: policy })) + '</span>' +
-        '<select class="in-sel" id="cl-ins"' + (on ? '' : ' disabled') + '>' + opts + '</select>' +
+        '<select class="in-sel" id="cl-ins" data-k-saved' + (on ? '' : ' disabled') + '>' + opts + '</select>' +
         (offline() ? '<p class="sh-fact">' + esc(W.t('shOffline')) + '</p>' : '') + '</label>';
       return '<div class="in-form">' + groupHtml(head, [sel], W.t('pcCopyCompany')) + '</div>';
     }
@@ -775,7 +775,7 @@ var NextClaims = (function (root) {
     }
     if (damage < CR().MAX.damage) {
       rows.push('<label class="k-row in-file"><span class="k-tile-ic k-t-grey">' + icon('camera', 17) + '</span><span class="k-row-main"><span class="k-row-title">' +
-        esc(W.t('pcAttAdd')) + '</span></span><input class="k-vh" id="cl-photo" type="file" accept="image/*"></label>');
+        esc(W.t('pcAttAdd')) + '</span></span><input class="k-vh" id="cl-photo" type="file" data-k-saved accept="image/*"></label>');
     }
     var out = '<div id="cl-att" tabindex="-1">' + groupHtml(W.t('pcAttach'), rows) + '</div>';
     if (big) out += '<p class="in-warn in-warn-bad">' + icon('warning', 14) + '<span>' + esc(W.t('pcTooBig', { mb: big.limitMb, names: itemsWords(big.items, false) })) + '</span></p>';

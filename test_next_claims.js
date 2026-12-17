@@ -769,6 +769,50 @@ check(TWICE, async (page) => {
   assert.strictEqual(r.photos, 1, 'one photo chosen, ' + r.photos + ' kept');
 });
 
+/* 2.1 and 9: no confirm after a save. A real choice fires `input` and then `change` (Chrome); the older checks sent only `change`. */
+const SAVED = 'a photo added, or the insurer chosen, is saved and not typed: after `input` then `change`, closing asks nothing';
+check(SAVED, async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = {};
+    async function closeAsk() {
+      var res = { dirty: Kit.sheet.top().dirty() };
+      H.q('.k-close', H.topEl()).click(); await H.sleep(350);
+      res.asked = !!document.querySelector('.k-dialog');
+      res.open = !!Kit.sheet.top();
+      await H.closeAll();
+      return res;
+    }
+    H.reset('owner');
+    var h = await H.claim('i1');
+    var inp = H.q('#cl-photo', H.topEl()), dt = new DataTransfer();
+    dt.items.add(new File(['x'], 'a.jpg', { type: 'image/jpeg' }));
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    await H.sleep(700);
+    out.photoKept = ((H.stored('i1') || {}).photos || []).length;
+    out.photo = await closeAsk();
+    H.reset('owner', function (f) { f.meta[0].policyInsurer = {}; });
+    await H.claim('i1');
+    var sel = H.q('#cl-ins', H.topEl());
+    out.hasSelect = !!sel;
+    if (sel) {
+      sel.value = 'ins-c1';
+      sel.dispatchEvent(new Event('input', { bubbles: true }));
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await H.sleep(700);
+      out.linked = H.q('#cl-ins', H.topEl()) === null;
+      out.insurer = await closeAsk();
+    }
+    return out;
+  });
+  assert.strictEqual(r.photoKept, 1, 'the photo was kept on the device: ' + r.photoKept);
+  assert.strictEqual(r.hasSelect, true, 'the insurer select is drawn for a policy with no insurer');
+  assert.strictEqual(r.linked, true, 'the choice was saved: the select is gone');
+  assert.deepStrictEqual(r.photo, { dirty: false, asked: false, open: false }, 'photo: ' + JSON.stringify(r.photo));
+  assert.deepStrictEqual(r.insurer, { dirty: false, asked: false, open: false }, 'insurer: ' + JSON.stringify(r.insurer));
+});
+
 const CAPS = 'every act that writes tests its capability again: a login without it writes nothing and sends nothing';
 check(CAPS, async (page) => {
   const r = await page.evaluate(async function () {
@@ -950,6 +994,8 @@ const MUTANTS = [
   { name: 'the read failure has no retry act', file: CL, from: "return Kt().error({ title: W.t('csReadFail'), act: 'clRetry' });", to: "return Kt().error({ title: W.t('csReadFail') });", red: RF },
   { name: 'the list read failure is drawn as an empty list', file: CL, from: "if (unread(['claims'])) { setSub(el, ' '); paint(failHtml()); return; }", to: '', red: RF },
   { name: 'listeners stack on a second onOpen', file: CL, from: 'if (!m[key]) {', to: 'if (true) {', red: TWICE },
+  { name: 'the photo box counts as typing', file: CL, from: 'id="cl-photo" type="file" data-k-saved', to: 'id="cl-photo" type="file"', red: SAVED },
+  { name: 'the insurer select counts as typing', file: CL, from: 'id="cl-ins" data-k-saved', to: 'id="cl-ins"', red: SAVED },
   { name: 'a write does not test the capability again', file: CL, from: "if (!ok) Kt().toast(W.t('shNoOpen'));\n    return ok;", to: 'return true;', red: CAPS },
   { name: 'a control id is not in the body', file: CL, from: "act: 'clSend', control: 'cl-send'", to: "act: 'clSend', control: 'cl-sendx'", red: CTL },
   { name: 'a Hindi word differs from the spec', file: CL, from: "adPl_claim: { en: 'One claim', hi: 'एक क्लेम' }", to: "adPl_claim: { en: 'One claim', hi: 'क्लेम' }", red: WORDS },

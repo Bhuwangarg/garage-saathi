@@ -12,7 +12,8 @@
  * The overlays (sheet, dialog, toast, picker) draw themselves into document.body and hand back a handle.
  *
  * WHAT A SHEET'S HANDLE HAS. el, update(html), close() -- which never asks -- and three about what was typed:
- *   clean()   nothing typed here is unsaved now; the next `input` inside the sheet makes it dirty again
+ *   clean()   nothing typed here is unsaved now; the next `input` inside the sheet makes it dirty again. A control that saves the
+ *             moment it is chosen (a file box, a select) carries data-k-saved: its `input` is not typing and never makes it dirty
  *   dirty()   true while closing it would ask
  *   ask()     a promise: true when it may be closed, after asking if it is dirty, in the sheet's own words
  * The desk's pane hands out the same names (next/desk.js handleFor), so a sheet need not know where it is drawn.
@@ -544,7 +545,13 @@ var Kit = (function () {
     stack.push(e);
     setInert(true);
 
-    el.addEventListener('input', function () { e.dirty = true; });
+    /* an `input` is typing, unless its control says it saves by itself: data-k-saved on a file box or a select that is written the
+       moment it is chosen. Chrome fires `input` before `change` for those, and what was just saved is not "typed, unsaved". */
+    el.addEventListener('input', function (ev) {
+      var t = ev && ev.target;
+      if (t && typeof t.hasAttribute === 'function' && t.hasAttribute('data-k-saved')) return;
+      e.dirty = true;
+    });
     el.querySelector('.k-close').addEventListener('click', function () { requestClose(e); });
     scrim.addEventListener('click', function () { requestClose(e); });
     el.addEventListener('focusin', function (ev) {

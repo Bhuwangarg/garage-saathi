@@ -369,6 +369,31 @@ atest('a sheet\'s handle: clean() then closing asks nothing; typing after clean(
   } finally { D.undo(); }
 });
 
+atest('an `input` from a control marked data-k-saved is a save, not typing: closing asks nothing; any other input still asks (mutant: the kit counts every input)', async () => {
+  const D = installDom();
+  try {
+    const attr = (name) => ({ target: { hasAttribute: (n) => n === name } });
+    const h = Kit.sheet.open({ name: 'form', title: 'T', body: 'b' });
+    h.el.fire('input', attr('data-k-saved'));
+    assert.strictEqual(h.dirty(), false, 'a data-k-saved input made the sheet dirty');
+    D.escape();
+    assert.strictEqual(D.layers('k-dialog').length, 0, 'a data-k-saved input made closing ask');
+    await D.tick(300);
+    assert.strictEqual(Kit.sheet.depth(), 0, 'the sheet did not close');
+
+    const h2 = Kit.sheet.open({ name: 'form', title: 'T', body: 'b' });
+    h2.el.fire('input', attr('data-k-saved'));
+    h2.el.fire('input', attr('id'));
+    assert.strictEqual(h2.dirty(), true, 'an ordinary input after it did not make the sheet dirty');
+    h2.el.fire('input', {});
+    assert.strictEqual(h2.dirty(), true, 'an input with no target did not make the sheet dirty');
+    D.escape();
+    assert.strictEqual(D.layers('k-dialog').length, 1, 'typing did not ask');
+    D.answer(true);
+    await D.tick(300);
+  } finally { D.undo(); }
+});
+
 atest('a confirmClose sheet asks in its own words after clean() and typing, and not before the typing', async () => {
   const D = installDom();
   try {

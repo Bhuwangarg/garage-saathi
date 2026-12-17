@@ -906,6 +906,38 @@ check('onOpen run a second time on the same handle: one attach, one click per En
   assert.strictEqual(r.saved, 1);
 });
 
+/* ---- 2.1 and 9: no confirm after a save. A real choice of a file fires `input` and then `change` (Chrome); the older checks sent only `change`. ---- */
+const SAVED = 'a document attached on the policy is saved, not typed: after `input` then `change`, closing asks nothing (office and phone, document and photo)';
+check(SAVED, async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = {}, mm = window.matchMedia;
+    async function pick(id, coarse) {
+      window.matchMedia = coarse ? function () { return { matches: true }; } : mm;
+      H.reset('office'); await H.open('policy', { busId: 'b1' }); await H.sleep(200);
+      var el = H.topEl(), inp = H.q('#' + id, el), dt = new DataTransfer();
+      dt.items.add(new File(['%PDF-1.4 test'], 'a.pdf', { type: 'application/pdf' }));
+      inp.files = dt.files;
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      await H.sleep(600);
+      var res = { dirty: Kit.sheet.top().dirty() };
+      H.q('.k-close', H.topEl()).click(); await H.sleep(350);
+      res.asked = !!document.querySelector('.k-dialog');
+      res.open = !!Kit.sheet.top();
+      while (document.querySelector('.k-dialog [data-v="1"]')) { document.querySelector('.k-dialog [data-v="1"]').click(); await H.sleep(350); }
+      while (Kit.sheet.top()) { Kit.sheet.close(); await H.sleep(350); }
+      return res;
+    }
+    out.file = await pick('in-pfile', false);
+    out.photo = await pick('in-pphoto', true);
+    window.matchMedia = mm;
+    return out;
+  });
+  ['file', 'photo'].forEach(function (k) {
+    assert.deepStrictEqual(r[k], { dirty: false, asked: false, open: false }, k + ': ' + JSON.stringify(r[k]));
+  });
+});
+
 /* ---- section 5: every act that writes tests the capability again ---- */
 check('every act that writes tests the insurance capability again: a login without it writes nothing', async (page) => {
   const r = await page.evaluate(async function () {
@@ -1030,5 +1062,7 @@ const MUTANTS = [
   ,{ name: 'a colour is written into the list', file: SC, from: 'function norm(s) {', to: "var BAD = '#ff0000'; function norm(s) {", red: 'the two files restate no rule and carry no colour, emoji or document href (spec 9)' }
   ,{ name: 'listeners stack on a second onOpen', file: SH, from: 'if (!m[key]) {', to: 'if (true) {', red: 'onOpen run a second time on the same handle: one attach, one click per Enter (listeners do not stack)' }
   ,{ name: 'a write does not test the capability again', file: SH, from: "if (!ok) Kt().toast(W.t('shNoOpen'));\n    return ok;", to: 'return true;', red: 'every act that writes tests the insurance capability again: a login without it writes nothing' }
+  ,{ name: 'the policy document box counts as typing', file: SH, from: 'id="in-pfile" type="file" data-k-saved', to: 'id="in-pfile" type="file"', red: SAVED }
+  ,{ name: 'the policy photo box counts as typing', file: SH, from: 'id="in-pphoto" type="file" data-k-saved', to: 'id="in-pphoto" type="file"', red: SAVED }
 ];
 main().catch((e) => { console.log(' FAIL ' + (e && e.stack || e)); process.exit(1); });

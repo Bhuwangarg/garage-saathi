@@ -595,9 +595,9 @@ var NextInsuranceSheets = (function (root) {
     }
     return '<label class="k-row in-file"><span class="k-tile-ic ' + (again ? 'k-t-red' : 'k-t-grey') + '">' + icon(again ? 'warning' : 'doc', 17) + '</span><span class="k-row-main"><span class="k-row-title' + (again ? ' k-tone-red' : '') + '">' +
       esc(again ? W.t('poDocNotSent') : W.t('poDocAttach')) + '</span><span class="k-row-sub">' + esc(again ? W.t('poDocAgain') : W.t('poDocNone')) + '</span></span>' +
-      '<input class="k-vh" id="in-pfile" type="file" accept="' + DOC_ACCEPT + '"></label>' +
+      '<input class="k-vh" id="in-pfile" type="file" data-k-saved accept="' + DOC_ACCEPT + '"></label>' +
       (coarse() ? '<label class="k-row in-file"><span class="k-tile-ic k-t-grey">' + icon('camera', 17) + '</span><span class="k-row-main"><span class="k-row-title">' + esc(W.t('poDocPhoto')) + '</span></span>' +
-        '<input class="k-vh" id="in-pphoto" type="file" accept="image/*" capture="environment"></label>' : '');
+        '<input class="k-vh" id="in-pphoto" type="file" data-k-saved accept="image/*" capture="environment"></label>' : '');
   }
 
   function refusedCard(row, online) {
