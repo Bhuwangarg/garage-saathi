@@ -6559,7 +6559,9 @@ def insurance_tick(now=None, send=None):
             if _insurance_fails(who, now) >= _INS_TRIES_A_DAY:
                 print("insurance reminder: recipient %d of %d not tried: %d sends failed today, again tomorrow"
                       % (n, len(to), _INS_TRIES_A_DAY), flush=True)
-                out["failed"] += 1             # not reached is not reached, tried or not
+                # Not reached, but nothing NEW failed: counted apart so the scheduler's run is not red all day
+                # for one wrong number. The run where the third send failed was 502 and said so once.
+                out["gaveUp"] = out.get("gaveUp", 0) + 1
                 continue
             batch, params = insurance_jobs.one_message(due)
             try:
@@ -6575,8 +6577,8 @@ def insurance_tick(now=None, send=None):
             out["sent"] += 1
     finally:
         _insurance_unlock(mine)
-    # Not 200 when somebody was not reached: the scheduler's run goes red. The next one tries again, up to
-    # _INS_TRIES_A_DAY failures a day for each recipient.
+    # Not 200 when a send failed IN THIS RUN: the scheduler's run goes red. The next one tries again, up to
+    # _INS_TRIES_A_DAY failures a day for each recipient; one that has used them is "gaveUp" until tomorrow, 200.
     return (502 if out["failed"] else 200), dict(out, ok=not out["failed"])
 
 

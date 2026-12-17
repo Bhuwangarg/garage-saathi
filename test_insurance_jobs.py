@@ -13,6 +13,11 @@ getting it wrong is silent:
     recorded only after WhatsApp accepted it, and the record is on no device.
   * A recipient's number is in no answer and no log line.
 
+R2 (stage-5 F3) checks shown red by break-and-run: with the given-up branch of insurance_tick put back to
+`out["failed"] += 1` the "failed (502) only in the runs where a real send failed" check fails (runs 4-6 answer 502);
+with the final status changed to `502 if out["failed"] or out.get("gaveUp")` the same check fails (runs 4-6 are 502);
+with gaveUp never counted, both that check and the "new failure" check fail.
+
 Every number, registration and token below is made up.
 
     python3 test_insurance_jobs.py
@@ -371,9 +376,25 @@ put("buses", "b1", insured("b1", 12))
 refuse.add(A)
 runs = [(tick(NOW + n * 600_000), list(tried)) for n in range(6)]
 check("tried in the first three runs of the day and not again", [t.count(A) for _, t in runs] == [1, 1, 1, 0, 0, 0], runs)
-check("...and still counted as failed in every one, tried or not", [(r[0], r[1].get("failed")) for r, _ in runs] == [(502, 1)] * 6, runs)
+# R2 (v2 stage-5 F3): this check used to say [(502, 1)] * 6, i.e. a number that had used up its three tries was still
+# "failed" in every later run, so ai-jobs.yml went red ~66 times a day. Changed on purpose: only a real failed send is
+# "failed" (runs 1-3, the third being the exhaustion that surfaces once); later runs are 200 and say gaveUp.
+check("...failed (502) only in the runs where a real send failed, then 200 with the number given up",
+      [(r[0], r[1].get("failed", 0), r[1].get("gaveUp", 0), r[1].get("ok")) for r, _ in runs]
+      == [(502, 1, 0, False)] * 3 + [(200, 0, 1, True)] * 3, runs)
 check("...the other got theirs once, in the first", [t.count(B) for _, t in runs] == [1, 0, 0, 0, 0, 0], runs)
 check("...and the log says why nothing was tried", "recipient 1 of 2 not tried: 3 sends failed today" in LOG.getvalue())
+D = "91" + "4".zfill(10)                      # a NEW failure while A is given up still turns the run red
+S.INSURANCE_WA_TO = "%s, %s" % (A, D)
+refuse.add(D)
+st, body, out = tick(NOW + 6 * 600_000)
+check("a new failure in a run where another number is given up: 502, failed 1, gaveUp 1", (st, body.get("failed"), body.get("gaveUp")) == (502, 1, 1), (st, body))
+S.INSURANCE_WA_TO = "%s, %s" % (A, B)
+refuse.discard(D)
+c = S.db()
+c.execute("DELETE FROM sys WHERE k=?", (S._INS_FAILS + S.hashlib.sha256(D.encode()).hexdigest()[:16],))
+c.commit()
+c.close()
 refuse.clear()
 check("working again the same day, it waits for the next", tick(ist(2026, 12, 15, 19))[2] == [] and not tried)
 st, body, out = tick(ist(2026, 12, 16, 9))
