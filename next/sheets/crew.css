@@ -6,3 +6,10 @@
 .cr-addr { min-height: 64px; padding: 4px 0 0; }
 .fl-ibtns .cr-wide { grid-column: 1 / 3; }
 :lang(hi) .k-sheet[data-sheet="coachNote"] .k-sheet-act { grid-template-columns: 1fr; }
+/* crewDocView: a paper on file, seen before it is changed. Each side is a button that shows it whole (cr-docimg-big). */
+.cr-docimgs { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.cr-docimg { display: block; width: 100%; padding: 0; border: 0; background-color: var(--fill); border-radius: var(--r-12); overflow: hidden; text-align: left; cursor: pointer; transition: transform var(--d-press) var(--e-press); }
+.cr-docimg:active { transform: scale(0.98); }
+.cr-docimg img { display: block; width: 100%; max-height: 260px; object-fit: contain; }
+.cr-docimg-big img { max-height: none; }
+.cr-docimg-c { display: block; padding: 8px 12px; color: var(--text-2); font-size: var(--fs-13); }

@@ -612,4 +612,21 @@ test('the four files load no v2 screen or v2/ui file, and carry no emoji, no hex
   });
 });
 
+test('People: faces show, papers about to run out are named on the row and under Expiring, and a paper on file opens to be seen', () => {
+  const cache = fixture();
+  cache.drivers = cache.drivers.map((d) => d.id === 'd1'
+    ? Object.assign({}, d, { photo: '/uploads/face-d1.jpg', docs: { license: { number: 'L1', expiry: NOW + 10 * DAY, photo: '/uploads/l.jpg' } } }) : d);
+  const rows = F.crewRows(cache, NOW, can('owner'));
+  const r1 = rows.filter((r) => r.id === 'd1')[0];
+  assert.strictEqual(r1.face, '/uploads/face-d1.jpg');
+  assert.deepStrictEqual(F.viewRows(rows, 'expiring').map((r) => r.id), ['d1'], 'only the one whose licence runs out soon');
+  assert.strictEqual(F.faceOf({ docs: { photo: { photo: '/uploads/p.jpg' } } }), '/uploads/p.jpg', 'the Photograph document when there is no joining photo');
+  const body = reg.sheets.person({ id: 'd1' }, ctxOf('owner', cache)).body;
+  assert(/k-av-img[^>]*face-d1\.jpg|face-d1\.jpg[^>]*k-av-img/.test(body), 'the face is on the person sheet');
+  assert(/&quot;sheet&quot;:&quot;crewDocView&quot;|"sheet":"crewDocView"|crewDocView/.test(body), 'the licence on file opens crewDocView');
+  assert(/crewDoc&quot;|"crewDoc"/.test(body), 'a missing paper still opens crewDoc');
+  assert(/in 10 d/.test(body) && /till 17 Dec 2026/.test(body), 'days left and the date');
+  F._state.view = 'worst';
+});
+
 runAll();

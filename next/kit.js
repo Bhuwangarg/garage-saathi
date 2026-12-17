@@ -135,7 +135,20 @@ var Kit = (function () {
     var fs = size < 30 ? 11 : size < 40 ? 13 : size < 70 ? 14 : Math.round(size * 0.3);
     return '<span class="k-av"' + (has(o.id) ? ' data-id="' + esc(o.id) + '"' : '') +
       ' style="width:' + size + 'px;height:' + size + 'px;font-size:' + fs + 'px;background-color:' + c.bg + ';color:' + c.fg + '" aria-hidden="true">' +
-      esc(initials(o.name)) + '</span>';
+      esc(initials(o.name)) + (face(o.src) ? '<img class="k-av-img" src="' + esc(o.src) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>';
+  }
+
+  /* A face photo over the initials (owner, 17 Dec: "the People section doesn't show the images of people"). A PDF is not
+     a face. The initials stay underneath, so a picture that will not load (offline, a deleted upload) is taken away and
+     leaves them, never a broken-image mark: one capture listener on the document, since 'error' does not bubble. */
+  function face(src) {
+    return typeof src === 'string' && src !== '' && !/^data:application\/pdf[;,]/i.test(src) && !/\.pdf(?:$|[?#])/i.test(src);
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('error', function (e) {
+      var el = e.target;
+      if (el && el.tagName === 'IMG' && el.className === 'k-av-img' && el.parentNode) el.parentNode.removeChild(el);
+    }, true);
   }
 
   /* ------------------------------------------------------------------ plain components */
@@ -173,7 +186,7 @@ var Kit = (function () {
     var lead = '';
     if (o.dot) lead = '<span class="k-dot-s k-bg-' + esc(o.dot) + '"></span>';
     else if (o.icon) lead = '<span class="k-tile-ic k-t-' + esc(o.icon.tone || 'grey') + '">' + ic(o.icon.name, 17) + '</span>';
-    else if (o.avatar) lead = avatar({ id: o.avatar.id, name: o.avatar.name, size: 34 });
+    else if (o.avatar) lead = avatar({ id: o.avatar.id, name: o.avatar.name, src: o.avatar.src, size: 34 });
     var right = '';
     if (has(o.right)) {
       var r = o.right;

@@ -124,6 +124,17 @@ var NextCrew = (function (root) {
       crSaveDoc: { en: 'Save the document', hi: 'कागज़ सहेजें' },
       crNeedDoc: { en: 'Add the photo or the number', hi: 'फ़ोटो या नंबर डालें' },
       crDocSaved: { en: 'Document saved', hi: 'कागज़ सहेजा गया' },
+      crDocUpdate: { en: 'Update this document', hi: 'यह कागज़ बदलें' },
+      crDocFront: { en: 'Front', hi: 'आगे' },
+      crDocBackSide: { en: 'Back', hi: 'पीछे' },
+      crDocNoPhoto: { en: 'No photo of this document yet.', hi: 'इस कागज़ की फ़ोटो अभी नहीं है।' },
+      crDocTapBig: { en: 'Tap the photo to see it bigger.', hi: 'बड़ा देखने के लिए फ़ोटो पर टैप करें।' },
+      crDocValidTill: { en: 'Valid till', hi: 'कब तक मान्य' },
+      crDocExpiredAgo: { en: 'Expired {0} days ago', hi: '{0} दिन पहले खत्म' },
+      crDocEndsToday: { en: 'Ends today', hi: 'आज खत्म' },
+      crDocDaysLeft: { en: '{0} days left', hi: '{0} दिन बाकी' },
+      crDocAdded: { en: 'Added', hi: 'जोड़ा गया' },
+      crDocOffline: { en: 'The photo shows when the phone is online.', hi: 'फ़ोन ऑनलाइन होने पर फ़ोटो दिखेगी।' },
       crOffline: { en: 'Needs a connection', hi: 'इंटरनेट चाहिए' },
       crLeft: { en: 'Mark as left', hi: 'छोड़ गए दर्ज करें' },
       crWhy: { en: 'Why', hi: 'क्यों' },
@@ -719,7 +730,7 @@ var NextCrew = (function (root) {
     hits.forEach(function (d) {
       var role = t(roleOf(d) === 'conductor' ? 'crConductor' : 'crDriver'), sub = [role, trim(d.phone)].filter(Boolean).join(' · ');
       var tag = d.status === 'left' ? t('crLeftTag') : (d.status === 'archived' ? t('crArchivedTag') : null);
-      var rws = [Kt.row({ avatar: { id: d.id, name: d.name }, title: String(d.name || d.id), sub: { html: '<span class="sh-wrap">' + esc(sub) + '</span>' }, right: tag ? { text: tag, tone: 'grey' } : undefined })];
+      var rws = [Kt.row({ avatar: { id: d.id, name: d.name, src: typeof NextFleet !== 'undefined' && NextFleet.faceOf ? NextFleet.faceOf(d) : '' }, title: String(d.name || d.id), sub: { html: '<span class="sh-wrap">' + esc(sub) + '</span>' }, right: tag ? { text: tag, tone: 'grey' } : undefined })];
       rws.push(Kt.row({ act: 'crDupOpen', args: String(d.id), title: t('crOpen', [d.name || d.id]), chevron: true }));
       if (gone(d)) rws.push(Kt.row({ act: 'crDupBack', args: String(d.id), title: t('crBringBackN', [d.name || d.id]), chevron: true }));
       groups += Kt.group({ rows: rws }) + '<div class="sh-gap"></div>';
@@ -859,6 +870,65 @@ var NextCrew = (function (root) {
         }
       },
       onClose: function () { if (off) off(); }
+    };
+  }
+
+  /* ===== crewDocView ======================================================================================== */
+
+  /* A paper on file, to be SEEN: its photo (front, and back when there is one), number, expiry and when it was added, with
+     "Update this document" under them. Owner, 17 Dec: tapping a person's document only offered to update it, never to
+     see it. A missing paper still opens crewDoc to be added. The aadhaar number is masked as the old app masked it. */
+  function maskAadhaar(n) { var x = digits(n); return x.length < 5 ? '' : 'XXXX XXXX ' + x.slice(-4); }
+  function isPdf(src) { return /^data:application\/pdf[;,]/i.test(src) || /\.pdf(?:$|[?#])/i.test(src); }
+  function dayName(ms) {
+    var d = new Date(ms);
+    return d.getDate() + ' ' + t('kitMon' + d.getMonth()) + ' ' + d.getFullYear();
+  }
+  function docImg(src, caption) {
+    if (!src || typeof src !== 'string') return '';
+    if (isPdf(src)) return '';
+    return '<button type="button" class="cr-docimg" data-act="crDocBig" aria-expanded="false" aria-label="' + esc(caption) + '">' +
+      '<img src="' + esc(src) + '" alt="" referrerpolicy="no-referrer"><span class="cr-docimg-c">' + esc(caption) + '</span></button>';
+  }
+
+  function docViewSpec(args, ctx) {
+    var Kt = K(), d = personOf(ctx, args && args.crewId), kind = String(args && args.kind || 'license'), def = null;
+    DOCS.forEach(function (x) { if (x.key === kind) def = x; });
+    if (!d || !def) return noPerson('crewDocView', t('crDocLicence'));
+    if (!canDocs(ctx, d)) return noOpen();
+    var cur = (d.docs && d.docs[kind]) || null;
+    if (!cur || (!cur.photo && !cur.number)) return docSpec(args, ctx);
+    var now = ctx.now(), rws = [];
+    var pics = docImg(cur.photo, t('crDocFront')) + docImg(cur.photoBack, t('crDocBackSide'));
+    if (cur.number) rws.push(Kt.row({ title: t('crNumber'), right: { text: kind === 'aadhaar' ? maskAadhaar(cur.number) : String(cur.number) } }));
+    var exp = def.exp && cur.expiry ? asDate(cur.expiry) : null;
+    if (exp) {
+      var left = Math.ceil((exp.getTime() - now) / DAY);
+      rws.push(Kt.row({ title: t('crDocValidTill'), sub: left < 0 ? t('crDocExpiredAgo', [-left]) : left === 0 ? t('crDocEndsToday') : t('crDocDaysLeft', [left]),
+        right: { text: dayName(exp.getTime()), tone: left < 0 ? 'red' : (left <= 30 ? 'amber' : undefined) } }));
+    }
+    if (typeof cur.at === 'number' && isFinite(cur.at)) {
+      var who = '';
+      if (cur.by) { var u = byId(ctx.rows('users') || [], cur.by); who = u ? String(u.name || u.id) : ''; }
+      rws.push(Kt.row({ title: t('crDocAdded'), sub: who || undefined, right: { text: dayName(cur.at) } }));
+    }
+    /* the facts first (how long it is good for is what is asked most), then the pictures */
+    var body = (rws.length ? Kt.group({ rows: rws }) : '') +
+      (pics ? '<div class="cr-docimgs">' + pics + '</div><p class="k-foot">' + esc(t(online() ? 'crDocTapBig' : 'crDocOffline')) + '</p>'
+        : Kt.group({ rows: [Kt.row({ title: { html: '<span class="k-muted">' + esc(t('crDocNoPhoto')) + '</span>' } })] }));
+    return {
+      name: 'crewDocView', title: t(def.word), sub: String(d.name || d.id), detent: 'large',
+      body: body, actions: [Kt.button({ label: t('crDocUpdate'), act: 'crDocEdit', kind: 'secondary' })],
+      onOpen: function (h) {
+        Kt.on(h.el, 'crDocEdit', function () { h.close(); setTimeout(function () { ctx.open('crewDoc', { crewId: String(d.id), kind: kind }, null); }, 300); });
+        /* A tap shows the picture whole, at the sheet's width; a second tap fits it again. In place, not in a third sheet:
+           the kit holds two sheets, and a third would replace this one's content with no way back to it. */
+        Kt.on(h.el, 'crDocBig', function (b) {
+          var big = !/(^| )cr-docimg-big( |$)/.test(b.className);
+          b.className = 'cr-docimg' + (big ? ' cr-docimg-big' : '');
+          b.setAttribute('aria-expanded', big ? 'true' : 'false');
+        });
+      }
     };
   }
 
@@ -1184,6 +1254,7 @@ var NextCrew = (function (root) {
     A.defineSheet('crewDup', dupSpec);
     A.defineSheet('crewEdit', editSpec, { manageDrivers: { id: 'crew-edit', where: 'sheet:crewEdit' } });
     A.defineSheet('crewDoc', docSpec);
+    A.defineSheet('crewDocView', docViewSpec);
     A.defineSheet('crewLeft', leftSpec);
     A.defineSheet('crewArchive', archiveSpec);
     A.defineSheet('crewBack', backSpec);
@@ -1224,7 +1295,7 @@ var NextCrew = (function (root) {
     archivePatch: archivePatch, backPatch: backPatch, openWork: openWork, archiveBody: archiveBody, noteRecord: noteRecord, incidentRecord: incidentRecord,
     seatPerson: seatPerson, unseatPerson: unseatPerson, archivePerson: archivePerson, bringBack: bringBack,
     draftOf: draftOf, nameQueue: nameQueue, aliasId: aliasId, aliasRecord: aliasRecord, canDocs: canDocs, canLog: canLog, normReg: normReg,
-    specs: { crewAdd: addSpec, crewEdit: editSpec, crewDoc: docSpec, crewLeft: leftSpec, coachNote: coachSpec, crewNote: noteSpec, incident: incidentSpec, rvNames: namesSpec, crewDup: dupSpec },
+    specs: { crewAdd: addSpec, crewEdit: editSpec, crewDoc: docSpec, crewDocView: docViewSpec, crewLeft: leftSpec, coachNote: coachSpec, crewNote: noteSpec, incident: incidentSpec, rvNames: namesSpec, crewDup: dupSpec },
     CONTACTS: CONTACTS, SALARY_CAP: SALARY_CAP, DOCS: DOCS, _reset: function () { asked = {}; crewDupHook = null; }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
