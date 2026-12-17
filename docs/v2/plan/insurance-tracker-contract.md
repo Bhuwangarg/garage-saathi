@@ -223,8 +223,8 @@ one, else none. Its kind is `pdf` when it came from `record.pdf`, else `image`.
 - **Expiry unchanged:** one write to the same id (and the paper), as any change.
 - **Expiry changed:** the id changes. One `DB.putMany` writes the new record (`correctedFrom: <old id>`), a
   **tombstone** of the old one `{id, kind: "policy", busId, _deleted: true, correctedTo: <new id>}`, and the paper.
-  The server accepts a policy delete only with a `correctedTo` that is another `po-<sameBus>-...` id; any other delete is
-  refused (`a policy is history: ...`).
+  The server accepts a policy delete only with a `correctedTo` that is another `po-<sameBus>-...` id AND names a live term
+  that exists on that bus (stored, or in the same push, either order); any other delete is refused (`a policy is history: ...`).
 - A number changed on a correction is round 9's "changed number" on the paper (one paper, not two). The record keeps
   its id when the expiry did not change.
 

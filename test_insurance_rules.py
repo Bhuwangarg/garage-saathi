@@ -18,7 +18,8 @@ Three things this file exists to hold, each because getting it wrong is silent:
     suggests it (insurance-tracker-owner-answers.md §6).
 
 Every check below was broken on purpose and seen to go red (the mutations are
-listed in the build report).
+listed in the build report). The F2 checks (a policy delete corrected to a term that is not there) were broken by
+.superpowers/sdd/insurance-tracker-next-ui/mutantsR1.py, which takes the guard's `target` test out and runs this file.
 
     python3 test_insurance_rules.py
 """
@@ -218,8 +219,25 @@ tomb = {"id": "po-B1-2027-03-31", "kind": "policy", "busId": "B1", "_deleted": T
 policy_refused("a delete without correctedTo", dict(tomb), NOT_DELETED)
 policy_refused("a delete whose correctedTo is another bus", dict(tomb, correctedTo="po-B2-2027-04-30"), NOT_DELETED)
 policy_refused("a delete whose correctedTo is itself", dict(tomb, correctedTo="po-B1-2027-03-31"), NOT_DELETED)
+# CHANGED ON PURPOSE (v2 stage-5 review F2, task R1): a well-formed correctedTo is no longer enough, the term it names must
+# be there. This check's fixture now holds the replacement; it was `gp(...)` over nothing. The refusals above are as they were.
+NEXT = policy(expiry="2027-04-30")
+HOLDS_NEXT = reader({("policies", NEXT["id"]): NEXT})
 check("a delete corrected to another term of the same bus is accepted",
-      gp(dict(tomb, correctedTo="po-B1-2027-04-30")) is None)
+      gp(dict(tomb, correctedTo="po-B1-2027-04-30"), read=HOLDS_NEXT) is None)
+# F2: the reviewer pushed {_deleted, correctedTo: po-bus-1-2099-01-01} and the stored policy became a tombstone, number,
+# premium and PDF gone. Each check below goes red with the guard's `target` lines taken out (task-R1 mutants).
+GONE = "a policy is history: it is corrected to a term that is on this bus, not to one that is not"
+policy_refused("a delete corrected to a term that is not there", dict(tomb, correctedTo="po-B1-2099-01-01"), GONE)
+policy_refused("a delete corrected to a term that is only a tombstone",
+               dict(tomb, correctedTo="po-B1-2027-04-30"), GONE,
+               read=reader({("policies", NEXT["id"]): dict(NEXT, _deleted=True)}))
+policy_refused("a delete corrected to a term whose record is another bus's",
+               dict(tomb, correctedTo="po-B1-2027-04-30"), GONE,
+               read=reader({("policies", NEXT["id"]): policy(bus="B2", expiry="2027-04-30")}))
+policy_refused("a delete corrected to a mark, not a term",
+               dict(tomb, correctedTo="po-B1-2027-04-30"), GONE,
+               read=reader({("policies", NEXT["id"]): mark("off")}))
 
 # ------------------------------------------------------------------ 3. marks
 print("\n3. The two marks: not on the road, renewal in hand")

@@ -175,6 +175,13 @@ def guard_policy(rid, data, actor, old, read, now_ms):
         to = data.get("correctedTo")
         if not _term_of(to, bus) or to == rid:
             return "a policy is history: it is not deleted, only corrected"
+        # ...and only to a term that is there. A well-formed id is not enough: a tombstone pointing at nothing erased the
+        # policy it retired, number, premium and PDF, with no replacement to read them from (v2 stage-5 review F2). The
+        # replacement is read as every other record is, so a deleted one is nothing; sync_server's reader also sees the
+        # terms of the same push, since a device may send the tombstone before the term it names.
+        target = _live(read("policies", to))
+        if target is None or target.get("kind") != "policy" or target.get("busId") != bus:
+            return "a policy is history: it is corrected to a term that is on this bus, not to one that is not"
         return None
 
     expiry = data.get("expiry")

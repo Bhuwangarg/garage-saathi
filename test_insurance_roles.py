@@ -425,15 +425,64 @@ r = push1(SUP, "policies", "po-bus-c1-2027-02-28", {"kind": "policy", "busId": "
 check("a policy deleted without a correction is still refused",
       reasons(r) == ["a policy is history: it is not deleted, only corrected"])
 
+print("\n5b2. A policy is not erased by a delete that names a term that is not there (v2 stage-5 review F2)")
+# The reviewer's reproduction: {_deleted, correctedTo: <any well-formed po- id>} was accepted, and the stored row became
+# a tombstone with its number, premium and PDF gone. Now the term named must exist, on the same bus, and be live: stored,
+# or in the same push (a device may send the tombstone first). Broken on purpose by mutantsR1.py in
+# .superpowers/sdd/insurance-tracker-next-ui: each check below goes red with the guard's `target` lines out.
+def term(bus, expiry, **extra):
+    return dict({"kind": "policy", "busId": bus, "number": "TEST/R/1", "expiry": expiry}, **extra)
+
+
+GONE = "a policy is history: it is corrected to a term that is on this bus, not to one that is not"
+for who in (OFFICE, OWNER):
+    bus = "bus-f2-" + who["role"]
+    old_id = "po-%s-2026-06-30" % bus
+    push1(OWNER, "policies", old_id, term(bus, "2026-06-30", premium=42000, pdf=["https://files.example/%s.pdf" % HEX]))
+    kept = stored("policies", old_id)[0]
+    r = push1(who, "policies", old_id, {"kind": "policy", "busId": bus, "_deleted": True, "correctedTo": "po-%s-2099-01-01" % bus})
+    check("%s: a delete corrected to a term that is not there is refused" % who["role"], reasons(r) == [GONE] and r["applied"] == 0)
+    now = stored("policies", old_id)[0]
+    check("  ...and the policy is as it was: number, premium, PDF, not deleted",
+          now == kept and now.get("number") == "TEST/R/1" and now.get("premium") == 42000 and now.get("pdf") and not now.get("_deleted"))
+    # The replacement stored first, the tombstone alone in its own push: accepted.
+    new_id = "po-%s-2026-07-31" % bus
+    push1(who, "policies", new_id, term(bus, "2026-07-31", correctedFrom=old_id, premium=42000))
+    r = push1(who, "policies", old_id, {"kind": "policy", "busId": bus, "_deleted": True, "correctedTo": new_id})
+    check("%s: a delete corrected to a stored term is accepted, and is the tombstone" % who["role"],
+          r["applied"] == 1 and not r["refused"] and (stored("policies", old_id)[0] or {}).get("_deleted") is True)
+    # In one push, the replacement behind its tombstone (a device may send either order).
+    for order in ("replacement first", "tombstone first"):
+        b2 = "bus-f2-%s-%s" % (who["role"], order.split()[0])
+        o2, n2 = "po-%s-2026-06-30" % b2, "po-%s-2026-07-31" % b2
+        push1(OWNER, "policies", o2, term(b2, "2026-06-30"))
+        rep = ("policies", n2, term(b2, "2026-07-31", correctedFrom=o2))
+        tb = ("policies", o2, {"kind": "policy", "busId": b2, "_deleted": True, "correctedTo": n2})
+        r = push(who, [rep, tb] if order == "replacement first" else [tb, rep])
+        check("%s, %s in one push: both land" % (who["role"], order), r["applied"] == 2 and not r["refused"]
+              and (stored("policies", o2)[0] or {}).get("_deleted") is True and (stored("policies", n2)[0] or {}).get("number"))
+# A replacement in the push that would itself be refused is not a replacement.
+b3 = "bus-f2-bad"
+o3 = "po-%s-2026-06-30" % b3
+push1(OWNER, "policies", o3, term(b3, "2026-06-30"))
+r = push(OFFICE, [("policies", "po-%s-2026-07-31" % b3, term(b3, "2026-07-31", number="")),
+                  ("policies", o3, {"kind": "policy", "busId": b3, "_deleted": True, "correctedTo": "po-%s-2026-07-31" % b3})])
+check("a replacement in the same push that is itself refused does not save the delete",
+      sorted(reasons(r)) == sorted(["a policy must have its number", GONE]) and not (stored("policies", o3)[0] or {}).get("_deleted"))
+# The replacement of another bus, in the same push, is not this bus's.
+b4, b5 = "bus-f2-a", "bus-f2-b"
+o4 = "po-%s-2026-06-30" % b4
+push1(OWNER, "policies", o4, term(b4, "2026-06-30"))
+r = push(OFFICE, [("policies", "po-%s-2026-07-31" % b5, term(b5, "2026-07-31")),
+                  ("policies", o4, {"kind": "policy", "busId": b4, "_deleted": True, "correctedTo": "po-%s-2026-07-31" % b5})])
+check("a term of another bus in the same push is not a replacement (refused by the same-bus rule, as before)",
+      "a policy is history: it is not deleted, only corrected" in reasons(r) and not (stored("policies", o4)[0] or {}).get("_deleted"))
+
 print("\n5c. A term corrected away and back again: A -> B -> A")
 # The way back writes A's id again, over A's tombstone. A tombstone is the device's whole copy of the term plus
 # `_deleted` and `correctedTo` (v2/db.js softDel), and the merge carried whatever the new body left out from it -- so
 # the revived term came back saying it had been corrected to B, which is what marks a term as history.
 SUP2 = {"id": "u-sup2", "role": "supervisor"}
-
-
-def term(bus, expiry, **extra):
-    return dict({"kind": "policy", "busId": bus, "number": "TEST/R/1", "expiry": expiry}, **extra)
 
 
 for order in ("new record first", "tombstone first"):
