@@ -441,11 +441,17 @@ check(CODES, async (page) => {
   assert.ok(pairs.length >= 21, 'the 8.4 rows were read: ' + pairs.length);
   const r = await page.evaluate(function (ps) {
     var bad = [];
-    ps.forEach(function (p) {
-      var got = NextClaims.failWords({ code: p[0], address: 'x@y.example', limitMb: 5, byName: 'Test Owner', items: [], field: 'note' });
-      var want = W.t(p[1]).split('{')[0].slice(0, 10);
-      if (!got || got.indexOf(want) !== 0 || got === W.t('pcFailUnknown', { code: p[0] })) bad.push(p[0] + ' -> ' + got + ' (wanted ' + p[1] + ')');
+    /* the whole sentence, placeholders filled, in both languages: many refusals begin with the same words */
+    ['en', 'hi'].forEach(function (lang) {
+      W.setLang(lang);
+      var vals = { address: 'x@y.example', mb: 5, name: 'Test Owner', names: W.t('pcAttPaper'), field: W.t('pcWhat'), words: W.t('pcClosedNot') };
+      ps.forEach(function (p) {
+        var got = NextClaims.failWords({ code: p[0], address: 'x@y.example', limitMb: 5, byName: 'Test Owner', items: [{ key: 'paper' }], field: 'note' });
+        var want = W.t(p[1], vals);
+        if (got !== want) bad.push(lang + ' ' + p[0] + ' -> ' + got + ' (wanted ' + p[1] + ': ' + want + ')');
+      });
     });
+    W.setLang('en');
     ClaimRules.STOP_CODES.forEach(function (c) {
       var res = { code: c, reg: 'R', policy: 'P', insurer: 'I' }, g = NextClaims.failWords(res), sw = NextClaims.stopWords(res);
       if (!sw || g !== W.t('pcFailOther', { words: sw })) bad.push(c + ' -> ' + g);
@@ -481,6 +487,52 @@ check(WENT, async (page) => {
   [['first', r.first], ['after closing and opening again', r.again]].forEach(([k, v]) => {
     assert.deepStrictEqual(v, { send: false, told: false, not: false, went: true, line: true }, k + ': ' + JSON.stringify(v));
   });
+});
+
+/* ---- signed out (8.4 unauthorized): the way to the PIN pad is drawn beside the words ---- */
+const SIGNIN = 'signed out: "Sign in again" is drawn only for unauthorized; pressing it closes the claim, keeps the draft on the device and asks for a sync';
+check(SIGNIN, async (page) => {
+  const r = await page.evaluate(async function () {
+    var out = { drawn: {} };
+    async function refuse(code) {
+      H.reset('owner');
+      X.sendAnswer = { ok: false, code: code };
+      await H.claim('i1');
+      H.input(H.q('#cl-note', H.topEl()), 'Before the refusal');
+      await H.sleep(1100);
+      H.send().click(); await H.sleep(400);
+      return H.q('[data-act="clSignIn"]', H.topEl());
+    }
+    var codes = ['smtp_auth', 'server_error', 'no_permission', 'rate_limited', 'unauthorized'], i;
+    for (i = 0; i < codes.length; i++) { out.drawn[codes[i]] = !!(await refuse(codes[i])); await H.closeAll(); }
+    /* nothing waiting to be kept: the press closes the sheet and kicks a sync */
+    var b = await refuse('unauthorized');
+    out.word = b ? b.textContent : null;
+    await H.sleep(700);
+    var k0 = X.kicks;
+    b.click(); await H.sleep(500);
+    out.closed = !Kit.sheet.top();
+    out.kicked = X.kicks > k0;
+    out.dialog = H.dialog();
+    await H.closeAll();
+    /* a change typed just before the press: on the device after it */
+    b = await refuse('unauthorized');
+    H.input(H.q('#cl-note', H.topEl()), 'Typed after the refusal');
+    b = H.q('[data-act="clSignIn"]', H.topEl());
+    b.click(); await H.sleep(700);
+    out.stored = (H.stored('i1') || {}).note || null;
+    out.closed2 = !Kit.sheet.top();
+    await H.closeAll();
+    out.want = W.t('pcSignIn');
+    return out;
+  });
+  assert.deepStrictEqual(r.drawn, { smtp_auth: false, server_error: false, no_permission: false, rate_limited: false, unauthorized: true }, 'drawn only for unauthorized');
+  assert.strictEqual(r.word, r.want, 'its words');
+  assert.strictEqual(r.closed, true, 'the press closes the claim');
+  assert.strictEqual(r.dialog, null, 'and asks nothing');
+  assert.strictEqual(r.kicked, true, 'and asks for a sync, which meets the 401');
+  assert.strictEqual(r.closed2, true);
+  assert.strictEqual(r.stored, 'Typed after the refusal', 'the draft is on the device');
 });
 
 /* ---- a sync (2.3, 4.8) ---- */
@@ -877,9 +929,14 @@ const MUTANTS = [
   { name: 'no answer is drawn as "went"', file: CL, from: "if (code === 'no_answer') results[incId] = { kind: 'noanswer' };", to: "if (code === 'no_answer') results[incId] = { kind: 'went', address: '' };", red: ANSWERS },
   { name: 'the changed mail is not opened', file: CL, from: 'c.mailOpen = true;', to: '', red: ANSWERS },
   { name: 'a refusal code says the unknown words', file: CL, from: "case 'smtp_auth': return W.t('pcFailAuth');", to: '', red: CODES },
+  { name: 'two refusal codes say each other\'s words', file: CL, from: "case 'smtp_auth': return W.t('pcFailAuth');", to: "case 'smtp_auth': return W.t('pcFailReach');", red: CODES },
   { name: 'a stop code is not said as its stop', file: CL, from: "if (CR().STOP_CODES.indexOf(code) >= 0) return W.t('pcFailOther', { words: stopWords(res) });", to: '', red: CODES },
   { name: 'Told is drawn after it went', file: CL, from: "var K = Kt(), C = CR(), rows = [], busy = !!inFlight[c.incId];\n    if (went(c)) return '';", to: 'var K = Kt(), C = CR(), rows = [], busy = !!inFlight[c.incId];', red: WENT },
   { name: '"went" is forgotten on opening again', file: CL, from: 'c.closed = false; c.h = h; c.lastBody', to: 'c.closed = false; delete results[incId]; c.h = h; c.lastBody', red: WENT },
+  { name: 'sign in is drawn for every refusal', file: CL, from: "if (r.code === 'unauthorized') line +=", to: 'if (true) line +=', red: SIGNIN },
+  { name: 'sign in does not close the claim', file: CL, from: 'function () { h.close(); C.kick(); });', to: 'function () { C.kick(); });', red: SIGNIN },
+  { name: 'sign in asks for no sync', file: CL, from: 'function () { h.close(); C.kick(); });', to: 'function () { h.close(); });', red: SIGNIN },
+  { name: 'sign in drops the change waiting to be kept', file: CL, from: 'function () { h.close(); C.kick(); });', to: 'function () { clearTimeout(c.t.keep); c.t.keep = null; h.close(); C.kick(); });', red: SIGNIN },
   { name: 'a sync redraws "What happened"', file: CL, from: "paint(['state', 'suggest', 'stop', 'to', 'att', 'facts', 'mail', 'other', 'foot'], true);", to: "paint(['state', 'suggest', 'stop', 'to', 'what', 'att', 'facts', 'mail', 'other', 'foot'], true);", red: SYNC },
   { name: 'a sync redraws the whole draft', file: CL, from: "paint(['state', 'suggest', 'stop', 'to', 'att', 'facts', 'mail', 'other', 'foot'], true);", to: "c.lastBody = ''; drawAll();", red: SYNC },
   { name: 'a stored claim turned sent is drawn as a draft', file: CL, from: "if (c.kind !== 'draft' || kindOf(c) !== 'draft' || c.fail) { drawAll(); return; }", to: "if (c.kind !== 'draft' || c.fail) { drawAll(); return; }", red: TOB },

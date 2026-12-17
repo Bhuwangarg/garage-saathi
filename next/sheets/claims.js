@@ -252,6 +252,8 @@ var NextClaims = (function (root) {
     adPl_claimStep: { en: 'A step on a claim', hi: 'क्लेम का एक कदम' },
     adPl_claimTold: { en: 'Told the insurer another way', hi: 'बीमा कंपनी को दूसरे तरीके से बताया' },
     adPl_claimNot: { en: 'Not claiming', hi: 'क्लेम नहीं कर रहे' },
+    /* v2/ui/claims.js's word, the same text: Next does not load that file */
+    pcSignIn: { en: 'Sign in again', hi: 'फिर से साइन इन करें' },
     /* 8.6 (next/screens/inbox.js) registers it too, with the same text: the claim's state group says it as its foot (4.8) */
     attClaimNoIns: { en: 'No insurer chosen yet: 48 hours assumed.', hi: 'अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए।' },
   });
@@ -825,7 +827,11 @@ var NextClaims = (function (root) {
   function footHtml(c) {
     var K = Kt(), C = CR(), rc = rulesCtx(c), r = results[c.incId], line = '';
     if (went(c)) return '<p class="in-warn in-warn-bad" tabindex="-1" data-cl-result>' + icon('warning', 14) + '<span>' + esc(W.t('pcWent', { address: r.address || '' })) + '</span></p>';
-    if (r && r.kind === 'fail') line = '<p class="in-warn in-warn-bad" tabindex="-1" data-cl-result>' + icon('warning', 14) + '<span>' + esc(r.words) + '</span></p>';
+    if (r && r.kind === 'fail') {
+      line = '<p class="in-warn in-warn-bad" tabindex="-1" data-cl-result>' + icon('warning', 14) + '<span>' + esc(r.words) + '</span></p>';
+      /* 8.4: signed out, the app's own sign-in follows. A sheet open holds the session's expiry back, so the way there is drawn here */
+      if (r.code === 'unauthorized') line += '<button type="button" class="k-link" data-act="clSignIn">' + esc(W.t('pcSignIn')) + '</button>';
+    }
     else if (r && (r.kind === 'noanswer' || r.kind === 'changed')) line = '<p class="in-warn" tabindex="-1" data-cl-result>' + icon('warning', 14) + '<span>' + esc(W.t(r.kind === 'noanswer' ? 'pcNoAnswer' : 'pcChanged')) + '</span></p>';
     else {
       var ex = C.expiredOf(rc);
@@ -1262,6 +1268,8 @@ var NextClaims = (function (root) {
         function swap(name, a, b) { App.swap(h, name, a, { el: b }); }
         K.on(el, 'clSend', send);
         K.on(el, 'clAskAgain', function () { c.retries = 0; askPreview(); });
+        /* signed out: the claim closes (its draft is kept as it closes) and a sync turn meets the 401, which takes him to the PIN pad */
+        K.on(el, 'clSignIn', function () { h.close(); C.kick(); });
         K.on(el, 'clRetry', function () { c.lastBody = ''; Promise.resolve(ctx.load(['claims', 'incidents', 'buses', 'meta'])).then(reloadAll, reloadAll); });
         K.on(el, 'clTold', function (b) { App.swap(h, 'claimTold', { incidentId: incId }, { el: b }); });
         K.on(el, 'clNot', function (b) { App.swap(h, 'claimNot', { incidentId: incId }, { el: b }); });
