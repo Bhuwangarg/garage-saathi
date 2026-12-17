@@ -406,7 +406,7 @@ var NextToday = (function (root) {
     var K = Kt(), N = root.NextInbox;
     var want = STORES.slice();
     if (N) N.stores(ctx.role).forEach(function (n) { if (want.indexOf(n) < 0) want.push(n); });
-    ensureLoaded(ctx, want);
+    var loadState = loadTracked(ctx, want);
     var cache = cacheNow(), now = ctx.now();
     var u = ctx.user || {};
     var f = figures(cache, now);
@@ -414,11 +414,15 @@ var NextToday = (function (root) {
 
     var html = '<div class="n4 n4-today">' +
       K.header({ title: W.t('today'), sub: dateLine(now), avatar: { id: u.id, name: avatarName(u) } });
-    if (f.missing.length) html += K.skeleton(3);
+    /* a load the device refused, with something still unread, is an error with a retry (spec 2.7), not a skeleton for ever */
+    var whole = !N || N.whole(cache, ctx.role, now, u.id), refused = loadState === 'fail';
+    var errHtml = function () { return K.error({ title: W.t('n4ILoadFail'), act: 'inRetry' }); };
+    if (f.missing.length) html += refused ? errHtml() : K.skeleton(3);
     else html += (ctx.can('money') ? heroHtml(f, ctx) : '') + tilesHtml(f, ctx);
-    html += waitingHtml(rows, !N || N.whole(cache, ctx.role, now, u.id)) + (ctx.can('dashboard') ? summaryHtml(summaryOf(cache, now), now) : '') + '</div>';
+    html += (!rows.length && !whole && refused && !f.missing.length ? errHtml() : waitingHtml(rows, whole)) + (ctx.can('dashboard') ? summaryHtml(summaryOf(cache, now), now) : '') + '</div>';
     el.innerHTML = html;
 
+    K.on(el, 'inRetry', function () { retry(ctx, want); });
     K.on(el, 'n4Money', function () { var M = root.NextMoney; if (M) M.show({ period: 'this' }); ctx.go('money'); });
     K.on(el, 'n4Go', function (b) { ctx.go(String(b.args)); });
     K.on(el, 'n4Tile', function (b) {

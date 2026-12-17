@@ -1033,8 +1033,8 @@ shownRed('2.4 / 2.7 a count is drawn only when every kind is read; "nothing" is 
     assert.ok(/data-act="inRetry"/.test(el5.page()) && !/aria-busy="true"/.test(el5.page()), 'also when nothing else is read: the error, not the skeleton');
   } finally { delete global.Cache; }
 }, {
-  'a count drawn over an unread kind': [['var whole = !ix.skipped.length;', 'var whole = true;']],
-  'chips counted over an unread kind': [['count: whole ? ix.counts[c] : undefined', 'count: ix.counts[c]']],
+  'a count drawn over an unread kind': [['var complete = !ix.skipped.length;', 'var complete = true;']],
+  'chips counted over an unread kind': [['count: complete ? ix.counts[c] : undefined', 'count: ix.counts[c]']],
   'a read failure drawn as loading': [['if (!names.length) return false;', 'return false;']],
   'the error without its retry': [["act: 'inRetry' })", "act: 'n4Retry' })"]]
 });
@@ -1125,6 +1125,70 @@ shownRedToday('Today says "nothing waiting" only over a read list; over an unrea
 }, {
   'nothing said over an unread kind': [['if (!rows.length && !whole) return K.skeleton(1);', '']],
   'whole always true': [['N.whole(cache, ctx.role, now, u.id)', 'true']]
+});
+
+/* --- fix round 1: an Inbox that is empty over an unread kind waits; a refused load is an error with a retry on Today too ---------- */
+
+const emptied = () => {
+  const none = readAll();
+  none.gatechecks = []; none.driverreports = []; none.jobcards = []; none.purchases = []; none.challans = []; none.incidents = []; none.claims = []; none.claimnotes = [];
+  none.policies = []; none.drivers = none.drivers.map((d) => Object.assign({}, d, { docs: {} }));
+  none.buses = none.buses.map((b) => Object.assign({}, b, { docs: [{ type: 'Insurance', number: 'N', expiry: NOW + 300 * DAY }] }));
+  return none;
+};
+shownRed('2.4 the Inbox says "Nothing needs you" only over a list in which every kind is read', (mod) => {
+  const none = emptied();
+  assert.deepStrictEqual(mod.I.rows(none, 'owner', NOW, 'u-sup'), [], 'empty and read');
+  const read = domFake(); mod.screen.render(read, opener('owner', none).c);
+  assert.ok(read.page().indexOf(W.t('n4IEmpty')) >= 0, 'read and empty: said');
+  const un = emptied(); delete un.claims;                     // one kind unread, the rest raise nothing
+  const part = domFake(); mod.screen.render(part, opener('owner', un).c);
+  assert.ok(part.page().indexOf(W.t('n4IEmpty')) < 0, 'a kind unread: "Nothing needs you" is not said');
+  assert.ok(/aria-busy="true"/.test(part.page()), 'the waiting state stands in');
+  // a search or a chip that finds nothing is no different over an unread kind
+  const q = domFake(), o = opener('owner', un);
+  mod.screen.render(q, o.c);
+  const box = q.querySelector('#n4-inbox-q'); box.value = 'zzzz'; q.fire('input', { target: box });
+  assert.ok(q.page().indexOf(W.t('kitNoResults', ['zzzz'])) < 0 && /aria-busy="true"/.test(q.page()), 'no "nothing matched" over an unread kind');
+}, {
+  'the empty state drawn over an unread kind': [['if (!shown.length && waiting) return out + K.skeleton(4);', '']],
+  'the unread kinds not passed to the list': [['listHtml(s.ix, s.ctx, s.ix.skipped.length > 0)', 'listHtml(s.ix, s.ctx, false)']]
+});
+
+shownRedToday('2.7 Today draws a refused load as Kit.error with inRetry, over the figures and over the waiting list, and its retry asks again', async (mod) => {
+  const wantOf = (role) => mod.T.STORES.concat(I.stores(role).filter((n) => mod.T.STORES.indexOf(n) < 0));
+  const run = async (cache) => {
+    let calls = 0, refuse = true;
+    const o = opener('owner', cache);
+    o.c.load = () => { calls++; return refuse ? Promise.reject(new Error('no')) : Promise.resolve(); };
+    mod.T.util.retry(o.c, wantOf('owner'));                 // forget what earlier draws were told
+    const el = domFake();
+    mod.screen.render(el, o.c);
+    assert.ok(/aria-busy="true"/.test(el.page()), 'while it is asked: the skeleton');
+    await new Promise((r) => setTimeout(r, 5));
+    mod.screen.render(el, o.c);
+    assert.ok(/data-act="inRetry"/.test(el.page()), 'refused: an error with its retry');
+    assert.ok(!/aria-busy="true"/.test(el.page()), 'and not a skeleton for ever');
+    const before = calls; refuse = false;
+    tap(el, 'inRetry');
+    mod.screen.render(el, o.c);
+    assert.strictEqual(calls, before + 1, 'the retry asked the device again');
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  const noBuses = readAll(); delete noBuses.buses;           // the figures are unread
+  await run(noBuses);
+  const emptyNoClaims = emptied(); delete emptyNoClaims.claims;   // figures read; the waiting list empty over an unread kind
+  await run(emptyNoClaims);
+  // read data with a refused load draws no error: nothing is missing
+  const all = domFake(), o = opener('owner', readAll());
+  o.c.load = () => Promise.reject(new Error('no'));
+  mod.T.util.retry(o.c, wantOf('owner'));
+  mod.screen.render(all, o.c); await new Promise((r) => setTimeout(r, 5)); mod.screen.render(all, o.c);
+  assert.ok(!/data-act="inRetry"/.test(all.page()), 'everything is read: no error');
+}, {
+  'a refusal drawn as a skeleton': [["refused = loadState === 'fail'", 'refused = false']],
+  'the retry not wired': [["K.on(el, 'inRetry', function () { retry(ctx, want); });", '']],
+  'an error over data that is all read': [["refused = loadState === 'fail'", "refused = true"]]
 });
 
 /* ------------------------------------------------------------------ words */

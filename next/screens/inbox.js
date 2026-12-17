@@ -747,7 +747,7 @@ var NextInbox = (function (root) {
     return (String(r.title) + ' ' + String(r.why)).toLowerCase().indexOf(q) >= 0;
   }
 
-  function listHtml(ix, ctx) {
+  function listHtml(ix, ctx, waiting) {
     var K = Kt();
     var q = state.q.replace(/^\s+|\s+$/g, '').toLowerCase();
     var all = ix.rows.concat(ix.unranked), shown = [], i;
@@ -764,6 +764,8 @@ var NextInbox = (function (root) {
         sub: offline() ? W.t('n4AskOffline') : W.t('n4AskSub'), chevron: true
       })] });
     }
+    /* a kind not yet read: nothing to show is not "nothing" (spec 2.4, section 9); the waiting state stands in */
+    if (!shown.length && waiting) return out + K.skeleton(4);
     if (!shown.length) {
       if (!q && state.chip === 'all') return out + K.empty({ icon: 'check-circle', title: W.t('n4IEmpty'), sub: W.t('n4IChecked', [W.t('justNow')]) });
       return out + K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(state.chip === 'all' ? W.t('kitNoResults', [state.q]) : W.t('n4INothingUnder', [chipWord(state.chip)])) + '</span>' } })] });
@@ -823,7 +825,7 @@ var NextInbox = (function (root) {
   function listPart(s) {
     var K = Kt();
     if (s.failed) return K.error({ title: W.t('n4ILoadFail'), act: 'inRetry' }) + (s.ix.counts.all ? listHtml(s.ix, s.ctx) : '');
-    return s.loading ? K.skeleton(4) : listHtml(s.ix, s.ctx);
+    return s.loading ? K.skeleton(4) : listHtml(s.ix, s.ctx, s.ix.skipped.length > 0);
   }
 
   function render(el, ctx) {
@@ -835,8 +837,8 @@ var NextInbox = (function (root) {
     var ix = indexMemo(cache, ctx.role, now, u.id);
     var at = U ? U.lastSyncAt() : null;
     /* A count is drawn only when every kind this role holds has been read: a kind left out is not a 0 (spec 2.4). */
-    var whole = !ix.skipped.length;
-    var sub = !whole ? '' : (at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]));
+    var complete = !ix.skipped.length;
+    var sub = !complete ? '' : (at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]));
     /* The supervisor's "This week, in a sentence" (UX F14): a reader with dashboard whose home is not Today has no other
        place to see it. The owner's home is Today, which already draws it. */
     var summary = '';
@@ -856,7 +858,7 @@ var NextInbox = (function (root) {
       head: K.header({ title: W.t('inbox'), sub: sub, avatar: { id: u.id, name: T().avatarName(u) } }),
       chips: K.chips({
         id: 'n4Chip', on: state.chip,
-        items: CHIPS.map(function (c) { return { id: c, label: chipWord(c), count: whole ? ix.counts[c] : undefined }; })
+        items: CHIPS.map(function (c) { return { id: c, label: chipWord(c), count: complete ? ix.counts[c] : undefined }; })
       }),
       list: listPart(s),
       sum: summary
