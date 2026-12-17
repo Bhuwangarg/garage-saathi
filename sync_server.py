@@ -1850,7 +1850,7 @@ def _recompute_external_cost(c, rid, data, old):
         data["externalCost"] = total
 
 
-def _guard_write(store, rid, data, actor, existing, c=None, batch=None):
+def _guard_write(store, rid, data, actor, existing, c=None):
     """Enforce, server-side, the rules the app promises — then merge. §4.4.
 
     Everything here was previously enforced only in app.js. Staff are given a
@@ -1864,7 +1864,7 @@ def _guard_write(store, rid, data, actor, existing, c=None, batch=None):
     has to be refused on its own contents, not on a copy the server has already
     helped along — otherwise the merge would quietly widen what each guard allows.
     """
-    reason = _guard_rules(store, rid, data, actor, existing, c, batch)
+    reason = _guard_rules(store, rid, data, actor, existing, c)
     if reason:
         return reason
     if isinstance(data, dict):
@@ -1872,7 +1872,7 @@ def _guard_write(store, rid, data, actor, existing, c=None, batch=None):
     return None
 
 
-def _guard_rules(store, rid, data, actor, existing, c=None, batch=None):
+def _guard_rules(store, rid, data, actor, existing, c=None):
     """The rules themselves. Called only through `_guard_write`."""
     if not actor or not isinstance(data, dict):
         return None
@@ -2097,7 +2097,7 @@ def _guard_rules(store, rid, data, actor, existing, c=None, batch=None):
     # The reader is _store_row's, so a deleted record reads as nothing.
     read = (lambda s, i: _store_row(c, s, i)) if c is not None else (lambda s, i: None)
     if store == "policies":
-        return _guard_policy(rid, data, actor, old, read, c, batch)
+        return _guard_policy(rid, data, actor, old, read, c)
     if store == "claimnotes":
         return insurance_rules.guard_claimnote(rid, data, actor, old, read, now_ms())
     if store == "buses":
@@ -2426,7 +2426,7 @@ def _guard_claim(rid, data, actor, old):
 _POLICY_STAMPS = ("enteredBy", "enteredAt", "changedBy", "changedAt")
 
 
-def _guard_policy(rid, data, actor, old, read, c, batch=None):
+def _guard_policy(rid, data, actor, old, read, c):
     """`policies` (insurance-tracker-contract.md §6.1): insurance_rules.guard_policy
     decides, and this adds the one thing that needs the table.
 
@@ -2441,17 +2441,6 @@ def _guard_policy(rid, data, actor, old, read, c, batch=None):
     already a tombstone that names it takes them from there: the same record
     whichever lands first."""
     now = now_ms()
-    plain = read
-    if batch:
-        def read(s, i):
-            # A tombstone's replacement may be in the same push, behind it. It counts only if it would itself be
-            # accepted (judged on a copy, against what is stored, so nothing it would stamp is kept from here).
-            got = plain(s, i)
-            if got or s != "policies" or i == rid or i not in batch:
-                return got
-            twin = json.loads(json.dumps(batch[i]))
-            held = plain("policies", i) or {}
-            return twin if insurance_rules.guard_policy(i, twin, actor, held, plain, now) is None else None
     why = insurance_rules.guard_policy(rid, data, actor, old, read, now)
     if why or data.get("kind") != "policy":
         return why
@@ -4970,10 +4959,15 @@ def push(records, actor=None):
         rejected = 0
         refused = []
         moves = []            # (partId, was, now) — logged once the batch is known
-        # The live policy terms this push carries, by id, for a tombstone to find its replacement in (_guard_policy).
-        batch_policies = {r["id"]: r["data"] for r in records
-                          if r.get("store") == "policies" and isinstance(r.get("id"), str)
-                          and isinstance(r.get("data"), dict) and not r["data"].get("_deleted")}
+        # A policy tombstone names the term that replaces it, and the guard reads that term from the table (insurance_rules).
+        # So it is judged after the rest of the batch has been applied: a replacement then counts only if push() really
+        # stored it, whatever it had to pass first (id match, redacted copy, role, the guard). Judging it on a copy of the
+        # batch's own record would have to repeat those checks, and a copy that is refused vouched for the delete (task R1
+        # review). Order is otherwise the device's.
+        def _tomb(r):
+            d = r.get("data")
+            return r.get("store") == "policies" and isinstance(d, dict) and bool(d.get("_deleted"))
+        records = [r for r in records if not _tomb(r)] + [r for r in records if _tomb(r)]
         applied_ledger = []   # ledger rows this push actually stored
         gate_alerts = []      # gate checks that just went to the office
         for r in records:
@@ -5090,7 +5084,7 @@ def push(records, actor=None):
                 continue
             if actor:
                 before_guard = json.dumps(data, sort_keys=True)
-                reason = _guard_write(store, rid, data, actor, existing, c, batch_policies)
+                reason = _guard_write(store, rid, data, actor, existing, c)
                 if reason:
                     rejected += 1
                     refused.append({"store": store, "id": rid, "reason": reason})

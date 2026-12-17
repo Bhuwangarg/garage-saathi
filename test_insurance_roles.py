@@ -478,6 +478,29 @@ r = push(OFFICE, [("policies", "po-%s-2026-07-31" % b5, term(b5, "2026-07-31")),
 check("a term of another bus in the same push is not a replacement (refused by the same-bus rule, as before)",
       "a policy is history: it is not deleted, only corrected" in reasons(r) and not (stored("policies", o4)[0] or {}).get("_deleted"))
 
+# A replacement that push() refuses BEFORE the guard cannot vouch for the delete (task R1 review). Each path is a push of
+# [replacement, tombstone of the live term corrected to it], as the office and as the owner: nothing lands, the term stays.
+DRIVER = {"id": "u-driver", "role": "driver"}
+for who, how, want in (
+        (OFFICE, "id mismatch", "record id does not match its data"),
+        (OWNER, "id mismatch", "record id does not match its data"),
+        (OFFICE, "redacted copy", "record is a redacted copy"),
+        (OWNER, "redacted copy", "record is a redacted copy"),
+        (DRIVER, "role gate", "role may not write this store")):
+    b = "bus-f2-pre-%s-%s" % (who["role"], how.split()[0])
+    o, n = "po-%s-2026-06-30" % b, "po-%s-2099-01-01" % b
+    push1(OWNER, "policies", o, term(b, "2026-06-30", premium=42000))
+    kept = stored("policies", o)[0]
+    rep = term(b, "2099-01-01", correctedFrom=o)
+    if how == "id mismatch":
+        rep["id"] = "po-other"
+    elif how == "redacted copy":
+        rep["id"], rep["_redacted"] = n, True         # a device's copy carries its id; push checks the mark only then
+    r = push(who, [("policies", n, rep), ("policies", o, {"kind": "policy", "busId": b, "_deleted": True, "correctedTo": n})])
+    check("%s, %s: the replacement is refused and the delete is too, the term kept" % (who["role"], how),
+          r["applied"] == 0 and want in reasons(r) and (who is DRIVER or GONE in reasons(r))
+          and stored("policies", o)[0] == kept and stored("policies", n)[0] is None)
+
 print("\n5c. A term corrected away and back again: A -> B -> A")
 # The way back writes A's id again, over A's tombstone. A tombstone is the device's whole copy of the term plus
 # `_deleted` and `correctedTo` (v2/db.js softDel), and the merge carried whatever the new body left out from it -- so
