@@ -11,6 +11,12 @@
  *
  * The overlays (sheet, dialog, toast, picker) draw themselves into document.body and hand back a handle.
  *
+ * WHAT A SHEET'S HANDLE HAS. el, update(html), close() -- which never asks -- and three about what was typed:
+ *   clean()   nothing typed here is unsaved now; the next `input` inside the sheet makes it dirty again
+ *   dirty()   true while closing it would ask
+ *   ask()     a promise: true when it may be closed, after asking if it is dirty, in the sheet's own words
+ * The desk's pane hands out the same names (next/desk.js handleFor), so a sheet need not know where it is drawn.
+ *
  * W and Icon are looked up when something is drawn, never at load, so the script order in index.html does not
  * matter and a node test can require this file alone. */
 var Kit = (function () {
@@ -381,13 +387,17 @@ var Kit = (function () {
     return 'translateY(' + off + 'px)';
   }
 
+  /* a sheet that opened with confirmClose says its own words (a show-once PIN is not "Discard this?") */
+  function askClose(e) {
+    var cc = e.confirmClose || {};
+    return dialog({ title: has(cc.title) ? cc.title : t('kitDiscardTitle'), body: has(cc.body) ? cc.body : t('kitDiscardMsg'),
+      ok: has(cc.ok) ? cc.ok : t('kitDiscard'), cancel: has(cc.cancel) ? cc.cancel : t('kitKeepEditing'), danger: true });
+  }
+
   function requestClose(e) {
     /* every way a person closes a sheet, except Save, asks first when they typed something */
     if (e.dirty) {
-      /* a sheet that opened with confirmClose says its own words (a show-once PIN is not "Discard this?") */
-      var cc = e.confirmClose || {};
-      dialog({ title: has(cc.title) ? cc.title : t('kitDiscardTitle'), body: has(cc.body) ? cc.body : t('kitDiscardMsg'),
-        ok: has(cc.ok) ? cc.ok : t('kitDiscard'), cancel: has(cc.cancel) ? cc.cancel : t('kitKeepEditing'), danger: true }).then(function (ok) {
+      askClose(e).then(function (ok) {
         if (ok) closeEntry(e, false);
         else snapBack(e);
       });
@@ -408,6 +418,7 @@ var Kit = (function () {
     if (i < 0) return;
     stack.splice(i, 1);
     if (!viaPop && e.pushed && !e.popped) { ignorePops++; history.back(); }
+    if (e.onClosing) e.onClosing();
     var origin = e.origin && e.origin.isConnected ? e.origin : null;
     e.el.style.transition = '';
     e.scrim.style.opacity = '0';
@@ -525,7 +536,7 @@ var Kit = (function () {
       '<button type="button" class="k-close" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button></div>' +
       '<div class="k-sheet-body">' + (spec.body || '') + '</div>' + actionsHtml(spec.actions);
 
-    var e = { id: id, el: el, scrim: scrim, detent: spec.detent === 'medium' ? 'medium' : 'large', origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, popped: false, rest: '', onClose: spec.onClose };
+    var e = { id: id, el: el, scrim: scrim, detent: spec.detent === 'medium' ? 'medium' : 'large', origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, popped: false, rest: '', onClose: spec.onClose, onClosing: spec.onClosing };
     stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
     stack.push(e);
     setInert(true);
@@ -575,7 +586,10 @@ var Kit = (function () {
         b.innerHTML = html;
         b.scrollTop = s;
       },
-      close: function () { closeEntry(e, false); }
+      close: function () { closeEntry(e, false); },
+      clean: function () { e.dirty = false; },
+      dirty: function () { return !!e.dirty; },
+      ask: function () { return e.dirty ? askClose(e) : Promise.resolve(true); }
     };
   }
 
@@ -583,6 +597,7 @@ var Kit = (function () {
     open: openSheet,
     close: function () { if (stack.length) closeEntry(stack[stack.length - 1], false); },
     top: function () { return stack.length ? handleOf(stack[stack.length - 1]) : null; },
+    depth: function () { return stack.length; },     /* how many are open; a dialog is not one */
     setHost: function (fn) { sheetHost = fn || null; }
   };
 

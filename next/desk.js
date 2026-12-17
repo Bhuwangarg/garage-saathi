@@ -185,9 +185,15 @@ var Desk = (function (root) {
     return el;
   }
 
+  /* The kit's handle, name for name where a sheet needs one: clean() and dirty(). `pane` says which it is, which is what
+     App.swap reads. The pane never asks before it drops a sheet (a form opens over the page, spec.modal, for that
+     reason), so nothing here is ever dirty. */
   function handleFor(entry) {
     return {
       el: null,
+      pane: true,
+      clean: function () {},
+      dirty: function () { return false; },
       update: function (html) {
         if (!entry.h.el) return;
         var b = entry.h.el.querySelector('.k-sheet-body');
@@ -490,7 +496,8 @@ var Desk = (function (root) {
     if (u.el) u.el.innerHTML = '';
   }
 
-  var api = { mount: mount, redraw: redraw, unmount: unmount, places: places, ITEMS: ITEMS };
+  /* _handleFor: a test seam, so the pane's handle can be read without a page */
+  var api = { mount: mount, redraw: redraw, unmount: unmount, places: places, ITEMS: ITEMS, _handleFor: handleFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

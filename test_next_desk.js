@@ -110,6 +110,17 @@ test('desk.css: 220 / 400 / the rest; tokens only; nothing blurs; no desk rule o
   });
 });
 
+test('the pane\'s handle has the three names a sheet reads: pane is true, clean() does nothing, dirty() is false', () => {
+  /* the kit's handle has the same two methods (next/kit.js handleOf), so a caller need not know where it is */
+  const kit = read(path.join(NEXT, 'kit.js')), kh = kit.slice(kit.indexOf('function handleOf'));
+  ['clean', 'dirty'].forEach((n) => assert.ok(new RegExp('\\b' + n + ': function').test(kh), 'the kit has no ' + n));
+  const h = Desk._handleFor({ h: { el: null }, spec: {} });
+  ['update', 'close', 'clean', 'dirty'].forEach((n) => assert.strictEqual(typeof h[n], 'function', 'the pane\'s handle has no ' + n));
+  assert.strictEqual(h.pane, true, 'a sheet cannot tell it is in the pane');
+  assert.strictEqual(h.clean(), undefined);
+  assert.strictEqual(h.dirty(), false);
+});
+
 /* ================================================================= part 2: a real page */
 
 test('in a real page: sheets go to the detail pane, the picker stays a modal, unmount restores sheets', async () => {

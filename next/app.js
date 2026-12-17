@@ -24,6 +24,9 @@
  *   App.registry()        -> { screens: { id: def }, sheets: { name: fn } }
  *   App.context(desk)     -> a ctx, the same one a screen is handed, for the desk to hand its own panes
  * and one optional field on a screen def, `count(ctx) -> number`, for a tab's badge (Inbox).
+ * and two for sheets (insurance spec 2.2):
+ *   App.onData(fn) -> off()               called after every draw: an open sheet is told a sync landed
+ *   App.swap(h, name, args, opts)         a sheet from inside a sheet: h leaves, the new one takes its place, h comes back after
  * and the slot seam the gaps slices draw through (saathi-next-gaps-ui.md 2.1):
  *   App.slot(name, entry | [entry])      a slice adds a row to a place an existing screen drew a hook for
  *   App.slotRows(name, ctx, rec)         the host asks for the Kit.row strings (or the group's link) of that hook
@@ -368,7 +371,7 @@ var App = (function (root) {
   /* App.sheet opens any module's sheet by name, resolved at the tap. A name nobody defined is the typo a
      cross-slice call can make and nothing checks until someone taps: it says so on screen and in the console,
      and does not throw into the tap handler. */
-  function sheet(name, args, originEl) {
+  function sheet(name, args, originEl, via) {
     var fn = sheets[name];
     if (!fn) {
       if (typeof console !== 'undefined' && console.warn) console.warn('[next] no sheet named "' + name + '"');
@@ -383,20 +386,74 @@ var App = (function (root) {
        .close): both work. A spec may carry `onOpen(handle)`, called here right after the kit opens it, which is
        where a sheet wires Kit.on(handle.el, ...) -- the spec is all the sheet function has handed over, so
        without this nothing could be tapped. The kit ignores keys it does not know. */
-    if (spec.el && typeof spec.close === 'function') return spec;
+    if (spec.el && typeof spec.close === 'function') { spec.name = name; spec.args = args; return spec; }
     var open = function (s) {
       var o = {};
       for (var k in s) o[k] = s[k];
       if (!o.name) o.name = name;
       if (originEl && !o.origin) o.origin = originEl;
       var wire = usageWatch(o.name, o);
-      var h = K.sheet.open(o);
-      if (h) wire(h.el);
+      /* the way back (App.swap): when this sheet closes, by any way, the one it replaced is opened again. The hook reads
+         h.via when it runs, so swap can clear it on a sheet it closes itself */
+      var onClosing = o.onClosing, h = null;
+      o.onClosing = function () {
+        if (onClosing) onClosing();
+        if (h && h.via) comeBack(h.via);
+      };
+      h = K.sheet.open(o);
+      if (h) { h.name = name; h.args = args; h.via = via || null; wire(h.el); }
       if (h && typeof s.onOpen === 'function') s.onOpen(h);
       return h;
     };
     if (typeof spec.then === 'function') return spec.then(function (s) { return s ? open(s) : null; });
     return open(spec);
+  }
+
+  /* The kit's own wait before a closed sheet is gone is 270 ms; a new one opens after this. */
+  var SWAP_MS = 300;
+
+  /* The sheet a swap replaced comes back: the same name and args, and its own way back kept. Not after a sign-out
+     (every sheet is closed then, and nobody is there to see it). */
+  function comeBack(via) {
+    setTimeout(function () { if (state().user) sheet(via.name, via.args, null, via.via); }, SWAP_MS);
+  }
+
+  /* App.swap(h, name, args, opts): a sheet opened from inside a sheet. The kit's third sheet only replaces the
+     second's body and is not wired, so this closes h, opens the new one in its place and, when that closes, opens h
+     again. opts: { el } the origin element, { back: false } close h and do not come back. Answers a promise of the
+     new handle, or null when he chose Keep editing. */
+  function swap(h, name, args, opts) {
+    opts = opts || {};
+    var K = kit();
+    if (!h || h.pane || !K || (opts.back !== false && K.sheet.depth() < 2)) return Promise.resolve(sheet(name, args, opts.el));
+    var go = function () {
+      var via = opts.back !== false && h.name ? { name: h.name, args: h.args, via: h.via } : null;
+      h.via = null;                         /* h is leaving for this one: its own way back is not taken now */
+      h.close();
+      return new Promise(function (resolve) {
+        setTimeout(function () { resolve(sheet(name, args, opts.el, via)); }, SWAP_MS);
+      });
+    };
+    if (typeof h.ask !== 'function') return go();
+    return h.ask().then(function (ok) { return ok ? go() : null; });
+  }
+
+  /* ===== Data ================================================================================================ */
+
+  var dataFns = [];
+
+  /* App.onData(fn) -> off(). An open sheet is not told when a sync lands; draw() calls every fn once it has drawn.
+     A sheet subscribes in onOpen and calls off() in onClose. */
+  function onData(fn) {
+    dataFns.push(fn);
+    return function () {
+      var i = dataFns.indexOf(fn);
+      if (i >= 0) dataFns.splice(i, 1);
+    };
+  }
+
+  function dataDrawn() {
+    dataFns.slice().forEach(function (fn) { try { fn(); } catch (e) { /* one sheet's hook must not stop the others */ } });
   }
 
   /* ===== Layout ============================================================================================== */
@@ -499,9 +556,14 @@ var App = (function (root) {
   /* draw: the first paint after a sign-in, a tab, a redraw after data arrived, a switch across 1280px. Session
      calls it (hooks.draw) and never writes markup itself. */
   function draw(opts) {
-    if (!build()) return;
+    if (paint(opts)) dataDrawn();
+  }
+
+  /* true when something was drawn */
+  function paint(opts) {
+    if (!build()) return false;
     var st = state();
-    if (!st.user) return;
+    if (!st.user) return false;
     var h = homes(st.user.role);
     var K = kit();
     els.frame.hidden = false;
@@ -511,7 +573,7 @@ var App = (function (root) {
       els.screen.innerHTML = '<div class="fr-pad">' + K.empty({ icon: 'lock', title: t('frNoHome') }) +
         K.button({ label: t('signOut'), kind: 'secondary', act: 'signOutNow' }) + '</div>';
       els.tabs.innerHTML = '';
-      return;
+      return true;
     }
     var wasDesk = deskUp;
     if (isDesk()) {
@@ -533,6 +595,7 @@ var App = (function (root) {
       els.tabs.innerHTML = h.tabs ? K.tabbar({ items: tabItems(h), on: id }) : '';
     }
     if (opts && opts.entered) unlock();
+    return true;
   }
 
   /* A tab. Instant, nothing animates (4.12). Tapping the one already open goes to its top and clears its search. */
@@ -682,6 +745,8 @@ var App = (function (root) {
     screen: screen,
     defineSheet: defineSheet,
     sheet: sheet,
+    swap: swap,
+    onData: onData,
     homes: homes,
     controls: controls,
     enter: enter,

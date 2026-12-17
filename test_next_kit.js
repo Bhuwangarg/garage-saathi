@@ -260,5 +260,322 @@ test('the five gaps icons exist, and --fs-44 is in tokens.css', () => {
   assert.ok(/--fs-44:\s*44px;/.test(tokens));
 });
 
-console.log(fails ? '\n' + fails + ' failed' : '\nall passed');
-process.exit(fails ? 1 : 0);
+/* ---- 5a: what a sheet's handle says about what was typed, and the two additions to next/app.js -------------------
+ * Kit.sheet draws into a document, and node has none, so a very small one stands in: elements that keep their listeners,
+ * a querySelector that hands back the same stand-in for the same selector, and a clock this file moves by hand (the kit
+ * waits 270 ms before a closed sheet is gone and App.swap 300). Each check below was shown red once by the mutant named
+ * beside it (the break was made, the run seen red, the break taken out). */
+const ASYNC = [];
+let chain = Promise.resolve();
+function atest(name, fn) {
+  chain = chain.then(() => fn()).then(() => console.log('  ok  ' + name),
+    (e) => { console.log(' FAIL ' + name + '\n        ' + String(e && e.message).split('\n').join('\n        ')); fails++; });
+  ASYNC.push(chain);
+}
+
+/* One document for the whole file: the kit wires its keydown listener on the first one it sees and never again */
+let theDoc = null, theEl = null;
+function installDom() {
+  const timers = [];
+  let now = 0, seq = 0;
+  function El(tag) {
+    this.tag = tag || 'div'; this.className = ''; this.attrs = {}; this.style = {}; this.children = []; this.parentNode = null;
+    this.listeners = {}; this.found = {}; this.innerHTML = ''; this.offsetWidth = 0; this.offsetHeight = 0;
+    this.classList = { add() {}, remove() {} };
+  }
+  El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+  El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
+  El.prototype.hasAttribute = function (k) { return k in this.attrs; };
+  El.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
+  El.prototype.addEventListener = function (t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); };
+  El.prototype.removeEventListener = function () {};
+  El.prototype.appendChild = function (c) { c.parentNode = this; this.children.push(c); return c; };
+  El.prototype.removeChild = function (c) { this.children = this.children.filter((x) => x !== c); c.parentNode = null; };
+  El.prototype.remove = function () { if (this.parentNode) this.parentNode.removeChild(this); };
+  El.prototype.focus = function () {};
+  El.prototype.getBoundingClientRect = function () { return { top: 0 }; };
+  /* the same stand-in for the same selector; the title and the body hold what the sheet was drawn with */
+  El.prototype.querySelector = function (sel) { return this.found[sel] || (this.found[sel] = new El('x')); };
+  El.prototype.fire = function (type, ev) { (this.listeners[type] || []).slice().forEach((f) => f(ev || {})); };
+  if (!theDoc) { theDoc = new El('document'); theDoc.body = new El('body'); theEl = El; }
+  const doc = theDoc, body = doc.body;
+  body.children = [];
+  delete doc.getElementById;
+  doc.createElement = (t) => new El(t);
+  doc.querySelector = (sel) => body.children.filter((c) => (' ' + c.className + ' ').indexOf(' ' + sel.slice(1) + ' ') >= 0)[0] || null;
+  const real = { setTimeout: global.setTimeout, clearTimeout: global.clearTimeout };
+  global.document = doc;
+  global.window = global;
+  global.innerHeight = 700;
+  global.addEventListener = () => {};
+  global.Kit = Kit; global.W = W; global.Icon = Icon;
+  global.history = { pushState() {}, back() {} };
+  global.setTimeout = (fn, ms) => { timers.push({ id: ++seq, at: now + (ms || 0), fn }); return seq; };
+  global.clearTimeout = (id) => { const i = timers.findIndex((x) => x.id === id); if (i >= 0) timers.splice(i, 1); };
+  for (let i = 0; i < 5 && Kit.sheet.depth(); i++) Kit.sheet.close();   /* what an earlier check left open */
+  const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  return {
+    doc, body, El,
+    /* move the clock, running what falls due in its order, and let the promises that follow settle */
+    async tick(ms) {
+      await flush();                              /* what is waiting on a promise runs at the time it was asked, before the clock moves */
+      const end = now + ms;
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        if (!timers.length || timers[0].at > end) break;
+        const t = timers.shift(); now = t.at; t.fn(); await flush();
+      }
+      now = end; await flush();
+    },
+    layers: (cls) => body.children.filter((c) => (' ' + c.className + ' ').indexOf(' ' + cls + ' ') >= 0),
+    /* a person pressing Escape: the kit's one document listener */
+    escape() { doc.fire('keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} }); },
+    /* answering the dialog: ok (data-v 1) or cancel (data-v 0) */
+    answer(ok) {
+      const d = body.children.filter((c) => /\bk-dialog\b/.test(c.className))[0];
+      d.fire('click', { target: { closest: () => ({ getAttribute: () => (ok ? '1' : '0') }) } });
+    },
+    undo() { delete global.document; delete global.window; delete global.history; delete global.innerHeight; delete global.addEventListener; global.setTimeout = real.setTimeout; global.clearTimeout = real.clearTimeout; }
+  };
+}
+
+/* a sheet that is open, by the name it was given */
+const openNames = (D) => D.layers('k-sheet').map((e) => e.attrs['data-sheet']);
+const typeIn = (h) => h.el.fire('input', {});
+
+atest('a sheet\'s handle: clean() then closing asks nothing; typing after clean() asks again (mutant: clean() sets nothing)', async () => {
+  const D = installDom();
+  try {
+    const h = Kit.sheet.open({ name: 'form', title: 'T', body: 'b' });
+    assert.strictEqual(h.dirty(), false, 'a new sheet is clean');
+    typeIn(h);
+    assert.strictEqual(h.dirty(), true, 'typing makes it dirty');
+    h.clean();
+    assert.strictEqual(h.dirty(), false);
+    D.escape();
+    assert.strictEqual(D.layers('k-dialog').length, 0, 'a clean sheet asked');
+    await D.tick(300);
+    assert.strictEqual(Kit.sheet.depth(), 0, 'a clean sheet did not close');
+
+    const h2 = Kit.sheet.open({ name: 'form', title: 'T', body: 'b' });
+    typeIn(h2); h2.clean(); typeIn(h2);
+    D.escape();
+    assert.strictEqual(D.layers('k-dialog').length, 1, 'typing after clean() did not ask again');
+    D.answer(false);
+    await D.tick(300);
+    assert.strictEqual(Kit.sheet.depth(), 1, 'Keep editing closed it');
+    h2.close();
+    await D.tick(300);
+  } finally { D.undo(); }
+});
+
+atest('a confirmClose sheet asks in its own words after clean() and typing, and not before the typing', async () => {
+  const D = installDom();
+  try {
+    const h = Kit.sheet.open({ name: 'pin', title: 'T', body: 'b', confirmClose: { title: 'Close without noting it?', body: 'It cannot be shown again.', ok: 'Close it', cancel: 'Keep it open' } });
+    assert.strictEqual(h.dirty(), true, 'a confirmClose sheet starts out asking');
+    h.clean();
+    D.escape();
+    assert.strictEqual(D.layers('k-dialog').length, 0, 'clean() did not take its question away');
+    await D.tick(300);
+    const h2 = Kit.sheet.open({ name: 'pin', title: 'T', body: 'b', confirmClose: { title: 'Close without noting it?', body: 'It cannot be shown again.', ok: 'Close it', cancel: 'Keep it open' } });
+    h2.clean(); typeIn(h2);
+    D.escape();
+    const d = D.layers('k-dialog')[0];
+    assert.ok(d, 'typing after clean() did not ask');
+    assert.ok(d.innerHTML.indexOf('Close without noting it?') >= 0 && d.innerHTML.indexOf('Keep it open') >= 0 && d.innerHTML.indexOf('Close it') >= 0, 'not in its own words: ' + d.innerHTML);
+    assert.ok(d.innerHTML.indexOf('Discard') < 0, 'the kit\'s own words were used');
+    D.answer(true);
+    await D.tick(300);
+    assert.strictEqual(Kit.sheet.depth(), 0);
+  } finally { D.undo(); }
+});
+
+atest('Kit.sheet.depth() counts the sheets that are open, and not a dialog', async () => {
+  const D = installDom();
+  try {
+    assert.strictEqual(Kit.sheet.depth(), 0);
+    const a = Kit.sheet.open({ name: 'a', title: 'A', body: '' });
+    assert.strictEqual(Kit.sheet.depth(), 1);
+    const b = Kit.sheet.open({ name: 'b', title: 'B', body: '' });
+    assert.strictEqual(Kit.sheet.depth(), 2);
+    Kit.dialog({ title: 'x', ok: 'ok' });
+    assert.strictEqual(Kit.sheet.depth(), 2, 'a dialog counted');
+    D.answer(false);
+    await D.tick(300);
+    b.close(); a.close();
+    assert.strictEqual(Kit.sheet.depth(), 0, 'closing took the sheet off the count at once');
+    await D.tick(300);
+  } finally { D.undo(); }
+});
+
+function swapApp(D, log) {
+  global.S = { user: { id: 'u1', role: 'owner' }, cache: {} };
+  delete require.cache[require.resolve(path.join(NEXT, 'app.js'))];
+  const A = require(path.join(NEXT, 'app.js'));
+  ['one', 'two', 'three', 'four'].forEach((n) => A.defineSheet(n, (args) => {
+    log.push(n + ':' + (args && args.n));
+    return { title: n, body: n + ' ' + (args && args.n), detent: 'large' };
+  }));
+  return A;
+}
+
+atest('App.swap: a third sheet opens, saves, and the second is back with its own data (mutant: the way back is not taken)', async () => {
+  const D = installDom(), log = [];
+  try {
+    const A = swapApp(D, log);
+    A.sheet('one', { n: 1 });
+    const h2 = A.sheet('two', { n: 2 });
+    assert.strictEqual(Kit.sheet.depth(), 2);
+    assert.strictEqual(h2.name, 'two', 'App.sheet writes the name on the handle');
+    assert.deepStrictEqual(h2.args, { n: 2 }, 'and its args');
+    const p = A.swap(h2, 'three', { n: 3 });
+    await D.tick(100);
+    assert.deepStrictEqual(openNames(D), ['one', 'two'], 'two left at once (it is still sliding out), three has not come yet');
+    await D.tick(250);
+    const h3 = await p;
+    assert.strictEqual(h3.name, 'three');
+    assert.deepStrictEqual(openNames(D).filter((x) => x), ['one', 'three'], 'three took two\'s place');
+    assert.strictEqual(Kit.sheet.depth(), 2);
+    h3.close();                                   /* the save */
+    await D.tick(650);
+    assert.strictEqual(Kit.sheet.depth(), 2, 'two did not come back');
+    assert.strictEqual(Kit.sheet.top().el.attrs['data-sheet'], 'two');
+    assert.strictEqual(log[log.length - 1], 'two:2', 'two was opened again with its own args, not three\'s');
+    Kit.sheet.top().close(); Kit.sheet.close();
+    await D.tick(400);
+  } finally { D.undo(); delete global.S; }
+});
+
+atest('App.swap with back: false does not bring the second back', async () => {
+  const D = installDom(), log = [];
+  try {
+    const A = swapApp(D, log);
+    A.sheet('one', { n: 1 });
+    const h2 = A.sheet('two', { n: 2 });
+    const p = A.swap(h2, 'three', { n: 3 }, { back: false });
+    await D.tick(400);
+    const h3 = await p;
+    assert.strictEqual(h3.via, null, 'no way back is kept');
+    h3.close();
+    await D.tick(1000);
+    assert.strictEqual(Kit.sheet.depth(), 1, 'two came back after back: false');
+    assert.strictEqual(log.filter((x) => x === 'two:2').length, 1, 'two was drawn more than once');
+    Kit.sheet.close();
+    await D.tick(400);
+  } finally { D.undo(); delete global.S; }
+});
+
+atest('App.swap with fewer than two sheets open is App.sheet, and back: false closes the one it is called from', async () => {
+  const D = installDom(), log = [];
+  try {
+    const A = swapApp(D, log);
+    const h1 = A.sheet('one', { n: 1 });
+    const h2 = await A.swap(h1, 'two', { n: 2 });
+    assert.strictEqual(Kit.sheet.depth(), 2, 'one was closed though only one sheet was open');
+    assert.strictEqual(h2.name, 'two');
+    h2.close(); h1.close();
+    await D.tick(400);
+    const g1 = A.sheet('one', { n: 1 });
+    const g2 = await Promise.all([A.swap(g1, 'two', { n: 2 }, { back: false }), D.tick(400)]).then((r) => r[0]);
+    assert.deepStrictEqual(openNames(D).filter((x) => x), ['two'], 'back: false left the first one open');
+    g2.close();
+    await D.tick(400);
+  } finally { D.undo(); delete global.S; }
+});
+
+atest('App.swap from a sheet with unsaved typing asks in the kit\'s words; Keep editing stops there, Discard goes on', async () => {
+  const D = installDom(), log = [];
+  try {
+    const A = swapApp(D, log);
+    A.sheet('one', { n: 1 });
+    const h2 = A.sheet('two', { n: 2 });
+    typeIn(h2);
+    const p = A.swap(h2, 'three', { n: 3 });
+    await D.tick(0);
+    assert.strictEqual(D.layers('k-dialog').length, 1, 'no question was asked');
+    assert.ok(D.layers('k-dialog')[0].innerHTML.indexOf('Keep editing') >= 0, 'not the kit\'s words');
+    D.answer(false);
+    await D.tick(500);
+    assert.strictEqual(await p, null, 'Keep editing did not stop it');
+    assert.deepStrictEqual(openNames(D).filter((x) => x), ['one', 'two'], 'Keep editing closed or replaced the sheet');
+    assert.ok(log.indexOf('three:3') < 0, 'three was opened');
+    const q = A.swap(h2, 'three', { n: 3 });
+    await D.tick(0);
+    D.answer(true);
+    await D.tick(400);
+    assert.strictEqual((await q).name, 'three');
+    Kit.sheet.top().close(); Kit.sheet.close();
+    await D.tick(1000);
+  } finally { D.undo(); delete global.S; }
+});
+
+atest('App.swap keeps each sheet\'s own way back through a chain, and does not come back after a sign-out', async () => {
+  const D = installDom(), log = [];
+  try {
+    const A = swapApp(D, log);
+    A.sheet('one', { n: 1 });
+    const h2 = A.sheet('two', { n: 2 });
+    const p3 = A.swap(h2, 'three', { n: 3 }); await D.tick(400); const h3 = await p3;
+    const p4 = A.swap(h3, 'four', { n: 4 }); await D.tick(400); const h4 = await p4;
+    assert.strictEqual(Kit.sheet.top().el.attrs['data-sheet'], 'four');
+    h4.close(); await D.tick(700);
+    assert.strictEqual(Kit.sheet.top().el.attrs['data-sheet'], 'three', 'four closed and three did not return');
+    Kit.sheet.top().close(); await D.tick(700);
+    assert.strictEqual(Kit.sheet.top().el.attrs['data-sheet'], 'two', 'three closed and two (its own way back) did not return');
+    assert.strictEqual(log[log.length - 1], 'two:2');
+    /* signed out while a swapped-in sheet is closed: nobody is there to see the one beneath */
+    Kit.sheet.top().close(); await D.tick(700);
+    const g2 = A.sheet('two', { n: 22 });
+    const p5 = A.swap(g2, 'three', { n: 3 });
+    await D.tick(400);
+    const h5 = await p5;
+    const before = log.filter((x) => x === 'two:22').length;
+    global.S.user = null;
+    h5.close(); await D.tick(1000);
+    assert.strictEqual(log.filter((x) => x === 'two:22').length, before, 'two was opened again after sign-out');
+    Kit.sheet.close(); await D.tick(400);
+  } finally { D.undo(); delete global.S; }
+});
+
+atest('App.onData runs once per draw, and not after off() (mutant: off() leaves the function in)', async () => {
+  const D = installDom();
+  global.S = { user: { id: 'u1', role: 'driver' }, cache: {} };
+  global.W = W;
+  try {
+    delete require.cache[require.resolve(path.join(NEXT, 'app.js'))];
+    const A = require(path.join(NEXT, 'app.js'));
+    /* a page with #app: the frame's elements are found by id */
+    const byId = {};
+    D.doc.getElementById = (id) => byId[id] || null;
+    byId.app = new D.El('div');
+    const mk = (id) => { const e = new D.El('div'); e.hidden = true; byId[id] = e; return e; };
+    byId.app.__defineSetter__('innerHTML', function () { ['frame', 'screen', 'tabs', 'gate'].forEach(mk); });
+    const a = [], b = [];
+    const offA = A.onData(() => a.push(1));
+    A.onData(() => b.push(1));
+    A._draw({});
+    assert.deepStrictEqual([a.length, b.length], [1, 1], 'once per draw');
+    A._draw({});
+    assert.deepStrictEqual([a.length, b.length], [2, 2]);
+    offA();
+    A._draw({});
+    assert.deepStrictEqual([a.length, b.length], [2, 3], 'off() did not stop it, or stopped the other one too');
+    offA();                                       /* off twice is harmless */
+    A.onData(() => { throw new Error('a sheet\'s hook broke'); });
+    A._draw({});
+    assert.strictEqual(b.length, 4, 'one hook that throws stopped the others');
+    global.S.user = null;
+    A._draw({});
+    assert.strictEqual(b.length, 4, 'something that was not drawn told the sheets');
+  } finally { D.undo(); delete global.S; }
+});
+
+/* a check waiting on a promise that never settles ends the run quietly with code 0: that is a failure, said as one */
+let finished = false;
+process.on('exit', () => { if (!finished) { console.log(' FAIL a check never finished (a promise that does not settle)'); process.exitCode = 1; } });
+Promise.all(ASYNC).then(() => {
+  finished = true;
+  console.log(fails ? '\n' + fails + ' failed' : '\nall passed');
+  process.exit(fails ? 1 : 0);
+});
