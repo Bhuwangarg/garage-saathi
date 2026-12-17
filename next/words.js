@@ -90,6 +90,7 @@ W.register({
   fuel: { en: 'Fuel', hi: 'ईंधन' },
   fleetStock: { en: 'Stock', hi: 'स्टॉक' },
   reviews: { en: 'Reviews', hi: 'रिव्यू' },
+  insurance: { en: 'Insurance', hi: 'बीमा' },
   thisMonth: { en: 'This month', hi: 'इस माह' },
   lastMonth: { en: 'Last month', hi: 'पिछला माह' },
   threeMonths: { en: '3 months', hi: '3 माह' },

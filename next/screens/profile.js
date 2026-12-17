@@ -340,32 +340,71 @@ var Profile = (function (root) {
   /* The refused records one by one, each with the server's own reason (v2/screens/me.js refusals). Fix sends the
      record again (Sync.retry: off the refused list, back on the to-send list); Discard throws the change away,
      asking first (Sync.discard). v2 has a third way, "open it to fix it", which needs each record's own sheet; this
-     one stays with the two ui.md 7.2 names. */
-  function refusedBody() {
+     one stays with the two ui.md 7.2 names.
+     Insurance spec 2.6, last row: a refusal of a bus's policy (or of a bus that has one) and of the garage's insurers
+     is read through InsureWords.refusals, one row per bus: title inRefRow / inRefInsRow, sub inRefShort when somebody
+     else changed it first (any other reason: the server's own sentence, as for every record). Fix is left out for
+     stale-unresolved, for every store: sending it again cannot work. Discard stays (for a bus, every key of it). A
+     bus's row opens its policy for whoever holds `insurance` (App.swap: Profile, this list, the policy). */
+  var STALE = 'stale-unresolved';
+
+  function insRefusals(list, ctx) {
+    var IW = root.InsureWords;
+    if (!IW || typeof IW.refusals !== 'function' || !ctx) return [];
+    try { return IW.refusals(list, ctx.rows('buses'), ctx.role, ctx.user) || []; } catch (e) { return []; }
+  }
+
+  function pills(K, key, fix) {
+    return '<span class="pf-pills">' +
+      (fix ? '<button type="button" class="pf-pill" data-act="pfFix" data-args="' + K.esc(key) + '">' + K.esc(W.t('pfFix')) + '</button>' : '') +
+      '<button type="button" class="pf-pill pf-pill-red" data-act="pfDrop" data-args="' + K.esc(key) + '">' + K.esc(W.t('pfDiscard')) + '</button></span>';
+  }
+
+  /* One bus's row. The pills cannot sit inside a button, so the part that opens the policy is its own button in the
+     kit's row classes, beside them. */
+  function insRow(K, g, ctx) {
+    var stale = g.kind !== 'plain';
+    var title = g.busId ? W.t('inRefRow', { reg: g.reg }) : W.t('inRefInsRow');
+    var sub = stale ? W.t('inRefShort') : String(g.reason || '');
+    var main = '<span class="k-row-title">' + K.esc(title) + '</span>' + (sub ? '<span class="k-row-sub">' + K.esc(sub) + '</span>' : '');
+    var opens = !!(g.busId && ctx && ctx.can && ctx.can('insurance'));
+    return '<div class="k-row">' +
+      (opens ? '<button type="button" class="k-row-main" data-act="pfPolicy" data-args="' + K.esc(g.busId) + '">' + main + '</button>'
+             : '<span class="k-row-main">' + main + '</span>') +
+      '<span class="k-row-r">' + pills(K, g.keys.join('\n'), !stale) + '</span>' +
+      '</div>';
+  }
+
+  function refusedBody(ctx) {
     var K = Ki(), s = root.Sync, list = [];
     try { list = (s && s.refused) ? s.refused() : []; } catch (e) { list = []; }
     if (!list.length) return K.empty({ icon: 'check-circle', title: W.t('pfNotSent') });
-    return K.group({ rows: list.map(function (r) {
-      return K.row({
-        title: r.store + ' ' + r.id, sub: r.reason,
-        right: { html: '<span class="pf-pills"><button type="button" class="pf-pill" data-act="pfFix" data-args="' + K.esc(r.key) + '">' + K.esc(W.t('pfFix')) +
-          '</button><button type="button" class="pf-pill pf-pill-red" data-act="pfDrop" data-args="' + K.esc(r.key) + '">' + K.esc(W.t('pfDiscard')) + '</button></span>' }
-      });
-    }) });
+    var groups = insRefusals(list, ctx), taken = {}, html = [];
+    groups.forEach(function (g) { g.keys.forEach(function (k) { taken[k] = true; }); html.push(insRow(K, g, ctx)); });
+    list.forEach(function (r) {
+      if (taken[r.key]) return;
+      html.push(K.row({ title: r.store + ' ' + r.id, sub: r.reason, right: { html: pills(K, r.key, r.reason !== STALE) } }));
+    });
+    return K.group({ rows: html });
   }
 
-  function refusedSpec() {
+  function refusedSpec(args, ctx) {
     var K = Ki();
     return {
-      name: 'pfRefused', title: W.t('pfNotSent'), detent: 'large', body: refusedBody(),
+      name: 'pfRefused', title: W.t('pfNotSent'), detent: 'large', body: refusedBody(ctx),
       onOpen: function (h) {
         var s = root.Sync;
-        K.on(h.el, 'pfFix', function (b) { if (s.retry(String(b.args))) K.toast(W.t('pfSentAgain')); h.update(refusedBody()); });
+        K.on(h.el, 'pfFix', function (b) { if (s.retry(String(b.args))) K.toast(W.t('pfSentAgain')); h.update(refusedBody(ctx)); });
         K.on(h.el, 'pfDrop', function (b) {
           K.dialog({ title: W.t('pfDiscardTitle'), body: W.t('pfDiscardMsg'), ok: W.t('pfDiscard'), danger: true }).then(function (yes) {
             if (!yes) return;
-            Promise.resolve(s.discard(String(b.args))).then(function () { h.update(refusedBody()); });
+            var keys = String(b.args).split('\n');
+            Promise.all(keys.map(function (k) { return Promise.resolve(s.discard(k)); })).then(function () { h.update(refusedBody(ctx)); });
           });
+        });
+        K.on(h.el, 'pfPolicy', function (b) {
+          if (!ctx.can('insurance')) return;
+          A().swap(h, 'policy', { busId: String(b.args) });
         });
       }
     };

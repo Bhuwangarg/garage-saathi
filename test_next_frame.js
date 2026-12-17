@@ -13,7 +13,8 @@
  *   - session.js owns `S`, and a chosen sign-out clears S, drops the kept PIN (UX Sign-in D) and asks for the pad
  *     for THAT person
  *   - the Profile sheet shows each owner extra only to a role that holds its cap, flips Check in -> time +
- *     Check out from the attendance records, and shows "Not sent" only when something is waiting
+ *     Check out from the attendance records, and shows "Not sent" only when something is waiting; a refused
+ *     insurance record reads as insurance ui 2.6 says (slice 5b)
  *   - App.sheet: an unknown name does not throw; a spec's onOpen is handed the handle; a duplicate id throws
  *
  * Each claim was broken once, alone, and watched go red; the mutation in the build report names which. */
@@ -50,7 +51,7 @@ const UX = {
   owner: { home: 'today', tabs: ['today', 'inbox', 'money', 'fleet'] },
   supervisor: { home: 'yard', tabs: ['yard', 'tonight', 'inbox', 'fleet'] },
   crewmanager: { home: 'tonight', tabs: ['tonight', 'diesel', 'people', 'reviews'] },
-  office: { home: 'people', tabs: ['people', 'reviews'] },
+  office: { home: 'people', tabs: ['people', 'insurance', 'reviews'] },   // insurance ui 3 / 11.6, changed on purpose in slice 5b; home unchanged
   mechanic: { home: 'mywork', tabs: null },
   store: { home: 'counter', tabs: null },
   driver: { home: 'me', tabs: null },
@@ -392,6 +393,73 @@ test('"Not sent" is drawn only when something is waiting or refused', () => {
     const b = body();
     assert.ok(b.indexOf('1 not accepted by the server') >= 0 && b.indexOf('data-act="pfRefusedOpen"') >= 0);
   } finally { delete global.Sync; }
+});
+/* Insurance spec 2.6, last table row (slice 5b): Profile's "not accepted by the server" reads an insurance refusal through
+   InsureWords.refusals. Broken once each and watched go red (5b report): the title kept as "<store> <id>"; inRefShort
+   dropped; Fix kept for stale-unresolved; Fix dropped for another reason; the policy opened without the insurance cap;
+   Discard letting go of one key of a bus only; the row opening with App.sheet instead of App.swap. */
+global.Insure = require(path.join(ROOT, 'v2', 'insure.js'));
+global.ClaimRules = require(path.join(ROOT, 'v2', 'claimrules.js'));
+global.InsureWords = require(path.join(NEXT, 'insurewords.js'));
+const REF_BUSES = [
+  { id: 'b1', regNo: 'RJ00 XX 0001', docs: [{ type: 'Insurance', number: 'TEST-0001', expiry: Date.UTC(2027, 0, 1) }] },
+  { id: 'b2', regNo: 'RJ00 XX 0002', docs: [] },
+  { id: 'b3', regNo: 'RJ00 XX 0003', docs: [] }
+];
+const ref = (key, reason) => ({ key, store: key.split('|')[0], id: key.split('|')[1], reason: reason || 'stale-unresolved', by: 'u-1' });
+const REFUSED = [ref('buses|b1'), ref('policies|po-b1-2027-01-01'), ref('policies|off-b2', 'invalid: reason missing'),
+  ref('meta|garage'), ref('jobcards|j1'), ref('jobcards|j2', 'invalid: no bus'), ref('buses|b3')];
+/* each drawn row, in order: its title, its sub, whether it carries Fix, what Discard lets go of, what it opens */
+function refusedRows(body) {
+  return body.split('<div class="k-row"').slice(1).map((r) => ({
+    title: ((/k-row-title">([^<]*)</.exec(r) || [])[1] || ''),
+    sub: ((/k-row-sub">([^<]*)</.exec(r) || [])[1] || ''),
+    fix: r.indexOf('data-act="pfFix"') >= 0,
+    drop: ((/data-act="pfDrop" data-args="([^"]*)"/.exec(r) || [])[1] || ''),
+    opens: ((/data-act="pfPolicy" data-args="([^"]*)"/.exec(r) || [])[1] || '')
+  }));
+}
+test('Profile, refused (insurance 2.6): a policy refusal is "<reg>\'s policy" / "Somebody else changed it first", no Fix for stale-unresolved in any store, Discard and the policy stay', () => {
+  const { defs } = loadProfile();
+  global.Sync = { info: () => ({ pending: 0 }), refused: () => REFUSED };
+  try {
+    const rows = refusedRows(defs.pfRefused.fn(undefined, ctxFor('office', { buses: REF_BUSES })).body);
+    assert.deepStrictEqual(rows, [
+      { title: 'RJ00 XX 0001&#39;s policy', sub: 'Somebody else changed it first', fix: false, drop: 'buses|b1\npolicies|po-b1-2027-01-01', opens: 'b1' },
+      { title: 'RJ00 XX 0002&#39;s policy', sub: 'invalid: reason missing', fix: true, drop: 'policies|off-b2', opens: 'b2' },
+      { title: 'An insurer choice', sub: 'Somebody else changed it first', fix: false, drop: 'meta|garage', opens: '' },
+      { title: 'jobcards j1', sub: 'stale-unresolved', fix: false, drop: 'jobcards|j1', opens: '' },
+      { title: 'jobcards j2', sub: 'invalid: no bus', fix: true, drop: 'jobcards|j2', opens: '' },
+      { title: 'buses b3', sub: 'stale-unresolved', fix: false, drop: 'buses|b3', opens: '' }
+    ], 'b3 has no policy and none refused: it keeps Profile\'s own wording');
+    const store = refusedRows(defs.pfRefused.fn(undefined, ctxFor('store', { buses: REF_BUSES })).body);
+    assert.strictEqual(store[0].title, 'RJ00 XX 0001&#39;s policy');
+    assert.deepStrictEqual(store.map((r) => r.opens), ['', '', '', '', '', ''], 'a role without insurance is offered no policy to open');
+  } finally { delete global.Sync; }
+});
+test('Profile, refused (insurance 2.6): the row opens the policy through App.swap; Discard lets go of every key of that bus', async () => {
+  const { defs } = loadProfile();
+  const acts = {}, calls = [], realKit = global.Kit;
+  global.Sync = { info: () => ({ pending: 0 }), refused: () => REFUSED, discard: (k) => { calls.push('discard:' + k); return Promise.resolve(); }, retry: () => false };
+  global.Kit = Object.assign(Object.create(realKit), { on: (el, act, fn) => { acts[act] = fn; }, dialog: () => Promise.resolve(true), toast() {} });
+  global.App = { swap: (h, name, args) => calls.push('swap:' + name + ':' + JSON.stringify(args)), sheet: (name) => calls.push('sheet:' + name) };
+  try {
+    const ctx = ctxFor('office', { buses: REF_BUSES });
+    const spec = defs.pfRefused.fn(undefined, ctx);
+    const h = { el: {}, update() {} };
+    spec.onOpen(h);
+    acts.pfPolicy({ args: 'b1' });
+    assert.deepStrictEqual(calls, ['swap:policy:{"busId":"b1"}']);
+    calls.length = 0;
+    acts.pfDrop({ args: 'buses|b1\npolicies|po-b1-2027-01-01' });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepStrictEqual(calls, ['discard:buses|b1', 'discard:policies|po-b1-2027-01-01']);
+    calls.length = 0;
+    const lockedSpec = defs.pfRefused.fn(undefined, ctxFor('store', { buses: REF_BUSES }));
+    lockedSpec.onOpen(h);
+    acts.pfPolicy({ args: 'b1' });
+    assert.deepStrictEqual(calls, [], 'a role without insurance opened the policy');
+  } finally { global.Kit = realKit; delete global.Sync; }
 });
 test('the sign-out question is asked in ui.md 7.2\'s order: work waiting, then records removed, then the plain one', () => {
   const { P } = loadProfile();

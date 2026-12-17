@@ -47,6 +47,7 @@ var Desk = (function (root) {
     { id: 'money', screen: 'money', word: 'money', icon: 'money', roles: ['owner', 'office'], caps: ['money'], sec: { owner: 'money', office: 'money' } },
     { id: 'buses', screen: 'fleet', seg: 'buses', word: 'buses', icon: 'bus', roles: ['owner', 'supervisor', 'office'], caps: ['fleet'], sec: { owner: 'fleet', supervisor: 'fleet', office: 'fleet' } },
     { id: 'people', screen: 'people', word: 'people', icon: 'people', roles: ['owner', 'supervisor', 'office'], caps: ['crewPerf'], sec: { owner: 'fleet', supervisor: 'fleet', office: 'fleet' } },
+    { id: 'insurance', screen: 'insurance', word: 'insurance', icon: 'shield', roles: ['owner', 'supervisor', 'office'], caps: ['insurance'], sec: { owner: 'fleet', supervisor: 'fleet', office: 'fleet' }, urgent: true },
     { id: 'fuel', screen: 'fleet', seg: 'fuel', word: 'fuel', icon: 'fuel', roles: ['owner', 'supervisor'], caps: ['addFuel'], sec: { owner: 'fleet', supervisor: 'fleet' } },
     { id: 'stock', screen: 'fleet', seg: 'stock', word: 'fleetStock', icon: 'box', roles: ['owner', 'supervisor'], caps: ['viewStore'], sec: { owner: 'fleet', supervisor: 'fleet' } },
     { id: 'reviews', screen: 'reviews', word: 'reviews', icon: 'star', roles: ['owner', 'supervisor', 'office'], caps: ['crewReviews'], sec: { owner: 'fleet', supervisor: 'fleet', office: 'fleet' } },
@@ -92,13 +93,13 @@ var Desk = (function (root) {
   function avatarName(u) { return String(u && u.name || '').replace(/\s*[(\[].*$/, '').trim() || String(u && u.id || ''); }
 
   /* Every place's count, asked of the screen's own rule so the sidebar can never say a different number than the
-     list: Inbox is the screen's count(); Buses and People are the rows the replica already holds (not asked for:
+     list: Inbox and Insurance are the screen's count() (Insurance's is null, so no number, until its data is read); Buses and People are the rows the replica already holds (not asked for:
      a number that waits on a load is a number that jumps); Yard is N5's count of buses in the yard (the figure under its own title). Anything
      unknown is no number, never zero. */
   function countOf(p, ctx) {
     try {
       var A = app(), def = A && A.registry().screens[p.screen];
-      if (p.id === 'inbox' && def && typeof def.count === 'function') return Number(def.count(ctx)) || 0;
+      if ((p.id === 'inbox' || p.id === 'insurance') && def && typeof def.count === 'function') return Number(def.count(ctx)) || 0;
       if (p.id === 'buses' || p.id === 'people') {
         var rows = ctx.rows(p.id === 'buses' ? 'buses' : 'drivers'), n = 0;
         for (var i = 0; i < rows.length; i++) if (rows[i] && !rows[i]._deleted) n++;

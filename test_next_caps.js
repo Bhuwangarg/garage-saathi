@@ -37,13 +37,13 @@ global.W = require(path.join(NEXT, 'words.js'));
 global.Icon = require(path.join(NEXT, 'icons.js'));
 global.Kit = require(path.join(NEXT, 'kit.js'));
 [['fmt', 'fmt'], ['Night', 'night'], ['Odo', 'odo'], ['Cost', 'cost'], ['Outside', 'outside'], ['Seats', 'seats'],
- ['CrewRv', 'crewrv'], ['Caps', 'caps']].forEach((p) => { global[p[0]] = require(path.join(V2, p[1] + '.js')); });
+ ['CrewRv', 'crewrv'], ['Caps', 'caps'], ['ClaimRules', 'claimrules'], ['Insure', 'insure']].forEach((p) => { global[p[0]] = require(path.join(V2, p[1] + '.js')); });
 global.App = require(path.join(NEXT, 'app.js'));
 /* record every slot entry as modules register it (the registry keeps them private), for the reachability walk */
 const SLOTS = [];
 const realSlot = App.slot;
 App.slot = function (name, entry) { (Array.isArray(entry) ? entry : [entry]).forEach((e) => SLOTS.push({ name, e })); return realSlot.apply(App, arguments); };
-['today', 'inbox', 'money', 'fleet', 'yard', 'jobcard', 'tonight', 'mywork', 'counter', 'me', 'profile']
+['today', 'inbox', 'money', 'fleet', 'yard', 'jobcard', 'tonight', 'mywork', 'counter', 'me', 'profile', 'insurance']
   .forEach((s) => require(path.join(NEXT, 'screens', s + '.js')));
 /* The gaps slices' sheets (saathi-next-gaps): every file in next/sheets/ is loaded, so a sheet a slice defines is read
    for its controls and a slot it registers is in the registry, with no edit to this file. Empty stubs load as nothing. */
