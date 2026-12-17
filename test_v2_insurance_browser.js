@@ -22,6 +22,8 @@
  * ignores the route's `sheet` opens the policy and not Renew -> check 1 is red; a Renew sheet that opens with the focus on
  * the insurer though one is chosen -> check 1 is red; a walk that puts bus 2's focus on the carried insurer -> check 2 is
  * red.
+ * And on 17 Dec 2026: a form that draws the reason's box red whatever was typed -> check 3 is red; a press of Save and next
+ * that does not draw the empty number red -> check 3 is red.
  *
  * With no Chrome to start it prints NOT MEASURED and exits 0, as the other browser checks do. Knobs: V2INS_PORT (any free
  * port unless said), V2INS_ROOT, V2INS_ONLY, V2INS_KEEPGOING, CHROME_BIN, PYTHON. No PIN is printed or kept: the kit gives
@@ -246,6 +248,26 @@ check('the walk by keyboard alone: Tab in the reading order, and Enter in the nu
   assert(pol.number === number && pol.start === start && pol.cover === 'comp', 'bus 1\'s record is ' + JSON.stringify(pol));
   const bus = await srvWait('bus 1\'s new Insurance paper', () => { const b = srvRec('buses', first); return b && b.docs.some((d) => d.number === number) ? b : null; });
   assert(dayOfMs(bus.docs.find((d) => d.number === number).expiry) === expiry, 'bus 1\'s paper is ' + JSON.stringify(bus.docs));
+});
+
+/* ---------- 3: an empty number is not drawn red before anyone has typed it ---------- */
+const RED = (k) => '(function(){ var e = ' + field(WALK, k) + '; return !!e && e.getAttribute("aria-invalid") === "true"; })()';
+
+check('bus 2\'s empty number is not drawn red on open nor when another box is typed in; a press of Save and next draws it red', async () => {
+  const t = D.owner;
+  const M = P.lapsed + P.none;
+  await t.waitFor('(function(){ var e = document.querySelector("[data-po-walk-n]"); return !!e && e.textContent.trim() === "Bus 2 of ' + M + '"; })()', 8000, 'bus 2 in the walk');
+  assert(await value(t, WALK, 'number') === '', 'bus 2\'s number is not empty');
+  assert(await text(t, WALK + ' [data-po-why]') === 'Type the policy number.', 'Save and next does not say why it is held');
+  assert(!(await t.eval(RED('number'))), 'bus 2 opened with its empty number drawn red');
+  await tabTo(t, 'premium', ['number']);
+  await t.type('5', 40);                                   // a box redrawn by another's input (refreshForm)
+  await sleep(300);
+  assert(!(await t.eval(RED('number'))), 'typing the premium drew the empty number red');
+  await t.press(WALK + ' button[data-po="poSaveNext"]', 'Save and next, with no number');
+  await t.waitFor(RED('number'), 4000, 'the number drawn red after Save and next was pressed without it');
+  const n = await t.eval('document.querySelector("[data-po-walk-n]").textContent.trim()');
+  assert(n === 'Bus 2 of ' + M, 'a press with no number moved the walk on: ' + n);
 });
 
 K.run();

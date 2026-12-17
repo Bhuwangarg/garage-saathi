@@ -445,6 +445,27 @@ const reasonCheck = (src) => {
   same(warns({}, { buses: [busWith(paperAt(30)), other] }), ['poSameNumber:MP09 ZZ 9'], 'the number on another bus\'s paper in force');
   same(warns({}, { mode: 'renew', oldNumber: 'NEW77' }), ['poSameAsOld'], 'a renewal under the old number');
 };
+/* An empty box nobody has typed in is not an error (v2-foundation-ui.md 3.3: aria-invalid is the --bad border, for a
+ * wrong value). The form opens with Save held and its one reason said, but no box drawn red; a box that holds a wrong
+ * value is drawn red at once. What a box becomes after typing or a press of Save is the browser check's
+ * (test_v2_insurance_browser.js, check 3). */
+const invalidOnOpenCheck = (src) => {
+  const { P } = load({ src });
+  const inv = (html, k) => new RegExp('data-po-f="' + k + '"[^>]*aria-invalid="true"').test(html);
+  const add = P.formHtml({ mode: 'add', bus: busWith(null), st: P.stateOf(busWith(null), [], NOW, GARAGE), garage: GARAGE, online: true, now: NOW });
+  assert(add.indexOf('Type the policy number.') >= 0 && /data-po="poSave" aria-disabled="true"/.test(add), 'Save held, its reason said');
+  assert(!/aria-invalid="true"/.test(add), 'an empty form opens with no box drawn red');
+  const b = busWith(paperAt(10)), st = P.stateOf(b, [rec(plus(10))], NOW, GARAGE);
+  const renew = P.formHtml({ mode: 'renew', bus: b, st, garage: GARAGE, online: true, now: NOW, buses: [b] });
+  assert(!inv(renew, 'number'), 'Renew opens with its empty number not drawn red');
+  const wrong = P.formHtml({ mode: 'add', bus: busWith(null), st: P.stateOf(busWith(null), [], NOW, GARAGE), garage: GARAGE, online: true, now: NOW,
+    values: { insurer: 'ins1', newInsurer: '', number: 'NEW 77', start: plus(400), expiry: plus(10), premium: '', idv: '', cover: 'comp', doc: null } });
+  assert(inv(wrong, 'start') && wrong.indexOf('It cannot start after it runs out.') >= 0, 'a start after the expiry, already there: drawn red');
+};
+check('6.4 the form opens with no empty box drawn red; a wrong value already there is', () => invalidOnOpenCheck());
+mutant('6.4a an empty box drawn red on open', POLICY, ["function inv(reason, field, v) { return reason && reason.field === field && text(v[field]) ? ' aria-invalid=\"true\"' : ''; }",
+  "function inv(reason, field, v) { return reason && reason.field === field ? ' aria-invalid=\"true\"' : ''; }"], invalidOnOpenCheck);
+
 check('6.2 formReason: UI 3.3\'s five in order, the server\'s limits; formWarnings say and never stop', () => reasonCheck());
 mutant('6.2a a decimal taken as rupees', POLICY, ['if (!/^\\d+$/.test(t)) return NaN;', 'if (!/^[\\d.]+$/.test(t)) return NaN;'], reasonCheck);
 mutant('6.2b a long period not warned', POLICY, ['var ODD_SHORT = 28, ODD_LONG = 400;', 'var ODD_SHORT = 28, ODD_LONG = 600;'], reasonCheck);

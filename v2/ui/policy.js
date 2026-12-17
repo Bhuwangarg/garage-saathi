@@ -395,7 +395,10 @@
   function fieldLabel(word, from, input, after) {
     return '<label class="num"><span class="num-l">' + esc(say(word)) + from + '</span>' + input + (after || '') + '</label>';
   }
-  function inv(reason, field) { return reason && reason.field === field ? ' aria-invalid="true"' : ''; }
+  /* aria-invalid is the --bad border, and that is for a wrong value (v2-foundation-ui.md 3.3). A box that is only empty
+   * is not drawn red until it has been typed in or Save was pressed (refreshForm): Save is held and its one reason said
+   * from the start, which is enough. A wrong value already there (Renew's dates) is drawn red at once. */
+  function inv(reason, field, v) { return reason && reason.field === field && text(v[field]) ? ' aria-invalid="true"' : ''; }
 
   /* THE FORM (UI 3.2). o: { mode: 'walk'|'renew'|'add'|'correct', bus, st, garage, online, carried, values, now, buses,
    * submitWord, submitAct, more }. The submit button is the form's own, so Enter in any text or date field saves; the
@@ -428,15 +431,15 @@
     if (!online) out += '<p class="pe-claim-src">' + esc(say('poInsOffline')) + '</p>';
     if (online && v.insurer === INS_NEW) out += newInsurerHtml(v.newInsurer);
     out += fieldLabel('poNumber', '', '<input class="field" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="'
-      + NUMBER_MAX + '" data-po-f="number" value="' + esc(v.number) + '"' + inv(reason, 'number') + '>', '<span data-po-warn="number">' + warnHtml(warns, 'number') + '</span>');
+      + NUMBER_MAX + '" data-po-f="number" value="' + esc(v.number) + '"' + inv(reason, 'number', v) + '>', '<span data-po-warn="number">' + warnHtml(warns, 'number') + '</span>');
     out += '<div class="po-two">'
-      + fieldLabel('poStart', from('start'), '<input class="field" type="date" data-po-f="start" value="' + esc(v.start) + '"' + inv(reason, 'start') + '>')
-      + fieldLabel('poExpiry', from('expiry'), '<input class="field" type="date" data-po-f="expiry" value="' + esc(v.expiry) + '"' + inv(reason, 'expiry') + '>',
+      + fieldLabel('poStart', from('start'), '<input class="field" type="date" data-po-f="start" value="' + esc(v.start) + '"' + inv(reason, 'start', v) + '>')
+      + fieldLabel('poExpiry', from('expiry'), '<input class="field" type="date" data-po-f="expiry" value="' + esc(v.expiry) + '"' + inv(reason, 'expiry', v) + '>',
                    '<span data-po-warn="expiry">' + warnHtml(warns, 'expiry') + '</span>')
       + '</div>';
     out += '<div class="po-two">'
-      + fieldLabel('poPremium', '', '<input class="field" type="text" inputmode="numeric" autocomplete="off" data-po-f="premium" value="' + esc(v.premium) + '"' + inv(reason, 'premium') + '>', premWas)
-      + fieldLabel('poIdv', '', '<input class="field" type="text" inputmode="numeric" autocomplete="off" data-po-f="idv" value="' + esc(v.idv) + '"' + inv(reason, 'idv') + '>', idvWas)
+      + fieldLabel('poPremium', '', '<input class="field" type="text" inputmode="numeric" autocomplete="off" data-po-f="premium" value="' + esc(v.premium) + '"' + inv(reason, 'premium', v) + '>', premWas)
+      + fieldLabel('poIdv', '', '<input class="field" type="text" inputmode="numeric" autocomplete="off" data-po-f="idv" value="' + esc(v.idv) + '"' + inv(reason, 'idv', v) + '>', idvWas)
       + '</div>';
     out += fieldLabel('poCover', from('cover'), '<select class="select" data-po-f="cover">'
       + '<option value=""' + (COVER_WORD[v.cover] ? '' : ' selected') + '>' + esc(say('poCoverNK')) + '</option>'
@@ -504,7 +507,8 @@
     if (b && b.getAttribute('data-busy') !== 'true') { if (reason) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
     var fields = form.querySelectorAll('[data-po-f]');
     for (i = 0; i < fields.length; i++) {
-      if (reason && fields[i].getAttribute('data-po-f') === reason.field) fields[i].setAttribute('aria-invalid', 'true');
+      var k = fields[i].getAttribute('data-po-f');
+      if (reason && k === reason.field && (text(vals[k]) || (form._poTyped && form._poTyped[k]) || form._poTried)) fields[i].setAttribute('aria-invalid', 'true');
       else fields[i].removeAttribute('aria-invalid');
     }
     setHtml(form.querySelector('[data-po-warn="number"]'), warnHtml(warns, 'number'));
@@ -546,6 +550,7 @@
     if (t.hasAttribute && t.hasAttribute('data-po-off')) { offRefresh(t.closest ? t.closest('[data-po-off-panel]') : null, changed && t.getAttribute('data-po-off') === 'reason'); return; }
     var f = t.getAttribute('data-po-f');
     if (!f || !form) return;
+    (form._poTyped = form._poTyped || {})[f] = true;      // from now on, this box empty is drawn red (refreshForm)
     uncarry(form, f);
     if (f === 'insurer' && changed) {
       removeAll(form, '[data-po-newins]');
@@ -602,6 +607,7 @@
     if (b && b.getAttribute('data-busy') === 'true') return;
     var vals = formVals(form);
     if (formReason(vals, ctxOf(form, o))) {
+      form._poTried = true;                                 // Save pressed: the box the reason is about is drawn red
       refreshForm(form, o);
       var why = form.querySelector('[data-po-why]');
       if (why && why.focus) why.focus();
