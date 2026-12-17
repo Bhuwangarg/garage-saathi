@@ -150,7 +150,9 @@
 [data-v2] .bs-kv,
 [data-v2] .bs-part {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* the label keeps the room of its longest word: a value longer than the row ("Shri Mahalaxmi Tours & Travels Pvt.
+   * Ltd.", the Company row at 360) wraps under itself instead of running over "Company" (test_v2_layout_360_*, 12 Dec) */
+  grid-template-columns: minmax(min-content, 1fr) auto;
   align-items: baseline;
   gap: 0 var(--s3);
   padding: var(--s2) 0;
@@ -165,6 +167,8 @@
 }
 [data-v2] .bs-v {
   grid-column: 2;
+  min-width: 0;
+  overflow-wrap: break-word;
   text-align: right;
   font-size: var(--t5);
   color: var(--ink);
