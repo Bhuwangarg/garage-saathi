@@ -1804,6 +1804,29 @@ def _crew_by_id(c, crew_id):
     return d if isinstance(d, dict) and not d.get("_deleted") else None
 
 
+_DAY_KEY = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
+
+
+def _triplog_floor(day):
+    """The earliest stamp a stored arrival for `day` can carry, or None when `day` is not a date.
+
+    A phone writes an arrival's day and its stamp from one clock in one moment, so an arrival was
+    stamped no earlier than the local midnight that began its day: 5.5 hours before UTC midnight in
+    India, 14 anywhere, and two days leaves room. A later write only ever raises a stamp. A phone
+    whose clock runs ahead has its stamp clamped to the server's now on the way in, which can be
+    days before the day it wrote, so the floor is never later than two days before now either. What
+    this cannot find is a phone more than a day and a half ahead logging the same stop of the same
+    wrong day twice, two or more days apart."""
+    m = _DAY_KEY.fullmatch(day) if isinstance(day, str) else None
+    if not m:
+        return None
+    try:
+        midnight = (datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))) - datetime(1970, 1, 1)).days * 86400000
+    except ValueError:
+        return None
+    return min(midnight, now_ms()) - 2 * 86400000
+
+
 def _crew_record_for(c, user_id):
     """The live crew-bank record (drivers store) whose login is this user."""
     if c is None:
@@ -2227,7 +2250,18 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         if not crew or not crew.get("busId") or data.get("busId") != crew.get("busId"):
             return "a driver can only log arrivals for their own bus"
         if c is not None:
-            for raw, in c.execute("SELECT data FROM records WHERE store='triplog'").fetchall():
+            # The comparison below is the rule. The SQL only leaves out arrivals that cannot match:
+            # this read every arrival ever logged and parsed each one, inside push()'s lock, on every
+            # arrival a phone sent, while every other push and pull waited (server-bugs report, P1).
+            # On a year of arrivals (55,000) that read took 146 ms; through the window, 10. Rows with
+            # no stamp to go by are read too, whatever their day.
+            floor = _triplog_floor(data.get("day"))
+            if floor is None:
+                rows = c.execute("SELECT data FROM records WHERE store='triplog'").fetchall()
+            else:
+                rows = c.execute("SELECT data FROM records WHERE store='triplog' AND "
+                                 "(updatedAt>=? OR updatedAt IS NULL OR updatedAt<=1)", (floor,)).fetchall()
+            for raw, in rows:
                 try:
                     t = json.loads(raw)
                 except Exception:

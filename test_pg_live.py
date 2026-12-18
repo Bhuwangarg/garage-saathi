@@ -26,6 +26,10 @@ What must hold, and the finding each section is about:
       longer fails the pulls that filter on a field of its store: a mechanic's, a driver's. It did,
       on every poll, and a failed pull never moves the cursor. And a record pushed with half an emoji
       or a NUL is stored as text jsonb accepts.
+  P1  A driver's stop arrival is checked for a duplicate against the arrivals stamped in a window
+      before its day, not every arrival ever logged. The window's SQL runs here as on SQLite, and the
+      arrivals it must still find (one logged just after midnight in India, one for a day long past,
+      one stored with no stamp) are found. test_triplog_guard.py has the rest on SQLite.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
       MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
 
@@ -451,6 +455,52 @@ try:
             got = {}
             print("        " + str(e)[:160])
         check("  ...and mechanic u-m2, who is on it, pulls it", "jobcards|jc-new" in got, str(sorted(got))[:160])
+    finally:
+        srv.stop()
+
+    print("\nP1. A stop arrival is checked for a duplicate through the window, on Postgres too")
+    name, url = scratch_db("triplog")
+    srv = Server(url)
+    try:
+        owner, d1 = srv.login("u-owner"), srv.login("u-d1")
+        t0 = int(time.time() * 1000)
+        mid = t0 - t0 % 86400000
+        st, body = srv.push(owner, [rec("drivers", "crew-p1", {"name": "D1", "userId": "u-d1", "busId": "b1",
+                                                                "status": "active"}, t0)])
+        check("u-d1 is given bus b1 (%s)" % st, st == 200 and body.get("applied") == 1, str(body)[:160])
+        day = time.strftime("%Y-%m-%d", time.gmtime(t0 / 1000))
+        back = time.strftime("%Y-%m-%d", time.gmtime((mid - 10 * 86400000) / 1000))
+        arrival = {"routeId": "r1", "busId": "b1", "stopId": "s1", "day": day, "at": t0}
+        # As earlier pushes left them: one logged at 00:10 in India (18:40 the evening before, in UTC),
+        # one for a day ten days back, one with no stamp, and a thousand from a month back on other buses.
+        seeded = [("tl-ist", dict(arrival, stopId="s2"), mid - 330 * 60000 + 600000),
+                  ("tl-back", dict(arrival, stopId="s3", day=back), mid - 10 * 86400000 + 3600000),
+                  ("tl-null", dict(arrival, stopId="s4"), None)]
+        for n in range(1000):
+            at = mid - (30 + n % 20) * 86400000 + 3600000
+            seeded.append(("tl-old-%d" % n, dict(arrival, busId="b%d" % (5 + n % 30), stopId="s%d" % (n % 20),
+                                                 day=time.strftime("%Y-%m-%d", time.gmtime(at / 1000)), at=at), at))
+        with psycopg.connect(url) as c:
+            top = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            c.cursor().executemany("INSERT INTO records(store,id,data,updatedAt,rev) VALUES('triplog',%s,%s,%s,%s)",
+                                   [(rid, json.dumps(dict(d, id=rid)), upd, top + 1 + n)
+                                    for n, (rid, d, upd) in enumerate(seeded)])
+        st, body = srv.push(d1, [rec("triplog", "tl-1", arrival, t0)])
+        check("a driver logs their own bus's stop (%s)" % st,
+              st == 200 and body.get("applied") == 1 and not body.get("refused"), str(body)[:160])
+        for n, (label, data) in enumerate((("the same stop on the same day", arrival),
+                                           ("one logged just after midnight in India, stamped the day before in UTC",
+                                            dict(arrival, stopId="s2")),
+                                           ("one for a day ten days back", dict(arrival, stopId="s3", day=back)),
+                                           ("one stored with no stamp", dict(arrival, stopId="s4")))):
+            # One record, refused: 403, the shape older phones read to quarantine it.
+            st, body = srv.push(d1, [rec("triplog", "tl-dup-%d" % n, data, t0)])
+            why = [r.get("reason") for r in body.get("refused") or []] if isinstance(body, dict) else body
+            check("%s is refused as already logged (%s)" % (label, st),
+                  st == 403 and why == ["this stop is already logged for today"], str(body)[:160])
+        st, body = srv.push(d1, [rec("triplog", "tl-2", dict(arrival, stopId="s9"), t0)])
+        check("another stop the same day is taken (%s)" % st,
+              st == 200 and body.get("applied") == 1 and not body.get("refused"), str(body)[:160])
     finally:
         srv.stop()
 
