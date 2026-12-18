@@ -347,7 +347,7 @@ var NextYard = (function (root) {
     App.defineSheet('yardMech', mechSheet);
   }
 
-  var api = { body: body, rows: rows, counts: counts, mechanics: mechanics, view: view, STORES: STORES, CAP: CAP };
+  var api = { body: body, rows: rows, counts: counts, mechanics: mechanics, haystack: haystack, view: view, STORES: STORES, CAP: CAP };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

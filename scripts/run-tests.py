@@ -123,6 +123,9 @@ PORT_VARS = {
     # Stock arrived: a line on the bill tapped opens to be changed, not taken off (gaps sweep, A9), phone and desk,
     # and the bill the server keeps is read back.
     "test_next_stockin.js": "NEXTSTOCKIN_PORT",
+    # A bus's job history (gaps sweep, A3): "See all" on the bus sheet, the phone's two sheets and the desk's pane, and
+    # a search that is not something typed into a form.
+    "test_next_jobhistory_browser.js": "NEXTJH_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

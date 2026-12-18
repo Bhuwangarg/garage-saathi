@@ -1067,15 +1067,18 @@ var NextFleet = (function (root) {
 
     var hist = '';
     if (list(cache.jobcards)) {
-      var cards = list(cache.jobcards).filter(function (j) { return live(j) && String(j.busId) === id; })
-        .sort(function (a, b) { return (b.createdAt || b.enterAt || 0) - (a.createdAt || a.enterAt || 0); }).slice(0, 5);
-      hist = K.group({
-        head: W.t('n4FlHistory'),
-        rows: cards.length ? cards.map(function (j) {
-          var at = isNum(j.createdAt) ? j.createdAt : (isNum(j.enterAt) ? j.enterAt : null);
-          return K.row({ act: 'n4Job', args: String(j.id), title: String(j.problem || j.id), sub: at !== null ? K.ago(at, now) : '', chevron: true });
-        }) : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoHistory')) + '</span>' } })]
-      });
+      var busCards = list(cache.jobcards).filter(function (j) { return live(j) && String(j.busId) === id; });
+      var cards = busCards.sort(function (a, b) { return (b.createdAt || b.enterAt || 0) - (a.createdAt || a.enterAt || 0); }).slice(0, 5);
+      var histRows = cards.length ? cards.map(function (j) {
+        var at = isNum(j.createdAt) ? j.createdAt : (isNum(j.enterAt) ? j.enterAt : null);
+        return K.row({ act: 'n4Job', args: String(j.id), title: String(j.problem || j.id), sub: at !== null ? K.ago(at, now) : '', chevron: true });
+      }) : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoHistory')) + '</span>' } })];
+      /* Every card of the bus is a sheet away (saathi-next-ui.md 7.4.2), offered to a login that holds job cards, as the
+         sheet is. Who sees the five above is unchanged: whether the crew manager should is the owner's call. */
+      if (busCards.length > 5 && ctx.can('viewJobs')) {
+        histRows.push(K.row({ act: 'slot', args: { sheet: 'jobHistory', args: { busId: id } }, title: W.t('seeAll') + ' ' + busCards.length, chevron: true, control: 'bus-jobs-all' }));
+      }
+      hist = K.group({ head: W.t('n4FlHistory'), rows: histRows });
     }
 
     var chal = '';

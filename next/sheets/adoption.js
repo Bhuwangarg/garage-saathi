@@ -60,6 +60,7 @@ var NextAdoption = (function (root) {
     adPl_n4Challans: { en: 'Challans', hi: 'चालान' },
     adPl_n4Trips: { en: 'Trip cash', hi: 'ट्रिप का कैश' },
     adPl_bus: { en: 'Bus', hi: 'बस' },
+    adPl_jobHistory: { en: 'Job history', hi: 'जॉब का इतिहास' },
     adPl_person: { en: 'Person', hi: 'व्यक्ति' },
     adPl_fuelEntry: { en: 'Log a fill', hi: 'फ़िल दर्ज करें' },
     adPl_fuelFill: { en: 'Fill', hi: 'फ़िल' },
