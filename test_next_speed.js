@@ -6,6 +6,10 @@
  *        a date on most of its rows each time its badge is counted: 1.4 s of the owner's first sync on the office PC
  *        (CPU profile, inbox.js dateName self time). An Inbox of hundreds of rows now makes none per row, and every
  *        date reads byte for byte as toLocaleDateString / toLocaleTimeString wrote it, in English and in Hindi.
+ *   #2a  While a pull drains page after page, next/session.js re-reads the held stores and redraws at most once every
+ *        3 s, not after every page (56 re-reads and 34 redraws for the owner's 53-page first sync). The first page
+ *        of a pull is read at once, so a poll and the server's answer to a save on this device show as quickly as
+ *        before; whatever is still owed is read the moment the pull ends; a save, and a sent photo, are never held.
  *
  * Each claim was broken once, alone, and watched go red; the commit that added it names how. */
 'use strict';
@@ -178,6 +182,145 @@ test("#2c: Today's date line reads byte for byte as before, in English and Hindi
         lang + ': a date line drawn again made a formatter again');
     } finally { W.setLang('en'); }
   });
+});
+
+/* ------------------------------------------------------------------ #2a: a drain reads the stores at most every 3 s */
+
+/* session.js in a page of its own (as test_next_frame.js loads it), with a clock and timers the test moves by hand, a
+   Sync whose callbacks the test calls as v2/sync.js would, and a Cache that counts its reads. A re-read of the held
+   stores (load() with no names) hands back new arrays, as Cache.load does when a page changed them, so every refresh
+   is one that redraws. */
+function drainSession() {
+  const fs = require('fs');
+  const vm = require('vm');
+  const clock = { t: 1765000000000, seq: 0, timers: [] };
+  class FakeDate extends Date { static now() { return clock.t; } }
+  const win = {
+    Date: FakeDate, console,
+    setTimeout(fn, ms) { const id = ++clock.seq; clock.timers.push({ id, at: clock.t + (ms || 0), fn }); return id; },
+    clearTimeout(id) { clock.timers = clock.timers.filter((x) => x.id !== id); },
+    addEventListener() {}
+  };
+  const sync = {
+    status: 'synced', cb: null,
+    start(o) { this.cb = o; },
+    info() { return { status: this.status, authed: true, lastRev: 5, tableMax: 9 }; }
+  };
+  const reads = [];
+  const cache = {
+    load(names) {
+      reads.push({ at: clock.t, names: names ? names.slice() : null });
+      const S = win.__S;
+      if (names) names.forEach((n) => { S.cache[n] = []; });
+      else Object.keys(S.cache).forEach((n) => { S.cache[n] = S.cache[n].slice(); });
+      return Promise.resolve(S.cache);
+    },
+    scopeTo() { return null; }, unread() { return []; }, prune() { return Promise.resolve(); }
+  };
+  win.Sync = sync; win.Cache = cache;
+  win.PullApply = { FIRST_STORES: ['buses', 'jobcards'], replicaState: () => ({ behind: 4, complete: false }) };
+  const ctx = vm.createContext(win);
+  ctx.window = win;
+  vm.runInContext(fs.readFileSync(path.join(NEXT, 'session.js'), 'utf8') + '\n;this.__S = S; this.__Session = Session;', ctx);
+  const draws = [];
+  const Session = win.__Session;
+  Session.setHooks({ draw: (o) => draws.push({ at: clock.t, route: !!(o && o.route) }), askPin() {} });
+  const settle = () => new Promise((r) => setImmediate(r));
+  const env = {
+    clock, sync, reads, draws, Session, S: win.__S,
+    /* the re-reads of everything held (Cache.load with no names: Session.refresh), as against one store's read */
+    rereads: () => reads.filter((r) => r.names === null).length,
+    async advance(ms) {
+      const end = clock.t + ms;
+      for (;;) {
+        const due = clock.timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        if (!due) break;
+        clock.timers = clock.timers.filter((x) => x !== due);
+        clock.t = due.at;
+        due.fn();
+        await settle();
+      }
+      clock.t = end;
+      await settle();
+    },
+    async status(st) { sync.status = st; sync.cb.onStatus(st); await settle(); },
+    lastPage: 0,
+    async page() { env.lastPage = clock.t; sync.cb.onApplied(600); await settle(); },
+    /* the re-reads that started at or after the last page was applied: the ones that read it */
+    readSinceLastPage: () => reads.filter((r) => r.names === null && r.at >= env.lastPage),
+    async signIn() {
+      await Session.enter({ id: 'u-own', role: 'owner' });
+      await env.advance(200);
+      return env;
+    }
+  };
+  return env;
+}
+
+test('#2a: a drain of 100 pages over 10 s re-reads the held stores at most once every 3 s, not once a page', async () => {
+  const e = await drainSession().signIn();
+  const r0 = e.rereads(), d0 = e.draws.length;
+  await e.status('syncing');
+  for (let i = 0; i < 100; i++) { await e.page(); await e.advance(100); }
+  const during = e.rereads() - r0;
+  /* the first page at once, then at 3, 6 and 9 s */
+  assert.ok(during >= 2 && during <= 4, 'held stores re-read ' + during + ' times for 100 pages in 10 s; at most one every 3 s is the bound');
+  const gaps = e.reads.filter((r) => r.names === null).slice(-during).map((r, i, a) => (i ? r.at - a[i - 1].at : 3000));
+  assert.ok(gaps.every((g) => g >= 2999), 're-reads closer together than 3 s: ' + gaps);
+  assert.ok(e.draws.length - d0 <= during + 1, (e.draws.length - d0) + ' redraws for ' + during + ' re-reads');
+});
+
+test('#2a: when the drain ends, the last pages are read at once and drawn, not up to 3 s later', async () => {
+  const e = await drainSession().signIn();
+  await e.status('syncing');
+  for (let i = 0; i < 8; i++) { await e.advance(150); await e.page(); }
+  await e.status('synced');                       // the tick's last page is in: the status leaves 'syncing'
+  assert.strictEqual(e.readSinceLastPage().length, 1, 'the last page was not read when the drain ended');
+  assert.strictEqual(e.readSinceLastPage()[0].at, e.lastPage, 'read later than the drain ended');
+  const d0 = e.draws.length;
+  await e.advance(130);
+  assert.ok(e.draws.length > d0, 'the screen was not drawn from it');
+  await e.advance(5000);
+  assert.strictEqual(e.readSinceLastPage().length, 1, 'read again after the drain ended, with nothing new');
+});
+
+test('#2a: one page (a poll, or the server answering a save made here) is read at once, as before', async () => {
+  const e = await drainSession().signIn();
+  for (let k = 0; k < 3; k++) {                    // three polls in a row: the count starts again with each
+    const before = e.rereads();
+    await e.status('syncing');
+    await e.page();
+    assert.strictEqual(e.rereads() - before, 1, 'poll ' + (k + 1) + ': a single page waited for the drain timer');
+    await e.status('synced');
+    assert.strictEqual(e.rereads() - before, 1, 'poll ' + (k + 1) + ': read twice');
+    await e.advance(4000);
+  }
+});
+
+test('#2a: a drain that never says it ended still has its last page read within 3 s', async () => {
+  const e = await drainSession().signIn();
+  await e.status('syncing');
+  await e.page();
+  for (let i = 0; i < 4; i++) { await e.advance(400); await e.page(); }
+  await e.advance(3000);
+  const got = e.readSinceLastPage();
+  assert.strictEqual(got.length, 1, 'the last page was read ' + got.length + ' times in the 3 s after it');
+  assert.ok(got[0].at - e.lastPage <= 3000, 'read ' + (got[0].at - e.lastPage) + ' ms after the last page');
+});
+
+test("#2a: during a drain, a save's redraw and a sent photo's re-read are not held back", async () => {
+  const e = await drainSession().signIn();
+  await e.status('syncing');
+  await e.page(); await e.advance(100); await e.page();
+  await e.advance(300);                            // the first page's own redraw is drawn; the drain owes a read
+  const d0 = e.draws.length;
+  e.Session.redraw();                              // ctx.write after a save: Cache.load([store]) then Session.redraw()
+  await e.advance(130);
+  assert.ok(e.draws.length > d0, 'a redraw asked during a drain waited for it');
+  const before = e.rereads();
+  e.sync.cb.onPhotos('sent');                      // the card now holds the photo's link: read at once
+  await e.advance(0);
+  assert.strictEqual(e.rereads() - before, 1, 'a sent photo waited for the drain');
 });
 
 runAll();
