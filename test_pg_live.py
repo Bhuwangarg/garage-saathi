@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""The Postgres failures of the 17 Dec server-bugs report, run against a real Postgres.
+
+Every other suite here runs on a SQLite file, and production runs on Postgres. The failures below only
+exist on Postgres, so this starts the real server (sync_server.Handler, threaded, as `python sync_server.py`
+runs it) on scratch databases and makes each one happen. A test-only hook widens the race windows: a
+record whose id starts with `slow-` makes the write guard sleep, so a push is reliably still inside its
+transaction when the next thing happens. That hook lives in the launcher below and nowhere in the server.
+
+What must hold, and the finding each section is about:
+
+  D1  A push whose transaction is cut short -- the connection dropped, or Postgres picked it as a deadlock
+      victim -- either answers with a failure, so the phone keeps its outbox and sends again, or stored
+      every record it was given. It used to answer `applied: N` and keep only the tail of the batch.
+
+It needs a Postgres it may create and drop databases on, and psycopg for the Python that runs it:
+
+    GS_TEST_PG=postgresql://postgres@127.0.0.1:55432/postgres  <python with psycopg>  test_pg_live.py
+
+Without them it does not run, and says so: CI has no Postgres, and test_pgconn.py covers the same
+decisions there with a stand-in. It refuses any host but this machine, because it drops databases.
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ADMIN = os.environ.get("GS_TEST_PG", "").strip()
+FAILS = []
+
+
+def check(label, cond, detail=""):
+    print("  %s  %s" % ("ok " if cond else "FAIL", label))
+    if not cond:
+        if detail:
+            print("        " + detail)
+        FAILS.append(label)
+
+
+def not_run(why):
+    print("=" * 78)
+    print("test_pg_live.py DID NOT RUN: %s" % why)
+    print("Nothing on Postgres was checked. test_pgconn.py covers the same decisions without a database.")
+    print("=" * 78)
+    sys.exit(0)
+
+
+if not ADMIN:
+    not_run("GS_TEST_PG is not set (a scratch Postgres this test may create and drop databases on)")
+try:
+    import psycopg
+except ImportError:
+    not_run("psycopg is not installed for %s" % sys.executable)
+if urllib.parse.urlparse(ADMIN).hostname not in ("127.0.0.1", "localhost", "::1"):
+    not_run("GS_TEST_PG points at %r; this test drops databases, so it only runs on this machine"
+            % urllib.parse.urlparse(ADMIN).hostname)
+try:
+    psycopg.connect(ADMIN, autocommit=True, connect_timeout=5).close()
+except Exception as e:
+    not_run("no Postgres answered at GS_TEST_PG (%s)" % type(e).__name__)
+
+sys.path.insert(0, HERE)
+os.environ.pop("DATABASE_URL", None)
+os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")      # this process only reads SEED_USERS below
+import sync_server as S  # noqa: E402
+
+# The demo logins' PINs, taken from the server's own seed list (live only with ENABLE_DEMO_SEED=1, which the
+# servers below set) rather than written into this file.
+PINS = {uid: pin for uid, _name, _role, pin in S.SEED_USERS}
+DBS = []
+
+
+def scratch_db(tag):
+    name = "gs_test_%s_%d" % (tag, os.getpid())
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute('DROP DATABASE IF EXISTS "%s" WITH (FORCE)' % name)
+        c.execute('CREATE DATABASE "%s"' % name)
+    DBS.append(name)
+    u = urllib.parse.urlparse(ADMIN)
+    return name, urllib.parse.urlunparse(u._replace(path="/" + name))
+
+
+def drop_dbs():
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        for name in DBS:
+            c.execute('DROP DATABASE IF EXISTS "%s" WITH (FORCE)' % name)
+
+
+LAUNCH = r"""
+import os, sys, time
+sys.path.insert(0, os.environ["GS_TEST_REPO"])
+sys.dont_write_bytecode = True
+import sync_server as S
+from http.server import ThreadingHTTPServer
+slow = float(os.environ.get("GS_TEST_SLOW_GUARD") or 0)
+if slow:
+    _guard = S._guard_write
+    def _slow_guard(store, rid, data, actor, existing, c=None):
+        if str(rid).startswith("slow-"):
+            time.sleep(slow)
+        return _guard(store, rid, data, actor, existing, c)
+    S._guard_write = _slow_guard
+S.db().close()
+S.bootstrap()
+srv = ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
+with open(os.environ["GS_TEST_PORT_FILE"] + ".tmp", "w") as f:
+    f.write(str(srv.server_address[1]))
+os.replace(os.environ["GS_TEST_PORT_FILE"] + ".tmp", os.environ["GS_TEST_PORT_FILE"])
+srv.serve_forever()
+"""
+
+
+class Server:
+    """The real Handler in its own process, on a port the kernel picks, against one scratch database."""
+
+    def __init__(self, url, slow=0.0):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("TURSO_URL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "VERCEL", "DB_PATH")}
+        env.update(DATABASE_URL=url, ENABLE_DEMO_SEED="1", PYTHONDONTWRITEBYTECODE="1", GS_TEST_REPO=HERE,
+                   UPLOADS_DIR=tempfile.mkdtemp(prefix="gs-pg-live-up-"), GS_TEST_SLOW_GUARD=str(slow))
+        self.log = tempfile.NamedTemporaryFile("w+", prefix="gs-pg-live-", suffix=".log", delete=False)
+        port_file = self.log.name + ".port"
+        env["GS_TEST_PORT_FILE"] = port_file
+        self.p = subprocess.Popen([sys.executable, "-c", LAUNCH], env=env, cwd=tempfile.gettempdir(),
+                                  stdout=self.log, stderr=subprocess.STDOUT)
+        for _ in range(300):
+            if os.path.exists(port_file) or self.p.poll() is not None:
+                break
+            time.sleep(0.05)
+        if not os.path.exists(port_file):
+            self.stop()
+            raise RuntimeError("server did not start; its log is %s" % self.log.name)
+        with open(port_file) as f:
+            self.base = "http://127.0.0.1:%d" % int(f.read())
+
+    def stop(self):
+        self.p.terminate()
+        try:
+            self.p.wait(10)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+
+    def req(self, method, path, body=None, token=None, timeout=60):
+        h = {"Content-Type": "application/json"}
+        if token:
+            h["Authorization"] = "Bearer " + token
+        data = json.dumps(body).encode() if body is not None else None
+        r = urllib.request.Request(self.base + path, data=data, method=method, headers=h)
+        try:
+            with urllib.request.urlopen(r, timeout=timeout) as resp:
+                raw = resp.read()
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            raw, status = e.read(), e.code
+        except Exception as e:                 # no HTTP answer at all: the socket closed or reset
+            return None, repr(e)
+        try:
+            return status, json.loads(raw)
+        except ValueError:
+            return status, raw
+
+    def login(self, uid):
+        st, b = self.req("POST", "/auth/login", {"userId": uid, "pin": PINS[uid]})
+        if st != 200:
+            raise RuntimeError("login %s answered %s %s" % (uid, st, b))
+        return b["token"]
+
+    def push(self, token, recs):
+        return self.req("POST", "/push", {"deviceId": "dev-pg-live", "records": recs}, token=token)
+
+
+def rec(store, rid, data, upd):
+    return {"store": store, "id": rid, "data": dict(data, id=rid), "updatedAt": upd}
+
+
+def stored(url, store, ids):
+    with psycopg.connect(url) as c:
+        return {r[0] for r in c.execute("SELECT id FROM records WHERE store=%s AND id = ANY(%s)",
+                                        (store, list(ids))).fetchall()}
+
+
+def landed_or_failed(label, url, answer, store, ids):
+    """D1's rule for one push: a 200 means every record is stored; anything else means the phone sends again."""
+    st, body = answer
+    have = stored(url, store, ids)
+    if st == 200:
+        check("%s: answered 200, and every record of it is stored" % label, have == set(ids),
+              "answered %s; stored %s; missing %s" % (str(body)[:120], sorted(have), sorted(set(ids) - have)))
+        return True
+    check("%s: answered a failure (%s), so the phone keeps the batch" % (label, st if st else "no answer"), True)
+    return False
+
+
+try:
+    print("D1. A connection dropped part-way through a push")
+    name, url = scratch_db("drop")
+    srv = Server(url, slow=2.0)
+    try:
+        owner = srv.login("u-owner")
+        t0 = int(time.time() * 1000)
+        batch = [rec("buses", "bus-A", {"regNo": "RJ14 A 1"}, t0), rec("buses", "slow-B", {"regNo": "RJ14 B 2"}, t0),
+                 rec("buses", "bus-C", {"regNo": "RJ14 C 3"}, t0)]
+        out = {}
+        th = threading.Thread(target=lambda: out.update(r=srv.push(owner, batch)))
+        th.start()
+        time.sleep(0.8)                        # bus-A is written; the push is asleep in slow-B's guard
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            n = c.execute("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname=%s",
+                          (name,)).fetchone()[0]
+        th.join()
+        check("the server's connection was cut while the push was inside its transaction", n >= 1)
+        if not landed_or_failed("the cut push", url, out["r"], "buses", ["bus-A", "slow-B", "bus-C"]):
+            again = srv.push(owner, batch)
+            check("sent again, as the phone does, it lands whole",
+                  again[0] == 200 and stored(url, "buses", ["bus-A", "slow-B", "bus-C"]) == {"bus-A", "slow-B", "bus-C"},
+                  "answered %s" % (again,))
+    finally:
+        srv.stop()
+
+    print("\nD1. Two containers deadlock on the same two buses")
+    name, url = scratch_db("deadlock")
+    a, b = Server(url, slow=2.0), Server(url, slow=2.0)
+    try:
+        own_a, sup_b = a.login("u-owner"), b.login("u-sup")
+        t0 = int(time.time() * 1000)
+        batch_a = [rec("buses", "bus-P", {"regNo": "P from A"}, t0), rec("buses", "slow-A", {"regNo": "SA"}, t0),
+                   rec("buses", "bus-Q", {"regNo": "Q from A"}, t0)]
+        batch_b = [rec("buses", "bus-Q", {"regNo": "Q from B"}, t0), rec("buses", "slow-B", {"regNo": "SB"}, t0),
+                   rec("buses", "bus-P", {"regNo": "P from B"}, t0)]
+        out = {}
+        ta = threading.Thread(target=lambda: out.update(a=a.push(own_a, batch_a)))
+        tb = threading.Thread(target=lambda: out.update(b=b.push(sup_b, batch_b)))
+        ta.start()
+        time.sleep(0.3)
+        tb.start()
+        ta.join()
+        tb.join()
+        ok_a = landed_or_failed("container A's push", url, out["a"], "buses", ["bus-P", "slow-A", "bus-Q"])
+        ok_b = landed_or_failed("container B's push", url, out["b"], "buses", ["bus-Q", "slow-B", "bus-P"])
+        for ok, srv, tok, batch in ((ok_a, a, own_a, batch_a), (ok_b, b, sup_b, batch_b)):
+            if not ok:
+                srv.push(tok, batch)               # as the phone does: the same batch, unchanged
+        everything = {"bus-P", "bus-Q", "slow-A", "slow-B"}
+        check("after any failed push is sent again, all four records are stored",
+              stored(url, "buses", everything) == everything)
+    finally:
+        a.stop()
+        b.stop()
+finally:
+    drop_dbs()
+
+print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
+sys.exit(1 if FAILS else 0)

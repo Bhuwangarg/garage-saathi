@@ -517,6 +517,7 @@ class _PgConn:
     def __init__(self, dsn):
         import psycopg
         self._psycopg = psycopg
+        self._idle = psycopg.pq.TransactionStatus.IDLE
         self._dsn = dsn
         self._c = self._open()
 
@@ -535,23 +536,59 @@ class _PgConn:
             pass
         self._c = self._open()
 
+    def _run(self, q, params):
+        cur = self._c.cursor()
+        cur.execute(q, tuple(params))
+        return _PgCursor(cur)
+
+    def _abort(self):
+        """End a transaction that failed. Rolled back, the connection serves the next
+        one; a broken connection cannot be, so it is closed and the next statement
+        opens a new one."""
+        try:
+            self._c.rollback()
+        except Exception:
+            try:
+                self._c.close()
+            except Exception:
+                pass
+
     def execute(self, sql, params=()):
         q = sql.replace("?", "%s")
         with _PgConn._lock:
-            try:
-                cur = self._c.cursor()
-                cur.execute(q, tuple(params))
-            except Exception:
-                # A dropped connection (Supabase idles them out) must not take the
-                # process down — reconnect once and retry before giving up.
+            if self._c.closed:
                 self._reconnect()
-                cur = self._c.cursor()
-                cur.execute(q, tuple(params))
-            return _PgCursor(cur)
+            fresh = self._c.info.transaction_status == self._idle
+            try:
+                return self._run(q, params)
+            except Exception:
+                # Postgres ends the whole transaction when one statement in it fails,
+                # and a dropped socket takes it too. This used to reconnect and re-run
+                # just the failed statement, so push() carried on without whatever the
+                # transaction had already written, committed the rest and answered
+                # `applied: N` (server-bugs report, D1). The caller has to hear it:
+                # the transaction is rolled back and the error goes up, and a phone
+                # whose push fails keeps its outbox and sends the batch again.
+                if not (fresh and self._c.broken):
+                    self._abort()
+                    raise
+            # A dropped connection (Supabase idles them out) under a statement that
+            # opened no transaction: nothing was written on it, so the statement runs
+            # once more on a new connection rather than failing the request.
+            self._reconnect()
+            try:
+                return self._run(q, params)
+            except Exception:
+                self._abort()
+                raise
 
     def commit(self):
         with _PgConn._lock:
-            self._c.commit()
+            try:
+                self._c.commit()
+            except Exception:
+                self._abort()
+                raise
 
     def close(self):
         # Deliberately NOT closing: the connection is shared and reused.
@@ -742,8 +779,8 @@ def db():
         c.execute("""CREATE INDEX IF NOT EXISTS loginfails_k ON loginfails(k)""")
         # One id per login attempt, so a successful attempt can remove exactly the
         # row it added (many attempts land in the same second).
-        # Commit first: on Postgres a failing ALTER (column already there) makes
-        # the connection reconnect, which would drop anything not yet committed.
+        # Commit first: on Postgres a failing ALTER (column already there) rolls
+        # back its transaction, which would drop anything not yet committed.
         try:
             c.commit()
         except Exception:
