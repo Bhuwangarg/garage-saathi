@@ -116,13 +116,26 @@ var NextInbox = (function (root) {
   function T() { return root.NextToday ? root.NextToday.util : null; }
 
   function locale() { return W.lang() === 'hi' ? 'hi-IN' : 'en-IN'; }
+  /* One Intl.DateTimeFormat per language and pattern, made the first time it is asked for and kept. toLocaleDateString
+     builds a new one on every call, and a date is named on most rows of the index, which the Inbox badge asks for on
+     every redraw: 1.4 s of the owner's first sync on a slow office PC went there (speed audit #2c, CPU profile). The
+     words are the same byte for byte: toLocaleDateString makes the same formatter from the same language and options,
+     and throws it away. Only a date that is no date is still handed to the browser's own call: format() throws on it,
+     where every toLocale call writes "Invalid Date", as this did before. */
+  var PATTERN = { day: { day: 'numeric', month: 'long' }, weekday: { weekday: 'long' }, time: { hour: '2-digit', minute: '2-digit' } };
+  var formats = {};
+  function dateText(ms, name) {
+    var d = new Date(ms), l = locale(), k = l + '|' + name;
+    if (isNaN(d.getTime())) return d.toLocaleDateString(l);
+    return (formats[k] || (formats[k] = new Intl.DateTimeFormat(l, PATTERN[name]))).format(d);
+  }
   function dateName(ms) {
     if (ms === null || ms === undefined) return '';
-    try { return new Date(ms).toLocaleDateString(locale(), { day: 'numeric', month: 'long' }); } catch (e) { return String(ms); }
+    try { return dateText(ms, 'day'); } catch (e) { return String(ms); }
   }
   function dayName(ms) {
     if (ms === null || ms === undefined) return '';
-    try { return new Date(ms).toLocaleDateString(locale(), { weekday: 'long' }); } catch (e) { return dateName(ms); }
+    try { return dateText(ms, 'weekday'); } catch (e) { return dateName(ms); }
   }
   function dayCount(n) { return W.t(n === 1 ? 'n4IDay' : 'n4IDays', [n]); }
   function agoDays(at, now) { return at === null ? '' : dayCount(Math.max(0, Math.round((now - at) / DAY))); }
@@ -177,7 +190,7 @@ var NextInbox = (function (root) {
     return out.join(', ');
   }
   function clock(ms) {
-    try { return new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+    try { return dateText(ms, 'time'); } catch (e) { return ''; }
   }
 
   function unsafeRows(read, me, now) {
@@ -938,7 +951,7 @@ var NextInbox = (function (root) {
     App.defineSheet('n4Answer', answerSpec);
   }
 
-  var api = { index: index, rows: rows, stores: stores, compare: compare, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
+  var api = { dateName: dateName, dayName: dayName, clock: clock, index: index, rows: rows, stores: stores, compare: compare, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));
