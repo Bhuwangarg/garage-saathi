@@ -5263,6 +5263,11 @@ def _shape_problem(r):
         return "record id must be text"
     if _stamp(r.get("updatedAt")) is None:
         return "record updatedAt must be a time in milliseconds"
+    # Here, not only in push()'s checks for a signed-in sender: /admin/import pushes with no sender,
+    # and stored a list, a string, a number or null as sent. own_row_ok and member_row_ok, the backstop
+    # on what each login is sent, have no field to read in one, so they let it through (V2's report).
+    if not isinstance(r.get("data"), dict):
+        return "record data must be an object"
     # _body() refuses a bare NaN or Infinity, but a number too large for a float (1e400) still
     # reads as infinity, and push() has callers other than /push (server-bugs report, C2).
     if _has_nonfinite(r.get("data")):
