@@ -1025,6 +1025,28 @@ def _upsert_record(c, store, rid, data, updated, base_rev):
     return rev
 
 
+# The key of the one advisory lock every writer of a rev takes on Postgres. Any
+# number nothing else in the database locks on; this one is a hash of the name.
+_REV_LOCK = 86925391995874562
+
+
+def _base_rev(c):
+    """The highest rev handed out so far: the next record written takes base + 1
+    (_upsert_record). Call it with _lock held, and commit before leaving it.
+
+    _lock is per process, and production is several containers on one database.
+    Two of them read the same MAX(rev), so two rows got one rev, and a device whose
+    cursor had already passed that rev never received the second row (server-bugs
+    report, D4; LIVE-ISSUES 3). On Postgres every writer therefore first takes an
+    advisory lock that is held until its transaction ends, and reads MAX(rev) only
+    once it has it, when the last writer's rows are committed. Two statements, not
+    one: a statement reads the database as it was when the statement began, which
+    for a combined one is before the wait for the lock. SQLite is as it was."""
+    if isinstance(c, _PgConn):
+        c.execute("SELECT pg_advisory_xact_lock(%d)" % _REV_LOCK)
+    return c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+
+
 def seed_users():
     with _lock:
         c = db()
@@ -1039,7 +1061,7 @@ def seed_users():
                           (uid, name, role, salt, hash_pin(salt, pin)))
                 # publish a PIN-FREE user record so devices see the roster but never
                 # the credential (PINs live only as salted hashes, server-side).
-                rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev = _base_rev(c)
                 _upsert_record(c, "users", uid,
                                {"id": uid, "name": name, "role": role}, now_ms(), rev)
         c.commit()
@@ -1116,7 +1138,7 @@ def purge_demo_users():
                 # left the demo tile on every phone that had already synced —
                 # visible on the login screen, with a PIN that may still be
                 # cached on it.
-                rev0 = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev0 = _base_rev(c)
                 _upsert_record(c, "users", uid, {"id": uid, "_deleted": True}, now_ms(), rev0)
                 removed.append(uid)
         c.commit()
@@ -1281,7 +1303,7 @@ def do_login(user_id, pin):
         with _lock:
             c2 = db()
             c2.execute("UPDATE users SET last_login=? WHERE id=?", (now, row[0]))
-            rev = c2.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            rev = _base_rev(c2)
             _upsert_record(c2, "users", row[0],
                            {"id": row[0], "name": row[1], "role": row[2], "lastLoginAt": now}, now, rev)
             c2.commit()
@@ -1405,7 +1427,7 @@ def create_user(name, role, pin):
         c = db()
         c.execute("INSERT INTO users(id,name,role,salt,pin_hash) VALUES(?,?,?,?,?)",
                   (uid, name, role, salt, hash_pin(salt, pin)))
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
         _upsert_record(c, "users", uid, {"id": uid, "name": name, "role": role}, now_ms(), rev)
         c.commit()
         c.close()
@@ -1439,7 +1461,7 @@ def rename_user(user_id, name):
                 data = {}
         data.update({"id": user_id, "name": name, "role": row[2]})
         data.pop("_deleted", None)
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
         _upsert_record(c, "users", user_id, data, now_ms(), rev)
         c.commit()
         c.close()
@@ -2742,7 +2764,7 @@ def _claim_put_sent(cid, sent):
             if not old.get("_createdBy"):
                 data["_createdBy"], data["_createdRole"] = sent.get("_by"), sent.get("_byRole")
             upd = max(now, (row[0] or 0) + 1 if row else 0)
-            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            rev = _base_rev(c)
             _upsert_record(c, "claims", cid, data, upd, rev)
             c.commit()
             return data
@@ -3189,7 +3211,7 @@ def ingest_redpro(body, now=None):
     written = skipped = 0
     with _lock:
         c = db()
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
 
         def get(store, rid):
             row = c.execute("SELECT data FROM records WHERE store=? AND id=?", (store, rid)).fetchone()
@@ -3429,7 +3451,7 @@ def its_lookup_batch(pnrs, actor, session_factory=None, clock=time.monotonic):
             error = "ITS did not answer as expected: " + str(e)[:160]
     with _lock:
         c = db()
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
         for p, trip in done:
             crew, why = _crew_match(c, trip.get("driverPhone")) if trip else (None, "pnr-not-found")
             rec = {"id": "it-" + p, "pnr": p, "found": bool(trip), "lookedUpAt": now, "by": actor["id"], "v": ITS_LOOKUP_VERSION,
@@ -3506,7 +3528,7 @@ def _store_row(c, store, rid):
 
 
 def _save_readings(c, reviews_by_id, readings, model):
-    rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+    rev = _base_rev(c)
     now = now_ms()
     for rid, reading in readings.items():
         rv = reviews_by_id.get(rid)
@@ -3563,7 +3585,7 @@ def review_ai_retry():
             meta = _store_rows(c, "aimeta").get("rv-batch") or {"id": "rv-batch"}
             if meta.get("batchId"):
                 return 409, {"error": "a batch is still open"}
-            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            rev = _base_rev(c)
             _upsert_record(c, "aimeta", "rv-batch", dict(meta, pauseUntil=None), now_ms(), rev)
             c.commit()
         finally:
@@ -3618,7 +3640,7 @@ def review_ai_tick(call=None):
                 c = db()
                 try:
                     out["classified"] += _save_readings(c, reviews, got, meta.get("model") or AI_MODEL)
-                    rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                    rev = _base_rev(c)
                     # A batch that mostly failed is never sent again by itself: the job pauses and says why.
                     failed = bad_n and bad_n >= ok_n
                     _upsert_record(c, "aimeta", "rv-batch", {"id": "rv-batch", "batchId": None, "lastBatch": meta["batchId"],
@@ -3653,7 +3675,7 @@ def review_ai_tick(call=None):
         with _lock:
             c = db()
             try:
-                rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev = _base_rev(c)
                 _upsert_record(c, "aimeta", "rv-batch", {
                     "id": "rv-batch", "batchId": b.get("id"), "model": AI_MODEL, "at": now_ms(),
                     "chunks": {"c%d" % n: [r["id"] for r in ch] for n, ch in enumerate(parts)},
@@ -3750,7 +3772,7 @@ def names_ai_tick(call=None):
         with _lock:
             c = db()
             try:
-                rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev = _base_rev(c)
                 for it in items:
                     a = got.get(it["pair"]["id"])
                     if not a:
@@ -3850,7 +3872,7 @@ def gate_ai_tick(call=None):
         with _lock:
             c = db()
             try:
-                rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev = _base_rev(c)
                 _upsert_record(c, "gateai", rec["id"], rec, now_ms(), rev)
                 c.commit()
             finally:
@@ -3968,7 +3990,7 @@ def core_ai_tick(call=None):
         with _lock:
             c = db()
             try:
-                rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev = _base_rev(c)
                 _upsert_record(c, "coreai", rec["id"], rec, now_ms(), rev)
                 c.commit()
             finally:
@@ -4043,7 +4065,7 @@ def report_ai_tick(call=None):
         with _lock:
             c = db()
             try:
-                rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev = _base_rev(c)
                 _upsert_record(c, "reportai", rec["id"], rec, now_ms(), rev)
                 c.commit()
             finally:
@@ -4121,7 +4143,7 @@ def coach_ai_tick(call=None):
         with _lock:
             c = db()
             try:
-                rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev = _base_rev(c)
                 _upsert_record(c, "coachai", nid, rec, now_ms(), rev)
                 c.commit()
             finally:
@@ -4152,7 +4174,7 @@ def coach_decide(actor, b):
                     note["aiHi"] = note.get("aiHi") or note["hi"]     # what Claude wrote, kept
                 note["hi"] = hi
             note.update(status="approved" if decision == "approve" else "skipped", decidedBy=actor["id"], decidedAt=now_ms())
-            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            rev = _base_rev(c)
             _upsert_record(c, "coachai", nid, note, now_ms(), rev)
             c.commit()
         finally:
@@ -4458,7 +4480,7 @@ def digest_tick(force=False, biz="Mahalaxmi Travels", call=None, now=None):
     with _lock:
         c = db()
         try:
-            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            rev = _base_rev(c)
             _upsert_record(c, "digest", rec["id"], rec, now_ms(), rev)
             c.commit()
         finally:
@@ -4920,7 +4942,7 @@ def push(records, actor=None):
     quarantine exactly the record the server objected to."""
     with _lock:
         c = db()
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
         applied = 0
         rejected = 0
         refused = []
@@ -5152,7 +5174,7 @@ def backfill_contacts(records, actor):
     added = merged = 0
     with _lock:
         c = db()
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
         for r in records or []:
             store, rid, data = r.get("store"), r.get("id"), r.get("data")
             fields = BACKFILL_FIELDS.get(store)
@@ -5541,9 +5563,11 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
     zero and hit the same wall: a brand-new device could never finish syncing,
     and every phone being handed out is a brand-new device.
 
-    Paging is by rev, and a page never splits a rev group. push() gives every
-    record in one batch the same rev, so cutting mid-group would let the client
-    advance its cursor past records it never received.
+    Paging is by rev, and a page never splits a rev group. Every record written
+    takes a rev of its own (_upsert_record), but two rows can still share one:
+    two containers did that before revs were taken under a shared lock (see
+    _base_rev), and two processes on one SQLite file still can. Cutting mid-group
+    would let the client advance its cursor past records it never received.
     """
     limit = limit or PULL_LIMIT
     # Leave out the stores this actor could never be sent anyway. Both queries below
@@ -5634,7 +5658,7 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
             " ORDER BY rev ASC LIMIT ?", tuple([since, maxrev] + gap_args + [limit])).fetchall()
         # Trim to the byte budget before anything else looks at the page. The cut
         # lands on a rev boundary for the same reason the count-based one does:
-        # push() gives every record in one batch the same rev, and splitting a group
+        # two rows can share a rev (see the docstring), and splitting a group
         # would let the client advance its cursor past records it never received.
         trimmed_for_bytes = False
         if rows:
@@ -5909,7 +5933,7 @@ def ingest_gps(events):
     if new_events:
         with _lock:
             c = db()
-            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            rev = _base_rev(c)
             now = now_ms()
             for ev in new_events:
                 rev = _upsert_record(c, "gpsevents", ev["id"], ev, now, rev)
@@ -6371,7 +6395,7 @@ def _wa_note_inbound(phone, wa_message_id):
            "lastMessageId": wa_message_id, "updatedAt": now}
     with _lock:
         c = db()
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
         _upsert_record(c, "waconv", tail, rec, now, rev)
         c.commit(); c.close()
 
@@ -6658,7 +6682,7 @@ def odometer_submit(phone, image_data_url, source="test", dry=False):
                    or int(cur.get("odometer") or 0) > km)
         if changed:
             log["status"] = "held-changed"
-            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            rev = _base_rev(c)
             _upsert_record(c, "odometerlogs", log["id"], log, now, rev)
             c.commit(); c.close()
             return {"status": "held", "bus": bus.get("regNo"), "km": km, "reply":
@@ -6666,7 +6690,7 @@ def odometer_submit(phone, image_data_url, source="test", dry=False):
         cur["odometer"] = km
         cur["odometerAt"] = now
         cur["updatedAt"] = max(now, int(cur.get("updatedAt") or 0) + 1)
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
         rev = _upsert_record(c, "buses", cur["id"], cur, cur["updatedAt"], rev)
         _upsert_record(c, "odometerlogs", log["id"], log, now, rev)
         c.commit(); c.close()
@@ -6679,7 +6703,7 @@ def odometer_submit(phone, image_data_url, source="test", dry=False):
 def _write_odo_log(log):
     with _lock:
         c = db()
-        rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+        rev = _base_rev(c)
         _upsert_record(c, "odometerlogs", log["id"], log, log["at"], rev)
         c.commit(); c.close()
 
@@ -6695,7 +6719,7 @@ def store_challan_snapshot(payload):
     try:
         with _lock:
             c = db()
-            rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            rev = _base_rev(c)
             _upsert_record(c, "challans", payload["rc"], payload, payload["updatedAt"], rev)
             c.commit(); c.close()
     except Exception:
@@ -7563,7 +7587,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Tombstone the synced roster row too, so every device drops the
                 # name from its login screen instead of offering an account that
                 # can no longer authenticate.
-                rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                rev = _base_rev(c)
                 _upsert_record(c, "users", uid, {"id": uid, "_deleted": True}, now_ms(), rev)
                 c.commit()
                 c.close()

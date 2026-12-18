@@ -18,6 +18,8 @@ What must hold, and the finding each section is about:
   S3  A push that raises part-way (a malformed record after a stock change) is answered, and leaves
       nothing open for a later request to commit. A storekeeper's stock count used to change that way
       with no stock-move row, and the push itself got no answer at all.
+  D4  Two containers writing at once never give two rows one rev, and a device pulling in between
+      receives both rows. It used to move its cursor past the shared rev and never get the second.
 
 It needs a Postgres it may create and drop databases on, and psycopg for the Python that runs it:
 
@@ -182,6 +184,20 @@ class Server:
     def push(self, token, recs):
         return self.req("POST", "/push", {"deviceId": "dev-pg-live", "records": recs}, token=token)
 
+    def drain(self, token, since=0):
+        """Pull page after page from `since`, as a device does: (records by store|id, the cursor it ends on)."""
+        got = {}
+        for _ in range(200):
+            st, b = self.req("GET", "/pull?since=%d" % since, token=token)
+            if st != 200:
+                raise RuntimeError("pull answered %s %s" % (st, str(b)[:200]))
+            for r in b["records"]:
+                got[r["store"] + "|" + r["id"]] = r
+            since = b["maxRev"]
+            if not b["more"]:
+                return got, since
+        raise RuntimeError("pull never reached the end")
+
 
 def rec(store, rid, data, upd):
     return {"store": store, "id": rid, "data": dict(data, id=rid), "updatedAt": upd}
@@ -231,7 +247,8 @@ try:
     finally:
         srv.stop()
 
-    print("\nD1. Two containers deadlock on the same two buses")
+    print("\nD1. Two containers write the same two buses in opposite orders (a deadlock, until revs were "
+          "taken under one lock)")
     name, url = scratch_db("deadlock")
     a, b = Server(url, slow=2.0), Server(url, slow=2.0)
     try:
@@ -313,6 +330,32 @@ try:
               (qty == 10 and moves == 0) or (qty == 3 and moves >= 1))
     finally:
         srv.stop()
+
+    print("\nD4. Two containers write at once while a device pulls through one of them")
+    name, url = scratch_db("rev")
+    a, b = Server(url, slow=2.0), Server(url)
+    try:
+        owner = a.login("u-owner")
+        device = b.login("u-sup")
+        _, cur = b.drain(device)
+        t0 = int(time.time() * 1000)
+        out = {}
+        th = threading.Thread(target=lambda: out.update(r=a.push(owner, [rec("buses", "slow-X", {"regNo": "RJ14 X 1"}, t0)])))
+        th.start()
+        time.sleep(0.7)                        # container A has its rev and is asleep in slow-X's guard
+        fast = b.push(owner, [rec("buses", "fast-Y", {"regNo": "RJ14 Y 2"}, t0)])
+        got, cur = b.drain(device, cur)        # the device pulls through container B meanwhile
+        th.join()
+        later, cur = b.drain(device, cur)
+        check("both pushes landed", fast[0] == 200 and out["r"][0] == 200, "B %s, A %s" % (fast, out["r"]))
+        check("the device received slow-X", "buses|slow-X" in got or "buses|slow-X" in later,
+              "it received %s, then %s" % (sorted(got), sorted(later)))
+        with psycopg.connect(url) as c:
+            shared = c.execute("SELECT rev, COUNT(*) FROM records GROUP BY rev HAVING COUNT(*) > 1").fetchall()
+        check("no two rows share a rev", not shared, "shared revs (rev, rows): %s" % shared)
+    finally:
+        a.stop()
+        b.stop()
 finally:
     drop_dbs()
 

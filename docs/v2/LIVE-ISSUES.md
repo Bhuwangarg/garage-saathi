@@ -106,16 +106,18 @@ crew PII, GPS, reviews and `crewnotes` only.
 several containers, so two concurrent pushes can read the same maximum.
 
 This is **not** the paging bug it looks like: `/pull` deliberately never splits
-a rev group (`sync_server.py:3866`), because `push()` gives a whole batch one
-rev. Two batches sharing a rev are delivered together.
+a rev group (`sync_server.py:3866`), so two batches sharing a rev are delivered
+together when both were committed before the pull. (This used to say `push()`
+gives a whole batch one rev. It does not: every record takes a rev of its own.)
 
 The residual hazard is narrower. Push A reads max=500, then spends time
 validating its batch and logging stock moves. Push B commits 501. A pull drains
 501 and advances its cursor. Push A then commits its own records at 501, and
 `WHERE rev > 501` excludes them for that device for ever.
 
-**To find out whether it has happened.** One push has one actor, so a rev
-holding two users' records means two pushes collided on it. Read-only:
+**To find out whether it has happened.** Every record takes a rev of its own,
+so any rev holding two rows is a collision; the query below finds the ones
+between two people's pushes. Read-only:
 
 ```sql
 SELECT rev, COUNT(*) AS rows, COUNT(DISTINCT data::jsonb->>'_by') AS actors
