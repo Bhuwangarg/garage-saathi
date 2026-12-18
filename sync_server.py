@@ -1771,6 +1771,15 @@ FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
 # Server stamps and bookkeeping that differ on every write and are not content.
 _META = ("updatedAt", "_by", "_byRole", "_org", "_createdBy", "_createdRole")
+# What the server keeps on a record for itself and no device reads: a job card's former crew, which only a
+# mechanic's pull filter matches (v2_perms.former_crew_ids; server-bugs report, W3). The jobcards guard works
+# it out again on every write once a card's crew has changed, so it differed from the body of nearly every
+# write, and push() took that for a correction: it stamped the write above the stored row and applied it.
+# The store's copy of a card from before a move, pushed after the move, put the old crew back, and the
+# remark and priority with it (review of 18 Dec, F1); bc79b27 refused that write as stale. push() leaves
+# these out when it asks whether the guards changed a payload, and a retry is judged without them, as the
+# device that sent it never had them.
+_SERVER_ONLY = {"jobcards": ("prevAssignees",)}
 
 
 # Fields the server stamps from the token or its own clock on the FIRST write, so
@@ -1787,6 +1796,7 @@ _REPLAY_STAMPED = {
     # claim it pulled, with any of these missing or different, changed nothing a
     # person typed -- and the sent record is never the device's to change anyway.
     "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS,
+    "jobcards":   _SERVER_ONLY["jobcards"],
 }
 
 
@@ -1794,6 +1804,14 @@ def _same_except(a, b, allowed):
     """Are records a and b equal apart from the `allowed` fields and metadata?"""
     keys = (set(a) | set(b)) - set(allowed) - set(_META)
     return all(a.get(k) == b.get(k) for k in keys)
+
+
+def _as_compared(store, data):
+    """`data` as push() compares it before and after the guards: without what only the server reads."""
+    skip = _SERVER_ONLY.get(store)
+    if skip:
+        data = {k: v for k, v in data.items() if k not in skip}
+    return json.dumps(data, sort_keys=True)
 
 
 def _crew_by_id(c, crew_id):
@@ -5458,7 +5476,7 @@ def push(records, actor=None):
                 applied += 1
                 continue
             if actor:
-                before_guard = json.dumps(data, sort_keys=True)
+                before_guard = _as_compared(store, data)
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
                         if lowering else {})
                 reason = _guard_write(store, rid, data, actor, existing, c)
@@ -5475,7 +5493,9 @@ def push(records, actor=None):
                 # what it already holds — so the correction was pulled by every
                 # OTHER phone and never by the one that needed it, which went on
                 # showing the job card without the part. A changed payload gets
-                # a later timestamp so its author sees it too.
+                # a later timestamp so its author sees it too. What only the
+                # server reads (_SERVER_ONLY) is no correction its author needs,
+                # and counting it let an older write in over a newer one.
                 #
                 # An edit made on an old copy is always one: what it holds is the
                 # stored row with this phone's change on it, whatever the phone's
@@ -5485,7 +5505,7 @@ def push(records, actor=None):
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
-                if old_copy or json.dumps(data, sort_keys=True) != before_guard:
+                if old_copy or _as_compared(store, data) != before_guard:
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts
