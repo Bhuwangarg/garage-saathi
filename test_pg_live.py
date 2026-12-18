@@ -12,6 +12,9 @@ What must hold, and the finding each section is about:
   D1  A push whose transaction is cut short -- the connection dropped, or Postgres picked it as a deadlock
       victim -- either answers with a failure, so the phone keeps its outbox and sends again, or stored
       every record it was given. It used to answer `applied: N` and keep only the tail of the batch.
+      And one request's failure is its own: on a threaded server every request shared the one
+      connection, so another request's failing statement -- one with no login at all -- rolled back a
+      push that went on to answer `applied: N`.
 
 It needs a Postgres it may create and drop databases on, and psycopg for the Python that runs it:
 
@@ -254,6 +257,34 @@ try:
     finally:
         a.stop()
         b.stop()
+
+    print("\nOne process: another request's failing statement arrives while a push is in its transaction")
+    name, url = scratch_db("thread")
+    srv = Server(url, slow=2.0)
+    try:
+        owner = srv.login("u-owner")
+        t0 = int(time.time() * 1000)
+        batch = [rec("buses", "bus-A", {"regNo": "RJ14 A 1"}, t0), rec("buses", "slow-B", {"regNo": "RJ14 B 2"}, t0),
+                 rec("buses", "bus-C", {"regNo": "RJ14 C 3"}, t0)]
+        out = {}
+        th = threading.Thread(target=lambda: out.update(r=srv.push(owner, batch)))
+        th.start()
+        time.sleep(0.8)
+        # No login needed: a bearer token with a NUL in it makes the token lookup's SELECT fail on Postgres.
+        # Sent over a raw socket because an HTTP client may refuse to put a NUL in a header at all.
+        k = socket.create_connection(("127.0.0.1", int(srv.base.rsplit(":", 1)[1])), timeout=20)
+        k.sendall(b"GET /pull?since=0 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer a\x00b.9999999999.x\r\n"
+                  b"Connection: close\r\n\r\n")
+        try:
+            while k.recv(65536):
+                pass
+        except OSError:
+            pass
+        k.close()
+        th.join()
+        landed_or_failed("the push", url, out["r"], "buses", ["bus-A", "slow-B", "bus-C"])
+    finally:
+        srv.stop()
 finally:
     drop_dbs()
 

@@ -506,20 +506,74 @@ class _PgConn:
     drift apart — the statements themselves are already portable now that the
     INSERT OR REPLACEs are ON CONFLICT.
 
-    One connection is shared for the life of the process, guarded by a lock:
-    /pull runs on a 4-second timer on every device, and opening a fresh Postgres
-    connection per request would be both slow and a good way to exhaust Supabase's
-    connection limit. close() therefore commits and keeps the socket.
+    One connection per thread, kept between requests: /pull runs on a 4-second
+    timer on every device, and opening a fresh Postgres connection per request
+    would be both slow and a good way to exhaust Supabase's connection limit. A
+    request hands its connection back when it ends (release()) and the next one
+    takes it; close() therefore commits and keeps the socket.
+
+    It was one connection for the whole process, and `python sync_server.py`
+    serves each request on a thread of its own, so every request in flight was
+    in ONE transaction: a request's close() committed another's half-done push,
+    and a request's failed statement rolled back another's push, which went on
+    to answer `applied: N` (server-bugs report, D1 -- the failing request needed
+    no login at all).
     """
 
-    _lock = threading.Lock()
+    # Spare connections kept open once a burst of requests is over. A Vercel
+    # instance serves one request at a time and reuses one; a threaded server
+    # keeps a few, and opens more only while more requests overlap.
+    KEEP_IDLE = 4
 
     def __init__(self, dsn):
         import psycopg
         self._psycopg = psycopg
         self._idle = psycopg.pq.TransactionStatus.IDLE
         self._dsn = dsn
+        self._mine = threading.local()
+        self._spare = []
+        self._spare_lock = threading.Lock()
+        # Opened here, so an unreachable database fails at db() as it always has.
         self._c = self._open()
+
+    @property
+    def _c(self):
+        """This thread's connection: the one it holds, else a spare, else a new one."""
+        c = getattr(self._mine, "c", None)
+        if c is None:
+            with self._spare_lock:
+                c = self._spare.pop() if self._spare else None
+            self._mine.c = c = c or self._open()
+        return c
+
+    @_c.setter
+    def _c(self, c):
+        self._mine.c = c
+
+    def release(self):
+        """The request on this thread is over: its connection goes back for the
+        next one. Anything it left uncommitted is rolled back first, as SQLite
+        does with a connection that is dropped -- a request commits what it
+        means to keep, and every write in this file does."""
+        c = getattr(self._mine, "c", None)
+        self._mine.c = None
+        if c is None:
+            return
+        try:
+            if not c.closed and c.info.transaction_status != self._idle:
+                c.rollback()
+            keep = not c.closed
+        except Exception:
+            keep = False
+        if keep:
+            with self._spare_lock:
+                if len(self._spare) < self.KEEP_IDLE:
+                    self._spare.append(c)
+                    return
+        try:
+            c.close()
+        except Exception:
+            pass
 
     def _open(self):
         # prepare_threshold=None disables psycopg's automatic PREPARE. Supabase's
@@ -555,43 +609,42 @@ class _PgConn:
 
     def execute(self, sql, params=()):
         q = sql.replace("?", "%s")
-        with _PgConn._lock:
-            if self._c.closed:
-                self._reconnect()
-            fresh = self._c.info.transaction_status == self._idle
-            try:
-                return self._run(q, params)
-            except Exception:
-                # Postgres ends the whole transaction when one statement in it fails,
-                # and a dropped socket takes it too. This used to reconnect and re-run
-                # just the failed statement, so push() carried on without whatever the
-                # transaction had already written, committed the rest and answered
-                # `applied: N` (server-bugs report, D1). The caller has to hear it:
-                # the transaction is rolled back and the error goes up, and a phone
-                # whose push fails keeps its outbox and sends the batch again.
-                if not (fresh and self._c.broken):
-                    self._abort()
-                    raise
-            # A dropped connection (Supabase idles them out) under a statement that
-            # opened no transaction: nothing was written on it, so the statement runs
-            # once more on a new connection rather than failing the request.
+        if self._c.closed:
             self._reconnect()
-            try:
-                return self._run(q, params)
-            except Exception:
+        fresh = self._c.info.transaction_status == self._idle
+        try:
+            return self._run(q, params)
+        except Exception:
+            # Postgres ends the whole transaction when one statement in it fails,
+            # and a dropped socket takes it too. This used to reconnect and re-run
+            # just the failed statement, so push() carried on without whatever the
+            # transaction had already written, committed the rest and answered
+            # `applied: N` (server-bugs report, D1). The caller has to hear it:
+            # the transaction is rolled back and the error goes up, and a phone
+            # whose push fails keeps its outbox and sends the batch again.
+            if not (fresh and self._c.broken):
                 self._abort()
                 raise
+        # A dropped connection (Supabase idles them out) under a statement that
+        # opened no transaction: nothing was written on it, so the statement runs
+        # once more on a new connection rather than failing the request.
+        self._reconnect()
+        try:
+            return self._run(q, params)
+        except Exception:
+            self._abort()
+            raise
 
     def commit(self):
-        with _PgConn._lock:
-            try:
-                self._c.commit()
-            except Exception:
-                self._abort()
-                raise
+        try:
+            self._c.commit()
+        except Exception:
+            self._abort()
+            raise
 
     def close(self):
-        # Deliberately NOT closing: the connection is shared and reused.
+        # Deliberately NOT closing: the connection is kept for this thread's next
+        # statement, and then for the next request.
         self.commit()
 
 
@@ -6671,6 +6724,25 @@ def echallan_lookup(rc_no):
 
 
 # ------------------------------- HTTP --------------------------------------
+def _release_db():
+    """The request on this thread is over: its Postgres connection goes back for
+    the next request (see _PgConn.release). SQLite opens a connection per db()."""
+    if _PG_CONN is not None:
+        _PG_CONN.release()
+
+
+def _one_request(handle):
+    """Wraps do_GET/do_POST. On Vercel those are the entry points (see _boot), so
+    this is the one place every request passes through on both hosts."""
+    def run(self):
+        try:
+            return handle(self)
+        finally:
+            _release_db()
+    run.__name__ = handle.__name__
+    return run
+
+
 class Handler(BaseHTTPRequestHandler):
     # A connection that stops sending holds a thread; do not wait on it forever.
     timeout = 60
@@ -6804,6 +6876,7 @@ class Handler(BaseHTTPRequestHandler):
         self._boot()
         return BaseHTTPRequestHandler.handle_one_request(self)
 
+    @_one_request
     def do_GET(self):
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))
@@ -7254,6 +7327,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             print("bootstrap failed: %s" % e)
 
+    @_one_request
     def do_POST(self):
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))

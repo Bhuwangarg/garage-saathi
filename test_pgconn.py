@@ -23,6 +23,7 @@ test_pg_live.py runs the same failures against a real Postgres where one is avai
 import os
 import sys
 import tempfile
+import threading
 import types
 
 os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
@@ -212,6 +213,115 @@ err = raised(pg.commit)
 check("the failed commit reaches the caller", isinstance(err, OperationalError))
 check("the next statement runs on a fresh connection", raised(lambda: pg.execute("SELECT 1")) is None
       and len(FakeConn.opened) == 2)
+
+
+# --------------------------------------------------------------------------------------------------
+# One request's work is its own. `python sync_server.py` serves each request on its own thread, and
+# every thread used to share the process's one connection: a request's close() (a commit) committed
+# another request's half-done push, and its failed statement rolled that push back while it carried
+# on (report D1's third trigger, t_pg_crossthread2.py: an anonymous request with a NUL in its token).
+def on_thread(*steps):
+    """Run `steps` in order on one new thread, each when its Event is set; returns (thread, done events)."""
+    done = [threading.Event() for _ in steps]
+
+    def run():
+        for (go, fn), ev in zip(steps, done):
+            go.wait(10)
+            fn()
+            ev.set()
+    t = threading.Thread(target=run)
+    t.start()
+    return t, done
+
+
+def release(pg):
+    getattr(pg, "release", lambda: None)()        # the end of a request
+
+
+GO = threading.Event()
+GO.set()
+
+print("\nA request's commit does not commit another request's push half-way")
+pg = fresh()
+release(pg)
+step2 = threading.Event()
+t1, done1 = on_thread((GO, lambda: pg.execute("INSERT INTO records VALUES ('bus-A')")),
+                      (step2, lambda: (pg.execute("INSERT INTO records VALUES ('bus-C')"), pg.commit())))
+done1[0].wait(10)
+t2, done2 = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close())))
+t2.join(10)
+step2.set()
+t1.join(10)
+push_conn = [c for c in FakeConn.opened if "INSERT INTO records VALUES ('bus-A')" in c.log]
+check("the push's two writes were committed together, by the push",
+      len(push_conn) == 1 and push_conn[0].log == ["INSERT INTO records VALUES ('bus-A')",
+                                                   "INSERT INTO records VALUES ('bus-C')", "COMMIT"])
+check("the other request's commit landed on a connection of its own",
+      any(c.log == ["SELECT 1", "COMMIT"] for c in FakeConn.opened))
+
+print("\nA request whose statement fails does not roll back another request's push")
+pg = fresh()
+release(pg)
+step2 = threading.Event()
+t1, done1 = on_thread((GO, lambda: pg.execute("INSERT INTO records VALUES ('bus-A')")),
+                      (step2, lambda: (pg.execute("INSERT INTO records VALUES ('bus-C')"), pg.commit())))
+done1[0].wait(10)
+FakeConn.fail = once("SELECT id FROM users WHERE id='a\x00b'",
+                     lambda: Exception("PostgreSQL text fields cannot contain NUL (0x00) bytes"))
+bad = {}
+t2, done2 = on_thread((GO, lambda: bad.update(e=raised(lambda: pg.execute("SELECT id FROM users WHERE id='a\x00b'")))))
+t2.join(10)
+step2.set()
+t1.join(10)
+push_conn = [c for c in FakeConn.opened if "INSERT INTO records VALUES ('bus-A')" in c.log]
+check("the bad request still fails", bad.get("e") is not None)
+check("the push was not rolled back under it: bus-A and bus-C committed together",
+      len(push_conn) == 1 and "ROLLBACK" not in push_conn[0].log
+      and push_conn[0].log[-3:] == ["INSERT INTO records VALUES ('bus-A')", "INSERT INTO records VALUES ('bus-C')",
+                                     "COMMIT"])
+
+print("\nA connection is not opened per request: the next request takes the one handed back")
+pg = fresh()
+release(pg)
+for n in range(5):
+    t, _ = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close(), release(pg))))
+    t.join(10)
+check("five requests one after another used the one connection", len(FakeConn.opened) == 1)
+
+print("\nWhat a request left open is rolled back before the next request gets the connection")
+pg = fresh()
+release(pg)
+t, _ = on_thread((GO, lambda: (pg.execute("INSERT INTO records VALUES ('left-open')"), release(pg))))
+t.join(10)
+conn = FakeConn.opened[0]
+check("rolled back when it was handed back", conn.log[-1:] == ["ROLLBACK"] and conn.status == _Status.IDLE)
+check("and never committed", "COMMIT" not in conn.log)
+
+print("\nA broken connection is not handed to the next request")
+pg = fresh()
+release(pg)
+t, _ = on_thread((GO, lambda: (pg.execute("SELECT 1"), FakeConn.opened[0].drop(), release(pg))))
+t.join(10)
+t, _ = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close(), release(pg))))
+t.join(10)
+check("the next request opened a working one", len(FakeConn.opened) == 2 and FakeConn.opened[1].log == ["SELECT 1",
+                                                                                                         "COMMIT"])
+
+print("\nOnly a few spare connections are kept once a burst is over")
+pg = fresh()
+release(pg)
+keep = getattr(S._PgConn, "KEEP_IDLE", None)
+hold, gate = [], threading.Event()
+burst = [on_thread((GO, lambda: pg.execute("SELECT 1")), (gate, lambda: (pg.close(), release(pg))))
+         for _ in range((keep or 4) + 3)]
+for t, done in burst:
+    done[0].wait(10)
+gate.set()
+for t, _ in burst:
+    t.join(10)
+check("each request of the burst had a connection of its own", len(FakeConn.opened) == (keep or 4) + 3)
+check("KEEP_IDLE of them stay open for the next requests, the rest are closed",
+      keep is not None and sum(1 for c in FakeConn.opened if not c.closed) == keep)
 
 print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
 sys.exit(1 if FAILS else 0)
