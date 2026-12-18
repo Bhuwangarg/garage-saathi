@@ -453,6 +453,26 @@ item 4).
 
 ## 8. Owner must decide
 
+### Owner's answers (18 Dec 2026)
+
+The owner took the recommendation on Q1 to Q5:
+- **Q1.** The change log (PR 12) goes live first, or in the same release. The calendar's corrections stay switched off
+  until the change log is recording on the live server.
+- **Q2.** Keep the calendar after the clean-up.
+- **Q3.** From the calendar, any past date: correct a fill of any age and add a fill on any past day. The everyday fill
+  form keeps its 31 days.
+- **Q4.** A correction may remove a fill or move it to another bus, for the owner, the supervisor and the crew manager.
+- **Q5.** Diesel only. AdBlue fills keep today's correction path.
+
+Still open, because the answer above did not name them:
+- **Q6:** which logins do the clean-up, and what record they check against.
+- **Q1, PR 12's own two questions:** who may read the change log, and how long changes are kept. The recommendation
+  below stands, but retention and who may see it are the owner's to confirm when PR 12 is reviewed.
+- **Q3, the month the clean-up starts from,** and whether a past month's company bill may change, and who tells the
+  company.
+
+The questions as they were put follow.
+
 **Q1. Should the change log go live before the calendar?**
 - **Today:** the owner believes "we have the logs for it", but the live app does not have them. A fill keeps only who
   logged it and who saved it last, and no old values. The change log that keeps old values is PR 12 (commit
