@@ -303,16 +303,23 @@ const BASE_STORE = 'outboxbase';
 const baseKey = (store, id) => store + '|' + id;
 const _sameVal = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
 
-// The snapshot row for `row`'s R fields, or null for a store that has none.
+/* The snapshot row for `row`'s R fields, or null for a store that has none.
+ *
+ * `baseAt` is the stamp of that copy, which the push sends as `base` (server bug D2, 17 Dec 2026): a device sent its
+ * whole record with only its own stamp, so the server could not tell a change made on the copy it holds from one
+ * made on a copy somebody has changed since, and a note added offline to a card closed meanwhile put the card back
+ * open. 0 for a record this device makes, which started from nothing; null where the copy carries no stamp, and
+ * then nothing is sent rather than a guess. */
 function _baseRow(store, id, row) {
   const fields = R_FIELDS[store];
   if (!fields) return null;
-  const out = { key: baseKey(store, id), store, id, base: {}, at: Date.now() };
+  const baseAt = !row ? 0 : (Number.isInteger(row.updatedAt) && row.updatedAt >= 0 ? row.updatedAt : null);
+  const out = { key: baseKey(store, id), store, id, base: {}, baseAt, at: Date.now() };
   for (const f of fields) {
     const v = row ? row[f] : undefined;
     if (v === undefined) continue;                 // absent is itself a base: see touched()
     if (v !== null && typeof v === 'object' && JSON.stringify(v).length > BASE_MAX_BYTES) {
-      return { key: out.key, store, id, unbounded: true, at: out.at };
+      return { key: out.key, store, id, unbounded: true, baseAt, at: out.at };
     }
     out.base[f] = v;
   }
@@ -712,6 +719,19 @@ const DB = {
       if (!snap || snap.unbounded || !snap.base || !row) continue;   // cannot say: see touched()
       out[id] = fields.filter((f) => !_sameVal(snap.base[f], row[f]));
       if (bases) bases[id] = snap.base;
+    }
+    return out;
+  },
+  /* The stamp of the copy each pending change started from (_baseRow's baseAt), for the keys ("store|id") of one
+   * push, in one read: the push sends it as `base` (server bug D2). Only keys that have one are in the answer -- a
+   * store with no R fields, no snapshot, or a snapshot an earlier build took without it. */
+  async basesAt(keys) {
+    const want = (keys || []).filter((k) => typeof k === 'string' && R_FIELDS[k.slice(0, k.indexOf('|'))]);
+    const snaps = await this.bulkRawGet(BASE_STORE, want);
+    const out = {};
+    for (const k of want) {
+      const at = snaps[k] ? snaps[k].baseAt : null;
+      if (Number.isInteger(at) && at >= 0) out[k] = at;
     }
     return out;
   },

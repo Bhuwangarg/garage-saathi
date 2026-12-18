@@ -1816,13 +1816,25 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
   // Build the wire record for an outbox key. Reads tombstones too (so deletes
   // sync) via the raw getter. Returns null if the row truly vanished.
-  async function recordForKey(key) {
+  // `bases`, when given, is DB.basesAt() for the push (the batch puts them on after its reads): a record that has
+  // one carries it as `base` (server bug D2) -- the server's stamp of the copy its change started from, so the
+  // server can tell whether somebody else's write has landed since. Without it the record goes as it always did.
+  async function recordForKey(key, bases) {
     const i = key.indexOf('|');
     const store = key.slice(0, i), id = key.slice(i + 1);
     const rec = (DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id));
     if (!rec) return null;
-    return { store, id, data: rec, updatedAt: rec.updatedAt || 0 };
+    const out = { store, id, data: rec, updatedAt: rec.updatedAt || 0 };
+    const at = bases ? bases[key] : null;
+    if (Number.isInteger(at) && at >= 0) out.base = at;
+    return out;
   }
+  /* A server copy as a base: its R fields, at the stamp the server keeps the row under -- the one a later push's
+   * `base` is compared with (server bug D2). That is the answer's own stamp where it has one; a row written before the
+   * server stamped its payloads can carry an older one inside its data, and a base taken from that would be stale
+   * against the very copy it came from. */
+  const asBase = (data, at) => (Number.isInteger(at) && data && typeof data === 'object'
+    ? Object.assign({}, data, { updatedAt: at }) : data);
 
   /* A `"stale"` refusal, resolved without anybody being asked about a clock.
    *
@@ -1864,7 +1876,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     for (const f of fields) merged[f] = local[f];
     merged[keyField(store)] = id;                          // the server's copy decides nothing about the key
     merged.updatedAt = Math.max(Number(srv.updatedAt || 0) + 1, now());
-    await DB.putRaw(store, merged, srv.data, dg);
+    // The change now sits on the server's copy, so that copy is its base, `base` and all (server bug D2).
+    await DB.putRaw(store, merged, asBase(srv.data, srv.updatedAt), dg);
     return true;
   }
 
@@ -1901,6 +1914,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const byKey = new Map();
     const readAt = new Map();                  // key -> its write count when it was read for this push (writeSeq)
     const settled = (key) => (writeSeq.get(key) || 0) === readAt.get(key);
+    const sentAs = new Map();                  // key -> the record as it went, for onServer below
+    /* A RECORD THE SERVER TOOK WHILE IT WAS SAVED AGAIN HERE stays on the list (writeSeq), and the change still owed
+     * now sits on the copy that went, not on the one it was first made on (server bug D2). Its base is moved to that
+     * copy: left where it was, the next push would tell the server this device had never seen its own write, and a
+     * field put back in between -- high, then normal again -- would read as nobody's change and never go. A record
+     * that settled took its base off the list with it (dropKey). */
+    const onServer = async (key) => {
+      const rec = sentAs.get(key);
+      if (!rec || settled(key) || !DB.rebase) return;
+      try { await DB.rebase(rec.store, rec.id, rec.data, dgPush); } catch (e) { /* the next push is judged as before */ }
+    };
     let bytes = 0;
     for (const key of keys) {
       /* A RECORD WHOSE PHOTO IS STILL ON ITS WAY TO A URL WAITS ONE TICK, while uploads are going (round 3, item 1).
@@ -1945,8 +1969,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       recs.push(rec);
       bytes += size;
       byKey.set(rec.store + '|' + rec.id, key);
+      sentAs.set(key, rec);
     }
     if (!recs.length) return;
+    /* The stamp each change started from, for the batch in one read, and on each record as `base` (server bug D2;
+     * recordForKey). After the records are read, not before: a wait ahead of the reads hid test_v2_daily_work.js
+     * K5's check that a tick waits for the waiting list a reload rebuilds. One that cannot be read is not sent, and
+     * the record goes as it did before. */
+    let bases = {};
+    try { bases = DB.basesAt ? await DB.basesAt([...sentAs.keys()]) : {}; } catch (e) { bases = {}; }
+    if (gen !== copyGen) throw staleCopy();
+    for (const [key, rec] of sentAs) { if (Number.isInteger(bases[key]) && bases[key] >= 0) rec.base = bases[key]; }
 
     let res;
     if (!token) throw noTokenNow();
@@ -2030,6 +2063,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // used to be cleared here too, with the screen reporting it sent. (A 403
       // applied nothing at all, so on one nothing leaves the list here.)
       if (res.ok) for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
+      if (res.ok) for (const key of byKey.values()) await onServer(key);
       saveOutbox();
       return;
     }
@@ -2039,6 +2073,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // what it understood. Clearing the batch is right — a record it silently skipped
       // would otherwise be resent forever.
       for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
+      for (const key of byKey.values()) await onServer(key);
       saveOutbox();
       return;
     }
@@ -2048,9 +2083,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // something is actually wrong.
     for (const key of byKey.values()) {
       readAt.set(key, writeSeq.get(key) || 0);
-      const read1 = await recordForKey(key);
+      const read1 = await recordForKey(key, bases);
       if (!read1) { dropKey(key); saveOutbox(); continue; }
       const rec = outgoing(read1);               // the same copy the batch sent: links only, each once
+      sentAs.set(key, rec);
       let one;
       if (!token) throw noTokenNow();
       const sent1 = token;
@@ -2070,6 +2106,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         try { said = await one.json(); } catch (e) { said = null; }
         if (!(said && said.ok === true)) throw unreadAnswer('push');
         if (settled(key)) dropKey(key);
+        else await onServer(key);
         saveOutbox();
         continue;
       }
@@ -2720,9 +2757,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
          * for an ordinary pull and wrong for a pending key: the row just written
          * carries this device's change back on top, and a base taken from it would
          * make DB.touched() report nothing and the next stale refusal unresolvable.
-         * The server's own copy is the base. */
+         * The server's own copy is the base -- for a record whose copy WON, and only
+         * that one (server bug D2). A pending record whose arriving copy lost was
+         * written nothing: its change still sits on the copy it started from, and a
+         * base moved to a copy this device never took would tell the server, as
+         * `base`, that it had seen the edit its push is about to put back. */
+        const won = new Set(d.winners.map((w) => w.store + '|' + w.id + '|' + w.rev));
         for (const r of rows) {
-          if (outbox.has(r.store + '|' + r.id) && DB.rebase) await DB.rebase(store, r.id, r.data, dg);
+          const key = r.store + '|' + r.id;
+          if (won.has(key + '|' + r.rev) && outbox.has(key) && DB.rebase) await DB.rebase(store, r.id, asBase(r.data, r.updatedAt), dg);
         }
         d.winners.forEach(noteStored);
       } catch (e) {
