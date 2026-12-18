@@ -4975,11 +4975,48 @@ _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 _BIGINT_MAX = 2 ** 63 - 1
 
 
+def _text_dirty(s):
+    """Whether the string `s` holds a NUL or half a surrogate pair: text Postgres refuses, as a
+    column value and inside jsonb alike."""
+    return "\x00" in s or (not s.isascii() and _LONE_SURROGATE.search(s) is not None)
+
+
 def _text_ok(v):
     """A non-empty string that both databases can store as text: no NUL, which Postgres text refuses,
     and no half surrogate pair, which neither driver can encode."""
-    return (isinstance(v, str) and bool(v) and "\x00" not in v
-            and (v.isascii() or not _LONE_SURROGATE.search(v)))
+    return isinstance(v, str) and bool(v) and not _text_dirty(v)
+
+
+def _scrub(data):
+    """Clean every string inside `data` in place, keys as well as values: each NUL removed and each
+    half of a surrogate pair made U+FFFD. True when anything was changed.
+
+    A whole emoji is one character by the time json.loads has read it, so only a half is touched."""
+    changed = False
+    todo = [data] if isinstance(data, (dict, list)) else []
+    while todo:                  # a loop, not recursion: nesting depth is the sender's choice
+        x = todo.pop()
+        if isinstance(x, dict):
+            if any(isinstance(k, str) and _text_dirty(k) for k in x):
+                items = [(_clean_text(k) if isinstance(k, str) else k, v) for k, v in x.items()]
+                x.clear()
+                x.update(items)  # two keys that clean to one: the later wins, as a repeated key in JSON does
+                changed = True
+            slots = list(x.items())
+        else:
+            slots = list(enumerate(x))
+        for k, v in slots:
+            if isinstance(v, str):
+                if _text_dirty(v):
+                    x[k] = _clean_text(v)
+                    changed = True
+            elif isinstance(v, (dict, list)):
+                todo.append(v)
+    return changed
+
+
+def _clean_text(s):
+    return _LONE_SURROGATE.sub("\ufffd", s.replace("\x00", ""))
 
 
 def _stamp(v):
@@ -5124,6 +5161,19 @@ def push(records, actor=None):
                     existing = json.loads(row[1])
                 except Exception:
                     existing = None
+            # Text Postgres can read as jsonb (server-bugs report, C1). Next cuts long free text with
+            # String.slice, which counts UTF-16 units and can leave half an emoji, sent as "\ud83d";
+            # a NUL can be pasted in. Either was stored as sent, SQLite did not mind, and on Postgres
+            # every pull that filters on a field of the record cast it to jsonb and failed: one job
+            # card stopped every mechanic's sync until someone rewrote it. Now the half emoji becomes
+            # U+FFFD and the NUL goes, keys included, and a cleaned record that wins is stamped later,
+            # so the device that sent it pulls the clean copy back, as it does a guard's correction.
+            # Only one that wins: cleaning merges nothing from the stored row, so it must not make an
+            # older write beat a newer one. That one is refused as stale like any other.
+            if _scrub(data) and (row is None or upd > (row[0] or 0)):
+                upd = max(upd + 1, now_ms())
+                if isinstance(data, dict):
+                    data["updatedAt"] = upd
             if actor and isinstance(data, dict):
                 # Who first wrote the record survives every later edit; _by is
                 # only the last writer.
@@ -5661,6 +5711,59 @@ def redact_for(actor, rec):
     return dict(rec, data=d)
 
 
+def _pull_page(c, since, maxrev, limit, gap, gap_args):
+    """The rows of one /pull page and whether it filled up: `(rows, full)`. `gap` and `gap_args` are
+    the filter, applied to both statements alike. Called only from pull()."""
+    rows = c.execute(
+        "SELECT store,id,data,updatedAt,rev FROM records WHERE rev>? AND rev<=?" + gap +
+        " ORDER BY rev ASC LIMIT ?", tuple([since, maxrev] + gap_args + [limit])).fetchall()
+    # Trim to the byte budget before anything else looks at the page. The cut
+    # lands on a rev boundary for the same reason the count-based one does:
+    # two rows can share a rev (see pull()'s docstring), and splitting a group
+    # would let the client advance its cursor past records it never received.
+    trimmed_for_bytes = False
+    if rows:
+        total = 0
+        over_at = None
+        for n, row in enumerate(rows):
+            total += len(row[2] or "") + PULL_REC_OVERHEAD
+            if total > PULL_MAX_BYTES:
+                over_at = n
+                break
+        if over_at is not None:
+            boundary = rows[over_at][4]
+            keep = [r for r in rows if r[4] < boundary]
+            if not keep:
+                # The very first rev group is over budget on its own. Send it
+                # whole anyway: trimming to nothing would mean the client asks
+                # for this same page for ever and never gets past it. One
+                # oversized batch is a big response; no response is a dead device.
+                first = rows[0][4]
+                keep = [r for r in rows if r[4] == first]
+            rows = keep
+            trimmed_for_bytes = True
+    # Whether the page stopped because it filled up, read before the rev-group
+    # fix-up below can push the count past the limit. A byte-trimmed page is
+    # already on a rev boundary, so it skips that fix-up but still counts as
+    # full -- otherwise the cursor would jump to the table maximum and step over
+    # everything this page just left behind.
+    full = trimmed_for_bytes or len(rows) == limit
+    if rows and full and not trimmed_for_bytes:
+        last = rows[-1][4]
+        # Drop the trailing partial rev group unless it is the whole page, in
+        # which case take the rest of that group so progress is still made.
+        trimmed = [r for r in rows if r[4] < last]
+        if trimmed:
+            rows = trimmed
+        else:
+            # LIMIT must precede OFFSET for SQLite; a bare OFFSET is Postgres-only.
+            rows += c.execute(
+                "SELECT store,id,data,updatedAt,rev FROM records WHERE rev=?" + gap +
+                " ORDER BY id ASC LIMIT ? OFFSET ?",
+                tuple([last] + gap_args + [1000000, len(rows)])).fetchall()
+    return rows, full
+
+
 def pull(since, limit=None, actor=None, only=None, defer=None):
     """One page of records newer than `since`, oldest rev first.
 
@@ -5745,6 +5848,7 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
             own_sql.append(" AND (store<>? OR %s)" % _frag)
             own_params.append(_st)
             own_params.extend(_args)
+        plain_gap = gap              # the store filter alone; see the fallback below
         gap += "".join(own_sql)
         # One list of bound values for the gap, in the order the placeholders
         # appear. `skip` stays the store-name list, because the two queries below
@@ -5761,63 +5865,37 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
         # so the window is real rather than theoretical, and a record lost this way
         # is lost silently on that one device until somebody edits it again.
         maxrev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
-        rows = c.execute(
-            "SELECT store,id,data,updatedAt,rev FROM records WHERE rev>? AND rev<=?" + gap +
-            " ORDER BY rev ASC LIMIT ?", tuple([since, maxrev] + gap_args + [limit])).fetchall()
-        # Trim to the byte budget before anything else looks at the page. The cut
-        # lands on a rev boundary for the same reason the count-based one does:
-        # two rows can share a rev (see the docstring), and splitting a group
-        # would let the client advance its cursor past records it never received.
-        trimmed_for_bytes = False
-        if rows:
-            total = 0
-            over_at = None
-            for n, row in enumerate(rows):
-                total += len(row[2] or "") + PULL_REC_OVERHEAD
-                if total > PULL_MAX_BYTES:
-                    over_at = n
-                    break
-            if over_at is not None:
-                boundary = rows[over_at][4]
-                keep = [r for r in rows if r[4] < boundary]
-                if not keep:
-                    # The very first rev group is over budget on its own. Send it
-                    # whole anyway: trimming to nothing would mean the client asks
-                    # for this same page for ever and never gets past it. One
-                    # oversized batch is a big response; no response is a dead device.
-                    first = rows[0][4]
-                    keep = [r for r in rows if r[4] == first]
-                rows = keep
-                trimmed_for_bytes = True
-        # Whether the page stopped because it filled up, read before the rev-group
-        # fix-up below can push the count past the limit. A byte-trimmed page is
-        # already on a rev boundary, so it skips that fix-up but still counts as
-        # full -- otherwise the cursor would jump to the table maximum and step over
-        # everything this page just left behind.
-        full = trimmed_for_bytes or len(rows) == limit
-        if rows and full and not trimmed_for_bytes:
-            last = rows[-1][4]
-            # Drop the trailing partial rev group unless it is the whole page, in
-            # which case take the rest of that group so progress is still made.
-            trimmed = [r for r in rows if r[4] < last]
-            if trimmed:
-                rows = trimmed
-            else:
-                # LIMIT must precede OFFSET for SQLite; a bare OFFSET is Postgres-only.
-                rows += c.execute(
-                    "SELECT store,id,data,updatedAt,rev FROM records WHERE rev=?" + gap +
-                    " ORDER BY id ASC LIMIT ? OFFSET ?",
-                    tuple([last] + gap_args + [1000000, len(rows)])).fetchall()
+        try:
+            rows, full = _pull_page(c, since, maxrev, limit, gap, gap_args)
+        except Exception as e:
+            if not own_sql:
+                raise
+            # A row the own-rows SQL cannot read: on Postgres, one that jsonb refuses (half an emoji,
+            # a NUL or a NaN stored before push() cleaned them; server-bugs report, C1). That failed
+            # this pull, and the next, every four seconds, and a failed pull never moves the cursor,
+            # so the device never got past the row. The page is read again with the store filter
+            # alone: the SQL is only a volume filter, redact_for below is the boundary and still
+            # decides every row, and once the cursor is past the row the SQL is used again. Only the
+            # error's kind is logged: Postgres quotes the row in its message.
+            print("pull: own-rows filter failed (%s); page read without it, since=%d"
+                  % (type(e).__name__, since))
+            rows, full = _pull_page(c, since, maxrev, limit, plain_gap, list(skip))
         c.close()
-    recs = [{"store": st, "id": i, "data": json.loads(d), "updatedAt": u, "rev": rv}
-            for (st, i, d, u, rv) in rows]
+    recs = []
+    for (st, i, d, u, rv) in rows:
+        try:
+            recs.append({"store": st, "id": i, "data": json.loads(d), "updatedAt": u, "rev": rv})
+        except Exception:
+            # Not JSON at all, which no writer here produces. Left out but counted as sent, as a
+            # redacted row is: raising here failed every pull that reached it, for good.
+            print("pull: %s/%s at rev %s is not JSON; left out" % (st, i, rv))
     # maxRev is the cursor the client stores: the last rev actually SENT, not the
     # table maximum, or it would skip everything this page left behind.
     # A page that did not fill up holds every record this actor can still receive,
     # so the cursor clears the skipped tail in one step. Without this, a device whose
     # remaining records are all stores it may not see would need another round trip
     # to be told there is nothing in them.
-    cursor = maxrev if not full else (recs[-1]["rev"] if recs else maxrev)
+    cursor = maxrev if not full else (rows[-1][4] if rows else maxrev)
     # Redact AFTER the cursor is taken: an omitted record must still count as
     # sent, or the client would ask for the same page forever.
     # `scoped`, not `actor`: the per-record backstop has to be asking the same

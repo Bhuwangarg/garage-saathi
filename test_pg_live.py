@@ -22,6 +22,10 @@ What must hold, and the finding each section is about:
       is refused on its own now (C3), so the `raise-` hook does it.
   D4  Two containers writing at once never give two rows one rev, and a device pulling in between
       receives both rows. It used to move its cursor past the shared rev and never get the second.
+  C1  A row jsonb refuses (half an emoji, a NUL or a NaN, stored before push() cleaned them) no
+      longer fails the pulls that filter on a field of its store: a mechanic's, a driver's. It did,
+      on every poll, and a failed pull never moves the cursor. And a record pushed with half an emoji
+      or a NUL is stored as text jsonb accepts.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
       MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
 
@@ -383,6 +387,70 @@ try:
         check("  ...and the rest of the batch is stored", stored(url, "buses", ["bus-ok"]) == {"bus-ok"})
         st, body = srv.req("GET", "/pull?since=%d" % 2 ** 70, token=owner)
         check("a cursor past what the rev column holds is answered 400 here too", st == 400, "%s %s" % (st, body))
+    finally:
+        srv.stop()
+
+    print("\nC1. Rows jsonb refuses -- half an emoji, a NUL, a NaN -- already stored, and one pushed now")
+    name, url = scratch_db("text")
+    srv = Server(url)
+    try:
+        sup, m1, m2, d1 = srv.login("u-sup"), srv.login("u-m1"), srv.login("u-m2"), srv.login("u-d1")
+        _, at_m1 = srv.drain(m1)
+        _, at_m2 = srv.drain(m2)
+        _, at_d1 = srv.drain(d1)
+        t0 = int(time.time() * 1000)
+        # As push() stored them before it cleaned text: json.dumps writes half an emoji and a NUL as \u
+        # escapes and a NaN as a bare word, and Postgres jsonb refuses each of the three.
+        bad = (("jobcards", "jc-half", {"status": "open", "assignees": [{"userId": "u-m3"}], "remark": "pads\ud83d"}),
+               ("jobcards", "jc-nul", {"status": "open", "assignees": [{"userId": "u-m3"}], "remark": "a\x00b"}),
+               ("attendance", "att-nan", {"userId": "u-d1", "at": t0, "lat": float("nan")}))
+        with psycopg.connect(url) as c:
+            top = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+            for n, (store, rid, data) in enumerate(bad):
+                c.execute("INSERT INTO records(store,id,data,updatedAt,rev) VALUES(%s,%s,%s,%s,%s)",
+                          (store, rid, json.dumps(dict(data, id=rid)), t0, top + 1 + n))
+        refused = []
+        for store, rid, _ in bad:
+            try:
+                with psycopg.connect(url) as c:
+                    c.execute("SELECT data::jsonb FROM records WHERE store=%s AND id=%s", (store, rid)).fetchone()
+            except psycopg.Error:
+                refused.append(rid)
+        check("Postgres refuses all three rows as jsonb, which is what this section is about (%s)" % refused,
+              len(refused) == len(bad))
+        for who, tok, cur in (("mechanic u-m1, on neither card", m1, at_m1), ("driver u-d1", d1, at_d1)):
+            st, body = srv.req("GET", "/pull?since=%d" % cur, token=tok)
+            check("%s: the next poll answers (%s)" % (who, st if st else "nothing"), st == 200, str(body)[:160])
+            try:
+                got, end = srv.drain(tok, cur)
+            except RuntimeError as e:
+                got, end = {}, cur
+                print("        " + str(e)[:160])
+            check("  ...and the cursor gets past the three rows (%s, rows at %s..%s)" % (end, top + 1, top + 3),
+                  end >= top + 3)
+            if who.startswith("driver"):
+                own = (got.get("attendance|att-nan") or {}).get("data") or {}
+                check("  ...bringing their own check-in, its NaN sent as null", "attendance|att-nan" in got
+                      and "lat" in own and own["lat"] is None, str(own)[:160])
+            else:
+                check("  ...and no card they are not on", not any(k.startswith("jobcards|") for k in got),
+                      str(sorted(got))[:160])
+        st, body = srv.push(sup, [rec("jobcards", "jc-new", {"status": "open", "assignees": [{"userId": "u-m2"}],
+                                                             "remark": "done\ud83d", "note": "x\x00y"}, t0)])
+        check("a card pushed now with half an emoji and a NUL is taken (%s)" % st, st == 200, str(body)[:160])
+        try:
+            with psycopg.connect(url) as c:
+                got = c.execute("SELECT data::jsonb->>'remark', data::jsonb->>'note' FROM records "
+                                "WHERE store='jobcards' AND id='jc-new'").fetchone()
+        except psycopg.Error as e:
+            got = type(e).__name__
+        check("  ...and stored as jsonb Postgres reads: %r" % (got,), got == ("done\ufffd", "xy"))
+        try:
+            got, _ = srv.drain(m2, at_m2)
+        except RuntimeError as e:
+            got = {}
+            print("        " + str(e)[:160])
+        check("  ...and mechanic u-m2, who is on it, pulls it", "jobcards|jc-new" in got, str(sorted(got))[:160])
     finally:
         srv.stop()
 
