@@ -1,27 +1,37 @@
-/* Saathi Next: the kit's two sheets, in a real Chrome against the real server (next/kit.js openSheet).
+/* Saathi Next: the kit's two sheets, in a real Chrome against the real server (next/kit.js openSheet, closeEntry).
  *
- * The client sweep of 17 Dec found that the kit holds two sheets and a third takes the second's place
- * (saathi-next-ui.md section 4, "replaces the second sheet's content"), but it swapped only the body and the title: the
- * footer, the sub-line, the sheet's name, its "ask before closing" and its onClose stayed the old sheet's (F2, F3). A
- * job card opened from a bus kept "Close the job" under "Away for repair" and under the labour hours, so neither could
- * be finished; a person opened from a bus gave a note, a document or an edit no Save at all; a picker opened third
- * never resolved when closed.
+ * The client sweep of 17 Dec found two ways the stack let people down, both reproduced in a browser:
+ *   F2, F3  The kit holds two sheets, and a third takes the second's place (saathi-next-ui.md section 4, "replaces the
+ *           second sheet's content"). It swapped only the body and the title: the footer, the sub-line, the sheet's
+ *           name, its "ask before closing" and its onClose stayed the old sheet's. A job card opened from a bus kept
+ *           "Close the job" under "Away for repair" and under the labour hours, so neither could be finished; a person
+ *           opened from a bus gave a note, a document or an edit no Save at all; a picker opened third never resolved
+ *           when closed.
+ *   F5      Every sheet pushes one history entry and a close goes Back once. A picker's close queues that Back, and a
+ *           sheet opened in the same tick (the next picker, the note for the person picked) pushed its entry before the
+ *           Back ran, which then took the new entry away. Closing or saving that sheet went Back past the app's first
+ *           page: the person was thrown out of the app (crew manager, "Write what was said" on a review with two crew;
+ *           owner, Add a person with a bus and a seat, whose save was then never sent).
  *
  * The kit's own rules are checked first, in the live app with sheets the check opens itself; then each path the sweep
- * reported, pressed as a person presses it: the away form and the labour hours on a job card opened from a bus, and a
- * note on a person opened from a bus. Each check signs in on a fresh tab at 390x844, the phone layout.
+ * reported, pressed as a person presses it: the away form and the labour hours on a job card opened from a bus, a note
+ * on a person opened from a bus, the crew manager's review note, the owner's Add a person, and the New job card's
+ * "Open it" (L3: a close and an open one timer apart). Each check signs in on a fresh tab at 390x844, the phone layout.
  *
  * Run: node test_next_sheet_stack.js
  * Env: NEXTSTACK_PORT  the server's port (8974 unless said; scripts/run-tests.py hands it one of its own; never 8766 or
  *                      8800-8919). The fixture's old-style photo addresses carry it, so it is fixed before the server starts.
  *      CHROME_BIN      the Chrome to drive (next_cdp.js finds one otherwise)
  *      NEXTSTACK_ONLY  a pattern: only the checks whose name it matches run (as OVERLAY_ONLY in test_ui_overlay.js)
- * The records are v2_real_records.js's (everything invented). The server is sync_server.py
+ * The records are v2_real_records.js's (everything invented), plus a crew manager login. The server is sync_server.py
  * from this tree on a throwaway database (v2_browser_kit.js); every login gets a random PIN there, read when it is
  * typed and never printed.
  *
- * Each claim was broken once, alone, and watched go red: on the code before this change every F2 and F3 check fails
- * (the medium sheet's reach passed before too: the old update() measured it, and the new element must as well). */
+ * Each claim was broken once, alone, and watched go red. On the code before these changes every F2, F3 and F5 check
+ * fails: the crew manager's note and the owner's Add a person leave the app for about:blank. Three pass there too and
+ * stay as guards: a medium sheet's reach, Back one sheet at a time, and L3, whose close and open are a timer apart (in
+ * this Chromium the Back lands first; nothing makes it, and with this change nothing needs it to). Two Backs taken as
+ * one is simulated (history.back wrapped), not seen in a browser: see that check. */
 'use strict';
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
 process.env.NEXTSTACK_PORT = process.env.NEXTSTACK_PORT || '8974';
@@ -31,7 +41,7 @@ const { launch } = require('./next_cdp.js');
 
 const { R } = RR;
 const K = kit({ prefix: 'NEXTSTACK', tag: 'stack', root: __dirname, pinUsers: ['u-owner', 'u-sup'],
-  fixture: RR.FIXTURE, after: RR.AFTER });
+  fixture: RR.FIXTURE + '\nmake_user("cm", "Test Crew Manager", "crewmanager")\n', after: RR.AFTER });
 const ORIGIN = 'http://127.0.0.1:' + process.env.NEXTSTACK_PORT;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,7 +72,7 @@ async function fresh(uid) {
   await p.waitForSelector('#frame:not([hidden])', { timeout: 60000 });
   await p.waitForFunction(() => { try { const r = Session.replica(); return !!r && !r.filling; } catch (e) { return false; } }, null, { timeout: 90000 });
   /* gone if the page is left: a Back past the app's first entry lands on about:blank, a new document */
-  await p.evaluate(() => { window.__stay = 1; return true; });
+  await p.evaluate(() => { window.__stay = 1; window.__base = JSON.stringify(history.state); return true; });
   return { ctx, p, errors };
 }
 async function stayed(p) {
@@ -86,6 +96,25 @@ async function topSheet(p) { const s = await sheets(p); return s[s.length - 1] |
 async function waitTop(p, name, ms) {
   await waitFor(p, (n) => { const s = document.querySelectorAll('.k-sheet'); return s.length > 0 && s[s.length - 1].getAttribute('data-sheet') === n; }, name, ms || 8000,
     async () => 'waited for the sheet "' + name + '" on top; the sheets are ' + json(await sheets(p).catch(() => 'unreadable (the page was left)')));
+}
+/* the top sheet's history entry is the current one: what the phone's Back takes away next */
+async function ownsEntry(p, name, ms) {
+  await waitFor(p, (n) => { const s = document.querySelectorAll('.k-sheet'), t = s[s.length - 1];
+    return !!t && t.getAttribute('data-sheet') === n && !!history.state && history.state.kitSheet === t.getAttribute('aria-labelledby'); }, name, ms || 3000,
+  async () => 'the sheet "' + name + '" is open but the current history entry is not its own (history.state ' +
+    (await p.evaluate(() => JSON.stringify(history.state)).catch(() => '?')) + '): closing it goes Back past it');
+}
+/* close the top sheet with its X; Discard if it asks. Then the page must still be the app, at its first entry. */
+async function closeTopAndStay(p, name, discard) {
+  await p.click('.k-sheet[data-sheet="' + name + '"] .k-close');
+  if (discard) { await p.waitForSelector('.k-dialog [data-v="1"]'); await p.click('.k-dialog [data-v="1"]'); }
+  await waitFor(p, (n) => !document.querySelector('.k-sheet[data-sheet="' + n + '"]'), name, 5000, 'the sheet "' + name + '" did not close');
+  await sleep(700);           // the close's Back, and a Back too many, have landed by now
+  must(await stayed(p), 'closing "' + name + '" left the app: the page is ' + (await p.evaluate(() => location.href).catch(() => '?')));
+}
+async function atFirstEntry(p) {
+  const st = await p.evaluate(() => ({ now: JSON.stringify(history.state), base: window.__base, n: document.querySelectorAll('.k-sheet').length }));
+  must(st.n === 0 && st.now === st.base, 'with every sheet closed the app should be on its first entry (' + st.base + '), and is on ' + st.now + ' with ' + st.n + ' sheet(s)');
 }
 function noErrors(t) { must(!t.errors.length, 'page errors: ' + t.errors.join(' | ')); }
 /* the innermost sheet, whatever it calls itself: a check about close rules must not stop at a wrong name */
@@ -210,6 +239,84 @@ check('a medium second sheet grows to keep all of what replaced it in reach', as
   noErrors(t);
 });
 
+check('a sheet opened in the tick a picker resolves keeps its own history entry, and closing it stays in the app', async (t) => {
+  /* busmap.js linkGps and crew.js crPickBus are this shape: picker, then the next sheet in its .then */
+  const p = t.p;
+  await p.evaluate(() => { Kit.picker({ title: 'Pick one', items: [{ id: 'x', title: 'Thing X' }] }).then((it) => { if (it) Kit.sheet.open({ name: 'tAfter', title: 'After the pick', body: '<p>after</p>' }); }); return true; });
+  await p.click('.k-sheet[data-sheet="picker"] [data-act="pick"]');
+  await waitTop(p, 'tAfter');
+  await ownsEntry(p, 'tAfter');
+  await closeTopAndStay(p, 'tAfter');
+  await atFirstEntry(p);
+  noErrors(t);
+});
+
+check('two sheets closed and one opened in the same tick: the new one keeps its entry, and Back still closes it', async (t) => {
+  /* app.js closeSheets and crew.js closeAll close both sheets at once; a sheet can open before either Back has landed */
+  const p = t.p;
+  await p.evaluate(() => { Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' }); Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<p>b</p>' }); return true; });
+  await sleep(300);
+  await p.evaluate(() => { Kit.sheet.close(); Kit.sheet.close(); Kit.sheet.open({ name: 'tG', title: 'Sheet G', body: '<p>g</p>' }); return true; });
+  await waitTop(p, 'tG');
+  await ownsEntry(p, 'tG');
+  await waitFor(p, () => document.querySelectorAll('.k-sheet').length === 1, null, 3000, 'sheets A and B did not close');
+  /* the phone's Back now closes G, and only G */
+  await p.evaluate(() => { history.back(); return true; });
+  await waitFor(p, () => !document.querySelector('.k-sheet'), null, 3000, 'Back did not close the sheet opened after the two closed');
+  await sleep(500);
+  must(await stayed(p), 'Back left the app');
+  await atFirstEntry(p);
+  noErrors(t);
+});
+
+check('if the browser takes two Backs as one, the kit stops waiting for the second and the next sheet gets its entry', async (t) => {
+  /* Simulated, not measured: the tests' Chromium lands each Back on its own (checked above), and the office's Chrome
+     109 is not here to ask. history.back is wrapped so that the Backs of one tick go as one history.go(-n), one popstate. */
+  const p = t.p;
+  await p.evaluate(() => { Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' }); Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<p>b</p>' }); return true; });
+  await ownsEntry(p, 'tB');
+  await p.evaluate(() => {
+    let owed = 0;
+    history.back = function () { if (!owed++) Promise.resolve().then(() => { const n = owed; owed = 0; history.go(-n); }); };
+    Kit.sheet.close(); Kit.sheet.close();
+    return true;
+  });
+  await waitFor(p, () => !document.querySelector('.k-sheet'), null, 3000, 'the two sheets did not close');
+  await sleep(500);
+  must(await stayed(p), 'the two closes left the app');
+  await atFirstEntry(p);
+  await p.evaluate(() => { delete history.back; Kit.sheet.open({ name: 'tH', title: 'Sheet H', body: '<p>h</p>' }); return true; });
+  await ownsEntry(p, 'tH');
+  /* and the phone's Back closes it: a kit still counting a Back that never came would take this one for it */
+  await p.evaluate(() => { history.back(); return true; });
+  await waitFor(p, () => !document.querySelector('.k-sheet'), null, 3000, 'Back did not close the sheet: the kit took it for the Back it was still waiting for');
+  await sleep(500);
+  must(await stayed(p), 'Back left the app');
+  await atFirstEntry(p);
+  noErrors(t);
+});
+
+check('Back still closes one sheet at a time, and a sheet with typing asks first and keeps its entry when kept', async (t) => {
+  const p = t.p;
+  await p.evaluate(() => {
+    Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<input id="a-in" aria-label="a">' });
+    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<p>b</p>' });
+    return true;
+  });
+  await ownsEntry(p, 'tB');
+  await p.evaluate(() => { history.back(); return true; });
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="tB"]'), null, 3000, 'Back did not close the top sheet');
+  await ownsEntry(p, 'tA');
+  await p.type('.k-sheet[data-sheet="tA"] #a-in', 'typed');
+  await p.evaluate(() => { history.back(); return true; });
+  await waitFor(p, () => !!document.querySelector('.k-dialog-t'), null, 3000, 'Back on a sheet with typing did not ask');
+  await p.click('.k-dialog [data-v="0"]');                       // Keep editing
+  await ownsEntry(p, 'tA');
+  await closeTopAndStay(p, 'tA', true);
+  await atFirstEntry(p);
+  noErrors(t);
+});
+
 /* ================================================================= the paths the sweep reported */
 
 check('F2: a job card opened from a bus: "Away for repair" brings its own Save, and saves', async (t) => {
@@ -287,16 +394,85 @@ check('F3: a person opened from a bus: a note brings its own Save and saves; a d
   noErrors(t);
 });
 
+check('F5: crew manager, "Write what was said" on a review with two crew, pick one, close: still in the app', async (t) => {
+  const p = t.p;
+  await p.click('.k-tab[data-args="reviews"]');
+  await waitFor(p, (ids) => Array.from(document.querySelectorAll('#screen [data-act="slot"]')).some((x) => {
+    const a = JSON.parse(x.getAttribute('data-args') || '{}');
+    if (a.sheet !== 'crewNote' || !a.args || json2(a.args.crewIds) !== json2(ids)) return false;
+    x.setAttribute('data-test-two', '1');
+    return true;
+    function json2(v) { return JSON.stringify(v); }
+  }), [R.rvCrew.driver, R.rvCrew.conductor], 15000, 'no review on the crew manager\'s Reviews names both the driver and the conductor');
+  await p.click('#screen [data-test-two="1"]');
+  await waitTop(p, 'picker');
+  await p.click('.k-sheet[data-sheet="picker"] [data-act="pick"][data-args="' + R.rvCrew.driver + '"]');
+  await waitTop(p, 'crewNote');
+  /* what the person meets is the page leaving when the note closes: that is checked first, then the entry it came from */
+  const owned = await ownsEntry(p, 'crewNote').then(() => null, (e) => e.message);
+  await closeTopAndStay(p, 'crewNote');
+  must(!owned, owned);
+  await atFirstEntry(p);
+  noErrors(t);
+});
+
+check('F5: owner, Add a person with a bus and a seat: "Add the person" saves and stays in the app', async (t) => {
+  const p = t.p;
+  await p.click('.k-tab[data-args="fleet"]');
+  await p.waitForSelector('#app .k-seg-b[data-args="people"]');
+  await p.click('#app .k-seg-b[data-args="people"]');
+  await p.waitForSelector('#screen .sh-plus[data-act="slot"]', { timeout: 15000 });
+  await p.click('#screen .sh-plus[data-act="slot"]');
+  await waitTop(p, 'crewAdd');
+  await p.click('.k-sheet[data-sheet="crewAdd"] [data-act="crPickBus"]');
+  await waitTop(p, 'picker');
+  await p.click('.k-sheet[data-sheet="picker"] [data-act="pick"][data-args="' + R.buses.b3 + '"]');
+  await waitFor(p, () => !!document.querySelector('.k-sheet[data-sheet="picker"] [data-act="pick"][data-args="d1"]'), null, 4000, 'the seat picker did not open after the bus');
+  const owned = await ownsEntry(p, 'picker').then(() => null, (e) => e.message);   // checked after the save, as in the note's check
+  await p.click('.k-sheet[data-sheet="picker"] [data-act="pick"][data-args="d1"]');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="picker"]'), null, 4000, 'the seat picker did not close');
+  await waitTop(p, 'crewAdd');
+  await p.type('.k-sheet[data-sheet="crewAdd"] #cr-name', 'Test Stack Person');
+  await p.type('.k-sheet[data-sheet="crewAdd"] #cr-phone', '0000000777');
+  await p.type('.k-sheet[data-sheet="crewAdd"] #cr-lic', 'TEST-DL-STACK');
+  await waitFor(p, () => { const b = document.querySelector('.k-sheet[data-sheet="crewAdd"] [data-act="crSave"]'); return !!b && b.getAttribute('aria-disabled') !== 'true'; }, null, 3000,
+    async () => 'Add the person stayed grey: ' + (await p.evaluate(() => (document.querySelector('.k-sheet[data-sheet="crewAdd"] .k-sheet-act .k-hint') || {}).textContent)));
+  await p.click('.k-sheet[data-sheet="crewAdd"] [data-act="crSave"]');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="crewAdd"]'), null, 8000, 'the form did not close after Add the person');
+  await sleep(700);
+  must(await stayed(p), 'Add the person left the app: the page is ' + (await p.evaluate(() => location.href).catch(() => '?')));
+  must(!owned, owned);
+  await atFirstEntry(p);
+  await K.srvWait('the new person in seat 1 of ' + R.regs.b3 + ', on the server', () => K.srvRows('drivers').some((d) => d.name === 'Test Stack Person' && d.busId === R.buses.b3 && Number(d.driverSlot) === 1), 30000);
+  noErrors(t);
+});
+
+check('L3: New job card, a bus with an open card, "Open it": the card keeps its entry, and closing it stays in the app', async (t) => {
+  const p = t.p;
+  await p.evaluate(() => { App.sheet('newJob', {}); return true; });
+  await waitTop(p, 'newJob');
+  await p.click('.k-sheet[data-sheet="newJob"] [data-act="njBus"]');
+  await p.click('.k-sheet[data-sheet="newJob"] [data-act="ipPick"][data-args="' + R.buses.b1 + '"]');
+  await p.click('.k-sheet[data-sheet="newJob"] [data-act="njOpen"]');
+  await waitTop(p, 'job');
+  await ownsEntry(p, 'job');
+  await closeTopAndStay(p, 'job');
+  await atFirstEntry(p);
+  noErrors(t);
+});
+
 /* ================================================================= the run */
 
-const WHO = { 'F2': 'u-sup', 'F3': 'u-owner' };
+const WHO = {
+  'F2': 'u-sup', 'F3': 'u-owner', 'L3': 'u-sup'
+};
 async function main() {
   try { await K.startServer(); } catch (e) { console.log(' FAIL the server did not start: ' + e.message); process.exit(1); }
   browser = await launch();
   let fails = 0;
   try {
     for (const c of CHECKS.filter((x) => !process.env.NEXTSTACK_ONLY || new RegExp(process.env.NEXTSTACK_ONLY).test(x.name))) {
-      const who = WHO[c.name.slice(0, 2)] || 'u-owner';
+      const who = /crew manager/.test(c.name) ? K.idOf('cm') : /owner/.test(c.name) ? 'u-owner' : WHO[c.name.slice(0, 2)] || 'u-owner';
       let t = null;
       try {
         t = await fresh(who);

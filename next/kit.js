@@ -428,7 +428,29 @@ var Kit = (function () {
     e.el.style.transition = '';
     e.el.style.transform = e.rest;
     e.scrim.style.opacity = '';
-    if (e.popped) { history.pushState({ kitSheet: e.id }, ''); e.popped = false; }
+    if (e.popped) { e.popped = false; e.pushed = false; pushEntry(e); }
+  }
+
+  /* Every sheet pushes one history entry, so the phone's Back closes it, and closing it goes Back once (closeEntry).
+     That Back lands later, as a popstate, and an entry pushed before it lands is the one it takes away (client sweep,
+     17 Dec, F5): a picker's close and the next sheet's open come in one tick (the seat picker after the bus, the note
+     for the person picked), the new sheet was left with no entry of its own, and closing or saving it went Back past
+     the app's first page, out of the app. So while a Back of the kit's own is on its way, a push waits, and the
+     popstate that ends the wait makes it (flushPushes). */
+  function pushEntry(e) {
+    if (ignorePops > 0) { e.pushLater = true; return; }
+    try { history.pushState({ kitSheet: e.id }, ''); e.pushed = true; } catch (err) { e.pushed = false; }
+  }
+  function flushPushes() {
+    for (var i = 0; i < stack.length; i++) {
+      if (stack[i].pushLater) { stack[i].pushLater = false; pushEntry(stack[i]); }
+    }
+  }
+  /* an entry of the kit's whose sheet is no longer open: one a Back of the kit's own is still on its way past */
+  function deadEntry(st) {
+    if (!st || typeof st.kitSheet !== 'string') return false;
+    for (var i = 0; i < stack.length; i++) if (stack[i].id === st.kitSheet && stack[i].pushed && !stack[i].popped) return false;
+    return true;
   }
 
   function closeEntry(e, viaPop) {
@@ -474,8 +496,17 @@ var Kit = (function () {
         else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
       }
     });
-    window.addEventListener('popstate', function () {
-      if (ignorePops > 0) { ignorePops--; return; }
+    window.addEventListener('popstate', function (ev) {
+      if (ignorePops > 0) {
+        ignorePops--;
+        /* Two closes in one tick (app.js closeSheets, crew.js closeAll) go Back twice. Chrome lands each Back as a
+           popstate of its own (measured on the tests' Chromium; the office's Chrome 109 is not measured), so the first
+           lands on the closed sheet's own entry. Landing anywhere else means the Backs were taken as one and no more
+           are coming: waiting for them would hold every push from then on. */
+        if (ignorePops > 0 && !deadEntry(ev.state)) ignorePops = 0;
+        if (ignorePops === 0) flushPushes();
+        return;
+      }
       if (stack.length) {
         var e = stack[stack.length - 1];
         e.popped = true;
@@ -613,7 +644,7 @@ var Kit = (function () {
     if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + 1)';
     document.body.appendChild(el);
 
-    var e = { id: id, el: el, scrim: scrim, detent: detent, origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, popped: false, rest: '', onClose: spec.onClose };
+    var e = { id: id, el: el, scrim: scrim, detent: detent, origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, pushLater: false, popped: false, rest: '', onClose: spec.onClose };
     stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
     stack.push(e);
     setInert(true);
@@ -641,7 +672,7 @@ var Kit = (function () {
     el.style.opacity = '';
     scrim.style.opacity = '1';
 
-    try { history.pushState({ kitSheet: id }, ''); e.pushed = true; } catch (err) { e.pushed = false; }
+    pushEntry(e);
     var title = el.querySelector('.k-sheet-title');
     if (title && title.focus) title.focus({ preventScroll: true });
 

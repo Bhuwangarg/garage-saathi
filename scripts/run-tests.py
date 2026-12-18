@@ -108,7 +108,8 @@ PORT_VARS = {
     "test_next_browser.js": "NEXT_PORT",
     # A medium sheet's last row inside a short window (16 Dec: "Edit this fill" below the Windows 7 desk's window).
     "test_next_sheet_reach.js": "NEXT_PORT",
-    # The kit's two sheets (client sweep, 17 Dec): a third takes the second's place whole.
+    # The kit's two sheets (client sweep, 17 Dec): a third takes the second's place whole, and a sheet opened as
+    # another closes keeps its own history entry, so closing it never leaves the app.
     "test_next_sheet_stack.js": "NEXTSTACK_PORT",
 }
 
