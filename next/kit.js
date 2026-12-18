@@ -427,13 +427,18 @@ var Kit = (function () {
     return off > 0 ? 'translateY(' + off + 'px)' : '';
   }
 
+  /* What a sheet with typing asks before it goes, closed or replaced by a third. A sheet that opened with
+     confirmClose says its own words (a show-once PIN is not "Discard this?"). Resolves true on Discard. */
+  function askDiscard(e) {
+    var cc = e.confirmClose || {};
+    return dialog({ title: has(cc.title) ? cc.title : t('kitDiscardTitle'), body: has(cc.body) ? cc.body : t('kitDiscardMsg'),
+      ok: has(cc.ok) ? cc.ok : t('kitDiscard'), cancel: has(cc.cancel) ? cc.cancel : t('kitKeepEditing'), danger: true });
+  }
+
   function requestClose(e) {
     /* every way a person closes a sheet, except Save, asks first when they typed something */
     if (e.dirty) {
-      /* a sheet that opened with confirmClose says its own words (a show-once PIN is not "Discard this?") */
-      var cc = e.confirmClose || {};
-      dialog({ title: has(cc.title) ? cc.title : t('kitDiscardTitle'), body: has(cc.body) ? cc.body : t('kitDiscardMsg'),
-        ok: has(cc.ok) ? cc.ok : t('kitDiscard'), cancel: has(cc.cancel) ? cc.cancel : t('kitKeepEditing'), danger: true }).then(function (ok) {
+      askDiscard(e).then(function (ok) {
         if (ok) closeEntry(e, false);
         else snapBack(e);
       });
@@ -613,6 +618,8 @@ var Kit = (function () {
      wired on the old one (the old sheet's listeners, a late redraw through its handle) reaches what took its place. */
   function replaceTop(spec) {
     var e = stack[stack.length - 1];
+    /* what was typed in it is let go here (openSheet asked first), so a hook below that opens a sheet is not asked about it */
+    e.dirty = false;
     /* The replaced content is gone for good, so its onClose runs now, before the new content is drawn: a picker's
        promise is never left hanging, a sheet's listeners come off, and the hook can never fire later against the new
        content. A hook that opens a sheet itself (routes.js: closing routeStop reopens its route) lands in this entry
@@ -652,7 +659,22 @@ var Kit = (function () {
   function openSheet(spec) {
     if (sheetHost) return sheetHost(spec);
     wireGlobal();
-    if (stack.length >= 2) return replaceTop(spec);
+    if (stack.length >= 2) {
+      var second = stack[stack.length - 1];
+      if (!second.dirty) return replaceTop(spec);
+      /* The third takes the second's place and what was typed there with it, which it did without a word (18 Dec)
+         while closing the same sheet asks. So it asks what closing asks, and nothing opens until the answer: the
+         caller gets no handle (App.sheet takes null as nothing opened, as on the desk, desk.js host) and the kit hands
+         the spec's onOpen its handle when it draws it. Keep editing leaves the second as it was and tells the sheet
+         that never opened through its onClose, so a picker's promise does not hang. If the second went while the
+         question was up, the open is decided again against what is there now. */
+      askDiscard(second).then(function (ok) {
+        if (!ok) { if (spec.onClose) spec.onClose(); return; }
+        var h = stack[stack.length - 1] === second ? replaceTop(spec) : openSheet(spec);
+        if (h && typeof spec.onOpen === 'function') spec.onOpen(h);
+      });
+      return null;
+    }
 
     var id = 'k-sheet-' + (++uid);
     var scrim = layer('k-scrim');
@@ -786,20 +808,25 @@ var Kit = (function () {
         if (!hits.length) return '<div class="k-group">' + row({ title: { html: '<span class="k-muted">' + esc(t('kitNoResults', [q])) + '</span>' } }) + '</div>';
         return '<div class="k-group">' + hits.map(function (it) { return row({ act: 'pick', args: String(it.id), title: it.title, sub: it.sub }); }).join('') + '</div>';
       }
+      function wire(h) {
+        var el = h.el;
+        on(el, 'pick', function (b) {
+          var it = o.items.filter(function (x) { return String(x.id) === b.args; })[0];
+          done = true;
+          resolve(it || null);
+          h.close();
+        });
+        var q = el.querySelector('#k-picker-q');
+        if (q) q.addEventListener('input', function () { el.querySelector('.k-picker-list').innerHTML = listHtml(q.value); });
+      }
+      /* over a second sheet with typing it opens after the question, or never (openSheet): wired when it does */
       var h = openSheet({
         name: 'picker', title: o.title, detent: 'medium',
         body: (o.search ? search({ id: 'k-picker-q', placeholder: o.title }) : '') + '<div class="k-picker-list">' + listHtml('') + '</div>',
+        onOpen: wire,
         onClose: function () { if (!done) { done = true; resolve(null); } }
       });
-      var el = h.el;
-      on(el, 'pick', function (b) {
-        var it = o.items.filter(function (x) { return String(x.id) === b.args; })[0];
-        done = true;
-        resolve(it || null);
-        h.close();
-      });
-      var q = el.querySelector('#k-picker-q');
-      if (q) q.addEventListener('input', function () { el.querySelector('.k-picker-list').innerHTML = listHtml(q.value); });
+      if (h) wire(h);
     });
   }
 

@@ -141,6 +141,11 @@ check('a third sheet takes the second\'s place whole: title, sub, name and butto
   must((await p.evaluate(() => window.__log)).indexOf('B heard input') >= 0, 'B\'s own listener did not hear typing in B');
   await p.evaluate(() => { window.__log = []; window.__c = Kit.sheet.open({ name: 'tC', title: 'Sheet C', sub: 'C sub', body: '<input id="c-in" aria-label="c"><p>c</p>',
     actions: [Kit.button({ label: 'C go', act: 'cGo', kind: 'primary' })], onClose: () => window.__log.push('C closed') }); return true; });
+  /* B holds typing, so taking its place asks first, in B's own words as closing B does (checked on its own below) */
+  await waitFor(p, () => !!document.querySelector('.k-dialog-t'), null, 3000, 'replacing B, which holds typing, did not ask');
+  must((await p.evaluate(() => document.querySelector('.k-dialog-t').textContent)) === 'B asks', 'replacing B asked in other words than closing B');
+  await answer(p, 1);
+  await waitTop(p, 'tC', 3000);
   const s = await sheets(p);
   must(s.length === 2, 'two sheets at most: ' + s.length);
   const top = s[1];
@@ -170,6 +175,11 @@ check('a third sheet brings its own close rules: the replaced sheet\'s question 
     Kit.sheet.open({ name: 'tC', title: 'Sheet C', body: '<p>c</p>', onClose: () => window.__log.push('C closed') });
     return true;
   });
+  /* B opened with confirmClose, which counts as typed from the start: taking its place asks B's question first */
+  await waitFor(p, () => !!document.querySelector('.k-dialog-t'), null, 3000, 'replacing B, which opened with confirmClose, did not ask');
+  must((await p.evaluate(() => document.querySelector('.k-dialog-t').textContent)) === 'B asks', 'replacing B asked in other words than closing B');
+  await answer(p, 1);
+  await waitTop(p, 'tC', 3000);
   /* C typed nothing and asked for nothing: it closes at once, and only its own onClose runs then */
   await p.click((await topSel(p)) + ' .k-close');
   await sleep(250);
@@ -215,6 +225,142 @@ check('a picker opened as the third resolves when it is closed, and a picker rep
   });
   await waitFor(p, () => window.__got !== 'pending', null, 1000, 'a picker whose sheet was taken by another one never resolved');
   must((await p.evaluate(() => window.__got)) === null, 'the replaced picker resolves null');
+  noErrors(t);
+});
+
+/* the question on the page now, and the button that destroys */
+function asked(p) {
+  return p.evaluate(() => {
+    const d = document.querySelector('.k-dialog');
+    if (!d) return null;
+    const tx = (s) => ((d.querySelector(s) || {}).textContent || '').trim();
+    return { title: tx('.k-dialog-t'), body: tx('.k-dialog-m'), keep: tx('[data-v="0"]'), ok: tx('[data-v="1"]'),
+      danger: !!d.querySelector('[data-v="1"].k-dlg-danger') };
+  });
+}
+async function askedKitWords(p, what) {
+  await waitFor(p, () => !!document.querySelector('.k-dialog-t'), null, 3000,
+    async () => what + ' without asking: the sheets are ' + json(await sheets(p)));
+  const a = await asked(p);
+  const w = await p.evaluate(() => ({ title: W.t('kitDiscardTitle'), body: W.t('kitDiscardMsg'), keep: W.t('kitKeepEditing'), ok: W.t('kitDiscard'), danger: true }));
+  must(json(a) === json(w), 'the question is not the one closing asks: ' + json(a) + ', not ' + json(w));
+}
+async function answer(p, v) {
+  await p.click('.k-dialog [data-v="' + v + '"]');
+  await waitFor(p, () => !document.querySelector('.k-dialog'), null, 3000,
+    async () => 'the question did not go when answered, or another came straight after it: ' + json(await asked(p)));
+}
+const names = async (p) => (await sheets(p)).map((s) => s.name);
+const valueOf = (p, sel) => p.evaluate((s) => { const e = document.querySelector(s); return e ? e.value : null; }, sel);
+
+check('a third sheet over a second with typing asks first, as closing it does: Keep editing keeps the second and opens nothing, Discard replaces it', async (t) => {
+  /* 18 Dec: the replacement took what was typed in the second sheet without a word, where closing it asks */
+  const p = t.p;
+  await p.evaluate(() => {
+    window.__log = [];
+    Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' });
+    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<input id="b-in" aria-label="b">', onClose: () => window.__log.push('B closed') });
+    return true;
+  });
+  await p.type('.k-sheet[data-sheet="tB"] #b-in', 'typed in B');
+  const third = () => p.evaluate(() => {
+    window.__log = [];
+    window.__got = Kit.sheet.open({ name: 'tC', title: 'Sheet C', body: '<p id="c-body">c</p>', actions: [Kit.button({ label: 'C go', act: 'cGo', kind: 'primary' })],
+      onOpen: (h) => window.__log.push('C opened as ' + h.el.getAttribute('data-sheet')), onClose: () => window.__log.push('C closed') });
+    return true;
+  });
+  await third();
+  await askedKitWords(p, 'a third sheet took the place of a second with typing');
+  must(json(await names(p)) === json(['tA', 'tB']), 'while it asks, something has already replaced the second sheet: ' + json(await names(p)));
+  must((await p.evaluate(() => window.__got)) === null, 'the open handed back a handle while nothing was open yet');
+  await answer(p, 0);                                            // Keep editing
+  await sleep(350);
+  must(json(await names(p)) === json(['tA', 'tB']), 'Keep editing did not keep the second sheet: ' + json(await names(p)));
+  must((await valueOf(p, '.k-sheet[data-sheet="tB"] #b-in')) === 'typed in B', 'Keep editing: what was typed in the second sheet is gone');
+  must(!(await p.$('#c-body')), 'Keep editing opened the third sheet');
+  must(json(await p.evaluate(() => window.__log)) === json(['C closed']), 'Keep editing: the sheet that never opened is told through its onClose, and the kept one is not closed: ' + json(await p.evaluate(() => window.__log)));
+  await ownsEntry(p, 'tB');
+  must(!(await p.$('.k-dialog')), 'a question is still up');
+  /* asked again, Discard: the third takes the second's place, and the kit hands it its handle (onOpen) */
+  await third();
+  await askedKitWords(p, 'asked a second time, the third sheet came');
+  await answer(p, 1);
+  await waitTop(p, 'tC', 3000);
+  const s = await sheets(p);
+  must(json(s.map((x) => x.name)) === json(['tA', 'tC']) && json(s[1].acts) === json(['cGo']), 'Discard: the sheets are ' + json(s));
+  must(!(await p.$('#b-in')), 'Discard: the second sheet\'s field is still on the page');
+  must(json(await p.evaluate(() => window.__log)) === json(['B closed', 'C opened as tC']), 'Discard: ' + json(await p.evaluate(() => window.__log)));
+  await ownsEntry(p, 'tC');
+  /* what was typed went with B: C typed nothing and closes at once */
+  await closeTopAndStay(p, 'tC');
+  noErrors(t);
+});
+
+check('a second sheet with a field but nothing typed in it is replaced at once, with no question', async (t) => {
+  const p = t.p;
+  await p.evaluate(() => {
+    window.__log = [];
+    Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' });
+    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<input id="b-in" aria-label="b">', onClose: () => window.__log.push('B closed') });
+    window.__got = !!Kit.sheet.open({ name: 'tC', title: 'Sheet C', body: '<p>c</p>' });
+    return true;
+  });
+  must(await p.evaluate(() => window.__got), 'the open of a third over an untyped second handed back no handle');
+  await waitTop(p, 'tC', 1000);
+  await sleep(300);
+  must(!(await p.$('.k-dialog')), 'replacing a second sheet with nothing typed asked: ' + json(await asked(p)));
+  must(json(await p.evaluate(() => window.__log)) === json(['B closed']), 'onClose calls: ' + json(await p.evaluate(() => window.__log)));
+  noErrors(t);
+});
+
+check('a picker asked for over a second sheet with typing waits for the answer: Keep editing resolves it null, Discard opens it and it picks', async (t) => {
+  const p = t.p;
+  await p.evaluate(() => {
+    Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' });
+    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<input id="b-in" aria-label="b">' });
+    return true;
+  });
+  await p.type('.k-sheet[data-sheet="tB"] #b-in', 'typed in B');
+  const pick = () => p.evaluate(() => { window.__got = 'pending'; Kit.picker({ title: 'Pick one', search: true, items: [{ id: 'x', title: 'Thing X' }, { id: 'y', title: 'Thing Y' }] }).then((it) => { window.__got = it; }); return true; });
+  await pick();
+  await askedKitWords(p, 'a picker took the place of a second sheet with typing');
+  await answer(p, 0);
+  await waitFor(p, () => window.__got !== 'pending', null, 3000, 'Keep editing left the picker\'s promise hanging');
+  must((await p.evaluate(() => window.__got)) === null, 'a picker that never opened resolves null');
+  must(json(await names(p)) === json(['tA', 'tB']) && (await valueOf(p, '#b-in')) === 'typed in B', 'Keep editing did not keep the second sheet as it was');
+  await pick();
+  await askedKitWords(p, 'asked a second time, the picker came');
+  await answer(p, 1);
+  await waitTop(p, 'picker', 3000);
+  /* the picker opened after the question is wired as one opened at once: its search narrows, a row picks */
+  await p.type('.k-sheet[data-sheet="picker"] #k-picker-q', 'thing y');
+  await waitFor(p, () => document.querySelectorAll('.k-sheet[data-sheet="picker"] [data-act="pick"]').length === 1, null, 3000, 'the picker\'s search did not narrow the list');
+  await p.click('.k-sheet[data-sheet="picker"] [data-act="pick"][data-args="y"]');
+  await waitFor(p, () => window.__got !== 'pending', null, 3000, 'picking in a picker opened after the question resolved nothing');
+  must(json(await p.evaluate(() => window.__got)) === json({ id: 'y', title: 'Thing Y' }), 'the pick: ' + json(await p.evaluate(() => window.__got)));
+  noErrors(t);
+});
+
+check('Discard is asked once: the replaced sheet\'s onClose may open a sheet itself (routes.js routeStop), and the sheet asked for still ends on top', async (t) => {
+  const p = t.p;
+  await p.evaluate(() => {
+    window.__log = [];
+    Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' });
+    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<input id="b-in" aria-label="b">', onClose: () => {
+      window.__log.push('B closed');
+      Kit.sheet.open({ name: 'tR', title: 'Sheet R', body: '<p>r</p>', onClose: () => window.__log.push('R closed') });
+    } });
+    return true;
+  });
+  await p.type('.k-sheet[data-sheet="tB"] #b-in', 'typed in B');
+  await p.evaluate(() => { Kit.sheet.open({ name: 'tC', title: 'Sheet C', body: '<p>c</p>' }); return true; });
+  await askedKitWords(p, 'a third sheet took the place of a second with typing');
+  await answer(p, 1);
+  await waitTop(p, 'tC', 3000);
+  await sleep(400);
+  must(!(await p.$('.k-dialog')), 'after Discard another question came: ' + json(await asked(p)));
+  must(json(await names(p)) === json(['tA', 'tC']), 'the sheets: ' + json(await names(p)));
+  must(json(await p.evaluate(() => window.__log)) === json(['B closed', 'R closed']), 'onClose calls: ' + json(await p.evaluate(() => window.__log)));
   noErrors(t);
 });
 
@@ -458,6 +604,33 @@ check('L3: New job card, a bus with an open card, "Open it": the card keeps its 
   await ownsEntry(p, 'job');
   await closeTopAndStay(p, 'job');
   await atFirstEntry(p);
+  noErrors(t);
+});
+
+check('the issue form as the second sheet with a quantity typed: "Job card" asks first, and the finder opened after Discard works', async (t) => {
+  /* counter.js partSpec's "Issue this" leaves the form where the part was: the second sheet when the part came from a
+     list sheet (Running low, an Inbox item). Its finders are sheets of their own, and the third takes its place. */
+  const p = t.p;
+  await p.evaluate((a) => { App.sheet('bus', { id: a.bus }); App.sheet('issue', { partId: a.part }); return true; }, { bus: R.buses.b1, part: R.parts.pad });
+  await waitTop(p, 'issue');
+  await p.type('.k-sheet[data-sheet="issue"] #ct-qty', '2');
+  await p.click('.k-sheet[data-sheet="issue"] [data-act="ctPickCard"]');
+  await askedKitWords(p, '"Job card" took the place of the issue form with a quantity typed in it');
+  await answer(p, 0);
+  await sleep(350);
+  must(json(await names(p)) === json(['bus', 'issue']) && (await valueOf(p, '.k-sheet[data-sheet="issue"] #ct-qty')) === '2',
+    'Keep editing did not keep the issue form as it was: ' + json(await names(p)));
+  await p.click('.k-sheet[data-sheet="issue"] [data-act="ctPickCard"]');
+  await askedKitWords(p, 'asked a second time, the job card finder came');
+  await answer(p, 1);
+  await waitTop(p, 'ctPick', 3000);
+  /* drawn after the question, the finder is wired as one drawn at once: it lists the open cards, and its search narrows them */
+  await waitFor(p, () => document.querySelectorAll('.k-sheet[data-sheet="ctPick"] [data-act="ctPickIt"]').length > 1, null, 4000,
+    async () => 'the finder opened after Discard lists no cards: ' + json(await sheets(p)));
+  await p.type('.k-sheet[data-sheet="ctPick"] #ct-pick-q', 'horn weak');
+  await waitFor(p, () => document.querySelectorAll('.k-sheet[data-sheet="ctPick"] [data-act="ctPickIt"]').length === 1, null, 4000,
+    async () => 'the finder\'s search did not narrow the cards to the fixture\'s "horn weak": ' +
+      (await p.evaluate(() => document.querySelectorAll('.k-sheet[data-sheet="ctPick"] [data-act="ctPickIt"]').length)));
   noErrors(t);
 });
 

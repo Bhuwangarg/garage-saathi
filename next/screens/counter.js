@@ -692,11 +692,14 @@ var NextCounter = (function (root) {
   function pickSheet(o) {
     return new Promise(function (resolve) {
       var settled = false;
+      var wire = function (h) { finder(h, o, function (item) { settled = true; resolve(item); h.close(); }); };
+      /* over a second sheet with typing the kit asks first, and opens this after the answer or never (kit.js openSheet) */
       var h = root.Kit.sheet.open({
         name: 'ctPick', title: o.title, detent: 'large', body: '',
+        onOpen: wire,
         onClose: function () { if (!settled) { settled = true; resolve(null); } }
       });
-      finder(h, o, function (item) { settled = true; resolve(item); h.close(); });
+      if (h) wire(h);
     });
   }
 
