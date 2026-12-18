@@ -8277,8 +8277,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/gps/ingest":                  # GPS provider pushes telemetry here
             if not _GPS_TOKEN_OK:                     # no real token configured → ingest disabled
                 return self._send(503, {"error": "gps ingest disabled — set GPS_INGEST_TOKEN"})
-            h = self.headers.get("Authorization") or ""
-            if h != "Bearer " + GPS_INGEST_TOKEN:
+            # Constant time, as the other token checks here: `!=` stops at the first character that
+            # differs, so how long a refusal took told the sender how much of a guess was right
+            # (server-bugs report, M1). As bytes, because compare_digest raises on two str with
+            # anything outside ASCII in them, and a header holds whatever its sender put there.
+            h = (self.headers.get("Authorization") or "").encode("utf-8", "surrogatepass")
+            if not hmac.compare_digest(h, ("Bearer " + GPS_INGEST_TOKEN).encode("utf-8", "surrogatepass")):
                 return self._send(401, {"error": "unauthorized"})
             b = self._body()
             events = b.get("events") if isinstance(b, dict) else None
