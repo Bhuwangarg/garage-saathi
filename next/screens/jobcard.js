@@ -1286,6 +1286,8 @@ var NextJob = (function (root) {
               }
             }).then(function () {
               h.close(); KT.toast(tt('flJNewSaved', [st.bus.regNo || st.bus.id]));
+              /* the place the form was opened from, told the card is made (inbox.js: the report it answered) */
+              if (typeof from.onSaved === 'function') from.onSaved(rec);
             }, function () { unbusy(b, tt('flJNewSave')); KT.toast(tt('flJNewFailed')); });
           };
           /* v2/screens/jobs.js readingOk(): below the last reading is refused, far above it is asked about once */

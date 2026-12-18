@@ -9,7 +9,8 @@
  *       list took the card's place, and Done had no card to go back to.
  *   F4  "Make a job card" from a driver's unsafe report opened a blank form, and the card made never answered the
  *       report, so it stayed in the Inbox for the next person to make a second card; a bus's "New job card" made the
- *       person choose the bus they had just opened.
+ *       person choose the bus they had just opened. Once that was fixed, the report's own sheet, which the person comes
+ *       back to after Save, still offered "Make a job card" (found while F4 was fixed, 18 Dec).
  *   C1  A reason cut to its length with slice() could end in half an emoji, a record Postgres's jsonb cannot read
  *       (server sweep of 17 Dec: one such card stopped every mechanic's sync).
  *
@@ -37,19 +38,21 @@ const { launch } = require('./next_cdp.js');
 const BUS = {
   deskNew: 'b-u2-1', phoneNew: 'b-u2-2', fleetCrew: 'b-u2-3', inboxCrew: 'b-u2-4', busCrew: 'b-u2-5', yardCrew: 'b-u2-6',
   deskCrew: 'b-u2-7', report: 'b-u2-8', fleetNew: 'b-u2-9', deskBusNew: 'b-u2-10', deleted: 'b-u2-11', noBill: 'b-u2-12',
-  moved: 'b-u2-13', moveTo: 'b-u2-14'
+  moved: 'b-u2-13', moveTo: 'b-u2-14', answerPhone: 'b-u2-15', answerDesk: 'b-u2-16'
 };
 const REG = {
   deskNew: 'XX00 RR 0201', phoneNew: 'XX00 RR 0202', fleetCrew: 'XX00 RR 0203', inboxCrew: 'XX00 RR 0204', busCrew: 'XX00 RR 0205',
   yardCrew: 'XX00 RR 0206', deskCrew: 'XX00 RR 0207', report: 'XX00 RR 0208', fleetNew: 'XX00 RR 0209', deskBusNew: 'XX00 RR 0210',
-  deleted: 'XX00 RR 0211', noBill: 'XX00 RR 0212', moved: 'XX00 RR 0213', moveTo: 'XX00 RR 0214'
+  deleted: 'XX00 RR 0211', noBill: 'XX00 RR 0212', moved: 'XX00 RR 0213', moveTo: 'XX00 RR 0214', answerPhone: 'XX00 RR 0215',
+  answerDesk: 'XX00 RR 0216'
 };
 /* the bus whose odometer is marked not working: the New job card's tick is the bus's own mark */
 const ODO_BROKEN = [BUS.report];
 /* this suite's own cards and reports, each on its own check's bus */
 const CARD = { busCrew: 'j-u2-bus', yardCrew: 'j-u2-yard', deskCrew: 'j-u2-desk', deleted: 'j-u2-del', noBill: 'j-u2-nobill', moved: 'j-u2-move' };
-const REPORT = { inboxCrew: 'dr-u2-crew', report: 'dr-u2-f4', deleted: 'dr-u2-del' };
-const SAID = { report: 'Test report: brake judder at speed', deleted: 'Test report: door will not shut' };
+const REPORT = { inboxCrew: 'dr-u2-crew', report: 'dr-u2-f4', deleted: 'dr-u2-del', answerPhone: 'dr-u4-phone', answerDesk: 'dr-u4-desk' };
+const SAID = { report: 'Test report: brake judder at speed', deleted: 'Test report: door will not shut',
+  answerPhone: 'Test report: horn does not sound', answerDesk: 'Test report: wiper stops mid-sweep' };
 const FIXTURE = '\n# ---- test_next_jobcard.js: a bus for each check, and the cards and reports some of them start from ----\n' +
   'for bid, reg in ' + JSON.stringify(Object.keys(BUS).map((k) => [BUS[k], REG[k]])) + ':\n' +
   '    u2bus = {"regNo": reg, "routeLabel": "Test City A - Test City B", "status": "active", "odometer": 100000}\n' +
@@ -69,6 +72,10 @@ const FIXTURE = '\n# ---- test_next_jobcard.js: a bus for each check, and the ca
   'rec("driverreports", "' + REPORT.deleted + '", {"driverId": "' + RR.R.crew.lic + '", "busId": "' + BUS.deleted + '", "category": "Body",\n' +
   '    "problem": "' + SAID.deleted + '", "photo": "", "at": now - 5 * HOUR, "status": "addressed", "jobId": "' + CARD.deleted + '",\n' +
   '    "resolvedAt": now - 4 * HOUR})\n' +
+  /* the report's own sheet after the card is made: one report for the phone, one for the desk */
+  'for rid, bid, said in ' + JSON.stringify([[REPORT.answerPhone, BUS.answerPhone, SAID.answerPhone], [REPORT.answerDesk, BUS.answerDesk, SAID.answerDesk]]) + ':\n' +
+  '    rec("driverreports", rid, {"driverId": "' + RR.R.crew.lic + '", "busId": bid, "category": "Electrical", "problem": said, "photo": "",\n' +
+  '        "at": now - 4 * HOUR, "status": "open", "jobId": None, "resolvedAt": None})\n' +
   /* C1: a card away for repair with no bill yet (closed with a reason); the signed-off card is AFTER's */
   'card("' + CARD.noBill + '", "' + BUS.noBill + '", "Test fault: gearbox, at the dealer", "in-progress", 1.0, outside=True, outsideCity="Test City C")\n' +
   /* more mechanics than the phone's sheet shows at once, as a garage has: the list of "Who is on it?" scrolls */
@@ -487,8 +494,8 @@ check('F4, phone 360x640: Inbox > an unsafe report > Make a job card: the bus an
   await K.srvWait('the report answered by ' + c.id + ' on the server', () => { const x = K.srvRec('driverreports', rid); return x && x.status === 'addressed' && x.jobId === c.id && typeof x.resolvedAt === 'number'; }, 30000);
   const sb = K.srvRec('buses', BUS.report);
   must(sb && sb.odoBroken === true, 'the bus lost its broken-odometer mark on the server: ' + json(sb && { odoBroken: sb.odoBroken }));
-  /* A second card from the same report (another phone, or this one's report sheet still open under the form) does not
-     take the report from the first card. */
+  /* A second card from the same report (from another phone that still showed it) does not take the report from the
+     first card. */
   await p.evaluate((a) => App.sheet('newJob', { busId: a.bus, problem: a.problem, reportId: a.rid }), { bus: BUS.report, problem: SAID.report, rid });
   await waitTop(p, 'newJob');
   await p.click(sheet + ' [data-act="njSave"]');
@@ -552,6 +559,98 @@ check('F4, desk 1366x768: a card made from a report is deleted: the report waits
   await p.click('.dk-side [data-act="dkGo"][data-args="inbox"]');
   await waitFor(p, (s) => !!document.querySelector(s), '.dk-list [data-act="n4Item"][data-args="unsafe:' + rid + '"]', 8000,
     'the report is not back in the Inbox after its card was deleted');
+  noErrors(t);
+});
+
+/* ================================================================= the report's own sheet, once its card is made */
+
+/* After Save the person is back on the report they made the card from: on the phone its sheet stayed open under the
+   form, and the desk drew it again from the spec it first opened with. Both still showed "Make a job card", and a
+   second press offered a second card for the one report. The report is shown as a report already answered is shown
+   when it is opened: no Make a job card, and the card it went to. */
+function itemView(p, scope) {
+  return p.evaluate((s) => {
+    const x = document.querySelector(s);
+    if (!x) return null;
+    const txt = (e) => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
+    return { title: txt(x.querySelector('.k-sheet-title')), body: txt(x.querySelector('.k-sheet-body')),
+      links: Array.from(x.querySelectorAll('.k-sheet-body [data-act]')).map((e) => e.getAttribute('data-act') + ': ' + txt(e)),
+      buttons: Array.from(x.querySelectorAll('.k-sheet-act [data-act]')).map((e) => e.getAttribute('data-act')) };
+  }, scope);
+}
+const words = (p, ids) => p.evaluate((a) => a.map((id) => W.t(id)), ids);
+/* the row that says "Open the job card", marked so it can be pressed */
+async function cardLink(p, scope) {
+  const sel = await p.evaluate((s) => {
+    const e = Array.from(document.querySelectorAll(s + ' .k-sheet-body [data-act]')).filter((x) => x.textContent.indexOf(W.t('n4LJob')) >= 0)[0];
+    if (!e) return null;
+    e.setAttribute('data-test-card', '1');
+    return s + ' [data-test-card="1"]';
+  }, scope);
+  must(sel, 'no "Open the job card" in ' + scope);
+  return sel;
+}
+/* answered: decided, no button, and a link to the job card */
+async function mustBeAnswered(p, v, why) {
+  const [gone, open] = await words(p, ['n4Gone', 'n4LJob']);
+  must(v && !v.buttons.length && v.body.indexOf(gone) >= 0 && v.links.some((l) => l.indexOf(open) >= 0), why + ': ' + json(v));
+}
+
+check('F4 answered, phone 360x640: Inbox > an unsafe report > Make a job card > Save: the report\'s sheet, open under the form, shows the report answered, as a report answered before it is opened shows', 'u-sup', PHONE, async (t) => {
+  const p = t.p, rid = REPORT.answerPhone, item = '.k-sheet[data-sheet="inboxItem"]';
+  await p.click('.k-tab[data-args="inbox"]');
+  await p.click('#screen [data-act="n4Item"][data-args="unsafe:' + rid + '"]');
+  await waitTop(p, 'inboxItem');
+  await p.click(item + ' [data-act="n4MakeJob"]');
+  await waitTop(p, 'newJob');
+  await p.click('.k-sheet[data-sheet="newJob"] [data-act="njSave"]');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="newJob"]'), null, 8000, 'the New job card did not close after Save');
+  const d = await devCardOn(p, BUS.answerPhone);
+  must(d && json(d.reportIds) === json([rid]), 'the card on the phone: ' + json(d && { id: d.id, reportIds: d.reportIds }));
+  /* where the person lands is not changed: on the report's sheet */
+  must(json(await sheets(p)) === json(['inboxItem']), 'after Save the sheets are ' + json(await sheets(p)));
+  const after = await itemView(p, item);
+  await mustBeAnswered(p, after, 'after Save the report\'s sheet does not show the report answered');
+  /* the same sheet the report has when it is opened answered (a row drawn before the answer came, tapped) */
+  await p.click(item + ' .k-close');
+  await waitFor(p, () => !document.querySelector('.k-sheet'), null, 4000, 'the report\'s sheet did not close');
+  await p.evaluate((id) => App.sheet('inboxItem', { id }), 'unsafe:' + rid);
+  await waitTop(p, 'inboxItem');
+  const opened = await itemView(p, item);
+  must(json(opened) === json(after), 'the report answered, opened: ' + json(opened) + '; after Save under the form: ' + json(after));
+  /* the card it went to */
+  await p.click(await cardLink(p, item));
+  await waitTop(p, 'job');
+  const job = await itemView(p, '.k-sheet[data-sheet="job"]');
+  must(job.title.indexOf(REG.answerPhone) >= 0 && json(await sheets(p)) === json(['inboxItem', 'job']) &&
+    (await p.evaluate(() => (document.querySelector('.k-sheet[data-sheet="job"] .k-sheet-sub') || {}).textContent)) === SAID.answerPhone,
+  'the link opened ' + json({ title: job.title, sheets: await sheets(p) }) + ', not the card made from the report');
+  noErrors(t);
+});
+
+check('F4 answered, desk 1366x768: Inbox > an unsafe report > Make a job card > Save: the pane shows the report answered, and still does when it comes back from the card', 'u-owner', DESK, async (t) => {
+  const p = t.p, rid = REPORT.answerDesk, pane = '.dk-detail .dk-d[data-sheet="inboxItem"]';
+  must(await p.evaluate(() => !!document.querySelector('.dk')), 'the owner at 1366x768 is not on the desk');
+  await p.click('.dk-side [data-act="dkGo"][data-args="inbox"]');
+  await p.click('.dk-list [data-act="n4Item"][data-args="unsafe:' + rid + '"]');
+  await waitPane(p, 'inboxItem');
+  await p.click(pane + ' [data-act="n4MakeJob"]');
+  await waitPane(p, 'newJob');
+  await p.click('.dk-detail .dk-d[data-sheet="newJob"] [data-act="njSave"]');
+  await waitPane(p, 'inboxItem');
+  const d = await devCardOn(p, BUS.answerDesk);
+  must(d && json(d.reportIds) === json([rid]), 'the card on the desk: ' + json(d && { id: d.id, reportIds: d.reportIds }));
+  const after = await itemView(p, pane);
+  await mustBeAnswered(p, after, 'after Save the pane does not show the report answered');
+  /* the card it went to, and back: the desk draws the report again from the spec it first opened with */
+  await p.click(await cardLink(p, pane));
+  await waitPane(p, 'job');
+  const job = await itemView(p, '.dk-detail .dk-d[data-sheet="job"]');
+  must(job.title.indexOf(REG.answerDesk) >= 0, 'the link opened ' + json(job.title) + ', not the card made from the report');
+  await p.click('.dk-detail [data-act="dkBack"]');
+  await waitPane(p, 'inboxItem');
+  const back = await itemView(p, pane);
+  must(json(back) === json(after), 'back from the card, the pane shows ' + json(back) + '; after Save it showed ' + json(after));
   noErrors(t);
 });
 

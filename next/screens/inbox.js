@@ -812,24 +812,56 @@ var NextInbox = (function (root) {
   }
 
   function itemSpec(args, ctx) {
-    var r = findRow(String(args && args.id), ctx);
-    var K = Kt();
-    if (!r) return { name: 'inboxItem', title: W.t('inbox'), detent: 'medium', body: K.empty({ icon: 'check-circle', title: W.t('n4Gone') }) };
+    var id = String(args && args.id), r = findRow(id, ctx);
+    if (!r) return goneSpec(id, ctx);
     var me = ctx.user && ctx.user.id;
     var acts = itemActions(r, ctx);
     return {
       name: 'inboxItem', title: itemTitle(r), detent: 'large',
       body: itemBody(r, ctx), actions: acts || undefined,
-      onOpen: function (h) { wireItem(h, r, ctx, me); }
+      onOpen: function (h) { if (!showGone(h, r.id, ctx)) wireItem(h, r, ctx, me); }
     };
+  }
+
+  /* An item that has left the list has been decided, and its sheet says so. A driver's report leaves it when a job card
+     answers it (jobcard.js answerReport), and its sheet then leads to that card. */
+  function goneSpec(id, ctx) {
+    var K = Kt(), rep = id.indexOf('unsafe:') === 0 ? indexById(ctx.rows('driverreports'))[id.slice(7)] : null;
+    var card = rep && !rep._deleted && rep.jobId ? String(rep.jobId) : '';
+    var gone = { links: card ? [{ word: 'n4LJob', sheet: 'job', args: { id: card, jobId: card } }] : [] };
+    return {
+      name: 'inboxItem', title: W.t(card ? chipKey('safety') : 'inbox'), detent: 'medium',
+      body: K.empty({ icon: 'check-circle', title: W.t('n4Gone') }) + linksGroup(gone),
+      onOpen: function (h) { wireLinks(h, gone, ctx); }
+    };
+  }
+
+  /* The sheet of an item that has left the list, drawn again where it stands as goneSpec draws it. The phone keeps a
+     report's sheet open under the job card made from it, and the desk draws a sheet again from the spec it first opened
+     with each time it comes back to the top of the pane (desk.js showTop): both went on offering "Make a job card" for
+     a report the card had answered, and a second press made a second card for it. Left alone: a sheet no longer on the
+     page (closed, or another took its place), and one whose row is still in the list. */
+  function showGone(h, id, ctx) {
+    var el = h && h.el;
+    if (!el || !el.isConnected || findRow(id, ctx)) return false;
+    var s = goneSpec(id, ctx), ti = el.querySelector('.k-sheet-title'), act = el.querySelector('.k-sheet-act');
+    if (ti) ti.textContent = s.title;
+    if (act && act.parentNode) act.parentNode.removeChild(act);
+    h.update(s.body);
+    s.onOpen(h);
+    return true;
+  }
+
+  function wireLinks(h, r, ctx) {
+    Kt().on(h.el, 'n4Link', function (b) {
+      var l = r.links[Number(b.args)];
+      if (l) ctx.open(l.sheet, l.args, b);
+    });
   }
 
   function wireItem(h, r, ctx, me) {
     var K = Kt(), el = h.el;
-    K.on(el, 'n4Link', function (b) {
-      var l = r.links[Number(b.args)];
-      if (l) ctx.open(l.sheet, l.args, b);
-    });
+    wireLinks(h, r, ctx);
     var box = el.querySelector('#n4-reason');
     var goB = el.querySelector('[data-act="n4Go"]'), holdB = el.querySelector('[data-act="n4HoldIt"]');
     var hint = el.querySelector('#n4-reason-hint');
@@ -876,8 +908,10 @@ var NextInbox = (function (root) {
       }).then(null, function () { b.removeAttribute('aria-disabled'); K.toast(W.t('n4NotSaved')); });
     });
     K.on(el, 'n4MakeJob', function (b) {
-      /* N5's `newJob` sheet; bus and fault are handed under both the names a job form would use */
-      ctx.open('newJob', { busId: r.ref.busId, bus: r.ref.busId, fault: r.ref.fault, problem: r.ref.fault, reportId: r.ref.reportId }, b);
+      /* N5's `newJob` sheet; bus and fault are handed under both the names a job form would use. Once its card has
+         answered the report, this sheet, which the person comes back to, shows the report answered. */
+      ctx.open('newJob', { busId: r.ref.busId, bus: r.ref.busId, fault: r.ref.fault, problem: r.ref.fault, reportId: r.ref.reportId,
+        onSaved: function () { showGone(h, r.id, ctx); } }, b);
     });
   }
 
