@@ -377,6 +377,7 @@ var NextJob = (function (root) {
       createdAt: now, updatedAt: now
     };
     if (rec.odometer != null && !isFinite(rec.odometer)) rec.odometer = null;
+    if (f.reportId) rec.reportIds = [String(f.reportId)];      // made from a driver's report: v2's jobFromReport, the old app's saveJob
     return rec;
   }
   /* v2/screens/jobcard.js requestRecord(): the old app's shape; the `id` matters (the server unions partRequests BY ID). */
@@ -440,6 +441,21 @@ var NextJob = (function (root) {
       if (fn(c) === false) return null;
       c.updatedAt = Date.now();
       return ctx.write('jobcards', c).then(function () { return c; });
+    }).then(null, function () { return null; });
+  }
+
+  /* v2/screens/buses.js addressReport(): the driver's report a card was made from is answered by it, so the Inbox stops
+     offering it (inbox.js unsafeRows) and the driver sees it taken (me.js). Only a report still waiting: one another
+     card answered first keeps that card. It never fails the save: the card is made, and a report it could not answer
+     goes on waiting. */
+  function answerReport(ctx, reportId, jobId) {
+    var D = root.DB;
+    if (!reportId || !D) return Promise.resolve(null);
+    return Promise.resolve(D.get('driverreports', reportId)).then(function (r) {
+      if (!r || r._deleted || r.status !== 'open' || r.jobId) return null;
+      var now = Date.now();
+      r.status = 'addressed'; r.jobId = jobId; r.resolvedAt = now; r.updatedAt = now;
+      return ctx.write('driverreports', r);
     }).then(null, function () { return null; });
   }
 
@@ -802,6 +818,9 @@ var NextJob = (function (root) {
           var nr = {};
           for (var k in w[1]) if (Object.prototype.hasOwnProperty.call(w[1], k)) nr[k] = w[1][k];
           nr.jobId = null; nr.updatedAt = now;
+          /* a report the card answered is `addressed` (v2's addressReport, answerReport above): with only the card's id
+             taken off it stayed answered, out of the Inbox for good, under a sheet that says it goes back to waiting */
+          if (w[0] === 'driverreports' && nr.status === 'addressed') { nr.status = 'open'; nr.resolvedAt = null; }
           return D.put(w[0], nr);
         });
       });
@@ -1117,10 +1136,17 @@ var NextJob = (function (root) {
   function newJobSpec(args, ctx) {
     var KT = K(), editing = args && args.id ? byId(ctx.rows('jobcards'), args.id) : null;
     if (args && args.id && !editing) return null;
+    /* A new card comes with what the place it was opened from knows: a bus's sheet its bus (fleet.js n4NewJob), a
+       driver's report its bus, its words and itself (inbox.js n4MakeJob). It opened blank, and the card made never
+       answered the report, which stayed in the Inbox for the next person to make a second card (client sweep, 17 Dec,
+       F4). The bus's own mark sets the tick, as when the bus is chosen (njBus): left off, Save would take the mark off. */
+    var from = !editing && args ? args : {};
+    var given = from.busId || from.bus ? byId(live(ctx.rows('buses')), from.busId || from.bus) : null;
+    var reportId = from.reportId ? String(from.reportId) : null;
     var st = {
-      bus: editing ? byId(ctx.rows('buses'), editing.busId) : null,
-      problem: editing ? editing.problem || '' : '', priority: editing ? editing.priority || 'medium' : 'medium',
-      crew: [], odo: '', odoBroken: false, photos: [], notes: editing && typeof editing.notes === 'string' ? editing.notes : ''
+      bus: editing ? byId(ctx.rows('buses'), editing.busId) : given,
+      problem: editing ? editing.problem || '' : String(from.problem || from.fault || ''), priority: editing ? editing.priority || 'medium' : 'medium',
+      crew: [], odo: '', odoBroken: !!(given && given.odoBroken === true), photos: [], notes: editing && typeof editing.notes === 'string' ? editing.notes : ''
     };
     var mayMark = ctx.can('writeBusOdometer');
 
@@ -1237,13 +1263,15 @@ var NextJob = (function (root) {
           var D = root.DB;
           var n = st.odoBroken || st.odo === '' ? null : Number(st.odo);
           var go = function () {
-            var rec = newRecord({ busId: st.bus.id, problem: st.problem, priority: st.priority, crew: st.crew, odometer: st.odo, odoBroken: st.odoBroken, photos: st.photos }, ctx.user, Date.now());
+            var rec = newRecord({ busId: st.bus.id, problem: st.problem, priority: st.priority, crew: st.crew, odometer: st.odo, odoBroken: st.odoBroken, photos: st.photos, reportId: reportId }, ctx.user, Date.now());
             if (!rec) return;
             var SM = root.Sync;
             st.photos.forEach(function (p) { if (SM && typeof SM.markTaken === 'function') SM.markTaken(rec, 'beforePhotos', p); });
             setBusy(b, tt('flJSaving'));
             ctx.write('jobcards', rec).then(function () {
               st.photos.forEach(function (p) { if (SM && typeof SM.queuePhoto === 'function') { try { SM.queuePhoto('jobcards', rec.id, 'beforePhotos', p); } catch (e) { /* still on the card */ } } });
+              return answerReport(ctx, reportId, rec.id);      // after the card: a report never names a card that is not there
+            }).then(function () {
               /* the tick onto the bus (v2/screens/jobs.js saveNew), only when it changes the mark and only for a login that writes a bus */
               if (mayMark && typeof st.odoBroken === 'boolean') {
                 return Promise.resolve(D.get('buses', rec.busId)).then(function (bus) {

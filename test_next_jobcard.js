@@ -7,6 +7,9 @@
  *   F1  "Who is on it?" opened a sheet of its own. From a New job card or a job card that was already the second sheet
  *       (from a bus, from the Inbox, from a mechanic's cards in the Yard) it was the third, and the kit holds two: the
  *       list took the card's place, and Done had no card to go back to.
+ *   F4  "Make a job card" from a driver's unsafe report opened a blank form, and the card made never answered the
+ *       report, so it stayed in the Inbox for the next person to make a second card; a bus's "New job card" made the
+ *       person choose the bus they had just opened.
  *
  * Each path is pressed as a person presses it, at the sizes the sweep used: the phone at 360x640 and the office PC at
  * 1366x768. What a save must leave behind is read back from the phone's copy and from the server's database.
@@ -31,24 +34,38 @@ const { launch } = require('./next_cdp.js');
 /* This suite's own buses, invented like the rest ("XX00": no state has that code). */
 const BUS = {
   deskNew: 'b-u2-1', phoneNew: 'b-u2-2', fleetCrew: 'b-u2-3', inboxCrew: 'b-u2-4', busCrew: 'b-u2-5', yardCrew: 'b-u2-6',
-  deskCrew: 'b-u2-7'
+  deskCrew: 'b-u2-7', report: 'b-u2-8', fleetNew: 'b-u2-9', deskBusNew: 'b-u2-10', deleted: 'b-u2-11'
 };
 const REG = {
   deskNew: 'XX00 RR 0201', phoneNew: 'XX00 RR 0202', fleetCrew: 'XX00 RR 0203', inboxCrew: 'XX00 RR 0204', busCrew: 'XX00 RR 0205',
-  yardCrew: 'XX00 RR 0206', deskCrew: 'XX00 RR 0207'
+  yardCrew: 'XX00 RR 0206', deskCrew: 'XX00 RR 0207', report: 'XX00 RR 0208', fleetNew: 'XX00 RR 0209', deskBusNew: 'XX00 RR 0210',
+  deleted: 'XX00 RR 0211'
 };
+/* the bus whose odometer is marked not working: the New job card's tick is the bus's own mark */
+const ODO_BROKEN = [BUS.report];
 /* this suite's own cards and reports, each on its own check's bus */
-const CARD = { busCrew: 'j-u2-bus', yardCrew: 'j-u2-yard', deskCrew: 'j-u2-desk' };
-const REPORT = { inboxCrew: 'dr-u2-crew' };
+const CARD = { busCrew: 'j-u2-bus', yardCrew: 'j-u2-yard', deskCrew: 'j-u2-desk', deleted: 'j-u2-del' };
+const REPORT = { inboxCrew: 'dr-u2-crew', report: 'dr-u2-f4', deleted: 'dr-u2-del' };
+const SAID = { report: 'Test report: brake judder at speed', deleted: 'Test report: door will not shut' };
 const FIXTURE = '\n# ---- test_next_jobcard.js: a bus for each check, and the cards and reports some of them start from ----\n' +
   'for bid, reg in ' + JSON.stringify(Object.keys(BUS).map((k) => [BUS[k], REG[k]])) + ':\n' +
-  '    rec("buses", bid, {"regNo": reg, "routeLabel": "Test City A - Test City B", "status": "active", "odometer": 100000})\n' +
+  '    u2bus = {"regNo": reg, "routeLabel": "Test City A - Test City B", "status": "active", "odometer": 100000}\n' +
+  '    if bid in ' + JSON.stringify(ODO_BROKEN) + ':\n' +
+  '        u2bus.update({"odoBroken": True, "odoBrokenAt": now - DAY})\n' +
+  '    rec("buses", bid, u2bus)\n' +
   'card("' + CARD.busCrew + '", "' + BUS.busCrew + '", "Test fault: crew from the bus sheet", "open", 0.2)\n' +
   'card("' + CARD.yardCrew + '", "' + BUS.yardCrew + '", "Test fault: crew from the yard", "in-progress", 0.3, assignedTo="u-m1",\n' +
   '     assignees=[{"userId": "u-m1", "task": "Electrical"}, {"userId": "u-m2", "task": "Brakes"}])\n' +
   'card("' + CARD.deskCrew + '", "' + BUS.deskCrew + '", "Test fault: crew on the desk", "open", 0.2)\n' +
   'rec("driverreports", "' + REPORT.inboxCrew + '", {"driverId": "' + RR.R.crew.lic + '", "busId": "' + BUS.inboxCrew + '", "category": "Tyres",\n' +
   '    "problem": "Test report: tyre wearing unevenly", "photo": "", "at": now - 2 * HOUR, "status": "open", "jobId": None, "resolvedAt": None})\n' +
+  /* F4: a report waiting for a card; and a card made from a report, with the report as v2 and Next leave it, answered */
+  'rec("driverreports", "' + REPORT.report + '", {"driverId": "' + RR.R.crew.lic + '", "busId": "' + BUS.report + '", "category": "Brakes",\n' +
+  '    "problem": "' + SAID.report + '", "photo": "", "at": now - 3 * HOUR, "status": "open", "jobId": None, "resolvedAt": None})\n' +
+  'card("' + CARD.deleted + '", "' + BUS.deleted + '", "' + SAID.deleted + '", "open", 0.2, reportIds=["' + REPORT.deleted + '"])\n' +
+  'rec("driverreports", "' + REPORT.deleted + '", {"driverId": "' + RR.R.crew.lic + '", "busId": "' + BUS.deleted + '", "category": "Body",\n' +
+  '    "problem": "' + SAID.deleted + '", "photo": "", "at": now - 5 * HOUR, "status": "addressed", "jobId": "' + CARD.deleted + '",\n' +
+  '    "resolvedAt": now - 4 * HOUR})\n' +
   /* more mechanics than the phone's sheet shows at once, as a garage has: the list of "Who is on it?" scrolls */
   'for i in range(6):\n' +
   '    make_user("mech%d" % i, "Test Mechanic %s" % "ABCDEF"[i], "mechanic")\n';
@@ -403,6 +420,117 @@ check('F1, desk 1366x768: a job card from the Yard > "Change who is on it": Done
     async () => 'ON IT after Done shows ' + json(await onIt(p, pane)));
   const want = json([{ userId: MECH.m3, task: '' }]);
   await K.srvWait('the crew on the server', () => { const x = K.srvRec('jobcards', CARD.deskCrew); return x && json(crewOf(x)) === want && x.assignedTo === MECH.m3; }, 30000);
+  noErrors(t);
+});
+
+/* ================================================================= F4: a card made from a report, or from its bus */
+
+/* a bus on the desk, as the office opens it: the Buses place, its row */
+async function deskBus(p, busId) {
+  await p.click('.dk-side [data-act="dkGo"][data-args="buses"]');
+  await p.click('.dk-list [data-act="n4Bus"][data-args="' + busId + '"]');
+  await waitPane(p, 'bus');
+}
+/* the broken-odometer tick and the odometer field of the New job card */
+const odoRow = (p, scope) => p.evaluate((s) => { const b = document.querySelector(s + ' #fl-nj-broken');
+  return { tick: b ? b.checked : null, field: !!document.querySelector(s + ' #fl-nj-odo') }; }, scope);
+const reportShort = (r) => r && { status: r.status, jobId: r.jobId, resolvedAt: r.resolvedAt, updatedAt: r.updatedAt };
+
+check('F4, phone 360x640: Inbox > an unsafe report > Make a job card: the bus and the fault are filled in, and the card answers the report, which leaves the Inbox', 'u-sup', PHONE, async (t) => {
+  const p = t.p, sheet = '.k-sheet[data-sheet="newJob"]', rid = REPORT.report;
+  const item = '#screen [data-act="n4Item"][data-args="unsafe:' + rid + '"]';
+  await p.click('.k-tab[data-args="inbox"]');
+  await p.click(item);
+  await waitTop(p, 'inboxItem');
+  await p.click('.k-sheet[data-sheet="inboxItem"] [data-act="n4MakeJob"]');
+  await waitTop(p, 'newJob');
+  const f = await form(p, sheet);
+  must(f.bus && f.bus.indexOf(REG.report) >= 0 && f.problem === SAID.report && f.save === true,
+    'the form from the report, before anything is typed or chosen: ' + json(f));
+  /* the bus's own mark is the tick, as when the bus is chosen by hand: left off, Save would take the mark off the bus */
+  const odo = await odoRow(p, sheet);
+  must(odo.tick === true && odo.field === false, 'the bus\'s odometer is marked not working, and the form says ' + json(odo));
+  await p.click(sheet + ' [data-act="njSave"]');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="newJob"]'), null, 8000, 'the New job card did not close after Save');
+  const d = await devCardOn(p, BUS.report);
+  must(d && d.problem === SAID.report && json(d.reportIds) === json([rid]), 'the card on the phone: ' + json(d && { problem: d.problem, reportIds: d.reportIds }));
+  const r = await devRec(p, 'driverreports', rid);
+  must(r && r.status === 'addressed' && r.jobId === d.id && typeof r.resolvedAt === 'number' && typeof r.updatedAt === 'number' && r.updatedAt >= d.createdAt,
+    'the report on the phone, after the card ' + d.id + ' was made from it: ' + json(reportShort(r)));
+  const bus = await devRec(p, 'buses', BUS.report);
+  must(bus && bus.odoBroken === true, 'the bus lost its broken-odometer mark on the phone: ' + json(bus && { odoBroken: bus.odoBroken }));
+  await waitFor(p, (s) => !document.querySelector(s), item, 8000, 'the report is still in the Inbox after the card was made from it');
+  /* the server took both writes from the supervisor */
+  const c = await K.srvWait('the card from the report, on the server', () => { const x = srvCardOn(BUS.report); return x && json(x.reportIds) === json([rid]) ? x : null; }, 30000);
+  must(c.id === d.id && c.problem === SAID.report, 'the card on the server: ' + json({ id: c.id, problem: c.problem }));
+  await K.srvWait('the report answered by ' + c.id + ' on the server', () => { const x = K.srvRec('driverreports', rid); return x && x.status === 'addressed' && x.jobId === c.id && typeof x.resolvedAt === 'number'; }, 30000);
+  const sb = K.srvRec('buses', BUS.report);
+  must(sb && sb.odoBroken === true, 'the bus lost its broken-odometer mark on the server: ' + json(sb && { odoBroken: sb.odoBroken }));
+  /* A second card from the same report (another phone, or this one's report sheet still open under the form) does not
+     take the report from the first card. */
+  await p.evaluate((a) => App.sheet('newJob', { busId: a.bus, problem: a.problem, reportId: a.rid }), { bus: BUS.report, problem: SAID.report, rid });
+  await waitTop(p, 'newJob');
+  await p.click(sheet + ' [data-act="njSave"]');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="newJob"]'), null, 8000, 'the second New job card did not close after Save');
+  const again = await devRec(p, 'driverreports', rid);
+  must(again && again.status === 'addressed' && again.jobId === d.id, 'a second card from the report took it from the first (' + d.id + '): ' + json(reportShort(again)));
+  noErrors(t);
+});
+
+check('F4, phone 360x640: Fleet > a bus > New job card: the bus is chosen already, and the card is saved on it', 'u-sup', PHONE, async (t) => {
+  const p = t.p, sheet = '.k-sheet[data-sheet="newJob"]', problem = 'Test fault: from the bus sheet';
+  await busFromFleet(p, BUS.fleetNew, REG.fleetNew);
+  await p.click('.k-sheet[data-sheet="bus"] [data-act="n4NewJob"]');
+  await waitTop(p, 'newJob');
+  const f = await form(p, sheet);
+  must(f.bus && f.bus.indexOf(REG.fleetNew) >= 0 && f.problem === '' && f.save === false, 'the form from the bus ' + REG.fleetNew + ': ' + json(f));
+  await p.type(sheet + ' #fl-nj-problem', problem);
+  await waitFor(p, (s) => { const b = document.querySelector(s + ' [data-act="njSave"]'); return !!b && b.getAttribute('aria-disabled') !== 'true'; }, sheet, 3000,
+    'Save is not ready with the bus chosen and the fault written');
+  await p.click(sheet + ' [data-act="njSave"]');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="newJob"]'), null, 8000, 'the New job card did not close after Save');
+  const c = await K.srvWait('the card, on the server', () => srvCard(problem), 30000);
+  must(c.busId === BUS.fleetNew && !(c.reportIds && c.reportIds.length), 'the card on the server: ' + json({ busId: c.busId, reportIds: c.reportIds }));
+  noErrors(t);
+});
+
+check('F4, desk 1366x768: Buses > a bus > New job card: the bus is chosen already, and the card is saved on it', 'u-owner', DESK, async (t) => {
+  const p = t.p, pane = '.dk-detail .dk-d[data-sheet="newJob"]', problem = 'Test fault: from the bus, on the desk';
+  must(await p.evaluate(() => !!document.querySelector('.dk')), 'the owner at 1366x768 is not on the desk');
+  await deskBus(p, BUS.deskBusNew);
+  await p.click('.dk-detail [data-act="n4NewJob"]');
+  await waitPane(p, 'newJob');
+  const f = await form(p, pane);
+  must(f.bus && f.bus.indexOf(REG.deskBusNew) >= 0 && f.problem === '' && f.save === false, 'the form from the bus ' + REG.deskBusNew + ': ' + json(f));
+  await p.type(pane + ' #fl-nj-problem', problem);
+  await waitFor(p, (s) => { const b = document.querySelector(s + ' [data-act="njSave"]'); return !!b && b.getAttribute('aria-disabled') !== 'true'; }, pane, 3000,
+    'Save is not ready with the bus chosen and the fault written');
+  await p.click(pane + ' [data-act="njSave"]');
+  await waitFor(p, () => !document.querySelector('.dk-detail .dk-d[data-sheet="newJob"]'), null, 8000, 'the New job card did not close after Save');
+  const c = await K.srvWait('the card, on the server', () => srvCard(problem), 30000);
+  must(c.busId === BUS.deskBusNew, 'the card is on ' + c.busId);
+  noErrors(t);
+});
+
+/* The delete sheet says "Drivers' reports for it go back to waiting". A report a card answered is `addressed` with the
+   card's id (v2's addressReport, and Next's since F4); taking the id off alone left it answered, out of the Inbox for
+   good. The owner deletes, on the desk. */
+check('F4, desk 1366x768: a card made from a report is deleted: the report waits again in the Inbox', 'u-owner', DESK, async (t) => {
+  const p = t.p, rid = REPORT.deleted;
+  await deskBus(p, BUS.deleted);
+  await p.click('.dk-detail [data-act="n4Job"][data-args="' + CARD.deleted + '"]');
+  await waitPane(p, 'job');
+  await p.click('.dk-detail .dk-d[data-sheet="job"] [data-act="jDelete"]');
+  await p.waitForSelector('.k-dialog [data-v="1"]');
+  await p.click('.k-dialog [data-v="1"]');
+  await waitFor(p, () => !document.querySelector('.dk-detail .dk-d[data-sheet="job"]'), null, 8000, 'the job card did not close after Delete');
+  const r = await devRec(p, 'driverreports', rid);
+  must(r && r.status === 'open' && r.jobId == null && r.resolvedAt == null, 'the report on the desk\'s copy after its card was deleted: ' + json(reportShort(r)));
+  await K.srvWait('the card deleted on the server', () => { const x = K.srvRec('jobcards', CARD.deleted); return x && x._deleted === true; }, 30000);
+  await K.srvWait('the report waiting again, on the server', () => { const x = K.srvRec('driverreports', rid); return x && x.status === 'open' && x.jobId == null && x.resolvedAt == null; }, 30000);
+  await p.click('.dk-side [data-act="dkGo"][data-args="inbox"]');
+  await waitFor(p, (s) => !!document.querySelector(s), '.dk-list [data-act="n4Item"][data-args="unsafe:' + rid + '"]', 8000,
+    'the report is not back in the Inbox after its card was deleted');
   noErrors(t);
 });
 
