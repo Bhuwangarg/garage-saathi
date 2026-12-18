@@ -419,6 +419,18 @@ test('fuelEdit keeps a part fill a part fill, and can put it right', async () =>
   assert(r.ok && e.store('fuel').get('f2').full === true, 'ticked is a full tank again, written true');
 });
 
+test('fuelEdit opens a fill that holds a reading with its reading, even under "Odometer not working", so a correction keeps it', async () => {
+  /* f5 as the server's carry-back left a fill corrected before 18 Dec, and as v2 leaves one when it saves a reading into a
+     fill with the tick (v2 keeps the fields it does not know); f6 a fill really saved with no reading */
+  const held = { id: 'f5', busId: 'b1', at: NOW - 3600000, litres: 50, cost: 4600, odometer: 100500, noKm: true, full: true };
+  const none = { id: 'f6', busId: 'b1', at: NOW - 1800000, litres: 40, cost: 3680, odometer: 0, noKm: true, full: true };
+  const e = env('supervisor', { buses: [bus()], fuel: FILLS.concat([held, none]) });
+  const h = BA.sheets.fuelEdit({ kind: 'fuel', id: 'f5' }, e.ctx).body;
+  assert(/id="n4-odo"[^>]*value="100500"/.test(h) && /id="n4-nokm"(?![^>]*checked)/.test(h), 'the reading is hidden behind the tick');
+  const n = BA.sheets.fuelEdit({ kind: 'fuel', id: 'f6' }, e.ctx).body;
+  assert(/id="n4-nokm"[^>]*checked/.test(n) && !/id="n4-odo"/.test(n), 'a fill saved with no reading opens ticked, no km box');
+});
+
 /* The server puts back every field an edit leaves out (sync_server.py _merge_stale_fields, its last loop: a field the stored
    copy has and the write does not mention is taken from the stored copy). This is that loop for a plain record; the real
    server is held to it in test_next_fuel.js. */

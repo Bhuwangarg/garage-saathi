@@ -968,7 +968,10 @@ var NextBusAdmin = (function (root) {
     if (!r) return goneSpec(W.t('baEditFill'));
     var bus = busById(ctx, r.busId), reg = bus ? String(bus.regNo || bus.id) : String(r.busId || '');
     var broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-    var form = { busy: false, noKm: kind === 'fuel' && r.noKm === true, full: r.full !== false };
+    /* A fill that holds a reading opens with it, even marked "Odometer not working": that mark was put back over readings
+       typed in corrections before 18 Dec (see doEditFill), and v2 keeps it when it saves a reading into such a fill. Drawn
+       ticked, the form hid the reading and its next Save wrote 0 over it. Every other screen reads the reading. */
+    var form = { busy: false, noKm: kind === 'fuel' && r.noKm === true && reading(r.odometer) === null, full: r.full !== false };
     var fx = kind === 'fuel' ? fillExtra({ pumps: knownPumps(rowsOf(ctx, 'fuel')), pump: r.pump, place: r.place || (isNum(r.lat) && isNum(r.lng) ? r.lat + ', ' + r.lng : '') }) : null;
     var NF = root.NextFleet;
     function num(v) { return isNum(v) ? String(Math.round(v * 100) / 100) : ''; }

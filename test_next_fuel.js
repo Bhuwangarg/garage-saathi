@@ -9,10 +9,13 @@
  *   E2  The fill then came back with "Odometer not working" ticked over the reading just typed, so its next correction
  *       (the litres, say) opened with no km box and saved the reading as 0.
  *   E3  A reading saved below the last one and then corrected to fit kept its mark that it was below the last.
+ *   E4  A fill already left that way (a reading, and "Odometer not working" put back over it, as E2's fill was; v2 does the
+ *       same when it saves a reading into such a fill, keeping the tick it does not know: v2/screens/fuel.js writeFill,
+ *       read from the code) opened ticked with no km box, and any correction of it saved the reading as 0.
  *
  * Each path is pressed as a person presses it, by each login that may correct a fill: the crew manager and the owner
- * on the phone at 360x640, the supervisor on the office PC at 1366x768. What a save leaves is read back from the
- * server's database and from the phone's own copy, once the phone has pulled the server's.
+ * on the phone at 360x640, the supervisor and the owner on the office PC at 1366x768. What a save leaves is read back
+ * from the server's database and from the device's own copy, once the device has pulled the server's.
  *
  * Run: node test_next_fuel.js
  * Env: NEXTFUEL_PORT  the server's port (8976 unless said; scripts/run-tests.py hands it one of its own; never 8766 or
@@ -32,9 +35,9 @@ const kit = require('./v2_browser_kit.js');
 const { launch } = require('./next_cdp.js');
 
 /* This suite's own buses and fills, invented like the rest ("XX00": no state has that code). */
-const BUS = { clear: 'b-u2c-1', km0: 'b-u2c-2', below: 'b-u2c-3' };
-const REG = { clear: 'XX00 RR 0301', km0: 'XX00 RR 0302', below: 'XX00 RR 0303' };
-const FILL = { clear: 'f-u2c-clear', km0: 'f-u2c-km0', below: 'f-u2c-below' };
+const BUS = { clear: 'b-u2c-1', km0: 'b-u2c-2', below: 'b-u2c-3', held: 'b-u2c-4' };
+const REG = { clear: 'XX00 RR 0301', km0: 'XX00 RR 0302', below: 'XX00 RR 0303', held: 'XX00 RR 0304' };
+const FILL = { clear: 'f-u2c-clear', km0: 'f-u2c-km0', below: 'f-u2c-below', held: 'f-u2c-held' };
 const LAST = 118000;               // the earlier full tank's reading on every bus of this suite
 const FIXTURE = '\n# ---- test_next_fuel.js: a bus per check, an earlier full tank on each, and the fill each check corrects ----\n' +
   'for bid, reg in ' + JSON.stringify(Object.keys(BUS).map((k) => [BUS[k], REG[k]])) + ':\n' +
@@ -51,6 +54,9 @@ const FIXTURE = '\n# ---- test_next_fuel.js: a bus per check, an earlier full ta
   /* E3: a reading saved below the last one, as the form saves it once the person says the last reading is the wrong one */
   'rec("fuel", "' + FILL.below + '", {"busId": "' + BUS.below + '", "litres": 140, "cost": 140 * 92, "odometer": 117500,\n' +
   '    "odoBelowLast": ' + LAST + ', "full": True, "at": now - 4 * HOUR, "loggedAt": now - 4 * HOUR, "by": "u-sup"}, at=now - 4 * HOUR)\n' +
+  /* E4: a reading with "Odometer not working" over it, as the server's carry-back left E2's fill */
+  'rec("fuel", "' + FILL.held + '", {"busId": "' + BUS.held + '", "litres": 160, "cost": 160 * 92, "odometer": 119000, "noKm": True,\n' +
+  '    "full": True, "at": now - 5 * HOUR, "loggedAt": now - 5 * HOUR, "by": "u-sup"}, at=now - 5 * HOUR)\n' +
   'make_user("cm", "Test Crew Manager", "crewmanager")\n';
 const K = kit({ prefix: 'NEXTFUEL', tag: 'fuel', root: __dirname, pinUsers: ['u-owner', 'u-sup'], fixture: RR.FIXTURE + FIXTURE, after: RR.AFTER });
 const ORIGIN = 'http://127.0.0.1:' + process.env.NEXTFUEL_PORT;
@@ -243,6 +249,30 @@ check('E3, owner, phone 360x640: a reading below the last one, corrected to fit,
   for (const [where, r] of [['the server', s.srv], ['the phone', s.dev]]) {
     must(r.odometer === Number(typed) && r.odoBelowLast == null, 'the reading fits now and is still marked below the last on ' + where + ': ' + json(fields(r)));
   }
+  noErrors(t);
+});
+
+/* ================================================================= E4: a fill that holds a reading opens with it */
+
+check('E4, owner, desk 1366x768: a fill holding a reading under "Odometer not working" opens with its reading, and a correction keeps it', 'u-owner', DESK, async (t) => {
+  const p = t.p, id = FILL.held;
+  must(await p.evaluate(() => !!document.querySelector('.dk')), 'the owner at 1366x768 is not on the desk');
+  await p.click('.dk-side [data-act="dkGo"][data-args="fuel"]');
+  await p.click('.dk-list [data-act="n4Fill"][data-args="fuel:' + id + '"]');
+  await waitPane(p, 'fuelFill');
+  await p.click('.dk-detail [data-control="fuel-edit"]');
+  await waitPane(p, 'fuelEdit');
+  const pane = '.dk-detail .dk-d[data-sheet="fuelEdit"]';
+  const shown = await formOf(p, pane);
+  await p.clear(pane + ' #n4-lit');
+  await p.type(pane + ' #n4-lit', '165');
+  await saveFrom(p, pane);
+  await waitPane(p, 'fuelFill');
+  const s = await settled(p, id, 'the corrected litres of ' + id, (x) => x.litres === 165);
+  for (const [where, r] of [['the server', s.srv], ['the office PC', s.dev]]) {
+    must(r.odometer === 119000 && r.noKm === false, 'correcting the litres lost the reading on ' + where + ': ' + json(fields(r)) + '; the form showed ' + json(shown));
+  }
+  must(shown.odo === '119000' && shown.noKm === false, 'the form hid the reading the fill holds: ' + json(shown));
   noErrors(t);
 });
 
