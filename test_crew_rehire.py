@@ -13,9 +13,15 @@ What must hold:
     at the new bus and a trip on the new record are taken, a stop at the old bus is refused, and
     the pull is narrowed to the new bus and the new record;
   - a login whose only record is left still resolves to it, as before.
+  - an edit to the record a rehired driver left (a note, "Take back again?", archived, deleted) leaves
+    their login on, as a cold start does: _sync_disabled_login switched it off at once, and it stayed
+    off, with their open session refused, until the next restart. Marking the record they hold now left
+    still switches it off, as it did, and a rehire sent in one push (the new record, then the old one's
+    note) leaves it on.
 
 The old record is written first and its id sorts first, so it comes first whichever index the query
-reads. Drives push() against a throwaway SQLite file.
+reads. Drives push() against a throwaway SQLite file. The logins are made here with a random PIN that is
+never printed.
 
     /usr/bin/python3 test_crew_rehire.py
 """
@@ -33,7 +39,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sync_server as S  # noqa: E402
 
 FAILS = []
+PINS = {}
 OWNER = {"id": "u-own", "role": "owner"}
+CREWM = {"id": "u-cm", "role": "crewmanager"}
 DRV = {"id": "u-d1", "role": "driver"}
 
 
@@ -46,7 +54,20 @@ def check(label, cond, detail=""):
 
 
 def push(actor, store, rid, data):
+    time.sleep(0.002)                   # each write stamped after the last, so none is taken as stale
     return S.push([{"store": store, "id": rid, "updatedAt": S.now_ms(), "data": dict(data, id=rid)}], actor)
+
+
+def login(name, role):
+    pin = S.random_pin()
+    u = S.create_user(name, role, pin)
+    PINS[u["id"]] = pin
+    return dict(u)
+
+
+def token(u):
+    r = S.do_login(u["id"], PINS[u["id"]])
+    return r and r["token"]
 
 
 def crew_for(uid):
@@ -93,6 +114,61 @@ def main():
     print("\nA driver who left and was not taken back")
     check("still resolves to the record they left, as before", crew_for("u-d2").get("id") == "crew-c-gone",
           "resolved to %r" % crew_for("u-d2").get("id"))
+
+    print("\nThe record a rehired driver left, edited after they were taken back")
+    d5 = login("D Five", "driver")
+    old = {"name": "D Five", "userId": d5["id"], "busId": "b6", "status": "left", "leftReason": "moved away"}
+    new = {"name": "D Five", "userId": d5["id"], "busId": "b7", "status": "active"}
+    push(OWNER, "drivers", "crew-f-old", old)
+    time.sleep(0.002)
+    push(OWNER, "drivers", "crew-g-new", new)
+    tok = token(d5)
+    check("they sign in, on the record they hold now", tok is not None and not S.login_disabled(d5["id"]))
+    res = push(CREWM, "drivers", "crew-f-old", dict(old, leftNote="came back in March", rehire="yes"))
+    check("the crew manager's note on the old record is taken", res["applied"] == 1, "%r" % res)
+    check("  ...and their login stays on", not S.login_disabled(d5["id"]))
+    check("  ...and their open session still works", S.user_for_token(tok) is not None)
+    res = push(CREWM, "drivers", "crew-f-old", dict(old, status="archived"))
+    check("the old record archived: taken, and their login stays on",
+          res["applied"] == 1 and not S.login_disabled(d5["id"]), "%r" % res)
+    res = push(CREWM, "drivers", "crew-f-old", dict(old, status="archived", _deleted=True))
+    check("the old record deleted: taken, and their login stays on",
+          res["applied"] == 1 and not S.login_disabled(d5["id"]), "%r" % res)
+    S.rebuild_disabled_logins()
+    check("  ...and after a cold start, as before", not S.login_disabled(d5["id"]))
+    res = push(CREWM, "drivers", "crew-g-new", dict(new, status="left"))
+    check("the record they hold now marked left switches their login off, as it did",
+          res["applied"] == 1 and S.login_disabled(d5["id"]), "%r" % res)
+    check("  ...and their open session is refused", S.user_for_token(tok) is None)
+    res = push(CREWM, "drivers", "crew-g-new", new)
+    check("  ...and bringing them back switches it on", res["applied"] == 1 and not S.login_disabled(d5["id"]),
+          "%r" % res)
+
+    d6 = login("D Six", "driver")
+    push(OWNER, "drivers", "crew-h-old", {"name": "D Six", "userId": d6["id"], "status": "active"})
+    push(CREWM, "drivers", "crew-h-old", {"name": "D Six", "userId": d6["id"], "status": "left"})
+    check("a driver whose only record is marked left is switched off", S.login_disabled(d6["id"]))
+    time.sleep(0.002)
+    res = S.push([{"store": "drivers", "id": rid, "updatedAt": S.now_ms(), "data": dict(data, id=rid)}
+                  for rid, data in (("crew-i-new", {"name": "D Six", "userId": d6["id"], "status": "active"}),
+                                    ("crew-h-old", {"name": "D Six", "userId": d6["id"], "status": "left",
+                                                    "rehire": "yes"}))], OWNER)
+    check("a rehire sent in one push, the new record and then the old one's note, leaves the login on",
+          res["applied"] == 2 and not S.login_disabled(d6["id"]), "%r" % res)
+    res = push(CREWM, "drivers", "crew-i-new", {"name": "D Six", "userId": d6["id"], "status": "left"})
+    check("when they leave again, the record they hold now marked left switches it off, the old one still there",
+          res["applied"] == 1 and S.login_disabled(d6["id"]), "%r" % res)
+
+    d7 = login("D Seven", "driver")
+    dup = {"name": "D Seven", "userId": d7["id"], "status": "active"}
+    push(OWNER, "drivers", "crew-j", dup)
+    push(OWNER, "drivers", "crew-k-dup", dup)
+    res = push(CREWM, "drivers", "crew-k-dup", dict(dup, _deleted=True))    # a whole-record tombstone, as v2's softDel
+    check("a duplicate record deleted leaves the login the other one holds on",
+          res["applied"] == 1 and not S.login_disabled(d7["id"]), "%r" % res)
+    res = push(CREWM, "drivers", "crew-j", dict(dup, status="left"))
+    check("  ...and the deleted one, active when deleted, does not keep it on when the other is marked left",
+          res["applied"] == 1 and S.login_disabled(d7["id"]), "%r" % res)
 
     print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
     return 1 if FAILS else 0

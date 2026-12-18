@@ -5067,6 +5067,22 @@ def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     return rev
 
 
+def _other_live_crew(c, uid, rid):
+    """Whether a crew record other than `rid`, and not left, archived or deleted, names login `uid`.
+
+    Read on the writer's connection, so a record written earlier in the same push counts; `rid`'s own
+    stored copy does not, as the write being judged replaces it."""
+    for raw, in c.execute("SELECT data FROM records WHERE store='drivers' AND id<>?", (rid or "",)).fetchall():
+        try:
+            d = json.loads(raw)
+        except Exception:
+            continue
+        if (isinstance(d, dict) and d.get("userId") == uid and not d.get("_deleted")
+                and d.get("status") not in ("left", "archived")):
+            return True
+    return False
+
+
 def _sync_disabled_login(c, crew):
     """Keep a crew member's login in step with their crew-bank record.
 
@@ -5078,13 +5094,19 @@ def _sync_disabled_login(c, crew):
     switch off whatever login the record named, so one crew record naming the
     owner, marked left, locked the owner out, and a restart kept it that way
     (server-bugs report, S1). The drivers guard now refuses such a record; this
-    is the same rule for the ones already stored."""
+    is the same rule for the ones already stored.
+
+    And a login another live crew record names stays on, as it does at a cold
+    start (rebuild_disabled_logins). A rehire gets a new record and the old one
+    stays, marked left; any edit to the old one (a note, "Take back again?")
+    switched the rehired driver off, open session and all, until the next
+    restart (server-bugs report, M2)."""
     uid = crew.get("userId")
     if not uid:
         return
     if crew.get("_deleted") or crew.get("status") in ("left", "archived"):
         row = c.execute("SELECT role FROM users WHERE id=?", (uid,)).fetchone()
-        if row and row[0] in CREW_ROLES:
+        if row and row[0] in CREW_ROLES and not _other_live_crew(c, uid, crew.get("id")):
             c.execute("INSERT INTO disabledlogins(id,at) VALUES(?,?) "
                       "ON CONFLICT(id) DO UPDATE SET at=excluded.at", (uid, now_ms()))
     else:
