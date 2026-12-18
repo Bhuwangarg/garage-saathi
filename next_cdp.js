@@ -8,12 +8,14 @@
  *   const { launch } = require('./next_cdp.js');
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
- *   page: goto, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, waitForSelector,
+ *   page: goto, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, waitForSelector,
  *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'), context()
  *
- * Only what the two suites call is here. click() waits for the element to be drawn, scrolls
+ * Only what the suites call is here. click() waits for the element to be drawn, scrolls
  * it into view, waits for it to hold still, and presses at its middle with real mouse events, as those libraries do, so a control covered by
- * something else is a failed click rather than a silent pass. Chrome is found the way the other kits find it
+ * something else is a failed click rather than a silent pass. type() is that click, then the text as the keyboard puts it in
+ * (Input.insertText: an `input` event, which is what a form and the kit's "you typed something" both listen for).
+ * Chrome is found the way the other kits find it
  * (CHROME_BIN first) and is ended with this process by v2_proc_guard.js however the process ends. */
 'use strict';
 const { spawn } = require('child_process');
@@ -208,6 +210,10 @@ function makePage(send, b, sessionId, ctx) {
         if (Date.now() > end) throw new Error('timeout clicking ' + sel + ' (not drawn, or covered)');
         await sleep(50);
       }
+    },
+    async type(sel, text, o) {
+      await page.click(sel, o);
+      await S('Input.insertText', { text: String(text) });
     },
     async screenshot(o) {
       const r = await S('Page.captureScreenshot', { format: 'png' });

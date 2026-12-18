@@ -108,6 +108,8 @@ PORT_VARS = {
     "test_next_browser.js": "NEXT_PORT",
     # A medium sheet's last row inside a short window (16 Dec: "Edit this fill" below the Windows 7 desk's window).
     "test_next_sheet_reach.js": "NEXT_PORT",
+    # The kit's two sheets (client sweep, 17 Dec): a third takes the second's place whole.
+    "test_next_sheet_stack.js": "NEXTSTACK_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

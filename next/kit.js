@@ -524,24 +524,11 @@ var Kit = (function () {
     });
   }
 
-  function openSheet(spec) {
-    if (sheetHost) return sheetHost(spec);
-    wireGlobal();
-
-    /* at most two sheets: a third replaces the second's content */
-    if (stack.length >= 2) {
-      var top = stack[stack.length - 1];
-      var h2 = handleOf(top);
-      h2.update(spec.body || '');
-      if (spec.title !== undefined) top.el.querySelector('.k-sheet-title').innerHTML = txt(spec.title);
-      return h2;
-    }
-
-    var id = 'k-sheet-' + (++uid);
-    var scrim = layer('k-scrim');
-    scrim.style.zIndex = stack.length ? 'var(--z-sheet-2)' : '';
-    var el = layer('k-sheet k-sheet-' + (spec.detent === 'medium' ? 'medium' : 'large'));
-    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + 1)';
+  /* A sheet's element, drawn whole from its spec: grab, head (title, sub-line, X), body and buttons. `id` names its
+     title (aria-labelledby, and the sheet's history entry). Not on the page yet. */
+  function sheetEl(spec, id, detent) {
+    var el = document.createElement('div');
+    el.className = 'k-layer k-sheet k-sheet-' + detent;
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-labelledby', id);
@@ -552,20 +539,87 @@ var Kit = (function () {
       (has(spec.sub) ? '<p class="k-sheet-sub">' + txt(spec.sub) + '</p>' : '') + '</div>' +
       '<button type="button" class="k-close" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button></div>' +
       '<div class="k-sheet-body">' + (spec.body || '') + '</div>' + actionsHtml(spec.actions);
+    return el;
+  }
 
-    var e = { id: id, el: el, scrim: scrim, detent: spec.detent === 'medium' ? 'medium' : 'large', origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, popped: false, rest: '', onClose: spec.onClose };
-    stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
-    stack.push(e);
-    setInert(true);
-
+  /* What the kit hears on a sheet's element: typing marks it changed, its X asks to close, a text field lifts a medium
+     sheet, the grab and the head drag it. Wired on each element an entry is given. */
+  function wireSheet(e) {
+    var el = e.el;
     el.addEventListener('input', function () { e.dirty = true; });
     el.querySelector('.k-close').addEventListener('click', function () { requestClose(e); });
-    scrim.addEventListener('click', function () { requestClose(e); });
     el.addEventListener('focusin', function (ev) {
       /* a text field gaining focus lifts a medium sheet to large, out from under the keyboard */
       if (e.detent === 'medium' && /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) { e.detent = 'large'; e.rest = ''; el.style.transform = ''; }
     });
     wireDrag(e);
+  }
+
+  /* At most two sheets: a third takes the second's place (section 4, "replaces the second sheet's content"), and takes
+     it whole. Only the body and the title were swapped before (client sweep, 17 Dec, F2 and F3): the buttons, the
+     sub-line, the name, the question before closing and the onClose stayed the replaced sheet's, so "Away for repair"
+     over a job card opened from a bus showed the card's "Close the job" and no Save, a note over a person opened from a
+     bus had no Save at all, and a picker opened third never resolved. The entry keeps its place in the stack, its
+     history entry, its scrim and where it came from; the rest is drawn from the new spec onto a new element, so nothing
+     wired on the old one (the old sheet's listeners, a late redraw through its handle) reaches what took its place. */
+  function replaceTop(spec) {
+    var e = stack[stack.length - 1];
+    /* The replaced content is gone for good, so its onClose runs now, before the new content is drawn: a picker's
+       promise is never left hanging, a sheet's listeners come off, and the hook can never fire later against the new
+       content. A hook that opens a sheet itself (routes.js: closing routeStop reopens its route) lands in this entry
+       and is replaced in its turn by the sheet asked for here. One that throws is reported (app.js oops), and the
+       sheet the person tapped still opens. */
+    for (var n = 0; n < 3 && e.onClose && stack[stack.length - 1] === e; n++) {
+      var gone = e.onClose;
+      e.onClose = null;
+      try { gone(); } catch (x) { setTimeout(function () { throw x; }, 0); }
+    }
+    if (stack.length < 2 || stack[stack.length - 1] !== e) return openSheet(spec);   // a hook closed it
+
+    var old = e.el;
+    var detent = spec.detent === 'medium' ? 'medium' : 'large';
+    var el = sheetEl(spec, e.id, detent);
+    el.style.zIndex = old.style.zIndex;
+    /* from where the old content rested to where the new one rests: a medium sheet grows to keep all of it in reach */
+    el.style.transition = 'none';
+    el.style.transform = old.style.transform;
+    if (old.parentNode) old.parentNode.replaceChild(el, old);
+    else document.body.appendChild(el);
+    e.el = el;
+    e.detent = detent;
+    e.dirty = !!spec.confirmClose;
+    e.confirmClose = spec.confirmClose || null;
+    e.onClose = spec.onClose;
+    wireSheet(e);
+    e.rest = restingTransform(e);
+    void el.offsetWidth;
+    el.style.transition = '';
+    el.style.transform = e.rest;
+    var title = el.querySelector('.k-sheet-title');
+    if (title && title.focus) title.focus({ preventScroll: true });
+    return handleOf(e);
+  }
+
+  function openSheet(spec) {
+    if (sheetHost) return sheetHost(spec);
+    wireGlobal();
+    if (stack.length >= 2) return replaceTop(spec);
+
+    var id = 'k-sheet-' + (++uid);
+    var scrim = layer('k-scrim');
+    scrim.style.zIndex = stack.length ? 'var(--z-sheet-2)' : '';
+    var detent = spec.detent === 'medium' ? 'medium' : 'large';
+    var el = sheetEl(spec, id, detent);
+    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + 1)';
+    document.body.appendChild(el);
+
+    var e = { id: id, el: el, scrim: scrim, detent: detent, origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, popped: false, rest: '', onClose: spec.onClose };
+    stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
+    stack.push(e);
+    setInert(true);
+
+    scrim.addEventListener('click', function () { requestClose(e); });
+    wireSheet(e);
 
     /* start state, then one frame later the resting state: a transition, so a close tapped mid-open reverses
        from where the sheet is */
@@ -594,18 +648,23 @@ var Kit = (function () {
     return handleOf(e);
   }
 
+  /* A handle belongs to the content it was opened with. Once a third sheet has taken that content's place
+     (replaceTop), a late redraw or close through it (a save that lands, a load that finishes) would draw over, or
+     close, a sheet it never knew: it does nothing. */
   function handleOf(e) {
+    var el = e.el;
     return {
-      el: e.el,
+      el: el,
       update: function (html) {
-        var b = e.el.querySelector('.k-sheet-body');
+        if (e.el !== el) return;
+        var b = el.querySelector('.k-sheet-body');
         var s = b.scrollTop;
         b.innerHTML = html;
         b.scrollTop = s;
         /* new content can be taller: a medium sheet grows to keep all of it in reach */
-        if (e.detent === 'medium') { e.rest = restingTransform(e); e.el.style.transform = e.rest; }
+        if (e.detent === 'medium') { e.rest = restingTransform(e); el.style.transform = e.rest; }
       },
-      close: function () { closeEntry(e, false); }
+      close: function () { if (e.el === el) closeEntry(e, false); }
     };
   }
 
