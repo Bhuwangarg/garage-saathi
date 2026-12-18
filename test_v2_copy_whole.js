@@ -20,6 +20,17 @@
  *   B2  each base is what it was: the row's R fields as the server sent them, at the row's stamp (none when the row
  *       carries none), and a value too big to hold is marked unbounded rather than kept;
  *   B3  the round 5 rule holds on this path too: a read that began before an R store's page landed cannot clear it.
+ *
+ * SPEED, MEASURED (the same report, 5b): Cache.load() read the stores it was asked for one after another, each getAll
+ * waiting on the one before; read all at once, the owner's warm Cache.load went 2.6-3.1 s -> 1.47 s in the audit's
+ * prototype. Its reads go out together now, against the real v2/cache.js on the same in-memory IndexedDB, and what
+ * the round 5 rule asks of a read holds for each of them:
+ *   C1  every store asked for is read at once, not one after another, and each is counted and held;
+ *   C2  a store written while the reads are under way keeps its mark, and the next load reads the write;
+ *   C3  a store that fails to read stays marked and unread (and [] where it had nothing), and the rest are read;
+ *   C4  a store read again with nothing changed keeps the array the screens already hold; a changed one does not;
+ *   C5  reads that come back after a sign-in opened another person's copy put none of their rows in memory: with every
+ *       read out at once, that is every store the load asked for, not only the one read in flight.
  * Each broken once below (MUTANTS): a check must go red.
  *
  * The in-memory IndexedDB is test_v2_outside_db.js's: requests answer on a later turn and a transaction completes once
@@ -32,11 +43,15 @@ const vm = require('vm');
 
 const ROOT = __dirname;
 const DB_FILE = path.join(ROOT, 'v2', 'db.js');
+const CACHE_FILE = path.join(ROOT, 'v2', 'cache.js');
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
 function newIDB() {
   const stores = {};
   const log = [];
+  // getAll()s asked and not yet answered, the most at once (C1), a promise they wait on before answering (C2), and a
+  // store whose reads fail (C3).
+  const reads = { open: 0, peak: 0, hold: null, fail: null };
   let version = 0;
   function txObj(names) {
     const t = { oncomplete: null, onerror: null, onabort: null, error: null };
@@ -46,15 +61,16 @@ function newIDB() {
       settled = true;
       if (t.oncomplete) t.oncomplete();
     }, 0);
-    const request = (fn) => {
+    const request = (fn, wait) => {
       const r = { onsuccess: null, onerror: null, result: undefined, error: null };
       pending++;
-      setTimeout(() => {
+      const answer = () => setTimeout(() => {
         pending--;
         try { r.result = fn(); } catch (e) { r.error = e; if (r.onerror) r.onerror(); sched(); return; }
         if (r.onsuccess) r.onsuccess();
         sched();
       }, 0);
+      if (wait) wait.then(answer); else answer();
       return r;
     };
     t.objectStore = (n) => {
@@ -63,7 +79,15 @@ function newIDB() {
       return {
         transaction: t,
         get: (k) => request(() => clone(s.rows.get(String(k)))),
-        getAll: () => request(() => [...s.rows.values()].map(clone)),
+        getAll: () => {
+          reads.open++; reads.peak = Math.max(reads.peak, reads.open);
+          const rows = [...s.rows.values()].map(clone);       // as they were when it was asked, as a transaction sees them
+          return request(() => {
+            reads.open--;
+            if (reads.fail === n) throw new Error('UnknownError: the read of ' + n + ' failed');
+            return rows;
+          }, reads.hold);
+        },
         put: (o) => request(() => { s.rows.set(String(o[s.keyPath]), clone(o)); return o[s.keyPath]; }),
         delete: (k) => request(() => { s.rows.delete(String(k)); }),
         clear: () => request(() => { s.rows.clear(); }),
@@ -87,6 +111,7 @@ function newIDB() {
   return {
     stores,
     log,
+    reads,
     idb: {
       open(name, v) {
         const req = { onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null, result: null };
@@ -101,8 +126,9 @@ function newIDB() {
   };
 }
 
-let PATCHED = null;
-function load() {
+let PATCHED = null;                                      // { file: source } while a mutant runs
+const source = (file) => (PATCHED && PATCHED[file]) || fs.readFileSync(file, 'utf8');
+function load(withCache) {
   const idb = newIDB();
   const sandbox = {
     console, JSON, Math, Date, Promise, Set, Map, Object, Array, Number, String, Error,
@@ -110,12 +136,17 @@ function load() {
   };
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(PATCHED || fs.readFileSync(DB_FILE, 'utf8'), ctx, { filename: 'v2/db.js' });
-  return { idb, DB: vm.runInContext('DB', ctx) };
+  vm.runInContext(source(DB_FILE), ctx, { filename: 'v2/db.js' });
+  if (!withCache) return { idb, DB: vm.runInContext('DB', ctx) };
+  sandbox.S = { cache: {} };                                // boot.js's state, which cache.js reads at call time
+  vm.runInContext(source(CACHE_FILE), ctx, { filename: 'v2/cache.js' });
+  return { idb, DB: vm.runInContext('DB', ctx), Cache: sandbox.Cache, S: sandbox.S };
 }
 
 const PAGE = (from, n) => { const out = []; for (let i = from; i < from + n; i++) out.push({ id: 'p' + String(i).padStart(4, '0'), name: 'Part ' + i, qty: 1, updatedAt: 1000 + i }); return out; };
 // Job cards as a pull page brings them: the R fields (problem, priority, remark, notes, status) and others beside them.
+// Rows of any store keyed by id, stamped in turn.
+const ROWS = (pre, from, n) => { const out = []; for (let i = from; i < from + n; i++) out.push({ id: pre + i, updatedAt: 9000 + i }); return out; };
 const CARDS = (from, n) => { const out = []; for (let i = from; i < from + n; i++) out.push({ id: 'jc' + String(i).padStart(4, '0'), busId: 'b' + i, problem: 'Brakes ' + i, priority: i % 2 ? 'high' : 'normal', status: 'open', notes: [{ by: 'u-m1', text: 'checked' }], updatedAt: 5000 + i }); return out; };
 
 const TESTS = [];
@@ -196,6 +227,90 @@ test('B3 a read that began before an R store\'s page landed cannot clear its mar
   if (!DB.dirtySnapshot().has('jobcards')) throw new Error('a read that began before the page landed cleared the job cards, and the page is not in what it read');
 });
 
+test('C1 Cache.load reads every store it is asked for at once, not one after another', async () => {
+  const { DB, Cache, S, idb } = load(true);
+  const names = ['parts', 'jobcards', 'fuel', 'buses', 'ledger'];
+  await DB.bulkPutRaw('parts', PAGE(1, 4));
+  await DB.bulkPutRaw('jobcards', CARDS(1, 3));
+  await DB.bulkPutRaw('fuel', ROWS('f', 1, 2));
+  await DB.bulkPutRaw('buses', ROWS('b', 1, 5));
+  await DB.bulkPutRaw('ledger', ROWS('l', 1, 6));
+  idb.reads.peak = 0;
+  await Cache.load(names);
+  if (idb.reads.peak < names.length) throw new Error('five stores were read ' + (idb.reads.peak === 1 ? 'one after another' : idb.reads.peak + ' at a time'));
+  const held = names.map((n) => (S.cache[n] || []).length).join(',');
+  if (held !== '4,3,2,5,6') throw new Error('the screens\' copy holds ' + held + ' rows, not 4,3,2,5,6');
+  if (Cache.reads() !== 5 || Cache.unread().length) throw new Error('reads ' + Cache.reads() + ', unread ' + Cache.unread().join(','));
+  if (names.some((n) => DB.dirtySnapshot().has(n))) throw new Error('a store read whole is still marked to be read again');
+});
+
+test('C2 a store written while Cache.load is reading keeps its mark, and the next load reads the write', async () => {
+  const { DB, Cache, S, idb } = load(true);
+  await DB.bulkPutRaw('parts', PAGE(1, 3));
+  await DB.bulkPutRaw('fuel', ROWS('f', 1, 2));
+  let answer = null;
+  idb.reads.hold = new Promise((r) => { answer = r; });
+  const loading = Cache.load(['parts', 'fuel']);          // its reads are asked for, and not answered yet
+  await DB.bulkPutRaw('parts', PAGE(4, 3));               // a pull page lands, whole, while they are under way
+  idb.reads.hold = null;
+  answer();
+  await loading;
+  if (!DB.dirtySnapshot().has('parts')) throw new Error('the page that landed during the reads was cleared with them');
+  if (DB.dirtySnapshot().has('fuel')) throw new Error('a store nothing wrote to is still marked');
+  await Cache.load(['parts', 'fuel']);
+  if (S.cache.parts.length !== 6) throw new Error('the next load holds ' + S.cache.parts.length + ' of the 6 parts');
+});
+
+test('C3 a store that fails to read stays marked and unread, and the others are read', async () => {
+  const { DB, Cache, S, idb } = load(true);
+  await DB.bulkPutRaw('parts', PAGE(1, 3));
+  await DB.bulkPutRaw('fuel', ROWS('f', 1, 2));
+  idb.reads.fail = 'fuel';
+  await Cache.load(['fuel', 'parts']);
+  if (!Array.isArray(S.cache.fuel) || S.cache.fuel.length) throw new Error('a store that could not be read and had nothing is not []: ' + JSON.stringify(S.cache.fuel));
+  if (Cache.unread().join(',') !== 'fuel') throw new Error('unread is ' + JSON.stringify(Cache.unread()) + ', not fuel');
+  if (!DB.dirtySnapshot().has('fuel')) throw new Error('a store that failed to read lost its mark, so nothing reads it again');
+  if (S.cache.parts.length !== 3 || DB.dirtySnapshot().has('parts')) throw new Error('the store beside it was not read: ' + (S.cache.parts || []).length);
+  idb.reads.fail = null;
+  await Cache.load(['fuel', 'parts']);
+  if (S.cache.fuel.length !== 2 || Cache.unread().length) throw new Error('the next load did not read it: ' + S.cache.fuel.length + ', unread ' + Cache.unread().join(','));
+});
+
+test('C4 a store read again with nothing changed keeps the array the screens hold; a changed one gets its rows', async () => {
+  const { DB, Cache, S } = load(true);
+  await DB.bulkPutRaw('parts', PAGE(1, 3));
+  await DB.bulkPutRaw('fuel', ROWS('f', 1, 2));
+  await Cache.load(['parts', 'fuel']);
+  const parts = S.cache.parts, fuel = S.cache.fuel;
+  await DB.bulkPutRaw('parts', PAGE(1, 3));               // the same rows again: marked, and nothing changed
+  await DB.bulkPutRaw('fuel', ROWS('f', 3, 1));           // one more fill
+  await Cache.load(['parts', 'fuel']);
+  if (S.cache.parts !== parts) throw new Error('an unchanged store was given a new array: every memo keyed on it starts again');
+  if (S.cache.fuel === fuel || S.cache.fuel.length !== 3) throw new Error('a changed store kept its old rows');
+});
+
+test('C5 reads that come back after a sign-in opened another person\'s copy put none of their rows in memory', async () => {
+  const { DB, Cache, S, idb } = load(true);
+  await DB.bulkPutRaw('parts', PAGE(1, 3));
+  await DB.bulkPutRaw('fuel', ROWS('f', 1, 2));
+  let answer = null;
+  idb.reads.hold = new Promise((r) => { answer = r; });
+  const loading = Cache.load(['parts', 'fuel']);          // asked of the copy open now, and held
+  for (let i = 0; idb.reads.open < 1; i++) {
+    if (i > 200) throw new Error('the load never asked for a read, so nothing can be in flight');
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  idb.reads.hold = null;
+  idb.reads.fail = 'fuel';                                // one of them fails, as a read can
+  DB.use('gs-v2-u-store');                                // a sign-in opens the storekeeper's copy (v2/sync.js useCopy)
+  S.cache = {};                                           // ...and Cache.scopeTo empties the screens' memory
+  answer();
+  await loading;
+  const held = ['parts', 'fuel'].filter((n) => S.cache[n] !== undefined);
+  if (held.length) throw new Error('what came back from the copy before is in the next person\'s memory: ' + held.join(', '));
+  if (Cache.unread().length) throw new Error('a read of the copy before that failed calls the next person\'s store unread: ' + Cache.unread().join(', '));
+});
+
 const MUTANTS = [
   ['a read clears every mark it finished, as before round 5',
    "      if (snap && snap.gen && (_dirtyGen.get(n) || 0) !== (snap.gen.get(n) || 0)) return;   // marked again since\n", '', /^W[12]/],
@@ -208,6 +323,21 @@ const MUTANTS = [
   ['a pull page\'s rows are written before its bases have landed',
    "      os.transaction.oncomplete = () => res();\n      os.transaction.onerror = () => rej(os.transaction.error);\n      os.transaction.onabort = () => rej(os.transaction.error || new Error('the bases of a pull page were not written'));\n      rows.forEach((row) => os.put(row));\n",
    "      rows.forEach((row) => os.put(row));\n      res();\n", /^B1/],
+  ['Cache.load reads its stores one after another again, as before 5b',
+   "    await Promise.all(todo.map(function (n) {\n      return Promise.resolve().then(function () { return db().all(n); }).then(function (rows) {\n",
+   "    let chain = Promise.resolve();\n    await Promise.all(todo.map(function (n) {\n      return (chain = chain.catch(function () {}).then(function () { return db().all(n); })).then(function (rows) {\n",
+   /^C1/, CACHE_FILE],
+  ['rows read from the copy before a sign-in are put in the next person\'s memory',
+   "        if (dbName() !== from) return;                    // read from the copy before: see above\n", '', /^C5/, CACHE_FILE],
+  ['a read of the copy before that failed calls the next person\'s store unread',
+   "        if (dbName() !== from) return;\n        if (s.cache[n] === undefined) s.cache[n] = [];\n",
+   "        if (s.cache[n] === undefined) s.cache[n] = [];\n", /^C5/, CACHE_FILE],
+  ['Cache.load clears what it read without the snapshot it read under',
+   "    if (done.size) db().clearDirty(done, dirty);\n", "    if (done.size) db().clearDirty(done);\n", /^C2/, CACHE_FILE],
+  ['a store that failed to read is cleared as if it had been read',
+   "        markUnread(n, 'read failed');\n", "        markUnread(n, 'read failed'); done.add(n);\n", /^C3/, CACHE_FILE],
+  ['a store read again with nothing changed is given the new array',
+   "s.cache[n] = (had !== undefined && storeSig(had) === storeSig(rows)) ? had : rows;", "s.cache[n] = rows;", /^C4/, CACHE_FILE],
 ];
 
 async function run(filter) {
@@ -224,10 +354,10 @@ async function run(filter) {
 
 (async () => {
   let fails = await run(null);
-  const real = fs.readFileSync(DB_FILE, 'utf8');
-  for (const [what, from, to, which] of MUTANTS) {
-    if (real.indexOf(from) < 0) { fails++; console.log(' FAIL MUTANT ' + what + ': its text is not in v2/db.js, so it proves nothing'); continue; }
-    PATCHED = real.replace(from, to);
+  for (const [what, from, to, which, file] of MUTANTS) {
+    const f = file || DB_FILE, real = fs.readFileSync(f, 'utf8');
+    if (real.indexOf(from) < 0) { fails++; console.log(' FAIL MUTANT ' + what + ': its text is not in ' + path.relative(ROOT, f) + ', so it proves nothing'); continue; }
+    PATCHED = { [f]: real.replace(from, to) };
     const red = await run(which);
     PATCHED = null;
     if (red) console.log('  ok  MUTANT must fail: ' + what);

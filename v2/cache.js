@@ -422,22 +422,31 @@
       if (s.cache[n] !== undefined && !dirty.has(n)) continue;
       todo.push(n);
     }
+    /* Every read asked for at once, each taken in as it comes back. One after another, each waited on the one before
+     * (the sweep's speed audit, 5b: the owner's warm Cache.load 2.6-3.1 s, 1.47 s with the reads together). They all
+     * begin after the snapshot above, which is all the round 5 rule asks of a read. Two loads at once (a screen's and
+     * a pull's) cannot put older rows over newer: IndexedDB lets a write to a store begin only once every read of it
+     * asked for before has finished, and a read asked for after the write only once the write has landed.
+     *
+     * With every read out at once, a sign-in that opens another person's copy meanwhile no longer catches one read in
+     * flight but all of them. What comes back from the copy before is not this person's: it is not put in memory, and
+     * DB.use() has marked every store to be read again from the copy that is open. */
     const done = new Set();
-    for (let i = 0; i < todo.length; i++) {
-      const n = todo[i];
-      try {
-        const rows = await db().all(n);
+    await Promise.all(todo.map(function (n) {
+      return Promise.resolve().then(function () { return db().all(n); }).then(function (rows) {
         reads++;
+        if (dbName() !== from) return;                    // read from the copy before: see above
         const had = s.cache[n];
         s.cache[n] = (had !== undefined && storeSig(had) === storeSig(rows)) ? had : rows;
         clearUnread(n);
         done.add(n);
-      } catch (e) {
+      }).catch(function () {
+        if (dbName() !== from) return;
         if (s.cache[n] === undefined) s.cache[n] = [];
         markUnread(n, 'read failed');
         // Not added to `done`: the store stays dirty so the next load retries it.
-      }
-    }
+      });
+    }));
     // Only what was not marked again while it was being read (v2/db.js, _dirtyGen).
     if (done.size) db().clearDirty(done, dirty);
     return s.cache;
