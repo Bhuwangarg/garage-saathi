@@ -536,9 +536,14 @@ async function fastClockStampCase() {
   h.stopTimers();
 }
 
-async function fastClockPullCase() {
+async function fastClockPullCase(road) {
   const h = load({ clockOffset: String(-FAST) });
   h.server.clock = serverNow;
+  /* 'one at a time': the page's write fails, so its winners are redone a record at a time (applyEachInTurn), which
+   * reads and judges each stamp again. Judged there by the PC's own clock, the copy it holds wins after all, and the
+   * owner's edit the page had chosen is written nowhere. */
+  if (road) h.DB.bulkPutRaw = async () => { throw new Error('transaction aborted'); };
+  const on = road ? ', ' + road : '';
   const card = { id: 'jc-1', busId: 'b1', problem: 'brake noise', priority: 'normal', status: 'open' };
   // The supervisor's remark, saved on this PC before the fix and sent: on disk with the PC's own stamp.
   await h.DB.putRaw('jobcards', Object.assign({}, card, { remark: 'check pads', updatedAt: Date.now() - 60000 }));
@@ -549,7 +554,7 @@ async function fastClockPullCase() {
   h.Sync.start({});
   await settle();
   const row = await h.DB._rawGet('jobcards', 'jc-1');
-  check('D3 the owner\'s later edit lands on a PC whose copy is stamped three hours fast', row.remark === 'pads replaced - verify');
+  check('D3 the owner\'s later edit lands on a PC whose copy is stamped three hours fast' + on, row.remark === 'pads replaced - verify');
   // The supervisor raises the priority on the copy the PC now holds.
   h.server.pullRecords = [];
   await h.DB.patch('jobcards', 'jc-1', (c) => { c.priority = 'high'; });
@@ -557,9 +562,9 @@ async function fastClockPullCase() {
   await settle();
   h.stopTimers();
   const sent = h.server.pushes.map((p) => p.records).reduce((a, b) => a.concat(b), []).filter((r) => r.id === 'jc-1').pop();
-  check('D3 …and the PC\'s next save carries the owner\'s remark, not the one it held',
+  check('D3 …and the PC\'s next save carries the owner\'s remark, not the one it held' + on,
         !!sent && sent.data.remark === 'pads replaced - verify' && sent.data.priority === 'high');
-  check('D3 …stamped with the server\'s clock, not the PC\'s', !!sent && nearServer(sent.updatedAt));
+  check('D3 …stamped with the server\'s clock, not the PC\'s' + on, !!sent && nearServer(sent.updatedAt));
 }
 
 /* ---- the copy a change started from (server bug D2, 17 Dec 2026) ----------
@@ -889,6 +894,7 @@ function isolationCase() {
   await pullFallbackCase();
   await fastClockStampCase();
   await fastClockPullCase();
+  await fastClockPullCase('one at a time');
   await baseSentCase();
   await baseFastCase();
   await baseStaleCase();
