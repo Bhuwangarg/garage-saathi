@@ -326,6 +326,15 @@ test('knownPumps: distinct, newest first, from the last 200 fills; applyFill wri
     'emptied on a correction: written empty, not deleted (the server puts back a field an edit leaves out)');
 });
 
+/* a lone half of a pair: a high surrogate with no low after it, or a low with no high before it */
+const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+test('applyFill: a place cut at 500 characters keeps its last character whole (C1)', () => {
+  const r = BA.applyFill({ id: 'f' }, { pump: '', place: 'x'.repeat(499) + '\u{1F68C} after' }, false);
+  assert(!LONE.test(r.place), 'the cut left half of the 500th character: ' + JSON.stringify(r.place.slice(-3)));
+  assert.strictEqual(r.place, 'x'.repeat(499) + '\u{1F68C}', 'cut at 500 characters, the last one whole');
+  assert.strictEqual(BA.applyFill({ id: 'f' }, { place: 'y'.repeat(600) }, false).place.length, 500, 'still 500 for plain text');
+});
+
 const FILLS = [
   { id: 'f1', busId: 'b1', at: NOW - 3 * DAY, litres: 100, cost: 9000, odometer: 99000, full: true },
   { id: 'f2', busId: 'b1', at: NOW - 2 * DAY, litres: 80, cost: 7200, odometer: 99800, full: true, pump: 'HP', lat: 1, lng: 2, place: 'x' },

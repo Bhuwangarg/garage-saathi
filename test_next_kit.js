@@ -90,6 +90,15 @@ test('avatar colour is djb2 of the lower-cased English name, mod 8, and does not
   assert.strictEqual(Object.keys(seen).length, 8, 'all eight palette slots are reachable');
 });
 
+test('avatar initials take a whole first character, never half of one (C1)', () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  ['\u{1F68C} Ravi', 'Ravi \u{1F68C}', '\u{1D400}nil Kumar'].forEach((n) => {
+    const a = Kit.initials(n);
+    assert(!lone.test(a), JSON.stringify(n) + ' gives half a character: ' + JSON.stringify(a));
+  });
+  assert.strictEqual(Kit.initials('\u{1F68C} Ravi'), '\u{1F68C}R');
+});
+
 test('avatar initials follow section 4.16 for Latin and Devanagari', () => {
   assert.strictEqual(Kit.initials('Rajendra Prasad Shekhawat'), 'RS');
   assert.strictEqual(Kit.initials('Bhuwan (Owner)'), 'B');   // a bracketed role note is not part of the name

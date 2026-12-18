@@ -126,6 +126,9 @@ var NextBusAdmin = (function (root) {
   function live(r) { return !!r && !r._deleted; }
   function text(v) { var s = v == null ? '' : String(v).replace(/^\s+|\s+$/g, ''); return s === '' ? null : s; }
   function spaced(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').replace(/^ | $/g, ''); }
+  /* the first n characters of typed text, counted as characters: a cut by UTF-16 unit left half of an emoji at the end,
+     a lone surrogate that no screen can draw (client sweep, C1) */
+  function clip(v, n) { return Array.from(String(v == null ? '' : v)).slice(0, n).join(''); }
   function wholeNum(v) { var s = String(v == null ? '' : v).replace(/^\s+|\s+$/g, ''); if (s === '') return null; var n = Number(s); return isFinite(n) ? n : null; }
   function reading(v) { return isNum(v) && v > 0 ? v : null; }
   function pad(s, n) { s = String(s); while (s.length < n) s = '0' + s; return s; }
@@ -810,7 +813,7 @@ var NextBusAdmin = (function (root) {
      emptied on a correction, all three are written empty ('' and null), not deleted: the server puts back every field
      an edit leaves out (sync_server.py _merge_stale_fields), so a deleted pump came back on the next sync. */
   function applyFill(rec, x, editing) {
-    var pump = spaced(x && x.pump), place = String(x && x.place == null ? '' : x.place).replace(/^\s+|\s+$/g, '').slice(0, 500);
+    var pump = spaced(x && x.pump), place = clip(String(x && x.place == null ? '' : x.place).replace(/^\s+|\s+$/g, ''), 500);
     if (pump) rec.pump = pump; else if (editing) rec.pump = '';
     if (place) rec.place = place; else if (editing) { rec.place = ''; rec.lat = null; rec.lng = null; }
     var p = place ? parsePlace(place) : null;

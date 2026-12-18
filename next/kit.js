@@ -115,9 +115,14 @@ var Kit = (function () {
       if (c === 0x0901 || c === 0x0902) { out += first.charAt(i); }
       return out;
     }
-    var a = first.charAt(0).toUpperCase();
-    if (words2.length >= 2) a += words2[words2.length - 1].charAt(0).toUpperCase();
+    var a = firstChar(first).toUpperCase();
+    if (words2.length >= 2) a += firstChar(words2[words2.length - 1]).toUpperCase();
     return a;
+  }
+  /* a word's first character, whole: charAt(0) of a name that starts with an emoji is half of it (client sweep, C1) */
+  function firstChar(w) {
+    var c = w.charCodeAt(0), d = w.charCodeAt(1);
+    return c >= 0xD800 && c <= 0xDBFF && d >= 0xDC00 && d <= 0xDFFF ? w.slice(0, 2) : w.charAt(0);
   }
 
   /* djb2 over the UTF-16 units of the lower-cased, trimmed English name; index = hash mod 8 */

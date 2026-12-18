@@ -97,6 +97,9 @@ var NextRoutes = (function (root) {
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function live(r) { return !!r && !r._deleted; }
   function spaced(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').replace(/^ | $/g, ''); }
+  /* the first n characters of typed text, counted as characters: a cut by UTF-16 unit left half of an emoji at the end,
+     a lone surrogate that no screen can draw (client sweep, C1) */
+  function clip(v, n) { return Array.from(String(v == null ? '' : v)).slice(0, n).join(''); }
   function uid(prefix) { return prefix + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36); }
   function offline() { return typeof navigator !== 'undefined' && navigator.onLine === false; }
   function rowsOf(ctx, store) { return ctx.rows(store).filter(live); }
@@ -211,7 +214,7 @@ var NextRoutes = (function (root) {
         stop = { id: uid('st-'), name: '', lat: null, lng: null, radiusM: 150, schedTime: '' };
         stops.push(stop);
       }
-      stop.name = spaced(o.name).slice(0, 60);
+      stop.name = clip(spaced(o.name), 60);
       stop.radiusM = Math.round(Number(o.radius));
       stop.schedTime = String(o.time == null ? '' : o.time).replace(/\s+/g, '') === '' ? '' : normTime(o.time);
       if (o.place && isNum(o.place.lat) && isNum(o.place.lng)) { stop.lat = o.place.lat; stop.lng = o.place.lng; }
