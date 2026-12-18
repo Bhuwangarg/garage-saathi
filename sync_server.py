@@ -1004,6 +1004,32 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def _finite_only(v):
+    """`v` with every NaN and infinity replaced by None."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: _finite_only(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite_only(x) for x in v]
+    return v
+
+
+def _json_text(v):
+    """`v` as JSON text that is JSON: what every record is stored as, and every response sent as.
+
+    json.dumps writes NaN and Infinity as bare words. No browser parses those -- res.json() throws,
+    so one such number in one record stopped every device that pulled it -- and Postgres jsonb
+    refuses the row, so the pulls that filter on a field failed outright (server-bugs report, C2).
+    They are refused on the way in now. One stored before that, or reached another way (a stored
+    NaN is carried into the next write by the field merge, and max() keeps a NaN it meets first),
+    is written as null instead, so the row heals at its next write and a response is still read."""
+    try:
+        return json.dumps(v, allow_nan=False)
+    except ValueError:
+        return json.dumps(_finite_only(v), allow_nan=False)
+
+
 def _upsert_record(c, store, rid, data, updated, base_rev):
     """Insert/update a record with a fresh rev. Returns the new rev.
 
@@ -1021,7 +1047,7 @@ def _upsert_record(c, store, rid, data, updated, base_rev):
     c.execute("""INSERT INTO records(store,id,data,updatedAt,rev) VALUES(?,?,?,?,?)
                  ON CONFLICT(store,id) DO UPDATE SET
                    data=excluded.data, updatedAt=excluded.updatedAt, rev=excluded.rev""",
-              (store, rid, json.dumps(data), updated, rev))
+              (store, rid, _json_text(data), updated, rev))
     return rev
 
 
@@ -4971,6 +4997,22 @@ def _stamp(v):
     return v if -_BIGINT_MAX <= v <= _BIGINT_MAX else None
 
 
+def _has_nonfinite(v):
+    """True when `v` holds NaN or an infinity anywhere inside it. JSON has no way to write either:
+    json.dumps writes a bare NaN that no browser parses, and Postgres jsonb refuses the row."""
+    todo = [v]
+    while todo:                  # a loop, not recursion: nesting depth is the sender's choice
+        x = todo.pop()
+        if isinstance(x, float):
+            if not math.isfinite(x):
+                return True
+        elif isinstance(x, dict):
+            todo.extend(x.values())
+        elif isinstance(x, list):
+            todo.extend(x)
+    return False
+
+
 def _shape_problem(r):
     """Why a pushed record cannot even be read, or None. Checked before anything else touches it."""
     if not isinstance(r, dict):
@@ -4981,6 +5023,10 @@ def _shape_problem(r):
         return "record id must be text"
     if _stamp(r.get("updatedAt")) is None:
         return "record updatedAt must be a time in milliseconds"
+    # _body() refuses a bare NaN or Infinity, but a number too large for a float (1e400) still
+    # reads as infinity, and push() has callers other than /push (server-bugs report, C2).
+    if _has_nonfinite(r.get("data")):
+        return "record data has a number that is not finite"
     return None
 
 
@@ -5946,11 +5992,31 @@ def _gps_hydrate():
         pass
 
 
+def _gps_reading_ok(v):
+    """A tracker reading the server can keep: absent, or a finite number, sent as one or as text."""
+    if v is None or v == "":
+        return True
+    try:
+        return math.isfinite(float(v))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def ingest_gps(events):
     _gps_hydrate()           # see prior sample for overspeed/harshbrake/idle deltas
     accepted = 0
+    refused = 0
+    kept = []
     new_events = []          # safety/misuse events detected this batch
     for e in events or []:
+        # A ping whose position, speed or odometer is not a finite number is refused and counted.
+        # NaN or Infinity was kept as sent and reached every device as a bare NaN in gpsevents,
+        # which is not JSON (server-bugs report, C2); a reading that is not a number at all, or a
+        # ping that is not an object, raised and lost the whole batch.
+        if not isinstance(e, dict) or not all(_gps_reading_ok(e.get(k))
+                                              for k in ("lat", "lng", "speedKph", "odometerKm")):
+            refused += 1
+            continue
         reg = norm_reg(e.get("vehicleReg") or e.get("deviceId"))
         if not reg:
             continue
@@ -5992,6 +6058,7 @@ def ingest_gps(events):
             "_idleStart": idle_start, "_idleLogged": idle_logged, "_lastNight": last_night,
         }
         accepted += 1
+        kept.append(e)
     if new_events:
         with _lock:
             c = db()
@@ -6009,7 +6076,7 @@ def ingest_gps(events):
         try:
             with _lock:
                 c = db(); now2 = now_ms()
-                for e in events or []:
+                for e in kept:
                     reg = norm_reg(e.get("vehicleReg") or e.get("deviceId"))
                     if reg and reg in LIVE_GPS:
                         c.execute("INSERT INTO gpslive(reg,data,at) VALUES(?,?,?) ON CONFLICT(reg) "
@@ -6018,7 +6085,7 @@ def ingest_gps(events):
                 c.commit(); c.close()
         except Exception:
             pass
-    return {"ok": True, "accepted": accepted, "events": len(new_events)}
+    return {"ok": True, "accepted": accepted, "events": len(new_events), "refused": refused}
 
 
 def _load_live_gps():
@@ -6878,6 +6945,11 @@ class _BadBody(Exception):
     """A request body that is not a JSON object (Handler._body). Answered 400 by _one_request."""
 
 
+def _no_constant(name):
+    """json.loads calls this for NaN, Infinity and -Infinity, which it accepts and JSON does not."""
+    raise _BadBody("the request body has %s in it, which is not a number JSON can carry" % name)
+
+
 def _one_request(handle):
     """Wraps do_GET/do_POST. On Vercel those are the entry points (see _boot), so
     this is the one place every request passes through on both hosts.
@@ -6928,7 +7000,7 @@ class Handler(BaseHTTPRequestHandler):
         if raw is not None:
             body = raw
         else:
-            body = json.dumps(payload).encode() if payload is not None else b""
+            body = _json_text(payload).encode() if payload is not None else b""
         self.send_response(code)
         if cors:
             self.send_header("Access-Control-Allow-Origin", cors_origin_for(self.headers.get("Origin")))
@@ -6977,10 +7049,13 @@ class Handler(BaseHTTPRequestHandler):
         A body that would not parse used to be read as {}, so a /push cut off on the way answered
         200 `applied: 0`, and a phone takes a 200 with nothing refused to mean the batch landed
         (server-bugs report, M5). And every route reads the body as an object, so JSON that is not
-        one raised out of the handler."""
+        one raised out of the handler. NaN and Infinity are refused too: json.loads accepts them, and
+        once stored they went back out as text no browser can parse (C2)."""
         n = self._content_length() or 0
         try:
-            body = json.loads(self.rfile.read(n) or b"{}")
+            body = json.loads(self.rfile.read(n) or b"{}", parse_constant=_no_constant)
+        except _BadBody:
+            raise
         except Exception:
             raise _BadBody("the request body is not JSON") from None
         if not isinstance(body, dict):
@@ -8086,7 +8161,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             b = self._body()
             events = b.get("events") if isinstance(b, dict) else None
-            if events is None:
+            if not isinstance(events, list):
                 return self._send(400, {"error": "expected {events:[...]}"})
             return self._send(200, ingest_gps(events))
 
