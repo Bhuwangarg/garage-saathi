@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""An edit made on an old copy keeps the newer values of the fields it never touched.
+
+The server-bugs report of 17 Dec, D2. A device pushes the whole record, and the server took every field of
+it as sent, so a field somebody else had changed since the device's copy was put back to what the device
+held: the supervisor closed a job card, a mechanic's phone that was offline synced a note, and the card was
+open again (t_lost_update.py: status 'open', closedBy 'u-sup'). No clock is needed for this: the phone's
+edit is newer than the close, and its copy of the card is not.
+
+The revised contract of 18 Dec (v2-contract.md 4.7). A pushed record of the five stores with R fields may
+carry, beside store, id, data and updatedAt, `base` -- the server stamp of the copy its change started
+from -- and `touched` -- the R fields this device changed since that copy. When the stored row is newer
+than `base`, the write is an edit on an old copy: after the guards and the merge, every R field it did not
+name is set back to the stored row's, and the write is accepted and stamped above the stored row, so its
+author pulls the merged copy. Nothing on that path is refused as stale: refusing it, and leaving the phone
+to re-apply only the R fields it named, lost a change to any other field (labour hours) and left a change
+that named no R field refused on every Retry (the sync lane's probe of the first contract).
+
+What must hold:
+  - the auditor's case, with base and touched [notes]: the close stays and the note lands, whether the
+    phone's stamp is newer or older than the close;
+  - (A) notes and labour hours 4 offline while the store adds a part request: all three land;
+  - (B) only labour hours offline while the supervisor closes: both land, nothing refused;
+  - two devices editing different R fields from one base both land; the same R field from both: the
+    later push wins, whatever its stamp;
+  - a gate check's items are one field: not named, they are the stored items; named, the device's;
+  - a record with no base, with base but no valid touched, or a delete, behaves exactly as before
+    (the same outcome as on bc79b27, the D2 bug included); a base equal to the stored stamp is the
+    normal path, a base one below it is an old copy;
+  - base and touched are never stored in the record;
+  - v2/db.js's R_FIELDS, the names a phone puts in touched, are the server's R fields; a field the
+    server resets that the phone never names would be lost on every edit made on an old copy;
+  - the same through the /push route and the pull.
+
+Drives push() against a throwaway SQLite file, and the last part a real server on loopback, on a port
+the OS picks. PINs are made up for the run and never printed. test_pg_live.py runs the same on Postgres.
+
+    /usr/bin/python3 test_push_base.py
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+
+os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
+os.environ.pop("ENABLE_DEMO_SEED", None)
+for _k in ("DATABASE_URL", "TURSO_URL", "TURSO_DATABASE_URL"):
+    os.environ.pop(_k, None)
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import sync_server as S  # noqa: E402
+
+FAILS = []
+OWNER = {"id": "u-own", "role": "owner"}
+SUP = {"id": "u-sup", "role": "supervisor"}
+STORE = {"id": "u-st", "role": "store"}
+MECH = {"id": "u-m1", "role": "mechanic"}
+
+
+def check(label, cond, detail=""):
+    print("  %s  %s" % ("ok " if cond else "FAIL", label))
+    if not cond:
+        if detail:
+            print("        " + detail)
+        FAILS.append(label)
+
+
+def stamp():
+    """A device's clock at the moment it saves: the server's own, a little later each time."""
+    time.sleep(0.003)
+    return S.now_ms()
+
+
+def push(actor, store, data, upd, **pair):
+    """One record, as a phone sends it: the whole record, and `base`/`touched` beside it when given."""
+    r = {"store": store, "id": data["id"], "data": json.loads(json.dumps(data)), "updatedAt": upd}
+    r.update(pair)
+    return S.push([r], actor)
+
+
+def row(store, rid):
+    """(data, the stamp the server keeps the row under), or (None, None)."""
+    c = S.db()
+    try:
+        got = c.execute("SELECT data, updatedAt FROM records WHERE store=? AND id=?", (store, rid)).fetchone()
+    finally:
+        c.close()
+    return (json.loads(got[0]), got[1]) if got else (None, None)
+
+
+def landed(r):
+    return r["applied"] == 1 and not r["refused"]
+
+
+def card(rid, **kw):
+    """A job card as the phones hold it: whole, with the photos a close needs."""
+    d = {"id": rid, "busId": "b1", "problem": "AC not cooling", "priority": "normal", "status": "open",
+         "remark": "", "notes": "", "assignees": [{"userId": MECH["id"]}], "labourHours": 0,
+         "partRequests": [], "beforePhotos": ["/uploads/b.jpg"], "afterPhotos": ["/uploads/a.jpg"]}
+    d.update(kw)
+    return d
+
+
+def opened(rid, **kw):
+    """The owner opens a card; returns the stored copy and its stamp -- every phone's copy and base."""
+    r = push(OWNER, "jobcards", card(rid, **kw), stamp())
+    assert landed(r), r
+    return row("jobcards", rid)
+
+
+def closed(rid, copy, base):
+    """The supervisor, holding the latest copy, closes the card."""
+    r = push(SUP, "jobcards", dict(copy, status="done"), stamp(), base=base, touched=["status"])
+    assert landed(r), r
+    return row("jobcards", rid)
+
+
+S.bootstrap()
+
+print("The auditor's case: the supervisor closes, a mechanic's offline note syncs (t_lost_update.py)")
+for newer in (True, False):
+    rid = "jc-7-new" if newer else "jc-7-old"
+    copy, base = opened(rid)
+    edited = None if newer else stamp()          # an edit made before the close reached the server
+    _, closed_at = closed(rid, copy, base)
+    edited = edited or stamp()
+    r = push(MECH, "jobcards", dict(copy, notes="compressor clutch replaced"), edited,
+             base=base, touched=["notes"])
+    got, at = row("jobcards", rid)
+    how = "newer" if newer else "older"
+    check("the phone's stamp %s than the close: the push lands, nothing refused" % how, landed(r), str(r))
+    check("  ...the close stays: status done, closed by the supervisor",
+          got["status"] == "done" and got.get("closedBy") == SUP["id"], str(got))
+    check("  ...and the note lands", got.get("notes") == "compressor clutch replaced", str(got))
+    check("  ...stamped above the stored row and above the phone's edit, so the phone pulls the merged copy",
+          at > closed_at and at > edited and got.get("updatedAt") == at,
+          "stored %s, close %s, edit %s, data %s" % (at, closed_at, edited, got.get("updatedAt")))
+
+print("\n(A) Notes and labour hours offline, while the store adds a part request")
+copy, base = opened("jc-a")
+r = push(STORE, "jobcards", dict(copy, partRequests=[{"id": "pr-1", "partId": "p-1", "qty": 1}]), stamp(),
+         base=base, touched=[])
+check("the store's request lands", landed(r), str(r))
+r = push(MECH, "jobcards", dict(copy, notes="needs a new belt", labourHours=4), stamp(),
+         base=base, touched=["notes"])
+got, _ = row("jobcards", "jc-a")
+check("the mechanic's push lands, nothing refused", landed(r), str(r))
+check("  ...the note, the hours and the part request all stand",
+      got.get("notes") == "needs a new belt" and got.get("labourHours") == 4
+      and [p.get("id") for p in got.get("partRequests") or []] == ["pr-1"], str(got))
+
+print("\n(B) Only labour hours offline, while the supervisor closes")
+for newer in (True, False):
+    rid = "jc-b-new" if newer else "jc-b-old"
+    copy, base = opened(rid)
+    edited = None if newer else stamp()
+    closed(rid, copy, base)
+    r = push(MECH, "jobcards", dict(copy, labourHours=4), edited or stamp(), base=base, touched=[])
+    got, _ = row("jobcards", rid)
+    check("the phone's stamp %s than the close: nothing refused, applied" % ("newer" if newer else "older"),
+          landed(r), str(r))
+    check("  ...both land: done, closed by the supervisor, 4 hours",
+          got["status"] == "done" and got.get("closedBy") == SUP["id"] and got.get("labourHours") == 4, str(got))
+
+print("\nTwo devices, one base")
+copy, base = opened("jc-c")
+r1 = push(SUP, "jobcards", dict(copy, remark="check the belt"), stamp(), base=base, touched=["remark"])
+r2 = push(MECH, "jobcards", dict(copy, notes="belt replaced"), stamp(), base=base, touched=["notes"])
+got, _ = row("jobcards", "jc-c")
+check("different R fields: both land", landed(r1) and landed(r2)
+      and got.get("remark") == "check the belt" and got.get("notes") == "belt replaced", str(got))
+for newer in (True, False):
+    rid = "jc-d-new" if newer else "jc-d-old"
+    copy, base = opened(rid)
+    second = None if newer else stamp()          # made first, sent second
+    r1 = push(OWNER, "jobcards", dict(copy, remark="first"), stamp(), base=base, touched=["remark"])
+    r2 = push(SUP, "jobcards", dict(copy, remark="second"), second or stamp(), base=base, touched=["remark"])
+    got, _ = row("jobcards", rid)
+    check("the same R field, the later push's stamp %s: the later push wins" % ("newer" if newer else "older"),
+          landed(r1) and landed(r2) and got.get("remark") == "second", "%s %s %s" % (r1, r2, got))
+
+print("\nEvery R field of every store is put back unless named")
+S.push([{"store": "drivers", "id": "d-1", "updatedAt": stamp(),
+         "data": {"id": "d-1", "name": "Ramlal", "busId": "b1", "driverSlot": 1, "status": "active"}}], OWNER)
+STORES = {"buses": {"id": "b-r", "regNo": "RJ14 PA 1", "company": "Volvo", "model": "9400",
+                    "chassis": "CH-1", "engine": "EN-1"},
+          "drivers": {"id": "d-r", "name": "Shyam", "busId": "b1", "driverSlot": 2},
+          "components": {"id": "c-r", "name": "Alternator", "state": "fitted"},
+          "jobcards": card("jc-r", priority="high", remark="r", notes="n")}
+for store, first in STORES.items():
+    fields = list(S._MERGE_REFUSE[store])
+    assert landed(push(OWNER, store, first, stamp())), store
+    copy, base = row(store, first["id"])
+    theirs = dict(copy, **{f: "theirs-" + f for f in fields})
+    assert landed(push(OWNER, store, theirs, stamp(), base=base, touched=fields)), store
+    _, now_at = row(store, first["id"])
+    mine = dict(copy, **{f: "mine-" + f for f in fields})
+    r = push(SUP, store, mine, stamp(), base=base, touched=[])
+    got, _ = row(store, first["id"])
+    check("%-10s none named: every R field is the stored row's (%s)" % (store, ", ".join(fields)),
+          landed(r) and all(got.get(f) == "theirs-" + f for f in fields), "%s %s" % (r, got))
+    r = push(SUP, store, mine, stamp(), base=now_at, touched=fields[:1] + ["labourHours", "no-such-field"])
+    got, _ = row(store, first["id"])
+    check("%-10s the one named keeps the device's value, names that are not R fields are ignored" % store,
+          landed(r) and got.get(fields[0]) == "mine-" + fields[0]
+          and all(got.get(f) == "theirs-" + f for f in fields[1:]), "%s %s" % (r, got))
+# An R field the stored row does not have is removed, not left as the device sent it.
+copy, base = opened("jc-gone")
+for f in ("remark", "notes"):
+    copy.pop(f, None)
+c = S.db()
+c.execute("UPDATE records SET data=?, updatedAt=? WHERE store='jobcards' AND id='jc-gone'",
+          (json.dumps(dict(copy, updatedAt=base + 5)), base + 5))
+c.commit()
+c.close()
+r = push(MECH, "jobcards", card("jc-gone", remark="stale remark", notes="my note"), stamp(),
+         base=base, touched=["notes"])
+got, _ = row("jobcards", "jc-gone")
+check("an R field the stored row does not have is left out, the named one kept",
+      landed(r) and "remark" not in got and got.get("notes") == "my note", str(got))
+
+print("\nA gate check's items are one field")
+t0 = stamp()
+GC = {"id": "gc-1", "busId": "b1", "driverId": "d-1", "status": "open", "startedAt": t0,
+      "items": {"ac": {"ok": False, "note": "not cold"}}}
+check("a supervisor starts a gate round", landed(push(SUP, "gatechecks", GC, t0)))
+copy, base = row("gatechecks", "gc-1")
+fixed = dict(copy, items={"ac": {"ok": True, "photo": "/uploads/ac.jpg"}})
+check("their phone re-checks the AC",
+      landed(push(SUP, "gatechecks", fixed, stamp(), base=base, touched=["items"])))
+r = push(SUP, "gatechecks", dict(copy, serviceId="svc-9"), stamp(), base=base, touched=[])
+got, _ = row("gatechecks", "gc-1")
+check("their desk, on the old copy, sets the service: it lands", landed(r) and got.get("serviceId") == "svc-9",
+      str(r))
+check("  ...and the items are the stored ones: the re-check is not undone",
+      (got.get("items") or {}).get("ac", {}).get("ok") is True, str(got.get("items")))
+r = push(SUP, "gatechecks", dict(copy, items={"blankets": {"ok": True, "photo": "/uploads/bl.jpg"}}), stamp(),
+         base=base, touched=["items"])
+got, _ = row("gatechecks", "gc-1")
+check("named, the device's items are taken, merged per item as before: an item it does not send is kept",
+      landed(r) and set(got.get("items") or {}) == {"ac", "blankets"}
+      and got["items"]["ac"].get("ok") is True, str(got.get("items")))
+
+print("\nWithout a valid pair, exactly as before (bc79b27 gives the same outcomes)")
+# The auditor's case as it is today, the bug included: these pin the behaviour the contract keeps.
+for n, (label, pair) in enumerate((("no base, as v1 and older phones push", lambda b: {}),
+                                   ("base and no touched", lambda b: {"base": b}),
+                                   ("touched that is text", lambda b: {"base": b, "touched": "notes"}),
+                                   ("touched that is an object", lambda b: {"base": b, "touched": {"notes": 1}}),
+                                   ("touched that holds a number", lambda b: {"base": b, "touched": [1]}),
+                                   ("base that is text", lambda b: {"base": str(b), "touched": ["notes"]}),
+                                   ("base that is a fraction", lambda b: {"base": b + 0.5, "touched": ["notes"]}),
+                                   ("base that is true", lambda b: {"base": True, "touched": ["notes"]}),
+                                   ("base below zero", lambda b: {"base": -1, "touched": ["notes"]}))):
+    rid = "jc-x-%d" % n
+    copy, base = opened(rid)
+    closed(rid, copy, base)
+    r = push(MECH, "jobcards", dict(copy, notes="compressor clutch replaced"), stamp(), **pair(base))
+    got, _ = row("jobcards", rid)
+    check("%s: applied, and the close is undone as before" % label,
+          landed(r) and got["status"] == "open" and got.get("notes") == "compressor clutch replaced",
+          "%s %s" % (r, got))
+# Where nothing merges, a write stamped older than the stored row is refused "stale", as before; the same
+# write with a valid pair is an edit on an old copy, and lands.
+BUS = {"id": "b-s", "regNo": "RJ14 PA 2", "company": "Volvo", "model": "9400", "chassis": "C", "engine": "E"}
+for n, (label, pair, want) in enumerate((("no base", lambda b: {}, "stale"),
+                                         ("base and no touched", lambda b: {"base": b}, "stale"),
+                                         ("base and touched", lambda b: {"base": b, "touched": ["company"]},
+                                          "applied"))):
+    rid = "b-s-%d" % n
+    assert landed(push(OWNER, "buses", dict(BUS, id=rid), stamp()))
+    copy, base = row("buses", rid)
+    edited = stamp()
+    assert landed(push(SUP, "buses", dict(copy, regNo="RJ14 PA 3"), stamp(), base=base, touched=["regNo"]))
+    r = push(OWNER, "buses", dict(copy, company="Eicher"), edited, **pair(base))
+    got, _ = row("buses", rid)
+    if want == "stale":
+        check("a bus edited on an old copy, stamped older, %s: refused stale, the stored row untouched" % label,
+              r["rejected"] == 1 and r["refused"][0].get("reason") == "stale"
+              and got["regNo"] == "RJ14 PA 3" and got["company"] == "Volvo", "%s %s" % (r, got))
+    else:
+        check("the same, %s: lands, with the newer registration and the device's company" % label,
+              landed(r) and got["regNo"] == "RJ14 PA 3" and got["company"] == "Eicher", "%s %s" % (r, got))
+
+print("\nA delete is a delete, base or not")
+rid = "b-del"
+assert landed(push(OWNER, "buses", dict(BUS, id=rid), stamp()))
+copy, base = row("buses", rid)
+edited = stamp()
+assert landed(push(SUP, "buses", dict(copy, regNo="RJ14 PA 4"), stamp(), base=base, touched=["regNo"]))
+r = push(OWNER, "buses", dict(copy, _deleted=True), edited, base=base, touched=[])
+got, _ = row("buses", rid)
+check("a delete stamped older than the stored row, with base and touched: refused stale, as before",
+      r["rejected"] == 1 and r["refused"][0].get("reason") == "stale" and not got.get("_deleted"), str(r))
+r = push(OWNER, "buses", dict(copy, _deleted=True), stamp(), base=base, touched=[])
+got, _ = row("buses", rid)
+check("stamped newer: lands as sent, nothing put back (its registration is the old copy's, as before)",
+      landed(r) and got.get("_deleted") is True and got["regNo"] == BUS["regNo"], str(got))
+
+print("\nWhere the old copy starts")
+rid = "b-edge"
+assert landed(push(OWNER, "buses", dict(BUS, id=rid), stamp()))
+copy, base = row("buses", rid)
+edited = stamp()
+assert landed(push(SUP, "buses", dict(copy, regNo="RJ14 PA 5"), stamp(), base=base, touched=["regNo"]))
+got, now_at = row("buses", rid)
+r = push(OWNER, "buses", dict(got, company="Eicher"), edited, base=now_at, touched=["company"])
+check("base equal to the stored stamp is the normal path: stamped older, refused stale as before",
+      r["rejected"] == 1 and r["refused"][0].get("reason") == "stale", str(r))
+r = push(OWNER, "buses", dict(got, company="Eicher"), edited, base=now_at - 1, touched=["company"])
+check("base one below it is an old copy: lands", landed(r) and row("buses", rid)[0]["company"] == "Eicher", str(r))
+got, now_at = row("buses", rid)
+r = push(OWNER, "buses", dict(got, regNo="RJ14 PA 6"), stamp(), base=now_at, touched=[])
+check("on the normal path nothing is put back: a field sent changed lands as sent",
+      landed(r) and row("buses", rid)[0]["regNo"] == "RJ14 PA 6", str(r))
+
+print("\nbase and touched are never stored in the record")
+c = S.db()
+leaked = [(s, i) for s, i, d in c.execute("SELECT store, id, data FROM records").fetchall()
+          if isinstance(json.loads(d), dict) and ({"base", "touched"} & set(json.loads(d)))]
+c.close()
+check("no stored record holds either", not leaked, str(leaked[:5]))
+
+print("\nThe phone's R fields are the server's")
+src = open(os.path.join(HERE, "v2", "db.js"), encoding="utf-8").read()
+body = re.search(r"const R_FIELDS = \{(.*?)\};", src, re.S)
+client = {s: re.findall(r"'([^']+)'", f) for s, f in re.findall(r"(\w+):\s*\[([^\]]*)\]", body.group(1))} \
+    if body else {}
+server = {s: list(f) for s, f in (getattr(S, "_TOUCHABLE", None) or {}).items()}
+check("v2/db.js R_FIELDS names the fields the server puts back", client == server,
+      "client %s, server %s" % (client, server))
+check("  ...which are _MERGE_REFUSE's, and a gate check's items",
+      server == dict({s: list(f) for s, f in S._MERGE_REFUSE.items()}, gatechecks=["items"]), str(server))
+
+
+def http(base_url, method, path, body=None, token=None):
+    h = {"Content-Type": "application/json"}
+    if token:
+        h["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(base_url + path, method=method, headers=h,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"null")
+
+
+print("\nThrough /push and /pull")
+from http.server import ThreadingHTTPServer  # noqa: E402
+srv = ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
+URL = "http://127.0.0.1:%d" % srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+try:
+    tok = {}
+    for name, role in (("Owner", "owner"), ("Sup", "supervisor"), ("Mech", "mechanic")):
+        pin = S.random_pin()
+        u = S.create_user("Push Base " + name, role, pin)
+        tok[role] = (u["id"], S.do_login(u["id"], pin)["token"])
+    mech_id = tok["mechanic"][0]
+    data = card("jc-http", assignees=[{"userId": mech_id}])
+    st, b = http(URL, "POST", "/push", {"records": [{"store": "jobcards", "id": "jc-http", "data": data,
+                                                       "updatedAt": stamp()}]}, tok["owner"][1])
+    check("the owner opens a card (%s)" % st, st == 200 and b.get("applied") == 1, str(b))
+    st, b = http(URL, "GET", "/pull?since=0", token=tok["mechanic"][1])
+    mine = [x for x in b.get("records") or [] if x["store"] == "jobcards" and x["id"] == "jc-http"]
+    check("the mechanic's phone has it", len(mine) == 1, str(b)[:200])
+    copy, base, cursor = mine[0]["data"], mine[0]["updatedAt"], b.get("maxRev")
+    st, b = http(URL, "POST", "/push", {"records": [{"store": "jobcards", "id": "jc-http", "updatedAt": stamp(),
+                                                       "data": dict(copy, status="done"), "base": base,
+                                                       "touched": ["status"]}]}, tok["supervisor"][1])
+    check("the supervisor closes it (%s)" % st, st == 200 and b.get("applied") == 1, str(b))
+    edited = stamp()
+    st, b = http(URL, "POST", "/push", {"records": [{"store": "jobcards", "id": "jc-http", "updatedAt": edited,
+                                                       "data": dict(copy, notes="compressor clutch replaced"),
+                                                       "base": base, "touched": ["notes"]}]}, tok["mechanic"][1])
+    check("the mechanic's offline note is answered 200, applied, nothing refused (%s)" % st,
+          st == 200 and b.get("applied") == 1 and not b.get("refused"), str(b))
+    st, b = http(URL, "GET", "/pull?since=%d" % cursor, token=tok["mechanic"][1])
+    back = [x for x in b.get("records") or [] if x["store"] == "jobcards" and x["id"] == "jc-http"]
+    got = back[0]["data"] if back else {}
+    check("the mechanic's next pull brings the merged card: done, and their note",
+          got.get("status") == "done" and got.get("notes") == "compressor clutch replaced", str(got))
+    check("  ...stamped after their own edit, so their phone takes it over the copy it holds",
+          (got.get("updatedAt") or 0) > edited, "%s vs %s" % (got.get("updatedAt"), edited))
+    check("  ...with neither base nor touched in it", not ({"base", "touched"} & set(got)), str(sorted(got)))
+finally:
+    srv.shutdown()
+
+print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
+sys.exit(1 if FAILS else 0)

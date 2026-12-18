@@ -4851,6 +4851,14 @@ _MERGE_REFUSE = {
     "drivers":    ("busId", "driverSlot"),
     "components": ("state",),
 }
+# The fields a pushed record's `touched` names (server-bugs report, D2; contract
+# 4.7): the R fields, and a gate check's `items` as one field. The per-key merge
+# of items keeps an item a write leaves out, but takes every item it sends as
+# sent, so it cannot tell which items a device changed; `touched` names fields,
+# not items. v2/db.js R_FIELDS is this list and test_push_base.py fails if the
+# two part: a field put back here that the phone never names would lose that
+# phone's change to it on every edit made on an old copy.
+_TOUCHABLE = dict(_MERGE_REFUSE, gatechecks=("items",))
 # Server stamps, the redaction marker and the delete flag. Carrying `_deleted`
 # over from the stored copy would make un-deleting a record impossible.
 _MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted"}
@@ -5043,6 +5051,23 @@ def _merge_stale_fields(store, data, old):
     for k, v in old.items():
         if k not in never and k not in data:
             data[k] = v
+
+
+def _keep_untouched(store, data, stored, touched):
+    """An edit made on an old copy keeps the stored value of each R field it did not change. D2, §4.7.
+
+    The R fields are the ones no domain rule decides, so the merge leaves them as the body sent them, and
+    a phone sends the whole record: its copy of a status somebody has changed since went back in as if it
+    were an edit. `touched` is the phone's own list of the R fields it changed. Every other one is put
+    back to the stored row's, and left out where the stored row has none. Called after the guards, which
+    judge what the phone sent, and after the merge, which never touches an R field."""
+    for f in _TOUCHABLE.get(store, ()):
+        if f in touched:
+            continue
+        if f in stored:
+            data[f] = stored[f]
+        else:
+            data.pop(f, None)
 
 
 def _log_stock_moves(c, moves, ledger_rows, actor, rev):
@@ -5369,6 +5394,17 @@ def push(records, actor=None):
                     existing = json.loads(row[1])
                 except Exception:
                     existing = None
+            # An edit made on an old copy (server-bugs report, D2; contract 4.7): the record says which
+            # copy its change started from, `base`, that copy's stamp here, and which R fields it changed,
+            # `touched`, and the stored row is newer than that copy. Its other R fields are put back after
+            # the guards (_keep_untouched) and it is stamped above the stored row, so nothing on this path
+            # is refused as stale: refusing it and leaving the phone to re-apply the R fields it named lost
+            # its change to any other field, and one that named none was refused on every Retry. A record
+            # without both, as v1 and older phones send, and a delete, go on exactly as before.
+            base, touched = r.get("base"), r.get("touched")
+            old_copy = (actor is not None and isinstance(existing, dict) and not data.get("_deleted")
+                        and isinstance(base, int) and not isinstance(base, bool) and 0 <= base < (row[0] or 0)
+                        and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
             # Text Postgres can read as jsonb (server-bugs report, C1). Next cuts long free text with
             # String.slice, which counts UTF-16 units and can leave half an emoji, sent as "\ud83d";
             # a NUL can be pasted in. Either was stored as sent, SQLite did not mind, and on Postgres
@@ -5428,7 +5464,13 @@ def push(records, actor=None):
                 # OTHER phone and never by the one that needed it, which went on
                 # showing the job card without the part. A changed payload gets
                 # a later timestamp so its author sees it too.
-                if json.dumps(data, sort_keys=True) != before_guard:
+                #
+                # An edit made on an old copy is always one: what it holds is the
+                # stored row with this phone's change on it, whatever the phone's
+                # clock said, and the phone has to pull it back.
+                if old_copy:
+                    _keep_untouched(store, data, json.loads(row[1]), touched)
+                if old_copy or json.dumps(data, sort_keys=True) != before_guard:
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts
