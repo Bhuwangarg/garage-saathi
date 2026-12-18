@@ -5797,8 +5797,17 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
         # the actor may never see stays excluded even if it is asked for by name.
         allow = sorted(set(only) - set(_never_for(actor)))
         if not allow:
-            return {"records": [], "maxRev": since, "more": False,
-                    "tableMax": since, "serverTime": now_ms()}
+            # Nothing in these stores can reach this actor, so they hold all of it up to the
+            # table's end. This answered `since`, and both clients keep the cursor of such a
+            # pass apart from the main one (lastRevDeferred), so for a login that never gets
+            # GPS it never moved and drainPlan() ran the GPS pass on every tick: two polls
+            # every four seconds from each store, mechanic and driver PC (speed report, #7).
+            with _lock:
+                c = db()
+                top = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
+                c.close()
+            return {"records": [], "maxRev": top, "more": False,
+                    "tableMax": top, "serverTime": now_ms()}
         gap = " AND store IN (%s)" % ",".join(["?"] * len(allow))
         skip = allow
     with _lock:

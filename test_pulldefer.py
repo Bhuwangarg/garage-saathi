@@ -14,7 +14,10 @@ a login receives, since `store=` is a parameter a client controls.
 
     /usr/bin/python3 test_pulldefer.py
 """
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -130,6 +133,65 @@ print("\nDeferring is what the client asks for, not a server default")
 page = S.pull(0, actor=OWNER)
 check("an undeferred pull still includes telemetry",
       any(x["store"] == "gpsevents" for x in page["records"]))
+
+print("\nA login that never receives GPS settles to one request a tick")
+# Each tick's passes come from the clients' own drainPlan(), run in node (v2/pullapply.js for this app,
+# pullapply.js for the old one), and the two cursors are kept the way pullPage() keeps them in v2/sync.js
+# and sync.js: an only-these-stores pass moves lastRevDeferred, a deferring pass moves lastRev, and a plain
+# pass moves lastRev and lifts lastRevDeferred with it. A pass is drained while the server says there is
+# more and the cursor moves. With the GPS pass's cursor held at 0 for a login that never gets GPS, every
+# tick after the first sync was two requests.
+NODE = shutil.which("node")
+
+
+def plan(lib, main, dfr):
+    out = subprocess.run([NODE, "-e", "const P = require(process.argv[1]); process.stdout.write(JSON.stringify("
+                          "{plan: P.drainPlan(+process.argv[2], +process.argv[3]), first: P.FIRST_STORES}))",
+                          os.path.join(HERE, lib), str(main), str(dfr)], capture_output=True, text=True, timeout=60)
+    return json.loads(out.stdout)
+
+
+def tick(lib, actor, cur):
+    """One tick's pulls, as the client makes them. Returns how many requests it made."""
+    asked = plan(lib, cur["main"], cur["dfr"])
+    n = 0
+    for step in asked["plan"]:
+        scratch = 0
+        while n < 200:
+            n += 1
+            if step == "first":                 # its own cursor, in memory only, thrown away after
+                page = S.pull(scratch, actor=actor, only=asked["first"])
+                before, scratch = scratch, max(scratch, page["maxRev"])
+                moved = scratch > before
+            elif step == "only":
+                page = S.pull(cur["dfr"], actor=actor, only=DEFER)
+                before, cur["dfr"] = cur["dfr"], max(cur["dfr"], page["maxRev"])
+                moved = cur["dfr"] > before
+            else:
+                page = S.pull(cur["main"], actor=actor, defer=DEFER if step == "defer" else None)
+                before = cur["main"]
+                if page["maxRev"] > before:
+                    cur["main"] = page["maxRev"]
+                    if step == "plain" and page["maxRev"] > cur["dfr"]:
+                        cur["dfr"] = page["maxRev"]
+                moved = cur["main"] > before
+            if not (page["more"] and moved):
+                break
+    return n
+
+
+if not NODE:
+    print("  NOT RUN: node is not on PATH, and the drain plan is the clients' own JavaScript")
+else:
+    for lib in ("v2/pullapply.js", "pullapply.js"):
+        for actor in (DRIVER, {"id": "u-st", "role": "store"}, {"id": "u-mech", "role": "mechanic"}, OWNER):
+            cur = {"main": 0, "dfr": 0}
+            tick(lib, actor, cur)               # the first sync
+            idle = [tick(lib, actor, cur) for _ in range(3)]
+            gets_gps = "gpsevents" not in S._never_for(actor)
+            check("%s, %s: after the first sync, each idle tick is one request (%s)%s"
+                  % (lib, actor["role"], idle, "" if gets_gps else ", though it never gets GPS"),
+                  idle == [1, 1, 1])
 
 print()
 if fails:
