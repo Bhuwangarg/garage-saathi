@@ -101,6 +101,9 @@ PORT_VARS = {
     "test_v2_find_browser.js": "V2FIND_PORT",
     "test_v2_save_browser.js": "V2SAVE_PORT",
     "test_v2_back_browser.js": "V2BACK_PORT",
+    # v2_real_records.js (18 Dec): every job card the records describe reaches the server, the two signed-off ones
+    # included, read back from the server's database.
+    "test_v2_real_records_fixture.js": "V2RRFIX_PORT",
     # The desk split (the Saathi design): list and detail side by side from 1280, Back and reload kept. The sixteenth,
     # which fills a block of sixteen exactly.
     "test_v2_split_browser.js": "V2SPLIT_PORT",

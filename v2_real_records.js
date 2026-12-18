@@ -14,8 +14,9 @@
  *
  * Use: `const R = require('./v2_real_records.js'); kit({ ..., fixture: R.FIXTURE, after: R.AFTER })`. The python runs
  * inside the test server (the kit's TEMPLATE): `rec(store, id, data, at=None)` pushes a record through the server's
- * own push() as the owner, `now` is ms, `port` the server's port; AFTER writes what only the server writes (the
- * coaching notes) and the photo files the old-style addresses point at. */
+ * own push() as the owner, `now` is ms, `port` the server's port; AFTER sends the signed-off cards card() holds back, each
+ * as a close and then a sign-off, and writes what only the server writes (the coaching notes) and the photo files the
+ * old-style addresses point at. */
 'use strict';
 
 const DAY = 86400000;
@@ -81,6 +82,7 @@ for pid, nm, pn, qty, cost in PARTS:
 
 # ---- job cards, in the old app's four states. The new-card shape is app.js:6232-6245; no card below has startAt (3 of
 # the garage's 71 do). Photos are plain address strings (app.js:8956-8958). ----
+RR_SIGNED = []  # the signed-off cards, which AFTER sends
 def card(cid, bus, problem, status, entered_days_ago, **extra):
     enter = now - int(entered_days_ago * DAY)
     d = {"busId": bus, "problem": problem, "priority": "medium",
@@ -92,6 +94,11 @@ def card(cid, bus, problem, status, entered_days_ago, **extra):
          "externalVendor": "", "externalCost": 0, "outside": False, "outsideCity": "", "reportIds": [], "breakdownId": None,
          "notes": "", "createdAt": enter, "closedAt": None, "verifiedBy": None}
     d.update(extra)
+    # A signed-off card is two writes by two people (the close, app.js:9231-9256, then the sign-off, :9298-9299), and the
+    # server refuses it as one ("a job must be closed before it can be signed off"): AFTER sends the two.
+    if status == "verified":
+        RR_SIGNED.append((cid, d))
+        return
     rec("jobcards", cid, d, at=enter + HOUR)
 
 TWO = [{"userId": "u-m1", "task": "Electrical"}, {"userId": "u-m2", "task": "Brakes"}]
@@ -196,9 +203,35 @@ for i, (days_ago, odo, litres) in enumerate(FILLS):
         "full": True, "pump": "Test Pump Highway", "at": now - days_ago * DAY, "by": "u-sup"}, at=now - days_ago * DAY)
 `;
 
-/* What only the server writes, and the files the old-style photo addresses point at. Runs after the push. */
+/* The signed-off cards' two writes, what only the server writes, and the files the old-style photo addresses point at.
+ * Runs after the push. */
 const AFTER = `
 import os, zlib, struct
+# The signed-off cards (RR_SIGNED, FIXTURE) as the old app made them: closed by the supervisor at their closedAt, then
+# signed off by the owner at their verifiedAt, each through the server's own push with its clock set to that moment. The
+# server stamps who closed and who signed off from each sender. What it refuses joins the push's refusals, which the
+# kit says at the start of a run. Inside functions, so no name here lands on a suite's own.
+def rr_signed_write(clock, rid, data, uid):
+    who = row(uid)
+    real = S.now_ms
+    S.now_ms = lambda: int(clock)
+    try:
+        d = dict(data)
+        d["id"] = rid
+        d["updatedAt"] = int(clock)
+        out = S.push([{"store": "jobcards", "id": rid, "data": d, "updatedAt": int(clock)}], {"id": who[0], "name": who[1], "role": who[2]})
+    finally:
+        S.now_ms = real
+    res["refused"] = list(res.get("refused") or []) + list(out.get("refused") or [])
+def rr_signed():
+    for cid, d in RR_SIGNED:
+        shut = dict(d)
+        shut["status"] = "done"
+        shut.pop("verifiedBy", None)
+        shut.pop("verifiedAt", None)
+        rr_signed_write(d["closedAt"], cid, shut, "u-sup")
+        rr_signed_write(d["verifiedAt"], cid, d, "u-owner")
+rr_signed()
 def png(path, seed):
     w, h = 48, 36
     rows = []
