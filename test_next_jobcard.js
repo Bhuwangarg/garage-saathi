@@ -10,6 +10,8 @@
  *   F4  "Make a job card" from a driver's unsafe report opened a blank form, and the card made never answered the
  *       report, so it stayed in the Inbox for the next person to make a second card; a bus's "New job card" made the
  *       person choose the bus they had just opened.
+ *   C1  A reason cut to its length with slice() could end in half an emoji, a record Postgres's jsonb cannot read
+ *       (server sweep of 17 Dec: one such card stopped every mechanic's sync).
  *
  * Each path is pressed as a person presses it, at the sizes the sweep used: the phone at 360x640 and the office PC at
  * 1366x768. What a save must leave behind is read back from the phone's copy and from the server's database.
@@ -34,17 +36,18 @@ const { launch } = require('./next_cdp.js');
 /* This suite's own buses, invented like the rest ("XX00": no state has that code). */
 const BUS = {
   deskNew: 'b-u2-1', phoneNew: 'b-u2-2', fleetCrew: 'b-u2-3', inboxCrew: 'b-u2-4', busCrew: 'b-u2-5', yardCrew: 'b-u2-6',
-  deskCrew: 'b-u2-7', report: 'b-u2-8', fleetNew: 'b-u2-9', deskBusNew: 'b-u2-10', deleted: 'b-u2-11'
+  deskCrew: 'b-u2-7', report: 'b-u2-8', fleetNew: 'b-u2-9', deskBusNew: 'b-u2-10', deleted: 'b-u2-11', noBill: 'b-u2-12',
+  moved: 'b-u2-13', moveTo: 'b-u2-14'
 };
 const REG = {
   deskNew: 'XX00 RR 0201', phoneNew: 'XX00 RR 0202', fleetCrew: 'XX00 RR 0203', inboxCrew: 'XX00 RR 0204', busCrew: 'XX00 RR 0205',
   yardCrew: 'XX00 RR 0206', deskCrew: 'XX00 RR 0207', report: 'XX00 RR 0208', fleetNew: 'XX00 RR 0209', deskBusNew: 'XX00 RR 0210',
-  deleted: 'XX00 RR 0211'
+  deleted: 'XX00 RR 0211', noBill: 'XX00 RR 0212', moved: 'XX00 RR 0213', moveTo: 'XX00 RR 0214'
 };
 /* the bus whose odometer is marked not working: the New job card's tick is the bus's own mark */
 const ODO_BROKEN = [BUS.report];
 /* this suite's own cards and reports, each on its own check's bus */
-const CARD = { busCrew: 'j-u2-bus', yardCrew: 'j-u2-yard', deskCrew: 'j-u2-desk', deleted: 'j-u2-del' };
+const CARD = { busCrew: 'j-u2-bus', yardCrew: 'j-u2-yard', deskCrew: 'j-u2-desk', deleted: 'j-u2-del', noBill: 'j-u2-nobill', moved: 'j-u2-move' };
 const REPORT = { inboxCrew: 'dr-u2-crew', report: 'dr-u2-f4', deleted: 'dr-u2-del' };
 const SAID = { report: 'Test report: brake judder at speed', deleted: 'Test report: door will not shut' };
 const FIXTURE = '\n# ---- test_next_jobcard.js: a bus for each check, and the cards and reports some of them start from ----\n' +
@@ -66,11 +69,29 @@ const FIXTURE = '\n# ---- test_next_jobcard.js: a bus for each check, and the ca
   'rec("driverreports", "' + REPORT.deleted + '", {"driverId": "' + RR.R.crew.lic + '", "busId": "' + BUS.deleted + '", "category": "Body",\n' +
   '    "problem": "' + SAID.deleted + '", "photo": "", "at": now - 5 * HOUR, "status": "addressed", "jobId": "' + CARD.deleted + '",\n' +
   '    "resolvedAt": now - 4 * HOUR})\n' +
+  /* C1: a card away for repair with no bill yet (closed with a reason); the signed-off card is AFTER's */
+  'card("' + CARD.noBill + '", "' + BUS.noBill + '", "Test fault: gearbox, at the dealer", "in-progress", 1.0, outside=True, outsideCity="Test City C")\n' +
   /* more mechanics than the phone's sheet shows at once, as a garage has: the list of "Who is on it?" scrolls */
   'for i in range(6):\n' +
   '    make_user("mech%d" % i, "Test Mechanic %s" % "ABCDEF"[i], "mechanic")\n';
 
-const K = kit({ prefix: 'NEXTJOB', tag: 'job', root: __dirname, pinUsers: ['u-owner', 'u-sup'], fixture: RR.FIXTURE + FIXTURE, after: RR.AFTER });
+/* C1's signed-off card (moved with a reason). A push cannot make a card signed off ("a job must be closed before it can
+   be signed off"), so it is written into the database the way AFTER writes what only the server writes. */
+const AFTER = '\n# ---- test_next_jobcard.js: a signed-off card ----\n' +
+  'c = S.db()\n' +
+  'try:\n' +
+  '    rev = c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]\n' +
+  '    u2at = now - 3 * DAY\n' +
+  '    S._upsert_record(c, "jobcards", "' + CARD.moved + '", {"id": "' + CARD.moved + '", "busId": "' + BUS.moved + '", "problem": "Test fault: alternator",\n' +
+  '        "priority": "medium", "status": "verified", "reportedBy": "u-sup", "assignedTo": "u-m1", "assignees": [{"userId": "u-m1", "task": "Electrical"}],\n' +
+  '        "beforePhotos": [PHOTO("' + RR.R.photos[0] + '")], "afterPhotos": [PHOTO("' + RR.R.photos[2] + '")], "partsUsed": [], "partRequests": [],\n' +
+  '        "labourHours": 2, "enterAt": u2at, "startAt": None, "completeAt": now - 2 * DAY, "outAt": None, "odometer": None, "externalVendor": "",\n' +
+  '        "externalCost": 0, "outside": False, "createdAt": u2at, "closedAt": now - 2 * DAY, "closedBy": "u-m1", "verifiedBy": "u-owner",\n' +
+  '        "verifiedAt": now - DAY, "updatedAt": now - DAY}, now - DAY, rev)\n' +
+  '    c.commit()\n' +
+  'finally:\n' +
+  '    c.close()\n';
+const K = kit({ prefix: 'NEXTJOB', tag: 'job', root: __dirname, pinUsers: ['u-owner', 'u-sup'], fixture: RR.FIXTURE + FIXTURE, after: RR.AFTER + AFTER });
 const ORIGIN = 'http://127.0.0.1:' + process.env.NEXTJOB_PORT;
 const PHONE = { width: 360, height: 640 }, DESK = { width: 1366, height: 768 };
 const MECH = { m1: 'u-m1', m2: 'u-m2', m3: 'u-m3' };       // the demo mechanics Mukesh, Imran, Vijay (sync_server.py seed_users)
@@ -531,6 +552,68 @@ check('F4, desk 1366x768: a card made from a report is deleted: the report waits
   await p.click('.dk-side [data-act="dkGo"][data-args="inbox"]');
   await waitFor(p, (s) => !!document.querySelector(s), '.dk-list [data-act="n4Item"][data-args="unsafe:' + rid + '"]', 8000,
     'the report is not back in the Inbox after its card was deleted');
+  noErrors(t);
+});
+
+/* ================================================================= C1: a reason cut to its length keeps its last character whole */
+
+/* The reasons end in an emoji at the last place their length allows, with more after it: cut by UTF-16 unit, the
+   emoji's first half is kept and the second dropped. What the save left is read where it was written (a half does not
+   cross the DevTools wire intact) and on the server; `tail` is the last three units in hex. */
+const HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/;
+function said(s) {
+  if (typeof s !== 'string') return { notText: s === undefined ? 'undefined' : json(s) };
+  return { chars: Array.from(s).length, units: s.length, half: HALF.test(s), tail: s.slice(-3).split('').map((c) => c.charCodeAt(0).toString(16)).join(' ') };
+}
+/* the same, in the page, of one field of a record on the device (`path` is the field, or "busMoves.last.reason") */
+function devSaid(p, store, id, path, want) {
+  return p.evaluate((a) => Promise.resolve(DB.get(a.store, a.id)).then((r) => {
+    let s = r;
+    a.path.split('.').forEach((k) => { s = s == null ? s : (k === 'last' && Array.isArray(s) ? s[s.length - 1] : s[k]); });
+    if (typeof s !== 'string') return { notText: s === undefined ? 'undefined' : JSON.stringify(s) };
+    return { same: s === a.want, chars: Array.from(s).length, units: s.length,
+      half: /[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/.test(s),
+      tail: s.slice(-3).split('').map((c) => c.charCodeAt(0).toString(16)).join(' ') };
+  }), { store, id, path, want });
+}
+
+check('C1, phone 360x640: Yard > Away > a card > Close without the bill: a reason cut at 500 keeps its last emoji whole', 'u-sup', PHONE, async (t) => {
+  const p = t.p, sheet = '.k-sheet[data-sheet="jobNoBill"]';
+  const kept = 'a'.repeat(499) + '\u{1F527}', typed = kept + ' and more after it';
+  await p.click('#screen [data-act="flSeg"][data-args="away"]');
+  await p.click('#screen [data-act="flOpen"][data-args="' + CARD.noBill + '"]');
+  await waitTop(p, 'job');
+  await p.click('.k-sheet[data-sheet="job"] [data-act="jClose"]');
+  await waitTop(p, 'jobNoBill');
+  await p.type(sheet + ' #fl-nb', typed);
+  await p.click(sheet + ' [data-act="nbSave"]');
+  await waitTop(p, 'job');
+  const dev = await devSaid(p, 'jobcards', CARD.noBill, 'closeNoBillReason', kept);
+  must(dev.same === true, 'the reason saved on the phone is not the first 500 characters whole: ' + json(dev));
+  const c = await K.srvWait('the card closed with its reason, on the server', () => { const x = K.srvRec('jobcards', CARD.noBill); return x && x.status === 'done' ? x : null; }, 30000);
+  must(c.closeNoBillReason === kept, 'the reason on the server: ' + json(said(c.closeNoBillReason)));
+  noErrors(t);
+});
+
+check('C1, desk 1366x768: a signed-off card > Move to another bus: a reason cut at 200 keeps its last emoji whole', 'u-owner', DESK, async (t) => {
+  const p = t.p, pane = '.dk-detail .dk-d[data-sheet="jobMove"]';
+  const kept = 'b'.repeat(199) + '\u{1F68C}', typed = kept + ' and more after it';
+  await deskBus(p, BUS.moved);
+  await p.click('.dk-detail [data-act="n4Job"][data-args="' + CARD.moved + '"]');
+  await waitPane(p, 'job');
+  await p.click('.dk-detail .dk-d[data-sheet="job"] [data-act="jMove"]');
+  await waitPane(p, 'jobMove');
+  await p.click(pane + ' [data-act="mvChoose"]');
+  await p.type(pane + ' #fl-ip-q', REG.moveTo);
+  await p.click(pane + ' [data-act="ipPick"][data-args="' + BUS.moveTo + '"]');
+  await p.type(pane + ' #fl-mv-why', typed);
+  await p.click(pane + ' [data-act="mvSave"]');
+  await waitPane(p, 'job');
+  const dev = await devSaid(p, 'jobcards', CARD.moved, 'busMoves.last.reason', kept);
+  must(dev.same === true, 'the move\'s reason saved on the desk is not the first 200 characters whole: ' + json(dev));
+  const c = await K.srvWait('the card on its new bus, on the server', () => { const x = K.srvRec('jobcards', CARD.moved); return x && x.busId === BUS.moveTo ? x : null; }, 30000);
+  const moves = c.busMoves || [], mv = moves[moves.length - 1] || {};
+  must(mv.from === BUS.moved && mv.reason === kept, 'the move on the server: ' + json({ from: mv.from, to: mv.to, reason: said(mv.reason) }));
   noErrors(t);
 });
 

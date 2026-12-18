@@ -357,6 +357,9 @@ var NextJob = (function (root) {
   }
 
   function ptext(v) { return String(v == null ? '' : v).replace(/^\s+|\s+$/g, ''); }
+  /* Free text kept to `n` characters, cut between code points: slice() counts UTF-16 units and can keep the first half
+     of an emoji, which Postgres's jsonb cannot read -- one such card stopped every mechanic's sync (sweep of 17 Dec, C1). */
+  function clip(v, n) { return Array.from(String(v == null ? '' : v)).slice(0, n).join(''); }
 
   /* The record v2/screens/jobs.js create() writes, field for field, plus the before photos the new-card form takes. */
   function newRecord(f, who, now) {
@@ -772,7 +775,7 @@ var NextJob = (function (root) {
       if (!gateReady(c, ctx.rows('gatepasses'))) {
         var reason = ptext(opts && opts.reason);
         if (!isOutside(c) || !reason) return false;
-        c.closeNoBillReason = reason.slice(0, 500);
+        c.closeNoBillReason = clip(reason, 500);
       }
       var hrs = opts && typeof opts.hours === 'number' ? opts.hours : NaN;
       if (isFinite(hrs) && hrs >= HOURS_MIN) c.labourHours = hrs;
@@ -996,7 +999,7 @@ var NextJob = (function (root) {
         });
         KT.on(h.el, 'mvSave', function (b) {
           if (!chosen) return;
-          var why = h.el.querySelector('#fl-mv-why'), reason = why ? ptext(why.value).slice(0, 200) : '';
+          var why = h.el.querySelector('#fl-mv-why'), reason = why ? clip(ptext(why.value), 200) : '';
           setBusy(b, tt('flJSaving'));
           edit(ctx, id, function (card) {
             if (!mayMove(card, ctx.can) || String(chosen.id) === String(card.busId)) return false;
