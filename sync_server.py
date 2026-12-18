@@ -1827,6 +1827,49 @@ def _triplog_floor(day):
     return min(midnight, now_ms()) - 2 * 86400000
 
 
+def _guard_crew_login(data, actor, old, c):
+    """Which login a crew record names (server-bugs report, S1).
+
+    A crew record marked left or archived switches off the login its `userId` names, so naming a login is
+    power over it. Nothing checked the name: a crew manager's one record, naming the owner and marked left,
+    locked the owner out, and every cold start did it again. Linking is an owner's or a supervisor's act
+    (both clients make logins only from their screens), and only ever to a driver's or a conductor's login."""
+    if "userId" not in data:
+        return None                  # the merge keeps the stored link
+    want, had = data.get("userId") or None, old.get("userId") or None
+    if want == had:
+        return None
+    if actor["role"] not in MANAGER_ROLES:
+        if want is None:
+            # A copy loaded before the record was linked, sent back whole. The crew manager has no way to
+            # take a link off, so this is not one, and refusing it would cost the edit it carries.
+            data["userId"] = had
+            return None
+        return "only an owner or a supervisor may link a crew record to a login"
+    if want is None:
+        return None
+    if not _text_ok(want):
+        return "a crew record's login must be a login id"
+    role = None
+    if c is not None:
+        row = c.execute("SELECT role FROM users WHERE id=?", (want,)).fetchone()
+        if row:
+            role = row[0]
+        else:
+            # Not made yet: Next's logins sheet and the old app send the roster row and the link first,
+            # and /auth/register-roster then makes the login, only ever for a driver or a conductor.
+            raw = c.execute("SELECT data FROM records WHERE store='users' AND id=?", (want,)).fetchone()
+            try:
+                roster = json.loads(raw[0]) if raw else None
+            except Exception:
+                roster = None
+            if isinstance(roster, dict) and not roster.get("_deleted"):
+                role = roster.get("role")
+    if role is not None and role not in CREW_ROLES:
+        return "a crew record can only be linked to a driver's or a conductor's login"
+    return None
+
+
 def _crew_record_for(c, user_id):
     """The live crew-bank record (drivers store) whose login is this user.
 
@@ -2279,6 +2322,9 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
                         and t.get("stopId") == data.get("stopId") and t.get("day") == data.get("day")):
                     return "this stop is already logged for today"
         return None
+
+    if store == "drivers":
+        return _guard_crew_login(data, actor, old, c)
 
     if store == "meta":
         # `garage` is the shared settings row. Anything else in this store is a
@@ -4958,13 +5004,21 @@ def _sync_disabled_login(c, crew):
 
     Marking someone left or archived only changed the crew record, so the person
     kept a working PIN and full sync access. A login whose crew record is left,
-    archived or deleted is now refused; setting them active again restores it."""
+    archived or deleted is now refused; setting them active again restores it.
+
+    Only a driver's or a conductor's login is ever switched off. This used to
+    switch off whatever login the record named, so one crew record naming the
+    owner, marked left, locked the owner out, and a restart kept it that way
+    (server-bugs report, S1). The drivers guard now refuses such a record; this
+    is the same rule for the ones already stored."""
     uid = crew.get("userId")
     if not uid:
         return
     if crew.get("_deleted") or crew.get("status") in ("left", "archived"):
-        c.execute("INSERT INTO disabledlogins(id,at) VALUES(?,?) "
-                  "ON CONFLICT(id) DO UPDATE SET at=excluded.at", (uid, now_ms()))
+        row = c.execute("SELECT role FROM users WHERE id=?", (uid,)).fetchone()
+        if row and row[0] in CREW_ROLES:
+            c.execute("INSERT INTO disabledlogins(id,at) VALUES(?,?) "
+                      "ON CONFLICT(id) DO UPDATE SET at=excluded.at", (uid, now_ms()))
     else:
         c.execute("DELETE FROM disabledlogins WHERE id=?", (uid,))
 
@@ -4993,6 +5047,10 @@ def rebuild_disabled_logins():
                 keep.add(d["userId"])
         # A login linked to any live crew record stays on (a rehire's new record).
         want -= keep
+        # And only a crew login is ever switched off, as in _sync_disabled_login: a record the bug let in,
+        # naming the owner and marked left, must not lock the owner out again at every cold start (S1).
+        want &= {r[0] for r in c.execute(
+            "SELECT id FROM users WHERE role IN ('driver','conductor')").fetchall()}
         have = {r[0] for r in c.execute("SELECT id FROM disabledlogins").fetchall()}
         now = now_ms()
         for uid in want - have:
