@@ -1392,6 +1392,15 @@ def _token_sig(uid, exp, salt):
     return hmac.new(_session_secret().encode(), msg.encode(), hashlib.sha256).hexdigest()
 
 
+def _secret_eq(given, want):
+    """hmac.compare_digest on the UTF-8 bytes of both, so in constant time, and never raising.
+
+    On two str, compare_digest raises for anything outside ASCII, and a header holds whatever its
+    sender put there: a session token, the GPS provider's self-check, the redPro collector and the
+    AI-job triggers each answered such a header 500 instead of 401 (V2's report, after M1)."""
+    return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), want.encode("utf-8", "surrogatepass"))
+
+
 def _make_token(uid, salt):
     exp = int(time.time() + SESSION_TTL)
     return f"{uid}.{exp}.{_token_sig(uid, exp, salt)}"
@@ -1453,8 +1462,8 @@ def user_for_token(token):
     c.close()
     if not row:
         return None
-    if not hmac.compare_digest(sig, _token_sig(uid, exp, row[3])):
-        if int(exp) > LEGACY_TOKEN_CUTOFF or not hmac.compare_digest(sig, _token_sig(uid, exp, None)):
+    if not _secret_eq(sig, _token_sig(uid, exp, row[3])):
+        if int(exp) > LEGACY_TOKEN_CUTOFF or not _secret_eq(sig, _token_sig(uid, exp, None)):
             return None
     return {"id": row[0], "name": row[1], "role": row[2]}
 
@@ -3323,9 +3332,9 @@ AI_CRON_TOKEN = os.environ.get("AI_CRON_TOKEN", "").strip()
 
 def _ai_trigger_ok(auth_header):
     """A machine allowed to start the AI jobs: the redPro extension or the scheduler."""
-    if _REDPRO_TOKEN_OK and hmac.compare_digest(auth_header, "Bearer " + REDPRO_INGEST_TOKEN):
+    if _REDPRO_TOKEN_OK and _secret_eq(auth_header, "Bearer " + REDPRO_INGEST_TOKEN):
         return True
-    return len(AI_CRON_TOKEN) >= 24 and hmac.compare_digest(auth_header, "Bearer " + AI_CRON_TOKEN)
+    return len(AI_CRON_TOKEN) >= 24 and _secret_eq(auth_header, "Bearer " + AI_CRON_TOKEN)
 REDPRO_STORES = ("rbservices", "rbreviews", "rbcomplaints", "rbassign")
 _REDPRO_MAX_ROWS = 2000           # one request; the collector pages bigger pulls
 
@@ -7666,7 +7675,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/gps/latest":                  # provider self-check
             # The provider checks a push landed with its own ingest token; the
             # app uses a session. Anyone else gets nothing.
-            prov = _GPS_TOKEN_OK and hmac.compare_digest(
+            prov = _GPS_TOKEN_OK and _secret_eq(
                 self.headers.get("Authorization", ""), "Bearer " + GPS_INGEST_TOKEN)
             agent, denied = agent_with_scope(self.headers.get("Authorization", ""), "gps")
             if not prov and not agent and not self._auth_user():
@@ -8426,7 +8435,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _REDPRO_TOKEN_OK:
                 return self._send(503, {"error": "redpro ingest disabled — set REDPRO_INGEST_TOKEN"})
             h = self.headers.get("Authorization") or ""
-            if not hmac.compare_digest(h, "Bearer " + REDPRO_INGEST_TOKEN):
+            if not _secret_eq(h, "Bearer " + REDPRO_INGEST_TOKEN):
                 return self._send(401, {"error": "unauthorized"})
             res = ingest_redpro(self._body())
             return self._send(200 if res.get("ok") else 400, res)
