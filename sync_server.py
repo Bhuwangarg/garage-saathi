@@ -4828,7 +4828,9 @@ _MERGE_UNION_BY = {
 # card, the WhatsApp capture and document edits, and a LOWER reading is never the
 # newer truth — which is a domain rule, so it needs no clock. This is the
 # clock-independence proof: the merge is right even when the newer write carries
-# the smaller number.
+# the smaller number. The one exception is somebody correcting a reading they can
+# see: push() lets the owner or a supervisor whose base is the stored stamp put
+# this, and the readings below, down (server-bugs report, W2).
 _MERGE_MAX = {"buses": ("odometer", "odometerAt", "lastServiceOdo")}
 # Written by exactly one role each (completeAt is the mechanic's, DECISIONS.md
 # §6), so "non-null wins, then larger" decides them without knowing intent.
@@ -5402,9 +5404,17 @@ def push(records, actor=None):
             # its change to any other field, and one that named none was refused on every Retry. A record
             # without both, as v1 and older phones send, and a delete, go on exactly as before.
             base, touched = r.get("base"), r.get("touched")
-            old_copy = (actor is not None and isinstance(existing, dict) and not data.get("_deleted")
-                        and isinstance(base, int) and not isinstance(base, bool) and 0 <= base < (row[0] or 0)
-                        and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
+            paired = (actor is not None and isinstance(existing, dict) and not data.get("_deleted")
+                      and isinstance(base, int) and not isinstance(base, bool) and base >= 0
+                      and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
+            old_copy = paired and base < (row[0] or 0)
+            # The other side of the same fact (server-bugs report, W2): a base at the stored stamp means
+            # the sender saw the reading it is changing. The odometer and labour hours merge as "the larger
+            # wins", right for a phone that never saw a higher reading and wrong for somebody who looked at
+            # it and put it right: a typed 1,250,000 km stayed for good, owner included, and the push said
+            # applied. The owner or a supervisor on the latest copy may put such a reading down. Nobody
+            # else, and nobody on an old copy: there the higher reading may be one they never saw.
+            lowering = paired and not old_copy and actor["role"] in ("owner", "supervisor")
             # Text Postgres can read as jsonb (server-bugs report, C1). Next cuts long free text with
             # String.slice, which counts UTF-16 units and can leave half an emoji, sent as "\ud83d";
             # a NUL can be pasted in. Either was stored as sent, SQLite did not mind, and on Postgres
@@ -5449,6 +5459,8 @@ def push(records, actor=None):
                 continue
             if actor:
                 before_guard = json.dumps(data, sort_keys=True)
+                sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
+                        if lowering else {})
                 reason = _guard_write(store, rid, data, actor, existing, c)
                 if reason:
                     rejected += 1
@@ -5470,6 +5482,9 @@ def push(records, actor=None):
                 # clock said, and the phone has to pull it back.
                 if old_copy:
                     _keep_untouched(store, data, json.loads(row[1]), touched)
+                for f, v in sent.items():
+                    if isinstance(v, (int, float)):
+                        data[f] = v              # the reading sent stands, below the stored one or not
                 if old_copy or json.dumps(data, sort_keys=True) != before_guard:
                     # The stored row's stamp is in here too, and it has to be.
                     #

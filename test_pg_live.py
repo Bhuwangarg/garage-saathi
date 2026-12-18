@@ -37,6 +37,8 @@ What must hold, and the finding each section is about:
       it did not name and lands stamped above the stored row: a mechanic's offline note no longer opens a
       card the supervisor closed. Without the pair, or as a delete, as before. test_push_base.py has the
       rest on SQLite.
+  W2  The owner or a supervisor, on the latest copy, can put a reading down: an odometer, a last service,
+      labour hours. They could not, nor can anyone else, nor anyone on an old copy.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
       MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
 
@@ -665,6 +667,30 @@ try:
         card = (got.get("jobcards|jc-7-new") or {}).get("data") or {}
         check("the mechanic's pull brings the merged card: done, with their note",
               card.get("status") == "done" and card.get("notes") == "compressor clutch replaced", str(card)[:200])
+
+        print("\nW2. A reading corrected downward on the latest copy, by the owner or a supervisor")
+
+        def correct(who, store, rid, change, old=False, alone=False):
+            copy, at = row_of(store, rid)
+            pair = {"base": at - 1 if old else at} if alone else {"base": at - 1 if old else at, "touched": []}
+            answer = send(who, store, dict(copy, **change), ms(), **pair)
+            return answer, row_of(store, rid)[0]
+
+        assert landed(send("u-owner", "buses", {"id": "b-w", "regNo": "RJ14 PA 9", "odometer": 1250000,
+                                                "lastServiceOdo": 1240000}, ms()))
+        a, got = correct("u-owner", "buses", "b-w", {"odometer": 125000, "lastServiceOdo": 124000})
+        check("the owner puts a typed odometer 1,250,000 down to 125,000, and the last service with it",
+              landed(a) and got["odometer"] == 125000 and got["lastServiceOdo"] == 124000, str(got))
+        a, got = correct("u-sup", "buses", "b-w", {"odometer": 120000})
+        check("a supervisor puts it down again: 120,000", landed(a) and got["odometer"] == 120000, str(got))
+        for n, (who, old, alone, want) in enumerate((("u-sup", False, False, 4), ("u-m1", False, False, 10),
+                                                     ("u-owner", True, False, 10), ("u-owner", False, True, 10))):
+            rid = "jc-w-%d" % n
+            open_card(rid, labourHours=10)
+            a, got = correct(who, "jobcards", rid, {"labourHours": 4}, old=old, alone=alone)
+            check("labour hours 10 put down to 4 by %s%s: stored %d" % (
+                      who, " on an old copy" if old else " with base and no touched" if alone else "", want),
+                  landed(a) and got.get("labourHours") == want, "%s %s" % (a, got.get("labourHours")))
     finally:
         srv.stop()
 

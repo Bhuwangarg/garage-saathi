@@ -320,6 +320,56 @@ r = push(OWNER, "buses", dict(got, regNo="RJ14 PA 6"), stamp(), base=now_at, tou
 check("on the normal path nothing is put back: a field sent changed lands as sent",
       landed(r) and row("buses", rid)[0]["regNo"] == "RJ14 PA 6", str(r))
 
+print("\nW2. A reading the owner or a supervisor corrects from the latest copy may go down")
+# The server-bugs report of 17 Dec, W2 (t_max_merge.py): odometer, lastServiceOdo and labour hours merge as
+# "the larger wins" on every write, so a typed 1,250,000 km stayed 1,250,000 when the owner put 125,000, and
+# the push still said applied. The rule is right for a device that never saw the higher reading; it is
+# wrong for somebody who looked at it and put it right. A base equal to (or past) the stored stamp is that.
+assert landed(push(OWNER, "buses", {"id": "b-w", "regNo": "RJ14 PA 9", "odometer": 1250000,
+                                    "lastServiceOdo": 1240000}, stamp()))
+
+
+def corrected(actor, store, rid, change, base_from=0, **pair):
+    """`actor` corrects `change` on the copy it holds; the stored row afterwards, and the answer."""
+    copy, at = row(store, rid)
+    p = {"base": at + base_from, "touched": []}
+    p.update(pair)
+    r = push(actor, store, dict(copy, **change), stamp(), **{k: v for k, v in p.items() if v is not None})
+    return row(store, rid)[0], r
+
+
+for who in (OWNER, SUP):
+    rid = "jc-w-" + who["role"]
+    opened(rid, labourHours=10)
+    got, r = corrected(who, "jobcards", rid, {"labourHours": 4})
+    check("the %s puts labour hours 10 down to 4 on the latest copy: stored 4" % who["role"],
+          landed(r) and got.get("labourHours") == 4, "%s %s" % (r, got.get("labourHours")))
+for who, odo in ((OWNER, 125000), (SUP, 120000)):
+    got, r = corrected(who, "buses", "b-w", {"odometer": odo, "lastServiceOdo": odo - 1000})
+    check("the %s puts the odometer down to %d and the last service to %d: both stored"
+          % (who["role"], odo, odo - 1000),
+          landed(r) and got.get("odometer") == odo and got.get("lastServiceOdo") == odo - 1000, str(got))
+opened("jc-w-m", labourHours=10)
+for who in (MECH, STORE):
+    got, r = corrected(who, "jobcards", "jc-w-m", {"labourHours": 4})
+    check("a %s on the latest copy cannot: still 10, as before" % who["role"],
+          landed(r) and got.get("labourHours") == 10, "%s %s" % (r, got.get("labourHours")))
+for n, (label, kw) in enumerate((("an old base", {"base_from": -1}),
+                                  ("no base, as v1 and older phones push", {"base": None, "touched": None}),
+                                  ("base and no touched", {"touched": None}),
+                                  ("a base that is text", {"base": "x"}))):
+    rid = "jc-w-o-%d" % n
+    opened(rid, labourHours=10)
+    got, r = corrected(OWNER, "jobcards", rid, {"labourHours": 4}, **kw)
+    check("the owner with %s cannot: still 10, as before" % label,
+          r["applied"] == 1 and got.get("labourHours") == 10, "%s %s" % (r, got.get("labourHours")))
+opened("jc-w-n", labourHours=10)
+got, r = corrected(OWNER, "jobcards", "jc-w-n", {"labourHours": None})
+check("lowered, not cleared: the owner sending no hours on the latest copy keeps 10, as before",
+      got.get("labourHours") == 10, str(got.get("labourHours")))
+got, r = corrected(OWNER, "jobcards", "jc-w-n", {"labourHours": 12})
+check("and a reading put up goes up, as before", landed(r) and got.get("labourHours") == 12, str(r))
+
 print("\nbase and touched are never stored in the record")
 c = S.db()
 leaked = [(s, i) for s, i, d in c.execute("SELECT store, id, data FROM records").fetchall()
