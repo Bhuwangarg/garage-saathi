@@ -4,6 +4,9 @@
  *   F7  On the desk (the supervisor at 1366x768), New job card > "Who is on it?" > Done left Save grey, saying "Choose
  *       the bus and write what is wrong" over a form that had both. The desk draws a sheet again, onto a new element,
  *       when the one above it closes (desk.js showTop), and the form's footer writer still held the first element.
+ *   F1  "Who is on it?" opened a sheet of its own. From a New job card or a job card that was already the second sheet
+ *       (from a bus, from the Inbox, from a mechanic's cards in the Yard) it was the third, and the kit holds two: the
+ *       list took the card's place, and Done had no card to go back to.
  *
  * Each path is pressed as a person presses it, at the sizes the sweep used: the phone at 360x640 and the office PC at
  * 1366x768. What a save must leave behind is read back from the phone's copy and from the server's database.
@@ -27,19 +30,33 @@ const { launch } = require('./next_cdp.js');
 
 /* This suite's own buses, invented like the rest ("XX00": no state has that code). */
 const BUS = {
-  deskNew: 'b-u2-1', phoneNew: 'b-u2-2'
+  deskNew: 'b-u2-1', phoneNew: 'b-u2-2', fleetCrew: 'b-u2-3', inboxCrew: 'b-u2-4', busCrew: 'b-u2-5', yardCrew: 'b-u2-6',
+  deskCrew: 'b-u2-7'
 };
 const REG = {
-  deskNew: 'XX00 RR 0201', phoneNew: 'XX00 RR 0202'
+  deskNew: 'XX00 RR 0201', phoneNew: 'XX00 RR 0202', fleetCrew: 'XX00 RR 0203', inboxCrew: 'XX00 RR 0204', busCrew: 'XX00 RR 0205',
+  yardCrew: 'XX00 RR 0206', deskCrew: 'XX00 RR 0207'
 };
-const FIXTURE = '\n# ---- test_next_jobcard.js: a bus for each check ----\n' +
+/* this suite's own cards and reports, each on its own check's bus */
+const CARD = { busCrew: 'j-u2-bus', yardCrew: 'j-u2-yard', deskCrew: 'j-u2-desk' };
+const REPORT = { inboxCrew: 'dr-u2-crew' };
+const FIXTURE = '\n# ---- test_next_jobcard.js: a bus for each check, and the cards and reports some of them start from ----\n' +
   'for bid, reg in ' + JSON.stringify(Object.keys(BUS).map((k) => [BUS[k], REG[k]])) + ':\n' +
-  '    rec("buses", bid, {"regNo": reg, "routeLabel": "Test City A - Test City B", "status": "active", "odometer": 100000})\n';
+  '    rec("buses", bid, {"regNo": reg, "routeLabel": "Test City A - Test City B", "status": "active", "odometer": 100000})\n' +
+  'card("' + CARD.busCrew + '", "' + BUS.busCrew + '", "Test fault: crew from the bus sheet", "open", 0.2)\n' +
+  'card("' + CARD.yardCrew + '", "' + BUS.yardCrew + '", "Test fault: crew from the yard", "in-progress", 0.3, assignedTo="u-m1",\n' +
+  '     assignees=[{"userId": "u-m1", "task": "Electrical"}, {"userId": "u-m2", "task": "Brakes"}])\n' +
+  'card("' + CARD.deskCrew + '", "' + BUS.deskCrew + '", "Test fault: crew on the desk", "open", 0.2)\n' +
+  'rec("driverreports", "' + REPORT.inboxCrew + '", {"driverId": "' + RR.R.crew.lic + '", "busId": "' + BUS.inboxCrew + '", "category": "Tyres",\n' +
+  '    "problem": "Test report: tyre wearing unevenly", "photo": "", "at": now - 2 * HOUR, "status": "open", "jobId": None, "resolvedAt": None})\n' +
+  /* more mechanics than the phone's sheet shows at once, as a garage has: the list of "Who is on it?" scrolls */
+  'for i in range(6):\n' +
+  '    make_user("mech%d" % i, "Test Mechanic %s" % "ABCDEF"[i], "mechanic")\n';
 
 const K = kit({ prefix: 'NEXTJOB', tag: 'job', root: __dirname, pinUsers: ['u-owner', 'u-sup'], fixture: RR.FIXTURE + FIXTURE, after: RR.AFTER });
 const ORIGIN = 'http://127.0.0.1:' + process.env.NEXTJOB_PORT;
 const PHONE = { width: 360, height: 640 }, DESK = { width: 1366, height: 768 };
-const MECH = { m1: 'u-m1', m2: 'u-m2' };       // the demo mechanics (sync_server.py seed_users)
+const MECH = { m1: 'u-m1', m2: 'u-m2', m3: 'u-m3' };       // the demo mechanics Mukesh, Imran, Vijay (sync_server.py seed_users)
 
 function must(cond, why) { if (!cond) throw new Error(why); }
 const json = (v) => JSON.stringify(v);
@@ -119,6 +136,8 @@ const crewIds = (c) => (c && Array.isArray(c.assignees) ? c.assignees.map((a) =>
 
 /* ================================================================= F7: the desk draws a form again */
 
+/* Since F1 the list is drawn inside the form and nothing draws the form again here; this holds the desk's New job card
+   through "Who is on it?" to the mechanic on the server. */
 check('F7, desk 1366x768: New job card from a bus, "Who is on it?", Done: Save is ready and saves the mechanic', 'u-sup', DESK, async (t) => {
   const p = t.p, problem = 'Test fault: desk crew check';
   must(await p.evaluate(() => !!document.querySelector('.dk')), 'the supervisor at 1366x768 is not on the desk');
@@ -191,6 +210,199 @@ check('F7, desk 1366x768: Ask the store for a part from a job card: Ask the stor
     const c = K.srvRec('jobcards', RR.R.cards.open);
     return c && (c.partRequests || []).some((r) => r && r.partId === RR.R.parts.pad && r.note === note && r.status === 'requested');
   }, 30000);
+  noErrors(t);
+});
+
+/* ================================================================= F1: "Who is on it?" stays inside its card */
+
+/* the cards of a bus of this suite's own (one check each), on the server and in the phone's own copy */
+const srvCardOn = (busId) => K.srvRows('jobcards').filter((c) => c && c.busId === busId && !c._deleted)[0] || null;
+const devCardOn = (p, busId) => p.evaluate((b) => Promise.resolve(DB.all('jobcards')).then((rows) => rows.filter((c) => c && c.busId === b && !c._deleted)[0] || null), busId);
+const devRec = (p, store, id) => p.evaluate((a) => DB.get(a[0], a[1]), [store, id]);
+const crewOf = (c) => (c && Array.isArray(c.assignees) ? c.assignees.map((a) => ({ userId: a && a.userId, task: (a && a.task) || '' })) : null);
+const crewShort = (c) => c && { busId: c.busId, assignees: c.assignees, assignedTo: c.assignedTo };
+
+/* a bus, found as a person finds it on the phone: the Fleet tab, its search, the row */
+async function busFromFleet(p, busId, reg) {
+  await p.click('.k-tab[data-args="fleet"]');
+  await p.waitForSelector('#screen #n4-fq');
+  await p.type('#screen #n4-fq', reg);
+  await p.click('#screen [data-act="n4Bus"][data-args="' + busId + '"]');
+  await waitTop(p, 'bus');
+}
+/* "Who is on it?" asked from the sheet `name`, with `under` beneath it: the list is drawn inside that sheet and the
+   sheets stay as they were. A list that took the sheet's place is said as the person meets it. */
+async function crewList(p, name, under) {
+  await waitFor(p, () => !!document.querySelector('.k-sheet [data-act="mpToggle"]'), null, 4000,
+    async () => '"Who is on it?" showed no list; the sheets are ' + json(await sheets(p)));
+  const now = await sheets(p);
+  const where = await p.evaluate(() => { const s = document.querySelector('.k-sheet [data-act="mpToggle"]').closest('.k-sheet'); return s ? s.getAttribute('data-sheet') : null; });
+  must(where === name && json(now) === json(under.concat([name])),
+    'the list took the place of ' + name + ': the sheets are ' + json(now) + ' with the list in "' + where + '", not ' + json(under.concat([name])));
+}
+/* the people the job card's ON IT block shows, by id */
+function onIt(p, scope) {
+  return p.evaluate((s) => {
+    const t = document.querySelector(s + ' [data-act="jCrew"]'), b = t && t.closest('.fl-block');
+    return b ? Array.from(b.querySelectorAll('.fl-who .k-av[data-id]')).map((e) => e.getAttribute('data-id')) : null;
+  }, scope);
+}
+/* whether an element of the sheet `scope` is wholly inside the sheet's scrolling body, and where it is (px from the body's top) */
+function inView(p, scope, sel) {
+  return p.evaluate((a) => { const b = document.querySelector(a.s + ' .k-sheet-body'), e = document.querySelector(a.s + ' ' + a.sel);
+    if (!b || !e) return false; const br = b.getBoundingClientRect(), r = e.getBoundingClientRect(); return r.top >= br.top - 1 && r.bottom <= br.bottom + 1; }, { s: scope, sel });
+}
+function where(p, scope, sels) {
+  return p.evaluate((a) => { const b = document.querySelector(a.s + ' .k-sheet-body'); if (!b) return null; const br = b.getBoundingClientRect();
+    const out = { scrollTop: b.scrollTop, height: b.clientHeight };
+    a.sels.forEach((x) => { const e = document.querySelector(a.s + ' ' + x); out[x] = e ? Math.round(e.getBoundingClientRect().top - br.top) : null; });
+    return out; }, { s: scope, sels });
+}
+const formBack = (p, scope, why) => waitFor(p, (s) => !!document.querySelector(s + ' [data-act="njSave"]') && !document.querySelector(s + ' [data-act="mpToggle"]'), scope, 4000, why);
+const cardBack = (p, scope, why) => waitFor(p, (s) => !!document.querySelector(s + ' [data-act="jCrew"]') && !document.querySelector(s + ' [data-act="mpToggle"]'), scope, 8000, why);
+
+check('F1, phone 360x640: Fleet > a bus > New job card > "Who is on it?": the list stays in the form, Back keeps the crew, Done saves it', 'u-sup', PHONE, async (t) => {
+  const p = t.p, problem = 'Test fault: crew from the Fleet', sheet = '.k-sheet[data-sheet="newJob"]';
+  await busFromFleet(p, BUS.fleetCrew, REG.fleetCrew);
+  await p.click('.k-sheet[data-sheet="bus"] [data-act="n4NewJob"]');
+  await waitTop(p, 'newJob');
+  if (((await form(p, sheet)).bus || '').indexOf(REG.fleetCrew) < 0) await pickBus(p, sheet, BUS.fleetCrew, REG.fleetCrew);
+  await p.type(sheet + ' #fl-nj-problem', problem);
+  /* Back is "Cancel": the tick is dropped and the form is as it was */
+  await p.click(sheet + ' [data-act="njCrew"]');
+  await crewList(p, 'newJob', ['bus']);
+  /* "Who opened what" still counts the place, as it did the sheet (App.opened, next/app.js usage counter) */
+  must(await p.evaluate(() => Promise.resolve(DB.all('usage')).then((rows) => {
+    const q = App._usage.queue();
+    return rows.concat(Object.keys(q).map((k) => q[k])).some((r) => !!r && !!r.screens && r.screens['n:mechPicker'] > 0);
+  })), '"Who is on it?" was not counted as opened');
+  await p.click(sheet + ' [data-act="mpToggle"][data-args="' + MECH.m3 + '"]');
+  await p.click(sheet + ' [data-act="mpBack"]');
+  await formBack(p, sheet, 'Back did not bring the New job card back');
+  let f = await form(p, sheet);
+  must(!/Vijay/.test(f.crew || '') && f.problem === problem && f.bus.indexOf(REG.fleetCrew) >= 0, 'after Back: ' + json(f));
+  /* Done takes the two ticked, in the order they were ticked */
+  await p.click(sheet + ' [data-act="njCrew"]');
+  await crewList(p, 'newJob', ['bus']);
+  await p.click(sheet + ' [data-act="mpToggle"][data-args="' + MECH.m1 + '"]');
+  await p.click(sheet + ' [data-act="mpToggle"][data-args="' + MECH.m2 + '"]');
+  await p.click(sheet + ' [data-act="mpDone"]');
+  await formBack(p, sheet, 'Done did not bring the New job card back');
+  f = await form(p, sheet);
+  must(json(await sheets(p)) === json(['bus', 'newJob']), 'after Done the sheets are ' + json(await sheets(p)));
+  must(f.bus.indexOf(REG.fleetCrew) >= 0 && f.problem === problem && /Mukesh/.test(f.crew) && /Imran/.test(f.crew) && f.save === true, 'the form after Done: ' + json(f));
+  await p.click(sheet + ' [data-act="njSave"]');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="newJob"]'), null, 8000, 'the New job card did not close after Save');
+  const want = json([{ userId: MECH.m1, task: '' }, { userId: MECH.m2, task: '' }]);
+  const d = await devCardOn(p, BUS.fleetCrew);
+  must(d && json(crewOf(d)) === want && d.assignedTo === MECH.m1, 'the card on the phone: ' + json(crewShort(d)));
+  const c = await K.srvWait('the card with both mechanics, on the server', () => { const x = srvCardOn(BUS.fleetCrew); return x && json(crewOf(x)) === want ? x : null; }, 30000);
+  must(c.assignedTo === MECH.m1 && c.problem === problem, 'the card on the server: ' + json(crewShort(c)));
+  noErrors(t);
+});
+
+check('F1, phone 360x640: Inbox > an unsafe report > Make a job card > "Who is on it?": the list stays in the form, Done saves it', 'u-sup', PHONE, async (t) => {
+  const p = t.p, sheet = '.k-sheet[data-sheet="newJob"]';
+  await p.click('.k-tab[data-args="inbox"]');
+  await p.click('#screen [data-act="n4Item"][data-args="unsafe:' + REPORT.inboxCrew + '"]');
+  await waitTop(p, 'inboxItem');
+  await p.click('.k-sheet[data-sheet="inboxItem"] [data-act="n4MakeJob"]');
+  await waitTop(p, 'newJob');
+  if (((await form(p, sheet)).bus || '').indexOf(REG.inboxCrew) < 0) await pickBus(p, sheet, BUS.inboxCrew, REG.inboxCrew);
+  if (!(await form(p, sheet)).problem) await p.type(sheet + ' #fl-nj-problem', 'Test fault: crew from the Inbox');
+  await p.click(sheet + ' [data-act="njCrew"]');
+  await crewList(p, 'newJob', ['inboxItem']);
+  await p.click(sheet + ' [data-act="mpToggle"][data-args="' + MECH.m2 + '"]');
+  await p.click(sheet + ' [data-act="mpDone"]');
+  await formBack(p, sheet, 'Done did not bring the New job card back');
+  const f = await form(p, sheet);
+  must(json(await sheets(p)) === json(['inboxItem', 'newJob']), 'after Done the sheets are ' + json(await sheets(p)));
+  must(/Imran/.test(f.crew) && f.save === true, 'the form after Done: ' + json(f));
+  await p.click(sheet + ' [data-act="njSave"]');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="newJob"]'), null, 8000, 'the New job card did not close after Save');
+  const want = json([{ userId: MECH.m2, task: '' }]);
+  const d = await devCardOn(p, BUS.inboxCrew);
+  must(d && json(crewOf(d)) === want && d.assignedTo === MECH.m2, 'the card on the phone: ' + json(crewShort(d)));
+  await K.srvWait('the card with its mechanic, on the server', () => { const x = srvCardOn(BUS.inboxCrew); return x && json(crewOf(x)) === want && x.assignedTo === MECH.m2; }, 30000);
+  noErrors(t);
+});
+
+check('F1, phone 360x640: a job card opened from a bus > "Change who is on it": the list stays in the card, Done saves the crew', 'u-owner', PHONE, async (t) => {
+  const p = t.p, sheet = '.k-sheet[data-sheet="job"]';
+  await busFromFleet(p, BUS.busCrew, REG.busCrew);
+  await p.click('.k-sheet[data-sheet="bus"] [data-act="n4Job"][data-args="' + CARD.busCrew + '"]');
+  await waitTop(p, 'job');
+  await p.click(sheet + ' [data-act="jCrew"]');
+  await crewList(p, 'job', ['bus']);
+  await p.type(sheet + ' #fl-mp-q', 'Imr');
+  await waitFor(p, (s) => Array.from(document.querySelectorAll(s + ' [data-act="mpToggle"]')).map((e) => e.getAttribute('data-args')).join() === 'u-m2', sheet, 3000,
+    'the search for "Imr" does not list Imran alone');
+  await p.click(sheet + ' [data-act="mpToggle"][data-args="' + MECH.m2 + '"]');
+  await p.click(sheet + ' [data-act="mpDone"]');
+  await cardBack(p, sheet, 'Done did not bring the job card back');
+  must(json(await sheets(p)) === json(['bus', 'job']), 'after Done the sheets are ' + json(await sheets(p)));
+  await waitFor(p, (s) => { const t2 = document.querySelector(s + ' [data-act="jCrew"]'), b = t2 && t2.closest('.fl-block');
+    return !!b && Array.from(b.querySelectorAll('.fl-who .k-av[data-id]')).map((e) => e.getAttribute('data-id')).join() === 'u-m2'; }, sheet, 8000,
+    async () => 'ON IT after Done shows ' + json(await onIt(p, sheet)));
+  const want = json([{ userId: MECH.m2, task: '' }]);
+  const d = await devRec(p, 'jobcards', CARD.busCrew);
+  must(json(crewOf(d)) === want && d.assignedTo === MECH.m2, 'the card on the phone: ' + json(crewShort(d)));
+  await K.srvWait('the crew on the server', () => { const x = K.srvRec('jobcards', CARD.busCrew); return x && json(crewOf(x)) === want && x.assignedTo === MECH.m2; }, 30000);
+  /* the name looked for was not typing to lose: the card closes without asking "Discard this?" */
+  await p.click(sheet + ' .k-close');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="job"]') || !!document.querySelector('.k-dialog'), null, 4000, 'the job card neither closed nor asked');
+  must(!(await p.evaluate(() => !!document.querySelector('.k-dialog'))), 'closing the card after its crew was saved asked "Discard this?" for the name searched for');
+  await waitTop(p, 'bus');
+  noErrors(t);
+});
+
+check('F1, phone 360x640: Yard > a mechanic\'s open cards > a job card > "Change who is on it": the list stays in the card, Done keeps the others\' tasks', 'u-sup', PHONE, async (t) => {
+  const p = t.p, sheet = '.k-sheet[data-sheet="job"]';
+  await p.click('#screen [data-act="flMech"][data-args="' + MECH.m2 + '"]');
+  await waitTop(p, 'yardMech');
+  await p.click('.k-sheet[data-sheet="yardMech"] [data-act="flOpen"][data-args="' + CARD.yardCrew + '"]');
+  await waitTop(p, 'job');
+  /* ON IT is below the fold: the card is scrolled to it as the tap scrolls (next_cdp.js centres what it presses), and
+     where it was is what Done must come back to */
+  const at = await p.evaluate((s) => { document.querySelector(s + ' [data-act="jCrew"]').scrollIntoView({ block: 'center', inline: 'center' });
+    return document.querySelector(s + ' .k-sheet-body').scrollTop; }, sheet);
+  must(at > 0, 'the card shows ON IT without scrolling (' + at + '), so this check would say nothing about where the list opens');
+  await p.click(sheet + ' [data-act="jCrew"]');
+  await crewList(p, 'job', ['yardMech']);
+  must(await inView(p, sheet, '[data-act="mpBack"]') && await inView(p, sheet, '#fl-mp-q'),
+    'the list opened where the card was scrolled to: ' + json(await where(p, sheet, ['[data-act="mpBack"]', '#fl-mp-q'])));
+  await p.click(sheet + ' [data-act="mpToggle"][data-args="' + MECH.m2 + '"]');     // Imran comes off; Mukesh stays on his task
+  await p.click(sheet + ' [data-act="mpDone"]');
+  await cardBack(p, sheet, 'Done did not bring the job card back');
+  must(json(await sheets(p)) === json(['yardMech', 'job']), 'after Done the sheets are ' + json(await sheets(p)));
+  await waitFor(p, (a) => { const b = document.querySelector(a.s + ' .k-sheet-body'); return !!b && Math.abs(b.scrollTop - a.at) <= 1; }, { s: sheet, at }, 3000,
+    async () => 'after Done the card is not back where it was, ' + at + ' px down at its ON IT: ' + json(await where(p, sheet, ['[data-act="jCrew"]'])));
+  await waitFor(p, (s) => { const t2 = document.querySelector(s + ' [data-act="jCrew"]'), b = t2 && t2.closest('.fl-block');
+    return !!b && Array.from(b.querySelectorAll('.fl-who .k-av[data-id]')).map((e) => e.getAttribute('data-id')).join() === 'u-m1'; }, sheet, 8000,
+    async () => 'ON IT after Done shows ' + json(await onIt(p, sheet)));
+  const want = json([{ userId: MECH.m1, task: 'Electrical' }]);
+  const d = await devRec(p, 'jobcards', CARD.yardCrew);
+  must(json(crewOf(d)) === want && d.assignedTo === MECH.m1, 'the card on the phone: ' + json(crewShort(d)));
+  await K.srvWait('the crew on the server', () => { const x = K.srvRec('jobcards', CARD.yardCrew); return x && json(crewOf(x)) === want && x.assignedTo === MECH.m1; }, 30000);
+  noErrors(t);
+});
+
+/* The desk has no limit of two (its pane keeps a stack), so this passed before too: it holds the card's list in the
+   pane through a tick and Done, to the crew on the server. */
+check('F1, desk 1366x768: a job card from the Yard > "Change who is on it": Done saves the crew and the card comes back', 'u-sup', DESK, async (t) => {
+  const p = t.p, pane = '.dk-detail .dk-d[data-sheet="job"]';
+  await p.click('.dk-side [data-act="dkGo"][data-args="yard"]');
+  await p.click('.dk-list [data-act="flOpen"][data-args="' + CARD.deskCrew + '"]');
+  await waitPane(p, 'job');
+  await p.click(pane + ' [data-act="jCrew"]');
+  await p.click('.dk-detail [data-act="mpToggle"][data-args="' + MECH.m3 + '"]');
+  await p.click('.dk-detail [data-act="mpDone"]');
+  await waitPane(p, 'job');
+  await waitFor(p, (s) => { const t2 = document.querySelector(s + ' [data-act="jCrew"]'), b = t2 && t2.closest('.fl-block');
+    return !!b && Array.from(b.querySelectorAll('.fl-who .k-av[data-id]')).map((e) => e.getAttribute('data-id')).join() === 'u-m3'; }, pane, 8000,
+    async () => 'ON IT after Done shows ' + json(await onIt(p, pane)));
+  const want = json([{ userId: MECH.m3, task: '' }]);
+  await K.srvWait('the crew on the server', () => { const x = K.srvRec('jobcards', CARD.deskCrew); return x && json(crewOf(x)) === want && x.assignedTo === MECH.m3; }, 30000);
   noErrors(t);
 });
 

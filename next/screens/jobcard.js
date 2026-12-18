@@ -663,18 +663,19 @@ var NextJob = (function (root) {
 
     if (typeof App !== 'undefined' && App.slotOpen) KT.on(el, 'slot', App.slotOpen(ctx));
     KT.on(el, 'jEdit', function (b) { A().sheet('newJob', { id: id }, b); });
-    KT.on(el, 'jCrew', function (b) {
+    KT.on(el, 'jCrew', function () {
       var c = current();
       if (!c) return;
-      A().sheet('mechPicker', { selected: crew(c).map(function (x) { return x.userId; }), onDone: function (ids) {
-        edit(ctx, id, function (card) {
+      crewInto(h, ctx, { selected: crew(c).map(function (x) { return x.userId; }), back: paint, done: function (ids, b) {
+        setBusy(b, tt('flJSaving'));
+        return edit(ctx, id, function (card) {
           var tasks = {};
           crew(card).forEach(function (x) { tasks[x.userId] = x.task; });
           var list = ids.map(function (u) { return { userId: String(u), task: tasks[u] || '' }; });
           card.assignees = list;
           card.assignedTo = list.length ? list[0].userId : null;
-        }).then(function (r) { if (r) { KT.toast(tt('flJCrewSaved')); paint(); } else KT.toast(tt('flJNotDone')); });
-      } }, b);
+        }).then(function (r) { KT.toast(tt(r ? 'flJCrewSaved' : 'flJNotDone')); paint(); });
+      } });
     });
     KT.on(el, 'jPart', function (b) { A().sheet('needPart', { id: id }, b); });
     KT.on(el, 'jTime', function (b) { A().sheet('jobTime', { id: id }, b); });
@@ -838,6 +839,37 @@ var NextJob = (function (root) {
       var it = o.items.filter(function (x) { return String(x.id) === b.args; })[0];
       if (it) o.pick(it);
     });
+  }
+  /* "Who is on it?" the same way, with Done in the footer: as a sheet of its own it was the third whenever the card was
+     already the second (from a bus, the Inbox, a mechanic's cards), took the card's place, and Done had no card to go
+     back to (client sweep, 17 Dec, F1). The ticks are the list's own until Done; Back leaves the crew as it was.
+     `o.back()` draws the card again, `o.done(ids, button)` takes the choice and draws it (a promise when it saves).
+     The list opens at its top and the card comes back where it was: the job card's ON IT is below the fold on a phone,
+     and the list kept the card's scroll (measured at 360x640, 13 mechanics, the card scrolled to its ON IT: the list
+     opened 202 px down, Back and the search out of sight). Counted as the place it was. */
+  function crewInto(h, ctx, o) {
+    var KT = K(), selected = (o.selected || []).map(String);
+    var sb = h.el.querySelector('.k-sheet-body'), was = sb ? sb.scrollTop : 0;
+    try { if (typeof App !== 'undefined' && typeof App.opened === 'function') App.opened('mechPicker'); } catch (e) { /* counting never blocks a draw */ }
+    h.update('<button type="button" class="fl-backrow" data-act="mpBack">' + ic('back', 14) + '<span>' + esc(tt('flJBack')) + '</span></button>' +
+      '<p class="fl-lab-t">' + esc(tt('flJMechTitle')) + '</p>' + KT.search({ id: 'fl-mp-q', placeholder: tt('flJMechSearch') }) +
+      '<div class="k-group fl-mplist">' + mechRows(ctx, selected, '') + '</div>');
+    if (sb) sb.scrollTop = 0;
+    setFooter(h, KT.button({ label: tt('flJDone'), kind: 'primary', act: 'mpDone', control: 'job-mech-done' }), 1);
+    var q = h.el.querySelector('#fl-mp-q'), list = h.el.querySelector('.fl-mplist');
+    function paint() { list.innerHTML = mechRows(ctx, selected, q.value); }
+    function returned() { var b = h.el.querySelector('.k-sheet-body'); if (b) b.scrollTop = was; }
+    /* a name looked for is not typing to lose: heard by the kit, the job card (no other typing in it) asked "Discard
+       this?" when it was closed after the crew was saved */
+    q.addEventListener('input', function (ev) { ev.stopPropagation(); paint(); });
+    KT.on(h.el, 'mpBack', function () { o.back(); returned(); });
+    KT.on(h.el, 'mpToggle', function (b) {
+      var i = selected.indexOf(b.args);
+      if (i >= 0) selected.splice(i, 1); else selected.push(b.args);
+      paint();
+    });
+    KT.on(h.el, 'mpNone', function () { selected = []; paint(); });
+    KT.on(h.el, 'mpDone', function (b) { Promise.resolve(o.done(selected.slice(), b)).then(returned); });
   }
 
   /* ===== The small sheets of a card ========================================================================= */
@@ -1044,6 +1076,8 @@ var NextJob = (function (root) {
     }).join('');
     return rows;
   }
+  /* The list as a sheet of its own. The cards no longer open it (they draw the list inside themselves, crewInto); it
+     stays registered for a caller whose sheet is the first, and as the place "Who opened what" counts the list under. */
   function mechSpec(args, ctx) {
     var KT = K();
     var selected = ((args && args.selected) || []).map(String);
@@ -1176,9 +1210,9 @@ var NextJob = (function (root) {
           h.close();
           setTimeout(function () { A().sheet('job', { id: id }); }, 0);
         });
-        KT.on(el, 'njCrew', function (b) {
+        KT.on(el, 'njCrew', function () {
           grab();
-          A().sheet('mechPicker', { selected: st.crew.slice(), onDone: function (ids) { st.crew = ids; draw(); } }, b);
+          crewInto(h, ctx, { selected: st.crew, back: draw, done: function (ids) { st.crew = ids; draw(); } });
         });
         KT.on(el, 'njSave', function (b) {
           grab();
