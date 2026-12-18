@@ -4942,6 +4942,46 @@ def login_disabled(user_id):
 
 
 _UNSAFE_ID = re.compile(r"[<>\"'`&\x00-\x1f]")
+# Half of a UTF-16 surrogate pair. JSON can carry one ("\ud83d"), Python reads it into a str, and then
+# neither database driver can encode that str to UTF-8.
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+# The largest value the BIGINT columns (updatedAt, rev) hold. SQLite raised OverflowError past it.
+_BIGINT_MAX = 2 ** 63 - 1
+
+
+def _text_ok(v):
+    """A non-empty string that both databases can store as text: no NUL, which Postgres text refuses,
+    and no half surrogate pair, which neither driver can encode."""
+    return (isinstance(v, str) and bool(v) and "\x00" not in v
+            and (v.isascii() or not _LONE_SURROGATE.search(v)))
+
+
+def _stamp(v):
+    """A pushed `updatedAt` as whole milliseconds, or None when it is not a number the column can hold.
+    Absent is 0, as it always was. A device writes Date.now(), so anything else came from a broken or
+    hand-made client: a string, a boolean, 1e400 (infinity once read) or -1e30 used to raise out of
+    push() and fail the whole batch."""
+    if v is None:
+        return 0
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    v = int(v)
+    return v if -_BIGINT_MAX <= v <= _BIGINT_MAX else None
+
+
+def _shape_problem(r):
+    """Why a pushed record cannot even be read, or None. Checked before anything else touches it."""
+    if not isinstance(r, dict):
+        return "record must be an object"
+    if not _text_ok(r.get("store")):
+        return "record store must be a store name"
+    if not _text_ok(r.get("id")):
+        return "record id must be text"
+    if _stamp(r.get("updatedAt")) is None:
+        return "record updatedAt must be a time in milliseconds"
+    return None
 
 
 def push(records, actor=None):
@@ -4963,10 +5003,19 @@ def push(records, actor=None):
         applied_ledger = []   # ledger rows this push actually stored
         gate_alerts = []      # gate checks that just went to the office
         for r in records:
-            store, rid = r.get("store"), r.get("id")
-            upd = int(r.get("updatedAt") or 0)
-            if not store or not rid:
+            # One record the server cannot read is refused on its own, by name. It used to raise here
+            # and fail the whole push, and a phone sends a failed batch again on every tick, so that
+            # one record blocked everything else in its outbox for good (server-bugs report, C3). A
+            # record with no store or id used to be skipped without a word, and the phone took the
+            # silence for "landed".
+            why = _shape_problem(r)
+            if why:
+                rejected += 1
+                refused.append({"store": r.get("store") if isinstance(r, dict) else None,
+                                "id": r.get("id") if isinstance(r, dict) else None, "reason": why})
                 continue
+            store, rid = r["store"], r["id"]
+            upd = _stamp(r.get("updatedAt"))
             if actor and not may_write(actor["role"], store):
                 rejected += 1
                 refused.append({"store": store, "id": rid, "reason": "role may not write this store"})
@@ -6825,6 +6874,10 @@ def _log_crash(handler, e):
           % (handler.command, urlparse(handler.path).path, type(e).__name__, where))
 
 
+class _BadBody(Exception):
+    """A request body that is not a JSON object (Handler._body). Answered 400 by _one_request."""
+
+
 def _one_request(handle):
     """Wraps do_GET/do_POST. On Vercel those are the entry points (see _boot), so
     this is the one place every request passes through on both hosts.
@@ -6838,6 +6891,14 @@ def _one_request(handle):
         self._answered = False
         try:
             return handle(self)
+        except _BadBody as e:
+            # The caller's mistake, not the server's: told what was wrong, and not logged as a crash.
+            _release_db()
+            if not self._answered:
+                try:
+                    self._send(400, {"ok": False, "error": str(e)})
+                except Exception:
+                    pass
         except Exception as e:
             _release_db()
             _log_crash(self, e)
@@ -6911,11 +6972,20 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _body(self):
+        """The request body, a JSON object. Anything else raises _BadBody, which is answered 400.
+
+        A body that would not parse used to be read as {}, so a /push cut off on the way answered
+        200 `applied: 0`, and a phone takes a 200 with nothing refused to mean the batch landed
+        (server-bugs report, M5). And every route reads the body as an object, so JSON that is not
+        one raised out of the handler."""
         n = self._content_length() or 0
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
+            body = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
-            return {}
+            raise _BadBody("the request body is not JSON") from None
+        if not isinstance(body, dict):
+            raise _BadBody("the request body must be a JSON object")
+        return body
 
     def _content_length(self):
         """The declared body size, or None if it is unusable.
@@ -7179,7 +7249,12 @@ class Handler(BaseHTTPRequestHandler):
             if self._rate_limited(me, "sync"):
                 return None
             q = parse_qs(u.query)
-            since = int((q.get("since") or ["0"])[0])
+            since = (q.get("since") or ["0"])[0]
+            # A cursor is a rev: a whole number, 0 or more, that the rev column can hold. "abc", "1.5"
+            # or a cursor a device stored as NaN used to raise and close the socket with no answer.
+            if not (since.isascii() and since.isdigit()) or int(since) > _BIGINT_MAX:
+                return self._send(400, {"error": "since must be a whole number, 0 or more"})
+            since = int(since)
 
             def _stores(param):
                 """A comma-separated store list from the query, cleaned.
@@ -7450,7 +7525,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(413, {"error": "request body missing a valid size, or too large"})
         if u.path == "/auth/login":
             b = self._body()
-            uid = b.get("userId") or ""
+            uid = b.get("userId")
+            if uid is None:
+                uid = ""
+            # A login id is text the database can look up. A number raised on "u:" + uid, and a NUL
+            # failed the lookup on Postgres; neither got an answer.
+            if uid != "" and not _text_ok(uid):
+                return self._send(400, {"error": "userId must be text"})
             ip = client_ip(self)
             attempt = uuid.uuid4().hex
             wait = reserve_attempt(uid, ip, attempt)
@@ -7614,6 +7695,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             b = self._body()
             target = b.get("userId") or me["id"]
+            if not _text_ok(target):
+                return self._send(400, {"error": "userId must be text"})
             pin = str(b.get("pin") or "")
             if not (len(pin) == 4 and pin.isdigit()):
                 return self._send(400, {"error": "pin must be 4 digits"})
@@ -7663,8 +7746,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(413, {"error": "push too large (max %d MB) — the device should "
                                                  "send fewer records per tick"
                                                  % (MAX_PUSH_BYTES // (1024 * 1024))})
-            recs = self._body().get("records") or []
-            if not isinstance(recs, list) or len(recs) > MAX_PUSH_RECORDS:
+            recs = self._body().get("records")
+            if recs is None:
+                recs = []
+            # The batch itself has to be readable; a record inside it that is not is refused on its
+            # own by push(), so the rest of the batch still lands.
+            if not isinstance(recs, list) or not all(isinstance(r, dict) for r in recs):
+                return self._send(400, {"error": "records must be a list of records"})
+            if len(recs) > MAX_PUSH_RECORDS:
                 return self._send(413, {"error": "too many records in one push (max %d)" % MAX_PUSH_RECORDS})
             res = push(recs, me)
             # A single-record push that was refused still answers 403, because
@@ -7728,7 +7817,7 @@ class Handler(BaseHTTPRequestHandler):
             if int(self.headers.get("Content-Length") or 0) > MAX_UPLOAD_BYTES:
                 return self._send(413, {"error": f"upload too large (max {MAX_UPLOAD_BYTES // (1024*1024)} MB)"})
             data = self._body().get("data") or ""
-            if not data.startswith("data:"):
+            if not isinstance(data, str) or not data.startswith("data:"):
                 return self._send(400, {"error": "expected data URL"})
             _host = self.headers.get("Host", f"localhost:{PORT}")
             # Behind Render/any TLS proxy the request arrives as https; honor

@@ -15,8 +15,10 @@ client can read, {"ok": false, "error": ...}, after whatever it left open is rol
 says which route failed and with what kind of error, but not the error's own text, which can quote
 the request (a PIN, a token, a phone number).
 
-Telling a malformed input apart from a server fault (a 400, or refusing one bad record of a batch)
-is a separate fix. The C3 inputs below are therefore held only to getting an answer, whatever it is.
+And a malformed input is the caller's mistake, so it is told so rather than answered 500, which a
+phone takes as "try again": a request that cannot be read is answered 400 with the reason, and
+inside a /push batch the one record that cannot be read is refused by name while the rest of the
+batch lands. A body cut off on the way is one of those (M5); it used to be read as an empty push.
 
 Runs a real server on loopback against a throwaway SQLite file, on a port the OS picks.
 
@@ -173,6 +175,72 @@ def main():
     st, _ = req("GET", "/health")
     check("the server still answers afterwards", st == 200)
 
+    print("\nC3, the other half: a malformed input is told so, and a bad record is refused on its own")
+    # The 500s above are an answer, but the wrong one: the phone resends a batch after any 5xx, so a
+    # record the server cannot read would block that device's outbox for ever. Malformed is a 4xx, and
+    # inside a batch it is one named refusal while the rest of the batch lands.
+    told = [
+        ("GET /pull?since=abc", 400, lambda: req("GET", "/pull?since=abc", token=OWNER)),
+        ("GET /v2/data/pull?since=1.5", 400, lambda: req("GET", "/v2/data/pull?since=1.5", token=OWNER)),
+        ("GET /pull?since=NaN", 400, lambda: req("GET", "/pull?since=NaN", token=OWNER)),
+        ("GET /pull?since=-1", 400, lambda: req("GET", "/pull?since=-1", token=OWNER)),
+        ("GET /pull?since=2**70", 400, lambda: req("GET", "/pull?since=%d" % 2 ** 70, token=OWNER)),
+        ("POST /push, a JSON array for a body", 400, lambda: req("POST", "/push", raw=b"[]", token=OWNER)),
+        ('POST /push, records: "x"', 400, lambda: req("POST", "/push", {"records": "x"}, token=OWNER)),
+        ('POST /push, records: ["x"]', 400, lambda: push(OWNER, ["x"])),
+        ("POST /push, a body cut off half-way (M5)", 400, lambda: req("POST", "/push", token=OWNER, raw=(
+            b'{"records":[{"store":"buses","id":"b1","data":{"id":"b1"'))),
+        ("POST /auth/login, userId 123", 400, lambda: req("POST", "/auth/login",
+                                                          {"userId": 123, "pin": S.random_pin()})),
+        ('POST /auth/login, userId "a\\u0000"', 400, lambda: req("POST", "/auth/login",
+                                                                 {"userId": "a\u0000", "pin": S.random_pin()})),
+        ("POST /auth/login, a body that is not JSON", 400, lambda: req("POST", "/auth/login", raw=b"userId=u-1")),
+        ("POST /auth/setpin, userId {}", 400, lambda: req("POST", "/auth/setpin",
+                                                         {"userId": {"x": 1}, "pin": S.random_pin()}, token=OWNER)),
+        ("POST /upload, data 123", 400, lambda: req("POST", "/upload", {"data": 123}, token=OWNER)),
+        ("POST /auth/users/rename, a JSON array for a body", 400,
+         lambda: req("POST", "/auth/users/rename", raw=b"[1]", token=OWNER)),
+    ]
+    for name, want, send in told:
+        st, body = send()
+        check("%s: answered %s" % (name, st if st else "nothing"), st == want,
+              "wanted %s, got %s %r" % (want, st, body))
+        check("  ...with an error the client can show", isinstance(body, dict) and isinstance(body.get("error"), str)
+              and bool(body["error"]), "body %r" % (body,))
+    st, body = req("POST", "/push", token=OWNER, raw=b'{"records":[{"store":"buses","id":"b-cut","data":{"id":"b-cut"}')
+    check("a cut-off push applied nothing (it used to answer 200 applied 0 and the phone dropped the batch)",
+          stored("buses", "b-cut") is None and not (isinstance(body, dict) and body.get("ok") is True), "%r" % (body,))
+
+    def refused_alone(body, store, rid):
+        hits = [r for r in (body or {}).get("refused") or [] if r.get("store") == store and r.get("id") == rid]
+        return len(hits) == 1 and isinstance(hits[0].get("reason"), str) and bool(hits[0]["reason"])
+    one = [
+        ('updatedAt "abc"', rec("buses", "b-abc", {}, "abc")),
+        ('updatedAt "2026-12-17"', rec("buses", "b-date", {}, "2026-12-17")),
+        ("updatedAt -1e30", rec("buses", "b-neg", {}, -10 ** 30)),
+        ("updatedAt true", rec("buses", "b-true", {}, True)),
+        ("updatedAt a list", rec("buses", "b-list", {}, [now])),
+        ("id 123, a number", {"store": "buses", "id": 123, "data": {"id": 123}, "updatedAt": now}),
+        ("no store", {"id": "b-nostore", "data": {"id": "b-nostore"}, "updatedAt": now}),
+        ("store 7, a number", {"store": 7, "id": "b-st7", "data": {"id": "b-st7"}, "updatedAt": now}),
+    ]
+    for name, bad in one:
+        good = rec("buses", "b-good-" + uuid.uuid4().hex[:6], {"regNo": "RJ14 G 1"}, now)
+        st, body = push(OWNER, [good, bad])
+        check("a batch holding one record with %s: answered 200" % name, st == 200, "got %s %r" % (st, body))
+        check("  ...the good record landed", stored("buses", good["id"]) is not None)
+        check("  ...and the bad one is refused by name, with a reason",
+              refused_alone(body, bad.get("store"), bad.get("id")), "refused %r" % ((body or {}).get("refused"),))
+        st, body = push(OWNER, [bad])
+        check("  ...pushed on its own it is answered 403 with the same refusal, as older clients read it",
+              st == 403 and refused_alone(body, bad.get("store"), bad.get("id")), "got %s %r" % (st, body))
+    st, body = req("POST", "/push", token=OWNER, raw=(
+        b'{"records":[{"store":"buses","id":"b-inf","data":{"id":"b-inf"},"updatedAt":1e400},'
+        b'{"store":"buses","id":"b-fine","data":{"id":"b-fine"},"updatedAt":%d}]}' % now))
+    check("updatedAt 1e400 (no number at all once read) is refused on its own, and the rest lands",
+          st == 200 and refused_alone(body, "buses", "b-inf") and stored("buses", "b-fine") is not None,
+          "got %s %r" % (st, body))
+
     print("\nThe boundary itself: a handler that raises, whatever the input")
     mark = "x" + uuid.uuid4().hex             # stands for request text an error message may quote
     real_pull = S.pull
@@ -222,9 +290,24 @@ def main():
     st, body = push(OWNER, [rec("parts", "p-brake", {"name": "Brake pad", "qty": 10}, now)])
     check("the owner's count of 10 is stored", st == 200 and (stored("parts", "p-brake") or {}).get("qty") == 10,
           "answered %s %r" % (st, body))
-    st, body = push(STORE, [rec("parts", "p-brake", {"name": "Brake pad", "qty": 3}, now + 5),
-                            {"store": "parts", "id": "zz", "data": {"id": "zz"}, "updatedAt": "not-a-number"}])
+    # A malformed record after the stock change is what used to make this push raise. It is refused on its
+    # own now (C3 above), so here the write guard is made to fail on record "zz" instead: after the count
+    # is written and before its stock-move row is, which is the same point in the push.
+    real_guard = S._guard_write
+
+    def guard_that_raises(store, rid, data, actor, existing, c=None):
+        if rid == "zz":
+            raise RuntimeError("the write guard failed part-way through a push")
+        return real_guard(store, rid, data, actor, existing, c)
+    S._guard_write = guard_that_raises
+    try:
+        st, body = push(STORE, [rec("parts", "p-brake", {"name": "Brake pad", "qty": 3}, now + 5),
+                                rec("parts", "zz", {"name": "Brake shoe", "qty": 1}, now + 5)])
+    finally:
+        S._guard_write = real_guard
     check("the storekeeper's push is answered (%s), not dropped" % (st if st else "nothing"), st is not None)
+    check("  ...with a 500: it did raise part-way, so the checks below are about something",
+          st == 500 and readable_500(body), "answered %s %r" % (st, body))
     req("GET", "/pull?since=0", token=OWNER)  # any later request, from anybody
     qty = (stored("parts", "p-brake") or {}).get("qty")
     moves = count("stockmoves")

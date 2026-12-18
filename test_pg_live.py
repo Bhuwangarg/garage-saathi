@@ -3,9 +3,10 @@
 
 Every other suite here runs on a SQLite file, and production runs on Postgres. The failures below only
 exist on Postgres, so this starts the real server (sync_server.Handler, threaded, as `python sync_server.py`
-runs it) on scratch databases and makes each one happen. A test-only hook widens the race windows: a
-record whose id starts with `slow-` makes the write guard sleep, so a push is reliably still inside its
-transaction when the next thing happens. That hook lives in the launcher below and nowhere in the server.
+runs it) on scratch databases and makes each one happen. Two test-only hooks in the write guard set the
+scene: a record whose id starts with `slow-` makes it sleep, so a push is reliably still inside its
+transaction when the next thing happens, and one whose id starts with `raise-` makes it raise, so a push
+fails part-way. They live in the launcher below and nowhere in the server.
 
 What must hold, and the finding each section is about:
 
@@ -15,9 +16,10 @@ What must hold, and the finding each section is about:
       And one request's failure is its own: on a threaded server every request shared the one
       connection, so another request's failing statement -- one with no login at all -- rolled back a
       push that went on to answer `applied: N`.
-  S3  A push that raises part-way (a malformed record after a stock change) is answered, and leaves
-      nothing open for a later request to commit. A storekeeper's stock count used to change that way
-      with no stock-move row, and the push itself got no answer at all.
+  S3  A push that raises part-way (after a stock change) is answered, and leaves nothing open for a
+      later request to commit. A storekeeper's stock count used to change that way with no stock-move
+      row, and the push itself got no answer at all. A malformed record was what made it raise; that
+      is refused on its own now (C3), so the `raise-` hook does it.
   D4  Two containers writing at once never give two rows one rev, and a device pulling in between
       receives both rows. It used to move its cursor past the shared rev and never get the second.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
@@ -112,13 +114,14 @@ sys.dont_write_bytecode = True
 import sync_server as S
 from http.server import ThreadingHTTPServer
 slow = float(os.environ.get("GS_TEST_SLOW_GUARD") or 0)
-if slow:
-    _guard = S._guard_write
-    def _slow_guard(store, rid, data, actor, existing, c=None):
-        if str(rid).startswith("slow-"):
-            time.sleep(slow)
-        return _guard(store, rid, data, actor, existing, c)
-    S._guard_write = _slow_guard
+_guard = S._guard_write
+def _test_guard(store, rid, data, actor, existing, c=None):
+    if slow and str(rid).startswith("slow-"):
+        time.sleep(slow)
+    if str(rid).startswith("raise-"):
+        raise RuntimeError("test hook: the write guard failed")
+    return _guard(store, rid, data, actor, existing, c)
+S._guard_write = _test_guard
 S.db().close()
 S.bootstrap()
 srv = ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
@@ -309,7 +312,7 @@ try:
     finally:
         srv.stop()
 
-    print("\nS3. A storekeeper's push raises part-way: a stock change, then a malformed record")
+    print("\nS3. A storekeeper's push raises part-way: a stock change, then a record whose guard raises")
     name, url = scratch_db("partial")
     srv = Server(url)
     try:
@@ -318,8 +321,10 @@ try:
         st, body = srv.push(owner, [rec("parts", "p-brake", {"name": "Brake pad", "qty": 10}, t0)])
         check("the owner's count of 10 is stored", st == 200, "answered %s %s" % (st, body))
         st, body = srv.push(store, [rec("parts", "p-brake", {"name": "Brake pad", "qty": 3}, t0 + 5),
-                                    {"store": "parts", "id": "zz", "data": {"id": "zz"}, "updatedAt": "not-a-number"}])
+                                    rec("parts", "raise-zz", {"name": "Brake shoe", "qty": 1}, t0 + 5)])
         check("the push is answered (%s), not dropped" % (st if st else "nothing"), st is not None, str(body)[:120])
+        check("  ...with a 500: it did raise part-way, so the check below is about something", st == 500,
+              str(body)[:120])
         if st is not None and st >= 500:
             check('  ...and the 500 is JSON the client can read, {"ok": false, ...}',
                   isinstance(body, dict) and body.get("ok") is False and bool(body.get("error")), str(body)[:120])
@@ -359,6 +364,27 @@ try:
     finally:
         a.stop()
         b.stop()
+
+    print("\nC3. Input Postgres cannot store is told so, and refused on its own inside a batch")
+    name, url = scratch_db("shape")
+    srv = Server(url)
+    try:
+        owner = srv.login("u-owner")
+        st, body = srv.req("POST", "/auth/login", {"userId": "a\u0000", "pin": S.random_pin()})
+        check("a login id with a NUL is answered 400 (it got no answer, then a 500)", st == 400, "%s %s" % (st, body))
+        t0 = int(time.time() * 1000)
+        st, body = srv.push(owner, [rec("buses", "bus-ok", {"regNo": "RJ14 OK 1"}, t0),
+                                    {"store": "bus\u0000es", "id": "bus-nul", "data": {"id": "bus-nul"},
+                                     "updatedAt": t0}])
+        refused = [r for r in (body.get("refused") or [] if isinstance(body, dict) else [])
+                   if r.get("id") == "bus-nul"]
+        check("a batch with a NUL in one record's store answers 200 and refuses that record by name",
+              st == 200 and len(refused) == 1, "%s %s" % (st, body))
+        check("  ...and the rest of the batch is stored", stored(url, "buses", ["bus-ok"]) == {"bus-ok"})
+        st, body = srv.req("GET", "/pull?since=%d" % 2 ** 70, token=owner)
+        check("a cursor past what the rev column holds is answered 400 here too", st == 400, "%s %s" % (st, body))
+    finally:
+        srv.stop()
 
     print("\nS5. Bursts of wrong PINs for one login, sent at once to six containers")
     name, url = scratch_db("login")
