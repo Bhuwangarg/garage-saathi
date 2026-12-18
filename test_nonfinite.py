@@ -13,7 +13,9 @@ What must hold:
   - a pushed record holding a number too large to be finite (1e400 reads as infinity) is refused on
     its own, by name, and the rest of its batch lands;
   - /gps/ingest keeps only pings whose lat, lng, speed and odometer are finite numbers or absent,
-    says how many it refused, and still keeps the rest of the batch;
+    says how many it refused, and still keeps the rest of the batch; and the same for a ping whose
+    registration (or device id) is not text, which made norm_reg raise and lost the whole batch
+    (V2's report);
   - and no response carries a bare NaN, even for a row stored before this fix: the number goes out
     as null, and the pull still answers with its cursor past that row.
 
@@ -206,7 +208,8 @@ def main():
           st == 200 and isinstance(row, dict) and row.get("regNo") == "RJ14 OLD 2" and row.get("odo", "missing") is None,
           text[:200])
 
-    print("\nThe GPS feed: a ping that is not a finite position is refused, and the rest of the batch kept")
+    print("\nThe GPS feed: a ping that is not a finite position, or whose registration is not text, is refused, "
+          "and the rest of the batch kept")
     auth = "Bearer " + PROVIDER
 
     def ping(reg, **kw):
@@ -224,6 +227,10 @@ def main():
         ("lng written as \"Infinity\"", ping("RJ14 GP 1002", lng="Infinity")),
         ("lat that is not a number", ping("RJ14 GP 1003", lat="north")),
         ("an event that is not an object", "RJ14 GP 1004"),
+        ("a registration that is a number", ping("RJ14 GP 1005", vehicleReg=1217)),
+        ("a registration that is an object", ping("RJ14 GP 1006", vehicleReg={"reg": "RJ14 GP 1006"})),
+        ("no registration and a device id that is a list", ping("RJ14 GP 1007", vehicleReg=None,
+                                                                 deviceId=["AIRFI-1007"])),
     ]
     for name, e in bad:
         good = ping("RJ14 GP %04d" % (2000 + len(name)))

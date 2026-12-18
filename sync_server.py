@@ -6307,7 +6307,13 @@ def ingest_gps(events):
                                               for k in ("lat", "lng", "speedKph", "odometerKm")):
             refused += 1
             continue
-        reg = norm_reg(e.get("vehicleReg") or e.get("deviceId"))
+        src = e.get("vehicleReg") or e.get("deviceId")
+        if src and not isinstance(src, str):
+            # A registration (or device id) that is not text, a number or a list, made norm_reg raise,
+            # and the whole batch was lost with it (V2's report). That ping alone is refused and counted.
+            refused += 1
+            continue
+        reg = norm_reg(src)
         if not reg:
             continue
         spd = float(e.get("speedKph") or 0)
