@@ -537,6 +537,17 @@ test('the sheets declare the controls that close manageDrivers, crewNote and log
   ['crewDoc'].forEach((n) => assert(open.indexOf("'" + n + "'") >= 0, 'fleet.js no longer opens ' + n));
 });
 
+/* An added-on stamp out of the calendar's range gave an Invalid Date, whose month reached t('kitMon' + NaN), an
+   unregistered word: the paper would not open (client sweep, L1). */
+test('a paper on file whose added-on stamp is out of range opens with no month and no NaN (L1)', () => {
+  const cache = BASE();
+  cache.drivers[0].docs = { license: { number: 'RJ1420110012345', expiry: NOW + 20 * 86400000, photo: '/uploads/lic-front.jpg', at: 1e16, by: 'u-owner' } };
+  cache.users = [{ id: 'u-owner', name: 'Bhuwan' }];
+  let v;
+  assert.doesNotThrow(() => { v = C.specs.crewDocView({ crewId: 'd1', kind: 'license' }, ctxFor('owner', null, cache)); });
+  assert(/RJ1420110012345/.test(v.body) && !/NaN|undefined|Invalid/.test(v.body), (v.body.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+});
+
 test('a paper on file opens to be SEEN: its photos, number (Aadhaar masked), expiry, and Update under them', () => {
   const cache = BASE();
   cache.drivers[0].docs = {

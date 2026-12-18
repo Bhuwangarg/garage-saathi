@@ -220,6 +220,14 @@ test('billing: a store not read yet gives no figures, only the names of what is 
   void e;
 });
 
+/* a window whose start is no date reached W.t('kitMon' + NaN), an unregistered word, and threw (client sweep, L1) */
+test('periodName: a month window whose start is no date names no month and never throws (L1)', () => {
+  let name;
+  assert.doesNotThrow(() => { name = CO.periodName('this', { from: NaN, to: NaN }); });
+  assert.ok(!/NaN|undefined|Invalid/.test(name), JSON.stringify(name));
+  assert.strictEqual(CO.periodName('last', { from: new Date(2026, 10, 1).getTime(), to: new Date(2026, 10, 30).getTime() }), W.t('coMonth', [W.t('kitMon10'), 2026]));
+});
+
 test('percent: under one percent is "<1%", zero is zero', () => {
   assert.strictEqual(CO.percent(1, 1000), -1);
   assert.strictEqual(CO.percent(0, 1000), 0);

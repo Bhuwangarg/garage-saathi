@@ -169,7 +169,7 @@ var NextCounter = (function (root) {
   function nameOf(users, id) { var u = byId(users, id); return u ? String(u.name || u.id) : String(id == null ? '' : id); }
   function copy(o) { var c = {}, k; for (k in o) if (Object.prototype.hasOwnProperty.call(o, k)) c[k] = o[k]; return c; }
   function uidOf(prefix, now) { return prefix + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36); }
-  function dateName(ms) { var d = new Date(Number(ms)); return d.getDate() + ' ' + W.t('kitMon' + d.getMonth()); }
+  function dateName(ms) { return root.Kit.day(Number(ms)); }
   function ymd(ms) { var d = new Date(Number(ms)); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
 
   /* The book figure with its unit, "6 pc". */

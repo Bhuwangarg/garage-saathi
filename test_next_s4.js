@@ -226,6 +226,20 @@ test('warranty: in warranty, ended, and none recorded is never "ended"', () => {
   assert.strictEqual(P.warrantyOf({ warrantyMonths: 12 }, NOW), null);
 });
 
+/* A bought-on date out of the calendar's range (a typing slip into milliseconds) or a history date that is text gave an
+   Invalid Date, whose month reached t('kitMon' + NaN), an unregistered word: the piece sheet threw (client sweep, L1).
+   A return stamp out of range is a number, so the register's row drew it, and threw the same way. */
+test('piece sheet: a bought-on date out of range or a history date that is text draws no month and never throws (L1)', () => {
+  const ctx = ctxFor('supervisor', { buses, components: comps(), gatepasses: [] });
+  const odd = Object.assign({}, comps()[0], { boughtAt: 1e16, warrantyMonths: 12, history: [{ type: 'install', at: 'last week' }] });
+  let html;
+  assert.doesNotThrow(() => { html = P.pieceBody(odd, ctx); });
+  assert(/Remove from RJ14 PB 8117/.test(html) && !/NaN|undefined|Invalid/.test(html), (html.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+  const rows = [pass('a'), pass('z', { status: 'returned', returnedAt: 1e16 })];
+  assert.doesNotThrow(() => { html = P.passesBody({ view: 'all', q: '', shown: 200 }, ctxFor('owner'), { gatepasses: rows, buses, components: [], jobcards: [], users: [], meta: [] }); }, 'the register');
+  assert(/Pass OJ-z/.test(html) && !/NaN|undefined|Invalid/.test(html), (html.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+});
+
 test('piece sheet: actions by state (remove and send out / fit and send out / back from the vendor)', () => {
   const ctx = ctxFor('supervisor', { buses, components: comps(), gatepasses: [] });
   const body = (c) => P.pieceBody(c, ctx);

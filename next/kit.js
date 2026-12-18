@@ -308,6 +308,19 @@ var Kit = (function () {
     return t('kitDateAt', [d.getDate(), mon, hm]);
   }
 
+  /* A day as the screens write it, "3 Dec", or "3 Dec 2025" with the year; month() is the month alone. The screens'
+     day helpers draw through these rather than look the month word up themselves, so one guard holds for them all:
+     a ts that is no date draws nothing, as in ago(), for the same reason. */
+  function month(ts) {
+    var d = new Date(ts);
+    return isFinite(d.getTime()) ? t('kitMon' + d.getMonth()) : '';
+  }
+  function day(ts, withYear) {
+    var d = new Date(ts), mon = month(d);
+    if (!mon) return '';
+    return withYear ? t('kitDateYear', [d.getDate(), mon, d.getFullYear()]) : d.getDate() + ' ' + mon;
+  }
+
   /* Optional extras, all backwards compatible (a call with only id, label, type, value, inputmode draws as it
      always did): placeholder, maxlength, list (a datalist id), autocap 'characters', unit (text after the input),
      stack (label above a full-width input). Their styles are next/sheets/sheets.css (sh-). */
@@ -818,7 +831,7 @@ var Kit = (function () {
     esc: esc, on: on, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials,
-    empty: empty, skeleton: skeleton, error: error, ago: ago, field: field, photo: photo,
+    empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, field: field, photo: photo,
     dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast
   };
 }());

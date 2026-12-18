@@ -207,8 +207,8 @@ var NextPasses = (function (root) {
   function clone(x) { return x === null || x === undefined ? x : JSON.parse(JSON.stringify(x)); }
   function squash(s) { return str(s).toLowerCase().replace(/\s+/g, ''); }
   function normSerial(s) { return str(s).toUpperCase().replace(/[\s-]/g, ''); }
-  function dm(ms) { var d = new Date(ms); return d.getDate() + ' ' + t('kitMon' + d.getMonth()); }
-  function dmy(ms) { return dm(ms) + ' ' + new Date(ms).getFullYear(); }
+  function dm(ms) { return K().day(ms); }
+  function dmy(ms) { return K().day(ms, true); }
   function ymd(ms) { var d = new Date(ms); return d.getFullYear() + '-' + (d.getMonth() < 9 ? '0' : '') + (d.getMonth() + 1) + '-' + (d.getDate() < 10 ? '0' : '') + d.getDate(); }
   function dayStart(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
   /* 'yyyy-mm-dd' -> local midnight, or NaN */

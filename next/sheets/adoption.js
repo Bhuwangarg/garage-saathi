@@ -254,9 +254,11 @@ var NextAdoption = (function (root) {
 
   /* ===== Drawing ============================================================================================ */
 
+  /* A day that names no month ("2026-00-15") is drawn as written, like any text that is no day: its month word is
+     looked up by number, and there is no word for month 0 or 13. */
   function dateWords(ymd) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
-    if (!m) return String(ymd || '');
+    if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return String(ymd || '');
     return Number(m[3]) + ' ' + W.t('kitMon' + (Number(m[2]) - 1)) + ' ' + m[1];
   }
 

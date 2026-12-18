@@ -248,6 +248,25 @@ test('Kit.ago: a timestamp that is not one draws nothing, and never throws', () 
   assert.strictEqual(Kit.ago('2026-12-02T09:05:00', now), '2 Dec at 09:05');
 });
 
+test('Kit.day and Kit.month: a day as the screens write it, and nothing for a timestamp that is not one (L1)', () => {
+  /* the screens' own day helpers (counter, fleet, passes, crew, stock, company) draw through these two, so this one
+     guard is theirs: 1e16 is a number the calendar cannot hold, the shape of a stamp typed with extra digits */
+  const ts = new Date(2026, 11, 3, 9, 5).getTime();
+  assert.strictEqual(Kit.day(ts), '3 Dec');
+  assert.strictEqual(Kit.day(ts, true), '3 Dec 2026');
+  assert.strictEqual(Kit.day(new Date(ts)), '3 Dec');
+  assert.strictEqual(Kit.month(ts), 'Dec');
+  [NaN, undefined, Infinity, -Infinity, 1e16, 'not a date', {}].forEach((x) => {
+    ['day', 'month'].forEach((f) => {
+      let got;
+      assert.doesNotThrow(() => { got = Kit[f](x, true); }, 'Kit.' + f + '(' + String(x) + ') threw');
+      assert.strictEqual(got, '', 'Kit.' + f + '(' + String(x) + ')');
+    });
+  });
+  W.setLang('hi');
+  try { assert.strictEqual(Kit.day(ts, true), '3 दिस॰ 2026'); } finally { W.setLang('en'); }
+});
+
 test('Kit.on is one delegated listener per root and hands over typed args', () => {
   let listeners = 0, handler = null;
   const root = { addEventListener: (t, f) => { listeners++; handler = f; }, contains: () => true };

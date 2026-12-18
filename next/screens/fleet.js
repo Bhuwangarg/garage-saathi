@@ -547,10 +547,10 @@ var NextFleet = (function (root) {
   function loggedAt(r) { return isNum(r.loggedAt) ? r.loggedAt : r.at; }
   function dayStart(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
   function daysLate(r) { return Math.round((dayStart(loggedAt(r)) - dayStart(r.at)) / DAY); }
-  function dayShort(ms) { var d = new Date(ms); return d.getDate() + ' ' + W.t('kitMon' + d.getMonth()); }
+  function dayShort(ms) { return Kt().day(ms); }
   /* The old app's maskAadhaar: only the last four digits are ever drawn. */
   function maskAadhaar(n) { var d = String(n || '').replace(/\D/g, ''); return d.length < 5 ? '' : 'XXXX XXXX ' + d.slice(-4); }
-  function dayYear(ms) { return dayShort(ms) + ' ' + new Date(ms).getFullYear(); }
+  function dayYear(ms) { return Kt().day(ms, true); }
   function whoName(cache, id) {
     if (id == null || id === '') return '—';
     var us = list(cache.users) || [], i;
@@ -886,7 +886,7 @@ var NextFleet = (function (root) {
   function reviewDay(r) {
     var ms = null, m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(r.boardAt || r.date || ''));
     if (m) ms = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
-    return { ms: ms, text: ms === null ? '' : new Date(ms).getDate() + ' ' + W.t('kitMon' + new Date(ms).getMonth()) };
+    return { ms: ms, text: ms === null ? '' : Kt().day(ms) };
   }
 
   function reviewsBody(ctx) {

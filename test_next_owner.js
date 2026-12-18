@@ -549,6 +549,20 @@ test('the person sheet hides papers from a login without manageDrivers, and draw
   assert.ok(!/NaN|undefined/.test(own));
 });
 
+/* A fill whose date is no date reached W.t('kitMon' + NaN), an unregistered word, and the throw took the sheet with it
+   (client sweep, L1). It draws no date instead, as Kit.ago does. */
+test('a fill with no date, or a date that is not one, opens with no month and no NaN (L1)', () => {
+  const cache = fixture();
+  cache.fuel = cache.fuel.concat([{ id: 'f-nodate', busId: 'b1', litres: 50, cost: 4500, odometer: 0 },
+    { id: 'f-baddate', busId: 'b1', litres: 50, cost: 4500, odometer: 0, at: 'Tuesday' }]);
+  ['f-nodate', 'f-baddate'].forEach((id) => {
+    let body;
+    assert.doesNotThrow(() => { body = reg.sheets.fuelFill({ key: 'fuel:' + id }, ctxOf('owner', cache)).body; }, id);
+    assert.ok(/RJ14 PA 1023/.test(body), id + ' did not open');
+    assert.ok(!/NaN|undefined|Invalid/.test(body), id + ': ' + (body.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+  });
+});
+
 test('a licence expiry stored as milliseconds (the old app, crewDoc) shows Expired or the days left, as a date string does', () => {
   const lic = (expiry) => {
     const cache = fixture();

@@ -198,6 +198,23 @@ function openWarranty(role, cache) {
   return { spec, ctx };
 }
 
+/* A bought-on date out of the calendar's range gave an Invalid Date at the end of the warranty, whose month reached
+   W.t('kitMon' + NaN), an unregistered word: the register threw (client sweep, L1). Such a piece sorts under Ended,
+   so the check picks that chip. */
+test('the warranty sheet: a bought-on date out of range draws no month and never throws (L1)', () => {
+  const cache = Object.assign({}, fixture, { components: comps.concat([{ id: 'c-odd', kind: 'tyre', label: 'Tyre Odd', serial: 'S9', warrantyMonths: 12, boughtAt: 1e16 }]) });
+  let spec;
+  assert.doesNotThrow(() => { spec = openWarranty('store', cache).spec; });
+  assert.ok(/Tyre A/.test(spec.body) && !/NaN|undefined|Invalid/.test(spec.body), (spec.body.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+  const box = { innerHTML: spec.body }, acts = {};
+  const h = { el: { querySelector: (s) => (s === '[data-control="warranty-list"]' ? box : null), addEventListener() {} }, update() {} };
+  const realOn = Kit.on;
+  Kit.on = (el, name, fn) => { acts[name] = fn; };
+  try { spec.onOpen(h); } finally { Kit.on = realOn; }
+  assert.doesNotThrow(() => acts.skW({ args: 'ended' }), 'the Ended chip');
+  assert.ok(/Tyre Odd/.test(box.innerHTML) && /Tyre E/.test(box.innerHTML) && !/NaN|undefined|Invalid/.test(box.innerHTML), (box.innerHTML.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+});
+
 test('the warranty sheet: title, sub, chips with counts, rows in order, amber inside 30 days, green after, grey when ended, footnote', () => {
   const { spec } = openWarranty('store');
   assert.strictEqual(spec.title, 'Under warranty');
