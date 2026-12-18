@@ -8,8 +8,8 @@
  *   const { launch } = require('./next_cdp.js');
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
- *   page: goto, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
- *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'), context()
+ *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
+ *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context()
  *
  * Only what the suites call is here. click() waits for the element to be drawn, scrolls
  * it into view, waits for it to hold still, and presses at its middle with real mouse events, as those libraries do, so a control covered by
@@ -95,7 +95,7 @@ async function launch() {
 
 function makePage(send, b, sessionId, ctx) {
   const S = (method, params) => send(method, params, sessionId);
-  const handlers = { console: [], pageerror: [], requestfailed: [], response: [] };
+  const handlers = { console: [], pageerror: [], requestfailed: [], response: [], dialog: [] };
   const emit = (ev, v) => handlers[ev].forEach((h) => h(v));
   const reqs = new Map();
   const waiters = new Set();
@@ -117,6 +117,10 @@ function makePage(send, b, sessionId, ctx) {
       emit('requestfailed', { url: () => u, failure: () => ({ errorText: p.errorText }) });
     } else if (m.method === 'Network.responseReceived') {
       emit('response', { url: () => p.response.url, status: () => p.response.status });
+    } else if (m.method === 'Page.javascriptDialogOpening') {
+      /* the page is stopped until it is answered: nothing evaluates there meanwhile, so a check that may meet one listens */
+      emit('dialog', { type: () => p.type, message: () => p.message,
+        accept: () => S('Page.handleJavaScriptDialog', { accept: true }), dismiss: () => S('Page.handleJavaScriptDialog', { accept: false }) });
     } else if (m.method === 'Page.loadEventFired') {
       waiters.forEach((w) => w());
     }
@@ -156,6 +160,15 @@ function makePage(send, b, sessionId, ctx) {
       const r = await S('Page.navigate', { url: u });
       if (r.errorText) throw new Error('navigation to ' + u + ' failed: ' + r.errorText);
       await Promise.race([loaded, sleep(30000).then(() => { throw new Error('no load event for ' + u); })]);
+    },
+    /* The browser's Back, as its button or Alt+Left makes it: a move the browser makes, so a page leaving its document
+       is asked first (beforeunload, a 'dialog' here; dismissing it keeps the page). Returns once the move is asked for,
+       not when a page has come: one that asks first may never be left. */
+    async goBack() {
+      const h = await S('Page.getNavigationHistory');
+      const e = h.entries[h.currentIndex - 1];
+      if (!e) throw new Error('nothing to go back to');
+      S('Page.navigateToHistoryEntry', { entryId: e.id }).catch(() => { /* the page went, or asked: the check reads which */ });
     },
     async setContent(html) { await evaluate('document.open(); document.write(' + JSON.stringify(html) + '); document.close(); true'); },
     async addStyleTag(o) { await evaluate((c) => { const s = document.createElement('style'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },

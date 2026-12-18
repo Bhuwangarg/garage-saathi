@@ -236,4 +236,91 @@ test('in a real page: sheets go to the detail pane, the picker stays a modal, un
   } finally { await browser.close(); }
 });
 
+/* Client sweep, 17 Dec, F6: a click in the list or the sidebar took a half-typed form out of the pane without a word.
+   test_next_desk_browser.js presses the sweep's paths on the real app; these are the rules under them that its screens
+   do not reach: a sheet that opened with confirmClose counts as typed and asks in its own words, typing in a sheet under
+   the top one counts, and a sheet asked for and never opened is told so through its onClose. */
+test('in a real page: typing in the pane, or a sheet that opened with confirmClose, is asked about before a row or a place takes it', async () => {
+  const browser = await require('./next_cdp.js').launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.setContent('<!doctype html><html lang="en"><head><base href="/next/"></head><body><div id="app"><main id="screen"></main></div></body></html>');
+    for (const css of ['tokens.css', 'kit.css', 'frame.css', 'desk.css']) await page.addStyleTag({ content: read(path.join(NEXT, css)).replace(/url\('fonts[^)]*\)/g, 'local(x)') });
+    for (const js of ['kit.js', 'words.js', 'icons.js'].map((f) => path.join(NEXT, f)).concat([path.join(ROOT, 'v2', 'caps.js'), path.join(NEXT, 'desk.js')])) await page.addScriptTag({ content: read(js) });
+    /* rows open their sheets the way App.sheet does: the handle wired in spec.onOpen, a null handle taken as nothing opened */
+    await page.addScriptTag({ content: `
+      window.S = { user: { id: 'u-test', name: 'Test Owner (owner)', role: 'owner' }, cache: {}, route: null };
+      window.shut = {};
+      var open = function (spec) { var h = Kit.sheet.open(spec); if (h && spec.onOpen) spec.onOpen(h); return h; };
+      var specOf = function (id, origin) {
+        var s = { name: 'row' + id, title: 'Row ' + id, origin: origin, onClose: function () { shut[id] = (shut[id] || 0) + 1; },
+          body: '<input class="k-input" id="in' + id + '"><button class="k-btn" data-act="more" id="more' + id + '">More</button>',
+          onOpen: function (h) { Kit.on(h.el, 'more', function (m) { open({ name: 'second', title: 'Second', body: 'two', origin: m }); }); } };
+        if (id === 'C') s.confirmClose = { title: 'Leave the count?', body: 'The count so far goes.', ok: 'Leave it', cancel: 'Stay' };
+        return s;
+      };
+      var defs = { inbox: { render: function (el) {
+          el.innerHTML = Kit.group({ rows: ['A', 'B', 'C'].map(function (id) { return Kit.row({ act: 'item', args: id, title: 'Row ' + id }); }) });
+          Kit.on(el, 'item', function (b) { window.got = open(specOf(String(b.args), b)); });
+        } }, today: { render: function () {} }, money: { render: function (el) { el.innerHTML = '<h1 class="k-title">Money</h1>'; } } };
+      window.App = { registry: function () { return { screens: defs, sheets: {} }; } };
+      Desk.mount(document.getElementById('screen'), { user: S.user, role: 'owner', can: function (c) { return Caps.can('owner', c); },
+        now: function () { return Date.now(); }, rows: function () { return []; }, redraw: function () {}, desk: true });
+    ` });
+    const text = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return e ? e.textContent.trim() : null; }, sel);
+    const shows = () => page.evaluate(() => ({ title: (document.querySelector('.dk-detail .k-sheet-title') || {}).textContent || null,
+      a: (document.querySelector('.dk-detail #inA') || { value: null }).value, place: document.querySelector('.dk-item.on').getAttribute('data-args'),
+      marked: Array.from(document.querySelectorAll('.dk-list .dk-sel')).map((r) => r.getAttribute('data-args')), shut: window.shut }));
+    const asks = async (what) => {
+      try { await page.waitForSelector('.k-dialog', { timeout: 3000 }); } catch (e) { throw new Error(what + ' did not ask first; the desk shows ' + JSON.stringify(await shows())); }
+    };
+    const answer = async (v) => { await page.click('.k-dialog [data-v="' + v + '"]'); await page.waitForFunction(() => !document.querySelector('.k-dialog'), null, { timeout: 3000 }); };
+    await page.click('.dk-item[data-args="inbox"]');
+
+    /* typed, then another row: asked in the kit's words; "Keep editing" keeps it all, and the sheet that never opened
+       is told; Discard opens the row and closes the typed one */
+    await page.click('.dk-list [data-args="A"]');
+    await page.type('.dk-detail #inA', 'half');
+    await page.click('.dk-list [data-args="B"]');
+    await asks('Row B, with Row A typed in,');
+    assert.strictEqual(await text('.k-dialog-t'), 'Discard this?');
+    assert.strictEqual(await page.evaluate(() => window.got), null, 'while it asks, Kit.sheet.open handed back a sheet that is not open');
+    await answer(0);
+    assert.deepStrictEqual(await shows(), { title: 'Row A', a: 'half', place: 'inbox', marked: ['A'], shut: { B: 1 } }, '"Keep editing"');
+    await page.click('.dk-list [data-args="B"]');
+    await asks('Row B clicked again');
+    await answer(1);
+    assert.deepStrictEqual(await shows(), { title: 'Row B', a: null, place: 'inbox', marked: ['B'], shut: { A: 1, B: 1 } }, 'Discard');
+    await page.click('.dk-list [data-args="A"]');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row A', 'nothing was typed in Row B, and it asked');
+
+    /* typed in a sheet under the top one: a row still asks */
+    await page.type('.dk-detail #inA', 'under');
+    await page.click('.dk-detail #moreA');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Second');
+    await page.click('.dk-list [data-args="B"]');
+    await asks('Row B, with Row A typed in under Second,');
+    await answer(1);
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row B');
+
+    /* opened with confirmClose, nothing typed: another place asks, in the sheet's own words */
+    await page.click('.dk-list [data-args="C"]');
+    await page.click('.dk-item[data-args="money"]');
+    await asks('Money, with Row C open (confirmClose),');
+    assert.deepStrictEqual([await text('.k-dialog-t'), await text('.k-dialog-m'), await text('.k-dlg-b[data-v="0"]'), await text('.k-dlg-ok')],
+      ['Leave the count?', 'The count so far goes.', 'Stay', 'Leave it'], 'not asked in the sheet\'s own words');
+    await answer(0);
+    assert.strictEqual((await shows()).place, 'inbox', '"Stay" left Inbox');
+    assert.strictEqual(await text('.dk-detail .k-sheet-title'), 'Row C');
+    await page.click('.dk-item[data-args="money"]');
+    await asks('Money clicked again');
+    await answer(1);
+    assert.strictEqual((await shows()).place, 'money');
+    assert.strictEqual(await text('.dk-detail'), 'Nothing selected');
+    assert.deepStrictEqual(errors, [], 'page errors: ' + errors.join(' | '));
+  } finally { await browser.close(); }
+});
+
 runAll();

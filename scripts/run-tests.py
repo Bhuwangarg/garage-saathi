@@ -117,6 +117,9 @@ PORT_VARS = {
     # "Edit this fill" by each login that may correct a fill (18 Dec): what was taken off a fill stays off on the
     # server and on the phone, read back after the phone has pulled the server's copy.
     "test_next_fuel.js": "NEXTFUEL_PORT",
+    # The desk's pane asks before a click in the list or the sidebar, its own Back or the browser's Back throws away
+    # what was typed in it (client sweep, 17 Dec, F6).
+    "test_next_desk_browser.js": "NEXTDESK_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
