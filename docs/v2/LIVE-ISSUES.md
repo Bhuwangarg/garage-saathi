@@ -101,6 +101,14 @@ crew PII, GPS, reviews and `crewnotes` only.
 
 **Severity: medium, and unconfirmed in production.**
 
+**Fixed in the code, 18 Dec 2026; live once that code is deployed.** On
+Postgres every write that hands out a rev first takes one transaction advisory
+lock, the same in every container, and reads `MAX(rev)` only once it holds it;
+the commit releases it (`_base_rev` in `sync_server.py`, server-bugs report of
+17 Dec, D4). Two containers can no longer give two rows one rev. SQLite is as
+it was: it runs as one process. The rest of this section describes the hazard
+as it stood, and the query below still shows whether it happened before then.
+
 `push()` allocates `rev = SELECT MAX(rev)+1` under `_lock`, a
 `threading.Lock()` at `sync_server.py:153` — one lock per process. Vercel runs
 several containers, so two concurrent pushes can read the same maximum.
