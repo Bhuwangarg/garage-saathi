@@ -24,6 +24,9 @@ What must hold:
   - two devices editing different R fields from one base both land; the same R field from both: the
     later push wins, whatever its stamp;
   - a gate check's items are one field: not named, they are the stored items; named, the device's;
+  - a gate check released or sent to the office from an old copy is judged on the items it will be stored
+    with (review of 18 Dec, F3): the guard judged the old copy's items, all passed, and the stored items
+    put back after it held the AC another phone had failed, so the bus was released with a failed item;
   - a record with no base, with base but no valid touched, or a delete, behaves exactly as before
     (the same outcome as on bc79b27, the D2 bug included); a base equal to the stored stamp is the
     normal path, a base one below it is an old copy;
@@ -246,6 +249,67 @@ got, _ = row("gatechecks", "gc-1")
 check("named, the device's items are taken, merged per item as before: an item it does not send is kept",
       landed(r) and set(got.get("items") or {}) == {"ac", "blankets"}
       and got["items"]["ac"].get("ok") is True, str(got.get("items")))
+
+print("\nA gate check's status is judged on the items it will be stored with (review of 18 Dec, F3)")
+ALL = {k: ({"ok": True, "photo": "/uploads/%s.jpg" % k} if ph else {"ok": True}) for k, ph in S.GATE_ITEMS}
+AC_FAILED = dict(ALL, ac={"ok": False, "note": "not cold"})
+NO_RELEASE = ["a bus can only be released when every item passed"]
+NOT_TO_OFFICE = ["only a check with a failed item goes to the office"]
+
+
+def started(rid, items):
+    """A supervisor's gate round on b1 with these items; returns the stored copy and its stamp."""
+    at = stamp()
+    r = push(SUP, "gatechecks", {"id": rid, "busId": "b1", "driverId": "d-1", "status": "open", "startedAt": at,
+                                 "items": items}, at)
+    assert landed(r), r
+    return row("gatechecks", rid)
+
+
+def reasons(r):
+    return [x.get("reason") for x in r["refused"]]
+
+
+copy, base = started("gc-2", ALL)
+check("their phone fails the AC on a round where every item had passed",
+      landed(push(SUP, "gatechecks", dict(copy, items=AC_FAILED), stamp(), base=base, touched=["items"])))
+latest, lbase = row("gatechecks", "gc-2")
+r = push(SUP, "gatechecks", dict(latest, status="released"), stamp(), base=lbase, touched=[])
+check("releasing the bus from the latest copy is refused, as before", reasons(r) == NO_RELEASE, str(r))
+r = push(SUP, "gatechecks", dict(copy, status="released"), stamp(), base=base, touched=[])
+got, _ = row("gatechecks", "gc-2")
+check("releasing it from the desk's old copy, where every item passed, is refused the same",
+      r["applied"] == 0 and reasons(r) == NO_RELEASE, str(r))
+check("  ...and the check stays open, the AC failed, released at no time",
+      got.get("status") == "open" and got["items"]["ac"].get("ok") is False and not got.get("releasedAt"), str(got))
+check("their phone re-checks the AC",
+      landed(push(SUP, "gatechecks", dict(got, items=ALL), stamp(), base=row("gatechecks", "gc-2")[1],
+                  touched=["items"])))
+r = push(SUP, "gatechecks", dict(copy, status="released"), stamp(), base=base, touched=[])
+got, _ = row("gatechecks", "gc-2")
+check("  ...and then the same release from the desk's old copy lands, on the stored items",
+      landed(r) and got.get("status") == "released" and got.get("releasedAt")
+      and S._gate_outcome(got.get("items")) == "pass", str(r))
+
+copy, base = started("gc-3", AC_FAILED)
+check("a phone re-checks the AC on a round where it had failed",
+      landed(push(SUP, "gatechecks", dict(copy, items=ALL), stamp(), base=base, touched=["items"])))
+r = push(SUP, "gatechecks", dict(copy, status="awaiting"), stamp(), base=base, touched=[])
+got, _ = row("gatechecks", "gc-3")
+check("sending it to the office from the desk's old copy, where the AC failed, is refused as on the latest",
+      r["applied"] == 0 and reasons(r) == NOT_TO_OFFICE, str(r))
+check("  ...and the check stays open, every item passed, sent at no time",
+      got.get("status") == "open" and S._gate_outcome(got.get("items")) == "pass" and not got.get("sentAt"),
+      str(got))
+copy, base = started("gc-4", AC_FAILED)
+check("a phone retakes a photo on a round where the AC failed",
+      landed(push(SUP, "gatechecks", dict(copy, items=dict(AC_FAILED, blankets={"ok": True, "photo": "/uploads/b2.jpg"})),
+                  stamp(), base=base, touched=["items"])))
+r = push(SUP, "gatechecks", dict(copy, status="awaiting"), stamp(), base=base, touched=[])
+got, _ = row("gatechecks", "gc-4")
+check("  ...and sending it to the office from the desk's old copy lands, on the stored items",
+      landed(r) and got.get("status") == "awaiting" and got.get("sentAt")
+      and got["items"]["blankets"].get("photo") == "/uploads/b2.jpg", str(r))
 
 print("\nWithout a valid pair, exactly as before (bc79b27 gives the same outcomes)")
 # The auditor's case as it is today, the bug included: these pin the behaviour the contract keeps.

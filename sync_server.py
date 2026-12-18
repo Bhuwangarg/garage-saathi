@@ -3184,6 +3184,16 @@ def _gate_outcome(items):
     return "fail" if failed else "pass"
 
 
+def _gate_items_problem(status, items):
+    """Why a check cannot go to `status` with these items, or None."""
+    verdict = _gate_outcome(items)
+    if status == "released" and verdict != "pass":
+        return "a bus can only be released when every item passed"
+    if status == "awaiting" and verdict != "fail":
+        return "only a check with a failed item goes to the office"
+    return None
+
+
 def _gate_failed(items):
     items = items if isinstance(items, dict) else {}
     return [k for k, _ in GATE_ITEMS if isinstance(items.get(k), dict) and items[k].get("ok") is False]
@@ -3238,15 +3248,13 @@ def _guard_gatecheck(data, actor, old, manager, c):
             return "invalid service"
         if status == "open":
             return None
-        verdict = _gate_outcome(data.get("items"))
+        why = _gate_items_problem(status, data.get("items"))
+        if why:
+            return why
         if status == "released":
-            if verdict != "pass":
-                return "a bus can only be released when every item passed"
             data["releasedAt"] = now_ms()
             return None
         if status == "awaiting":
-            if verdict != "fail":
-                return "only a check with a failed item goes to the office"
             data["sentAt"] = now_ms()
             return None
         return "invalid gate check status"
@@ -5524,6 +5532,17 @@ def push(records, actor=None):
                 # clock said, and the phone has to pull it back.
                 if old_copy:
                     _keep_untouched(store, data, json.loads(row[1]), touched)
+                    # A gate check's items put back here are the ones it is stored with, and the guard judged the
+                    # old copy's: a desk's copy from before a phone failed the AC, every item passed on it,
+                    # released the bus with the AC failed (review of 18 Dec, F3). The status this write sets is
+                    # judged again on the items it will be stored with, as it is on the latest copy.
+                    why = (store == "gatechecks" and data.get("status") != existing.get("status")
+                           and _gate_items_problem(data.get("status"), data.get("items")))
+                    if why:
+                        rejected += 1
+                        refused.append({"store": store, "id": rid, "reason": why})
+                        print("push refused: %s/%s by %s — %s" % (store, rid, actor["id"], why))
+                        continue
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
