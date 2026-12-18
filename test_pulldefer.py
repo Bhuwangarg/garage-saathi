@@ -97,13 +97,22 @@ check("…and reaches the same cursor", plain_cursor == rev)
 
 print("\n`store=` cannot widen what a login receives")
 # gpsevents is one of the stores a driver may never be sent. Asking for it by name
-# must not hand it over -- and must not advance their cursor either, or they would
-# step over records they are allowed to have.
+# must not hand it over.
+#
+# And it does move the cursor, to the end of the table. This used to say the cursor
+# must NOT move, "or they would step over records they are allowed to have", but the
+# cursor an only-these-stores pull returns is not the one that guards those records:
+# both clients store it as lastRevDeferred, the GPS pass's own cursor, and never as
+# the main one (v2/sync.js and sync.js, pullPage). Nothing in these stores can reach
+# this login, so they hold all of it up to the table's end. Held at `since` instead,
+# that cursor never moved, and drainPlan() ran the GPS pass again on every tick after
+# a first sync: store, mechanic and driver PCs polled twice every four seconds
+# (speed report of 17 Dec, #7).
 check("gpsevents is denied to a driver in the first place", "gpsevents" in S._never_for(DRIVER))
 page = S.pull(0, actor=DRIVER, only=DEFER)
 check("a driver asking for it by name gets nothing", page["records"] == [])
 check("…is told there is no more", page["more"] is False)
-check("…and their cursor does NOT move", page["maxRev"] == 0)
+check("…and their GPS cursor moves to the end of the table", page["maxRev"] == rev)
 
 d_main, _, _ = drain(DRIVER, defer=DEFER)
 # `buses`, not `jobcards`: job cards are filtered per record now, which is not
