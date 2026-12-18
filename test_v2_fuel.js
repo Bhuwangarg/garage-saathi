@@ -1898,6 +1898,41 @@ test('16.7c ROUND 8 item 5: a fill writes lat and lng only with a position, and 
   assert(b.ok && !('lat' in b.rec) && !('lng' in b.rec), 'a fill without a position carries lat or lng: ' + JSON.stringify(b.rec));
 });
 
+/* 16.7d (18 Dec): a correction here writes what it takes away, as Next's does since 0a40846 and ebabb3a. The server puts
+ * back every field a write leaves out (sync_server.py _merge_stale_fields, fuel among its stores), so a pump or a place
+ * emptied by deleting the key came back on the next sync. And a reading written into a fill Next marked "Odometer not
+ * working" (noKm, which this screen does not show) kept the mark: Next then opened the fill with no km box, and its next
+ * correction there wrote 0 over the reading. The stored copy is merged under the write as the server merges it. */
+const HELD = () => ({ id: 'f-held', busId: 'b1', litres: 40, cost: 3680, odometer: 0, full: true, at: T - DAY, by: 'u-crew',
+  pump: 'Test Pump', place: 'Test Place', noKm: true });
+async function rule167d(l) {
+  const v = l.Fuel.validateFill({ kind: 'fuel', busId: 'b1', litres: '40', cost: '3680', odometer: '41200', full: 'full' }, { lastKm: 41000, edit: true });
+  assert(v.ok, JSON.stringify(v));
+  const res = await l.Fuel.writeFill({ kind: 'fuel', edit: l.db.row('fuel', 'f-held'), vals: v, busId: 'b1', pump: ' ', place: '', me: { id: 'u-sup', role: 'supervisor' } });
+  assert(res.ok, JSON.stringify(res));
+  const sent = l.db.row('fuel', 'f-held'), kept = Object.assign({}, HELD());
+  Object.keys(sent).forEach((k) => { kept[k] = sent[k]; });            // the server's merge: what the write leaves out stays
+  assert.deepStrictEqual(plain({ pump: kept.pump, place: kept.place, odometer: kept.odometer, noKm: kept.noKm }),
+    { pump: '', place: '', odometer: 41200, noKm: false }, 'after the server\'s merge the fill holds ' + JSON.stringify(sent));
+}
+test('16.7d a correction writes an emptied pump and place empty, and a reading written ends Next\'s "Odometer not working" mark', () => rule167d(load({ db: { buses: r8db().buses, fuel: [HELD()] } })));
+mustRedAsync('16.7e MUTANT: an emptied pump deleted turns 16.7d red',
+  { db: { buses: r8db().buses, fuel: [HELD()] }, src: mutant("if (pump) rec.pump = pump; else if (o.edit) rec.pump = '';", 'if (pump) rec.pump = pump; else if (o.edit) delete rec.pump;') }, rule167d);
+mustRedAsync('16.7f MUTANT: an emptied place deleted turns 16.7d red',
+  { db: { buses: r8db().buses, fuel: [HELD()] }, src: mutant("if (place) rec.place = place; else if (o.edit) rec.place = '';", 'if (place) rec.place = place; else if (o.edit) delete rec.place;') }, rule167d);
+mustRedAsync('16.7g MUTANT: the mark kept under a reading turns 16.7d red',
+  { db: { buses: r8db().buses, fuel: [HELD()] }, src: mutant('if (o.edit && odoValue !== null) rec.noKm = false;', '') }, rule167d);
+test('16.7h a correction with no reading leaves Next\'s mark as it was, and a new fill writes no empty pump, place or mark', async () => {
+  const l = load({ db: { buses: r8db().buses, fuel: [HELD()] } });
+  const v = l.Fuel.validateFill({ kind: 'fuel', busId: 'b1', litres: '41', cost: '3700', odometer: '', full: 'full' }, { lastKm: 41000, edit: true, broken: true });
+  assert(v.ok, JSON.stringify(v));
+  await l.Fuel.writeFill({ kind: 'fuel', edit: l.db.row('fuel', 'f-held'), vals: v, busId: 'b1', pump: 'Test Pump', place: 'Test Place', me: { id: 'u-sup', role: 'supervisor' } });
+  const after = l.db.row('fuel', 'f-held');
+  assert(after.noKm === true && after.odometer === 0 && after.litres === 41, 'a correction with no reading moved the mark: ' + JSON.stringify(after));
+  const n = await l.Fuel.writeFill({ kind: 'fuel', busId: 'b1', vals: { litres: 40, cost: 3680, odo: 41500, full: true }, me: { id: 'u-sup', role: 'supervisor' }, pump: '', place: '' });
+  assert(n.ok && !('pump' in n.rec) && !('place' in n.rec) && !('noKm' in n.rec), 'a new fill carries keys it never had: ' + JSON.stringify(n.rec));
+});
+
 // 16.8 item 9: every pass in one list -- counts, a search over every pass, at a vendor longest out first, then back.
 const R8_PASSES = () => [
   { id: 'g1', no: 'OJ-1', status: 'out', issuedAt: T - 20 * DAY, vendorName: 'Vendor A', unitName: 'Alternator', unitSerial: 'ALT-1', busId: 'b1', componentId: 's1' },

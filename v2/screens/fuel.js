@@ -1957,10 +1957,15 @@
     if (!(o.edit && v.odoKeep)) rec.odometer = odoValue === null ? 0 : odoValue;
     if (kind === 'fuel') {
       rec.full = v.full === true;
+      // A reading written into a fill Saathi Next marked "Odometer not working" (noKm, a field this screen does not show)
+      // ends the mark. Kept under the reading, Next drew the fill with no km box and its next correction wrote 0 over it.
+      if (o.edit && odoValue !== null) rec.noKm = false;
       var pump = String(o.pump == null ? '' : o.pump).replace(/\s+/g, ' ').trim();
       var place = String(o.place == null ? '' : o.place).trim().slice(0, 500);
-      if (pump) rec.pump = pump; else if (o.edit) delete rec.pump;
-      if (place) rec.place = place; else if (o.edit) delete rec.place;
+      // Emptied on a correction, a pump or a place is written empty, not deleted: the server puts back every field a
+      // write leaves out (sync_server.py _merge_stale_fields), so a deleted one came back on the next sync.
+      if (pump) rec.pump = pump; else if (o.edit) rec.pump = '';
+      if (place) rec.place = place; else if (o.edit) rec.place = '';
       // `lat` and `lng` only when there is a position, as the old app writes them: a fill without one keeps the keys
       // it always had (round 8, item 5).
       if (o.point && isNum(o.point.lat) && isNum(o.point.lng)) { rec.lat = o.point.lat; rec.lng = o.point.lng; }
