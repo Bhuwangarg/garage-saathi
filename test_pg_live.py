@@ -20,6 +20,8 @@ What must hold, and the finding each section is about:
       with no stock-move row, and the push itself got no answer at all.
   D4  Two containers writing at once never give two rows one rev, and a device pulling in between
       receives both rows. It used to move its cursor past the shared rev and never get the second.
+  S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
+      MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
 
 It needs a Postgres it may create and drop databases on, and psycopg for the Python that runs it:
 
@@ -28,6 +30,7 @@ It needs a Postgres it may create and drop databases on, and psycopg for the Pyt
 Without them it does not run, and says so: CI has no Postgres, and test_pgconn.py covers the same
 decisions there with a stand-in. It refuses any host but this machine, because it drops databases.
 """
+import collections
 import json
 import os
 import socket
@@ -356,6 +359,34 @@ try:
     finally:
         a.stop()
         b.stop()
+
+    print("\nS5. Bursts of wrong PINs for one login, sent at once to six containers")
+    name, url = scratch_db("login")
+    srvs = [Server(url) for _ in range(6)]
+    try:
+        checked = []
+        for uid in ("u-m1", "u-m2", "u-m3", "u-d1"):
+            wrong = [p for p in (S.random_pin() for _ in range(400)) if p != PINS[uid]][:24]
+            seen, mu, go = collections.Counter(), threading.Lock(), threading.Barrier(24)
+
+            def guess(i, uid=uid, wrong=wrong, seen=seen, mu=mu, go=go):
+                go.wait()
+                st, _ = srvs[i % len(srvs)].req("POST", "/auth/login", {"userId": uid, "pin": wrong[i]})
+                with mu:
+                    seen[st] += 1
+            ths = [threading.Thread(target=guess, args=(i,)) for i in range(24)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            checked.append(seen[401])
+            check("%s: 24 wrong PINs, each answered: %d checked, %d told to wait" % (uid, seen[401], seen[429]),
+                  seen[401] + seen[429] == 24, "answers %s" % dict(seen))
+        check("no burst had more than %d PINs checked (per burst: %s)" % (S.MAX_FAILS, checked),
+              all(n <= S.MAX_FAILS for n in checked))
+    finally:
+        for sv in srvs:
+            sv.stop()
 finally:
     drop_dbs()
 

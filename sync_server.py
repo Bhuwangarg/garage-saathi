@@ -1028,6 +1028,10 @@ def _upsert_record(c, store, rid, data, updated, base_rev):
 # The key of the one advisory lock every writer of a rev takes on Postgres. Any
 # number nothing else in the database locks on; this one is a hash of the name.
 _REV_LOCK = 86925391995874562
+# The login counters' advisory locks (reserve_attempt) use the two-number form,
+# whose keys can never meet a one-number key like _REV_LOCK: the first number
+# says which kind of key, the second is a hash of the key itself.
+_LOGIN_LOCK_USER, _LOGIN_LOCK_IP = 1735550001, 1735550002
 
 
 def _base_rev(c):
@@ -1183,6 +1187,15 @@ def reserve_attempt(uid, ip, nonce=None):
     ukey, ikey = "u:" + uid, "ip:" + ip
     with _lock:
         c = db()
+        if isinstance(c, _PgConn):
+            # _lock is per process, and several containers take logins: a burst of
+            # wrong PINs sent at once passed the count in each of them before any
+            # had written its failure, 6 to 9 checked against a limit of 5
+            # (server-bugs report, S5). These are held until the commit below.
+            # Account first, then address, every time, so two logins never wait
+            # on each other the other way round.
+            c.execute("SELECT pg_advisory_xact_lock(%d, hashtext(?))" % _LOGIN_LOCK_USER, (ukey,))
+            c.execute("SELECT pg_advisory_xact_lock(%d, hashtext(?))" % _LOGIN_LOCK_IP, (ikey,))
         c.execute("DELETE FROM loginfails WHERE at < ?", (cutoff,))
         for key, limit in ((ukey, MAX_FAILS), (ikey, MAX_IP_FAILS)):
             rows = c.execute("SELECT at FROM loginfails WHERE k=? AND at>=? ORDER BY at ASC",
