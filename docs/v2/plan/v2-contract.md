@@ -598,6 +598,66 @@ quietly.
 Break the else branch and `test_pushstale.py` goes red. Break a merge rule and
 `test_guardmerge.py` goes red. Add a dialog and `test_v2_stale.js` goes red.
 
+### 4.7 An edit made on an old copy: `base` and `touched` (server bug D2, Dec 2026)
+
+> Server-bugs report of 17 Dec, D2 and W2. The revised contract of 18 Dec; the
+> server half and the sync lane's client half are built against it.
+
+§4.3's comparison misses the commonest loss. A phone pushes the **whole record**,
+and its edit can be newer than a change its copy predates: the supervisor closed a
+card, a mechanic's offline phone synced a note, and the card was open again, still
+naming the supervisor as its closer. Where a guard or the merge had changed the
+payload, §4.2's re-stamp applied the phone's old R values even when its stamp lost.
+
+**The wire.** A record of `jobcards`, `buses`, `drivers`, `components` or
+`gatechecks` may carry, beside `data`, a top-level `base` — a non-negative integer,
+the server `updatedAt` of the copy the change started from — and `touched`, the list
+of R fields (§4.4) changed since that copy. The two always travel together, and
+neither is ever stored.
+
+**The old-copy path.** When `base` is an integer, `touched` a list of strings, the
+record is not a delete and the stored row's `updatedAt` is greater than `base`:
+after `_guard_write`, every R field **not** named in `touched` is set back to the
+stored row's value, or removed where the stored row has none. The write is then
+re-stamped above the stored row by §4.2's corrected-payload path and applied, so its
+author pulls the merged copy. **Nothing on this path is refused as `"stale"`.** Names
+that are not R fields are ignored. A gate check's `items` count as **one** field:
+the per-key merge keeps an item a write leaves out, but takes every item it sends as
+sent, so it cannot say which items a device changed.
+
+**Everything else is as before** — no `base`, `base` without a list in `touched`, or
+a delete. v1 and older phones are unchanged, the D2 bug included.
+
+**A reading put down (W2).** `base` is also the only way the server can know the
+sender saw the reading it is changing. When `base` is at or past the stored stamp
+(with `touched` beside it, not a delete) and the actor is the owner or a supervisor,
+each reading §4.4 merges as max or non-null-then-larger stands as sent when it is
+sent as a number, lower or not; an empty one keeps the stored reading. Anyone else,
+or anyone on an old copy, gets the larger reading as before. Which roles may do this
+is the owner's call.
+
+**Why not a refusal.** The first version of this revision refused an old-copy write
+as `"stale"` and left §4.5's client to re-apply the R fields it named. The sync
+lane's probe of that, with the real `v2/sync.js` against a model of the server:
+(A) notes and labour hours changed offline while the store added a part request —
+the labour hours were lost, with nothing pending or quarantined; (B) labour hours
+alone while the supervisor closed the card — quarantined `stale-unresolved`, and
+every Retry refused again. And the corrected-payload path already applied a stale
+push whose payload a guard or the merge had changed, old R values included, so the
+refusal would not have been reached for most of these anyway.
+
+**What it does not fix.** A field outside the R list that no rule in §4.4 decides
+still goes by whole record, and on this path also when the phone's stamp is older.
+The guards judge the R values the phone **sent**, before they are put back: a
+mechanic's offline note on a card verified or re-opened since its copy is refused
+as today, on every Retry; a supervisor's on a card re-opened from verified to done
+lands, but stamps `verifiedBy`/`verifiedAt` from the old copy's `verified`.
+
+**The tests.** `test_push_base.py` (SQLite, and the auditor's case through `/push`
+and `/pull`) and the D2 and W2 sections of `test_pg_live.py` (Postgres).
+`test_push_base.py` also fails if `v2/db.js` `R_FIELDS` and the fields the server
+puts back part.
+
 ## 5. The new store: `nightlist`
 
 **Accepted.** The claim it rests on was verified in source before accepting, not
@@ -1051,3 +1111,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-11-04 | **§10 added** — every v2 write audited against `_guard_write`, with slice B1 owning `test_guardwrite_v2.py`. One row is red: v2's service log must stop at `done` with a photo and must never copy `confirmLogService`'s shape (`LIVE-ISSUES.md` issue 8). One row is flagged for stage 1: the gate round must create the record once with the driver already chosen, because `driverId`/`selfie` are in `GATE_FIXED`. | Coordinator; stage 1 for the gate-round row |
 | 2026-11-04 | **§11 added** — `gatechecks`, `driverreports` and `crewnotes` join the first pass; `dutylog` stays out, for the reason given. Slice B3 owns it. | Coordinator |
 | 2026-11-04 | **§12 added** — `/uploads` is out of this cut; what Me's three upload URLs need from whoever fixes it is written down now rather than after the choice. | Coordinator; shell designer |
+| 2026-12-18 | **§4.7 added** — an edit made on an old copy carries `base` and `touched`; the R fields it did not touch keep the stored values and the write is applied, never refused as stale (server bugs D2, W2). The owner or a supervisor on the latest copy may put a max-merged reading down. Without the pair, nothing changes. | The sweep's lead; the sync lane builds the client half against it |
