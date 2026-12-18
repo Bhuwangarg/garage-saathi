@@ -225,6 +225,20 @@ test('Kit.ago: just now, minutes, hours, yesterday, date, date with year', () =>
   assert.strictEqual(Kit.ago(new Date(2025, 11, 6, 9, 5).getTime() - 86400000, now), '5 Dec 2025');
 });
 
+test('Kit.ago: a timestamp that is not one draws nothing, and never throws', () => {
+  /* the client sweep of 17 Dec (L1): an invalid date reached t('kitMon' + NaN), an unregistered word, which throws; a throw
+     in a screen leaves the phone on a stale screen and the desk on "This screen is not available" */
+  const now = new Date(2026, 11, 6, 15, 0, 0).getTime();
+  [NaN, undefined, Infinity, -Infinity, 'not a date', {}].forEach((ts) => {
+    let got;
+    assert.doesNotThrow(() => { got = Kit.ago(ts, now); }, 'Kit.ago(' + String(ts) + ') threw');
+    assert.strictEqual(got, '', 'Kit.ago(' + String(ts) + ')');
+  });
+  /* a real date still reads as one, whatever form it came in */
+  assert.strictEqual(Kit.ago(new Date(2026, 11, 2, 9, 5), now), '2 Dec at 09:05');
+  assert.strictEqual(Kit.ago('2026-12-02T09:05:00', now), '2 Dec at 09:05');
+});
+
 test('Kit.on is one delegated listener per root and hands over typed args', () => {
   let listeners = 0, handler = null;
   const root = { addEventListener: (t, f) => { listeners++; handler = f; }, contains: () => true };

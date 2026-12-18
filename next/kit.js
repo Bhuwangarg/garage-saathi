@@ -283,8 +283,10 @@ var Kit = (function () {
     return '<div class="k-group">' + row({ act: o.act, args: o.args, title: o.title, sub: t('kitTapRetry'), icon: { name: 'warning', tone: 'red' } }) + '</div>';
   }
 
-  /* section 4.19 "Time". ts and now are epoch milliseconds. */
+  /* section 4.19 "Time". ts and now are epoch milliseconds. A ts that is no date at all (NaN, a missing field) draws
+     nothing: it would reach t('kitMon' + NaN), an unregistered word, and the throw takes the whole screen with it. */
   function ago(ts, now) {
+    if (!isFinite(new Date(ts).getTime())) return '';
     var diff = now - ts;
     if (diff < 60000) return t('justNow');
     var min = Math.floor(diff / 60000);
