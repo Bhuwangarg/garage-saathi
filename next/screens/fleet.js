@@ -151,7 +151,7 @@ var NextFleet = (function (root) {
     n4FlOdoHigherOn: { en: 'This is higher than the {1} fill\'s reading, {0} km. If this fill came after {1}, put that date above.', hi: 'यह {1} की फ़िल की रीडिंग {0} किमी से ज़्यादा है। अगर यह फ़िल {1} के बाद की है, तो ऊपर वह तारीख डालें।' },
     n4FlLastLogged: { en: 'Last fill logged', hi: 'आखिरी फ़िल दर्ज' },
     n4FlLastLoggedSub: { en: '{0} · by {1}', hi: '{0} · {1} ने' },
-    n4FlHistory: { en: 'Fill history', hi: 'फ़िल का इतिहास' },
+    n4FlFillHistory: { en: 'Fill history', hi: 'फ़िल का इतिहास' },
     n4FlLoggedLine: { en: 'Logged {0} by {1}', hi: '{0} को {1} ने दर्ज किया' },
     n4FlLoggedLate: { en: 'Logged {0} by {1}, {2} d after the fill', hi: '{0} को {1} ने दर्ज किया, फ़िल के {2} दिन बाद' },
     n4FlFilledOn: { en: 'Filled on', hi: 'फ़िल की तारीख' },
@@ -689,7 +689,7 @@ var NextFleet = (function (root) {
     var moreHist = all.length > rows.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="n4FuelHist">' + esc(W.t('n4FlMore', [Math.min(20, all.length - rows.length)])) + '</button>' : '';
     var logBtn = ctx.can('addFuel') ? '<div class="n4-fuelbtn">' + K.button({ label: W.t('n4FlFuelLog'), icon: 'plus', act: 'n4FuelNew' }) + '</div>' : '';
     return logBtn + lastH + tiles + byBus + toCheck +
-      (rows.length ? K.group({ head: W.t('n4FlHistory'), rows: rows }) + moreHist : K.empty({ icon: 'fuel', title: W.t('n4FlFuelNone') })) +
+      (rows.length ? K.group({ head: W.t('n4FlFillHistory'), rows: rows }) + moreHist : K.empty({ icon: 'fuel', title: W.t('n4FlFuelNone') })) +
       slotGroup('fuelFoot', ctx);
   }
 

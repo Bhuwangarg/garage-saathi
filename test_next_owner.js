@@ -540,6 +540,28 @@ test('the sheets exist under the names the brief gives, and the bus sheet shows 
   assert.ok(/1[,0-9]*/.test(own));
 });
 
+/* The bus sheet's jobs and the Fuel segment's fills were both n4FlHistory in fleet.js's one word table, and a literal
+   keeps the later of two same-named keys without a word: the bus sheet's jobs were headed "Fill history". */
+test('the bus sheet\'s jobs are headed History and the Fuel list Fill history, in English and in Hindi', () => {
+  const cache = fixture();
+  const HEADS = { en: ['History', 'Fill history'], hi: ['इतिहास', 'फ़िल का इतिहास'] };
+  const heads = (html) => (html.match(/<h2 class="k-section-t">[^<]*<\/h2>/g) || []).map((h) => h.replace(/<[^>]*>/g, ''));
+  const seg = F._state.seg;
+  ['en', 'hi'].forEach((lang) => {
+    W.setLang(lang);
+    try {
+      const bus = heads(reg.sheets.bus({ id: 'b1' }, ctxOf('owner', cache)).body);
+      assert.ok(bus.indexOf(HEADS[lang][0]) >= 0, lang + ': the bus sheet\'s heads are ' + JSON.stringify(bus));
+      assert.ok(bus.indexOf(HEADS[lang][1]) < 0, lang + ': the bus sheet says ' + HEADS[lang][1]);
+      F._state.seg = 'fuel';
+      const el = fake();
+      reg.screens.fleet.render(el, ctxOf('owner', cache));
+      const fuel = heads(el.all());
+      assert.ok(fuel.indexOf(HEADS[lang][1]) >= 0, lang + ': the Fuel segment\'s heads are ' + JSON.stringify(fuel));
+    } finally { W.setLang('en'); F._state.seg = seg; }
+  });
+});
+
 test('the person sheet hides papers from a login without manageDrivers, and draws no NaN', () => {
   const cache = fixture();
   const c = ctxOf('office', cache);

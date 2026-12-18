@@ -70,6 +70,56 @@ test('an unregistered id throws, and a pending word draws English and is listed'
   assert.throws(() => W.register({ today: { en: 'Today', hi: 'कुछ और' } }), /different/);
 });
 
+/* "One word, one place" holds between two register calls, because the second throws. Inside ONE table it cannot be
+   seen: an object literal that names an id twice keeps the later value and says nothing, which is how the bus sheet's
+   job History came to be headed "Fill history". So every word table in next/ is read here as text, and an id written
+   twice in one table fails, named with its file. */
+function tableKeys(src, open) {
+  /* the ids at the top level of the literal whose `{` is at src[open], skipping strings and comments */
+  const keys = [];
+  let depth = 0, i = open, expectKey = false;
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    if (c === '/' && n === '/') { i = src.indexOf('\n', i); if (i < 0) break; continue; }
+    if (c === '/' && n === '*') { i = src.indexOf('*/', i + 2) + 2; continue; }
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1;
+      if (depth === 1 && expectKey && /^\s*:/.test(src.slice(j + 1, j + 20))) keys.push(src.slice(i + 1, j));
+      expectKey = false; i = j + 1; continue;
+    }
+    if (c === '{' || c === '[' || c === '(') { depth++; expectKey = depth === 1; i++; continue; }
+    if (c === '}' || c === ']' || c === ')') { depth--; i++; if (depth === 0) return keys; continue; }
+    if (depth === 1 && c === ',') { expectKey = true; i++; continue; }
+    if (depth === 1 && expectKey && /[A-Za-z_$]/.test(c)) {
+      const id = /^[A-Za-z_$][\w$]*/.exec(src.slice(i))[0];
+      if (/^\s*:/.test(src.slice(i + id.length, i + id.length + 20))) keys.push(id);
+      expectKey = false; i += id.length; continue;
+    }
+    if (!/\s/.test(c)) expectKey = false;
+    i++;
+  }
+  throw new Error('a word table that does not close, at ' + open);
+}
+test('no word table in next/ names one id twice (W.register cannot see a duplicate inside one literal)', () => {
+  const dups = [];
+  let tables = 0, ids = 0;
+  walk(NEXT).filter((p) => /\.js$/.test(p) && p.indexOf(path.sep + 'vendor' + path.sep) < 0).forEach((p) => {
+    const src = read(p);
+    /* a table is a literal handed to W.register, or held in a WORDS variable first (passes.js) */
+    const re = /(?:\bW\.register\(\s*|\bWORDS\s*=\s*)\{/g;
+    let m;
+    while ((m = re.exec(src))) {
+      const keys = tableKeys(src, m.index + m[0].length - 1), seen = {};
+      tables++; ids += keys.length;
+      keys.forEach((k) => { if (seen[k]) dups.push(path.relative(ROOT, p) + ': ' + k); seen[k] = true; });
+    }
+  });
+  /* the scan itself is held too: finding no tables or a handful of ids would pass vacuously */
+  assert.ok(tables >= 25 && ids >= 1500, 'the scan found ' + tables + ' tables and ' + ids + ' ids; it has stopped reading them');
+  assert.deepStrictEqual(dups, [], 'ids written twice in one word table (the later silently wins): ' + dups.join(', '));
+});
+
 /* ---- 2. avatar ----------------------------------------------------------------------------------------- */
 function djb2Index(name) {
   const s = name.trim().toLowerCase();
