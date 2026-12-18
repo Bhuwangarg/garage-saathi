@@ -1870,11 +1870,8 @@ def _guard_crew_login(data, actor, old, c):
     if want == had:
         return None
     if actor["role"] not in MANAGER_ROLES:
-        if want is None:
-            # A copy loaded before the record was linked, sent back whole. The crew manager has no way to
-            # take a link off, so this is not one, and refusing it would cost the edit it carries.
-            data["userId"] = had
-            return None
+        # A copy loaded before the record was linked, sent back whole with no link, never gets here: push()
+        # puts the stored link back before the guards run.
         return "only an owner or a supervisor may link a crew record to a login"
     if want is None:
         return None
@@ -5458,6 +5455,21 @@ def push(records, actor=None):
                 else:
                     data.pop("_createdBy", None)
                     data.pop("_createdRole", None)
+            # A crew manager's copy of a crew record from before it was linked to a login sends the link back
+            # empty (Next makes every crew record with userId null), and a crew manager has no way to take a
+            # link off, so the stored link stands (server-bugs report, S1). It is put back here, before the
+            # replay check and the guards, as _createdBy is, so that keeping it never makes a write a
+            # correction. The guard used to put it back, which changed the payload, and the corrected-payload
+            # path below then stamped such a copy, edited offline before the supervisor moved the driver,
+            # over the newer record: the old bus and seat came back, and a driver marked left since came back
+            # on with their login (review of 18 Dec, F2). bc79b27 refused it as stale. One that wins on its
+            # own stamp is still stamped above the stored row further down, so the crew manager's phone
+            # pulls the link back.
+            relinked = (store == "drivers" and actor is not None and actor["role"] not in MANAGER_ROLES
+                        and isinstance(data, dict) and isinstance(existing, dict) and "userId" in data
+                        and not data["userId"] and bool(existing.get("userId")))
+            if relinked:
+                data["userId"] = existing["userId"]
             # Idempotent replay, checked before every rule below.
             #
             # A phone that pushed successfully and lost the RESPONSE retries the
@@ -5505,7 +5517,8 @@ def push(records, actor=None):
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
-                if old_copy or _as_compared(store, data) != before_guard:
+                if (old_copy or _as_compared(store, data) != before_guard
+                        or relinked and upd > (row[0] or 0)):
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts

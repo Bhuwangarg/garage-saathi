@@ -17,6 +17,13 @@ What must hold:
     record was linked, sent back with no login, keeps the link rather than losing the work.
   - _sync_disabled_login and rebuild_disabled_logins switch off only driver and conductor logins: a
     record already stored naming a manager's login (as the bug left them) switches nobody else off.
+  - keeping the link is never what lets an older write in (review of 18 Dec, F2). Kept by the guard, it
+    changed the payload, and push() stamps a payload its guards changed above the stored row and applies
+    it: the crew manager's copy from before the link, edited offline and pushed after the supervisor
+    linked the login and moved the driver, put the old bus and seat back, and a driver marked left since
+    came back on with their login. A write without base and touched stamped older than the stored record
+    is refused "stale", as on bc79b27. One that wins is still stamped above, so the crew manager's phone
+    pulls the link back, and the same push sent again after its answer was lost is taken as a replay.
 
 Drives push() against a throwaway SQLite file. Every login is made here with a random PIN that is never
 printed.
@@ -60,9 +67,20 @@ def token(u):
     return r and r["token"]
 
 
-def push(actor, store, rid, data):
+def push(actor, store, rid, data, upd=None):
+    """One record, as a phone sends it, stamped now unless `upd` says when the phone saved it."""
     time.sleep(0.002)
-    return S.push([{"store": store, "id": rid, "updatedAt": S.now_ms(), "data": dict(data, id=rid)}], actor)
+    return S.push([{"store": store, "id": rid, "updatedAt": upd or S.now_ms(),
+                    "data": dict(S.json.loads(S.json.dumps(data)), id=rid)}], actor)
+
+
+def stamped(store, rid):
+    """The stamp the server keeps the row under."""
+    c = S.db()
+    try:
+        return c.execute("SELECT updatedAt FROM records WHERE store=? AND id=?", (store, rid)).fetchone()[0]
+    finally:
+        c.close()
 
 
 def stored(store, rid):
@@ -171,6 +189,51 @@ def main():
           not S.login_disabled(store["id"]) and not S.login_disabled(owner["id"]))
     check("  ...nor the supervisor", not S.login_disabled(sup["id"]))
     check("  ...and still switches off a conductor whose only crew record is left", S.login_disabled(cond["id"]))
+
+    print("\nKeeping the link never lets an older write in (review of 18 Dec, F2; v1 and phones without the pair)")
+    drv3, drv4, drv5 = login("D Three", "driver"), login("D Four", "driver"), login("D Five", "driver")
+    crew = {"name": "D Three", "phone": "9000000001", "busId": "b1", "driverSlot": 1, "userId": None,
+            "status": "active"}
+    push(sup, "drivers", "crew-s", crew)
+    copy = stored("drivers", "crew-s")            # the crew manager's phone has it, before the link
+    edited = S.now_ms()                           # and puts the phone number right, offline
+    push(sup, "drivers", "crew-s", dict(stored("drivers", "crew-s"), userId=drv3["id"], busId="b2", driverSlot=2))
+    res = push(cm, "drivers", "crew-s", dict(copy, phone="9000000002"), edited)
+    got = stored("drivers", "crew-s")
+    check("the crew manager's copy from before the link, pushed after the supervisor's move, stamped older: "
+          "refused stale", reasons(res) == ["stale"] and res["applied"] == 0, "%r" % res)
+    check("  ...and the record keeps the link, the bus and the seat",
+          got.get("userId") == drv3["id"] and got.get("busId") == "b2" and got.get("driverSlot") == 2
+          and got.get("phone") == "9000000001", "stored %r" % got)
+    push(sup, "drivers", "crew-l", dict(crew, name="D Four"))
+    copy = stored("drivers", "crew-l")
+    edited = S.now_ms()
+    push(sup, "drivers", "crew-l", dict(stored("drivers", "crew-l"), userId=drv4["id"]))
+    push(sup, "drivers", "crew-l", dict(stored("drivers", "crew-l"), status="left"))
+    check("the supervisor links a driver's login and marks them left: the login is off",
+          S.login_disabled(drv4["id"]))
+    res = push(cm, "drivers", "crew-l", dict(copy, phone="9000000003"), edited)
+    check("the crew manager's older copy, still active, pushed after: refused stale",
+          reasons(res) == ["stale"] and res["applied"] == 0, "%r" % res)
+    check("  ...the driver is still left, and their login still off",
+          stored("drivers", "crew-l").get("status") == "left" and S.login_disabled(drv4["id"]),
+          "stored %r" % stored("drivers", "crew-l"))
+    push(sup, "drivers", "crew-w", dict(crew, name="D Five", userId=drv5["id"]))
+    copy = dict(stored("drivers", "crew-w"), userId=None, phone="9000000004")
+    time.sleep(0.005)
+    at = S.now_ms()
+    res = push(cm, "drivers", "crew-w", copy, at)
+    kept = stored("drivers", "crew-w")
+    check("a copy from before the link that wins on its own stamp lands, and keeps the link",
+          res["applied"] == 1 and kept.get("userId") == drv5["id"] and kept.get("phone") == "9000000004",
+          "%r, stored %r" % (res, kept))
+    check("  ...stamped after the phone's own edit, so the phone takes the copy with the link",
+          stamped("drivers", "crew-w") > at and kept.get("updatedAt") > at, "stored %r, sent %s" % (kept, at))
+    again = push(cm, "drivers", "crew-w", copy, at)
+    check("the same push sent again after its answer was lost: applied, nothing refused",
+          again["applied"] == 1 and not again["refused"], "%r" % again)
+    check("  ...taken as the replay it is: the record is as the first one left it, not written again",
+          stored("drivers", "crew-w") == kept, "%r, then %r" % (kept, stored("drivers", "crew-w")))
 
     print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
     return 1 if FAILS else 0
