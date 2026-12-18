@@ -625,6 +625,34 @@ async function baseSentCase() {
   check('D2 …and a record the server took leaves no base behind', h.Sync.info().pending === 0 && !(await h.DB._rawGet('outboxbase', 'jobcards|j1')));
 }
 
+/* A stamp this PC's own fast clock put on a save, before saves were stamped with the server's (D3 above), is no copy the
+ * server ever held: the server stored that save clamped to its own time. Sent as `base` it would say this change was
+ * made on a copy newer than any the server has -- never stale, whatever landed since -- and, the shared contract says,
+ * let an owner's or a supervisor's push take a reading somebody else moved up back down. A base more than the server's
+ * five minutes ahead of its clock is not known, and is not sent; one inside them is, on either road a record goes by. */
+async function baseFastCase() {
+  for (const road of ['in a batch', 'one at a time']) {
+    const h = load({ clockOffset: String(-FAST), outbox: JSON.stringify(['jobcards|j1', 'jobcards|j2']) });
+    // Saved here, and sent, before this build: on disk with the PC's own stamp.
+    await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Brakes weak', status: 'open', updatedAt: Date.now() - 60000 });
+    await h.DB.patch('jobcards', 'j1', (c) => { c.remark = 'pads ordered'; });
+    // A copy stamped by a phone set four minutes forward, which the server keeps as it came.
+    const near = serverNow() + 4 * 60000;
+    await h.DB.putRaw('jobcards', { id: 'j2', problem: 'Wiper stuck', status: 'open', updatedAt: near });
+    await h.DB.patch('jobcards', 'j2', (c) => { c.remark = 'blade ordered'; });
+    h.server.reply = (body) => (road === 'one at a time' && body.records.length > 1 ? { status: 413, error: 'push too large' }
+      : { ok: true, applied: body.records.length, rejected: 0, refused: [], maxRev: 12 });
+    h.Sync.start({});
+    await settle();
+    h.stopTimers();
+    const j1 = lastSent(h, 'j1'), j2 = lastSent(h, 'j2');
+    const alone = road === 'one at a time' ? !!j1 && !!j2 && sentOf(h, 'j1').length === 2 : true;
+    check('D2 a copy stamped by this PC\'s fast clock sends no `base`, ' + road,
+          alone && !!j1 && !('base' in j1) && j1.data.remark === 'pads ordered');
+    check('D2 …while one stamped inside the server\'s five minutes sends its stamp, ' + road, alone && !!j2 && j2.base === near);
+  }
+}
+
 async function baseStaleCase() {
   const h = load({ outbox: JSON.stringify(['jobcards|j1']) });
   const S0 = Date.now() - 600000, S1 = Date.now() - 60000;
@@ -839,6 +867,7 @@ function isolationCase() {
   await fastClockStampCase();
   await fastClockPullCase();
   await baseSentCase();
+  await baseFastCase();
   await baseStaleCase();
   await basePullCase();
   await baseSavedDuringPushCase();

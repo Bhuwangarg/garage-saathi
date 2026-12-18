@@ -1979,6 +1979,14 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     let bases = {};
     try { bases = DB.basesAt ? await DB.basesAt([...sentAs.keys()]) : {}; } catch (e) { bases = {}; }
     if (gen !== copyGen) throw staleCopy();
+    /* Nor is one more than the server's own five minutes ahead of its clock (decidePage's window, server bug D3): no
+     * copy the server holds carries it. It is this PC's own fast clock -- a save made before saves were stamped with
+     * the server's, or since the clock jumped -- and the server stored that save clamped to its time. Sent, it would
+     * say this change was made on a copy newer than anything the server has, never stale whatever landed since, and
+     * under the shared contract it would let an owner's push take back down a reading somebody else had moved up. Not
+     * known, so not sent, on either road below. */
+    const skew = typeof PullApply.FUTURE_MS === 'number' ? PullApply.FUTURE_MS : 300000;
+    for (const key of Object.keys(bases)) { if (!(bases[key] <= now() + skew)) delete bases[key]; }
     for (const [key, rec] of sentAs) { if (Number.isInteger(bases[key]) && bases[key] >= 0) rec.base = bases[key]; }
 
     let res;
