@@ -1840,17 +1840,30 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
   // Build the wire record for an outbox key. Reads tombstones too (so deletes
   // sync) via the raw getter. Returns null if the row truly vanished.
-  // `bases`, when given, is DB.basesAt() for the push (the batch puts them on after its reads): a record that has
-  // one carries it as `base` (server bug D2) -- the server's stamp of the copy its change started from, so the
-  // server can tell whether somebody else's write has landed since. Without it the record goes as it always did.
+  // `bases`, when given, is DB.basesOf() for the push (the batch puts them on after its reads): see withBase.
   async function recordForKey(key, bases) {
     const i = key.indexOf('|');
     const store = key.slice(0, i), id = key.slice(i + 1);
     const rec = (DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id));
     if (!rec) return null;
-    const out = { store, id, data: rec, updatedAt: rec.updatedAt || 0 };
-    const at = bases ? bases[key] : null;
-    if (Number.isInteger(at) && at >= 0) out.base = at;
+    return withBase({ store, id, data: rec, updatedAt: rec.updatedAt || 0 }, key, bases);
+  }
+  /* WHAT A CHANGE STARTED FROM, AND WHAT IT CHANGED (server bug D2; the contract as revised on 18 Dec 2026). A record
+   * whose base snapshot can say (DB.basesOf) carries both, and never one without the other: `base`, the server's
+   * stamp of the copy its pending change started from, and `touched`, the R fields (db.js R_FIELDS) the record as it
+   * goes has changed since that copy -- [] when it changed none. A server holding a newer copy than `base` puts back
+   * every R field `touched` does not name, keeps the ones it does, merges the rest by its domain rules and stamps the
+   * result above both, so this device pulls it: nothing is refused as stale on that road. `base` alone was the first
+   * contract, and it lost work: refused as stale on it, the re-apply here (reapplyStale) puts back only the R fields it
+   * can name, so labour hours saved with a note were dropped with nothing left owed and nobody told, and a change that
+   * named no R field (labour hours alone, on a card closed meanwhile) was put aside and refused again on every Retry
+   * (this lane's probe, 18 Dec, against a model of that contract). A record whose snapshot cannot say goes with
+   * neither, as it always did, and the server judges it by its stamp. */
+  function withBase(out, key, bases) {
+    const b = bases ? bases[key] : null;
+    if (!b || !DB.touchedFrom) return out;
+    out.base = b.at;
+    out.touched = DB.touchedFrom(out.store, b.base, out.data);
     return out;
   }
   /* A server copy as a base: its R fields, at the stamp the server keeps the row under -- the one a later push's
@@ -1996,22 +2009,22 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       sentAs.set(key, rec);
     }
     if (!recs.length) return;
-    /* The stamp each change started from, for the batch in one read, and on each record as `base` (server bug D2;
-     * recordForKey). After the records are read, not before: a wait ahead of the reads hid test_v2_daily_work.js
-     * K5's check that a tick waits for the waiting list a reload rebuilds. One that cannot be read is not sent, and
-     * the record goes as it did before. */
+    /* What each change started from, for the batch in one read, and on each record as `base` and `touched` (server
+     * bug D2; withBase). After the records are read, not before: a wait ahead of the reads hid test_v2_daily_work.js
+     * K5's check that a tick waits for the waiting list a reload rebuilds. A snapshot that cannot be read sends
+     * neither, and the record goes as it did before. */
     let bases = {};
-    try { bases = DB.basesAt ? await DB.basesAt([...sentAs.keys()]) : {}; } catch (e) { bases = {}; }
+    try { bases = DB.basesOf ? await DB.basesOf([...sentAs.keys()]) : {}; } catch (e) { bases = {}; }
     if (gen !== copyGen) throw staleCopy();
-    /* Nor is one more than the server's own five minutes ahead of its clock (decidePage's window, server bug D3): no
-     * copy the server holds carries it. It is this PC's own fast clock -- a save made before saves were stamped with
-     * the server's, or since the clock jumped -- and the server stored that save clamped to its time. Sent, it would
-     * say this change was made on a copy newer than anything the server has, never stale whatever landed since, and
-     * under the shared contract it would let an owner's push take back down a reading somebody else had moved up. Not
-     * known, so not sent, on either road below. */
+    /* Nor is a stamp more than the server's own five minutes ahead of its clock (decidePage's window, server bug D3):
+     * no copy the server holds carries it. It is this PC's own fast clock -- a save made before saves were stamped
+     * with the server's, or since the clock jumped -- and the server stored that save clamped to its time. Sent, it
+     * would say this change was made on a copy newer than anything the server has, so whatever landed since would be
+     * written over rather than merged, and under the contract an owner's push could take back down a reading somebody
+     * else had moved up. Not known, so neither goes, on either road below. */
     const skew = typeof PullApply.FUTURE_MS === 'number' ? PullApply.FUTURE_MS : 300000;
-    for (const key of Object.keys(bases)) { if (!(bases[key] <= now() + skew)) delete bases[key]; }
-    for (const [key, rec] of sentAs) { if (Number.isInteger(bases[key]) && bases[key] >= 0) rec.base = bases[key]; }
+    for (const key of Object.keys(bases)) { if (!(bases[key].at <= now() + skew)) delete bases[key]; }
+    for (const [key, rec] of sentAs) withBase(rec, key, bases);
 
     let res;
     if (!token) throw noTokenNow();
@@ -2115,6 +2128,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // something is actually wrong.
     for (const key of byKey.values()) {
       readAt.set(key, writeSeq.get(key) || 0);
+      // The batch's snapshots, and `touched` measured against this read: a save since the batch's is in it.
       const read1 = await recordForKey(key, bases);
       if (!read1) { dropKey(key); saveOutbox(); continue; }
       const rec = outgoing(read1);               // the same copy the batch sent: links only, each once

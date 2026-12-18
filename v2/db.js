@@ -302,14 +302,19 @@ const BASE_MAX_BYTES = 16384;
 const BASE_STORE = 'outboxbase';
 const baseKey = (store, id) => store + '|' + id;
 const _sameVal = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+// The R fields where a record differs from its base: what touched() names, in R_FIELDS order, wherever it is asked.
+const _touchedOf = (store, base, row) => R_FIELDS[store].filter((f) => !_sameVal(base[f], row[f]));
 
 /* The snapshot row for `row`'s R fields, or null for a store that has none.
  *
- * `baseAt` is the stamp of that copy, which the push sends as `base` (server bug D2, 17 Dec 2026): a device sent its
- * whole record with only its own stamp, so the server could not tell a change made on the copy it holds from one
- * made on a copy somebody has changed since, and a note added offline to a card closed meanwhile put the card back
- * open. 0 for a record this device makes, which started from nothing; null where the copy carries no stamp, and
- * then nothing is sent rather than a guess. */
+ * `baseAt` is the stamp of that copy (server bug D2, 17 Dec 2026): a device sent its whole record with only its own
+ * stamp, so the server could not tell a change made on the copy it holds from one made on a copy somebody has changed
+ * since, and a note added offline to a card closed meanwhile put the card back open. The push sends it as `base`, and
+ * beside it, always, `touched`: the R fields the record that goes has changed from the ones held here (basesOf,
+ * touchedFrom). With both, a server holding a newer copy keeps this device's value of the fields named and its own
+ * of the rest; the reason `base` never goes alone is in v2/sync.js, withBase (the contract as revised on 18 Dec).
+ * 0 for a record this device makes, which started from nothing; null where the copy carries no stamp, and then
+ * neither goes rather than a guess. Nor does either for an unbounded snapshot, which holds no fields to measure. */
 function _baseRow(store, id, row) {
   const fields = R_FIELDS[store];
   if (!fields) return null;
@@ -712,7 +717,7 @@ const DB = {
     if (!snap || snap.unbounded || !snap.base) return [];
     const row = await this._rawGet(store, id);
     if (!row) return [];
-    return fields.filter((f) => !_sameVal(snap.base[f], row[f]));
+    return _touchedOf(store, snap.base, row);
   },
   /* touched() for a whole page's pending keys, in two reads instead of two per
    * record. PullApply.decidePage is pure and this is not, so the fields have to be
@@ -733,23 +738,31 @@ const DB = {
       const snap = snaps[baseKey(store, id)];
       const row = rows[id];
       if (!snap || snap.unbounded || !snap.base || !row) continue;   // cannot say: see touched()
-      out[id] = fields.filter((f) => !_sameVal(snap.base[f], row[f]));
+      out[id] = _touchedOf(store, snap.base, row);
       if (bases) bases[id] = snap.base;
     }
     return out;
   },
-  /* The stamp of the copy each pending change started from (_baseRow's baseAt), for the keys ("store|id") of one
-   * push, in one read: the push sends it as `base` (server bug D2). Only keys that have one are in the answer -- a
-   * store with no R fields, no snapshot, or a snapshot an earlier build took without it. */
-  async basesAt(keys) {
+  /* What each pending change of one push started from, for its keys ("store|id"), in one read: { key: { at, base } },
+   * the stamp of that copy (_baseRow's baseAt) and its R fields. The push sends the stamp as `base` and, measured
+   * from the fields against the record it sends (touchedFrom), `touched` (server bug D2; v2/sync.js withBase). Only a
+   * snapshot that can say both is in the answer: not a store with no R fields, no snapshot, one too large to hold, or
+   * one an earlier build took without its stamp. touched() answers [] for all of those, as it does for a change that
+   * named no R field; the push cannot, because [] there tells the server every R field is its own to put back. */
+  async basesOf(keys) {
     const want = (keys || []).filter((k) => typeof k === 'string' && R_FIELDS[k.slice(0, k.indexOf('|'))]);
     const snaps = await this.bulkRawGet(BASE_STORE, want);
     const out = {};
     for (const k of want) {
-      const at = snaps[k] ? snaps[k].baseAt : null;
-      if (Number.isInteger(at) && at >= 0) out[k] = at;
+      const s = snaps[k];
+      if (!s || s.unbounded || !s.base || !Number.isInteger(s.baseAt) || s.baseAt < 0) continue;
+      out[k] = { at: s.baseAt, base: s.base };
     }
     return out;
+  },
+  // touched(), for a record about to be sent, against a base basesOf() has already read: no read of its own.
+  touchedFrom(store, base, row) {
+    return R_FIELDS[store] && base && row ? _touchedOf(store, base, row) : [];
   },
   /* Say explicitly what a record's base is.
    *
