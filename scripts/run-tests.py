@@ -114,6 +114,9 @@ PORT_VARS = {
     # The job card pressed as a person presses it, phone and desk (client sweep, 17 Dec): what a save leaves on the
     # server is read back.
     "test_next_jobcard.js": "NEXTJOB_PORT",
+    # "Edit this fill" by each login that may correct a fill (18 Dec): what was taken off a fill stays off on the
+    # server and on the phone, read back after the phone has pulled the server's copy.
+    "test_next_fuel.js": "NEXTFUEL_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

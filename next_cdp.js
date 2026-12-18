@@ -8,7 +8,7 @@
  *   const { launch } = require('./next_cdp.js');
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
- *   page: goto, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, waitForSelector,
+ *   page: goto, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
  *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'), context()
  *
  * Only what the suites call is here. click() waits for the element to be drawn, scrolls
@@ -214,6 +214,14 @@ function makePage(send, b, sessionId, ctx) {
     async type(sel, text, o) {
       await page.click(sel, o);
       await S('Input.insertText', { text: String(text) });
+    },
+    /* a box emptied as a person empties it: a click, its text selected, then Backspace as the keyboard sends it */
+    async clear(sel, o) {
+      await page.click(sel, o);
+      await evaluate((s) => { const e = document.querySelector(s); e.focus(); e.select(); return true; }, sel);
+      const key = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 };
+      await S('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, key));
+      await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));
     },
     async screenshot(o) {
       const r = await S('Page.captureScreenshot', { format: 'png' });

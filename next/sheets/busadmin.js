@@ -810,11 +810,12 @@ var NextBusAdmin = (function (root) {
   /* What a fill form adds to a diesel fill (UI 4.7). The fill gets what v2's writeFill gives it: `pump` and `place` as text
      (place at most 500 characters), and `lat` / `lng` only when a place could be read from the text. The spec's "point"
      is v2's lat/lng pair: a record field v2 does not know is erased by v2's next write of that fill. When the text is
-     emptied on a correction, all three go. */
+     emptied on a correction, all three are written empty ('' and null), not deleted: the server puts back every field
+     an edit leaves out (sync_server.py _merge_stale_fields), so a deleted pump came back on the next sync. */
   function applyFill(rec, x, editing) {
     var pump = spaced(x && x.pump), place = String(x && x.place == null ? '' : x.place).replace(/^\s+|\s+$/g, '').slice(0, 500);
-    if (pump) rec.pump = pump; else if (editing) delete rec.pump;
-    if (place) rec.place = place; else if (editing) { delete rec.place; delete rec.lat; delete rec.lng; }
+    if (pump) rec.pump = pump; else if (editing) rec.pump = '';
+    if (place) rec.place = place; else if (editing) { rec.place = ''; rec.lat = null; rec.lng = null; }
     var p = place ? parsePlace(place) : null;
     if (p) { rec.lat = p.lat; rec.lng = p.lng; }
     return rec;
@@ -947,10 +948,13 @@ var NextBusAdmin = (function (root) {
       rec.cost = r.cost;
       /* a bus marked broken since this fill was made: the field was not offered, so it was not blank; keep what it holds */
       if (!broken) rec.odometer = r.odo === null ? 0 : r.odo;
-      /* no full/part any more (owner, 7 Dec): a corrected fill is a whole trip, so an old part-fill mark is dropped */
-      if (isNum(r.belowLast)) rec.odoBelowLast = r.belowLast; else delete rec.odoBelowLast;
-      /* the original app's "Filled to full" is back (owner, 14 Dec), so a fill saved as a part fill by mistake can be put right */
-      if (kind === 'fuel') { if (o.vals.full === false) rec.full = false; else delete rec.full; if (v.noKm) rec.noKm = true; else delete rec.noKm; applyFill(rec, o.extra || {}, true); }
+      /* What a correction takes away is written as false, '' or null, never deleted: the server puts back every field an
+         edit leaves out (sync_server.py _merge_stale_fields), so a tick taken off came back on the next sync, and the
+         next correction of a fill whose "Odometer not working" came back saved its reading as 0. */
+      rec.odoBelowLast = isNum(r.belowLast) ? r.belowLast : null;
+      /* the original app's "Filled to full" is back (owner, 14 Dec), so a fill saved as a part fill by mistake can be put
+         right; written true or false as a new fill writes it (fleet.js entrySpec), which v2 reads too (`full === true`) */
+      if (kind === 'fuel') { rec.full = o.vals.full !== false; rec.noKm = v.noKm; applyFill(rec, o.extra || {}, true); }
       return ctx.write(kind, rec).then(function () { return { ok: true, rec: rec }; });
     });
   }
