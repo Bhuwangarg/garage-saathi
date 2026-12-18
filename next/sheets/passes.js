@@ -147,8 +147,6 @@ var NextPasses = (function (root) {
     gpTakenM: { en: 'It comes off and goes on the shelf.', hi: 'वह उतरकर शेल्फ़ पर जाएगा।' },
     gpSwap: { en: 'Swap them', hi: 'बदल दें' },
     gpFitted: { en: 'Fitted on {0}', hi: '{0} पर लगाया' },
-    gpOffice: { en: 'Office copy', hi: 'Office copy' },
-    gpVendorCopy: { en: 'Vendor copy', hi: 'Vendor copy' },
     /* Not in the owner's table (the build needed them): to be reviewed with it. */
     gpEngineNo: { en: 'Engine no.', hi: 'इंजन नं.' },
     gpChassisNo: { en: 'Chassis no.', hi: 'चेसिस नं.' },
@@ -180,8 +178,10 @@ var NextPasses = (function (root) {
   if (typeof W !== 'undefined') W.register(WORDS);
   function t(id, a) { return W.t(id, a); }
 
-  /* The slip's print labels, English whatever the app language (D10). A fixed table, not W. */
+  /* The slip's print labels, English whatever the app language (D10). A fixed table, not W. The two copies' labels are
+     print words only: kept in W they carried their English in the Hindi slot (gaps sweep, A12). */
   var PRINT_EN = {
+    gpOffice: 'Office copy', gpVendorCopy: 'Vendor copy',
     gpKind: 'Gate pass', gpNo: 'No. {0}', gpRegKv: 'Registration', gpEngineNo: 'Engine no.', gpChassisNo: 'Chassis no.',
     gpPartKv: 'Part', gpSerialNo: 'Serial no.', gpVendor: 'Vendor', gpRemark: 'Remark', gpForJob: 'For job card',
     gpCharged: 'Vendor charged', gpIssuedBy: 'Issued by', gpReceivedBy: 'Received by', gpAuth: 'Auth. Sig'
@@ -304,7 +304,7 @@ var NextPasses = (function (root) {
   function printHtml(m) {
     var L = function (id, a) { return fill(PRINT_EN[id], a); };
     function copy(label) { return '<div class="gp-copy"><p class="gp-copy-t">' + esc(label) + '</p>' + slipHtml(m, L, { date: dmyEn }) + '</div>'; }
-    return copy('Office copy') + copy('Vendor copy');
+    return copy(L('gpOffice')) + copy(L('gpVendorCopy'));
   }
 
   /* The write of an issue. Pure: rows in, the rows to put out. `o.existing` is the pass already written under this id

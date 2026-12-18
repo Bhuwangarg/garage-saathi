@@ -219,6 +219,10 @@ var NextFleet = (function (root) {
     { key: 'medical', word: 'n4FlDocMedical', expiry: true }, { key: 'photo', word: 'n4FlDocPhoto', expiry: false }
   ];
   var PAPER_KINDS = ['insurance', 'fitness', 'puc', 'permit', 'road tax'];
+  /* each kind's name in the app language (words.js), as busadmin.js's paper sheet names it. A record's type is the text
+     it was saved with ("puc", "road tax"), English whatever the language; drawn as stored, a Hindi screen read "puc" on
+     the bus sheet and "road tax" in the list's badge (gaps sweep, A12). */
+  var PAPER_WORD = { insurance: 'baPaperIns', fitness: 'baPaperFit', puc: 'baPaperPuc', permit: 'baPaperPermit', 'road tax': 'baPaperTax' };
 
   function T() { return root.NextToday.util; }
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
@@ -257,10 +261,10 @@ var NextFleet = (function (root) {
       if (!d || !isNum(d.expiry)) continue;
       var k = String(d.type || '').toLowerCase();
       if (PAPER_KINDS.indexOf(k) < 0) continue;
-      if (!best[k] || d.expiry > best[k].expiry) best[k] = { label: String(d.type), expiry: d.expiry };
+      if (!best[k] || d.expiry > best[k].expiry) best[k] = { expiry: d.expiry };
     }
     return PAPER_KINDS.filter(function (k) { return best[k]; }).map(function (k) {
-      return { kind: k, label: best[k].label, days: Math.ceil((best[k].expiry - now) / DAY) };
+      return { kind: k, label: W.t(PAPER_WORD[k]), days: Math.ceil((best[k].expiry - now) / DAY) };
     });
   }
   function urgentPaper(bus, now) {
@@ -1053,7 +1057,7 @@ var NextFleet = (function (root) {
     papersOf(bus, now).forEach(function (p) { have[p.kind] = p; });
     var canPaper = ctx.can('addBus');
     var papers = PAPER_KINDS.map(function (k) {
-      var p = have[k], o = { title: p ? p.label : k.charAt(0).toUpperCase() + k.slice(1) };
+      var p = have[k], o = { title: W.t(PAPER_WORD[k]) };
       if (p) o.right = { text: p.days < 0 ? W.t('n4FlExpired') : (p.days === 0 ? W.t('n4FlToday') : W.t('n4FlInDays', [p.days])), tone: p.days < 0 ? 'red' : (p.days <= SOON ? 'amber' : undefined) };
       else o.right = { html: '<span class="k-muted">' + esc(W.t('shNotRecorded')) + '</span>' };
       if (canPaper) { o.act = 'slot'; o.args = { sheet: 'busPaper', args: { busId: id, kind: k } }; o.chevron = true; }

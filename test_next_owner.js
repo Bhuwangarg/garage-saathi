@@ -672,6 +672,39 @@ test('Inbox item: a gate decision tapped twice before it is saved is written onc
   }
 });
 
+test('a paper is named in the app language on the bus sheet, the bus list and the Inbox, whatever text its record carries (A12)', () => {
+  const cache = fixture();
+  /* as old records carry them: lower case, and one paper of a kind the app does not know */
+  cache.buses = cache.buses.map((b) => b.id === 'b2'
+    ? Object.assign({}, b, { docs: [{ type: 'road tax', number: 'RT-1', expiry: NOW + 5 * DAY }, { type: 'puc', expiry: NOW + 200 * DAY },
+      { type: 'Tourist permit', expiry: NOW + 3 * DAY }] }) : b);
+  /* busadmin.js's paper sheet titles, the words the owner's table gives */
+  const NAMES = { en: ['Insurance', 'Fitness', 'PUC', 'Permit', 'Road tax'], hi: ['बीमा', 'फ़िटनेस', 'PUC', 'परमिट', 'रोड टैक्स'] };
+  ['en', 'hi'].forEach((lang) => {
+    W.setLang(lang);
+    try {
+      const body = reg.sheets.bus({ id: 'b2' }, ctxOf('owner', cache)).body;
+      const grp = new RegExp('<h2 class="k-section-t">' + W.t('n4FlPapers') + '</h2></div><div class="k-group">([\\s\\S]*?)</div></section>').exec(body);
+      assert.ok(grp, lang + ': no Papers group on the bus sheet');
+      const titles = [], re = /<span class="k-row-title">([^<]*)<\/span>/g;
+      let m;
+      while ((m = re.exec(grp[1]))) titles.push(m[1]);
+      assert.deepStrictEqual(titles, NAMES[lang], lang + ': the bus sheet names the papers ' + JSON.stringify(titles));
+      F._state.seg = 'buses'; F._state.chip = null; F._state.q = '';
+      const el = fake();
+      reg.screens.fleet.render(el, ctxOf('owner', cache));
+      const badge = W.t('n4FlPaperDue', [NAMES[lang][4], 5]);
+      assert.ok(el.all().indexOf(badge) >= 0, lang + ': the bus list does not say "' + badge + '"');
+      const rows = I.rows(cache, 'owner', NOW, 'u-sup');
+      const tax = rows.filter((r) => r.id === 'busPaper:b2/road tax')[0];
+      assert.ok(tax && tax.why.indexOf(NAMES[lang][4] + ' ') === 0, lang + ': the Inbox says ' + (tax && tax.why));
+      assert.strictEqual(tax.facts.filter((f) => f.label === 'n4FPaper')[0].value, NAMES[lang][4]);
+      const odd = rows.filter((r) => r.id === 'busPaper:b2/Tourist permit')[0];
+      assert.ok(odd && odd.why.indexOf('Tourist permit ') === 0, 'a paper of a kind the app does not know keeps the name it was given: ' + (odd && odd.why));
+    } finally { W.setLang('en'); }
+  });
+});
+
 /* ------------------------------------------------------------------ words */
 
 test('every word these four files register has English and Hindi', () => {

@@ -50,11 +50,8 @@ var NextBusAdmin = (function (root) {
     baRemoveOk: { en: 'Remove', hi: 'हटाएँ' },
     baPaperSaved: { en: 'Paper saved', hi: 'कागज़ सहेजा गया' },
     baPaperRemoved: { en: 'Paper removed', hi: 'कागज़ हटा दिया गया' },
-    baPaperIns: { en: 'Insurance', hi: 'बीमा' },
-    baPaperFit: { en: 'Fitness', hi: 'फ़िटनेस' },
-    baPaperPuc: { en: 'PUC', hi: 'PUC' },
-    baPaperPermit: { en: 'Permit', hi: 'परमिट' },
-    baPaperTax: { en: 'Road tax', hi: 'रोड टैक्स' },
+    /* the five papers' names (baPaperIns, baPaperFit, baPaperPuc, baPaperPermit, baPaperTax) are in words.js: the bus
+       sheet, the bus list and the Inbox name them too */
     baPhotoSending: { en: 'Sending the photo', hi: 'फ़ोटो भेज रहे हैं' },
     baPhotoFail: { en: 'The photo did not go. Take it again, or save without it.', hi: 'फ़ोटो नहीं गई। फिर से लें, या बिना फ़ोटो सहेजें।' },
     baNotRecorded: { en: 'Not recorded', hi: 'दर्ज नहीं' },

@@ -346,9 +346,13 @@ var NextInbox = (function (root) {
     }
     return { rows: out, unranked: bad };
   }
-  /* a paper's type is the text the record carries ("insurance", "road tax"): shown with a capital, as typed */
+  /* a paper's type is the text the record carries ("insurance", "road tax"), English whatever the app language: one of
+     the five kinds is named by its word (words.js), as the bus sheet names it, so a Hindi screen does not say "Road tax"
+     (gaps sweep, A12); any other was typed by hand and is shown as typed, with a capital */
+  var PAPER_WORD = { insurance: 'baPaperIns', fitness: 'baPaperFit', puc: 'baPaperPuc', permit: 'baPaperPermit', 'road tax': 'baPaperTax' };
   function paperLabel(type) {
-    var s = String(type == null ? '' : type).replace(/^\s+|\s+$/g, '');
+    var s = String(type == null ? '' : type).replace(/^\s+|\s+$/g, ''), k = s.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(PAPER_WORD, k)) return W.t(PAPER_WORD[k]);
     return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
   }
 
