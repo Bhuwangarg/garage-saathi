@@ -1459,6 +1459,10 @@ def user_for_token(token):
             return None
     except ValueError:
         return None
+    # A header holds whatever its sender put there, and Postgres refuses a NUL in text: such an id was
+    # sent as it came and answered 500, not 401 (review of 18 Dec, F6). No login's id has one.
+    if not _text_ok(uid):
+        return None
     c = db()
     row = c.execute("SELECT id,name,role,salt FROM users WHERE id=? AND id NOT IN "
                     "(SELECT id FROM disabledlogins)", (uid,)).fetchone()

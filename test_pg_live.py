@@ -400,6 +400,13 @@ try:
         check("  ...and the rest of the batch is stored", stored(url, "buses", ["bus-ok"]) == {"bus-ok"})
         st, body = srv.req("GET", "/pull?since=%d" % 2 ** 70, token=owner)
         check("a cursor past what the rev column holds is answered 400 here too", st == 400, "%s %s" % (st, body))
+        # A session token's login id went to Postgres as sent, and Postgres refuses a NUL in text (review of
+        # 18 Dec, F6). SQLite does not mind, so this is the one place it shows.
+        for method, path in (("GET", "/pull?since=0"), ("POST", "/push"), ("GET", "/v2/data/pull?since=0")):
+            st, body = srv.req(method, path, {"records": []} if method == "POST" else None,
+                               token=owner.split(".")[0] + "\u0000." + owner.split(".", 1)[1])
+            check("%s %s with a NUL in the token's login id is answered 401, not 500" % (method, path.split("?")[0]),
+                  st == 401, "%s %s" % (st, str(body)[:160]))
     finally:
         srv.stop()
 

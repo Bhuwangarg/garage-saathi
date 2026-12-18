@@ -14,6 +14,9 @@ What must hold:
     length as the token, a wrong one and none are each refused 401, never 500;
   - a session token with a signature outside ASCII is refused 401 on /pull and /push, and a real one
     is let in;
+  - a session token with a NUL in its login id is refused 401 on /pull, /push and /v2/data/pull, and the
+    id is never sent to the database (review of 18 Dec, F6): Postgres refuses a NUL in text, so it was a
+    500 there. SQLite takes it, so the database here is one that refuses it as Postgres does;
   - each of those secrets is compared by hmac.compare_digest, which takes as long wherever two
     differ;
   - and so is the token Meta's webhook handshake echoes (GET /wa/webhook, hub.verify_token), which
@@ -84,6 +87,22 @@ def req(method, path, auth, body=None):
         return None, repr(e)
     finally:
         conn.close()
+
+
+class RefusesNul:
+    """A connection that refuses a NUL in text, as Postgres does, and notes each statement that sent one."""
+
+    def __init__(self, c, sent):
+        self._c, self._sent = c, sent
+
+    def execute(self, sql, params=()):
+        if any(isinstance(p, str) and "\x00" in p for p in params or ()):
+            self._sent.append(sql)
+            raise ValueError("PostgreSQL text fields cannot contain NUL (0x00) bytes")
+        return self._c.execute(sql, params)
+
+    def __getattr__(self, name):
+        return getattr(self._c, name)
 
 
 def outside_ascii(token):
@@ -179,6 +198,18 @@ def main():
         check("a signature wrong in its last character is 401 (%s)" % st, st == 401, text[:160])
         check("  ...and it was compared by hmac.compare_digest", compared(forged.split(".")[2]),
               "compare_digest saw %d calls, none with the signature sent" % len(seen))
+        nul = ("Bearer %s\x00.%s.%s" % (uid, exp, sig)).encode()
+        sent = []
+        real_db = S.db
+        S.db = lambda: RefusesNul(real_db(), sent)
+        try:
+            for path, method in (("/pull?since=0", "GET"), ("/push", "POST"), ("/v2/data/pull?since=0", "GET")):
+                st, text = req(method, path, nul, {"records": []} if method == "POST" else None)
+                check("%s %s: one with a NUL in its login id is 401, not a crash (%s)"
+                      % (method, path.split("?")[0], st), st == 401, text[:160])
+        finally:
+            S.db = real_db
+        check("  ...and the id was never sent to the database", not sent, "%d statements carried it" % len(sent))
 
         print("\nMeta's webhook handshake, GET /wa/webhook")
 
