@@ -1198,6 +1198,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * would sign them out there (point 4, above). */
   function setActorHere(uid) { actor = uid || ''; }
   const now = () => Date.now() + clockOffset;
+  /* Every local save is stamped with this clock and not the device's own (server bug D3, v2/db.js stampNow): a PC
+   * running hours fast stamped its saves hours ahead, the server clamped what it stored, and the PC's copy then
+   * outranked every later edit. Handed over here, when this file loads, and not in start(): the offset is already
+   * read back from the last session, and a save made before start() is stamped like any other. */
+  if (typeof DB !== 'undefined' && DB) DB.clock = now;
 
   /* Wake the backend before it is needed.
    *
@@ -2519,7 +2524,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const d = PullApply.decidePage([r], one,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched || {}, bases: bases || {} });
+        { now: now(), inOutbox: (k) => outbox.has(k), touched: touched || {}, bases: bases || {} });
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
       if (!d.winners.length) continue;
@@ -2704,7 +2709,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
 
       const d = PullApply.decidePage(rows, locals,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched, bases: bases });
+        { now: now(), inOutbox: (k) => outbox.has(k), touched: touched, bases: bases });
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;

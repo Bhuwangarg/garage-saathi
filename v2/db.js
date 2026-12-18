@@ -319,6 +319,20 @@ function _baseRow(store, id, row) {
   return out;
 }
 
+/* THE CLOCK A LOCAL SAVE IS STAMPED WITH (server bug D3, 17 Dec 2026): the server's, as this device last measured it.
+ *
+ * updatedAt decides which copy wins, on the server and in every device's pull (v2/pullapply.js), and it was this
+ * device's own clock. A PC whose clock runs fast -- a Windows 7 machine with a flat CMOS battery is the usual one --
+ * stamped its saves hours ahead. The server clamps a stamp that far ahead before it stores it; the PC kept its own,
+ * took every later edit by somebody else for older than its copy, and its next save put the old values back
+ * (measured at 3 h fast: the owner's remark reverted). v2/sync.js knows how far this clock is from the server's
+ * (clockOffset, read off every pull's serverTime) and hands its corrected clock to this file as DB.clock, the way it
+ * hands it DB.onChange: this file loads first and reaches into sync.js for nothing. With no Sync, the device's own. */
+function stampNow() {
+  const t = typeof DB.clock === 'function' ? Number(DB.clock()) : NaN;
+  return isFinite(t) && t > 0 ? t : Date.now();
+}
+
 const DB = {
   // A copy, deliberately NOT cleared here: a write that lands while load() is
   // awaiting its reads must stay dirty, or that write is the one that goes missing.
@@ -371,9 +385,9 @@ const DB = {
     Object.keys(STORES).forEach(_markDirty);
     return true;
   },
-  // Local write: stamps updatedAt and notifies the sync engine (outbox).
+  // Local write: stamps updatedAt (stampNow) and notifies the sync engine (outbox).
   async put(store, obj) {
-    obj.updatedAt = Date.now();
+    obj.updatedAt = stampNow();
     /* The copy the write goes to is the one open now: if another person's copy is opened before the write reaches the
      * database, the write fails instead (tx), so it can never land in one copy and be listed on another's. */
     const gen = _dbGen;
@@ -421,7 +435,7 @@ const DB = {
     try {
       const db = await openDB();
       if (gen !== _dbGen) throw copyMoved();
-      const now = Date.now();
+      const now = stampNow();
       list.forEach((e) => { e.obj.updatedAt = now; });
       await new Promise((res, rej) => {
         const t = db.transaction(needsBase ? names.concat(BASE_STORE) : names, 'readwrite');
@@ -493,7 +507,7 @@ const DB = {
           const base = withBase && !b.result ? _baseRow(store, id, row) : null;
           const before = base ? JSON.parse(JSON.stringify(base)) : null;
           if (fn(row) === false) return;
-          row.updatedAt = Date.now();
+          row.updatedAt = stampNow();
           if (before) t.objectStore(BASE_STORE).put(before);
           t.objectStore(store).put(row);
           wrote = row;
@@ -524,7 +538,7 @@ const DB = {
       // two bulk methods exist at all.
       await this._rebaseMany(store, arr.map((o) => o[STORES[store] || 'id']), gen);
       _markDirty(store);
-      const now = Date.now();
+      const now = stampNow();
       const os = await tx(store, 'readwrite', gen);
       await new Promise((res, rej) => {
         let i = 0;
@@ -748,7 +762,7 @@ const DB = {
     _begin(into);
     try {
       const cur = await this._rawGet(store, id);
-      const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: Date.now() });
+      const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: stampNow() });
       await this._write(store, obj, false, undefined, gen);
       if (typeof DB.onChange === 'function') DB.onChange(store, id, into);
       return obj;

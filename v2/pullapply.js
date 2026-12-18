@@ -19,8 +19,18 @@
   /* How far ahead of us a local timestamp may be before we stop believing it.
    * A device with a wrong clock -- or a forged write pulled before the server
    * started clamping timestamps -- would otherwise outrank every later correction
-   * for as long as that clock says so. */
-  const FUTURE_MS = 86400000;   // 24h
+   * for as long as that clock says so.
+   *
+   * The server's own allowance (sync_server.py, MAX_FUTURE_SKEW_MS), measured
+   * against the server's clock: sync.js hands in its corrected `now`. It was a
+   * day (server bug D3, 17 Dec 2026), so a PC three hours fast kept its own
+   * stamp, which the server had already clamped, and read every later edit by
+   * somebody else as older than its copy. A stamp the server would not have
+   * stored is read as no stamp at all -- the server's copy lands, and
+   * keepPending puts this device's unsent fields back on top. Capping it at
+   * now + 5 minutes instead would still outrank every edit the server holds,
+   * for as long as the clock stayed fast: the same bug. */
+  const FUTURE_MS = 5 * 60 * 1000;
 
   const sameVal = function (a, b) {
     return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);

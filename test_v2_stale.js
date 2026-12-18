@@ -159,7 +159,9 @@ function load(seed, opts) {
       }
       if (String(url).indexOf('/pull') >= 0) {
         server.pulls++;
-        return res(200, { records: server.pullRecords, maxRev: 10, more: false, tableMax: 10 });
+        // `server.clock`, when a case sets it: the server's own time, sent as every real pull sends it.
+        return res(200, Object.assign({ records: server.pullRecords, maxRev: 10, more: false, tableMax: 10 },
+                                      server.clock ? { serverTime: server.clock() } : {}));
       }
       return res(200, {});
     },
@@ -507,6 +509,57 @@ async function pullFallbackCase() {
   check('…and still keeps the key', h.Sync.info().pending === 1);
 }
 
+/* ---- a PC whose clock runs fast (server bug D3, 17 Dec 2026) --------------
+ * A save was stamped with the device's own clock. A PC three hours fast -- a Windows 7 machine with a flat CMOS
+ * battery -- stamped its saves three hours ahead; the server clamps what it stores, the PC kept its own stamp, its
+ * pull then took every later edit by somebody else for older than its copy, and its next save put the old values
+ * back (t_clock_ahead.py: the owner's remark reverted). The engine knows the server's clock (clockOffset, off every
+ * pull's serverTime): saves are stamped with it, and the pull judges stamps against it. */
+const FAST = 3 * 3600 * 1000;
+const serverNow = () => Date.now() - FAST;        // this PC is FAST ahead of the server
+const nearServer = (t) => typeof t === 'number' && Math.abs(t - serverNow()) < 5000;
+
+async function fastClockStampCase() {
+  const h = load({ clockOffset: String(-FAST) });
+  const a = await h.DB.put('jobcards', { id: 'j1', problem: 'Brakes weak', status: 'open' });
+  check('D3 a save on a PC three hours fast is stamped with the server\'s clock (DB.put)', nearServer(a.updatedAt));
+  const b = await h.DB.patch('jobcards', 'j1', (c) => { c.problem = 'Brakes weak, pulls left'; });
+  check('D3 …and a change made where it lies (DB.patch)', nearServer(b && b.updatedAt));
+  await h.DB.putMany([{ store: 'buses', obj: { id: 'b9', regNo: 'RJ14 PA 0009' } }]);
+  check('D3 …and several in one go (DB.putMany)', nearServer((await h.DB._rawGet('buses', 'b9')).updatedAt));
+  await h.DB.bulkPut('parts', [{ id: 'p9', qty: 4 }]);
+  check('D3 …and an import (DB.bulkPut)', nearServer((await h.DB._rawGet('parts', 'p9')).updatedAt));
+  await h.DB.softDel('jobcards', 'j1');
+  check('D3 …and a delete (DB.softDel)', nearServer((await h.DB._rawGet('jobcards', 'j1')).updatedAt));
+  h.stopTimers();
+}
+
+async function fastClockPullCase() {
+  const h = load({ clockOffset: String(-FAST) });
+  h.server.clock = serverNow;
+  const card = { id: 'jc-1', busId: 'b1', problem: 'brake noise', priority: 'normal', status: 'open' };
+  // The supervisor's remark, saved on this PC before the fix and sent: on disk with the PC's own stamp.
+  await h.DB.putRaw('jobcards', Object.assign({}, card, { remark: 'check pads', updatedAt: Date.now() - 60000 }));
+  // The owner changes the remark afterwards, on a correct clock.
+  const ownerAt = serverNow() - 1000;
+  h.server.pullRecords = [{ store: 'jobcards', id: 'jc-1', rev: 11, updatedAt: ownerAt,
+    data: Object.assign({}, card, { remark: 'pads replaced - verify', updatedAt: ownerAt }) }];
+  h.Sync.start({});
+  await settle();
+  const row = await h.DB._rawGet('jobcards', 'jc-1');
+  check('D3 the owner\'s later edit lands on a PC whose copy is stamped three hours fast', row.remark === 'pads replaced - verify');
+  // The supervisor raises the priority on the copy the PC now holds.
+  h.server.pullRecords = [];
+  await h.DB.patch('jobcards', 'jc-1', (c) => { c.priority = 'high'; });
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const sent = h.server.pushes.map((p) => p.records).reduce((a, b) => a.concat(b), []).filter((r) => r.id === 'jc-1').pop();
+  check('D3 …and the PC\'s next save carries the owner\'s remark, not the one it held',
+        !!sent && sent.data.remark === 'pads replaced - verify' && sent.data.priority === 'high');
+  check('D3 …stamped with the server\'s clock, not the PC\'s', !!sent && nearServer(sent.updatedAt));
+}
+
 /* ---- the check that guards an absence ------------------------------------
  * Contract §4.0 and the brief: no "Overwrite?", no "keep mine or theirs?", no
  * timestamp offered as a tie-break. A phone set back loses every comparison, so
@@ -581,6 +634,8 @@ function isolationCase() {
   await pullCarriedCase();
   await pullMergeCase();
   await pullFallbackCase();
+  await fastClockStampCase();
+  await fastClockPullCase();
   noDialogCase();
   isolationCase();
   await settle(5);

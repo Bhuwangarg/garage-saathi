@@ -198,14 +198,17 @@ check('…and a pending edit in the page does not split the transaction', a.txs 
 // combination of timestamp and redaction flag. This is the block that must go red
 // if the pending-edit work changed WHICH copy wins, because that was never the
 // question — the server copy still wins, it just no longer costs the local edit.
+// CHANGED ON PURPOSE (server bug D3, 17 Dec 2026): a local stamp is believed up to
+// five minutes ahead, the server's own allowance, where it was a day; the stamps
+// below straddle both edges, so the old window and the new one each show here.
 function oldRule(r, local, now) {
   const unredact = local && local._redacted && !r.data._redacted;
   const localTs = local ? (local.updatedAt || 0) : 0;
-  const localAt = localTs > now + 86400000 ? 0 : localTs;
+  const localAt = localTs > now + 300000 ? 0 : localTs;
   return !local || unredact || (r.data.updatedAt || 0) > localAt;
 }
 let mismatches = 0, cases = 0;
-const stamps = [0, 1, 50, 100, NOW, NOW + 1000, NOW + 86400000, NOW + 86400001];
+const stamps = [0, 1, 50, 100, NOW, NOW + 1000, NOW + 300000, NOW + 300001, NOW + 86400000, NOW + 86400001];
 for (const rt of stamps) {
   for (const lt of stamps.concat([undefined])) {
     for (const rRed of [false, true]) {
@@ -232,6 +235,36 @@ d = decide([rec('jobcards', 'j1', 100)], { 'jobcards|j1': { id: 'j1', updatedAt:
 check('equal timestamps still lose', d.winners.length === 0);
 d = decide([rec('rbreviews', 'r1', 100)], { 'rbreviews|r1': { id: 'r1', updatedAt: 100, _redacted: true } });
 check('un-redaction still wins at an equal timestamp', d.winners.length === 1);
+
+/* ---- a PC whose clock runs fast (server bug D3, 17 Dec 2026) ---------------
+ * A local stamp was believed up to a DAY ahead. A PC three hours fast -- a Windows 7
+ * machine with a flat CMOS battery -- stamped its own save three hours ahead; the
+ * server clamped the stamp it stored, the PC kept its own, and every later edit by
+ * somebody else read as older than the PC's copy and was never applied there, until
+ * its next save put the old values back. A local stamp more than the server's own
+ * five minutes ahead is now read as no stamp at all, so the server's copy lands.
+ * `now` is the server's clock as the device last measured it (v2/sync.js). */
+const MIN = 60000;
+d = decide([rec('jobcards', 'j1', NOW - MIN, { remark: 'pads replaced - verify' })],
+           { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 180 * MIN, remark: 'check pads' } });
+check('D3 an edit the server holds lands on a PC whose own copy is stamped three hours fast', d.winners.length === 1);
+d = decide([rec('jobcards', 'j1', NOW - MIN)], { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 5 * MIN + 1 } });
+check('D3 …and on one stamped just past the server\'s five minutes', d.winners.length === 1);
+d = decide([rec('jobcards', 'j1', NOW - MIN)], { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 5 * MIN } });
+check('D3 five minutes ahead is still believed, as the server believes it (> not >=)', d.winners.length === 0);
+d = decide([rec('jobcards', 'j1', NOW - MIN)], { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 4 * MIN } });
+check('D3 a copy a few minutes ahead still outranks an older edit', d.winners.length === 0);
+// A change still owed keeps its own fields on top of the copy that lands (keepPending), so believing the
+// server here costs the pending edit nothing.
+d = decide([rec('jobcards', 'j1', NOW - MIN, { remark: 'theirs', priority: 'normal' })],
+           { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 180 * MIN, remark: 'theirs', priority: 'high' } },
+           Object.assign(owed('jobcards|j1', { 'jobcards|j1': ['priority'] }), { bases: { 'jobcards|j1': { priority: 'normal' } } }));
+check('D3 a pending field on a fast-stamped copy is kept on top of the copy that lands',
+      d.winners.length === 1 && d.winners[0].data.priority === 'high' && d.conflicts.length === 0);
+// The server's own allowance, read from the server: the two numbers are one rule, and one of them moving alone
+// is the bug coming back from the other side.
+const SKEW = (/^MAX_FUTURE_SKEW_MS = ([\d *]+)$/m.exec(require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8')) || [])[1];
+check('D3 the window is the server\'s MAX_FUTURE_SKEW_MS', !!SKEW && P.FUTURE_MS === SKEW.split('*').reduce((a, b) => a * Number(b), 1));
 
 /* ---- no dialog, anywhere in this module -------------------------------- */
 
