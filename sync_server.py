@@ -1916,8 +1916,8 @@ def _guard_users(rid, data, actor, old, c):
             return "that is the last owner \u2014 the garage would be locked out"
         return None
     if login:
-        # No endpoint changes a login's role, and a rename writes the record's role from the login.
-        data["role"] = login[0]
+        # No endpoint changes a login's role, and a rename writes the record's role from the login. push()
+        # puts the login's role on the record before the guards run, so the record here already says it.
         if login[0] == "owner" and actor["role"] != "owner" and "name" in data and data["name"] != old.get("name"):
             return "only the owner can rename an owner account"
         return None
@@ -5470,6 +5470,16 @@ def push(records, actor=None):
                         and not data["userId"] and bool(existing.get("userId")))
             if relinked:
                 data["userId"] = existing["userId"]
+            # A login keeps the role it was made with, and its roster record says that role (S2). A copy that
+            # says another is put right here, for the reason the link above is: _guard_users used to do it,
+            # which changed the payload, and a copy edited before the owner renamed the login then came in
+            # over the rename (found beside F2 of the review of 18 Dec). bc79b27 refused it as stale.
+            recast = False
+            if store == "users" and actor is not None and isinstance(data, dict) and not data.get("_deleted"):
+                login = c.execute("SELECT role FROM users WHERE id=?", (rid,)).fetchone()
+                if login and data.get("role") != login[0]:
+                    data["role"] = login[0]
+                    recast = True
             # Idempotent replay, checked before every rule below.
             #
             # A phone that pushed successfully and lost the RESPONSE retries the
@@ -5518,7 +5528,7 @@ def push(records, actor=None):
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
                 if (old_copy or _as_compared(store, data) != before_guard
-                        or relinked and upd > (row[0] or 0)):
+                        or (relinked or recast) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts

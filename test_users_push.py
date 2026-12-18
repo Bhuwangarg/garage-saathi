@@ -19,6 +19,12 @@ rules instead:
 And what the apps do today still lands: the row pushed after a create, a rename, a delete; a crew login's row
 from Next's logins sheet.
 
+Keeping the role never lets an older write in (found beside F2 of the review of 18 Dec). Putting the login's
+role back on a copy that said another one changed the payload, and push() stamped any changed payload above
+the stored row: a copy edited before the owner renamed the login came in over the rename. bc79b27 refused it
+as stale, and so does this. One that wins on its own stamp is still stamped above it, so its sender pulls the
+role back, and the same push sent again is a replay.
+
 Drives push() against a throwaway SQLite file. Logins are made here with random PINs that are never printed.
 
     /usr/bin/python3 test_users_push.py
@@ -52,9 +58,10 @@ def login(name, role):
     return dict(S.create_user(name, role, S.random_pin()))
 
 
-def push(actor, rid, data):
+def push(actor, rid, data, upd=None):
     time.sleep(0.002)
-    return S.push([{"store": "users", "id": rid, "updatedAt": S.now_ms(), "data": dict(data, id=rid)}], actor)
+    return S.push([{"store": "users", "id": rid, "updatedAt": S.now_ms() if upd is None else upd,
+                    "data": json.loads(json.dumps(dict(data, id=rid)))}], actor)
 
 
 def roster(rid):
@@ -64,6 +71,14 @@ def roster(rid):
     finally:
         c.close()
     return json.loads(row[0]) if row else None
+
+
+def stamped(rid):
+    c = S.db()
+    try:
+        return c.execute("SELECT updatedAt FROM records WHERE store='users' AND id=?", (rid,)).fetchone()[0]
+    finally:
+        c.close()
 
 
 def reasons(res):
@@ -150,7 +165,34 @@ def main():
                  owner_act)
     check("the old app's tombstone push after /auth/users/delete lands", res["applied"] == 1, "%r" % res)
 
-    print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
+    print("\nKeeping the role never lets an older write in (found beside F2 of the review of 18 Dec)")
+    drv = login("Ramesh Driver", "driver")
+    copy = roster(drv["id"])
+    time.sleep(0.005)
+    edited = S.now_ms()                       # a device edits its copy offline, and its copy says another role
+    time.sleep(0.005)
+    S.rename_user(drv["id"], "Ramesh Kumar")  # the owner renames the login since
+    res = push(owner_act, drv["id"], dict(copy, name="Ramesh D", role="conductor"), upd=edited)
+    check("a copy from before the rename that says another role is refused as stale, as bc79b27 had it",
+          res["applied"] == 0 and reasons(res) == ["stale"], "%r" % res)
+    check("  ...and the rename stands, with the login's role",
+          roster(drv["id"]).get("name") == "Ramesh Kumar" and roster(drv["id"]).get("role") == "driver",
+          "%r" % roster(drv["id"]))
+    again = dict(roster(drv["id"]), name="Ramesh K", role="conductor")
+    sent = S.now_ms() + 1
+    res = push(owner_act, drv["id"], again, upd=sent)
+    kept = roster(drv["id"])
+    check("one that wins on its own stamp lands, with the login's role",
+          res["applied"] == 1 and kept.get("name") == "Ramesh K" and kept.get("role") == "driver",
+          "%r %r" % (res, kept))
+    check("  ...stamped above the stamp it was sent with, so its sender pulls the role back",
+          stamped(drv["id"]) > sent, "%r %r" % (stamped(drv["id"]), sent))
+    res = push(owner_act, drv["id"], again, upd=sent)
+    check("  ...and the same push sent again, its answer lost, is taken as the replay it is",
+          res["applied"] == 1 and not res["refused"] and roster(drv["id"]) == kept,
+          "%r %r" % (res, roster(drv["id"])))
+
+    print("\nRESULT:" + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
     return 1 if FAILS else 0
 
 
