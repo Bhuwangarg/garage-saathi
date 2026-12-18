@@ -1870,6 +1870,39 @@ def _guard_crew_login(data, actor, old, c):
     return None
 
 
+def _guard_users(rid, data, actor, old, c):
+    """The roster record keeps the rules of the endpoints that change a login (server-bugs report, S2).
+
+    Every device takes its sign-in tiles and the names it shows from this record. /auth/users/rename
+    refuses a supervisor renaming the owner and /auth/users/delete is the owner's alone, but /push let a
+    supervisor do both here. The store stays open to /push, because the old app pushes the record after
+    each of those endpoints and both apps push a new crew login's record before /auth/register-roster
+    makes the login. So the endpoints' own rules are kept here, and nothing else."""
+    login = c.execute("SELECT role FROM users WHERE id=?", (rid,)).fetchone() if c is not None else None
+    if data.get("_deleted"):
+        if actor["role"] != "owner":
+            return "only the owner can delete a login"
+        if rid == actor["id"]:
+            return "you cannot delete the account you are signed in with"
+        if login and login[0] == "owner" and c.execute(
+                "SELECT COUNT(*) FROM users WHERE role='owner'").fetchone()[0] <= 1:
+            return "that is the last owner \u2014 the garage would be locked out"
+        return None
+    if login:
+        # No endpoint changes a login's role, and a rename writes the record's role from the login.
+        data["role"] = login[0]
+        if login[0] == "owner" and actor["role"] != "owner" and "name" in data and data["name"] != old.get("name"):
+            return "only the owner can rename an owner account"
+        return None
+    # No login yet: the record is the first step of making one, judged as /auth/users judges it.
+    role = data.get("role", old.get("role"))
+    if role not in ALL_ROLES:
+        return "unknown role"
+    if not may_manage(actor["role"], role):
+        return "only the owner can create that role"
+    return None
+
+
 def _crew_record_for(c, user_id):
     """The live crew-bank record (drivers store) whose login is this user.
 
@@ -2325,6 +2358,9 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
 
     if store == "drivers":
         return _guard_crew_login(data, actor, old, c)
+
+    if store == "users":
+        return _guard_users(rid, data, actor, old, c)
 
     if store == "meta":
         # `garage` is the shared settings row. Anything else in this store is a
