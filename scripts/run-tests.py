@@ -111,6 +111,9 @@ PORT_VARS = {
     # The kit's two sheets (client sweep, 17 Dec): a third takes the second's place whole, and a sheet opened as
     # another closes keeps its own history entry, so closing it never leaves the app.
     "test_next_sheet_stack.js": "NEXTSTACK_PORT",
+    # The job card pressed as a person presses it, phone and desk (client sweep, 17 Dec): what a save leaves on the
+    # server is read back.
+    "test_next_jobcard.js": "NEXTJOB_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

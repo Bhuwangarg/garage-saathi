@@ -1141,8 +1141,11 @@ var NextJob = (function (root) {
           var b = el.querySelector('#fl-nj-broken'); if (b) st.odoBroken = b.checked;
         }
         function draw() { h.update(body()); drawFoot(); }
+        /* The footer is looked up where the sheet is now, not where it first opened: the desk draws a sheet again onto
+           a new element when the one above it closes (desk.js showTop), and this form, written into the first one,
+           left Save grey under a form that had the bus and the fault (client sweep, 17 Dec, F7). */
         function drawFoot() {
-          var act = el.querySelector('.k-sheet-act');
+          var act = h.el.querySelector('.k-sheet-act');
           if (act) act.innerHTML = actions();
         }
         el.addEventListener('input', function (ev) {
@@ -1268,7 +1271,7 @@ var NextJob = (function (root) {
           var q = el.querySelector('#fl-np-qty'); if (q) st.qty = q.value;
           var n = el.querySelector('#fl-np-note'); if (n) st.note = n.value;
         }
-        function drawFoot() { var act = el.querySelector('.k-sheet-act'); if (act) act.innerHTML = actions(); }
+        function drawFoot() { var act = h.el.querySelector('.k-sheet-act'); if (act) act.innerHTML = actions(); }   // where the sheet is now, as the New job card's
         function draw() { h.update(body()); drawFoot(); }
         el.addEventListener('input', function () { grab(); drawFoot(); });
         KT.on(el, 'npPart', function () {
