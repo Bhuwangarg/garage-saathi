@@ -605,10 +605,12 @@ const DB = {
     if (!rows || !rows.length) return 0;
     // Remote writes: what the server has is the new base for every row in the page.
     if (R_FIELDS[store]) {
+      const bases = [];
       for (const o of rows) {
         const row = _baseRow(store, o[STORES[store] || 'id'], o);
-        if (row && row.id != null) await this._putBase(row, gen);
+        if (row && row.id != null) bases.push(row);
       }
+      await this._putBases(bases, gen);
     }
     _markDirty(store);
     const os = await tx(store, 'readwrite', gen);
@@ -681,6 +683,20 @@ const DB = {
       const r = os.put(row);
       r.onsuccess = () => res(row);
       r.onerror = () => rej(r.error);
+    });
+  },
+  /* A pull page's bases, in ONE transaction, landed before the page's own rows are written -- as they were when each
+   * was a _putBase of its own, awaited in turn. That was the slowest write a first sync made (the sweep's speed audit,
+   * 17 Dec 2026: 1.1-1.3 ms a row against 0.08-0.12 ms in the other stores, 2.5-2.9 s of the owner's first sync at a
+   * 4x CPU slowdown, for about 2,500 job cards, buses, crew, components and gate checks). */
+  async _putBases(rows, gen) {
+    if (!rows.length) return;
+    const os = await tx(BASE_STORE, 'readwrite', gen);
+    await new Promise((res, rej) => {
+      os.transaction.oncomplete = () => res();
+      os.transaction.onerror = () => rej(os.transaction.error);
+      os.transaction.onabort = () => rej(os.transaction.error || new Error('the bases of a pull page were not written'));
+      rows.forEach((row) => os.put(row));
     });
   },
   /* The top-level fields of a pending change, measured against the base above:

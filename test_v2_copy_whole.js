@@ -10,6 +10,16 @@
  *   W2  a write marks its store once more when it has landed, so a read that began between the write's first mark and
  *       its landing (and saw the rows from before it) cannot clear it;
  *   W3  a store marked only before the read began is cleared by that read: nothing is read twice for nothing.
+ *
+ * SPEED, MEASURED (the sweep's speed-report.md cause #2b, 17 Dec 2026): a pull page of a store with base snapshots
+ * (job cards, buses, crew, components, gate checks: v2/db.js R_FIELDS) wrote each row's base in a transaction of its
+ * own, awaited one after the other -- 1.1-1.3 ms a row against 0.08-0.12 ms in the other stores, 2.5-2.9 s of the
+ * owner's first sync at a 4x CPU slowdown. The page's bases go in one transaction now, and nothing else about them
+ * moved:
+ *   B1  a page's bases are ONE transaction, and they have landed before the page's own rows are written, as before;
+ *   B2  each base is what it was: the row's R fields as the server sent them, at the row's stamp (none when the row
+ *       carries none), and a value too big to hold is marked unbounded rather than kept;
+ *   B3  the round 5 rule holds on this path too: a read that began before an R store's page landed cannot clear it.
  * Each broken once below (MUTANTS): a check must go red.
  *
  * The in-memory IndexedDB is test_v2_outside_db.js's: requests answer on a later turn and a transaction completes once
@@ -26,6 +36,7 @@ const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)
 
 function newIDB() {
   const stores = {};
+  const log = [];
   let version = 0;
   function txObj(names) {
     const t = { oncomplete: null, onerror: null, onabort: null, error: null };
@@ -64,12 +75,18 @@ function newIDB() {
   const db = {
     objectStoreNames: { contains: (n) => !!stores[n] },
     createObjectStore: (n, o) => { stores[n] = { keyPath: o.keyPath, rows: new Map() }; return {}; },
-    transaction: (n) => txObj(Array.isArray(n) ? n : [n]),
+    // Every transaction asked for, with its stores, its mode and how many bases were held when it began: B1 reads them.
+    transaction: (n, mode) => {
+      const names = Array.isArray(n) ? n : [n];
+      log.push({ names: names.slice(), mode: mode || 'readonly', bases: stores.outboxbase ? stores.outboxbase.rows.size : 0 });
+      return txObj(names);
+    },
     close() {},
     onversionchange: null,
   };
   return {
     stores,
+    log,
     idb: {
       open(name, v) {
         const req = { onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null, result: null };
@@ -98,6 +115,8 @@ function load() {
 }
 
 const PAGE = (from, n) => { const out = []; for (let i = from; i < from + n; i++) out.push({ id: 'p' + String(i).padStart(4, '0'), name: 'Part ' + i, qty: 1, updatedAt: 1000 + i }); return out; };
+// Job cards as a pull page brings them: the R fields (problem, priority, remark, notes, status) and others beside them.
+const CARDS = (from, n) => { const out = []; for (let i = from; i < from + n; i++) out.push({ id: 'jc' + String(i).padStart(4, '0'), busId: 'b' + i, problem: 'Brakes ' + i, priority: i % 2 ? 'high' : 'normal', status: 'open', notes: [{ by: 'u-m1', text: 'checked' }], updatedAt: 5000 + i }); return out; };
 
 const TESTS = [];
 const test = (name, fn) => TESTS.push({ name, fn });
@@ -132,12 +151,63 @@ test('W3 a store marked only before the read began is cleared by that read', asy
   if (DB.dirtySnapshot().has('parts')) throw new Error('a store read since its last mark is still marked: it would be read again for nothing');
 });
 
+test('B1 a pull page of a store with bases writes them in ONE transaction, before the page\'s own rows', async () => {
+  const { DB, idb } = load();
+  await DB.bulkPutRaw('parts', PAGE(1, 1));              // the database is open: what follows is the page's alone
+  idb.log.length = 0;
+  await DB.bulkPutRaw('jobcards', CARDS(1, 40));
+  const writes = idb.log.filter((t) => t.mode === 'readwrite');
+  const bases = writes.filter((t) => t.names.indexOf('outboxbase') >= 0);
+  const rows = writes.filter((t) => t.names.indexOf('jobcards') >= 0);
+  if (bases.length !== 1) throw new Error('a page of 40 job cards wrote its bases in ' + bases.length + ' transactions, not one');
+  if (rows.length !== 1 || writes.indexOf(bases[0]) > writes.indexOf(rows[0])) throw new Error('the bases were not written before the page\'s own rows');
+  if (rows[0].bases !== 40) throw new Error('the page\'s own rows were written with ' + rows[0].bases + ' of its 40 bases landed');
+  if (idb.stores.outboxbase.rows.size !== 40) throw new Error('not every card has its base: ' + idb.stores.outboxbase.rows.size);
+});
+
+test('B2 each base a page writes is the server\'s copy of the R fields, at its stamp, as before', async () => {
+  const { DB, idb } = load();
+  const cards = CARDS(1, 3);
+  delete cards[1].priority;                              // a field the row does not carry is no part of its base
+  delete cards[2].updatedAt;                             // a row with no stamp: no stamp is guessed for its base
+  const big = [];
+  for (let i = 0; i < 40; i++) big.push({ item: 'tyres', ok: false, photo: 'data:image/jpeg;base64,' + 'A'.repeat(600) });
+  await DB.bulkPutRaw('jobcards', cards);
+  await DB.bulkPutRaw('gatechecks', [{ id: 'gc1', busId: 'b1', items: big, updatedAt: 7000 }]);
+  const got = (k) => idb.stores.outboxbase.rows.get(k);
+  const a = got('jobcards|jc0001'), b = got('jobcards|jc0002'), c = got('jobcards|jc0003'), g = got('gatechecks|gc1');
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  if (!a || a.store !== 'jobcards' || a.id !== 'jc0001' || a.baseAt !== 5001
+      || !same(a.base, { problem: 'Brakes 1', priority: 'high', notes: [{ by: 'u-m1', text: 'checked' }], status: 'open' })) throw new Error('a card\'s base is not the server\'s copy at its stamp: ' + JSON.stringify(a));
+  if (!b || 'priority' in b.base || b.baseAt !== 5002) throw new Error('a field the row does not carry turned up in its base: ' + JSON.stringify(b));
+  if (!c || c.baseAt !== null) throw new Error('a row with no stamp was given one for its base: ' + JSON.stringify(c));
+  if (!g || g.unbounded !== true || g.base || g.baseAt !== 7000) throw new Error('a base too big to hold was kept: ' + JSON.stringify(g && Object.keys(g)));
+  if (idb.stores.outboxbase.rows.size !== 4) throw new Error('bases written for rows that have none to write: ' + idb.stores.outboxbase.rows.size);
+});
+
+test('B3 a read that began before an R store\'s page landed cannot clear its mark', async () => {
+  const { DB } = load();
+  await DB.bulkPutRaw('jobcards', CARDS(1, 3));
+  DB.clearDirty();
+  const writing = DB.bulkPutRaw('jobcards', CARDS(4, 3));
+  const snap = DB.dirtySnapshot();
+  await writing;
+  DB.clearDirty(new Set(['jobcards']), snap);
+  if (!DB.dirtySnapshot().has('jobcards')) throw new Error('a read that began before the page landed cleared the job cards, and the page is not in what it read');
+});
+
 const MUTANTS = [
   ['a read clears every mark it finished, as before round 5',
    "      if (snap && snap.gen && (_dirtyGen.get(n) || 0) !== (snap.gen.get(n) || 0)) return;   // marked again since\n", '', /^W[12]/],
   ['a pull page does not mark its store again when it has landed',
    "      os.transaction.oncomplete = () => { _markDirty(store); res(); };   // landed: see _dirtyGen\n      os.transaction.onerror = () => rej(os.transaction.error);\n      os.transaction.onabort",
    "      os.transaction.oncomplete = () => { res(); };\n      os.transaction.onerror = () => rej(os.transaction.error);\n      os.transaction.onabort", /^W2/],
+  ['a pull page writes its bases a transaction a row, as before #2b',
+   "      const bases = [];\n      for (const o of rows) {\n        const row = _baseRow(store, o[STORES[store] || 'id'], o);\n        if (row && row.id != null) bases.push(row);\n      }\n      await this._putBases(bases, gen);\n",
+   "      for (const o of rows) {\n        const row = _baseRow(store, o[STORES[store] || 'id'], o);\n        if (row && row.id != null) await this._putBase(row, gen);\n      }\n", /^B1/],
+  ['a pull page\'s rows are written before its bases have landed',
+   "      os.transaction.oncomplete = () => res();\n      os.transaction.onerror = () => rej(os.transaction.error);\n      os.transaction.onabort = () => rej(os.transaction.error || new Error('the bases of a pull page were not written'));\n      rows.forEach((row) => os.put(row));\n",
+   "      rows.forEach((row) => os.put(row));\n      res();\n", /^B1/],
 ];
 
 async function run(filter) {
