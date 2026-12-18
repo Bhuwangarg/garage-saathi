@@ -216,11 +216,15 @@
      * up. That is why the app could be "loaded" and still show empty figures for
      * a minute: the screens were waiting on records that had no reason to be last.
      *
-     * 'first' asks for those stores alone, on their own cursor. It is one or two
-     * pages, so the home fills almost immediately, and the full drain behind it
-     * re-sends those same records -- which costs a little bandwidth and nothing
-     * else, because decidePage() sees they are not newer and skips them. Paying
-     * that twice on one sync is worth a home screen that is right in a second.
+     * 'first' asks for those stores alone, on their own cursor. It is a few pages
+     * (the owner's 7 at fleet size, a mechanic's 2), so the home fills long before
+     * the drain does, and the full drain behind it re-sends those same records --
+     * bandwidth and a second read of each, not a second write, because
+     * decidePage() sees they are not newer and skips them. Paying that twice on
+     * one sync is worth a home screen that is right early: without this pass the
+     * owner's first-screen stores were complete at 24.3 s, with it at 12.7 s (the
+     * sweep's speed audit, 17 Dec 2026), and less since FIRST_STORES lost its two
+     * history stores (below).
      */
     if (!main) return ['first', 'defer', 'only'];
     // An interrupted first sync. Finish the deferred stores on their own cursor
@@ -320,10 +324,37 @@
    * GATECHECKS_HISTORY_DAYS send window would be strictly better; that is
    * retention policy and therefore the owner's call, so it sits in contract §9(g)
    * rather than here. v1 has the identical gap and v1's copy of this file is not
-   * changed -- that too goes to the owner. */
+   * changed -- that too goes to the owner.
+   *
+   * TWO NAMES WERE TAKEN OUT for the sweep's speed audit (cause #3, 17 Dec 2026).
+   * On the owner's first sync at fleet size this pass was 11 pages and 20,193
+   * records, every one of them sent again by the full drain behind it, and 7,000
+   * were two history stores no first screen draws:
+   *
+   *   rbreviews   OUT (4,000). Nothing in Saathi Next reads it -- its Reviews tab
+   *               asks the server -- and v2's Reviews and Today read it when they
+   *               mount, from whatever the drain has brought.
+   *   stockmoves  OUT (3,000). It only ever explains a shortfall in the newest
+   *               count in `audits`, which this pass has never carried, so the
+   *               stock rows of the Inbox (and v2's Attention) were never drawn
+   *               from it. Behind the pass the two arrive in rev order, a count
+   *               before the move that explains it, so on a first sync that
+   *               shortfall can show for the pages in between: the window every
+   *               store outside this list already has.
+   *   attendance  KEPT, though for the owner and the supervisor it is the biggest
+   *               store here (6,000) and neither home draws it. Everyone else is
+   *               sent only their own rows, and My work and Me draw from them
+   *               whether the person has checked in; without it Me offers Check
+   *               in for the whole drain. A pass that differs by role is what
+   *               would spare the two managers, and it is a bigger change.
+   *
+   * Measured on the audit's fixture, two runs each: the owner's pass 7 pages and
+   * 13,193 records, done 7.9-8.0 s after the PIN instead of 12.3-13.4 s, and the
+   * whole first sync 4-8 s sooner; the storekeeper's 4 pages, done 4.5-4.7 s
+   * instead of 6.0-6.1 s. */
   const FIRST_STORES = ['meta', 'users', 'buses', 'parts', 'jobcards', 'drivers',
-                        'challans', 'fuel', 'rbreviews', 'incidents', 'routes',
-                        'vendors', 'components', 'attendance', 'stockmoves', 'breakdowns',
+                        'challans', 'fuel', 'incidents', 'routes',
+                        'vendors', 'components', 'attendance', 'breakdowns',
                         'gatechecks', 'driverreports', 'crewnotes', 'nightlist'];
 
   const api = { decidePage: decidePage, byStore: byStore, drainPlan: drainPlan,

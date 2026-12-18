@@ -4,7 +4,7 @@
  * At the repo root, not in v2/, because scripts/run-tests.py discovers test_*.js
  * at the root only and does not recurse. A test nobody runs is not a test.
  *
- * Two things are under test here and they are unrelated except by file:
+ * Three things are under test here, the first unrelated to the other two except by file:
  *
  *   1. A pulled record that wins over a local row whose key is STILL IN THE OUTBOX
  *      no longer throws that local edit away. v1 deleted the key and counted a
@@ -15,6 +15,9 @@
  *   2. FIRST_STORES was missing the two safety stores, so a re-synced device drew
  *      an empty Attention screen while the records that belong at the top of it
  *      were somewhere behind the full drain.
+ *   3. ...and it carried two history stores no first screen draws, rbreviews and
+ *      stockmoves: 7,000 of the owner's 20,193 first-pass records at fleet size,
+ *      every one sent again by the drain behind it (the sweep's speed audit).
  *
  * The win rules themselves are NOT supposed to have changed, and the last block
  * below checks that against a transcription of the condition, the way
@@ -334,6 +337,41 @@ check('…while the full drain has not reached them yet',
       fullFirstPage.length === 2000 && !fullFirstPage.some((r) => r.store === 'gatechecks'));
 check('…and the first pass is far smaller than the drain it got ahead of',
       firstPass.records.length < fullFirstPage.length);
+
+/* ---- job 3: the pass carries what a first screen draws, not history (the sweep's speed audit, cause #3) --------
+ * The pass was written as "one or two pages". On the owner's first sync at fleet size it was 11 pages and 20,193
+ * records, every one of which the full drain behind it sends again, and 7,000 of them were two history stores that no
+ * first screen draws: `rbreviews` (4,000) and `stockmoves` (3,000). Who reads each store is read here out of the
+ * screens themselves, not restated, so a screen that starts drawing one of them on arrival turns a check red. */
+const FS = require('fs'), PATH = require('path');
+const codeOf = (f) => FS.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+function scriptsIn(dir) {
+  const out = [];
+  for (const e of FS.readdirSync(dir, { withFileTypes: true })) {
+    const f = PATH.join(dir, e.name);
+    if (e.isDirectory()) { if (e.name !== 'vendor') out.push(...scriptsIn(f)); } else if (/\.js$/.test(e.name)) out.push(f);
+  }
+  return out;
+}
+const readersOf = (store, dirs) => [].concat(...dirs.map((d) => scriptsIn(PATH.join(__dirname, d))))
+  .filter((f) => new RegExp('[\'"]' + store + '[\'"]|\\.' + store + '\\b').test(codeOf(f)))
+  .map((f) => PATH.relative(__dirname, f).split(PATH.sep).join('/')).sort();
+global.W = global.W || { register: function () {}, t: function (k) { return k; } };   // the Inbox's word table, unused here
+const stockKinds = require('./next/screens/inbox.js').KINDS.concat(require('./v2/screens/attention.js').KINDS)
+  .filter((k) => k.stores.indexOf('stockmoves') >= 0);
+
+check('rbreviews is NOT in the first pass (4,000 rows at fleet size)', P.FIRST_STORES.indexOf('rbreviews') < 0);
+check('…because nothing in Saathi Next reads it (its Reviews tab asks the server); v2\'s Reviews and Today read it when they mount',
+      readersOf('rbreviews', ['next']).length === 0);
+check('stockmoves is NOT in the first pass (3,000 rows at fleet size)', P.FIRST_STORES.indexOf('stockmoves') < 0);
+check('…because its only readers, the Inbox\'s and Attention\'s stock rows, also need the counts in audits, which the pass does not carry',
+      JSON.stringify(readersOf('stockmoves', ['next', 'v2/screens'])) === '["next/screens/inbox.js","v2/screens/attention.js"]'
+      && stockKinds.length === 2 && stockKinds.every((k) => k.stores.indexOf('audits') >= 0) && P.FIRST_STORES.indexOf('audits') < 0);
+// Kept, though it is the biggest of the three for the owner and the supervisor (6,000 rows their homes do not draw):
+// everyone else is sent only their own rows, and a pass that differed by role is a bigger change than this one.
+check('attendance stays in the first pass: My work and Me draw whether this person has checked in, and Me offers Check in until it is read',
+      P.FIRST_STORES.indexOf('attendance') >= 0
+      && ['next/screens/me.js', 'next/screens/mywork.js'].every((f) => readersOf('attendance', ['next/screens']).indexOf(f) >= 0));
 
 /* ---- round 3, returned a fourth time: a field carried forward is not a collision -------------------------------
  * A close held on this phone while its photos wait is not pushed, so the next pull meets a card this phone still owes.
