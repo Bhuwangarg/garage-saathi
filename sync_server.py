@@ -1828,17 +1828,26 @@ def _triplog_floor(day):
 
 
 def _crew_record_for(c, user_id):
-    """The live crew-bank record (drivers store) whose login is this user."""
+    """The live crew-bank record (drivers store) whose login is this user.
+
+    A rehire gets a new record and the old one stays, marked left. This returned whichever came
+    first, so a rehired driver could be judged as the bus they used to drive: their stops at the
+    bus they drive now refused, their own trip refused, their pull narrowed to the old bus
+    (server-bugs report, M2). A record that is not left or archived wins; one that is, is the
+    answer only when there is no other."""
     if c is None:
         return None
+    departed = None
     for raw, in c.execute("SELECT data FROM records WHERE store='drivers'").fetchall():
         try:
             d = json.loads(raw)
         except Exception:
             continue
         if isinstance(d, dict) and d.get("userId") == user_id and not d.get("_deleted"):
-            return d
-    return None
+            if d.get("status") not in ("left", "archived"):
+                return d
+            departed = departed or d
+    return departed
 
 
 # A crew member's own redBus reviews. Their phone is never sent the reviews or what links one to
