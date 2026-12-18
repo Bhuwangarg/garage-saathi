@@ -997,7 +997,10 @@ def r2_probe(ttl=300):
 
 
 def hash_pin(salt, pin):
-    return hashlib.sha256((salt + str(pin)).encode()).hexdigest()
+    # surrogatepass: a PIN sent to /auth/login with half an emoji in it ("\ud83d" in its JSON) could
+    # not be encoded, and the login was answered 500 (V2's report). It hashes now, to nothing any PIN
+    # was ever set to, so it is a wrong PIN like any other. Every other string encodes as before.
+    return hashlib.sha256((salt + str(pin)).encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def now_ms():
