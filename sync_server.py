@@ -7736,7 +7736,9 @@ class Handler(BaseHTTPRequestHandler):
             mode = (q.get("hub.mode") or [""])[0]
             token = (q.get("hub.verify_token") or [""])[0]
             challenge = (q.get("hub.challenge") or [""])[0]
-            if mode == "subscribe" and WA_VERIFY_TOKEN and token == WA_VERIFY_TOKEN:
+            # In constant time, as the tokens in headers are: `==` stops at the first character that
+            # differs, so how long a refusal took told the sender how much of a guess was right.
+            if mode == "subscribe" and WA_VERIFY_TOKEN and _secret_eq(token, WA_VERIFY_TOKEN):
                 body = challenge.encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain")

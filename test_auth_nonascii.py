@@ -15,7 +15,10 @@ What must hold:
   - a session token with a signature outside ASCII is refused 401 on /pull and /push, and a real one
     is let in;
   - each of those secrets is compared by hmac.compare_digest, which takes as long wherever two
-    differ.
+    differ;
+  - and so is the token Meta's webhook handshake echoes (GET /wa/webhook, hub.verify_token), which
+    was compared with `==` (V2's report): its own token gets the challenge back, and a wrong one, one
+    outside ASCII and none are each 403.
 
 Runs a real server on loopback against a throwaway SQLite file, on a port the OS picks. Every token and
 the PIN are made up for the run and never printed. No AI job runs: ANTHROPIC_API_KEY is unset, so a
@@ -30,15 +33,18 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import uuid
 
 GPS = "gps-" + uuid.uuid4().hex
 REDPRO = "redpro-" + uuid.uuid4().hex
 CRON = "cron-" + uuid.uuid4().hex
+WA = "wa-" + uuid.uuid4().hex
 os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
 os.environ["GPS_INGEST_TOKEN"] = GPS
 os.environ["REDPRO_INGEST_TOKEN"] = REDPRO
 os.environ["AI_CRON_TOKEN"] = CRON
+os.environ["WA_VERIFY_TOKEN"] = WA
 os.environ.pop("ANTHROPIC_API_KEY", None)
 os.environ.pop("ENABLE_DEMO_SEED", None)
 for _k in ("DATABASE_URL", "TURSO_URL", "TURSO_DATABASE_URL"):
@@ -173,6 +179,26 @@ def main():
         check("a signature wrong in its last character is 401 (%s)" % st, st == 401, text[:160])
         check("  ...and it was compared by hmac.compare_digest", compared(forged.split(".")[2]),
               "compare_digest saw %d calls, none with the signature sent" % len(seen))
+
+        print("\nMeta's webhook handshake, GET /wa/webhook")
+
+        def handshake(token):
+            q = {"hub.mode": "subscribe", "hub.challenge": "1158201444"}
+            if token is not None:
+                q["hub.verify_token"] = token
+            return req("GET", "/wa/webhook?" + urllib.parse.urlencode(q), None)
+        st, text = handshake(WA)
+        check("its own token gets the challenge back (%s)" % st, st == 200 and text == "1158201444", text[:160])
+        wrong = WA[:-1] + ("0" if WA[-1] != "0" else "1")
+        seen.clear()
+        st, text = handshake(wrong)
+        check("a token wrong in its last character is 403 (%s)" % st, st == 403, text[:160])
+        check("  ...and it was compared by hmac.compare_digest, not ==", compared(wrong),
+              "compare_digest saw %d calls, none with the token sent" % len(seen))
+        for what, token in (("the token and a character outside ASCII", WA + "\u00e9"),
+                            ("one the same length as the token", "\u00e9" + WA[1:]), ("none", None)):
+            st, text = handshake(token)
+            check("%s is 403 (%s)" % (what, st), st == 403, text[:160])
     finally:
         S.hmac.compare_digest = real
         srv.shutdown()
