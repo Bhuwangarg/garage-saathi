@@ -120,6 +120,9 @@ PORT_VARS = {
     # The desk's pane asks before a click in the list or the sidebar, its own Back or the browser's Back throws away
     # what was typed in it (client sweep, 17 Dec, F6).
     "test_next_desk_browser.js": "NEXTDESK_PORT",
+    # Stock arrived: a line on the bill tapped opens to be changed, not taken off (gaps sweep, A9), phone and desk,
+    # and the bill the server keeps is read back.
+    "test_next_stockin.js": "NEXTSTOCKIN_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
