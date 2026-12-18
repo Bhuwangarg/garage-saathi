@@ -502,6 +502,50 @@ check('F2: a job card opened from a bus: "Close the job" asks the labour hours, 
   noErrors(t);
 });
 
+check('F2: a photo added to a job card is saved at once, so neither "Need a part" over the card nor closing the card asks first', async (t) => {
+  /* The kit asks before a sheet with typing closes, and before a third sheet takes its place. A photo is not typing:
+     the card saves it the moment it is chosen (jobcard.js wireJob), and Discard would have discarded nothing. */
+  const p = t.p;
+  const card = async () => {
+    await p.click('.k-sheet[data-sheet="bus"] [data-act="n4Job"][data-args="' + R.cards.open + '"]');
+    await waitTop(p, 'job');
+  };
+  /* a choice in the file box, as Chrome hands it over: the files, then `input` and `change`, both bubbling (what a real
+     choice fires, read with a real one on the tests' Chromium; the office's Chrome 109 is not measured) */
+  const photo = async () => {
+    const was = await p.evaluate((id) => DB.get('jobcards', id).then((c) => (c.beforePhotos || []).length), R.cards.open);
+    await p.evaluate(() => new Promise((res) => {
+      const c = document.createElement('canvas'); c.width = 40; c.height = 30;
+      c.getContext('2d').fillRect(0, 0, 40, 30);
+      c.toBlob((b) => {
+        const dt = new DataTransfer(); dt.items.add(new File([b], 'before.png', { type: 'image/png' }));
+        const box = document.querySelector('.k-sheet[data-sheet="job"] input[type="file"][data-photo="beforePhotos"]');
+        box.files = dt.files;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        res(true);
+      }, 'image/png');
+    }));
+    await waitFor(p, (a) => DB.get('jobcards', a.id).then((c) => (c.beforePhotos || []).length > a.was), { id: R.cards.open, was }, 8000, 'the photo was not saved on the card');
+  };
+  await p.evaluate((b) => { App.sheet('bus', { id: b }); return true; }, R.buses.b1);
+  await card();
+  await photo();
+  await p.click('.k-sheet[data-sheet="job"] [data-act="jPart"]');
+  await sleep(600);
+  must(!(await p.$('.k-dialog')), 'after a photo, "Need a part" asked first: ' + json(await asked(p)) + ', and the photo is already saved');
+  await waitTop(p, 'needPart', 3000);
+  await p.click('.k-sheet[data-sheet="needPart"] .k-close');
+  await waitTop(p, 'bus', 3000);
+  await card();
+  await photo();
+  await p.click('.k-sheet[data-sheet="job"] .k-close');
+  await sleep(600);
+  must(!(await p.$('.k-dialog')), 'after a photo, closing the card asked first: ' + json(await asked(p)) + ', and the photo is already saved');
+  await waitTop(p, 'bus', 3000);
+  noErrors(t);
+});
+
 check('F3: a person opened from a bus: a note brings its own Save and saves; a document and an edit have theirs', async (t) => {
   const p = t.p;
   const person = async () => {

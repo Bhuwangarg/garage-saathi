@@ -764,6 +764,13 @@ var NextJob = (function (root) {
         }).then(function () { return reread(); });
       });
     });
+    /* A photo is saved the moment it is chosen (above), so choosing one is not typing. Its `input` stops here, short of
+       what marks a sheet typed (kit.js wireSheet, desk.js paintEntry): closing the card after a photo asked "Discard
+       this?" about nothing, and a sheet opened over a card opened from a bus asked it too. */
+    el.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (t && t.getAttribute && t.getAttribute('data-photo')) ev.stopPropagation();
+    }, true);
     h.reread = reread;
   }
 
