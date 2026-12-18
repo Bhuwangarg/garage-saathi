@@ -358,11 +358,15 @@ srv.serve_forever()
   const tabs = [];
   const RETRIES = [];       // presses made again because the one before had no effect
   const WAITS = [];         // presses that waited for their target to be drawn
-  // `own` (round 7's layout sweep, which drives several devices at once): the tab in a window of its own, so it is the
-  // shown tab of its window and draws frames; a tab behind another in one window gets none, and a frame wait stalls.
-  async function tabOn(origin, tag, own) {
+  /* Every tab in a window of its own, so it is the shown tab of its window. Round 7's layout sweep, which drives several
+   * devices at once, asked for this first: a tab behind another in one window draws no frames, and a frame wait stalls.
+   * Now it is every check's, because a tab behind another is also a page nobody can see, and since the sweep's speed
+   * audit (cause #7) such a page asks the server about once a minute (v2/sync.js, THE POLL). A device a check is using
+   * is one somebody is looking at, and a check that waits seconds for another device's change to arrive on it waited
+   * the minute and failed while the next device's tab, opened after it, stood in front. */
+  async function tabOn(origin, tag) {
     const b = await browser();
-    const { targetId } = await b.send('Target.createTarget', own ? { url: 'about:blank', newWindow: true } : { url: 'about:blank' });
+    const { targetId } = await b.send('Target.createTarget', { url: 'about:blank', newWindow: true });
     const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
     const t = { origin, tag, targetId, errors: [], chooser: null };
     t.send = (m, p) => b.send(m, p, sessionId);
@@ -638,9 +642,9 @@ srv.serve_forever()
     return t;
   }
   /* A device: its own origin, so its own storage and sign-in. Two tabs of one device share both. */
-  async function device(tag, own) {
+  async function device(tag) {
     await browser();
-    return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag, own);
+    return tabOn('http://' + tag + '-' + (++seq) + '-' + process.pid + '.localhost:' + PORT, tag);
   }
   async function sameDevice(t, tag) { return tabOn(t.origin, tag || t.tag + '+'); }
 
