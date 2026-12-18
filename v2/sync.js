@@ -1699,12 +1699,36 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     return e;
   }
 
-  async function tick() {
+  /* THE POLL, AND A PAGE NOBODY CAN SEE (the sweep's speed audit, cause #7, 17 Dec 2026). It asked the server every
+   * four seconds, all day, on every open device, whether anybody could see the page or not: an office PC with the app
+   * minimised or in a tab behind another, a phone in a pocket with the tab still open. Each empty poll is five
+   * statements on the server, one of them a write (the rate limit); a hundred open devices make 1,500 polls a minute
+   * and 1,500 of those writes (computed, not measured).
+   *
+   * Hidden, the poll asks about once a minute, and the page asks at once when it is seen again, focused, or back on
+   * the network. Only the asking slows: a save still goes 600 ms after it (kick), hidden or not, a hidden page still
+   * sends what it owes on its slow round, and every beat still does the rest -- the LIVE mark another tab reads
+   * against three minutes, and the look at whether the device's person has changed.
+   *
+   * Half a beat short of the minute, so the once-a-minute wake a browser gives a hidden tab's timers of its own accord
+   * (Chrome's intensive throttling) never lands a hair before it and waits a second minute. A clock set back since the
+   * last ask (the fast Windows 7 clock of D3, corrected) makes the wait negative: that asks now, not hours from now. */
+  const POLL_MS = 4000, POLL_HIDDEN_MS = 60000;
+  let lastAskedAt = 0;
+  const pageHidden = () => typeof document !== 'undefined' && !!document && document.hidden === true;
+  function poll() { return tick(true); }
+  function onShown() { if (!pageHidden()) tick(); }
+  function onFocus() { tick(); }
+
+  async function tick(polled) {
     if (hasLeft) return;                      // this tab's person is no longer the device's: it syncs as nobody
     if (leftDevice()) { leave(); return; }    // ...found here, at the start of the tick (point 4, above)
     beat();                                   // this tab has this copy open (see LIVE)
     if (standing) return;                     // a newer build with other copy rules is in charge: this page moves, it does not sync
     if (busy) return;
+    const since = Date.now() - lastAskedAt;
+    if (polled === true && pageHidden() && since >= 0 && since < POLL_HIDDEN_MS - POLL_MS / 2) return;   // THE POLL, above
+    lastAskedAt = Date.now();
     /* Nobody signed in: nothing to ask the server for, and nothing has failed.
      *
      * Audit A1. This ran every four seconds on the sign-in screen, the server
@@ -2911,9 +2935,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     cbNoSession = opts.onNoSession || null;
     DB.onChange = markDirty;                 // wire the outbox to local writes
     window.addEventListener('online', onOnline);
+    // Seen again or focused: ask now, not at the next beat (THE POLL, above tick).
+    if (typeof document !== 'undefined' && document && document.addEventListener) document.addEventListener('visibilitychange', onShown);
+    window.addEventListener('focus', onFocus);
     unsentReady = requeueUnsent().catch(() => {});   // before the first tick sends or pulls anything
     clearInterval(pollTimer);
-    pollTimer = setInterval(tick, 4000);     // background reconcile
+    pollTimer = setInterval(poll, POLL_MS);  // background reconcile: about once a minute while hidden
     backfillOnce().then(kick);               // enqueue any stranded records, then sync
     tick();
     healOnce();                              // once per device: re-read the table
