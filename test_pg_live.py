@@ -30,6 +30,9 @@ What must hold, and the finding each section is about:
       before its day, not every arrival ever logged. The window's SQL runs here as on SQLite, and the
       arrivals it must still find (one logged just after midnight in India, one for a day long past,
       one stored with no stamp) are found. test_triplog_guard.py has the rest on SQLite.
+  W3  A mechanic taken off a job card is sent the change that took them off: the query that narrows a
+      mechanic's pull matches the card's former crew (`prevAssignees`) as well as its crew, written in
+      jsonb here and in json_each on SQLite. It was never sent. test_unassign.py has the rest on SQLite.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
       MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
 
@@ -501,6 +504,29 @@ try:
         st, body = srv.push(d1, [rec("triplog", "tl-2", dict(arrival, stopId="s9"), t0)])
         check("another stop the same day is taken (%s)" % st,
               st == 200 and body.get("applied") == 1 and not body.get("refused"), str(body)[:160])
+    finally:
+        srv.stop()
+
+    print("\nW3. A mechanic taken off a job card is sent the change, through Postgres's own query")
+    name, url = scratch_db("unassign")
+    srv = Server(url)
+    try:
+        sup, m1, m3 = srv.login("u-sup"), srv.login("u-m1"), srv.login("u-m3")
+        t0 = int(time.time() * 1000)
+        card = {"busId": "b1", "problem": "gearbox", "status": "open", "assignees": [{"userId": "u-m1"}]}
+        st, body = srv.push(sup, [rec("jobcards", "jc-r", card, t0)])
+        check("the supervisor gives a card to u-m1 (%s)" % st, st == 200 and body.get("applied") == 1, str(body)[:160])
+        had, at_m1 = srv.drain(m1)
+        _, at_m3 = srv.drain(m3)
+        check("u-m1 has it", "jobcards|jc-r" in had, str(sorted(had))[:160])
+        st, body = srv.push(sup, [rec("jobcards", "jc-r", dict(card, assignees=[{"userId": "u-m2"}]), t0 + 1000)])
+        check("and moves it to u-m2 (%s)" % st, st == 200 and body.get("applied") == 1, str(body)[:160])
+        got, end = srv.drain(m1, at_m1)
+        crew = ((got.get("jobcards|jc-r") or {}).get("data") or {}).get("assignees")
+        check("u-m1's next pull sends them the change, naming u-m2 and not them (cursor %s -> %s)" % (at_m1, end),
+              crew == [{"userId": "u-m2"}], str(sorted(got))[:160])
+        got, _ = srv.drain(m3, at_m3)
+        check("u-m3, never on it, is not sent it", "jobcards|jc-r" not in got, str(sorted(got))[:160])
     finally:
         srv.stop()
 

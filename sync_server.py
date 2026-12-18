@@ -2617,6 +2617,16 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             else:
                 data.pop("verifiedBy", None)
                 data.pop("verifiedAt", None)
+        # Who was on the card and is not now, so their pull still matches it (v2_perms.former_crew_ids;
+        # server-bugs report, W3). Server truth, as closedBy is: the body's list is never read. Judged on
+        # the card as it will STAND, since the merge keeps a crew the body leaves out.
+        view = dict(old)
+        view.update(data)
+        prev = v2_perms.former_crew_after(old, view)
+        if prev or "prevAssignees" in old:
+            data["prevAssignees"] = prev
+        else:
+            data.pop("prevAssignees", None)
         _recompute_external_cost(c, rid, data, old)
         return None
 
