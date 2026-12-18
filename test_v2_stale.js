@@ -707,6 +707,29 @@ async function basePullCase() {
         !!j3 && j3.base === S && j3.data.remark === 'gas low');
 }
 
+// The same when the page's write fails and its records are written one at a time (applyEachInTurn).
+async function basePullFallbackCase() {
+  const clock = { ms: 0 };
+  const h = load({ outbox: JSON.stringify(['jobcards|j1']), lastRev: '0' }, { clock });
+  const S = Date.now() - 600000, R1 = Date.now() + 60000;
+  await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Horn', priority: 'normal', status: 'open', updatedAt: S });
+  await h.DB.patch('jobcards', 'j1', (c) => { c.remark = 'relay'; });
+  offlinePush(h, [{ store: 'jobcards', id: 'j1', rev: 9, updatedAt: R1,
+    data: { id: 'j1', problem: 'Horn', priority: 'high', status: 'open', updatedAt: R1 - 5000 } }]);
+  h.DB.bulkPutRaw = async () => { throw new Error('transaction aborted'); };
+  h.Sync.start({});
+  await settle();
+  clock.ms += 600000;                                                   // past the back-off the offline push set
+  h.server.pullRecords = [];
+  h.server.reply = () => ({ ok: true, applied: 1, rejected: 0, refused: [], maxRev: 12 });
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const j1 = lastSent(h, 'j1');
+  check('D2 …and so does one written a record at a time when the page\'s write fails',
+        !!j1 && j1.base === R1 && j1.data.remark === 'relay' && j1.data.priority === 'high');
+}
+
 /* A save made while its record's push is on its way keeps the key on the list (writeSeq). The server took the copy that
  * went, so the change still owed now sits on THAT copy: measured from the first base instead, the next push would read
  * as made on a copy the server has moved past, and a field put back between the two -- high, then normal again --
@@ -870,6 +893,7 @@ function isolationCase() {
   await baseFastCase();
   await baseStaleCase();
   await basePullCase();
+  await basePullFallbackCase();
   await baseSavedDuringPushCase();
   await baseSavedOtherRoadsCase();
   await lostUpdateCase();

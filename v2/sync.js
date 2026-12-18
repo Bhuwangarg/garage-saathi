@@ -2579,8 +2579,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
        * on top -- writing r.data instead would drop them, on the one path that is
        * only ever taken when something has already gone wrong. And the base is the
        * server's copy either way, because that is what the next push is measured
-       * against; the winner still carries a change the server has not got. */
-      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), r.data, dg); onStored(r); }   // waiting photos kept
+       * against; the winner still carries a change the server has not got. At the
+       * stamp its row is kept under, as the page's own path takes it (asBase, server
+       * bug D2): `base` is compared with that one, not the older one an old row's
+       * data can hold. */
+      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), asBase(r.data, r.updatedAt), dg); onStored(r); }   // waiting photos kept
       catch (e) { if (g0 !== copyGen) throw staleCopy(); onFailed(r, e); }
     }
   }

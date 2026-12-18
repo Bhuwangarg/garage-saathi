@@ -1955,7 +1955,8 @@ const MUTANTS = [
   ['jobcard.js', 'the card draws the same photo twice (c09)', "      if (key === '' || seen.indexOf(key) >= 0) continue;", "      if (key === '') continue;", /^L2/],
   ['jobcard.js', 'what a greyed Close needs is counted in entries (c15)', '    var b = photoN(c && c.beforePhotos), a = photoN(c && c.afterPhotos);', '    var b = ((c && c.beforePhotos) || []).length, a = ((c && c.afterPhotos) || []).length;', /^L3/],
   ['ui/photos.js', 'the whole sentence is not said under the photos (c12)', "    if (anyRefused) hint += '<p class=\"photos-hint photos-refused\">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phRefused')) + '</p>';\n", '', /^L4/],
-  ['sync.js', 'a pull read one at a time lets a waiting photo go (c06)', '      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), r.data, dg); onStored(r); }', '      try { await DB.putRaw(r.store, d.winners[0].data, r.data, dg); onStored(r); }', /^L5/],
+  // The line also takes its base at the row's stamp now (asBase, server bug D2); the break is the same: no withWaiting.
+  ['sync.js', 'a pull read one at a time lets a waiting photo go (c06)', '      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), asBase(r.data, r.updatedAt), dg); onStored(r); }', '      try { await DB.putRaw(r.store, d.winners[0].data, asBase(r.data, r.updatedAt), dg); onStored(r); }', /^L5/],
   ['sync.js', 'a record sent on its own carries its bytes (c01)', '      const rec = outgoing(read1);', '      const rec = read1;', /^L6/],
   ['buses.js', 'Log service lists its photos only after the closed card is written',
     ["    eachPhoto(function (list, u) { if (S2 && typeof S2.queuePhoto === 'function') S2.queuePhoto('jobcards', card.id, list, u); });\n    try {", "      await stampService(busId, wholeNum(vals.odometer), vals.jobDate);\n"],
