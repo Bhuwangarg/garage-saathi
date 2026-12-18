@@ -153,7 +153,43 @@ ECHALLAN_BASE = os.environ.get("ECHALLAN_BASE", "https://api.echallan.app")
 BUILD_TAG = "2026-08-22-vercel-10"
 
 PORT = int(os.environ.get("PORT", "8766"))      # cloud hosts inject $PORT
-_lock = threading.Lock()
+
+
+class _WriteLock:
+    """The process's write lock, `with _lock:`. An exception that leaves the block
+    rolls back what this thread had open on Postgres before the next writer gets in.
+
+    On SQLite a write that raised is dropped with its connection. On Postgres it
+    stayed open on the thread's connection, holding its row locks, until the end
+    of the request, and a later block in the same request that swallowed the error
+    and committed something else committed it too (server-bugs report, S3)."""
+
+    def __init__(self):
+        self._l = threading.Lock()
+
+    def __enter__(self):
+        self._l.acquire()
+        return self
+
+    def __exit__(self, kind, value, tb):
+        try:
+            if kind is not None and _PG_CONN is not None:
+                _PG_CONN.rollback()
+        finally:
+            self._l.release()
+        return False
+
+    def acquire(self, blocking=True, timeout=-1):
+        return self._l.acquire(blocking, timeout)
+
+    def release(self):
+        self._l.release()
+
+    def locked(self):
+        return self._l.locked()
+
+
+_lock = _WriteLock()
 SESSIONS = {}          # token -> {uid, exp}
 SESSION_TTL = int(os.environ.get("SESSION_TTL_SEC", str(12 * 3600)))   # 12h
 
@@ -641,6 +677,12 @@ class _PgConn:
         except Exception:
             self._abort()
             raise
+
+    def rollback(self):
+        """Roll back what this thread has open, if anything. It opens no connection to do it."""
+        c = getattr(self._mine, "c", None)
+        if c is not None and not c.closed and c.info.transaction_status != self._idle:
+            self._abort()
 
     def close(self):
         # Deliberately NOT closing: the connection is kept for this thread's next
@@ -6731,12 +6773,42 @@ def _release_db():
         _PG_CONN.release()
 
 
+def _log_crash(handler, e):
+    """One line for a request whose handler raised: the route, the kind of error and
+    the deepest line of this server it went through. Not the error's own text: it
+    can quote the request (a PIN, a token, a phone number), and those never go in
+    a log."""
+    where, tb = "?", e.__traceback__
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        if os.path.dirname(os.path.abspath(code.co_filename)) == APP_ROOT:
+            where = "%s:%d %s" % (os.path.basename(code.co_filename), tb.tb_lineno, code.co_name)
+        tb = tb.tb_next
+    print("request failed: %s %s -> %s at %s"
+          % (handler.command, urlparse(handler.path).path, type(e).__name__, where))
+
+
 def _one_request(handle):
     """Wraps do_GET/do_POST. On Vercel those are the entry points (see _boot), so
-    this is the one place every request passes through on both hosts."""
+    this is the one place every request passes through on both hosts.
+
+    A handler that raised used to end its request with no answer at all: the
+    socket just closed, so the phone saw a network error, kept the batch and sent
+    it again, and on Postgres the half-done transaction stayed open for the next
+    request to commit (server-bugs report, C3 and S3). Now it is rolled back
+    first, and then the caller gets a 500 it can read."""
     def run(self):
+        self._answered = False
         try:
             return handle(self)
+        except Exception as e:
+            _release_db()
+            _log_crash(self, e)
+            if not self._answered:
+                try:
+                    self._send(500, {"ok": False, "error": "server error"})
+                except Exception:
+                    pass                # the caller has gone; there is nobody left to tell
         finally:
             _release_db()
     run.__name__ = handle.__name__
@@ -6778,6 +6850,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if body:
             self.wfile.write(body)
+
+    def send_response(self, code, message=None):
+        # _one_request answers for a handler that raised, unless an answer had already begun.
+        self._answered = True
+        BaseHTTPRequestHandler.send_response(self, code, message)
 
     def _unversion(self, path):
         """Map /v1/x to /x. A version we do not speak is left to 404."""

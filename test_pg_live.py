@@ -15,6 +15,9 @@ What must hold, and the finding each section is about:
       And one request's failure is its own: on a threaded server every request shared the one
       connection, so another request's failing statement -- one with no login at all -- rolled back a
       push that went on to answer `applied: N`.
+  S3  A push that raises part-way (a malformed record after a stock change) is answered, and leaves
+      nothing open for a later request to commit. A storekeeper's stock count used to change that way
+      with no stock-move row, and the push itself got no answer at all.
 
 It needs a Postgres it may create and drop databases on, and psycopg for the Python that runs it:
 
@@ -283,6 +286,31 @@ try:
         k.close()
         th.join()
         landed_or_failed("the push", url, out["r"], "buses", ["bus-A", "slow-B", "bus-C"])
+    finally:
+        srv.stop()
+
+    print("\nS3. A storekeeper's push raises part-way: a stock change, then a malformed record")
+    name, url = scratch_db("partial")
+    srv = Server(url)
+    try:
+        owner, store = srv.login("u-owner"), srv.login("u-store")
+        t0 = int(time.time() * 1000)
+        st, body = srv.push(owner, [rec("parts", "p-brake", {"name": "Brake pad", "qty": 10}, t0)])
+        check("the owner's count of 10 is stored", st == 200, "answered %s %s" % (st, body))
+        st, body = srv.push(store, [rec("parts", "p-brake", {"name": "Brake pad", "qty": 3}, t0 + 5),
+                                    {"store": "parts", "id": "zz", "data": {"id": "zz"}, "updatedAt": "not-a-number"}])
+        check("the push is answered (%s), not dropped" % (st if st else "nothing"), st is not None, str(body)[:120])
+        if st is not None and st >= 500:
+            check('  ...and the 500 is JSON the client can read, {"ok": false, ...}',
+                  isinstance(body, dict) and body.get("ok") is False and bool(body.get("error")), str(body)[:120])
+        srv.req("GET", "/pull?since=0", token=owner)          # later requests, from anybody: one used to commit it
+        srv.req("GET", "/pull?since=0", token=store)
+        with psycopg.connect(url) as c:
+            row = c.execute("SELECT data FROM records WHERE store='parts' AND id='p-brake'").fetchone()
+            moves = c.execute("SELECT COUNT(*) FROM records WHERE store='stockmoves'").fetchone()[0]
+        qty = json.loads(row[0]).get("qty") if row else None
+        check("the count changed only together with a stock-move row (qty %s, %d stock moves)" % (qty, moves),
+              (qty == 10 and moves == 0) or (qty == 3 and moves >= 1))
     finally:
         srv.stop()
 finally:

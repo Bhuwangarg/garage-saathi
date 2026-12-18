@@ -323,5 +323,73 @@ check("each request of the burst had a connection of its own", len(FakeConn.open
 check("KEEP_IDLE of them stay open for the next requests, the rest are closed",
       keep is not None and sum(1 for c in FakeConn.opened if not c.closed) == keep)
 
+
+# --------------------------------------------------------------------------------------------------
+# A write that raises (report S3: a storekeeper's push with a malformed record after a stock change).
+# The exception leaves the transaction open on this thread's connection. Nothing may commit it later,
+# and it must not sit holding its row locks while the next writer goes in under _lock.
+print("\nA write that raises inside `with _lock:` is rolled back before the next writer gets the lock")
+pg = fresh()
+was_pg, S._PG_CONN = S._PG_CONN, pg
+try:
+    conn = FakeConn.opened[0]
+    seen = {}
+
+    def _rollback_seeing_lock(real=conn.rollback):
+        seen["lock held"] = S._lock.locked()
+        real()
+    conn.rollback = _rollback_seeing_lock
+
+    def _write_then_raise():
+        with S._lock:
+            pg.execute("UPDATE records SET data='qty 3' WHERE id='p-brake'")
+            int("not-a-number")
+    err = raised(_write_then_raise)
+    check("the error still reaches the caller", isinstance(err, ValueError))
+    check("the half-done write was rolled back, not left open", conn.log[-1:] == ["ROLLBACK"]
+          and conn.status == _Status.IDLE and "COMMIT" not in conn.log)
+    check("rolled back while the lock was still held", seen.get("lock held") is True)
+    check("and the lock is free again", not S._lock.locked())
+    with S._lock:
+        pg.execute("UPDATE records SET data='qty 4' WHERE id='p-brake'")
+    check("leaving the block normally rolls nothing back: committing stays the caller's job",
+          conn.status == _Status.INTRANS and conn.log[-1].endswith("'p-brake'"))
+    pg.commit()
+
+    print("\nA request that raises is rolled back first, and then answered 500")
+
+    class _Handler:
+        command, path = "POST", "/push?since=1"
+
+        def __init__(self):
+            self.sent = []
+
+        def _send(self, code, payload=None, **kw):
+            self.sent.append((code, payload, list(conn.log)))
+
+    def _push_that_raises(self):
+        pg.execute("UPDATE records SET data='qty 3' WHERE id='p-brake'")
+        int("not-a-number")
+    h = _Handler()
+    err = raised(lambda: S._one_request(_push_that_raises)(h))
+    check("the handler's error does not escape the request", err is None)
+    check('the caller is answered 500 with {"ok": false, "error": ...}', len(h.sent) == 1 and h.sent[0][0] == 500
+          and (h.sent[0][1] or {}).get("ok") is False and bool((h.sent[0][1] or {}).get("error")))
+    check("after the push's transaction was rolled back", bool(h.sent) and h.sent[0][2][-1:] == ["ROLLBACK"]
+          and "COMMIT" not in h.sent[0][2][-2:])
+finally:
+    S._PG_CONN = was_pg
+
+print("\nOn SQLite (no Postgres connection) an exception just leaves the lock free")
+
+
+def _raise_in_lock():
+    with S._lock:
+        raise KeyError("x")
+
+
+check("the error reaches the caller and the lock is free", isinstance(raised(_raise_in_lock), KeyError)
+      and not S._lock.locked())
+
 print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
 sys.exit(1 if FAILS else 0)
