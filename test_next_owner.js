@@ -584,6 +584,94 @@ test('Inbox item: a gate decision needs a reason, and a login without gateDecide
   assert.ok(!/n4-reason/.test(spec2.body), 'no reason box without gateDecide');
 });
 
+/* The inbox item sheet as wireItem sees it: the reason box, the two decision buttons (which keep their attributes),
+   and clicks that go through Kit.on's real delegated listener, so a control marked aria-disabled is refused the way
+   the page refuses it. */
+function gateSheet() {
+  let click = null, input = null;
+  const button = (act) => {
+    const a = { 'data-act': act, 'aria-disabled': 'true' };
+    const b = {
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(a, k) ? a[k] : null),
+      setAttribute: (k, v) => { a[k] = String(v); }, removeAttribute: (k) => { delete a[k]; },
+      closest: (sel) => (sel === '[data-act]' ? b : null), parentElement: null, nextElementSibling: null,
+      classList: { add() {}, remove() {}, contains: () => false }, addEventListener() {}, removeEventListener() {}
+    };
+    return b;
+  };
+  const box = { value: '', addEventListener: (type, fn) => { if (type === 'input') input = fn; } };
+  const go = button('n4Go'), hold = button('n4HoldIt');
+  const parts = { '#n4-reason': box, '[data-act="n4Go"]': go, '[data-act="n4HoldIt"]': hold, '#n4-reason-hint': { hidden: false } };
+  const el = {
+    addEventListener: (type, fn) => { if (type === 'click') click = fn; }, contains: () => true,
+    querySelector: (sel) => parts[sel] || null
+  };
+  return { el, go, hold, type: (v) => { box.value = v; input(); }, tap: (b) => click({ target: b }) };
+}
+const settle = () => new Promise((r) => setImmediate(r)).then(() => new Promise((r) => setImmediate(r)));
+
+test('Inbox item: a gate decision tapped twice before it is saved is written once and said once (L2)', async () => {
+  const cache = fixture();
+  const gate = I.rows(cache, 'owner', NOW, 'u-sup').filter((r) => /g2/.test(r.id))[0];
+  const was = { toast: Kit.toast, dialog: Kit.dialog, DB: global.DB };
+  const toasts = [];
+  Kit.toast = (s) => { toasts.push(s); };
+  Kit.dialog = () => Promise.resolve(true);
+  /* the check as the device holds it: still waiting, every time it is read, until a write lands */
+  global.DB = { get: (store, id) => Promise.resolve(Object.assign({}, cache.gatechecks.filter((g) => g.id === id)[0])) };
+  try {
+    const open = (write) => {
+      const c = ctxOf('owner', cache);
+      c.write = write;
+      const s = gateSheet();
+      let closed = 0;
+      reg.sheets.inboxItem({ id: gate.id }, c).onOpen({ el: s.el, close: () => { closed++; } });
+      s.type('Lights fixed, checked by me');
+      s.closed = () => closed;
+      return s;
+    };
+    const said = (word) => toasts.filter((x) => x === W.t(word, [gate.title])).length;
+
+    // Allow out, twice, while the first is still being saved
+    let writes = [], release;
+    let s = open((store, rec) => { writes.push(rec.status); return new Promise((r) => { release = r; }); });
+    s.tap(s.go); s.tap(s.go);
+    await settle();
+    assert.deepStrictEqual(writes, ['approved'], 'one write, not one per tap');
+    s.type('Lights fixed, checked by me again');
+    assert.strictEqual(s.go.getAttribute('aria-disabled'), 'true', 'typing while the decision is saving does not give the buttons back');
+    release(); await settle();
+    assert.strictEqual(said('n4MayGo'), 1, 'one "may go", not one per tap');
+    assert.strictEqual(s.closed(), 1);
+
+    // Hold, then Allow out while the hold is still being saved: the first decision is the one written
+    writes = []; toasts.length = 0;
+    s = open((store, rec) => { writes.push(rec.status); return new Promise((r) => { release = r; }); });
+    s.tap(s.hold); await settle();
+    s.tap(s.go); await settle();
+    release(); await settle();
+    assert.deepStrictEqual(writes, ['held'], 'Allow out tapped while Hold is saving writes nothing');
+    assert.strictEqual(said('n4IsHeld'), 1);
+    assert.strictEqual(said('n4MayGo'), 0);
+
+    // a write that fails gives the buttons back, so the person can try again
+    writes = []; toasts.length = 0;
+    let fail = true;
+    s = open((store, rec) => { writes.push(rec.status); return fail ? Promise.reject(new Error('disk')) : Promise.resolve(); });
+    s.tap(s.go); await settle();
+    assert.ok(toasts.indexOf(W.t('n4NotSaved')) >= 0, 'the failure is said');
+    assert.strictEqual(s.go.getAttribute('aria-disabled'), null, 'Allow out can be tapped again after a failed save');
+    assert.strictEqual(s.hold.getAttribute('aria-disabled'), null, 'and so can Hold');
+    fail = false;
+    s.tap(s.go); await settle();
+    assert.deepStrictEqual(writes, ['approved', 'approved'], 'the second try is written');
+    assert.strictEqual(said('n4MayGo'), 1);
+  } finally {
+    Kit.toast = was.toast; Kit.dialog = was.dialog;
+    if (was.DB === undefined) delete global.DB; else global.DB = was.DB;
+  }
+});
+
 /* ------------------------------------------------------------------ words */
 
 test('every word these four files register has English and Hindi', () => {

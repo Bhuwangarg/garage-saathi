@@ -830,14 +830,20 @@ var NextInbox = (function (root) {
     var goB = el.querySelector('[data-act="n4Go"]'), holdB = el.querySelector('[data-act="n4HoldIt"]');
     var hint = el.querySelector('#n4-reason-hint');
     var reason = function () { return box ? box.value.replace(/^\s+|\s+$/g, '') : ''; };
-    if (box) box.addEventListener('input', function () {
-      var ok = !!reason();
+    /* n4Sign's guard, for two buttons: while a decision is being saved both stay off, and come back only if the save
+       fails. A double tap on Allow out, or Allow out tapped while a Hold was saving, wrote the check twice and said
+       so twice. It is a flag and not only the attribute because typing in the reason box hands the buttons back. */
+    var busy = false;
+    var arm = function () {
+      var ok = !!reason() && !busy;
       [goB, holdB].forEach(function (x) { if (!x) return; if (ok) x.removeAttribute('aria-disabled'); else x.setAttribute('aria-disabled', 'true'); });
-      if (hint) hint.hidden = ok;
-    });
+      if (hint) hint.hidden = !!reason();
+    };
+    if (box) box.addEventListener('input', arm);
     var decide = function (v) {
       var D = root.DB;
-      if (!D || !reason()) return;
+      if (!D || !reason() || busy) return;
+      busy = true; arm();
       Promise.resolve(D.get('gatechecks', r.ref.checkId)).then(function (c) {
         /* gate.js saveDecide(): the check read again -- still waiting, not this person's own, and theirs to decide */
         if (!c || c.status !== 'awaiting' || String(c.userId || '') === String(me || '') || !ctx.can('gateDecide')) { K.toast(W.t('n4Gone')); h.close(); ctx.redraw(); return null; }
@@ -847,7 +853,7 @@ var NextInbox = (function (root) {
           if (root.Sync && root.Sync.kick) root.Sync.kick();
           h.close();
         });
-      }).then(null, function () { K.toast(W.t('n4NotSaved')); });
+      }).then(null, function () { busy = false; arm(); K.toast(W.t('n4NotSaved')); });
     };
     K.on(el, 'n4Go', function () { decide('go'); });
     K.on(el, 'n4HoldIt', function () {
