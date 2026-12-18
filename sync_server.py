@@ -2140,11 +2140,33 @@ def _guard_write(store, rid, data, actor, existing, c=None):
     has to be refused on its own contents, not on a copy the server has already
     helped along — otherwise the merge would quietly widen what each guard allows.
     """
-    reason = _guard_rules(store, rid, data, actor, existing, c)
+    reason = (_guard_rules(store, rid, data, actor, existing, c)
+              or _guard_undelete(store, rid, data, actor, existing, c))
     if reason:
         return reason
     if isinstance(data, dict):
         _merge_stale_fields(store, data, existing or {})
+    return None
+
+
+def _guard_undelete(store, rid, data, actor, existing, c):
+    """A write that brings a deleted record back is judged as its sender deleting that record would be.
+
+    `_deleted` is never carried over from the stored copy, so that a record can be brought back, but nothing
+    asked who was bringing it back: the owner deleted a duplicate job card, a mechanic's phone that had not
+    pulled the delete yet synced a photo onto its copy, and the card was live again (server-bugs report,
+    W1). Who may delete is decided store by store, and record by record, in `_guard_rules`; it is asked
+    here rather than restated, about the record as it stood before it was deleted. Where a store has no
+    rule about deleting, whoever may write a record may still bring it back."""
+    if not actor or not isinstance(data, dict) or data.get("_deleted"):
+        return None
+    if not isinstance(existing, dict) or not existing.get("_deleted"):
+        return None
+    # Copies: a rule may stamp the body it is shown, and the stored copy is still to be merged.
+    was = json.loads(json.dumps(existing))
+    was.pop("_deleted", None)
+    if _guard_rules(store, rid, dict(json.loads(json.dumps(was)), _deleted=True), actor, was, c):
+        return "this was deleted, and only someone who may delete it can bring it back"
     return None
 
 
