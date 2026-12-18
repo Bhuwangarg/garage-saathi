@@ -114,7 +114,7 @@ function stored(seed) {
  * /push answers from `reply(body)`, so each case below says what the server does
  * and nothing else has to. /pull is always empty: this file is about what the
  * client does with a refusal, and the drain has its own tests. */
-function load(seed) {
+function load(seed, opts) {
   const idb = newIDB();
   const store = stored(Object.assign({
     token: 'u-sup.sig', clockOffset: '0', lastRev: '10', outbox: '[]',
@@ -129,14 +129,19 @@ function load(seed) {
   };
   const timers = new Set();
   const server = { pushes: [], pulls: 0, pullRecords: [], reply: () => ({ ok: true, applied: 1, rejected: 0, refused: [], maxRev: 11 }) };
+  // `__notJson`: a body that does not parse, as a body cut off after its headers or a page from a box on the way reads.
   const res = (status, body) => ({
     ok: status >= 200 && status < 300, status,
-    json: async () => body,
+    json: async () => { if (body && body.__notJson) throw new SyntaxError('Unexpected token < in JSON at position 0'); return body; },
     clone: () => ({ json: async () => body }),
     headers: { get: () => null },
   });
+  /* A clock a case can move on (`opts.clock.ms`), for a wait the engine sets itself -- the back-off after a failed
+   * tick. Every other case runs on the real one. */
+  const clock = (opts && opts.clock) || null;
+  const SandboxDate = clock ? class extends Date { static now() { return Date.now() + clock.ms; } } : Date;
   const sandbox = {
-    console, JSON, Math, Date, Promise, Set, Map, Object, Array, Number, String, Error,
+    console, JSON, Math, Date: SandboxDate, Promise, Set, Map, Object, Array, Number, String, Error,
     indexedDB: idb.idb,
     setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
     clearTimeout: (id) => { timers.delete(id); return clearTimeout(id); },
@@ -337,6 +342,77 @@ async function otherReasonsCase() {
   check('an applied record leaves the outbox', h2.Sync.info().pending === 0);
 }
 
+/* ---- an answer this device cannot read settles nothing (server bug D5) ----
+ * A 2xx whose body would not parse -- cut off after its headers on a phone's link, or a page some box between the
+ * phone and the server answered with -- was read as "an older server took all of it", and the whole batch left the
+ * list with nobody told: measured, both records of a batch gone, and whatever the lost body refused or found stale
+ * never looked at. Only a body that parsed and says ok settles anything; the rest stays for the next tick, which
+ * the server takes as the same write again. */
+const TWO_PENDING = { outbox: JSON.stringify(['buses|b1', 'jobcards|j1']) };
+async function twoPending(h) {
+  await pending(h);
+  await h.DB.put('jobcards', { id: 'j1', problem: 'Brakes weak', status: 'open' });
+}
+const APPLIED_TWO = () => ({ ok: true, applied: 2, rejected: 0, refused: [], maxRev: 12 });
+
+async function unreadableCase() {
+  const clock = { ms: 0 };
+  const h = load(TWO_PENDING, { clock });
+  const seen = { calls: 0 };
+  await twoPending(h);
+  h.server.reply = () => ({ __notJson: true, status: 200 });
+  h.Sync.start({ onRefused: () => { seen.calls++; } });
+  await settle();
+  check('a 200 whose body cannot be read keeps the whole batch on the list', h.Sync.info().pending === 2);
+  check('…puts nothing aside and tells nobody of a refusal', h.Sync.info().quarantined === 0 && seen.calls === 0);
+  check('…and is not taken for a tick that sent', h.Sync.info().status !== 'synced' && !!h.Sync.info().lastError);
+  check('…and the list on disk still names both, for a reload', JSON.parse(h.store.v2Outbox || '[]').length === 2);
+
+  // The next tick sends both again (past the back-off the failed tick set), and a real answer takes them off.
+  clock.ms += 600000;
+  h.server.reply = APPLIED_TWO;
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const again = h.server.pushes[h.server.pushes.length - 1];
+  check('the next tick sends the same batch again', h.server.pushes.length === 2 && again.records.length === 2);
+  check('…and an answer that says ok takes it off the list', h.Sync.info().pending === 0);
+}
+
+// A body that parses and does not say ok is no confirmation either: every answer the server gives a push it took says
+// `ok: true` (sync_server.py push()).
+async function notOkCase() {
+  const h = load(TWO_PENDING);
+  await twoPending(h);
+  h.server.reply = () => ({ applied: 2 });
+  h.Sync.start({});
+  await settle();
+  h.stopTimers();
+  check('a 200 that parses but does not say ok keeps the batch too', h.Sync.info().pending === 2 && h.Sync.info().quarantined === 0);
+
+  // The older server's answer -- it parsed, it says ok, it names nothing -- still settles the batch, as it always did.
+  const h2 = load(TWO_PENDING);
+  await twoPending(h2);
+  h2.server.reply = () => ({ ok: true, maxRev: 12 });
+  h2.Sync.start({});
+  await settle();
+  h2.stopTimers();
+  check('an answer that says ok with no `refused` list still settles the batch', h2.Sync.info().pending === 0);
+}
+
+// The one-at-a-time walk, after a 4xx for the whole batch, reads each answer by the same rule.
+async function unreadableOneCase() {
+  const h = load(TWO_PENDING);
+  await twoPending(h);
+  h.server.reply = (body) => (body.records.length > 1 ? { status: 413, error: 'push too large' } : { __notJson: true, status: 200 });
+  h.Sync.start({});
+  await settle();
+  h.stopTimers();
+  check('a record sent on its own, answered 200 with a body that cannot be read, stays on the list',
+        h.server.pushes.length === 2 && h.server.pushes[1].records.length === 1 && h.Sync.info().pending === 2
+        && h.Sync.info().quarantined === 0);
+}
+
 /* ---- the other end of the same loss: a pull that overtakes a pending edit --
  * B3 owns the rule (v2/pullapply.js); these three are the wiring in THIS file,
  * and each of them was wrong in a way that read as working. The page's pending
@@ -498,6 +574,9 @@ function isolationCase() {
   await budgetCase();
   await cappedCase();
   await otherReasonsCase();
+  await unreadableCase();
+  await notOkCase();
+  await unreadableOneCase();
   await pullConflictCase();
   await pullCarriedCase();
   await pullMergeCase();

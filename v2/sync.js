@@ -1286,6 +1286,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     e.httpStatus = code;
     return e;
   }
+  /* A 2xx this device could not read, or one that did not say the server took the write (push, below). Not marked as
+   * the server's failure: a body cut off on its way here is the network's, and an unreadable /pull answer already
+   * counts that way. */
+  function unreadAnswer(where) { return new Error(where + ': the answer could not be read'); }
 
   // Owner/supervisor: materialize server login accounts for the whole synced crew
   // roster (drivers/conductors) so they can authenticate online, each with their
@@ -1958,9 +1962,20 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (res.status === 429) throw await throttled(res, 'push');
     if (res.status >= 500) throw httpError('push', res.status);
 
-    let body = {};
-    try { body = await res.json(); } catch (e) { body = {}; }
+    /* AN ANSWER THIS DEVICE CANNOT READ SETTLES NOTHING (server bug D5, 17 Dec 2026). A 2xx whose body would not
+     * parse -- cut off after its headers on a phone's link, or a page some box between here and the server answered
+     * with -- was read as `{}`, went down "an older server" below, and took the whole batch off the list: measured,
+     * every record of the batch gone and nobody told, and whatever the lost body refused or found stale never looked
+     * at. Every answer the server gives a push it took says `ok: true` (sync_server.py push()), so a 2xx settles
+     * the batch only when it parsed and says so. Anything else keeps it and fails the tick, as an unreadable /pull
+     * does: the next tick sends the same records again, which the server takes as the same write (its replay
+     * check), and the back-off stops a link that cuts every answer short from being sent the batch every four
+     * seconds. */
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
     if (gen !== copyGen) throw staleCopy();
+    if (res.ok && !(body && body.ok === true)) throw unreadAnswer('push');
+    if (!body || typeof body !== 'object') body = {};
 
     /* SAME REFUSAL, ONE FATE (the stage-1 hand-over, round 2). The server answers a refused record pushed ON ITS OWN
      * with a 403 that carries the same `refused` list a batch's 200 carries (sync_server.py, /push: "older clients
@@ -2015,8 +2030,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     }
 
     if (res.ok) {
-      // An older server: no `refused` list, but a 200 means it applied what it
-      // understood. Clearing the batch is right — a record it silently skipped
+      // An older server: no `refused` list, but a 200 that says ok means it applied
+      // what it understood. Clearing the batch is right — a record it silently skipped
       // would otherwise be resent forever.
       for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
       saveOutbox();
@@ -2044,7 +2059,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
           });
         } finally { bound.clear(); }
       } catch (e) { throw e; }
-      if (one.ok) { if (settled(key)) dropKey(key); saveOutbox(); continue; }
+      if (one.ok) {
+        // Read by the batch's rule above: a 2xx settles the record only when it parsed and says ok.
+        let said = null;
+        try { said = await one.json(); } catch (e) { said = null; }
+        if (!(said && said.ok === true)) throw unreadAnswer('push');
+        if (settled(key)) dropKey(key);
+        saveOutbox();
+        continue;
+      }
       if (one.status === 401) throw sessionDead('push', sent1);
       if (one.status === 429) throw await throttled(one, 'push');
       if (one.status >= 400 && one.status < 500 && one.status !== 429) {
