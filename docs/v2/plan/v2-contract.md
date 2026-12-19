@@ -541,7 +541,7 @@ else:
 | `attendance` | **A** for non-managers (already enforced), **F** for managers | `userId`, `receivedAt`, `atUnverified` are server-truth. **Use `atUnverified`** — it is already the server's verdict on a suspicious clock; do not re-derive one. |
 | `purchases` | **F**, narrowed | A non-manager may only ever change `paymentStatus, paidAt, paidBy`, so that is the entire merge surface and it cannot collide with a manager editing amounts. `lines` union by `partId`. |
 | `buses` | **F** | The high-traffic store: odometer arrives from a fuel fill, a job card, the WhatsApp capture and document edits. `odometer`, `odometerAt`, `lastServiceOdo` merge as **max** — *a lower reading is never the newer truth*, which is a domain rule and needs no clock. `docs` union by `(type, number)`. `photos` union by URL. **R** for `regNo`, `company`, `model`, `chassis`, `engine`. |
-| `drivers` | **F** + R | `docs` merge by document key; scalar profile fields independent. **R** for `busId`/`driverSlot` — a seat change is single-owner and a real collision. A `_redacted` copy is never pushed, so a non-PII device can never merge away a field it cannot see. |
+| `drivers` | **F** + R | `docs` merge by document key; scalar profile fields independent. **R** for `busId`/`driverSlot` — a seat change is single-owner and a real collision. A `_redacted` copy is never pushed, so a non-PII device can never merge away a field it cannot see. **A departure stands against a copy from before it** (review of 18 Dec, R2-1): a write that says active for a record stored left or archived, with no new `rejoinedAt` (every way back stamps one), keeps the stored `status`, `leftAt`, `leftReasonKey`, `leftNote`, `leftReason`, `rehire` and `archivedAt` on the old-copy path (§4.7), and without `base` and `touched` is refused `"stale"` when stamped older than the stored row, rather than made a correction by what the merge carried in. |
 | `meta` (`garage`) | **F** | One row, rewritten whole from each editor's cache today. Every setting is an independent field, so field merge is the entire value here: two people changing the labour rate and the late cutoff stop overwriting each other. |
 | `users` | server-truth | Only `name` is client-written; `lastLoginAt` replaces the whole record on login (`03 §9.27`). `name` merges, nothing else. |
 | `trips` | **F** + R | `expenses` union by element id; an already-claimed expense cannot be changed or removed (already enforced). Bus, allowance and start are frozen; a closed trip is frozen entirely, so a stale push onto one is a refusal, not a merge. |
@@ -626,7 +626,8 @@ the per-key merge keeps an item a write leaves out, but takes every item it send
 sent, so it cannot say which items a device changed.
 
 **Everything else is as before** — no `base`, `base` without a list in `touched`, or
-a delete. v1 and older phones are unchanged, the D2 bug included.
+a delete. v1 and older phones are unchanged, the D2 bug included, but for one
+case: a crew record's departure is not undone by an older copy (§4.4 `drivers`).
 
 **A reading put down (W2).** `base` is also the only way the server can know the
 sender saw the reading it is changing. When `base` is at or past the stored stamp

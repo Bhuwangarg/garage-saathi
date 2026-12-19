@@ -5142,6 +5142,27 @@ def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     return rev
 
 
+# What marking somebody left or archived writes beside the status (Next crew.js leftPatch and archivePatch,
+# v2 people.js, the old app's crew exit and archive), and so what stands with it against a copy from before.
+_DEPARTURE = ("status", "leftAt", "leftReasonKey", "leftNote", "leftReason", "rehire", "archivedAt")
+
+
+def _undoes_departure(stored, data):
+    """Whether this write of a crew record says active for somebody marked left or archived, and nobody brought
+    them back (review of 18 Dec, R2-1).
+
+    Every way back -- Next's and v2's "Bring back", the old app's re-use, restore and rejoin -- stamps a new
+    `rejoinedAt`. A copy from before the departure has none, or the one it had: it says active only because it
+    was loaded before the person left. The status is no R field, so the old-copy path kept the phone's
+    "active"; and on a write without base and touched the merge carried the departure's own fields into the
+    old copy, which made it a correction, stamped above the departure and applied. Either way a crew manager's
+    phone number, put right offline, brought a driver marked left back on, login and all."""
+    return (isinstance(stored, dict) and isinstance(data, dict) and not stored.get("_deleted")
+            and not data.get("_deleted") and stored.get("status") in ("left", "archived")
+            and data.get("status") not in ("left", "archived")
+            and not (data.get("rejoinedAt") and data.get("rejoinedAt") != stored.get("rejoinedAt")))
+
+
 def _other_live_crew(c, uid, rid):
     """Whether a crew record other than `rid`, and not left, archived or deleted, names login `uid`.
 
@@ -5556,10 +5577,23 @@ def push(records, actor=None):
                         refused.append({"store": store, "id": rid, "reason": why})
                         print("push refused: %s/%s by %s — %s" % (store, rid, actor["id"], why))
                         continue
+                # A departure stands against a copy from before it (review of 18 Dec, R2-1; _undoes_departure).
+                # On an old copy it goes back with what was written beside it, as an R field the phone did not
+                # name does, and the phone's own changes land. A write without base and touched, stamped older
+                # than the departure, is refused "stale", as one that changed only the status was on bc79b27:
+                # nothing says what it changed, so what the merge carried in must not make it a correction.
+                undone = store == "drivers" and _undoes_departure(existing, data)
+                if undone and old_copy:
+                    for f in _DEPARTURE:
+                        if f in existing:
+                            data[f] = existing[f]
+                        else:
+                            data.pop(f, None)
+                stale_undo = undone and not paired and upd <= (row[0] or 0)
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
-                if (old_copy or _as_compared(store, data) != before_guard
+                if (old_copy or _as_compared(store, data) != before_guard and not stale_undo
                         or (relinked or recast) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
