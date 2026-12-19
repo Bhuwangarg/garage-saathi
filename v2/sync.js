@@ -552,6 +552,32 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const i = key.indexOf('|');
     if (i > 0 && DB.untouch) { try { DB.untouch(key.slice(0, i), key.slice(i + 1)); } catch (e) { /* local note only */ } }
   };
+  /* WHAT THIS COPY STILL OWES THE SERVER, for v2/db.js (DB.owes, handed over in start()): every key on its "to send"
+   * list or its refused one. A snapshot v2/db.js holds for any other key is a left-over, never the base of a new
+   * change (v2/db.js, _owed). Read from storage too, not only from memory: another tab of the same copy lists its own
+   * saves there, and the base of its pending change must stand. */
+  function owedKeys() {
+    const keys = new Set(outbox);
+    Object.keys(quarantine).forEach((k) => keys.add(k));
+    const list = parseJson(ls.getItem('outbox'), []);
+    if (Array.isArray(list)) list.forEach((k) => keys.add(k));
+    Object.keys(parseJson(ls.getItem('quarantine'), {}) || {}).forEach((k) => keys.add(k));
+    return keys;
+  }
+  const owes = (storeName, id) => {
+    const key = storeName + '|' + id;
+    if (outbox.has(key) || quarantine[key]) return true;
+    const list = parseJson(ls.getItem('outbox'), []);
+    return (Array.isArray(list) && list.indexOf(key) >= 0) || !!(parseJson(ls.getItem('quarantine'), {}) || {})[key];
+  };
+  /* The snapshots an earlier build wrote for every record it pulled, dropped once at start and at each switch of copy
+   * (v2/db.js keepBases): left alone, the store keeps one for every job card, bus, crew member, component and gate
+   * check ever pulled, and nothing reads them. Off the tap path, and a failure leaves them for the next start: a
+   * left-over can never be a new change's base whether it is dropped or not. */
+  function dropLeftoverBases() {
+    if (!DB.keepBases) return;
+    try { DB.keepBases(owedKeys, DB.gen ? DB.gen() : undefined).catch(() => {}); } catch (e) { /* the next start */ }
+  }
   const tokenUser = () => (token ? token.split('.')[0] : '');
   /* When the session runs out, in ms, read from the token itself (`uid.exp.sig`,
    * exp in seconds -- sync_server.py's _make_token). 0 when there is no token or
@@ -650,6 +676,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     pullAfter = false;
     beat();
     unsentReady = requeueUnsent().catch(() => {});   // this copy's photos marked as not sent, back on its list
+    dropLeftoverBases();                        // this copy's left-over snapshots, as at start
   }
   /* Open this person's own copy. Synchronous, so Sync.login() can do it BEFORE the person's session exists -- a pull
    * or push started for them then reads and writes their copy and nobody else's. Idempotent: Cache.scopeTo() calls it
@@ -2622,12 +2649,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       /* The WINNER, not the arriving record. On a key this device still owes, the
        * winner is the server's copy with this device's own pending fields put back
        * on top -- writing r.data instead would drop them, on the one path that is
-       * only ever taken when something has already gone wrong. And the base is the
-       * server's copy either way, because that is what the next push is measured
-       * against; the winner still carries a change the server has not got. At the
-       * stamp its row is kept under, as the page's own path takes it (asBase, server
-       * bug D2): `base` is compared with that one, not the older one an old row's
-       * data can hold. */
+       * only ever taken when something has already gone wrong. And its base is the
+       * server's copy, because that is what the next push is measured against; the
+       * winner still carries a change the server has not got. (putRaw keeps a base
+       * only for a key still owed, as the page's own path re-bases only those.) At
+       * the stamp its row is kept under, as the page's own path takes it (asBase,
+       * server bug D2): `base` is compared with that one, not the older one an old
+       * row's data can hold. */
       try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), asBase(r.data, r.updatedAt), dg); onStored(r); }   // waiting photos kept
       catch (e) { if (g0 !== copyGen) throw staleCopy(); onFailed(r, e); }
     }
@@ -2811,15 +2839,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       d.winners = d.winners.map((r) => withMarks(r, locals[r.store + '|' + r.id]));   // this device's own marks kept
       try {
         await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg);   // waiting photos kept
-        /* bulkPutRaw takes each row it wrote as that row's new base, which is right
-         * for an ordinary pull and wrong for a pending key: the row just written
-         * carries this device's change back on top, and a base taken from it would
-         * make DB.touched() report nothing and the next stale refusal unresolvable.
-         * The server's own copy is the base -- for a record whose copy WON, and only
-         * that one (server bug D2). A pending record whose arriving copy lost was
-         * written nothing: its change still sits on the copy it started from, and a
-         * base moved to a copy this device never took would tell the server, as
-         * `base`, that it had seen the edit its push is about to put back. */
+        /* bulkPutRaw writes no snapshot (v2/db.js: a record nobody owes keeps none,
+         * and its next save takes one from the row as it stands). A pending key needs
+         * one, and not of the row just written: that carries this device's change
+         * back on top, and a base taken from it would make DB.touched() report
+         * nothing and the next stale refusal unresolvable. The server's own copy is
+         * the base -- for a record whose copy WON, and only that one (server bug
+         * D2). A pending record whose arriving copy lost was written nothing: its
+         * change still sits on the copy it started from, and a base moved to a copy
+         * this device never took would tell the server, as `base`, that it had seen
+         * the edit its push is about to put back. */
         const won = new Set(d.winners.map((w) => w.store + '|' + w.id + '|' + w.rev));
         for (const r of rows) {
           const key = r.store + '|' + r.id;
@@ -2957,6 +2986,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     cbPhotos = opts.onPhotos || null;
     cbNoSession = opts.onNoSession || null;
     DB.onChange = markDirty;                 // wire the outbox to local writes
+    /* ...and tell v2/db.js which records still owe a change, so a snapshot no change owes is never a new change's
+     * base (v2/db.js, _owed). Here and not when this file loads, with onChange: until a save is listed it is owed by
+     * nobody, and a second save would take the first one's change for the copy it started from. */
+    DB.owes = owes;
+    dropLeftoverBases();
     window.addEventListener('online', onOnline);
     // Seen again or focused: ask now, not at the next beat (THE POLL, above tick).
     if (typeof document !== 'undefined' && document && document.addEventListener) document.addEventListener('visibilitychange', onShown);

@@ -284,7 +284,9 @@ const _markDirty = (store) => { _dirtyStores.add(store); _dirtyGen.set(store, (_
  * supervisor's reassignment (R2-2), and the pull put the server's labour hours over a change still waiting to go.
  * Now every top-level field is held, and every one that differs is named. What made the contract's first draft
  * retire a copy of every record -- a photo array carrying a failed upload inline as a `data:` URL -- is answered by
- * BASE_MAX_BYTES below rather than by leaving fields out.
+ * BASE_MAX_BYTES below rather than by leaving fields out. And a snapshot is kept only while its change is owed (WHICH
+ * SNAPSHOT A SAVE KEEPS, below): not beside every record a pull brings, which on a first sync wrote a second whole
+ * copy of every job card, bus, crew member, component and gate check on the device.
  *
  * R_FIELDS is still what it was: the stores that keep a snapshot, the fields a pull calls a collision worth telling
  * a person about (v2/pullapply.js), and all an earlier build's snapshot holds.
@@ -414,6 +416,46 @@ function _namesFrom(store, snap, row) {
   return snap.whole ? _namesOf(snap, row) : _touchedOf(store, snap.base, row);
 }
 
+/* WHICH SNAPSHOT A SAVE KEEPS: the copy a change still owed started from, and no other (D2, third revision).
+ *
+ * The pull wrote one beside every record of the five stores it brought -- about 2,500 on a fleet-sized first sync, a
+ * whole copy each now -- and none was needed: a save takes its snapshot from the record as it stands, and a record
+ * still owed is re-based on the server's copy once the pull has put its change back (v2/sync.js). So the pull writes
+ * none for a record nobody owes (bulkPutRaw, _rebase). Then a snapshot an earlier build left is a left-over the moment
+ * the next pull moves its record on, and taken as the base of the next edit (first base wins) it misleads: bc79b27's,
+ * R fields with no stamp, would have the push send neither `base` nor `touched` for nearly every first edit after the
+ * upgrade; a whole one names every field anybody changed since as this device's change, and a server keeping the
+ * fields named would put back this device's old value of each. So a save asks whether its record is owed (DB.owes,
+ * handed over by v2/sync.js at start: its "to send" and refused lists, as this page and every other tab of this copy
+ * wrote them), one nobody owes starts from the record as it stands whatever is held, and v2/sync.js has the left-overs
+ * dropped at start and at each switch of copy (keepBases) rather than kept on the device for good.
+ *
+ * A save of the same record still on its way counts as owed: its key reaches the list only once it has landed, and
+ * the second of two quick taps must not take the first one's change for the copy it started from. */
+const _saving = new Map();       // "store|id" -> local saves of it not yet on v2/sync.js's list
+const _savingAdd = (k, n) => { const v = (_saving.get(k) || 0) + n; if (v > 0) _saving.set(k, v); else _saving.delete(k); };
+// true: a change to this record is owed; false: none is; null: nobody can say (no DB.owes), and the earlier rule holds.
+function _owed(store, id) {
+  if (_saving.has(baseKey(store, id))) return true;
+  if (typeof DB.owes !== 'function') return null;
+  try { const o = DB.owes(store, id); return o === true ? true : o === false ? false : null; } catch (e) { return null; }
+}
+/* The snapshot a local save writes beside `prev`, the record as it stood before the save, or null to keep the one
+ * `held`. A record nobody owes starts its change from `prev`, whatever is held. One owed keeps the snapshot it has:
+ * first base wins. One owed with none -- a change an earlier build made with nothing kept, or one the server refused
+ * record by record, whose snapshot went with it -- is measured from `prev` too, which already carries that change, so
+ * this save's fields are named; its stamp is left off, and the push sends neither `base` nor `touched` (basesOf): the
+ * earlier change is not among the fields, and a server keeping its own value of every field not named would drop it. */
+function _snapFor(store, id, owed, held, prev) {
+  if (owed !== false && held) return null;
+  const row = _baseRow(store, id, prev);
+  if (row && owed === true && prev) row.baseAt = null;
+  return row;
+}
+// keepBases keeps a snapshot written this recently whoever owes it: a save in another tab of this copy lists its key a
+// moment after its snapshot lands.
+const KEEP_RECENT_MS = 60000;
+
 /* THE CLOCK A LOCAL SAVE IS STAMPED WITH (server bug D3, 17 Dec 2026): the server's, as this device last measured it.
  *
  * updatedAt decides which copy wins, on the server and in every device's pull (v2/pullapply.js), and it was this
@@ -487,16 +529,21 @@ const DB = {
      * database, the write fails instead (tx), so it can never land in one copy and be listed on another's. */
     const gen = _dbGen;
     const into = _dbName;
+    // By the store's OWN key path. This said obj.id, which is right for nearly
+    // every store and silently wrong for the two that are not keyed that way:
+    // a `meta` row (keyed by `key`) reported an id of undefined, so the garage
+    // settings could never enter the outbox even once the store was synced.
+    const id = obj[STORES[store] || 'id'];
+    const snaps = !!R_FIELDS[store] && id != null;
+    const owed = snaps ? _owed(store, id) : null;          // asked before anything is awaited: see _owed
+    if (snaps) _savingAdd(baseKey(store, id), 1);
     _begin(into);
     try {
-      await this._write(store, obj, false, undefined, gen);
-      // By the store's OWN key path. This said obj.id, which is right for nearly
-      // every store and silently wrong for the two that are not keyed that way:
-      // a `meta` row (keyed by `key`) reported an id of undefined, so the garage
-      // settings could never enter the outbox even once the store was synced.
-      if (typeof DB.onChange === 'function') DB.onChange(store, obj[STORES[store] || 'id'], into);
+      if (snaps) await this._saveSnapped(store, id, obj, owed, gen);
+      else await this._write(store, obj, false, undefined, gen);
+      if (typeof DB.onChange === 'function') DB.onChange(store, id, into);
       return obj;
-    } finally { _end(into); }
+    } finally { _end(into); if (snaps) _savingAdd(baseKey(store, id), -1); }
   },
   /* Several records across several stores in ONE readwrite transaction.
    *
@@ -515,8 +562,9 @@ const DB = {
    * 884ms-per-tap shape. Marks go on after the commit, so a load() that runs
    * mid-write cannot clear a mark for rows that had not landed yet.
    *
-   * The base snapshot is taken exactly as _rebase does for a local write: the row
-   * as it stood before this write, and only when the key holds none already. */
+   * The base snapshot is taken as put() takes it (_snapFor): the row as it stood
+   * before this write, kept only while the change it started is owed. The snapshot
+   * held is read only for a record that may be owed. */
   async putMany(entries) {
     const list = (entries || []).filter((e) => e && e.store && e.obj);
     if (!list.length) return;
@@ -526,6 +574,10 @@ const DB = {
     const needsBase = names.some((n) => R_FIELDS[n]);
     const gen = _dbGen;
     const into = _dbName;
+    const ids = list.map((e) => e.obj[STORES[e.store]]);
+    const snaps = list.map((e, i) => !!R_FIELDS[e.store] && ids[i] != null);
+    const owed = list.map((e, i) => (snaps[i] ? _owed(e.store, ids[i]) : null));   // before anything is awaited
+    list.forEach((e, i) => { if (snaps[i]) _savingAdd(baseKey(e.store, ids[i]), 1); });
     _begin(into);
     try {
       const db = await openDB();
@@ -539,9 +591,8 @@ const DB = {
         t.onabort = () => rej(t.error || new Error('putMany aborted'));
         const writeAll = (prev, held) => {
           list.forEach((e, i) => {
-            const id = e.obj[STORES[e.store]];
-            if (R_FIELDS[e.store] && id != null && !held[i]) {
-              const row = _baseRow(e.store, id, prev[i]);
+            if (snaps[i]) {
+              const row = _snapFor(e.store, ids[i], owed[i], held[i], prev[i]);
               if (row) t.objectStore(BASE_STORE).put(row);
             }
             t.objectStore(e.store).put(e.obj);
@@ -550,20 +601,21 @@ const DB = {
         const prev = [], held = [];
         let left = 0;
         list.forEach((e, i) => {
-          const id = e.obj[STORES[e.store]];
-          if (!R_FIELDS[e.store] || id == null) return;
-          left += 2;
+          if (!snaps[i]) return;
+          const id = ids[i];
+          left += owed[i] === false ? 1 : 2;
           const done = () => { if (--left === 0) writeAll(prev, held); };
           const a = t.objectStore(e.store).get(id);
           a.onsuccess = () => { prev[i] = a.result; done(); };
+          if (owed[i] === false) return;
           const b = t.objectStore(BASE_STORE).get(baseKey(e.store, id));
           b.onsuccess = () => { held[i] = b.result; done(); };
         });
         if (left === 0) writeAll(prev, held);
       });
       names.forEach(_markDirty);
-      if (typeof DB.onChange === 'function') list.forEach((e) => DB.onChange(e.store, e.obj[STORES[e.store]], into));
-    } finally { _end(into); }
+      if (typeof DB.onChange === 'function') list.forEach((e, i) => DB.onChange(e.store, ids[i], into));
+    } finally { _end(into); list.forEach((e, i) => { if (snaps[i]) _savingAdd(baseKey(e.store, ids[i]), -1); }); }
   },
   /* ONE RECORD CHANGED WHERE IT LIES: read and written in ONE readwrite transaction (round 3).
    *
@@ -574,17 +626,19 @@ const DB = {
    *
    * `fn(row)` changes the row it is handed and returns false to leave the record as it is: then nothing is written,
    * stamped or listed. A record that is not there, or deleted, is left alone. Otherwise exactly what put() does:
-   * stamps updatedAt, takes the base snapshot when the key holds none yet (the row as it stood before), marks the
-   * store dirty and tells the outbox. Returns the row written, or null. */
+   * stamps updatedAt, takes the base snapshot by put()'s rule (_snapFor: the row as it stood before, kept only while
+   * its change is owed), marks the store dirty and tells the outbox. Returns the row written, or null. */
   async patch(store, id, fn) {
     if (!STORES[store]) throw new Error('patch: no store ' + store);
     const gen = _dbGen;
     const into = _dbName;
+    const withBase = !!R_FIELDS[store] && id != null;
+    const owed = withBase ? _owed(store, id) : null;       // asked before anything is awaited: see _owed
+    if (withBase) _savingAdd(baseKey(store, id), 1);
     _begin(into);
     try {
       const db = await openDB();
       if (gen !== _dbGen) throw copyMoved();
-      const withBase = !!R_FIELDS[store];
       let wrote = null;
       await new Promise((res, rej) => {
         const t = db.transaction(withBase ? [store, BASE_STORE] : [store], 'readwrite');
@@ -592,14 +646,15 @@ const DB = {
         t.onerror = () => rej(t.error);
         t.onabort = () => rej(t.error || new Error('patch aborted'));
         const a = t.objectStore(store).get(id);
-        const b = withBase ? t.objectStore(BASE_STORE).get(baseKey(store, id)) : null;
-        let left = withBase ? 2 : 1;
+        // The snapshot held is read only for a record that may be owed: one nobody owes starts from the row.
+        const b = withBase && owed !== false ? t.objectStore(BASE_STORE).get(baseKey(store, id)) : null;
+        let left = b ? 2 : 1;
         const both = () => {
           if (--left) return;
           const row = a.result;
           if (!row || row._deleted) return;
           // Copied before fn runs: a field fn changes in place must not change the base along with it.
-          const base = withBase && !b.result ? _baseRow(store, id, row) : null;
+          const base = withBase ? _snapFor(store, id, owed, b ? b.result : null, row) : null;
           const before = base ? JSON.parse(JSON.stringify(base)) : null;
           if (fn(row) === false) return;
           row.updatedAt = stampNow();
@@ -615,7 +670,7 @@ const DB = {
         if (typeof DB.onChange === 'function') DB.onChange(store, wrote[STORES[store] || 'id'], into);
       }
       return wrote;
-    } finally { _end(into); }
+    } finally { _end(into); if (withBase) _savingAdd(baseKey(store, id), -1); }
   },
   // Bulk insert/update in ONE transaction — for Excel/master imports (thousands
   // of rows). Stamps updatedAt and notifies onChange per record so they still sync.
@@ -626,12 +681,16 @@ const DB = {
     if (!arr || !arr.length) return 0;
     const gen = _dbGen;
     const into = _dbName;
+    /* Local writes, so each row's base is the row as it stood before the import, by put()'s rule (_snapFor) -- read
+     * once for the whole batch rather than once per row, for the reason the two bulk methods exist at all. Only when
+     * the rows are listed to send: a seed load (notify=false) is never pushed, and a snapshot of it would be a
+     * left-over from the start. */
+    const ids = notify && R_FIELDS[store] ? arr.map((o) => o[STORES[store] || 'id']).filter((id) => id != null) : [];
+    const owed = new Map(ids.map((id) => [id, _owed(store, id)]));   // before anything is awaited: see _owed
+    ids.forEach((id) => _savingAdd(baseKey(store, id), 1));
     _begin(into);
     try {
-      // Local writes, so each row's base is the row as it stood before the import —
-      // read once for the whole batch rather than once per row, for the reason the
-      // two bulk methods exist at all.
-      await this._rebaseMany(store, arr.map((o) => o[STORES[store] || 'id']), gen);
+      await this._rebaseMany(store, ids, owed, gen);
       _markDirty(store);
       const now = stampNow();
       const os = await tx(store, 'readwrite', gen);
@@ -646,16 +705,16 @@ const DB = {
       // bundle, so we must NOT re-broadcast thousands of rows into the sync outbox.
       if (notify && typeof DB.onChange === 'function') arr.forEach((o) => DB.onChange(store, o[STORES[store] || 'id'], into));
       return arr.length;
-    } finally { _end(into); }
+    } finally { _end(into); ids.forEach((id) => _savingAdd(baseKey(store, id), -1)); }
   },
   // Remote write: applies a record from the server AS-IS (keeps its updatedAt,
   // does NOT re-notify the outbox) so sync never echoes a change back.
   //
   // `baseFrom` is the copy the written record should be measured against from now
-  // on, and it exists for exactly one caller: a stale re-apply writes the server's
-  // copy with this device's change back on top, so the record it stores is NOT its
-  // own base -- the server's copy is. Default (and the pull's case): the record
-  // written is the new base, because it is what the server has.
+  // on: a stale re-apply writes the server's copy with this device's change back on
+  // top, so the record it stores is NOT its own base -- the server's copy is.
+  // Default: the record written is the new base, because it is what the server has.
+  // Either way only for a record this device owes a change to (_rebase).
   async putRaw(store, obj, baseFrom, gen) {
     await this._write(store, obj, true, baseFrom, gen);
     return obj;
@@ -689,17 +748,15 @@ const DB = {
   // Remote writes for one store in one transaction: keeps each row's own
   // updatedAt and does NOT notify onChange, exactly as putRaw does, so sync never
   // echoes the server's own records back at it as local edits.
+  //
+  // And no snapshots. A record this device owes a change to is re-based by
+  // v2/sync.js after the page lands (DB.rebase, to the server's own copy); every
+  // other one keeps none (_owed). This wrote one beside every row of the five
+  // stores: 2,511 after the owner's first sync of the fleet fixture (measured 19
+  // Dec 2026), not one of them needed, and each the wrong base for its record's
+  // next edit once the record had moved on.
   async bulkPutRaw(store, rows, gen) {
     if (!rows || !rows.length) return 0;
-    // Remote writes: what the server has is the new base for every row in the page.
-    if (R_FIELDS[store]) {
-      const bases = [];
-      for (const o of rows) {
-        const row = _baseRow(store, o[STORES[store] || 'id'], o);
-        if (row && row.id != null) bases.push(row);
-      }
-      await this._putBases(bases, gen);
-    }
     _markDirty(store);
     const os = await tx(store, 'readwrite', gen);
     await new Promise((res, rej) => {
@@ -713,8 +770,9 @@ const DB = {
     });
     return rows.length;
   },
+  // A write of a store that keeps no snapshot, or a remote one (putRaw). A local save on one that does is _saveSnapped.
   async _write(store, obj, remote, baseFrom, gen) {
-    await this._rebase(store, obj[STORES[store] || 'id'], remote, baseFrom || obj, gen);
+    if (remote) await this._rebase(store, obj[STORES[store] || 'id'], baseFrom || obj, gen);
     _markDirty(store);
     const os = await tx(store, 'readwrite', gen);
     return new Promise((res, rej) => {
@@ -727,41 +785,65 @@ const DB = {
    * remember to declare what it touched -- the same reason the dirty marks live
    * there and not in the feature code.
    *
-   * A REMOTE write (the pull, or a stale re-apply) sets the base to the copy the
-   * server has. A LOCAL write sets it to the row as it stood BEFORE the write, and
-   * only once: a second edit made before the first has been pushed still measures
-   * against the last state the server knew, which is what a re-apply has to put
-   * its change on top of.
-   *
-   * Two extra reads per local write, on five stores. The write itself was measured
-   * at ~1ms and this is the path a tap waits on, so it is worth saying that it is
-   * two reads and not a scan -- and that it buys the difference between a change
-   * being re-applied and a change being lost while the screen says it sent. */
-  async _rebase(store, id, remote, from, gen) {
-    if (!R_FIELDS[store] || id == null) return;
-    const key = baseKey(store, id);
-    if (remote) {
-      const row = _baseRow(store, id, from);
-      if (row) await this._putBase(row, gen);
-      return;
-    }
-    if (await this._rawGet(BASE_STORE, key)) return;        // first base wins
-    const row = _baseRow(store, id, await this._rawGet(store, id));
+   * A LOCAL write keeps the row as it stood BEFORE the write, and only once while its
+   * change is owed: a second edit made before the first has been pushed still measures
+   * against the last state the server knew, which is what a re-apply has to put its
+   * change on top of (_snapFor; _saveSnapped, patch, putMany, bulkPut). A REMOTE write
+   * (putRaw: the pull a record at a time, or a stale re-apply) sets it to the copy the
+   * server has -- for a record this device owes a change to. One it owes nothing keeps
+   * no snapshot (_owed). */
+  async _rebase(store, id, from, gen) {
+    if (!R_FIELDS[store] || id == null || _owed(store, id) === false) return;
+    const row = _baseRow(store, id, from);
     if (row) await this._putBase(row, gen);
   },
-  // _rebase for a whole local batch: one read of the prior rows, one read of the
-  // bases already held, then only the rows that have none.
-  async _rebaseMany(store, ids, gen) {
+  /* A local save of one record on a store that keeps snapshots (put, softDel), in ONE readwrite transaction with its
+   * snapshot: the snapshot held is read only for a record that may be owed, the record as it stood only when a
+   * snapshot is to be taken, and the writes go together after. This is what a tap waits on. A record nobody owes is a
+   * read and two writes, one owed with its snapshot held a read and a write: one transaction either way, where this
+   * was a read of the snapshot and a write of the record, each a transaction of its own, and two more of each when no
+   * snapshot was held. */
+  async _saveSnapped(store, id, obj, owed, gen) {
+    const db = await openDB();
+    if (gen !== _dbGen) throw copyMoved();
+    _markDirty(store);
+    await new Promise((res, rej) => {
+      const t = db.transaction([store, BASE_STORE], 'readwrite');
+      t.oncomplete = () => res();
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error || new Error('the save was not written'));
+      // A request that cannot even be made (a value IndexedDB will not store) fails the save, and writes nothing.
+      const safely = (fn) => { try { fn(); } catch (e) { rej(e); try { t.abort(); } catch (er) { /* finishing */ } } };
+      const write = (held) => safely(() => {
+        if (owed !== false && held) { t.objectStore(store).put(obj); return; }   // first base wins
+        const a = t.objectStore(store).get(id);
+        a.onsuccess = () => safely(() => {
+          const row = _snapFor(store, id, owed, held, a.result);
+          if (row) t.objectStore(BASE_STORE).put(row);
+          t.objectStore(store).put(obj);
+        });
+      });
+      if (owed === false) { write(null); return; }
+      const b = t.objectStore(BASE_STORE).get(baseKey(store, id));
+      b.onsuccess = () => write(b.result);
+    });
+    _markDirty(store);                                       // landed: see _dirtyGen
+  },
+  // The local snapshots of a whole batch (bulkPut), by _snapFor's rule: one read of the prior rows, one of the
+  // snapshots held, one write of the snapshots taken. `owed` maps each id to _owed's answer, asked before the batch
+  // awaited anything.
+  async _rebaseMany(store, ids, owed, gen) {
     if (!R_FIELDS[store]) return;
     const live = (ids || []).filter((id) => id != null);
     if (!live.length) return;
     const prev = await this.bulkRawGet(store, live);
     const held = await this.bulkRawGet(BASE_STORE, live.map((id) => baseKey(store, id)));
+    const rows = [];
     for (const id of live) {
-      if (held[baseKey(store, id)]) continue;
-      const row = _baseRow(store, id, prev[id]);
-      if (row) await this._putBase(row, gen);
+      const row = _snapFor(store, id, owed.has(id) ? owed.get(id) : null, held[baseKey(store, id)], prev[id]);
+      if (row) rows.push(row);
     }
+    await this._putBases(rows, gen);
   },
   // Written straight to its own store rather than through _write: the base is not
   // app data, so marking it dirty would make load() re-read it for nobody.
@@ -773,17 +855,18 @@ const DB = {
       r.onerror = () => rej(r.error);
     });
   },
-  /* A pull page's bases, in ONE transaction, landed before the page's own rows are written -- as they were when each
-   * was a _putBase of its own, awaited in turn. That was the slowest write a first sync made (the sweep's speed audit,
-   * 17 Dec 2026: 1.1-1.3 ms a row against 0.08-0.12 ms in the other stores, 2.5-2.9 s of the owner's first sync at a
-   * 4x CPU slowdown, for about 2,500 job cards, buses, crew, components and gate checks). */
+  /* A batch's snapshots in ONE transaction, landed before its rows are written. Each was a _putBase of its own,
+   * awaited in turn, when a pull page wrote them: the slowest write a first sync made (the sweep's speed audit, 17 Dec
+   * 2026: 1.1-1.3 ms a row against 0.08-0.12 ms in the other stores, 2.5-2.9 s of the owner's first sync at a 4x CPU
+   * slowdown, for about 2,500 job cards, buses, crew, components and gate checks). A pull writes none now
+   * (bulkPutRaw); an import is the batch left. */
   async _putBases(rows, gen) {
     if (!rows.length) return;
     const os = await tx(BASE_STORE, 'readwrite', gen);
     await new Promise((res, rej) => {
       os.transaction.oncomplete = () => res();
       os.transaction.onerror = () => rej(os.transaction.error);
-      os.transaction.onabort = () => rej(os.transaction.error || new Error('the bases of a pull page were not written'));
+      os.transaction.onabort = () => rej(os.transaction.error || new Error('the snapshots of a batch were not written'));
       rows.forEach((row) => os.put(row));
     });
   },
@@ -864,10 +947,9 @@ const DB = {
   hashOf(v) { const j = _canon(v); return { h: _hash53(j), n: j.length }; },
   /* Say explicitly what a record's base is.
    *
-   * bulkPutRaw takes each row it writes as that row's own base, which is right for
-   * an ordinary pull and wrong for a key this device still owes: the row written
-   * then carries the local change back on top, a base taken from it would report
-   * nothing as pending, and the next stale refusal would be unresolvable. The
+   * bulkPutRaw writes no snapshot, and a key this device still owes needs one: the
+   * row written carries the local change back on top, a base taken from it would
+   * report nothing as pending, and the next stale refusal would be unresolvable. The
    * server's copy is the base. (putRaw's third argument is the same thing for one
    * record; this is the bulk path, which has to re-base after the write.) */
   async rebase(store, id, from, gen) {
@@ -886,9 +968,42 @@ const DB = {
       r.onerror = () => rej(r.error);
     });
   },
+  /* Every snapshot no change owes, dropped: v2/sync.js asks once at start and at each switch of copy. An earlier
+   * build wrote one for every record a pull wrote, and each is a left-over now (_owed). Kept: each key `keep()` names
+   * (what this copy still owes, asked when the snapshots have been read, in the transaction that drops the rest), a
+   * save of this page still on its way to that list, and a snapshot written in the last minute (KEEP_RECENT_MS). One
+   * read of the store, and writes only when something goes: a delete of each, or -- when most go, which is the first
+   * start after an earlier build -- one clear and the kept ones written back. Resolves to how many went. */
+  async keepBases(keep, gen) {
+    const os = await tx(BASE_STORE, 'readwrite', gen);
+    return new Promise((res, rej) => {
+      const gone = [];
+      const r = os.getAll();
+      r.onsuccess = () => {
+        let owed = null;
+        try { owed = keep(); } catch (e) { owed = null; }
+        if (!owed || typeof owed.has !== 'function') return;        // nobody can say what is owed: nothing goes
+        const recent = Date.now() - KEEP_RECENT_MS;
+        const kept = [];
+        for (const b of r.result || []) {
+          if (!b || b.key == null) continue;
+          if (owed.has(b.key) || _saving.has(b.key) || (typeof b.at === 'number' && b.at >= recent)) kept.push(b);
+          else gone.push(b.key);
+        }
+        if (!gone.length) return;
+        if (gone.length <= kept.length) { gone.forEach((k) => os.delete(k)); return; }
+        os.clear();
+        kept.forEach((b) => os.put(b));
+      };
+      r.onerror = () => rej(r.error);
+      os.transaction.oncomplete = () => res(gone.length);
+      os.transaction.onerror = () => rej(os.transaction.error);
+      os.transaction.onabort = () => rej(os.transaction.error || new Error('the left-over snapshots were not dropped'));
+    });
+  },
   async del(store, id) {
     // A hard delete leaves nothing pending, so nothing to measure. (softDel is a
-    // local write of a tombstone and goes through _write like any other edit.)
+    // local write of a tombstone and keeps its snapshot like any other edit.)
     await this.untouch(store, id);
     _markDirty(store);
     const os = await tx(store, 'readwrite');
@@ -906,14 +1021,18 @@ const DB = {
   async softDel(store, id) {
     const gen = _dbGen;
     const into = _dbName;
+    const snaps = !!R_FIELDS[store] && id != null;
+    const owed = snaps ? _owed(store, id) : null;          // asked before anything is awaited: see _owed
+    if (snaps) _savingAdd(baseKey(store, id), 1);
     _begin(into);
     try {
       const cur = await this._rawGet(store, id);
       const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: stampNow() });
-      await this._write(store, obj, false, undefined, gen);
+      if (snaps) await this._saveSnapped(store, id, obj, owed, gen);
+      else await this._write(store, obj, false, undefined, gen);
       if (typeof DB.onChange === 'function') DB.onChange(store, id, into);
       return obj;
-    } finally { _end(into); }
+    } finally { _end(into); if (snaps) _savingAdd(baseKey(store, id), -1); }
   },
   /* Drop a history store's rows older than `cutoff`, in ONE transaction.
    *

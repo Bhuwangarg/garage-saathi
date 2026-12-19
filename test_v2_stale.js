@@ -38,28 +38,45 @@ const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)
  * turn, and a transaction completes only once everything queued on it has. That
  * second part matters — bulkRawGet and bulkPutRaw wait on the TRANSACTION rather
  * than on each request, which is the whole reason they exist. */
-function newIDB() {
+/* `stats` counts the transactions opened and the requests made, for the tap's cost (tapCostCase).
+ * `serial`: each transaction starts only once the one before it has completed, as a real IndexedDB runs two readwrite
+ * transactions over one store; without it requests of two transactions interleave, which two saves of one record
+ * never do in a browser. Off by default: the cases above were written against the interleaving fake. */
+function newIDB(opts) {
   const stores = {};
+  const stats = { tx: 0, req: 0 };
+  const serial = !!(opts && opts.serial);
+  const queue = [];
+  let running = null;
   let version = 0;
   function txObj(names) {
     const t = { oncomplete: null, onerror: null, onabort: null, error: null };
-    let pending = 0, settled = false;
+    let pending = 0, settled = false, started = !serial;
+    const waiting = [];
+    stats.tx++;
     const sched = () => setTimeout(() => {
-      if (pending || settled) return;
+      if (pending || settled || !started) return;
       settled = true;
       if (t.oncomplete) t.oncomplete();
+      if (serial) { running = null; const next = queue.shift(); if (next) next(); }
     }, 0);
     const request = (fn) => {
       const r = { onsuccess: null, onerror: null, result: undefined, error: null };
       pending++;
-      setTimeout(() => {
+      stats.req++;
+      const run = () => setTimeout(() => {
         pending--;
         try { r.result = fn(); } catch (e) { r.error = e; if (r.onerror) r.onerror(); sched(); return; }
         if (r.onsuccess) r.onsuccess();
         sched();
       }, 0);
+      if (started) run(); else waiting.push(run);
       return r;
     };
+    if (serial) {
+      const begin = () => { running = t; started = true; waiting.splice(0).forEach((run) => run()); sched(); };
+      if (running) queue.push(begin); else begin();
+    }
     t.objectStore = (n) => {
       const s = stores[n];
       if (!s) throw new Error('NotFoundError: no object store ' + n);
@@ -83,7 +100,7 @@ function newIDB() {
     onversionchange: null,
   };
   return {
-    stores,
+    stores, stats,
     idb: {
       open(name, v) {
         const req = { onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null, result: null };
@@ -115,7 +132,7 @@ function stored(seed) {
  * and nothing else has to. /pull is always empty: this file is about what the
  * client does with a refusal, and the drain has its own tests. */
 function load(seed, opts) {
-  const idb = newIDB();
+  const idb = newIDB(opts && opts.idb);
   const store = stored(Object.assign({
     token: 'u-sup.sig', clockOffset: '0', lastRev: '10', outbox: '[]',
     // Both one-shot migrations already done, so start() is one tick and not a
@@ -176,7 +193,7 @@ function load(seed, opts) {
   vm.runInContext(DB_SRC, ctx, { filename: 'v2/db.js' });
   vm.runInContext(SYNC_SRC, ctx, { filename: 'v2/sync.js' });
   return {
-    server, ls, store, ctx,
+    server, ls, store, ctx, idb,
     DB: vm.runInContext('DB', ctx),
     Sync: vm.runInContext('Sync', ctx),
     STORES: vm.runInContext('Object.keys(STORES)', ctx),
@@ -1231,6 +1248,239 @@ async function staleWholeCase() {
         !!again && !('oldPart' in again.data) && wrote.length === 1 && wrote[0].indexOf('oldPart') < 0);
 }
 
+/* ---- which snapshots are kept, and for how long (D2, third revision) ----------------------------------------------
+ * A snapshot is the copy a change still owed started from, and nothing else. The pull wrote one beside every record of
+ * the five stores it brought, so a device held one for every job card, bus, crew member, component and gate check it
+ * had ever pulled -- about 2,500 at fleet size, written on the first sync and on every page after -- and a whole copy
+ * now, not five fields. None of them was needed: a save takes its snapshot from the record as it stands before the
+ * save, and a record still owed is re-based on the server's copy after the pull has put its change back. Worse, one
+ * left beside a record nobody owes was taken as the base of that record's next edit (first base wins): bc79b27 leaves
+ * one of its R fields with no stamp beside every record it pulled, so after the upgrade nearly every edit would have
+ * gone with neither `base` nor `touched`; and one of an older whole copy names, as this device's change, every field
+ * somebody else changed since, which a server keeping the named fields would put back.
+ * These run as a page runs: the engine started before anybody saves, so v2/db.js knows what is owed. */
+const PULLED = Date.now() - 600000;
+const pulledCard = (id) => ({ id, busId: 'b1', problem: 'Clutch slipping', priority: 'high', status: 'in-progress',
+  assignees: [{ userId: 'u-m2' }], assignedTo: 'u-m2', labourHours: 1, updatedAt: PULLED });
+// What bc79b27 wrote beside a record it pulled: its R fields, no stamp, not marked whole.
+const oldLeftover = (store, id, base) => ({ key: store + '|' + id, store, id, base, at: Date.now() - 86400000 });
+
+async function leftoverCase() {
+  const h = load();
+  h.Sync.start({});
+  await settle();
+  for (const id of ['j1', 'j2', 'j3', 'j4', 'j5', 'j6']) await h.DB.putRaw('jobcards', pulledCard(id));    // as a pull writes them
+  const R = { problem: 'Clutch slipping', priority: 'high', status: 'in-progress' };
+  for (const id of ['j1', 'j2', 'j3', 'j5', 'j6']) await h.DB._putBase(oldLeftover('jobcards', id, R));
+  // A whole copy two hours old: the card still open at normal priority, nobody on it.
+  await h.DB._putBase({ key: 'jobcards|j4', store: 'jobcards', id: 'j4', whole: true, baseAt: PULLED - 7200000, at: Date.now() - 7200000,
+    base: { id: 'j4', busId: 'b1', problem: 'Clutch slipping', priority: 'normal', status: 'open', labourHours: 1 } });
+  await h.DB.patch('jobcards', 'j1', (c) => { c.labourHours = 3; });
+  await h.DB.put('jobcards', Object.assign(pulledCard('j2'), { labourHours: 3 }));
+  await h.DB.putMany([{ store: 'jobcards', obj: Object.assign(pulledCard('j3'), { labourHours: 3 }) }]);
+  await h.DB.patch('jobcards', 'j4', (c) => { c.labourHours = 3; });
+  await h.DB.bulkPut('jobcards', [Object.assign(pulledCard('j5'), { labourHours: 3 })]);   // an import reads what is held
+  await h.DB.softDel('jobcards', 'j6');
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const fresh = (id) => { const s = lastSent(h, id); return !!s && s.base === PULLED && named(s) === 'labourHours' && s.data.labourHours === 3; };
+  check('D2 a snapshot bc79b27 left beside a pulled record is not the base of its next edit: `base` the copy on disk, `touched` the hours (patch)', fresh('j1'));
+  check('D2 …nor of one saved whole (put)', fresh('j2'));
+  check('D2 …nor of one saved beside others (putMany)', fresh('j3'));
+  check('D2 …nor of one written by an import (bulkPut), which reads the snapshots held', fresh('j5'));
+  check('D2 …nor is a whole copy older than the record: the priority, the start and the mechanic somebody else set are not named', fresh('j4'));
+  const gone = lastSent(h, 'j6');
+  check('D2 …nor of one deleted (softDel): `touched` the delete', !!gone && gone.base === PULLED && named(gone) === '_deleted' && gone.data._deleted === true);
+}
+
+/* The pull writes no snapshot for a record nobody owes a change to, on either road; the one still owed is re-based on
+ * the server's copy it landed on, with its change put back on top. */
+async function pullSnapshotsCase(road) {
+  const h = load({ outbox: JSON.stringify(['jobcards|j9']), lastRev: '0' });
+  if (road === 'one at a time') h.DB.bulkPutRaw = async () => { throw new Error('transaction aborted'); };
+  const on = ', ' + road;
+  const S = Date.now() - 600000, R1 = Date.now() + 60000;
+  await h.DB.putRaw('jobcards', { id: 'j9', problem: 'Horn', priority: 'normal', status: 'open', updatedAt: S });
+  await h.DB.patch('jobcards', 'j9', (c) => { c.remark = 'relay'; });
+  const at = (store, id, rev, data) => ({ store, id, rev, updatedAt: R1, data: Object.assign({ id }, data, { updatedAt: R1 }) });
+  h.server.pullRecords = [
+    at('jobcards', 'j1', 1, { problem: 'Brakes weak', status: 'open' }),
+    at('buses', 'b1', 2, { regNo: 'RJ14 PA 1023', company: 'Pink City Travels' }),
+    at('drivers', 'd1', 3, { name: 'Ramlal', busId: 'b1', status: 'active' }),
+    at('components', 'c1', 4, { kind: 'tyre', state: 'fitted' }),
+    at('gatechecks', 'g1', 5, { busId: 'b1', status: 'awaiting', items: [] }),
+    at('jobcards', 'j9', 6, { problem: 'Horn', priority: 'high', status: 'open' }),   // the owed one, newer on the server
+  ];
+  h.server.reply = () => { throw new Error('offline'); };
+  h.Sync.start({});
+  await settle();
+  h.stopTimers();
+  const bases = h.idb.stores.outboxbase.rows;
+  const landed = h.server.pullRecords.every((r) => h.idb.stores[r.store].rows.has(r.id));
+  check('D2 a pull writes no snapshot beside a record nobody owes a change to, in any of the five stores' + on,
+        landed && [...bases.keys()].join(',') === 'jobcards|j9');
+  const s9 = bases.get('jobcards|j9'), row = h.idb.stores.jobcards.rows.get('j9');
+  check('…and re-bases the one still owed on the server\'s copy it landed on, its change put back on top' + on,
+        !!s9 && s9.whole === true && s9.baseAt === R1 && s9.base.priority === 'high' && !('remark' in s9.base)
+        && !!row && row.remark === 'relay' && row.priority === 'high');
+}
+
+/* The first start after an earlier build: every snapshot nothing owes goes, once. The owed ones stay -- on the list to
+ * send, refused, listed by another tab of this copy after this page read the list, or saved there a moment ago and not
+ * listed yet. */
+async function upgradeCase() {
+  const S = Date.now() - 3600000;
+  const h = load({ outbox: JSON.stringify(['jobcards|j1']),
+                   v2Quarantine: JSON.stringify({ 'jobcards|j2': { at: S, status: 403, reason: 'Only the supervisor closes a card' } }) });
+  const R = { jobcards: { problem: 'Horn', priority: 'normal', status: 'open' }, buses: { regNo: 'RJ14 PA 1023' },
+              drivers: { busId: 'b1', driverSlot: 1 }, components: { state: 'fitted' }, gatechecks: { items: [] } };
+  for (const st of Object.keys(R)) for (let i = 0; i < 6; i++) await h.DB._putBase(oldLeftover(st, 'x' + i, R[st]));
+  for (const id of ['j1', 'j2', 'j3']) {
+    await h.DB.putRaw('jobcards', { id, problem: 'Horn', priority: 'high', status: 'open', updatedAt: S });
+    await h.DB._putBase(oldLeftover('jobcards', id, R.jobcards));
+  }
+  h.store.v2Outbox = JSON.stringify(['jobcards|j1', 'jobcards|j3']);        // another tab listed j3 after this one loaded
+  await h.DB._putBase({ key: 'jobcards|j4', store: 'jobcards', id: 'j4', whole: true, baseAt: S, at: Date.now(), base: { id: 'j4' } });
+  h.server.reply = () => { throw new Error('offline'); };
+  h.Sync.start({});
+  await settle();
+  h.stopTimers();
+  const held = [...h.idb.stores.outboxbase.rows.keys()].sort().join(',');
+  check('D2 the first start after an earlier build drops the snapshots it left beside every record it pulled', held.indexOf('|x') < 0);
+  check('…and keeps the owed ones: listed, refused, listed by another tab, saved there a moment ago',
+        held === 'jobcards|j1,jobcards|j2,jobcards|j3,jobcards|j4');
+}
+
+/* A page's own order: the engine is started, then people save. The first save of a record nobody owes takes the
+ * snapshot, from the record as it stood; a second keeps it, and so does a second tap that comes before the first one
+ * has landed (it is not on the list yet, and it is owed all the same). On a real IndexedDB the two taps' transactions
+ * run one after the other, hence the serial fake. Once the push is taken, the next edit starts again. */
+async function wiredEditsCase() {
+  const clock = { ms: 0 };
+  const h = load({}, { clock, idb: { serial: true } });
+  const S0 = Date.now() - 600000;
+  h.server.reply = () => { throw new Error('offline'); };
+  h.Sync.start({});
+  await settle(80);
+  await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Brakes weak', status: 'open', assignees: [{ userId: 'u-m1' }], updatedAt: S0 });
+  await h.DB.putRaw('jobcards', { id: 'j2', problem: 'Horn', priority: 'normal', status: 'open', updatedAt: S0 });
+  await h.DB.patch('jobcards', 'j1', (c) => { c.assignees = [{ userId: 'u-m2' }]; });
+  await h.DB.patch('jobcards', 'j1', (c) => { c.labourHours = 3; });
+  await Promise.all([h.DB.patch('jobcards', 'j2', (c) => { c.priority = 'high'; }),
+                     h.DB.patch('jobcards', 'j2', (c) => { c.remark = 'relay'; })]);
+  clock.ms += 600000;                                                                  // back online, past the back-off
+  h.server.reply = roadReply('in a batch');
+  await h.Sync.tick();
+  await settle(80);
+  const j1 = lastSent(h, 'j1'), j2 = lastSent(h, 'j2');
+  check('D2 saved after the engine started: the first edit takes the snapshot, the second keeps it, `touched` names both',
+        !!j1 && j1.base === S0 && named(j1) === 'assignees,labourHours');
+  check('D2 …and of two taps on one record, the second before the first has landed, the second keeps the first one\'s snapshot',
+        !!j2 && j2.base === S0 && named(j2) === 'priority,remark' && j2.data.priority === 'high' && j2.data.remark === 'relay');
+  await h.DB.patch('jobcards', 'j1', (c) => { c.partsUsed = [{ partId: 'p1', qty: 1 }]; });
+  h.server.reply = roadReply('in a batch');
+  await h.Sync.tick();
+  await settle(80);
+  h.stopTimers();
+  const next = lastSent(h, 'j1');
+  check('D2 …taken, and the next edit starts from the copy that went', !!next && next !== j1 && next.base === j1.updatedAt
+        && named(next) === 'partsUsed' && h.Sync.info().pending === 0);
+}
+
+/* A change the server refused on its own (the walk after a 4xx) is put aside, off the list, and its snapshot goes with
+ * it. Saved again, it is owed with nothing held, and the record as it stands still carries the refused change: a
+ * snapshot taken from it with its stamp would leave that change out of `touched`, the server would keep its own value
+ * of it, and the refusal would never be met again -- the change gone, nobody told. So the push sends neither, and the
+ * server judges the whole record, the refused change in it, as it did. */
+async function refusedAgainCase() {
+  const clock = { ms: 0 };
+  const h = load({ outbox: JSON.stringify(['jobcards|j1']) }, { clock });
+  const S0 = Date.now() - 600000;
+  await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Horn', priority: 'normal', status: 'in-progress', updatedAt: S0 });
+  await h.DB.patch('jobcards', 'j1', (c) => { c.status = 'done'; });
+  let n = 0;
+  h.server.reply = () => (++n === 1 ? { status: 413, error: 'push too large' } : { status: 403, error: 'Only the supervisor closes a card' });
+  h.Sync.start({});
+  await settle();
+  const aside = h.Sync.info().quarantined === 1 && !h.idb.stores.outboxbase.rows.has('jobcards|j1');
+  await h.DB.patch('jobcards', 'j1', (c) => { c.notes = 'horn relay replaced'; });     // its author saves it again
+  clock.ms += 600000;
+  h.server.reply = roadReply('in a batch');
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const sent = lastSent(h, 'j1');
+  check('D2 a change refused on its own and saved again goes with neither `base` nor `touched`, the refused status still in it',
+        aside && neither(sent) && sent.data.status === 'done' && sent.data.notes === 'horn relay replaced');
+}
+
+/* Another tab of this copy saved a record and listed it, after this page read the list. A save here is of a change
+ * still owed, and keeps that tab's snapshot: one taken from the record as it stands would leave the other tab's change
+ * out of `touched`, and a server keeping its own value of every field not named would drop it. */
+async function otherTabCase() {
+  const h = load();
+  h.Sync.start({});
+  await settle();
+  await h.DB.putRaw('jobcards', Object.assign(pulledCard('j1'), { priority: 'normal', updatedAt: PULLED + 1000 }));  // the other tab's save
+  await h.DB._putBase({ key: 'jobcards|j1', store: 'jobcards', id: 'j1', whole: true, baseAt: PULLED, at: Date.now() - 120000,
+    base: pulledCard('j1') });                                                         // ...its snapshot, of the copy as pulled
+  h.store.v2Outbox = JSON.stringify(['jobcards|j1']);                                  // ...and its list
+  await h.DB.patch('jobcards', 'j1', (c) => { c.labourHours = 3; });
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const s = lastSent(h, 'j1');
+  check('D2 a save of a record another tab of this copy has listed keeps that tab\'s snapshot: its change named beside this one',
+        !!s && s.base === PULLED && named(s) === 'labourHours,priority' && s.data.priority === 'normal');
+}
+
+/* A load of bundled data (bulkPut with notify off) is never sent, so it keeps no snapshot: one would be a left-over
+ * from the start. */
+async function seedCase() {
+  const h = load();
+  h.server.reply = () => { throw new Error('offline'); };
+  h.Sync.start({});
+  await settle();
+  await h.DB.bulkPut('jobcards', [pulledCard('s1'), pulledCard('s2')], false, false);
+  h.stopTimers();
+  check('D2 a load of bundled data, never sent, keeps no snapshot',
+        h.idb.stores.jobcards.rows.has('s2') && h.idb.stores.outboxbase.rows.size === 0 && h.Sync.info().pending === 0);
+}
+
+/* What a tap costs in IndexedDB. A save of a record nobody owes reads the record and writes the snapshot and the
+ * record, in ONE transaction; of one owed with its snapshot held, reads that and writes the record. b77ab6f's put was
+ * a transaction for the read of the snapshot and one for the write of the record (four of each when none was held).
+ * So put's first edit of a pulled record is three requests where it was two, in one transaction where it was two: the
+ * snapshot the pull no longer writes is taken at the save. patch and putMany were one transaction and stay one, with
+ * no more requests than they took: three, where a record nobody owes no longer has its snapshot read. */
+async function tapCostCase() {
+  const h = load();
+  h.server.reply = () => { throw new Error('offline'); };
+  h.Sync.start({});
+  await settle();
+  for (const id of ['j1', 'j2', 'j3']) await h.DB.putRaw('jobcards', pulledCard(id));
+  await h.DB._putBase(oldLeftover('jobcards', 'j3', { problem: 'Clutch slipping', priority: 'high', status: 'in-progress' }));
+  const cost = async (fn) => {
+    const tx = h.idb.stats.tx, req = h.idb.stats.req;
+    await fn();
+    return { tx: h.idb.stats.tx - tx, req: h.idb.stats.req - req };
+  };
+  const edit = (id, remark) => Object.assign(pulledCard(id), { remark });
+  const put1 = await cost(() => h.DB.put('jobcards', edit('j1', 'a')));
+  const put2 = await cost(() => h.DB.put('jobcards', edit('j1', 'b')));
+  const patch1 = await cost(() => h.DB.patch('jobcards', 'j2', (c) => { c.remark = 'a'; }));
+  const patch2 = await cost(() => h.DB.patch('jobcards', 'j2', (c) => { c.remark = 'b'; }));
+  const many1 = await cost(() => h.DB.putMany([{ store: 'jobcards', obj: edit('j3', 'a') }]));
+  const many2 = await cost(() => h.DB.putMany([{ store: 'jobcards', obj: edit('j3', 'b') }]));
+  h.stopTimers();
+  const atMost = (c, req) => c.tx === 1 && c.req <= req;
+  check('D2 a save of a record nobody owes is one transaction: the record read, the snapshot and the record written',
+        atMost(put1, 3) && atMost(patch1, 3) && atMost(many1, 3));
+  check('D2 …and of one owed with its snapshot held, one transaction: put reads the snapshot, patch and putMany the record too',
+        atMost(put2, 2) && atMost(patch2, 3) && atMost(many2, 3));
+}
+
 /* THE PROBES THAT REVISED THE CONTRACT (18 and 19 Dec), and t_lost_update.py, each against the third revision's server
  * and against today's. A phone holds a record, goes offline and changes it while somebody changes it on another
  * device, and comes back.
@@ -1422,6 +1672,15 @@ function isolationCase() {
   await pullHashedCase(false, 'one at a time');
   await pullHashedCase(true);
   await staleWholeCase();
+  await leftoverCase();
+  await pullSnapshotsCase('a page');
+  await pullSnapshotsCase('one at a time');
+  await upgradeCase();
+  await wiredEditsCase();
+  await refusedAgainCase();
+  await otherTabCase();
+  await seedCase();
+  await tapCostCase();
   await probeCase();
   noDialogCase();
   isolationCase();

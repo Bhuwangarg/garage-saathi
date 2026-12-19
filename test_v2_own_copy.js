@@ -1433,6 +1433,30 @@ const keysPushed = (srv, who) => [].concat.apply([], srv.pushes.filter((p) => !w
     h.stop();
   }
 
+  /* ===== D2, third revision: the left-over snapshots of a copy go when it is opened, not only at a page's start ===== */
+  {
+    const dev = device();
+    const srv = newServer(fleet());
+    const h = load(dev, srv);
+    await boot(h);
+    await signIn(h, 'u-owner');
+    await signOut(h, 'u-owner');
+    await signIn(h, 'u-sup');
+    const ownerDb = (copiesOf(h)['u-owner'] || {}).db;
+    const held = ownerDb && dev.dbs[ownerDb] && dev.dbs[ownerDb].stores.outboxbase;
+    // What bc79b27 left beside every job card it pulled into the owner's copy: its R fields, no stamp.
+    for (const id of ['j1', 'j2', 'j3']) {
+      if (held) held.rows.set('jobcards|' + id, { key: 'jobcards|' + id, store: 'jobcards', id,
+        base: { problem: 'Brake noise ' + id, status: 'open' }, at: Date.now() - 86400000 });
+    }
+    await signOut(h, 'u-sup');
+    await signIn(h, 'u-owner');
+    const left = held ? [...held.rows.keys()] : null;
+    check('D2 the owner signs back in on a PC the supervisor used since: the snapshots an earlier build left in the owner\'s '
+      + 'copy beside every record it pulled are gone', !!held && left.length === 0, JSON.stringify({ ownerDb, left }));
+    h.stop();
+  }
+
   console.log(fails ? '\n' + fails + ' FAILED' : '\nall passed');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log(' FAIL the harness itself: ' + (e && e.stack || e)); process.exit(1); });

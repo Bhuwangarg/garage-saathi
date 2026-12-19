@@ -14,12 +14,13 @@
  * SPEED, MEASURED (the sweep's speed-report.md cause #2b, 17 Dec 2026): a pull page of a store with base snapshots
  * (job cards, buses, crew, components, gate checks: v2/db.js R_FIELDS) wrote each row's base in a transaction of its
  * own, awaited one after the other -- 1.1-1.3 ms a row against 0.08-0.12 ms in the other stores, 2.5-2.9 s of the
- * owner's first sync at a 4x CPU slowdown. The page's bases go in one transaction now, and nothing else about them
- * moved:
- *   B1  a page's bases are ONE transaction, and they have landed before the page's own rows are written, as before;
- *   B2  each base is the row as the server sent it, every field but the stamps (it held the R fields alone until the
- *       third revision of D2, 19 Dec), at the row's stamp (none when the row carries none), and a field too big to
- *       hold is kept as its hash and its length;
+ * owner's first sync at a 4x CPU slowdown. The page's bases went in one transaction (#2b), and since the third
+ * revision of D2 (19 Dec) a page writes none at all beside a record nobody owes a change to: 2,511 of them after the
+ * owner's first sync of the fleet fixture, not one needed (v2/db.js, WHICH SNAPSHOT A SAVE KEEPS). So:
+ *   B1  a page writes its rows in ONE transaction and no snapshot beside them;
+ *   B2  the snapshot a record still owed is re-based on after its page (DB.rebase, v2/sync.js) is the row as the
+ *       server sent it, every field but the stamps, at the row's stamp (none when the row carries none), and a field
+ *       too big to hold is kept as its hash and its length;
  *   B3  the round 5 rule holds on this path too: a read that began before an R store's page landed cannot clear it.
  *
  * SPEED, MEASURED (the same report, 5b): Cache.load() read the stores it was asked for one after another, each getAll
@@ -183,7 +184,9 @@ test('W3 a store marked only before the read began is cleared by that read', asy
   if (DB.dirtySnapshot().has('parts')) throw new Error('a store read since its last mark is still marked: it would be read again for nothing');
 });
 
-test('B1 a pull page of a store with bases writes them in ONE transaction, before the page\'s own rows', async () => {
+/* CHANGED ON PURPOSE (D2, third revision, 19 Dec 2026): the page's bases were ONE transaction landed before its rows;
+ * now there are none to write, for a record nobody owes. */
+test('B1 a pull page of a store with snapshots writes its rows in ONE transaction, and no snapshot beside them', async () => {
   const { DB, idb } = load();
   await DB.bulkPutRaw('parts', PAGE(1, 1));              // the database is open: what follows is the page's alone
   idb.log.length = 0;
@@ -191,24 +194,28 @@ test('B1 a pull page of a store with bases writes them in ONE transaction, befor
   const writes = idb.log.filter((t) => t.mode === 'readwrite');
   const bases = writes.filter((t) => t.names.indexOf('outboxbase') >= 0);
   const rows = writes.filter((t) => t.names.indexOf('jobcards') >= 0);
-  if (bases.length !== 1) throw new Error('a page of 40 job cards wrote its bases in ' + bases.length + ' transactions, not one');
-  if (rows.length !== 1 || writes.indexOf(bases[0]) > writes.indexOf(rows[0])) throw new Error('the bases were not written before the page\'s own rows');
-  if (rows[0].bases !== 40) throw new Error('the page\'s own rows were written with ' + rows[0].bases + ' of its 40 bases landed');
-  if (idb.stores.outboxbase.rows.size !== 40) throw new Error('not every card has its base: ' + idb.stores.outboxbase.rows.size);
+  if (bases.length) throw new Error('a page of 40 job cards nobody owes wrote snapshots, in ' + bases.length + ' transaction(s)');
+  if (rows.length !== 1) throw new Error('a page of 40 job cards wrote its rows in ' + rows.length + ' transactions, not one');
+  if (idb.stores.outboxbase.rows.size) throw new Error('snapshots held after the page: ' + idb.stores.outboxbase.rows.size);
+  if (idb.stores.jobcards.rows.size !== 40) throw new Error('not every card landed: ' + idb.stores.jobcards.rows.size);
 });
 
 /* CHANGED ON PURPOSE (D2, third revision, 19 Dec 2026): a base is the server's whole copy now, every top-level field
  * but its stamps, and a field too big to hold is kept as its hash and length (`hashed`) rather than the whole base
- * marked unbounded. */
-test('B2 each base a page writes is the server\'s whole copy, at its stamp, a field too big to hold as its hash', async () => {
+ * marked unbounded. And it is written for a record still owed, which v2/sync.js re-bases on the server's copy once
+ * the page has landed (DB.rebase), not beside every row of the page. */
+test('B2 the snapshot a page re-bases a record still owed on is the server\'s whole copy, at its stamp, a field too big to hold as its hash', async () => {
   const { DB, idb } = load();
   const cards = CARDS(1, 3);
   delete cards[1].priority;                              // a field the row does not carry is no part of its base
   delete cards[2].updatedAt;                             // a row with no stamp: no stamp is guessed for its base
   const big = [];
   for (let i = 0; i < 40; i++) big.push({ item: 'tyres', ok: false, photo: 'data:image/jpeg;base64,' + 'A'.repeat(600) });
+  const gc = { id: 'gc1', busId: 'b1', items: big, updatedAt: 7000, _by: 'u-sup' };
   await DB.bulkPutRaw('jobcards', cards);
-  await DB.bulkPutRaw('gatechecks', [{ id: 'gc1', busId: 'b1', items: big, updatedAt: 7000, _by: 'u-sup' }]);
+  await DB.bulkPutRaw('gatechecks', [gc]);
+  for (const c of cards) await DB.rebase('jobcards', c.id, c);
+  await DB.rebase('gatechecks', 'gc1', gc);
   const got = (k) => idb.stores.outboxbase.rows.get(k);
   const a = got('jobcards|jc0001'), b = got('jobcards|jc0002'), c = got('jobcards|jc0003'), g = got('gatechecks|gc1');
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
@@ -322,12 +329,9 @@ const MUTANTS = [
   ['a pull page does not mark its store again when it has landed',
    "      os.transaction.oncomplete = () => { _markDirty(store); res(); };   // landed: see _dirtyGen\n      os.transaction.onerror = () => rej(os.transaction.error);\n      os.transaction.onabort",
    "      os.transaction.oncomplete = () => { res(); };\n      os.transaction.onerror = () => rej(os.transaction.error);\n      os.transaction.onabort", /^W2/],
-  ['a pull page writes its bases a transaction a row, as before #2b',
-   "      const bases = [];\n      for (const o of rows) {\n        const row = _baseRow(store, o[STORES[store] || 'id'], o);\n        if (row && row.id != null) bases.push(row);\n      }\n      await this._putBases(bases, gen);\n",
-   "      for (const o of rows) {\n        const row = _baseRow(store, o[STORES[store] || 'id'], o);\n        if (row && row.id != null) await this._putBase(row, gen);\n      }\n", /^B1/],
-  ['a pull page\'s rows are written before its bases have landed',
-   "      os.transaction.oncomplete = () => res();\n      os.transaction.onerror = () => rej(os.transaction.error);\n      os.transaction.onabort = () => rej(os.transaction.error || new Error('the bases of a pull page were not written'));\n      rows.forEach((row) => os.put(row));\n",
-   "      rows.forEach((row) => os.put(row));\n      res();\n", /^B1/],
+  ['a pull page writes a snapshot beside every row again, as before the third revision of D2',
+   "    if (!rows || !rows.length) return 0;\n    _markDirty(store);\n    const os = await tx(store, 'readwrite', gen);",
+   "    if (!rows || !rows.length) return 0;\n    if (R_FIELDS[store]) await this._putBases(rows.map((o) => _baseRow(store, o[STORES[store] || 'id'], o)).filter((r) => r && r.id != null), gen);\n    _markDirty(store);\n    const os = await tx(store, 'readwrite', gen);", /^B1/],
   ['Cache.load reads its stores one after another again, as before 5b',
    "    await Promise.all(todo.map(function (n) {\n      return Promise.resolve().then(function () { return db().all(n); }).then(function (rows) {\n",
    "    let chain = Promise.resolve();\n    await Promise.all(todo.map(function (n) {\n      return (chain = chain.catch(function () {}).then(function () { return db().all(n); })).then(function (rows) {\n",
