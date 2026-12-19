@@ -15,6 +15,8 @@
  * The review of 19 Dec found more:
  *           A search typed in a second sheet counted as typing, so a third sheet over it, its X or a picker's asked
  *           "Discard this?" with nothing typed (the owner's "Fit, remove or send out" on a part, a tyre searched for).
+ *           The phone's Back while "Discard this?" was up went past it to the sheet, which asked again: two questions,
+ *           one over the other. It now answers the question as Escape does, Keep editing, and every entry stays.
  *
  * The kit's own rules are checked first, in the live app with sheets the check opens itself; then each path the sweep
  * reported, pressed as a person presses it: the away form and the labour hours on a job card opened from a bus, a note
@@ -511,6 +513,71 @@ check('Back still closes one sheet at a time, and a sheet with typing asks first
   noErrors(t);
 });
 
+/* Review, 19 Dec: Escape while "Discard this?" is up answers it Keep editing (the question hears the key first), but the
+   phone's Back went past the question to the sheet under it, which asked again: a second question over the first.
+   Counts every question put on the page, so one that came and went between two looks is still seen. */
+async function countQuestions(p) {
+  await p.evaluate(() => {
+    window.__most = document.querySelectorAll('.k-dialog').length;
+    new MutationObserver(() => { window.__most = Math.max(window.__most, document.querySelectorAll('.k-dialog').length); })
+      .observe(document.body, { childList: true });
+    return true;
+  });
+}
+async function backAnswersKeep(p, what) {
+  await p.evaluate(() => { history.back(); return true; });
+  await waitFor(p, () => !document.querySelector('.k-dialog'), null, 3000, async () => 'Back while ' + what + ' was up did not answer it: ' +
+    (await p.evaluate(() => document.querySelectorAll('.k-dialog').length)) + ' question(s) are up, the newest ' + json(await asked(p)));
+  must((await p.evaluate(() => window.__most)) === 1, 'Back while ' + what + ' was up put a second question over it');
+}
+
+check('Back while "Discard this?" is up answers it as Escape does, Keep editing: never a second question, and the sheets keep their typing and their entries', async (t) => {
+  const p = t.p;
+  await p.evaluate(() => {
+    window.__log = [];
+    Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' });
+    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: '<input id="b-in" aria-label="b">', onClose: () => window.__log.push('B closed') });
+    return true;
+  });
+  await p.type('.k-sheet[data-sheet="tB"] #b-in', 'typed in B');
+  await countQuestions(p);
+  const kept = async (what) => {
+    await sleep(300);
+    must(json(await names(p)) === json(['tA', 'tB']) && (await valueOf(p, '.k-sheet[data-sheet="tB"] #b-in')) === 'typed in B',
+      what + ': the second sheet and what was typed in it are not as they were: ' + json(await names(p)));
+    await ownsEntry(p, 'tB');
+  };
+  /* the question a third sheet asks: Back keeps the second, and the third never opens and is told so */
+  await p.evaluate(() => { Kit.sheet.open({ name: 'tC', title: 'Sheet C', body: '<p id="c-body">c</p>', onClose: () => window.__log.push('C closed') }); return true; });
+  await askedKitWords(p, 'a third sheet took the place of a second with typing');
+  await backAnswersKeep(p, 'the third sheet\'s question');
+  await kept('Back on the third sheet\'s question');
+  must(!(await p.$('#c-body')) && json(await p.evaluate(() => window.__log)) === json(['C closed']), 'Back on the third sheet\'s question: ' + json(await p.evaluate(() => window.__log)));
+  /* the question the X asks */
+  await p.click('.k-sheet[data-sheet="tB"] .k-close');
+  await askedKitWords(p, 'the X of a sheet with typing');
+  await backAnswersKeep(p, 'the X\'s question');
+  await kept('Back on the X\'s question');
+  /* the question Back asks, and a second Back: the entry under the sheet's own goes back too, so there are still two */
+  await p.evaluate(() => { history.back(); return true; });
+  await askedKitWords(p, 'Back on a sheet with typing');
+  await backAnswersKeep(p, 'the question Back asked');
+  await kept('a second Back on the question Back asked');
+  must(json(await p.evaluate(() => window.__log)) === json(['C closed']), 'a sheet was closed: ' + json(await p.evaluate(() => window.__log)));
+  /* each sheet still has its own entry: Back, Discard, closes B; Back closes A; and the app is on its first entry */
+  await p.evaluate(() => { history.back(); return true; });
+  await askedKitWords(p, 'Back on a sheet with typing, after the questions');
+  await answer(p, 1);
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="tB"]'), null, 3000, 'Discard did not close the second sheet');
+  await ownsEntry(p, 'tA');
+  await p.evaluate(() => { history.back(); return true; });
+  await waitFor(p, () => !document.querySelector('.k-sheet'), null, 3000, 'Back did not close the first sheet');
+  await sleep(500);
+  must(await stayed(p), 'Back left the app');
+  await atFirstEntry(p);
+  noErrors(t);
+});
+
 /* ================================================================= the paths the sweep reported */
 
 check('F2: a job card opened from a bus: "Away for repair" brings its own Save, and saves', async (t) => {
@@ -748,6 +815,30 @@ check('the issue form as the second sheet with a quantity typed: "Job card" asks
   await waitFor(p, () => document.querySelectorAll('.k-sheet[data-sheet="ctPick"] [data-act="ctPickIt"]').length === 1, null, 4000,
     async () => 'the finder\'s search did not narrow the cards to the fixture\'s "horn weak": ' +
       (await p.evaluate(() => document.querySelectorAll('.k-sheet[data-sheet="ctPick"] [data-act="ctPickIt"]').length)));
+  noErrors(t);
+});
+
+check('the issue form as the second sheet with a quantity typed: Back while "Job card" asks keeps the form as it was, with one question', async (t) => {
+  /* the review's Back on a real third sheet's question (its own path, the pieces of a part searched in, no longer asks) */
+  const p = t.p;
+  await p.evaluate((a) => { App.sheet('bus', { id: a.bus }); App.sheet('issue', { partId: a.part }); return true; }, { bus: R.buses.b1, part: R.parts.pad });
+  await waitTop(p, 'issue');
+  await p.type('.k-sheet[data-sheet="issue"] #ct-qty', '2');
+  await countQuestions(p);
+  await p.click('.k-sheet[data-sheet="issue"] [data-act="ctPickCard"]');
+  await askedKitWords(p, '"Job card" took the place of the issue form with a quantity typed in it');
+  await backAnswersKeep(p, '"Job card"\'s question');
+  await sleep(350);
+  must(json(await names(p)) === json(['bus', 'issue']) && (await valueOf(p, '.k-sheet[data-sheet="issue"] #ct-qty')) === '2',
+    'Back did not keep the issue form as it was: ' + json(await names(p)));
+  await ownsEntry(p, 'issue');
+  /* Back now asks about the form itself, once; Discard closes it, and the bus under it still has its own entry */
+  await p.evaluate(() => { history.back(); return true; });
+  await askedKitWords(p, 'Back on the issue form with a quantity typed');
+  await answer(p, 1);
+  await waitTop(p, 'bus', 3000);
+  await ownsEntry(p, 'bus');
+  must(await stayed(p), 'the app was left');
   noErrors(t);
 });
 

@@ -381,6 +381,7 @@ var Kit = (function () {
 
   var stack = [];          /* open sheets, innermost last */
   var sheetHost = null;    /* desk: fn(spec) renders into the detail pane */
+  var asking = [];         /* each question up (dialog), as the call that answers it, newest last */
   var inerted = [];
   var ignorePops = 0;
   var wired = false;
@@ -528,6 +529,18 @@ var Kit = (function () {
            are coming: waiting for them would hold every push from then on. */
         if (ignorePops > 0 && !deadEntry(ev.state)) ignorePops = 0;
         if (ignorePops === 0) flushPushes();
+        return;
+      }
+      if (stack.length && asking.length) {
+        /* Back while a question is up answers it as Escape does, with its safe answer. It used to reach the sheet under
+           the question, which asked again: a second "Discard this?" over the first (review, 19 Dec). The Back took the
+           newest entry of the kit's still on the history: the top sheet's, or the one under it when the question came
+           from a Back already. It is put back, so every sheet open still has its own; the top sheet's comes back when
+           its question is answered (snapBack). */
+        for (var i = stack.length - 1; i >= 0; i--) {
+          if (stack[i].pushed && !stack[i].popped) { stack[i].pushed = false; pushEntry(stack[i]); break; }
+        }
+        asking[asking.length - 1](false);
         return;
       }
       if (stack.length) {
@@ -770,6 +783,8 @@ var Kit = (function () {
       function finish(v) {
         if (finished) return;
         finished = true;
+        var at = asking.indexOf(finish);
+        if (at >= 0) asking.splice(at, 1);
         document.removeEventListener('keydown', key, true);
         d.style.opacity = '0'; scrim.style.opacity = '0';
         setTimeout(function () { d.remove(); scrim.remove(); }, 160);
@@ -777,6 +792,7 @@ var Kit = (function () {
       }
       function key(ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); } }
       document.addEventListener('keydown', key, true);
+      asking.push(finish);
       d.addEventListener('click', function (ev) {
         var b = ev.target.closest && ev.target.closest('[data-v]');
         if (b) finish(b.getAttribute('data-v') === '1');
