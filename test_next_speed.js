@@ -13,7 +13,8 @@
  *   #4   People no longer holds the 40,000 GPS events in the screens' copy (S.cache), where every event a tracker wrote
  *        re-read all of them and redrew. It reads them itself, keeps per registration only the newest events that can
  *        still count (never more than 40 a bus), and lets the rows go. It looks again at most once a minute, and only
- *        while it is on screen or when it is opened again. Opened the first time, it draws its list when it used to:
+ *        while it is on screen or when it is opened again; a read that failed is tried once a minute with People closed
+ *        too, until it reads, since nothing else would. Opened the first time, it draws its list when it used to:
  *        at once if the crew is in memory already, else once the crew and that read are back. The scores are the old
  *        ones exactly, on any day asked.
  *
@@ -673,6 +674,47 @@ test('#4: a device that may not read the GPS events, or cannot, is not asked aga
     await e.advance(60e3);
     assert.ok(e.reads.gpsevents >= 1, 'a read that threw was not tried again a minute on');
     assert.deepStrictEqual(e.scoresAt(Date.now()), wasScores(fleet, Date.now(), null));
+  } finally { e.done(); }
+});
+
+/* Review, 19 Dec: People takes the events out of S.cache after its read, a failed one too, and the pulls re-read only
+   what S.cache holds, so after People was left nothing tried them again. Cache counted them unread for good: the
+   device stayed incomplete (Session.replica, Boot.replica) and the import said it had not finished loading. */
+test('#4: a GPS read that failed is tried again once a minute after People is left, until it reads, and then not while People is closed', async () => {
+  const fleet = gpsFleet(5, 500, NOW);
+  const all = copyOf(fleet);
+  const e = gpsDevice(all);
+  try {
+    e.db.fail = 'gpsevents';
+    await e.draw(); await e.draw();
+    assert.strictEqual(e.reads.gpsevents, 1, 'People read the GPS events ' + e.reads.gpsevents + ' times when it opened');
+    assert.deepStrictEqual(e.Cache.unread(), ['gpsevents'], 'a failed read is not counted unread');
+    e.shown = false;                                     // the person goes to another screen
+    // the read keeps failing: tried once a minute, never once a pull, and still counted unread (it is)
+    for (let i = 0; i < 6; i++) { await e.refresh(); await e.advance(30e3); }
+    assert.strictEqual(e.reads.gpsevents, 4, 'a failed read was tried ' + (e.reads.gpsevents - 1) + ' times again in three minutes with People closed, not once a minute');
+    assert.deepStrictEqual(e.Cache.unread(), ['gpsevents']);
+    // the disk reads again: an event is written, a pull comes, and within the minute the events are read and let go
+    e.db.fail = null;
+    const bus = fleet.buses[14];
+    e.write('gpsevents', [{ id: 'new0', reg: bus.regNo, type: 'night', at: Date.now(), updatedAt: Date.now() }]);
+    await e.refresh();
+    await e.advance(60e3);
+    assert.strictEqual(e.reads.gpsevents, 5, 'the read that failed was not tried again a minute on, with People closed');
+    assert.deepStrictEqual(e.Cache.unread(), [], 'the GPS events are still unread with the disk reading again: the device stays incomplete');
+    assert.ok(S.cache.gpsevents === undefined, 'the rows read again stayed in S.cache');
+    assert.deepStrictEqual(e.scoresAt(Date.now()), wasScores(Object.assign({}, fleet, { gpsevents: all.gpsevents }), Date.now(), null), 'the scores are not the events read');
+    // read, People closed goes back to not reading: five minutes of events and pulls, no read
+    for (let i = 1; i <= 10; i++) {
+      e.write('gpsevents', [{ id: 'new' + i, reg: bus.regNo, type: 'overspeed', at: Date.now(), updatedAt: Date.now() }]);
+      await e.refresh();
+      await e.advance(30e3);
+    }
+    assert.strictEqual(e.reads.gpsevents, 5, 'People read the events ' + (e.reads.gpsevents - 5) + ' more times while it was closed, after a read that worked');
+    e.shown = true;
+    await e.draw();
+    assert.strictEqual(e.reads.gpsevents, 6, 'People opened again did not read what was written while it was closed');
+    assert.deepStrictEqual(e.scoresAt(Date.now()), wasScores(Object.assign({}, fleet, { gpsevents: all.gpsevents }), Date.now(), null));
   } finally { e.done(); }
 });
 

@@ -482,7 +482,9 @@ var NextFleet = (function (root) {
       if (rows) {                                           // else not read: the part stays unknown
         var mine = now === cache ? g : { at: g.at, busy: false };
         mine.sum = gpsSummary(rows);
-        mine.writes = C && C.isUnread && C.isUnread('gpsevents') ? null : w;
+        /* rows back and still unread: the read failed, and Cache held it as empty */
+        mine.failed = !!(C && C.isUnread && C.isUnread('gpsevents'));
+        mine.writes = mine.failed ? null : w;
         gpsOfCopy.set(now, mine);
         delete now.gpsevents;
       }
@@ -499,16 +501,21 @@ var NextFleet = (function (root) {
     return !!g && g.busy && !g.sum && g.waits && !list(cache.gpsevents);
   }
   /* While People is on screen, a look once a minute; it stops when People is not there, and People's next draw starts it
-     again. Nothing else would tell it: no store the screens hold changes when only the GPS events do. */
+     again. Nothing else would tell it: no store the screens hold changes when only the GPS events do. Off screen it goes
+     on only while People's last read failed and Cache still counts the events unread. Nothing else tries them again
+     then: the pulls re-read what S.cache holds, and People took them out. Unread, they keep the device incomplete
+     (Session.replica), and the import would say it has not finished loading for as long as People stayed closed
+     (review, 19 Dec). */
   var gpsTimer = null;
   function gpsWatch(ctx) {
     if (gpsTimer || !root.document) return;
     var g = gpsOfCopy.get(T().cacheNow()), wait = g ? g.at + GPS_EVERY - Date.now() : 0;
     gpsTimer = setTimeout(function () {
       gpsTimer = null;
-      var d = root.document;
-      if (!d || !d.querySelector || !d.querySelector('[data-control="fleet-people"]')) return;
-      if (gpsWanted(T().cacheNow())) gpsRead(ctx);
+      var d = root.document, cache = T().cacheNow(), was = gpsOfCopy.get(cache), C = root.Cache;
+      var shown = !!(d && d.querySelector && d.querySelector('[data-control="fleet-people"]'));
+      if (!shown && !(was && was.failed && C && C.isUnread && C.isUnread('gpsevents'))) return;
+      if (gpsWanted(cache)) gpsRead(ctx);
       gpsWatch(ctx);
     }, wait > 0 ? wait : GPS_EVERY);
   }
