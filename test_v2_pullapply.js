@@ -411,11 +411,72 @@ function checkBases(P2, say) {
 checkBases(P, true);
 // Each half of the rule broken once (a check that cannot fail is decoration).
 const SRC_PA = require('fs').readFileSync(require('path').join(__dirname, 'v2', 'pullapply.js'), 'utf8');
-const RULE = '      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);';
+// CHANGED ON PURPOSE (D2, third revision): the rule now asks first whether the field may collide at all (rFields
+// below) and compares the base through opts.sameBase; each half is broken as before.
+const RULE = '      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);';
 function paFrom(src) { const box = { module: { exports: {} } }; require('vm').runInNewContext(src, box); return box.module.exports; }
-for (const [what, to] of [['a field carried forward collides again (the base ignored)', '      if (!sameVal(local[f], r.data[f])) collided.push(f);'],
+for (const [what, to] of [['a field carried forward collides again (the base ignored)', '      if (mayCollide && !sameVal(local[f], r.data[f])) collided.push(f);'],
                           ['a field set to something else by the other phone is let go', '      if (false) collided.push(f);']]) {
   check('R4 MUTANT must fail: ' + what, SRC_PA.indexOf(RULE) >= 0 && checkBases(paFrom(SRC_PA.replace(RULE, to)), false) > 0);
+}
+
+/* ---- D2, third revision (19 Dec 2026): every field a change named is put back; only an R field is told -----------
+ * DB.touchedMany now names every top-level field a pending change altered, not the R fields alone: the key kept here
+ * pushes the row as it stands, so a field the pull left at the server's value goes home as this device's change and
+ * the change is gone (labour hours saved offline, lost under a pull this way). Each is put back. Only the R fields
+ * (opts.rFields) may collide: every other has a domain rule the server applies -- the larger labour hours -- and two
+ * authors of one is nothing to tell a person. And a field the snapshot holds as a hash (too big to hold, v2/db.js) is
+ * compared through opts.sameBase, which is the only thing that can read one. */
+const R_OF = { jobcards: ['problem', 'priority', 'remark', 'notes', 'status'], gatechecks: ['items'] };
+// A stand-in for DB.sameBase: a base held as { h, n } matches a value whose JSON has that length and "hash".
+const HASHED = (v) => ({ h: JSON.stringify(v).split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 1000003, 7), n: JSON.stringify(v).length });
+const sameBaseStub = (b, v) => (b && typeof b === 'object' && typeof b.h === 'number' && typeof b.n === 'number' && Object.keys(b).length === 2
+  ? v !== undefined && HASHED(v).h === b.h && HASHED(v).n === b.n : JSON.stringify(b === undefined ? null : b) === JSON.stringify(v === undefined ? null : v));
+function checkWhole(P2, say) {
+  const ok = [];
+  const key = 'jobcards|j1';
+  const run = (P3, serverExtra, local, touched, base, opts) => P3.decidePage([rec('jobcards', 'j1', NOW - 10, serverExtra)], { [key]: local },
+    Object.assign({ now: NOW }, owed(key, { [key]: touched }), { bases: { [key]: base } }, opts || {}));
+  // This phone set labour hours 4 and a note offline from a copy at 1; the other asked for a part and put the hours at 2.
+  const mine = { id: 'j1', labourHours: 4, notes: 'pads done', partRequests: [], updatedAt: NOW - 1000 };
+  const d1 = run(P2, { labourHours: 2, notes: '', partRequests: [{ id: 'pr1' }] }, mine, ['labourHours', 'notes'],
+                 { labourHours: 1, notes: '', partRequests: [] }, { rFields: R_OF, sameBase: sameBaseStub });
+  const w1 = (d1.winners[0] || {}).data || {};
+  ok.push(['W1 a pending field outside R is put back on top of the copy that lands (labour hours 4, not the server\'s 2), the note too, and the server\'s part request lands beside them',
+    w1.labourHours === 4 && w1.notes === 'pads done' && (w1.partRequests || []).length === 1]);
+  ok.push(['W2 …and two authors of a field outside R are not told to anyone: no conflict, the key kept for the server to merge',
+    d1.conflicts.length === 0 && d1.merges.indexOf(key) >= 0]);
+  const d2 = run(P2, { labourHours: 2, notes: 'their note' }, mine, ['labourHours', 'notes'], { labourHours: 1, notes: '' }, { rFields: R_OF, sameBase: sameBaseStub });
+  ok.push(['W3 an R field both phones set is still told, and only it is named', d2.conflicts.length === 1 && JSON.stringify(cf(d2, 0).fields) === '["notes"]']);
+  const d3 = run(P2, { labourHours: 2 }, mine, ['labourHours'], { labourHours: 1 }, { sameBase: sameBaseStub });
+  ok.push(['W4 without opts.rFields, as before: any field named may collide', d3.conflicts.length === 1]);
+  // A gate check whose items are over the snapshot's limit: the base is a hash. The other phone did not touch them.
+  const gk = 'gatechecks|g1';
+  const big = [{ key: 'tyres', ok: false, photos: ['data:image/jpeg;base64,AAAA'] }];
+  const theirs = [{ key: 'tyres', ok: true, photos: ['data:image/jpeg;base64,AAAA'] }];
+  const g = (server, base) => P2.decidePage([rec('gatechecks', 'g1', NOW - 10, { items: server, status: 'awaiting' })],
+    { [gk]: { id: 'g1', items: [{ key: 'tyres', ok: false, photos: [] }], updatedAt: NOW - 1000 } },
+    Object.assign({ now: NOW }, owed(gk, { [gk]: ['items'] }), { bases: { [gk]: { items: base } } }, { rFields: R_OF, sameBase: sameBaseStub }));
+  const g1 = g(big, HASHED(big));
+  ok.push(['W5 a field held as a hash, carried forward untouched by the other phone, is no collision: compared by its hash',
+    g1.conflicts.length === 0 && ((g1.winners[0] || {}).data || {}).items[0].photos.length === 0]);
+  const g2 = g(theirs, HASHED(big));
+  ok.push(['W6 …and one the other phone changed is one, named', g2.conflicts.length === 1 && JSON.stringify(cf(g2, 0).fields) === '["items"]']);
+  // A field this phone took off goes off the copy that lands too.
+  const d4 = run(P2, { labourHours: 2, startAt: 5 }, { id: 'j1', labourHours: 2, updatedAt: NOW - 1000 }, ['startAt'], { labourHours: 2, startAt: 5 },
+                 { rFields: R_OF, sameBase: sameBaseStub });
+  ok.push(['W7 a field this phone took off stays off the copy that lands', !('startAt' in ((d4.winners[0] || {}).data || { startAt: 1 }))]);
+  if (say) ok.forEach(([n, c]) => check(n, c));
+  return ok.filter(([, c]) => !c).length;
+}
+checkWhole(P, true);
+for (const [what, from, to] of [
+  ['every field named may collide again (opts.rFields ignored)', '      const mayCollide = !rOnly || rOnly.indexOf(f) >= 0;', '      const mayCollide = true;'],
+  ['a base held as a hash is compared as JSON (opts.sameBase ignored)', "    const sameBase = typeof o.sameBase === 'function' ? o.sameBase : sameVal;", '    const sameBase = sameVal;'],
+  ['only R fields are put back', '      if (local[f] === undefined) delete data[f];', '      if (rOnly && rOnly.indexOf(f) < 0) continue;\n      if (local[f] === undefined) delete data[f];']]) {
+  let broken;
+  try { broken = checkWhole(paFrom(SRC_PA.replace(from, to)), false) > 0; } catch (e) { broken = true; }   // a throw is red too
+  check('W MUTANT must fail: ' + what, SRC_PA.indexOf(from) >= 0 && broken);
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');

@@ -49,6 +49,13 @@
    *                 when this device started its change (DB.touchedMany's base), read
    *                 in the same bulk read. Without it a field collides whenever the
    *                 server's copy is not ours, as before.
+   * opts.sameBase:  (base, value) => boolean, whether a value is still the one in
+   *                 opts.bases (DB.sameBase). The snapshot keeps a field too big to
+   *                 hold as its hash and length, and only db.js can compare that.
+   *                 Without it, the values' JSON, as before.
+   * opts.rFields:   { store: [field names] }, the fields that may collide (DB.rFields,
+   *                 contract §4.4's R fields): see keepPending. Without it every
+   *                 field named may collide, as before.
    *
    * Returns { winners, merges, conflicts }:
    *   winners   - records to write, in page order. A record whose key is still in
@@ -84,6 +91,8 @@
     const inOutbox = typeof o.inOutbox === 'function' ? o.inOutbox : function () { return false; };
     const touched = o.touched || {};
     const bases = o.bases || {};
+    const sameBase = typeof o.sameBase === 'function' ? o.sameBase : sameVal;
+    const rFields = o.rFields && typeof o.rFields === 'object' ? o.rFields : null;
     const ls = locals || {};
     const winners = [];
     const merges = [];
@@ -105,7 +114,8 @@
       const remoteTs = (r.data && r.data.updatedAt) || 0;
 
       if (!local || unredact || remoteTs > localAt) {
-        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key]) : r);
+        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key],
+                                                 sameBase, rFields ? (rFields[r.store] || []) : null) : r);
       }
     }
     return { winners: winners, merges: merges, conflicts: conflicts };
@@ -116,30 +126,43 @@
    * into `conflicts`. Never mutates what it is handed -- sync.js writes these same
    * objects and also computes the cursor from them.
    *
-   * `fields` is what DB.touched() named: the top-level fields this device altered,
-   * measured against the base recorded when the edit was made. Only contract §4.4's
-   * **R** fields are ever recorded, because every F store is merged on the server
-   * and never reaches a collision at all.
+   * `fields` is what DB.touchedMany() named: every top-level field this device
+   * altered, measured against the whole copy its change started from (v2/db.js).
+   * Every one is put back on top of the server's copy, whatever kind of field it
+   * is, because the key kept here pushes the row as it then stands, naming those
+   * same fields: one left at the server's value would go back to the server as
+   * this device's change, and its own change would be gone. That is how labour
+   * hours saved offline were lost when only R fields were named (D2, third
+   * revision, 19 Dec 2026): the pull wrote the server's hours over them and the
+   * push sent the server's hours home.
+   *
+   * Only `rFields` (opts.rFields: contract §4.4's R fields) may collide. Every
+   * other field has a domain rule the server applies to the push -- the larger of
+   * two labour hours, the union of two lists of part requests -- so two authors of
+   * one is not a thing to tell a person. The price of putting it back is that this
+   * device shows its own value of it, not the other author's, until its push lands
+   * and the merged copy comes back: one push, or as long as a push is held (a close
+   * waiting for its photos, v2/sync.js).
    */
-  function keepPending(r, local, unredact, fields, merges, conflicts, base) {
-    /* Nothing of ours to name: either the store has no R fields at all -- the
-     * ordinary case -- or the base was never recorded or was too large to hold.
-     * Both are the same answer here, and it is the same answer sync.js gives on a
-     * stale refusal: do not guess which field was whose. Keep the key, write the
-     * server's copy, and let the next push have the second look. If the server
+  function keepPending(r, local, unredact, fields, merges, conflicts, base, sameBase, rOnly) {
+    /* Nothing of ours to name: either the store keeps no snapshot at all -- the
+     * ordinary case -- or none was recorded, or an earlier build's was too large to
+     * hold. All are the same answer here, and it is the same answer sync.js gives
+     * on a stale refusal: do not guess which field was whose. Keep the key, write
+     * the server's copy, and let the next push have the second look. If the server
      * refuses that push as stale and there is still nothing to name, sync.js
      * surfaces it with a reason and a Retry, which is where an unnameable
      * collision belongs.
      *
-     * Say what this does NOT fix, because it looks fixed. DB.touched() records a
-     * base only for contract §4.4's R stores -- correct for the push path it was
-     * built for, where every F store is merged on the server and never refused.
-     * Pull-apply is a different path and an F store does reach it: a pending
-     * `routes` or `meta` edit that has not been pushed yet is overwritten by the
-     * arriving copy, and the key kept here then pushes the server's own data back.
-     * The key is no longer dropped, which is this slice; the payload behind it is
-     * only as good as the base DB.touched() has. Widening that base to the F
-     * stores is a change to v2/db.js and belongs to whoever owns it. */
+     * Say what this does NOT fix, because it looks fixed. v2/db.js keeps a
+     * snapshot only for the five stores that hold contract §4.4's R fields --
+     * correct for the push path it was built for, where every other store is
+     * merged on the server and never refused. Pull-apply is a different path and
+     * such a store does reach it: a pending `routes` or `meta` edit that has not
+     * been pushed yet is overwritten by the arriving copy, and the key kept here
+     * then pushes the server's own data back. The key is no longer dropped, which
+     * is this slice; the payload behind it is only as good as the snapshot
+     * DB.touched() has. Keeping one for those stores is a change to v2/db.js. */
     const names = Array.isArray(fields) ? fields : [];
     /* An unredaction is not an edit of ours and the local copy is strictly less
      * information, so putting its fields back would write a stripped value over a
@@ -155,7 +178,7 @@
     const known = !!base && typeof base === 'object';
     for (let i = 0; i < names.length; i++) {
       const f = names[i];
-      /* A field we changed collides only when the server's copy of it is neither our
+      /* An R field we changed collides only when the server's copy of it is neither our
        * value nor the value we started from: then the other device set it to something
        * else, there is one field and two authors, and §4.4 gives no domain rule that
        * decides an R field -- the residual the contract says must be surfaced rather
@@ -165,7 +188,8 @@
        * (round 3, returned a fourth time: "stale-conflict (status)" was said for a card
        * whose close had not been sent, when the owner asked for a part on it). Our value
        * is put back on top either way. Without a base, as before: not ours collides. */
-      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);
+      const mayCollide = !rOnly || rOnly.indexOf(f) >= 0;
+      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);
       if (local[f] === undefined) delete data[f];
       else data[f] = local[f];
     }

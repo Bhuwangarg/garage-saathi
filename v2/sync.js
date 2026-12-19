@@ -1881,9 +1881,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * nothing a person could usefully be asked here and no timestamp worth showing
    * them. What there IS, is the server's own copy, carried in the refusal.
    *
-   * So: take that copy, put this device's change back on top of it (the fields
-   * DB.touched() names, measured against the base recorded when the edit was
-   * made), and stamp it above the stored row. The `+1` is load-bearing -- step 6
+   * So: take that copy, put this device's change back on top of it (every field
+   * DB.touched() names, measured against the copy the change started from, and a
+   * field the change took off taken off again -- the same fields a pull puts back,
+   * v2/pullapply.js keepPending), and stamp it above the stored row. A field left
+   * at the server's value here would go home as this device's change on the next
+   * push, and the change itself would be gone with nobody told (this lane's probe,
+   * 18 Dec: labour hours saved with a note). The `+1` is load-bearing -- step 6
    * compares STRICTLY greater, so an equal timestamp loses silently, which is the
    * original bug wearing the fix's clothes. Written with putRaw so it is not
    * re-stamped, and the key STAYS in the outbox: the next tick pushes it.
@@ -1905,12 +1909,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const local = DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id);
     if (!local) return false;                              // the row went away under us
     const fields = (DB.touched ? await DB.touched(store, id) : []) || [];
-    // Nothing we can name as ours. Not "nothing changed" -- it also means the base
-    // was never recorded or was too large to hold, and the two are the same answer:
-    // do not guess which field was whose. Surface it instead.
+    // Nothing we can name as ours. Not "nothing changed" -- it also means no
+    // snapshot was recorded, or an earlier build's was too large to hold, and they
+    // are the same answer: do not guess which field was whose. Surface it instead.
     if (!fields.length) return false;
     const merged = Object.assign({}, srv.data);
-    for (const f of fields) merged[f] = local[f];
+    for (const f of fields) { if (local[f] === undefined) delete merged[f]; else merged[f] = local[f]; }
     merged[keyField(store)] = id;                          // the server's copy decides nothing about the key
     merged.updatedAt = Math.max(Number(srv.updatedAt || 0) + 1, now());
     // The change now sits on the server's copy, so that copy is its base, `base` and all (server bug D2).
@@ -2607,7 +2611,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const d = PullApply.decidePage([r], one,
-        { now: now(), inOutbox: (k) => outbox.has(k), touched: touched || {}, bases: bases || {} });
+        { now: now(), inOutbox: (k) => outbox.has(k), sameBase: DB.sameBase, rFields: DB.rFields,
+          touched: touched || {}, bases: bases || {} });
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
       if (!d.winners.length) continue;
@@ -2794,8 +2799,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       }
       if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
 
+      // DB.sameBase and DB.rFields: how a field held as a hash is compared, and which fields may collide (keepPending).
       const d = PullApply.decidePage(rows, locals,
-        { now: now(), inOutbox: (k) => outbox.has(k), touched: touched, bases: bases });
+        { now: now(), inOutbox: (k) => outbox.has(k), sameBase: DB.sameBase, rFields: DB.rFields,
+          touched: touched, bases: bases });
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
