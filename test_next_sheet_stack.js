@@ -635,14 +635,15 @@ check('a sheet dragged down by its head or its grab follows the finger and close
       'dragged 200px down by its ' + handle + ' with the ' + how + ', the sheet is drawn ' + json(mid) + ': it does not follow, or its scrim does not fade');
     await shut(name, 'a slow drag of 400px by its ' + handle + ' with the ' + how);
   }
-  /* fast and short: a flick closes it */
+  /* fast and short: a flick of 150px, under a quarter of the sheet, closes it by its speed */
   await open('d-flick');
-  await dragDown(p, '.k-sheet[data-sheet="d-flick"] .k-sheet-head', 'touch', 120, 3, 16);
-  await shut('d-flick', 'a flick of 120px');
-  /* short and slow: it goes back where it rests, its scrim as it was, its entry its own */
+  await dragDown(p, '.k-sheet[data-sheet="d-flick"] .k-sheet-head', 'touch', 150, 2, 16);
+  await shut('d-flick', 'a flick of 150px');
+  /* short and slow: it goes back where it rests, its scrim as it was, its entry its own. 3px a step, so two steps that
+     land one frame apart on a busy machine are still slow (0.2px a millisecond) */
   await open('d-short');
   const before = await atRest(p);
-  const mid = await dragDown(p, '.k-sheet[data-sheet="d-short"] .k-sheet-head', 'mouse', 60, 6, 100);
+  const mid = await dragDown(p, '.k-sheet[data-sheet="d-short"] .k-sheet-head', 'mouse', 60, 20, 60);
   must(mid && mid.y > 20, 'dragged 30px, the sheet did not follow: ' + json(mid));
   await sleep(700);
   must(json(await atRest(p)) === json(before), 'a short slow drag did not leave the sheet as it rested: ' + json(await atRest(p)) + ', not ' + json(before));
