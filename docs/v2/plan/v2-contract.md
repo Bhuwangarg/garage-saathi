@@ -534,14 +534,14 @@ else:
 
 | Store | | The rule, stated so a builder cannot interpret it two ways |
 |---|---|---|
-| `jobcards` | **F** + R | Arrays union **by element id**, never replaced: `partRequests` (`pr-…`), `coreReturns` (`cr-…`), `busMoves` (by `at`+`by`), `beforePhotos`/`afterPhotos` (by URL string). `partsUsed` keeps the existing `_merge_parts_used` untouched. Scalars written by exactly one role resolve by **non-null wins, then larger**: `startAt`, `completeAt` (mechanic only — `DECISIONS.md §6`), `labourHours`, `odometer`, `enterAt`, `outAt`. Sign-off (`closedBy, closedAt, verifiedBy, verifiedAt`) and a mechanic's `assignees`/`assignedTo` are server-truth and are never taken from the body — unchanged. **R only** for `problem`, `priority`, `remark`, `notes`, `status` — free text and state two people genuinely can disagree on. This is safe *because* v2 divides the card's fields between people (`ux §6`); the division is not relaxed by the merge getting better. |
+| `jobcards` | **F** + R | Arrays union **by element id**, never replaced: `partRequests` (`pr-…`), `coreReturns` (`cr-…`), `busMoves` (by `at`+`by`), `beforePhotos`/`afterPhotos` (by URL string). `partsUsed` keeps the existing `_merge_parts_used` untouched. Scalars written by exactly one role resolve by **non-null wins, then larger**: `startAt`, `completeAt` (mechanic only — `DECISIONS.md §6`), `labourHours`, `odometer`, `enterAt`, `outAt`. Sign-off (`closedBy, closedAt, verifiedBy, verifiedAt`) and a mechanic's `assignees`/`assignedTo` are server-truth and are never taken from the body — unchanged. **R only** for `problem`, `priority`, `remark`, `notes`, `status` — free text and state two people genuinely can disagree on. With `base` and `touched` (§4.7) none of these is refused as stale: every field the edit did not change keeps the stored value, and an R field it changed takes the later arrival's value. This is safe *because* v2 divides the card's fields between people (`ux §6`); the division is not relaxed by the merge getting better. |
 | `parts` | **—** | **Honest answer: last write wins and somebody's decrement is lost.** `qty` is a mutable scalar two storekeepers can both decrement offline; there is no domain rule that decides it and no server-issued fact that orders it, because the server cannot tell a correction from a second issue. `ledger` is the authority and is append-only; `stockmoves.justified=false` is what *exposes* the loss. `03 §5.5` says it plainly — those two stores "exist to expose this, not prevent it." **v2 does not fix this and must not look as though it has.** A later `Night`-style restructuring (qty derived from the ledger) would, and it is a shape change to the hottest store in the app: not stage 3's. |
 | `ledger`, `crewnotes`, `dutylog`, `stockmoves` | **A** | No conflict possible. A replay is now success (§2.2) rather than a refusal. A second `dl-base-<crewId>` is already a server no-op. |
 | `audits`, `fuel`, `def` | **A** for non-managers (already enforced), **F** for managers | Independent scalar fields; `lines` union by `partId`. |
 | `attendance` | **A** for non-managers (already enforced), **F** for managers | `userId`, `receivedAt`, `atUnverified` are server-truth. **Use `atUnverified`** — it is already the server's verdict on a suspicious clock; do not re-derive one. |
 | `purchases` | **F**, narrowed | A non-manager may only ever change `paymentStatus, paidAt, paidBy`, so that is the entire merge surface and it cannot collide with a manager editing amounts. `lines` union by `partId`. |
 | `buses` | **F** | The high-traffic store: odometer arrives from a fuel fill, a job card, the WhatsApp capture and document edits. `odometer`, `odometerAt`, `lastServiceOdo` merge as **max** — *a lower reading is never the newer truth*, which is a domain rule and needs no clock. `docs` union by `(type, number)`. `photos` union by URL. **R** for `regNo`, `company`, `model`, `chassis`, `engine`. |
-| `drivers` | **F** + R | `docs` merge by document key; scalar profile fields independent. **R** for `busId`/`driverSlot` — a seat change is single-owner and a real collision. A `_redacted` copy is never pushed, so a non-PII device can never merge away a field it cannot see. **A departure stands against a copy from before it** (review of 18 Dec, R2-1): a write that says active for a record stored left or archived, with no new `rejoinedAt` (every way back stamps one), keeps the stored `status`, `leftAt`, `leftReasonKey`, `leftNote`, `leftReason`, `rehire` and `archivedAt` on the old-copy path (§4.7), and without `base` and `touched` is refused `"stale"` when stamped older than the stored row, rather than made a correction by what the merge carried in. |
+| `drivers` | **F** + R | `docs` merge by document key; scalar profile fields independent. **R** for `busId`/`driverSlot` — a seat change is single-owner and a real collision; with `base` and `touched` (§4.7) every field the edit did not change keeps the stored value, these included. A `_redacted` copy is never pushed, so a non-PII device can never merge away a field it cannot see. **A departure stands against a copy from before it** (review of 18 Dec, R2-1): a write that says active for a record stored left or archived, with no new `rejoinedAt` (every way back stamps one), keeps the stored `status`, `leftAt`, `leftReasonKey`, `leftNote`, `leftReason`, `rehire` and `archivedAt` on an old copy sent with `base` and `touched`, even when `touched` names `status` (§4.7), and without them is refused `"stale"` when stamped older than the stored row, rather than made a correction by what the merge carried in. |
 | `meta` (`garage`) | **F** | One row, rewritten whole from each editor's cache today. Every setting is an independent field, so field merge is the entire value here: two people changing the labour rate and the late cutoff stop overwriting each other. |
 | `users` | server-truth | Only `name` is client-written; `lastLoginAt` replaces the whole record on login (`03 §9.27`). `name` merges, nothing else. On Postgres a sign-in waits at most `LOGIN_STAMP_WAIT_MS` (100 ms) for the locks a rev needs; past that it is answered without the roster stamp, which the next sign-in writes, and the `users` table's `last_login` has the time either way (review of 18 Dec, R2-3). |
 | `trips` | **F** + R | `expenses` union by element id; an already-claimed expense cannot be changed or removed (already enforced). Bus, allowance and start are frozen; a closed trip is frozen entirely, so a stale push onto one is a refusal, not a merge. |
@@ -598,46 +598,71 @@ quietly.
 Break the else branch and `test_pushstale.py` goes red. Break a merge rule and
 `test_guardmerge.py` goes red. Add a dialog and `test_v2_stale.js` goes red.
 
-### 4.7 An edit made on an old copy: `base` and `touched` (server bug D2, Dec 2026)
+### 4.7 What an edit started from: `base` and `touched` (server bug D2, Dec 2026)
 
-> Server-bugs report of 17 Dec, D2 and W2. The revised contract of 18 Dec; the
-> server half and the sync lane's client half are built against it.
+> Server-bugs report of 17 Dec, D2 and W2; review of 18 Dec, R2-2. Revised a third
+> time on 19 Dec; the server half and the sync lane's client half are built against it.
 
 §4.3's comparison misses the commonest loss. A phone pushes the **whole record**,
 and its edit can be newer than a change its copy predates: the supervisor closed a
 card, a mechanic's offline phone synced a note, and the card was open again, still
 naming the supervisor as its closer. Where a guard or the merge had changed the
-payload, §4.2's re-stamp applied the phone's old R values even when its stamp lost.
+payload, §4.2's re-stamp applied the phone's old values even when its stamp lost.
 
 **The wire.** A record of `jobcards`, `buses`, `drivers`, `components` or
 `gatechecks` may carry, beside `data`, a top-level `base` — a non-negative integer,
 the server `updatedAt` of the copy the change started from — and `touched`, the list
-of R fields (§4.4) changed since that copy. The two always travel together, and
-neither is ever stored.
+of **top-level fields** where the record differs from that copy, possibly empty. The
+two always travel together, and neither is ever stored. The server's stamps
+(`updatedAt`, `_by`, `_byRole`, `_org`, `_createdBy`, `_createdRole`) are ignored if
+listed. A field over 16 KB may be held on the phone as a hash and listed whenever it
+may have changed. A phone with an older snapshot sends neither, and none sends a
+`base` more than `FUTURE_MS` (five minutes) ahead of the server's clock.
 
-**The old-copy path.** When `base` is an integer, `touched` a list of strings, the
-record is not a delete and the stored row's `updatedAt` is greater than `base`:
-after `_guard_write`, every R field **not** named in `touched` is set back to the
-stored row's value, or removed where the stored row has none. The write is then
-re-stamped above the stored row by §4.2's corrected-payload path and applied, so its
-author pulls the merged copy. **Nothing on this path is refused as `"stale"`.** Names
-that are not R fields are ignored. A gate check's `items` count as **one** field:
-the per-key merge keeps an item a write leaves out, but takes every item it sends as
-sent, so it cannot say which items a device changed.
+**The paired path.** When `base` is such an integer, `touched` a list of strings,
+the record is not a delete and the stored row exists and is not deleted: after the
+replay check (§2.2, which still compares what the device sent) and **before**
+`_guard_write`, every top-level field `touched` does not name is set to the stored
+row's value, or removed where the stored row has none — all but the server's stamps,
+`_redacted`, `_deleted` and what only the server reads (`prevAssignees`). A field it
+names keeps the device's value. One it names and the record leaves out stays out,
+unless a rule of §4.4 decides it (the readings, the unions, the per-key maps,
+`partsUsed`, a piece's `history`) or the sender's role never receives it (§3); a guard
+that refuses a field being cleared refuses its removal. The guards then judge the
+record as it will be stored, as they judge one sent from the latest copy, and the
+merge and the write follow. **Nothing on this path is refused as `"stale"`**; a guard
+can still refuse. `base` below the stored stamp is an old copy: the write is
+re-stamped above the stored row and its own stamp, so its author pulls the stored
+record. `base` at or past it, with its own stamp not above the stored row: stamped
+just above it. A field both this device and someone since changed takes this
+device's value, the later arrival. A crew record's departure stands against an old
+copy even when `touched` names `status` (§4.4 `drivers`).
 
-**Everything else is as before** — no `base`, `base` without a list in `touched`, or
-a delete. v1 and older phones are unchanged, the D2 bug included, but for one
-case: a crew record's departure is not undone by an older copy (§4.4 `drivers`).
+**Everything else is as before** — no `base`, `base` without a list of strings in
+`touched`, a delete, a write onto a deleted record, and a pair on any other store:
+§4.3 as it was, the D2 bug, the un-delete rule and the stale refusal of a departure
+undone by an older copy (§4.4 `drivers`) included. v1 and older phones are unchanged.
 
 **A reading put down (W2).** `base` is also the only way the server can know the
 sender saw the reading it is changing. When `base` is at or past the stored stamp
 (with `touched` beside it, not a delete) and the actor is the owner or a supervisor,
-each reading §4.4 merges as max or non-null-then-larger stands as sent when it is
-sent as a number, lower or not; an empty one keeps the stored reading. Anyone else,
-or anyone on an old copy, gets the larger reading as before. Which roles may do this
-is the owner's call.
+each reading §4.4 merges as max or non-null-then-larger that `touched` names stands
+as sent when it is sent as a number, lower or not; an empty one keeps the stored
+reading. Anyone else, or anyone on an old copy, gets the larger reading as before.
+Which roles may do this is the owner's call.
 
-**Why not a refusal.** The first version of this revision refused an old-copy write
+**Why `touched` names every field.** The 18 Dec version named only the R fields
+(§4.4) and put back only those, so every other field of an old copy went in as the
+phone held it: a storekeeper's part issue made offline, on a copy from before the
+supervisor gave the card to another mechanic, gave it back to the first one, and the
+same held for a card's bus, a bus's papers and broken odometer, a crew record brought
+back (review of 18 Dec, R2-2). And the guards judged the phone's whole copy: a
+mechanic's note on a copy of a card signed off since was refused as re-opening it, on
+every Retry, while a supervisor's bus change on it went past the rule that only the
+owner moves a verified card. Putting back every field not named, before the guards,
+leaves them the device's own change on the record as it stands.
+
+**Why not a refusal.** The first version of this section refused an old-copy write
 as `"stale"` and left §4.5's client to re-apply the R fields it named. The sync
 lane's probe of that, with the real `v2/sync.js` against a model of the server:
 (A) notes and labour hours changed offline while the store added a part request —
@@ -647,21 +672,17 @@ every Retry refused again. And the corrected-payload path already applied a stal
 push whose payload a guard or the merge had changed, old R values included, so the
 refusal would not have been reached for most of these anyway.
 
-**What it does not fix.** A field outside the R list that no rule in §4.4 decides
-still goes by whole record, and on this path also when the phone's stamp is older.
-The guards judge the R values the phone **sent**, before they are put back: a
-mechanic's offline note on a card verified or re-opened since its copy is refused
-as today, on every Retry. What a guard stamps for a status it was sent goes back
-with the status: a job card's `status` put back brings back the stored
-`closedBy`, `closedAt`, `verifiedBy` and `verifiedAt` with it, so a desk's remark
-on a closed copy of a card signed off since does not name the verifier as the
-closer, nor one on a signed-off copy of a card re-opened since sign it off again
-(review of 18 Dec, R2-4).
+**What it does not fix.** A field two people changed goes to whichever change
+arrives later, whatever either clock said; §4.4's rules still decide the readings,
+lists and maps. A gate check's `items` is one field, so a phone that changed one item
+sends them all, and another item changed since goes back to what that phone held.
+Every other store still goes by whole record and stamp (§4.3). And a change made on a
+phone before it took the build that sends the pair travels without it, as before.
 
 **The tests.** `test_push_base.py` (SQLite, and the auditor's case through `/push`
 and `/pull`) and the D2 and W2 sections of `test_pg_live.py` (Postgres).
-`test_push_base.py` also fails if `v2/db.js` `R_FIELDS` and the fields the server
-puts back part.
+`test_push_base.py` also fails if the stores `v2/db.js` `R_FIELDS` keeps a base for
+and the stores the server reads the pair on part.
 
 ## 5. The new store: `nightlist`
 
@@ -1117,3 +1138,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-11-04 | **§11 added** — `gatechecks`, `driverreports` and `crewnotes` join the first pass; `dutylog` stays out, for the reason given. Slice B3 owns it. | Coordinator |
 | 2026-11-04 | **§12 added** — `/uploads` is out of this cut; what Me's three upload URLs need from whoever fixes it is written down now rather than after the choice. | Coordinator; shell designer |
 | 2026-12-18 | **§4.7 added** — an edit made on an old copy carries `base` and `touched`; the R fields it did not touch keep the stored values and the write is applied, never refused as stale (server bugs D2, W2). The owner or a supervisor on the latest copy may put a max-merged reading down. Without the pair, nothing changes. | The sweep's lead; the sync lane builds the client half against it |
+| 2026-12-19 | **§4.7 revised a third time** — `touched` names every top-level field an edit changed, not the R fields alone, and every field it does not name keeps the stored value, put back before the guards, which judge the record as it will be stored (review of 18 Dec, R2-2). An edit on the latest copy stamped behind the stored row lands just above it, no longer refused. A pair onto a deleted record, or on a store outside the five, is not read. §4.4's `jobcards` and `drivers` rows follow. | The sweep's lead; the sync lane builds the client half against it |
