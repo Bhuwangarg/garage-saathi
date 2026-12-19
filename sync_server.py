@@ -5010,14 +5010,6 @@ _MERGE_REFUSE = {
     "drivers":    ("busId", "driverSlot"),
     "components": ("state",),
 }
-# The fields a pushed record's `touched` names (server-bugs report, D2; contract
-# 4.7): the R fields, and a gate check's `items` as one field. The per-key merge
-# of items keeps an item a write leaves out, but takes every item it sends as
-# sent, so it cannot tell which items a device changed; `touched` names fields,
-# not items. v2/db.js R_FIELDS is this list and test_push_base.py fails if the
-# two part: a field put back here that the phone never names would lose that
-# phone's change to it on every edit made on an old copy.
-_TOUCHABLE = dict(_MERGE_REFUSE, gatechecks=("items",))
 # Server stamps, the redaction marker and the delete flag. Carrying `_deleted`
 # over from the stored copy would make un-deleting a record impossible.
 _MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted"}

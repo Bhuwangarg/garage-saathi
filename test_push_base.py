@@ -46,8 +46,7 @@ What must hold:
     included);
   - a field a role never receives (v2_perms field redaction) cannot be removed by naming it;
   - base and touched are never stored in the record;
-  - v2/db.js's R_FIELDS, the names a phone puts in touched, are the server's R fields; a field the
-    server resets that the phone never names would be lost on every edit made on an old copy;
+  - the stores v2/db.js keeps a base for (R_FIELDS) are the stores the server reads base and touched on;
   - the same through the /push route and the pull.
 
 Drives push() against a throwaway SQLite file, and the last part a real server on loopback, on a port
@@ -750,16 +749,19 @@ leaked = [(s, i) for s, i, d in c.execute("SELECT store, id, data FROM records")
 c.close()
 check("no stored record holds either", not leaked, str(leaked[:5]))
 
-print("\nThe phone's R fields are the server's")
+print("\nThe stores a phone keeps a base for are the ones the server reads base and touched on")
+# The third revision of 4.7 (19 Dec): touched names every field a phone changed and the server puts back every field
+# it does not name, so the two share no list of fields any more. The check that stood here, v2/db.js R_FIELDS against
+# the server's list of fields to put back (_TOUCHABLE), went with that list. What they share is the stores. A store a
+# phone keeps a base for and the server does not read the pair on goes the plain way, its old copies refused stale;
+# one the server reads it on and no phone keeps a base for is one where a client's empty touched would put back
+# every field of the record.
 src = open(os.path.join(HERE, "v2", "db.js"), encoding="utf-8").read()
 body = re.search(r"const R_FIELDS = \{(.*?)\};", src, re.S)
-client = {s: re.findall(r"'([^']+)'", f) for s, f in re.findall(r"(\w+):\s*\[([^\]]*)\]", body.group(1))} \
-    if body else {}
-server = {s: list(f) for s, f in (getattr(S, "_TOUCHABLE", None) or {}).items()}
-check("v2/db.js R_FIELDS names the fields the server puts back", client == server,
-      "client %s, server %s" % (client, server))
-check("  ...which are _MERGE_REFUSE's, and a gate check's items",
-      server == dict({s: list(f) for s, f in S._MERGE_REFUSE.items()}, gatechecks=["items"]), str(server))
+client = set(re.findall(r"(\w+):\s*\[", body.group(1))) if body else set()
+server = set(getattr(S, "_PAIRED_STORES", None) or ())
+check("v2/db.js R_FIELDS's stores are the stores the server reads base and touched on",
+      bool(client) and client == server, "client %s, server %s" % (sorted(client), sorted(server)))
 
 
 def http(base_url, method, path, body=None, token=None):
