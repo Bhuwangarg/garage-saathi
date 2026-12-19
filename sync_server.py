@@ -4888,6 +4888,13 @@ _MERGE_REFUSE = {
 # two part: a field put back here that the phone never names would lose that
 # phone's change to it on every edit made on an old copy.
 _TOUCHABLE = dict(_MERGE_REFUSE, gatechecks=("items",))
+# What the guards stamp from the token when an R field moves, and so what goes back with it when
+# _keep_untouched puts that field back: the jobcards guard writes who closed a card and when on a close, and
+# who signed it off and when on a sign-off, judged on the status the phone SENT. Put back to the stored
+# status, the move never happens and its stamps must not stand: a desk's remark on its closed copy of a card
+# signed off since named the verifier as the closer, which the two-person rule forbids (review of 18 Dec,
+# R2-4); the store's part request on an open copy of a card closed since left it closed at no time.
+_STAMPED_WITH = {("jobcards", "status"): ("closedBy", "closedAt", "verifiedBy", "verifiedAt")}
 # Server stamps, the redaction marker and the delete flag. Carrying `_deleted`
 # over from the stored copy would make un-deleting a record impossible.
 _MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted"}
@@ -5088,15 +5095,17 @@ def _keep_untouched(store, data, stored, touched):
     The R fields are the ones no domain rule decides, so the merge leaves them as the body sent them, and
     a phone sends the whole record: its copy of a status somebody has changed since went back in as if it
     were an edit. `touched` is the phone's own list of the R fields it changed. Every other one is put
-    back to the stored row's, and left out where the stored row has none. Called after the guards, which
-    judge what the phone sent, and after the merge, which never touches an R field."""
+    back to the stored row's, and left out where the stored row has none, with what the guards stamped for
+    its move (_STAMPED_WITH). Called after the guards, which judge what the phone sent, and after the merge,
+    which never touches an R field."""
     for f in _TOUCHABLE.get(store, ()):
         if f in touched:
             continue
-        if f in stored:
-            data[f] = stored[f]
-        else:
-            data.pop(f, None)
+        for g in (f,) + _STAMPED_WITH.get((store, f), ()):
+            if g in stored:
+                data[g] = stored[g]
+            else:
+                data.pop(g, None)
 
 
 def _log_stock_moves(c, moves, ledger_rows, actor, rev):

@@ -650,8 +650,12 @@ refusal would not have been reached for most of these anyway.
 still goes by whole record, and on this path also when the phone's stamp is older.
 The guards judge the R values the phone **sent**, before they are put back: a
 mechanic's offline note on a card verified or re-opened since its copy is refused
-as today, on every Retry; a supervisor's on a card re-opened from verified to done
-lands, but stamps `verifiedBy`/`verifiedAt` from the old copy's `verified`.
+as today, on every Retry. What a guard stamps for a status it was sent goes back
+with the status: a job card's `status` put back brings back the stored
+`closedBy`, `closedAt`, `verifiedBy` and `verifiedAt` with it, so a desk's remark
+on a closed copy of a card signed off since does not name the verifier as the
+closer, nor one on a signed-off copy of a card re-opened since sign it off again
+(review of 18 Dec, R2-4).
 
 **The tests.** `test_push_base.py` (SQLite, and the auditor's case through `/push`
 and `/pull`) and the D2 and W2 sections of `test_pg_live.py` (Postgres).

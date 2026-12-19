@@ -21,6 +21,11 @@ What must hold:
     phone's stamp is newer or older than the close;
   - (A) notes and labour hours 4 offline while the store adds a part request: all three land;
   - (B) only labour hours offline while the supervisor closes: both land, nothing refused;
+  - who closed a card and who signed it off, and when, stay with the status the card is stored with (review
+    of 18 Dec, R2-4): the guard stamps them from the token when the status a phone SENDS moves, and a status
+    the phone did not name is then put back, so a desk's remark on a closed copy of a card signed off since
+    named the verifier as its closer, and a store's part request on an open copy of a card closed since left
+    it closed at no time;
   - two devices editing different R fields from one base both land; the same R field from both: the
     later push wins, whatever its stamp;
   - a gate check's items are one field: not named, they are the stored items; named, the device's;
@@ -170,6 +175,77 @@ for newer in (True, False):
           landed(r), str(r))
     check("  ...both land: done, closed by the supervisor, 4 hours",
           got["status"] == "done" and got.get("closedBy") == SUP["id"] and got.get("labourHours") == 4, str(got))
+
+print("\nWho closed a card and who signed it off stay with the status it is stored with (review of 18 Dec, R2-4)")
+
+
+def moved(actor, rid, status):
+    """`actor`, holding the latest copy, moves the card to `status`; returns the stored copy and its stamp."""
+    copy, base = row("jobcards", rid)
+    r = push(actor, "jobcards", dict(copy, status=status), stamp(), base=base, touched=["status"])
+    assert landed(r), r
+    return row("jobcards", rid)
+
+
+for newer in (True, False):
+    rid = "jc-sign-new" if newer else "jc-sign-old"
+    opened(rid)
+    desk, base = moved(OWNER, rid, "done")       # the owner closes it, and the supervisor's desk has this copy
+    edited = None if newer else stamp()          # the desk's remark, made before the sign-off reached the server
+    signed, _ = moved(SUP, rid, "verified")      # the supervisor signs it off from their phone
+    r = push(SUP, "jobcards", dict(desk, remark="desk note"), edited or stamp(), base=base, touched=["remark"])
+    got, _ = row("jobcards", rid)
+    check("a desk's remark on the closed copy, stamped %s than the sign-off: lands" % ("newer" if newer else "older"),
+          landed(r), str(r))
+    check("  ...signed off still, closed by the owner who closed it and signed off by the supervisor",
+          got["status"] == "verified" and got.get("closedBy") == OWNER["id"] and got.get("verifiedBy") == SUP["id"],
+          str(got))
+    check("  ...at the times they did it, and with the remark",
+          got.get("closedAt") == desk.get("closedAt") and got.get("verifiedAt") == signed.get("verifiedAt")
+          and got.get("remark") == "desk note", "closed %s, signed %s, stored %s" % (desk, signed, got))
+copy, base = opened("jc-sign-open", closedAt=None, closedBy=None, verifiedBy=None, verifiedAt=None)
+done, _ = moved(SUP, "jc-sign-open", "done")
+r = push(STORE, "jobcards", dict(copy, partRequests=[{"id": "pr-9", "partId": "p-9", "qty": 1}]), stamp(),
+         base=base, touched=[])
+got, _ = row("jobcards", "jc-sign-open")
+check("the store's part request on the open copy (a new card's empty sign-off, as v2 makes it) of a card "
+      "closed since: lands", landed(r), str(r))
+check("  ...closed as it was: by the supervisor, at the time they closed it",
+      got["status"] == "done" and got.get("closedBy") == SUP["id"] and bool(done.get("closedAt"))
+      and got.get("closedAt") == done.get("closedAt"), "closed %s, stored %s" % (done, got))
+opened("jc-sign-back")
+moved(SUP, "jc-sign-back", "done")
+desk, base = moved(OWNER, "jc-sign-back", "verified")    # the supervisor's desk has the signed-off copy
+back, _ = moved(OWNER, "jc-sign-back", "done")           # the owner sends it back for rework
+r = push(SUP, "jobcards", dict(desk, remark="desk note"), stamp(), base=base, touched=["remark"])
+got, _ = row("jobcards", "jc-sign-back")
+check("a desk's remark on the signed-off copy of a card sent back since: lands", landed(r), str(r))
+check("  ...sent back still, its sign-off as the owner left it, not stamped again by the desk's copy",
+      got["status"] == "done" and got.get("verifiedBy") == back.get("verifiedBy")
+      and got.get("verifiedAt") == back.get("verifiedAt") and got.get("closedBy") == back.get("closedBy"),
+      "sent back %s, stored %s" % (back, got))
+# A card signed off with no close on record (the oldest v1 cards): the desk's copy does not make one up.
+copy, base = opened("jc-sign-legacy")
+old = {k: v for k, v in copy.items() if k not in ("closedBy", "closedAt")}
+c = S.db()
+c.execute("UPDATE records SET data=?, updatedAt=? WHERE store='jobcards' AND id='jc-sign-legacy'",
+          (json.dumps(dict(old, status="verified", verifiedBy=OWNER["id"], verifiedAt=base + 4, updatedAt=base + 5)),
+           base + 5))
+c.commit()
+c.close()
+r = push(SUP, "jobcards", dict(copy, status="done", remark="desk note"), stamp(), base=base, touched=["remark"])
+got, _ = row("jobcards", "jc-sign-legacy")
+check("a desk's remark on a closed copy of a card signed off with no close on record: lands, and names no closer",
+      landed(r) and got["status"] == "verified" and "closedBy" not in got and "closedAt" not in got
+      and got.get("verifiedBy") == OWNER["id"], str(got))
+copy, base = opened("jc-sign-named")
+assert landed(push(OWNER, "jobcards", dict(copy, remark="owner's remark"), stamp(), base=base, touched=["remark"]))
+before = stamp()
+r = push(SUP, "jobcards", dict(copy, status="done"), stamp(), base=base, touched=["status"])
+got, _ = row("jobcards", "jc-sign-named")
+check("a close made on an old copy, the status named: lands, closed by the one who closed it, then",
+      landed(r) and got["status"] == "done" and got.get("closedBy") == SUP["id"]
+      and (got.get("closedAt") or 0) >= before and got.get("remark") == "owner's remark", str(got))
 
 print("\nTwo devices, one base")
 copy, base = opened("jc-c")
