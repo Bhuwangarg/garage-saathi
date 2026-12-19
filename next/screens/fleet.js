@@ -209,7 +209,7 @@ var NextFleet = (function (root) {
   var DAY = 86400000;
   var CAP = 200, SOON = 30, SCORE_DAYS = 90, GPS_PEN_CAP = 40, RV_CAP = 30;
   var BUS_STORES = ['buses', 'jobcards', 'drivers', 'fuel', 'challans', 'meta'];
-  var CREW_STORES = ['drivers', 'incidents', 'attendance', 'gpsevents', 'buses'];
+  var CREW_STORES = ['drivers', 'incidents', 'attendance', 'buses'];   // and the GPS events, read apart: see gpsRead
   var FUEL_STORES = ['fuel', 'def', 'buses', 'users'];
   var INCIDENT = { scratch: 3, dent: 8, 'harsh-brake': 5, overspeed: 6, late: 2, cleanliness: 3, accident: 20, other: 4 };
   var GPS_PEN = { overspeed: 4, harshbrake: 3, night: 5, idle: 1 };
@@ -391,18 +391,141 @@ var NextFleet = (function (root) {
     return typeof pick === 'string' ? pick : '';
   }
 
+  /* ===== the GPS part of a score, without the GPS rows ===================================================== */
+
+  /* A driver's GPS part is 100 less the penalties of their bus's events in the last 90 days, at most 40 off. People
+     used to hold every GPS event in the screens' memory to work that out, and a store held there is read again each
+     time anything is written to it: with the trackers writing an event every few seconds, every new event re-read
+     all 40,000 rows and redrew the screen. The speed audit (#4) measured 1.17 s a read and 3.8-4.4 s of main thread
+     in a busy minute on a slowed-down office PC. So People reads the events itself, keeps only what a score can ever
+     ask of them, and lets the rows go.
+
+     What it keeps, for each registration: its newest events that carry a penalty, back until they add up to the 40 a
+     score can take off. That answers for ANY day, not only the one it was read on, because the 90 days only ever lose
+     their OLDEST events: either all the kept ones are still inside them, and the 40 is reached anyway, or every event
+     inside them is a kept one. Every penalty is at least 1, so that is never more than 40 events a bus. A kind of event
+     whose penalty is not a number (none is today; a kind named like a method of every object would be) made the old
+     sum text and the part NaN whenever it fell inside the 90 days; `odd` remembers the newest such event, so it still
+     does. */
+  function gpsSummary(rows) {
+    var by = {}, i, r, p, k, g;
+    for (i = 0; i < rows.length; i++) {
+      r = rows[i];
+      if (!live(r) || !isNum(r.at)) continue;
+      p = GPS_PEN[r.type] || 0;
+      if (!p) continue;
+      k = normReg(r.reg);
+      g = by[k] || (by[k] = { evs: [], odd: -Infinity });
+      if (typeof p === 'number') g.evs.push([r.at, p]);
+      else if (r.at > g.odd) g.odd = r.at;
+    }
+    for (k in by) {
+      g = by[k];
+      g.evs.sort(function (a, b) { return b[0] - a[0]; });
+      for (i = 0, p = 0; i < g.evs.length && p < GPS_PEN_CAP; i++) p += g.evs[i][1];
+      g.evs.length = i;
+    }
+    return { id: ++gpsIds, by: by };
+  }
+  /* What the events of one registration take off on a day whose 90 days start at `since` (before the cap of 40). */
+  function gpsPenalty(g, since) {
+    if (!g) return 0;
+    if (g.odd >= since) return NaN;
+    var s = 0;
+    for (var i = 0; i < g.evs.length && g.evs[i][0] >= since; i++) s += g.evs[i][1];
+    return s;
+  }
+
+  /* The summary that goes with this copy of the data: of the rows themselves while something holds them (the bus
+     sheet's Last seen and the offline bus map read them in), else the one People read for this copy, else null: not
+     read yet. Both are keyed weakly, so a summary goes when its rows, or the copy it was read for, go (a sign-out). */
+  var gpsIds = 0, gpsOfRows = new WeakMap(), gpsOfCopy = new WeakMap(), GPS_EVERY = 60000;
+  function gpsOf(cache) {
+    var rows = list(cache && cache.gpsevents), s;
+    if (rows) {
+      s = gpsOfRows.get(rows);
+      if (!s) { s = gpsSummary(rows); gpsOfRows.set(rows, s); }
+      return s;
+    }
+    s = cache && typeof cache === 'object' ? gpsOfCopy.get(cache) : null;
+    return s && s.sum ? s.sum : null;
+  }
+
+  /* How many times v2/db.js has marked the GPS events written (it counts every mark, and never counts back), or null if
+     it cannot say: then they are read again whenever they may be. */
+  function gpsWrites() {
+    var D = root.DB;
+    try { var s = D && D.dirtySnapshot ? D.dirtySnapshot() : null; return s && s.gen ? (s.gen.get('gpsevents') || 0) : null; } catch (e) { return null; }
+  }
+  /* Whether People reads the events now: never while a read is out, or while something holds the rows anyway; at once
+     for a copy nothing was read for; otherwise at most once a minute, and only if they were written since. */
+  function gpsWanted(cache) {
+    if (list(cache.gpsevents)) return false;
+    var g = gpsOfCopy.get(cache);
+    if (!g) return true;
+    if (g.busy || Date.now() - g.at < GPS_EVERY) return false;
+    var w = gpsWrites();
+    return !g.sum || w === null || w !== g.writes;
+  }
+  /* Through Cache.load, so a copy whose owner is not known is not read and a read that fails counts as one, exactly as
+     for any store; then the rows are summed up and taken out of S.cache again, so no pull reads them for People. A
+     failed read is held as empty, as Cache holds it, and tried again a minute on. Drawn again whatever came back: People
+     may be waiting for the first one (gpsFirst). */
+  function gpsRead(ctx) {
+    var u = T(), cache = u.cacheNow(), w = gpsWrites();
+    var g = gpsOfCopy.get(cache) || { sum: null, writes: null, waits: !cache.drivers };
+    g.busy = true; g.at = Date.now();
+    gpsOfCopy.set(cache, g);
+    Promise.resolve(ctx.load(['gpsevents'])).then(function () {
+      g.busy = false;
+      var now = u.cacheNow(), rows = list(now.gpsevents), C = root.Cache;
+      if (rows) {                                           // else not read: the part stays unknown
+        var mine = now === cache ? g : { at: g.at, busy: false };
+        mine.sum = gpsSummary(rows);
+        mine.writes = C && C.isUnread && C.isUnread('gpsevents') ? null : w;
+        gpsOfCopy.set(now, mine);
+        delete now.gpsevents;
+      }
+      ctx.redraw();
+    }, function () { g.busy = false; ctx.redraw(); });
+  }
+  /* The first read for this copy is still out, and People had no crew to draw when it asked for it. People waits for the
+     read then, as it did when the events were one of the stores it asked for together and the one redraw brought the
+     crew with them: no score is drawn without its GPS part, only to change a moment later and re-sort the worst-first
+     list. With the crew already in memory (another screen read it first), People drew its list at once and put the GPS
+     part in when the events came back, and still does: holding it back there would change the screen, not its speed. */
+  function gpsFirst(cache) {
+    var g = gpsOfCopy.get(cache);
+    return !!g && g.busy && !g.sum && g.waits && !list(cache.gpsevents);
+  }
+  /* While People is on screen, a look once a minute; it stops when People is not there, and People's next draw starts it
+     again. Nothing else would tell it: no store the screens hold changes when only the GPS events do. */
+  var gpsTimer = null;
+  function gpsWatch(ctx) {
+    if (gpsTimer || !root.document) return;
+    var g = gpsOfCopy.get(T().cacheNow()), wait = g ? g.at + GPS_EVERY - Date.now() : 0;
+    gpsTimer = setTimeout(function () {
+      gpsTimer = null;
+      var d = root.document;
+      if (!d || !d.querySelector || !d.querySelector('[data-control="fleet-people"]')) return;
+      if (gpsWanted(T().cacheNow())) gpsRead(ctx);
+      gpsWatch(ctx);
+    }, wait > 0 ? wait : GPS_EVERY);
+  }
+
   var scoreMemo = { key: null, map: null };
 
-  /* Scores for the whole crew, once per cache change (people.js scoreIndex). Incidents, attendance and the GPS events are
-     grouped once, never searched per person. `rv` is the server's reviews answer body, or null. */
+  /* Scores for the whole crew, once per cache change (people.js scoreIndex). Incidents and attendance are grouped once,
+     never searched per person; the GPS events come summed up per registration (gpsOf). `rv` is the server's reviews
+     answer body, or null. */
   function scores(cache, now, rvBody) {
-    var u = T(), CR = root.CrewRv;
+    var u = T(), CR = root.CrewRv, gps = gpsOf(cache);
     var sig = u.sigOf(CREW_STORES);
-    var key = sig === null ? null : sig + '|' + Math.floor(now / 60000) + '|' + (rvBody ? String(rvBody.asOf || 1) : '0');
+    var key = sig === null ? null : sig + '|' + (gps ? gps.id : '-') + '|' + Math.floor(now / 60000) + '|' + (rvBody ? String(rvBody.asOf || 1) : '0');
     if (key !== null && scoreMemo.key === key) return scoreMemo.map;
     var crew = (list(cache.drivers) || []).filter(live), since = now - SCORE_DAYS * DAY, i, r;
-    var inc = list(cache.incidents), att = list(cache.attendance), gps = list(cache.gpsevents);
-    var incBy = {}, attBy = {}, gpsBy = {};
+    var inc = list(cache.incidents), att = list(cache.attendance);
+    var incBy = {}, attBy = {};
     if (inc) for (i = 0; i < inc.length; i++) { r = inc[i]; if (live(r) && r.driverId && isNum(r.at) && r.at >= since) (incBy[r.driverId] || (incBy[r.driverId] = [])).push(r); }
     if (att) for (i = 0; i < att.length; i++) {
       r = att[i];
@@ -410,12 +533,11 @@ var NextFleet = (function (root) {
       var a = attBy[r.userId] || (attBy[r.userId] = { days: 0, late: 0 });
       a.days++; if (r.late) a.late++;
     }
-    if (gps) for (i = 0; i < gps.length; i++) { r = gps[i]; if (live(r) && isNum(r.at) && r.at >= since) (gpsBy[normReg(r.reg)] || (gpsBy[normReg(r.reg)] = [])).push(r); }
     var regOf = {};
     (list(cache.buses) || []).forEach(function (b) { if (live(b)) regOf[b.id] = normReg(b.regNo); });
     var map = {};
     crew.forEach(function (d) {
-      var parts = [], pen = 0, evs, j;
+      var parts = [], pen = 0, j;
       var rp = rvBody && CR && CR.personOf ? CR.personOf(rvBody, d.id) : null;
       if (rp && isNum(rp.score)) parts.push({ id: 'rv', sub: rp.score });
       else parts.push({ id: 'rv', sub: null });
@@ -426,12 +548,7 @@ var NextFleet = (function (root) {
       parts.push({ id: 'att', sub: at && at.days ? Math.round(100 * (1 - at.late / at.days)) : null });
       if (!gps) parts.push({ id: 'gps', sub: null });
       else if (d.crewRole === 'conductor' || !d.busId) parts.push({ id: 'gps', sub: 100 });
-      else {
-        evs = gpsBy[regOf[d.busId] || ''] || [];
-        var gp = 0;
-        for (j = 0; j < evs.length; j++) gp += GPS_PEN[evs[j].type] || 0;
-        parts.push({ id: 'gps', sub: Math.max(0, 100 - Math.min(GPS_PEN_CAP, gp)) });
-      }
+      else parts.push({ id: 'gps', sub: Math.max(0, 100 - Math.min(GPS_PEN_CAP, gpsPenalty(gps.by[regOf[d.busId] || ''], since))) });
       var sum = 0, known = 0;
       parts.forEach(function (p) { if (isNum(p.sub)) { sum += p.sub; known++; } });
       map[d.id] = { id: d.id, score: known ? Math.round(sum / known) : null, known: known, total: parts.length, incidents: incs.length, days: at ? at.days : null, parts: parts };
@@ -514,8 +631,10 @@ var NextFleet = (function (root) {
   function peopleBody(ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     u.ensureLoaded(ctx, CREW_STORES);
+    if (gpsWanted(cache)) gpsRead(ctx);
+    gpsWatch(ctx);
     if (ctx.can('crewPerf') && root.CrewRv && root.CrewRv.ensure) { try { root.CrewRv.ensure(); } catch (e) { /* the score waits for it */ } }
-    if (!cache.drivers) return K.skeleton(5);
+    if (!cache.drivers || gpsFirst(cache)) return K.skeleton(5);
     var rows = crewRows(cache, now, ctx.can);
     var chips = [{ id: 'worst', label: W.t('n4FlChipWorst') }];
     if (ctx.can('manageDrivers')) chips.push({ id: 'expiring', label: W.t('n4FlChipExpiring') }, { id: 'docs', label: W.t('n4FlChipDocs') });
