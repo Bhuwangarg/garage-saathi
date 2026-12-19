@@ -182,8 +182,9 @@ var Desk = (function (root) {
     up.detail.innerHTML = entryHtml(e.spec, backLabelFor(i));
     var el = up.detail.firstChild;
     e.h.el = el;
-    /* typing marks the entry, as the kit marks a sheet (kit.js wireSheet): on each element it is drawn onto */
-    el.addEventListener('input', function () { e.dirty = true; });
+    /* typing marks the entry, as the kit marks a sheet and by its rule (kit.js typed: a search box is not typing), on
+       each element it is drawn onto */
+    el.addEventListener('input', function (ev) { if (K().typed(ev)) e.dirty = true; });
     return el;
   }
 

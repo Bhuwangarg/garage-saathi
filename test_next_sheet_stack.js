@@ -12,6 +12,9 @@
  *           Back ran, which then took the new entry away. Closing or saving that sheet went Back past the app's first
  *           page: the person was thrown out of the app (crew manager, "Write what was said" on a review with two crew;
  *           owner, Add a person with a bus and a seat, whose save was then never sent).
+ * The review of 19 Dec found more:
+ *           A search typed in a second sheet counted as typing, so a third sheet over it, its X or a picker's asked
+ *           "Discard this?" with nothing typed (the owner's "Fit, remove or send out" on a part, a tyre searched for).
  *
  * The kit's own rules are checked first, in the live app with sheets the check opens itself; then each path the sweep
  * reported, pressed as a person presses it: the away form and the labour hours on a job card opened from a bus, a note
@@ -40,8 +43,15 @@ const kit = require('./v2_browser_kit.js');
 const { launch } = require('./next_cdp.js');
 
 const { R } = RR;
+/* Two tyres fitted from one part in the store, for the pieces of a part searched as the second sheet. Invented. */
+const PIECES = `
+rec("parts", "p-r-tyre", {"name": "Test Tyre 295/80", "partNo": "TEST-TY-1", "qty": 4, "unit": "pc", "unitCost": 18000, "reorderLevel": 2, "category": "Test"})
+for cid, serial, pos in [("cp-r-1", "TEST-JK-2041", "Front left"), ("cp-r-2", "TEST-MR-3307", "Front right")]:
+    rec("components", cid, {"kind": "tyre", "label": "Tyre " + pos, "serial": serial, "partId": "p-r-tyre", "state": "in-service",
+        "busId": "${R.buses.b1}", "position": pos, "installedAt": now - 30 * DAY})
+`;
 const K = kit({ prefix: 'NEXTSTACK', tag: 'stack', root: __dirname, pinUsers: ['u-owner', 'u-sup'],
-  fixture: RR.FIXTURE + '\nmake_user("cm", "Test Crew Manager", "crewmanager")\n', after: RR.AFTER });
+  fixture: RR.FIXTURE + '\nmake_user("cm", "Test Crew Manager", "crewmanager")\n' + PIECES, after: RR.AFTER });
 const ORIGIN = 'http://127.0.0.1:' + process.env.NEXTSTACK_PORT;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -310,6 +320,44 @@ check('a second sheet with a field but nothing typed in it is replaced at once, 
   await sleep(300);
   must(!(await p.$('.k-dialog')), 'replacing a second sheet with nothing typed asked: ' + json(await asked(p)));
   must(json(await p.evaluate(() => window.__log)) === json(['B closed']), 'onClose calls: ' + json(await p.evaluate(() => window.__log)));
+  noErrors(t);
+});
+
+/* Review of the question above, 19 Dec: every `input` in a sheet counted as typing, so a second sheet whose only typing
+   was in its own search box asked "Discard this?" before every row tapped in it, and its X and a picker's X asked after
+   any search. A search box (Kit.search) only narrows a list: it is not typing. */
+check('a search typed in a second sheet is not typing: a third takes its place, and a sheet or a picker searched in closes, without a question', async (t) => {
+  const p = t.p;
+  const noQuestion = async (what) => {
+    await sleep(400);
+    must(!(await p.$('.k-dialog')), what + ' asked ' + json(await asked(p)) + ' after a search, and nothing was typed');
+  };
+  const searched = '<p>a list</p>';
+  await p.evaluate((h) => {
+    window.__log = [];
+    Kit.sheet.open({ name: 'tA', title: 'Sheet A', body: '<p>a</p>' });
+    Kit.sheet.open({ name: 'tB', title: 'Sheet B', body: Kit.search({ id: 'b-q', placeholder: 'Find' }) + h, onClose: () => window.__log.push('B closed') });
+    return true;
+  }, searched);
+  await p.type('.k-sheet[data-sheet="tB"] #b-q', 'brake');
+  must((await valueOf(p, '.k-sheet[data-sheet="tB"] #b-q')) === 'brake', 'the search box did not take the typing');
+  await p.evaluate((h) => { window.__got = !!Kit.sheet.open({ name: 'tC', title: 'Sheet C', body: Kit.search({ id: 'c-q', placeholder: 'Find' }) + h }); return true; }, searched);
+  await noQuestion('a third sheet over a second searched in');
+  await waitTop(p, 'tC', 2000);
+  must(json(await names(p)) === json(['tA', 'tC']) && (await p.evaluate(() => window.__got)), 'the third did not take the second\'s place at once: ' + json(await names(p)));
+  must(json(await p.evaluate(() => window.__log)) === json(['B closed']), 'onClose calls: ' + json(await p.evaluate(() => window.__log)));
+  await p.type('.k-sheet[data-sheet="tC"] #c-q', 'pad');
+  await p.click('.k-sheet[data-sheet="tC"] .k-close');
+  await noQuestion('the X of a sheet searched in');
+  await waitFor(p, () => !document.querySelector('.k-sheet[data-sheet="tC"]'), null, 3000, 'the sheet searched in did not close');
+  /* the kit's own picker: its search, then its X; it resolves null as a closed picker does */
+  await p.evaluate(() => { window.__got = 'pending'; Kit.picker({ title: 'Pick one', search: true, items: [{ id: 'x', title: 'Thing X' }, { id: 'y', title: 'Thing Y' }] }).then((it) => { window.__got = it; }); return true; });
+  await waitTop(p, 'picker', 3000);
+  await p.type('.k-sheet[data-sheet="picker"] #k-picker-q', 'thing y');
+  await p.click('.k-sheet[data-sheet="picker"] .k-close');
+  await noQuestion('the X of a picker searched in');
+  await waitFor(p, () => window.__got !== 'pending', null, 3000, 'the picker searched in did not close');
+  must((await p.evaluate(() => window.__got)) === null, 'a closed picker resolves null');
   noErrors(t);
 });
 
@@ -648,6 +696,31 @@ check('L3: New job card, a bus with an open card, "Open it": the card keeps its 
   await ownsEntry(p, 'job');
   await closeTopAndStay(p, 'job');
   await atFirstEntry(p);
+  noErrors(t);
+});
+
+check('owner: a part, "Fit, remove or send out" as the second sheet, a tyre searched for and tapped: it opens in that sheet\'s place without a question', async (t) => {
+  /* the review's path (store at 360x640 and 1024x600; the owner, the supervisor and the crew manager reach it too) */
+  const p = t.p;
+  await p.evaluate(() => { App.sheet('part', { id: 'p-r-tyre' }); return true; });
+  await waitTop(p, 'part');
+  await waitFor(p, () => Array.from(document.querySelectorAll('.k-sheet[data-sheet="part"] [data-act="slot"]')).some((x) => {
+    if ((JSON.parse(x.getAttribute('data-args') || '{}').sheet) !== 'pieces') return false;
+    x.setAttribute('data-test-pieces', '1');
+    return true;
+  }), null, 8000, 'no "Fit, remove or send out" row on the part');
+  await p.click('[data-test-pieces="1"]');
+  await waitTop(p, 'pieces', 4000);
+  await waitFor(p, () => document.querySelectorAll('.k-sheet[data-sheet="pieces"] [data-act="gpOpenPiece"]').length === 2, null, 8000,
+    async () => 'the part\'s two tyres are not listed: ' + json(await sheets(p)));
+  await p.type('.k-sheet[data-sheet="pieces"] #gp-q', 'JK-20');
+  await waitFor(p, () => document.querySelectorAll('.k-sheet[data-sheet="pieces"] [data-act="gpOpenPiece"]').length === 1, null, 4000, 'the search did not narrow the tyres to TEST-JK-2041');
+  await p.click('.k-sheet[data-sheet="pieces"] [data-act="gpOpenPiece"][data-args="cp-r-1"]');
+  await sleep(400);
+  must(!(await p.$('.k-dialog')), 'the tyre tapped asked ' + json(await asked(p)) + ' after a search, and nothing was typed');
+  await waitTop(p, 'gpPiece', 4000);
+  must(json(await names(p)) === json(['part', 'gpPiece']), 'the sheets: ' + json(await names(p)));
+  await ownsEntry(p, 'gpPiece');
   noErrors(t);
 });
 

@@ -12,11 +12,12 @@
  * own haystack (yard.js exports it) and the card's number. A copy of any of these would drift from its screen.
  *
  * THE SEARCH is kept per bus for the session, so the sheet opened again, or drawn again on the desk when "Back to"
- * returns to it, shows the same search. Its box stops its own `input` events: the kit and the desk count any input
- * inside a sheet as typing, and would then ask "Discard this?" on close about nothing but a search. Only the region
- * under the box is drawn again as someone types, so the box keeps its focus and the keyboard stays up. Each keystroke
- * draws the list at once, not once a frame as the parity plan's section 4.4 asks: one bus's cards are a short list.
- * That cost was not measured on the office's PCs; the every-bus mode, if it is built, is where it would matter. */
+ * returns to it, shows the same search. Its box stops its own `input` events: a search is not typing in a form, and
+ * nothing above the box has to hear it (the kit and the desk leave a search box out of what they ask "Discard this?"
+ * about too, kit.js typed). Only the region under the box is drawn again as someone types, so the box keeps its focus
+ * and the keyboard stays up. Each keystroke draws the list at once, not once a frame as the parity plan's section 4.4
+ * asks: one bus's cards are a short list. That cost was not measured on the office's PCs; the every-bus mode, if it is
+ * built, is where it would matter. */
 var NextJobHistory = (function (root) {
   'use strict';
 

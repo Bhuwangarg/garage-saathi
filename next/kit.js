@@ -596,11 +596,20 @@ var Kit = (function () {
     return el;
   }
 
+  /* Whether an `input` is typing that closing a sheet would lose: any but a search box's (search() above). A search only
+     narrows a list, and counting it as typing (review of the third sheet's question, 19 Dec) made a sheet searched in
+     ask "Discard this?" before every row tapped in it and on its X: Tonight's buses, the bills, the tyres of a part.
+     The desk's pane counts typing by this rule too (desk.js paintEntry). */
+  function typed(ev) {
+    var t = ev && ev.target;
+    return !(t && t.classList && t.classList.contains('k-search-in'));
+  }
+
   /* What the kit hears on a sheet's element: typing marks it changed, its X asks to close, a text field lifts a medium
      sheet, the grab and the head drag it. Wired on each element an entry is given. */
   function wireSheet(e) {
     var el = e.el;
-    el.addEventListener('input', function () { e.dirty = true; });
+    el.addEventListener('input', function (ev) { if (typed(ev)) e.dirty = true; });
     el.querySelector('.k-close').addEventListener('click', function () { requestClose(e); });
     el.addEventListener('focusin', function (ev) {
       /* a text field gaining focus lifts a medium sheet to large, out from under the keyboard */
@@ -859,7 +868,7 @@ var Kit = (function () {
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials,
     empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, field: field, photo: photo,
-    dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast
+    dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, typed: typed
   };
 }());
 

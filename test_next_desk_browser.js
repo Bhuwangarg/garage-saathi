@@ -8,7 +8,9 @@
  * ("Discard this?", kit.js requestClose). Now the pane asks the same, and the browser asks before the page is left.
  *
  * Pressed as the sweep pressed it: the supervisor at 1366x768, Fuel, "Log a fill", the litres typed; and the pane's own
- * "Back to ..." over a New job card opened from a bus, found beside it. Each check signs in on a fresh tab.
+ * "Back to ..." over a New job card opened from a bus, found beside it. A search is not typing (review, 19 Dec): with
+ * one typed in "Which buses run tonight?" the list, the sidebar and Back go without a question. Each check signs in on a
+ * fresh tab.
  *
  * Run: node test_next_desk_browser.js
  * Env: NEXTDESK_PORT  the server's port (8977 unless said; scripts/run-tests.py hands it one of its own; never 8766 or
@@ -189,6 +191,52 @@ check('F6, desk 1366x768: a New job card from a bus, its fault typed, then "Back
   await asked(p, '"Back to" the bus clicked again', fault, form);
   await answer(p, false);
   await paneIs(p, 'bus');
+  noErrors(t);
+});
+
+/* Review of F6, 19 Dec: a search box counted as typing, so after a search in "Which buses run tonight?" (it only narrows
+   the list) every row, every place and a reload asked "Discard this?" with nothing typed to lose. */
+check('F6, desk 1366x768: a search typed in "Which buses run tonight?" is not typing: the list, the sidebar and Back go without a question', async (t) => {
+  const p = t.p;
+  const nightList = async () => {
+    await p.click('.dk-list [data-act="flList"]');
+    await paneIs(p, 'nightList');
+    const all = await p.evaluate(() => document.querySelectorAll('.dk-detail #fl-nl-rows [data-act="flTick"]').length);
+    await p.type('.dk-detail #fl-nl-q', '0102');
+    await waitFor(p, () => document.querySelectorAll('.dk-detail #fl-nl-rows [data-act="flTick"]').length === 1, null, 4000,
+      async () => 'the search did not narrow tonight\'s buses (' + all + ') to XX00 RR 0102: ' + json(await desk(p)));
+  };
+  const noQuestion = async (what) => {
+    await sleep(600);
+    const s = await desk(p);
+    must(!s.asked, what + ' asked ' + json(s.asked) + ' after a search, and nothing was typed');
+    return s;
+  };
+  await p.click('.dk-side [data-act="dkGo"][data-args="tonight"]');
+  await p.waitForSelector('.dk-list [data-act="flList"]');
+  await nightList();
+  /* the list's own button, pressed again: the sheet opens again, its search empty */
+  await p.click('.dk-list [data-act="flList"]');
+  let s = await noQuestion('"Which buses run tonight?" pressed again in the list');
+  must(s.pane === 'nightList' && (await p.evaluate(() => document.querySelector('.dk-detail #fl-nl-q').value)) === '', 'the sheet did not open again: ' + json(s));
+  /* another place in the sidebar */
+  await nightList();
+  await p.click('.dk-side [data-act="dkGo"][data-args="buses"]');
+  s = await noQuestion('Buses in the sidebar');
+  must(s.place === 'buses', 'Buses was not opened: ' + json(s));
+  /* Back leaves the page without the browser asking */
+  await p.click('.dk-side [data-act="dkGo"][data-args="tonight"]');
+  await p.waitForSelector('.dk-list [data-act="flList"]');
+  await nightList();
+  await p.goBack();
+  let at = '';
+  for (let i = 0; i < 100; i++) {
+    at = await p.evaluate(() => location.href).catch(() => '');
+    if (at === 'about:blank') break;
+    await sleep(100);
+  }
+  must(!t.dialogs.length, 'Back with only a search typed asked before leaving (the browser asked: ' + json(t.dialogs) + ')');
+  must(at === 'about:blank', 'Back did not leave the page: it is at ' + at);
   noErrors(t);
 });
 
