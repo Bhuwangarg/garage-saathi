@@ -11,6 +11,12 @@ Checked here without a database: what _base_rev sends and in what order, that SQ
 and that nothing else in the server reads MAX(rev) to hand out a rev, so a write added later cannot get
 round the lock by copying the old line. test_pg_live.py runs two containers on a real Postgres.
 
+And a sign-in does not wait for that lock beyond a moment (review of 18 Dec, R2-3). Its time goes on the
+login's roster record, which takes a rev, so a sign-in waited out another container's push, and, behind a
+push of its own container holding _lock while it waited, so did counting its attempt. On Postgres its time
+is committed to the users table first, the roster stamp waits LOGIN_STAMP_WAIT_MS at most (SET LOCAL
+lock_timeout, never 0), and the login counters take their own advisory locks without _lock.
+
     /usr/bin/python3 test_revlock.py
 """
 import ast
@@ -18,6 +24,8 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -94,6 +102,121 @@ for n in ast.walk(tree):
             readers.setdefault(name, []).append(n.lineno)
 check("only _base_rev, and pull() for the bound of its page", sorted(readers) == ["_base_rev", "pull"],
       "MAX(rev) is read in: %s" % ", ".join("%s (line %s)" % (k, ",".join(map(str, v))) for k, v in sorted(readers.items())))
+
+print("\nA sign-in waits a moment at most for the lock, to put its time on the roster (review of 18 Dec, R2-3)")
+
+
+class _SignIn(S._PgConn):
+    """A _PgConn that answers a sign-in's statements, and refuses the rev lock as Postgres does when
+    lock_timeout runs out on it: another container's push holds it."""
+
+    def __init__(self, row):
+        self.sent, self.row = [], row
+
+    def execute(self, sql, params=()):
+        self.sent.append(sql)
+        if sql == "SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK:
+            self.sent.append("ROLLBACK")            # _PgConn rolls a failed statement's transaction back
+            raise RuntimeError("canceling statement due to lock timeout")
+        return types.SimpleNamespace(fetchone=lambda: self.row, fetchall=lambda: [self.row])
+
+    def commit(self):
+        self.sent.append("COMMIT")
+
+    def rollback(self):
+        self.sent.append("ROLLBACK")
+
+    def close(self):
+        self.commit()
+
+
+pin, salt = S.random_pin(), "5a" * 16
+sign_in = _SignIn(("u-r23", "R Two Three", "mechanic", salt, S.hash_pin(salt, pin)))
+was = (S._USE_PG, S._PG_CONN, S._SCHEMA_OK)
+S._USE_PG, S._PG_CONN, S._SCHEMA_OK = True, sign_in, True
+try:
+    try:
+        got = S.do_login("u-r23", pin)
+    except Exception as e:
+        got = e
+finally:
+    S._USE_PG, S._PG_CONN, S._SCHEMA_OK = was
+sent = sign_in.sent
+at = {k: next((i for i, s in enumerate(sent) if s.startswith(k)), None)
+      for k in ("UPDATE users SET last_login", "SET LOCAL lock_timeout", "SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK)}
+at["SELECT pg_advisory_xact_lock("] = at.pop("SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK)
+check("the sign-in is answered, with a token, though the lock was not to be had",
+      isinstance(got, dict) and bool(got.get("token")), "got %r" % (got,))
+check("its time was committed to the users table before the lock was asked for",
+      None not in at.values() and "COMMIT" in sent[at["UPDATE users SET last_login"]:at["SELECT pg_advisory_xact_lock("]],
+      "sent %r" % sent)
+check("the wait for the lock is bounded in the lock's own transaction (SET LOCAL, no commit between), so no "
+      "later write on the connection inherits it",
+      None not in at.values() and at["SET LOCAL lock_timeout"] < at["SELECT pg_advisory_xact_lock("]
+      and "COMMIT" not in sent[at["SET LOCAL lock_timeout"]:at["SELECT pg_advisory_xact_lock("]]
+      and not any(s.startswith("SET lock_timeout") for s in sent), "sent %r" % sent)
+bound = getattr(S, "LOGIN_STAMP_WAIT_MS", None)
+check("and the bound is a moment, not a push's worth: %r ms" % bound, isinstance(bound, int) and 0 < bound <= 250)
+
+# Waiting for the process's write lock can use up the whole bound; what is left for the rev lock must still be
+# one. lock_timeout 0 is no bound at all to Postgres, and a negative one is refused, so the stamp went unsent.
+sign_in = _SignIn(("u-r23", "R Two Three", "mechanic", salt, S.hash_pin(salt, pin)))
+ticks, real_clock = iter([1000.0]), S.time.monotonic
+S._USE_PG, S._PG_CONN, S._SCHEMA_OK = True, sign_in, True
+S.time.monotonic = lambda: next(ticks, 1000.5)      # the write lock came half a second later
+try:
+    try:
+        S.do_login("u-r23", pin)
+    except Exception:
+        pass
+finally:
+    S.time.monotonic = real_clock
+    S._USE_PG, S._PG_CONN, S._SCHEMA_OK = was
+bounds = [s for s in sign_in.sent if s.startswith("SET LOCAL lock_timeout")]
+check("with the whole bound spent on the write lock, the rev lock still gets one: %s" % bounds,
+      len(bounds) == 1 and int(bounds[0].rsplit("=", 1)[1]) >= 1, "sent %r" % sign_in.sent)
+
+# A push in this process holds _lock while it waits for the rev lock (another container's push holds that), so
+# no step of a sign-in may wait for _lock either: counting the attempt, the stamp, clearing the count.
+sign_in = _SignIn(("u-r23", "R Two Three", "mechanic", salt, S.hash_pin(salt, pin)))
+held, done = threading.Event(), threading.Event()
+
+
+def _push_here():
+    with S._lock:
+        held.set()
+        done.wait(10)
+
+
+pusher = threading.Thread(target=_push_here)
+pusher.start()
+held.wait(10)
+S._USE_PG, S._PG_CONN, S._SCHEMA_OK = True, sign_in, True
+t0 = time.monotonic()
+wait = None
+try:
+    try:
+        wait = S.reserve_attempt("u-r23", "10.0.0.9", "n-r23")
+        got = S.do_login("u-r23", pin)
+        S.release_attempt("u-r23", "10.0.0.9", "n-r23")
+    except Exception as e:
+        got = e
+finally:
+    took = time.monotonic() - t0
+    S._USE_PG, S._PG_CONN, S._SCHEMA_OK = was
+    done.set()
+    pusher.join(10)
+sent = sign_in.sent
+check("beside a push of its own process holding the write lock, the sign-in is answered in %.0f ms" % (took * 1000),
+      wait == 0 and isinstance(got, dict) and bool(got.get("token")) and took < 1.0,
+      "waited %r, got %r after %.2f s" % (wait, got, took))
+check("  ...the attempt counted under the account's and the address's own locks, and the count cleared",
+      sum(1 for s in sent if s.startswith("SELECT pg_advisory_xact_lock(%d, hashtext(" % S._LOGIN_LOCK_USER)) == 1
+      and sum(1 for s in sent if s.startswith("INSERT INTO loginfails")) == 2
+      and any(s.startswith("DELETE FROM loginfails WHERE k=?") for s in sent), "sent %r" % sent)
+check("  ...its time committed to the users table, and no rev asked for without the write lock",
+      any(s.startswith("UPDATE users SET last_login") for s in sent) and "COMMIT" in sent
+      and "SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK not in sent, "sent %r" % sent)
 
 print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
 sys.exit(1 if FAILS else 0)

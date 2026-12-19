@@ -498,6 +498,11 @@ MAX_IP_FAILS = int(os.environ.get("MAX_IP_FAILS", "50"))
 # would take about a week of uninterrupted attack, so this still makes the PIN
 # a credential while no longer stranding a storekeeper who fat-fingered it.
 LOCK_WINDOW = int(os.environ.get("LOGIN_LOCK_SEC", "300"))     # 5 min
+# How long a sign-in waits, on Postgres, for the locks it needs to put its time on the roster record
+# (_stamp_login_pg). A one-record push takes 4 to 12 ms in all, the locks held for part of it (measured on
+# the fleet fixture, local Postgres), so a sign-in beside ordinary traffic still stamps; one beside a batch
+# of hundreds of records goes without, and the next sign-in stamps it.
+LOGIN_STAMP_WAIT_MS = 100
 # How many reverse proxies sit in front of a standalone server (0 = none: use the
 # socket address). Ignored on Vercel, which supplies the client address itself.
 TRUSTED_PROXY_HOPS = int(os.environ.get("TRUSTED_PROXY_HOPS", "0"))
@@ -1203,6 +1208,30 @@ def client_ip(handler):
     return handler.client_address[0]
 
 
+class _RollbackOnError:
+    """`with _lock:` without the lock: what an exception leaves open on this thread's Postgres connection is
+    rolled back before it leaves the block."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, tb):
+        if kind is not None and _PG_CONN is not None:
+            _PG_CONN.rollback()
+        return False
+
+
+def _counter_lock():
+    """What the login counters' writes (reserve_attempt, release_attempt) are made under.
+
+    On SQLite, _lock, as every write is. On Postgres the counters take advisory locks of their own, per account
+    and per address, which every container shares and _lock never could (S5); _lock only added a wait. Since
+    D4 a push here holds _lock while it waits for another container's push to commit, so a sign-in beside a
+    one-record push of its own container waited out a 1,000-row push in another: 409 to 414 ms, against 9 to
+    12 on bc79b27 (review of 18 Dec, R2-3)."""
+    return _RollbackOnError() if _USE_PG else _lock
+
+
 def reserve_attempt(uid, ip, nonce=None):
     """Count this login attempt BEFORE the PIN is checked, and refuse it if the
     account or address is already at its limit. Returns seconds to wait, or 0.
@@ -1214,7 +1243,7 @@ def reserve_attempt(uid, ip, nonce=None):
     now = int(time.time())
     cutoff = now - LOCK_WINDOW
     ukey, ikey = "u:" + uid, "ip:" + ip
-    with _lock:
+    with _counter_lock():
         c = db()
         if isinstance(c, _PgConn):
             # _lock is per process, and several containers take logins: a burst of
@@ -1245,7 +1274,7 @@ def release_attempt(uid, ip, nonce=None):
     this attempt added to the address. The rest of the address's count stays —
     one good login used to wipe it, so a valid account reset the backstop for
     every guess made against other accounts."""
-    with _lock:
+    with _counter_lock():
         c = db()
         c.execute("DELETE FROM loginfails WHERE k=?", ("u:" + uid,))
         if nonce:
@@ -1331,6 +1360,33 @@ def login_refusal(user_id, pin):
     return pin_refusal(user_id, row[0], pin) if row else None
 
 
+def _stamp_login_pg(uid, stamp, now):
+    """A sign-in's time on Postgres: in the users table at once, and on the login's roster record if the locks a
+    rev needs come within LOGIN_STAMP_WAIT_MS (review of 18 Dec, R2-3).
+
+    A rev waits for the lock every container's writes share (_base_rev), held until a push commits, and for
+    this process's _lock, which a push here holds while it waits for the other. A sign-in waited out another
+    container's 1,000-row push: 349 to 542 ms alone, 409 to 414 beside a one-record push of its own
+    container, against 9 to 12 on bc79b27 (the review's measurement; 109 to 115 ms with the bound, measured
+    the same way). The users table needs neither lock, so it has the time first,
+    committed on its own; past the bound the roster record is left to the next sign-in. SET LOCAL ends with
+    its transaction, so no write that later uses this connection inherits the bound, and the bound is never
+    0, which to Postgres means no bound at all."""
+    c = db()
+    c.execute("UPDATE users SET last_login=? WHERE id=?", (now, uid))
+    c.commit()
+    until = time.monotonic() + LOGIN_STAMP_WAIT_MS / 1000.0
+    if not _lock.acquire(timeout=LOGIN_STAMP_WAIT_MS / 1000.0):
+        return
+    try:
+        c.execute("SET LOCAL lock_timeout = %d" % max(1, int((until - time.monotonic()) * 1000)))
+        _upsert_record(c, "users", uid, stamp, now, _base_rev(c))
+        c.commit()
+    finally:
+        c.rollback()                 # what an error left open goes before the next writer gets _lock
+        _lock.release()
+
+
 def do_login(user_id, pin):
     c = db()
     row = c.execute("SELECT id,name,role,salt,pin_hash FROM users WHERE id=?", (user_id,)).fetchone()
@@ -1341,15 +1397,18 @@ def do_login(user_id, pin):
     # the public /roster: when an account was last used is operational data for
     # whoever manages staff, and `users` is only readable with a token.
     now = now_ms()
+    stamp = {"id": row[0], "name": row[1], "role": row[2], "lastLoginAt": now}
     try:
-        with _lock:
-            c2 = db()
-            c2.execute("UPDATE users SET last_login=? WHERE id=?", (now, row[0]))
-            rev = _base_rev(c2)
-            _upsert_record(c2, "users", row[0],
-                           {"id": row[0], "name": row[1], "role": row[2], "lastLoginAt": now}, now, rev)
-            c2.commit()
-            c2.close()
+        if _USE_PG:
+            _stamp_login_pg(row[0], stamp, now)
+        else:
+            with _lock:
+                c2 = db()
+                c2.execute("UPDATE users SET last_login=? WHERE id=?", (now, row[0]))
+                rev = _base_rev(c2)
+                _upsert_record(c2, "users", row[0], stamp, now, rev)
+                c2.commit()
+                c2.close()
     except Exception:
         pass          # a login must never fail because bookkeeping did
     # `readScope` is the digest of WHAT THIS ROLE MAY READ (contract 2.3). The

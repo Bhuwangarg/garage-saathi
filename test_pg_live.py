@@ -41,6 +41,11 @@ What must hold, and the finding each section is about:
       labour hours. They could not, nor can anyone else, nor anyone on an old copy.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
       MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
+  R2-3 A sign-in is answered without waiting out another container's write (review of 18 Dec). The time
+      it puts on the roster record needs the lock D4 hands revs out under, and a sign-in waited for a
+      1,000-row push to commit, alone or behind a push of its own container waiting for it; it now waits
+      LOGIN_STAMP_WAIT_MS at most, keeps the time in the users table, and leaves the roster to the next
+      sign-in. A push still waits for the lock.
 
 It needs a Postgres it may create and drop databases on, and psycopg for the Python that runs it:
 
@@ -728,6 +733,73 @@ try:
     finally:
         for sv in srvs:
             sv.stop()
+
+    print("\nR2-3. A sign-in does not wait out another container's write to put its time on the roster")
+    name, url = scratch_db("stamp")
+    srv = Server(url)
+    try:
+        def login_at(uid):
+            """Sign in; (answer, ms taken, ms clock just before)."""
+            before = int(time.time() * 1000)
+            t0 = time.perf_counter()
+            st, b = srv.req("POST", "/auth/login", {"userId": uid, "pin": PINS[uid]}, timeout=30)
+            return (st, b), (time.perf_counter() - t0) * 1000, before
+
+        def stamps(uid):
+            """(users.last_login, lastLoginAt on the roster record devices pull)."""
+            with psycopg.connect(url) as c:
+                col = c.execute("SELECT last_login FROM users WHERE id=%s", (uid,)).fetchone()
+                raw = c.execute("SELECT data FROM records WHERE store='users' AND id=%s", (uid,)).fetchone()
+            return (col[0] if col else None), (json.loads(raw[0]) if raw else {}).get("lastLoginAt")
+
+        (st, b), ms, before = login_at("u-m1")
+        col, roster = stamps("u-m1")
+        check("with nothing else writing, a sign-in stamps the users table and the roster record",
+              st == 200 and (col or 0) >= before and (roster or 0) >= before, "%s; stamps %s, %s" % (st, col, roster))
+        sup = srv.login("u-sup")
+
+        def held(secs):
+            """Another container's push, mid-transaction: it holds the lock every rev is handed out under (D4)
+            until it commits, `secs` from now. A request that waits for it is slow rather than stuck."""
+            other = psycopg.connect(url, autocommit=False)
+            other.execute("SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK)
+            letgo = threading.Timer(secs, lambda: (other.rollback(), other.close()))
+            letgo.start()
+            return letgo
+
+        letgo = held(4.0)
+        (st, b), ms, before = login_at("u-m2")
+        col, roster = stamps("u-m2")
+        letgo.join()
+        check("while it holds the lock, a sign-in is answered without waiting for it (%.0f ms)" % ms,
+              st == 200 and isinstance(b, dict) and b.get("token") and ms < 1500, "%s in %.0f ms" % (st, ms))
+        check("  ...and its time is in the users table all the same", (col or 0) >= before, "last_login %s" % col)
+        # A push to this container waits for that lock holding this container's write lock (_lock) meanwhile.
+        letgo, out = held(4.0), {}
+        th = threading.Thread(target=lambda: out.update(
+            p=srv.push(sup, [rec("buses", "b-r23-here", {"regNo": "RJ14 R 24"}, int(time.time() * 1000))])))
+        th.start()
+        time.sleep(0.5)
+        (st, b), ms, before = login_at("u-m3")
+        th.join()
+        letgo.join()
+        check("beside a push of its own container that waits for it, a sign-in is answered without waiting (%.0f ms)"
+              % ms, st == 200 and isinstance(b, dict) and b.get("token") and ms < 1500, "%s in %.0f ms" % (st, ms))
+        check("  ...and that push lands once the lock is let go", out["p"][0] == 200 and out["p"][1].get("applied") == 1,
+              "%s" % (out["p"],))
+        letgo = held(2.0)
+        t0 = time.perf_counter()
+        pushed = srv.push(sup, [rec("buses", "b-r23", {"regNo": "RJ14 R 23"}, before)])
+        waited = (time.perf_counter() - t0) * 1000
+        letgo.join()
+        check("a push still waits for the lock, as D4 needs, and lands once it is let go (%.0f ms)" % waited,
+              pushed[0] == 200 and pushed[1].get("applied") == 1 and waited > 1500, "%s in %.0f ms" % (pushed, waited))
+        (st, b), ms, before = login_at("u-m2")
+        col, roster = stamps("u-m2")
+        check("the next sign-in, with the lock free, puts the time on the roster record",
+              st == 200 and (roster or 0) >= before, "%s; roster %s" % (st, roster))
+    finally:
+        srv.stop()
 finally:
     drop_dbs()
 
