@@ -680,7 +680,10 @@ Every other store still goes by whole record and stamp (§4.3). And a change mad
 phone before it took the build that sends the pair travels without it, as before.
 
 **The tests.** `test_push_base.py` (SQLite, and the auditor's case through `/push`
-and `/pull`) and the D2 and W2 sections of `test_pg_live.py` (Postgres).
+and `/pull`), `test_push_base_fields.py` (every field of a record of each of the five
+stores, named and left out, by every role that writes it, on the latest copy and an
+old one), the departure checks of `test_crew_login_link.py`, and the D2 and W2
+sections of `test_pg_live.py` (Postgres).
 `test_push_base.py` also fails if the stores `v2/db.js` `R_FIELDS` keeps a base for
 and the stores the server reads the pair on part.
 
