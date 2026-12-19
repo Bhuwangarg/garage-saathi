@@ -1,0 +1,725 @@
+/* Saathi Next's service worker (next/sw.js), run in a vm against a fake server, a fake Cache Storage and the page's
+ * own requests: what a warm open costs, what a deploy does to the next open, and what is kept for an open with no
+ * signal. The paths in a real Chrome against the real server are test_next_sw_browser.js.
+ *
+ * Run: node test_next_sw.js                    (needs no browser; exits non-zero on any failure)
+ *      NEXT_SW_ROOT=<a tree> node test_next_sw.js   runs the checks against that tree's next/sw.js
+ *
+ * The speed audit of 17 Dec (#5a): the worker asked the network first for every shell file, so every open
+ * downloaded the whole shell (69 requests, 1.86 MB) before anything showed. What it must do instead, and what it
+ * must not give up for it:
+ *   1. a warm open of the build it keeps asks the server one small question and no file of the shell, and gives the
+ *      page nothing that makes Chrome fetch the file again behind it (the server's stale-while-revalidate)
+ *   2. the very next open after a deploy runs the new build, however slow the line, as long as files keep coming;
+ *      the build before goes only once the new one is whole, and the deploy's files are downloaded once
+ *   3. a deploy that cannot be taken whole (a file failing, a file of v2 saying another build, the server moving on
+ *      while the files come, a file that never comes) is never run and never kept: the open runs the build kept
+ *      before, whole, and so does an open with no signal. Builds never mix, in a page or in a cache
+ *   4. with no signal, the newest whole build opens, every file from it
+ *   5. a server that names no build the worker can key on ("dev-..." is named by v2/'s files alone; or no name at
+ *      all) gets the rules before this change: each file from the network first, its copy kept; and a device moving
+ *      between such a server and one that names its builds opens, with no signal, what it last ran
+ *   6. "/" that is no longer this app's (NEXT_AT_ROOT switched off) is v2's page as the server sends it
+ *   7. a page opened from one build keeps getting that build's files while the next is on its way
+ *   8. a line slower than every wait of the worker still installs, and still gets each deploy: by the open after the
+ *      one that heard of it late, at the latest
+ *   9. a deploy that adds a shell file or takes one away (it brings a worker of its own) runs at the very next open,
+ *      from the server and not from the browser's copies of the build before; the worker in charge keeps none of it,
+ *      so the deploy's own worker keeps it whole, the new file with it
+ *  10. two workers share the device's caches (the one in charge and the deploy's own, installing): neither deletes
+ *      what the other is writing or has kept whole -- the build before may be gone by then -- and once one has a build
+ *      whole the other writes nothing more into it
+ * Each was broken once in next/sw.js, alone, and watched go red; the commits that added and changed this file name the
+ * breaks.
+ *
+ * RED BEFORE: NEXT_SW_ROOT=<a tree of the commit before> node test_next_sw.js. Against the network-first worker every
+ * check is red but 5, 6 and 12: GUARDS, what it got right and the fast open must not give up. (15, 18 and 19 are red
+ * there only because it keeps no cache per build to wait for; 16 because its warm open on the slow line downloads the
+ * shell.) 16-19 were also red against the first version of this change: a device on a slow line could not install
+ * it (16); a deploy that added a shell file was kept without that file (17); a download ending badly deleted the build
+ * the other worker was writing (18), or the one it had kept whole in place of the build before, leaving the device
+ * with no build at all (19). */
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(process.env.NEXT_SW_ROOT || __dirname);
+const SRC = fs.readFileSync(path.join(ROOT, 'next', 'sw.js'), 'utf8');
+const ORIGIN = 'https://garage.test';
+const SW_URL = ORIGIN + '/next/sw.js';
+
+/* SHELL and ALSO, read out of the source as test_next_frame.js reads them: what a page of this app asks for. */
+const quoted = (m) => (m ? (m[1].match(/'([^']+)'/g) || []).map((q) => q.slice(1, -1)) : []);
+const SHELL = quoted(/const SHELL = \[([\s\S]*?)\];/.exec(SRC));
+const ALSO = quoted(/const ALSO = \[([\s\S]*?)\];/.exec(SRC));
+const abs = (u) => new URL(u, SW_URL).href;
+const FILES = Array.from(new Set(SHELL.concat(ALSO).map(abs)));
+const KEPT = new Set(FILES.map((u) => new URL(u).pathname));
+const DOCS = new Set([abs('./'), abs('index.html')]);
+/* What the page itself asks for once its document is in: everything but the document. */
+const PAGE_FILES = FILES.filter((u) => !DOCS.has(u));
+const isShellFile = (href) => { const u = new URL(href); return !u.search && KEPT.has(u.pathname); };
+/* The <link>/<script> list a page names: SHELL without the document, as index.html has it. */
+const NAMED = SHELL.filter((u) => u !== './' && u !== 'index.html');
+/* next/sw.js as a deploy that adds or removes shell files ships it: SHELL changed, and nothing else. */
+function srcWith(add, drop) {
+  return SRC.replace(/const SHELL = \[([\s\S]*?)\];/, (m, body) => {
+    let b = body;
+    (drop || []).forEach((u) => { b = b.replace("  '" + u + "',\n", ''); });
+    return 'const SHELL = [' + b.replace("  'desk.js',\n", (add || []).map((u) => "  '" + u + "',\n").join('') + "  'desk.js',\n") + '];';
+  });
+}
+
+/* Timers run a hundred times faster than the worker asks: its waits for an answer are seconds, these are tens of ms. */
+const fast = { setTimeout: (f, ms) => setTimeout(f, Math.max(1, (ms || 0) / 100)), clearTimeout: (t) => clearTimeout(t) };
+
+/* ---------------------------------------------------------------- the world: a server, the device's caches */
+
+function world() {
+  const srv = {
+    build: 'a1b2c3d',        // what every file of v2 says it is (X-GS-Build); null: the server says nothing
+    rev: 1,                  // what changes between two "dev-" builds that the build's name does not show
+    root: 'next',            // what the server answers "/" with: 'next' (NEXT_AT_ROOT=1) or 'v2'
+    down: false,             // no signal: every request fails at once
+    fail: new Set(),         // paths answered 500
+    hang: new Set(),         // paths never answered
+    lie: {},                 // path of a v2 file -> the build it says, when not srv.build
+    onRequest: null,         // called with each request's address as it arrives (a deploy in the middle of a take)
+    slow: 0,                 // ms between one file's answer and the next (a slow line): files come one at a time
+    nextAt: 0,
+    queued: false,           // with slow: each file is what the server has when its turn comes, and fails if the signal
+                             // has gone by then (a request waiting behind others), not what it had when it was asked
+    delivered: 0,            // with slow: the files that came (a download stopped before its turn is not one)
+    paused: null,            // with slow, an array: files asked for wait in it, in turn, until they are let go
+    late: 0,                 // ms before the server says which build it is (a line slower than the worker's waits)
+    add: [],                 // shell entries a deploy adds: its page names them, and they are served
+    drop: [],                // shell entries a deploy removes: its page no longer names them, and they are gone
+    log: []                  // every address the server was asked for, in order
+  };
+  const stores = new Map();  // cache name -> Map(href -> response), in the order the caches were made
+  const keyOf = (q) => new URL(typeof q === 'string' ? q : q.url, SW_URL).href;
+
+  /* An answer. Its body travels as `body` (what a worker passes on to new Response) and is read as _body. */
+  function respond(href, status, body, headers) {
+    const h = new Headers(headers || {});
+    return {
+      url: href, status, ok: status >= 200 && status < 300, redirected: false, body: { cancel() {}, _text: body },
+      headers: h,
+      clone: () => respond(href, status, body, h),
+      text: () => Promise.resolve(body),
+      arrayBuffer: () => Promise.resolve(Buffer.from(body)),
+      _body: body
+    };
+  }
+  /* What the server sends: the build and the file it is, so a check can read off every answer which build it came from. */
+  const pathOf = (u) => new URL(u, SW_URL).pathname;
+  function serve(href) {
+    const u = new URL(href);
+    let p = u.pathname;
+    if (p === '/next' || p === '/next/') p = '/next/index.html';
+    if (p === '/' && srv.root === 'v2') return respond(href, 200, '<base href="/v2/"> v2 page ' + srv.build, {});
+    if (p === '/') p = '/next/index.html';
+    if (srv.fail.has(p)) return respond(href, 500, 'server error', {});
+    const named = NAMED.filter((n) => srv.drop.indexOf(n) < 0).concat(srv.add);
+    if (!(KEPT.has(p) && srv.drop.map(pathOf).indexOf(p) < 0) && srv.add.map(pathOf).indexOf(p) < 0) return respond(href, 404, 'not found', {});
+    const said = p.indexOf('/v2/') === 0 && srv.build ? srv.lie[p] || srv.build : null;
+    // the page names its files as index.html does, after the line that says which build it is
+    const page = p === '/next/index.html' ? '<base href="/next/"> ' : '';
+    const tags = page ? '\n<!-- <script src="not-a-file.js"></script> -->\n' + named.map((n) => (/\.css$/.test(n)
+      ? '<link rel="stylesheet" href="' + n + '">' : '<script src="' + n + '"></script>')).join('\n') : '';
+    // the cache words sync_server.py sends with every file of the app, for the edge and the browser's own cache
+    const h = { 'Cache-Control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=86400' };
+    if (said) h['X-GS-Build'] = said;
+    return respond(href, 200, page + 'build ' + srv.build + '.' + srv.rev + ' ' + p + tags, h);
+  }
+  /* The browser's own HTTP cache, when W.swr: what sync_server.py's cache words (max-age=0, stale-while-revalidate)
+   * make Chrome do with a request that does not say otherwise -- answer with the copy it holds at once, however old,
+   * and fetch the file again behind it. 'no-cache', 'reload' and 'no-store' go to the server. */
+  const http = new Map();
+  function fetch(input, init) {
+    const href = new URL(typeof input === 'string' ? input : input.url, SW_URL).href;
+    const mode = (init && init.cache) || (typeof input === 'object' && input.cache) || 'default';
+    const signal = (init && init.signal) || (typeof input === 'object' && input.signal) || null;
+    if (W.swr && mode === 'default' && http.has(href)) {
+      const old = http.get(href);
+      net(href).then((r) => { if (r.ok) http.set(href, r); }, () => {});
+      return Promise.resolve(old.clone());
+    }
+    return net(href, signal).then((r) => { if (W.swr && mode !== 'no-store' && r.ok) http.set(href, r); return r; });
+  }
+  function net(href, signal) {
+    if (srv.down) return Promise.reject(new TypeError('Failed to fetch'));
+    srv.log.push(href);
+    if (srv.onRequest) srv.onRequest(href);
+    const p = new URL(href).pathname;
+    if (srv.hang.has(p)) return new Promise(() => {});
+    const r = serve(href);
+    // which build it is, answered at once and arriving `late` ms after (a slow line)
+    if (srv.late && new URL(href).search) return new Promise((res) => setTimeout(() => res(r), srv.late));
+    if (srv.slow && !new URL(href).search) {
+      return new Promise((res, rej) => {
+        const go = () => {
+          const at = Math.max(Date.now(), srv.nextAt) + srv.slow;
+          srv.nextAt = at;
+          setTimeout(() => {
+            if (signal && signal.aborted) rej(new Error('AbortError'));       // a download stopped: this never comes
+            else if (srv.queued && srv.down) rej(new TypeError('Failed to fetch'));
+            else { srv.delivered++; res(srv.queued ? serve(href) : r); }
+          }, at - Date.now());
+        };
+        if (srv.paused) srv.paused.push(go); else go();
+      });
+    }
+    return new Promise((res) => setImmediate(() => res(r)));
+  }
+
+  function cacheOf(m, n) {
+    return {
+      put: (q, r) => { m.set(keyOf(q), r); if (W.onPut) W.onPut(n, keyOf(q)); return Promise.resolve(); },
+      match: (q) => Promise.resolve(m.get(keyOf(q))),
+      keys: () => Promise.resolve(Array.from(m.keys()).map((url) => ({ url }))),
+      delete: (q) => Promise.resolve(m.delete(keyOf(q)))
+    };
+  }
+  const caches = {
+    open: (n) => { if (!stores.has(n)) stores.set(n, new Map()); return Promise.resolve(cacheOf(stores.get(n), n)); },
+    has: (n) => Promise.resolve(stores.has(n)),
+    delete: (n) => Promise.resolve(W.deletes ? stores.delete(n) : false),
+    keys: () => Promise.resolve(Array.from(stores.keys())),
+    match: (q, o) => {
+      if (o && o.cacheName) return Promise.resolve(stores.has(o.cacheName) ? stores.get(o.cacheName).get(keyOf(q)) : undefined);
+      for (const m of stores.values()) if (m.has(keyOf(q))) return Promise.resolve(m.get(keyOf(q)));
+      return Promise.resolve(undefined);
+    }
+  };
+  /* deletes: false -- Cache Storage keeps what the worker deletes, as it does when the worker is stopped before it
+   * gets that far: two builds kept whole side by side. */
+  const W = { srv, stores, caches, fetch, respond, deletes: true, swr: false, onPut: null };   // onPut(cache, href): as each is written
+  return W;
+}
+
+/* A worker of the source under test, in this world. Every instance shares the world's server and caches, as two
+ * workers of one device share its Cache Storage. */
+function worker(W, src) {
+  const listeners = {};
+  const self = {
+    location: { href: SW_URL, origin: ORIGIN, pathname: '/next/sw.js' },
+    addEventListener: (n, f) => { listeners[n] = f; },
+    skipWaiting: () => Promise.resolve(),
+    clients: { claim: () => Promise.resolve(), matchAll: () => Promise.resolve([]) },
+    registration: { scope: ORIGIN + '/next/' }
+  };
+  self.self = self;
+  function Request(u, init) {
+    const from = u && typeof u === 'object' && u.url ? u : { url: String(u) };   // a Request made from another keeps its address and mode
+    this.url = new URL(from.url, SW_URL).href; this.method = 'GET'; this.mode = from.mode; this.cache = from.cache;
+    Object.assign(this, init || {});
+  }
+  function Response(body, init) {
+    const text = body && typeof body === 'object' && '_text' in body ? body._text : String(body);
+    return W.respond('', (init && init.status) || 200, text, (init && init.headers) || {});
+  }
+  const ctx = vm.createContext(Object.assign({ self, URL, Request, Response, Headers, AbortController, fetch: W.fetch, caches: W.caches, console }, fast));
+  vm.runInContext(src || SRC, ctx);
+  return { listeners };
+}
+
+/* An event's lifetime: what it was answered with, and every promise it was kept alive for, waited out. */
+function lifetime() {
+  const held = [];
+  return {
+    waitUntil: (p) => { held.push(Promise.resolve(p).catch(() => {})); },
+    async settle() { let n; do { n = held.length; await Promise.all(held); } while (held.length !== n); }
+  };
+}
+async function install(w) {
+  const life = lifetime();
+  let p = null;
+  w.listeners.install({ waitUntil: (x) => { p = Promise.resolve(x); life.waitUntil(x); } });
+  await p;
+  if (w.listeners.activate) {
+    const a = lifetime();
+    w.listeners.activate({ waitUntil: a.waitUntil });
+    await a.settle();
+  }
+}
+/* One fetch event. `called`: the worker answered it (respondWith); otherwise the browser would go to the network. */
+function ask(w, href, o) {
+  const life = lifetime();
+  let answered = null;
+  w.listeners.fetch(Object.assign({
+    request: { method: 'GET', url: href, mode: (o && o.mode) || 'no-cors' },
+    clientId: (o && o.clientId) || '', resultingClientId: (o && o.resultingClientId) || '',
+    respondWith: (x) => { answered = Promise.resolve(x); life.waitUntil(answered); },
+    waitUntil: life.waitUntil
+  }));
+  return { called: answered !== null, answered: answered || Promise.resolve(null), settle: life.settle };
+}
+/* An open of the app: the page, then every file the page asks for, as one tab (`client`) would. Each answer is read for
+ * the build it came from. A file the worker leaves to the network is fetched from the server, as the browser would. */
+async function openApp(W, w, at, client, o) {
+  const nav = ask(w, ORIGIN + at, { mode: 'navigate', resultingClientId: client });
+  assert.ok(nav.called, 'the worker did not answer the page at ' + at);
+  const doc = await nav.answered.catch((e) => ({ error: e }));
+  const atDoc = Array.from(W.stores.keys());              // the caches there were when the page was answered
+  const files = {};
+  const byWorker = new Set();                              // the files the worker answered (the rest went to the network)
+  const want = (o && o.files) || PAGE_FILES;
+  if (!doc.error && doc.ok !== false) {
+    await Promise.all(want.map(async (href) => {
+      const q = ask(w, href, { clientId: client });
+      if (q.called) byWorker.add(new URL(href).pathname);
+      const p = q.called ? q.answered : W.fetch(href);
+      // A file that never comes: asked for, as the page asks, and not waited for.
+      if (o && o.skip && o.skip.has(new URL(href).pathname)) { p.catch(() => {}); files[new URL(href).pathname] = { skipped: true }; return; }
+      files[new URL(href).pathname] = await p.catch((e) => ({ error: e }));
+      await q.settle();
+    }));
+  }
+  if (!(o && o.noSettle)) await nav.settle();
+  return { doc, files, atDoc, byWorker };
+}
+/* Waits, in real time, until fn() is true. */
+async function until(fn) {
+  for (let i = 0; i < 1000 && !fn(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(fn(), 'waited 5 s for ' + fn);
+}
+const buildOf = (r) => (r && r._body && (/build (\S+)\.\d+ /.exec(r._body) || [])[1]) || (r && r.error ? 'error' : r && r.status ? 'status ' + r.status : 'nothing');
+/* Every answer of an open, by the build it came from. */
+function builds(o) {
+  const out = {};
+  [['(the page)', o.doc]].concat(Object.keys(o.files).map((k) => [k, o.files[k]])).forEach(([k, r]) => {
+    if (r && r.skipped) return;
+    const b = buildOf(r);
+    (out[b] = out[b] || []).push(k);
+  });
+  return out;
+}
+function allOf(o, build, what) {
+  const by = builds(o);
+  const others = Object.keys(by).filter((b) => b !== build);
+  assert.ok(!others.length, what + ': answers of another build or none: '
+    + others.map((b) => b + ' x' + by[b].length + ' (' + by[b].slice(0, 3).join(', ') + ')').join('; '));
+}
+const shellAsked = (log) => log.filter(isShellFile);
+/* What of [name, answer] a page was given that says stale-while-revalidate: the server's words, for the edge and the
+ * browser's own cache. Given to a page with them, a file is fetched again by Chrome behind the page, past the worker --
+ * 54 of the shell's on a warm open, measured in test_next_sw_browser.js. */
+const sayStale = (pairs) => pairs.filter(([, r]) => /stale-while-revalidate/.test((r && r.headers && r.headers.get('Cache-Control')) || '')).map(([k]) => k);
+
+/* ---------------------------------------------------------------- the checks, one after another */
+
+const checks = [];
+function check(name, fn) { checks.push({ name, fn }); }
+
+check('1. a warm open of the build the device keeps asks the server one small question, and no file of the shell', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  await openApp(W, w, '/next/', 'tab-1');
+  W.srv.log = [];
+  const o = await openApp(W, w, '/next/', 'tab-2');
+  allOf(o, 'a1b2c3d', 'the warm open');
+  assert.deepStrictEqual(shellAsked(W.srv.log), [], 'files of the shell downloaded again on a warm open (' + shellAsked(W.srv.log).length + ')');
+  assert.ok(W.srv.log.length <= 1, 'a warm open asked the server ' + W.srv.log.length + ' things: ' + W.srv.log.slice(0, 4).join(', '));
+  // ...and none behind it
+  const behind = sayStale([['(the page)', o.doc]].concat(Object.keys(o.files).map((k) => [k, o.files[k]])));
+  assert.deepStrictEqual(behind, [], 'answers given from the build kept still say stale-while-revalidate (' + behind.length + ')');
+});
+
+check('2. the very next open after a deploy runs the new build, downloading each file once; the next open is warm again', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  await openApp(W, w, '/next/', 'tab-1');
+  W.srv.build = 'b2c3d4e';
+  W.srv.log = [];
+  const o = await openApp(W, w, '/next/', 'tab-2');
+  allOf(o, 'b2c3d4e', 'the first open after the deploy');
+  const twice = shellAsked(W.srv.log).filter((h, i, a) => a.indexOf(h) !== i);
+  assert.deepStrictEqual(twice, [], 'the deploy\'s files were downloaded twice (page and cache apart)');
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-3'), 'b2c3d4e', 'an open with no signal after the deploy');
+  W.srv.down = false;
+  W.srv.log = [];
+  allOf(await openApp(W, w, '/next/', 'tab-4'), 'b2c3d4e', 'the warm open after');
+  assert.deepStrictEqual(shellAsked(W.srv.log), [], 'the open after the deploy\'s open downloaded the shell again');
+});
+
+check('3. a deploy whose files cannot all be taken is never run and never kept: the build kept before opens whole, with signal and without, and the deploy arrives once it can', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.srv.fail.add('/next/screens/money.js');
+  allOf(await openApp(W, w, '/next/', 'tab-1'), 'a1b2c3d', 'the open of a deploy one of whose files failed');
+  assert.ok(!W.stores.has('garage-saathi-next-build-b2c3d4e'), 'the files of a deploy that could not be taken were left in Cache Storage');
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-2'), 'a1b2c3d', 'with no signal after a deploy that could not be taken whole');
+  W.srv.down = false;
+  W.srv.fail.clear();
+  allOf(await openApp(W, w, '/next/', 'tab-3'), 'b2c3d4e', 'the open once the deploy can be taken');
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-4'), 'b2c3d4e', 'with no signal after that');
+});
+
+check('4. a file of v2 that says another build, or the server moving on while the files come, writes nothing: builds never mix', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.srv.lie['/v2/db.js'] = 'f00f00f';
+  allOf(await openApp(W, w, '/next/', 'tab-1'), 'a1b2c3d', 'the open of a deploy whose db.js said another build');
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-2'), 'a1b2c3d', 'with no signal after a take where db.js said another build');
+
+  const W2 = world(), w2 = worker(W2);
+  await install(w2);
+  W2.srv.build = 'b2c3d4e';
+  let n = 0;
+  // a deploy lands while the files come, after the last of v2's (which say their build): only the server's own
+  // answer once they are all in can show it
+  W2.srv.onRequest = (href) => { if (++n === 60) { assert.ok(new URL(href).pathname.indexOf('/next/') === 0, href); W2.srv.build = 'c3d4e5f'; } };
+  allOf(await openApp(W2, w2, '/next/', 'tab-1'), 'a1b2c3d', 'the open during which another deploy landed');
+  W2.srv.onRequest = null;
+  W2.srv.down = true;
+  const o = await openApp(W2, w2, '/next/', 'tab-2');
+  const by = builds(o);
+  assert.strictEqual(Object.keys(by).length, 1, 'an open with no signal after a deploy landed mid-take mixes builds: ' + JSON.stringify(Object.keys(by).map((b) => b + ' x' + by[b].length)));
+  assert.ok(by.a1b2c3d, 'the build kept is not the one taken whole before: ' + Object.keys(by)[0]);
+});
+
+check('5. with no signal, the newest whole build opens, every file from it; and an install with no signal keeps nothing', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-1'), 'a1b2c3d', 'the open with no signal');
+  allOf(await openApp(W, w, '/', 'tab-2'), 'a1b2c3d', 'the open of "/" with no signal');
+  const W2 = world(), w2 = worker(W2);
+  W2.srv.down = true;
+  let failed = false;
+  await install(w2).catch(() => { failed = true; });
+  assert.ok(failed, 'an install with no signal did not fail (the worker before it would be replaced by one holding nothing)');
+  assert.strictEqual(Array.from(W2.stores.values()).reduce((s, m) => s + m.size, 0), 0, 'an install with no signal kept something');
+});
+
+check('6. a server that names no build to key on ("dev-..." or none): each file from the network first and its copy kept, so a change to next/ alone still arrives', async () => {
+  for (const said of ['dev-0123456789', null]) {
+    const W = world(), w = worker(W);
+    W.srv.build = said;
+    await install(w);
+    const label = said || 'no name';
+    W.srv.rev = 2;                             // next/ changed; a "dev-" name does not (it is v2/'s files alone)
+    W.srv.log = [];
+    const o = await openApp(W, w, '/next/', 'tab-1');
+    const bodies = Object.keys(o.files).map((k) => o.files[k]._body || '');
+    assert.ok(bodies.every((b) => / ?build \S+\.2 /.test(b)), label + ': a change the build name does not show did not arrive: ' + bodies.filter((b) => !/\.2 /.test(b)).slice(0, 2).join(' | '));
+    assert.ok(shellAsked(W.srv.log).length >= PAGE_FILES.length, label + ': the files were not asked of the network first');
+    W.srv.down = true;
+    const off = await openApp(W, w, '/next/', 'tab-2');
+    const kept = [off.doc._body || ''].concat(Object.keys(off.files).map((k) => off.files[k]._body || ''));
+    assert.ok(kept.every((b) => /\.2 /.test(b)), label + ': with no signal the copies kept are not the newest: ' + kept.filter((b) => !/\.2 /.test(b)).slice(0, 2).join(' | '));
+  }
+});
+
+check('7. "/" that is no longer this app\'s (NEXT_AT_ROOT switched off) is v2\'s page as the server sends it, and its files are not answered from this app\'s copy', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.log = [];
+  const own = await openApp(W, w, '/', 'tab-1');
+  allOf(own, 'a1b2c3d', '"/" while it is this app');
+  assert.deepStrictEqual(shellAsked(W.srv.log).filter((h) => new URL(h).pathname !== '/'), [], '"/" while it is this app downloaded the shell');
+  W.srv.root = 'v2';
+  W.srv.build = 'b2c3d4e';
+  const page = ask(w, ORIGIN + '/', { mode: 'navigate', resultingClientId: 'tab-2' });
+  const r = await page.answered;
+  await page.settle();
+  assert.ok(r && /v2 page/.test(r._body || ''), '"/" is not v2\'s page once the server says so: ' + (r && r._body));
+  const dep = ask(w, ORIGIN + '/v2/db.js', { clientId: 'tab-2' });
+  const got = dep.called ? await dep.answered : null;
+  assert.ok(!dep.called || buildOf(got) === 'b2c3d4e', 'v2\'s page at "/" was given ' + buildOf(got) + '\'s db.js from this app\'s copy');
+  // the worker started again since (it remembers no page): v2's page still gets v2's file from the server
+  const again = ask(worker(W), ORIGIN + '/v2/db.js', { clientId: 'tab-2' });
+  const got2 = again.called ? await again.answered : await W.fetch(ORIGIN + '/v2/db.js');
+  assert.strictEqual(buildOf(got2), 'b2c3d4e', 'v2\'s page at "/", asking a worker started again since, was given ' + buildOf(got2) + '\'s db.js');
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-3'), 'a1b2c3d', '/next/ with no signal after "/" went to v2');
+});
+
+check('8. a page opened from one build keeps that build\'s files while the next is on its way; a deploy that stops coming is not waited on for ever, and arrives once it comes', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  const late = abs('screens/profile.js');
+  const before = await openApp(W, w, '/next/', 'tab-old', { files: PAGE_FILES.filter((h) => h !== late) });
+  allOf(before, 'a1b2c3d', 'the page of the first build');
+  W.srv.build = 'b2c3d4e';
+  W.srv.hang.add('/next/fonts/inter-600.woff2');          // one file of the new build never comes
+  const B = 'garage-saathi-next-build-b2c3d4e';
+  const stuck = await openApp(W, w, '/next/', 'tab-new', { noSettle: true });
+  allOf(stuck, 'a1b2c3d', 'the open whose deploy stopped coming');
+  // answered while the download was still under way: after STALL_MS with nothing coming, not once it was given up
+  assert.ok(stuck.atDoc.indexOf(B) >= 0, 'the open waited until the stalled download was given up, not STALL_MS');
+  const again = await openApp(W, w, '/next/', 'tab-again', { noSettle: true });
+  allOf(again, 'a1b2c3d', 'an open while the stalled download is still quiet');
+  assert.ok(again.atDoc.indexOf(B) >= 0, 'an open that found the download already quiet waited for it again');
+  const q = ask(w, late, { clientId: 'tab-old' });       // the old page asks for a file late
+  const r = q.called ? await q.answered : await W.fetch(late);
+  assert.strictEqual(buildOf(r), 'a1b2c3d', 'a page of the first build was given ' + buildOf(r) + '\'s ' + late);
+  await until(() => !W.stores.has(B));                    // the download given up, and what it wrote deleted
+  W.srv.hang.clear();
+  allOf(await openApp(W, w, '/next/', 'tab-next'), 'b2c3d4e', 'the open once the deploy comes');
+});
+
+check('9. the page of a deploy that does not come: the build kept before answers, whole', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.srv.fail.add('/next/index.html');
+  const o = await openApp(W, w, '/next/', 'tab-1');
+  allOf(o, 'a1b2c3d', 'an open whose new page answered 500');
+  W.srv.fail.add('/v2/seats.js');                          // and the question of which build it is, too
+  allOf(await openApp(W, w, '/next/', 'tab-2'), 'a1b2c3d', 'an open of a server answering 500 to everything');
+});
+
+check('10. a worker installed over one that already took this build whole downloads nothing; earlier workers\' caches go, v1\'s and v2\'s stay', async () => {
+  const W = world();
+  await (await W.caches.open('garage-saathi-next-3')).put(abs('kit.js'), W.respond(abs('kit.js'), 200, 'old', {}));
+  await (await W.caches.open('garage-saathi-v2-0abcdef')).put(ORIGIN + '/v2/db.js', W.respond(ORIGIN + '/v2/db.js', 200, 'v2', {}));
+  await (await W.caches.open('garage-saathi-v7')).put(ORIGIN + '/app.js', W.respond(ORIGIN + '/app.js', 200, 'v1', {}));
+  await install(worker(W));
+  W.srv.log = [];
+  const w2 = worker(W);
+  await install(w2);
+  assert.deepStrictEqual(shellAsked(W.srv.log), [], 'the second worker downloaded the shell again (' + shellAsked(W.srv.log).length + ' files)');
+  const names = Array.from(W.stores.keys());
+  assert.ok(names.indexOf('garage-saathi-next-3') < 0, 'an earlier worker\'s cache is still there: ' + names.join(', '));
+  W.srv.down = true;
+  allOf(await openApp(W, w2, '/next/', 'tab-1'), 'a1b2c3d', 'with no signal after the second worker took over');
+  assert.ok(names.indexOf('garage-saathi-v2-0abcdef') >= 0 && names.indexOf('garage-saathi-v7') >= 0, 'v1\'s or v2\'s cache was touched: ' + names.join(', '));
+});
+
+check('11. the build is asked for at an address of its own, of a file the shell needs (so it is there while this app is)', () => {
+  const m = /const PROBE = new URL\('([^']+)'/.exec(SRC);
+  assert.ok(m, 'no PROBE address in next/sw.js');
+  const u = new URL(m[1], SW_URL);
+  assert.ok(u.pathname.indexOf('/v2/') === 0 && KEPT.has(u.pathname), 'the probe ' + u.pathname + ' is not one of v2\'s files in SHELL: v2 says its build, next/ does not');
+  assert.ok(u.search, 'the probe is the file\'s own address: its answer could be taken for the file');
+});
+
+check('12. a deploy on a slow line: the open waits for it while its files keep coming, and runs it', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.srv.slow = 25;          // one file every 25 ms: the whole deploy takes 72 x 25 ms, many times the worker's STALL_MS here
+  allOf(await openApp(W, w, '/next/', 'tab-1'), 'b2c3d4e', 'the first open after a deploy on a slow line');
+});
+
+check('13. two builds kept whole side by side (the build before not deleted yet): a page of each gets its own build\'s files, and with no signal the newer opens', async () => {
+  const W = world(), w = worker(W);
+  await install(w);
+  W.deletes = false;
+  const late = abs('fonts/inter-600-rupee.woff2');
+  allOf(await openApp(W, w, '/next/', 'tab-old', { files: PAGE_FILES.filter((h) => h !== late) }), 'a1b2c3d', 'the page of the first build');
+  W.srv.build = 'b2c3d4e';
+  allOf(await openApp(W, w, '/next/', 'tab-new'), 'b2c3d4e', 'the open after the deploy');
+  assert.ok(W.stores.has('garage-saathi-next-build-a1b2c3d'), 'the world did not keep the build before');
+  const q = ask(w, late, { clientId: 'tab-old' });
+  assert.strictEqual(buildOf(q.called ? await q.answered : null), 'a1b2c3d', 'the page of the build before was given another build\'s ' + late);
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-3'), 'b2c3d4e', 'with no signal');
+});
+
+check('14. a device moving between a server that names its builds and one that does not opens, with no signal, what it last ran', async () => {
+  const W = world(), w = worker(W);
+  await install(w);                                        // build a1b2c3d, kept whole
+  W.srv.build = 'dev-0123456789';                          // then a deploy made from a folder: no build to key on
+  W.srv.rev = 2;
+  allOf(await openApp(W, w, '/next/', 'tab-1'), 'dev-0123456789', 'the open of a server that names no build');
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-2'), 'dev-0123456789', 'with no signal after an open of a server that names no build');
+  W.srv.down = false;
+  W.srv.build = 'c3d4e5f';                                 // and a deploy from a push again
+  allOf(await openApp(W, w, '/next/', 'tab-3'), 'c3d4e5f', 'the open once the server names its build again');
+  W.srv.down = true;
+  allOf(await openApp(W, w, '/next/', 'tab-4'), 'c3d4e5f', 'with no signal after that');
+  const names = Array.from(W.stores.keys());
+  assert.deepStrictEqual(names, ['garage-saathi-next-build-c3d4e5f'], 'caches kept besides the build that runs: ' + names.join(', '));
+});
+
+/* A check that waits on something the worker never answers would otherwise end the process quietly, with nothing
+ * left to run, and exit 0: each has a limit, and a run that stops before the end is a failure. */
+const LIMIT_MS = 20000;
+let finished = false;
+process.on('exit', () => { if (!finished) { console.log('\nthe checks stopped before the end'); process.exitCode = 1; } });
+check('15. two workers share the device\'s caches (the one in charge and the one installing): a build deleted by the other while it is taken, or before the new worker takes charge, is not what the build kept is deleted for', async () => {
+  const W = world(), x = worker(W);
+  await install(x);                                        // a1b2c3d, whole: worker x is in charge
+  const B = 'garage-saathi-next-build-b2c3d4e';
+  W.srv.build = 'b2c3d4e';
+  W.srv.slow = 10;                                         // b2c3d4e's files come one at a time
+  const y = worker(W);                                     // the next worker installs
+  let failed = false;
+  const installing = install(y).catch(() => { failed = true; });
+  await until(() => W.stores.has(B));                      // ...and has started writing b2c3d4e
+  W.srv.build = 'a1b2c3d';                                 // x's open hears the build before (it asked a moment earlier)
+  await openApp(W, x, '/next/', 'tab-1');                  // so x keeps only that, deleting the half-written b2c3d4e
+  W.srv.build = 'b2c3d4e';
+  await installing;
+  assert.ok(failed, 'an install whose build was deleted while it was taken did not fail');
+  W.srv.slow = 0;
+  W.srv.down = true;
+  allOf(await openApp(W, x, '/next/', 'tab-2'), 'a1b2c3d', 'with no signal after the installing worker\'s build was deleted under it');
+
+  const W2 = world(), x2 = worker(W2);
+  await install(x2);
+  W2.srv.build = 'b2c3d4e';
+  const y2 = worker(W2);
+  let p = null;
+  y2.listeners.install({ waitUntil: (q) => { p = q; } });
+  await p;                                                 // y2 took b2c3d4e whole...
+  W2.stores.delete(B);                                     // ...and lost it before taking charge (the other worker, or the browser making room)
+  const a = lifetime();
+  y2.listeners.activate({ waitUntil: a.waitUntil });
+  await a.settle();
+  W2.srv.down = true;
+  allOf(await openApp(W2, y2, '/next/', 'tab-1'), 'a1b2c3d', 'with no signal after the new worker lost its build before it took charge');
+});
+
+check('16. a line slower than every wait of the worker (the server\'s build arrives 15 s after it is asked) still installs, and still gets a deploy, run by the open after the one that heard of it late at the latest', async () => {
+  // The worker's waits run a hundred times faster here: PROBE_MS is 30 ms, STALL_MS 100 ms; `late` 150 ms is 15 s.
+  const W = world(), w = worker(W);
+  W.srv.late = 150;
+  let failed = null;
+  await install(w).catch((e) => { failed = e; });
+  assert.ok(!failed, 'the install on a slow line failed: ' + (failed && failed.message));
+
+  const W2 = world(), w2 = worker(W2);
+  await install(w2);
+  W2.srv.late = 150;
+  W2.srv.log = [];
+  allOf(await openApp(W2, w2, '/next/', 'tab-1'), 'a1b2c3d', 'a warm open on a slow line');
+  assert.deepStrictEqual(shellAsked(W2.srv.log), [], 'a warm open on a slow line downloaded files of the shell, behind the page or in it');
+  W2.srv.build = 'b2c3d4e';
+  // the open that hears of it too late to wait for it runs one build, whole: the one kept, or the deploy
+  const heard = await openApp(W2, w2, '/next/', 'tab-2');
+  const ran = Object.keys(builds(heard));
+  assert.ok(ran.length === 1 && ['a1b2c3d', 'b2c3d4e'].indexOf(ran[0]) >= 0, 'the open that heard of the deploy too late to wait for it ran '
+    + ran.join(' and '));
+  allOf(await openApp(W2, w2, '/next/', 'tab-3'), 'b2c3d4e', 'the open after the one that heard of the deploy late (a device on a slow line never got the deploy)');
+  W2.srv.down = true;
+  allOf(await openApp(W2, w2, '/next/', 'tab-4'), 'b2c3d4e', 'with no signal after that');
+});
+
+/* A deploy that adds a file to index.html or takes one away changes SHELL too (test_next_frame.js holds them equal),
+ * so it comes with a worker of its own. Until that worker takes charge, the worker before is asked to open it. */
+const ADDED = 'sheets/jobhistory.js';
+const GONE = 'sheets/adoption.js';
+const pageOf = (add, drop) => NAMED.filter((n) => drop.indexOf(n) < 0).concat(add).concat(ALSO).map(abs);
+/* A device's first visit, before it has any worker: the page and its files through the browser's own cache, which
+ * keeps them (W.swr) and, under the server's stale-while-revalidate, answers with them later however old. */
+async function firstVisit(W) {
+  await W.fetch(abs('./'));
+  await Promise.all(PAGE_FILES.map((h) => W.fetch(h)));
+}
+
+check('17. a deploy that adds a shell file, takes one away or puts one in another\'s place: the very next open runs it, as the server sends it, and the worker before keeps none of it; the deploy\'s own worker keeps it whole, the new file with it', async () => {
+  const B = 'garage-saathi-next-build-b2c3d4e';
+  for (const [add, drop, what] of [[[ADDED], [], 'adds a file'], [[], [GONE], 'takes a file away'], [[ADDED], [GONE], 'puts one file in another\'s place']]) {
+    const W = world(), w = worker(W);
+    W.swr = true;
+    await firstVisit(W);
+    await install(w);
+    W.srv.build = 'b2c3d4e';
+    W.srv.add = add;
+    W.srv.drop = drop;
+    const files = pageOf(add, drop);
+    const o = await openApp(W, w, '/next/', 'tab-1', { files });
+    allOf(o, 'b2c3d4e', 'the very next open after a deploy that ' + what);
+    // ...and nothing given from the server that Chrome fetches again behind the page (what the worker answers)
+    const behind = sayStale(Array.from(o.byWorker).map((k) => [k, o.files[k]]));
+    assert.deepStrictEqual(behind, [], 'files of the deploy the worker before gave from the server still say stale-while-revalidate ('
+      + what + ': ' + behind.length + ')');
+    assert.ok(!W.stores.has(B), 'the worker before kept a deploy whose page names files it does not (' + what + '): '
+      + Array.from(W.stores.keys()).join(', '));
+    W.srv.down = true;
+    allOf(await openApp(W, w, '/next/', 'tab-2'), 'a1b2c3d', 'with no signal before the deploy\'s own worker took charge (' + what + ')');
+    W.srv.down = false;
+    const w2 = worker(W, srcWith(add, drop));
+    await install(w2);
+    W.srv.down = true;
+    allOf(await openApp(W, w2, '/next/', 'tab-3', { files }), 'b2c3d4e', 'with no signal once the deploy\'s own worker took charge (' + what + ')');
+  }
+});
+
+check('18. the worker before, opening a deploy it cannot keep while the deploy\'s own worker is taking it, deletes nothing that worker writes', async () => {
+  const B = 'garage-saathi-next-build-b2c3d4e';
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.srv.drop = [GONE];
+  W.srv.slow = 10;                                         // the deploy's files come one at a time
+  const w2 = worker(W, srcWith([], [GONE]));
+  let failed = null;
+  const installing = install(w2).catch((e) => { failed = e; });
+  await until(() => W.stores.has(B));                      // the deploy's own worker is writing it...
+  await openApp(W, w, '/next/', 'tab-1', { files: pageOf([], [GONE]) });   // ...when the worker in charge is asked to open it
+  await installing;
+  assert.ok(!failed, 'the deploy\'s own worker could not keep it: ' + (failed && failed.message));
+  W.srv.slow = 0;
+  W.srv.down = true;
+  allOf(await openApp(W, w2, '/next/', 'tab-2', { files: pageOf([], [GONE]) }), 'b2c3d4e', 'with no signal once the deploy\'s own worker took charge');
+});
+
+/* A deploy that changes this file and not SHELL is taken twice at once, into its one cache: by the worker in charge,
+ * for the open that hears of it, and by the deploy's own worker, installing. The first to have it whole keeps only it
+ * (the build before goes); the other's download can still end badly after that. */
+check('19. a deploy taken by both workers at once: once one has it whole, the other writes nothing more into it and deletes nothing, however its own download ends', async () => {
+  const A = 'garage-saathi-next-build-a1b2c3d', B = 'garage-saathi-next-build-b2c3d4e';
+  const MARK = abs('sw.js?whole');
+  const changed = SRC + '\n// the deploy changed this file, and nothing in SHELL\n';
+  for (const how of ['the signal goes', 'another deploy lands']) {
+    const W = world(), x = worker(W);
+    await install(x);                                      // a1b2c3d, whole: x is in charge
+    W.srv.build = 'b2c3d4e';
+    W.srv.slow = 5;                                        // the deploy's files come one at a time, in turn,
+    W.srv.queued = true;
+    W.srv.paused = [];                                     // once both have asked for its page
+    W.srv.log = [];
+    const y = worker(W, changed);
+    const opening = openApp(W, x, '/next/', 'tab-1');      // the open asks for the deploy, and the deploy's own worker
+    const installed = install(y).then(() => true, () => false);   // installs, at once
+    await until(() => W.srv.log.filter((h) => h === abs('index.html')).length === 2);
+    const asked = W.srv.paused;
+    W.srv.paused = null;
+    asked.forEach((go) => go());
+    // the moment the first of them has it whole, the files still to come to the other fail, or are the next deploy's
+    let atMark = 0;
+    W.onPut = (n, href) => {
+      if (n !== B || href !== MARK) return;
+      W.onPut = null;
+      atMark = W.srv.delivered;
+      if (how === 'the signal goes') W.srv.down = true; else W.srv.build = 'c3d4e5f';
+    };
+    allOf(await opening, 'b2c3d4e', 'the open of the deploy (' + how + ')');
+    await installed;
+    await new Promise((r) => setTimeout(r, Math.max(0, W.srv.nextAt - Date.now()) + 20));   // every file asked for has had its turn
+    // ...and stops downloading what is kept already (the file that showed it the build kept, and one more at most)
+    assert.ok(W.srv.delivered - atMark <= 2, 'files that came to the other worker after the build was kept whole: ' + (W.srv.delivered - atMark) + ' (' + how + ')');
+    assert.ok(!W.stores.has(A), 'the build before was not let go once the deploy was whole (' + how + ')');
+    W.srv.down = true;
+    allOf(await openApp(W, x, '/next/', 'tab-2'), 'b2c3d4e', 'with no signal after the deploy\'s own worker\'s download ended (' + how + ')');
+  }
+});
+
+(async () => {
+  let failed = 0;
+  for (const c of checks) {
+    let timer = null;
+    const limit = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('not done in ' + LIMIT_MS / 1000 + ' s: something was left waiting for ever')), LIMIT_MS);
+    });
+    try { await Promise.race([c.fn(), limit]); console.log('  ok  ' + c.name); } catch (e) { failed++; console.log(' FAIL ' + c.name + '\n        ' + String(e && e.message).split('\n').join('\n        ')); }
+    clearTimeout(timer);
+  }
+  console.log(failed ? '\n' + failed + ' FAILED (' + ROOT + ')' : '\nall ok');
+  finished = true;
+  process.exit(failed ? 1 : 0);
+})();

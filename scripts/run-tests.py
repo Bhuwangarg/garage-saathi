@@ -108,6 +108,9 @@ PORT_VARS = {
     "test_next_browser.js": "NEXT_PORT",
     # A medium sheet's last row inside a short window (16 Dec: "Edit this fill" below the Windows 7 desk's window).
     "test_next_sheet_reach.js": "NEXT_PORT",
+    # Saathi Next's worker against the real server (17 Dec speed audit, #5a): a warm open downloads no file of the
+    # shell, the very next open after a deploy runs it, and an open with no signal runs the build kept.
+    "test_next_sw_browser.js": "NEXTSW_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
