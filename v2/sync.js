@@ -1840,7 +1840,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
   // Build the wire record for an outbox key. Reads tombstones too (so deletes
   // sync) via the raw getter. Returns null if the row truly vanished.
-  // `bases`, when given, is DB.basesOf() for the push (the batch puts them on after its reads): see withBase.
+  // `bases`, when given, is DB.basesOf() for the push (the batch puts them on after its reads): `base` and `touched`
+  // are measured against the record read here, as it goes (withBase).
   async function recordForKey(key, bases) {
     const i = key.indexOf('|');
     const store = key.slice(0, i), id = key.slice(i + 1);
@@ -1848,25 +1849,26 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (!rec) return null;
     return withBase({ store, id, data: rec, updatedAt: rec.updatedAt || 0 }, key, bases);
   }
-  /* WHAT A CHANGE STARTED FROM, AND WHAT IT CHANGED (server bug D2; the contract as revised on 18 Dec 2026). A record
-   * whose base snapshot can say (DB.basesOf) carries both, and never one without the other: `base`, the server's
-   * stamp of the copy its pending change started from, and `touched`, the R fields (db.js R_FIELDS) the record as it
-   * goes has changed since that copy -- [] when it changed none. A server holding a newer copy than `base` puts back
-   * every R field `touched` does not name, keeps the ones it does, merges the rest by its domain rules and stamps the
-   * result above both, so this device pulls it: nothing is refused as stale on that road. `base` alone was the first
-   * contract, and it lost work: refused as stale on it, the re-apply here (reapplyStale) puts back only the R fields it
-   * can name, so labour hours saved with a note were dropped with nothing left owed and nobody told, and a change that
-   * named no R field (labour hours alone, on a card closed meanwhile) was put aside and refused again on every Retry
-   * (this lane's probe, 18 Dec, against a model of that contract). A record whose snapshot cannot say goes with
-   * neither, as it always did, and the server judges it by its stamp. */
+  /* WHAT A CHANGE STARTED FROM, AND WHAT IT CHANGED (server bug D2; the contract's third revision, 19 Dec 2026). A
+   * record whose snapshot is of the whole copy its change started from (DB.basesOf) carries both, and never one without
+   * the other: `base`, the server's stamp of that copy, and `touched`, every top-level field the record as it goes has
+   * changed since -- a value changed, a field added or taken off; [] when nothing has. A server holding a newer copy
+   * keeps this device's value of every field named and puts back its own of every other, merges by its domain rules
+   * and stamps the result above both, so this device pulls it: nothing is refused as stale on that road.
+   *   `base` alone was the first contract, and it lost work: refused as stale on it, the re-apply here put back only
+   * the R fields it could name, so labour hours saved with a note were dropped with nothing owed and nobody told (this
+   * lane's probe, 18 Dec). `touched` naming R fields alone was the second, and it lost work the other way: every field
+   * it left out went in as the phone held it, so a storekeeper's part issue made on an old copy put back the
+   * supervisor's reassignment (R2-2). A record whose snapshot cannot say -- none, or an earlier build's of the R
+   * fields alone -- goes with neither, as from every build before these, and the server judges it by its stamp. */
   function withBase(out, key, bases) {
     const b = bases ? bases[key] : null;
-    if (!b || !DB.touchedFrom) return out;
-    out.base = b.at;
-    out.touched = DB.touchedFrom(out.store, b.base, out.data);
+    if (!b || !b.snap || !DB.touchedFrom) return out;
+    out.base = b.baseAt;
+    out.touched = DB.touchedFrom(out.store, b.snap, out.data);
     return out;
   }
-  /* A server copy as a base: its R fields, at the stamp the server keeps the row under -- the one a later push's
+  /* A server copy as a base: the whole copy, at the stamp the server keeps the row under -- the one a later push's
    * `base` is compared with (server bug D2). That is the answer's own stamp where it has one; a row written before the
    * server stamped its payloads can carry an older one inside its data, and a base taken from that would be stale
    * against the very copy it came from. */
@@ -2027,7 +2029,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * written over rather than merged, and under the contract an owner's push could take back down a reading somebody
      * else had moved up. Not known, so neither goes, on either road below. */
     const skew = typeof PullApply.FUTURE_MS === 'number' ? PullApply.FUTURE_MS : 300000;
-    for (const key of Object.keys(bases)) { if (!(bases[key].at <= now() + skew)) delete bases[key]; }
+    for (const key of Object.keys(bases)) { if (!(bases[key].baseAt <= now() + skew)) delete bases[key]; }
     for (const [key, rec] of sentAs) withBase(rec, key, bases);
 
     let res;

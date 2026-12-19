@@ -17,8 +17,9 @@
  * owner's first sync at a 4x CPU slowdown. The page's bases go in one transaction now, and nothing else about them
  * moved:
  *   B1  a page's bases are ONE transaction, and they have landed before the page's own rows are written, as before;
- *   B2  each base is what it was: the row's R fields as the server sent them, at the row's stamp (none when the row
- *       carries none), and a value too big to hold is marked unbounded rather than kept;
+ *   B2  each base is the row as the server sent it, every field but the stamps (it held the R fields alone until the
+ *       third revision of D2, 19 Dec), at the row's stamp (none when the row carries none), and a field too big to
+ *       hold is kept as its hash and its length;
  *   B3  the round 5 rule holds on this path too: a read that began before an R store's page landed cannot clear it.
  *
  * SPEED, MEASURED (the same report, 5b): Cache.load() read the stores it was asked for one after another, each getAll
@@ -196,7 +197,10 @@ test('B1 a pull page of a store with bases writes them in ONE transaction, befor
   if (idb.stores.outboxbase.rows.size !== 40) throw new Error('not every card has its base: ' + idb.stores.outboxbase.rows.size);
 });
 
-test('B2 each base a page writes is the server\'s copy of the R fields, at its stamp, as before', async () => {
+/* CHANGED ON PURPOSE (D2, third revision, 19 Dec 2026): a base is the server's whole copy now, every top-level field
+ * but its stamps, and a field too big to hold is kept as its hash and length (`hashed`) rather than the whole base
+ * marked unbounded. */
+test('B2 each base a page writes is the server\'s whole copy, at its stamp, a field too big to hold as its hash', async () => {
   const { DB, idb } = load();
   const cards = CARDS(1, 3);
   delete cards[1].priority;                              // a field the row does not carry is no part of its base
@@ -204,15 +208,16 @@ test('B2 each base a page writes is the server\'s copy of the R fields, at its s
   const big = [];
   for (let i = 0; i < 40; i++) big.push({ item: 'tyres', ok: false, photo: 'data:image/jpeg;base64,' + 'A'.repeat(600) });
   await DB.bulkPutRaw('jobcards', cards);
-  await DB.bulkPutRaw('gatechecks', [{ id: 'gc1', busId: 'b1', items: big, updatedAt: 7000 }]);
+  await DB.bulkPutRaw('gatechecks', [{ id: 'gc1', busId: 'b1', items: big, updatedAt: 7000, _by: 'u-sup' }]);
   const got = (k) => idb.stores.outboxbase.rows.get(k);
   const a = got('jobcards|jc0001'), b = got('jobcards|jc0002'), c = got('jobcards|jc0003'), g = got('gatechecks|gc1');
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-  if (!a || a.store !== 'jobcards' || a.id !== 'jc0001' || a.baseAt !== 5001
-      || !same(a.base, { problem: 'Brakes 1', priority: 'high', notes: [{ by: 'u-m1', text: 'checked' }], status: 'open' })) throw new Error('a card\'s base is not the server\'s copy at its stamp: ' + JSON.stringify(a));
+  if (!a || a.store !== 'jobcards' || a.id !== 'jc0001' || a.baseAt !== 5001 || a.whole !== true
+      || !same(a.base, { id: 'jc0001', busId: 'b1', problem: 'Brakes 1', priority: 'high', status: 'open', notes: [{ by: 'u-m1', text: 'checked' }] })) throw new Error('a card\'s base is not the server\'s copy at its stamp: ' + JSON.stringify(a));
   if (!b || 'priority' in b.base || b.baseAt !== 5002) throw new Error('a field the row does not carry turned up in its base: ' + JSON.stringify(b));
   if (!c || c.baseAt !== null) throw new Error('a row with no stamp was given one for its base: ' + JSON.stringify(c));
-  if (!g || g.unbounded !== true || g.base || g.baseAt !== 7000) throw new Error('a base too big to hold was kept: ' + JSON.stringify(g && Object.keys(g)));
+  if (!g || g.unbounded || g.baseAt !== 7000 || 'items' in g.base || '_by' in g.base || !g.hashed || !(g.hashed.items.n > 16384)
+      || !same(DB.hashOf(big), g.hashed.items)) throw new Error('a field too big to hold was not kept as its hash: ' + JSON.stringify(g && Object.keys(g)));
   if (idb.stores.outboxbase.rows.size !== 4) throw new Error('bases written for rows that have none to write: ' + idb.stores.outboxbase.rows.size);
 });
 

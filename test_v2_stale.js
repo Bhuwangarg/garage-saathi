@@ -228,18 +228,20 @@ const PENDING_BUS = { outbox: JSON.stringify(['buses|b1']) };
     /* A record this device created itself, with no server copy behind it. Two
      * phones can still produce one id -- the ids are stable by design so two
      * writers make one record -- so this path reaches a stale refusal too, and
-     * its base is "nothing", which makes every field it carries this device's. */
+     * its base is "nothing", which makes every field it carries this device's.
+     * CHANGED ON PURPOSE (D2, third revision, 19 Dec 2026): every field, not the R
+     * fields alone, so its key is among them. */
     await h.DB.put('jobcards', { id: 'j9', problem: 'Brakes weak', status: 'open' });
     let t = await h.DB.touched('jobcards', 'j9');
     check('a locally created record counts its own fields as changed',
-          t.sort().join(',') === 'problem,status');
+          t.sort().join(',') === 'id,problem,status');
     // A second edit before the first has been pushed still measures against the
     // last state the server knew -- which is still nothing. Re-basing on every
     // write would forget the first edit and push only the second.
     await h.DB.put('jobcards', { id: 'j9', problem: 'Brakes weak', status: 'in-progress' });
     t = await h.DB.touched('jobcards', 'j9');
     check('…and a second edit does not move the base off the first',
-          t.sort().join(',') === 'problem,status');
+          t.sort().join(',') === 'id,problem,status');
     h.stopTimers();
   })().catch((e) => { check('base snapshot threw: ' + e.message, false); });
 }
@@ -586,36 +588,54 @@ const neither = (rec) => !!rec && !('base' in rec) && !('touched' in rec);
 
 /* sync_server.py's domain merge (_merge_stale_fields), as far as the cases below use it: part requests joined by id
  * (_MERGE_UNION_BY), labour hours non-null and then the larger (_MERGE_NONNULL_MAX), and a field the record does not
- * mention carried over from the stored copy -- never an R field, a server stamp or the delete flag. */
-function mergeJob(old, data) {
+ * mention carried over from the stored copy -- never an R field, a server stamp or the delete flag, and (third
+ * revision) never a field `touched` names: one this device took off stays off. */
+const R_OF = { jobcards: R_JOB, drivers: ['busId', 'driverSlot'] };
+const META = ['updatedAt', '_by', '_byRole', '_org', '_createdBy', '_createdRole'];   // sync_server.py _META
+function mergeRec(store, old, data, named) {
   const out = clone(data);
-  if (Array.isArray(old.partRequests) || Array.isArray(out.partRequests)) {
+  if (store === 'jobcards' && (Array.isArray(old.partRequests) || Array.isArray(out.partRequests))) {
     const mine = out.partRequests || [];
     out.partRequests = mine.concat((old.partRequests || []).filter((p) => !mine.some((q) => q.id === p.id)));
   }
-  if (typeof old.labourHours === 'number') {
+  if (store === 'jobcards' && typeof old.labourHours === 'number') {
     out.labourHours = typeof out.labourHours === 'number' ? Math.max(old.labourHours, out.labourHours) : old.labourHours;
   }
   for (const k of Object.keys(old)) {
-    if (!(k in out) && R_JOB.indexOf(k) < 0 && k !== 'updatedAt' && k !== '_deleted') out[k] = clone(old[k]);
+    if (!(k in out) && (R_OF[store] || []).indexOf(k) < 0 && k !== 'updatedAt' && k !== '_deleted'
+        && !(named && named.indexOf(k) >= 0)) out[k] = clone(old[k]);
   }
   return out;
 }
+// What marking somebody left writes beside the status, and stands against a copy from before it (R2-1, a3e8f76).
+const DEPARTURE = ['status', 'leftAt', 'leftReasonKey', 'leftNote', 'leftReason', 'rehire', 'archivedAt'];
+const undoesDeparture = (stored, data) => !stored._deleted && !data._deleted
+  && (stored.status === 'left' || stored.status === 'archived') && data.status !== 'left' && data.status !== 'archived'
+  && !(data.rejoinedAt && data.rejoinedAt !== stored.rejoinedAt);
 
-/* The server of the D2 contract as revised on 18 Dec, for job cards: what sync_server.py is being changed to do, as far
- * as the cases below need it. A record carrying `base` (an integer) and `touched` (a list), not a delete, whose stored
- * row is newer than `base`, was made on a copy somebody has changed since: every R field it does not name goes back to
- * the stored value, the ones it names keep this device's, the domain merge runs, and the result is written as a
- * corrected write stamped above the stored row and above the record's own stamp, so its author pulls it back. Nothing
- * is refused as stale on that road. Every other record is judged as today: the domain merge, a payload the merge
- * changed re-stamped above the stored row (push(): `max(upd + 1, now_ms(), row[0] + 1)`), and an unchanged one whose
- * stamp is not newer refused "stale" with the stored copy. `today`: the server as it is deployed, which reads neither
- * field. Left out: W2, an owner's or a supervisor's reading going down on a current copy; no case below lowers one. */
+/* The server of the D2 contract's third revision (19 Dec), for job cards and crew records: what sync_server.py is
+ * being changed to do, as far as the cases below need it. A record carrying `base` (an integer, 0 or more) and
+ * `touched` (a list of names), not a delete, whose stored row is there and not deleted, is PAIRED: every top-level
+ * field of the stored row or the record that `touched` does not name is set to the stored value, or taken off where
+ * the stored row has none -- never a server stamp, the redaction or delete flag, or what only the server reads
+ * (prevAssignees) -- and the ones it names keep this device's. Then the guards (a crew record's departure stands
+ * against an old copy unless the write brings a new rejoinedAt, even when `touched` names the status: R2-1), then the
+ * domain merge. A paired write is never refused stale: on a copy older than the stored row it is stamped above both;
+ * on the stored row's own copy, above the stored row when its own stamp is not. Every other record is judged as from
+ * bc79b27: the merge, a payload the merge changed re-stamped above the stored row (push(): `max(upd + 1, now_ms(),
+ * row[0] + 1)`), an unchanged one whose stamp is not newer refused "stale" with the stored copy, and R2-1's refusal
+ * of one that says active, stamped no newer than the departure. `today`: the server as it is deployed, which reads
+ * neither field. Left out: W2, an owner's or a supervisor's reading going down on a current copy; no case lowers one.
+ * `rows`: job cards as they are, or { store, data } for another store. */
+const NEVER_PUT_BACK = META.concat(['_redacted', '_deleted', 'prevAssignees']);
 function contractServer(h, rows, opts) {
   const today = !!(opts && opts.today);
   const table = {};
   let rev = 20;
-  for (const d of rows) table['jobcards|' + d.id] = { data: clone(d), updatedAt: d.updatedAt, rev: ++rev };
+  for (const r of rows) {
+    const st = r.store && r.data ? r.store : 'jobcards', d = r.store && r.data ? r.data : r;
+    table[st + '|' + d.id] = { data: clone(d), updatedAt: d.updatedAt, rev: ++rev };
+  }
   h.server.table = table;
   h.server.reply = (body) => {
     const refused = [];
@@ -624,17 +644,22 @@ function contractServer(h, rows, opts) {
       const k = rec.store + '|' + rec.id, row = table[k];
       let data = Object.assign(clone(rec.data), { updatedAt: rec.updatedAt });
       const sent = JSON.stringify(data);
-      const onOld = !today && !!row && Number.isInteger(rec.base) && Array.isArray(rec.touched) && !data._deleted
-        && row.updatedAt > rec.base;
-      if (onOld) {
-        for (const f of R_JOB) {
-          if (rec.touched.indexOf(f) >= 0) continue;
+      const paired = !today && !!row && !row.data._deleted && !data._deleted && Number.isInteger(rec.base) && rec.base >= 0
+        && Array.isArray(rec.touched) && rec.touched.every((f) => typeof f === 'string');
+      const onOld = paired && rec.base < row.updatedAt;
+      if (paired) {
+        for (const f of Object.keys(row.data).concat(Object.keys(data))) {
+          if (rec.touched.indexOf(f) >= 0 || NEVER_PUT_BACK.indexOf(f) >= 0) continue;
           if (row.data[f] === undefined) delete data[f]; else data[f] = clone(row.data[f]);
         }
       }
-      if (row) data = mergeJob(row.data, data);
+      const undone = !!row && rec.store === 'drivers' && undoesDeparture(row.data, data);
+      if (undone && onOld) DEPARTURE.forEach((f) => { if (f in row.data) data[f] = clone(row.data[f]); else delete data[f]; });
+      if (row) data = mergeRec(rec.store, row.data, data, paired ? rec.touched : null);
       let at = rec.updatedAt;
-      if (row && (onOld || JSON.stringify(data) !== sent)) at = Math.max(at + 1, Date.now(), row.updatedAt + 1);
+      const changed = JSON.stringify(data) !== sent;
+      if (row && (onOld || (changed && !(undone && !paired && at <= row.updatedAt)))) at = Math.max(at + 1, Date.now(), row.updatedAt + 1);
+      else if (row && paired && !(at > row.updatedAt)) at = row.updatedAt + 1;
       if (row && !(at > row.updatedAt)) {
         refused.push({ store: rec.store, id: rec.id, reason: 'stale', server: { data: clone(row.data), updatedAt: row.updatedAt, rev: row.rev } });
         continue;
@@ -667,8 +692,9 @@ async function baseSentCase() {
   check('D2 …and beside it `touched`, the R fields DB.touched names against the same copy',
         said === 'priority,remark' && named(j1) === said);
   check('D2 …two edits offline, and `base` is still the copy the first one started from', !!j1 && j1.data.remark === 'pads ordered' && j1.base === S0);
-  check('D2 a record made on this device started from nothing: `base` 0, and every R field it has is its own',
-        !!j2 && j2.base === 0 && named(j2) === 'problem,status');
+  // CHANGED ON PURPOSE (third revision): every field it has, its key too, not its R fields alone.
+  check('D2 a record made on this device started from nothing: `base` 0, and every field it has is its own',
+        !!j2 && j2.base === 0 && named(j2) === 'id,problem,status');
   check('D2 a store with no R fields sends neither `base` nor `touched`', neither(p1));
   check('D2 a snapshot with no stamp in it (an earlier build\'s) sends neither, not a guess', neither(b2));
   // Taken, nothing saved since: off the list, and its base with it -- not written again for every record a push carried.
@@ -852,21 +878,26 @@ function roadReply(road) {
 }
 
 /* `base` and `touched` go together or not at all (the D2 contract as revised on 18 Dec), on both roads a record goes
- * by. `touched` is what DB.touched names against the same snapshot; [] when the change named no R field, and not left
+ * by. `touched` is what DB.touched names against the same snapshot; [] when the change named nothing, and not left
  * out, which would read as "cannot say"; and it grows with every edit made before the push lands, while `base` stays
- * on the copy the first one started from. A snapshot that cannot say -- one too large to hold, none, or one of a copy
- * that came with no stamp -- sends neither. Taken, a record's snapshot goes with it, and its next edit is measured from
- * the copy that went. */
+ * on the copy the first one started from. A snapshot that cannot say -- none, or one of a copy that came with no
+ * stamp -- sends neither. Taken, a record's snapshot goes with it, and its next edit is measured from the copy that
+ * went. CHANGED ON PURPOSE (third revision, 19 Dec 2026): `touched` names every field a change touched, not its R
+ * fields alone, so labour hours are named and [] is a save that changed nothing; and a field too large to hold is kept
+ * as a hash, so a gate check whose items carry a photo goes with both, its items named. */
 async function touchedCase(road) {
   const clock = { ms: 0 };
-  const h = load({ outbox: JSON.stringify(['jobcards|j1', 'jobcards|j3', 'gatechecks|g1', 'jobcards|j5', 'jobcards|j6']) }, { clock });
+  const h = load({ outbox: JSON.stringify(['jobcards|j1', 'jobcards|j3', 'jobcards|j4', 'gatechecks|g1', 'jobcards|j5', 'jobcards|j6']) }, { clock });
   const S0 = Date.now() - 600000, on = ', ' + road;
   await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Brakes weak', priority: 'normal', status: 'open', updatedAt: S0 });
   await h.DB.patch('jobcards', 'j1', (c) => { c.priority = 'high'; });
   // Labour hours only: no R field changed.
   await h.DB.putRaw('jobcards', { id: 'j3', problem: 'Horn', priority: 'normal', status: 'open', updatedAt: S0 });
   await h.DB.patch('jobcards', 'j3', (c) => { c.labourHours = 2; });
-  // A gate check whose items carry a photo: too large for its snapshot to hold (db.js BASE_MAX_BYTES).
+  // Saved with nothing changed but its stamp.
+  await h.DB.putRaw('jobcards', { id: 'j4', problem: 'Seat', status: 'open', labourHours: 1, updatedAt: S0 });
+  await h.DB.patch('jobcards', 'j4', (c) => { c.labourHours = 1; });
+  // A gate check whose items carry a photo: too large for its snapshot to hold as they are (db.js BASE_MAX_BYTES).
   await h.DB.putRaw('gatechecks', { id: 'g1', busId: 'b1', status: 'awaiting', updatedAt: S0,
     items: { brakes: { ok: true, photo: 'data:image/jpeg;base64,' + 'A'.repeat(20000) } } });
   await h.DB.patch('gatechecks', 'g1', (c) => { c.items.lights = { ok: true }; });
@@ -887,15 +918,18 @@ async function touchedCase(road) {
   h.server.reply = roadReply(road);
   await h.Sync.tick();
   await settle();
-  const j1 = lastSent(h, 'j1'), j3 = lastSent(h, 'j3'), g1 = lastSent(h, 'g1'), j5 = lastSent(h, 'j5'), j6 = lastSent(h, 'j6');
+  const j1 = lastSent(h, 'j1'), j3 = lastSent(h, 'j3'), j4 = lastSent(h, 'j4'), g1 = lastSent(h, 'g1'), j5 = lastSent(h, 'j5'), j6 = lastSent(h, 'j6');
   const went = sentOf(h, 'j1').length === (road === 'one at a time' ? 3 : 2);        // the walk sends each once more
   check('D2 `touched` goes beside `base`, naming what DB.touched names' + on,
         said1 === 'priority' && !!first && first.base === S0 && named(first) === said1);
   check('D2 …and a second edit before the push lands keeps the first `base`, and `touched` grows to name both' + on,
         went && said2 === 'priority,remark' && !!j1 && j1.base === S0 && named(j1) === said2 && j1.data.remark === 'pads ordered');
-  check('D2 a change that named no R field sends `touched` as [], not left out' + on,
-        !!j3 && j3.base === S0 && named(j3) === '' && j3.data.labourHours === 2);
-  check('D2 a snapshot too large to hold sends neither `base` nor `touched`' + on, neither(g1) && !!g1.data.items.lights);
+  check('D2 a change that named no R field names what it did change: labour hours' + on,
+        !!j3 && j3.base === S0 && named(j3) === 'labourHours' && j3.data.labourHours === 2);
+  check('D2 a save that changed nothing sends `touched` as [], not left out' + on,
+        !!j4 && j4.base === S0 && named(j4) === '');
+  check('D2 a field too large to hold goes as a hash, and the record with both, its items named' + on,
+        !!g1 && g1.base === S0 && named(g1) === 'items' && !!g1.data.items.lights);
   check('D2 …nor does a change with no snapshot behind it, or one whose copy came with no stamp' + on,
         neither(j5) && neither(j6) && j6.data.remark === 'belt loose');
   // Taken: off the list and its snapshot with it, and the next edit starts from the copy that went.
@@ -932,53 +966,336 @@ async function touchedWalkCase() {
         && named(sent[1]) === 'priority,remark');
 }
 
-/* THE PROBE THAT REVISED THE CONTRACT (18 Dec), and t_lost_update.py, each against the revised contract's server and
- * against today's. The mechanic's phone holds job card j1, goes offline and changes it while somebody changes it on
- * another device, and comes back.
+/* ---- the whole record (D2, third revision, 19 Dec 2026) ----------------------------------------------------------
+ * `touched` named R fields alone, and a server holding a newer copy keeps its own value of every field a push does not
+ * name: so every other field of an old copy went in as the phone held it. A storekeeper's part issue made offline put
+ * back the supervisor's reassignment (assignees, assignedTo), and prevAssignees then took the card off the new
+ * mechanic's phone (R2-2); the same for a card's bus, a bus's papers and its broken odometer, a crew record's status.
+ * Now the snapshot is the whole copy a change started from, and `touched` names every top-level field the record as it
+ * goes has changed since: a value changed, a field added, a field taken off -- never a stamp the server writes
+ * (updatedAt, _by, _byRole, _org, _createdBy, _createdRole), which it would ignore anyway, and in key order. */
+const STAMPS = { _by: 'u-sup', _byRole: 'supervisor', _org: 'mt', _createdBy: 'u-sup', _createdRole: 'supervisor' };
+async function wholeTouchedCase(road) {
+  const h = load({ outbox: JSON.stringify(['jobcards|j1', 'jobcards|j2']) });
+  const S0 = Date.now() - 600000, on = ', ' + road;
+  await h.DB.putRaw('jobcards', Object.assign({ id: 'j1', busId: 'b1', problem: 'Clutch slipping', priority: 'normal',
+    status: 'in-progress', assignees: [{ userId: 'u-m1', name: 'Mukesh' }], assignedTo: 'u-m1', oldPart: 'p3', updatedAt: S0 }, STAMPS));
+  await h.DB.patch('jobcards', 'j1', (c) => {
+    c.assignees = [{ userId: 'u-m2', name: 'Imran' }];      // changed, and no R field
+    c.startAt = S0 + 1000;                                  // added
+    delete c.oldPart;                                       // taken off
+    Object.assign(c, { _by: 'u-store', _byRole: 'store', _org: 'other', _createdBy: 'u-x', _createdRole: 'store' });
+  });
+  // The list a screen built again with its keys the other way round, beside a real change: the same value, not named.
+  await h.DB.putRaw('jobcards', { id: 'j2', problem: 'Horn', priority: 'normal', status: 'open',
+    assignees: [{ userId: 'u-m1', name: 'Mukesh' }], updatedAt: S0 });
+  await h.DB.patch('jobcards', 'j2', (c) => { c.assignees = [{ name: 'Mukesh', userId: 'u-m1' }]; c.priority = 'high'; });
+  h.server.reply = roadReply(road);
+  h.Sync.start({});
+  await settle();
+  h.stopTimers();
+  const j1 = lastSent(h, 'j1'), j2 = lastSent(h, 'j2');
+  check('D2 `touched` names a field outside R that changed, one added and one taken off, in key order' + on,
+        !!j1 && j1.base === S0 && named(j1) === 'assignees,oldPart,startAt' && !('oldPart' in j1.data) && j1.data.startAt === S0 + 1000);
+  check('D2 …never updatedAt or a stamp the server writes, though the record goes with every one of them changed' + on,
+        !!j1 && j1.data._by === 'u-store' && j1.updatedAt !== S0 && META.every((f) => j1.touched.indexOf(f) < 0));
+  check('D2 …and not a list built again with its keys in another order: the same value' + on,
+        !!j2 && j2.base === S0 && named(j2) === 'priority');
+}
+
+/* During a deploy a device can run this sync.js with the db.js before it (the service worker refreshes file by file),
+ * whose basesOf answers { at, base }: R fields, which cannot say what else changed. Neither goes. */
+async function mixedBuildCase() {
+  const h = load({ outbox: JSON.stringify(['jobcards|j1']) });
+  const S0 = Date.now() - 600000;
+  await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Horn', priority: 'normal', status: 'open', labourHours: 1, updatedAt: S0 });
+  await h.DB.patch('jobcards', 'j1', (c) => { c.labourHours = 3; });
+  h.DB.basesOf = async (keys) => {
+    const out = {};
+    keys.forEach((k) => { out[k] = { at: S0, base: { problem: 'Horn', priority: 'normal', status: 'open' } }; });
+    return out;
+  };
+  h.server.reply = roadReply('in a batch');
+  h.Sync.start({});
+  await settle();
+  h.stopTimers();
+  const j1 = lastSent(h, 'j1');
+  check('D2 with the db.js of the build before, whose snapshots hold R fields alone, a push sends neither', neither(j1) && j1.data.labourHours === 3);
+}
+
+/* A field too big to keep in the snapshot -- over db.js BASE_MAX_BYTES (16 KB of JSON): a gate check's items carry
+ * their photos, a card can carry an upload that failed as its bytes -- is kept as its hash and its length, and named
+ * whenever either has moved. Before, one such field made the whole snapshot "unbounded" and the record went with
+ * neither, which the third revision's server judges by its stamp: a gate check released on an old copy would then
+ * have gone in with every other field as it was held. */
+async function bigFieldCase() {
+  const h = load({ outbox: JSON.stringify(['gatechecks|g1', 'gatechecks|g2', 'jobcards|j7']) });
+  const S0 = Date.now() - 600000;
+  const photo = 'data:image/jpeg;base64,' + 'A'.repeat(20000);
+  await h.DB.putRaw('gatechecks', { id: 'g1', busId: 'b1', status: 'awaiting', updatedAt: S0, items: { brakes: { ok: true, photo } } });
+  await h.DB.patch('gatechecks', 'g1', (c) => { c.status = 'released'; });                   // items as they were
+  await h.DB.putRaw('gatechecks', { id: 'g2', busId: 'b2', status: 'awaiting', updatedAt: S0, items: { brakes: { ok: true, photo } } });
+  await h.DB.patch('gatechecks', 'g2', (c) => { c.items.brakes.ok = false; });              // one item changed, photo kept
+  await h.DB.putRaw('jobcards', { id: 'j7', problem: 'Mirror', status: 'open', updatedAt: S0, beforePhotos: [photo] });
+  await h.DB.patch('jobcards', 'j7', (c) => { c.beforePhotos = [photo.slice(0, -1) + 'B']; }); // same length, other bytes
+  const snap = await h.DB._rawGet('outboxbase', 'gatechecks|g1');
+  h.server.reply = roadReply('in a batch');
+  h.Sync.start({});
+  await settle();
+  h.stopTimers();
+  const g1 = lastSent(h, 'g1'), g2 = lastSent(h, 'g2'), j7 = lastSent(h, 'j7');
+  check('D2 a field over 16 KB is held in the snapshot as its hash and its length, not as the value',
+        !!snap && snap.whole === true && !('items' in snap.base) && !!snap.hashed && typeof snap.hashed.items.h === 'number'
+        && snap.hashed.items.n > 16384 && JSON.stringify(snap).length < 1000);
+  check('D2 …not named when it has not changed, and the record goes with both', !!g1 && g1.base === S0 && named(g1) === 'status');
+  check('D2 …named when it has', !!g2 && g2.base === S0 && named(g2) === 'items');
+  check('D2 …and named when its length is the same and its bytes are not', !!j7 && j7.base === S0 && named(j7) === 'beforePhotos');
+}
+
+// Unchanged only when the hash AND the length match: a snapshot that agrees on one of them names the field.
+async function hashLengthCase() {
+  const h = load();
+  const items = { brakes: { ok: true, photo: 'data:image/jpeg;base64,' + 'A'.repeat(20000) } };
+  await h.DB.putRaw('gatechecks', { id: 'g1', busId: 'b1', status: 'awaiting', items, updatedAt: 5 });
+  const real = h.DB.hashOf ? h.DB.hashOf(items) : { h: 0, n: 0 };   // none before this build: every one then names it
+  const said = async (hashed) => {
+    await h.DB._putBase({ key: 'gatechecks|g1', store: 'gatechecks', id: 'g1', whole: true, baseAt: 5, at: Date.now(),
+      base: { id: 'g1', busId: 'b1', status: 'awaiting' }, hashed: { items: hashed } });
+    return (await h.DB.touched('gatechecks', 'g1')).join(',');
+  };
+  const same = await said(real), longer = await said({ h: real.h, n: real.n + 1 }), other = await said({ h: real.h + 1, n: real.n });
+  h.stopTimers();
+  check('D2 a field held as a hash is unchanged when its hash and its length both match', same === '');
+  check('D2 …and named when only its hash does, or only its length', longer === 'items' && other === 'items');
+}
+
+/* A snapshot an earlier build took holds R fields alone: bc79b27's with no stamp, the build before this one's (S1c)
+ * with one. It cannot say what else changed, so the record goes with neither, as from bc79b27, and the server judges
+ * it by its stamp; touched() still names its R fields, for a stale refusal to put back, as it did. */
+async function olderSnapshotCase() {
+  const h = load({ outbox: JSON.stringify(['jobcards|j1', 'jobcards|j2', 'jobcards|j3']) });
+  const S0 = Date.now() - 600000, at = Date.now() - 300000;
+  // Changed on this device by the earlier build and still owed: on disk as it was saved, its snapshot beside it.
+  await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Horn', priority: 'high', status: 'open', labourHours: 2, updatedAt: at });
+  await h.DB._putBase({ key: 'jobcards|j1', store: 'jobcards', id: 'j1', base: { problem: 'Horn', priority: 'normal', status: 'open' }, at });
+  await h.DB.putRaw('jobcards', { id: 'j2', problem: 'Fan', priority: 'high', status: 'open', labourHours: 2, updatedAt: at });
+  await h.DB._putBase({ key: 'jobcards|j2', store: 'jobcards', id: 'j2', base: { problem: 'Fan', priority: 'normal', status: 'open' }, baseAt: S0, at });
+  // The same, and changed again since by this build: the snapshot the change started from stays its base.
+  await h.DB.putRaw('jobcards', { id: 'j3', problem: 'Seat', priority: 'normal', status: 'open', updatedAt: at });
+  await h.DB._putBase({ key: 'jobcards|j3', store: 'jobcards', id: 'j3', base: { problem: 'Seat', priority: 'normal', status: 'new' }, baseAt: S0, at });
+  await h.DB.patch('jobcards', 'j3', (c) => { c.labourHours = 1; });
+  const said = (await h.DB.touched('jobcards', 'j2')).join(',') + '|' + (await h.DB.touched('jobcards', 'j3')).join(',');
+  h.server.reply = roadReply('in a batch');
+  h.Sync.start({});
+  await settle();
+  h.stopTimers();
+  const j1 = lastSent(h, 'j1'), j2 = lastSent(h, 'j2'), j3 = lastSent(h, 'j3');
+  check('D2 a change owed under a snapshot of R fields with no stamp (bc79b27\'s) goes with neither `base` nor `touched`',
+        neither(j1) && j1.data.priority === 'high');
+  check('D2 …nor under one with a stamp (the build before this one\'s), though it changed a field outside R',
+        neither(j2) && j2.data.labourHours === 2);
+  check('D2 …nor when this build changed it again since', neither(j3) && j3.data.labourHours === 1);
+  check('D2 …and touched() names the R fields such a snapshot can say, as it did', said === 'priority|status');
+}
+
+/* The second edit made offline keeps the first `base`, and `touched` grows to name both fields, neither of them R; a
+ * record the server took keeps no snapshot, and its next edit starts from the copy that went. */
+async function wholeEditsCase(road) {
+  const clock = { ms: 0 };
+  const h = load({ outbox: JSON.stringify(['jobcards|j1']) }, { clock });
+  const S0 = Date.now() - 600000, on = ', ' + road;
+  await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Brakes weak', status: 'open', assignees: [{ userId: 'u-m1' }], updatedAt: S0 });
+  await h.DB.patch('jobcards', 'j1', (c) => { c.assignees = [{ userId: 'u-m2' }]; });
+  h.server.reply = () => { throw new Error('offline'); };
+  h.Sync.start({});
+  await settle();
+  const first = lastSent(h, 'j1');
+  await h.DB.patch('jobcards', 'j1', (c) => { c.labourHours = 3; });                     // a second edit, still offline
+  clock.ms += 600000;                                                                  // past the back-off
+  h.server.reply = roadReply(road);
+  await h.Sync.tick();
+  await settle();
+  const j1 = lastSent(h, 'j1');
+  check('D2 a second edit offline keeps the first `base`, and `touched` grows to name both, neither an R field' + on,
+        !!first && first.base === S0 && named(first) === 'assignees' && !!j1 && j1.base === S0 && named(j1) === 'assignees,labourHours');
+  const kept = await h.DB._rawGet('outboxbase', 'jobcards|j1');
+  await h.DB.patch('jobcards', 'j1', (c) => { c.partsUsed = [{ partId: 'p1', qty: 1 }]; });
+  h.server.reply = roadReply(road);
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const next = lastSent(h, 'j1');
+  check('D2 taken, the record keeps no snapshot, and its next edit is measured from the copy that went' + on,
+        !kept && !!next && next !== j1 && next.base === j1.updatedAt && named(next) === 'partsUsed' && h.Sync.info().pending === 0);
+}
+
+/* ---- a pull over a change still owed, and a stale re-apply, keep every field it touched (D2, third revision) -------
+ * The pull writes the server's copy over a record this device still owes, and puts this device's fields back on top:
+ * the ones DB.touchedMany names. They were the R fields alone, so labour hours saved offline were written over by
+ * the pull's copy, and the key kept for the server then pushed the server's hours back -- the change gone, nothing
+ * owed for it, nobody told (b77ab6f, reproduced here). Now every field the change touched is put back, and only an R
+ * field two people set is told: labour hours have the server's rule, the larger. The stale re-apply, for a server
+ * that reads neither `base` nor `touched`, puts back the same fields; under b77ab6f a change that named no R field was
+ * set aside "stale-unresolved" instead. */
+async function pullKeepsAllCase(road) {
+  const clock = { ms: 0 };
+  const h = load({ outbox: JSON.stringify(['jobcards|j1']), lastRev: '0' }, { clock });
+  const S0 = Date.now() - 3600000, R1 = Date.now() + 60000, on = ', ' + road;
+  if (road === 'one at a time') h.DB.bulkPutRaw = async () => { throw new Error('transaction aborted'); };
+  const card = { id: 'j1', busId: 'b1', problem: 'brakes', status: 'open', notes: '', labourHours: 1, partRequests: [], updatedAt: S0 };
+  await h.DB.putRaw('jobcards', clone(card));
+  await h.DB.patch('jobcards', 'j1', (c) => { c.labourHours = 4; c.notes = 'pads done'; });
+  // Meanwhile the store asked for a part on the card and put the hours at 2: the other phone's copy, newer.
+  h.server.pullRecords = [{ store: 'jobcards', id: 'j1', rev: 9, updatedAt: R1,
+    data: Object.assign({}, card, { labourHours: 2, partRequests: [{ id: 'pr1', partId: 'p5', qty: 1 }], updatedAt: R1 }) }];
+  h.server.reply = () => { throw new Error('offline'); };
+  const seen = { calls: 0, reasons: [] };
+  h.Sync.start({ onRefused: (n, reasons) => { seen.calls++; seen.reasons.push(...reasons); } });
+  await settle();
+  const row = await h.DB._rawGet('jobcards', 'j1');
+  check('D2 a pull over a change still owed keeps its labour hours (4), not the server\'s (2)' + on, row.labourHours === 4);
+  check('…and its note, with the server\'s part request landed beside them' + on,
+        row.notes === 'pads done' && (row.partRequests || []).length === 1);
+  check('…still owed, and nobody told of hours two people set: the server takes the larger' + on,
+        h.Sync.info().pending === 1 && seen.calls === 0);
+  const tried = sentOf(h, 'j1').length;
+  h.server.pullRecords = [];
+  h.server.reply = () => ({ ok: true, applied: 1, rejected: 0, refused: [], maxRev: 11 });
+  clock.ms += 600000;                                                                  // back online, past the back-off
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const sent = lastSent(h, 'j1');
+  check('…and the push back online carries them: `base` the copy that landed, `touched` the hours and the note' + on,
+        sentOf(h, 'j1').length > tried && sent.data.labourHours === 4 && sent.data.notes === 'pads done' && sent.base === R1
+        && named(sent) === 'labourHours,notes' && h.Sync.info().pending === 0);
+}
+
+/* A gate check's items held as a hash (over BASE_MAX_BYTES): this device changed them, and the pull's copy either
+ * carried them forward or changed them too. Compared by the hash, not as JSON. */
+async function pullHashedCase(theyChanged, road) {
+  const h = load({ outbox: JSON.stringify(['gatechecks|g1']), lastRev: '0' });
+  if (road === 'one at a time') h.DB.bulkPutRaw = async () => { throw new Error('transaction aborted'); };
+  const on = road ? ', ' + road : '';
+  const S0 = Date.now() - 3600000, R1 = Date.now() + 60000;
+  const photo = 'data:image/jpeg;base64,' + 'QUJD'.repeat(6000);                        // a failed upload, inline
+  const items = [{ key: 'tyres', ok: true, photos: [photo] }, { key: 'lights', ok: true, photos: [] }];
+  await h.DB.putRaw('gatechecks', { id: 'g1', busId: 'b1', status: 'awaiting', items: clone(items), updatedAt: S0 });
+  await h.DB.patch('gatechecks', 'g1', (g) => { g.items[1].ok = false; });              // this device: lights fail
+  const theirs = theyChanged ? [{ key: 'tyres', ok: false, photos: [photo] }, { key: 'lights', ok: true, photos: [] }] : clone(items);
+  h.server.pullRecords = [{ store: 'gatechecks', id: 'g1', rev: 9, updatedAt: R1,
+    data: { id: 'g1', busId: 'b1', status: 'awaiting', remark: 'seen at gate', items: theirs, updatedAt: R1 } }];
+  h.server.reply = () => { throw new Error('offline'); };
+  const seen = { calls: 0, reasons: [] };
+  h.Sync.start({ onRefused: (n, reasons) => { seen.calls++; seen.reasons.push(...reasons); } });
+  await settle();
+  h.stopTimers();
+  const row = await h.DB._rawGet('gatechecks', 'g1');
+  const mine = !!row.items && row.items[1].ok === false && row.items[0].photos[0] === photo && row.remark === 'seen at gate';
+  if (!theyChanged) {
+    check('D2 items held as a hash, carried forward by the other device: this device\'s change kept, nobody told' + on,
+          mine && seen.calls === 0 && h.Sync.info().pending === 1);
+  } else {
+    check('D2 …and changed by it too: a collision, named, this device\'s change still on top',
+          mine && seen.calls === 1 && /stale-conflict \(items\)/.test(seen.reasons[0] || ''));
+  }
+}
+
+async function staleWholeCase() {
+  const h = load({ outbox: JSON.stringify(['jobcards|j1']) });
+  const S0 = Date.now() - 3600000, AT = Date.now() + 120000;
+  const card = { id: 'j1', busId: 'b1', problem: 'brakes', status: 'open', labourHours: 1, oldPart: 'compressor', updatedAt: S0 };
+  await h.DB.putRaw('jobcards', clone(card));
+  await h.DB.patch('jobcards', 'j1', (c) => { c.labourHours = 4; delete c.oldPart; });  // neither an R field
+  const srv = Object.assign({}, card, { partRequests: [{ id: 'pr1', partId: 'p5', qty: 1 }], updatedAt: AT });
+  // Today's server: it reads neither field and refuses the older copy as stale, carrying its own.
+  h.server.reply = (body, n) => (n === 1
+    ? { ok: true, applied: 0, rejected: 1, maxRev: 11, refused: [{ store: 'jobcards', id: 'j1', reason: 'stale', server: { data: srv, updatedAt: AT, rev: 7 } }] }
+    : { ok: true, applied: 1, rejected: 0, refused: [], maxRev: 12 });
+  const seen = { calls: 0, reasons: [] };
+  // What the re-apply writes, as it hands it over: this fake keeps rows as JSON, a real IndexedDB keeps undefined.
+  const wrote = [], putRaw = h.DB.putRaw;
+  h.DB.putRaw = function (store, obj) { wrote.push(Object.keys(obj)); return putRaw.apply(this, arguments); };
+  h.Sync.start({ onRefused: (n, reasons) => { seen.calls++; seen.reasons.push(...reasons); } });
+  await settle();
+  await h.Sync.tick();
+  await settle();
+  h.stopTimers();
+  const sent = sentOf(h, 'j1');
+  const again = sent[1];
+  check('D2 a stale refusal of a change that named no R field is re-applied and sent again, nobody told',
+        sent.length === 2 && seen.calls === 0 && h.Sync.info().pending === 0);
+  check('…carrying this device\'s labour hours on the server\'s copy, the part request beside them',
+        !!again && again.data.labourHours === 4 && (again.data.partRequests || []).length === 1);
+  check('…and not the old part the change took off, on the wire or on the copy it wrote',
+        !!again && !('oldPart' in again.data) && wrote.length === 1 && wrote[0].indexOf('oldPart') < 0);
+}
+
+/* THE PROBES THAT REVISED THE CONTRACT (18 and 19 Dec), and t_lost_update.py, each against the third revision's server
+ * and against today's. A phone holds a record, goes offline and changes it while somebody changes it on another
+ * device, and comes back.
  *   A  a note and labour hours, while the store asks for a part. Under the first contract the push was refused as
  *      stale, the re-apply here put back only the note, and the hours were gone with nothing owed and nobody told.
  *   B  labour hours alone, while the supervisor closes the card. Refused, it had no R field to put back: put aside
  *      "stale-unresolved", and refused again on every Retry.
  *   C  t_lost_update.py's: a note, while the supervisor closes the card. Before D2, the close was lost.
- * Against the revised server every change of both devices is kept, in one push, and the phone's next pull brings it
+ *   R2-2, R2-4, R2-1  the review of 18 Dec, against the second revision, whose `touched` named R fields alone: a field
+ *      outside R that the phone did not change went in as it held it -- the supervisor's reassignment put back by a
+ *      part issue, a close and sign-off by a desk's remark, a departure by a phone number.
+ * Against the third revision every change of both devices is kept, in one push, and the phone's next pull brings it
  * the server's copy. Today's server reads neither field, and each scenario must end there exactly where it ends for a
  * device that sends neither (a db.js with no snapshot reader): this half changes nothing until the server half ships.
- * (There B and C still lose the close. That is D2 itself, which the server half fixes.) */
+ * (There B, C and the three reviews still lose what they lose. That is D2 itself, which the server half fixes.) */
+// CHANGED ON PURPOSE (third revision): `touched` names labour hours, which are no R field, beside the note.
 const PROBES = [
   { name: 'A', what: 'a note and labour hours added offline while the store asks for a part',
-    theirs: { partRequests: [{ id: 'pr1', partId: 'p5', qty: 1 }] }, mine: { notes: 'clutch plate replaced', labourHours: 4 }, touched: 'notes' },
+    theirs: { partRequests: [{ id: 'pr1', partId: 'p5', qty: 1 }] }, mine: { notes: 'clutch plate replaced', labourHours: 4 }, touched: 'labourHours,notes' },
   { name: 'B', what: 'labour hours alone, offline, while the supervisor closes the card',
-    theirs: { status: 'done', closedBy: 'u-sup' }, mine: { labourHours: 4 }, touched: '' },
+    theirs: { status: 'done', closedBy: 'u-sup' }, mine: { labourHours: 4 }, touched: 'labourHours' },
   { name: 'C', what: 'a note added offline to a card closed meanwhile (t_lost_update.py)',
     theirs: { status: 'done', closedBy: 'u-sup' }, mine: { notes: 'compressor clutch replaced' }, touched: 'notes', pullFirst: true },
+  /* The third revision's own three (the review of 18 Dec): a field outside R that the phone did not change, on an old
+   * copy, went in as the phone held it. */
+  { name: 'R2-2', what: 'the storekeeper\'s part issue, offline on an old copy, while the supervisor reassigns the card',
+    theirs: { assignees: [{ userId: 'u-m2' }], assignedTo: 'u-m2' }, mine: { partsUsed: [{ partId: 'p1', qty: 1, cost: 1800 }] },
+    touched: 'partsUsed' },
+  { name: 'R2-4', what: 'the desk\'s remark, on a copy from before the card was closed and signed off',
+    theirs: { status: 'verified', closedBy: 'u-m1', closedAt: Date.now() - 900000, verifiedBy: 'u-sup', verifiedAt: Date.now() - 600000 },
+    mine: { remark: 'bill checked' }, touched: 'remark' },
+  { name: 'R2-1', what: 'the crew manager\'s phone number, on a copy from before the crew record was marked left',
+    store: 'drivers', rec: { id: 'd1', name: 'Ramlal', phone: '98290 11111', busId: 'b1', status: 'active' },
+    theirs: { status: 'left', leftAt: Date.now() - 600000, leftReasonKey: 'resigned' }, mine: { phone: '98290 99999' }, touched: 'phone' },
 ];
 // One scenario against one server: 'revised', 'today', or 'today, sent neither'.
 async function probeRun(p, server) {
-  const h = load({ outbox: JSON.stringify(['jobcards|j1']), lastRev: p.pullFirst ? '0' : '10' });
+  const store = p.store || 'jobcards';
   const S0 = Date.now() - 3600000, S1 = Date.now() - 600000;
-  const card = { id: 'j1', busId: 'b1', problem: 'Clutch slipping', priority: 'normal', status: 'in-progress', partRequests: [], updatedAt: S0 };
-  await h.DB.putRaw('jobcards', clone(card));                                         // the phone holds the card
+  const card = Object.assign(clone(p.rec || { id: 'j1', busId: 'b1', problem: 'Clutch slipping', priority: 'normal', status: 'in-progress',
+    partRequests: [], assignees: [{ userId: 'u-m1' }], assignedTo: 'u-m1' }), { updatedAt: S0 });
+  const id = card.id;
+  const h = load({ outbox: JSON.stringify([store + '|' + id]), lastRev: p.pullFirst ? '0' : '10' });
+  await h.DB.putRaw(store, clone(card));                                              // the phone holds the record
   const theirs = Object.assign(clone(card), clone(p.theirs), { updatedAt: S1 });
-  contractServer(h, [theirs], { today: server !== 'revised' });                        // the other device's change
+  contractServer(h, [{ store, data: theirs }], { today: server !== 'revised' });       // the other device's change
   if (server === 'today, sent neither') h.DB.basesOf = undefined;
-  await h.DB.patch('jobcards', 'j1', (c) => { Object.assign(c, clone(p.mine)); });     // the phone's, offline
+  await h.DB.patch(store, id, (c) => { Object.assign(c, clone(p.mine)); });           // the phone's, offline
   // Back online. C as t_lost_update.py has it: the pull first, and the close in it, older than the note so it does not
   // land, beside a card that does.
   if (p.pullFirst) {
-    h.server.pullRecords = [{ store: 'jobcards', id: 'j1', rev: 21, updatedAt: S1, data: clone(theirs) },
+    h.server.pullRecords = [{ store, id, rev: 21, updatedAt: S1, data: clone(theirs) },
       { store: 'jobcards', id: 'j8', rev: 22, updatedAt: S1, data: { id: 'j8', problem: 'Seat torn', status: 'open', updatedAt: S1 } }];
   }
   h.Sync.start({});
   await settle();
   h.server.pullRecords = [];
   for (let i = 0; i < 3 && h.Sync.info().pending; i++) { await h.Sync.tick(); await settle(); }
-  const row = h.server.table['jobcards|j1'];
-  h.server.pullRecords = [{ store: 'jobcards', id: 'j1', rev: row.rev, updatedAt: row.updatedAt, data: clone(row.data) }];
+  const row = h.server.table[store + '|' + id];
+  h.server.pullRecords = [{ store, id, rev: row.rev, updatedAt: row.updatedAt, data: clone(row.data) }];
   await h.Sync.tick();                                                                // the phone's next pull
   await settle();
   h.stopTimers();
   const info = h.Sync.info();
-  return { server: row.data, local: await h.DB._rawGet('jobcards', 'j1'), sent: sentOf(h, 'j1'),
+  return { server: row.data, local: await h.DB._rawGet(store, id), sent: sentOf(h, id),
            owed: info.pending, aside: info.quarantined };
 }
 // A run as it can be held against another: without the stamps, which are the clock's, and without `base` and `touched`.
@@ -992,7 +1309,7 @@ async function probeCase() {
     const both = (row) => !!row && Object.keys(p.theirs).concat(Object.keys(p.mine)).every((f) =>
       JSON.stringify(row[f]) === JSON.stringify(f in p.mine ? p.mine[f] : p.theirs[f]));
     const r = await probeRun(p, 'revised');
-    check('D2 (' + p.name + ') ' + p.what + ': against the revised contract both devices\' changes are on the server', both(r.server));
+    check('D2 (' + p.name + ') ' + p.what + ': against the third revision both devices\' changes are on the server', both(r.server));
     check('D2 (' + p.name + ') …in one push, with `base` and `touched` [' + p.touched + ']',
           r.sent.length === 1 && Number.isInteger(r.sent[0].base) && named(r.sent[0]) === p.touched);
     check('D2 (' + p.name + ') …nothing owed, nothing put aside, and the phone\'s next pull brings it the server\'s copy',
@@ -1091,6 +1408,20 @@ function isolationCase() {
   await touchedCase('in a batch');
   await touchedCase('one at a time');
   await touchedWalkCase();
+  await wholeTouchedCase('in a batch');
+  await wholeTouchedCase('one at a time');
+  await mixedBuildCase();
+  await bigFieldCase();
+  await hashLengthCase();
+  await olderSnapshotCase();
+  await wholeEditsCase('in a batch');
+  await wholeEditsCase('one at a time');
+  await pullKeepsAllCase('a page');
+  await pullKeepsAllCase('one at a time');
+  await pullHashedCase(false);
+  await pullHashedCase(false, 'one at a time');
+  await pullHashedCase(true);
+  await staleWholeCase();
   await probeCase();
   noDialogCase();
   isolationCase();

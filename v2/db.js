@@ -270,19 +270,24 @@ const _dirtyStores = new Set();
 const _dirtyGen = new Map();
 const _markDirty = (store) => { _dirtyStores.add(store); _dirtyGen.set(store, (_dirtyGen.get(store) || 0) + 1); };
 
-/* What a pending change is measured against -- for the residual stores only.
+/* What a pending change is measured against: on five stores, the WHOLE record as it stood before the change.
  *
- * A stale refusal is the one case where this device has to re-apply its own
- * change on top of the server's copy, and to do that it has to know WHICH fields
- * it changed. It cannot ask (contract §4.0: no screen ever asks a person to
- * adjudicate a clock) and it cannot work it out by diffing against the server's
- * copy, because that diff cannot tell this device's edit from the other device's.
+ * This device has to say which fields it changed -- to the server beside every push (`touched`, server bug D2), to
+ * the pull that overtakes a change still owed, and to a re-apply after a stale refusal -- and it cannot work that out
+ * by diffing against the server's copy, which cannot tell this device's edit from the other device's. It cannot ask
+ * either (contract §4.0: no screen ever asks a person to adjudicate a clock). So the copy the change started from is
+ * kept, and a field differs from it or it does not.
  *
- * Only the fields contract §4.4 marks **R** ever reach this path: everything else
- * is merged on the server by a domain rule and is never refused at all. So this is
- * a handful of named fields on five stores rather than a copy of every record --
- * which is what the first draft of the contract proposed and then retired, because
- * a job card's photo array can carry a failed upload inline as a `data:` URL.
+ * It held the R fields alone (contract §4.4), and that lost work (D2, third revision, 19 Dec 2026). A server holding a
+ * newer copy keeps its own value of every field the push does not name, and a push that could name R fields only
+ * went in with every other field as the phone held it: a storekeeper's part issue made offline put back the
+ * supervisor's reassignment (R2-2), and the pull put the server's labour hours over a change still waiting to go.
+ * Now every top-level field is held, and every one that differs is named. What made the contract's first draft
+ * retire a copy of every record -- a photo array carrying a failed upload inline as a `data:` URL -- is answered by
+ * BASE_MAX_BYTES below rather than by leaving fields out.
+ *
+ * R_FIELDS is still what it was: the stores that keep a snapshot, the fields a pull calls a collision worth telling
+ * a person about (v2/pullapply.js), and all an earlier build's snapshot holds.
  *
  * `parts` is deliberately NOT here. §4.4 says in plain words that a lost qty
  * decrement is unfixed, and a base snapshot for it would make it look otherwise. */
@@ -293,42 +298,120 @@ const R_FIELDS = {
   components: ['state'],
   gatechecks: ['items'],
 };
-/* A base value this big is not something one person typed into one field --
- * gatechecks.items carries an item's photos. Rather than store it, the snapshot
- * records that it HAS no usable base: touched() then reports nothing, so sync
- * surfaces the refusal with a reason and a Retry instead of guessing. Bounded by
- * construction beats bounded by hope, which is the claim §4.2 retired. */
+/* A field whose JSON is longer than this is not something one person typed --
+ * gatechecks.items carries an item's photos, a card can carry an upload that
+ * failed as its bytes -- and the snapshot keeps its hash and its length instead
+ * of the value. Such a field is named whenever either has moved, so a change to
+ * it is never left out; the cost is that it cannot be put back from here, and it
+ * never has to be: what is put back is this device's own value, which it holds.
+ * (An earlier build gave up on the whole snapshot instead, `unbounded`, and the
+ * record went with nothing named.) Bounded by construction beats bounded by hope,
+ * which is the claim §4.2 retired. */
 const BASE_MAX_BYTES = 16384;
 const BASE_STORE = 'outboxbase';
 const baseKey = (store, id) => store + '|' + id;
 const _sameVal = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
-// The R fields where a record differs from its base: what touched() names, in R_FIELDS order, wherever it is asked.
+// The R fields where a record differs from an EARLIER build's snapshot, which holds them alone: in R_FIELDS order.
 const _touchedOf = (store, base, row) => R_FIELDS[store].filter((f) => !_sameVal(base[f], row[f]));
 
-/* The snapshot row for `row`'s R fields, or null for a store that has none.
+/* Never named, never held: the stamps the server writes on every record (sync_server.py _META), which it ignores in
+ * `touched` and which differ from the copy a change started from on every save, and this device's own marks
+ * (v2/sync.js LOCAL_MARKS), which never leave it. */
+const _NEVER_NAMED = new Set(['updatedAt', '_by', '_byRole', '_org', '_createdBy', '_createdRole',
+                              '_unsent', '_closedHere', '_refusedHere']);
+/* A value as JSON with every object's keys in order, so two copies of one value compare the same however a screen
+ * built them. Compared as written instead, a list of assignees rebuilt with its keys the other way round would be
+ * named as changed, and a server holding a newer copy would keep this device's old value of it: the loss `touched`
+ * is there to prevent. */
+function _canon(v) {
+  return JSON.stringify(v === undefined ? null : v, (k, x) => {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return x;
+    const out = {};
+    Object.keys(x).sort().forEach((n) => { out[n] = x[n]; });
+    return out;
+  });
+}
+/* cyrb53 (bryc, public domain): two 32-bit lanes, 64 bits of state, a 53-bit answer. A field over BASE_MAX_BYTES is
+ * kept as this and its length, and called unchanged only when both match. Chosen for the office's Core 2 Duos: no
+ * library, nothing newer than Math.imul, and one pass over the characters (measured in v2/db.js's commit). */
+function _hash53(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+// What a snapshot keeps of a field too big to hold, as handed to a pull (touchedMany): DB.sameBase knows it.
+function _Hashed(m) { this.h = m.h; this.n = m.n; }
+const _sameHashed = (m, v) => {
+  if (v === undefined) return false;
+  const j = _canon(v);
+  return j.length === m.n && _hash53(j) === m.h;
+};
+
+/* The snapshot row for `row`, the copy a change starts from, or null for a store that keeps none.
+ *
+ * `whole` marks this build's: every top-level field of the copy, the ones over BASE_MAX_BYTES as a hash and a length
+ * (`hashed`), the stamps and this device's marks left out (_NEVER_NAMED). A snapshot without it is an earlier build's,
+ * R fields alone, and cannot say what else changed: touched() then names its R fields, as it did, and the push sends
+ * neither `base` nor `touched` (basesOf).
  *
  * `baseAt` is the stamp of that copy (server bug D2, 17 Dec 2026): a device sent its whole record with only its own
  * stamp, so the server could not tell a change made on the copy it holds from one made on a copy somebody has changed
  * since, and a note added offline to a card closed meanwhile put the card back open. The push sends it as `base`, and
- * beside it, always, `touched`: the R fields the record that goes has changed from the ones held here (basesOf,
- * touchedFrom). With both, a server holding a newer copy keeps this device's value of the fields named and its own
- * of the rest; the reason `base` never goes alone is in v2/sync.js, withBase (the contract as revised on 18 Dec).
+ * beside it, always, `touched`: every field the record that goes has changed from the copy held here (basesOf,
+ * touchedFrom). With both, a server holding a newer copy keeps this device's value of the fields named and its own of
+ * every other (the contract's third revision, 19 Dec; why `base` never goes alone is in v2/sync.js, withBase).
  * 0 for a record this device makes, which started from nothing; null where the copy carries no stamp, and then
- * neither goes rather than a guess. Nor does either for an unbounded snapshot, which holds no fields to measure. */
+ * neither goes rather than a guess. */
 function _baseRow(store, id, row) {
-  const fields = R_FIELDS[store];
-  if (!fields) return null;
+  if (!R_FIELDS[store]) return null;
   const baseAt = !row ? 0 : (Number.isInteger(row.updatedAt) && row.updatedAt >= 0 ? row.updatedAt : null);
-  const out = { key: baseKey(store, id), store, id, base: {}, baseAt, at: Date.now() };
-  for (const f of fields) {
-    const v = row ? row[f] : undefined;
-    if (v === undefined) continue;                 // absent is itself a base: see touched()
-    if (v !== null && typeof v === 'object' && JSON.stringify(v).length > BASE_MAX_BYTES) {
-      return { key: out.key, store, id, unbounded: true, baseAt, at: out.at };
+  const out = { key: baseKey(store, id), store, id, whole: true, base: {}, baseAt, at: Date.now() };
+  if (!row) return out;
+  for (const k of Object.keys(row)) {
+    const v = row[k];
+    if (v === undefined || _NEVER_NAMED.has(k)) continue;      // absent is itself a base: see _namesOf
+    if (v !== null && (typeof v === 'object' || typeof v === 'string')) {
+      const j = _canon(v);
+      if (j.length > BASE_MAX_BYTES) { (out.hashed = out.hashed || {})[k] = { h: _hash53(j), n: j.length }; continue; }
     }
-    out.base[f] = v;
+    out.base[k] = v;
   }
   return out;
+}
+
+/* Every top-level field where `row` differs from a whole snapshot, in key order: a value changed, a field added, a
+ * field taken off. A field taken off is one the copy had and the record has not (or has as undefined, which JSON
+ * leaves out); one held as a hash is unchanged only if its hash AND its length match. */
+function _namesOf(snap, row) {
+  const base = snap.base || {}, hashed = snap.hashed || {};
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const seen = new Set(), names = [];
+  const look = (k) => {
+    if (seen.has(k) || _NEVER_NAMED.has(k)) return;
+    seen.add(k);
+    const v = own(row, k) ? row[k] : undefined;
+    if (own(hashed, k)) { if (!_sameHashed(hashed[k], v)) names.push(k); return; }
+    const was = own(base, k);
+    if (was !== (v !== undefined) || (was && _canon(base[k]) !== _canon(v))) names.push(k);
+  };
+  Object.keys(row).forEach(look);
+  Object.keys(base).forEach(look);
+  Object.keys(hashed).forEach(look);
+  return names.sort();
+}
+// What touched() names against a snapshot of either kind, or [] for one that cannot say (none, or an earlier build's
+// `unbounded`).
+function _namesFrom(store, snap, row) {
+  if (!snap || !row || snap.unbounded || !snap.base) return [];
+  return snap.whole ? _namesOf(snap, row) : _touchedOf(store, snap.base, row);
 }
 
 /* THE CLOCK A LOCAL SAVE IS STAMPED WITH (server bug D3, 17 Dec 2026): the server's, as this device last measured it.
@@ -704,66 +787,81 @@ const DB = {
       rows.forEach((row) => os.put(row));
     });
   },
-  /* The top-level fields of a pending change, measured against the base above:
-   * what this device altered and the server's copy therefore does not have.
+  /* The top-level fields of a pending change, measured against the snapshot above:
+   * what this device altered and the server's copy therefore does not have. Every
+   * field that differs, against this build's snapshot; the R fields, against an
+   * earlier build's, which holds nothing else.
    *
-   * [] means "cannot say" as well as "nothing" -- no base recorded, or one too
-   * large to hold. Both are the same answer to sync: it must not guess, so the
-   * refusal is surfaced with a reason and a Retry rather than resolved silently. */
+   * [] means "cannot say" as well as "nothing" -- no snapshot recorded, or an
+   * earlier build's too large to hold. Both are the same answer to sync: it must
+   * not guess, so the refusal is surfaced with a reason and a Retry rather than
+   * resolved silently. */
   async touched(store, id) {
-    const fields = R_FIELDS[store];
-    if (!fields) return [];
+    if (!R_FIELDS[store]) return [];
     const snap = await this._rawGet(BASE_STORE, baseKey(store, id));
-    if (!snap || snap.unbounded || !snap.base) return [];
-    const row = await this._rawGet(store, id);
-    if (!row) return [];
-    return _touchedOf(store, snap.base, row);
+    if (!snap) return [];
+    return _namesFrom(store, snap, await this._rawGet(store, id));
   },
   /* touched() for a whole page's pending keys, in two reads instead of two per
    * record. PullApply.decidePage is pure and this is not, so the fields have to be
    * handed to it as data -- which is only affordable if the IO is once per store,
    * the same reason bulkRawGet exists. Returns { id: [field names] }.
    * `bases`, when given, is filled with { id: { field: value } }: what those fields
-   * held when this device started its change, from the same read. The pull needs it
-   * to tell a field the other device changed from one it carried forward untouched
-   * (round 3, returned a fourth time). */
+   * held when this device started its change, from the same read -- a field held as
+   * a hash as that (sameBase compares it). The pull needs it to tell a field the
+   * other device changed from one it carried forward untouched (round 3, returned a
+   * fourth time). */
   async touchedMany(store, ids, bases) {
-    const fields = R_FIELDS[store];
     const out = {};
     const live = (ids || []).filter((id) => id != null);
-    if (!fields || !live.length) return out;
+    if (!R_FIELDS[store] || !live.length) return out;
     const snaps = await this.bulkRawGet(BASE_STORE, live.map((id) => baseKey(store, id)));
     const rows = await this.bulkRawGet(store, live);
     for (const id of live) {
       const snap = snaps[baseKey(store, id)];
       const row = rows[id];
       if (!snap || snap.unbounded || !snap.base || !row) continue;   // cannot say: see touched()
-      out[id] = _touchedOf(store, snap.base, row);
-      if (bases) bases[id] = snap.base;
+      out[id] = _namesFrom(store, snap, row);
+      if (!bases) continue;
+      if (!snap.whole || !snap.hashed) { bases[id] = snap.base; continue; }
+      const b = Object.assign({}, snap.base);
+      for (const k of Object.keys(snap.hashed)) b[k] = new _Hashed(snap.hashed[k]);
+      bases[id] = b;
     }
     return out;
   },
-  /* What each pending change of one push started from, for its keys ("store|id"), in one read: { key: { at, base } },
-   * the stamp of that copy (_baseRow's baseAt) and its R fields. The push sends the stamp as `base` and, measured
-   * from the fields against the record it sends (touchedFrom), `touched` (server bug D2; v2/sync.js withBase). Only a
-   * snapshot that can say both is in the answer: not a store with no R fields, no snapshot, one too large to hold, or
-   * one an earlier build took without its stamp. touched() answers [] for all of those, as it does for a change that
-   * named no R field; the push cannot, because [] there tells the server every R field is its own to put back. */
+  /* What each pending change of one push started from, for its keys ("store|id"), in one read: { key: { baseAt,
+   * snap } }, the stamp of that copy and the snapshot itself. The push sends the stamp as `base` and, measured from
+   * the snapshot against the record it sends (touchedFrom), `touched` (server bug D2; v2/sync.js withBase). Only a
+   * snapshot this build took, of the whole record, with a stamp, is in the answer: not a store that keeps none, no
+   * snapshot, or an earlier build's, which held the R fields alone (with no stamp before that). touched() answers
+   * their R fields; the push cannot, because a field left out of `touched` is one the server puts back to its own.
+   * Not `at`, which an older v2/sync.js read as the stamp: one that meets this file during a deploy drops every entry
+   * it cannot read as one (its five-minute check), and sends neither. */
   async basesOf(keys) {
     const want = (keys || []).filter((k) => typeof k === 'string' && R_FIELDS[k.slice(0, k.indexOf('|'))]);
     const snaps = await this.bulkRawGet(BASE_STORE, want);
     const out = {};
     for (const k of want) {
       const s = snaps[k];
-      if (!s || s.unbounded || !s.base || !Number.isInteger(s.baseAt) || s.baseAt < 0) continue;
-      out[k] = { at: s.baseAt, base: s.base };
+      if (!s || !s.whole || !s.base || !Number.isInteger(s.baseAt) || s.baseAt < 0) continue;
+      out[k] = { baseAt: s.baseAt, snap: s };
     }
     return out;
   },
-  // touched(), for a record about to be sent, against a base basesOf() has already read: no read of its own.
-  touchedFrom(store, base, row) {
-    return R_FIELDS[store] && base && row ? _touchedOf(store, base, row) : [];
+  // touched(), for a record about to be sent, against a snapshot basesOf() has already read: no read of its own.
+  touchedFrom(store, snap, row) {
+    return R_FIELDS[store] ? _namesFrom(store, snap, row) : [];
   },
+  /* Whether a value is still the one a change started from, for a field of touchedMany's `bases`: one held as a hash
+   * by its hash and its length, any other as the same JSON, keys in any order, absent the same as null. */
+  sameBase(base, v) {
+    return base instanceof _Hashed ? _sameHashed(base, v) : _canon(base) === _canon(v);
+  },
+  // The R fields of each store that keeps a snapshot (v2/pullapply.js: the collisions a person is told about).
+  rFields: R_FIELDS,
+  // A value as a snapshot keeps it once it is over BASE_MAX_BYTES: its hash and length.
+  hashOf(v) { const j = _canon(v); return { h: _hash53(j), n: j.length }; },
   /* Say explicitly what a record's base is.
    *
    * bulkPutRaw takes each row it writes as that row's own base, which is right for

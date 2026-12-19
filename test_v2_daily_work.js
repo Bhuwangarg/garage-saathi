@@ -1974,7 +1974,7 @@ const MUTANTS = [
   ['pullapply.js', 'a field the other phone carried forward untouched collides again', "      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);", "      if (mayCollide && !sameVal(local[f], r.data[f])) collided.push(f);", /^K1[68] /],
   ['pullapply.js', 'a field the other phone set to something else is let go unsaid', "      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);", "      if (false) collided.push(f);", /^K17 /],
   ['sync.js', 'the base is not handed to the pull\'s decision', 'touched: touched, bases: bases });', 'touched: touched });', /^K16 /],
-  ['db.js', 'the base is not read with the fields', '      if (bases) bases[id] = snap.base;\n', '', /^K16 /],
+  ['db.js', 'the base is not read with the fields', '      if (!bases) continue;\n', '      continue;\n', /^K16 /],
   ['sync.js', 'a pull that reads the page at once loses this phone\'s marks', "      d.winners = d.winners.map((r) => withMarks(r, locals[r.store + '|' + r.id]));", '      d.winners = d.winners.map((r) => r);', /^K16 /],
   ['sync.js', 'a pull redone one record at a time loses this phone\'s marks (the audit\'s d06)', '      d.winners[0] = withMarks(d.winners[0], local);', '      d.winners[0] = d.winners[0];', /^K18 /],
   ['jobcard.js', 'a signed-off card with no start reads as not started', "    if (c.status === 'verified') return { key: 'verified', closed: true, at: num(c.verifiedAt) || num(c.closedAt) || num(c.completeAt) };\n", '', /^R6a/],
