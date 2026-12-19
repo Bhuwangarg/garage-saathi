@@ -152,7 +152,9 @@ test('sw.js fails the whole install when one file does not answer (no half-kept 
   assert.ok(/if \(!r\.ok\) throw/.test(swSrc));
 });
 
-/* The worker itself, run in a vm against a fake network and cache */
+/* The worker itself, run in a vm against a fake network and cache. The fake server names no build (no X-GS-Build on
+ * any answer), so these are the worker's rules for such a server -- the rules it always had; its builds are
+ * test_next_sw.js's. */
 function runWorker(net) {
   const listeners = {}, cache = {};
   const self = {
@@ -161,7 +163,7 @@ function runWorker(net) {
     skipWaiting: () => Promise.resolve(), clients: { claim: () => Promise.resolve() }
   };
   const ctx = vm.createContext({
-    self, URL, Request: function (u) { this.url = u; },
+    self, URL, Request: function (u) { this.url = u; }, setTimeout, clearTimeout,
     fetch: (r) => net(typeof r === 'string' ? r : r.url || r.href),
     caches: {
       open: () => Promise.resolve({
@@ -174,14 +176,16 @@ function runWorker(net) {
   vm.runInContext(read(path.join(NEXT, 'sw.js')), ctx);
   return { listeners, cache };
 }
-const ok = (u) => Promise.resolve({ ok: true, status: 200, url: u, clone() { return this; } });
+const ok = (u) => Promise.resolve({ ok: true, status: 200, url: u, headers: { get: () => null }, clone() { return this; } });
+/* A fetch event's waitUntil, as every FetchEvent has: what the worker goes on doing after it has answered. */
+const held = (p) => { Promise.resolve(p).catch(() => {}); };
 
 test('sw.js install keeps every shell file, and one missing file fails the whole install', async () => {
   const good = runWorker((u) => ok(u));
   let p; good.listeners.install({ waitUntil: (x) => { p = x; } });
   await p;
   assert.strictEqual(Object.keys(good.cache).length, new Set(SHELL.concat(ALSO).map((u) => new URL(u, 'https://x.test/next/sw.js').href)).size);
-  const bad = runWorker((u) => Promise.resolve(/signin\.js$/.test(u) ? { ok: false, status: 404 } : { ok: true, status: 200, url: u, clone() { return this; } }));
+  const bad = runWorker((u) => Promise.resolve(/signin\.js$/.test(u) ? { ok: false, status: 404 } : { ok: true, status: 200, url: u, headers: { get: () => null }, clone() { return this; } }));
   let q; bad.listeners.install({ waitUntil: (x) => { q = x; } });
   await assert.rejects(q, /signin\.js/);
   assert.strictEqual(Object.keys(bad.cache).length, 0, 'nothing is kept from a failed install');
@@ -193,7 +197,7 @@ test('sw.js answers a shell file from the cache when the network fails, and leav
   await p;
   const ask = (url, mode) => {
     let answered = null, called = false;
-    w.listeners.fetch({ request: { method: 'GET', url, mode: mode || 'cors' }, respondWith: (x) => { called = true; answered = x; } });
+    w.listeners.fetch({ request: { method: 'GET', url, mode: mode || 'cors' }, respondWith: (x) => { called = true; answered = x; }, waitUntil: held });
     return { called, answered };
   };
   up = false;
@@ -213,7 +217,7 @@ test('sw.js never keeps a page fetched at "/" as its own (if NEXT_AT_ROOT was sw
   const w = runWorker((u) => ok(u));
   const before = Object.keys(w.cache).length;
   let answered;
-  w.listeners.fetch({ request: { method: 'GET', url: 'https://x.test/', mode: 'navigate' }, respondWith: (x) => { answered = x; } });
+  w.listeners.fetch({ request: { method: 'GET', url: 'https://x.test/', mode: 'navigate' }, respondWith: (x) => { answered = x; }, waitUntil: held });
   await answered;
   assert.strictEqual(Object.keys(w.cache).length, before);
 });
