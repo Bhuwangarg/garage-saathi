@@ -33,10 +33,11 @@ What must hold, and the finding each section is about:
   W3  A mechanic taken off a job card is sent the change that took them off: the query that narrows a
       mechanic's pull matches the card's former crew (`prevAssignees`) as well as its crew, written in
       jsonb here and in json_each on SQLite. It was never sent. test_unassign.py has the rest on SQLite.
-  D2  An edit made on an old copy, sent with `base` and `touched`, keeps the stored value of every R field
-      it did not name and lands stamped above the stored row: a mechanic's offline note no longer opens a
-      card the supervisor closed. Without the pair, or as a delete, as before. test_push_base.py has the
-      rest on SQLite.
+  D2  An edit sent with `base` and `touched` keeps the stored value of every field it did not name and is
+      never refused as stale: a mechanic's offline note no longer opens a card the supervisor closed, and a
+      storekeeper's part issue no longer gives a card back to the mechanic it was taken from (R2-2, the
+      contract's third revision). Without the pair, as a delete, or onto a deleted record, as before.
+      test_push_base.py has the rest on SQLite.
   W2  The owner or a supervisor, on the latest copy, can put a reading down: an odometer, a last service,
       labour hours. They could not, nor can anyone else, nor anyone on an old copy.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
@@ -600,19 +601,86 @@ try:
                   and got.get("notes") == "compressor clutch replaced", "%s %s" % (a, got))
         copy, base = open_card("jc-a")
         s = send("u-store", "jobcards", dict(copy, partRequests=[{"id": "pr-1", "partId": "p-1", "qty": 1}]), ms(),
-                 base=base, touched=[])
+                 base=base, touched=["partRequests"])
         m = send("u-m1", "jobcards", dict(copy, notes="needs a new belt", labourHours=4), ms(), base=base,
-                 touched=["notes"])
+                 touched=["labourHours", "notes"])
         got, _ = row_of("jobcards", "jc-a")
         check("(A) notes and labour hours offline while the store adds a part request: all three land",
               landed(s) and landed(m) and got.get("notes") == "needs a new belt" and got.get("labourHours") == 4
               and [p.get("id") for p in got.get("partRequests") or []] == ["pr-1"], "%s %s %s" % (s, m, got))
         copy, base = open_card("jc-b")
         close_card("jc-b", copy, base)
-        m = send("u-m1", "jobcards", dict(copy, labourHours=4), ms(), base=base, touched=[])
+        m = send("u-m1", "jobcards", dict(copy, labourHours=4), ms(), base=base, touched=["labourHours"])
         got, _ = row_of("jobcards", "jc-b")
         check("(B) only labour hours offline while the supervisor closes: both land, nothing refused",
               landed(m) and got["status"] == "done" and got.get("labourHours") == 4, "%s %s" % (m, got))
+        # R2-2 (review of 18 Dec): fields outside the R list keep their newer value as well. The reviewer's
+        # scenario B: the store issues a part on its copy, the supervisor moves the card to u-m2 meanwhile.
+        copy, base = open_card("jc-move", assignedTo="u-m1", remark="r0")
+        to_m2 = dict(copy, assignees=[{"userId": "u-m2"}], assignedTo="u-m2", remark="moved", priority="high")
+        assert landed(send("u-sup", "jobcards", to_m2, ms(), base=base,
+                           touched=["assignedTo", "assignees", "priority", "remark"]))
+        s = send("u-store", "jobcards", dict(copy, partsUsed=[{"partId": "p-x", "qty": 1}]), ms(), base=base,
+                 touched=["partsUsed"])
+        got, _ = row_of("jobcards", "jc-move")
+        check("R2-2: the store's part issue on a copy of a card moved since lands, and the card stays with u-m2",
+              landed(s) and got.get("assignees") == [{"userId": "u-m2"}] and got.get("assignedTo") == "u-m2"
+              and got.get("remark") == "moved" and got.get("prevAssignees") == ["u-m1"]
+              and [p.get("partId") for p in got.get("partsUsed") or []] == ["p-x"], "%s %s" % (s, got))
+        copy, base = open_card("jc-bus")
+        assert landed(send("u-sup", "jobcards", dict(copy, busId="b2"), ms(), base=base, touched=["busId"]))
+        m = send("u-m1", "jobcards", dict(copy, notes="belt replaced"), ms(), base=base, touched=["notes"])
+        got, _ = row_of("jobcards", "jc-bus")
+        check("R2-2: a note on a copy of a card moved to another bus since lands, and the card stays on that bus",
+              landed(m) and got.get("busId") == "b2" and got.get("notes") == "belt replaced", "%s %s" % (m, got))
+        assert landed(send("u-owner", "buses", {"id": "b-doc", "regNo": "RJ14 PA 7", "company": "Volvo",
+                                                "odoBroken": False, "docs": [{"type": "insurance", "number": "P-1",
+                                                                              "expiry": "2026-12-31"}]}, ms()))
+        copy, base = row_of("buses", "b-doc")
+        assert landed(send("u-owner", "buses", dict(copy, odoBroken=True, docs=[
+            {"type": "insurance", "number": "P-1", "expiry": "2027-12-31"}]), ms(), base=base,
+            touched=["docs", "odoBroken"]))
+        a = send("u-sup", "buses", dict(copy, company="Eicher"), ms(), base=base, touched=["company"])
+        got, _ = row_of("buses", "b-doc")
+        check("R2-2: a company on a copy of a bus whose paper was renewed and odometer marked broken since: both stay",
+              landed(a) and got.get("company") == "Eicher" and got.get("odoBroken") is True
+              and [d.get("expiry") for d in got.get("docs") or []] == ["2027-12-31"], "%s %s" % (a, got))
+        assert landed(send("u-owner", "drivers", {"id": "d-back", "name": "Mohan", "phone": "9000000011",
+                                                  "status": "left", "leftAt": ms()}, ms()))
+        copy, base = row_of("drivers", "d-back")
+        back = dict(copy, status="active", leftAt=None, rejoinedAt=ms())
+        assert landed(send("u-owner", "drivers", back, ms(), base=base, touched=["leftAt", "rejoinedAt", "status"]))
+        a = send("u-sup", "drivers", dict(copy, phone="9000000012"), ms(), base=base, touched=["phone"])
+        got, _ = row_of("drivers", "d-back")
+        check("R2-2: a phone number on a copy from before its person was brought back lands, and they stay back",
+              landed(a) and got.get("phone") == "9000000012" and got.get("status") == "active", "%s %s" % (a, got))
+        assert landed(send("u-owner", "buses", {"id": "b-odo", "regNo": "RJ14 PA 8", "company": "Volvo",
+                                                "odometer": 50000, "odoBroken": True, "odoBrokenAt": ms()}, ms()))
+        copy, base = row_of("buses", "b-odo")
+        assert landed(send("u-owner", "buses", dict(copy, odometer=50500), ms(), base=base, touched=["odometer"]))
+        mended = dict({k: v for k, v in copy.items() if k not in ("odoBrokenAt", "odometer")}, odoBroken=False)
+        a = send("u-sup", "buses", mended, ms(), base=base, touched=["odoBroken", "odoBrokenAt", "odometer"])
+        got, _ = row_of("buses", "b-odo")
+        check("a field named and not sent stays removed; a reading named and not sent is the larger, stored one",
+              landed(a) and got.get("odoBroken") is False and "odoBrokenAt" not in got
+              and got.get("odometer") == 50500, "%s %s" % (a, got))
+        copy, base = open_card("jc-note-v")
+        cur, at = row_of("jobcards", "jc-note-v")
+        assert landed(send("u-sup", "jobcards", dict(cur, status="done"), ms(), base=at, touched=["status"]))
+        cur, at = row_of("jobcards", "jc-note-v")
+        assert landed(send("u-owner", "jobcards", dict(cur, status="verified"), ms(), base=at, touched=["status"]))
+        m = send("u-m1", "jobcards", dict(copy, notes="gas topped up"), ms(), base=base, touched=["notes"])
+        got, _ = row_of("jobcards", "jc-note-v")
+        check("a mechanic's note on an open copy of a card signed off since: lands, as on the latest copy, signed off",
+              landed(m) and got.get("notes") == "gas topped up" and got.get("status") == "verified"
+              and got.get("closedBy") == "u-sup" and got.get("verifiedBy") == "u-owner", "%s %s" % (m, got))
+        copy, base = open_card("jc-tomb")
+        edited = ms()
+        assert landed(send("u-owner", "jobcards", dict(copy, _deleted=True), ms()))
+        st, out = send("u-owner", "jobcards", dict(copy, notes="late note"), edited, base=base, touched=["notes"])
+        check("onto a deleted card, stamped older: refused stale as on bc79b27, the card still deleted (%s)" % st,
+              [x.get("reason") for x in out.get("refused") or []] == ["stale"]
+              and row_of("jobcards", "jc-tomb")[0].get("_deleted") is True, str(out))
         copy, base = open_card("jc-c")
         a = send("u-sup", "jobcards", dict(copy, remark="check the belt"), ms(), base=base, touched=["remark"])
         b = send("u-m1", "jobcards", dict(copy, notes="belt replaced"), ms(), base=base, touched=["notes"])
@@ -635,7 +703,7 @@ try:
         copy, base = row_of("gatechecks", "gc-1")
         assert landed(send("u-sup", "gatechecks", dict(copy, items={"ac": {"ok": True, "photo": "/uploads/ac.jpg"}}),
                            ms(), base=base, touched=["items"]))
-        a = send("u-sup", "gatechecks", dict(copy, serviceId="svc-9"), ms(), base=base, touched=[])
+        a = send("u-sup", "gatechecks", dict(copy, serviceId="svc-9"), ms(), base=base, touched=["serviceId"])
         got, _ = row_of("gatechecks", "gc-1")
         check("a gate check's items, not named, are the stored ones: a desk on the old copy does not undo a re-check",
               landed(a) and got.get("serviceId") == "svc-9" and got["items"]["ac"].get("ok") is True, str(got))
@@ -669,11 +737,14 @@ try:
                 check("the same with base and touched: lands, the newer registration kept",
                       landed((st, out)) and got["regNo"] == "RJ14 PA 3" and got["company"] == "Eicher", str(got))
         got, now_at = row_of("buses", "b-s-1")
-        st, out = send("u-owner", "buses", dict(got, model="9400"), now_at - 50, base=now_at, touched=["model"])
-        check("base equal to the stored stamp is the normal path: stamped older, refused stale",
-              [x.get("reason") for x in out.get("refused") or []] == ["stale"], str(out))
-        a = send("u-owner", "buses", dict(got, model="9400"), now_at - 50, base=now_at - 1, touched=["model"])
-        check("base one below it is an old copy: lands", landed(a) and row_of("buses", "b-s-1")[0]["model"] == "9400",
+        a = send("u-owner", "buses", dict(got, model="9400"), now_at - 50, base=now_at, touched=["model"])
+        after, at = row_of("buses", "b-s-1")
+        check("base equal to the stored stamp, the phone's own stamp older: lands, stamped just above the row",
+              landed(a) and after["model"] == "9400" and at == now_at + 1,
+              "%s %s at %s, was %s" % (a, after, at, now_at))
+        got, now_at = row_of("buses", "b-s-1")
+        a = send("u-owner", "buses", dict(got, model="9600"), now_at - 50, base=now_at - 1, touched=["model"])
+        check("base one below it is an old copy: lands", landed(a) and row_of("buses", "b-s-1")[0]["model"] == "9600",
               str(a))
         with psycopg.connect(url) as c:
             leaked = [i for i, d in c.execute("SELECT id, data FROM records").fetchall()
@@ -688,7 +759,8 @@ try:
 
         def correct(who, store, rid, change, old=False, alone=False):
             copy, at = row_of(store, rid)
-            pair = {"base": at - 1 if old else at} if alone else {"base": at - 1 if old else at, "touched": []}
+            pair = {"base": at - 1 if old else at} if alone else {"base": at - 1 if old else at,
+                                                                     "touched": sorted(change)}
             answer = send(who, store, dict(copy, **change), ms(), **pair)
             return answer, row_of(store, rid)[0]
 

@@ -82,6 +82,12 @@ def push(actor, store, rid, data, upd=None):
                     "data": dict(S.json.loads(S.json.dumps(data)), id=rid)}], actor)
 
 
+def changed(copy, sent):
+    """`touched` as the phone works it out: every top-level field where what it sends differs from its copy."""
+    gone = object()
+    return sorted(k for k in set(copy) | set(sent) if k not in S._META and copy.get(k, gone) != sent.get(k, gone))
+
+
 def stamped(store, rid):
     """The stamp the server keeps the row under."""
     c = S.db()
@@ -281,7 +287,8 @@ def main():
     drv, copy, base = linked("D Eight", "crew-n3")
     push(sup, "drivers", "crew-n3", leave(stored("drivers", "crew-n3")))
     gone = stored("drivers", "crew-n3")
-    res = S.push([{"store": "drivers", "id": "crew-n3", "updatedAt": S.now_ms(), "base": base, "touched": [],
+    res = S.push([{"store": "drivers", "id": "crew-n3", "updatedAt": S.now_ms(), "base": base,
+                   "touched": ["phone"],
                    "data": dict(copy, phone="9000000007")}], cm)
     got = stored("drivers", "crew-n3")
     check("with base and touched (an edit made on an old copy): the phone number lands",
@@ -291,7 +298,8 @@ def main():
                                                   "rehire"))
           and got.get("busId") is None and got.get("driverSlot") is None, "left %r, stored %r" % (gone, got))
     check("  ...and the login is still off", S.login_disabled(drv["id"]))
-    again = S.push([{"store": "drivers", "id": "crew-n3", "updatedAt": S.now_ms(), "base": base, "touched": [],
+    again = S.push([{"store": "drivers", "id": "crew-n3", "updatedAt": S.now_ms(), "base": base,
+                     "touched": ["phone"],
                      "data": dict(copy, phone="9000000007")}], cm)
     got = stored("drivers", "crew-n3")
     check("  ...and the same push sent again after its answer was lost: applied, nothing refused, still left",
@@ -308,7 +316,8 @@ def main():
     push(sup, "drivers", "crew-n7", dict(leave(stored("drivers", "crew-n7")), leftReasonKey="absconded",
                                          leftReason="Absconded", rehire="no"))
     gone = stored("drivers", "crew-n7")
-    res = S.push([{"store": "drivers", "id": "crew-n7", "updatedAt": S.now_ms(), "base": base, "touched": [],
+    res = S.push([{"store": "drivers", "id": "crew-n7", "updatedAt": S.now_ms(), "base": base,
+                   "touched": ["phone"],
                    "data": dict(copy, phone="9000000009")}], cm)
     got = stored("drivers", "crew-n7")
     check("left a second time, on a copy from after the first return: the departure stands as written",
@@ -322,7 +331,8 @@ def main():
     copy, base = stored("drivers", "crew-n7"), stamped("drivers", "crew-n7")
     push(sup, "drivers", "crew-n7", dict(stored("drivers", "crew-n7"), status="archived", archivedAt=S.now_ms()))
     gone = stored("drivers", "crew-n7")
-    res = S.push([{"store": "drivers", "id": "crew-n7", "updatedAt": S.now_ms(), "base": base, "touched": [],
+    res = S.push([{"store": "drivers", "id": "crew-n7", "updatedAt": S.now_ms(), "base": base,
+                   "touched": ["phone"],
                    "data": dict(copy, phone="9000000010")}], cm)
     got = stored("drivers", "crew-n7")
     check("  ...and archived after coming back: archived still, on the day it was archived",
@@ -332,21 +342,35 @@ def main():
     drv, copy, base = linked("D Nine", "crew-n4")
     push(sup, "drivers", "crew-n4", dict(stored("drivers", "crew-n4"), status="archived", archivedAt=S.now_ms()))
     gone = stored("drivers", "crew-n4")
-    res = S.push([{"store": "drivers", "id": "crew-n4", "updatedAt": S.now_ms(), "base": base, "touched": [],
+    res = S.push([{"store": "drivers", "id": "crew-n4", "updatedAt": S.now_ms(), "base": base,
+                   "touched": ["phone"],
                    "data": dict(copy, phone="9000000008")}], cm)
     got = stored("drivers", "crew-n4")
     check("archived the same way: the edit on the old copy lands, archived still, the login off",
           res["applied"] == 1 and got.get("phone") == "9000000008" and got.get("status") == "archived"
           and got.get("archivedAt") == gone.get("archivedAt") and S.login_disabled(drv["id"]),
           "%r, stored %r" % (res, got))
+    # A copy whose own status changed as well (its sender saw them on leave, say), so that touched names it: the
+    # departure still stands, because nothing in the write brings them back (third revision, 19 Dec).
+    drv, copy, base = linked("D Fourteen", "crew-n9")
+    push(sup, "drivers", "crew-n9", leave(stored("drivers", "crew-n9")))
+    gone = stored("drivers", "crew-n9")
+    res = S.push([{"store": "drivers", "id": "crew-n9", "updatedAt": S.now_ms(), "base": base,
+                   "touched": ["phone", "status"], "data": dict(copy, phone="9000000013", status="active")}], cm)
+    got = stored("drivers", "crew-n9")
+    check("the same with the status named in touched: the phone number lands, and the departure still stands",
+          res["applied"] == 1 and got.get("phone") == "9000000013"
+          and all(got.get(k) == gone.get(k) for k in ("status", "leftAt", "leftReasonKey", "leftNote", "leftReason",
+                                                      "rehire"))
+          and S.login_disabled(drv["id"]), "%r, left %r, stored %r" % (res, gone, got))
     drv, _, _ = linked("D Ten", "crew-n5")
     push(sup, "drivers", "crew-n5", leave(stored("drivers", "crew-n5")))
     left, at_left = stored("drivers", "crew-n5"), stamped("drivers", "crew-n5")
     push(sup, "drivers", "crew-n5", dict(left, leftNote="settled his advance"))   # the copy is old now
     back = dict(left, status="active", leftAt=None, leftReason="", leftReasonKey=None, leftNote="", rehire=None,
                 rejoinedAt=S.now_ms())                                            # Next's "Bring back"
-    res = S.push([{"store": "drivers", "id": "crew-n5", "updatedAt": S.now_ms(), "base": at_left, "touched": [],
-                   "data": back}], cm)
+    res = S.push([{"store": "drivers", "id": "crew-n5", "updatedAt": S.now_ms(), "base": at_left,
+                   "touched": changed(left, back), "data": back}], cm)
     got = stored("drivers", "crew-n5")
     check("bringing somebody back on an old copy of their departed record still brings them back",
           res["applied"] == 1 and got.get("status") == "active" and not S.login_disabled(drv["id"]),
@@ -354,7 +378,7 @@ def main():
     drv, _, _ = linked("D Eleven", "crew-n6")
     push(sup, "drivers", "crew-n6", leave(stored("drivers", "crew-n6")))
     latest, at = stored("drivers", "crew-n6"), stamped("drivers", "crew-n6")
-    res = S.push([{"store": "drivers", "id": "crew-n6", "updatedAt": S.now_ms(), "base": at, "touched": [],
+    res = S.push([{"store": "drivers", "id": "crew-n6", "updatedAt": S.now_ms(), "base": at, "touched": ["status"],
                    "data": dict(latest, status="active")}], sup)
     check("and a change made on the latest copy is its sender's to make, as before",
           res["applied"] == 1 and stored("drivers", "crew-n6").get("status") == "active"

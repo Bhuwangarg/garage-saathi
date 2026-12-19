@@ -2296,6 +2296,10 @@ def _guard_write(store, rid, data, actor, existing, c=None):
     judge the payload the device actually sent. A bill a storekeeper may not edit
     has to be refused on its own contents, not on a copy the server has already
     helped along — otherwise the merge would quietly widen what each guard allows.
+    One exception: on a write sent with `base` and `touched`, push() has already
+    set every field the device did not change to the stored value
+    (_keep_untouched), so a guard sees the stored row with the device's own change
+    on it, and judges that change (contract 4.7).
     """
     reason = (_guard_rules(store, rid, data, actor, existing, c)
               or _guard_undelete(store, rid, data, actor, existing, c))
@@ -5014,13 +5018,6 @@ _MERGE_REFUSE = {
 # two part: a field put back here that the phone never names would lose that
 # phone's change to it on every edit made on an old copy.
 _TOUCHABLE = dict(_MERGE_REFUSE, gatechecks=("items",))
-# What the guards stamp from the token when an R field moves, and so what goes back with it when
-# _keep_untouched puts that field back: the jobcards guard writes who closed a card and when on a close, and
-# who signed it off and when on a sign-off, judged on the status the phone SENT. Put back to the stored
-# status, the move never happens and its stamps must not stand: a desk's remark on its closed copy of a card
-# signed off since named the verifier as the closer, which the two-person rule forbids (review of 18 Dec,
-# R2-4); the store's part request on an open copy of a card closed since left it closed at no time.
-_STAMPED_WITH = {("jobcards", "status"): ("closedBy", "closedAt", "verifiedBy", "verifiedAt")}
 # Server stamps, the redaction marker and the delete flag. Carrying `_deleted`
 # over from the stored copy would make un-deleting a record impossible.
 _MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted"}
@@ -5215,23 +5212,62 @@ def _merge_stale_fields(store, data, old):
             data[k] = v
 
 
-def _keep_untouched(store, data, stored, touched):
-    """An edit made on an old copy keeps the stored value of each R field it did not change. D2, §4.7.
+# The stores whose records may carry `base` and `touched` (contract 4.7): the ones v2's sync engine sends them
+# for (v2/db.js R_FIELDS). A pair on any other record is not read, as on bc79b27: no client measures `touched`
+# for it, and an empty list from one would put every field of the record back.
+_PAIRED_STORES = frozenset({"jobcards", "buses", "drivers", "components", "gatechecks"})
+# What the paired path never puts back: the server's own stamps, the redaction mark and the delete flag, which
+# keep their own handling, and the record's own key, which push() has already matched to the id it authorised.
+# _SERVER_ONLY's fields are left out beside these: their guard works them out again on every write.
+_NOT_PUT_BACK = frozenset(_META) | {"_redacted", "_deleted", "id"}
 
-    The R fields are the ones no domain rule decides, so the merge leaves them as the body sent them, and
-    a phone sends the whole record: its copy of a status somebody has changed since went back in as if it
-    were an edit. `touched` is the phone's own list of the R fields it changed. Every other one is put
-    back to the stored row's, and left out where the stored row has none, with what the guards stamped for
-    its move (_STAMPED_WITH). Called after the guards, which judge what the phone sent, and after the merge,
-    which never touches an R field."""
-    for f in _TOUCHABLE.get(store, ()):
-        if f in touched:
+
+def _rule_keeps(store, field):
+    """Whether a domain rule (4.4) brings the stored value of `field` back when a body leaves it out: a reading
+    merged as the larger, a list unioned, a map merged per key, a job card's parts, a piece's history."""
+    return (field in (_MERGE_UNION_BY.get(store) or {}) or field in _MERGE_MAX.get(store, ())
+            or field in _MERGE_NONNULL_MAX.get(store, ()) or field in _MERGE_BY_KEY.get(store, ())
+            or (store, field) in (("jobcards", "partsUsed"), ("components", "history")))
+
+
+def _keep_untouched(store, data, stored, touched, actor):
+    """A write sent with `base` and `touched` keeps the stored value of every field it did not change. D2, 4.7.
+
+    A phone sends the whole record, so its copy of a field somebody changed since went back in as if it were
+    an edit: a storekeeper's part issue made offline gave a card back to the mechanic it had been taken from
+    (review of 18 Dec, R2-2), as a mechanic's note re-opened a card the supervisor had closed (D2). `touched`
+    is the phone's list of the fields it changed; every other one is set to the stored row's, or removed where
+    the stored row has none. Called after the replay check, which judges what the phone sent, and before the
+    guards, which then judge the change the phone made on the record as it stands.
+
+    A field the phone names and no longer has stays removed. The merge carries over a field a body leaves
+    out, so it is held here as None, which every guard judges as that field cleared, and push() takes it out
+    again after the merge: a guard that took a missing field to mean "keep" -- the outside fields, a crew
+    record's login -- refuses its removal as it refuses its clearing. Not a field a domain rule brings back (a
+    larger reading, a unioned list), which the merge restores whatever touched says; and not one this role
+    never receives (redact_for), which naming does not remove any more than leaving it out ever did. Returns
+    the fields held as None."""
+    named = set(touched)
+    skip = _NOT_PUT_BACK | set(_SERVER_ONLY.get(store, ()))
+    cleared, unseen = [], None
+    for k in set(stored) | set(data):
+        if k in skip:
             continue
-        for g in (f,) + _STAMPED_WITH.get((store, f), ()):
-            if g in stored:
-                data[g] = stored[g]
+        if k not in named:
+            if k in stored:
+                data[k] = stored[k]
             else:
-                data.pop(g, None)
+                data.pop(k, None)
+        elif k not in data and not _rule_keeps(store, k):
+            if unseen is None:
+                seen = redact_for(actor, {"store": store, "data": stored})
+                unseen = set(stored) - set(seen["data"]) if seen else set(stored)
+            if k in unseen:
+                data[k] = stored[k]
+            else:
+                data[k] = None
+                cleared.append(k)
+    return cleared
 
 
 def _log_stock_moves(c, moves, ledger_rows, actor, rev):
@@ -5579,15 +5615,17 @@ def push(records, actor=None):
                     existing = json.loads(row[1])
                 except Exception:
                     existing = None
-            # An edit made on an old copy (server-bugs report, D2; contract 4.7): the record says which
-            # copy its change started from, `base`, that copy's stamp here, and which R fields it changed,
-            # `touched`, and the stored row is newer than that copy. Its other R fields are put back after
-            # the guards (_keep_untouched) and it is stamped above the stored row, so nothing on this path
-            # is refused as stale: refusing it and leaving the phone to re-apply the R fields it named lost
-            # its change to any other field, and one that named none was refused on every Retry. A record
-            # without both, as v1 and older phones send, and a delete, go on exactly as before.
+            # A write that says which copy its change started from, `base`, that copy's stamp here, and which
+            # of its fields it changed since, `touched` (server-bugs report, D2; review of 18 Dec, R2-2;
+            # contract 4.7). Every field it did not name keeps the stored value, put back before the guards
+            # (_keep_untouched), and it is never refused as stale: refusing it, and leaving the phone to
+            # re-apply what it named, lost its change to any other field, and one that named none was refused
+            # on every Retry. When the stored row is newer than `base` it is an edit made on an old copy. A
+            # record without both, as v1 and older phones send, a delete, a write onto a deleted record and a
+            # pair on a store no client sends one for go on exactly as before.
             base, touched = r.get("base"), r.get("touched")
-            paired = (actor is not None and isinstance(existing, dict) and not data.get("_deleted")
+            paired = (actor is not None and store in _PAIRED_STORES and isinstance(existing, dict)
+                      and not existing.get("_deleted") and not data.get("_deleted")
                       and isinstance(base, int) and not isinstance(base, bool) and base >= 0
                       and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
             old_copy = paired and base < (row[0] or 0)
@@ -5667,6 +5705,19 @@ def push(records, actor=None):
                 continue
             if actor:
                 before_guard = _as_compared(store, data)
+                cleared = ()
+                if paired:
+                    stored = json.loads(row[1])
+                    cleared = _keep_untouched(store, data, stored, touched, actor)
+                    # A departure stands against a copy from before it, its status named or not (review of 18
+                    # Dec, R2-1; _undoes_departure): it goes back with what was written beside it, and the
+                    # phone's own changes land. Only bringing somebody back, a new rejoinedAt, undoes it.
+                    if store == "drivers" and old_copy and _undoes_departure(existing, data):
+                        for f in _DEPARTURE:
+                            if f in stored:
+                                data[f] = stored[f]
+                            else:
+                                data.pop(f, None)
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
                         if lowering else {})
                 reason = _guard_write(store, rid, data, actor, existing, c)
@@ -5675,6 +5726,9 @@ def push(records, actor=None):
                     refused.append({"store": store, "id": rid, "reason": reason})
                     print("push refused: %s/%s by %s — %s" % (store, rid, actor["id"], reason))
                     continue
+                for f in cleared:
+                    if data.get(f) is None:
+                        data.pop(f, None)       # named and not sent: no guard or rule brought it back
                 # _guard_write does not only accept or refuse: it CORRECTS. It
                 # merges back a parts line a stale device dropped, marks an
                 # attendance time unverified, carries a job's crew over. The
@@ -5690,32 +5744,13 @@ def push(records, actor=None):
                 # An edit made on an old copy is always one: what it holds is the
                 # stored row with this phone's change on it, whatever the phone's
                 # clock said, and the phone has to pull it back.
-                if old_copy:
-                    _keep_untouched(store, data, json.loads(row[1]), touched)
-                    # A gate check's items put back here are the ones it is stored with, and the guard judged the
-                    # old copy's: a desk's copy from before a phone failed the AC, every item passed on it,
-                    # released the bus with the AC failed (review of 18 Dec, F3). The status this write sets is
-                    # judged again on the items it will be stored with, as it is on the latest copy.
-                    why = (store == "gatechecks" and data.get("status") != existing.get("status")
-                           and _gate_items_problem(data.get("status"), data.get("items")))
-                    if why:
-                        rejected += 1
-                        refused.append({"store": store, "id": rid, "reason": why})
-                        print("push refused: %s/%s by %s — %s" % (store, rid, actor["id"], why))
-                        continue
-                # A departure stands against a copy from before it (review of 18 Dec, R2-1; _undoes_departure).
-                # On an old copy it goes back with what was written beside it, as an R field the phone did not
-                # name does, and the phone's own changes land. A write without base and touched, stamped older
-                # than the departure, is refused "stale", as one that changed only the status was on bc79b27:
-                # nothing says what it changed, so what the merge carried in must not make it a correction.
-                undone = store == "drivers" and _undoes_departure(existing, data)
-                if undone and old_copy:
-                    for f in _DEPARTURE:
-                        if f in existing:
-                            data[f] = existing[f]
-                        else:
-                            data.pop(f, None)
-                stale_undo = undone and not paired and upd <= (row[0] or 0)
+                #
+                # A write without base and touched that would undo a departure, stamped older than it (review of
+                # 18 Dec, R2-1; _undoes_departure), is refused "stale", as one that changed only the status was
+                # on bc79b27: nothing says what it changed, so what the merge carried in must not make it a
+                # correction. With the pair, the departure was put back before the guards.
+                stale_undo = (store == "drivers" and not paired and _undoes_departure(existing, data)
+                              and upd <= (row[0] or 0))
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
@@ -5736,6 +5771,11 @@ def push(records, actor=None):
                     # Bounded, not open-ended: the stored stamp was itself clamped
                     # to now + 5 min on the way in, so this can never run away.
                     upd = max(upd + 1, now_ms(), (row[0] or 0) + 1 if row is not None else 0)
+                    data["updatedAt"] = upd
+                elif paired and upd <= (row[0] or 0):
+                    # Made on the latest copy, so no older edit, but stamped by a phone whose clock is behind the
+                    # one that wrote the row: it lands just above the row, where bc79b27 refused it "stale".
+                    upd = (row[0] or 0) + 1
                     data["updatedAt"] = upd
             if row is None or upd > (row[0] or 0):
                 # A part's quantity is money. Record every change of it in a store
