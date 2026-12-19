@@ -17,6 +17,8 @@
  *           "Discard this?" with nothing typed (the owner's "Fit, remove or send out" on a part, a tyre searched for).
  *           The phone's Back while "Discard this?" was up went past it to the sheet, which asked again: two questions,
  *           one over the other. It now answers the question as Escape does, Keep editing, and every entry stays.
+ *           A sheet dragged by its grab or its head never moved, so it never closed by a drag; and the pointer the drag
+ *           took at the press took a mouse's click with it, so the job card's Edit, in its head, did nothing.
  *
  * The kit's own rules are checked first, in the live app with sheets the check opens itself; then each path the sweep
  * reported, pressed as a person presses it: the away form and the labour hours on a job card opened from a bus, a note
@@ -578,6 +580,107 @@ check('Back while "Discard this?" is up answers it as Escape does, Keep editing:
   noErrors(t);
 });
 
+/* Review, 19 Dec: a sheet dragged by its grab or its head never moved, so dragging down never closed it. The kit took
+   the pointer onto the sheet's element at the press, and only the grab and the head hear its moves. saathi-next-ui.md
+   section 4: the sheet follows the finger down and the scrim fades with it; let go past a quarter of its height, or
+   fast, it closes; otherwise it snaps back. Pressed with the mouse (next_cdp.js mouse) and with a finger (touch). */
+async function dragDown(p, sel, how, dy, steps, ms) {
+  const at = await p.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect();
+    return { x: Math.round(r.left + Math.min(60, r.width / 3)), y: Math.round(r.top + r.height / 2) }; }, sel);
+  const hand = how === 'touch'
+    ? { down: () => p.touch.start(at.x, at.y), move: (y) => p.touch.move(at.x, y), up: () => p.touch.end() }
+    : { down: async () => { await p.mouse.move(at.x, at.y); await p.mouse.down(); }, move: (y) => p.mouse.move(at.x, y), up: () => p.mouse.up() };
+  await hand.down();
+  let mid = null;
+  for (let i = 1; i <= steps; i++) {
+    await hand.move(at.y + Math.round(dy * i / steps));
+    await sleep(ms);
+    /* halfway: where the sheet is drawn, and how much of the scrim is left */
+    if (i === Math.ceil(steps / 2)) mid = await p.evaluate(() => {
+      const s = document.querySelectorAll('.k-sheet'), sc = document.querySelectorAll('.k-scrim:not(.k-scrim-d)');
+      const m = /translateY\((-?[\d.]+)px\)/.exec(s[s.length - 1].style.transform || '');
+      return { y: m ? Number(m[1]) : 0, scrim: Number(getComputedStyle(sc[sc.length - 1]).opacity) };
+    });
+  }
+  await hand.up();
+  return mid;
+}
+/* the top sheet as it rests: where it is drawn, and its scrim (a scrim gone with the sheet still open hides nothing) */
+const atRest = (p) => p.evaluate(() => {
+  const s = document.querySelectorAll('.k-sheet'), sc = document.querySelectorAll('.k-scrim:not(.k-scrim-d)');
+  return { open: s.length, transform: s.length ? getComputedStyle(s[s.length - 1]).transform : null, scrim: sc.length ? Number(getComputedStyle(sc[sc.length - 1]).opacity) : null };
+});
+
+check('a sheet dragged down by its head or its grab follows the finger and closes, mouse or finger; a short slow drag and a click on the head leave it as it was', async (t) => {
+  const p = t.p;
+  const open = async (name) => {
+    await p.evaluate((n) => { window.__closed = window.__closed || {}; Kit.sheet.open({ name: n, title: 'Sheet ' + n, body: '<p>x</p>', onClose: () => { window.__closed[n] = (window.__closed[n] || 0) + 1; } }); return true; }, name);
+    await waitTop(p, name);
+    await ownsEntry(p, name);
+    await sleep(500);                                             // at rest
+  };
+  const shut = async (name, what) => {
+    await waitFor(p, (n) => !document.querySelector('.k-sheet[data-sheet="' + n + '"]'), name, 3000, async () => what + ' did not close the sheet: ' + json(await atRest(p)));
+    await waitFor(p, (n) => (window.__closed || {})[n] === 1, name, 3000, what + ': the sheet\'s onClose did not run once');
+    await sleep(400);
+    must(await stayed(p), what + ' left the app');
+    await atFirstEntry(p);
+  };
+  /* slowly (0.25px a millisecond) and far: 400px, past a quarter of the sheet */
+  for (const [how, handle] of [['mouse', '.k-sheet-head'], ['touch', '.k-grab'], ['touch', '.k-sheet-head'], ['mouse', '.k-grab']]) {
+    const name = 'd-' + how + handle.replace(/\W/g, '');
+    await open(name);
+    const mid = await dragDown(p, '.k-sheet[data-sheet="' + name + '"] ' + handle, how, 400, 20, 80);
+    must(mid && mid.y >= 150 && mid.y <= 250 && mid.scrim < 0.9,
+      'dragged 200px down by its ' + handle + ' with the ' + how + ', the sheet is drawn ' + json(mid) + ': it does not follow, or its scrim does not fade');
+    await shut(name, 'a slow drag of 400px by its ' + handle + ' with the ' + how);
+  }
+  /* fast and short: a flick closes it */
+  await open('d-flick');
+  await dragDown(p, '.k-sheet[data-sheet="d-flick"] .k-sheet-head', 'touch', 120, 3, 16);
+  await shut('d-flick', 'a flick of 120px');
+  /* short and slow: it goes back where it rests, its scrim as it was, its entry its own */
+  await open('d-short');
+  const before = await atRest(p);
+  const mid = await dragDown(p, '.k-sheet[data-sheet="d-short"] .k-sheet-head', 'mouse', 60, 6, 100);
+  must(mid && mid.y > 20, 'dragged 30px, the sheet did not follow: ' + json(mid));
+  await sleep(700);
+  must(json(await atRest(p)) === json(before), 'a short slow drag did not leave the sheet as it rested: ' + json(await atRest(p)) + ', not ' + json(before));
+  await ownsEntry(p, 'd-short');
+  /* a click on its head is not a drag */
+  await p.click('.k-sheet[data-sheet="d-short"] .k-sheet-title');
+  await sleep(600);
+  must(json(await atRest(p)) === json(before), 'a click on the head moved the sheet or its scrim: ' + json(await atRest(p)));
+  await closeTopAndStay(p, 'd-short');
+  must((await p.evaluate(() => window.__closed['d-short'])) === 1, 'the X did not close it once');
+  noErrors(t);
+});
+
+check('a sheet with typing dragged down asks first: Keep editing puts it back as it rested, its scrim and its entry too; Discard closes it', async (t) => {
+  const p = t.p;
+  await p.evaluate(() => { window.__closed = 0; Kit.sheet.open({ name: 'd-typed', title: 'Typed', body: '<input id="d-in" aria-label="d">', onClose: () => { window.__closed++; } }); return true; });
+  await waitTop(p, 'd-typed');
+  await sleep(500);
+  const before = await atRest(p);
+  await p.type('.k-sheet[data-sheet="d-typed"] #d-in', 'typed');
+  await dragDown(p, '.k-sheet[data-sheet="d-typed"] .k-sheet-head', 'mouse', 400, 20, 80);
+  await askedKitWords(p, 'a sheet with typing dragged down');
+  await answer(p, 0);                                            // Keep editing
+  await sleep(700);
+  must(json(await atRest(p)) === json(before), 'Keep editing did not put the sheet back as it rested: ' + json(await atRest(p)) + ', not ' + json(before));
+  must((await valueOf(p, '.k-sheet[data-sheet="d-typed"] #d-in')) === 'typed', 'Keep editing: what was typed is gone');
+  await ownsEntry(p, 'd-typed');
+  await dragDown(p, '.k-sheet[data-sheet="d-typed"] .k-grab', 'touch', 400, 20, 80);
+  await askedKitWords(p, 'dragged down again');
+  await answer(p, 1);                                            // Discard
+  await waitFor(p, () => !document.querySelector('.k-sheet'), null, 3000, 'Discard did not close the dragged sheet');
+  await waitFor(p, () => window.__closed === 1, null, 3000, 'the onClose of the sheet discarded did not run once');
+  await sleep(400);
+  must(await stayed(p), 'the drag left the app');
+  await atFirstEntry(p);
+  noErrors(t);
+});
+
 /* ================================================================= the paths the sweep reported */
 
 check('F2: a job card opened from a bus: "Away for repair" brings its own Save, and saves', async (t) => {
@@ -763,6 +866,20 @@ check('L3: New job card, a bus with an open card, "Open it": the card keeps its 
   await ownsEntry(p, 'job');
   await closeTopAndStay(p, 'job');
   await atFirstEntry(p);
+  noErrors(t);
+});
+
+check('a job card on the phone: its Edit, a button in its head, opens the form when the mouse clicks it', async (t) => {
+  /* the drag's other side (review, 19 Dec): taken at the press, the pointer took the click with it. This Chrome sends
+     the click of a captured pointer to the element holding it, so a mouse's click on Edit reached the sheet, not the
+     button, and nothing opened. A finger's tap was not taken. */
+  const p = t.p;
+  await p.evaluate((b) => { App.sheet('bus', { id: b }); return true; }, R.buses.b1);
+  await p.click('.k-sheet[data-sheet="bus"] [data-act="n4Job"][data-args="' + R.cards.open + '"]');
+  await waitTop(p, 'job');
+  await p.click('.k-sheet[data-sheet="job"] .k-sheet-head [data-act="jEdit"]');
+  await waitTop(p, 'newJob', 4000);
+  await ownsEntry(p, 'newJob');
   noErrors(t);
 });
 

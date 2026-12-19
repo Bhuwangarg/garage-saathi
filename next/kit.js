@@ -451,7 +451,9 @@ var Kit = (function () {
   function snapBack(e) {
     e.el.style.transition = '';
     e.el.style.transform = e.rest;
-    e.scrim.style.opacity = '';
+    /* as the sheet opened it: the stylesheet's own opacity for a scrim is 0, so '' took the scrim away from a sheet still
+       open (after Keep editing, and after a drag let go short) */
+    e.scrim.style.opacity = '1';
     if (e.popped) { e.popped = false; e.pushed = false; pushEntry(e); }
   }
 
@@ -551,18 +553,36 @@ var Kit = (function () {
     });
   }
 
+  /* The grab and the head drag the sheet. A press on one listens to the whole page until it is let go, so a drag that
+     leaves the handle goes on. The pointer used to be taken onto the sheet's element at the press (setPointerCapture),
+     and every move went there, where nothing listens: no sheet ever moved, so none closed by a drag (review, 19 Dec).
+     Nothing takes the pointer now, because a taken pointer takes its click with it: Chrome sends that click to the
+     element holding the pointer (measured on the tests' Chrome; the office's Chrome 109 is not measured), so a mouse's
+     click on the job card's Edit, in the head, never reached the button. A press that moves less than a few pixels is
+     a tap, and leaves the sheet as it was. */
   function wireDrag(e) {
-    var y0 = null, t0 = 0, last = 0, lastT = 0, v = 0;
+    var y0 = null, id = null, moved = false, last = 0, lastT = 0, v = 0;
+    function listen(on) {
+      var f = on ? 'addEventListener' : 'removeEventListener';
+      document[f]('pointermove', move);
+      document[f]('pointerup', up);
+      document[f]('pointercancel', up);
+    }
     function down(ev) {
       if (ev.button !== undefined && ev.button !== 0) return;
       if (ev.target.closest && ev.target.closest('.k-close')) return;
-      y0 = ev.clientY; t0 = Date.now(); last = y0; lastT = t0; v = 0;
-      e.el.style.transition = 'none';
-      e.el.setPointerCapture && e.el.setPointerCapture(ev.pointerId);
+      if (y0 !== null) return;                                   // a second finger
+      y0 = ev.clientY; id = ev.pointerId; moved = false; last = y0; lastT = Date.now(); v = 0;
+      listen(true);
     }
     function move(ev) {
-      if (y0 === null) return;
+      if (ev.pointerId !== id) return;
       var dy = ev.clientY - y0;
+      if (!moved) {
+        if (Math.abs(dy) < 4) return;
+        moved = true;
+        e.el.style.transition = 'none';
+      }
       var base = e.rest ? parseFloat(e.rest.replace(/[^\d.]/g, '')) || 0 : 0;
       /* upward past the resting place moves at 0.15x, capped at 24px */
       var shown = dy < 0 ? Math.max(-24, dy * 0.15) : dy;
@@ -574,21 +594,17 @@ var Kit = (function () {
       e.scrim.style.opacity = String(Math.max(0, 1 - Math.max(0, dy) / h));
     }
     function up(ev) {
-      if (y0 === null) return;
+      if (ev.pointerId !== id) return;
+      listen(false);
       var dy = ev.clientY - y0;
-      y0 = null;
+      y0 = null; id = null;
+      if (!moved) return;
       e.el.style.transition = '';
       var h = e.el.offsetHeight || 1;
       if (dy > h * 0.25 || v > 0.4) requestClose(e);
       else snapBack(e);
     }
-    var handles = [e.el.querySelector('.k-grab'), e.el.querySelector('.k-sheet-head')];
-    handles.forEach(function (hnd) {
-      hnd.addEventListener('pointerdown', down);
-      hnd.addEventListener('pointermove', move);
-      hnd.addEventListener('pointerup', up);
-      hnd.addEventListener('pointercancel', up);
-    });
+    [e.el.querySelector('.k-grab'), e.el.querySelector('.k-sheet-head')].forEach(function (hnd) { hnd.addEventListener('pointerdown', down); });
   }
 
   /* A sheet's element, drawn whole from its spec: grab, head (title, sub-line, X), body and buttons. `id` names its

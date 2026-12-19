@@ -9,7 +9,8 @@
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
  *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
- *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context()
+ *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
+ *         mouse.move/down/up, touch.start/move/end
  *
  * Only what the suites call is here. click() waits for the element to be drawn, scrolls
  * it into view, waits for it to hold still, and presses at its middle with real mouse events, as those libraries do, so a control covered by
@@ -144,6 +145,7 @@ function makePage(send, b, sessionId, ctx) {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, sel);
   const frames = () => evaluate('new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(function () { r(true); }); }); })');
+  const pointer = { x: 0, y: 0, held: false };
 
   const page = {
     context: () => ctx,
@@ -235,6 +237,22 @@ function makePage(send, b, sessionId, ctx) {
       const key = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 };
       await S('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, key));
       await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));
+    },
+    /* The mouse and a finger, moved step by step by the check itself (a sheet dragged by its head): mouse.move, down and
+       up as those libraries have them, and touch.start, move and end, one finger on a touch screen
+       (Input.dispatchTouchEvent). None of them waits for anything: the check reads what each step did. */
+    mouse: {
+      async move(x, y) {
+        pointer.x = x; pointer.y = y;
+        await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: pointer.held ? 'left' : 'none', buttons: pointer.held ? 1 : 0 });
+      },
+      async down() { pointer.held = true; await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: pointer.x, y: pointer.y, button: 'left', buttons: 1, clickCount: 1 }); },
+      async up() { pointer.held = false; await S('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pointer.x, y: pointer.y, button: 'left', buttons: 0, clickCount: 1 }); }
+    },
+    touch: {
+      start: (x, y) => S('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }),
+      move: (x, y) => S('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] }),
+      end: () => S('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     },
     async screenshot(o) {
       const r = await S('Page.captureScreenshot', { format: 'png' });
