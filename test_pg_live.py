@@ -6,7 +6,9 @@ exist on Postgres, so this starts the real server (sync_server.Handler, threaded
 runs it) on scratch databases and makes each one happen. Two test-only hooks in the write guard set the
 scene: a record whose id starts with `slow-` makes it sleep, so a push is reliably still inside its
 transaction when the next thing happens, and one whose id starts with `raise-` makes it raise, so a push
-fails part-way. They live in the launcher below and nowhere in the server.
+fails part-way. A third, GS_TEST_ALSO_WRITE, lets a role write a store it may not, for the one D2 check that
+needs a writer sent a redacted copy, which no role is today. They live in the launcher below and nowhere in
+the server.
 
 What must hold, and the finding each section is about:
 
@@ -36,8 +38,10 @@ What must hold, and the finding each section is about:
   D2  An edit sent with `base` and `touched` keeps the stored value of every field it did not name and is
       never refused as stale: a mechanic's offline note no longer opens a card the supervisor closed, and a
       storekeeper's part issue no longer gives a card back to the mechanic it was taken from (R2-2, the
-      contract's third revision). Without the pair, as a delete, or onto a deleted record, as before.
-      test_push_base.py has the rest on SQLite.
+      contract's third revision). The guards judge the record as it will be stored: a close and a sign-off
+      stay (R2-4), a gate release is judged on the stored items (F3), a departure stands (R2-1). A field the
+      sender's role is never sent cannot be removed by naming it. Without the pair, as a delete, or onto a
+      deleted record, as before, W1 included. test_push_base.py has the rest on SQLite.
   W2  The owner or a supervisor, on the latest copy, can put a reading down: an odometer, a last service,
       labour hours. They could not, nor can anyone else, nor anyone on an old copy.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
@@ -148,6 +152,10 @@ def _test_guard(store, rid, data, actor, existing, c=None):
         raise RuntimeError("test hook: the write guard failed")
     return _guard(store, rid, data, actor, existing, c)
 S._guard_write = _test_guard
+# "store:role,...": a role let write a store it may not, for one check (the D2 redaction case).
+for _pair in filter(None, (os.environ.get("GS_TEST_ALSO_WRITE") or "").split(",")):
+    _st, _role = _pair.split(":")
+    S.WRITE_ROLES[_st] = set(S.WRITE_ROLES[_st]) | {_role}
 S.db().close()
 S.bootstrap()
 srv = ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
@@ -674,6 +682,46 @@ try:
         check("a mechanic's note on an open copy of a card signed off since: lands, as on the latest copy, signed off",
               landed(m) and got.get("notes") == "gas topped up" and got.get("status") == "verified"
               and got.get("closedBy") == "u-sup" and got.get("verifiedBy") == "u-owner", "%s %s" % (m, got))
+        # R2-4 (review of 18 Dec): a desk's remark on its open copy of a card closed and signed off since. A
+        # supervisor may re-open a signed-off card, so the desk's "open" judged as sent would be one.
+        for newer in (True, False):
+            rid = "jc-desk-%s" % ("new" if newer else "old")
+            desk, base = open_card(rid)
+            edited = None if newer else ms()
+            cur, at = row_of("jobcards", rid)
+            assert landed(send("u-sup", "jobcards", dict(cur, status="done"), ms(), base=at, touched=["status"]))
+            cur, at = row_of("jobcards", rid)
+            assert landed(send("u-owner", "jobcards", dict(cur, status="verified"), ms(), base=at,
+                               touched=["status"]))
+            signed, _ = row_of("jobcards", rid)
+            a = send("u-sup", "jobcards", dict(desk, remark="desk note"), edited or ms(), base=base,
+                     touched=["remark"])
+            got, _ = row_of("jobcards", rid)
+            check("R2-4: a desk's remark on the open copy of a card closed and signed off since, stamped %s than "
+                  "both: lands, the card closed and signed off as it was" % ("newer" if newer else "older"),
+                  landed(a) and got.get("remark") == "desk note" and all(
+                      got.get(k) == signed.get(k) for k in ("status", "closedBy", "closedAt", "verifiedBy",
+                                                            "verifiedAt")), "%s %s" % (a, got))
+        # R2-1: a departure stands against a copy from before it, the status named or not.
+        assert landed(send("u-owner", "drivers", {"id": "d-left", "name": "Bhola", "phone": "9000000021",
+                                                  "busId": "b2", "status": "active"}, ms()))
+        copy, base = row_of("drivers", "d-left")
+        assert landed(send("u-owner", "drivers", dict(copy, status="left", busId=None, leftAt=ms(),
+                                                      leftReasonKey="resigned", leftReason="Resigned"), ms(),
+                           base=base, touched=["busId", "leftAt", "leftReason", "leftReasonKey", "status"]))
+        gone, _ = row_of("drivers", "d-left")
+        a = send("u-sup", "drivers", dict(copy, phone="9000000022", status="active"), ms(), base=base,
+                 touched=["phone", "status"])
+        got, _ = row_of("drivers", "d-left")
+        check("R2-1: a phone number on a copy from before its person left, the status named: lands, and they "
+              "stay left", landed(a) and got.get("phone") == "9000000022" and all(
+                  got.get(k) == gone.get(k) for k in ("status", "busId", "leftAt", "leftReasonKey", "leftReason")),
+              "%s left %s, stored %s" % (a, gone, got))
+        copy, base = open_card("jc-two-bus")
+        assert landed(send("u-owner", "jobcards", dict(copy, busId="b2"), ms(), base=base, touched=["busId"]))
+        a = send("u-sup", "jobcards", dict(copy, busId="b3"), ms(), base=base, touched=["busId"])
+        check("a field outside the R list that both changed: the phone that names it, arriving later, keeps its value",
+              landed(a) and row_of("jobcards", "jc-two-bus")[0].get("busId") == "b3", str(a))
         copy, base = open_card("jc-tomb")
         edited = ms()
         assert landed(send("u-owner", "jobcards", dict(copy, _deleted=True), ms()))
@@ -681,6 +729,16 @@ try:
         check("onto a deleted card, stamped older: refused stale as on bc79b27, the card still deleted (%s)" % st,
               [x.get("reason") for x in out.get("refused") or []] == ["stale"]
               and row_of("jobcards", "jc-tomb")[0].get("_deleted") is True, str(out))
+        st, out = send("u-m1", "jobcards", dict(copy, notes="late note"), ms(), base=base, touched=["notes"])
+        check("a mechanic's, stamped after the delete: refused, as only somebody who may delete a card brings it "
+              "back (W1) (%s)" % st,
+              [x.get("reason") for x in out.get("refused") or []]
+              == ["this was deleted, and only someone who may delete it can bring it back"]
+              and row_of("jobcards", "jc-tomb")[0].get("_deleted") is True, str(out))
+        a = send("u-owner", "jobcards", dict(copy, notes="kept after all"), ms(), base=base, touched=["notes"])
+        got, _ = row_of("jobcards", "jc-tomb")
+        check("the owner's, stamped after the delete: brings it back as sent, as on bc79b27",
+              landed(a) and not got.get("_deleted") and got.get("notes") == "kept after all", "%s %s" % (a, got))
         copy, base = open_card("jc-c")
         a = send("u-sup", "jobcards", dict(copy, remark="check the belt"), ms(), base=base, touched=["remark"])
         b = send("u-m1", "jobcards", dict(copy, notes="belt replaced"), ms(), base=base, touched=["notes"])
@@ -707,6 +765,26 @@ try:
         got, _ = row_of("gatechecks", "gc-1")
         check("a gate check's items, not named, are the stored ones: a desk on the old copy does not undo a re-check",
               landed(a) and got.get("serviceId") == "svc-9" and got["items"]["ac"].get("ok") is True, str(got))
+        every = {k: ({"ok": True, "photo": "/uploads/%s.jpg" % k} if ph else {"ok": True}) for k, ph in S.GATE_ITEMS}
+        t0 = ms()
+        assert landed(send("u-sup", "gatechecks", {"id": "gc-f3", "busId": "b1", "driverId": "d-1", "status": "open",
+                                                   "startedAt": t0, "items": every}, t0))
+        copy, base = row_of("gatechecks", "gc-f3")
+        assert landed(send("u-sup", "gatechecks", dict(copy, items=dict(every, ac={"ok": False, "note": "warm"})),
+                           ms(), base=base, touched=["items"]))
+        st, out = send("u-sup", "gatechecks", dict(copy, status="released"), ms(), base=base, touched=["status"])
+        got, _ = row_of("gatechecks", "gc-f3")
+        check("F3: releasing the bus from a desk's old copy where every item passed, the AC failed since: refused "
+              "as on the latest copy, the check open (%s)" % st,
+              [x.get("reason") for x in out.get("refused") or []] == ["a bus can only be released when every item passed"]
+              and got.get("status") == "open" and not got.get("releasedAt"), "%s %s" % (out, got))
+        assert landed(send("u-sup", "gatechecks", dict(got, items=every), ms(), base=row_of("gatechecks", "gc-f3")[1],
+                           touched=["items"]))
+        a = send("u-sup", "gatechecks", dict(copy, status="released"), ms(), base=base, touched=["status"])
+        got, _ = row_of("gatechecks", "gc-f3")
+        check("  ...and once the AC is re-checked, the same release from the old copy lands, on the stored items",
+              landed(a) and got.get("status") == "released" and got.get("releasedAt")
+              and got["items"]["ac"].get("ok") is True, "%s %s" % (a, got))
         for label, pair in (("base and no touched", lambda b: {"base": b}),
                             ("touched that is text", lambda b: {"base": b, "touched": "notes"})):
             rid = "jc-x-" + label.split()[-1]
@@ -746,6 +824,27 @@ try:
         a = send("u-owner", "buses", dict(got, model="9600"), now_at - 50, base=now_at - 1, touched=["model"])
         check("base one below it is an old copy: lands", landed(a) and row_of("buses", "b-s-1")[0]["model"] == "9600",
               str(a))
+        # A field a role never receives cannot be removed by naming it. No role that writes these stores is sent
+        # a redacted copy of one today; the storekeeper, who is sent a bus without its crew phone, is let write
+        # buses on a second server on this database, for this check alone.
+        assert landed(send("u-owner", "buses", {"id": "b-red", "regNo": "RJ14 PA 11", "company": "Volvo",
+                                                "crewPhone": "9000000099"}, ms()))
+        red = Server(url, extra={"GS_TEST_ALSO_WRITE": "buses:store"})
+        try:
+            store_tok = red.login("u-store")
+            pulled, _ = red.drain(store_tok)
+            seen = (pulled.get("buses|b-red") or {}).get("data") or {}
+            _, at = row_of("buses", "b-red")
+            check("the storekeeper's pull of the bus has no crew phone", seen and "crewPhone" not in seen, str(seen))
+            sent = dict({k: v for k, v in seen.items() if k != "_redacted"}, company="Eicher")
+            st, out = red.push(store_tok, [dict(rec("buses", "b-red", sent, ms()), base=at,
+                                                touched=["company", "crewPhone"])])
+            got, _ = row_of("buses", "b-red")
+            check("its copy sent back with the crew phone named as removed: lands, and the crew phone is still "
+                  "there (%s)" % st, st == 200 and isinstance(out, dict) and out.get("applied") == 1
+                  and got.get("crewPhone") == "9000000099" and got.get("company") == "Eicher", "%s %s" % (out, got))
+        finally:
+            red.stop()
         with psycopg.connect(url) as c:
             leaked = [i for i, d in c.execute("SELECT id, data FROM records").fetchall()
                       if {"base", "touched"} & set(json.loads(d) if d.startswith("{") else {})]

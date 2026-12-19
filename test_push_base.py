@@ -310,6 +310,21 @@ for newer in (True, False):
     check("  ...at the times they did it, and with the remark",
           got.get("closedAt") == desk.get("closedAt") and got.get("verifiedAt") == signed.get("verifiedAt")
           and got.get("remark") == "desk note", "closed %s, signed %s, stored %s" % (desk, signed, got))
+# The desk's copy from before both: the card open on it, closed by the supervisor's phone and signed off by the
+# owner since. A supervisor may re-open a signed-off card, so the phone's "open" judged as sent would be one.
+for newer in (True, False):
+    rid = "jc-sign-desk-new" if newer else "jc-sign-desk-old"
+    desk, base = opened(rid)
+    edited = None if newer else stamp()
+    done, _ = moved(SUP, rid, "done")
+    signed, _ = moved(OWNER, rid, "verified")
+    r = push(SUP, "jobcards", dict(desk, remark="desk note"), edited or stamp(), base=base, touched=["remark"])
+    got, _ = row("jobcards", rid)
+    check("a desk's remark on the open copy of a card closed and signed off since, stamped %s than both: lands, "
+          "the card closed and signed off as it was" % ("newer" if newer else "older"),
+          landed(r) and got.get("remark") == "desk note" and all(
+              got.get(k) == signed.get(k) for k in ("status", "closedBy", "closedAt", "verifiedBy", "verifiedAt")),
+          "%s %s" % (r, got))
 copy, base = opened("jc-sign-open", closedAt=None, closedBy=None, verifiedBy=None, verifiedAt=None)
 done, _ = moved(SUP, "jc-sign-open", "done")
 r = push(STORE, "jobcards", dict(copy, partRequests=[{"id": "pr-9", "partId": "p-9", "qty": 1}]), stamp(),
