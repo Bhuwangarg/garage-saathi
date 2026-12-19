@@ -18,12 +18,20 @@ connection that broke. Every other failure must reach the caller, with the trans
 
 test_pg_live.py runs the same failures against a real Postgres where one is available.
 
+The review of 18 Dec, R2-6: on `python sync_server.py` every request that overlaps another opens a
+connection of its own, and nothing bounded how many. 24 polls at once opened 13 new Postgres sessions, and
+each is one of the client slots Supabase limits. The process now holds MAX_OPEN at most; a request past
+that waits for one to be handed back. A wait like that must never be a deadlock (a request holding _lock,
+waiting for a connection held by requests waiting for _lock) and must never shrink for good (a thread that
+ends without handing its connection back).
+
     /usr/bin/python3 test_pgconn.py
 """
 import os
 import sys
 import tempfile
 import threading
+import time
 import types
 
 os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
@@ -322,6 +330,144 @@ for t, _ in burst:
 check("each request of the burst had a connection of its own", len(FakeConn.opened) == (keep or 4) + 3)
 check("KEEP_IDLE of them stay open for the next requests, the rest are closed",
       keep is not None and sum(1 for c in FakeConn.opened if not c.closed) == keep)
+
+print("\nA burst bigger than MAX_OPEN opens no more than MAX_OPEN connections, and every request is answered")
+pg = fresh()
+release(pg)
+cap = getattr(pg, "MAX_OPEN", None)
+gate = threading.Event()
+burst = [on_thread((GO, lambda: pg.execute("SELECT 1")), (gate, lambda: (pg.close(), release(pg))))
+         for _ in range(3 * (cap or 4))]
+time.sleep(0.3)                    # every request that can have a connection has one by now
+had = sum(1 for _, done in burst if done[0].is_set())
+gate.set()
+for t, _ in burst:
+    t.join(10)
+print("        %d requests at once: %d had a connection while the first ones held theirs; %d opened in all"
+      % (len(burst), had, len(FakeConn.opened)))
+check("no more than MAX_OPEN were open at once", cap is not None and had <= cap)
+check("the requests past it were answered on connections handed back, not new ones",
+      all(done[1].is_set() for _, done in burst) and len(FakeConn.opened) <= (cap or 0))
+check("KEEP_IDLE of them stay open once the burst is over",
+      sum(1 for c in FakeConn.opened if not c.closed) == S._PgConn.KEEP_IDLE)
+
+print("\nA connection whose thread ended without handing it back does not keep its place under MAX_OPEN")
+pg = fresh()
+release(pg)
+pg.MAX_OPEN, pg.WAIT_SEC = 1, 3
+t, _ = on_thread((GO, lambda: pg.execute("SELECT 1")))        # never calls release()
+t.join(10)
+del FakeConn.opened[:]             # the stand-in keeps every connection it made; a real one goes with its thread
+t0 = time.monotonic()
+t, done = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close(), release(pg))))
+t.join(10)
+check("the next request is answered at once, not after the wait for a connection (%.2f s)" % (time.monotonic() - t0),
+      done[0].is_set() and time.monotonic() - t0 < 1.0)
+
+print("\nA request waiting for a connection is given the next one handed back, or opens one if that one broke")
+for broken in (False, True):
+    pg = fresh()                   # this thread holds the one connection MAX_OPEN allows
+    pg.MAX_OPEN, pg.WAIT_SEC = 1, 5
+    got = {}
+    t, done = on_thread((GO, lambda: (pg.execute("SELECT 1"), got.update(at=time.monotonic()), pg.close(),
+                                      release(pg))))
+    time.sleep(0.1)                # it is waiting
+    if broken:
+        FakeConn.opened[0].drop()
+    handed = time.monotonic()
+    release(pg)
+    t.join(5)
+    check("%s: answered %.0f ms after" % ("broken, so closed" if broken else "handed back",
+                                          (got.get("at", handed + 99) - handed) * 1000),
+          done[0].is_set() and got.get("at", handed + 99) - handed < 0.2 and len(FakeConn.opened) == 1 + broken)
+
+print("\nA connection that would be closed (KEEP_IDLE spares are kept already) goes to a request waiting instead")
+pg = fresh()
+release(pg)
+pg.MAX_OPEN, pg.KEEP_IDLE = 2, 0
+gate = threading.Event()
+burst = [on_thread((GO, lambda: pg.execute("SELECT 1")), (gate, lambda: (pg.close(), release(pg))))
+         for _ in range(6)]
+time.sleep(0.3)
+gate.set()
+for t, _ in burst:
+    t.join(10)
+check("six requests on two connections, each handed on to a request waiting (%d opened)" % len(FakeConn.opened),
+      all(done[1].is_set() for _, done in burst) and len(FakeConn.opened) == 2)
+check("and once nobody waits, closed as KEEP_IDLE says", all(c.closed for c in FakeConn.opened))
+
+print("\nIf none is handed back in WAIT_SEC, one more is opened: a stall does not become an outage")
+pg = fresh()                       # this thread holds the one connection MAX_OPEN allows, and keeps it
+pg.MAX_OPEN, pg.WAIT_SEC = 1, 0.3
+t0 = time.monotonic()
+t, done = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close(), release(pg))))
+t.join(5)
+waited = time.monotonic() - t0
+check("the request waited WAIT_SEC, then was answered on one more connection (%.2f s)" % waited,
+      done[0].is_set() and 0.25 <= waited < 2.0 and len(FakeConn.opened) == 2)
+release(pg)
+
+print("\nA WhatsApp delivery, handled off the request thread, hands its connection back when it is done")
+pg = fresh()
+release(pg)
+was = S._PG_CONN, S._USE_PG, S._SCHEMA_OK
+real_entries = S.wa_client.extract_entries
+S._PG_CONN, S._USE_PG, S._SCHEMA_OK = pg, True, True
+try:
+    S.wa_client.extract_entries = lambda body: (S.db().execute("SELECT 1"), [])[1]
+    t = threading.Thread(target=S._wa_handle, args=({},))
+    t.start()
+    t.join(10)
+    t, _ = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close(), release(pg))))
+    t.join(10)
+    check("the next request takes the connection the delivery used, rather than opening one",
+          len(FakeConn.opened) == 1)
+finally:
+    S.wa_client.extract_entries = real_entries
+    S._PG_CONN, S._USE_PG, S._SCHEMA_OK = was
+
+print("\nA request holding _lock never waits for a connection that requests waiting for _lock hold")
+pg = fresh()
+release(pg)
+pg.MAX_OPEN, pg.WAIT_SEC = 2, 3
+was_pg, S._PG_CONN = S._PG_CONN, pg
+try:
+    go_on, took = threading.Event(), {}
+
+    def _behind(ready):            # a statement first, then the lock
+        pg.execute("SELECT 1")
+        ready.set()
+        go_on.wait(10)
+        with S._lock:
+            pg.execute("UPDATE records SET data='qty 4' WHERE id='p-brake'")
+            pg.commit()
+        release(pg)
+
+    def _writer():                 # the lock first, before any statement
+        t0 = time.monotonic()
+        with S._lock:
+            pg.execute("UPDATE records SET data='qty 3' WHERE id='p-brake'")
+            pg.commit()
+        took["s"] = time.monotonic() - t0
+        release(pg)
+    readies = [threading.Event() for _ in range(2)]
+    behind = [threading.Thread(target=_behind, args=(r,)) for r in readies]
+    for t in behind:
+        t.start()
+    for r in readies:
+        r.wait(10)                 # the two connections MAX_OPEN allows are held, by requests about to want _lock
+    tw = threading.Thread(target=_writer)
+    tw.start()
+    time.sleep(0.3)
+    go_on.set()
+    for t in [tw] + behind:
+        t.join(10)
+    check("the request that asked for _lock with no connection was answered once one was handed back (%.2f s)"
+          % took.get("s", 99), took.get("s", 99) < 1.5)
+    check("the requests it found holding the connections were answered too", not any(t.is_alive() for t in [tw] + behind))
+    check("and no more than MAX_OPEN connections were opened", len(FakeConn.opened) <= 2)
+finally:
+    S._PG_CONN = was_pg
 
 
 # --------------------------------------------------------------------------------------------------

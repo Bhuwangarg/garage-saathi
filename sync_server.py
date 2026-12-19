@@ -27,6 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import weakref
 
 import crew_trace
 import advisor_ai
@@ -168,7 +169,7 @@ class _WriteLock:
         self._l = threading.Lock()
 
     def __enter__(self):
-        self._l.acquire()
+        self.acquire()
         return self
 
     def __exit__(self, kind, value, tb):
@@ -180,6 +181,12 @@ class _WriteLock:
         return False
 
     def acquire(self, blocking=True, timeout=-1):
+        # This thread's Postgres connection first, then the lock; never the other way round (_PgConn.hold).
+        if _PG_CONN is not None:
+            try:
+                _PG_CONN.hold()
+            except Exception:
+                pass                # the block's first statement meets the same failure, as it always did
         return self._l.acquire(blocking, timeout)
 
     def release(self):
@@ -565,6 +572,15 @@ class _PgConn:
     # instance serves one request at a time and reuses one; a threaded server
     # keeps a few, and opens more only while more requests overlap.
     KEEP_IDLE = 4
+    # ...but never more than MAX_OPEN at once, spares and all. Nothing bounded
+    # it: 24 polls at once on a threaded server opened 13 new Postgres sessions
+    # (review of 18 Dec, R2-6), and each is one of the client slots Supabase
+    # limits. A request past it waits for a connection to be handed back, which
+    # for a poll is a few milliseconds.
+    MAX_OPEN = max(1, int(os.environ.get("PG_MAX_CONNS", "8")))
+    # If none is handed back in this long, one more is opened and the log says
+    # so: a stall must not turn into an outage. A phone gives a push 15 s.
+    WAIT_SEC = 5.0
 
     def __init__(self, dsn):
         import psycopg
@@ -574,22 +590,66 @@ class _PgConn:
         self._mine = threading.local()
         self._spare = []
         self._spare_lock = threading.Lock()
+        # Notified when a connection is handed back or closed.
+        self._freed = threading.Condition(self._spare_lock)
+        self._waiting = 0
+        self._opening = 0
+        # Every connection opened that still exists. Weak, so that one whose
+        # thread ended without handing it back (psycopg closes it as it goes)
+        # stops counting against MAX_OPEN instead of keeping its place for good.
+        self._made = weakref.WeakSet()
         # Opened here, so an unreachable database fails at db() as it always has.
         self._c = self._open()
 
     @property
     def _c(self):
-        """This thread's connection: the one it holds, else a spare, else a new one."""
+        """This thread's connection: the one it holds, else one from _take()."""
         c = getattr(self._mine, "c", None)
         if c is None:
-            with self._spare_lock:
-                c = self._spare.pop() if self._spare else None
-            self._mine.c = c = c or self._open()
+            self._mine.c = c = self._take()
         return c
 
     @_c.setter
     def _c(self, c):
         self._mine.c = c
+
+    def hold(self):
+        """Give this thread its connection now, if it has none. _lock does this
+        before it is taken: a request that held _lock while it waited for a
+        connection could be waiting on the very requests queued for _lock."""
+        return self._c
+
+    def _count(self):
+        """Connections open or being opened. Call with _spare_lock held."""
+        return self._opening + sum(1 for c in self._made if not c.closed)
+
+    def _take(self):
+        """A spare, else a new connection while fewer than MAX_OPEN are open,
+        else the next one handed back."""
+        until = time.monotonic() + self.WAIT_SEC
+        with self._freed:
+            while not self._spare and self._count() >= self.MAX_OPEN:
+                left = until - time.monotonic()
+                if left <= 0:
+                    print("Postgres: none of %d open connections handed back in %g s; opening one more"
+                          % (self._count(), self.WAIT_SEC))
+                    break
+                self._waiting += 1
+                try:
+                    # Half a second at most: a connection that went with its
+                    # thread is not handed back, and notifies nobody.
+                    self._freed.wait(min(left, 0.5))
+                finally:
+                    self._waiting -= 1
+            if self._spare:
+                return self._spare.pop()
+            self._opening += 1
+        try:
+            return self._open()
+        finally:
+            with self._freed:
+                self._opening -= 1
+                self._freed.notify()
 
     def release(self):
         """The request on this thread is over: its connection goes back for the
@@ -606,15 +666,19 @@ class _PgConn:
             keep = not c.closed
         except Exception:
             keep = False
-        if keep:
-            with self._spare_lock:
-                if len(self._spare) < self.KEEP_IDLE:
-                    self._spare.append(c)
-                    return
+        with self._freed:
+            # A request waiting for a connection takes this one, rather than
+            # this one being closed and that one opening its own.
+            if keep and len(self._spare) < max(self.KEEP_IDLE, self._waiting):
+                self._spare.append(c)
+                self._freed.notify()
+                return
         try:
             c.close()
         except Exception:
             pass
+        with self._freed:
+            self._freed.notify()
 
     def _open(self):
         # prepare_threshold=None disables psycopg's automatic PREPARE. Supabase's
@@ -622,7 +686,10 @@ class _PgConn:
         # statement can be issued on one backend and executed on another — the
         # classic "prepared statement does not exist" failure. Harmless on a direct
         # connection, required through the pooler, which is what serverless needs.
-        return self._psycopg.connect(self._dsn, autocommit=False, prepare_threshold=None)
+        c = self._psycopg.connect(self._dsn, autocommit=False, prepare_threshold=None)
+        with self._spare_lock:
+            self._made.add(c)
+        return c
 
     def _reconnect(self):
         try:
@@ -7087,6 +7154,10 @@ def _wa_handle(body):
                     wa_send(frm, "Meter ka photo bhejein — bas photo, aur kuch nahi.", last)
     except Exception:
         pass
+    finally:
+        # Off the request thread, so no request's end hands this thread's
+        # connection back (_PgConn.MAX_OPEN counts it until then).
+        _release_db()
 
 
 def bus_by_phone(phone):

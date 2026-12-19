@@ -46,6 +46,9 @@ What must hold, and the finding each section is about:
       1,000-row push to commit, alone or behind a push of its own container waiting for it; it now waits
       LOGIN_STAMP_WAIT_MS at most, keeps the time in the users table, and leaves the roster to the next
       sign-in. A push still waits for the lock.
+  R2-6 A burst of polls on one threaded server holds no more Postgres connections than PG_MAX_CONNS (review
+      of 18 Dec). Every request that overlapped another opened one of its own, and nothing bounded how
+      many: 24 polls at once opened 13 new sessions, each one of the client slots Supabase limits.
 
 It needs a Postgres it may create and drop databases on, and psycopg for the Python that runs it:
 
@@ -157,11 +160,12 @@ srv.serve_forever()
 class Server:
     """The real Handler in its own process, on a port the kernel picks, against one scratch database."""
 
-    def __init__(self, url, slow=0.0):
+    def __init__(self, url, slow=0.0, extra=None):
         env = {k: v for k, v in os.environ.items()
                if k not in ("TURSO_URL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "VERCEL", "DB_PATH")}
         env.update(DATABASE_URL=url, ENABLE_DEMO_SEED="1", PYTHONDONTWRITEBYTECODE="1", GS_TEST_REPO=HERE,
                    UPLOADS_DIR=tempfile.mkdtemp(prefix="gs-pg-live-up-"), GS_TEST_SLOW_GUARD=str(slow))
+        env.update(extra or {})
         self.log = tempfile.NamedTemporaryFile("w+", prefix="gs-pg-live-", suffix=".log", delete=False)
         port_file = self.log.name + ".port"
         env["GS_TEST_PORT_FILE"] = port_file
@@ -798,6 +802,42 @@ try:
         col, roster = stamps("u-m2")
         check("the next sign-in, with the lock free, puts the time on the roster record",
               st == 200 and (roster or 0) >= before, "%s; roster %s" % (st, roster))
+    finally:
+        srv.stop()
+
+    print("\nR2-6. Bursts of polls on one threaded server hold no more Postgres connections than PG_MAX_CONNS")
+    name, url = scratch_db("conns")
+    srv = Server(url, extra={"PG_MAX_CONNS": "3"})
+    try:
+        toks = [srv.login(u) for u in ("u-owner", "u-sup", "u-store", "u-m1", "u-m2", "u-m3", "u-d1")]
+        cursors = {t: srv.drain(t)[1] for t in toks}
+        peak, done, answers = [0], threading.Event(), []
+
+        def watch():                       # from the admin database, so this connection is not counted
+            with psycopg.connect(ADMIN, autocommit=True) as c:
+                while not done.is_set():
+                    n = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
+                    peak[0] = max(peak[0], n)
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        try:
+            for _ in range(3):
+                polls = [threading.Thread(target=lambda t=toks[i % len(toks)]: answers.append(
+                    srv.req("GET", "/pull?since=%d" % cursors[t], token=t)[0])) for i in range(24)]
+                for th in polls:
+                    th.start()
+                for th in polls:
+                    th.join()
+        finally:
+            done.set()
+            watcher.join()
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            after = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
+        check("all 72 polls of three bursts of 24 were answered", answers.count(200) == 72,
+              "answers %s" % collections.Counter(answers))
+        check("no more than PG_MAX_CONNS (3) connections were open at once (at most %d seen)" % peak[0],
+              0 < peak[0] <= 3)
+        check("and no more than that are kept once the bursts are over (%d)" % after, after <= 3)
     finally:
         srv.stop()
 finally:
