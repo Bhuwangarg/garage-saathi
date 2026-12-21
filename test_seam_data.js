@@ -14,8 +14,8 @@
  *
  *   1  a mechanic's note and four labour hours offline, a part asked for meanwhile: all three land
  *   2  labour hours alone offline, the card closed meanwhile: both land (and the larger hours stand)
- *   3  a mechanic's note offline on a card closed meanwhile: the close stays, the note lands -- pushed first, and
- *      pulled first
+ *   3  a mechanic's note offline on a card closed meanwhile: the close stays, the note lands -- pushed first, pulled
+ *      first, from a phone whose clock was put back while it had no signal, and from one shut and started in 2009
  *   4  a reading put right by the owner, down: it holds on every device, twice in a row, and against an older copy of
  *      the record sent later; a mechanic's lower one does not
  *   5  a part issued offline on a card moved to another mechanic meanwhile: the move stays, the part lands, and the
@@ -47,7 +47,7 @@ const FIXTURE = [
   { store: 'parts', id: 'p-sd-1', at: T, data: { name: 'Clutch plate', partNo: 'SD-1', unit: 'pc', qty: 10, minQty: 2, unitCost: 500 } },
   { store: 'drivers', id: 'c-sd-1', at: T, data: { name: 'Test Driver One', phone: '9000000001', altPhone: '', role: 'driver', status: 'active', userId: 'u-d1',
     busId: 'b-sd-1', driverSlot: 'driver1', joinedAt: T, address: 'Test Lane 1' } },
-].concat(['1', '2', '2b', '3', '3b', '4', '4b', '5', '5b', '6'].map((n) => card('j-sd-' + n)));
+].concat(['1', '2', '2b', '3', '3b', '3c', '3d', '4', '4b', '5', '5b', '6'].map((n) => card('j-sd-' + n)));
 
 let owner, sup, store, m1, m2, crew, desk, all;
 async function before() {
@@ -126,7 +126,29 @@ K.run([
     await sync(m1, sup, owner);
     const first = m1.net.log.filter((e) => e.seq > seq && e.status)[0];
     check('that phone read the server first', first && /\/pull$/.test(first.path), first && first.path);
-    for (const [j, how] of [['j-sd-3', 'sent first'], ['j-sd-3b', 'read first']]) {
+    // and from one whose clock was put back while it had no signal: the note is stamped long before the close
+    m1.offline();
+    m1.skew = -10 * 60000;
+    await m1.edit('j-sd-3c', (c) => { c.notes = 'needs a second look'; });
+    await close(sup, 'j-sd-3c', 2);
+    await sync(sup);
+    m1.online();
+    await sync(m1, sup, owner);
+    m1.skew = 0;
+    await sync(m1);
+    // and from a machine shut with the note unsent, whose flat battery starts it in 2009
+    m1.offline();
+    await m1.edit('j-sd-3d', (c) => { c.notes = 'needs a second look'; });
+    await close(sup, 'j-sd-3d', 2);
+    await sync(sup);
+    await m1.close();
+    m1.skew = Date.UTC(2009, 0, 1) - Date.now();
+    await m1.open();
+    m1.online();
+    await sync(m1, sup, owner);
+    m1.skew = 0;
+    await sync(m1);
+    for (const [j, how] of [['j-sd-3', 'sent first'], ['j-sd-3b', 'read first'], ['j-sd-3c', 'a clock put back ten minutes'], ['j-sd-3d', 'started again in 2009']]) {
       const r = await server('jobcards', j);
       check(how + ': still closed by the supervisor, and the note is on the card', r.status === 'done' && r.closedBy === 'u-sup' && r.labourHours === 2 && r.notes === 'needs a second look',
         { status: r.status, closedBy: r.closedBy, labourHours: r.labourHours, notes: r.notes });
