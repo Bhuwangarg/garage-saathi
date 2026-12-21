@@ -19,7 +19,7 @@
  *   4  a reading put right by the owner, down: it holds on every device, twice in a row, and against an older copy of
  *      the record sent later; a mechanic's lower one does not
  *   5  a part issued offline on a card moved to another mechanic meanwhile: the move stays, the part lands, and the
- *      mechanic taken off it sees it leave My work, a note of his own written before the move on it or not
+ *      mechanic taken off it sees it leave My work, a note of his own on it or not, written before the move or after
  *   6  a desk's remark on an old copy of a card closed and signed off since: both stay
  *   7  a crew manager's phone number on an old copy of a driver marked left since: still left, their login still off
  *
@@ -47,7 +47,7 @@ const FIXTURE = [
   { store: 'parts', id: 'p-sd-1', at: T, data: { name: 'Clutch plate', partNo: 'SD-1', unit: 'pc', qty: 10, minQty: 2, unitCost: 500 } },
   { store: 'drivers', id: 'c-sd-1', at: T, data: { name: 'Test Driver One', phone: '9000000001', altPhone: '', role: 'driver', status: 'active', userId: 'u-d1',
     busId: 'b-sd-1', driverSlot: 'driver1', joinedAt: T, address: 'Test Lane 1' } },
-].concat(['1', '2', '2b', '3', '3b', '3c', '3d', '4', '4b', '5', '5b', '6'].map((n) => card('j-sd-' + n)));
+].concat(['1', '2', '2b', '3', '3b', '3c', '3d', '4', '4b', '5', '5b', '5c', '6'].map((n) => card('j-sd-' + n)));
 
 let owner, sup, store, m1, m2, crew, desk, all;
 async function before() {
@@ -238,13 +238,14 @@ K.run([
     quietly('all five', [store, sup, owner, m1, m2]);
   }],
 
-  ['5b. the mechanic taken off a card with a note of his own waiting to go, written before the move', async () => {
-    for (const [j, when] of [['j-sd-5b', 'before']]) {
+  ['5b. the mechanic taken off a card with a note of his own waiting to go, written before the move and after it', async () => {
+    for (const [j, when] of [['j-sd-5b', 'before'], ['j-sd-5c', 'after']]) {
       const note = () => m1.edit(j, (c) => { c.notes = 'half done'; });
       m1.offline();
-      await note(); await kit.sleep(20);
+      if (when === 'before') { await note(); await kit.sleep(20); }
       await putOn(sup, j, 'u-m2');
       await sync(sup, m2);
+      if (when === 'after') { await kit.sleep(20); await note(); }
       m1.online();
       await sync(m1, m2, sup);
       const r = await server('jobcards', j);

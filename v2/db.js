@@ -893,7 +893,8 @@ const DB = {
    * held when this device started its change, from the same read -- a field held as
    * a hash as that (sameBase compares it). The pull needs it to tell a field the
    * other device changed from one it carried forward untouched (round 3, returned a
-   * fourth time). */
+   * fourth time). With it goes the stamp of that copy, as `updatedAt`, where the
+   * snapshot is of a whole copy whose stamp is known. */
   async touchedMany(store, ids, bases) {
     const out = {};
     const live = (ids || []).filter((id) => id != null);
@@ -906,9 +907,10 @@ const DB = {
       if (!snap || snap.unbounded || !snap.base || !row) continue;   // cannot say: see touched()
       out[id] = _namesFrom(store, snap, row);
       if (!bases) continue;
-      if (!snap.whole || !snap.hashed) { bases[id] = snap.base; continue; }
+      if (!snap.whole) { bases[id] = snap.base; continue; }
       const b = Object.assign({}, snap.base);
-      for (const k of Object.keys(snap.hashed)) b[k] = new _Hashed(snap.hashed[k]);
+      for (const k of Object.keys(snap.hashed || {})) b[k] = new _Hashed(snap.hashed[k]);
+      if (Number.isInteger(snap.baseAt)) b.updatedAt = snap.baseAt;
       bases[id] = b;
     }
     return out;

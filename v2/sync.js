@@ -2859,7 +2859,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const got = (pend.length && DB.touchedMany) ? await DB.touchedMany(store, pend, was) : {};
         // Keyed by the outbox key, which is what decidePage looks up.
         for (const id of Object.keys(got)) touched[store + '|' + id] = got[id];
-        for (const id of Object.keys(was)) bases[store + '|' + id] = was[id];
+        for (const id of Object.keys(was)) {
+          const key = store + '|' + id;
+          bases[key] = was[id];
+          if (!quarantine[key]) delete bases[key].updatedAt;   // the stamp it started from: for a refused change only (decidePage)
+        }
       } catch (e) { touched = {}; bases = {}; }   // no base readable -> decidePage keeps the key and says nothing
       let locals = null;
       try {
