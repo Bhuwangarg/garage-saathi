@@ -610,7 +610,7 @@ check('16. a line slower than every wait of the worker (the server\'s build arri
 
 /* A deploy that adds a file to index.html or takes one away changes SHELL too (test_next_frame.js holds them equal),
  * so it comes with a worker of its own. Until that worker takes charge, the worker before is asked to open it. */
-const ADDED = 'sheets/jobhistory.js';
+const ADDED = 'sheets/a-later-deploy.js';   // no file of today's: one that is in SHELL already adds nothing
 const GONE = 'sheets/adoption.js';
 const pageOf = (add, drop) => NAMED.filter((n) => drop.indexOf(n) < 0).concat(add).concat(ALSO).map(abs);
 /* A device's first visit, before it has any worker: the page and its files through the browser's own cache, which
@@ -621,6 +621,7 @@ async function firstVisit(W) {
 }
 
 check('17. a deploy that adds a shell file, takes one away or puts one in another\'s place: the very next open runs it, as the server sends it, and the worker before keeps none of it; the deploy\'s own worker keeps it whole, the new file with it', async () => {
+  assert.ok(NAMED.indexOf(ADDED) < 0 && NAMED.indexOf(GONE) >= 0, 'the file this deploy adds is not new, or the one it takes away is not there');
   const B = 'garage-saathi-next-build-b2c3d4e';
   for (const [add, drop, what] of [[[ADDED], [], 'adds a file'], [[], [GONE], 'takes a file away'], [[ADDED], [GONE], 'puts one file in another\'s place']]) {
     const W = world(), w = worker(W);

@@ -250,7 +250,7 @@ test('in a real page: typing in the pane, or a sheet that opened with confirmClo
     page.on('pageerror', (e) => errors.push(e.message));
     await page.setContent('<!doctype html><html lang="en"><head><base href="/next/"></head><body><div id="app"><main id="screen"></main></div></body></html>');
     for (const css of ['tokens.css', 'kit.css', 'frame.css', 'desk.css']) await page.addStyleTag({ content: read(path.join(NEXT, css)).replace(/url\('fonts[^)]*\)/g, 'local(x)') });
-    for (const js of ['kit.js', 'words.js', 'icons.js'].map((f) => path.join(NEXT, f)).concat([path.join(ROOT, 'v2', 'caps.js'), path.join(NEXT, 'desk.js')])) await page.addScriptTag({ content: read(js) });
+    for (const js of ['kit.js', 'words.js', 'icons.js', 'screens/ontime.js'].map((f) => path.join(NEXT, f)).concat([path.join(ROOT, 'v2', 'caps.js'), path.join(NEXT, 'desk.js')])) await page.addScriptTag({ content: read(js) });
     /* rows open their sheets the way App.sheet does: the handle wired in spec.onOpen, a null handle taken as nothing opened */
     await page.addScriptTag({ content: `
       window.S = { user: { id: 'u-test', name: 'Test Owner (owner)', role: 'owner' }, cache: {}, route: null };
@@ -337,7 +337,7 @@ test('in a real page: a search typed in the pane is not typing: a row, a place, 
     page.on('pageerror', (e) => errors.push(e.message));
     await page.setContent('<!doctype html><html lang="en"><head><base href="/next/"></head><body><div id="app"><main id="screen"></main></div></body></html>');
     for (const css of ['tokens.css', 'kit.css', 'frame.css', 'desk.css']) await page.addStyleTag({ content: read(path.join(NEXT, css)).replace(/url\('fonts[^)]*\)/g, 'local(x)') });
-    for (const js of ['kit.js', 'words.js', 'icons.js'].map((f) => path.join(NEXT, f)).concat([path.join(ROOT, 'v2', 'caps.js'), path.join(NEXT, 'desk.js')])) await page.addScriptTag({ content: read(js) });
+    for (const js of ['kit.js', 'words.js', 'icons.js', 'screens/ontime.js'].map((f) => path.join(NEXT, f)).concat([path.join(ROOT, 'v2', 'caps.js'), path.join(NEXT, 'desk.js')])) await page.addScriptTag({ content: read(js) });
     /* each sheet holds a search box and a field, and "More" opens a second sheet with a search box of its own */
     await page.addScriptTag({ content: `
       window.S = { user: { id: 'u-test', name: 'Test Owner (owner)', role: 'owner' }, cache: {}, route: null };
