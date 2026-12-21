@@ -41,17 +41,19 @@ global.Icon = require(path.join(NEXT, 'icons.js'));
 global.Kit = require(path.join(NEXT, 'kit.js'));
 global.Caps = require(path.join(ROOT, 'v2', 'caps.js'));
 const Desk = require(path.join(NEXT, 'desk.js'));
+/* the On time place's word (btTitle) is registered by the slice that draws it, as the other places' are by words.js */
+require(path.join(NEXT, 'screens', 'ontime.js'));
 
 const ids = (role) => Desk.places(role).map((p) => p.id);
 
 /* ================================================================= part 1: places */
 
-test('owner: Today, Inbox, Money, Buses, People, Fuel, Reviews', () => {
-  assert.deepStrictEqual(ids('owner'), ['today', 'inbox', 'money', 'buses', 'people', 'fuel', 'stock', 'reviews']);
+test('owner: Today, Inbox, Money, Buses, On time, People, Fuel, Reviews', () => {
+  assert.deepStrictEqual(ids('owner'), ['today', 'inbox', 'money', 'buses', 'ontime', 'people', 'fuel', 'stock', 'reviews']);
 });
 
-test('supervisor: Yard, Tonight, Inbox, Buses, People, Fuel, Stock, Reviews, Money (Money as a Fleet segment)', () => {
-  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'people', 'fuel', 'stock', 'reviews', 'fmoney']);
+test('supervisor: Yard, Tonight, Inbox, Buses, On time, People, Fuel, Stock, Reviews, Money (Money as a Fleet segment)', () => {
+  assert.deepStrictEqual(ids('supervisor'), ['yard', 'tonight', 'inbox', 'buses', 'ontime', 'people', 'fuel', 'stock', 'reviews', 'fmoney']);
   const m = Desk.places('supervisor').filter((p) => p.id === 'fmoney')[0];
   assert.strictEqual(m.screen, 'fleet');
   assert.strictEqual(m.seg, 'money');
@@ -121,7 +123,7 @@ test('in a real page: sheets go to the detail pane, the picker stays a modal, un
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     await page.setContent('<!doctype html><html lang="en"><head><base href="/next/"></head><body><div id="app"><main id="screen"></main></div></body></html>');
     for (const css of ['tokens.css', 'kit.css', 'frame.css', 'desk.css']) await page.addStyleTag({ content: read(path.join(NEXT, css)).replace(/url\('fonts[^)]*\)/g, 'local(x)') });
-    for (const js of ['kit.js', 'words.js', 'icons.js'].map((f) => path.join(NEXT, f)).concat([path.join(ROOT, 'v2', 'caps.js'), path.join(NEXT, 'desk.js')])) await page.addScriptTag({ content: read(js) });
+    for (const js of ['kit.js', 'words.js', 'icons.js', 'screens/ontime.js'].map((f) => path.join(NEXT, f)).concat([path.join(ROOT, 'v2', 'caps.js'), path.join(NEXT, 'desk.js')])) await page.addScriptTag({ content: read(js) });
     await page.addScriptTag({ content: `
       window.S = { user: { id: 'u-test', name: 'Test Owner (owner)', role: 'owner' }, cache: {}, route: null };
       var rowsOf = function (el) {
@@ -153,7 +155,7 @@ test('in a real page: sheets go to the detail pane, the picker stays a modal, un
     /* owner */
     await page.evaluate(() => Desk.mount(document.getElementById('screen'), mk('owner')));
     const items = await page.$$eval('.dk-item', (e) => e.map((x) => x.querySelector('span span').textContent));
-    assert.deepStrictEqual(items, ['Today', 'Inbox', 'Money', 'Buses', 'People', 'Fuel', 'Stock', 'Reviews']);
+    assert.deepStrictEqual(items, ['Today', 'Inbox', 'Money', 'Buses', 'On time', 'People', 'Fuel', 'Stock', 'Reviews']);
     assert.strictEqual(await text('.dk-item.on'), 'Today');
     assert.strictEqual(await text('.dk-nav .dk-item[data-args="inbox"] .dk-count'), '7', 'the Inbox count is the screen\'s own count()');
 

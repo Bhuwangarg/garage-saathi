@@ -10,6 +10,7 @@ name: AI jobs
 #   reports   draft a job card from each new driver report (and alert on an unsafe bus)
 #   coaching  draft this week's coaching notes, a few at a time
 #   digest    the Monday summary, once, from Monday 07:00 IST
+#   bus       bus timing: recompute trips, suggest service matches, the 09:00 IST late report (no Claude)
 # The token (repo secret AI_CRON_TOKEN, same value as the Vercel env var) can only start these
 # jobs; it cannot write any data. redPro itself is still read by the extension.
 on:
@@ -40,4 +41,10 @@ jobs:
             # 200 = ran (or nothing to do). Anything else is reported but does not stop the other jobs.
             [ "$code" = "200" ] || failed=$((failed+1))
           done
+          # Bus timing: recompute today's trips from the GPS positions, match services, and mail
+          # yesterday's report once after 09:00 IST (docs/v2/plan/bus-timing-ux.md). No Claude calls.
+          code=$(curl -s -o /tmp/out.json -w "%{http_code}" --max-time 120 -X POST "$BASE/bus/tick" \
+            -H "Authorization: Bearer $AI_CRON_TOKEN" -H "Content-Type: application/json" -d '{}' || echo 000)
+          echo "bus: HTTP $code $(head -c 300 /tmp/out.json)"
+          [ "$code" = "200" ] || failed=$((failed+1))
           if [ "$failed" -gt 0 ]; then echo "$failed job(s) did not answer 200"; exit 1; fi

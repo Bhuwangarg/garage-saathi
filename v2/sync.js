@@ -1478,6 +1478,40 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
   const claimPreview = (incidentId, draft) => claimCall('/claim/preview', { incidentId, draft: draft || {} }, 20000);
   const claimSend = (incidentId, draft, digest) => claimCall('/claim/send', { incidentId, draft: draft || {}, digest: digest || '' }, 60000);
+
+  /* Bus timing (docs/v2/plan/bus-timing-ui.md 0.3): one answer that tells apart answered ({ ok: true, body }),
+   * offline (no request made, or the network failed: kind 'offline'), refused (401/403: kind 'refused') and a server
+   * error (any other status, or a body that is not JSON: kind 'server'); a 400 is kind 'bad'. fleet() collapses every
+   * failure to [] and is not the model. Never queued and never retried here: the screen decides. The three reads are
+   * asked under /v2/data/ like every GET of this app; the two corrections are POSTs. */
+  async function busAnswer(res) {
+    let j = null;
+    try { j = await res.json(); } catch (e) { j = null; }
+    if (res.status === 401 || res.status === 403) return { ok: false, kind: 'refused', status: res.status, body: j };
+    if (res.status === 400) return { ok: false, kind: 'bad', status: 400, body: j };
+    if (!res.ok || !j || typeof j !== 'object') return { ok: false, kind: 'server', status: res.status, body: j };
+    return { ok: true, status: res.status, body: j };
+  }
+  async function busRead(which, date) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, kind: 'offline', status: 0 };
+    const opts = { headers: authHeaders(), cache: 'no-store' };
+    let res;
+    try {
+      if (which === 'day') res = await fetch(ownAnswer('/bus/day?date=' + encodeURIComponent(String(date || ''))), opts);
+      else if (which === 'fix') res = await fetch(ownAnswer('/bus/fix'), opts);
+      else res = await fetch(ownAnswer('/bus/now'), opts);
+    } catch (e) { return { ok: false, kind: 'offline', status: 0 }; }
+    return busAnswer(res);
+  }
+  async function busSave(path, body) {
+    if (path !== '/bus/assign' && path !== '/bus/map') return { ok: false, kind: 'bad', status: 0 };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, kind: 'offline', status: 0 };
+    let res;
+    try {
+      res = await fetch(baseUrl() + path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) });
+    } catch (e) { return { ok: false, kind: 'offline', status: 0 }; }
+    return busAnswer(res);
+  }
   const aiCoaching = () => _post('/ai/coaching');
   const aiDigest = (now) => _post('/ai/digest', now ? { now: true } : {});
   const coachDecide = (id, decision, hi) => _post('/ai/coaching/decide', { id, decision, hi });
@@ -2965,7 +2999,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { return null; }
   }
 
-  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, busRead, busSave, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.
