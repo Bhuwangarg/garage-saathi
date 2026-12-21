@@ -2,25 +2,59 @@
  * answers "/" with next/index.html (NEXT_AT_ROOT=1) it is registered with scope "/" and the server allows that for
  * this one file (sync_server.py, test_next_serve.py).
  *
- * What it is for: the shell opens with no signal. The data is in IndexedDB (v2's database, through v2's data
- * modules), so the shell is all there is to keep.
+ * What it is for: the shell opens with no signal, and an open with signal does not download it again. The data is
+ * in IndexedDB (v2's database, through v2's data modules), so the shell is all there is to keep.
  *
- *  - INSTALL keeps every file of the shell, or fails. One file missing fails the whole install: the browser throws
- *    this worker away and the one before it stays in charge, whole. A half-kept shell would work until the yard
- *    went offline and not before, which is the one failure nobody could see coming.
- *  - FETCH is network-first for a shell file, and the kept copy when the network fails. A deploy therefore arrives
- *    on the next open that has signal; there is no worker-to-page negotiation about builds as in v2/sw.js ("One
- *    build, whole"), which Saathi Next has not asked for. Each fetch that succeeds refreshes the kept copy.
+ * ONE BUILD, KEPT WHOLE, AND ONE QUESTION PER OPEN (speed audit of 17 Dec, #5a). Until this the worker asked the
+ * network first for every file, so every open downloaded the whole shell -- 69 requests, 1.86 MB -- before anything
+ * showed. Now an open first asks the server which build it is (PROBE: the server stamps every file of v2 with
+ * X-GS-Build, the commit it was deployed from), and then:
+ *
+ *  - THE BUILD THE DEVICE KEEPS WHOLE: the page and every file come from that build's cache. Nothing else is
+ *    downloaded.
+ *  - A NEW BUILD: every file of it is downloaded once, into a cache named for it, and the page waits for that and
+ *    then opens from it. So the very next open after a deploy runs the deploy, and no page and no cache ever holds
+ *    files of two builds. A build is whole only when every file answered ok, every file of v2 said this build, and
+ *    the server still said this build once all of them were in (a deploy landing half-way is not taken); only then
+ *    is WHOLE written into it, and only then does the build before it go. The open waits while files keep coming,
+ *    however slow the line. If one fails, the open runs the build kept before, whole. If none comes for STALL_MS, so
+ *    does the open, and the download goes on behind it for the next one (until GIVE_UP_MS with none).
+ *  - A NEW BUILD WHOSE PAGE NAMES OTHER FILES than SHELL (a deploy that added a file to index.html or took one away;
+ *    test_next_frame.js holds SHELL equal to index.html's list, so that deploy brings a worker of its own): this
+ *    worker cannot keep it whole, so it keeps none of it -- the page is read first, and no cache is made -- and the
+ *    open runs it from the server, page and files (FRESH), asked of the server itself: the browser's own copies are
+ *    the build before, and under the server's stale-while-revalidate the browser answers with them. The deploy's own
+ *    worker, installing meanwhile, keeps the build, and takes the page over; until it has, an open with no signal runs
+ *    the build kept before, whole.
+ *  - NO SIGNAL (no answer within PROBE_MS, or a server error): the newest build kept whole. An answer that comes
+ *    after PROBE_MS still counts: a new build it names is taken behind that open, for the next one. Without that, a
+ *    line always slower than PROBE_MS would keep a device on the build it has for good.
+ *  - A SERVER THAT NAMES NO BUILD to key on -- "dev-..." (a local server, a deploy made from a folder) is named by the
+ *    files of v2/ alone, so a change to next/ would not show in it -- gets the rules from before this change, in a
+ *    cache of their own (NET_CACHE): every file from the network first, its copy kept, the copy when the network
+ *    fails. Such a server never gets the fast open; for that it would have to name the build of next/'s files too.
  *  - EVERYTHING ELSE goes straight to the network and is never kept: /pull, /push, uploads, /v2/data/..., v1 and
- *    v2's own pages. Only exact shell paths, and the page itself, are answered here. The worker answers a /v2/ path
- *    only if it is one of the data modules in SHELL, so v2's own page (if this worker is in charge of "/") is
- *    never answered with anything of Saathi Next's.
+ *    v2's own pages. Only exact shell paths, and the page itself, are answered here. "/" is the server's to give: it
+ *    is asked for beside the build, and it is this app's page only when it says so (its <base> is /next/); when it
+ *    is not, it is answered as the server sent it and nothing that page asks for is answered from here.
+ *
+ * Why no device is left without its code by any of this: a build is written whole or never used; the build before
+ * goes only once the next one is whole; an install that cannot take a build whole fails, and the worker before it
+ * stays in charge with what it kept; with no signal the newest whole build opens, which is the one the last open with
+ * signal ran or a newer one taken behind it (for a server that names no build, the copies kept; after an open of a
+ * build this worker cannot keep, the build before it until the deploy's own worker has kept that); a page opened from
+ * one build is given that build's files for as long as the build is kept. Two workers share the device's caches (the
+ * one in charge and the deploy's own, installing), and can be taking one build into one cache at once: a download that
+ * stops deletes only a cache it opened itself (not one the page named other files for, or that never came) and never
+ * one that is whole, which the other worker may have kept in place of the build before; and once one of them has it
+ * whole, the other writes nothing more into it. Nothing here reloads a page.
  *
  * This file is not in SHELL: a worker that can serve itself from a cache is a device that can pin an old worker,
  * and it is served no-cache. */
 
-const CACHE = 'garage-saathi-next-4';
 const PREFIX = 'garage-saathi-next-';
+const BUILD_PREFIX = PREFIX + 'build-';     // + the build's name: one cache per build, whole or never used
+const NET_CACHE = PREFIX + 'net';           // the rules from before, for a server that names no build
 
 /* SHELL is index.html's <link rel="stylesheet"> and <script src> list, in the same order, plus the document itself.
  * They are THE SAME LIST: test_next_frame.js compares them entry for entry. */
@@ -95,7 +129,10 @@ const SHELL = [
   'desk.js',
 ];
 
-/* Kept too, because the page needs them offline, but not in index.html's script and link list. */
+/* Kept too, because the page needs them offline, but not in index.html's script and link list. A deploy that changes
+ * this list and not SHELL is not seen by the worker in charge, which keeps the deploy with the list it has: if it keeps
+ * it first, the deploy's own worker finds the build whole and adds nothing to it, so with no signal the page does
+ * without the new file (a font falls back) until the next build is kept. */
 const ALSO = [
   'manifest.webmanifest',
   'fonts/inter-400.woff2',
@@ -108,28 +145,365 @@ const ALSO = [
 
 const HERE = self.location.href;
 const KEPT = new Set(SHELL.concat(ALSO).map((u) => new URL(u, HERE).pathname));
-const INDEX = new URL('index.html', HERE).pathname;
-const DOC_PATHS = new Set([new URL('./', HERE).pathname, INDEX, '/next', '/']);
+const INDEX = new URL('index.html', HERE).href;
+const DIR = new URL('./', HERE).pathname;
+const DOC_PATHS = new Set([DIR, new URL(INDEX).pathname, '/next', '/']);
+const ALL = Array.from(new Set(SHELL.concat(ALSO).map((u) => new URL(u, HERE).href)));
+/* A build's files: all of them, the page once (as index.html; "./" is the same file, and a page is always looked up
+ * as index.html). */
+const TAKE = ALL.filter((u) => new URL(u).pathname !== DIR);
+/* Written into a build's cache last, once every file is in and checked: the one sign that the cache is whole. A cache
+ * without it (a download cut off, the worker stopped half-way through writing) never answers a page. */
+const WHOLE = new URL('sw.js?whole', HERE).href;
+/* Which build the server is. One of v2's files in SHELL, because the server says the build on every file of v2 and on
+ * none of next/'s, and one that is there for as long as this app is; at an address of its own (the query), so its
+ * answer is never taken for the file. */
+const PROBE = new URL('/v2/seats.js?build', HERE).href;
+const PROBE_MS = 3000;      // an open waits this long for the server to say its build, then opens what it keeps
+const STALL_MS = 10000;     // a new build's download with no file in for this long: the open goes on without it
+/* ...and with none for this long the download itself stops, so the next open starts it again. Nobody waits on an
+ * install, or on a download's last question once the open has gone on, so those wait this long for the server to say
+ * its build: on a line slower than the waits above it is the only way a build gets in. */
+const GIVE_UP_MS = 60000;
+const OFFLINE = 'offline';  // what ask() says when nothing answered
+const NET = 'net';          // ...when the server answered and named no build to key on
+const PASS = 'pass';        // what a page this worker leaves alone is remembered as: "/" when it is not this app's
+/* ...and a page of a build this worker cannot keep: its files from the server, asked each time (no-cache), never a
+ * kept copy or the browser's own. */
+const FRESH = 'fresh';
+const NAMED = /^[0-9A-Za-z._-]{1,40}$/;
+/* What a page of this app names, as test_next_frame.js reads index.html: SHELL without the page itself. */
+const NAMES = new Set(SHELL.filter((u) => u !== './' && u !== 'index.html').map((u) => new URL(u, HERE).pathname));
+
+let installedAs = null;     // the cache this worker's install filled or found whole
+const whole = new Set();    // caches seen whole: WHOLE is in them, and a whole cache is never written again
+const taking = new Map();   // cache name -> the download of that build now under way, shared by every open that wants it
+/* Page (client id) -> what its files come from: the cache it opened from, NET, FRESH or PASS. A page this worker does
+ * not know (the worker has been started again since, or the page came before it) is answered from the newest whole
+ * build, which is the one it opened from unless a deploy has since been taken whole. */
+const served = new Map();
+let leaving = null;
+
+/* What the server says it is, whenever it answers: a build's name, NET, or OFFLINE (no answer, or a server error: the
+ * build kept opens rather than a page of errors). no-store: the browser's own cache never answers it. */
+function ask() {
+  return fetch(new Request(PROBE, { cache: 'no-store' })).then((r) => {
+    const b = r.ok ? r.headers.get('X-GS-Build') : null;
+    return r.status >= 500 ? OFFLINE : b && NAMED.test(b) && b.indexOf('dev-') !== 0 ? b : NET;
+  }, () => OFFLINE);
+}
+
+/* What `asked` says if it says it within ms, else OFFLINE. */
+function within(asked, ms) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(OFFLINE), ms);
+    asked.then((b) => { clearTimeout(t); resolve(b); });
+  });
+}
+const probe = (ms) => within(ask(), ms);
+
+/* Whether a page of a build names exactly the files this worker keeps (NAMES), read as test_next_frame.js reads
+ * index.html: comments out, then every stylesheet link and script, against the page's own address. */
+function namesSame(html) {
+  const got = new Set();
+  const body = html.replace(/<!--[\s\S]*?-->/g, '');
+  body.replace(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g, (m, h) => { got.add(new URL(h, INDEX).pathname); return m; });
+  body.replace(/<script\b[^>]*\bsrc="([^"]+)"/g, (m, h) => { got.add(new URL(h, INDEX).pathname); return m; });
+  if (got.size !== NAMES.size) return false;
+  for (const p of got) if (!NAMES.has(p)) return false;
+  return true;
+}
+
+async function isWhole(name) {
+  if (whole.has(name)) return true;
+  if (!(await caches.match(WHOLE, { cacheName: name }))) return false;
+  whole.add(name);
+  return true;
+}
+
+/* The newest build kept whole. Caches are listed in the order they were made, and a build's is made when its download
+ * starts; the build before a deploy is deleted once the deploy is whole, so there is seldom more than one. */
+async function newestWhole() {
+  const names = (await caches.keys()).filter((n) => n.indexOf(BUILD_PREFIX) === 0);
+  for (let i = names.length - 1; i >= 0; i--) if (await isWhole(names[i])) return names[i];
+  return null;
+}
+
+/* Every other cache of this worker goes -- earlier builds, half-written ones, the rules-from-before cache -- once `name`
+ * is whole (for the rules-from-before cache: holds the page, as it does once filled whole). Not a download under way:
+ * it is newer, and its own end decides. Read from Cache Storage here, not from memory: two workers share it (the one
+ * in charge and the one installing, or one per scope), and a cache the other one deleted must never be the one
+ * everything else is deleted for. */
+async function keepOnly(name) {
+  if (!(await caches.match(name === NET_CACHE ? INDEX : WHOLE, { cacheName: name }))) { whole.delete(name); return; }
+  const names = await caches.keys();
+  await Promise.all(names.filter((n) => n !== name && n.indexOf(PREFIX) === 0 && !taking.has(n)).map((n) => {
+    whole.delete(n);
+    return caches.delete(n);
+  }));
+}
+
+/* The copy a build keeps, as a page is given it. Kept, a file is good for as long as its build is, so the server's
+ * cache words for it (max-age=0, stale-while-revalidate: written for the edge and the browser's own cache) do not go
+ * with it. Given to a page with them, Chrome took the file as stale and fetched it again behind the page, past this
+ * worker: 41 to 56 of the shell's files on each warm open measured (test_next_sw_browser.js, 19 Dec). no-cache: a page
+ * that wants the file again asks here again. */
+function keepable(r) {
+  const h = new Headers(r.headers);
+  h.set('Cache-Control', 'no-cache');
+  return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
+}
+
+/* Every file of `build`, downloaded once, into the cache named for it. t.done resolves with the cache's name once the
+ * build is whole (written whole here, or by the other worker meanwhile), and rejects -- deleting what it wrote, unless
+ * the other worker has made it whole -- if any file fails, any file of v2 says another build, the server says another
+ * build once they are all in, or no file comes for GIVE_UP_MS. t.quiet: no file for STALL_MS. t.other: the build's
+ * page names other files than this worker keeps, and nothing was written (see the top). */
+function take(build) {
+  const name = BUILD_PREFIX + build;
+  if (taking.has(name)) return taking.get(name);
+  const stop = new AbortController();
+  const t = { name, quiet: false, waiters: new Set(), done: null, other: false, opened: false };
+  let quietTimer = null;
+  let giveUpTimer = null;
+  let giveUp = null;
+  const gaveUp = new Promise((resolve, reject) => { giveUp = reject; });
+  const moved = () => {
+    clearTimeout(quietTimer);
+    clearTimeout(giveUpTimer);
+    t.quiet = false;
+    quietTimer = setTimeout(() => { t.quiet = true; t.waiters.forEach((f) => f()); }, STALL_MS);
+    giveUpTimer = setTimeout(() => giveUp(new Error('build ' + build + ': no file came for ' + GIVE_UP_MS / 1000 + ' s')), GIVE_UP_MS);
+  };
+  const one = async (u) => {
+    // no-store: never the browser's own cache, so a kept copy is a copy the server just sent
+    const r = await fetch(new Request(u, { cache: 'no-store', signal: stop.signal }));
+    if (!r.ok) throw new Error('shell file ' + u + ' answered ' + r.status);
+    if (r.redirected) throw new Error('shell file ' + u + ' was redirected');
+    const said = new URL(u).pathname.indexOf('/v2/') === 0 ? r.headers.get('X-GS-Build') : build;
+    if (said !== build) throw new Error('shell file ' + u + ' is build ' + said + ', not ' + build);
+    return r;
+  };
+  t.done = (async () => {
+    moved();
+    // the page before any cache is opened: what it names decides whether this worker can keep the build at all
+    const doc = await Promise.race([gaveUp, one(INDEX)]);
+    if (!namesSame(await doc.clone().text())) {
+      t.other = true;
+      throw new Error('the page of build ' + build + ' names other files than this worker keeps');
+    }
+    const c = await caches.open(name);
+    t.opened = true;
+    /* Two workers can take one build at once, into its one cache: the one in charge, for an open, and the deploy's
+       own, installing (a deploy that changed this file). Once the other has it whole, nothing more is written into it
+       from here -- a file that came after a later deploy landed would mix two builds in a whole cache -- and it is
+       kept as the other wrote it. */
+    const kept = new Error('build ' + build + ' was kept whole by the other worker');
+    const put = async (u, r) => {
+      if (await caches.match(WHOLE, { cacheName: name })) throw kept;
+      await c.put(u, keepable(r));
+      moved();
+    };
+    try {
+      await put(INDEX, doc);
+      await Promise.race([gaveUp, Promise.all(TAKE.filter((u) => u !== INDEX).map(async (u) => put(u, await one(u))))]);
+      const now = await probe(GIVE_UP_MS);
+      if (now !== build) throw new Error('the server said ' + now + ' once the files of build ' + build + ' were in');
+      await c.put(WHOLE, new Response(build));
+    } catch (e) {
+      if (e !== kept) throw e;
+      stop.abort();                                        // what is still coming is kept already
+    }
+    // deleted while it was written (by the other worker): the marker went nowhere, and the build is not kept
+    if (!(await caches.match(WHOLE, { cacheName: name }))) throw new Error('build ' + build + ' was deleted while it was taken');
+    whole.add(name);
+    return name;
+  })();
+  taking.set(name, t);
+  const end = () => { clearTimeout(quietTimer); clearTimeout(giveUpTimer); };
+  t.done.then(() => { end(); taking.delete(name); }, () => {
+    end();
+    stop.abort();
+    whole.delete(name);
+    /* Deleted before it is let go, so a later download of the same build starts in a cache of its own -- only a cache
+       this download opened (before that, one of this name is the other worker's, perhaps being filled), and never one
+       that is whole (the other worker kept it, and may have let the build before it go). */
+    if (!t.opened) { taking.delete(name); return; }
+    return caches.match(WHOLE, { cacheName: name }).then((w) => w || caches.delete(name)).catch(() => {})
+      .then(() => { taking.delete(name); });
+  });
+  return t;
+}
+
+/* What an open waits for: the build whole (its cache's name), or null once the download has failed or gone quiet. */
+function waitFor(t) {
+  if (t.quiet) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const off = () => { t.waiters.delete(off); resolve(null); };
+    t.waiters.add(off);
+    t.done.then((n) => { t.waiters.delete(off); resolve(n); }, off);
+  });
+}
+
+/* The rules from before, kept for a server that names no build: every file, all or nothing, into NET_CACHE. */
+async function keepNet() {
+  const got = await Promise.all(ALL.map(async (u) => {
+    const r = await fetch(new Request(u, { cache: 'no-store' }));
+    if (!r.ok) throw new Error('shell file ' + u + ' answered ' + r.status);
+    return [u, r];
+  }));
+  const c = await caches.open(NET_CACHE);
+  await Promise.all(got.map(([u, r]) => c.put(u, r)));
+}
+
+/* The server names no build now, and builds kept from when it did are still here. Pages run what the network sends
+ * now, so with no signal those builds must not be what opens -- an older build than the one that ran can find the
+ * database a version ahead of it. The copies are filled whole from the server first, and then the builds go. */
+function leaveBuilds() {
+  if (!leaving) leaving = keepNet().then(() => keepOnly(NET_CACHE)).catch(() => {}).then(() => { leaving = null; });
+  return leaving;
+}
+
+function remember(id, how) {
+  if (!id) return;
+  served.delete(id);
+  served.set(id, how);
+  if (served.size > 64) served.delete(served.keys().next().value);
+}
+
+/* Whether a page the server sent for "/" is this app's: it is exactly when its base is /next/. */
+async function ours(r) {
+  try { return r.ok && /<base href="\/next\/">/.test(await r.clone().text()); } catch (e) { return false; }
+}
+
+/* The page from what is kept: the newest whole build, else the copies kept by the rules from before, else whatever
+ * the network gives. */
+async function keptPage(event, id) {
+  const name = await newestWhole();
+  const doc = name ? await caches.match(INDEX, { cacheName: name }) : await (await caches.open(NET_CACHE)).match(INDEX);
+  if (doc) { remember(id, name || NET_CACHE); return doc; }
+  remember(id, NET);
+  return fetch(event.request);
+}
+
+/* A build this worker cannot keep: its page from the server, and its files after it (FRESH), none of it kept. Asked
+ * again, not "/" as fetched beside the build: that was the browser's to answer. With no answer, what is kept. */
+async function fromServer(event, id) {
+  let doc;
+  try { doc = await fetch(new Request(event.request, { cache: 'no-cache' })); } catch (e) { return keptPage(event, id); }
+  remember(id, FRESH);
+  return doc;
+}
+
+/* A build the server named too late for the open that asked: taken behind that open, for the next one. */
+async function behind(b) {
+  const name = BUILD_PREFIX + b;
+  if (b === OFFLINE || b === NET || (await caches.match(WHOLE, { cacheName: name }))) return;
+  await take(b).done.then(keepOnly, () => {});
+}
+
+async function page(event, atRoot) {
+  const id = event.resultingClientId || '';
+  const there = atRoot ? fetch(event.request).catch(() => null) : null;
+  const asked = ask();
+  const b = await within(asked, PROBE_MS);
+  if (b === OFFLINE) {
+    event.waitUntil(asked.then(behind));
+    return keptPage(event, id);
+  }
+  const r = atRoot ? await there : null;
+  if (r && !(await ours(r))) { remember(id, PASS); return r; }
+
+  if (b === NET) {
+    let doc = r;
+    try {
+      if (!atRoot) doc = await fetch(event.request);
+      else if (!doc) throw new Error('"/" did not answer');
+    } catch (e) {
+      return keptPage(event, id);
+    }
+    /* A page fetched at "/" is never written down as OUR page: if NEXT_AT_ROOT has been switched off since, "/" is
+       v2's, and keeping it as the shell would open v2's page in place of this one when offline. */
+    if (doc.ok && !atRoot) { const copy = doc.clone(); caches.open(NET_CACHE).then((c) => c.put(INDEX, copy)).catch(() => {}); }
+    remember(id, NET);
+    if (await newestWhole()) event.waitUntil(leaveBuilds());
+    return doc;
+  }
+
+  const name = BUILD_PREFIX + b;
+  let got = (await isWhole(name)) ? name : null;
+  let doc = got ? await caches.match(INDEX, { cacheName: got }) : null;
+  if (!doc) {
+    whole.delete(name);
+    const t = take(b);
+    got = await waitFor(t);
+    doc = got ? await caches.match(INDEX, { cacheName: got }) : null;
+    if (!doc && t.other) return fromServer(event, id);
+  }
+  if (doc) {
+    remember(id, got);
+    event.waitUntil(keepOnly(got));
+    return doc;
+  }
+  const t = taking.get(name);
+  if (t) event.waitUntil(t.done.then(keepOnly, () => {}));
+  return keptPage(event, id);
+}
+
+/* A file from the network first, its copy written down when `keep` (the rules from before); a kept copy when the
+ * network fails. */
+async function netFirst(req, key, keep) {
+  try {
+    const r = await fetch(req);
+    if (keep && r && r.ok) { const copy = r.clone(); caches.open(NET_CACHE).then((c) => c.put(key, copy)).catch(() => {}); }
+    return r;
+  } catch (e) {
+    const name = await newestWhole();
+    const kept = (name && (await caches.match(key, { cacheName: name }))) || (await (await caches.open(NET_CACHE)).match(key));
+    if (kept) return kept;
+    throw e;
+  }
+}
+
+async function file(req, url, how) {
+  const key = url.origin + url.pathname;
+  if (how && how !== NET) {
+    const r = await caches.match(key, { cacheName: how });
+    if (r) return r;
+  }
+  if (how === NET) return netFirst(req, key, true);
+  /* A page this worker does not know, or whose cache has gone. A file of next/ is one only this app asks for: from the
+     newest whole build. One of v2's may be asked for by v2's own page at "/": from the network first, as before. */
+  const name = await newestWhole();
+  if (!name) return netFirst(req, key, true);
+  if (url.pathname.indexOf('/v2/') !== 0) {
+    const r = await caches.match(key, { cacheName: name });
+    if (r) return r;
+  }
+  return netFirst(req, key, false);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const urls = Array.from(new Set(SHELL.concat(ALSO).map((u) => new URL(u, HERE).href)));
-    // no-store: never the browser's own cache, so a kept copy is a copy the server just sent
-    const got = await Promise.all(urls.map(async (u) => {
-      const r = await fetch(new Request(u, { cache: 'no-store' }));
-      if (!r.ok) throw new Error('shell file ' + u + ' answered ' + r.status);
-      return [u, r];
-    }));
-    const c = await caches.open(CACHE);
-    await Promise.all(got.map(([u, r]) => c.put(u, r)));
+    const b = await probe(GIVE_UP_MS);
+    if (b === OFFLINE) throw new Error('the server did not answer: the worker before this one stays in charge');
+    if (b === NET) {
+      await keepNet();
+      installedAs = NET_CACHE;
+    } else {
+      installedAs = BUILD_PREFIX + b;
+      if (!(await isWhole(installedAs))) await take(b).done;
+    }
     await self.skipWaiting();
   })());
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    // earlier workers kept everything in one cache each (garage-saathi-next-<n>): what they held is in this one's now
     const names = await caches.keys();
-    await Promise.all(names.filter((n) => n.startsWith(PREFIX) && n !== CACHE).map((n) => caches.delete(n)));
+    await Promise.all(names.filter((n) => n.indexOf(PREFIX) === 0 && n !== NET_CACHE && n.indexOf(BUILD_PREFIX) !== 0).map((n) => caches.delete(n)));
+    if (installedAs) await keepOnly(installedAs);
     await self.clients.claim();
   })());
 });
@@ -139,21 +513,13 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  const isDoc = req.mode === 'navigate' && DOC_PATHS.has(url.pathname);
-  if (!isDoc && !KEPT.has(url.pathname)) return;          // not ours: the network answers, nothing is kept
-  event.respondWith((async () => {
-    const c = await caches.open(CACHE);
-    const key = isDoc ? INDEX : url.pathname;
-    try {
-      const r = await fetch(req);
-      /* A page fetched at "/" is never written down as OUR page: if NEXT_AT_ROOT has been switched off since, "/"
-         is v2's, and keeping it as the shell would open v2's page in place of this one when offline. */
-      if (r && r.ok && url.pathname !== '/') c.put(key, r.clone());
-      return r;
-    } catch (e) {
-      const kept = await c.match(key);
-      if (kept) return kept;
-      throw e;
-    }
-  })());
+  if (req.mode === 'navigate') {
+    if (DOC_PATHS.has(url.pathname)) event.respondWith(page(event, url.pathname === '/'));
+    return;                                                  // not this app's page: the network's
+  }
+  if (!KEPT.has(url.pathname)) return;                       // not ours: the network answers, nothing is kept
+  const how = served.get(event.clientId || '');
+  if (how === PASS) return;                                  // "/" that is not this app's
+  if (how === FRESH) { event.respondWith(fetch(new Request(req, { cache: 'no-cache' })).then(keepable)); return; }
+  event.respondWith(file(req, url, how));
 });

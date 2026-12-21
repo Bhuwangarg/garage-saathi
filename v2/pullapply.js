@@ -19,8 +19,18 @@
   /* How far ahead of us a local timestamp may be before we stop believing it.
    * A device with a wrong clock -- or a forged write pulled before the server
    * started clamping timestamps -- would otherwise outrank every later correction
-   * for as long as that clock says so. */
-  const FUTURE_MS = 86400000;   // 24h
+   * for as long as that clock says so.
+   *
+   * The server's own allowance (sync_server.py, MAX_FUTURE_SKEW_MS), measured
+   * against the server's clock: sync.js hands in its corrected `now`. It was a
+   * day (server bug D3, 17 Dec 2026), so a PC three hours fast kept its own
+   * stamp, which the server had already clamped, and read every later edit by
+   * somebody else as older than its copy. A stamp the server would not have
+   * stored is read as no stamp at all -- the server's copy lands, and
+   * keepPending puts this device's unsent fields back on top. Capping it at
+   * now + 5 minutes instead would still outrank every edit the server holds,
+   * for as long as the clock stayed fast: the same bug. */
+  const FUTURE_MS = 5 * 60 * 1000;
 
   const sameVal = function (a, b) {
     return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
@@ -39,6 +49,13 @@
    *                 when this device started its change (DB.touchedMany's base), read
    *                 in the same bulk read. Without it a field collides whenever the
    *                 server's copy is not ours, as before.
+   * opts.sameBase:  (base, value) => boolean, whether a value is still the one in
+   *                 opts.bases (DB.sameBase). The snapshot keeps a field too big to
+   *                 hold as its hash and length, and only db.js can compare that.
+   *                 Without it, the values' JSON, as before.
+   * opts.rFields:   { store: [field names] }, the fields that may collide (DB.rFields,
+   *                 contract §4.4's R fields): see keepPending. Without it every
+   *                 field named may collide, as before.
    *
    * Returns { winners, merges, conflicts }:
    *   winners   - records to write, in page order. A record whose key is still in
@@ -74,6 +91,8 @@
     const inOutbox = typeof o.inOutbox === 'function' ? o.inOutbox : function () { return false; };
     const touched = o.touched || {};
     const bases = o.bases || {};
+    const sameBase = typeof o.sameBase === 'function' ? o.sameBase : sameVal;
+    const rFields = o.rFields && typeof o.rFields === 'object' ? o.rFields : null;
     const ls = locals || {};
     const winners = [];
     const merges = [];
@@ -95,7 +114,8 @@
       const remoteTs = (r.data && r.data.updatedAt) || 0;
 
       if (!local || unredact || remoteTs > localAt) {
-        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key]) : r);
+        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key],
+                                                 sameBase, rFields ? (rFields[r.store] || []) : null) : r);
       }
     }
     return { winners: winners, merges: merges, conflicts: conflicts };
@@ -106,30 +126,43 @@
    * into `conflicts`. Never mutates what it is handed -- sync.js writes these same
    * objects and also computes the cursor from them.
    *
-   * `fields` is what DB.touched() named: the top-level fields this device altered,
-   * measured against the base recorded when the edit was made. Only contract §4.4's
-   * **R** fields are ever recorded, because every F store is merged on the server
-   * and never reaches a collision at all.
+   * `fields` is what DB.touchedMany() named: every top-level field this device
+   * altered, measured against the whole copy its change started from (v2/db.js).
+   * Every one is put back on top of the server's copy, whatever kind of field it
+   * is, because the key kept here pushes the row as it then stands, naming those
+   * same fields: one left at the server's value would go back to the server as
+   * this device's change, and its own change would be gone. That is how labour
+   * hours saved offline were lost when only R fields were named (D2, third
+   * revision, 19 Dec 2026): the pull wrote the server's hours over them and the
+   * push sent the server's hours home.
+   *
+   * Only `rFields` (opts.rFields: contract §4.4's R fields) may collide. Every
+   * other field has a domain rule the server applies to the push -- the larger of
+   * two labour hours, the union of two lists of part requests -- so two authors of
+   * one is not a thing to tell a person. The price of putting it back is that this
+   * device shows its own value of it, not the other author's, until its push lands
+   * and the merged copy comes back: one push, or as long as a push is held (a close
+   * waiting for its photos, v2/sync.js).
    */
-  function keepPending(r, local, unredact, fields, merges, conflicts, base) {
-    /* Nothing of ours to name: either the store has no R fields at all -- the
-     * ordinary case -- or the base was never recorded or was too large to hold.
-     * Both are the same answer here, and it is the same answer sync.js gives on a
-     * stale refusal: do not guess which field was whose. Keep the key, write the
-     * server's copy, and let the next push have the second look. If the server
+  function keepPending(r, local, unredact, fields, merges, conflicts, base, sameBase, rOnly) {
+    /* Nothing of ours to name: either the store keeps no snapshot at all -- the
+     * ordinary case -- or none was recorded, or an earlier build's was too large to
+     * hold. All are the same answer here, and it is the same answer sync.js gives
+     * on a stale refusal: do not guess which field was whose. Keep the key, write
+     * the server's copy, and let the next push have the second look. If the server
      * refuses that push as stale and there is still nothing to name, sync.js
      * surfaces it with a reason and a Retry, which is where an unnameable
      * collision belongs.
      *
-     * Say what this does NOT fix, because it looks fixed. DB.touched() records a
-     * base only for contract §4.4's R stores -- correct for the push path it was
-     * built for, where every F store is merged on the server and never refused.
-     * Pull-apply is a different path and an F store does reach it: a pending
-     * `routes` or `meta` edit that has not been pushed yet is overwritten by the
-     * arriving copy, and the key kept here then pushes the server's own data back.
-     * The key is no longer dropped, which is this slice; the payload behind it is
-     * only as good as the base DB.touched() has. Widening that base to the F
-     * stores is a change to v2/db.js and belongs to whoever owns it. */
+     * Say what this does NOT fix, because it looks fixed. v2/db.js keeps a
+     * snapshot only for the five stores that hold contract §4.4's R fields --
+     * correct for the push path it was built for, where every other store is
+     * merged on the server and never refused. Pull-apply is a different path and
+     * such a store does reach it: a pending `routes` or `meta` edit that has not
+     * been pushed yet is overwritten by the arriving copy, and the key kept here
+     * then pushes the server's own data back. The key is no longer dropped, which
+     * is this slice; the payload behind it is only as good as the snapshot
+     * DB.touched() has. Keeping one for those stores is a change to v2/db.js. */
     const names = Array.isArray(fields) ? fields : [];
     /* An unredaction is not an edit of ours and the local copy is strictly less
      * information, so putting its fields back would write a stripped value over a
@@ -145,7 +178,7 @@
     const known = !!base && typeof base === 'object';
     for (let i = 0; i < names.length; i++) {
       const f = names[i];
-      /* A field we changed collides only when the server's copy of it is neither our
+      /* An R field we changed collides only when the server's copy of it is neither our
        * value nor the value we started from: then the other device set it to something
        * else, there is one field and two authors, and §4.4 gives no domain rule that
        * decides an R field -- the residual the contract says must be surfaced rather
@@ -155,7 +188,8 @@
        * (round 3, returned a fourth time: "stale-conflict (status)" was said for a card
        * whose close had not been sent, when the owner asked for a part on it). Our value
        * is put back on top either way. Without a base, as before: not ours collides. */
-      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);
+      const mayCollide = !rOnly || rOnly.indexOf(f) >= 0;
+      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);
       if (local[f] === undefined) delete data[f];
       else data[f] = local[f];
     }
@@ -206,11 +240,15 @@
      * up. That is why the app could be "loaded" and still show empty figures for
      * a minute: the screens were waiting on records that had no reason to be last.
      *
-     * 'first' asks for those stores alone, on their own cursor. It is one or two
-     * pages, so the home fills almost immediately, and the full drain behind it
-     * re-sends those same records -- which costs a little bandwidth and nothing
-     * else, because decidePage() sees they are not newer and skips them. Paying
-     * that twice on one sync is worth a home screen that is right in a second.
+     * 'first' asks for those stores alone, on their own cursor. It is a few pages
+     * (the owner's 7 at fleet size, a mechanic's 2), so the home fills long before
+     * the drain does, and the full drain behind it re-sends those same records --
+     * bandwidth and a second read of each, not a second write, because
+     * decidePage() sees they are not newer and skips them. Paying that twice on
+     * one sync is worth a home screen that is right early: without this pass the
+     * owner's first-screen stores were complete at 24.3 s, with it at 12.7 s (the
+     * sweep's speed audit, 17 Dec 2026), and less since FIRST_STORES lost its two
+     * history stores (below).
      */
     if (!main) return ['first', 'defer', 'only'];
     // An interrupted first sync. Finish the deferred stores on their own cursor
@@ -310,10 +348,37 @@
    * GATECHECKS_HISTORY_DAYS send window would be strictly better; that is
    * retention policy and therefore the owner's call, so it sits in contract §9(g)
    * rather than here. v1 has the identical gap and v1's copy of this file is not
-   * changed -- that too goes to the owner. */
+   * changed -- that too goes to the owner.
+   *
+   * TWO NAMES WERE TAKEN OUT for the sweep's speed audit (cause #3, 17 Dec 2026).
+   * On the owner's first sync at fleet size this pass was 11 pages and 20,193
+   * records, every one of them sent again by the full drain behind it, and 7,000
+   * were two history stores no first screen draws:
+   *
+   *   rbreviews   OUT (4,000). Nothing in Saathi Next reads it -- its Reviews tab
+   *               asks the server -- and v2's Reviews and Today read it when they
+   *               mount, from whatever the drain has brought.
+   *   stockmoves  OUT (3,000). It only ever explains a shortfall in the newest
+   *               count in `audits`, which this pass has never carried, so the
+   *               stock rows of the Inbox (and v2's Attention) were never drawn
+   *               from it. Behind the pass the two arrive in rev order, a count
+   *               before the move that explains it, so on a first sync that
+   *               shortfall can show for the pages in between: the window every
+   *               store outside this list already has.
+   *   attendance  KEPT, though for the owner and the supervisor it is the biggest
+   *               store here (6,000) and neither home draws it. Everyone else is
+   *               sent only their own rows, and My work and Me draw from them
+   *               whether the person has checked in; without it Me offers Check
+   *               in for the whole drain. A pass that differs by role is what
+   *               would spare the two managers, and it is a bigger change.
+   *
+   * Measured on the audit's fixture, two runs each: the owner's pass 7 pages and
+   * 13,193 records, done 7.9-8.0 s after the PIN instead of 12.3-13.4 s, and the
+   * whole first sync 4-8 s sooner; the storekeeper's 4 pages, done 4.5-4.7 s
+   * instead of 6.0-6.1 s. */
   const FIRST_STORES = ['meta', 'users', 'buses', 'parts', 'jobcards', 'drivers',
-                        'challans', 'fuel', 'rbreviews', 'incidents', 'routes',
-                        'vendors', 'components', 'attendance', 'stockmoves', 'breakdowns',
+                        'challans', 'fuel', 'incidents', 'routes',
+                        'vendors', 'components', 'attendance', 'breakdowns',
                         'gatechecks', 'driverreports', 'crewnotes', 'nightlist'];
 
   const api = { decidePage: decidePage, byStore: byStore, drainPlan: drainPlan,

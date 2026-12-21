@@ -552,6 +552,32 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const i = key.indexOf('|');
     if (i > 0 && DB.untouch) { try { DB.untouch(key.slice(0, i), key.slice(i + 1)); } catch (e) { /* local note only */ } }
   };
+  /* WHAT THIS COPY STILL OWES THE SERVER, for v2/db.js (DB.owes, handed over in start()): every key on its "to send"
+   * list or its refused one. A snapshot v2/db.js holds for any other key is a left-over, never the base of a new
+   * change (v2/db.js, _owed). Read from storage too, not only from memory: another tab of the same copy lists its own
+   * saves there, and the base of its pending change must stand. */
+  function owedKeys() {
+    const keys = new Set(outbox);
+    Object.keys(quarantine).forEach((k) => keys.add(k));
+    const list = parseJson(ls.getItem('outbox'), []);
+    if (Array.isArray(list)) list.forEach((k) => keys.add(k));
+    Object.keys(parseJson(ls.getItem('quarantine'), {}) || {}).forEach((k) => keys.add(k));
+    return keys;
+  }
+  const owes = (storeName, id) => {
+    const key = storeName + '|' + id;
+    if (outbox.has(key) || quarantine[key]) return true;
+    const list = parseJson(ls.getItem('outbox'), []);
+    return (Array.isArray(list) && list.indexOf(key) >= 0) || !!(parseJson(ls.getItem('quarantine'), {}) || {})[key];
+  };
+  /* The snapshots an earlier build wrote for every record it pulled, dropped once at start and at each switch of copy
+   * (v2/db.js keepBases): left alone, the store keeps one for every job card, bus, crew member, component and gate
+   * check ever pulled, and nothing reads them. Off the tap path, and a failure leaves them for the next start: a
+   * left-over can never be a new change's base whether it is dropped or not. */
+  function dropLeftoverBases() {
+    if (!DB.keepBases) return;
+    try { DB.keepBases(owedKeys, DB.gen ? DB.gen() : undefined).catch(() => {}); } catch (e) { /* the next start */ }
+  }
   const tokenUser = () => (token ? token.split('.')[0] : '');
   /* When the session runs out, in ms, read from the token itself (`uid.exp.sig`,
    * exp in seconds -- sync_server.py's _make_token). 0 when there is no token or
@@ -650,6 +676,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     pullAfter = false;
     beat();
     unsentReady = requeueUnsent().catch(() => {});   // this copy's photos marked as not sent, back on its list
+    dropLeftoverBases();                        // this copy's left-over snapshots, as at start
   }
   /* Open this person's own copy. Synchronous, so Sync.login() can do it BEFORE the person's session exists -- a pull
    * or push started for them then reads and writes their copy and nobody else's. Idempotent: Cache.scopeTo() calls it
@@ -1198,6 +1225,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * would sign them out there (point 4, above). */
   function setActorHere(uid) { actor = uid || ''; }
   const now = () => Date.now() + clockOffset;
+  /* Every local save is stamped with this clock and not the device's own (server bug D3, v2/db.js stampNow): a PC
+   * running hours fast stamped its saves hours ahead, the server clamped what it stored, and the PC's copy then
+   * outranked every later edit. Handed over here, when this file loads, and not in start(): the offset is already
+   * read back from the last session, and a save made before start() is stamped like any other. */
+  if (typeof DB !== 'undefined' && DB) DB.clock = now;
 
   /* Wake the backend before it is needed.
    *
@@ -1286,6 +1318,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     e.httpStatus = code;
     return e;
   }
+  /* A 2xx this device could not read, or one that did not say the server took the write (push, below). Not marked as
+   * the server's failure: a body cut off on its way here is the network's, and an unreadable /pull answer already
+   * counts that way. */
+  function unreadAnswer(where) { return new Error(where + ': the answer could not be read'); }
 
   // Owner/supervisor: materialize server login accounts for the whole synced crew
   // roster (drivers/conductors) so they can authenticate online, each with their
@@ -1724,12 +1760,36 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     return e;
   }
 
-  async function tick() {
+  /* THE POLL, AND A PAGE NOBODY CAN SEE (the sweep's speed audit, cause #7, 17 Dec 2026). It asked the server every
+   * four seconds, all day, on every open device, whether anybody could see the page or not: an office PC with the app
+   * minimised or in a tab behind another, a phone in a pocket with the tab still open. Each empty poll is five
+   * statements on the server, one of them a write (the rate limit); a hundred open devices make 1,500 polls a minute
+   * and 1,500 of those writes (computed, not measured).
+   *
+   * Hidden, the poll asks about once a minute, and the page asks at once when it is seen again, focused, or back on
+   * the network. Only the asking slows: a save still goes 600 ms after it (kick), hidden or not, a hidden page still
+   * sends what it owes on its slow round, and every beat still does the rest -- the LIVE mark another tab reads
+   * against three minutes, and the look at whether the device's person has changed.
+   *
+   * Half a beat short of the minute, so the once-a-minute wake a browser gives a hidden tab's timers of its own accord
+   * (Chrome's intensive throttling) never lands a hair before it and waits a second minute. A clock set back since the
+   * last ask (the fast Windows 7 clock of D3, corrected) makes the wait negative: that asks now, not hours from now. */
+  const POLL_MS = 4000, POLL_HIDDEN_MS = 60000;
+  let lastAskedAt = 0;
+  const pageHidden = () => typeof document !== 'undefined' && !!document && document.hidden === true;
+  function poll() { return tick(true); }
+  function onShown() { if (!pageHidden()) tick(); }
+  function onFocus() { tick(); }
+
+  async function tick(polled) {
     if (hasLeft) return;                      // this tab's person is no longer the device's: it syncs as nobody
     if (leftDevice()) { leave(); return; }    // ...found here, at the start of the tick (point 4, above)
     beat();                                   // this tab has this copy open (see LIVE)
     if (standing) return;                     // a newer build with other copy rules is in charge: this page moves, it does not sync
     if (busy) return;
+    const since = Date.now() - lastAskedAt;
+    if (polled === true && pageHidden() && since >= 0 && since < POLL_HIDDEN_MS - POLL_MS / 2) return;   // THE POLL, above
+    lastAskedAt = Date.now();
     /* Nobody signed in: nothing to ask the server for, and nothing has failed.
      *
      * Audit A1. This ran every four seconds on the sign-in screen, the server
@@ -1841,13 +1901,40 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
   // Build the wire record for an outbox key. Reads tombstones too (so deletes
   // sync) via the raw getter. Returns null if the row truly vanished.
-  async function recordForKey(key) {
+  // `bases`, when given, is DB.basesOf() for the push (the batch puts them on after its reads): `base` and `touched`
+  // are measured against the record read here, as it goes (withBase).
+  async function recordForKey(key, bases) {
     const i = key.indexOf('|');
     const store = key.slice(0, i), id = key.slice(i + 1);
     const rec = (DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id));
     if (!rec) return null;
-    return { store, id, data: rec, updatedAt: rec.updatedAt || 0 };
+    return withBase({ store, id, data: rec, updatedAt: rec.updatedAt || 0 }, key, bases);
   }
+  /* WHAT A CHANGE STARTED FROM, AND WHAT IT CHANGED (server bug D2; the contract's third revision, 19 Dec 2026). A
+   * record whose snapshot is of the whole copy its change started from (DB.basesOf) carries both, and never one without
+   * the other: `base`, the server's stamp of that copy, and `touched`, every top-level field the record as it goes has
+   * changed since -- a value changed, a field added or taken off; [] when nothing has. A server holding a newer copy
+   * keeps this device's value of every field named and puts back its own of every other, merges by its domain rules
+   * and stamps the result above both, so this device pulls it: nothing is refused as stale on that road.
+   *   `base` alone was the first contract, and it lost work: refused as stale on it, the re-apply here put back only
+   * the R fields it could name, so labour hours saved with a note were dropped with nothing owed and nobody told (this
+   * lane's probe, 18 Dec). `touched` naming R fields alone was the second, and it lost work the other way: every field
+   * it left out went in as the phone held it, so a storekeeper's part issue made on an old copy put back the
+   * supervisor's reassignment (R2-2). A record whose snapshot cannot say -- none, or an earlier build's of the R
+   * fields alone -- goes with neither, as from every build before these, and the server judges it by its stamp. */
+  function withBase(out, key, bases) {
+    const b = bases ? bases[key] : null;
+    if (!b || !b.snap || !DB.touchedFrom) return out;
+    out.base = b.baseAt;
+    out.touched = DB.touchedFrom(out.store, b.snap, out.data);
+    return out;
+  }
+  /* A server copy as a base: the whole copy, at the stamp the server keeps the row under -- the one a later push's
+   * `base` is compared with (server bug D2). That is the answer's own stamp where it has one; a row written before the
+   * server stamped its payloads can carry an older one inside its data, and a base taken from that would be stale
+   * against the very copy it came from. */
+  const asBase = (data, at) => (Number.isInteger(at) && data && typeof data === 'object'
+    ? Object.assign({}, data, { updatedAt: at }) : data);
 
   /* A `"stale"` refusal, resolved without anybody being asked about a clock.
    *
@@ -1857,9 +1944,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * nothing a person could usefully be asked here and no timestamp worth showing
    * them. What there IS, is the server's own copy, carried in the refusal.
    *
-   * So: take that copy, put this device's change back on top of it (the fields
-   * DB.touched() names, measured against the base recorded when the edit was
-   * made), and stamp it above the stored row. The `+1` is load-bearing -- step 6
+   * So: take that copy, put this device's change back on top of it (every field
+   * DB.touched() names, measured against the copy the change started from, and a
+   * field the change took off taken off again -- the same fields a pull puts back,
+   * v2/pullapply.js keepPending), and stamp it above the stored row. A field left
+   * at the server's value here would go home as this device's change on the next
+   * push, and the change itself would be gone with nobody told (this lane's probe,
+   * 18 Dec: labour hours saved with a note). The `+1` is load-bearing -- step 6
    * compares STRICTLY greater, so an equal timestamp loses silently, which is the
    * original bug wearing the fix's clothes. Written with putRaw so it is not
    * re-stamped, and the key STAYS in the outbox: the next tick pushes it.
@@ -1881,15 +1972,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const local = DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id);
     if (!local) return false;                              // the row went away under us
     const fields = (DB.touched ? await DB.touched(store, id) : []) || [];
-    // Nothing we can name as ours. Not "nothing changed" -- it also means the base
-    // was never recorded or was too large to hold, and the two are the same answer:
-    // do not guess which field was whose. Surface it instead.
+    // Nothing we can name as ours. Not "nothing changed" -- it also means no
+    // snapshot was recorded, or an earlier build's was too large to hold, and they
+    // are the same answer: do not guess which field was whose. Surface it instead.
     if (!fields.length) return false;
     const merged = Object.assign({}, srv.data);
-    for (const f of fields) merged[f] = local[f];
+    for (const f of fields) { if (local[f] === undefined) delete merged[f]; else merged[f] = local[f]; }
     merged[keyField(store)] = id;                          // the server's copy decides nothing about the key
     merged.updatedAt = Math.max(Number(srv.updatedAt || 0) + 1, now());
-    await DB.putRaw(store, merged, srv.data, dg);
+    // The change now sits on the server's copy, so that copy is its base, `base` and all (server bug D2).
+    await DB.putRaw(store, merged, asBase(srv.data, srv.updatedAt), dg);
     return true;
   }
 
@@ -1926,6 +2018,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const byKey = new Map();
     const readAt = new Map();                  // key -> its write count when it was read for this push (writeSeq)
     const settled = (key) => (writeSeq.get(key) || 0) === readAt.get(key);
+    const sentAs = new Map();                  // key -> the record as it went, for onServer below
+    /* A RECORD THE SERVER TOOK WHILE IT WAS SAVED AGAIN HERE stays on the list (writeSeq), and the change still owed
+     * now sits on the copy that went, not on the one it was first made on (server bug D2). Its base is moved to that
+     * copy: left where it was, the next push would tell the server this device had never seen its own write, and a
+     * field put back in between -- high, then normal again -- would read as nobody's change and never go. A record
+     * that settled took its base off the list with it (dropKey). */
+    const onServer = async (key) => {
+      const rec = sentAs.get(key);
+      if (!rec || settled(key) || !DB.rebase) return;
+      try { await DB.rebase(rec.store, rec.id, rec.data, dgPush); } catch (e) { /* the next push is judged as before */ }
+    };
     let bytes = 0;
     for (const key of keys) {
       /* A RECORD WHOSE PHOTO IS STILL ON ITS WAY TO A URL WAITS ONE TICK, while uploads are going (round 3, item 1).
@@ -1970,8 +2073,25 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       recs.push(rec);
       bytes += size;
       byKey.set(rec.store + '|' + rec.id, key);
+      sentAs.set(key, rec);
     }
     if (!recs.length) return;
+    /* What each change started from, for the batch in one read, and on each record as `base` and `touched` (server
+     * bug D2; withBase). After the records are read, not before: a wait ahead of the reads hid test_v2_daily_work.js
+     * K5's check that a tick waits for the waiting list a reload rebuilds. A snapshot that cannot be read sends
+     * neither, and the record goes as it did before. */
+    let bases = {};
+    try { bases = DB.basesOf ? await DB.basesOf([...sentAs.keys()]) : {}; } catch (e) { bases = {}; }
+    if (gen !== copyGen) throw staleCopy();
+    /* Nor is a stamp more than the server's own five minutes ahead of its clock (decidePage's window, server bug D3):
+     * no copy the server holds carries it. It is this PC's own fast clock -- a save made before saves were stamped
+     * with the server's, or since the clock jumped -- and the server stored that save clamped to its time. Sent, it
+     * would say this change was made on a copy newer than anything the server has, so whatever landed since would be
+     * written over rather than merged, and under the contract an owner's push could take back down a reading somebody
+     * else had moved up. Not known, so neither goes, on either road below. */
+    const skew = typeof PullApply.FUTURE_MS === 'number' ? PullApply.FUTURE_MS : 300000;
+    for (const key of Object.keys(bases)) { if (!(bases[key].baseAt <= now() + skew)) delete bases[key]; }
+    for (const [key, rec] of sentAs) withBase(rec, key, bases);
 
     let res;
     if (!token) throw noTokenNow();
@@ -1992,9 +2112,20 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (res.status === 429) throw await throttled(res, 'push');
     if (res.status >= 500) throw httpError('push', res.status);
 
-    let body = {};
-    try { body = await res.json(); } catch (e) { body = {}; }
+    /* AN ANSWER THIS DEVICE CANNOT READ SETTLES NOTHING (server bug D5, 17 Dec 2026). A 2xx whose body would not
+     * parse -- cut off after its headers on a phone's link, or a page some box between here and the server answered
+     * with -- was read as `{}`, went down "an older server" below, and took the whole batch off the list: measured,
+     * every record of the batch gone and nobody told, and whatever the lost body refused or found stale never looked
+     * at. Every answer the server gives a push it took says `ok: true` (sync_server.py push()), so a 2xx settles
+     * the batch only when it parsed and says so. Anything else keeps it and fails the tick, as an unreadable /pull
+     * does: the next tick sends the same records again, which the server takes as the same write (its replay
+     * check), and the back-off stops a link that cuts every answer short from being sent the batch every four
+     * seconds. */
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
     if (gen !== copyGen) throw staleCopy();
+    if (res.ok && !(body && body.ok === true)) throw unreadAnswer('push');
+    if (!body || typeof body !== 'object') body = {};
 
     /* SAME REFUSAL, ONE FATE (the stage-1 hand-over, round 2). The server answers a refused record pushed ON ITS OWN
      * with a 403 that carries the same `refused` list a batch's 200 carries (sync_server.py, /push: "older clients
@@ -2044,15 +2175,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // used to be cleared here too, with the screen reporting it sent. (A 403
       // applied nothing at all, so on one nothing leaves the list here.)
       if (res.ok) for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
+      if (res.ok) for (const key of byKey.values()) await onServer(key);
       saveOutbox();
       return;
     }
 
     if (res.ok) {
-      // An older server: no `refused` list, but a 200 means it applied what it
-      // understood. Clearing the batch is right — a record it silently skipped
+      // An older server: no `refused` list, but a 200 that says ok means it applied
+      // what it understood. Clearing the batch is right — a record it silently skipped
       // would otherwise be resent forever.
       for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
+      for (const key of byKey.values()) await onServer(key);
       saveOutbox();
       return;
     }
@@ -2062,9 +2195,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // something is actually wrong.
     for (const key of byKey.values()) {
       readAt.set(key, writeSeq.get(key) || 0);
-      const read1 = await recordForKey(key);
+      // The batch's snapshots, and `touched` measured against this read: a save since the batch's is in it.
+      const read1 = await recordForKey(key, bases);
       if (!read1) { dropKey(key); saveOutbox(); continue; }
       const rec = outgoing(read1);               // the same copy the batch sent: links only, each once
+      sentAs.set(key, rec);
       let one;
       if (!token) throw noTokenNow();
       const sent1 = token;
@@ -2078,7 +2213,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
           });
         } finally { bound.clear(); }
       } catch (e) { throw e; }
-      if (one.ok) { if (settled(key)) dropKey(key); saveOutbox(); continue; }
+      if (one.ok) {
+        // Read by the batch's rule above: a 2xx settles the record only when it parsed and says ok.
+        let said = null;
+        try { said = await one.json(); } catch (e) { said = null; }
+        if (!(said && said.ok === true)) throw unreadAnswer('push');
+        if (settled(key)) dropKey(key);
+        else await onServer(key);
+        saveOutbox();
+        continue;
+      }
       if (one.status === 401) throw sessionDead('push', sent1);
       if (one.status === 429) throw await throttled(one, 'push');
       if (one.status >= 400 && one.status < 500 && one.status !== 429) {
@@ -2530,7 +2674,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const d = PullApply.decidePage([r], one,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched || {}, bases: bases || {} });
+        { now: now(), inOutbox: (k) => outbox.has(k), sameBase: DB.sameBase, rFields: DB.rFields,
+          touched: touched || {}, bases: bases || {} });
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
       if (!d.winners.length) continue;
@@ -2538,10 +2683,14 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       /* The WINNER, not the arriving record. On a key this device still owes, the
        * winner is the server's copy with this device's own pending fields put back
        * on top -- writing r.data instead would drop them, on the one path that is
-       * only ever taken when something has already gone wrong. And the base is the
-       * server's copy either way, because that is what the next push is measured
-       * against; the winner still carries a change the server has not got. */
-      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), r.data, dg); onStored(r); }   // waiting photos kept
+       * only ever taken when something has already gone wrong. And its base is the
+       * server's copy, because that is what the next push is measured against; the
+       * winner still carries a change the server has not got. (putRaw keeps a base
+       * only for a key still owed, as the page's own path re-bases only those.) At
+       * the stamp its row is kept under, as the page's own path takes it (asBase,
+       * server bug D2): `base` is compared with that one, not the older one an old
+       * row's data can hold. */
+      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), asBase(r.data, r.updatedAt), dg); onStored(r); }   // waiting photos kept
       catch (e) { if (g0 !== copyGen) throw staleCopy(); onFailed(r, e); }
     }
   }
@@ -2714,21 +2863,30 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       }
       if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
 
+      // DB.sameBase and DB.rFields: how a field held as a hash is compared, and which fields may collide (keepPending).
       const d = PullApply.decidePage(rows, locals,
-        { now: Date.now(), inOutbox: (k) => outbox.has(k), touched: touched, bases: bases });
+        { now: now(), inOutbox: (k) => outbox.has(k), sameBase: DB.sameBase, rFields: DB.rFields,
+          touched: touched, bases: bases });
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
       d.winners = d.winners.map((r) => withMarks(r, locals[r.store + '|' + r.id]));   // this device's own marks kept
       try {
         await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg);   // waiting photos kept
-        /* bulkPutRaw takes each row it wrote as that row's new base, which is right
-         * for an ordinary pull and wrong for a pending key: the row just written
-         * carries this device's change back on top, and a base taken from it would
-         * make DB.touched() report nothing and the next stale refusal unresolvable.
-         * The server's own copy is the base. */
+        /* bulkPutRaw writes no snapshot (v2/db.js: a record nobody owes keeps none,
+         * and its next save takes one from the row as it stands). A pending key needs
+         * one, and not of the row just written: that carries this device's change
+         * back on top, and a base taken from it would make DB.touched() report
+         * nothing and the next stale refusal unresolvable. The server's own copy is
+         * the base -- for a record whose copy WON, and only that one (server bug
+         * D2). A pending record whose arriving copy lost was written nothing: its
+         * change still sits on the copy it started from, and a base moved to a copy
+         * this device never took would tell the server, as `base`, that it had seen
+         * the edit its push is about to put back. */
+        const won = new Set(d.winners.map((w) => w.store + '|' + w.id + '|' + w.rev));
         for (const r of rows) {
-          if (outbox.has(r.store + '|' + r.id) && DB.rebase) await DB.rebase(store, r.id, r.data, dg);
+          const key = r.store + '|' + r.id;
+          if (won.has(key + '|' + r.rev) && outbox.has(key) && DB.rebase) await DB.rebase(store, r.id, asBase(r.data, r.updatedAt), dg);
         }
         d.winners.forEach(noteStored);
       } catch (e) {
@@ -2862,10 +3020,18 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     cbPhotos = opts.onPhotos || null;
     cbNoSession = opts.onNoSession || null;
     DB.onChange = markDirty;                 // wire the outbox to local writes
+    /* ...and tell v2/db.js which records still owe a change, so a snapshot no change owes is never a new change's
+     * base (v2/db.js, _owed). Here and not when this file loads, with onChange: until a save is listed it is owed by
+     * nobody, and a second save would take the first one's change for the copy it started from. */
+    DB.owes = owes;
+    dropLeftoverBases();
     window.addEventListener('online', onOnline);
+    // Seen again or focused: ask now, not at the next beat (THE POLL, above tick).
+    if (typeof document !== 'undefined' && document && document.addEventListener) document.addEventListener('visibilitychange', onShown);
+    window.addEventListener('focus', onFocus);
     unsentReady = requeueUnsent().catch(() => {});   // before the first tick sends or pulls anything
     clearInterval(pollTimer);
-    pollTimer = setInterval(tick, 4000);     // background reconcile
+    pollTimer = setInterval(poll, POLL_MS);  // background reconcile: about once a minute while hidden
     backfillOnce().then(kick);               // enqueue any stranded records, then sync
     tick();
     healOnce();                              // once per device: re-read the table
