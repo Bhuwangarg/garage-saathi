@@ -22,6 +22,9 @@
  *      mechanic taken off it sees it leave My work, a note of his own on it or not, written before the move or after
  *   6  a desk's remark on an old copy of a card closed and signed off since: both stay
  *   7  a crew manager's phone number on an old copy of a driver marked left since: still left, their login still off
+ *   9  a diesel fill put right in either app's own form, by taking something off it (Filled to full, "Odometer not
+ *      working", the pump, Where, the reading): off it stays, on that device, on another, and after the next
+ *      correction, of something else, in either app
  *
  * Env: SEAMDATA_PORT (scripts/run-tests.py gives it one), SEAMDATA_SERVER and SEAMDATA_CLIENT (another tree's server or
  * pages: how a break is shown to go red, and how the build before is compared), SEAMDATA_ONLY (a pattern of case names). */
@@ -41,13 +44,18 @@ const PH = (n) => '/uploads/' + String(n).padStart(32, '0') + '.jpg';
 const card = (id, more) => ({ store: 'jobcards', id, at: T + HOUR, data: Object.assign({ busId: 'b-sd-1', problem: 'Clutch slipping', priority: 'medium',
   status: 'in-progress', assignees: [{ userId: 'u-m1', task: '' }], assignedTo: 'u-m1', partRequests: [], partsUsed: [], labourHours: 0,
   beforePhotos: [PH(1), PH(2)], afterPhotos: [PH(3), PH(4)], remark: '', notes: '', createdBy: 'u-sup', createdAt: T }, more) });
+/* A fill saved at the pump: a full tank, where it was, and no reading or one. */
+const fill = (id, more) => ({ store: 'fuel', id, at: T + HOUR, data: Object.assign({ busId: 'b-sd-1', at: T + HOUR, loggedAt: T + HOUR, by: 'u-sup', litres: 120, cost: 11040,
+  pump: 'Test Pump Old', place: '26.91240, 75.78730', lat: 26.9124, lng: 75.7873 }, more) });
 const FIXTURE = [
   { store: 'buses', id: 'b-sd-1', at: T, data: { regNo: 'XX00 SD 0001', model: 'Test Coach', company: 'Test Travels', odometer: 118000, odometerAt: T, docs: [], photos: [] } },
   { store: 'buses', id: 'b-sd-2', at: T, data: { regNo: 'XX00 SD 0002', model: 'Test Coach', company: 'Test Travels', odometer: 1250000, odometerAt: T, docs: [], photos: [] } },
   { store: 'parts', id: 'p-sd-1', at: T, data: { name: 'Clutch plate', partNo: 'SD-1', unit: 'pc', qty: 10, minQty: 2, unitCost: 500 } },
   { store: 'drivers', id: 'c-sd-1', at: T, data: { name: 'Test Driver One', phone: '9000000001', altPhone: '', role: 'driver', status: 'active', userId: 'u-d1',
     busId: 'b-sd-1', driverSlot: 'driver1', joinedAt: T, address: 'Test Lane 1' } },
-].concat(['1', '2', '2b', '3', '3b', '3c', '3d', '4', '4b', '5', '5b', '5c', '6'].map((n) => card('j-sd-' + n)));
+].concat(['f-sd-1', 'f-sd-2', 'f-sd-3', 'f-sd-4'].map((id) => fill(id, { full: true, noKm: true, odometer: 0 })),
+  ['f-sd-5', 'f-sd-6'].map((id) => fill(id, { full: true, odometer: 118400 })),
+  ['1', '2', '2b', '3', '3b', '3c', '3d', '4', '4b', '5', '5b', '5c', '6'].map((n) => card('j-sd-' + n)));
 
 let owner, sup, store, m1, m2, crew, desk, all;
 async function before() {
@@ -72,6 +80,39 @@ async function myWork(d) {
   const s = d.NextMyWork.state(await d.read(d.NextMyWork.STORES), d.uid, { now: Date.now() });
   return [s.hero].concat(s.next).filter(Boolean).map((c) => c.id);
 }
+
+/* A form as the app draws it, the box's id (Next) or data-field (v2) -> what is in it; a tick is true or false. */
+function form(html) {
+  const plain = (t) => t.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const out = {};
+  html.replace(/<input\b([^>]*)>|<select\b([^>]*)>([\s\S]*?)<\/select>/g, (all, input, select, options) => {
+    const a = input || select, at = (n) => { const x = new RegExp('(?:^|\\s)' + n + '="([^"]*)"').exec(a); return x ? plain(x[1]) : ''; };
+    const on = select ? /<option value="([^"]*)" selected/.exec(options) : null;
+    out[at('id') || at('data-field')] = select ? (on ? on[1] : '') : at('type') === 'checkbox' ? /\schecked(\s|$)/.test(a) : at('value');
+  });
+  return out;
+}
+/* "Edit this fill" as the person at the device does it, in the app open there: the form as that app draws it for the fill
+ * the device holds, `change` typed into it, and its own Save (next/sheets/busadmin.js, v2/screens/fuel.js saveFill). */
+async function correct(d, id, change) {
+  if (d.page.app === 'next') {
+    await d.read(['fuel', 'buses']);
+    const f = form(d.NextBusAdmin.sheets.fuelEdit({ kind: 'fuel', id }, d.ctx()).body);
+    const x = Object.assign({ litres: f['n4-lit'], cost: f['n4-amt'], odometer: f['n4-odo'] || '', noKm: f['n4-nokm'], full: f['n4-full'], pump: f['ba-pump'], place: f['ba-place'] }, change);
+    const r = await d.NextBusAdmin.doEditFill(d.ctx(), { kind: 'fuel', id,
+      vals: { litres: x.litres, cost: x.cost, odometer: x.noKm ? '' : x.odometer, noKm: x.noKm, full: x.full }, extra: { pump: x.pump, place: x.place } });
+    if (!r.ok) throw new Error('Saathi Next would not save the correction: ' + r.reason);
+    return;
+  }
+  const rec = await d.DB.get('fuel', id), bus = await d.DB.get('buses', rec.busId), F = d.Fuel;
+  const html = F.fillSheet({ kind: 'fuel', edit: { bus, rec, store: 'fuel' }, fills: await d.DB.all('fuel') }), f = form(html);
+  const x = Object.assign({ litres: f.litres, cost: f.cost, odometer: f.odometer, full: f.full === 'full', pump: f.pump, place: f.place }, change);
+  const v = F.validateFill({ kind: 'fuel', busId: f.busId, litres: x.litres, cost: x.cost, odometer: x.odometer, full: x.full ? 'full' : 'part' }, { lastKm: Number((/data-last="(\d+)"/.exec(html) || [])[1]) || null, broken: false, edit: true });
+  if (!v.ok) throw new Error('v2 would not save the correction: ' + v.reason);
+  await F.writeFill({ kind: 'fuel', edit: await d.DB.get('fuel', id), vals: v, busId: f.busId, pump: x.pump, place: x.place, me: d.S.user, point: F.parseLatLng(x.place) || null });
+}
+/* The app shut on this device and that one opened: the same person, on what the other left. */
+async function inApp(d, app) { if (d.page.app !== app) { await d.close(); await d.open({ app }); } }
 
 K.run([
   ['1. a note and four labour hours offline, a part asked for meanwhile', async () => {
@@ -303,15 +344,60 @@ K.run([
     quietly('all three', [crew, sup, owner]);
   }],
 
+  ['9. something taken off a diesel fill, in either app, and the fill corrected again in either', async () => {
+    const word = { next: 'Saathi Next', v2: 'v2' };
+    const shown = (r) => ({ full: r.full, noKm: r.noKm, odometer: r.odometer, pump: r.pump, place: r.place, lat: r.lat, lng: r.lng, litres: r.litres, cost: r.cost });
+    const off = (r) => r.full === false && !r.noKm && r.odometer === 119000 && !r.pump && !r.place && r.lat == null && r.lng == null;
+    // taken off by the supervisor, then the litres put right on the crew manager's device, then the rupees back on his own
+    for (const [id, first, second, third] of [['f-sd-1', 'next', 'v2', 'next'], ['f-sd-2', 'v2', 'next', 'v2'], ['f-sd-3', 'next', 'next', 'v2'], ['f-sd-4', 'v2', 'v2', 'next']]) {
+      await inApp(sup, first); await inApp(crew, second);
+      await sync(sup, crew);
+      await correct(sup, id, { full: false, noKm: false, odometer: '119000', pump: '', place: '' });
+      await sync(sup, crew);
+      const a = await server('fuel', id);
+      check(word[first] + ' takes off the full tank, "Odometer not working", the pump and Where: off on the server', off(a) && a.litres === 120, shown(a));
+      await everywhere('...and', [sup, crew], 'fuel', id);
+      await correct(crew, id, { litres: '130' });
+      await sync(crew, sup);
+      const b = await server('fuel', id);
+      check('...still off after the litres are put right on another device, in ' + word[second], off(b) && b.litres === 130, shown(b));
+      await inApp(sup, third);
+      await correct(sup, id, { cost: '12000' });
+      await sync(sup, crew);
+      const c = await server('fuel', id);
+      check('...and after the rupees are, on the first, in ' + word[third], off(c) && c.litres === 130 && c.cost === 12000, shown(c));
+      await everywhere('...and', [sup, crew], 'fuel', id);
+    }
+    // the reading itself: the tick in Saathi Next, the box emptied in v2
+    const none = (r) => r.odometer === 0 && r.full === true && r.pump === 'Test Pump Old';
+    await inApp(sup, 'next'); await inApp(crew, 'v2');
+    await correct(sup, 'f-sd-5', { noKm: true });
+    await correct(crew, 'f-sd-6', { odometer: '' });
+    await sync(sup, crew, sup);
+    await correct(crew, 'f-sd-5', { litres: '130' });
+    await correct(sup, 'f-sd-6', { noKm: true, litres: '130' });
+    await sync(crew, sup, crew);
+    await correct(sup, 'f-sd-5', { cost: '12000' });
+    await correct(crew, 'f-sd-6', { cost: '12000' });
+    await sync(sup, crew, sup);
+    for (const id of ['f-sd-5', 'f-sd-6']) {
+      const r = await server('fuel', id);
+      check('a reading taken off, ' + (id === 'f-sd-5' ? 'with the tick in Saathi Next' : 'by emptying its box in v2') + ', does not come back with the next two corrections', none(r) && r.noKm === true && r.litres === 130 && r.cost === 12000, shown(r));
+      await everywhere('...and', [sup, crew], 'fuel', id);
+    }
+    await inApp(crew, 'next');
+    quietly('both', [sup, crew]);
+  }],
+
   ['afterwards: every record of the day, on every device', async () => {
     await sync(...all);
     for (const d of all) {
       const bad = [];
-      for (const st of ['jobcards', 'buses', 'parts', 'ledger', 'drivers']) for (const id of (await K.sql('SELECT id FROM records WHERE store=?', [st])).map((x) => x[0])) {
+      for (const st of ['jobcards', 'buses', 'parts', 'ledger', 'drivers', 'fuel']) for (const id of (await K.sql('SELECT id FROM records WHERE store=?', [st])).map((x) => x[0])) {
         const x = await K.differs(d, st, id);
         if (x.length) bad.push(st + '|' + id + ' ' + JSON.stringify(x).slice(0, 300));
       }
-      check(d.name + ' holds what the server sends them: job cards, buses, parts, ledger, crew', !bad.length, bad.slice(0, 6).join('\n        '));
+      check(d.name + ' holds what the server sends them: job cards, buses, parts, ledger, crew, diesel', !bad.length, bad.slice(0, 6).join('\n        '));
     }
     quietly('everybody', all);
   }],
