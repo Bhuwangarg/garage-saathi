@@ -121,7 +121,7 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 22 ★ | POST | `/auth/users/delete` | S | owner | `{id}` | `200 {ok,deleted:{…}}` + tombstone | `400` self/last owner, `404` | yes |
 | 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?}` | `200 {ok}` | `400` not 4 digits / retired, `404` | yes; **not rate limited** |
 | 24 | POST | `/admin/backfill-contacts` | S | owner, supervisor | `{records:[…]}` | `200 {ok,added,merged}` | `413` | yes (fills empty fields only) |
-| 25 ★ | POST | `/auth/register-roster` | S | owner, supervisor | `{crew?:[…]}` | `200 {ok,created,pins:{id:pin},reset}`, `no-store` | — | yes for existing; creating is one-shot | 
+| 25 ★ | POST | `/auth/register-roster` | S | owner, supervisor | `{crew?:[…]}` | `200 {ok,created,pins:{id:pin},deleted:[id],reset}`, `no-store`; `deleted` names the logins it left alone because they were deleted (only the owner's roster row brings one back: `_guard_undelete`) | — | yes for existing; creating is one-shot | 
 | 26 ★ | POST | `/push` | S | all 8, per-store matrix | §2.2 | §2.2 | `413`, 401, 429; `403` only for a **single-record** push where nothing applied | §4 |
 | 27 ★ | POST | `/admin/import` | S **and** `X-Import-Token` | owner | `{records:[…],force?}` | `200` | `403`, `409` non-empty DB | yes; **bypasses the write matrix and every guard** |
 | 28 | POST | `/upload/delete` | S | owner, supervisor, crewmanager | `{urls:[≤200]}` | `200 {ok,removed}` | — | yes |

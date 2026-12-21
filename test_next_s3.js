@@ -9,7 +9,8 @@
  *      is forgotten when it closes (and the source has no console call and no Math.random at all)
  *   3. who may act on whom is the server's rule: the sets are read out of sync_server.py and compared, and the rows the
  *      reader may not act on carry no act and no chevron
- *   4. a bus batch sends only the seat-holders with no login, and a person the server made nothing for says "Not made"
+ *   4. a bus batch sends only the seat-holders with no login, and a person the server made nothing for says "Not made";
+ *      one whose login was deleted says that, and who can bring it back
  *   5. the staff register: groups in order, no crew, ", you", offline has no actions; lgAdd offers the right roles,
  *      says why on 400 and 409, and clears the typed PIN; delete is the owner's and never their own
  * Each claim was broken once, alone, and watched go red; the mutation is in the build report. */
@@ -353,6 +354,62 @@ function assertNowhere(pin) {
     assertNowhere('6071'); assertNowhere('7283');
     b.onClose();
     assert.strictEqual(Logins.isHeld(), false);
+  });
+  /* A login the owner deleted (sync_server.py _guard_undelete): the server refuses the users row anybody else pushes for
+     it, makes no PIN, and its answer names it in `deleted`. "Try again" would never work, so the sheet says who can. */
+  const deletedSync = (ids, pins) => {
+    const s = { dropped: [], tick: async () => {}, registerRoster: async () => ({ ok: true, created: 0, pins: pins || {}, deleted: ids }) };
+    s.discard = async (key) => { s.dropped.push(key); return true; };
+    return s;
+  };
+  await test('Make a PIN: a login that was deleted is the owner\'s to bring back, and a supervisor is told so, not "try again"', async () => {
+    global.Sync = deletedSync(['u-d2']);
+    sheets.lgMakeOne({ id: 'd2' }, ctxFor('supervisor'));
+    await settle();
+    assert.deepStrictEqual(toasts, ['Driver Needs\'s login was deleted. Only the owner can bring it back.']);
+    assert.strictEqual(pinSheets().length, 0);
+    assert.deepStrictEqual(global.Sync.dropped, ['users|u-d2'], 'the row the server refused is let go, so the person does not read "Signs in as" here nor sit in Not sent');
+  });
+  await test('Make a PIN: the owner is told to try again, because the owner\'s row brings the login back once it is sent', async () => {
+    global.Sync = deletedSync(['u-d2']);
+    sheets.lgMakeOne({ id: 'd2' }, ctxFor('owner'));
+    await settle();
+    assert.deepStrictEqual(toasts, ['No new PIN was made. Try again when there is a signal.']);
+    assert.deepStrictEqual(global.Sync.dropped, [], 'the owner\'s row is what brings it back');
+  });
+  await test('New PIN: a login deleted since this device last heard (setPin 404) says the same', async () => {
+    global.Sync = deletedSync(['u-d1']);
+    global.Sync.setPin = async () => { throw new Error('setPin 404'); };
+    drawing([2718]);
+    sheets.lgNewPin({ id: 'u-d1' }, ctxFor('supervisor'));
+    await settle();
+    assert.deepStrictEqual(toasts, ['Driver Has\'s login was deleted. Only the owner can bring it back.']);
+    assert.strictEqual(pinSheets().length, 0);
+    assertNowhere('2718');
+  });
+  await test('bus batch: a deleted login says so in its row and the foot says who can bring it back', async () => {
+    global.Sync = deletedSync(['u-d2'], { 'u-c1': '6071' });
+    sheets.lgBusPins({ busId: 'b1' }, ctxFor('supervisor'));
+    await settle();
+    let b = pinSheets()[0].spec;
+    assert(b.body.indexOf('>6071<') >= 0, 'the one that was made is shown');
+    assert(/Driver Needs[\s\S]*Login deleted/.test(b.body), b.body);
+    assert(/Only the owner can bring back a deleted login\./.test(b.body), b.body);
+    assert(!/Not made/.test(b.body) && !/not made\. Try again/.test(b.body), 'nothing says to try again');
+    assert(b.confirmClose, 'a PIN is on it: closing asks');
+    assert.deepStrictEqual(global.Sync.dropped, ['users|u-d2']);
+    assertNowhere('6071');
+    b.onClose();
+    /* one deleted, one that failed: both said */
+    reset();
+    global.Sync = deletedSync(['u-d2']);
+    sheets.lgBusPins({ busId: 'b1' }, ctxFor('supervisor'));
+    await settle();
+    b = pinSheets()[0].spec;
+    assert(/Login deleted/.test(b.body) && /Not made/.test(b.body), b.body);
+    assert(/1 not made\. Try again from the bus\. Only the owner can bring back a deleted login\./.test(b.body), b.body);
+    assert.strictEqual(b.confirmClose, undefined, 'no PIN on it: closing asks nothing');
+    b.onClose();
   });
   await test('bus batch: a failed call shows no sheet', async () => {
     global.Sync = { tick: async () => {}, registerRoster: async () => { throw new Error('registerRoster 500'); } };

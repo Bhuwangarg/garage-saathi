@@ -5907,7 +5907,7 @@ def backfill_contacts(records, actor):
     return {"ok": True, "added": added, "merged": merged}
 
 
-def register_roster(crew=None, pins_out=None):
+def register_roster(crew=None, pins_out=None, deleted_out=None):
     """Materialize server login accounts for every crew (driver/conductor) who has
     none yet, so they can server-authenticate and their writes carry a real,
     attributable identity.
@@ -5923,7 +5923,9 @@ def register_roster(crew=None, pins_out=None):
     the server has no crew records to scan. When `crew` is omitted we fall back to
     any store='users' records that WERE pushed. Only driver/conductor roles are ever
     created (management accounts keep their real PINs). Idempotent: an existing
-    account is never touched; tombstones are skipped."""
+    account is never touched; tombstones are skipped, and `deleted_out` is given
+    their ids, so the person who asked can be told that nothing went wrong and
+    that a deleted login is the owner's to bring back."""
     with _lock:
         c = db()
         # Never resurrect an account that was deliberately deleted.
@@ -5962,6 +5964,8 @@ def register_roster(crew=None, pins_out=None):
                 continue
             if rid in dead:
                 skipped += 1
+                if deleted_out is not None:
+                    deleted_out.append(rid)
                 continue
             if c.execute("SELECT 1 FROM users WHERE id=?", (rid,)).fetchone():
                 continue
@@ -8608,11 +8612,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized"})
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
-            pins = {}
-            created = register_roster(self._body().get("crew"), pins_out=pins)
+            pins, gone = {}, []
+            created = register_roster(self._body().get("crew"), pins_out=pins, deleted_out=gone)
             # The PINs go back to this manager's device and nowhere else; the
             # server keeps only their hashes. The response must not be cached.
-            return self._send(200, {"ok": True, "created": created, "pins": pins,
+            return self._send(200, {"ok": True, "created": created, "pins": pins, "deleted": gone,
                                     "reset": len(pins) - created}, cache="no-store")
 
         if u.path == "/push":

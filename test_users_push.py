@@ -25,6 +25,9 @@ the stored row: a copy edited before the owner renamed the login came in over th
 as stale, and so does this. One that wins on its own stamp is still stamped above it, so its sender pulls the
 role back, and the same push sent again is a replay.
 
+A crew login the owner deleted comes back by the owner's row only, and /auth/register-roster names the ones it
+left alone for that reason: the sheet that asked can then say who can bring one back, instead of "try again".
+
 Drives push() against a throwaway SQLite file. Logins are made here with random PINs that are never printed.
 
     /usr/bin/python3 test_users_push.py
@@ -191,6 +194,29 @@ def main():
     check("  ...and the same push sent again, its answer lost, is taken as the replay it is",
           res["applied"] == 1 and not res["refused"] and roster(drv["id"]) == kept,
           "%r %r" % (res, roster(drv["id"])))
+
+    print("\nA crew login the owner deleted: only the owner brings it back, and the answer says whose it was")
+    # Next's logins sheet pushes the roster row, then asks /auth/register-roster for the PIN. For somebody who may
+    # not bring a login back the push is refused and no PIN is made; the sheet can only say why if it is told.
+    row = {"name": "Kishan", "role": "conductor"}
+    crew = [dict(row, id="u-c-gone"), {"id": "u-c-new", "name": "New Conductor", "role": "conductor"}]
+    push(owner_act, "u-c-gone", dict(row, _deleted=True))
+    res = push(sup_act, "u-c-gone", row)
+    check("a supervisor's row for it is refused, and it stays deleted",
+          res["applied"] == 0 and reasons(res) == [
+              "this was deleted, and only someone who may delete it can bring it back"]
+          and roster("u-c-gone").get("_deleted"), "%r" % res)
+    pins, gone = {}, []
+    made = S.register_roster(crew, pins_out=pins, deleted_out=gone)
+    check("the roster call makes no login for it, names it as deleted, and makes the other one",
+          made == 1 and set(pins) == {"u-c-new"} and gone == ["u-c-gone"], "%r %r %r" % (made, sorted(pins), gone))
+    res = push(owner_act, "u-c-gone", row)
+    check("the owner's row for it brings it back", res["applied"] == 1 and not roster("u-c-gone").get("_deleted"),
+          "%r" % res)
+    pins, gone = {}, []
+    made = S.register_roster(crew[:1], pins_out=pins, deleted_out=gone)
+    check("  ...and the roster call then makes its login, with a PIN of its own",
+          made == 1 and set(pins) == {"u-c-gone"} and gone == [], "%r %r %r" % (made, sorted(pins), gone))
 
     print("\nRESULT:" + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
     return 1 if FAILS else 0

@@ -72,6 +72,8 @@ var Logins = (function (root) {
     lgDeleteQ: { en: 'Delete {0}\'s login?', hi: '{0} का लॉगिन हटाएँ?' },
     lgDeleteMsg: { en: 'They cannot sign in any more. Their past work stays.', hi: 'वे अब लॉगिन नहीं कर पाएँगे। उनका पुराना काम रहेगा।' },
     lgDeleted: { en: 'Login deleted', hi: 'लॉगिन हटाया गया' },
+    lgWasDel: { en: '{0}\'s login was deleted. Only the owner can bring it back.', hi: '{0} का लॉगिन हटाया जा चुका है। इसे सिर्फ़ मालिक वापस ला सकते हैं।' },
+    lgOnlyOwner: { en: 'Only the owner can bring back a deleted login.', hi: 'हटाया गया लॉगिन सिर्फ़ मालिक वापस ला सकते हैं।' },
     lgSaveName: { en: 'Save the name', hi: 'नाम सहेजें' },
     lgNameSaved: { en: 'Name saved', hi: 'नाम सहेजा गया' },
     lgNoStaff: { en: 'No staff logins yet', hi: 'अभी कोई स्टाफ़ लॉगिन नहीं' },
@@ -161,9 +163,10 @@ var Logins = (function (root) {
 
   function pinCardHtml(pin) { return '<div class="lg-pin">' + esc(pin) + '</div>'; }
 
-  /* pinOnce (UI 6.3). data is { one: { id, name, role, pin } } or { batch: { reg, rows: [{ id, name, seat, pin }] } }. */
+  /* pinOnce (UI 6.3). data is { one: { id, name, role, pin } } or { batch: { reg, rows: [{ id, name, seat, pin, gone }] } };
+     `gone` is a login that was deleted (letGo). A list with no PIN on it closes without asking. */
   function openPin(data) {
-    var k = K(), body, title, nm;
+    var k = K(), body, title, nm, held = !!data.one;
     if (data.one) {
       nm = data.one.name;
       title = w('lgPinT');
@@ -171,14 +174,16 @@ var Logins = (function (root) {
         esc(roleWord(data.one.role)) + '</p></div>' + pinCardHtml(data.one.pin) + '<p class="k-foot lg-foot">' + esc(w('lgShown', [nm])) + '</p>';
     } else {
       title = data.batch.title || w('lgBusT', [data.batch.reg]);
-      var missed = 0;
+      var missed = 0, gone = 0;
       body = k.group({
         rows: data.batch.rows.map(function (r) {
-          if (!r.pin) missed++;
+          if (r.pin) held = true;
+          else if (r.gone) gone++;
+          else missed++;
           return k.row({ avatar: { id: r.id, name: r.name }, title: r.name, sub: r.seat || undefined,
-            right: r.pin ? { html: '<span class="lg-pin-s">' + esc(r.pin) + '</span>' } : { text: w('lgNotMade'), tone: 'red' } });
+            right: r.pin ? { html: '<span class="lg-pin-s">' + esc(r.pin) + '</span>' } : { text: w(r.gone ? 'lgDeleted' : 'lgNotMade'), tone: 'red' } });
         }),
-        foot: missed ? w('lgNotMadeN', [missed]) : undefined
+        foot: [missed ? w('lgNotMadeN', [missed]) : '', gone ? w('lgOnlyOwner') : ''].join(' ').trim() || undefined
       });
     }
     shown = data;
@@ -186,7 +191,7 @@ var Logins = (function (root) {
       var h = k.sheet.open({
         name: 'pinOnce', modal: true, detent: 'large', title: title, body: body,
         actions: [k.button({ label: w('lgDone'), act: 'lgPinDone' })],
-        confirmClose: { title: w('lgCloseQ'), body: w('lgCloseMsg'), cancel: w('lgKeep'), ok: w('lgClose') },
+        confirmClose: held ? { title: w('lgCloseQ'), body: w('lgCloseMsg'), cancel: w('lgKeep'), ok: w('lgClose') } : undefined,
         onClose: function () { shown = null; }
       });
       k.on(h.el, 'lgPinDone', function () { h.close(); });
@@ -264,8 +269,8 @@ var Logins = (function (root) {
         if (crew && /setPin 404/.test(String(e && e.message)) && root.Sync && typeof root.Sync.registerRoster === 'function') {
           busy = false; undo();
           hostArgs = null;
-          rosterFlow(ctx, [], [{ id: String(user.id), name: name, role: user.role }], function (pins) {
-            showMade(ctx, [{ id: String(user.id), name: name, role: user.role }], pins);
+          rosterFlow(ctx, [], [{ id: String(user.id), name: name, role: user.role }], function (pins, gone) {
+            showMade(ctx, [{ id: String(user.id), name: name, role: user.role }], pins, gone);
           });
           return;
         }
@@ -298,16 +303,34 @@ var Logins = (function (root) {
     });
   }
 
-  /* writeLogins, then registerRoster; the PINs come back once, keyed by login id */
+  /* A LOGIN THAT WAS DELETED is the owner's to bring back (sync_server.py _guard_undelete). For anybody else the server
+     refuses the users row written above, makes no PIN, and names the login in its answer's `deleted`, so "try again"
+     would be untrue however often they did. The refused row is let go here: kept, this device alone would say "Signs in
+     as", and a change that can never be taken would sit in Not sent. The owner's row does bring a login back, so one
+     still named to the owner is only a row that has not reached the server yet. Resolves { id: true }; never rejects. */
+  function letGo(ctx, r) {
+    var s = root.Sync, gone = {}, none = function () {}, chain = Promise.resolve();
+    var ids = ctx.role === 'owner' ? [] : ((r && r.deleted) || []).map(String);
+    ids.forEach(function (id) {
+      gone[id] = true;
+      if (typeof s.discard === 'function') chain = chain.then(function () { return s.discard('users|' + id); }).then(none, none);
+    });
+    if (ids.length && typeof ctx.load === 'function') chain = chain.then(function () { return ctx.load(['users']); }).then(none, none);
+    return chain.then(function () { return gone; });
+  }
+
+  /* writeLogins, then registerRoster; the PINs come back once, keyed by login id, and `gone` says whose login was deleted */
   function rosterFlow(ctx, make, roster, done) {
     if (busy) return;
     var s = root.Sync;
     busy = true;
     var undo = working(null);
     writeLogins(ctx, make).then(function () { return s.registerRoster(roster); }).then(function (r) {
-      busy = false; undo();
-      refreshHost(ctx);
-      done((r && r.pins) || {});
+      return letGo(ctx, r).then(function (gone) {
+        busy = false; undo();
+        refreshHost(ctx);
+        done((r && r.pins) || {}, gone);
+      });
     }, function () {
       busy = false; undo();
       K().toast(w('lgFailed'));
@@ -331,18 +354,18 @@ var Logins = (function (root) {
 
   /* Show what registerRoster returned: the people asked for, in order, and then anyone else whose PIN it reset (crew
      still on the old shared PIN get a fresh one on every call, and this is the only time it exists). One person and
-     nobody else is the single card; anything more is the list. */
-  function showMade(ctx, asked, pins, title) {
+     nobody else is the single card; anything more is the list. `gone`: whose login was deleted (letGo). */
+  function showMade(ctx, asked, pins, gone, title) {
     var have = {}, extra = [];
     asked.forEach(function (a) { have[String(a.id)] = true; });
     Object.keys(pins || {}).forEach(function (id) { if (!have[id] && pins[id]) extra.push(id); });
     if (asked.length === 1 && !extra.length && !title) {
       var a = asked[0];
       if (pins[a.id]) openPin({ one: { id: a.id, name: a.name, role: a.role, pin: String(pins[a.id]) } });
-      else K().toast(w('lgFailed'));
+      else K().toast(gone[a.id] ? w('lgWasDel', [a.name]) : w('lgFailed'));
       return;
     }
-    var rows = asked.map(function (a) { return { id: a.id, name: a.name, seat: a.seat, pin: pins[a.id] ? String(pins[a.id]) : '' }; });
+    var rows = asked.map(function (a) { return { id: a.id, name: a.name, seat: a.seat, pin: pins[a.id] ? String(pins[a.id]) : '', gone: !!gone[a.id] }; });
     extra.forEach(function (id) {
       var u = userById(ctx, id);
       rows.push({ id: id, name: String((u && u.name) || id), seat: u ? roleWord(u.role) : '', pin: String(pins[id]) });
@@ -379,8 +402,8 @@ var Logins = (function (root) {
     if (!d || loginOf(ctx, d)) return null;
     var id = mintIdOf(d), name = String(d.name || d.id), role = crewRole(d);
     hostArgs = { name: 'person', args: { id: String(d.id) } };
-    rosterFlow(ctx, [{ d: d, id: id, role: role }], [{ id: id, name: name, role: role }], function (pins) {
-      showMade(ctx, [{ id: id, name: name, role: role }], pins);
+    rosterFlow(ctx, [{ d: d, id: id, role: role }], [{ id: id, name: name, role: role }], function (pins, gone) {
+      showMade(ctx, [{ id: id, name: name, role: role }], pins, gone);
     });
     return null;
   }
@@ -428,8 +451,8 @@ var Logins = (function (root) {
       if (!yes) return;
       var asked = need.map(function (x) { return { d: x.d, id: mintIdOf(x.d), role: crewRole(x.d), name: String(x.d.name || x.d.id), seat: w(x.seat) }; });
       var roster = asked.map(function (a) { return { id: a.id, name: a.name, role: a.role }; }).concat(busHeld(ctx, bus));
-      rosterFlow(ctx, asked, roster, function (pins) {
-        showMade(ctx, asked, pins, w('lgBusT', [reg]));
+      rosterFlow(ctx, asked, roster, function (pins, gone) {
+        showMade(ctx, asked, pins, gone, w('lgBusT', [reg]));
       });
     });
     return null;

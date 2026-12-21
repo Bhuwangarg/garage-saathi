@@ -114,6 +114,10 @@ def main():
           st == 200 and set(pins) == {"u-drv-new", "u-cond-old"} and r.get("created") == 1 and r.get("reset") == 1)
     check("the PINs are four digits and not the old shared one",
           all(len(p) == 4 and p.isdigit() and p != "0000" for p in pins.values()))
+    put("users", "u-con-gone", {"id": "u-con-gone", "name": "Left Us", "role": "conductor", "_deleted": True})
+    st, r = http("/auth/register-roster", {"crew": [{"id": "u-con-gone", "name": "Left Us", "role": "conductor"}]}, owner)
+    check("a login that was deleted gets no PIN, and the answer names it",
+          st == 200 and r.get("created") == 0 and not r.get("pins") and r.get("deleted") == ["u-con-gone"])
     st, drv, _ = login("u-drv-new", pins.get("u-drv-new", ""))
     check("the new crew member signs in with their own PIN", st == 200 and drv)
     st, cond, _ = login("u-cond-old", pins.get("u-cond-old", ""))
