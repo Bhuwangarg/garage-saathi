@@ -43,6 +43,7 @@ import v2_outside
 import wa_client
 import claim_mail
 import bustime_store   # bus timing: docs/superpowers/specs/2026-12-21-bus-timing-design.md
+import bustime_jobs
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -2974,6 +2975,8 @@ _REDPRO_TOKEN_OK = len(REDPRO_INGEST_TOKEN) >= 24
 # The scheduler's token (GitHub Actions, .github/workflows/ai-jobs.yml): it can only START the AI
 # jobs (/ai/reviews, /ai/names, /ai/gate, /ai/core, /ai/reports, /ai/coaching, /ai/digest), never
 # write data, so a leak of it costs at most some Claude calls, which each job caps per day.
+# It also starts bus timing's /bus/tick, which writes only bus timing's own computed tables (bt_*) and
+# sends the daily late report at most once a day to the BUS_REPORT_TO addresses the owner set.
 AI_CRON_TOKEN = os.environ.get("AI_CRON_TOKEN", "").strip()
 
 
@@ -6669,6 +6672,99 @@ def echallan_lookup(rc_no):
 
 
 # ------------------------------- HTTP --------------------------------------
+# ------------------------------------------------------------------ bus timing
+# docs/v2/plan/bus-timing-ux.md and -ui.md. Who may open it is the owner's question (UX doc, "Owner's questions"
+# b); until he answers, owner and supervisor, the roles that already see GPS history.
+BUS_TIMING_ROLES = ("owner", "supervisor")
+_BUS_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_BUS_STORES = ("gatechecks", "rbassign", "rbservices")
+
+
+def _bus_date(v):
+    v = str(v or "").strip()
+    if not _BUS_DATE.match(v):
+        return None
+    try:
+        datetime.strptime(v, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return v
+
+
+def bus_read(path, query):
+    """(status, body) for GET /bus/now, /bus/day, /bus/fix. Reads only; the scheduler computes."""
+    now = now_ms()
+    with _lock:
+        c = db()
+        try:
+            if path == "/bus/now":
+                return 200, bustime_jobs.now_board(c, now)
+            if path == "/bus/day":
+                raw = (query.get("date") or [""])[0]
+                date = _bus_date(raw) if raw else bustime_store.ist_date(now)
+                if not date:
+                    return 400, {"ok": False, "error": "date must be YYYY-MM-DD"}
+                return 200, bustime_jobs.day_report(c, date, now)
+            return 200, bustime_jobs.fix_report(c, bustime_store.ist_date(now), now,
+                                                rbservices=_store_rows(c, "rbservices"))
+        finally:
+            c.close()
+
+
+def bus_tick():
+    with _lock:
+        c = db()
+        try:
+            rows = {name: _store_rows(c, name) for name in _BUS_STORES}
+            return 200, bustime_jobs.tick(c, now_ms(), rows)
+        except Exception as e:                       # a mail server that refuses: report it, keep the rest
+            print("bus-timing tick failed: %s" % type(e).__name__, flush=True)
+            return 502, {"ok": False, "error": "bus timing tick failed: %s" % type(e).__name__}
+        finally:
+            c.close()
+
+
+def bus_assign(body):
+    b = body if isinstance(body, dict) else {}
+    date, sid, reg = _bus_date(b.get("date")), str(b.get("serviceId") or ""), b.get("reg")
+    if not date:
+        return 400, {"ok": False, "error": "date must be YYYY-MM-DD"}
+    if reg is not None and not isinstance(reg, str):
+        return 400, {"ok": False, "error": "reg must be a registration or null"}
+    key = norm_reg(reg) if reg else ""
+    if reg and (not key or len(key) > 20 or not re.match(r"^[A-Z0-9]+$", key)):
+        return 400, {"ok": False, "error": "that is not a registration"}
+    with _lock:
+        c = db()
+        try:
+            if sid not in {s["service_id"] for s in bustime_store.services(c)}:
+                return 400, {"ok": False, "error": "no such service in the timetable"}
+            bustime_store.set_assignment(c, date, sid, key, "office")
+        finally:
+            c.close()
+    return 200, {"ok": True, "reg": key or None, "regText": bustime_jobs.reg_text(key) if key else None,
+                 "source": "office"}
+
+
+def bus_map(body):
+    b = body if isinstance(body, dict) else {}
+    rb, its, ok = str(b.get("rbId") or ""), str(b.get("itsId") or ""), b.get("confirm")
+    if not rb or len(rb) > 30 or _UNSAFE_ID.search(rb) or not isinstance(ok, bool):
+        return 400, {"ok": False, "error": "expected {rbId, itsId, confirm: true|false}"}
+    with _lock:
+        c = db()
+        try:
+            if its not in {s["service_id"] for s in bustime_store.services(c)}:
+                return 400, {"ok": False, "error": "no such service in the timetable"}
+            if ok:
+                bustime_store.set_service_map(c, rb, its, confirmed=True)
+            else:
+                bustime_store.reject_service_map(c, rb, its)
+        finally:
+            c.close()
+    return 200, {"ok": True}
+
+
 class Handler(BaseHTTPRequestHandler):
     # A connection that stops sending holds a thread; do not wait on it forever.
     timeout = 60
@@ -7062,6 +7158,16 @@ class Handler(BaseHTTPRequestHandler):
             _gps_hydrate()
             data = LIVE_GPS.get(norm_reg(reg))
             return self._send(200 if data else 404, data or {"error": "no telemetry for reg"})
+        if u.path in ("/bus/now", "/bus/day", "/bus/fix"):     # bus timing (owner, supervisor)
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"error": "unauthorized"})
+            if me["role"] not in BUS_TIMING_ROLES:
+                return self._send(403, {"error": "forbidden"})
+            if self._rate_limited(me, "sync"):
+                return None
+            return self._send(*bus_read(u.path, parse_qs(u.query)))
+
         if u.path == "/gps/fleet":                    # every registration AirFi has pushed
             agent, denied = agent_with_scope(self.headers.get("Authorization", ""), "gps")
             if not agent and not self._auth_user():
@@ -7670,6 +7776,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(502, {"error": "Claude answered %s" % e.code})
             except Exception as e:
                 return self._send(502, {"error": "AI upstream error: %s" % type(e).__name__})
+
+        if u.path == "/bus/tick":                    # bus timing: the scheduler only (ai-jobs.yml)
+            if not _ai_trigger_ok(self.headers.get("Authorization") or ""):
+                return self._send(401, {"error": "unauthorized"})
+            return self._send(*bus_tick())
+
+        if u.path in ("/bus/assign", "/bus/map"):    # bus timing corrections (owner, supervisor)
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"error": "unauthorized"})
+            if me["role"] not in BUS_TIMING_ROLES:
+                return self._send(403, {"error": "forbidden"})
+            if self._rate_limited(me, "sync"):
+                return None
+            fn = bus_assign if u.path == "/bus/assign" else bus_map
+            return self._send(*fn(self._body()))
 
         if u.path == "/ai/digest":                   # the Monday summary (extension weekly, or the owner now)
             h = self.headers.get("Authorization") or ""
