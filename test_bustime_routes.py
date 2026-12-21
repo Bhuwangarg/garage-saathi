@@ -110,6 +110,10 @@ def main():
                                                                              "reg": "RJ14PA1023"})[0] == 400)
     check("assign with a bad date is 400", call("/bus/assign", owner, {"date": "x", "serviceId": "125484",
                                                                        "reg": "RJ14PA1023"})[0] == 400)
+    import datetime as _dt
+    old = (_dt.date.fromisoformat(today) - _dt.timedelta(days=3)).isoformat()
+    st, js, _ = call("/bus/assign", owner, {"date": old, "serviceId": "125484", "reg": "RJ14PA1023"})
+    check("a bus more than two days back cannot be changed (its positions are gone)", st == 400 and "days" in js.get("error", ""))
     st, js, _ = call("/bus/assign", sup, {"date": today, "serviceId": "125484", "reg": "rj 14 pa 1023"})
     check("a supervisor sets the bus", st == 200 and js == {"ok": True, "reg": S.norm_reg("RJ14PA1023"),
                                                              "regText": "RJ14 PA 1023", "source": "office"})

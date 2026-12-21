@@ -101,6 +101,13 @@ check("a third bus kept too", len(B.pings_for(S.db(), S.norm_reg("RJ-19-PC-1011"
 check("no bus-timing data is a synced record",
       S.db().execute("SELECT COUNT(*) FROM records WHERE store LIKE 'bt%'").fetchone()[0] == 0)
 
+bad = [{"vehicleReg": "RJ14PA2001", "lat": "north", "lng": 75.0, "timestamp": "2026-12-21T10:00:00Z"},
+       {"vehicleReg": "RJ14PA2001", "lat": 26.0, "lng": 75.0, "timestamp": "yesterday-ish"},
+       {"vehicleReg": "RJ14PA2001", "lat": 26.1, "lng": 75.1, "timestamp": "2026-12-21T10:05:00Z"}]
+S.ingest_gps(bad)
+got = B.pings_for(S.db(), "RJ14PA2001", 0, 10 ** 13)
+check("a bad latitude or an unreadable time skips that event, not the batch", [p.lat for p in got] == [26.1])
+
 real = B.add_batch
 def boom(*a, **k):
     raise RuntimeError("disk full")

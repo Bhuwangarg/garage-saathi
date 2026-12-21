@@ -113,6 +113,18 @@ class Now(unittest.TestCase):
         self.assertEqual(t["next"]["name"], "B")
         self.assertGreater(t["next"]["expected"], t["next"]["sched"])
 
+    def test_bus_not_left_after_departure_is_late_not_on_time(self):
+        # Review, Important 1: a bus pinging 3 km from the origin 40 minutes after departure.
+        c = fresh()
+        B.set_assignment(c, D0, "S1", "RJ14PA1001", "office")
+        dep = B.ist_ms(D0, "18:00")
+        B.add_pings(c, "RJ14PA1001", [(dep + k * MIN, 25.973, 75.0, 0) for k in range(0, 41, 2)])
+        now = dep + 40 * MIN
+        J.tick(c, now, rows(), mailer=None)
+        t = next(t for t in J.now_board(c, now)["trips"] if t["serviceId"] == "S1")
+        self.assertEqual(t["state"], "late")
+        self.assertGreaterEqual(t["delayMin"], 35)
+
     def test_finished_trips_leave_now(self):
         c = fresh()
         B.set_assignment(c, D0, "S1", "RJ14PA1001", "office")
@@ -157,6 +169,30 @@ class Mail(unittest.TestCase):
         self.assertEqual(len(m.sent), 1)
         self.assertIn("Bus timings", m.sent[0][0])
         self.assertIn("Departures on time", m.sent[0][1])
+
+    def test_waits_while_yesterdays_trips_are_still_running(self):
+        # Review, Important 2: an overnight trip still on the road at 09:00 must not be mailed as finished.
+        c = fresh()
+        c.execute("UPDATE bt_stops SET sched='11:00', day=1 WHERE seq=2")
+        c.commit()
+        B.set_assignment(c, D0, "S1", "RJ14PA1001", "office")
+        dep = B.ist_ms(D0, "18:00")
+        B.add_pings(c, "RJ14PA1001", [(dep + k * MIN, 26.0 + 0.5 * k / 900, 75.0, 40) for k in range(0, 900, 5)])
+        m = FakeMailer()
+        self.assertIsNone(J.tick(c, B.ist_ms(D1, "09:05"), rows(), mailer=m)["mailed"])
+        out = J.tick(c, B.ist_ms(D1, "14:05"), rows(), mailer=m)
+        self.assertEqual(out["mailed"], D0)
+        self.assertIn("Still on the road", m.sent[0][1])
+
+    def test_deferred_mail_is_handed_back_not_sent(self):
+        # Review, Important 3: the send happens after the server lets go of its lock.
+        c = fresh()
+        m = FakeMailer()
+        out = J.tick(c, B.ist_ms(D1, "09:30"), rows(), mailer=m, defer_mail=True)
+        self.assertEqual(m.sent, [])
+        self.assertEqual(out["mail"][0], D0)
+        self.assertFalse(B.report_sent(c, D0))
+        self.assertIsNone(out["mailed"])
 
     def test_no_recipients_is_a_reason_not_an_error(self):
         c = fresh()

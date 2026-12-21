@@ -5825,11 +5825,17 @@ def _bustime_keep(events):
         by = {}
         for e in events or []:
             reg = norm_reg(e.get("vehicleReg") or e.get("deviceId"))
-            lat, lng = e.get("lat"), e.get("lng")
-            if not reg or lat is None or lng is None:
+            try:
+                lat, lng = float(e.get("lat")), float(e.get("lng"))
+                speed = float(e.get("speedKph") or 0)
+                # iso_ms() falls back to the server's clock; a position with an unreadable time would then
+                # be stored as "now" and could fake a stop arrival, so it is skipped here instead.
+                at = int(datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
+            except (TypeError, ValueError, OverflowError):
+                continue                             # one bad event never costs the rest of the batch
+            if not reg or not (-90 <= lat <= 90 and -180 <= lng <= 180) or lat != lat or lng != lng:
                 continue
-            by.setdefault(reg, []).append((iso_ms(e.get("timestamp")), float(lat), float(lng),
-                                           float(e.get("speedKph") or 0)))
+            by.setdefault(reg, []).append((at, lat, lng, speed))
         if not by:
             return
         with _lock:
@@ -6679,6 +6685,7 @@ def echallan_lookup(rc_no):
 BUS_TIMING_ROLES = ("owner", "supervisor")
 _BUS_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _BUS_STORES = ("gatechecks", "rbassign", "rbservices")
+_BUS_TWO_DAYS = datetime.fromtimestamp(2 * 86400) - datetime.fromtimestamp(0)
 
 
 def _bus_date(v):
@@ -6713,16 +6720,36 @@ def bus_read(path, query):
 
 
 def bus_tick():
+    """The scheduler's run. The daily mail is built under the lock and SENT after it is released: an SMTP
+    connect, STARTTLS, login and send can take up to 30 s each, and /pull and /gps/ingest wait on _lock."""
+    now = now_ms()
     with _lock:
         c = db()
         try:
             rows = {name: _store_rows(c, name) for name in _BUS_STORES}
-            return 200, bustime_jobs.tick(c, now_ms(), rows)
-        except Exception as e:                       # a mail server that refuses: report it, keep the rest
+            out = bustime_jobs.tick(c, now, rows, defer_mail=True)
+        except Exception as e:
             print("bus-timing tick failed: %s" % type(e).__name__, flush=True)
             return 502, {"ok": False, "error": "bus timing tick failed: %s" % type(e).__name__}
         finally:
             c.close()
+    mail = out.pop("mail", None)
+    if mail:
+        date, subject, body = mail
+        try:
+            bustime_jobs.Mailer().send(subject, body)
+        except Exception as e:                       # the mail server refused: say so, try again next tick
+            print("bus-timing mail failed: %s" % type(e).__name__, flush=True)
+            out["mailNote"] = "not sent: the mail server answered %s; next try in 10 minutes" % type(e).__name__
+            return 200, out
+        with _lock:
+            c = db()
+            try:
+                bustime_store.mark_report_sent(c, date, now)
+            finally:
+                c.close()
+        out["mailed"] = date
+    return 200, out
 
 
 def bus_assign(body):
@@ -6730,6 +6757,11 @@ def bus_assign(body):
     date, sid, reg = _bus_date(b.get("date")), str(b.get("serviceId") or ""), b.get("reg")
     if not date:
         return 400, {"ok": False, "error": "date must be YYYY-MM-DD"}
+    oldest = (datetime.strptime(bustime_store.today_ist(), "%Y-%m-%d") - _BUS_TWO_DAYS).strftime("%Y-%m-%d")
+    if date < oldest:
+        # Only today and the two days before are measured again (bustime_jobs.trip_dates), and positions are
+        # kept 3 days: a change further back would show the new bus against the old bus's figures.
+        return 400, {"ok": False, "error": "only the last 3 days can be changed: older positions are gone"}
     if reg is not None and not isinstance(reg, str):
         return 400, {"ok": False, "error": "reg must be a registration or null"}
     key = norm_reg(reg) if reg else ""

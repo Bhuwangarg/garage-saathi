@@ -19,6 +19,7 @@ from bustime_engine import haversine_m
 MIN = 60000
 GUESS_WINDOW_MS = 60 * MIN        # a bus standing at the origin in the hour before departure
 GUESS_RADIUS_M = 300.0
+STANDING_KPH = 5.0                # standing, not driving past (spec: "one bus standing at the origin")
 MATCH_MIN = 15                    # redBus and ITS start times within this many minutes
 GATE_BEFORE_MS = 6 * 3600000      # a gate check belongs to a departure 6 h after it ... (crew_trace.py uses the same)
 GATE_AFTER_MS = 3 * 3600000       # ... or up to 3 h before it
@@ -90,7 +91,8 @@ def _gps_guess(c, origin, dep_ms, now_ms, taken):
     for reg in B.regs_near(c, origin.lat, origin.lng, lo, hi):
         if reg in taken:                       # already running another service that day (the tracker's rule)
             continue
-        if any(haversine_m(p.lat, p.lng, origin.lat, origin.lng) <= GUESS_RADIUS_M for p in B.pings_for(c, reg, lo, hi)):
+        if any(p.speed <= STANDING_KPH and haversine_m(p.lat, p.lng, origin.lat, origin.lng) <= GUESS_RADIUS_M
+               for p in B.pings_for(c, reg, lo, hi)):
             near.append(reg)
     return near[0] if len(near) == 1 else None
 

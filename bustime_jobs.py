@@ -29,6 +29,7 @@ from bustime_engine import MIN, Settings, evaluate_trip
 MEASURED = {"on_time", "late", "early"}
 FIX_DAYS = 14
 REPORT_AT = "09:00"
+REPORT_LATEST = "14:00"   # an overnight trip still running past this is mailed as "still on the road"
 
 
 # ---------------------------------------------------------------- recompute
@@ -73,8 +74,10 @@ def _ping_days(env):
         return 3
 
 
-def tick(c, now, rows, mailer=None, env=None):
-    """One scheduler run. rows: Garage Saathi's gatechecks, rbassign, rbservices as {name: {id: row}}."""
+def tick(c, now, rows, mailer=None, env=None, defer_mail=False):
+    """One scheduler run. rows: Garage Saathi's gatechecks, rbassign, rbservices as {name: {id: row}}.
+    defer_mail: build the due report and hand it back as out["mail"] = (date, subject, body) instead of
+    sending it, so the caller can send it after letting go of the server's lock, then mark it sent."""
     env = os.environ if env is None else env
     trips = 0
     for d in trip_dates(now):
@@ -88,6 +91,8 @@ def tick(c, now, rows, mailer=None, env=None):
     if date is not None:
         if not mailer.configured:
             out["mailNote"] = "not sent: set BUS_REPORT_TO (and the SMTP settings) to mail the daily report"
+        elif defer_mail:
+            out["mail"] = (date,) + build_mail(c, date, now, env.get("BUS_BOARD_URL"))
         else:
             subject, body = build_mail(c, date, now, env.get("BUS_BOARD_URL"))
             mailer.send(subject, body)
@@ -147,6 +152,12 @@ def _trip(c, date, svc, asg, now, settings, kinds):
         st = "silent"
     elif not measured and now > arr_e["sched_ms"]:
         st = "nogps"
+    elif dep_e["status"] not in MEASURED and now > dep_e["sched_ms"] + settings.on_time_min * MIN:
+        # Pinging but not yet left the origin after its time (or pinging somewhere else): late by at least the
+        # time gone, never "on time" because no stop has been reached yet (review, Important 1).
+        st = "late"
+        gone = round((now - dep_e["sched_ms"]) / MIN, 1)
+        state["current_delay_min"] = max(dep_e["projected_delay_min"] or 0, gone)
     else:
         st = "late" if (state.get("current_delay_min") or 0) > settings.on_time_min else "ontime"
     return {
@@ -357,6 +368,8 @@ def build_mail(c, date, now, board_url=None, settings=Settings()):
     late.sort(key=lambda t: -max((t["dep"] or {}).get("delayMin") or 0, (t["arr"] or {}).get("delayMin") or 0))
     no_bus = [t for t in trips if not t["reg"]]
     no_gps = [t for t in trips if t["reg"] and not t["stopsMeasured"]]
+    running = [t for t in trips if t["reg"] and t["stopsMeasured"] and t["state"] not in ("done", "nobus", "nogps")
+               and now <= t["lastStopSched"] + 12 * 60 * MIN]
     day = dt.date.fromisoformat(date).strftime("%a %d %b")
     lines = ["Bus timings, %s" % day, "",
              "Departures on time: %s of %d" % (_pct(h["dep"]), h["dep"]["n"]),
@@ -378,6 +391,9 @@ def build_mail(c, date, now, board_url=None, settings=Settings()):
                                                     ", ".join(bits)))
     else:
         lines.append("No late or early trips." if trips else "No trips recorded for this day.")
+    if running:
+        lines += ["", "Still on the road when this was sent (%d), their last stops are not in the figures: " % len(running)
+                  + ", ".join("%s %s (%s)" % (t["route"], _hm(t["depSched"]), t["regText"]) for t in running[:10])]
     if no_bus:
         lines += ["", "No bus confirmed (%d): " % len(no_bus) + ", ".join(
             "%s %s" % (t["route"], _hm(t["depSched"])) for t in no_bus[:10]) + (" ..." if len(no_bus) > 10 else "")]
@@ -435,11 +451,19 @@ class Mailer:
         s.send_message(m)
 
 
-def report_due(c, now, at=REPORT_AT):
-    """Yesterday's date (IST) once the clock is past `at` and it has not been sent, else None."""
+def report_due(c, now, at=REPORT_AT, latest=REPORT_LATEST):
+    """Yesterday's date (IST) once the clock is past `at`, every one of its trips is over, and it has not been
+    sent; or past `latest` whatever is still running (the mail then lists those trips). Else None.
+    An overnight Jaipur -> Varanasi bus is still on the road at 09:00; mailing then would drop its arrival
+    from the figures for good, since the next mail covers the next day (review, Important 2)."""
     t = dt.datetime.fromtimestamp(now / 1000, B.IST)
     h, m = (int(x) for x in at.split(":"))
     if (t.hour, t.minute) < (h, m):
         return None
     date = (t.date() - dt.timedelta(days=1)).isoformat()
-    return None if B.report_sent(c, date) else date
+    if B.report_sent(c, date):
+        return None
+    lh, lm = (int(x) for x in latest.split(":"))
+    if (t.hour, t.minute) < (lh, lm) and not day_report(c, date, now)["final"]:
+        return None
+    return date

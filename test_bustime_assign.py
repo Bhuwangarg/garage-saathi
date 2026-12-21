@@ -108,6 +108,11 @@ class Resolve(unittest.TestCase):
         B.add_pings(c, "RJ14PA4444", [(DEP - 20 * MIN, ORIGIN[0], ORIGIN[1], 0)])
         self.assertNotIn("125484", A.resolve(c, DATE, DEP + 5 * MIN, rows()))
 
+    def test_a_bus_driving_past_is_not_standing_at_the_origin(self):
+        c = fresh()
+        B.add_pings(c, "RJ14PA4444", [(DEP - 20 * MIN, ORIGIN[0], ORIGIN[1], 45)])
+        self.assertNotIn("125484", A.resolve(c, DATE, DEP + 5 * MIN, rows()))
+
     def test_bus_400m_away_is_not_at_the_origin(self):
         c = fresh()
         B.add_pings(c, "RJ14PA4444", [(DEP - 20 * MIN, ORIGIN[0] + 0.0036, ORIGIN[1], 0)])   # ~400 m north
