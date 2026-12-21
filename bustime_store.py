@@ -23,7 +23,8 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS bt_services(
-        service_id TEXT PRIMARY KEY, route TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)""",
+        service_id TEXT PRIMARY KEY, route TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
+        origin TEXT, dest TEXT, start TEXT)""",
     """CREATE TABLE IF NOT EXISTS bt_stops(
         service_id TEXT NOT NULL, seq INTEGER NOT NULL, name TEXT NOT NULL,
         lat DOUBLE PRECISION NOT NULL, lng DOUBLE PRECISION NOT NULL, sched TEXT NOT NULL,
@@ -100,13 +101,18 @@ def today_ist():
 
 # ---------------------------------------------------------------- schedule
 
-def import_schedule(c, rows):
-    """Replace the stops of every service in rows. Services not in rows are left alone."""
+def import_schedule(c, rows, meta=None):
+    """Replace the stops of every service in rows. Services not in rows are left alone.
+    meta: {service_id: {origin, dest, start}} -- the service's own first and last city and start time
+    (HH:MM IST), which the first stop WITH COORDINATES may not be. Used to match redBus's services."""
+    meta = meta or {}
     sids = sorted({r["service_id"] for r in rows})
     for sid in sids:
         route = next(r["route"] for r in rows if r["service_id"] == sid)
-        c.execute("INSERT INTO bt_services(service_id, route) VALUES(?,?) "
-                  "ON CONFLICT(service_id) DO UPDATE SET route=excluded.route, active=1", (sid, route))
+        m = meta.get(sid) or {}
+        c.execute("INSERT INTO bt_services(service_id, route, origin, dest, start) VALUES(?,?,?,?,?) "
+                  "ON CONFLICT(service_id) DO UPDATE SET route=excluded.route, active=1, origin=excluded.origin, "
+                  "dest=excluded.dest, start=excluded.start", (sid, route, m.get("origin"), m.get("dest"), m.get("start")))
         c.execute("DELETE FROM bt_stops WHERE service_id=?", (sid,))
     for r in rows:
         c.execute("INSERT INTO bt_stops(service_id, seq, name, lat, lng, sched, day, kind, point_id) "
@@ -118,8 +124,9 @@ def import_schedule(c, rows):
 
 
 def services(c):
-    rows = c.execute("SELECT service_id, route FROM bt_services WHERE active=1 ORDER BY service_id").fetchall()
-    return [{"service_id": r[0], "route": r[1]} for r in rows]
+    rows = c.execute("SELECT service_id, route, origin, dest, start FROM bt_services WHERE active=1 "
+                     "ORDER BY service_id").fetchall()
+    return [dict(zip(("service_id", "route", "origin", "dest", "start"), r)) for r in rows]
 
 
 def stop_rows(c, service_id):
@@ -252,10 +259,20 @@ def mark_report_sent(c, date, at):
 
 # ---------------------------------------------------------------- redBus service -> ITS service
 
+# confirmed: 1 the owner said same service, 0 suggested and waiting, -1 the owner said not the same
+# (kept so the same pair is never suggested again).
+
 def set_service_map(c, rb_id, its_id, confirmed=False):
     c.execute("INSERT INTO bt_service_map(rb_id, its_id, confirmed, at) VALUES(?,?,?,?) "
               "ON CONFLICT(rb_id) DO UPDATE SET its_id=excluded.its_id, confirmed=excluded.confirmed, at=excluded.at",
               (str(rb_id), str(its_id), 1 if confirmed else 0, now_ms()))
+    c.commit()
+
+
+def reject_service_map(c, rb_id, its_id):
+    c.execute("INSERT INTO bt_service_map(rb_id, its_id, confirmed, at) VALUES(?,?,-1,?) "
+              "ON CONFLICT(rb_id) DO UPDATE SET its_id=excluded.its_id, confirmed=-1, at=excluded.at",
+              (str(rb_id), str(its_id), now_ms()))
     c.commit()
 
 
@@ -265,6 +282,11 @@ def clear_service_map(c, rb_id):
 
 
 def service_map(c):
-    """{redBus service id: (ITS service id, confirmed)}."""
-    return {r[0]: (r[1], bool(r[2])) for r in
-            c.execute("SELECT rb_id, its_id, confirmed FROM bt_service_map").fetchall()}
+    """{redBus service id: (ITS service id, confirmed)} -- rejected pairs left out."""
+    return {r[0]: (r[1], r[2] == 1) for r in
+            c.execute("SELECT rb_id, its_id, confirmed FROM bt_service_map WHERE confirmed >= 0").fetchall()}
+
+
+def mapped_ids(c):
+    """Every redBus id with a row of any state (suggested, confirmed or rejected)."""
+    return {r[0] for r in c.execute("SELECT rb_id FROM bt_service_map").fetchall()}

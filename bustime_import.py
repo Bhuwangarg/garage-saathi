@@ -68,6 +68,21 @@ def loadable(rows, log=print):
     return out
 
 
+def service_meta(services):
+    """{service_id: {origin, dest, start}}: the service's first and last city and its start time, HH:MM IST.
+    The first stop with coordinates may not be the origin, so this is read off every point, not the loaded rows."""
+    out = {}
+    for rtid, svc in services.items():
+        pts, start = its.service_points(svc)
+        if not pts or start is None:
+            continue
+        rows = svc.get("rows") or [{}]
+        out[str(rtid)] = {"origin": pts[0].get("city") or rows[0].get("FromCityName"),
+                          "dest": pts[-1].get("city") or rows[-1].get("ToCityName"),
+                          "start": "%02d:%02d" % ((start // 60) % 24, start % 60)}
+    return out
+
+
 def _services(args, log):
     date = args.date or (dt.datetime.now(IST).date() + dt.timedelta(days=1)).isoformat()
     pairs = [tuple(int(x) for x in p.split(":")) for p in args.pair] if args.pair else None
@@ -122,11 +137,12 @@ def main(argv=None, log=print):
         return 0
 
     rows = loadable(rows, log)
+    meta = service_meta(services)
     import sync_server                         # only now: `check` must not need a database
     import bustime_store
     c = sync_server.db()
     try:
-        n = bustime_store.import_schedule(c, rows)
+        n = bustime_store.import_schedule(c, rows, meta)
     finally:
         c.close()
     log(f"{n} services loaded, {len(rows)} stops")

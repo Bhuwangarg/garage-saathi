@@ -347,6 +347,7 @@ class Loading(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([s["service_id"] for s in B.services(S.db())], ["110116"])
         self.assertEqual(len(B.stop_rows(S.db(), "110116")), 3)
+        self.assertEqual(B.services(S.db())[0]["start"], "02:30")       # the route's own start, for redBus matching
 
     def test_cli_check_writes_nothing(self):
         import sync_server as S
