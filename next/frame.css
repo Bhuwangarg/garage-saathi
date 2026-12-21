@@ -59,6 +59,12 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .pf-pill { height: 30px; padding: 0 14px; border-radius: var(--r-pill); background-color: var(--fill); color: var(--ink); font-size: var(--fs-13); line-height: 30px; font-weight: 600; white-space: nowrap; transition: transform var(--d-press) var(--e-press); }
 .pf-pill:active { transform: scale(0.97); }
 .pf-pill-red { color: var(--red); }
+/* Not sent: the reason is read whole, over as many lines as it takes, and the two buttons go under it where the row has no
+   room for both (a phone; at the desk they stay beside it). */
+.pf-refs .k-row { flex-wrap: wrap; }
+.pf-refs .k-row-main { flex: 1 1 260px; }
+.pf-refs .k-row-sub { white-space: normal; }
+.pf-refs .k-row-r { margin-left: auto; }
 
 /* A group with no heading (the owner's extras, Sign out) needs the air a heading would have given it. */
 .k-sheet-body .k-groupw + .k-groupw { margin-top: 16px; }

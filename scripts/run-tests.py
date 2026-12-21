@@ -132,6 +132,9 @@ PORT_VARS = {
     # Go or hold on a gate check (22 Dec): a check held, gone over again and sent again while its sheet was open is
     # shown as it now stands, and nothing is decided on the one before, on the phone and in the desk's pane.
     "test_next_gate.js": "NEXTGATE_PORT",
+    # A change the server does not accept is said when it happens (22 Dec), over whatever is open, and named in words on
+    # Not sent, on the phone and at the desk, in both languages.
+    "test_next_refused.js": "NEXTREF_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

@@ -9,7 +9,7 @@
  * `args` the component was drawn with (a string stays a string; anything else went through JSON). Text options
  * (title, sub, right, label) are plain text and are escaped here; pass { html: '...' } where markup is meant.
  *
- * The overlays (sheet, dialog, toast, picker) draw themselves into document.body and hand back a handle.
+ * The overlays (sheet, dialog, toast, note, picker) draw themselves into document.body and hand back a handle.
  *
  * W and Icon are looked up when something is drawn, never at load, so the script order in index.html does not
  * matter and a node test can require this file alone. */
@@ -836,6 +836,72 @@ var Kit = (function () {
     toastTimer = setTimeout(function () { el.classList.remove('in'); setTimeout(function () { el.remove(); }, 170); }, 3000);
   }
 
+  /* A note: a toast with more to say, for something nobody may miss and that can come while they are in the middle of
+     something else (a change the server did not accept, screens/profile.js). A toast is one line for 3 s. This one stays
+     15 s, enough for its few lines at an unhurried pace, not counting the time the page is hidden; a tap runs onTap (a
+     chevron says that it opens something), and its X takes it down. It belongs to no sheet: nothing is closed, drawn
+     again or made inert for it, and it never takes the cursor.
+       o: { title, lines: [text], onTap(el), onGone() }  ->  { el, close() }
+     One at a time: the next one takes its place, on the same element. onGone runs when it leaves for good. */
+  var NOTE_MS = 15000, NOTE_TICK_MS = 250;
+  var noteUp = null;
+  function note(o) {
+    if (!hasDom()) return null;
+    /* what a toast said a moment ago ("Saved") is what this may take back */
+    if (toastEl && toastEl.parentNode) { clearTimeout(toastTimer); toastEl.parentNode.removeChild(toastEl); }
+    var n = noteUp;
+    if (!n) {
+      n = noteUp = { el: layer('k-note') };
+      n.el.setAttribute('role', 'status');
+      n.el.setAttribute('aria-live', 'polite');
+      /* a press on it would take the cursor out of the field being typed in */
+      n.el.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      n.el.addEventListener('click', function (ev) {
+        if (n.o.onTap && ev.target.closest('.k-note-b')) n.o.onTap(n.el);
+        else closeNote(n);
+      });
+      n.timer = setInterval(function () {
+        placeNote();
+        if (!document.hidden) n.left -= NOTE_TICK_MS;
+        if (n.left <= 0) closeNote(n);
+      }, NOTE_TICK_MS);
+    }
+    n.o = o;
+    n.left = NOTE_MS;
+    n.el.innerHTML = '<button type="button" class="k-note-b">' + ic('warning', 20) + '<span class="k-note-t"><b>' + txt(o.title) + '</b>' +
+      o.lines.map(function (l) { return '<span>' + txt(l) + '</span>'; }).join('') + '</span>' + (o.onTap ? ic('chevron', 14) : '') + '</button>' +
+      '<button type="button" class="k-note-x" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button>';
+    placeNote();
+    void n.el.offsetWidth;
+    n.el.classList.add('in');
+    return { el: n.el, close: function () { if (n.o === o) closeNote(n); } };
+  }
+  function closeNote(n) {
+    if (noteUp !== n) return;
+    noteUp = null;
+    clearInterval(n.timer);
+    n.el.classList.remove('in');
+    setTimeout(function () { n.el.remove(); }, 170);
+    if (n.o.onGone) n.o.onGone();
+  }
+
+  /* Where the note sits: just above whatever has the foot of the window (the buttons of the sheet on top or of the desk's
+     pane, the tab bar, a toast; the phone's keyboard, where visualViewport ends), and just above the field being typed in
+     when it would cover that. Measured, and again on every tick, because all of these come and go under it. */
+  function placeNote() {
+    var el = noteUp.el, h = el.offsetHeight, vv = window.visualViewport;
+    var top = stack.length ? stack[stack.length - 1].el : document.querySelector('.dk-d');
+    var sky = vv ? vv.offsetTop : 0, foot = vv ? sky + vv.height : window.innerHeight, gap = 24;
+    [top && top.querySelector('.k-sheet-act'), document.querySelector('.k-tabbar-in'), toastEl].forEach(function (x) {
+      var r = x && x.isConnected ? x.getBoundingClientRect() : null;
+      if (r && r.height && r.top < foot) { foot = r.top; gap = 8; }
+    });
+    var y = foot - gap - h, a = document.activeElement;
+    var f = a && /^(INPUT|TEXTAREA)$/.test(a.tagName) ? a.getBoundingClientRect() : null;
+    if (f && f.bottom > y - 8 && f.top < y + h + 8 && f.top - 8 - h >= sky) y = f.top - 8 - h;
+    el.style.top = Math.max(sky, Math.round(y)) + 'px';
+  }
+
   /* the bus / mechanic / part picker: a medium sheet with a search field and a list; resolves the chosen item,
      or null if the person closes it. Matching ignores case and spaces ("rj14pb81" finds "RJ14 PB 8117"). */
   function picker(o) {
@@ -900,7 +966,7 @@ var Kit = (function () {
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials,
     empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, field: field, photo: photo,
-    dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, typed: typed
+    dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, note: note, typed: typed
   };
 }());
 

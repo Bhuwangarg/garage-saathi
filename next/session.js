@@ -190,10 +190,17 @@ var Session = (function (root) {
 
   /* ===== Sync (v2/boot.js wireSync, statusChanged, reconnect) ================================================ */
 
+  /* What Profile says of refused changes, and what it takes back when nobody is signed in any more. This file writes no
+     markup; and what Profile could not say is still on its list. */
+  function profile(name, a, b) {
+    var P = pick('Profile');
+    try { if (P && typeof P[name] === 'function') P[name](a, b); } catch (e) { /* the list still has it */ }
+  }
+
   /* Five callbacks and the absence of a sixth (the one for discarded local edits: Sync.js B3 keeps the key in the
      outbox, so it can no longer fire, and a callback that cannot fire reads as handled conflicts). What replaces it
-     is onRefused, which reaches the person through Sync.info() and the Profile sheet's "not accepted" row, so its
-     whole job here is to redraw. */
+     is onRefused: a change the server did not take, said at once with its reason, because the person has read "saved"
+     (v2/boot.js, the same callback, audit D17), and drawn, for Profile's "not accepted" row. */
   function wireSync() {
     var s = sync();
     if (!s || typeof s.start !== 'function') return false;
@@ -205,7 +212,7 @@ var Session = (function (root) {
         statusChanged();
       },
       onApplied: function () { pageApplied(); },
-      onRefused: function () { redraw(); },
+      onRefused: function (n, reasons) { if (S.user) profile('refusedNow', n, reasons); redraw(); },
       onStoreFail: function () { redraw(); },
       /* 'sent': the card in this device's database holds the photo's link now, and a screen draws from S.cache,
          which still holds the bytes, so a redraw alone would say "Sending" again: read first. 'refused' the same,
@@ -279,6 +286,7 @@ var Session = (function (root) {
     if (!S.user) return false;
     var who = S.user;
     actorHere(sync());              // nobody signs local edits until the PIN
+    profile('forgetSaid');
     S.user = null;
     S.cache = {};
     S.route = null;
@@ -303,6 +311,7 @@ var Session = (function (root) {
     leaving = true;
     var s = sync();
     try { if (s && typeof s.leave === 'function') s.leave(); } catch (e) { /* the reload ends it anyway */ }
+    profile('forgetSaid');
     S.user = null; S.cache = {}; S.route = null;
     try { root.location.reload(); return; } catch (e) { /* drawn here instead */ }
     leaving = false;
@@ -421,6 +430,7 @@ var Session = (function (root) {
     var role = S.user && S.user.role ? String(S.user.role) : '';
     if (s && typeof s.logout === 'function') s.logout();
     if (s && typeof s.setActor === 'function') s.setActor('');      // the next person's work must not go out under this name
+    profile('forgetSaid');
     S.user = null; S.cache = {}; S.route = null;
     if (was) { try { forgetPin(was); } catch (e) { /* the old app's rule: tried at the next sign-out */ } }
     var c = cache();
