@@ -9,6 +9,8 @@
  *   - a service is written in the order photos listed -> card -> bus, the card is 'done' and never verified, and the bus
  *     odometer only moves up
  *   - a fill correction re-reads the fills, so a lower reading saved meanwhile still blocks, and it keeps the record's id
+ *   - a fill correction writes what it takes away as false, '' or null (the server puts back a field an edit leaves out),
+ *     and every screen reads those as it reads a new fill
  *   - "last seen" is the newest matching event, "not matched" is not "no position", and the scan over a 40,000-event fixture is timed
  *   - every row/button is drawn only to a role that holds its capability, and the fill form says "cannot be changed" only to
  *     a login without editFuelFill
@@ -320,7 +322,17 @@ test('knownPumps: distinct, newest first, from the last 200 fills; applyFill wri
   const t = BA.applyFill({ id: 'f' }, { pump: '', place: 'near the bridge' }, false);
   assert.deepStrictEqual(t, { id: 'f', place: 'near the bridge' }, 'a place that is not a position is kept as text only');
   const cleared = BA.applyFill({ id: 'f', pump: 'A', place: 'p', lat: 1, lng: 2 }, { pump: '', place: '' }, true);
-  assert.deepStrictEqual(cleared, { id: 'f' }, 'emptied on a correction: all three go');
+  assert.deepStrictEqual(cleared, { id: 'f', pump: '', place: '', lat: null, lng: null },
+    'emptied on a correction: written empty, not deleted (the server puts back a field an edit leaves out)');
+});
+
+/* a lone half of a pair: a high surrogate with no low after it, or a low with no high before it */
+const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+test('applyFill: a place cut at 500 characters keeps its last character whole (C1)', () => {
+  const r = BA.applyFill({ id: 'f' }, { pump: '', place: 'x'.repeat(499) + '\u{1F68C} after' }, false);
+  assert(!LONE.test(r.place), 'the cut left half of the 500th character: ' + JSON.stringify(r.place.slice(-3)));
+  assert.strictEqual(r.place, 'x'.repeat(499) + '\u{1F68C}', 'cut at 500 characters, the last one whole');
+  assert.strictEqual(BA.applyFill({ id: 'f' }, { place: 'y'.repeat(600) }, false).place.length, 500, 'still 500 for plain text');
 });
 
 const FILLS = [
@@ -335,8 +347,9 @@ test('doEditFill: keeps the id and untouched fields, rewrites the changed ones, 
   assert(r.ok, JSON.stringify(r));
   assert.deepStrictEqual(e.log, [['put', 'fuel', 'f2']]);
   const f = e.store('fuel').get('f2');
-  assert.deepStrictEqual([f.id, f.busId, f.at, f.litres, f.cost, f.odometer, f.full, f.pump], ['f2', 'b1', NOW - 2 * DAY, 85.5, 7700, 99900, undefined, 'IOC'], 'no full/part any more (owner, 7 Dec)');
-  assert(f.place === undefined && f.lat === undefined, 'place emptied: place, lat, lng go');
+  assert.deepStrictEqual([f.id, f.busId, f.at, f.litres, f.cost, f.odometer, f.full, f.pump], ['f2', 'b1', NOW - 2 * DAY, 85.5, 7700, 99900, true, 'IOC'],
+    'only an unticked "Filled to full" (false) is a part fill, and the tick is written either way');
+  assert(f.place === '' && f.lat === null && f.lng === null, 'place emptied: place, lat and lng written empty, not deleted');
   assert.strictEqual(e.store('fuel').size, 3, 'a correction never adds or deletes a fill');
   const bad = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '', cost: '1', odometer: '', full: 'full' }, extra: {} });
   assert(!bad.ok && /litres/i.test(bad.reason), JSON.stringify(bad));
@@ -412,7 +425,83 @@ test('fuelEdit keeps a part fill a part fill, and can put it right', async () =>
   let r = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '80', cost: '7200', odometer: '99800', full: false }, extra: {} });
   assert(r.ok && e.store('fuel').get('f2').full === false, 'unticked saves a part fill');
   r = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f2', vals: { litres: '80', cost: '7200', odometer: '99800', full: true }, extra: {} });
-  assert(r.ok && e.store('fuel').get('f2').full === undefined, 'ticked is a full tank again');
+  assert(r.ok && e.store('fuel').get('f2').full === true, 'ticked is a full tank again, written true');
+});
+
+test('fuelEdit opens a fill that holds a reading with its reading, even under "Odometer not working", so a correction keeps it', async () => {
+  /* f5 as the server's carry-back left a fill corrected before 18 Dec, and as v2 leaves one when it saves a reading into a
+     fill with the tick (v2 keeps the fields it does not know); f6 a fill really saved with no reading */
+  const held = { id: 'f5', busId: 'b1', at: NOW - 3600000, litres: 50, cost: 4600, odometer: 100500, noKm: true, full: true };
+  const none = { id: 'f6', busId: 'b1', at: NOW - 1800000, litres: 40, cost: 3680, odometer: 0, noKm: true, full: true };
+  const e = env('supervisor', { buses: [bus()], fuel: FILLS.concat([held, none]) });
+  const h = BA.sheets.fuelEdit({ kind: 'fuel', id: 'f5' }, e.ctx).body;
+  assert(/id="n4-odo"[^>]*value="100500"/.test(h) && /id="n4-nokm"(?![^>]*checked)/.test(h), 'the reading is hidden behind the tick');
+  const n = BA.sheets.fuelEdit({ kind: 'fuel', id: 'f6' }, e.ctx).body;
+  assert(/id="n4-nokm"[^>]*checked/.test(n) && !/id="n4-odo"/.test(n), 'a fill saved with no reading opens ticked, no km box');
+});
+
+/* The server puts back every field an edit leaves out (sync_server.py _merge_stale_fields, its last loop: a field the stored
+   copy has and the write does not mention is taken from the stored copy). This is that loop for a plain record; the real
+   server is held to it in test_next_fuel.js. */
+const carried = (stored, written) => Object.assign({}, stored, written);
+
+test('doEditFill writes what a correction takes away (false, \'\' or null), so the server has nothing to put back', async () => {
+  const old = { id: 'f4', busId: 'b1', at: NOW - 12 * 3600000, litres: 120, cost: 11040, odometer: 0, full: false, noKm: true,
+    pump: 'HP', place: '26.91240, 75.78730', lat: 26.9124, lng: 75.7873 };
+  const e = env('crewmanager', { buses: [bus()], fuel: FILLS.concat([old]) });
+  const r = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f4', vals: { litres: '120', cost: '11040', odometer: '100900', noKm: false, full: true }, extra: { pump: '', place: '' } });
+  assert(r.ok, JSON.stringify(r));
+  const f = e.store('fuel').get('f4');
+  const gone = { full: true, noKm: false, pump: '', place: '', lat: null, lng: null, odoBelowLast: null };
+  Object.keys(gone).forEach((k) => assert(k in f && f[k] === gone[k], k + ' is not written as ' + JSON.stringify(gone[k]) + ': ' + JSON.stringify(f)));
+  const kept = carried(old, f);
+  Object.keys(gone).forEach((k) => assert.strictEqual(kept[k], gone[k], k + ' comes back from the server\'s copy'));
+  assert.strictEqual(kept.odometer, 100900);
+  /* and the other way: a reading saved below the last marks it, a part fill stays part, a tick put on stays on */
+  const low = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f4', vals: { litres: '120', cost: '11040', odometer: '100000', noKm: false, full: false, allowLower: true }, extra: { pump: 'IOC', place: '' } });
+  const g = e.store('fuel').get('f4');
+  assert(low.ok && g.odoBelowLast === 100400 && g.full === false && g.noKm === false && g.pump === 'IOC', JSON.stringify(g));
+  const none = await BA.doEditFill(e.ctx, { kind: 'fuel', id: 'f4', vals: { litres: '120', cost: '11040', odometer: '', noKm: true, full: false }, extra: { pump: 'IOC', place: '' } });
+  const h = e.store('fuel').get('f4');
+  assert(none.ok && h.noKm === true && h.odometer === 0 && h.odoBelowLast === null, JSON.stringify(h));
+});
+
+test('a corrected fill reads as a new fill does: the Diesel page and its trips, the fill sheet, the pumps, v2\'s km/l, Today and Money', () => {
+  const M = require(path.join(NEXT, 'screens', 'money.js'));
+  /* the same fills twice: as the new-fill form writes them (fleet.js entrySpec: full true or false, and nothing for what was
+     not given), and as a correction now writes them (what was taken away written false, '' or null) */
+  const asNew = [
+    { id: 'n1', busId: 'b1', at: NOW - 9 * DAY, loggedAt: NOW - 9 * DAY, litres: 150, cost: 13800, odometer: 98000, full: true, pump: 'HP' },
+    { id: 'n2', busId: 'b1', at: NOW - 6 * DAY, loggedAt: NOW - 6 * DAY, litres: 60, cost: 5520, odometer: 0, full: true, noKm: true },
+    { id: 'n3', busId: 'b1', at: NOW - 4 * DAY, loggedAt: NOW - 4 * DAY, litres: 70, cost: 6440, odometer: 98500, full: false },
+    { id: 'n4', busId: 'b1', at: NOW - 2 * DAY, loggedAt: NOW - 2 * DAY, litres: 140, cost: 12880, odometer: 99400, full: true, place: '26.9, 75.7', lat: 26.9, lng: 75.7 },
+    { id: 'n5', busId: 'b1', at: NOW - 1 * DAY, loggedAt: NOW - 1 * DAY, litres: 130, cost: 11960, odometer: 100100, full: true },
+    { id: 'n6', busId: 'b1', at: NOW - 2 * 3600000, loggedAt: NOW - 2 * 3600000, litres: 20, cost: 1840, odometer: 0, full: true, noKm: true }
+  ];
+  const empties = { noKm: false, pump: '', place: '', lat: null, lng: null, odoBelowLast: null };
+  const asFixed = asNew.map((f) => { const o = Object.assign({}, f); Object.keys(empties).forEach((k) => { if (!(k in f)) o[k] = empties[k]; }); return o; });
+  assert(asFixed.every((f, i) => Object.keys(f).length > Object.keys(asNew[i]).length || asNew[i].noKm), 'the corrected copies carry the empties');
+  const cacheOf = (fuel) => ({ buses: [bus()], fuel: fuel, def: [], jobcards: [], ledger: [], trips: [], incidents: [], components: [], purchases: [], meta: [], drivers: [] });
+  const read = (fuel) => {
+    const e = env('owner', cacheOf(fuel));
+    const sheets = App.registry().sheets;
+    return {
+      trips: NextFleet.trips(fuel), stats: NextFleet.fuelStats(global.S.cache, NOW), pumps: BA.knownPumps(fuel),
+      fillSheets: fuel.map((f) => sheets.fuelFill({ key: 'fuel:' + f.id }, e.ctx).body),
+      editForms: fuel.map((f) => BA.sheets.fuelEdit({ kind: 'fuel', id: f.id }, e.ctx).body),
+      /* v2's tank to tank: up to the last full tank with a reading (n6 has none) */
+      mileage: Odo.mileage(bus(), fuel.filter((f) => f.id !== 'n6')), usual: Odo.usual(fuel),
+      today: NextToday.figures(global.S.cache, NOW), money: M.totals(global.S.cache, 'this', NOW)
+    };
+  };
+  const a = read(asNew), b = read(asFixed);
+  assert(a.trips.byFill.n5.kmpl !== null && a.stats.fleet && a.pumps.length === 1 && a.mileage.ok && a.usual && a.today.diesel > 0 && a.money.km > 0,
+    'the fixture has figures to compare: ' + JSON.stringify([a.trips.byFill.n5, a.stats.fleet, a.pumps, a.mileage, a.usual, a.today.diesel, a.money.km]));
+  Object.keys(a).forEach((k) => assert.deepStrictEqual(b[k], a[k], k + ' reads a corrected fill differently from a new one'));
+  /* why the tick is written true rather than left out: Next reads a fill with no mark as a full tank, v2 only `full: true` */
+  const unmarked = asNew.map((f) => { const o = Object.assign({}, f); if (o.full === true) delete o.full; return o; });
+  assert.deepStrictEqual(NextFleet.trips(unmarked), a.trips);
+  assert(!Odo.mileage(bus(), unmarked.filter((f) => f.id !== 'n6')).ok, 'v2 took a fill with no mark for a full tank');
 });
 
 /* ------------------------------------------------------------------ the sheets draw */

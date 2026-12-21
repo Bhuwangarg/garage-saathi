@@ -7,7 +7,7 @@
  *      outsideJob, requestPart), and nobody signs off their own close
  *   3. Tonight's rows, ordering and chip counts, and the three different empties (no record is not "no buses")
  *   4. the mechanic's hero in its four states, and the own-cards rule
- *   5. "Need a part" is absent without `requestPart`
+ *   5. "Need a part" is drawn to a mechanic by role, and to any other login only with `requestPart`
  * and the rest of what the slice has to get right and nothing else would notice:
  *   - the writes are v2's record shapes (the new card, the part request, a seat, a gate check, a decision); no field is
  *     invented on a shared record, a selfie is a hosted url never bytes

@@ -8,12 +8,15 @@
  *   const { launch } = require('./next_cdp.js');
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
- *   page: goto, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, waitForSelector,
- *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'), context()
+ *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
+ *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
+ *         mouse.move/down/up, touch.start/move/end
  *
- * Only what the two suites call is here. click() waits for the element to be drawn, scrolls
+ * Only what the suites call is here. click() waits for the element to be drawn, scrolls
  * it into view, waits for it to hold still, and presses at its middle with real mouse events, as those libraries do, so a control covered by
- * something else is a failed click rather than a silent pass. Chrome is found the way the other kits find it
+ * something else is a failed click rather than a silent pass. type() is that click, then the text as the keyboard puts it in
+ * (Input.insertText: an `input` event, which is what a form and the kit's "you typed something" both listen for).
+ * Chrome is found the way the other kits find it
  * (CHROME_BIN first) and is ended with this process by v2_proc_guard.js however the process ends. */
 'use strict';
 const { spawn } = require('child_process');
@@ -93,7 +96,7 @@ async function launch() {
 
 function makePage(send, b, sessionId, ctx) {
   const S = (method, params) => send(method, params, sessionId);
-  const handlers = { console: [], pageerror: [], requestfailed: [], response: [] };
+  const handlers = { console: [], pageerror: [], requestfailed: [], response: [], dialog: [] };
   const emit = (ev, v) => handlers[ev].forEach((h) => h(v));
   const reqs = new Map();
   const waiters = new Set();
@@ -115,6 +118,10 @@ function makePage(send, b, sessionId, ctx) {
       emit('requestfailed', { url: () => u, failure: () => ({ errorText: p.errorText }) });
     } else if (m.method === 'Network.responseReceived') {
       emit('response', { url: () => p.response.url, status: () => p.response.status });
+    } else if (m.method === 'Page.javascriptDialogOpening') {
+      /* the page is stopped until it is answered: nothing evaluates there meanwhile, so a check that may meet one listens */
+      emit('dialog', { type: () => p.type, message: () => p.message,
+        accept: () => S('Page.handleJavaScriptDialog', { accept: true }), dismiss: () => S('Page.handleJavaScriptDialog', { accept: false }) });
     } else if (m.method === 'Page.loadEventFired') {
       waiters.forEach((w) => w());
     }
@@ -138,6 +145,7 @@ function makePage(send, b, sessionId, ctx) {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, sel);
   const frames = () => evaluate('new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(function () { r(true); }); }); })');
+  const pointer = { x: 0, y: 0, held: false };
 
   const page = {
     context: () => ctx,
@@ -154,6 +162,15 @@ function makePage(send, b, sessionId, ctx) {
       const r = await S('Page.navigate', { url: u });
       if (r.errorText) throw new Error('navigation to ' + u + ' failed: ' + r.errorText);
       await Promise.race([loaded, sleep(30000).then(() => { throw new Error('no load event for ' + u); })]);
+    },
+    /* The browser's Back, as its button or Alt+Left makes it: a move the browser makes, so a page leaving its document
+       is asked first (beforeunload, a 'dialog' here; dismissing it keeps the page). Returns once the move is asked for,
+       not when a page has come: one that asks first may never be left. */
+    async goBack() {
+      const h = await S('Page.getNavigationHistory');
+      const e = h.entries[h.currentIndex - 1];
+      if (!e) throw new Error('nothing to go back to');
+      S('Page.navigateToHistoryEntry', { entryId: e.id }).catch(() => { /* the page went, or asked: the check reads which */ });
     },
     async setContent(html) { await evaluate('document.open(); document.write(' + JSON.stringify(html) + '); document.close(); true'); },
     async addStyleTag(o) { await evaluate((c) => { const s = document.createElement('style'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
@@ -208,6 +225,34 @@ function makePage(send, b, sessionId, ctx) {
         if (Date.now() > end) throw new Error('timeout clicking ' + sel + ' (not drawn, or covered)');
         await sleep(50);
       }
+    },
+    async type(sel, text, o) {
+      await page.click(sel, o);
+      await S('Input.insertText', { text: String(text) });
+    },
+    /* a box emptied as a person empties it: a click, its text selected, then Backspace as the keyboard sends it */
+    async clear(sel, o) {
+      await page.click(sel, o);
+      await evaluate((s) => { const e = document.querySelector(s); e.focus(); e.select(); return true; }, sel);
+      const key = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 };
+      await S('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, key));
+      await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));
+    },
+    /* The mouse and a finger, moved step by step by the check itself (a sheet dragged by its head): mouse.move, down and
+       up as those libraries have them, and touch.start, move and end, one finger on a touch screen
+       (Input.dispatchTouchEvent). None of them waits for anything: the check reads what each step did. */
+    mouse: {
+      async move(x, y) {
+        pointer.x = x; pointer.y = y;
+        await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: pointer.held ? 'left' : 'none', buttons: pointer.held ? 1 : 0 });
+      },
+      async down() { pointer.held = true; await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: pointer.x, y: pointer.y, button: 'left', buttons: 1, clickCount: 1 }); },
+      async up() { pointer.held = false; await S('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pointer.x, y: pointer.y, button: 'left', buttons: 0, clickCount: 1 }); }
+    },
+    touch: {
+      start: (x, y) => S('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }),
+      move: (x, y) => S('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] }),
+      end: () => S('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     },
     async screenshot(o) {
       const r = await S('Page.captureScreenshot', { format: 'png' });

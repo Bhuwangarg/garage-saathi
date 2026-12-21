@@ -880,10 +880,7 @@ var NextCrew = (function (root) {
      see it. A missing paper still opens crewDoc to be added. The aadhaar number is masked as the old app masked it. */
   function maskAadhaar(n) { var x = digits(n); return x.length < 5 ? '' : 'XXXX XXXX ' + x.slice(-4); }
   function isPdf(src) { return /^data:application\/pdf[;,]/i.test(src) || /\.pdf(?:$|[?#])/i.test(src); }
-  function dayName(ms) {
-    var d = new Date(ms);
-    return d.getDate() + ' ' + t('kitMon' + d.getMonth()) + ' ' + d.getFullYear();
-  }
+  function dayName(ms) { return K().day(ms, true); }
   function docImg(src, caption) {
     if (!src || typeof src !== 'string') return '';
     if (isPdf(src)) return '';
@@ -1024,7 +1021,7 @@ var NextCrew = (function (root) {
     if (!d || !n || !canLog(ctx, d)) return noPerson('coachNote', t('crCoach'));
     var hi = W.lang() === 'hi', mine = hi ? (n.hi || {}) : (n.en || {}), other = hi ? (n.en || {}) : (n.hi || {});
     function block(key, word) { return '<div class="fl-block"><div class="fl-block-t">' + esc(t(word)) + '</div><p class="fl-note">' + esc(mine[key] || other[key] || '') + '</p></div>'; }
-    var wk = asDate(n.week), weekText = wk ? wk.getDate() + ' ' + t('kitMon' + wk.getMonth()) : String(n.week || '');
+    var wk = asDate(n.week), weekText = wk ? Kt.day(wk) : String(n.week || '');
     var on = online(), off = null;
     return {
       name: 'coachNote', title: t('crCoach'), sub: t('crWeekOf', [d.name || d.id, weekText]), detent: 'medium',

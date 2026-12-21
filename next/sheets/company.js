@@ -336,8 +336,8 @@ var NextCompany = (function (root) {
   function periodName(period, win) {
     if (period === 'm3') return W.t('coLast3');
     if (period === 'year') return W.t('coYear');
-    var d = new Date(win.from);
-    return W.t('coMonth', [W.t('kitMon' + d.getMonth()), d.getFullYear()]);
+    var mon = Kt().month(win.from);
+    return mon ? W.t('coMonth', [mon, new Date(win.from).getFullYear()]) : '';
   }
 
   /* ===== sheets ============================================================================================= */

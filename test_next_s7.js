@@ -205,6 +205,14 @@ test('a stop with no place is saved with null lat and lng (the place is optional
   assert(s.lat === null && s.lng === null);
 });
 
+test('a stop name cut at 60 characters keeps its last character whole (C1)', async () => {
+  const e = env('owner', { buses: [bus()] });
+  assert((await RT.doSaveStop(e.ctx, form({ name: 'y'.repeat(59) + '\u{1F68C} depot' }))).ok);
+  const name = [...e.store('routes').values()][0].stops[0].name;
+  assert(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name), 'the cut left half of the 60th character: ' + JSON.stringify(name.slice(-3)));
+  assert.strictEqual(name, 'y'.repeat(59) + '\u{1F68C}', 'cut at 60 characters, the last one whole');
+});
+
 test('invalid input writes nothing, and says the first thing missing', async () => {
   const e = env('owner', { buses: [bus()] });
   const cases = [[{ name: '  ' }, /Type the stop name/], [{ radius: '9' }, /at least 10 m/], [{ radius: '' }, /at least 10 m/], [{ time: '6:75' }, /HH:MM/], [{ time: 'noon' }, /HH:MM/]];

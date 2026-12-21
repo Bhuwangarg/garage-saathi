@@ -130,6 +130,15 @@ W.register({
   roleConductor: { en: 'Conductor', hi: 'कंडक्टर' },
   roleOffice: { en: 'Office', hi: 'ऑफिस' },
 
+  /* A bus's five papers. busadmin.js's paper sheet, the bus sheet and the bus list (fleet.js) and the Inbox all name
+     them, so they are here, on every page whatever sheets it loaded, under the ids busadmin.js first gave them. A
+     paper's record keeps the English name it was saved under ("puc", "Road tax"): these are what is drawn. */
+  baPaperIns: { en: 'Insurance', hi: 'बीमा' },
+  baPaperFit: { en: 'Fitness', hi: 'फ़िटनेस' },
+  baPaperPuc: { en: 'PUC', hi: 'PUC' },
+  baPaperPermit: { en: 'Permit', hi: 'परमिट' },
+  baPaperTax: { en: 'Road tax', hi: 'रोड टैक्स' },
+
   /* the kit's own words (draft Hindi, for the owner's review list) */
   kitClose: { en: 'Close', hi: 'बंद करें' },
   kitProfile: { en: 'Your profile', hi: 'आपकी प्रोफ़ाइल' },

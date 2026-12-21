@@ -101,6 +101,9 @@ PORT_VARS = {
     "test_v2_find_browser.js": "V2FIND_PORT",
     "test_v2_save_browser.js": "V2SAVE_PORT",
     "test_v2_back_browser.js": "V2BACK_PORT",
+    # v2_real_records.js (18 Dec): every job card the records describe reaches the server, the two signed-off ones
+    # included, read back from the server's database.
+    "test_v2_real_records_fixture.js": "V2RRFIX_PORT",
     # The desk split (the Saathi design): list and detail side by side from 1280, Back and reload kept. The sixteenth,
     # which fills a block of sixteen exactly.
     "test_v2_split_browser.js": "V2SPLIT_PORT",
@@ -111,6 +114,24 @@ PORT_VARS = {
     # Saathi Next's worker against the real server (17 Dec speed audit, #5a): a warm open downloads no file of the
     # shell, the very next open after a deploy runs it, and an open with no signal runs the build kept.
     "test_next_sw_browser.js": "NEXTSW_PORT",
+    # The kit's two sheets (client sweep, 17 Dec): a third takes the second's place whole, and a sheet opened as
+    # another closes keeps its own history entry, so closing it never leaves the app.
+    "test_next_sheet_stack.js": "NEXTSTACK_PORT",
+    # The job card pressed as a person presses it, phone and desk (client sweep, 17 Dec): what a save leaves on the
+    # server is read back.
+    "test_next_jobcard.js": "NEXTJOB_PORT",
+    # "Edit this fill" by each login that may correct a fill (18 Dec): what was taken off a fill stays off on the
+    # server and on the phone, read back after the phone has pulled the server's copy.
+    "test_next_fuel.js": "NEXTFUEL_PORT",
+    # The desk's pane asks before a click in the list or the sidebar, its own Back or the browser's Back throws away
+    # what was typed in it (client sweep, 17 Dec, F6).
+    "test_next_desk_browser.js": "NEXTDESK_PORT",
+    # Stock arrived: a line on the bill tapped opens to be changed, not taken off (gaps sweep, A9), phone and desk,
+    # and the bill the server keeps is read back.
+    "test_next_stockin.js": "NEXTSTOCKIN_PORT",
+    # A bus's job history (gaps sweep, A3): "See all" on the bus sheet, the phone's two sheets and the desk's pane, and
+    # a search that is not something typed into a form.
+    "test_next_jobhistory_browser.js": "NEXTJH_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

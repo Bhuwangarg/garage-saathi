@@ -321,6 +321,21 @@ test('count: v2\'s audit, corrected parts and one ledger row per correction, sho
   assert.deepStrictEqual(got.ledger.map((l) => l.type), ['out', 'in']);
   assert.strictEqual(got.mismatches, 2);
 });
+/* A date that is no date (a bill saved without one, or with text in it) reached W.t('kitMon' + NaN), an unregistered word,
+   and the throw took the whole sheet with it (client sweep, L1). It draws no date instead, as Kit.ago does. */
+test('a bill with no date, or a date that is not one, is listed and opens, with no month and no NaN (L1)', () => {
+  const cache = Object.assign({}, CACHE, { purchases: purchases.concat([
+    { id: 'pur-nodate', supplier: 'No Date Traders', billNo: '9', amount: 100, items: 'x', paymentStatus: 'pending', lines: [] },
+    { id: 'pur-baddate', supplier: 'Bad Date Traders', billNo: '10', amount: 100, items: 'x', paymentStatus: 'pending', at: 'yesterday', lines: [] }]) });
+  let list;
+  assert.doesNotThrow(() => { list = reg.sheets.bills(undefined, ctxFor('store', null, cache)).body; }, 'the bills sheet');
+  assert.ok(has(list, 'No Date Traders') && has(list, 'Bad Date Traders') && !/NaN|undefined|Invalid/.test(list), 'the list: ' + (list.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+  ['pur-nodate', 'pur-baddate'].forEach((id) => {
+    let b;
+    assert.doesNotThrow(() => { b = reg.sheets.ctBill({ id }, ctxFor('store', null, cache)).body; }, id);
+    assert.ok(!/NaN|undefined|Invalid/.test(b), id + ': ' + (b.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+  });
+});
 test('bills: newest first, found by supplier, item or bill number, with Unpaid / Paid', () => {
   const rows = C.billRows(purchases, parts, '');
   assert.deepStrictEqual(rows.map((b) => b.id), ['pur-1', 'pur-2']);

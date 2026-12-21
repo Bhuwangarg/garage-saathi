@@ -60,6 +60,7 @@ var NextAdoption = (function (root) {
     adPl_n4Challans: { en: 'Challans', hi: 'चालान' },
     adPl_n4Trips: { en: 'Trip cash', hi: 'ट्रिप का कैश' },
     adPl_bus: { en: 'Bus', hi: 'बस' },
+    adPl_jobHistory: { en: 'Job history', hi: 'जॉब का इतिहास' },
     adPl_person: { en: 'Person', hi: 'व्यक्ति' },
     adPl_fuelEntry: { en: 'Log a fill', hi: 'फ़िल दर्ज करें' },
     adPl_fuelFill: { en: 'Fill', hi: 'फ़िल' },
@@ -254,9 +255,11 @@ var NextAdoption = (function (root) {
 
   /* ===== Drawing ============================================================================================ */
 
+  /* A day that names no month ("2026-00-15") is drawn as written, like any text that is no day: its month word is
+     looked up by number, and there is no word for month 0 or 13. */
   function dateWords(ymd) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
-    if (!m) return String(ymd || '');
+    if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return String(ymd || '');
     return Number(m[3]) + ' ' + W.t('kitMon' + (Number(m[2]) - 1)) + ' ' + m[1];
   }
 

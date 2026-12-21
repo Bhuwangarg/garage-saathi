@@ -119,6 +119,37 @@ var Session = (function (root) {
     });
   }
 
+  /* Pages that arrive while a pull is still draining. The first sync, and any pull of more than one page, used to call
+     refresh() after EVERY page: each page re-read every store the screens hold that the page had touched, and redrew
+     the whole screen. In the owner's first sync on a slow office PC that was 56 re-reads (5.8-7.6 s of Cache.load) and
+     34 redraws (3.0-3.4 s) for 53 pages (speed audit #2a). The first page of a pull is still read at once: a poll, or
+     the server answering a save made on this device, is one page, and is on screen as soon as it lands. The pages after
+     it are read at most once every DRAIN_MS, and whatever is still owed is read the moment the pull ends (the status
+     leaves 'syncing'), so the screen is never left behind the device for longer than that. A save made here does not
+     come this way at all: ctx.write reads its own store and redraws (next/app.js). */
+  var DRAIN_MS = 3000;
+  var pages = 0, owed = false, readAt = 0, drainTimer = null;
+  function readNow() {
+    owed = false;
+    readAt = Date.now();
+    refresh().catch(function () {});
+  }
+  function pageApplied() {
+    pages++;
+    if (pages === 1) { readNow(); return; }
+    owed = true;
+    if (drainTimer) return;
+    drainTimer = setTimeout(function () {
+      drainTimer = null;
+      if (owed) readNow();
+    }, Math.max(0, readAt + DRAIN_MS - Date.now()));
+  }
+  function pullEnded() {
+    pages = 0;
+    if (drainTimer) { clearTimeout(drainTimer); drainTimer = null; }
+    if (owed) readNow();
+  }
+
   /* ===== The session (v2/boot.js restoreSession, actorHere) ================================================== */
 
   function actorHere(s) {
@@ -167,8 +198,13 @@ var Session = (function (root) {
     var s = sync();
     if (!s || typeof s.start !== 'function') return false;
     s.start({
-      onStatus: function () { statusChanged(); },
-      onApplied: function () { refresh().catch(function () {}); },
+      /* v2/sync.js says 'syncing' as each tick's push or first page starts and something else when the tick ends, and
+         every page of a drain arrives inside one tick. */
+      onStatus: function (st) {
+        if (st !== 'syncing') pullEnded();
+        statusChanged();
+      },
+      onApplied: function () { pageApplied(); },
       onRefused: function () { redraw(); },
       onStoreFail: function () { redraw(); },
       /* 'sent': the card in this device's database holds the photo's link now, and a screen draws from S.cache,

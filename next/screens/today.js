@@ -294,10 +294,21 @@ var NextToday = (function (root) {
   function Ic(n, s) { return root.Icon(n, s); }
   function esc(s) { return Kt().esc(s); }
 
+  /* The weekday and the month each through one Intl.DateTimeFormat per language, made once and kept, for the Inbox's
+     reason (inbox.js dateText, speed audit #2c): toLocaleDateString builds a new formatter on every call, and this
+     line is drawn on every redraw of Today. A day that is no date still goes to toLocaleDateString, which writes
+     "Invalid Date" where format() would throw. */
+  var dayFormats = {};
+  function dayPart(d, loc, part) {
+    if (isNaN(d.getTime())) return d.toLocaleDateString(loc);
+    var k = loc + '|' + part, f = dayFormats[k];
+    if (!f) { var o = {}; o[part] = 'long'; f = dayFormats[k] = new Intl.DateTimeFormat(loc, o); }
+    return f.format(d);
+  }
   function dateLine(ms) {
     var d = new Date(ms), loc = W.lang() === 'hi' ? 'hi-IN' : 'en-IN';
     var wd, mo;
-    try { wd = d.toLocaleDateString(loc, { weekday: 'long' }); mo = d.toLocaleDateString(loc, { month: 'long' }); } catch (e) { return ''; }
+    try { wd = dayPart(d, loc, 'weekday'); mo = dayPart(d, loc, 'month'); } catch (e) { return ''; }
     return wd + ', ' + d.getDate() + ' ' + mo;
   }
 
@@ -427,7 +438,7 @@ var NextToday = (function (root) {
   }
 
   var api = {
-    figures: figures, summaryOf: summaryOf, STORES: STORES,
+    figures: figures, summaryOf: summaryOf, STORES: STORES, dateLine: dateLine,
     /* the Monday summary as Inbox draws it for a reader whose home is not Today (the supervisor) */
     summaryBlock: function (cache, now) { return summaryHtml(summaryOf(cache, now), now); },
     util: {

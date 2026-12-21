@@ -70,6 +70,56 @@ test('an unregistered id throws, and a pending word draws English and is listed'
   assert.throws(() => W.register({ today: { en: 'Today', hi: 'कुछ और' } }), /different/);
 });
 
+/* "One word, one place" holds between two register calls, because the second throws. Inside ONE table it cannot be
+   seen: an object literal that names an id twice keeps the later value and says nothing, which is how the bus sheet's
+   job History came to be headed "Fill history". So every word table in next/ is read here as text, and an id written
+   twice in one table fails, named with its file. */
+function tableKeys(src, open) {
+  /* the ids at the top level of the literal whose `{` is at src[open], skipping strings and comments */
+  const keys = [];
+  let depth = 0, i = open, expectKey = false;
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    if (c === '/' && n === '/') { i = src.indexOf('\n', i); if (i < 0) break; continue; }
+    if (c === '/' && n === '*') { i = src.indexOf('*/', i + 2) + 2; continue; }
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1;
+      if (depth === 1 && expectKey && /^\s*:/.test(src.slice(j + 1, j + 20))) keys.push(src.slice(i + 1, j));
+      expectKey = false; i = j + 1; continue;
+    }
+    if (c === '{' || c === '[' || c === '(') { depth++; expectKey = depth === 1; i++; continue; }
+    if (c === '}' || c === ']' || c === ')') { depth--; i++; if (depth === 0) return keys; continue; }
+    if (depth === 1 && c === ',') { expectKey = true; i++; continue; }
+    if (depth === 1 && expectKey && /[A-Za-z_$]/.test(c)) {
+      const id = /^[A-Za-z_$][\w$]*/.exec(src.slice(i))[0];
+      if (/^\s*:/.test(src.slice(i + id.length, i + id.length + 20))) keys.push(id);
+      expectKey = false; i += id.length; continue;
+    }
+    if (!/\s/.test(c)) expectKey = false;
+    i++;
+  }
+  throw new Error('a word table that does not close, at ' + open);
+}
+test('no word table in next/ names one id twice (W.register cannot see a duplicate inside one literal)', () => {
+  const dups = [];
+  let tables = 0, ids = 0;
+  walk(NEXT).filter((p) => /\.js$/.test(p) && p.indexOf(path.sep + 'vendor' + path.sep) < 0).forEach((p) => {
+    const src = read(p);
+    /* a table is a literal handed to W.register, or held in a WORDS variable first (passes.js) */
+    const re = /(?:\bW\.register\(\s*|\bWORDS\s*=\s*)\{/g;
+    let m;
+    while ((m = re.exec(src))) {
+      const keys = tableKeys(src, m.index + m[0].length - 1), seen = {};
+      tables++; ids += keys.length;
+      keys.forEach((k) => { if (seen[k]) dups.push(path.relative(ROOT, p) + ': ' + k); seen[k] = true; });
+    }
+  });
+  /* the scan itself is held too: finding no tables or a handful of ids would pass vacuously */
+  assert.ok(tables >= 25 && ids >= 1500, 'the scan found ' + tables + ' tables and ' + ids + ' ids; it has stopped reading them');
+  assert.deepStrictEqual(dups, [], 'ids written twice in one word table (the later silently wins): ' + dups.join(', '));
+});
+
 /* ---- 2. avatar ----------------------------------------------------------------------------------------- */
 function djb2Index(name) {
   const s = name.trim().toLowerCase();
@@ -88,6 +138,15 @@ test('avatar colour is djb2 of the lower-cased English name, mod 8, and does not
   const seen = {};
   for (let i = 0; i < 200; i++) seen[Kit.avatarColour('person ' + i).index] = 1;
   assert.strictEqual(Object.keys(seen).length, 8, 'all eight palette slots are reachable');
+});
+
+test('avatar initials take a whole first character, never half of one (C1)', () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  ['\u{1F68C} Ravi', 'Ravi \u{1F68C}', '\u{1D400}nil Kumar'].forEach((n) => {
+    const a = Kit.initials(n);
+    assert(!lone.test(a), JSON.stringify(n) + ' gives half a character: ' + JSON.stringify(a));
+  });
+  assert.strictEqual(Kit.initials('\u{1F68C} Ravi'), '\u{1F68C}R');
 });
 
 test('avatar initials follow section 4.16 for Latin and Devanagari', () => {
@@ -223,6 +282,39 @@ test('Kit.ago: just now, minutes, hours, yesterday, date, date with year', () =>
   assert.strictEqual(Kit.ago(new Date(2026, 11, 5, 8, 40).getTime(), now), 'yesterday at 08:40');
   assert.strictEqual(Kit.ago(new Date(2026, 11, 2, 9, 5).getTime(), now), '2 Dec at 09:05');
   assert.strictEqual(Kit.ago(new Date(2025, 11, 6, 9, 5).getTime() - 86400000, now), '5 Dec 2025');
+});
+
+test('Kit.ago: a timestamp that is not one draws nothing, and never throws', () => {
+  /* the client sweep of 17 Dec (L1): an invalid date reached t('kitMon' + NaN), an unregistered word, which throws; a throw
+     in a screen leaves the phone on a stale screen and the desk on "This screen is not available" */
+  const now = new Date(2026, 11, 6, 15, 0, 0).getTime();
+  [NaN, undefined, Infinity, -Infinity, 'not a date', {}].forEach((ts) => {
+    let got;
+    assert.doesNotThrow(() => { got = Kit.ago(ts, now); }, 'Kit.ago(' + String(ts) + ') threw');
+    assert.strictEqual(got, '', 'Kit.ago(' + String(ts) + ')');
+  });
+  /* a real date still reads as one, whatever form it came in */
+  assert.strictEqual(Kit.ago(new Date(2026, 11, 2, 9, 5), now), '2 Dec at 09:05');
+  assert.strictEqual(Kit.ago('2026-12-02T09:05:00', now), '2 Dec at 09:05');
+});
+
+test('Kit.day and Kit.month: a day as the screens write it, and nothing for a timestamp that is not one (L1)', () => {
+  /* the screens' own day helpers (counter, fleet, passes, crew, stock, company) draw through these two, so this one
+     guard is theirs: 1e16 is a number the calendar cannot hold, the shape of a stamp typed with extra digits */
+  const ts = new Date(2026, 11, 3, 9, 5).getTime();
+  assert.strictEqual(Kit.day(ts), '3 Dec');
+  assert.strictEqual(Kit.day(ts, true), '3 Dec 2026');
+  assert.strictEqual(Kit.day(new Date(ts)), '3 Dec');
+  assert.strictEqual(Kit.month(ts), 'Dec');
+  [NaN, undefined, Infinity, -Infinity, 1e16, 'not a date', {}].forEach((x) => {
+    ['day', 'month'].forEach((f) => {
+      let got;
+      assert.doesNotThrow(() => { got = Kit[f](x, true); }, 'Kit.' + f + '(' + String(x) + ') threw');
+      assert.strictEqual(got, '', 'Kit.' + f + '(' + String(x) + ')');
+    });
+  });
+  W.setLang('hi');
+  try { assert.strictEqual(Kit.day(ts, true), '3 दिस॰ 2026'); } finally { W.setLang('en'); }
 });
 
 test('Kit.on is one delegated listener per root and hands over typed args', () => {

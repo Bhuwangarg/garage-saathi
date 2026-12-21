@@ -112,8 +112,10 @@ var NextCounter = (function (root) {
     ctDate: { en: 'Date', hi: 'तारीख़' },
     ctItems: { en: 'Items', hi: 'सामान' },
     ctAddItem: { en: 'Add an item', hi: 'सामान जोड़िए' },
+    ctEditItem: { en: 'Edit this item', hi: 'यह सामान बदलिए' },
     ctPriceEach: { en: 'Price for each, ₹', hi: 'हर एक का भाव, ₹' },
     ctAdd: { en: 'Add', hi: 'जोड़िए' },
+    ctItemDone: { en: 'Done', hi: 'हो गया' },
     ctRemove: { en: 'Remove', hi: 'हटाइए' },
     ctBack: { en: 'Back', hi: 'वापस' },
     ctSaveBill: { en: 'Save the bill', hi: 'बिल दर्ज कीजिए' },
@@ -167,7 +169,7 @@ var NextCounter = (function (root) {
   function nameOf(users, id) { var u = byId(users, id); return u ? String(u.name || u.id) : String(id == null ? '' : id); }
   function copy(o) { var c = {}, k; for (k in o) if (Object.prototype.hasOwnProperty.call(o, k)) c[k] = o[k]; return c; }
   function uidOf(prefix, now) { return prefix + now.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36); }
-  function dateName(ms) { var d = new Date(Number(ms)); return d.getDate() + ' ' + W.t('kitMon' + d.getMonth()); }
+  function dateName(ms) { return root.Kit.day(Number(ms)); }
   function ymd(ms) { var d = new Date(Number(ms)); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
 
   /* The book figure with its unit, "6 pc". */
@@ -690,11 +692,14 @@ var NextCounter = (function (root) {
   function pickSheet(o) {
     return new Promise(function (resolve) {
       var settled = false;
+      var wire = function (h) { finder(h, o, function (item) { settled = true; resolve(item); h.close(); }); };
+      /* over a second sheet with typing the kit asks first, and opens this after the answer or never (kit.js openSheet) */
       var h = root.Kit.sheet.open({
         name: 'ctPick', title: o.title, detent: 'large', body: '',
+        onOpen: wire,
         onClose: function () { if (!settled) { settled = true; resolve(null); } }
       });
-      finder(h, o, function (item) { settled = true; resolve(item); h.close(); });
+      if (h) wire(h);
     });
   }
 
@@ -1086,8 +1091,8 @@ var NextCounter = (function (root) {
     if (st.photo) photoRows.push('<label class="k-row k-row-tap ct-tint-row" for="ct-bill-photo"><span class="k-row-main"><span class="k-row-title ct-tint">' + esc(W.t('ctTakeAgain')) + '</span></span></label>');
     var items = st.items.map(function (it, i) {
       var p = byId(cache.parts, it.partId);
-      return K.row({ act: 'ctItemDel', args: String(i), title: p ? String(p.name) : String(it.partId), sub: '× ' + group(it.qty),
-        right: { text: rupees(it.qty * it.rate) } });
+      return K.row({ act: 'ctItemEdit', args: String(i), title: p ? String(p.name) : String(it.partId), sub: '× ' + group(it.qty),
+        right: { text: rupees(it.qty * it.rate) }, chevron: true });
     });
     items.push(K.row({ act: 'ctAddItem', title: { html: '<span class="ct-tint">' + esc(W.t('ctAddItem')) + '</span>' }, icon: { name: 'plus', tone: 'grey' } }));
     return '<div class="ct-slot-wrap">' + slot + '</div>' + (st.photo ? '<div class="k-group ct-again">' + photoRows[1] + '</div>' : '') +
@@ -1119,19 +1124,25 @@ var NextCounter = (function (root) {
     }, function () { K.toast(W.t('ctBillFailed')); return { ok: false }; });
   }
 
+  /* args: { done(item) } to add a line to the bill, or { item, done(item), remove() } to change a line already on it.
+     A tap on a line used to take it off the bill at once (gaps sweep, A9): a storekeeper who tapped to put the
+     quantity right lost the line. Now the tap opens the line here, as it is, with Remove below it. */
   function itemSpec(args, ctx) {
-    var K = root.Kit, st = { partId: null, qty: '', rate: '' };
+    var K = root.Kit, was = args && args.item;
+    var st = was ? { partId: was.partId, qty: String(was.qty), rate: String(was.rate) } : { partId: null, qty: '', rate: '' };
     var form = function (cache) {
       var p = st.partId ? byId(cache.parts, st.partId) : null;
       return K.group({ rows: [valueRow(W.t('ctPartHead'), p ? String(p.name) : '', 'ctPickPart')] }) + '<div class="ct-gap"></div>' +
         K.group({ rows: [
           '<label class="k-field"><span class="k-field-l">' + esc(W.t('ctQuantity')) + '</span><input class="k-field-in ct-num" id="ct-item-qty" type="text" inputmode="numeric" autocomplete="off" value="' + esc(st.qty) + '">' + (p && p.unit ? '<span class="ct-unit">' + esc(p.unit) + '</span>' : '') + '</label>',
-          '<label class="k-field"><span class="k-field-l">' + esc(W.t('ctPriceEach')) + '</span><input class="k-field-in ct-num" id="ct-item-rate" type="text" inputmode="decimal" autocomplete="off" value="' + esc(st.rate) + '"></label>'] });
+          '<label class="k-field"><span class="k-field-l">' + esc(W.t('ctPriceEach')) + '</span><input class="k-field-in ct-num" id="ct-item-rate" type="text" inputmode="decimal" autocomplete="off" value="' + esc(st.rate) + '"></label>'] }) +
+        (was ? '<div class="ct-gap"></div>' + K.group({ rows: [K.row({ act: 'ctItemDel', icon: { name: 'close', tone: 'red' },
+          title: { html: '<span class="ct-red">' + esc(W.t('ctRemove')) + '</span>' } })] }) : '');
     };
     var ready = function () { var q = Number(st.qty), r = Number(st.rate); return !!st.partId && trim(st.qty) !== '' && isNum(q) && q > 0 && trim(st.rate) !== '' && isNum(r) && r > 0; };
     return {
-      name: 'ctItem', title: W.t('ctAddItem'), detent: 'large', body: form(cacheOf(ctx)),
-      actions: [K.button({ label: W.t('ctAdd'), kind: 'primary', act: 'ctItemAdd', disabled: true, hint: W.t('ctItemHint') })],
+      name: 'ctItem', title: W.t(was ? 'ctEditItem' : 'ctAddItem'), detent: 'large', body: form(cacheOf(ctx)),
+      actions: [K.button({ label: W.t(was ? 'ctItemDone' : 'ctAdd'), kind: 'primary', act: 'ctItemAdd', disabled: !ready(), hint: W.t('ctItemHint') })],
       onOpen: function (h) {
         var el = h.el;
         var foot = function () {
@@ -1140,6 +1151,7 @@ var NextCounter = (function (root) {
           if (hint) hint.hidden = ok;
         };
         var redraw = function () { h.update(form(cacheOf(ctx))); foot(); };
+        foot();
         /* The part is chosen in this same sheet: a third sheet would take the place of this one's content. */
         K.on(el, 'ctPickPart', function () {
           var o = partFinder(cacheOf(ctx));
@@ -1154,6 +1166,10 @@ var NextCounter = (function (root) {
         K.on(el, 'ctItemAdd', function () {
           if (!ready()) return;
           args.done({ partId: st.partId, qty: Math.round(Number(st.qty)), rate: Number(st.rate) });
+          h.close();
+        });
+        K.on(el, 'ctItemDel', function () {
+          if (args.remove) args.remove();
           h.close();
         });
       }
@@ -1208,7 +1224,16 @@ var NextCounter = (function (root) {
         K.on(el, 'ctAddItem', function (b) {
           ctx.open('ctItem', { done: function (item) { st.items.push(item); redraw(); } }, b);
         });
-        K.on(el, 'ctItemDel', function (b) { st.items.splice(Number(b.args), 1); redraw(); });
+        /* the line is found again by what it is, not by where it was, when its sheet hands it back */
+        K.on(el, 'ctItemEdit', function (b) {
+          var it = st.items[Number(b.args)];
+          if (!it) return;
+          ctx.open('ctItem', {
+            item: it,
+            done: function (item) { var i = st.items.indexOf(it); if (i >= 0) st.items[i] = item; redraw(); },
+            remove: function () { var i = st.items.indexOf(it); if (i >= 0) st.items.splice(i, 1); redraw(); }
+          }, b);
+        });
         K.on(el, 'ctSaveBill', function () {
           if (st.working || !receiveReady(st).ok) return;
           st.working = true; foot();

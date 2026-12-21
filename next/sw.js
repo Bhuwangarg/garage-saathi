@@ -126,6 +126,7 @@ const SHELL = [
   'sheets/setup.js',
   'sheets/importxl.js',
   'sheets/adoption.js',
+  'sheets/jobhistory.js',
   'desk.js',
 ];
 

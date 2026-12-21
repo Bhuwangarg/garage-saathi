@@ -69,7 +69,7 @@ jobs:
       # change that looks harmless: a CSS feature the office cannot render, and
       # a v2 service worker that could seize the live app.
       - name: Chrome 109 floor
-        run: python3 scripts/check-floor.py v2 ui
+        run: python3 scripts/check-floor.py v2 ui next
 
       - name: v1 and v2 stay isolated
         run: bash scripts/check-v2-isolation.sh

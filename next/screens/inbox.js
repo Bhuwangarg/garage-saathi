@@ -116,13 +116,26 @@ var NextInbox = (function (root) {
   function T() { return root.NextToday ? root.NextToday.util : null; }
 
   function locale() { return W.lang() === 'hi' ? 'hi-IN' : 'en-IN'; }
+  /* One Intl.DateTimeFormat per language and pattern, made the first time it is asked for and kept. toLocaleDateString
+     builds a new one on every call, and a date is named on most rows of the index, which the Inbox badge asks for on
+     every redraw: 1.4 s of the owner's first sync on a slow office PC went there (speed audit #2c, CPU profile). The
+     words are the same byte for byte: toLocaleDateString makes the same formatter from the same language and options,
+     and throws it away. Only a date that is no date is still handed to the browser's own call: format() throws on it,
+     where every toLocale call writes "Invalid Date", as this did before. */
+  var PATTERN = { day: { day: 'numeric', month: 'long' }, weekday: { weekday: 'long' }, time: { hour: '2-digit', minute: '2-digit' } };
+  var formats = {};
+  function dateText(ms, name) {
+    var d = new Date(ms), l = locale(), k = l + '|' + name;
+    if (isNaN(d.getTime())) return d.toLocaleDateString(l);
+    return (formats[k] || (formats[k] = new Intl.DateTimeFormat(l, PATTERN[name]))).format(d);
+  }
   function dateName(ms) {
     if (ms === null || ms === undefined) return '';
-    try { return new Date(ms).toLocaleDateString(locale(), { day: 'numeric', month: 'long' }); } catch (e) { return String(ms); }
+    try { return dateText(ms, 'day'); } catch (e) { return String(ms); }
   }
   function dayName(ms) {
     if (ms === null || ms === undefined) return '';
-    try { return new Date(ms).toLocaleDateString(locale(), { weekday: 'long' }); } catch (e) { return dateName(ms); }
+    try { return dateText(ms, 'weekday'); } catch (e) { return dateName(ms); }
   }
   function dayCount(n) { return W.t(n === 1 ? 'n4IDay' : 'n4IDays', [n]); }
   function agoDays(at, now) { return at === null ? '' : dayCount(Math.max(0, Math.round((now - at) / DAY))); }
@@ -177,7 +190,7 @@ var NextInbox = (function (root) {
     return out.join(', ');
   }
   function clock(ms) {
-    try { return new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+    try { return dateText(ms, 'time'); } catch (e) { return ''; }
   }
 
   function unsafeRows(read, me, now) {
@@ -346,9 +359,13 @@ var NextInbox = (function (root) {
     }
     return { rows: out, unranked: bad };
   }
-  /* a paper's type is the text the record carries ("insurance", "road tax"): shown with a capital, as typed */
+  /* a paper's type is the text the record carries ("insurance", "road tax"), English whatever the app language: one of
+     the five kinds is named by its word (words.js), as the bus sheet names it, so a Hindi screen does not say "Road tax"
+     (gaps sweep, A12); any other was typed by hand and is shown as typed, with a capital */
+  var PAPER_WORD = { insurance: 'baPaperIns', fitness: 'baPaperFit', puc: 'baPaperPuc', permit: 'baPaperPermit', 'road tax': 'baPaperTax' };
   function paperLabel(type) {
-    var s = String(type == null ? '' : type).replace(/^\s+|\s+$/g, '');
+    var s = String(type == null ? '' : type).replace(/^\s+|\s+$/g, ''), k = s.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(PAPER_WORD, k)) return W.t(PAPER_WORD[k]);
     return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
   }
 
@@ -808,36 +825,74 @@ var NextInbox = (function (root) {
   }
 
   function itemSpec(args, ctx) {
-    var r = findRow(String(args && args.id), ctx);
-    var K = Kt();
-    if (!r) return { name: 'inboxItem', title: W.t('inbox'), detent: 'medium', body: K.empty({ icon: 'check-circle', title: W.t('n4Gone') }) };
+    var id = String(args && args.id), r = findRow(id, ctx);
+    if (!r) return goneSpec(id, ctx);
     var me = ctx.user && ctx.user.id;
     var acts = itemActions(r, ctx);
     return {
       name: 'inboxItem', title: itemTitle(r), detent: 'large',
       body: itemBody(r, ctx), actions: acts || undefined,
-      onOpen: function (h) { wireItem(h, r, ctx, me); }
+      onOpen: function (h) { if (!showGone(h, r.id, ctx)) wireItem(h, r, ctx, me); }
     };
+  }
+
+  /* An item that has left the list has been decided, and its sheet says so. A driver's report leaves it when a job card
+     answers it (jobcard.js answerReport), and its sheet then leads to that card. */
+  function goneSpec(id, ctx) {
+    var K = Kt(), rep = id.indexOf('unsafe:') === 0 ? indexById(ctx.rows('driverreports'))[id.slice(7)] : null;
+    var card = rep && !rep._deleted && rep.jobId ? String(rep.jobId) : '';
+    var gone = { links: card ? [{ word: 'n4LJob', sheet: 'job', args: { id: card, jobId: card } }] : [] };
+    return {
+      name: 'inboxItem', title: W.t(card ? chipKey('safety') : 'inbox'), detent: 'medium',
+      body: K.empty({ icon: 'check-circle', title: W.t('n4Gone') }) + linksGroup(gone),
+      onOpen: function (h) { wireLinks(h, gone, ctx); }
+    };
+  }
+
+  /* The sheet of an item that has left the list, drawn again where it stands as goneSpec draws it. The phone keeps a
+     report's sheet open under the job card made from it, and the desk draws a sheet again from the spec it first opened
+     with each time it comes back to the top of the pane (desk.js showTop): both went on offering "Make a job card" for
+     a report the card had answered, and a second press made a second card for it. Left alone: a sheet no longer on the
+     page (closed, or another took its place), and one whose row is still in the list. */
+  function showGone(h, id, ctx) {
+    var el = h && h.el;
+    if (!el || !el.isConnected || findRow(id, ctx)) return false;
+    var s = goneSpec(id, ctx), ti = el.querySelector('.k-sheet-title'), act = el.querySelector('.k-sheet-act');
+    if (ti) ti.textContent = s.title;
+    if (act && act.parentNode) act.parentNode.removeChild(act);
+    h.update(s.body);
+    s.onOpen(h);
+    return true;
+  }
+
+  function wireLinks(h, r, ctx) {
+    Kt().on(h.el, 'n4Link', function (b) {
+      var l = r.links[Number(b.args)];
+      if (l) ctx.open(l.sheet, l.args, b);
+    });
   }
 
   function wireItem(h, r, ctx, me) {
     var K = Kt(), el = h.el;
-    K.on(el, 'n4Link', function (b) {
-      var l = r.links[Number(b.args)];
-      if (l) ctx.open(l.sheet, l.args, b);
-    });
+    wireLinks(h, r, ctx);
     var box = el.querySelector('#n4-reason');
     var goB = el.querySelector('[data-act="n4Go"]'), holdB = el.querySelector('[data-act="n4HoldIt"]');
     var hint = el.querySelector('#n4-reason-hint');
     var reason = function () { return box ? box.value.replace(/^\s+|\s+$/g, '') : ''; };
-    if (box) box.addEventListener('input', function () {
-      var ok = !!reason();
+    /* n4Sign's guard, for two buttons: while a decision is being saved both stay off, and come back only if the save
+       fails. A double tap on Allow out, or Allow out tapped while a Hold was saving, wrote the check twice and said
+       so twice. It is a flag and not only the attribute because typing in the reason box hands the buttons back. */
+    var busy = false;
+    var arm = function () {
+      var ok = !!reason() && !busy;
       [goB, holdB].forEach(function (x) { if (!x) return; if (ok) x.removeAttribute('aria-disabled'); else x.setAttribute('aria-disabled', 'true'); });
-      if (hint) hint.hidden = ok;
-    });
+      if (hint) hint.hidden = !!reason();
+    };
+    if (box) box.addEventListener('input', arm);
     var decide = function (v) {
       var D = root.DB;
-      if (!D || !reason()) return;
+      if (!D || !reason() || busy) return;
+      busy = true; arm();
       Promise.resolve(D.get('gatechecks', r.ref.checkId)).then(function (c) {
         /* gate.js saveDecide(): the check read again -- still waiting, not this person's own, and theirs to decide */
         if (!c || c.status !== 'awaiting' || String(c.userId || '') === String(me || '') || !ctx.can('gateDecide')) { K.toast(W.t('n4Gone')); h.close(); ctx.redraw(); return null; }
@@ -847,7 +902,7 @@ var NextInbox = (function (root) {
           if (root.Sync && root.Sync.kick) root.Sync.kick();
           h.close();
         });
-      }).then(null, function () { K.toast(W.t('n4NotSaved')); });
+      }).then(null, function () { busy = false; arm(); K.toast(W.t('n4NotSaved')); });
     };
     K.on(el, 'n4Go', function () { decide('go'); });
     K.on(el, 'n4HoldIt', function () {
@@ -866,8 +921,10 @@ var NextInbox = (function (root) {
       }).then(null, function () { b.removeAttribute('aria-disabled'); K.toast(W.t('n4NotSaved')); });
     });
     K.on(el, 'n4MakeJob', function (b) {
-      /* N5's `newJob` sheet; bus and fault are handed under both the names a job form would use */
-      ctx.open('newJob', { busId: r.ref.busId, bus: r.ref.busId, fault: r.ref.fault, problem: r.ref.fault, reportId: r.ref.reportId }, b);
+      /* N5's `newJob` sheet; bus and fault are handed under both the names a job form would use. Once its card has
+         answered the report, this sheet, which the person comes back to, shows the report answered. */
+      ctx.open('newJob', { busId: r.ref.busId, bus: r.ref.busId, fault: r.ref.fault, problem: r.ref.fault, reportId: r.ref.reportId,
+        onSaved: function () { showGone(h, r.id, ctx); } }, b);
     });
   }
 
@@ -894,7 +951,7 @@ var NextInbox = (function (root) {
     App.defineSheet('n4Answer', answerSpec);
   }
 
-  var api = { index: index, rows: rows, stores: stores, compare: compare, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
+  var api = { dateName: dateName, dayName: dayName, clock: clock, index: index, rows: rows, stores: stores, compare: compare, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));
