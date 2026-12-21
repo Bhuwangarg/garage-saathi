@@ -98,6 +98,16 @@ class Resolve(unittest.TestCase):
         B.add_pings(c, "RJ14PA5555", [(DEP - 10 * MIN, ORIGIN[0] + 0.001, ORIGIN[1], 0)])
         self.assertNotIn("125484", A.resolve(c, DATE, DEP + 5 * MIN, rows()))
 
+    def test_a_bus_already_on_another_service_is_not_guessed(self):
+        c = fresh()
+        B.import_schedule(c, [{"service_id": "125572", "route": "Jaipur → Varanasi", "seq": 0, "stop": "Jaipur: Polovictory",
+                               "lat": ORIGIN[0], "lng": ORIGIN[1], "time": "18:00", "day": 0},
+                              {"service_id": "125572", "route": "Jaipur → Varanasi", "seq": 1, "stop": "Varanasi",
+                               "lat": 25.3, "lng": 82.9, "time": "11:00", "day": 1}])
+        B.set_assignment(c, DATE, "125572", "RJ14PA4444", "office")
+        B.add_pings(c, "RJ14PA4444", [(DEP - 20 * MIN, ORIGIN[0], ORIGIN[1], 0)])
+        self.assertNotIn("125484", A.resolve(c, DATE, DEP + 5 * MIN, rows()))
+
     def test_bus_400m_away_is_not_at_the_origin(self):
         c = fresh()
         B.add_pings(c, "RJ14PA4444", [(DEP - 20 * MIN, ORIGIN[0] + 0.0036, ORIGIN[1], 0)])   # ~400 m north

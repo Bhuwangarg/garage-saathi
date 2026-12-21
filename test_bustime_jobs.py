@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""bustime_jobs: the 10-minute recompute, the Now / Day / Fix answers, and the 09:00 IST mail.
+
+Shapes are docs/v2/plan/bus-timing-ui.md section 0.2. A trip with no bus or no GPS is listed and counted
+apart, never late, and never in a percentage. A trip past midnight belongs to its departure date.
+
+    python3 test_bustime_jobs.py
+"""
+import os, sys, tempfile, unittest
+
+os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
+for k in ("DATABASE_URL", "TURSO_URL", "TURSO_DATABASE_URL", "ENABLE_DEMO_SEED"):
+    os.environ.pop(k, None)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sync_server as S  # noqa: E402
+import bustime_store as B  # noqa: E402
+import bustime_jobs as J  # noqa: E402
+
+MIN = 60000
+D0, D1 = "2026-12-10", "2026-12-11"
+
+
+def fresh():
+    c = S.db()
+    for t in ("bt_services", "bt_stops", "bt_assignments", "bt_pings", "bt_service_map", "bt_stop_events",
+              "bt_trip_state", "bt_reports_sent"):
+        c.execute("DELETE FROM " + t)
+    c.commit()
+    stops = [("A", 26.0, "18:00", 0), ("B", 26.5, "21:00", 0), ("C", 27.0, "00:00", 1)]
+    rows = [{"service_id": sid, "route": "Alpha → Charlie", "seq": i, "stop": n, "lat": la, "lng": 75.0,
+             "time": t, "day": d, "kind": "dropping" if i == 2 else "boarding"}
+            for sid in ("S1", "S2", "S3") for i, (n, la, t, d) in enumerate(stops)]
+    B.import_schedule(c, rows, meta={s: {"origin": "Alpha", "dest": "Charlie", "start": "18:00"} for s in ("S1", "S2", "S3")})
+    return c
+
+
+def drive(c, reg, date, late_min=0):
+    """Park at A for 20 min, then 6 h north to C, a ping every 2 minutes: on time plus late_min."""
+    dep = B.ist_ms(date, "18:00") + late_min * MIN
+    pings = [(dep - k * MIN, 26.0, 75.0, 0) for k in range(20, 0, -2)]
+    pings += [(dep + k * MIN, 26.0 + 1.0 * k / 360, 75.0, 40) for k in range(0, 361, 2)]
+    pings += [(dep + 360 * MIN + k * MIN, 27.0, 75.0, 0) for k in range(2, 20, 2)]
+    B.add_pings(c, reg, pings)
+
+
+def rows():
+    return {"gatechecks": {}, "rbassign": {}, "rbservices": {}}
+
+
+class FakeMailer:
+    configured = True
+
+    def __init__(self):
+        self.sent = []
+
+    def send(self, subject, body):
+        self.sent.append((subject, body))
+
+
+class Day(unittest.TestCase):
+    def setUp(self):
+        self.c = fresh()
+        B.set_assignment(self.c, D0, "S1", "RJ14PA1001", "office")      # on time
+        B.set_assignment(self.c, D0, "S2", "RJ14PA1002", "office")      # bus known, no GPS
+        drive(self.c, "RJ14PA1001", D0)                                  # S3 has no bus
+        J.tick(self.c, B.ist_ms(D1, "08:00"), rows(), mailer=None)
+
+    def trip(self, rep, sid):
+        return next(t for t in rep["trips"] if t["serviceId"] == sid)
+
+    def test_on_time_trip_counts(self):
+        rep = J.day_report(self.c, D0, B.ist_ms(D1, "08:00"))
+        self.assertEqual(rep["headline"]["dep"], {"ok": 1, "n": 1})
+        self.assertEqual(rep["headline"]["arr"], {"ok": 1, "n": 1})
+        t = self.trip(rep, "S1")
+        self.assertEqual(t["state"], "done")
+        self.assertEqual([s["status"] for s in t["stops"]], ["on_time", "on_time", "on_time"])
+        self.assertEqual(t["regText"], "RJ14 PA 1001")
+        self.assertTrue(rep["final"])
+
+    def test_no_bus_and_no_gps_are_apart_not_late(self):
+        rep = J.day_report(self.c, D0, B.ist_ms(D1, "08:00"))
+        h = rep["headline"]
+        self.assertEqual((h["ran"], h["noBus"], h["noGps"]), (3, 1, 1))
+        self.assertEqual(self.trip(rep, "S3")["state"], "nobus")
+        self.assertEqual(self.trip(rep, "S2")["state"], "nogps")
+        self.assertNotIn("late", [s["status"] for s in self.trip(rep, "S2")["stops"]])
+
+    def test_past_midnight_trip_belongs_to_its_departure_date(self):
+        self.assertEqual(len(J.day_report(self.c, D0, B.ist_ms(D1, "08:00"))["trips"]), 3)
+        nxt = J.day_report(self.c, D1, B.ist_ms(D1, "08:00"))
+        self.assertNotIn("RJ14PA1001", [t["reg"] for t in nxt["trips"]])
+
+    def test_today_is_not_final(self):
+        self.assertFalse(J.day_report(self.c, D1, B.ist_ms(D1, "08:00"))["final"])
+
+    def test_unknown_figure_is_null_not_zero(self):
+        c = fresh()
+        J.tick(c, B.ist_ms(D1, "08:00"), rows(), mailer=None)
+        self.assertEqual(J.day_report(c, D0, B.ist_ms(D1, "08:00"))["headline"]["dep"], {"ok": 0, "n": 0})
+
+
+class Now(unittest.TestCase):
+    def test_running_late_bus_with_next_stop(self):
+        c = fresh()
+        B.set_assignment(c, D0, "S1", "RJ14PA1001", "office")
+        drive(c, "RJ14PA1001", D0, late_min=25)
+        now = B.ist_ms(D0, "19:30")
+        J.tick(c, now, rows(), mailer=None)
+        t = next(t for t in J.now_board(c, now)["trips"] if t["serviceId"] == "S1")
+        self.assertEqual(t["state"], "late")
+        self.assertGreater(t["delayMin"], 20)
+        self.assertEqual(t["next"]["name"], "B")
+        self.assertGreater(t["next"]["expected"], t["next"]["sched"])
+
+    def test_finished_trips_leave_now(self):
+        c = fresh()
+        B.set_assignment(c, D0, "S1", "RJ14PA1001", "office")
+        drive(c, "RJ14PA1001", D0)
+        now = B.ist_ms(D1, "02:00")
+        J.tick(c, now, rows(), mailer=None)
+        self.assertNotIn("S1", [t["serviceId"] for t in J.now_board(c, now)["trips"]])
+        self.assertEqual(J.now_board(c, now)["services"], 3)
+
+
+class Fix(unittest.TestCase):
+    def test_stop_late_every_day_is_a_retime(self):
+        c = fresh()
+        days = ["2026-12-0%d" % d for d in range(1, 6)]
+        for d in days:
+            B.set_assignment(c, d, "S1", "RJ14PA1001", "office")
+            drive(c, "RJ14PA1001", d, late_min=20)
+        for d in days:
+            J.recompute(c, d, B.ist_ms("2026-12-07", "12:00"))
+        fx = J.fix_report(c, "2026-12-06", B.ist_ms("2026-12-06", "12:00"))
+        a = [s for s in fx["stops"] if s["serviceId"] == "S1" and s["stop"] == "A"]
+        self.assertTrue(a and a[0]["action"] == "retime" and a[0]["suggested"] in ("18:20", "18:21", "18:22"))
+        self.assertEqual(fx["daysMeasured"], 5)
+
+    def test_waiting_matches_are_listed(self):
+        c = fresh()
+        B.set_service_map(c, "rb-1", "S1", confirmed=False)
+        B.set_service_map(c, "rb-2", "S2", confirmed=True)
+        m = J.fix_report(c, D1, B.ist_ms(D1, "12:00"), rbservices={"rb-1": {"label": "Jaipur-Varanasi 18:05",
+                                                                            "startTime": "18:05"}})["matches"]
+        self.assertEqual([(x["rbId"], x["itsId"], x["rbStart"], x["itsStart"]) for x in m],
+                         [("rb-1", "S1", "18:05", "18:00")])
+
+
+class Mail(unittest.TestCase):
+    def test_sent_once_after_nine(self):
+        c = fresh()
+        m = FakeMailer()
+        self.assertIsNone(J.tick(c, B.ist_ms(D1, "08:59"), rows(), mailer=m)["mailed"])
+        self.assertEqual(J.tick(c, B.ist_ms(D1, "09:01"), rows(), mailer=m)["mailed"], D0)
+        self.assertIsNone(J.tick(c, B.ist_ms(D1, "09:11"), rows(), mailer=m)["mailed"])
+        self.assertEqual(len(m.sent), 1)
+        self.assertIn("Bus timings", m.sent[0][0])
+        self.assertIn("Departures on time", m.sent[0][1])
+
+    def test_no_recipients_is_a_reason_not_an_error(self):
+        c = fresh()
+        mailer = J.Mailer({"SMTP_HOST": "smtp.example", "CLAIM_MAIL_FROM": "a@example.com"})
+        self.assertFalse(mailer.configured)
+        out = J.tick(c, B.ist_ms(D1, "09:30"), rows(), mailer=mailer)
+        self.assertIsNone(out["mailed"])
+        self.assertIn("BUS_REPORT_TO", out["mailNote"])
+
+    def test_mailer_reads_claim_mail_settings(self):
+        m = J.Mailer({"SMTP_HOST": "smtp.example", "CLAIM_MAIL_FROM": "office@example.com",
+                      "BUS_REPORT_TO": "m@example.com, p@example.com"})
+        self.assertTrue(m.configured)
+        self.assertEqual((m.sender, m.to), ("office@example.com", ["m@example.com", "p@example.com"]))
+        self.assertEqual(J.Mailer({"SMTP_HOST": "h", "CLAIM_MAIL_FROM": "a@x", "BUS_REPORT_FROM": "b@x",
+                                   "BUS_REPORT_TO": "m@x"}).sender, "b@x")
+
+
+class Prune(unittest.TestCase):
+    def test_old_positions_go_after_ping_days(self):
+        c = fresh()
+        now = B.ist_ms(D1, "12:00")
+        B.add_pings(c, "RJ14PA1001", [(now - 4 * 86400000, 26.0, 75.0, 0), (now - 2 * 86400000, 26.0, 75.0, 0)])
+        J.tick(c, now, rows(), mailer=None, env={"BUS_PING_DAYS": "3"})
+        self.assertEqual(len(B.pings_for(c, "RJ14PA1001", 0, now)), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

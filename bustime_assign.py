@@ -82,12 +82,14 @@ def _departure(c, service_id, date):
     return st[0] if st else None
 
 
-def _gps_guess(c, origin, dep_ms, now_ms):
+def _gps_guess(c, origin, dep_ms, now_ms, taken):
     lo, hi = dep_ms - GUESS_WINDOW_MS, min(now_ms, dep_ms)
     if now_ms < lo:
         return None
     near = []
     for reg in B.regs_near(c, origin.lat, origin.lng, lo, hi):
+        if reg in taken:                       # already running another service that day (the tracker's rule)
+            continue
         if any(haversine_m(p.lat, p.lng, origin.lat, origin.lng) <= GUESS_RADIUS_M for p in B.pings_for(c, reg, lo, hi)):
             near.append(reg)
     return near[0] if len(near) == 1 else None
@@ -104,6 +106,8 @@ def resolve(c, date, now_ms, rows):
     gates = list((rows.get("gatechecks") or {}).values())
     assign = rows.get("rbassign") or {}
     out = {}
+    # Every bus already named for a service that day, by any source but a guess; a guess may not take one.
+    taken = {reg for reg, src in current.values() if reg and src != "gps"}
     for svc in B.services(c):
         sid = svc["service_id"]
         if sid in current and current[sid][1] == "office":
@@ -128,7 +132,7 @@ def resolve(c, date, now_ms, rows):
                     got = (B.norm_reg(obs[-1]["vehicleNo"]), "redbus")
                     break
         if got is None:
-            reg = _gps_guess(c, first, dep, now_ms)
+            reg = _gps_guess(c, first, dep, now_ms, taken - {(current.get(sid) or ("",))[0]})
             if reg:
                 got = (reg, "gps")
         if got is None and sid in current:
@@ -136,6 +140,8 @@ def resolve(c, date, now_ms, rows):
         if got is None:
             continue
         out[sid] = got
+        if got[0]:
+            taken.add(got[0])
         if current.get(sid) != got:
             B.set_assignment(c, date, sid, got[0], got[1])
     return out
