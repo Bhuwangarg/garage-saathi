@@ -1930,6 +1930,15 @@ _REPLAY_STAMPED = {
 }
 
 
+# And what it fills in on later writes too: who closed a card and who signed it off, and when; who said who a name
+# is, and what was said before. Set aside only for the person whose write is the stored one, from a phone that has
+# yet to pull it (_sent_again): somebody else signing the same card off has to be told whose signature stands.
+_FILLED_IN = {
+    "jobcards": ("closedBy", "verifiedBy", "verifiedAt") + _SERVER_ONLY["jobcards"],
+    "rbalias":  ("decidedBy", "decidedAt", "history", "auto", "reason", "evidence"),
+}
+
+
 def _same_except(a, b, allowed):
     """Are records a and b equal apart from the `allowed` fields and metadata?"""
     keys = (set(a) | set(b)) - set(allowed) - set(_META)
@@ -2283,6 +2292,16 @@ def _recompute_external_cost(c, rid, data, old):
         data["externalCost"] = total
 
 
+def _check_in_time(at, now):
+    """The time a check-in was sent with, or None when the server takes its own `now` instead: none sent, one that is
+    not a number, or one further ahead than a wrong clock is allowed."""
+    try:
+        at = int(at or 0)
+    except (TypeError, ValueError):
+        return None
+    return at if at and at <= now + MAX_FUTURE_SKEW_MS else None
+
+
 def _guard_write(store, rid, data, actor, existing, c=None):
     """Enforce, server-side, the rules the app promises — then merge. §4.4.
 
@@ -2442,11 +2461,8 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             # phone set back (or held offline) cannot pass as on time unseen.
             now = now_ms()
             data["receivedAt"] = now
-            try:
-                at = int(data.get("at") or 0)
-            except (TypeError, ValueError):
-                at = 0
-            if not at or at > now + MAX_FUTURE_SKEW_MS:
+            at = _check_in_time(data.get("at"), now)
+            if at is None:
                 data["at"] = now
             elif now - at > ATTENDANCE_TRUST_MS:
                 data["atUnverified"] = True
@@ -5304,6 +5320,51 @@ def _gate_marks_back(data, stored, paired, actor):
     return data != was
 
 
+def _sent_again(store, data, stored, seen, actor):
+    """Whether this write, which is not the stored record field for field, is the one that stored it, sent again
+    because its answer never arrived. Contract 2.2 and 4.7.
+
+    The phone sends what it sent before, so the two differ by what the server wrote into the record as it landed, and
+    the guards judged that difference as a change: every step of a gate check was refused although it had landed
+    ("only a check waiting for the office can be approved or held", for the hold just given), a check-in the server
+    had put its own time on could not be sent twice, and a name on redBus was dated again. Only what the server writes
+    is set aside. Any other field that differs, or anybody else's write since, and the guards judge it as ever; and
+    push() asks only for a phone that has yet to pull the stored record.
+
+    One write is known again after somebody else's: the sending of a check the office has decided on since. A hold was
+    undone by the sending it answered, or the person at the bus told that the server had not accepted it. That it is
+    this sending, and not a later one, shows in `seen`, the `sentAt` it came with: a check sent back as it is after a
+    hold carries the one the hold was about."""
+    if store == "gatechecks" and stored.get("userId") == actor["id"]:
+        # The items that ever failed are worked out from the stored ones, from the second save on; until then a check
+        # the office started has the driver's name as the crew record has it.
+        aside = ("failedBefore",) if "failedBefore" in stored else () if actor["role"] == "driver" else ("driverName",)
+        past = stored.get("pastDecisions")
+        last = past[-1] if isinstance(past, list) and past else None
+        if (data.get("status") == "awaiting" and seen != stored.get("sentAt")
+                and data.get("decision") in (last, stored.get("decision"))):
+            aside += ("status", "decision")
+        return _same_except(stored, data, aside)
+    if stored.get("_by") != actor["id"]:
+        return False
+    if store == "gatechecks":
+        said, stands = data.get("decision"), stored.get("decision")
+        return (isinstance(said, dict) and isinstance(stands, dict)
+                and _same_except(stands, said, ("by", "byRole", "at") + (() if said.get("verdict") else ("verdict",)))
+                and _same_except(stored, data, ("decision", "pastDecisions")))
+    if store == "attendance":
+        got = stored.get("receivedAt")
+        return (isinstance(got, (int, float)) and stored.get("at") == got
+                and _check_in_time(data.get("at"), got) is None
+                and _same_except(stored, data, _REPLAY_STAMPED[store] + ("at",)))
+    if store == "nightlist":
+        said, stands = data.get("buses"), stored.get("buses") or {}
+        return (isinstance(said, dict) and _same_except(stored, data, ("buses",))
+                and all(isinstance(e, dict) and b in stands and e.get("running") is stands[b].get("running")
+                        for b, e in said.items()))
+    return store in _FILLED_IN and _same_except(stored, data, _FILLED_IN[store])
+
+
 def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     """Append an immutable record of each quantity change in one push.
 
@@ -5628,7 +5689,8 @@ def push(records, actor=None):
             # Clamp, do not reject: phone clocks drift, and refusing the write
             # would lose real work. But a date beyond the skew window would make
             # the record permanent under last-write-wins.
-            if upd > now_ms() + MAX_FUTURE_SKEW_MS:
+            clamped = upd > now_ms() + MAX_FUTURE_SKEW_MS
+            if clamped:
                 upd = now_ms()
             # Devices order records by data.updatedAt, not the envelope. Clamping
             # only the envelope let a far-future payload make every device ignore
@@ -5663,6 +5725,10 @@ def push(records, actor=None):
                       and isinstance(base, int) and not isinstance(base, bool) and base >= 0
                       and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
             old_copy = paired and base < (row[0] or 0)
+            # Whether the phone gets the stored row from its next pull as it is, that row being newer than the copy it
+            # sends: only then may a write that changes nothing be answered without a new stamp. (A phone so far ahead
+            # that its stamp was clamped takes no row until its clock is passed, a new stamp or not.)
+            behind = isinstance(existing, dict) and (clamped or upd < (row[0] or 0))
             # The other side of the same fact (server-bugs report, W2): a base at the stored stamp means
             # the sender saw the reading it is changing. The odometer and labour hours merge as "the larger
             # wins", right for a phone that never saw a higher reading and wrong for somebody who looked at
@@ -5732,7 +5798,9 @@ def push(records, actor=None):
             #
             # Byte-identical after the server's own stamps are removed is the only
             # safe test: those differ on every write and are not content.
-            # `_same_except` already exists for exactly this shape.
+            # `_same_except` already exists for exactly this shape. What the
+            # server writes into a record beyond them is set aside further down,
+            # case by case (_sent_again).
             if (actor and isinstance(data, dict) and isinstance(existing, dict)
                     and _same_except(existing, data, _REPLAY_STAMPED.get(store, ()))):
                 applied += 1
@@ -5758,6 +5826,9 @@ def push(records, actor=None):
                                 data[f] = stored[f]
                             else:
                                 data.pop(f, None)
+                if behind and _sent_again(store, data, existing, seen, actor):
+                    applied += 1
+                    continue
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
                         if lowering else {})
                 reason = reason or _guard_write(store, rid, data, actor, existing, c)
@@ -5769,6 +5840,12 @@ def push(records, actor=None):
                 for f in cleared:
                     if data.get(f) is None:
                         data.pop(f, None)       # named and not sent: no guard or rule brought it back
+                # An old copy's change that comes to what is stored already has landed before: the same push, its
+                # answer lost. Stored again it would only go out again to every phone. Without the pair nothing says
+                # the phone has not seen the row, and a change of its that the server undid has to go back to it.
+                if old_copy and behind and _same_except(json.loads(row[1]), data, ()):
+                    applied += 1
+                    continue
                 # _guard_write does not only accept or refuse: it CORRECTS. It
                 # merges back a parts line a stale device dropped, marks an
                 # attendance time unverified, carries a job's crew over. The

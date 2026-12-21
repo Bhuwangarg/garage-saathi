@@ -45,6 +45,10 @@ What must hold, and the finding each section is about:
       deleted record, as before, W1 included. test_push_base.py has the rest on SQLite.
   W2  The owner or a supervisor, on the latest copy, can put a reading down: an odometer, a last service,
       labour hours. They could not, nor can anyone else, nor anyone on an old copy.
+  Sent again  A push whose answer was lost, sent again as it was, is answered applied and changes nothing: each
+      step of a gate check, a card closed and signed off, a check-in timed by the server, the night list, a name
+      on redBus, an edit on an old copy; and a gate check's sending after the office decided on it leaves the
+      decision. test_sent_again.py has every store and role on SQLite.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
       MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
   R2-3 A sign-in is answered without waiting out another container's write (review of 18 Dec). The time
@@ -922,6 +926,65 @@ try:
             check("labour hours 10 put down to 4 by %s%s: stored %d" % (
                       who, " on an old copy" if old else " with base and no touched" if alone else "", want),
                   landed(a) and got.get("labourHours") == want, "%s %s" % (a, got.get("labourHours")))
+
+        print("\nSent again. A push whose answer was lost is taken as the write that landed, and changes nothing")
+
+        def as_stored(r):
+            with psycopg.connect(url) as c:
+                return c.execute("SELECT data, updatedAt, rev FROM records WHERE store=%s AND id=%s",
+                                 (r["store"], r["id"])).fetchone()
+
+        def same(label, who, r):
+            before = as_stored(r)
+            a = srv.push(tok[who], [r])
+            check(label, landed(a) and as_stored(r) == before, "%s %s, was %s" % (a, as_stored(r), before))
+
+        def twice(label, who, store, data, paired, held=None):
+            """`who` saves `data`, made from the stored copy or from `held`, and their phone sends it twice."""
+            copy, base = held or row_of(store, data["id"])
+            r = rec(store, data["id"], data, ms())
+            if paired and store in S._PAIRED_STORES:
+                r.update(base=base or 0, touched=sorted(k for k in set(copy or {}) | set(data) if k not in S._META
+                                                        and (copy or {}).get(k) != data.get(k)))
+            a = srv.push(tok[who], [r])
+            if landed(a):
+                same(label, who, r)
+            else:
+                check(label, False, "the first push did not land: %s" % (a,))
+            return r
+
+        for paired in (False, True):
+            how = "with base and touched" if paired else "without them"
+            for who, bus, driver in (("u-sup", "b1", "d-1"), ("u-d1", "b3", "d-dr")):
+                rid = "gc-2x-%s-%d" % (who, paired)
+
+                def now_held(**change):
+                    return dict(row_of("gatechecks", rid)[0], **change)
+                twice("%s starts a gate check, %s" % (who, how), who, "gatechecks", {
+                    "id": rid, "busId": bus, "driverId": driver, "status": "open", "startedAt": ms(), "items": {}}, paired)
+                twice("  ...answers its items, the AC failed", who, "gatechecks", now_held(items=ac_failed), paired)
+                sending = twice("  ...sends it to the office", who, "gatechecks", now_held(status="awaiting"), paired)
+                twice("  ...the owner holds it", "u-owner", "gatechecks", now_held(
+                    status="held", decision={"reason": "AC first"}), paired)
+                same("  ...the sending again after that: the hold stands", who, sending)
+                twice("  ...%s re-checks and releases it" % who, who, "gatechecks", now_held(
+                    status="released", items=every), paired)
+            rid = "jc-2x-%d" % paired
+            copy, base = open_card(rid)
+            closed_at = ms()
+            twice("u-sup closes a job card, %s" % how, "u-sup", "jobcards", dict(copy, status="done", closedAt=closed_at), paired)
+            twice("  ...the owner signs it off", "u-owner", "jobcards", dict(
+                row_of("jobcards", rid)[0], status="verified", verifiedBy="u-owner", verifiedAt=ms()), paired)
+        twice("a remark on the copy from before the close, with base and touched", "u-sup", "jobcards", dict(
+            copy, remark="belt ordered"), True, held=(copy, base))
+        twice("a check-in an hour ahead, which the server timed", "u-d1", "attendance", {
+            "id": "a-2x", "type": "in", "at": ms() + 3600000}, False)
+        twice("the night list", "u-owner", "nightlist", {
+            "id": "nl-2026-12-21", "date": "2026-12-21", "buses": {"b1": {"running": True}}}, False)
+        for crew_id in ("d-1", "d-dr"):
+            twice("a name on redBus said to be %s" % crew_id, "u-owner", "rbalias", {
+                "id": S._alias_id("KESAR", "b1"), "name": "KESAR", "regNo": "b1", "role": "driver", "status": "crew",
+                "crewId": crew_id}, False)
     finally:
         srv.stop()
 
