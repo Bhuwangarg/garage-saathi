@@ -78,11 +78,6 @@ def store_suggestions(c, rbservices):
     return n
 
 
-def _departure(c, service_id, date):
-    st = B.service_stops(c, service_id, date)
-    return st[0] if st else None
-
-
 def _gps_guess(c, origin, dep_ms, now_ms, taken):
     lo, hi = dep_ms - GUESS_WINDOW_MS, min(now_ms, dep_ms)
     if now_ms < lo:
@@ -97,9 +92,11 @@ def _gps_guess(c, origin, dep_ms, now_ms, taken):
     return near[0] if len(near) == 1 else None
 
 
-def resolve(c, date, now_ms, rows):
+def resolve(c, date, now_ms, rows, timetable=None):
     """{ITS service id: (reg, source)} for one departure date, and stored in bt_assignments (an office entry
-    is never overwritten). rows: Garage Saathi's stores as {name: {id: row}}: gatechecks, rbassign."""
+    is never overwritten). rows: Garage Saathi's stores as {name: {id: row}}: gatechecks, rbassign.
+    timetable: B.timetable(c), when the caller has read it already."""
+    timetable = B.timetable(c) if timetable is None else timetable
     current = B.assignments(c, date)
     confirmed = {rb: its for rb, (its, ok) in B.service_map(c).items() if ok}
     by_its = {}
@@ -115,9 +112,9 @@ def resolve(c, date, now_ms, rows):
         if sid in current and current[sid][1] == "office":
             out[sid] = current[sid]
             continue
-        first = _departure(c, sid, date)
-        if first is None:
+        if not timetable.get(sid):
             continue
+        first = B.stops_on(timetable[sid][:1], date)[0]
         dep = first.sched_ms
         rbs = by_its.get(sid, [])
         got = None
