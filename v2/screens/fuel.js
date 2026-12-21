@@ -1966,9 +1966,13 @@
       // write leaves out (sync_server.py _merge_stale_fields), so a deleted one came back on the next sync.
       if (pump) rec.pump = pump; else if (o.edit) rec.pump = '';
       if (place) rec.place = place; else if (o.edit) rec.place = '';
+      // The position goes with the place: Next's form fills an empty Where from lat and lng, so a position left on the fill
+      // put the place back with the next correction there. This form never shows one, so a fill that has a position and
+      // no Where is one whose Where was emptied already.
+      if (o.edit && !place) { rec.lat = null; rec.lng = null; }
       // `lat` and `lng` only when there is a position, as the old app writes them: a fill without one keeps the keys
       // it always had (round 8, item 5).
-      if (o.point && isNum(o.point.lat) && isNum(o.point.lng)) { rec.lat = o.point.lat; rec.lng = o.point.lng; }
+      else if (o.point && isNum(o.point.lat) && isNum(o.point.lng)) { rec.lat = o.point.lat; rec.lng = o.point.lng; }
     }
     await D.put(kind, rec);
 

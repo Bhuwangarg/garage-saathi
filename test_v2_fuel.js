@@ -1933,6 +1933,44 @@ test('16.7h a correction with no reading leaves Next\'s mark as it was, and a ne
   assert(n.ok && !('pump' in n.rec) && !('place' in n.rec) && !('noKm' in n.rec), 'a new fill carries keys it never had: ' + JSON.stringify(n.rec));
 });
 
+/* 16.7i (22 Dec, the second review of the screens lane): and the position goes with the place. Next's form fills Where from
+ * lat and lng when the place is empty (next/sheets/busadmin.js editSpec), so a fill whose Where was emptied here, its
+ * position left, got the place back from the next correction in Next, whatever that was for. Written null, not deleted,
+ * as Next's applyFill writes them: the server puts back what a write leaves out. Two positions could stay: the one the
+ * fill holds, and one taken with "Use my location" on this very sheet and then rubbed out of the box. */
+const PLACED = () => Object.assign(HELD(), { odometer: 41200, noKm: false, place: '26.91240, 75.78730', lat: 26.9124, lng: 75.7873 });
+async function rule167i(l, point) {
+  const v = l.Fuel.validateFill({ kind: 'fuel', busId: 'b1', litres: '40', cost: '3680', odometer: '41200', full: 'full' }, { lastKm: 41000, edit: true });
+  assert(v.ok, JSON.stringify(v));
+  const res = await l.Fuel.writeFill({ kind: 'fuel', edit: l.db.row('fuel', 'f-held'), vals: v, busId: 'b1', pump: 'Test Pump', place: ' ', point: point || null, me: { id: 'u-sup', role: 'supervisor' } });
+  assert(res.ok, JSON.stringify(res));
+  const sent = l.db.row('fuel', 'f-held'), kept = Object.assign({}, PLACED(), sent);     // the server's merge, as in 16.7d
+  assert.deepStrictEqual(plain({ place: kept.place, lat: kept.lat, lng: kept.lng }), { place: '', lat: null, lng: null },
+    'after the server\'s merge the fill holds ' + JSON.stringify(sent));
+}
+const placedDb = () => ({ buses: r8db().buses, fuel: [PLACED()] });
+test('16.7i a correction that empties Where writes the position empty too', () => rule167i(load({ db: placedDb() })));
+test('16.7j a position taken with "Use my location" and rubbed out of the box is not written by a correction', () =>
+  rule167i(load({ db: placedDb() }), { lat: 26.85, lng: 75.8 }));
+mustRedAsync('16.7k MUTANT: the position left as it was turns 16.7i red',
+  { db: placedDb(), src: mutant('if (o.edit && !place) { rec.lat = null; rec.lng = null; }', 'if (false) {}') }, (l) => rule167i(l));
+mustRedAsync('16.7l MUTANT: the position deleted, not written null, turns 16.7i red',
+  { db: placedDb(), src: mutant('{ rec.lat = null; rec.lng = null; }', '{ delete rec.lat; delete rec.lng; }') }, (l) => rule167i(l));
+mustRedAsync('16.7m MUTANT: the rubbed-out position written turns 16.7j red',
+  { db: placedDb(), src: mutant('else if (o.point && isNum(o.point.lat)', 'if (o.point && isNum(o.point.lat)') }, (l) => rule167i(l, { lat: 26.85, lng: 75.8 }));
+test('16.7n a correction that leaves Where alone keeps the position, one that types another writes that one, and a new fill writes none it was not given', async () => {
+  const v = { litres: 41, cost: 3700, odo: 41200, full: true }, me = { id: 'u-sup', role: 'supervisor' };
+  let l = load({ db: placedDb() });
+  await l.Fuel.writeFill({ kind: 'fuel', edit: l.db.row('fuel', 'f-held'), vals: v, busId: 'b1', pump: 'Test Pump', place: '26.91240, 75.78730', point: { lat: 26.9124, lng: 75.7873 }, me: me });
+  let r = l.db.row('fuel', 'f-held');
+  assert(r.litres === 41 && r.place === '26.91240, 75.78730' && r.lat === 26.9124 && r.lng === 75.7873, 'a litres-only correction moved the place: ' + JSON.stringify(r));
+  await l.Fuel.writeFill({ kind: 'fuel', edit: r, vals: v, busId: 'b1', pump: 'Test Pump', place: '26.80000, 75.80000', point: { lat: 26.8, lng: 75.8 }, me: me });
+  r = l.db.row('fuel', 'f-held');
+  assert(r.place === '26.80000, 75.80000' && r.lat === 26.8 && r.lng === 75.8, 'another place typed: ' + JSON.stringify(r));
+  const n = await l.Fuel.writeFill({ kind: 'fuel', busId: 'b1', vals: Object.assign({}, v, { odo: 41500 }), me: me, pump: '', place: '' });
+  assert(n.ok && !('place' in n.rec) && !('lat' in n.rec) && !('lng' in n.rec), 'a new fill carries a place or a position it was not given: ' + JSON.stringify(n.rec));
+});
+
 // 16.8 item 9: every pass in one list -- counts, a search over every pass, at a vendor longest out first, then back.
 const R8_PASSES = () => [
   { id: 'g1', no: 'OJ-1', status: 'out', issuedAt: T - 20 * DAY, vendorName: 'Vendor A', unitName: 'Alternator', unitSerial: 'ALT-1', busId: 'b1', componentId: 's1' },
