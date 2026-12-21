@@ -207,7 +207,8 @@ store (`ledger`, `dutylog`, `crewnotes`, and `fuel`/`def`/`audits`/`attendance` 
 non-managers) is **refused today even though the first write landed** — a real gap
 named in `04 §3.2`. **v2 closes it:** same store, same id, byte-identical payload
 after server stamps are removed ⇒ `applied`, not `refused`. This is a server change
-that also helps v1 (it only turns a refusal into a success) and it is slice B3.
+that also helps v1 (it only turns a refusal into a success) and it is slice B3. What
+the server writes into a record as it lands is no difference either (§4.7, *sent again*).
 
 ---
 
@@ -547,7 +548,7 @@ else:
 | `trips` | **F** + R | `expenses` union by element id; an already-claimed expense cannot be changed or removed (already enforced). Bus, allowance and start are frozen; a closed trip is frozen entirely, so a stale push onto one is a refusal, not a merge. |
 | `triplog` | **A** | One arrival per stop per bus per day; never edited. |
 | `components` | **F** | `history` union by element — append-only in effect. `state` is **R**. |
-| `gatechecks` | **F** + R | `items` merge **per item key**, with the `_merge_parts_used` domain rule applied: *an item absent from the incoming write is a stale device, not an un-tick*, so it is restored from the stored copy. An item present in both with different content is **R** — rare by construction, since the gate round is one person with one phone (`DECISIONS.md §12`). `GATE_FIXED`, `releasedAt`, `sentAt`, `decision.*`, `failedBefore`, `pastDecisions` stay server-accumulated. |
+| `gatechecks` | **F** + R | `items` merge **per item key**, with the `_merge_parts_used` domain rule applied: *an item absent from the incoming write is a stale device, not an un-tick*, so it is restored from the stored copy. An item present in both with different content is **R** — rare by construction, since the gate round is one person with one phone (`DECISIONS.md §12`). `GATE_FIXED`, `releasedAt`, `sentAt`, `decision.*`, `failedBefore`, `pastDecisions` stay server-accumulated, whatever the phone of the one who ran the check sends. A go or a hold counts for one sending of the check, named by its `sentAt` (§4.7). |
 | `driverreports` | **F**, narrowed | A reporter may only move `status` to `cancelled` while open and unlinked; that is the whole surface. |
 | `incidents`, `breakdowns`, `vendors`, `gatepasses` | **F** | Independent fields; `gatepasses` return fields are single-owner. |
 | `routes` | **F** | `stops` union by stop `id`. |
@@ -602,6 +603,7 @@ Break the else branch and `test_pushstale.py` goes red. Break a merge rule and
 
 > Server-bugs report of 17 Dec, D2 and W2; review of 18 Dec, R2-2. Revised a third
 > time on 19 Dec; the server half and the sync lane's client half are built against it.
+> Amended on 22 Dec: a go or a hold on a gate check, and a push sent again.
 
 §4.3's comparison misses the commonest loss. A phone pushes the **whole record**,
 and its edit can be newer than a change its copy predates: the supervisor closed a
@@ -651,6 +653,63 @@ as sent when it is sent as a number, lower or not; an empty one keeps the stored
 reading. Anyone else, or anyone on an old copy, gets the larger reading as before.
 Which roles may do this is the owner's call.
 
+**A go or a hold is about one sending (22 Dec).** Judged against the stored record, a
+go given when only the AC had failed landed on the same check held, re-checked and
+sent again since, with a worn tyre nobody in the office had seen. What a person
+decided on is one sending of the check, and `sentAt`, which the server stamps each
+time the check goes to the office, names it: while a check waits on a sending, its
+items cannot change.
+
+- **Server.** On the paired path, a write that decides a check stored as `awaiting`
+  (status `approved` or `held`, by the owner or a supervisor who did not run it) is
+  refused when the `sentAt` in the record as the phone sent it, read before the
+  put-back, is not the stored one: `this check was sent again after you opened it:
+  look at it again, then decide`. A missing `sentAt` equals only a missing one. Not
+  `"stale"`, which has the client apply it again. Without the pair, as before. And no
+  phone writes `sentAt`: a check starts without one, and a later write by the one who
+  ran it keeps the stored value. So do `releasedAt` and `pastDecisions`; a `userId`
+  that write leaves out is theirs.
+- **Client**, where a pull or the re-apply after a stale refusal puts a pending
+  change back on an arriving copy. A gate check's `status` and `decision` are steps,
+  not text: each goes back only on a copy at the same `status` and the same `sentAt`
+  as the snapshot the change started from. On any other the server's stand, and every
+  other field is put back as before. When what is left out is an office decision, and
+  the arriving copy does not carry that same decision by the same person, the change
+  goes on the refused list: `this check changed after you decided: look at it again,
+  then decide`. Nothing sends it again, and a new decision starts from the new copy.
+- **Screens.** The sheet where a person decides remembers the `sentAt` it drew. If the
+  check read again at the tap has another one, nothing is written: the sheet says the
+  check changed and shows it as it now stands.
+
+Not the stamp, because any save moves it: a service typed in after the sending would
+refuse a decision on the very check that was looked at. Not `base`, because a phone
+moves it onto each newer copy it pulls while the change is still owed, so a Retry
+would pass for a decision on the latest sending.
+
+**Sent again (22 Dec).** A phone whose answer was lost sends the same bytes again, with
+the pair or without. §2.2 compares them with the stored record, and the server writes
+into many records as they land: every step of a gate check was refused although it had
+landed, and a hold was undone by the sending it answered. A push that is the stored
+record but for what the server wrote is answered `applied` and changes nothing: no
+stamp, no history, no alert. Beside §2.2's stamps this sets aside, and nothing else:
+
+- `gatechecks`, for the one who ran it: `userId`, `sentAt`, `releasedAt`,
+  `pastDecisions`, `failedBefore`, and the driver's name on a check the office started.
+  For the one who decided: `by`, `byRole` and `at` in the decision, a `verdict` they
+  did not send, and `pastDecisions`.
+- `jobcards`: `closedBy`, `verifiedBy`, `verifiedAt`, `prevAssignees`. `rbalias`:
+  `decidedBy`, `decidedAt`, `history` and the AI's three. `nightlist`: each bus's `at`
+  and `by`, and the buses not sent. `attendance`: a time the server put its own over.
+
+It is for the person whose write is the stored one, and only while the stored row is
+newer than the copy sent, so that their next pull brings it. Any other difference, or
+somebody else's write since, is judged as before: a tick or a name on redBus sent again
+after somebody else changed it still lands over theirs. One exception: the sending of a
+check the office has decided on since, known by the `sentAt` it came with, is `applied`
+too, the decision stands, and the next pull brings it. An edit with the pair on an old
+copy that comes to what is stored already has landed as well; without the pair, one the
+merge completed from the stored row is applied again, the same record, a later stamp.
+
 **Why `touched` names every field.** The 18 Dec version named only the R fields
 (§4.4) and put back only those, so every other field of an old copy went in as the
 phone held it: a storekeeper's part issue made offline, on a copy from before the
@@ -682,8 +741,11 @@ phone before it took the build that sends the pair travels without it, as before
 **The tests.** `test_push_base.py` (SQLite, and the auditor's case through `/push`
 and `/pull`), `test_push_base_fields.py` (every field of a record of each of the five
 stores, named and left out, by every role that writes it, on the latest copy and an
-old one), the departure checks of `test_crew_login_link.py`, and the D2 and W2
-sections of `test_pg_live.py` (Postgres).
+old one), the departure checks of `test_crew_login_link.py`, and the D2, W2 and sent
+again sections of `test_pg_live.py` (Postgres). `test_gatecheck.py` and
+`test_gateround.py` hold what the one who ran a check cannot write, and
+`test_sent_again.py` pushes twice a save of every store a phone writes, by every role
+that writes it, each guarded step of a gate check and a job card included.
 `test_push_base.py` also fails if the stores `v2/db.js` `R_FIELDS` keeps a base for
 and the stores the server reads the pair on part.
 
@@ -1142,3 +1204,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-11-04 | **§12 added** — `/uploads` is out of this cut; what Me's three upload URLs need from whoever fixes it is written down now rather than after the choice. | Coordinator; shell designer |
 | 2026-12-18 | **§4.7 added** — an edit made on an old copy carries `base` and `touched`; the R fields it did not touch keep the stored values and the write is applied, never refused as stale (server bugs D2, W2). The owner or a supervisor on the latest copy may put a max-merged reading down. Without the pair, nothing changes. | The sweep's lead; the sync lane builds the client half against it |
 | 2026-12-19 | **§4.7 revised a third time** — `touched` names every top-level field an edit changed, not the R fields alone, and every field it does not name keeps the stored value, put back before the guards, which judge the record as it will be stored (review of 18 Dec, R2-2). An edit on the latest copy stamped behind the stored row lands just above it, no longer refused. A pair onto a deleted record, or on a store outside the five, is not read. §4.4's `jobcards` and `drivers` rows follow. | The sweep's lead; the sync lane builds the client half against it |
+| 2026-12-22 | **§4.7 amended** — a go or a hold on a gate check counts for the sending it was decided on, named by `sentAt`: given on an earlier one it is refused, a pending one goes back only on a copy at the same status and sending, and the deciding sheet writes nothing when the check was sent again under it. **Sent again** (§2.2, §4.7) — a push repeated because its answer was lost is `applied` and changes nothing, whatever the server wrote into the record as it landed. The one who ran a check cannot write its `sentAt`, `releasedAt` or `pastDecisions` (§4.4 `gatechecks`). | The sweep's lead; the sync and screens lanes build their halves from the same text |
