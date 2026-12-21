@@ -42,6 +42,7 @@ import v2_perms
 import v2_outside
 import wa_client
 import claim_mail
+import bustime_store   # bus timing: docs/superpowers/specs/2026-12-21-bus-timing-design.md
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -776,6 +777,11 @@ def db():
             c.commit()
         except Exception:
             pass
+        # Bus timing's server-only tables (bt_*): never records, never pulled.
+        try:
+            bustime_store.ensure_schema(c)
+        except Exception as e:                       # a missing feature table must not stop a boot
+            print("bus-timing schema skipped: %s" % type(e).__name__)
         _SCHEMA_OK = True
     return c
 
@@ -5686,6 +5692,9 @@ def norm_reg(s):
     return state + district.zfill(2) + series + number.zfill(4)
 
 
+bustime_store.set_norm(norm_reg)
+
+
 def iso_ms(s):
     try:
         return int(datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp() * 1000)
@@ -5800,7 +5809,33 @@ def ingest_gps(events):
                 c.commit(); c.close()
         except Exception:
             pass
+        _bustime_keep(events)
     return {"ok": True, "accepted": accepted, "events": len(new_events)}
+
+
+def _bustime_keep(events):
+    """Keep every position for bus timing (bt_pings, server-only, pruned after BUS_PING_DAYS).
+    Never lets a failure reach /gps/ingest: AirFi retries on an error, and a retry storm over a
+    feature table would cost the live GPS feed. One line is printed and the batch goes on."""
+    try:
+        by = {}
+        for e in events or []:
+            reg = norm_reg(e.get("vehicleReg") or e.get("deviceId"))
+            lat, lng = e.get("lat"), e.get("lng")
+            if not reg or lat is None or lng is None:
+                continue
+            by.setdefault(reg, []).append((iso_ms(e.get("timestamp")), float(lat), float(lng),
+                                           float(e.get("speedKph") or 0)))
+        if not by:
+            return
+        with _lock:
+            c = db()
+            try:
+                bustime_store.add_batch(c, by)
+            finally:
+                c.close()
+    except Exception as e:
+        print("bus-timing: ping write skipped: %s" % type(e).__name__, flush=True)
 
 
 def _load_live_gps():
