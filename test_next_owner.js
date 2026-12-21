@@ -635,14 +635,17 @@ function gateSheet() {
     };
     return b;
   };
-  const box = { value: '', addEventListener: (type, fn) => { if (type === 'input') input = fn; } };
+  const newBox = () => ({ value: '', addEventListener: (type, fn) => { if (type === 'input') input = fn; } });
   const go = button('n4Go'), hold = button('n4HoldIt');
-  const parts = { '#n4-reason': box, '[data-act="n4Go"]': go, '[data-act="n4HoldIt"]': hold, '#n4-reason-hint': { hidden: false } };
+  const parts = { '#n4-reason': newBox(), '[data-act="n4Go"]': go, '[data-act="n4HoldIt"]': hold, '#n4-reason-hint': { hidden: false }, '.k-sheet-body': { scrollTop: 0 } };
   const el = {
-    addEventListener: (type, fn) => { if (type === 'click') click = fn; }, contains: () => true,
+    isConnected: true, addEventListener: (type, fn) => { if (type === 'click') click = fn; }, contains: () => true,
     querySelector: (sel) => parts[sel] || null
   };
-  return { el, go, hold, type: (v) => { box.value = v; input(); }, tap: (b) => click({ target: b }) };
+  const s = { el, go, hold, html: null, body: parts['.k-sheet-body'], box: () => parts['#n4-reason'], hint: () => parts['#n4-reason-hint'], type: (v) => { parts['#n4-reason'].value = v; input(); }, tap: (b) => click({ target: b }) };
+  /* the kit's h.update: the body drawn again, its reason box a new and empty one, the footer's buttons the same two */
+  s.update = (html) => { s.html = html; parts['#n4-reason'] = /id="n4-reason"/.test(html) ? newBox() : null; parts['#n4-reason-hint'] = { hidden: false }; };
+  return s;
 }
 const settle = () => new Promise((r) => setImmediate(r)).then(() => new Promise((r) => setImmediate(r)));
 
@@ -706,6 +709,113 @@ test('Inbox item: a gate decision tapped twice before it is saved is written onc
     Kit.toast = was.toast; Kit.dialog = was.dialog;
     if (was.DB === undefined) delete global.DB; else global.DB = was.DB;
   }
+});
+
+/* A GO OR A HOLD IS ABOUT THE CHECK THE PERSON LOOKED AT (the amendment of 22 Dec). The sheet is drawn from the check as
+   it was when it opened, and the tap read the check again and asked only whether it still waits. Held by somebody else,
+   re-checked and sent again in between it does, with a worn tyre now, and "AC is fine for one trip" let the bus out.
+   Which sending it is, is its `sentAt` (the server stamps one each time). */
+const SENT = { first: NOW - 2 * HOUR, again: NOW - 10 * 60000 };
+const sentCheck = (over) => Object.assign({ id: 'g9', busId: 'b2', userId: 'u-other', status: 'awaiting', sentAt: SENT.first, startedAt: NOW - 3 * HOUR,
+  items: { ac: { ok: false, label: 'AC', note: 'not cold' } } }, over || {});
+const sentAgain = (over) => sentCheck(Object.assign({ sentAt: SENT.again, items: { tyres: { ok: false, label: 'Tyres', note: 'rear left worn' } } }, over || {}));
+
+/* The Inbox's sheet open on `was`, with `now` in this device's database by the time of the tap; what a tap wrote, said and drew. */
+async function decideOn(was, now, act) {
+  const cache = fixture();
+  cache.gatechecks = [was];
+  const keep = { toast: Kit.toast, dialog: Kit.dialog, DB: global.DB, setTimeout: global.setTimeout };
+  const r = { writes: [], toasts: [], closed: 0, timers: [], cache };
+  Kit.toast = (x) => { r.toasts.push(x); };
+  Kit.dialog = () => Promise.resolve(true);
+  global.setTimeout = (fn, ms) => { r.timers.push({ fn, ms }); return r.timers.length; };
+  const held = { gatechecks: now }, dirty = {};
+  global.DB = { get: () => Promise.resolve(held.gatechecks ? Object.assign({}, held.gatechecks) : undefined), markDirty: (store) => { dirty[store] = true; } };
+  try {
+    const c = ctxOf('owner', cache);
+    /* v2/cache.js load(): a store is read again only when it is marked, and what another tab's pull wrote marks nothing here */
+    c.load = (names) => { if (names.indexOf('gatechecks') >= 0 && dirty.gatechecks) cache.gatechecks = [held.gatechecks]; return Promise.resolve(); };
+    c.write = (store, rec) => { r.writes.push(rec); return Promise.resolve(rec); };
+    const s = gateSheet();
+    r.sheet = s;
+    r.hold = held;
+    r.spec = reg.sheets.inboxItem({ id: 'gateDecide:' + was.id }, c);
+    r.handle = { el: s.el, update: s.update, close: () => { r.closed++; } };
+    r.spec.onOpen(r.handle);
+    r.later = () => { const t = r.timers.splice(0); t.forEach((x) => x.fn()); };
+    await act(r, s);
+  } finally {
+    Kit.toast = keep.toast; Kit.dialog = keep.dialog; global.setTimeout = keep.setTimeout;
+    if (keep.DB === undefined) delete global.DB; else global.DB = keep.DB;
+  }
+  return r;
+}
+const REASON = 'AC is fine for one trip';
+const drewAgain = (s) => !!s.html && s.html.indexOf(Kit.esc(W.t('gateSentAgain'))) >= 0;
+
+test('Inbox item: a decision is about the sending the sheet drew; sent again since, nothing is written and the sheet says so over the check as it now stands', async () => {
+  for (const v of ['go', 'hold']) {
+    await decideOn(sentCheck(), sentAgain(), async (r, s) => {
+      assert.ok(/AC/.test(r.spec.body) && !/Tyres/.test(r.spec.body), 'the sheet opens on the first sending');
+      s.type(REASON);
+      s.body.scrollTop = 120;
+      s.tap(s[v]); await settle();
+      assert.deepStrictEqual(r.writes.map((w) => w.status + ' over ' + Object.keys(w.items)), [], v + ' was written over a sending nobody here has read');
+      assert.strictEqual(r.closed, 0, 'the sheet stays, to decide on');
+      assert.ok(drewAgain(s), v + ': the sheet does not say the check was sent again: ' + String(s.html).slice(0, 200));
+      assert.ok(/Tyres/.test(s.html) && !/>AC</.test(s.html), v + ': the sheet does not show what fails now');
+      assert.strictEqual(s.body.scrollTop, 0, 'what it says is at the top, and the sheet is drawn from there');
+      assert.deepStrictEqual([s.box().value, s.hint().hidden], [REASON, true], 'what was typed as the reason stays in the box, and it is not asked for');
+      /* the second tap of a double tap: nobody has read the new check yet */
+      s.tap(s[v]); await settle();
+      assert.strictEqual(r.writes.length, 0, v + ' tapped twice decided the check nobody had read');
+      assert.strictEqual(s[v].getAttribute('data-why'), W.t('gateSentAgain'), 'a button that is off says why (kit.js whyNot), and not that a reason is missing');
+      r.later();
+      assert.deepStrictEqual([s[v].getAttribute('aria-disabled'), s[v].getAttribute('data-why')], [null, null], 'and then it is there to decide on');
+      s.tap(s[v]); await settle();
+      assert.deepStrictEqual(r.writes.map((w) => [w.status, w.sentAt, Object.keys(w.items).join(), w.decision.reason]),
+        [[v === 'go' ? 'approved' : 'held', SENT.again, 'tyres', REASON]], 'the decision on the new sending is written, once');
+      assert.strictEqual(r.closed, 1);
+    });
+  }
+});
+
+test('Inbox item: a sending with no time equals only another with none, and a check no longer waiting is said to be decided', async () => {
+  const NONE = [undefined, null];
+  for (const a of NONE) for (const b of NONE) {
+    await decideOn(sentCheck({ sentAt: a }), sentCheck({ sentAt: b }), async (r, s) => {
+      s.type(REASON); s.tap(s.go); await settle();
+      assert.strictEqual(r.writes.length, 1, 'two copies with no sentAt (' + a + ', ' + b + ') are the same sending');
+    });
+  }
+  for (const [a, b] of [[null, SENT.again], [undefined, SENT.again], [SENT.first, null], [SENT.first, undefined]]) {
+    await decideOn(sentCheck({ sentAt: a }), sentAgain({ sentAt: b }), async (r, s) => {
+      s.type(REASON); s.tap(s.go); await settle();
+      assert.strictEqual(r.writes.length, 0, 'sentAt ' + a + ' and ' + b + ' were taken for the same sending');
+      assert.ok(drewAgain(s), 'sentAt ' + a + ' then ' + b + ': the sheet does not say so');
+    });
+  }
+  await decideOn(sentCheck(), sentAgain({ status: 'held' }), async (r, s) => {
+    s.type(REASON); s.tap(s.go); await settle();
+    assert.deepStrictEqual([r.writes.length, r.closed, r.toasts], [0, 1, [W.t('n4Gone')]], 'decided by somebody else: said, and closed');
+  });
+  /* the sheet closed straight after the tap: there is nothing left to draw on, and they are told all the same */
+  await decideOn(sentCheck(), sentAgain(), async (r, s) => {
+    s.type(REASON); s.tap(s.go); s.el.isConnected = false; await settle();
+    assert.deepStrictEqual([r.writes.length, s.html, r.toasts], [0, null, [W.t('gateSentAgain')]], 'tapped and closed, and nobody says it was not saved');
+  });
+});
+
+/* The desk draws a sheet again from the spec it was opened with each time it comes back to the top of the pane (desk.js
+   showTop): the first sending again, under a tap that then reads the second. */
+test('Inbox item on the desk: drawn again from its first spec after the check was sent again, it shows the check as it now stands', async () => {
+  await decideOn(sentCheck(), sentAgain(), async (r, s) => {
+    r.cache.gatechecks = [r.hold.gatechecks];
+    r.spec.onOpen(r.handle);
+    assert.ok(drewAgain(s) && /Tyres/.test(s.html), 'the pane is back on the first sending: ' + String(s.html).slice(0, 200));
+    s.type(REASON); s.tap(s.go); await settle();
+    assert.deepStrictEqual(r.writes.map((w) => [w.status, w.sentAt]), [['approved', SENT.again]], 'and a decision on it goes');
+  });
 });
 
 test('a paper is named in the app language on the bus sheet, the bus list and the Inbox, whatever text its record carries (A12)', () => {

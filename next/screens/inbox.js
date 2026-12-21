@@ -175,7 +175,7 @@ var NextInbox = (function (root) {
       var r = row(KINDS[0], {
         id: g.id, basis: hours, title: reg,
         why: failed ? W.t('n4IGateFail', [failed]) : W.t('n4IGateWaits'),
-        act: actHours(hours), busId: g.busId, ref: { checkId: g.id },
+        act: actHours(hours), busId: g.busId, ref: { checkId: g.id, sent: sendingOf(g) },
         facts: [fact('n4FBus', reg), fact('n4FWhen', since === null ? '' : clock(since)), fact('n4FFailed', failed)],
         links: [{ word: 'n4LBus', sheet: 'bus', args: { id: g.busId } }]
       });
@@ -183,6 +183,10 @@ var NextInbox = (function (root) {
     }
     return { rows: out, unranked: bad };
   }
+  /* Which sending of a check this is. The server stamps `sentAt` each time the one who ran the check sends it to the
+     office, and its items cannot change until the next time, so a decision made on one sending says nothing of another.
+     One that carries no `sentAt` is the same only as another that carries none. */
+  function sendingOf(g) { return g.sentAt === undefined ? null : g.sentAt; }
   function failedItems(items) {
     if (!items || typeof items !== 'object') return '';
     var keys = Object.keys(items), out = [];
@@ -765,7 +769,6 @@ var NextInbox = (function (root) {
     n4SignOff: { en: 'Sign off', hi: 'साइन-ऑफ़ करें' },
     n4SignedOff: { en: 'Signed off', hi: 'साइन-ऑफ़ हो गया' },
     n4MakeJob: { en: 'Make a job card', hi: 'जॉब कार्ड बनाएं' },
-    n4Gone: { en: 'This has already been decided.', hi: 'इसका फ़ैसला हो चुका है।' },
     n4NotSaved: { en: 'Not saved. Try again.', hi: 'सेव नहीं हुआ। फिर कोशिश करें।' },
     n4SavedPhone: { en: 'Saved on this phone. It will send when there is a signal.', hi: 'इस फ़ोन पर सेव हुआ। सिग्नल मिलने पर चला जाएगा।' }
   });
@@ -832,7 +835,7 @@ var NextInbox = (function (root) {
     return {
       name: 'inboxItem', title: itemTitle(r), detent: 'large',
       body: itemBody(r, ctx), actions: acts || undefined,
-      onOpen: function (h) { if (!showGone(h, r.id, ctx)) wireItem(h, r, ctx, me); }
+      onOpen: function (h) { if (!showGone(h, r.id, ctx) && !showSentAgain(h, r, ctx, me)) wireItem(h, r, ctx, me); }
     };
   }
 
@@ -865,6 +868,24 @@ var NextInbox = (function (root) {
     return true;
   }
 
+  /* THE CHECK THIS SHEET SHOWS WAS SENT TO THE OFFICE AGAIN SINCE. Somebody else held it, and the one who ran it went over
+     the bus again and sent it back, still waiting, with other items failing perhaps: what the person read here is no
+     longer what they would decide on. The sheet says so at its top and is drawn again where it stands from the check as
+     it is now; what they typed as the reason stays, theirs to keep or change. Drawn in answer to a tap (`tapped`), both
+     buttons stay off for a moment and say why: the second tap of a double tap would decide a check nobody has read. */
+  var READ_MS = 1500;
+  function showSentAgain(h, r, ctx, me, tapped) {
+    var el = h && h.el, now = r.kind === 'gateDecide' && el && el.isConnected ? findRow(r.id, ctx) : null;
+    if (!now || now.ref.sent === r.ref.sent) return false;
+    var box = el.querySelector('#n4-reason'), typed = box ? box.value : '', body = el.querySelector('.k-sheet-body');
+    h.update('<div class="fl-callout fl-callout-warn" role="alert">' + esc(W.t('gateSentAgain')) + '</div>' + itemBody(now, ctx));
+    box = el.querySelector('#n4-reason');
+    if (box) box.value = typed;
+    if (body) body.scrollTop = 0;
+    wireItem(h, now, ctx, me, tapped);
+    return true;
+  }
+
   function wireLinks(h, r, ctx) {
     Kt().on(h.el, 'n4Link', function (b) {
       var l = r.links[Number(b.args)];
@@ -872,7 +893,7 @@ var NextInbox = (function (root) {
     });
   }
 
-  function wireItem(h, r, ctx, me) {
+  function wireItem(h, r, ctx, me, wait) {
     var K = Kt(), el = h.el;
     wireLinks(h, r, ctx);
     var box = el.querySelector('#n4-reason');
@@ -882,13 +903,20 @@ var NextInbox = (function (root) {
     /* n4Sign's guard, for two buttons: while a decision is being saved both stay off, and come back only if the save
        fails. A double tap on Allow out, or Allow out tapped while a Hold was saving, wrote the check twice and said
        so twice. It is a flag and not only the attribute because typing in the reason box hands the buttons back. */
-    var busy = false;
+    var busy = !!wait;                                  // drawn again under a tap (showSentAgain): off until it can have been read
     var arm = function () {
       var ok = !!reason() && !busy;
       [goB, holdB].forEach(function (x) { if (!x) return; if (ok) x.removeAttribute('aria-disabled'); else x.setAttribute('aria-disabled', 'true'); });
       if (hint) hint.hidden = !!reason();
     };
-    if (box) box.addEventListener('input', arm);
+    if (box) { box.addEventListener('input', arm); arm(); }
+    if (wait) {
+      [goB, holdB].forEach(function (x) { if (x) x.setAttribute('data-why', W.t('gateSentAgain')); });
+      root.setTimeout(function () {
+        busy = false; arm();
+        [goB, holdB].forEach(function (x) { if (x) x.removeAttribute('data-why'); });
+      }, READ_MS);
+    }
     var decide = function (v) {
       var D = root.DB;
       if (!D || !reason() || busy) return;
@@ -896,6 +924,15 @@ var NextInbox = (function (root) {
       Promise.resolve(D.get('gatechecks', r.ref.checkId)).then(function (c) {
         /* gate.js saveDecide(): the check read again -- still waiting, not this person's own, and theirs to decide */
         if (!c || c.status !== 'awaiting' || String(c.userId || '') === String(me || '') || !ctx.can('gateDecide')) { K.toast(W.t('n4Gone')); h.close(); ctx.redraw(); return null; }
+        /* ... and the sending on this sheet: another one is shown, and nothing is written */
+        if (sendingOf(c) !== r.ref.sent) {
+          if (D.markDirty) D.markDirty('gatechecks');        // a copy another tab wrote marks nothing in this one (v2/db.js)
+          return ctx.load(['gatechecks']).then(function () {
+            ctx.redraw();
+            if (showGone(h, r.id, ctx) || showSentAgain(h, r, ctx, me, true)) return;
+            busy = false; arm(); K.toast(W.t('gateSentAgain'));
+          });
+        }
         var rec = Object.assign({}, c, { status: v === 'go' ? 'approved' : 'held', decision: { reason: reason() }, updatedAt: Date.now() });
         return ctx.write('gatechecks', rec).then(function () {
           K.toast(W.t(v === 'go' ? 'n4MayGo' : 'n4IsHeld', [r.title]));

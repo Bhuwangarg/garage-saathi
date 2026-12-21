@@ -30,6 +30,7 @@
 .n4-list .k-groupw + .k-groupw { margin-top: 12px; }
 .n4-agepill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--r-pill); background-color: var(--fill); font-size: var(--fs-11); line-height: 14px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .n4-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fl-callout + .n4-badges { margin-top: 14px; }
 .n4-item-t { margin: 12px 0 0; font-size: var(--fs-20); line-height: 25px; font-weight: 600; letter-spacing: -0.4px; color: var(--ink); }
 .n4-item-s { margin: 6px 0 14px; font-size: var(--fs-14); line-height: 19px; color: var(--text-2); }
 .n4-reason { display: block; width: 100%; margin: 12px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-14); background-color: var(--surface); font: inherit; font-size: var(--fs-15); line-height: 20px; color: var(--ink); resize: none; }

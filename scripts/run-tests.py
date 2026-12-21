@@ -129,6 +129,9 @@ PORT_VARS = {
     # A bus's job history (gaps sweep, A3): "See all" on the bus sheet, the phone's two sheets and the desk's pane, and
     # a search that is not something typed into a form.
     "test_next_jobhistory_browser.js": "NEXTJH_PORT",
+    # Go or hold on a gate check (22 Dec): a check held, gone over again and sent again while its sheet was open is
+    # shown as it now stands, and nothing is decided on the one before, on the phone and in the desk's pane.
+    "test_next_gate.js": "NEXTGATE_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

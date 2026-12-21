@@ -139,6 +139,11 @@ W.register({
   baPaperPermit: { en: 'Permit', hi: 'परमिट' },
   baPaperTax: { en: 'Road tax', hi: 'रोड टैक्स' },
 
+  /* Go or hold is decided on the Inbox's sheet of a gate check and on Tonight's, and both say these: the check is no
+     longer waiting (the Inbox's word, under the id it gave it), and it is not the check the person looked at. */
+  n4Gone: { en: 'This has already been decided.', hi: 'इसका फ़ैसला हो चुका है।' },
+  gateSentAgain: { en: 'This check was sent again after you opened it. Look at it again, then decide.', hi: 'यह जाँच आपके खोलने के बाद फिर से भेजी गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' },
+
   /* the kit's own words (draft Hindi, for the owner's review list) */
   kitClose: { en: 'Close', hi: 'बंद करें' },
   kitProfile: { en: 'Your profile', hi: 'आपकी प्रोफ़ाइल' },
