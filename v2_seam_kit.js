@@ -356,7 +356,7 @@ module.exports = function seamKit(o) {
       if (at.app === 'next') nextPage(at.root).forEach((s) => s.runInContext(c));
       else V2_PAGE.forEach((f) => script(path.join(at.root, 'v2', f)).runInContext(c));
       const get = (n) => vm.runInContext('typeof ' + n + ' === "undefined" ? undefined : ' + n, c);
-      ['DB', 'Sync', 'Cache', 'PullApply', 'S', 'App', 'Session', 'Kit', 'NextJob', 'NextMyWork', 'NextCounter', 'NextBusAdmin', 'NextFleet', 'NextCrew', 'NextProfile', 'Fuel']
+      ['DB', 'Sync', 'Cache', 'PullApply', 'S', 'App', 'Session', 'Kit', 'NextJob', 'NextMyWork', 'NextCounter', 'NextBusAdmin', 'NextFleet', 'NextCrew', 'Profile', 'Fuel']
         .forEach((n) => { d[n] = get(n); });
       if (d.Kit) { d.Kit.toast = (x) => { d.toasts.push(typeof x === 'string' ? x : clone(x)); }; }
       /* What the app is told when the server turns a change down, written down before the app's own handler has it. */
@@ -520,6 +520,32 @@ module.exports = function seamKit(o) {
       .filter((k) => !(own && STAMPS.indexOf(k) >= 0) && !same(mine[k], theirs[k])).map((k) => [k, mine[k], theirs[k]]);
   }
 
+  /* Everything the server sends this person from nothing, against everything their device holds: { counts: { store:
+   * [sent, held] }, bad: [what differs] }. A store no device keeps (the server's own bookkeeping) is left out. */
+  async function wholeCopy(d) {
+    const sent = {}, token = d.disk.ls.v2Token;
+    for (let since = 0, more = true; more;) {
+      const p = JSON.parse((await exchange('GET', '/v2/data/pull?since=' + since + '&deviceId=seam', { Authorization: 'Bearer ' + token })).text);
+      p.records.forEach((r) => { (sent[r.store] = sent[r.store] || new Map()).set(String(r.id), r.data); });
+      more = !!p.more; since = p.maxRev;
+    }
+    const held = d.disk.dbs[d.DB.name()].stores, counts = {}, bad = [];
+    const alive = (m) => [...(m || new Map())].filter((x) => x[1] && !x[1]._deleted);
+    for (const st of Object.keys(sent)) {
+      if (!held[st]) continue;
+      const theirs = new Map(alive(sent[st])), mine = new Map(alive(held[st].rows));
+      counts[st] = [theirs.size, mine.size];
+      theirs.forEach((v, id) => {
+        const own = v._by === d.uid, m = mine.get(id);
+        if (!m) { bad.push(st + '|' + id + ' never came'); return; }
+        const f = [...new Set(Object.keys(v).concat(Object.keys(m)))].filter((k) => !(own && STAMPS.indexOf(k) >= 0) && !same(v[k], m[k]));
+        if (f.length) bad.push(st + '|' + id + ' ' + JSON.stringify(f.map((k) => [k, m[k], v[k]])).slice(0, 200));
+      });
+      mine.forEach((v, id) => { if (!theirs.has(id)) bad.push(st + '|' + id + ' is held and not sent'); });
+    }
+    return { counts, bad };
+  }
+
   /* ---------- the checks ---------- */
   let fails = 0;
   function check(name, cond, detail) {
@@ -563,7 +589,7 @@ module.exports = function seamKit(o) {
     process.exit(fails ? 1 : 0);
   }
 
-  return { SERVER, CLIENT, start, stop, sql, row, rows, seed, makeUser, device, devices, exchange, sentTo, differs, check, everywhere, quietly, run,
+  return { SERVER, CLIENT, start, stop, sql, row, rows, seed, makeUser, device, devices, exchange, sentTo, differs, wholeCopy, check, everywhere, quietly, run,
     port: () => port };
 };
 Object.assign(module.exports, { sleep, clone, same });

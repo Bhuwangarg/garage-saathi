@@ -135,6 +135,9 @@ PORT_VARS = {
     # The two halves together (22 Dec, the sweep's seams): the real pages of Saathi Next, a device a person and no
     # browser, against the real server (v2_seam_kit.js). This one: two people on one record, one with no signal.
     "test_seam_data.js": "SEAMDATA_PORT",
+    # The same devices on a bad line: the server keeps a change, its answer never arrives and the phone sends it again;
+    # and bus positions posted beside five people at work.
+    "test_seam_data_line.js": "SEAMLINE_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
