@@ -222,6 +222,27 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await seg(p, SHEET, 'now');
   await until(() => said(p, SHEET, 'Varanasi'), 5000);
 
+  /* a server that never answers is not waited for: 25 seconds for a read and 15 for a save (a tenth of that here) */
+  await hurry(p, 10);
+  await s.rule('hang', '/bus/day');
+  await seg(p, SHEET, 'day');
+  check('phone: the server never answers a read: the wait ends, and it says so', await until(async () => /Could not load the figures/.test(await text(p, SHEET + ' .bt-c')), 7000), 'after 7 s of a 2.5 s limit: ' + JSON.stringify(await text(p, SHEET + ' .bt-c')));
+  await s.clear();
+  if (await p.$(SHEET + ' [data-act="btRetry"]')) await p.click(SHEET + ' [data-act="btRetry"]');
+  await p.waitForSelector(SHEET + ' .bt-figs', { timeout: 8000 });
+  await seg(p, SHEET, 'now');
+  await p.click(await row(p, SHEET, 'Udaipur'));
+  await p.click(TRIP + ' [data-act="btChange"]');
+  await s.rule('hang', '/bus/assign');
+  await p.click(await row(p, TRIP + ' .bt-pick', 'RJ14 PA 1009'));
+  const gaveUp = await until(async () => /RJ14 PA 1009\nNot saved/.test(await text(p, TRIP + ' .bt-pick')) && !(await p.$(TRIP + ' .bt-pick [aria-disabled="true"]')), 7000);
+  check('...nor a save: it says Not saved, and the list can be pressed again', gaveUp, 'after 7 s of a 1.5 s limit: ' + JSON.stringify((await text(p, TRIP + ' .bt-pick')).slice(0, 160)));
+  await s.clear();
+  if (gaveUp) { await p.click(await row(p, TRIP + ' .bt-pick', 'RJ14 PA 1009')); await until(async () => /RJ14 PA 1009\nSet by the office/.test(await text(p, TRIP)), 8000); }
+  check('...and the same press then saves it', /RJ14 PA 1009\nSet by the office/.test(await text(p, TRIP)), (await text(p, TRIP)).slice(0, 160));
+  await back(p, TRIP);
+  await hurry(p, 1);
+
   /* read again every 2 minutes while it is looked at, and only then */
   const asks = async (ms) => { await s.asked(); await sleep(ms); return (await s.asked()).filter((a) => a[1] === '/bus/now').length; };
   await hurry(p, 200);
