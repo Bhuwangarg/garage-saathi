@@ -645,7 +645,8 @@ re-stamped above the stored row and its own stamp, so its author pulls the store
 record. `base` at or past it, with its own stamp not above the stored row: stamped
 just above it. A field both this device and someone since changed takes this
 device's value, the later arrival. A crew record's departure stands against an old
-copy even when `touched` names `status` (§4.4 `drivers`).
+copy even when `touched` names `status` (§4.4 `drivers`), and a job card's sign-off
+against the close it signed off, sent again: `done` with the stored `closedAt`.
 
 **Everything else is as before** — no `base`, `base` without a list of strings in
 `touched`, a delete, a write onto a deleted record, and a pair on any other store:
@@ -1152,3 +1153,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-18 | **§4.7 added** — an edit made on an old copy carries `base` and `touched`; the R fields it did not touch keep the stored values and the write is applied, never refused as stale (server bugs D2, W2). The owner or a supervisor on the latest copy may put a max-merged reading down. Without the pair, nothing changes. | The sweep's lead; the sync lane builds the client half against it |
 | 2026-12-19 | **§4.7 revised a third time** — `touched` names every top-level field an edit changed, not the R fields alone, and every field it does not name keeps the stored value, put back before the guards, which judge the record as it will be stored (review of 18 Dec, R2-2). An edit on the latest copy stamped behind the stored row lands just above it, no longer refused. A pair onto a deleted record, or on a store outside the five, is not read. §4.4's `jobcards` and `drivers` rows follow. | The sweep's lead; the sync lane builds the client half against it |
 | 2026-12-22 | **§4.7, a record made on the phone** — it names every field the first time it is sent and, its answer lost, only what was changed since. No server change: a row that is not there is stored whole as before. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10g) |
+| 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |

@@ -5638,6 +5638,15 @@ def push(records, actor=None):
             # applied. The owner or a supervisor on the latest copy may put such a reading down. Nobody
             # else, and nobody on an old copy: there the higher reading may be one they never saw.
             lowering = paired and not old_copy and actor["role"] in ("owner", "supervisor")
+            # The close a card was signed off on, arriving again: the answer to it never reached the phone, and the card
+            # was signed off before the phone tried again. As "the later arrival" it put the card back to closed, the
+            # sign-off undone, its hours and parts open to change again, and nobody told (test_seam_data_line.js, 10h;
+            # fc2a0e4 does it too). It is that close and no other when the time it was made at is the stored one, and
+            # it is in the record already. Only on an old copy: a sign-off is taken back by somebody who has seen it.
+            if (old_copy and store == "jobcards" and existing.get("status") == "verified"
+                    and data.get("status") == "done" and data.get("closedAt")
+                    and data["closedAt"] == existing.get("closedAt")):
+                touched = [f for f in touched if f != "status"]
             # Text Postgres can read as jsonb (server-bugs report, C1). Next cuts long free text with
             # String.slice, which counts UTF-16 units and can leave half an emoji, sent as "\ud83d";
             # a NUL can be pasted in. Either was stored as sent, SQLite did not mind, and on Postgres

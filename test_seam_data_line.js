@@ -11,7 +11,7 @@
  *          once, nobody told that it was refused, no line of the ledger and no count of the shelf doubled
  *   10g    a job card made on the phone and worked on by others before it is sent again: what they did stays, and so
  *          does what its maker changed meanwhile
- *   10h    a record somebody else changed before it is sent again: their close, issue or correction stays
+ *   10h    a record somebody else changed before it is sent again: their close, sign-off, issue or correction stays
  *   11     forty trackers' positions posted while five people save and sync: every push lands, no pull misses a
  *          record, and the positions kept for bus timing (bt_pings) are the ones sent
  *
@@ -197,6 +197,10 @@ K.run([
     await lost(m1, () => m1.edit('j-sl-4', (c) => { c.notes = 'clutch plate worn'; }), async () => { await sync(sup); await close(sup, 'j-sl-4', 3); await sync(sup); });
     let r = await server('jobcards', 'j-sl-4');
     check('a note: the close stays, and the note', r.status === 'done' && r.closedBy === 'u-sup' && r.notes === 'clutch plate worn' && r.labourHours === 3, { status: r.status, closedBy: r.closedBy, notes: r.notes, labourHours: r.labourHours });
+    // the close, and the card signed off by the owner
+    await lost(sup, () => close(sup, 'j-sl-5', 3), async () => { await sync(owner); await signOff(owner, 'j-sl-5'); await sync(owner); });
+    r = await server('jobcards', 'j-sl-5');
+    check('a close: the owner\'s sign-off stays', r.status === 'verified' && r.verifiedBy === 'u-owner' && r.closedBy === 'u-sup' && r.labourHours === 3, { status: r.status, verifiedBy: r.verifiedBy, closedBy: r.closedBy, labourHours: r.labourHours });
     // a part issued, and the same part issued to another card by the other storekeeper
     await lost(store, () => issue(store, 'j-sl-6', 'p-sl-3', 1), async () => { await sync(store2); await issue(store2, 'j-sl-7', 'p-sl-3', 2); await sync(store2); });
     check('a part: both issues are in the ledger and off the shelf, once each', same((await lines('p-sl-3')).sort(), [['out', 1], ['out', 2]]) && (await server('parts', 'p-sl-3')).qty === 3 && (await moves('p-sl-3')).length === 2,
@@ -214,7 +218,8 @@ K.run([
     await store.Sync.discard('fuel|f-sl-3');
     store.told.length = 0;
     await sync(owner, sup, m1, store, store2);
-    await everywhere('the card', [m1, sup, owner], 'jobcards', 'j-sl-4');
+    await everywhere('the first card', [m1, sup, owner], 'jobcards', 'j-sl-4');
+    await everywhere('the second', [m1, sup, owner], 'jobcards', 'j-sl-5');
     await everywhere('the part', [store, store2, sup], 'parts', 'p-sl-3');
     await everywhere('the fill', [store, sup], 'fuel', 'f-sl-3');
     quietly('the mechanic, the supervisor and the owner', [m1, sup, owner]);
