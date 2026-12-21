@@ -1394,6 +1394,38 @@ const keysPushed = (srv, who) => [].concat.apply([], srv.pushes.filter((p) => !w
     h.stop();
   }
 
+  /* ===== a refusal found while another person's copy is being opened is on nobody else's list =====
+   * The re-apply after a "stale" answer may put the change on the refused list, from what it has just read. The list
+   * is the open copy's, so it looks again, once it has read, whether the copy it read is still the open one. */
+  {
+    const listOf = (dev, h, uid, name) => dev.ls[name + nsOf(copiesOf(h), uid)];
+    const opens = (h, uid) => { h.Sync.logout(); h.Sync.setActor(''); if (typeof h.Sync.useCopy === 'function') h.Sync.useCopy(uid); };
+    // The owner's change is answered "stale", and the supervisor's copy opens as the re-apply reads.
+    const dev = device();
+    const srv = newServer(fleet());
+    const h = load(dev, srv);
+    await boot(h);
+    await signIn(h, 'u-owner');
+    srv.down = true;
+    await h.DB.get('jobcards', 'j1').then((j) => h.DB.put('jobcards', Object.assign({}, j, { remark: 'waiting for the part' })));
+    srv.down = false;
+    let answered = false, switched = false;
+    srv.refuse = () => { answered = true; return 'stale'; };
+    const read = h.DB._rawGet;
+    h.DB._rawGet = async function () {
+      if (answered && !switched) { switched = true; opens(h, 'u-sup'); }     // not the push's own reads
+      return read.apply(h.DB, arguments);
+    };
+    await h.Sync.tick().catch(() => {});
+    await settle(30);
+    const supQ = JSON.parse(listOf(dev, h, 'u-sup', 'v2Quarantine') || '{}'), ownQ = JSON.parse(listOf(dev, h, 'u-owner', 'v2Quarantine') || '{}');
+    check('RACE 7. a "stale" answer to the owner\'s change to a job card, being re-applied as the supervisor\'s copy opens, puts nothing on '
+      + 'the supervisor\'s refused list, and the change is still on the owner\'s to send', switched
+      && !Object.keys(supQ).length && !Object.keys(ownQ).length && JSON.parse(listOf(dev, h, 'u-owner', 'v2Outbox') || '[]').indexOf('jobcards|j1') >= 0,
+    JSON.stringify({ switched, supQ, ownQ }));
+    h.stop();
+  }
+
   /* ===== the first person on a new device uses the first database ===== */
   {
     const dev = device();

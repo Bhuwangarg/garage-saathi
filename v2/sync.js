@@ -1936,8 +1936,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // become a 6 MiB response, and must not become a silent loss either.
     if (!srv || !srv.data || typeof srv.data !== 'object') return true;
     const local = DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id);
-    if (!local) return false;                              // the row went away under us
     const fields = (DB.touched ? await DB.touched(store, id) : []) || [];
+    // Another person's copy was opened while this was read: what is said from here on would go on their refused list.
+    if (dg !== null && DB.gen() !== dg) throw staleCopy();
+    if (!local) return false;                              // the row went away under us
     // Nothing we can name as ours. Not "nothing changed" -- it also means no
     // snapshot was recorded, or an earlier build's was too large to hold, and they
     // are the same answer: do not guess which field was whose. Surface it instead.
