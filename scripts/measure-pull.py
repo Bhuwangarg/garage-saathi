@@ -161,10 +161,11 @@ FIXTURE_LIMITS = [
 def build_fixture(seed=7, analyze=False):
     """80,700 rows, 40,000 of them GPS events, into S's (temporary) database.
 
-    Revs are handed out the way push() hands them out: one rev per BATCH, so a
-    device's burst of GPS events shares one rev and the rest arrive a few at a time,
-    interleaved. That matters for what is being measured -- a rev group is what a
-    page may not split, and a table where every row had its own rev would never
+    Revs are handed out one per BATCH, so a device's burst of GPS events shares one
+    rev and the rest arrive a few at a time, interleaved. push() does not do that --
+    every record it stores takes a rev of its own -- but rows that share a rev do
+    exist (two containers writing at once used to make them), and a rev group is
+    what a page may not split: a table where every row had its own rev would never
     exercise it. Returns {"rows", "maxrev", "build_s"}.
     """
     t0 = time.time()
