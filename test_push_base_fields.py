@@ -11,8 +11,9 @@ a field the put-back misses is a field changed behind the sender's back. test_pu
 what the guards decide, on the fields people are known to change. This checks the rule on every field of a
 realistic record of each store -- the shapes v2_layout_fleet.py's fleet and Next write: a job card open, sent
 outside, closed, signed off; a bus; a crew record seated and one marked left; a tyre; a gate round open, with the
-office (the office deciding) and held (the one who ran it re-checking) -- each field named and left out in turn,
-by each role that may write the store, on the latest copy and on a copy from before somebody else's change.
+office (the office deciding), held (the one who ran it re-checking) and a driver's own with the office (the office
+deciding, on a copy older in another field) -- each field named and left out in turn, by each role that may write
+the store, on the latest copy and on a copy from before somebody else's change.
 
 What must hold, for each push:
   - push() answers it, applied or refused, and does not raise;
@@ -28,7 +29,7 @@ named: every field as stored, or refused with the row as it was (no field the pu
 
 What it does not judge is whether a push should have been refused: test_push_base.py does, case by case.
 
-Drives push() against a throwaway SQLite file; 1,636 pushes, under ten seconds.
+Drives push() against a throwaway SQLite file; 1,732 pushes, under ten seconds.
 
     /usr/bin/python3 test_push_base_fields.py
 """
@@ -184,10 +185,17 @@ HOLD = {"status": "held", "decision": {"reason": "AC not cold, fix before the tr
 
 def gate(rid, state):
     t0 = stamp()
-    must(push(SUP, "gatechecks", {"id": rid, "busId": "b1", "driverId": "d-gate", "status": "open", "startedAt": t0,
+    who, crew_id, bus_id = (DRV, "d-own", "b9") if state == "driver" else (SUP, "d-gate", "b1")
+    must(push(who, "gatechecks", {"id": rid, "busId": bus_id, "driverId": crew_id, "status": "open", "startedAt": t0,
                                   "date": "2026-12-19", "selfie": "/uploads/selfie.jpg", "faceVerified": True,
                                   "lat": 26.9, "lng": 75.8, "items": AC_FAILED, "serviceId": "svc-1"}, t0),
          "starting " + rid)
+    go = {"status": "approved", "decision": {"reason": "spare fitted, fit to go"}}
+    if state == "driver":
+        # Since: the driver, who may, names the service of the check they sent. The sending is the same one, so the
+        # office's decision on the copy from before it stands, and the service with it.
+        latest(DRV, "gatechecks", rid, status="awaiting")
+        return "gatechecks", rid, [(DRV, {"serviceId": "svc-2"})], {SUP["id"]: HOLD, OWNER["id"]: go}
     if state in ("awaiting", "held"):
         latest(SUP, "gatechecks", rid, status="awaiting")
     if state == "held":
@@ -195,9 +203,10 @@ def gate(rid, state):
         # Held, the round goes back to the one who ran it, who re-checks it: open again, the AC passed.
         return "gatechecks", rid, [(SUP, {"status": "open", "items": ALL})], {SUP["id"]: {"status": "open"}}
     if state == "awaiting":
-        # Since: held, re-checked, sent to the office again with another item failed (F3). The office decides.
+        # Since: held, re-checked, sent to the office again with another item failed (F3). The office decides, and on
+        # the copy of the first sending is refused, whatever it names (contract 4.7, amendment of 22 Dec).
         return "gatechecks", rid, [(OWNER, HOLD), (SUP, {"status": "awaiting", "items": TYRES_FAILED})], {
-            SUP2["id"]: HOLD, OWNER["id"]: {"status": "approved", "decision": {"reason": "spare fitted, fit to go"}}}
+            SUP2["id"]: HOLD, OWNER["id"]: go}
     return "gatechecks", rid, [(SUP, {"serviceId": "svc-2", "items": dict(AC_FAILED, blankets={
         "ok": True, "photo": "/uploads/blankets-2.jpg"})})], {}
 
@@ -208,7 +217,7 @@ SCENES = [(card, "open", (OWNER, SUP, STORE, MECH)), (card, "outside", (OWNER, S
           (crew, "seated", (OWNER, SUP, CM)), (crew, "left", (OWNER, SUP, CM)),
           (piece, "", (OWNER, SUP, STORE, CM)),
           (gate, "open", (SUP, SUP2, OWNER)), (gate, "awaiting", (SUP, SUP2, OWNER)),
-          (gate, "held", (SUP, SUP2, OWNER))]
+          (gate, "held", (SUP, SUP2, OWNER)), (gate, "driver", (DRV, SUP, OWNER))]
 
 # What the server works out itself on a write it lets through, whatever the body held: a piece's refurbishment
 # count from its history (contract 4.3; the fleet's pieces carry a count their history does not bear out), and a
@@ -309,11 +318,13 @@ def clone(store, template, rid):
 
 
 S.bootstrap()
-# The crew a gate round names, seated on the bus the round is for.
+# The crew a gate round names, seated on the bus the round is for, and a driver who has a login and runs their own.
 must(push(OWNER, "drivers", {"id": "d-gate", "name": "Kesar Singh", "busId": "b1", "driverSlot": 1,
                              "status": "active"}, stamp()), "seating d-gate")
+must(push(OWNER, "drivers", {"id": "d-own", "name": "Bhola Ram", "busId": "b9", "driverSlot": 1, "status": "active",
+                             "userId": DRV["id"]}, stamp()), "seating d-own")
 answered = raised = pushes = 0
-problems, tally = [], {}
+problems, tally, decided = [], {}, set()
 n = 0
 for make, state, writers in SCENES:
     store, scene, since, along = make("%s-%s" % (make.__name__, state or "x"), state)
@@ -354,6 +365,8 @@ for make, state, writers in SCENES:
                 answered += 1
                 key = (store, "applied" if r.get("applied") == 1 else "refused")
                 tally[key] = tally.get(key, 0) + 1
+                if "decision" in also and r.get("applied") == 1:
+                    decided.add((state, old))
                 wrong = judge(store, rid, actor, old, before, at_before, r, named, sent)
                 if wrong:
                     problems.append("%s: %s" % (where, "; ".join(wrong)))
@@ -366,5 +379,8 @@ check("every push is answered, applied or refused, and none raises", raised == 0
       "%d raised" % raised)
 check("every field not named is as stored, a named one left out is gone unless a rule keeps it, nothing refused "
       "changes the row", not problems, "%d wrong" % len(problems))
+check("the office's decision lands on the latest copy and on one older in another field, and never on the copy of a "
+      "sending before the last (contract 4.7, amendment of 22 Dec)",
+      decided == {("awaiting", False), ("driver", False), ("driver", True)}, str(sorted(decided)))
 print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
 sys.exit(1 if FAILS else 0)

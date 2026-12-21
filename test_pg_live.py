@@ -39,7 +39,8 @@ What must hold, and the finding each section is about:
       never refused as stale: a mechanic's offline note no longer opens a card the supervisor closed, and a
       storekeeper's part issue no longer gives a card back to the mechanic it was taken from (R2-2, the
       contract's third revision). The guards judge the record as it will be stored: a close and a sign-off
-      stay (R2-4), a gate release is judged on the stored items (F3), a departure stands (R2-1). A field the
+      stay (R2-4), a gate release is judged on the stored items (F3), a departure stands (R2-1). A go or a hold
+      made on the copy of a check sent to the office again since is refused, saying so (22 Dec). A field the
       sender's role is never sent cannot be removed by naming it. Without the pair, as a delete, or onto a
       deleted record, as before, W1 included. test_push_base.py has the rest on SQLite.
   W2  The owner or a supervisor, on the latest copy, can put a reading down: an odometer, a last service,
@@ -565,7 +566,7 @@ try:
     name, url = scratch_db("oldcopy")
     srv = Server(url)
     try:
-        tok = {u: srv.login(u) for u in ("u-owner", "u-sup", "u-store", "u-m1")}
+        tok = {u: srv.login(u) for u in ("u-owner", "u-sup", "u-store", "u-m1", "u-d1")}
 
         def ms():
             time.sleep(0.003)
@@ -785,6 +786,49 @@ try:
         check("  ...and once the AC is re-checked, the same release from the old copy lands, on the stored items",
               landed(a) and got.get("status") == "released" and got.get("releasedAt")
               and got["items"]["ac"].get("ok") is True, "%s %s" % (a, got))
+        # Contract 4.7, amendment of 22 Dec: a go or a hold is about the sending the office looked at.
+        def step(who, rid, **change):
+            """`who`, holding the latest copy of the check, changes `change`; the stored copy and its stamp."""
+            copy, base = row_of("gatechecks", rid)
+            a = send(who, "gatechecks", dict(copy, **change), ms(), base=base, touched=sorted(change))
+            assert landed(a), a
+            return row_of("gatechecks", rid)
+
+        named = ["decision", "status"]
+        ac_failed = dict(every, ac={"ok": False, "note": "warm"})
+        for status, reason in (("approved", "AC is fine for one trip"), ("held", "fix the AC first")):
+            rid, t0 = "gc-again-" + status, ms()
+            assert landed(send("u-sup", "gatechecks", {"id": rid, "busId": "b1", "driverId": "d-1", "status": "open",
+                                                       "startedAt": t0, "items": ac_failed}, t0))
+            first, base = step("u-sup", rid, status="awaiting")
+            step("u-owner", rid, status="held", decision={"reason": "AC not cold"})
+            step("u-sup", rid, status="awaiting", items=dict(every, tyres={"ok": False, "note": "worn"}))
+            second = row_of("gatechecks", rid)
+            st, out = send("u-owner", "gatechecks", dict(first, status=status, decision={"reason": reason}), ms(),
+                           base=base, touched=named)
+            check("a check %s on the copy of its first sending, held, re-checked and sent again since: refused, "
+                  "saying so, the check as it was (%s)" % (status, st),
+                  [x.get("reason") for x in out.get("refused") or []]
+                  == ["this check was sent again after you opened it: look at it again, then decide"]
+                  and row_of("gatechecks", rid) == second, "%s %s" % (out, row_of("gatechecks", rid)))
+            a = send("u-owner", "gatechecks", dict(second[0], status=status, decision={"reason": reason}), ms(),
+                     base=second[1], touched=named)
+            got, _ = row_of("gatechecks", rid)
+            check("  ...and on the second sending the same decision lands",
+                  landed(a) and got.get("status") == status and got["decision"].get("reason") == reason,
+                  "%s %s" % (a, got))
+        assert landed(send("u-owner", "drivers", {"id": "d-dr", "name": "Kesar", "busId": "b3", "status": "active",
+                                                  "userId": "u-d1"}, ms()))
+        t0 = ms()
+        assert landed(send("u-d1", "gatechecks", {"id": "gc-svc", "busId": "b3", "driverId": "d-dr", "status": "open",
+                                                  "startedAt": t0, "items": ac_failed}, t0))
+        first, base = step("u-d1", "gc-svc", status="awaiting")
+        step("u-d1", "gc-svc", serviceId="svc-7")
+        a = send("u-owner", "gatechecks", dict(first, status="approved", decision={"reason": "seen at the gate"}),
+                 ms(), base=base, touched=named)
+        got, _ = row_of("gatechecks", "gc-svc")
+        check("a go on a copy from before the driver named the service, the sending the same: lands, the service kept",
+              landed(a) and got.get("status") == "approved" and got.get("serviceId") == "svc-7", "%s %s" % (a, got))
         for label, pair in (("base and no touched", lambda b: {"base": b}),
                             ("touched that is text", lambda b: {"base": b, "touched": "notes"})):
             rid = "jc-x-" + label.split()[-1]

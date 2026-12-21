@@ -5262,6 +5262,24 @@ def _keep_untouched(store, data, stored, touched, actor):
     return cleared
 
 
+def _decided_unseen(stored, data, seen, actor):
+    """Why a go or a hold sent with `base` and `touched` does not count, when the check was sent to the office
+    again since the copy it was decided on; or None. Contract 4.7, amendment of 22 Dec.
+
+    The put-back judges a change against the stored record, which is right for a field and wrong for a decision: a
+    go given while only the AC had failed landed on the same check held, re-checked and sent again since, now with
+    a worn tyre nobody in the office had seen. What a person decided on is one sending, and `sentAt`, stamped here
+    at each, names it: the items cannot change between one sending and the next. `seen` is the one in the record
+    as the phone sent it, read before the put-back makes it the stored one. The base cannot say it, since a phone
+    moves the base of a change it still owes onto each newer copy it pulls. Whoever ran the check has the guard's
+    own refusal, and without the pair the guard compares the whole check, as before."""
+    if (stored.get("status") == "awaiting" and data.get("status") in ("approved", "held")
+            and actor["role"] in MANAGER_ROLES and stored.get("userId") != actor["id"]
+            and seen != stored.get("sentAt")):
+        return "this check was sent again after you opened it: look at it again, then decide"
+    return None
+
+
 def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     """Append an immutable record of each quantity change in one push.
 
@@ -5698,9 +5716,13 @@ def push(records, actor=None):
             if actor:
                 before_guard = _as_compared(store, data)
                 cleared = ()
+                reason = None
                 if paired:
                     stored = json.loads(row[1])
+                    seen = data.get("sentAt")
                     cleared = _keep_untouched(store, data, stored, touched, actor)
+                    if store == "gatechecks":
+                        reason = _decided_unseen(stored, data, seen, actor)
                     # A departure stands against a copy from before it, its status named or not (review of 18
                     # Dec, R2-1; _undoes_departure): it goes back with what was written beside it, and the
                     # phone's own changes land. Only bringing somebody back, a new rejoinedAt, undoes it.
@@ -5712,7 +5734,7 @@ def push(records, actor=None):
                                 data.pop(f, None)
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
                         if lowering else {})
-                reason = _guard_write(store, rid, data, actor, existing, c)
+                reason = reason or _guard_write(store, rid, data, actor, existing, c)
                 if reason:
                     rejected += 1
                     refused.append({"store": store, "id": rid, "reason": reason})
