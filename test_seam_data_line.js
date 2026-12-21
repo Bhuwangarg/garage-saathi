@@ -9,6 +9,8 @@
  *
  *   10a-f  a note, a close and a sign-off, a part issued, a diesel fill, a check-in, stock arrived: sent twice, applied
  *          once, nobody told that it was refused, no line of the ledger and no count of the shelf doubled
+ *   10g    a job card made on the phone and worked on by others before it is sent again: what they did stays, and so
+ *          does what its maker changed meanwhile
  *   10h    a record somebody else changed before it is sent again: their close, issue or correction stays
  *   11     forty trackers' positions posted while five people save and sync: every push lands, no pull misses a
  *          record, and the positions kept for bus timing (bt_pings) are the ones sent
@@ -162,6 +164,32 @@ K.run([
     check('one bill', (await K.rows('purchases')).length === 1);
     await everywhere('the part', [store, sup], 'parts', 'p-sl-2');
     quietly('both', [store, sup]);
+  }],
+
+  ['10g. a job card made on the phone, and worked on by others before it is sent again', async () => {
+    let j = null;
+    await lost(sup, async () => {
+      const rec = sup.NextJob.newRecord({ busId: 'b-sl-1', problem: 'Horn', crew: [] }, sup.S.user, Date.now());
+      j = rec.id;
+      await sup.ctx().write('jobcards', rec);
+    }, async () => {
+      await sync(owner);
+      await owner.edit(j, (c) => { c.assignees = [{ userId: 'u-m1', task: '' }]; c.assignedTo = 'u-m1'; c.problem = 'Horn and wiper not working'; c.beforePhotos = [PH(1), PH(2)]; });
+      await sync(owner, m1);
+      await m1.edit(j, (c) => { c.notes = 'relay burnt'; c.labourHours = 1; });
+      await sync(m1, owner);
+      await owner.edit(j, (c) => { c.afterPhotos = [PH(3), PH(4)]; });
+      await close(owner, j, 1);
+      await sync(owner);
+      await sup.edit(j, (c) => { c.priority = 'high'; });              // the supervisor's own change, before his phone sends it again
+    });
+    const r = await server('jobcards', j);
+    check('the mechanic put on it, what the owner wrote and his close are still on it', r.assignedTo === 'u-m1' && r.assignees.length === 1 && r.problem === 'Horn and wiper not working' && r.status === 'done' && r.closedBy === 'u-owner' && r.closedAt > 0 && r.notes === 'relay burnt',
+      { assignedTo: r.assignedTo, assignees: r.assignees, problem: r.problem, status: r.status, closedBy: r.closedBy, closedAt: r.closedAt, notes: r.notes });
+    check('and so is what the supervisor changed since he first sent it', r.priority === 'high', r.priority);
+    await sync(sup, m1, owner);
+    await everywhere('the card', [sup, m1, owner], 'jobcards', j);
+    quietly('all three', [sup, m1, owner]);
   }],
 
   ['10h. a change to a record, and somebody else\'s, before it is sent again', async () => {

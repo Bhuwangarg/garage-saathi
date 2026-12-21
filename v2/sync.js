@@ -2100,6 +2100,19 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const latest = Math.max(now(), serverAt) + skew;
     for (const key of Object.keys(bases)) { if (!(bases[key].baseAt <= latest)) delete bases[key]; }
     for (const [key, rec] of sentAs) withBase(rec, key, bases);
+    /* A RECORD MADE HERE NAMES EVERY FIELD ONCE. It started from nothing, so its first sending names them all, and so did
+     * every later one: a card whose answer was lost, sent again hours after the office had put a mechanic on it, put its
+     * problem right and closed it, went back to an open card with nobody on it, and nobody was told
+     * (test_seam_data_line.js, 10g; the builds before it did the same). From this sending on, what the record says is
+     * what is changed after it: the copy that goes now becomes what its change is measured from, still with no server
+     * stamp (0). A server that never had it takes it whole whatever is named, as it takes any new record; one that has it
+     * keeps what others have written since. Before the request, not after: a page shut while it is out never hears. */
+    for (const [key, rec] of sentAs) {
+      const b = bases[key];
+      if (!b || b.baseAt !== 0 || !DB.rebase || Object.keys(b.snap.base).length || b.snap.hashed) continue;
+      try { await DB.rebase(rec.store, rec.id, asBase(rec.data, 0), dgPush); } catch (e) { /* sent again, it names every field, as before */ }
+      if (gen !== copyGen) throw staleCopy();
+    }
 
     let res;
     if (!token) throw noTokenNow();
