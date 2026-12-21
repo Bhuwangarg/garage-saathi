@@ -191,6 +191,13 @@
     // permission rather than widening `dashboard`, which also opens reports,
     // accounting, usage and the money screens.
     liveMap: ['owner', 'supervisor', 'crewmanager'],
+    // Bus timing: is each service leaving and reaching its stops on time, and
+    // which bus ran it. Owner and supervisor only, the roles that already see
+    // GPS history -- the default built while the owner's question (b) in
+    // docs/v2/plan/bus-timing-ux.md ("Who may see bus timing?") is open. The
+    // server's BUS_TIMING_ROLES is the boundary; this gates the Saathi Next
+    // entry row, desk place, trip sheet and both corrections.
+    busTiming: ['owner', 'supervisor'],
     /* 'mechanic' belongs in all three, and its absence made that login useless:
      * their nav carried a Store tab, their home screen listed their jobs and
      * their score — and every one of those taps bounced them back to the same
@@ -480,6 +487,11 @@
     // the moment (Q9). The bus's own position stays on Buses — which owner and
     // supervisor reach and a crew manager does not.
     liveMap: ['crewmanager'],
+    // v2-ux.md §5.2 drops the per-bus route and late-pickup monitor and the
+    // fleet map from v2's screens. Bus timing, the job underneath both, is
+    // drawn in Saathi Next only (docs/v2/plan/bus-timing-ui.md: "nothing in
+    // v2/ draws this feature"), so no v2 screen uses the capability.
+    busTiming: ['owner', 'supervisor'],
   };
 
   /* ---------------------------------------------------------------------- *

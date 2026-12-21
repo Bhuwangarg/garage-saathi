@@ -43,7 +43,7 @@ global.App = require(path.join(NEXT, 'app.js'));
 const SLOTS = [];
 const realSlot = App.slot;
 App.slot = function (name, entry) { (Array.isArray(entry) ? entry : [entry]).forEach((e) => SLOTS.push({ name, e })); return realSlot.apply(App, arguments); };
-['today', 'inbox', 'money', 'fleet', 'yard', 'jobcard', 'tonight', 'mywork', 'counter', 'me', 'profile']
+['today', 'inbox', 'money', 'fleet', 'yard', 'jobcard', 'tonight', 'mywork', 'counter', 'me', 'profile', 'ontime']
   .forEach((s) => require(path.join(NEXT, 'screens', s + '.js')));
 /* The gaps slices' sheets (saathi-next-gaps): every file in next/sheets/ is loaded, so a sheet a slice defines is read
    for its controls and a slot it registers is in the registry, with no edit to this file. Empty stubs load as nothing. */

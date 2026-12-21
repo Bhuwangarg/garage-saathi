@@ -418,6 +418,7 @@ OWN_ANSWER_ROUTES = frozenset((
     "/pull", "/my/coaching", "/my/reviews", "/gps", "/gps/latest", "/gps/fleet", "/challans",
     "/health", "/roster",
     "/crew/reviews",      # round 6b: the server's trace of every review, for the logins that read crew performance
+    "/bus/now", "/bus/day", "/bus/fix",   # bus timing: owner and supervisor (docs/v2/plan/bus-timing-ui.md 0.3)
 ))
 
 

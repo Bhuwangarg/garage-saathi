@@ -1,0 +1,33 @@
+/* Saathi Next -- On time (bus timing). Prefix bt-. Tokens only: no hex, no rgba(), nothing animates but transform on the
+ * step button. Spec: docs/v2/plan/bus-timing-ui.md section 7 (this file is that section, plus the two seam rules
+ * marked below). */
+.bt-count { margin: 0 4px 10px; font-size: var(--fs-13); line-height: 18px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.bt-date { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.bt-step { width: var(--hit); height: var(--hit); flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-full); background-color: var(--surface); border: 1px solid var(--border-card); box-shadow: var(--sh-card); color: var(--ink); transition: transform var(--d-press) var(--e-press); }
+.bt-step:active { transform: scale(0.97); }
+.bt-step[aria-disabled="true"] { color: var(--text-4); box-shadow: none; cursor: default; }
+.bt-step[aria-disabled="true"]:active { transform: none; }
+.bt-date-t { flex: 1; min-width: 0; text-align: center; }
+.bt-date-d { display: block; font-size: var(--fs-16); line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bt-date-s { display: block; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
+.k-tiles.bt-figs { margin-top: 0; margin-bottom: 8px; }
+.bt-fig-n { font-size: var(--fs-11); line-height: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.bt-dash { color: var(--text-4); }
+.bt-match:not(:last-child) { border-bottom: 1px solid var(--hairline); }
+.bt-match .k-row { border-bottom: 0; }
+.bt-match-act { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 0 14px 12px; }
+.bt-match-act .k-btn { height: var(--hit); padding: 0 12px; font-size: var(--fs-14); }
+.bt-back { margin: -6px 0 6px -12px; }
+/* seam: the segmented control sits above the content with the kit's own gap (the UI's frame, section 3.0) */
+.bt-seg { margin: 0 0 14px; }
+/* seam: the desk list pane draws the header the phone sheet has as its title */
+.bt-root { display: block; }
+/* seam: the desk's list rows are one fixed height (desk.css); a trip row has up to three sub lines, and UI 6.2 draws
+   "the same rows at the same sizes" on the desk as on the phone, so here they take their own height */
+.dk-list .bt-root .k-row { height: auto; min-height: 62px; padding-top: 10px; padding-bottom: 10px; }
+:lang(hi) .dk-list .bt-root .k-row { height: auto; min-height: 72px; }
+:lang(hi) .bt-date-d { line-height: 26px; }
+:lang(hi) .bt-fig-n { line-height: 18px; }
+@media (prefers-reduced-motion: reduce) {
+  .bt-step:active { transform: none; opacity: 0.7; }
+}

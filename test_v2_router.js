@@ -517,10 +517,23 @@ function main() {
    * 46 until insurance-claim-mail added the 47th, `sendClaim`: pressing Send on
    * an insurance claim, a mail to a third party that cannot be unsent
    * (insurance-claim-mail-contract.md §1). It is checked below against the
-   * server's v2_perms.CLAIM_SENDERS, read from that file, not against itself. */
-  check('47 capabilities: v1\'s 37, four v2 names, the four minted from the '
+   * server's v2_perms.CLAIM_SENDERS, read from that file, not against itself.
+   *
+   * 47 until bus timing added the 48th, `busTiming`: reading the On time
+   * figures and correcting a trip's bus (docs/v2/plan/bus-timing-ux.md, owner's
+   * question b). Checked below against the server's BUS_TIMING_ROLES. */
+  check('48 capabilities: v1\'s 37, four v2 names, the four minted from the '
         + 'server\'s own rules -- closeJob, moveJobBus, editFuelFill, '
-        + 'writeBusOdometer -- gatePass and sendClaim (got ' + caps.length + ')', caps.length === 47);
+        + 'writeBusOdometer -- gatePass, sendClaim and busTiming (got ' + caps.length + ')', caps.length === 48);
+  {
+    const srv = require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8');
+    const m = /^BUS_TIMING_ROLES = \(([^)]*)\)/m.exec(srv);
+    const server = m ? m[1].split(',').map(function (x) { return x.trim().replace(/"/g, ''); })
+      .filter(Boolean).sort().join(',') : '';
+    check('the 48th is busTiming, its roles the server\'s BUS_TIMING_ROLES (' + server + ')',
+          Array.isArray(Caps.PERMS.busTiming) && server !== ''
+          && Caps.PERMS.busTiming.slice().sort().join(',') === server);
+  }
   check('the 46th is gatePass, and nothing else arrived with it',
         caps.indexOf('gatePass') >= 0);
   {

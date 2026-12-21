@@ -46,6 +46,7 @@ var Desk = (function (root) {
     { id: 'inbox', screen: 'inbox', word: 'inbox', icon: 'inbox', roles: ['owner', 'supervisor', 'office'], caps: ['viewAttention'], sec: { owner: 'today', supervisor: 'inbox', office: 'inbox' }, urgent: true },
     { id: 'money', screen: 'money', word: 'money', icon: 'money', roles: ['owner', 'office'], caps: ['money'], sec: { owner: 'money', office: 'money' } },
     { id: 'buses', screen: 'fleet', seg: 'buses', word: 'buses', icon: 'bus', roles: ['owner', 'supervisor', 'office'], caps: ['fleet'], sec: { owner: 'fleet', supervisor: 'fleet', office: 'fleet' } },
+    { id: 'ontime', screen: 'ontime', word: 'btTitle', icon: 'clock', roles: ['owner', 'supervisor'], caps: ['busTiming'], sec: { owner: 'fleet', supervisor: 'fleet' } },
     { id: 'people', screen: 'people', word: 'people', icon: 'people', roles: ['owner', 'supervisor', 'office'], caps: ['crewPerf'], sec: { owner: 'fleet', supervisor: 'fleet', office: 'fleet' } },
     { id: 'fuel', screen: 'fleet', seg: 'fuel', word: 'fuel', icon: 'fuel', roles: ['owner', 'supervisor'], caps: ['addFuel'], sec: { owner: 'fleet', supervisor: 'fleet' } },
     { id: 'stock', screen: 'fleet', seg: 'stock', word: 'fleetStock', icon: 'box', roles: ['owner', 'supervisor'], caps: ['viewStore'], sec: { owner: 'fleet', supervisor: 'fleet' } },

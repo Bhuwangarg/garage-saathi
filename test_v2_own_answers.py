@@ -111,6 +111,10 @@ ASKED = [
     # CHANGED ON PURPOSE, round 6b (item 1): the server's crew-review answer is one of the new app's own answers. Its
     # body carries the moment it was worked out (`asOf`), so two askings are the same answer less that.
     ("/crew/reviews", "answer"),
+    # Bus timing (docs/v2/plan/bus-timing-ui.md 0.3): owner and supervisor read these through ownAnswer().
+    ("/bus/now", "body"),
+    ("/bus/day?date=2026-12-10", "body"),
+    ("/bus/fix", "body"),
 ]
 
 
