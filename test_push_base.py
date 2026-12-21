@@ -623,6 +623,36 @@ for label, stored_at, seen_at, want in (("none stored, none on the copy: lands",
     c.close()
     r = decided(OWNER, rid, copy if seen_at else bare, "approved", "fine for one trip", base=base, touched=NAMED)
     check("a go, sentAt %s" % label, reasons(r) == want and landed(r) == (not want), str(r))
+# It says so only while nobody but the server writes it. The driver of a check could put the first sending's back on
+# the second, and a go given on the first then landed.
+for n, (label, pair) in enumerate((("without base and touched", lambda b: {}),
+                                   ("naming it", lambda b: {"base": b, "touched": ["sentAt"]}))):
+    rid = "gc-mark-%d" % n
+    at = stamp()
+    assert landed(push(DRV, "gatechecks", {"id": rid, "busId": "b3", "driverId": "d-dr", "status": "open",
+                                           "startedAt": at, "items": AC_FAILED}, at))
+    first, base = step(DRV, rid, status="awaiting")
+    step(SUP2, rid, status="held", decision={"reason": "AC not cold"})
+    second, at = step(DRV, rid, status="awaiting", items=TYRES_FAILED)
+    r = push(DRV, "gatechecks", dict(second, sentAt=first["sentAt"]), stamp(), **pair(at))
+    got, _ = row("gatechecks", rid)
+    check("the driver writes the first sending's sentAt over the second's, %s: the server's stands" % label,
+          got.get("sentAt") == second["sentAt"] and got["status"] == "awaiting", "%s %s" % (r, got))
+    r = decided(OWNER, rid, first, "approved", "AC is fine for one trip", base=base, touched=NAMED)
+    check("  ...and a go on the copy of the first sending is refused, saying so",
+          reasons(r) == SENT_AGAIN and row("gatechecks", rid)[0]["status"] == "awaiting",
+          "%s %s" % (r, row("gatechecks", rid)[0]))
+before = row("gatechecks", "gc-mark-0")
+unpulled = {k: v for k, v in before[0].items() if k != "sentAt"}
+r = push(DRV, "gatechecks", dict(unpulled, serviceId="svc-old"), before[1] - 1)
+check("a driver's older save, from before the phone had its sentAt: refused as stale, putting it back being no correction",
+      reasons(r) == ["stale"] and row("gatechecks", "gc-mark-0") == before, str(r))
+upd = stamp()
+r = push(DRV, "gatechecks", dict(unpulled, serviceId="svc-7"), upd)
+got, now = row("gatechecks", "gc-mark-0")
+check("  ...a newer one lands with the server's, stamped later than it was sent, so that the phone pulls it",
+      landed(r) and got.get("serviceId") == "svc-7" and got.get("sentAt") == before[0]["sentAt"] and now > upd,
+      "%s %s at %s, sent at %s" % (r, got, now, upd))
 # Without the pair nothing of this applies: bc79b27's verdicts, in its words.
 first, base = sent_twice("gc-again-plain")
 before = row("gatechecks", "gc-again-plain")
@@ -633,6 +663,11 @@ check("without base and touched, a go on the copy of the first sending: refused 
 r = decided(OWNER, "gc-again-plain", before[0], "approved", "fine for one trip")
 check("  ...and on the second sending it lands", landed(r)
       and row("gatechecks", "gc-again-plain")[0]["status"] == "approved", str(r))
+first, base = sent_twice("gc-again-same", AC_FAILED)
+r = decided(OWNER, "gc-again-same", first, "approved", "AC is fine for one trip")
+check("  ...and with the same item failed on both, refused on the first sending's copy, by its sentAt alone",
+      reasons(r) == ["the office decides go or hold; it does not change the check"]
+      and row("gatechecks", "gc-again-same")[0]["status"] == "awaiting", str(r))
 
 print("\nThe guards judge a job card as it will be stored, as they judge the latest copy")
 # A mechanic's note on their open copy of a card signed off since. The guard saw the phone's status, open, on a

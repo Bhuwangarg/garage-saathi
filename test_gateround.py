@@ -112,6 +112,12 @@ filled = dict(stored, items=items(fail="tyres"), status="awaiting")
 r = push(SUP, "gatechecks", "gc-1", filled)
 check("the supervisor who started it can fill it in and escalate", ok(r), why(r))
 
+early = round_rec()
+push(SUP, "gatechecks", "gc-6", dict(early))
+r = push(SUP, "gatechecks", "gc-6", dict(early, items={"water": {"ok": True}}, updatedAt=S.now_ms() + 5))
+check("  ...from the first item, passed before their phone has pulled the start back with their userId on it",
+      ok(r), why(r))
+
 print("\nBut does not clear their own")
 cur = next((x["data"] for x in S.pull(0, actor=OWNER).get("records", [])
             if x["store"] == "gatechecks" and x["id"] == "gc-1"), {})
@@ -130,7 +136,7 @@ r = push(DRIVER, "gatechecks", "gc-d2", round_rec(busId="b2", driverId="d2"))
 check("a driver still cannot check somebody else's bus", not ok(r),
       "applied=%r" % (r or {}).get("applied"))
 
-n = 13
+n = 14
 print("\n%d of %d checks passed." % (n - len(fails), n))
 if fails:
     print("FAILED: " + "; ".join(fails))

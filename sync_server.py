@@ -5280,6 +5280,30 @@ def _decided_unseen(stored, data, seen, actor):
     return None
 
 
+def _gate_marks_back(data, stored, paired, actor):
+    """Put back what the server wrote on a gate check, on a write by whoever fills the check in; whether that
+    changed what they sent.
+
+    When it was sent and released, and the decisions before the last, are the server's (contract 4.4), and nothing
+    kept the phone at the bus from writing over them. An earlier sending's `sentAt` put back on a later one let a go
+    given on the first stand for the second (_decided_unseen). Who ran the check is the server's too, and a phone
+    has no `userId` to send until it has pulled its own start back: without base and touched an item ticked before
+    then was refused, "who did the check, when and the selfie cannot be changed". A missing one is the sender, and
+    the guard judges it as it judges one that is sent; with the pair, _keep_untouched puts it back. The step that
+    stamps these does so in the guard, after this. What the office sends is compared as sent."""
+    if actor["role"] in MANAGER_ROLES and stored.get("userId") != actor["id"]:
+        return False
+    was = dict(data)
+    for f in ("sentAt", "releasedAt", "pastDecisions"):
+        if f in stored:
+            data[f] = stored[f]
+        else:
+            data.pop(f, None)
+    if not paired:
+        data.setdefault("userId", actor["id"])
+    return data != was
+
+
 def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     """Append an immutable record of each quantity change in one push.
 
@@ -5714,12 +5738,14 @@ def push(records, actor=None):
                 applied += 1
                 continue
             if actor:
+                seen = data.get("sentAt")       # the sending of a gate check this phone has seen, before any put-back
+                marked = (store == "gatechecks" and isinstance(existing, dict)
+                          and _gate_marks_back(data, existing, paired, actor))
                 before_guard = _as_compared(store, data)
                 cleared = ()
                 reason = None
                 if paired:
                     stored = json.loads(row[1])
-                    seen = data.get("sentAt")
                     cleared = _keep_untouched(store, data, stored, touched, actor)
                     if store == "gatechecks":
                         reason = _decided_unseen(stored, data, seen, actor)
@@ -5769,7 +5795,7 @@ def push(records, actor=None):
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
                 if (old_copy or _as_compared(store, data) != before_guard and not stale_undo
-                        or (relinked or recast) and (row is None or upd > (row[0] or 0))):
+                        or (relinked or recast or marked) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts

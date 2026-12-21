@@ -233,8 +233,9 @@ def kept(store, field, actor, stored, old):
     because the sender's role never receives it (no writer of these stores is sent a redacted copy today), by a
     guard that keeps it whatever the body says (who closed a card, a signed-off card's sign-off, and a card's crew
     against a mechanic, who does not set it), because it is the record's own key, which push() takes from the
-    envelope, or because a departure stands against an old copy, its status named or not (review of 18 Dec,
-    R2-1)."""
+    envelope, because it is the server's own mark on a gate check, which the one who ran it cannot take off (when it
+    was sent or released, the decisions before the last), or because a departure stands against an old copy, its
+    status named or not (review of 18 Dec, R2-1)."""
     if field == "id" or (store == "drivers" and old and field == "status"
                          and stored.get("status") in ("left", "archived")):
         return True
@@ -243,7 +244,8 @@ def kept(store, field, actor, stored, old):
         return True
     if (field in (S._MERGE_UNION_BY.get(store) or {}) or field in S._MERGE_MAX.get(store, ())
             or field in S._MERGE_NONNULL_MAX.get(store, ()) or field in S._MERGE_BY_KEY.get(store, ())
-            or (store, field) in (("jobcards", "partsUsed"), ("components", "history"))):
+            or (store, field) in (("jobcards", "partsUsed"), ("components", "history"))
+            or store == "gatechecks" and field in ("sentAt", "releasedAt", "pastDecisions")):
         return True
     return store == "jobcards" and (
         field == "closedBy" or field in ("verifiedBy", "verifiedAt") and stored.get("status") == "verified"
