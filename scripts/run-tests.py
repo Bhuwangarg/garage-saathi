@@ -138,6 +138,9 @@ PORT_VARS = {
     # The same devices on a bad line: the server keeps a change, its answer never arrives and the phone sends it again;
     # and bus positions posted beside five people at work.
     "test_seam_data_line.js": "SEAMLINE_PORT",
+    # A device the build before left with changes still to send, opened on this build, and the other way round when this
+    # build is taken back: both builds' own pages and servers, on one database.
+    "test_seam_data_upgrade.js": "SEAMUP_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

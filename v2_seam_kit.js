@@ -38,8 +38,9 @@ const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && 
 const same = (a, b) => canon(a === undefined ? '(none)' : a) === canon(b === undefined ? '(none)' : b);
 
 /* ---- the server --------------------------------------------------------------------------------------------------
- * Asked over its own stdin for what a check has to see or set up: `sql` (read only), `push` (S.push as a login of
- * this server, the road every device's records take) and `make` (a login the demo set does not have). */
+ * Asked over its own stdin for what a check has to see or set up: `sql` (read only), `change` (a statement run on its
+ * database by hand, committed), `push` (S.push as a login of this server, the road every device's records take) and
+ * `make` (a login the demo set does not have). */
 const SERVER_PY = `
 import json, os, secrets, sys, threading
 root, port, pinfile, people = sys.argv[1], int(sys.argv[2]), sys.argv[3], json.loads(sys.argv[4])
@@ -79,6 +80,10 @@ def answer(q):
         with S._lock:
             c = S.db(); r = [list(x) for x in c.execute(q["q"], q.get("args") or []).fetchall()]; c.close()
         return r
+    if q["op"] == "change":
+        with S._lock:
+            c = S.db(); n = c.execute(q["q"], q.get("args") or []).rowcount; c.commit(); c.close()
+        return n
     if q["op"] == "push":
         who = row(q["as"]) if q.get("as") else None
         return S.push(q["records"], {"id": who[0], "name": who[1], "role": who[2]} if who else None)
@@ -275,6 +280,7 @@ module.exports = function seamKit(o) {
     });
   }
   const sql = (q, args) => ask({ op: 'sql', q, args });
+  const change = (q, args) => ask({ op: 'change', q, args });          // answers how many rows it changed
   /* What the server holds for a record: { data, updatedAt, rev }, or null. */
   async function row(store, id) {
     const r = (await sql('SELECT data, updatedAt, rev FROM records WHERE store=? AND id=?', [store, id]))[0];
@@ -356,7 +362,7 @@ module.exports = function seamKit(o) {
       if (at.app === 'next') nextPage(at.root).forEach((s) => s.runInContext(c));
       else V2_PAGE.forEach((f) => script(path.join(at.root, 'v2', f)).runInContext(c));
       const get = (n) => vm.runInContext('typeof ' + n + ' === "undefined" ? undefined : ' + n, c);
-      ['DB', 'Sync', 'Cache', 'PullApply', 'S', 'App', 'Session', 'Kit', 'NextJob', 'NextMyWork', 'NextCounter', 'NextBusAdmin', 'NextFleet', 'NextCrew', 'Profile', 'Fuel']
+      ['DB', 'Sync', 'Cache', 'PullApply', 'S', 'App', 'Session', 'Kit', 'NextJob', 'NextMyWork', 'NextCounter', 'NextBusAdmin', 'NextFleet', 'NextCrew', 'NextTonight', 'NextPasses', 'Profile', 'Fuel']
         .forEach((n) => { d[n] = get(n); });
       if (d.Kit) { d.Kit.toast = (x) => { d.toasts.push(typeof x === 'string' ? x : clone(x)); }; }
       /* What the app is told when the server turns a change down, written down before the app's own handler has it. */
@@ -569,7 +575,7 @@ module.exports = function seamKit(o) {
     const only = process.env[P + '_ONLY'] ? new RegExp(process.env[P + '_ONLY']) : null;
     const t0 = Date.now();
     try {
-      await start(SERVER);
+      await start(o.first || SERVER);              // `first`: another tree's server, the one that was running before this one
       if (o.before) await o.before();
       for (const [name, fn] of cases) {
         if (only && !only.test(name)) continue;
@@ -589,7 +595,7 @@ module.exports = function seamKit(o) {
     process.exit(fails ? 1 : 0);
   }
 
-  return { SERVER, CLIENT, start, stop, sql, row, rows, seed, makeUser, device, devices, exchange, sentTo, differs, wholeCopy, check, everywhere, quietly, run,
+  return { SERVER, CLIENT, start, stop, sql, change, row, rows, seed, makeUser, device, devices, exchange, sentTo, differs, wholeCopy, check, everywhere, quietly, run,
     port: () => port };
 };
 Object.assign(module.exports, { sleep, clone, same });
