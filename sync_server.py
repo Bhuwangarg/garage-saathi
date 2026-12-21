@@ -5306,8 +5306,10 @@ def _gate_marks_back(data, stored, paired, actor):
     has no `userId` to send until it has pulled its own start back: without base and touched an item ticked before
     then was refused, "who did the check, when and the selfie cannot be changed". A missing one is the sender, and
     the guard judges it as it judges one that is sent; with the pair, _keep_untouched puts it back. The step that
-    stamps these does so in the guard, after this. What the office sends is compared as sent."""
-    if actor["role"] in MANAGER_ROLES and stored.get("userId") != actor["id"]:
+    stamps these does so in the guard, after this. A check just started has none of them (`stored` is empty): a
+    modified app could start one with a go on it that the owner never gave, which v1 shows as the check's history.
+    What the office sends is compared as sent."""
+    if stored and actor["role"] in MANAGER_ROLES and stored.get("userId") != actor["id"]:
         return False
     was = dict(data)
     for f in ("sentAt", "releasedAt", "pastDecisions"):
@@ -5807,8 +5809,8 @@ def push(records, actor=None):
                 continue
             if actor:
                 seen = data.get("sentAt")       # the sending of a gate check this phone has seen, before any put-back
-                marked = (store == "gatechecks" and isinstance(existing, dict)
-                          and _gate_marks_back(data, existing, paired, actor))
+                marked = (store == "gatechecks" and _gate_marks_back(
+                    data, existing if isinstance(existing, dict) else {}, paired, actor))
                 before_guard = _as_compared(store, data)
                 cleared = ()
                 reason = None

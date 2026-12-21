@@ -92,6 +92,13 @@ check("a driver cannot start a check for a bus that is not theirs",
 check("a check must start open", push(DRV, "gatechecks", dict(base, id="gc-y", status="released"))["rejected"] == 1)
 check("the driver starts their own check", push(DRV, "gatechecks", base)["applied"] == 1)
 check("userId is stamped from the token", stored("gc-1")["userId"] == "u-drvA")
+# What the server writes on a check, a phone cannot start one with: v1 shows the past decisions as the check's history.
+for who, actor in (("the driver", DRV), ("a supervisor", SUPER)):
+    made_up = dict(base, id="gc-made-up-" + actor["id"], sentAt=5, releasedAt=6,
+                   pastDecisions=[{"by": "u-owner", "verdict": "go", "reason": "AC is fine", "at": 5}])
+    check("%s starts a check with an owner's go on it that nobody gave, sent and released: none of it is stored" % who,
+          push(actor, "gatechecks", made_up)["applied"] == 1
+          and not {"sentAt", "releasedAt", "pastDecisions"} & set(stored(made_up["id"])))
 # Both apps leave userId to the server, so until the phone has pulled its start back the next save has none.
 early = dict(base, id="gc-early")
 push(DRV, "gatechecks", early)
