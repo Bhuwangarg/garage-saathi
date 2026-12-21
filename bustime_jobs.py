@@ -41,13 +41,15 @@ def trip_dates(now):
     return [(d - dt.timedelta(days=k)).isoformat() for k in (2, 1, 0)]
 
 
-def recompute(c, date, now, settings=Settings(), only_live=True):
+def recompute(c, date, now, settings=Settings(), only_live=True, timetable=None):
     """Evaluate every trip of `date`. Returns the number of trips evaluated."""
+    timetable = B.timetable(c) if timetable is None else timetable
     asg = B.assignments(c, date)
+    states = B.trip_states(c, date)
     done = 0
     for svc in B.services(c):
         sid = svc["service_id"]
-        stops = B.service_stops(c, sid, date)
+        stops = B.stops_on(timetable.get(sid) or [], date)
         if not stops:
             continue
         reg = (asg.get(sid) or (None, None))[0] or None
@@ -55,7 +57,7 @@ def recompute(c, date, now, settings=Settings(), only_live=True):
             if now < stops[0].sched_ms - 3 * 60 * MIN:
                 continue                               # not started
             if now > stops[-1].sched_ms + 12 * 60 * MIN:
-                state = B.trip_state(c, date, sid)
+                state = states.get(sid)
                 if state is not None and state.get("reg") == reg:
                     continue                           # long over and already final
         pings = B.pings_for(c, reg, stops[0].sched_ms - 3 * 60 * MIN, stops[-1].sched_ms + 12 * 60 * MIN) if reg else []
@@ -80,9 +82,10 @@ def tick(c, now, rows, mailer=None, env=None, defer_mail=False):
     sending it, so the caller can send it after letting go of the server's lock, then mark it sent."""
     env = os.environ if env is None else env
     trips = 0
+    timetable = B.timetable(c)
     for d in trip_dates(now):
-        A.resolve(c, d, now, rows)
-        trips += recompute(c, d, now)
+        A.resolve(c, d, now, rows, timetable)
+        trips += recompute(c, d, now, timetable=timetable)
     suggested = A.store_suggestions(c, rows.get("rbservices") or {})
     B.prune_pings(c, now - _ping_days(env) * 86400000)
     out = {"ok": True, "trips": trips, "suggested": suggested, "mailed": None, "mailNote": ""}
@@ -124,12 +127,10 @@ def _stop(e):
             "expected": (e["sched_ms"] + int(round(delay * MIN))) if pending and delay is not None else None}
 
 
-def _trip(c, date, svc, asg, now, settings, kinds):
-    sid = svc["service_id"]
-    evs = B.stop_events(c, date, date, sid)
+def _trip(date, svc, evs, state, asg, now, settings, kinds):
     if not evs:
         return None
-    state = B.trip_state(c, date, sid) or {}
+    sid = svc["service_id"]
     reg, source = asg.get(sid) or (None, None)
     reg = reg or None
     for e in evs:
@@ -185,9 +186,16 @@ def _computed_at(c):
 
 
 def trips_of(c, date, now, settings=Settings()):
+    # Each table is read once for the date, not once per service: this is what the office waits for when it
+    # opens On time, and asking per service was 265 round trips for 48 services (test_bustime_jobs RoundTrips).
     asg = B.assignments(c, date)
     kinds = _kinds(c)
-    out = [t for t in (_trip(c, date, svc, asg, now, settings, kinds) for svc in B.services(c)) if t]
+    states = B.trip_states(c, date)
+    events = {}
+    for e in B.stop_events(c, date, date):
+        events.setdefault(e["service_id"], []).append(e)
+    out = [t for t in (_trip(date, svc, events.get(svc["service_id"]), states.get(svc["service_id"]) or {}, asg, now,
+                             settings, kinds) for svc in B.services(c)) if t]
     out.sort(key=lambda t: (t["depSched"], t["serviceId"]))
     return out
 
@@ -234,26 +242,26 @@ def now_board(c, now, settings=Settings()):
                 continue
             live.append(t)
     if not upcoming:                                   # tomorrow's first departure, for the empty state
-        tomorrow = (dt.date.fromisoformat(B.ist_date(now)) + dt.timedelta(days=1)).isoformat()
-        for svc in B.services(c):
-            st = B.service_stops(c, svc["service_id"], tomorrow)
-            if st:
-                upcoming.append(st[0].sched_ms)
         today = B.ist_date(now)
+        tomorrow = (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()
+        timetable = B.timetable(c)
         for svc in B.services(c):
-            st = B.service_stops(c, svc["service_id"], today)
-            if st and st[0].sched_ms > now + 60 * MIN:
-                upcoming.append(st[0].sched_ms)
+            first = (timetable.get(svc["service_id"]) or [None])[0]
+            if first:
+                upcoming.append(B.ist_ms(tomorrow, first["sched"], first["day"]))
+                leaves = B.ist_ms(today, first["sched"], first["day"])
+                if leaves > now + 60 * MIN:
+                    upcoming.append(leaves)
     return {"computedAt": _computed_at(c), "services": len(B.services(c)),
             "nextDep": min(upcoming) if upcoming else None, "trips": live}
 
 
 # ---------------------------------------------------------------- what to fix
 
-def chronic_stops(c, date_from, date_to, min_days=3, late_share=0.6, on_time_min=5.0):
+def chronic_stops(events, min_days=3, late_share=0.6, on_time_min=5.0):
     """Stops late on most days. If the delay is steady the timetable is wrong there (suggest the median actual
     time); if it varies, the cause is on the ground and the stop goes to operations."""
-    evs = [e for e in B.stop_events(c, date_from, date_to) if e["status"] in MEASURED]
+    evs = [e for e in events if e["status"] in MEASURED]
     by = {}
     for e in evs:
         by.setdefault((e["service_id"], e["seq"]), []).append(e)
@@ -277,10 +285,10 @@ def chronic_stops(c, date_from, date_to, min_days=3, late_share=0.6, on_time_min
     return out
 
 
-def legs(c, date_from, date_to, min_days=3):
+def legs(events, min_days=3):
     """Per pair of consecutive stops: scheduled minutes against the median actual minutes."""
     trips = {}
-    for e in B.stop_events(c, date_from, date_to):
+    for e in events:
         trips.setdefault((e["date"], e["service_id"]), {})[e["seq"]] = e
     runs = {}
     for (d, sid), by_seq in trips.items():
@@ -312,21 +320,18 @@ def _start_hm(text):
 def fix_report(c, today, now, rbservices=None, settings=Settings()):
     start = (dt.date.fromisoformat(today) - dt.timedelta(days=FIX_DAYS - 1)).isoformat()
     svc = {s["service_id"]: s for s in B.services(c)}
-    first = {}
-    for sid in svc:
-        rows = B.stop_rows(c, sid)
-        if rows:
-            first[sid] = rows[0]["sched"]
-    days = {e["date"] for e in B.stop_events(c, start, today) if e["status"] in MEASURED}
+    first = {sid: rows[0]["sched"] for sid, rows in B.timetable(c).items() if sid in svc}
+    events = B.stop_events(c, start, today)
+    days = {e["date"] for e in events if e["status"] in MEASURED}
     stops = [{"serviceId": x["service_id"], "route": svc.get(x["service_id"], {}).get("route", ""),
               "dep": first.get(x["service_id"]), "stop": x["stop"], "sched": x["sched"], "lateDays": x["late_days"],
               "days": x["days"], "medianMin": x["median_delay"], "spreadMin": x["spread"],
               "action": "retime" if x["suggested"] else "ops", "suggested": x["suggested"]}
-             for x in chronic_stops(c, start, today, on_time_min=settings.on_time_min)]
+             for x in chronic_stops(events, on_time_min=settings.on_time_min)]
     lg = [{"serviceId": x["service_id"], "route": svc.get(x["service_id"], {}).get("route", ""),
            "dep": first.get(x["service_id"]), "from": x["from"], "to": x["to"], "days": x["days"],
            "schedMin": x["sched_min"], "actualMin": x["median_min"], "gapMin": x["gap_min"]}
-          for x in legs(c, start, today)]
+          for x in legs(events)]
     rb = rbservices or {}
     matches = []
     for rb_id, (its_id, ok) in sorted(B.service_map(c).items()):

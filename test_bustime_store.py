@@ -57,6 +57,10 @@ check("the later assignment replaces the earlier", a["125484"] == ("RJ14PA1024",
 B.clear_assignment(c, "2026-12-11", "125484")
 check("cleared", B.assignments(c, "2026-12-11") == {})
 
+tt = B.timetable(c)
+check("the timetable in one read is what each service's own read gives",
+      set(tt) == {s["service_id"] for s in B.services(c)} and all(tt[k] == B.stop_rows(c, k) for k in tt))
+
 print("Positions")
 T = 1_800_000_000_000
 B.add_pings(c, "RJ14PA1023", [(T + 60000, 26.1, 75.1, 40.0), (T, 26.0, 75.0, 0.0)])
@@ -76,6 +80,16 @@ B.save_trip(c, "2026-12-11", "125484", "RJ14PA1023", res, T)
 ev = B.stop_events(c, "2026-12-11", "2026-12-11")
 check("one event per stop", [e["seq"] for e in ev] == [0, 1] and ev[0]["reg"] == "RJ14PA1023")
 check("trip state kept", B.trip_state(c, "2026-12-11", "125484")["reg"] == "RJ14PA1023")
+check("and given with the date's others", B.trip_states(c, "2026-12-11")["125484"] == B.trip_state(c, "2026-12-11", "125484"))
+long = [E.Stop(i, "P%d" % i, 26.0 + i * 0.05, 75.0, T + i * 60000) for i in range(160)]
+B.save_trip(c, "2026-12-12", "LONG", "RJ14PA1023", E.evaluate_trip(long, [], T), T)
+ev = B.stop_events(c, "2026-12-12", "2026-12-12")
+check("a trip of 160 stops keeps every one of them", [(e["seq"], e["name"], e["sched_ms"]) for e in ev]
+      == [(s.seq, s.name, s.sched_ms) for s in long])
+B.save_trip(c, "2026-12-12", "LONG", "RJ14PA2002", E.evaluate_trip(long[:90], [], T + 1), T + 1)
+ev = B.stop_events(c, "2026-12-12", "2026-12-12")
+check("saved again with 90 stops and another bus, it is those 90 with that bus",
+      len(ev) == 90 and {(e["reg"], e["updated"]) for e in ev} == {("RJ14PA2002", T + 1)})
 check("report not yet sent", not B.report_sent(c, "2026-12-11"))
 B.mark_report_sent(c, "2026-12-11", T)
 B.mark_report_sent(c, "2026-12-11", T + 1)

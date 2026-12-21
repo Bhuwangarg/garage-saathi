@@ -211,6 +211,78 @@ class Mail(unittest.TestCase):
                                    "BUS_REPORT_TO": "m@x"}).sender, "b@x")
 
 
+class Counting:
+    """A connection that counts the statements asked of it. Each is a network round trip in production."""
+
+    def __init__(self, c):
+        self.c, self.n = c, 0
+
+    def execute(self, sql, params=()):
+        self.n += 1
+        return self.c.execute(sql, params)
+
+    def commit(self):
+        self.n += 1
+        return self.c.commit()
+
+
+def fleet(n):
+    """n services of 15 stops leaving through the day, each with its own bus reporting every 10 minutes."""
+    c = fresh()
+    c.execute("DELETE FROM bt_services")
+    c.execute("DELETE FROM bt_stops")
+    rows_ = []
+    for i in range(n):
+        dep = (i * 1440 // n) // 5 * 5
+        for k in range(15):
+            m = dep + k * 40
+            rows_.append({"service_id": "F%03d" % i, "route": "R%d" % i, "seq": k, "stop": "F%d.%d" % (i, k),
+                          "lat": 20.0 + i * 0.1 + k * 0.05, "lng": 75.0, "time": "%02d:%02d" % (m // 60 % 24, m % 60),
+                          "day": m // 1440, "kind": "boarding"})
+    B.import_schedule(c, rows_)
+    for d in (D0, D1):
+        for i in range(n):
+            reg = "RJ14PA%04d" % (2000 + i)
+            B.set_assignment(c, d, "F%03d" % i, reg, "office")
+            dep = B.ist_ms(d, rows_[i * 15]["time"])
+            B.add_pings(c, reg, [(dep + k * 10 * MIN, 20.0 + i * 0.1 + k * 0.0125, 75.0, 30) for k in range(57)])
+    return c
+
+
+class RoundTrips(unittest.TestCase):
+    """A screen's read asks the database the same number of times for 5 services as for 40. Asked per service
+    it was 265 statements for the 48 services of this fleet and 1,067 for 200 (measured on fc2a0e4), which is
+    a second or more of waiting on a database 3 ms away."""
+
+    NOW = B.ist_ms(D1, "12:00")
+
+    def counts(self, n):
+        c = fleet(n)
+        t = Counting(c)
+        J.tick(t, self.NOW, rows(), mailer=None)
+        tick, out = t.n, {}
+        for name, fn in (("now", lambda k: J.now_board(k, self.NOW)), ("day", lambda k: J.day_report(k, D1, self.NOW)),
+                         ("fix", lambda k: J.fix_report(k, D1, self.NOW)),
+                         # With every service gone for the day the list is empty and says when the next bus leaves.
+                         ("now, nothing due", lambda k: J.now_board(k, self.NOW + 5 * 86400000))):
+            k = Counting(c)
+            fn(k)
+            out[name] = k.n
+        trips = c.execute("SELECT COUNT(*) FROM bt_trip_state").fetchone()[0]
+        return tick, trips, out
+
+    def test_a_read_costs_the_same_for_five_services_and_forty(self):
+        (_, few_trips, few), (_, many_trips, many) = self.counts(5), self.counts(40)
+        self.assertGreater(many_trips, few_trips)
+        self.assertEqual(few, many)
+        self.assertLess(max(many.values()), 30)
+
+    def test_a_tick_writes_a_trip_in_a_few_statements_not_one_a_stop(self):
+        (few, few_trips, _), (many, many_trips, _) = self.counts(5), self.counts(40)
+        per_trip = (many - few) / (many_trips - few_trips)
+        self.assertLessEqual(per_trip, 6)
+
+
 class Prune(unittest.TestCase):
     def test_old_positions_go_after_ping_days(self):
         c = fresh()
