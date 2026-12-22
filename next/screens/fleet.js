@@ -238,7 +238,7 @@ var NextFleet = (function (root) {
      (no card yet reads as on the road), a score, a km/l, a month's litres. */
   function arriving(ctx, redraw) { return T().arriving(ctx, redraw); }
 
-  var state = { seg: 'buses', chip: null, q: '', limit: CAP, view: 'worst', rv: 'all', fuelKind: 'fuel', fuelAll: false, fuelHist: 10 };
+  var state = { seg: 'buses', chip: null, q: '', limit: CAP, view: 'worst', rv: 'all', fuelKind: 'fuel', fuelAll: false, fuelHist: 10, rvQ: '', rvShown: RV_CAP };
 
   /* ===== which segments ==================================================================================== */
 
@@ -1028,47 +1028,111 @@ var NextFleet = (function (root) {
     return { ms: ms, text: ms === null ? '' : Kt().day(ms) };
   }
 
+  /* what somebody wrote, or nothing: a field that holds no text is no text, never "[object Object]" */
+  function text1(v) { return typeof v === 'string' || typeof v === 'number' ? String(v) : ''; }
+  function crewIdsOf(r) {
+    return (Array.isArray(r.crew) ? r.crew : []).map(function (c) { return c && c.crewId != null ? String(c.crewId) : ''; }).filter(Boolean);
+  }
+
+  /* The reviews of one answer of the server's, newest first, and the crew's names beside them: { names, all: [{ r, ms,
+     ids, hay }], by: person id -> theirs }. Made once and kept until the answer or the crew list is another one: a search
+     draws at every letter, and putting thousands of reviews in order for each is most of what a letter would cost. `hay` is
+     the text a search looks in (next/sheets/reviewfind.js textOf), made for a review the first time one asks. */
+  var rvIx = null;
+  function reviewIndex(body, drivers) {
+    if (rvIx && rvIx.body === body && rvIx.drivers === drivers) return rvIx;
+    var names = Object.create(null), by = Object.create(null);
+    (list(drivers) || []).forEach(function (d) { if (live(d)) names[d.id] = text1(d.name) || String(d.id); });
+    var all = body.reviews.filter(function (r) { return !!r && typeof r === 'object'; }).map(function (r) { return { r: r, ms: reviewDay(r).ms, ids: crewIdsOf(r), hay: null }; });
+    all.sort(function (x, y) { return (y.ms || 0) - (x.ms || 0); });
+    all.forEach(function (e) {
+      e.ids.forEach(function (id, i) { if (e.ids.indexOf(id) === i) (by[id] || (by[id] = [])).push(e); });
+    });
+    rvIx = { body: body, drivers: drivers, names: names, all: all, by: by };
+    return rvIx;
+  }
+  /* every review of this answer traced to one person, newest first: the person sheet's three, its "See all", and that sheet */
+  function reviewsOf(body, drivers, id) { return reviewIndex(body, drivers).by[String(id)] || []; }
+
+  /* Calls fn once a frame however often it is asked for within one: letters typed faster than a slow PC draws make one
+     drawing, not one each. Not under a press either (kit.js afterPress). With no frames to wait for (the node suites) fn
+     runs at once. */
+  function perFrame(fn) {
+    var asked = false;
+    function go() { asked = false; Kt().afterPress(fn); }
+    return function () {
+      if (asked) return;
+      if (typeof root.requestAnimationFrame !== 'function') { go(); return; }
+      asked = true;
+      root.requestAnimationFrame(go);
+    };
+  }
+
+  /* One review: its stars and day, the words, then the bus and the crew it is traced to. `under` is what the screen puts
+     below (Reviews: S2's action buttons); the sheet of one person's reviews puts nothing. */
+  function rvCard(r, names, coming, under) {
+    var tags = '', said = text1(r.comment), reg = text1(r.regNo);
+    if (reg) tags += '<span class="k-badge k-b-grey">' + esc(reg) + '</span>';
+    crewIdsOf(r).forEach(function (id) { tags += '<span class="k-badge k-b-grey">' + esc(names[id] || coming || W.t('n4FlRvNobody')) + '</span>'; });
+    if (!tags) tags = '<span class="k-badge k-b-grey">' + esc(W.t('n4FlRvNobody')) + '</span>';
+    return '<div class="n4-card n4-rv">' + '<div class="n4-rv-h">' + (isNum(r.stars) ? stars(r.stars) : '') + '<span class="n4-rv-w">' + esc(reviewDay(r).text) + '</span></div>' +
+      (said ? '<p class="n4-rv-t">\u201c' + esc(said) + '\u201d</p>' : '') + '<div class="n4-rv-g">' + tags + '</div>' + (under || '') + '</div>';
+  }
+
+  function reviewsAnswer() {
+    var CR = root.CrewRv;
+    try { return CR && CR.ensure ? CR.ensure() : null; } catch (e) { return null; }
+  }
   function reviewsBody(ctx) {
-    var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
+    var K = Kt(), u = T();
     u.ensureLoaded(ctx, ['drivers']);
-    var CR = root.CrewRv, a = null;
-    try { a = CR && CR.ensure ? CR.ensure() : null; } catch (e) { a = null; }
+    var a = reviewsAnswer();
     if (!a || !a.body || !Array.isArray(a.body.reviews)) {
       var why = a && a.state === 'offline' ? 'n4FlRvOffline' : (a && a.state === 'failed' ? 'n4FlRvFailed' : 'n4FlRvAsking');
       return (a && (a.state === 'offline' || a.state === 'failed')) ? K.empty({ icon: 'cloud-off', title: W.t(why) }) : K.skeleton(3) + '<p class="k-foot">' + esc(W.t('n4FlRvAsking')) + '</p>';
     }
-    var names = {}, coming = arriving(ctx);
-    (list(cache.drivers) || []).forEach(function (d) { if (live(d)) names[d.id] = String(d.name || d.id); });
-    var all = a.body.reviews.filter(function (r) { return !!r; });
-    all.sort(function (x, y) { return (reviewDay(y).ms || 0) - (reviewDay(x).ms || 0); });
-    var low = all.filter(function (r) { return isNum(r.stars) && r.stars <= 2; });
-    var untraced = all.filter(function (r) { return !(Array.isArray(r.crew) && r.crew.length); });
+    if (root.NextReviewFind && root.NextReviewFind.prepare) {
+      var ix = reviewIndex(a.body, u.cacheNow().drivers);
+      if (!ix.ready) { ix.ready = true; root.NextReviewFind.prepare(ix.all, ix.names, function () { return rvIx === ix; }); }
+    }
+    /* the box is outside what a letter draws again, so the cursor and the keyboard stay (parity UI 9.1) */
+    return (root.NextReviewFind && root.NextReviewFind.textOf ? K.search({ id: 'n4-rvq', placeholder: W.t('rfSearch') }) : '') +
+      '<div id="n4-rv-list">' + reviewsList(ctx, a.body) + '</div>';
+  }
+  /* Under the search box: the chips, each with the number of matches under it, the cards, and Show more. */
+  function reviewsList(ctx, body) {
+    var K = Kt(), F = root.NextReviewFind, coming = arriving(ctx), ix = reviewIndex(body, T().cacheNow().drivers);
+    var ws = F && F.words ? F.words(state.rvQ) : [], all = ix.all;
+    if (ws.length) all = all.filter(function (e) { return F.found(e, ws, ix.names); });
+    var low = all.filter(function (e) { return isNum(e.r.stars) && e.r.stars <= 2; });
+    var untraced = all.filter(function (e) { return !e.ids.length; });
     var which = state.rv === 'low' ? low : state.rv === 'untraced' ? untraced : all;
-    var chips = K.chips({
-      id: 'n4Rv', on: state.rv,
-      items: [{ id: 'all', label: W.t('n4FlRvAll'), count: all.length }, { id: 'low', label: W.t('n4FlRvLow'), count: low.length }, { id: 'untraced', label: W.t('n4FlRvUntraced'), count: untraced.length }]
-    });
-    var shown = which.slice(0, state.limit === CAP ? RV_CAP : state.limit);
-    var cards = shown.map(function (r) {
-      var tags = '';
-      if (r.regNo) tags += '<span class="k-badge k-b-grey">' + esc(r.regNo) + '</span>';
-      (r.crew || []).forEach(function (c) { tags += '<span class="k-badge k-b-grey">' + esc(names[c.crewId] || coming || W.t('n4FlRvNobody')) + '</span>'; });
-      if (!tags) tags = '<span class="k-badge k-b-grey">' + esc(W.t('n4FlRvNobody')) + '</span>';
-      return '<div class="n4-card n4-rv">' + '<div class="n4-rv-h">' + (isNum(r.stars) ? stars(r.stars) : '') + '<span class="n4-rv-w">' + esc(reviewDay(r).text) + '</span></div>' +
-        (r.comment ? '<p class="n4-rv-t">“' + esc(String(r.comment)) + '”</p>' : '') + '<div class="n4-rv-g">' + tags + '</div>' +
+    /* a name typed while the crew are still on their way finds nobody yet: no number, and not "Nothing matches" */
+    var unsure = ws.length > 0 && !!coming;
+    function chip(id, word, l) { var o = { id: id, label: W.t(word) }; if (!unsure) o.count = l.length; return o; }
+    var chips = K.chips({ id: 'n4Rv', on: state.rv, items: [chip('all', 'n4FlRvAll', all), chip('low', 'n4FlRvLow', low), chip('untraced', 'n4FlRvUntraced', untraced)] });
+    var shown = which.slice(0, state.rvShown);
+    var cards = shown.map(function (e) {
+      var r = e.r;
+      return rvCard(r, ix.names, coming,
         /* reviewActions (gaps UI 2.2): S2's button row under the tags, '' for a review traced to nobody or a reader with neither cap */
-        (typeof NextCrew !== 'undefined' && NextCrew.reviewButtons ? NextCrew.reviewButtons(ctx, r) : '') + '</div>';
+        (typeof NextCrew !== 'undefined' && NextCrew.reviewButtons ? NextCrew.reviewButtons(ctx, r) : ''));
     }).join('');
-    var more = which.length > shown.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="n4FlMore">' + esc(W.t('n4FlRvSeeAll', [which.length - shown.length])) + '</button>' : '';
-    return '<div class="n4-chiprow">' + chips + '</div>' +
-      (cards ? '<div class="n4-rvs">' + cards + '</div>' + more : K.empty({ icon: 'star', title: W.t('n4FlRvNone', [state.rv === 'low' ? W.t('n4FlRvLow') : W.t('n4FlRvUntraced')]) }));
+    var out = '<div class="n4-chiprow">' + chips + '</div>';
+    if (cards) {
+      return out + '<div class="n4-rvs">' + cards + '</div>' +
+        (which.length > shown.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="n4RvMore">' + esc(W.t('n4FlRvSeeAll', [Math.min(RV_CAP, which.length - shown.length)])) + '</button>' : '');
+    }
+    if (unsure) return out + '<p class="n4-count">' + esc(coming) + '</p>' + K.skeleton(3);
+    if (ws.length && !all.length) return out + '<p class="k-foot">' + esc(W.t('shNothing', [String(state.rvQ).replace(/^\s+|\s+$/g, '')])) + '</p>';
+    return out + K.empty({ icon: 'star', title: W.t('n4FlRvNone', [W.t(state.rv === 'low' ? 'n4FlRvLow' : state.rv === 'untraced' ? 'n4FlRvUntraced' : 'n4FlRvAll')]) });
   }
 
   /* ===== the screens ======================================================================================= */
 
   function show(o) {
     o = o || {};
-    if (o.seg) { state.seg = String(o.seg); state.q = ''; state.limit = CAP; }
+    if (o.seg) { state.seg = String(o.seg); state.q = ''; state.limit = CAP; state.rvShown = RV_CAP; }
     state.chip = o.chip || null;
   }
 
@@ -1097,12 +1161,23 @@ var NextFleet = (function (root) {
       box.value = state.q;
       box.addEventListener('input', function () { state.q = box.value; state.limit = CAP; repaintList(); });
     }
+    function drawReviews() {
+      var host = el.querySelector('#n4-rv-list'), a = host ? reviewsAnswer() : null;
+      if (!host) return;
+      if (a && a.body && Array.isArray(a.body.reviews)) host.innerHTML = reviewsList(ctx, a.body); else repaintAll();
+    }
+    var find = el.querySelector('#n4-rvq'), typing = perFrame(drawReviews);
+    if (find) {
+      find.value = state.rvQ;
+      find.addEventListener('input', function () { state.rvQ = find.value; state.rvShown = RV_CAP; typing(); });
+    }
     if (typeof App !== 'undefined' && App.slotRows) K.on(el, 'slot', App.slotOpen(ctx));
     K.on(el, 'n4Bus', function (b) { ctx.open('bus', { id: String(b.args) }, b); });
     K.on(el, 'n4Person', function (b) { ctx.open('person', { id: String(b.args) }, b); });
     K.on(el, 'n4Chip', function (b) { var w = String(b.args); state.chip = state.chip === w ? null : w; state.limit = CAP; repaintAll(); });
     K.on(el, 'n4View', function (b) { state.view = String(b.args); state.limit = CAP; repaintAll(); });
-    K.on(el, 'n4Rv', function (b) { state.rv = String(b.args); state.limit = CAP; repaintAll(); });
+    K.on(el, 'n4Rv', function (b) { state.rv = String(b.args); state.rvShown = RV_CAP; drawReviews(); });
+    K.on(el, 'n4RvMore', function () { state.rvShown += RV_CAP; drawReviews(); });
     K.on(el, 'n4FlMore', function () { state.limit += CAP; repaintAll(); });
     K.on(el, 'n4FuelNew', function (b) { ctx.open('fuelEntry', {}, b); });
     K.on(el, 'n4Fill', function (b) { ctx.open('fuelFill', { key: String(b.args) }, b); });
@@ -1127,7 +1202,7 @@ var NextFleet = (function (root) {
       wire(el, ctx, state.seg, paint);
       if (state.seg === 'money' && root.NextMoney) root.NextMoney.settle(el);
     }
-    K.on(el, 'n4Seg', function (b) { state.seg = String(b.args); if (typeof App !== 'undefined' && App.count) { try { App.count('seg:' + state.seg); } catch (e) { /* counting never blocks */ } } state.q = ''; state.chip = null; state.limit = CAP; paint(); });
+    K.on(el, 'n4Seg', function (b) { state.seg = String(b.args); if (typeof App !== 'undefined' && App.count) { try { App.count('seg:' + state.seg); } catch (e) { /* counting never blocks */ } } state.q = ''; state.chip = null; state.limit = CAP; state.rvShown = RV_CAP; paint(); });
     paint();
   }
 
@@ -1259,6 +1334,28 @@ var NextFleet = (function (root) {
     return t === t ? t : null;
   }
 
+  /* The person sheet's Reviews group: the three newest traced to them, "See all {n}" when there are more, and the score
+     line. With no answer of the server's yet it says so; the sheet draws the group again when there is one. */
+  function personReviews(d, coming) {
+    var K = Kt(), u = T(), id = String(d.id), body = rvBody(), rows, foot;
+    function quiet(word) { return [K.row({ title: { html: '<span class="k-muted">' + esc(W.t(word)) + '</span>' } })]; }
+    if (!body) {
+      var a = reviewsAnswer(), st = a ? a.state : 'failed';
+      rows = quiet(st === 'offline' ? 'n4FlRvOffline' : st === 'failed' ? 'n4FlRvFailed' : 'n4FlRvAsking');
+    } else {
+      var p = root.CrewRv.personOf(body, d.id), theirs = reviewsOf(body, u.cacheNow().drivers, id);
+      rows = theirs.slice(0, 3).map(function (e) {
+        var r = e.r, said = text1(r.comment);
+        return K.row({ title: { html: (isNum(r.stars) ? stars(r.stars) : '') }, sub: said ? '\u201c' + said + '\u201d' : undefined, right: { text: reviewDay(r).text } });
+      });
+      if (!rows.length) rows = coming ? [K.row({ title: { html: '<span class="k-muted">' + esc(coming) + '</span>' } })] : quiet('n4FlNoReviewsOf');
+      /* every one of them is a sheet away (parity UI 9.3) */
+      if (theirs.length > 3) rows.push(K.row({ act: 'slot', args: { sheet: 'personReviews', args: { id: id } }, title: W.t('seeAll') + ' ' + u.group(theirs.length), chevron: true, control: 'person-reviews-all' }));
+      foot = p && isNum(p.score) ? W.t('n4FlRvAverage', [p.counted, isNum(p.avg) ? p.avg.toFixed(1) : '\u2014']) : (p && p.counted != null ? W.t('n4FlRvFew') : undefined);
+    }
+    return K.group({ head: W.t('n4FlReviewsHead'), rows: rows, foot: foot });
+  }
+
   function personSpec(args, ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     var d = null;
@@ -1305,17 +1402,7 @@ var NextFleet = (function (root) {
         })
       });
     }
-    var rvH = '';
-    var CR = root.CrewRv, body = ctx.can('crewReviews') ? rvBody() : null;
-    if (body && CR) {
-      var p = CR.personOf(body, d.id), revs = p && p.reviews ? p.reviews.slice(0, 3) : [];
-      rvH = K.group({
-        head: W.t('n4FlReviewsHead'),
-        rows: revs.length ? revs.map(function (r) { return K.row({ title: { html: (isNum(r.stars) ? stars(r.stars) : '') }, sub: r.comment ? '“' + String(r.comment) + '”' : undefined, right: { text: reviewDay(r).text } }); })
-          : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoReviewsOf')) + '</span>' } })],
-        foot: p && isNum(p.score) ? W.t('n4FlRvAverage', [p.counted, isNum(p.avg) ? p.avg.toFixed(1) : '—']) : (p && p.counted != null ? W.t('n4FlRvFew') : undefined)
-      });
-    }
+    var CR = root.CrewRv, rvH = ctx.can('crewReviews') && CR ? named(personReviews(d, coming), 'person-reviews') : '';
     var notes = '';
     if (ctx.can('crewNote') && list(cache.crewnotes)) {
       var ns = list(cache.crewnotes).filter(function (n) { return live(n) && String(n.crewId || n.driverId) === String(d.id); }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); }).slice(0, 5);
@@ -1326,8 +1413,19 @@ var NextFleet = (function (root) {
       name: 'person', title: String(d.name || d.id), detent: 'large',
       /* UI 5.1: head, 90 days, Signing in, papers, reviews, notes, then S2's action groups */
       body: head + stat + slotGroup('personSignin', ctx, d, W.t('shSigningIn')) + (ctx.can('manageDrivers') ? named(docs, 'person-docs') : docs) +
-        (ctx.can('crewReviews') ? named(rvH, 'person-reviews') : rvH) + named(notes, 'person-notes') + slotGroup('personActions', ctx, d),
-      onOpen: function (h) { if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx)); }
+        rvH + named(notes, 'person-notes') + slotGroup('personActions', ctx, d),
+      onOpen: function (h) {
+        if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx));
+        if (!rvH) return;
+        function drawRv() {
+          var g = h.el.querySelector('[data-control="person-reviews"]');
+          if (g) g.outerHTML = named(personReviews(d, arriving(ctx, laterRv)), 'person-reviews');
+        }
+        function laterRv() { K.afterPress(drawRv); }
+        arriving(ctx, laterRv);
+        /* opened before the server's answer about the reviews (a person out of the duty log, or a bus): it comes in here */
+        if (!rvBody() && CR.get) CR.get(false).then(laterRv);
+      }
     };
   }
 
@@ -1558,7 +1656,7 @@ var NextFleet = (function (root) {
 
   var api = {
     segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows, faceOf: faceOf, docsExpiring: docsExpiring,
-    validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, STORES: BUS_STORES, _state: state
+    validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, rvCard: rvCard, reviewDay: reviewDay, reviewIndex: reviewIndex, reviewsOf: reviewsOf, perFrame: perFrame, RV_CAP: RV_CAP, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

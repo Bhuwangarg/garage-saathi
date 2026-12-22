@@ -54,7 +54,7 @@ const ALLOW = [
   /* Owner's decisions (saathi-next-gaps-ux.md section 8), not gaps to park: each stays out until he answers. */
   { roles: ['owner', 'supervisor'], caps: ['people'],
     why: '"people" is a v2 tab name, not an action; Saathi Next gates its People segment on crewPerf' },
-  { roles: ['owner'], caps: ['assignDriver', 'gateCheck'],
+  { roles: ['owner'], caps: ['gateCheck'],
     why: 'the owner has no Tonight tab (UX "Owner: three places", four tabs at most); grep -n "tonight" next/app.js next/desk.js shows Tonight only in the supervisor and crew manager homes. Gate decisions reach him through Inbox (gateDecide). Whether to add a Tonight place for him is his call' },
   { roles: ['owner'], caps: ['bulkArchiveCrew'],
     why: 'never built in v2 (a v1 button that empties every bus); the owner decides whether to build it or drop the cap' }

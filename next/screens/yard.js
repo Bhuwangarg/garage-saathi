@@ -298,7 +298,10 @@ var NextYard = (function (root) {
     if (v.seg === 'away' && typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('yardAway', ctx);
     html += '<div class="fl-list" id="fl-yard-list" data-control="yard-list">' + (loaded ? list() : K1.skeleton(3)) + '</div>';
     if (v.seg === 'yard' && loaded && !v.q) html += mechHtml(cache, ctx);
-    if (v.seg === 'done' && loaded && typeof App !== 'undefined' && App.slotGroup) html += App.slotGroup('yardDone', ctx);      // "Every job card" (jobhistory.js)
+    if (v.seg === 'done' && loaded && typeof App !== 'undefined' && App.slotGroup) {
+      var more = App.slotGroup('yardDone', ctx);      // "Every job card" (jobhistory.js)
+      if (more) html += '<div class="sh-gap"></div>' + more;
+    }
     el.innerHTML = html + '</div>';
 
     var q = el.querySelector('#fl-yard-q');

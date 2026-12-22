@@ -83,6 +83,43 @@
     return out.sort((a, b) => a.since - b.since);
   }
 
+  /* The same question asked many times of one log. `seatHoldersDuring` sorts every crew member's rows again on each
+   * call, crew times rows: on a year of a busy board (28,568 rows, 110 crew) one answer took 200 ms in node, and an
+   * office PC is slower by several times. `index(log)` sorts them once and keeps, per bus and seat, who sat there from
+   * when until when; `seatHoldersIn(ix, ...)` reads that and gives what `seatHoldersDuring(log, ...)` gives, row for row
+   * (test_duty_index.js holds the two together). `ix.from` is `coveredFrom(log)`. A row whose time is no time at all is
+   * left out here: with it nothing could be put in order. */
+  function index(log) {
+    const people = new Map(), seats = new Map();
+    let from = null;
+    for (const r of _live(log)) {
+      if (!isFinite(r.at)) continue;
+      if (from === null || r.at < from) from = r.at;
+      const tl = people.get(r.crewId);
+      if (tl) tl.push(r); else people.set(r.crewId, [r]);
+    }
+    for (const [id, tl] of people) {
+      tl.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      for (let i = 0; i < tl.length; i++) {
+        const r = tl[i];
+        let bus = seats.get(r.busId);
+        if (!bus) seats.set(r.busId, bus = new Map());
+        let seat = bus.get(r.role);
+        if (!seat) bus.set(r.role, seat = []);
+        seat.push({ crewId: id, crewName: r.crewName, start: r.at, end: i + 1 < tl.length ? tl[i + 1].at : Infinity });
+      }
+    }
+    return { from, seats };
+  }
+  function seatHoldersIn(ix, busId, role, from, to) {
+    const bus = ix.seats.get(busId), out = [];
+    for (const s of (bus && bus.get(role)) || []) {
+      if (s.end <= from || s.start >= to) continue;
+      out.push({ crewId: s.crewId, crewName: s.crewName, role, since: Math.max(s.start, from), until: Math.min(s.end, to) });
+    }
+    return out.sort((a, b) => a.since - b.since);
+  }
+
   // The earliest moment the log can speak for: before the first row, an empty
   // answer means "not recorded", never "nobody was on the bus".
   function coveredFrom(log) {
@@ -126,7 +163,7 @@
     return seats;
   }
 
-  const api = { DUTY_REASONS, driverSeats, dutyRow, baselineRow, timelineOf, stateAt, seatHoldersDuring, coveredFrom, missingBaselines };
+  const api = { DUTY_REASONS, driverSeats, dutyRow, baselineRow, timelineOf, stateAt, seatHoldersDuring, coveredFrom, missingBaselines, index, seatHoldersIn };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Duty = api;
 })(typeof window !== 'undefined' ? window : this);
