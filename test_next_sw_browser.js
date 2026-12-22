@@ -7,9 +7,8 @@
  *      NEXTSW_ROOT  the tree under test, by default this one: its sync_server.py serves a copy of its next/, v2/ and
  *                   icons/, so a deploy can change a file without touching the tree
  *
- * A deploy is what Vercel does: the server answers with another commit (VERCEL_GIT_COMMIT_SHA, read per request, told
- * on the launcher's stdin) and a changed file -- next/kit.js says which build it is (window.__nextSwBuild). The device
- * keeps everything it has (one browser context: its worker and its caches). "No signal" is the server stopped.
+ * The server and the device are next_sw_kit.js's. A deploy here changes one file: next/kit.js says which build it is
+ * (window.__nextSwBuild). The device keeps everything it has (one browser context: its worker and its caches).
  *
  * RED BEFORE THE CHANGE (17 Dec speed audit, #5a): NEXTSW_ROOT=<a tree of the commit before> node test_next_sw_browser.js
  * Its worker asked the network first for every file, through the browser's own cache, and the server's words for
@@ -32,20 +31,16 @@
  * the suite exits 0 saying so, the stance test_v2_signin_browser.js takes. A server that will not start is a FAILURE. */
 'use strict';
 const { launch } = require('./next_cdp.js');
-const { spawn } = require('child_process');
-const GUARD = require('./v2_proc_guard.js');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(process.env.NEXTSW_ROOT || __dirname);
-const PORT = Number(process.env.NEXTSW_PORT || 8797);
-const ORIGIN = 'http://127.0.0.1:' + PORT;
-const sha = (c) => (c + Math.random().toString(16).slice(2) + '0000000000000000000000000000000000000000').slice(0, 40);
-const A = sha('aa');
-const B = sha('bb');
-const C = sha('cc');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const K = require('./next_sw_kit.js')(Number(process.env.NEXTSW_PORT || 8797));
+const { ORIGIN, DATA, order, inCharge, check } = K;
+const served = K.asked, stopServer = K.stop, device = K.device;
+const A = K.sha('aa');
+const B = K.sha('bb');
+const C = K.sha('cc');
 
 /* What a page of this app asks for: SHELL and ALSO, read out of the worker under test as test_next_frame.js reads them. */
 const SRC = fs.readFileSync(path.join(ROOT, 'next', 'sw.js'), 'utf8');
@@ -54,48 +49,8 @@ const KEPT = new Set(quoted(/const SHELL = \[([\s\S]*?)\];/.exec(SRC)).concat(qu
   .map((u) => new URL(u, ORIGIN + '/next/sw.js').pathname));
 const isShellFile = (p) => p.indexOf('?') < 0 && KEPT.has(p);
 
-/* ---------------------------------------------------------------- the server: the tree's sync_server.py, told on stdin */
-
-const LAUNCHER = `
-import json, os, sys, threading
-${GUARD.PY_PARENT_WATCH}tree, app, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
-sys.path.insert(0, tree)
-os.chdir(tree)
-import sync_server as S
-from http.server import ThreadingHTTPServer
-S.APP_ROOT = app
-S.db().close()
-S.bootstrap()
-LOG = []
-class H(S.Handler):
-    def do_GET(self):
-        LOG.append(self.path)
-        return S.Handler.do_GET(self)
-    def log_message(self, *a):
-        pass
-class Srv(ThreadingHTTPServer):
-    request_queue_size = 128
-    daemon_threads = True
-srv = Srv(("127.0.0.1", port), H)
-def orders():
-    for line in sys.stdin:
-        w = line.split()
-        if not w: continue
-        out = {"done": line.strip()}
-        if w[0] == "build": os.environ["VERCEL_GIT_COMMIT_SHA"] = w[1]
-        elif w[0] == "env": os.environ[w[1]] = w[2]
-        elif w[0] == "log":
-            out["log"] = LOG[:]
-            del LOG[:]
-        print(json.dumps(out), flush=True)
-threading.Thread(target=orders, daemon=True).start()
-print(json.dumps({"ready": True}), flush=True)
-srv.serve_forever()
-`;
-
-const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'next-sw-'));
-const APP = path.join(DATA, 'app');
-['next', 'v2', 'icons'].forEach((d) => fs.cpSync(path.join(ROOT, d), path.join(APP, d), { recursive: true }));
+const APP = K.copyApp(ROOT, 'app');
+const startServer = (build, extra) => K.start(ROOT, APP, build, extra);
 const KIT = fs.readFileSync(path.join(ROOT, 'next', 'kit.js'), 'utf8');
 /* The deploy's changed file: kit.js, saying which build it is. */
 const ship = (name) => fs.writeFileSync(path.join(APP, 'next', 'kit.js'), KIT + '\n;self.__nextSwBuild = ' + JSON.stringify(name) + ';\n');
@@ -114,87 +69,8 @@ function addShellFile(name) {
   fs.writeFileSync(at('sw.js'), sw.replace(entry, "  '" + ADDED + "',\n" + entry));
 }
 
-let server = null;
-function startServer(build, extra) {
-  const env = Object.assign({}, process.env, {
-    DB_PATH: path.join(DATA, 'g.db'), UPLOADS_DIR: path.join(DATA, 'uploads'), ENABLE_DEMO_SEED: '1', VERCEL_GIT_COMMIT_SHA: build
-  }, extra || {});
-  /* Nothing here may reach a real database. */
-  ['DATABASE_URL', 'TURSO_URL', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN', 'VERCEL', 'SESSION_TTL_SEC', 'ALLOWED_ORIGIN',
-   'ANTHROPIC_API_KEY', 'ECHALLAN_API_KEY'].forEach((k) => { delete env[k]; });
-  if (!extra || !extra.NEXT_AT_ROOT) delete env.NEXT_AT_ROOT;
-  const py = process.env.PYTHON || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3');
-  const proc = spawn(py, ['-c', LAUNCHER, ROOT, APP, String(PORT)], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const s = { proc, out: '', waiters: [] };
-  return new Promise((resolve, reject) => {
-    let err = '';
-    const timer = setTimeout(() => reject(new Error('the server did not start in 60 s: ' + err.slice(-800))), 60000);
-    proc.stdout.on('data', (d) => {
-      s.out += d;
-      if (!server && s.out.indexOf('{"ready": true}') >= 0) { clearTimeout(timer); server = s; resolve(s); }
-      let i;
-      while ((i = s.out.indexOf('\n')) >= 0) {
-        const line = s.out.slice(0, i);
-        s.out = s.out.slice(i + 1);
-        if (line.indexOf('{"done"') === 0) { const m = JSON.parse(line); const w = s.waiters.shift(); if (w) w(m); }
-      }
-    });
-    proc.stderr.on('data', (d) => { err = (err + d).slice(-20000); });
-    proc.on('exit', (code) => { clearTimeout(timer); if (server !== s) reject(new Error('the server exited (' + code + '): ' + err.slice(-800))); });
-  });
-}
-function order(what) {
-  const s = server;
-  return new Promise((res) => { s.waiters.push(res); s.proc.stdin.write(what + '\n'); });
-}
-/* Every path the server was asked for since the last call. */
-const served = async () => (await order('log')).log;
-async function stopServer() {
-  if (!server) return;
-  const s = server;
-  server = null;
-  const gone = new Promise((r) => s.proc.once('exit', r));
-  s.proc.kill();
-  await gone;
-}
-
-/* ---------------------------------------------------------------- a device: a browser context of its own */
-
-async function device(browser) {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  /* v2/sync.js defaults to port 8766 on a local host; the server is on NEXTSW_PORT (test_next_browser.js does the same). */
-  await ctx.addInitScript((u) => { try { localStorage.setItem('v2SyncUrl', u); } catch (e) { /* none */ } }, ORIGIN);
-  /* Each page counts the times another worker takes charge of it (a new worker activating and claiming its pages). */
-  await ctx.addInitScript(() => {
-    self.__nextSwTakeovers = 0;
-    if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', () => { self.__nextSwTakeovers++; });
-  });
-  return ctx;
-}
-/* One open of the app in a new tab of the device: the page loaded, the sign-in drawn, and what it ran. */
-async function open(ctx, at) {
-  const page = await ctx.newPage();
-  const log = { errors: [] };
-  page.on('pageerror', (e) => log.errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') log.errors.push('console: ' + m.text()); });
-  // a page that does not load at all (no answer for it) is an open that failed, not a run that stops
-  const failed = await page.goto(ORIGIN + at).then(() => null, (e) => (e && e.message) || String(e));
-  if (failed) log.errors.push(failed);
-  const drawn = !failed && await page.waitForSelector('.si', { timeout: 30000 }).then(() => true, () => false);
-  const ran = await page.evaluate(() => ({ build: self.__nextSwBuild || null, added: self.__nextSwAdded || null,
-    app: typeof Kit !== 'undefined' && typeof App !== 'undefined' }))
-    .catch(() => ({ build: null, added: null, app: false }));
-  return { page, log, drawn, build: ran.build, added: ran.added, app: ran.app };
-}
-/* The page's worker has taken charge (it does once its install has kept a build whole and it has activated). */
-async function inCharge(page) {
-  await page.waitForFunction(() => !!(navigator.serviceWorker && navigator.serviceWorker.controller), null, { timeout: 60000 });
-}
-
-let fails = 0;
-const ok = (name) => console.log('  ok  ' + name);
-const bad = (name, why) => { console.log(' FAIL ' + name + '\n        ' + why); fails++; };
-function check(name, cond, why) { if (cond) ok(name); else bad(name, why || 'false'); }
+/* One open of the app: which build kit.js says it is, and the file a deploy added. */
+const open = (ctx, at) => K.open(ctx, at, () => ({ build: self.__nextSwBuild || null, added: self.__nextSwAdded || null }));
 const shellIn = (log) => log.filter(isShellFile);
 const twice = (log) => shellIn(log).filter((p, i, a) => a.indexOf(p) !== i);
 
@@ -303,12 +179,12 @@ const twice = (log) => shellIn(log).filter((p, i, a) => a.indexOf(p) !== i);
       JSON.stringify({ build: s3.build, added: s3.added, drawn: s3.drawn, app: s3.app, errors: s3.log.errors }));
     await shelf.close();
   } catch (e) {
-    bad('the run', (e && e.stack) || e);
+    K.bad('the run', (e && e.stack) || e);
   } finally {
     await browser.close().catch(() => {});
     await stopServer().catch(() => {});
     try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* tmp */ }
   }
-  console.log(fails ? '\n' + fails + ' FAILED (' + ROOT + ')' : '\nall ok');
-  process.exit(fails ? 1 : 0);
+  console.log(K.fails ? '\n' + K.fails + ' FAILED (' + ROOT + ')' : '\nall ok');
+  process.exit(K.fails ? 1 : 0);
 })();

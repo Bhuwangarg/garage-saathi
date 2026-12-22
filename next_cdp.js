@@ -7,9 +7,11 @@
  *
  *   const { launch } = require('./next_cdp.js');
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
+ *   launch({ dir }) runs it on a folder of the caller's and leaves that there, so a computer can be shut and opened again;
+ *   newContext({ profile: true }) is that folder's own profile (a window without it is private: kept in memory, gone with it)
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
  *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
- *         waitForFunction, waitForTimeout, setOffline, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
+ *         waitForFunction, waitForTimeout, setOffline, room, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
  *         mouse.move/down/up, touch.start/move/end
  *
  * Only what the suites call is here. click() waits for the element to be drawn, scrolls
@@ -35,11 +37,11 @@ function chromePath() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const lit = (v) => (v === undefined ? 'undefined' : JSON.stringify(v));
 
-async function launch() {
+async function launch(own) {
   const exe = chromePath();
   if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
   if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'next-chrome-'));
+  const dir = (own && own.dir) || fs.mkdtempSync(path.join(os.tmpdir(), 'next-chrome-'));
   /* the --blink-settings give headless Linux Chrome the mouse an office PC has (it reports no pointer at all otherwise) */
   const proc = spawn(exe, ['--headless=new', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
     '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
@@ -67,7 +69,7 @@ async function launch() {
   const browser = {
     async newContext(o) {
       o = o || {};
-      const { browserContextId } = await send('Target.createBrowserContext');
+      const { browserContextId } = o.profile ? {} : await send('Target.createBrowserContext');
       const ctx = { initScripts: [], pages: [] };
       ctx.addInitScript = async (fn, arg) => { ctx.initScripts.push('(' + fn + ')(' + lit(arg) + ');'); };
       ctx.newPage = async () => {
@@ -78,7 +80,7 @@ async function launch() {
         await page._init(o, ctx.initScripts);
         return page;
       };
-      ctx.close = async () => { await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {}); };
+      ctx.close = async () => { if (browserContextId) await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {}); };
       return ctx;
     },
     async newPage(o) { const ctx = await browser.newContext(o); return ctx.newPage(); },
@@ -88,7 +90,7 @@ async function launch() {
       proc.kill();
       const t = setTimeout(() => proc.kill('SIGKILL'), 3000);
       await gone; clearTimeout(t);
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ }
+      if (!(own && own.dir)) try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ }
     }
   };
   return browser;
@@ -159,9 +161,9 @@ function makePage(send, b, sessionId, ctx) {
     },
     async goto(u) {
       const loaded = new Promise((res) => waiters.add(res));
-      const r = await S('Page.navigate', { url: u });
-      if (r.errorText) throw new Error('navigation to ' + u + ' failed: ' + r.errorText);
-      await Promise.race([loaded, sleep(30000).then(() => { throw new Error('no load event for ' + u); })]);
+      // Page.navigate itself says nothing until the page has its first answer: one that never answers ends here too
+      const went = S('Page.navigate', { url: u }).then((r) => { if (r.errorText) throw new Error('navigation to ' + u + ' failed: ' + r.errorText); return loaded; });
+      await Promise.race([went, sleep(30000).then(() => { throw new Error('no load event for ' + u); })]);
     },
     /* The browser's Back, as its button or Alt+Left makes it: a move the browser makes, so a page leaving its document
        is asked first (beforeunload, a 'dialog' here; dismissing it keeps the page). Returns once the move is asked for,
@@ -176,6 +178,8 @@ function makePage(send, b, sessionId, ctx) {
     async addStyleTag(o) { await evaluate((c) => { const s = document.createElement('style'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
     async addScriptTag(o) { await evaluate((c) => { const s = document.createElement('script'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
     async waitForTimeout(ms) { await sleep(ms); },
+    /* The computer's disk has room for so many bytes of this origin's, or without a number for all of them. */
+    async room(origin, bytes) { await S('Storage.overrideQuotaForOrigin', bytes === undefined ? { origin } : { origin, quotaSize: bytes }); },
     /* The signal gone, or back: navigator.onLine, the page's own offline and online events, and no request of this page
        gets out. Its worker is another program to the browser and is not cut off by this. */
     async setOffline(off) { await S('Network.emulateNetworkConditions', { offline: !!off, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); },
