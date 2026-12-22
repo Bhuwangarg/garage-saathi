@@ -2905,7 +2905,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // moment the headers land would leave the part that carries the records
     // unguarded.
     if (!token) throw noTokenNow();
-    const sent = token, rewound = rewinds;
+    const sent = token, rewound = rewinds, asked = Date.now();
     const bound = boundRequest(PULL_TIMEOUT_MS);
     let j;
     try {
@@ -2944,7 +2944,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       token = j.token; ls.setItem('token', token);
     }
     if (typeof j.serverTime === 'number') {
-      clockOffset = j.serverTime - Date.now(); ls.setItem('clockOffset', String(clockOffset));
+      /* The server read its clock somewhere between the question and the answer, and an offset in hand that fits both
+       * stays. Taken as of the answer's arrival, one that had been fifteen seconds on its way put this clock fifteen
+       * seconds back: the next save of a part just saved was stamped before it, and refused as older (22 Dec). An offset
+       * out by more than a pull may take is no slow line: the clock was changed meanwhile. */
+      const at = Date.now(), over = clockOffset - (j.serverTime - at);
+      if (!(over >= 0 && over <= Math.min(at - asked, PULL_TIMEOUT_MS))) { clockOffset = j.serverTime - at; ls.setItem('clockOffset', String(clockOffset)); }
       serverAt = j.serverTime; ls.setItem('v2ServerAt', String(serverAt));
     }
     /* Not from a page of the re-read: it runs behind this app's own cursor, and

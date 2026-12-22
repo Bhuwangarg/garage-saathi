@@ -26,7 +26,7 @@
  *      somebody else had written before that and sent later; so when the records had to go one by one, and what is saved
  *      while it is out is no change of a copy nobody had
  *   8  saved after the device's clock was put back: what nobody else has changed goes through, however it was saved, and
- *      so does the next save of it after an answer was lost
+ *      so does the next save of it after an answer was lost, and one made after an answer that was long on its way
  *   9  a change the server refuses: what somebody else changed on the record is on the phone under it, also when their
  *      copy had come down while the change was still on its way, and was left for the push
  *
@@ -519,6 +519,35 @@ for (const opened of [false, true]) CASES.push(['8' + (opened ? 'b and with the 
   await w.close();
 }]);
 
+CASES.push(['8c nor by the time an answer was on its way, which is not taken for the clock\'s', async () => {
+  const [w, sup, own] = await garage('u-sup', 'u-own');
+  sup.down = 15000;
+  sup.fire('online');
+  await w.run(13000);                                  // the answer to a poll is nearly back
+  await sup.save('parts', 'p1', { minQty: 7 });
+  sup.down = 100; sup.loseAnswer = 1;
+  for (let i = 0; i < 100 && !sup.sent.length; i++) await w.run(100);
+  await w.run(200);
+  await sup.save('parts', 'p1', { minQty: 8 });
+  await w.settle();
+  await holds(w, 'a part saved again two seconds after the first save', 'parts', 'p1', { minQty: 8 });
+  await agreed(w, 'then', [sup, own], 'parts', 'p1');
+  sup.down = 5000;
+  sup.fire('online');
+  await w.run(1000);
+  sup.skew = 3 * 3600e3;                               // put on three hours while an answer is on its way
+  await w.run(5000);
+  const off = async (id) => { await sup.make('parts', id, FIXTURE[4][2]); return (await sup.row('parts', id)).updatedAt - w.t; };
+  const on = await off('p2');
+  check('a clock changed meanwhile is still told from a slow line', Math.abs(on) < 30000, on);
+  sup.down = 100;
+  sup.skew = -3 * 3600e3;
+  await w.run(9000);
+  const behind = await off('p3');
+  check('and so is one put back, by the next poll', Math.abs(behind) < 30000, behind);
+  await w.close();
+}]);
+
 /* A copy that comes down while a change of the record waits, saved before that change, is left for the push to meet; the
  * pull does not come that way twice. */
 const NOTE = 'you are not on this job';
@@ -552,13 +581,14 @@ for (const [n, how] of [['', 'though that came down before the answer'], ['a', '
 
 CASES.push(['9c the same on a store judged by its stamp, from a phone that reads five seconds behind', async () => {
   const [w, sup, own] = await garage('u-sup', 'u-own');
-  sup.down = 5000;                                     // a slow line: the server's time is that old when it gets here
+  sup.down = 5000;
   sup.fire('online');
   await w.run(6000);
   while (sup.Sync.status !== 'synced') await w.run(100);
   await w.act('u-own', 'parts', 'p1', { rack: 'B2' });
   sup.fire('online');
   await w.run(500);
+  sup.skew = -5000;                                    // put back since the last pull, by less than the time since: it cannot tell
   await sup.save('parts', 'p1', { minQty: 7 });        // while the round that brings the owner's rack is on its way back
   await w.run(5000);
   check('the round came back, and the part waits as it was left here', (await sup.row('parts', 'p1')).minQty === 7 && sup.waiting().length === 1, J([await sup.row('parts', 'p1'), sup.waiting()]));

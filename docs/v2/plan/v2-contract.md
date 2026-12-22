@@ -840,7 +840,11 @@ knows it. Until the next pull puts it right, a save is stamped just after the co
 made on. With its own stamp, hours before that copy's, a record of a store that sends no
 pair was `"stale"` though nobody else had touched it, on every Retry. One somebody did
 change since is told, as before. (A clock put back by less than the time since the last
-pull cannot be told; its stamps are still later than any copy the pull brought.)
+pull cannot be told; its stamps are still later than any copy the pull brought.) The time
+an answer was on its way is not taken for the clock's: how far the phone is from the
+server is read anew only when what it goes by does not fit between the question and the
+answer. Read off a poll's answer fifteen seconds late, the phone went by a clock fifteen
+seconds slow, and a part saved twice in that time was refused the second time.
 
 **A change the server refused (22 Dec)** is told and stays on the phone until its author
 sends it again, makes another or throws it away, and no push of it brings the record back.
@@ -1373,3 +1377,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |
 | 2026-12-22 | **§4.7, a change the server refused** — what somebody else changed on the record is on the phone under it, also when their copy came down while the change was still on its way: that store is read again from there once the change is refused. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, what one tab has settled** the others of that person know, and what the server refused is on one list for all of them. A change that had gone from one tab was sent again by the other, whole, over what others had changed, or refused with its person told; a refusal thrown away in one stayed on the other's list. No server change. | The sweep's lead (`test_sync_days.js`, days with a second tab) |
+| 2026-12-22 | **§4.7, a slow answer does not move the phone's clock** — an offset that fits between the question and the answer stays. One taken as of the answer's arrival stamped the next saves early by the time it was on its way, and a second save of a part was refused as older. No server change. | The sweep's lead (`test_sync_days.js`, day 1020 of fields one person changes) |
