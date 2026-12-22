@@ -129,6 +129,12 @@ class Day(unittest.TestCase):
         self.assertEqual([self.trip(rep, s)["state"] for s in ("S1", "S2", "S3")], ["late", "nogps", "nobus"])
         self.assertEqual((rep["headline"]["ran"], rep["headline"]["noBus"], rep["headline"]["noGps"]), (3, 1, 1))
 
+    def test_no_time_is_expected_of_a_bus_never_heard(self):
+        now = B.ist_ms(D1, "18:30")
+        B.set_assignment(self.c, D1, "S2", "RJ14PA1002", "office")
+        J.tick(self.c, now, rows(), mailer=None)
+        t = self.trip(J.day_report(self.c, D1, now), "S2")
+        self.assertEqual((t["state"], t["lastPing"], t["next"]), ("nogps", None, None))
 
 class Now(unittest.TestCase):
     def test_running_late_bus_with_next_stop(self):

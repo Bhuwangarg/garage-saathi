@@ -181,7 +181,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
     ['Bikaner', /RJ14 PA 1006 · Office \/ Next .* \/ (19|2[0-9]) min late$/, /^Running late · 2$/, 'standing at its origin after its time: late by the time gone'],
     ['Udaipur', /RJ14 PA 1001 · Gate check \/ .* \/ On time$/, /^On time · 1$/, 'on time'],
     ['Kota', /RJ14 PA 1002 · redBus \/ .*GPS 4[0-9] min ago \/ GPS silent$/, /^No bus or no GPS · 3$/, 'silent, and since when'],
-    ['Kanpur', /RJ14 PA 1003 · Office \/ .*No GPS from this bus yet \/ No GPS$/, /^No bus or no GPS · 3$/, 'a bus never heard from'],
+    ['Kanpur', /RJ14 PA 1003 · Office \/ No GPS from this bus yet \/ No GPS$/, /^No bus or no GPS · 3$/, 'a bus never heard from, so with no time to expect it anywhere'],
     ['Ajmer', /No bus known \/ No bus$/, /^No bus or no GPS · 3$/, 'no bus'],
     ['Agra', /RJ14 PA 1004 · GPS guess \/ GPS .* \/ Leaves \d\d:\d\d$/, /^Not left yet · 1$/, 'not left yet, its bus a guess and said to be one']
   ];

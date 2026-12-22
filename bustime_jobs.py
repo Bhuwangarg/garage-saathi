@@ -171,7 +171,8 @@ def _trip(date, svc, evs, state, asg, now, settings, kinds):
         "reg": reg, "regText": reg_text(reg), "source": source if reg or source == "office" else None,
         "originName": (dep_e["name"] or "").split(":")[0], "state": st,
         "delayMin": state.get("current_delay_min"), "lastPing": lp,
-        "next": {"name": nxt["name"], "sched": nxt["sched"], "expected": nxt["expected"]} if nxt else None,
+        # of a bus never heard from nothing is expected: the projection knows only that it is not there yet, so it said now
+        "next": {"name": nxt["name"], "sched": nxt["sched"], "expected": nxt["expected"]} if nxt and lp is not None else None,
         "dep": {"status": dep_e["status"], "delayMin": dep_e["delay_min"]} if dep_e["status"] in MEASURED else None,
         "arr": {"status": arr_e["status"], "delayMin": arr_e["delay_min"]} if arr_e["status"] in MEASURED else None,
         "stopsOk": sum(1 for e in measured if e["status"] == "on_time"), "stopsMeasured": len(measured),
