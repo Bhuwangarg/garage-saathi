@@ -5290,6 +5290,8 @@ _NOT_PUT_BACK = frozenset(_META) | {"_redacted", "_deleted", "id"}
 # stores keeps, for each page of the app that wrote it, the number of the last sending it took: a list of
 # [who/page, number, the stamp it left the record at, whether it was stored just as it was sent], the latest last.
 # Sixteen pages: what falls off the front is a page nobody has sent this record from for sixteen others.
+# A record that comes with no sending is judged by its stamp, and `who/` alone, no page, has the last stamp under which
+# it came just as it stands: that person's last word on it, though nothing was stored for it.
 # It is kept in a column beside the record, never in its data: the build before this one carries every stored field a
 # body leaves out into the write, and with one of its own there it would take a stale record for one it corrected.
 _HEARD_KEEP = 16
@@ -5874,7 +5876,10 @@ def push(records, actor=None):
             # more, whoever wrote there since. A record that stands just as this phone last sent it is a copy it has
             # seen, though the answer never told it so.
             said = _sending(r) if actor and store in _PAIRED_STORES and _HEARD_COL == "heard" else None
-            heard = _heard(row[3]) if said and row is not None else []
+            heard = _heard(row[3]) if row is not None else []
+            # And where it says none and has no pair, only its stamp: one from before the stamp this person last found the
+            # record as it stands under (kept below) is a request given up on the way, landing behind the next.
+            late = bool(actor and not said and not paired and _took(heard, actor["id"], ["", upd]))
             if paired and said:
                 touched = _still_new(touched, said, heard, actor["id"], base)
             old_copy = (paired and base < (row[0] or 0)
@@ -5973,9 +5978,13 @@ def push(records, actor=None):
                     _note_heard(c, store, rid, _hear(heard, actor["id"], said, row[0], True))
                 # What it changed it changed back before it went. Nothing is stored, so the phone has to hear the
                 # stamp the record keeps: with its own, the later one, it took no change somebody else had made
-                # before it and sent after it, and its copy stayed apart from everybody's.
+                # before it and sent after it, and its copy stayed apart from everybody's. Where only the stamp says
+                # which of a person's requests is the later one, this one's is kept beside the record: with nothing of
+                # it kept, the change they had taken back came in over it when its request landed behind.
                 if clamped or upd > (row[0] or 0):
                     same.append({"store": store, "id": rid, "updatedAt": row[0]})
+                    if not said and not paired and _HEARD_COL == "heard":
+                        _note_heard(c, store, rid, _hear(heard, actor["id"], {"id": ["", upd], "over": []}, row[0], False))
                 applied += 1
                 continue
             # Nothing left of it: the server has had all it says, or its person put back what they had changed. No
@@ -6087,6 +6096,8 @@ def push(records, actor=None):
                     # one that wrote the row: it lands just above the row, where bc79b27 refused it "stale".
                     upd = (row[0] or 0) + 1
                     data["updatedAt"] = upd
+            if late:
+                upd = min(upd, row[0] or 0)     # the older one, whatever the record's stamp and a guard's correction say
             if row is None or upd > (row[0] or 0):
                 # A part's quantity is money. Record every change of it in a store
                 # no client can write or delete, with who did it and whether a
@@ -6754,7 +6765,7 @@ def pull(since, limit=None, actor=None, only=None, defer=None):
             # when none, null when an older one of theirs may have been forgotten.
             if h:
                 heard = _heard(h)
-                got = {page[len(mine):]: no for page, no, _, _ in heard if page.startswith(mine)}
+                got = {page[len(mine):]: no for page, no, _, _ in heard if page.startswith(mine) and page != mine}
                 if got or len(heard) >= _HEARD_KEEP:
                     rec["heard"] = got or None
             recs.append(rec)

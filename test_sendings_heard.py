@@ -13,6 +13,8 @@ record of the five paired stores keeps the last sending of each page of the app 
   - it is one entry a page, the latest sixteen; a pull tells a person of their own and nobody else's, and says null
     when one of theirs may have been forgotten;
   - one person's sending is not another's, whatever the page is called;
+  - on a store judged by its stamp, which sends none of this, the last stamp a person sent the record as it stands under:
+    a request of theirs from before it, landing behind it, is the older one;
   - a `sending` not as v2/db.js writes it is no sending: the record is judged by its pair, and nothing is kept.
 
     /usr/bin/python3 test_sendings_heard.py
@@ -177,6 +179,36 @@ for label, v in (("no id", {"was": {}}), ("not an object", [["pa", 1]]), ("a num
                  "base": at, "touched": ["priority"], "sending": v}], SUP)
     check("%s: judged by its base and touched, and nothing kept of it" % label, r["refused"] == [] and stored()[0]["priority"] == want
           and stored()[3] == before, repr((r, stored()[3] == before)))
+
+print("\nA store judged by its stamp")
+
+
+def part(actor, at, **change):
+    """A part sent whole, stamped `at`; the answer, and the part as it then stands: (data, stamp, rev)."""
+    r = S.push([{"store": "parts", "id": "p1", "data": dict(PART, updatedAt=at, **change), "updatedAt": at}], actor)
+    c = S.db()
+    d, u, v = c.execute("SELECT data, updatedAt, rev FROM records WHERE store='parts' AND id='p1'").fetchone()
+    c.close()
+    return r, json.loads(d), u, v
+
+
+PART = {"id": "p1", "name": "Clutch plate", "qty": 5, "minQty": 2, "rack": "A1"}
+T = S.now_ms() - 100000
+_, _, _, rev0 = part(OWNER, T)
+r, d, at, rev = part(OWNER, T + 80)
+check("sent as it stands under a later stamp: nothing is stored, and the phone hears the stamp it keeps",
+      r["same"] == [{"store": "parts", "id": "p1", "updatedAt": T}] and (at, rev) == (T, rev0), repr((r, at, rev)))
+r, d, at, rev = part(OWNER, T + 50, minQty=9)
+check("the same person's request from before that is the older one, whatever stamp the record keeps", d["minQty"] == 2
+      and [(x["id"], x["reason"], x["server"]["updatedAt"]) for x in r["refused"]] == [("p1", "stale", T)], repr((r, d)))
+p = [x for x in S.pull(0, actor=dict(OWNER, name="u-own"))["records"] if x["store"] == "parts"]
+check("a pull does not speak of it", len(p) == 1 and "heard" not in p[0], repr(p))
+r, d, at, rev = part(SUP, T + 40, rack="B2")
+check("somebody else's from before it lands", r["refused"] == [] and (d["rack"], at) == ("B2", T + 40), repr((r, d, at)))
+r, d, at, rev = part(OWNER, T + 50, minQty=9)
+check("...and the older one is still the older one behind that", d["minQty"] == 2 and [x["reason"] for x in r["refused"]] == ["stale"], repr((r, d)))
+r, d, at, rev = part(OWNER, T + 81, minQty=7, rack="B2")
+check("what they change next lands", r["refused"] == [] and (d["minQty"], at) == (7, T + 81), repr((r, d, at)))
 
 print("\nA server that cannot add the column")
 shut = sqlite3.connect(":memory:")

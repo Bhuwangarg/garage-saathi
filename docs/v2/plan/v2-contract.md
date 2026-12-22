@@ -733,6 +733,14 @@ was the older one to that phone and never came in. The answer names it in `same`
 with the stamp the record keeps; the row takes that stamp, and so does the copy whatever
 was saved meanwhile is measured from.
 
+On a store judged by its stamp that answer had to be remembered too. A part's minimum made
+9, the request held up on the way, then made 2 again: the 2 came first and was the record
+as it stood, nothing was kept of it, and the 9 behind it was the later of the two by its
+stamp. So the stamp a person last sent such a record as it stands under is kept beside it
+(`records.heard`, below, under their name and no page), and a request of theirs from
+before it is the older one: `stale`. Somebody else's change is judged by the record's own
+stamp, as ever. Not on the paired path, where a sending says it.
+
 What the server wrote is set aside only for the person whose write is the stored one, and
 only while the stored row is newer than the copy sent, so that their next pull brings it.
 Any other difference, or somebody else's write since, is judged as before: a tick or a
@@ -1332,4 +1340,5 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, one list, however many tabs** — a tab keeps what another has put on the list, sends what a closed one left there, and its pull writes over neither a change waiting in another tab nor a save that landed since the page was read; on a store that sends no pair a waiting change is not written over at all. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, a phone whose clock was put back** — while it reads earlier than the server did at the last pull, a save is stamped just after the copy it is made on, so a store judged by the stamp takes it. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, a gate check first seen as sent** — one run with no signal, its start never through, is taken as `awaiting` or `released` the first time it comes, by the rules of a start and of that step. It was refused, "a gate check starts open", however often it was sent. Server only; the live build refuses it too. | The sweep's lead (`test_sync_days.js`, gate days) |
+| 2026-12-22 | **§4.7, a value put back on a store judged by its stamp** — the server keeps the stamp a person last sent a record as it stands under, and a request of theirs from before it that lands behind it is `stale`. It was the later of the two, since nothing was kept of the other: the value that had been put back came in, with nobody told. Server only; the live build does the same. | The sweep's lead (the review's days on a bad line, day 70194) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |

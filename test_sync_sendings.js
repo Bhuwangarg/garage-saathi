@@ -18,8 +18,8 @@
  *   4  a change of theirs somebody else has changed since is not brought back by sending it again, alone or beside
  *      another change, and the pull shows it at once; nor once it was answered
  *   5  a request that lands after the phone gave it up, behind a newer one, changes nothing; nor does one behind a value
- *      put back before anything had landed, which the server answers without storing it. Until then it is not forgotten:
- *      one that lands after a copy came down without it is undone by the next sending
+ *      put back before anything had landed, on a store that says what it changed and on one judged by its stamp. Until
+ *      then it is not forgotten: one that lands after a copy came down without it is undone by the next sending
  *   6  a reading typed wrong, taken, its answer lost, is put right by the owner; nobody is told that a note the server
  *      has was not accepted
  *   7  changed and changed back before anything went: the phone has the server's record after it, and takes what
@@ -349,6 +349,34 @@ CASES.push(['5c and one that lands after a copy came down without it is still un
   await holds(w, 'the priority put back is what the server has', 'jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
   await agreed(w, 'both', [sup, own], 'jobcards', 'j1');
   await w.close();
+}]);
+
+/* A part goes as a whole record and is judged by its stamp alone: the later one stands, whichever comes first. */
+CASES.push(['5d nor, on a store judged by the stamp, behind one that found the value put back where it had been', async () => {
+  for (const restart of [false, true]) {
+    let [w, own, sup] = await garage('u-own', 'u-sup');
+    const from = await w.row('parts', 'p1');
+    sup.online = false;
+    await sup.save('parts', 'p1', { rack: 'B2' });     // made before all of it, and sent after
+    own.up = 40000;
+    await own.save('parts', 'p1', { minQty: 9 });
+    await w.run(1000);
+    own.up = 100;
+    await w.run(16000);
+    if (restart) own = await own.again();
+    await own.save('parts', 'p1', { minQty: 2 });
+    own.fire('online');
+    await w.run(9000);
+    check('put back before anything had landed, it is the record as it stands: nothing is stored' + (restart ? ' (from the app opened again)' : ''),
+      same(await w.row('parts', 'p1'), from) && !own.waiting().length, J([await w.row('parts', 'p1'), own.waiting()]));
+    const before = own.sent.length;
+    await w.run(30000);
+    check('the one given up came after it', own.sent.length > before && own.sent.slice(before).some((e) => e.records.some((r) => r.data.minQty === 9)));
+    await w.settle();
+    await holds(w, 'and changed nothing' + (restart ? ' (from the app opened again)' : '') + '; what somebody else had written before it is there', 'parts', 'p1', { minQty: 2, rack: 'B2' });
+    await agreed(w, 'after it', [own, sup], 'parts', 'p1');
+    await w.close();
+  }
 }]);
 
 CASES.push(['6a a reading typed wrong, its answer lost, is put right by the owner', async () => {
