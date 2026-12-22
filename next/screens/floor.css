@@ -106,6 +106,8 @@
 .fl-ring-s { font-size: var(--fs-14); line-height: 18px; color: var(--text-2); }
 .fl-ring-f { font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
 .fl-tonight .fl-cta { margin-top: 12px; }
+/* what stands at the foot (slot tonightFoot) after the button, or after "Change tonight's list" */
+.fl-tonight .fl-cta + .k-groupw, .fl-tonight .k-groupw + .k-groupw { margin-top: 18px; }
 
 .fl-bcard { padding: 14px 16px; background-color: var(--surface); border: 1px solid var(--border); border-radius: 22px; }
 .fl-bhead { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--ink); }

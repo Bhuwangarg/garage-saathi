@@ -284,6 +284,24 @@ test('Kit.ago: just now, minutes, hours, yesterday, date, date with year', () =>
   assert.strictEqual(Kit.ago(new Date(2025, 11, 6, 9, 5).getTime() - 86400000, now), '5 Dec 2025');
 });
 
+test('the year is said when it is not this one: over New Year a day of last January is not taken for the next (Kit.setClock)', () => {
+  const jan2 = new Date(2027, 0, 2, 9, 0).getTime(), at = (y, m, d) => new Date(y, m, d, 14, 5).getTime();
+  assert.strictEqual(Kit.ago(at(2026, 0, 3), jan2), '3 Jan 2026');            // 364 days ago
+  assert.strictEqual(Kit.ago(at(2026, 11, 28), jan2), '28 Dec at 14:05');     // last week: its time says more
+  assert.strictEqual(Kit.day(at(2026, 11, 28)), '28 Dec', 'no clock, no year');
+  Kit.setClock(() => jan2);
+  try {
+    assert.strictEqual(Kit.day(at(2026, 11, 28)), '28 Dec 2026');
+    assert.strictEqual(Kit.day(at(2027, 0, 1)), '1 Jan');
+    assert.strictEqual(Kit.day(at(2026, 11, 28), false), '28 Dec');
+    assert.strictEqual(Kit.day(at(2027, 0, 1), true), '1 Jan 2027');
+    assert.strictEqual(Kit.day(NaN), '');
+    W.setLang('hi');
+    assert.strictEqual(Kit.day(at(2026, 11, 28)), '28 दिस॰ 2026');
+  } finally { W.setLang('en'); Kit.setClock(null); }
+  assert.strictEqual(Kit.day(at(2026, 11, 28)), '28 Dec');
+});
+
 test('Kit.ago: a timestamp that is not one draws nothing, and never throws', () => {
   /* the client sweep of 17 Dec (L1): an invalid date reached t('kitMon' + NaN), an unregistered word, which throws; a throw
      in a screen leaves the phone on a stale screen and the desk on "This screen is not available" */

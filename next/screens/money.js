@@ -79,7 +79,7 @@ var NextMoney = (function (root) {
     n4MExp_police: { en: 'Police', hi: 'पुलिस' },
     n4MExp_rto: { en: 'RTO', hi: 'RTO' },
     n4MExp_toll: { en: 'Toll in cash', hi: 'नकद टोल' },
-    n4MExp_other: { en: 'Other', hi: 'और कुछ' },
+    n4MExp_other: { en: 'Other', hi: 'अन्य' },
     n4MIncident: { en: 'Damage not on a job card', hi: 'बिना जॉब कार्ड का नुकसान' },
     n4MMore: { en: '{0} shown. {1} more.', hi: '{0} दिख रहे हैं। {1} और हैं।' }
   });

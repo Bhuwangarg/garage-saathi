@@ -385,7 +385,8 @@ var Kit = (function () {
     var dayBefore = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
     if (d.getFullYear() === dayBefore.getFullYear() && d.getMonth() === dayBefore.getMonth() && d.getDate() === dayBefore.getDate()) return t('kitYesterdayAt', [hm]);
     var mon = t('kitMon' + d.getMonth());
-    if (diff > 365 * 86400000) return t('kitDateYear', [d.getDate(), mon, d.getFullYear()]);
+    /* "3 Jan at 14:05" is this year's: one of last January, not a year old yet, says its year */
+    if (diff > 365 * 86400000 || (diff > 180 * 86400000 && d.getFullYear() !== n.getFullYear())) return t('kitDateYear', [d.getDate(), mon, d.getFullYear()]);
     return t('kitDateAt', [d.getDate(), mon, hm]);
   }
 
@@ -396,10 +397,17 @@ var Kit = (function () {
     var d = new Date(ts);
     return isFinite(d.getTime()) ? t('kitMon' + d.getMonth()) : '';
   }
+  /* The app's clock, handed over once at its start (app.js): what "this year" is told by. Without one, as in the node
+     suites, which fix a time of their own, today is not known and no year is added. */
+  var clock = null;
+  function setClock(fn) { clock = typeof fn === 'function' ? fn : null; }
+  function otherYear(ts) { return !!clock && new Date(ts).getFullYear() !== new Date(clock()).getFullYear(); }
+  /* `withYear` left out: with the year when it is not this one's, so a bill of last December is not taken for one of the
+     next. True or false is the caller's own choice. */
   function day(ts, withYear) {
     var d = new Date(ts), mon = month(d);
     if (!mon) return '';
-    return withYear ? t('kitDateYear', [d.getDate(), mon, d.getFullYear()]) : d.getDate() + ' ' + mon;
+    return (withYear === undefined ? otherYear(ts) : withYear) ? t('kitDateYear', [d.getDate(), mon, d.getFullYear()]) : d.getDate() + ' ' + mon;
   }
 
   /* Optional extras, all backwards compatible (a call with only id, label, type, value, inputmode draws as it
@@ -1050,7 +1058,7 @@ var Kit = (function () {
     esc: esc, on: on, afterPress: afterPress, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials,
-    empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, field: field, photo: photo,
+    empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo,
     dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, note: note, typed: typed
   };
 }());

@@ -124,7 +124,7 @@ var NextInbox = (function (root) {
      words are the same byte for byte: toLocaleDateString makes the same formatter from the same language and options,
      and throws it away. Only a date that is no date is still handed to the browser's own call: format() throws on it,
      where every toLocale call writes "Invalid Date", as this did before. */
-  var PATTERN = { day: { day: 'numeric', month: 'long' }, weekday: { weekday: 'long' }, time: { hour: '2-digit', minute: '2-digit' } };
+  var PATTERN = { day: { day: 'numeric', month: 'long' }, dayYear: { day: 'numeric', month: 'long', year: 'numeric' }, weekday: { weekday: 'long' }, time: { hour: '2-digit', minute: '2-digit' } };
   var formats = {};
   function dateText(ms, name) {
     var d = new Date(ms), l = locale(), k = l + '|' + name;
@@ -133,7 +133,8 @@ var NextInbox = (function (root) {
   }
   function dateName(ms) {
     if (ms === null || ms === undefined) return '';
-    try { return dateText(ms, 'day'); } catch (e) { return String(ms); }
+    var K = root.Kit;
+    try { return dateText(ms, K && K.otherYear && K.otherYear(ms) ? 'dayYear' : 'day'); } catch (e) { return String(ms); }
   }
   function dayName(ms) {
     if (ms === null || ms === undefined) return '';

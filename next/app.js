@@ -339,6 +339,10 @@ var App = (function (root) {
   /* Every field is read live (rows from S.cache at the moment of the call), so a ctx kept by a sheet across a sync
      still sees the new rows. `write` is DB.put and then a re-read of that one store, so the person's own save
      is on screen before the server has heard of it (the local-first rule v2 states). */
+  function clockNow() {
+    var s = root.Sync;
+    try { return (s && s.now) ? s.now() : Date.now(); } catch (e) { return Date.now(); }
+  }
   function context(desk) {
     var r = role();
     var st = state();
@@ -346,10 +350,7 @@ var App = (function (root) {
       user: st.user,
       role: r,
       can: function (cap) { var C = caps(); return !!(C && C.can(r, cap)); },
-      now: function () {
-        var s = root.Sync;
-        try { return (s && s.now) ? s.now() : Date.now(); } catch (e) { return Date.now(); }
-      },
+      now: clockNow,
       rows: function (store) { var a = state().cache && state().cache[store]; return a || []; },
       /* Read, and handed over when nobody is pressing: a sheet that asked for its stores draws itself again with them,
          and that draw would take the button from under the finger. */
@@ -842,6 +843,7 @@ var App = (function (root) {
     if (started) return;
     started = true;
     watchErrors();
+    root.Kit.setClock(clockNow);
     if (!build()) { started = false; return; }
     /* The two hooks are the whole of the frame's side of Session. */
     sess().start({ draw: draw, askPin: askPin });
