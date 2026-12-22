@@ -214,6 +214,17 @@ test('the spaces inside a name say nothing: a bill with two of them is that supp
   assert.strictEqual(global.NextCounter.vendorOf([vendor('w', 'Shree  Ganesh Auto')], 'Shree Ganesh Auto').id, 'w');
 });
 
+/* Small rules R6b: two phones offline each add the same new supplier; the server keeps the first and stores the second as a
+ * deleted record. A bill entered against the second keeps that id. */
+test('a bill with a folded supplier\'s id counts for the first one of that name: on the list, on its page, in the count of bills', () => {
+  const vendors = VENDORS.concat(vendor('f1', 'test  AUTO electricals', { _deleted: true, sameAs: 'v1' }));
+  const purchases = [bill('g1', { vendorId: 'f1', supplier: 'test  AUTO electricals', amount: 300 }), bill('g2', { vendorId: 'v1', supplier: 'Test Auto Electricals', amount: 200 })];
+  const ix = P.indexOf(vendors, purchases);
+  assert.deepStrictEqual([ix.loose, ix.owed.map((r) => [r.id, r.due.n, r.due.owed])], [0, [['v1', 2, 500]]]);
+  const t = text(open(world('owner', { vendors, purchases }), 'supplier', { id: 'v1' }).spec.body);
+  assert.ok(/Unpaid Total ₹500/.test(t) && /Bill g1/.test(t) && /Bill g2/.test(t), t);
+});
+
 /* ================================================================== 4. Correct the details */
 test('correcting the details writes what changed, onto the record as it stands, and never the name (C21)', async () => {
   const w = world('store', stores()), s = open(w, 'supplier', { id: 'v1' });
