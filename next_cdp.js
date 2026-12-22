@@ -9,7 +9,7 @@
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
  *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
- *         waitForFunction, waitForTimeout, setOffline, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
+ *         waitForFunction, waitForTimeout, setOffline, slowUpload, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
  *         mouse.move/down/up, touch.start/move/end
  *
  * Only what the suites call is here. click() waits for the element to be drawn, scrolls
@@ -179,6 +179,8 @@ function makePage(send, b, sessionId, ctx) {
     /* The signal gone, or back: navigator.onLine, the page's own offline and online events, and no request of this page
        gets out. Its worker is another program to the browser and is not cut off by this. */
     async setOffline(off) { await S('Network.emulateNetworkConditions', { offline: !!off, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); },
+    /* What this page sends goes at so many bytes a second, or at full speed again without a number: a phone's weak line. */
+    async slowUpload(perSecond) { await S('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: perSecond || -1 }); },
     async waitForSelector(sel, o) {
       const end = Date.now() + ((o && o.timeout) || 30000);
       for (;;) {

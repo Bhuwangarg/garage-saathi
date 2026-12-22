@@ -492,6 +492,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     standing = true;
     clearInterval(pollTimer); pollTimer = null;
     clearTimeout(kickTimer); kickTimer = null;
+    stopPhotos();
   }
 
   /* A TAB FOLLOWS THE DEVICE (the audit's return order of 26 Nov 2026, point 4). One person is signed in on a device
@@ -529,6 +530,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     token = ''; actor = '';                   // this tab's memory only: nothing of the device is written
     clearInterval(pollTimer); pollTimer = null;
     clearTimeout(kickTimer); kickTimer = null;
+    stopPhotos();
     setStatus('left');
   }
   // A pull asked for while a tick was already running (a sign-in can land
@@ -675,6 +677,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     loadCopyState();
     rewinds++;                                  // a page asked for the copy before is not this copy's (sameCopy)
     copyGen++;                                  // nor is an answer to a push made from it (push, flushPhotos)
+    stopPhotos();                               // a picture on its way was the copy before's: it stays on that list
     pullAfter = false;
     beat();
     unsentReady = requeueUnsent().catch(() => {});   // this copy's photos marked as not sent, back on its list
@@ -1669,32 +1672,63 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     return true;
   }
 
+  /* HOW LONG AN UPLOAD MAY STAND STILL. It has no limit on how long it takes: a 300 KB picture is minutes on a 2G line,
+   * and must be let finish. It is given up on when nothing has moved for a minute (a cold start of the server alone was
+   * measured at 36 s), and never before the bytes the system has taken could have left at 2 KB a second: a phone's
+   * socket takes a whole small picture at once, says it is sent, and sends it for minutes after (measured, 22 Dec 2026:
+   * 300 KB taken in 0.1 s with nobody reading at the other end). */
+  const PHOTO_STILL_MS = 60000;
+  const PHOTO_SLOWEST = 2;                      // bytes a millisecond
+  /* One picture to the server, by XMLHttpRequest because it is what says how far an upload has got. Answers
+   * { url } or { url: null, status, error }: status 0 is no answer at all, and `still` says it was given up on.
+   * `run.stop` ends it from outside (stopPhotos). */
+  function sendPhoto(dataUrl, run) {
+    const body = JSON.stringify({ data: dataUrl });
+    const headers = authHeaders({ 'Content-Type': 'application/json' });
+    const none = (still) => ({ url: null, status: 0, error: 'offline', still: !!still });
+    const said = (status, j) => {
+      if (status >= 200 && status < 300) return j && j.url ? { url: j.url, status, error: '' } : none();
+      return { url: null, status, wait: Number(j && j.retryAfterSec) || 0, error: status === 401 ? 'signedout'
+        : status === 503 ? 'storage'
+        : status === 413 ? 'toobig'
+        : ((j && j.error) || ('http ' + status)) };
+    };
+    if (typeof XMLHttpRequest === 'undefined') {     // a page with none (the node harnesses): no progress to go by
+      const bound = boundRequest(PHOTO_STILL_MS + body.length / PHOTO_SLOWEST);
+      return fetch(baseUrl() + '/upload', { method: 'POST', headers, body, signal: bound.signal })
+        .then(async (res) => { let j = null; try { j = await res.json(); } catch (e) { /* no body */ } return said(res.status, j); })
+        .catch(() => none()).then((end) => { bound.clear(); return end; });
+    }
+    return new Promise((done) => {
+      const x = new XMLHttpRequest(), began = Date.now();
+      let timer = 0, still = false;
+      const end = (r) => { clearTimeout(timer); done(r); };
+      const moved = (taken) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { still = true; x.abort(); }, PHOTO_STILL_MS + Math.max(0, began + taken / PHOTO_SLOWEST - Date.now()));
+      };
+      x.open('POST', baseUrl() + '/upload');
+      Object.keys(headers).forEach((k) => x.setRequestHeader(k, headers[k]));
+      x.upload.onprogress = (e) => moved(e.loaded);
+      x.onload = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no body */ } end(said(x.status, j)); };
+      x.onerror = () => end(none());
+      x.onabort = () => end(none(still));
+      if (run) run.stop = () => x.abort();
+      moved(0);
+      x.send(body);
+    }).catch(() => none());
+  }
   // Upload a captured photo to object storage; returns a URL, or null on failure
   // (caller keeps the inline data URL as an offline fallback).
   // Why the last upload failed, for the caller to show. Every photo in the
   // system was stored inline because this returned a bare null: offline, a dead
   // session and a server that cannot store photos at all were indistinguishable,
   // so nobody knew there was anything to fix.
-  let lastUploadError = '', lastUploadStatus = 0;
+  let lastUploadError = '';
   async function uploadPhoto(dataUrl) {
-    lastUploadStatus = 0;
-    try {
-      const res = await fetch(baseUrl() + '/upload', {
-        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ data: dataUrl }),
-      });
-      if (!res.ok) {
-        lastUploadStatus = res.status;
-        let j = {}; try { j = await res.json(); } catch (e) { /* ignore */ }
-        lastUploadError = res.status === 401 ? 'signedout'
-          : res.status === 503 ? 'storage'
-          : res.status === 413 ? 'toobig'
-          : (j.error || ('http ' + res.status));
-        return null;
-      }
-      lastUploadError = '';
-      return (await res.json()).url || null;
-    } catch (e) { lastUploadError = 'offline'; return null; }
+    const end = await sendPhoto(dataUrl);
+    lastUploadError = end.error;
+    return end.url;
   }
   const uploadError = () => lastUploadError;
 
@@ -1903,9 +1937,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * "No signal" with the signal back is the same lie as A1. A pause the SERVER
    * asked for (429) is kept: that one is about the server, not the network. */
   function onOnline() {
-    if (failKind !== 'throttled') { pauseUntil = 0; ls.removeItem('syncPauseUntil'); }
+    lineIsUp();
+    photoNotes.forEach((n) => { n.after = 0; });
     tick();
   }
+  function lineIsUp() { if (failKind !== 'throttled') { pauseUntil = 0; ls.removeItem('syncPauseUntil'); } }
 
   // Build the wire record for an outbox key. Reads tombstones too (so deletes
   // sync) via the raw getter. Returns null if the row truly vanished.
@@ -2022,7 +2058,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   async function push() {
-    const photosGo = await flushPhotos();      // get offline photos a real URL first
+    await flushPhotos();                       // the links of the photos that have gone, and the next one started
     if (!outbox.size) return;
     /* The copy this push is made from. An answer that comes back after another person's copy was opened is about
      * the copy before: applied now it would take keys off the wrong list. It is dropped; the keys are still on their
@@ -2032,7 +2068,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // Bounded per tick, so a large outbox can never starve pull(). The rest goes
     // out on following ticks; the poller runs every 4s.
     const me = tokenUser();
-    const keys = [...outbox].filter((k) => !quarantine[k] && (!outboxBy[k] || outboxBy[k] === me))
+    const keys = insideLast([...outbox]).filter((k) => !quarantine[k] && (!outboxBy[k] || outboxBy[k] === me))
       .slice(0, PUSH_PER_TICK);
     if (!keys.length) return;
     setStatus('syncing');
@@ -2067,12 +2103,6 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     };
     let bytes = 0;
     for (const key of keys) {
-      /* A RECORD WHOSE PHOTO IS STILL ON ITS WAY TO A URL WAITS ONE TICK, while uploads are going (round 3, item 1).
-       * A photo put on a card just after this tick's flushPhotos() ran would otherwise go out as bytes, and the
-       * server unions photo lists by value (`_MERGE_UNION_BY`): when the next tick sent the hosted URL, the card
-       * would hold both, the picture twice and its bytes for good. Uploads not going (no signal, no storage) is
-       * the other case, and then the record goes as it is, bytes and all, which is the designed fallback. */
-      if (photosGo && photoWaits(key)) continue;
       readAt.set(key, writeSeq.get(key) || 0);
       let rec = await recordForKey(key);
       if (gen !== copyGen) throw staleCopy();
@@ -2093,13 +2123,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // A copy with private fields removed must never be written back: the
       // server would store the gaps as the record.
       if (rec.data && rec.data._redacted) { dropKey(key); saveOutbox(); continue; }
+      /* A RECORD WHOSE PHOTO IS STILL ON ITS WAY TO A URL WAITS (round 3, item 1): a tick, or until its link is there,
+       * by where the photo stands in it (photoHolds). The server unions photo lists by value (`_MERGE_UNION_BY`), so a
+       * card sent with bytes once held the picture twice, its bytes for good. */
+      if (photoHolds(key, rec, recs.length)) continue;
       /* A CARD IS NOT SENT AS CLOSED WHILE A PHOTO OF IT IS STILL WAITING (round 3, returned a third time: the audit's
        * point 1). Its photos go as links only (outgoing), so a close sent before they had gone reached the server with
        * empty photo lists, and the server's close rule refused it: the person was told the server did not take it, to
        * fix or discard, for a close that would have gone by itself a moment later. It stays on the list until its
-       * photos have links, then goes with them. An open card's other changes still go meanwhile (the line above this
-       * holds a record only while uploads are going, for one tick). */
-      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;
+       * photos have links, then goes with them. An open card's other changes still go meanwhile (photoHolds). */
+      if (closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;
       rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)
       // Measure before adding. A single record over the budget still goes on
       // its own, because dropping it would wedge the outbox forever — better
@@ -2495,6 +2528,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const base = store + '|' + id + '|' + field;
     let qk = base, n = 1;
     while (photoQ[qk] !== undefined && photoQ[qk] !== dataUrl) qk = base + '|' + (++n);
+    if (photoQ[qk] === undefined) photoNotes.delete(qk);       // the one that had this name before is gone
     photoQ[qk] = dataUrl;
     const kept = savePhotoQ();
     markUnsent(store, id, field, dataUrl, true);   // on its record too: the list above may not be written (requeueUnsent)
@@ -2533,55 +2567,154 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (cbPhotos) { try { cbPhotos('refused'); } catch (e) { /* the next drawing says it */ } }
   }
   const neverTaken = (status) => status === 413 || status === 400;
-  /* True when every photo that was waiting has its hosted URL now (or nothing was waiting); false when an upload
-   * did not go (no signal, no session, the server cannot store photos) and the photos stay queued. push() reads it. */
+  /* THE PHOTOS GO BESIDE THE SYNC, NOT BEFORE IT (22 Dec 2026). They were uploaded inside the tick, ahead of its push and
+   * its pull, with no limit: one upload that got no answer, and nothing this device saved went out and nothing came in
+   * until it ended (measured: three saves made after it waited over 70 s; and the next person to sign in on that phone got
+   * no records at all). Now one picture at a time is on its way beside the ticks (sendNext), and a tick only starts it and
+   * puts the links of those that have gone on their records (placeSent) -- the tick, and nobody else, so a link is never
+   * written between a pull's reading of a record and its writing.
+   *   onItsWay    the picture being sent, or null: { stop }. One at a time, so two ticks never send the same one.
+   *   photoEnds   how an upload ended, by queue key, for the next tick: the link, too big, or refused.
+   *   photoNotes  the pictures that did not go: { at, tries, after, cannot }. Those never tried go first, then the one
+   *               tried longest ago, so one that never goes keeps nobody else's back. One that got no answer, or that the
+   *               server failed on, waits a quarter of a minute, then twice that, up to five (`after`); one dropped by the
+   *               line is tried again at the next tick. `cannot`: the server itself said it could not keep it (photoHolds).
+   *   photoHeld   the records that have waited for a picture (photoHolds): { since, went }.
+   * All of it is the open copy's: another person's sign-in starts afresh (stopPhotos). */
+  let onItsWay = null;
+  const photoEnds = new Map(), photoNotes = new Map(), photoHeld = new Map();
+  const PHOTO_AGAIN_MS = 15000, PHOTO_AGAIN_MAX = 300000;
+  function stopPhotos() {
+    const run = onItsWay;
+    onItsWay = null;
+    photoEnds.clear(); photoNotes.clear(); photoHeld.clear();
+    if (run && run.stop) run.stop();
+  }
+  function nextPhoto() {
+    const t = Date.now();
+    let best = '', bestAt = Infinity;
+    for (const qk of Object.keys(photoQ)) {
+      if (photoEnds.has(qk)) continue;                 // gone: the next tick puts it on its record
+      if (!isBytes(photoQ[qk])) { delete photoQ[qk]; savePhotoQ(); continue; }
+      const n = photoNotes.get(qk);
+      if (n && n.after > t) continue;
+      if ((n ? n.at : 0) < bestAt) { best = qk; bestAt = n ? n.at : 0; }
+    }
+    return best;
+  }
+  function sendNext() {
+    if (onItsWay || !token || standing || hasLeft) return;
+    const qk = nextPhoto();
+    if (!qk) return;
+    const dataUrl = photoQ[qk], run = onItsWay = { stop: null };
+    // A picture this page has sent already (for another card, or before a reload of the list): its link, no second
+    // upload, so the card holds it once (small thing 4).
+    const known = hostedFor().get(dataUrl);
+    (known ? Promise.resolve({ url: known, status: 200, error: '' }) : sendPhoto(dataUrl, run)).then((end) => {
+      if (onItsWay !== run) return;                    // another person's copy is open now: theirs stays queued on theirs
+      onItsWay = null;
+      if (end.url) hostedFor().set(dataUrl, end.url);  // known from now on, whatever puts the bytes back (push)
+      if (end.url || neverTaken(end.status)) {
+        photoNotes.delete(qk);
+        photoEnds.set(qk, { dataUrl, url: end.url, status: end.status, error: end.error });
+        lineIsUp();                                    // a picture fills a weak line, and the sync's own requests may have failed beside it
+        pullSoon();                                    // the tick puts it on its record, and sends that
+        sendNext();
+        return;
+      }
+      waitToSend(qk, end);                             // the next tick tries the next one
+    });
+  }
+  function waitToSend(qk, end) {
+    const n = photoNotes.get(qk) || { tries: 0 };
+    const t = Date.now(), noAnswer = !end.status && !end.still;
+    if (!noAnswer) n.tries++;
+    n.at = t;
+    n.cannot = end.status > 0 && end.status !== 401 && end.status !== 429;
+    n.after = noAnswer || end.status === 401 ? 0
+      : t + (end.wait ? end.wait * 1000 : Math.min(PHOTO_AGAIN_MAX, PHOTO_AGAIN_MS * Math.pow(2, n.tries - 1)));
+    photoNotes.set(qk, n);
+  }
+  // The start of every push: what has gone since the last one is put on its record, and the next picture is started.
   async function flushPhotos() {
     /* A photo sent, its link on the record: the screen is told, so its tile stops saying "Sending" without a press
      * (round 3, returned twice: the swap changed the record and nothing drew the screen). boot.js reads the stores
      * again and draws through redraw(), which waits while a field has the cursor: never under an open camera. */
     const sent = { any: false };
-    try { return await flushEach(sent); } finally {
+    try { await placeSent(sent); } finally {
       if (sent.any && cbPhotos) { try { cbPhotos('sent'); } catch (e) { /* the next drawing says it */ } }
     }
+    sendNext();
   }
-  async function flushEach(sent) {
-    const keys = Object.keys(photoQ);
-    if (!keys.length) return true;
-    if (!token) return false;
+  async function placeSent(sent) {
     const gen = copyGen;                         // the copy these photos belong to (see push)
-    for (const qk of keys) {
+    for (const qk of [...photoEnds.keys()]) {
       const parts = qk.split('|');
       const store = parts[0], id = parts[1], field = parts[2];      // a fourth part only tells two photos apart
-      let dataUrl = photoQ[qk];
-      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) { delete photoQ[qk]; savePhotoQ(); continue; }
-      // A picture this page has sent already (for another card, or before a reload of the list): its link, no second
-      // upload, so the card holds it once (small thing 4).
-      let url = hostedFor().get(dataUrl) || await uploadPhoto(dataUrl);
-      if (gen !== copyGen) return false;         // another person's copy is open now: theirs stays queued on theirs
-      if (!url && lastUploadStatus === 413 && /^data:image\//i.test(dataUrl)) {
+      const end = photoEnds.get(qk), dataUrl = end.dataUrl, url = end.url;
+      photoEnds.delete(qk);
+      if (photoQ[qk] !== dataUrl) continue;      // its author threw the change away while it was on its way (discard)
+      if (!url && end.status === 413 && /^data:image\//i.test(dataUrl)) {
         const small = await smaller(store, id, field, qk, dataUrl);
-        if (gen !== copyGen) return false;
-        if (small) { dataUrl = small; url = await uploadPhoto(dataUrl); if (gen !== copyGen) return false; }
+        if (gen !== copyGen) return;             // another person's copy is open now: theirs stays queued on theirs
+        if (small) continue;                     // it goes next, small
       }
-      if (!url && neverTaken(lastUploadStatus)) { refusePhoto(qk, dataUrl, lastUploadError); continue; }
-      if (!url) return false;                    // still offline → try again later
-      hostedFor().set(dataUrl, url);             // known from now on, whatever puts the bytes back (push)
+      if (!url) { refusePhoto(qk, dataUrl, end.error); continue; }
       // Patch the record: swap the inline data URL for the hosted URL. Supports a
       // plain string field or a photos[] array containing the data URL.
       if (typeof DB.patch === 'function') {
         /* In one step with the read (DB.patch, round 3). As a get and then a put, a save that landed between the two
          * was written over: measured, a card closed at that moment came back open, on the device and on the server. */
-        try { await DB.patch(store, id, (rec) => swapMarked(rec, field, dataUrl, url)); } catch (e) { return false; }
-        if (gen !== copyGen) return false;
+        try { await DB.patch(store, id, (rec) => swapMarked(rec, field, dataUrl, url)); } catch (e) {
+          if (gen === copyGen) waitToSend(qk, { status: 0, still: true });     // this device would not write it: again in a while
+          return;
+        }
+        if (gen !== copyGen) return;
       } else {
         const rec = (DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id));
-        if (gen !== copyGen) return false;
+        if (gen !== copyGen) return;
         if (rec && swapMarked(rec, field, dataUrl, url)) await DB.put(store, rec);   // dirties → pushes the URL out
       }
       delete photoQ[qk]; savePhotoQ();
       sent.any = true;
     }
-    return true;
+  }
+  /* MAY A RECORD GO WHILE A PICTURE OF IT IS NOT UP YET? push() asks, for each record, with how many are in its batch.
+   *   A card's and a bus's lists go without the picture (JOINED, outgoing). The record waits one tick for it, so on a good
+   * line it goes once, with its link; then it goes without, and the link follows. It does not wait at all once an upload
+   * of its picture has not gone. (A card that closes waits for its pictures: the line in push() for that.)
+   *   Anywhere else the picture would go inside its record, all its bytes: a bill, an incident, a claim, a gate pass, a
+   * crew member's papers (INSIDE). Such a record waits for the link however long the line hangs, and nothing waits with it
+   * (a storekeeper's bill could not take the link later: sync_server.py PURCHASE_STAFF_FIELDS). Only when the server has
+   * answered that it cannot keep the picture does it go with the bytes, the contract's fallback (section 12): alone,
+   * after everything else, and once in five minutes, so a line too slow for it holds nobody's work back.
+   *   And its picture is put on the list after its last write: a bill's comes after its parts and their ledger lines. A
+   * tick that landed in between sent the bill with the picture in it (four of twenty runs of the check that saves one).
+   * So one of these with bytes in it and nothing on the list waits a tick too, for the list. */
+  const INSIDE = ['purchases', 'incidents', 'claims', 'gatepasses', 'drivers'];
+  const waitingOf = (key) => Object.keys(photoQ).filter((qk) => qk.indexOf(key + '|') === 0);
+  const joins = (key) => !!JOINED[key.slice(0, key.indexOf('|'))];
+  const goesInside = (key) => !joins(key) && waitingOf(key).every((qk) => (photoNotes.get(qk) || {}).cannot);
+  // The records a picture waits for, as push() names them.
+  const awaited = () => [...new Set(Object.keys(photoQ).map((qk) => qk.split('|').slice(0, 2).join('|')))];
+  function insideLast(keys) {
+    const last = awaited().filter(goesInside);
+    return last.length ? keys.filter((k) => last.indexOf(k) < 0).concat(keys.filter((k) => last.indexOf(k) >= 0)) : keys;
+  }
+  const holdsBytes = (v) => isBytes(v) || (!!v && typeof v === 'object' && Object.values(v).some(holdsBytes));
+  function photoHolds(key, rec, others) {
+    const waiting = waitingOf(key), t = Date.now(), h = photoHeld.get(key) || { since: t, went: 0 };
+    const aTick = () => { photoHeld.set(key, h); return t - h.since < POLL_MS; };
+    if (!waiting.length) {
+      if (INSIDE.indexOf(rec.store) >= 0 && holdsBytes(rec.data) && aTick()) return true;
+      photoHeld.delete(key);
+      return false;
+    }
+    if (joins(key)) return !waiting.some((qk) => photoNotes.has(qk)) && aTick();
+    if (others || !goesInside(key) || t - h.went < PHOTO_AGAIN_MAX) return true;
+    h.went = t;
+    photoHeld.set(key, h);
+    return false;
   }
   /* A picture the server called too big, made small (v2/ui/photos.js) and put in its place: on the record, in one step
    * with the read, and on the waiting list. '' when it cannot be made small here. */
@@ -2673,7 +2806,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     try { await DB.patch(store, id, swapHosted); } catch (e) { /* another person's copy opened: push() stops on gen */ }
   }
   // Is a photo of this record (`store|id`) still waiting for its hosted URL?
-  const photoWaits = (key) => Object.keys(photoQ).some((qk) => qk.indexOf(key + '|') === 0);
+  const photoWaits = (key) => waitingOf(key).length > 0;
   // A job card sent as closed (or signed off): what the server's close rule judges, on the photos it holds.
   const closesHere = (rec) => !!(rec && rec.store === 'jobcards' && rec.data && (rec.data.status === 'done' || rec.data.status === 'verified'));
 
@@ -3204,6 +3337,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
                         // Somebody is signed in on this device with no session: what they save stays here.
                         nosession: !token && !!actor && !sessionRefused,
                         photosPending: Object.keys(photoQ).length, quarantined: Object.keys(quarantine).length,
+                        // Records with anything of theirs not on the server yet, a picture that goes beside them included.
+                        owed: new Set([...outbox, ...awaited()]).size,
                         // The one-time re-read behind the cursor (rereadStep), while it runs.
                         reread: reread ? { rev: reread.rev, upTo: reread.upTo } : null,
                         // A newer build with other copy rules is in charge, and this page waits to move onto it (standDown).

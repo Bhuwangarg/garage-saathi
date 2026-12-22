@@ -2080,7 +2080,7 @@
     let i = {};
     try { i = (s && typeof s.info === 'function' && s.info()) || {}; } catch (e) { i = {}; }
     const refused = Math.max(0, Number(i.quarantined) || 0);
-    const waiting = Math.max(0, (Number(i.pending) || 0) - refused);
+    const waiting = Math.max(0, (Number(i.owed) || Number(i.pending) || 0) - refused);     // a picture still on its way is one
     const photos = Math.max(0, Number(i.photosPending) || 0);
     const parts = [];
     if (waiting) parts.push(say('meSignOutWaiting', waiting));

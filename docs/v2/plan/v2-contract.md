@@ -1197,6 +1197,21 @@ Two consequences for any design:
   driver phone once failed to store crew because of 21 MB of it). Whatever replaces
   the open URL must not make that fallback path worse, because that path is the one
   a yard phone with no signal actually takes.
+- **While a picture is on its way** (22 Dec 2026; the client's rule, the server has no
+  part in it). The pictures a screen queues (`Sync.queuePhoto`) go up beside the sync,
+  one at a time: no push and no pull waits for one. An upload is given up on when
+  nothing of it has moved for a minute, and tried again after 15 seconds, then twice
+  that, up to five minutes; one that moves is let finish however long it takes. What is
+  sent meanwhile:
+  - a **job card** (`beforePhotos`, `afterPhotos`, `billPhotos`) and a **bus**
+    (`photos`) wait one tick for the link, then go without the picture and never with
+    its bytes; the link follows. A card that closes waits for all of its pictures.
+  - a **bill, an incident, a claim, a gate pass or a crew member's paper** waits for the
+    link: the server lets a storekeeper mark an entered bill as paid and change nothing
+    else on it, so a link that comes after the bill is refused. Only when the server has
+    answered that it cannot keep the picture (any answer but 400, 401, 413 and 429) does
+    such a record go with the bytes inside, the fallback above: alone, after everything
+    else, and once in five minutes.
 
 ---
 
@@ -1218,3 +1233,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, a record made on the phone** — it names every field the first time it is sent and, its answer lost, only what was changed since. No server change: a row that is not there is stored whole as before. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10g) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |
 | 2026-12-22 | **§4.4 `gatechecks`, a held check gone over again** — no server change: what `_guard_gatecheck` has asked for all along is written down. An answer changed on a held check is sent with `status: open`; both new apps sent it as `held` and had it refused, "invalid gate check status". | The sweep's lead (`test_next_gate.js` G4, `test_v2_gate.js`, `test_gatecheck.py`) |
+| 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |
