@@ -661,6 +661,8 @@ var NextTonight = (function (root) {
     /* The check this sheet last drew for somebody who decides it, and which sending of it: { id, sent }. A go or a hold is
        about that one. It is kept here and not in onOpen because the desk opens the sheet again from this same spec. */
     var drawn = null;
+    /* The writes of this check, one after another (write() below); here for the same reason. */
+    var writes = Promise.resolve();
     var holdTimer = null;
     var bus = byId(ctx.rows('buses'), busId) || { id: busId, regNo: busId };
 
@@ -794,6 +796,8 @@ var NextTonight = (function (root) {
       name: 'gate', title: tt('flGTitle'), detent: 'large', body: '',
       onOpen: function (h) {
         var NJx = NJ();
+        /* what a save or an upload that landed draws: not under a press, and not over the list of drivers (jobcard.js) */
+        var later = NJx.drawLater(h, paint);
         function paint() {
           var scroller = h.el.querySelector('.k-sheet-body');
           var top = scroller ? scroller.scrollTop : 0;
@@ -839,42 +843,51 @@ var NextTonight = (function (root) {
           ['pointerup', 'pointercancel', 'pointerleave', 'keyup', 'blur'].forEach(function (t) { b.addEventListener(t, stop); });
         }
 
-        /* One answer, written onto the record the server will accept it on (gate.js writeItem: `items` may change after
-           creation, only by whoever started the check, only while it is open or held). */
+        /* THE WRITES OF A CHECK GO ONE AFTER ANOTHER (22 Dec 2026). Leaving a note's box by pressing the next item makes two
+           in one moment, the note and the answer. Each used to start from the copy in hand, which had neither yet, so the
+           one that came second wrote the other out of the check again: the note was gone, or the answer (measured with a
+           finger: of ten items in a row that were not right, one was kept with its note). So they stand in a line, and each
+           starts from the check as it is stored when its turn comes. The release and the sending stand in the same line,
+           behind the last answer and the last note, and go only if the check is still what the button said of it. One that
+           fails says so, and the next one still goes. `change` sets its fields on the stored check, or returns false to
+           leave it; resolves whether it was written, and rejects when it could not be. */
+        function write(change) {
+          var c = check(), id = c && c.id;
+          var mine = writes.then(function () { return id ? root.DB.get('gatechecks', id) : null; }).then(function (rec) {
+            /* what the server takes: only from whoever started the check, and only while it is open or held */
+            if (!rec || !isMine(rec) || (rec.status !== 'open' && rec.status !== 'held') || change(rec) === false) return false;
+            return ctx.write('gatechecks', rec).then(function () { return true; });
+          });
+          writes = mine.then(null, function () {});
+          return mine;
+        }
+        /* One answer (gate.js writeItem) */
         function writeItem(key, patch) {
-          var c = check();
-          if (!c || !isMine(c) || (c.status !== 'open' && c.status !== 'held')) return Promise.resolve();
-          var items = {};
-          Object.keys(c.items || {}).forEach(function (k) { items[k] = c.items[k]; });
-          var was = items[key] || {};
-          var next = { ok: was.ok, photo: was.photo || '', note: was.note || '' };
-          ['ok', 'photo', 'note'].forEach(function (f) { if (f in patch) next[f] = patch[f]; });
-          items[key] = next;
-          var rec = {};
-          Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
-          rec.items = items;
-          if (rec.status === 'held') rec.status = 'open';      // gone over again: the server refuses an answer on a check still "held"
-          return ctx.write('gatechecks', rec).then(function () { paint(); }, function () { K1.toast(tt('flGNotSaved')); });
+          return write(function (rec) {
+            var items = rec.items = rec.items || {}, was = items[key] || {};
+            var next = items[key] = { ok: was.ok, photo: was.photo || '', note: was.note || '' };
+            ['ok', 'photo', 'note'].forEach(function (f) { if (f in patch) next[f] = patch[f]; });
+            if (rec.status === 'held') rec.status = 'open';    // gone over again: the server refuses an answer on a check still "held"
+          }).then(later, function () { K1.toast(tt('flGNotSaved')); });
         }
-        function setStatus(status) {
-          var c = check();
-          if (!c) return Promise.resolve(false);
-          var rec = {};
-          Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
-          rec.status = status;
-          return ctx.write('gatechecks', rec).then(function () { return true; }, function () { return false; });
+        function setStatus(status, verdict) {
+          return write(function (rec) {
+            if (outcome(rec.items).verdict !== verdict) return false;
+            rec.status = status;
+          });
         }
+        function notSaved() { st.busy = ''; K1.toast(tt('flGNotSaved')); later(); }
         function release() {
           var c = check();
           if (!c || outcome(c.items).verdict !== 'pass') return;
           st.busy = 'release'; paint();
-          setStatus('released').then(function (ok) {
+          setStatus('released', 'pass').then(function (ok) {
             st.busy = '';
-            if (!ok) { K1.toast(tt('flGNotSaved')); paint(); return; }
+            if (!ok) { later(); return; }                      // an answer before it in the line changed it: the sheet shows what it is now
             h.close();
             K1.toast(tt('flGReleased', [bus.regNo || busId]));
             kick();
-          });
+          }, notSaved);
         }
         function kick() { var s = root.Sync; if (s && typeof s.kick === 'function') { try { s.kick(); } catch (e) { /* the queue has it */ } } }
 
@@ -887,8 +900,8 @@ var NextTonight = (function (root) {
           var file = t.files[0];
           if (nm === 'selfie') { st.uploading = true; st.upFail = false; paint(); }
           NJx.shrink(file, 900).then(upload).then(function (url) {
-            if (nm === 'selfie') { st.uploading = false; st.selfie = url; st.upFail = url === ''; paint(); return; }
-            if (url === '') { st.itemFail = nm; paint(); return; }
+            if (nm === 'selfie') { st.uploading = false; st.selfie = url; st.upFail = url === ''; later(); return; }
+            if (url === '') { st.itemFail = nm; later(); return; }
             st.itemFail = '';
             writeItem(nm, { photo: url });
           });
@@ -911,7 +924,7 @@ var NextTonight = (function (root) {
           var rec = payload(bus, crew, st.selfie, { at: now, onDutyBoard: crewOfBus(ctx.rows('drivers'), busId).some(function (d) { return String(d.id) === String(st.driverId); }) });
           if (!rec) { st.upFail = true; paint(); return; }
           st.busy = 'start'; paint();
-          ctx.write('gatechecks', rec).then(function () { st.busy = ''; st.selfie = ''; paint(); }, function () { st.busy = ''; st.upFail = true; paint(); });
+          ctx.write('gatechecks', rec).then(function () { st.busy = ''; st.selfie = ''; later(); }, function () { st.busy = ''; st.upFail = true; later(); });
         });
         K1.on(h.el, 'gItem', function (b) {
           if (b.getAttribute('aria-disabled') === 'true') return;
@@ -924,11 +937,11 @@ var NextTonight = (function (root) {
           var c = check();
           if (!c || outcome(c.items).verdict !== 'fail') return;
           st.busy = 'send'; paint();
-          setStatus('awaiting').then(function (ok) {
+          setStatus('awaiting', 'fail').then(function (ok) {
             st.busy = '';
-            if (!ok) { K1.toast(tt('flGNotSaved')); paint(); return; }
-            K1.toast(tt('flGSent')); kick(); paint();
-          });
+            if (ok) { K1.toast(tt('flGSent')); kick(); }
+            later();
+          }, notSaved);
         });
         K1.on(h.el, 'gDecide', function (b) {
           st.decide = String(b.args); st.reasonErr = false; paint();
