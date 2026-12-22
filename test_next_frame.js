@@ -921,6 +921,8 @@ test('refusals one after the other, faster than a record is read, are all in the
   const p = await refusalPage({ read: (s, id, rows) => new Promise((r) => setTimeout(() => r((rows[s] || {})[id] || null), 20)) });
   p.refuse([['gatechecks', 'g1', GATE_WHY]]);
   await p.refuse([['gatechecks', 'g2', GATE_WHY]]);
+  /* until the note is up, however slow the machine; then as long again for a second one that must not come */
+  for (const end = Date.now() + 5000; !p.notes.length && Date.now() < end;) await new Promise((r) => setTimeout(r, 10));
   await new Promise((r) => setTimeout(r, 90));
   assert.strictEqual(p.notes.length, 1, p.notes.length + ' notes for two refusals read together');
   assert.deepStrictEqual(p.says().slice(0, 2), ['The server did not take 2 changes', 'Gate check: XX00 RR 0002, and 1 more']);
