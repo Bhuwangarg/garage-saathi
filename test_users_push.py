@@ -138,8 +138,8 @@ def main():
     check("the old app's push of the row /auth/users/rename has just renamed", res["applied"] == 1, "%r" % res)
 
     print("\nThe owner, through /push")
-    res = push(owner_act, owner["id"], {"name": "Bhuwan Garg", "role": "owner"})
-    check("renames their own account", res["applied"] == 1 and roster(owner["id"]).get("name") == "Bhuwan Garg",
+    res = push(owner_act, owner["id"], {"name": "Owner Renamed", "role": "owner"})
+    check("renames their own account", res["applied"] == 1 and roster(owner["id"]).get("name") == "Owner Renamed",
           "%r" % res)
     res = push(owner_act, mech2["id"], {"name": "Imran", "role": "mechanic", "_deleted": True})
     check("tombstones a mechanic's tile", res["applied"] == 1 and roster(mech2["id"]).get("_deleted"), "%r" % res)
@@ -149,11 +149,11 @@ def main():
     res = push(owner_act, "u-new-x", {"name": "X", "role": "admin"})
     check("a row for a login not made yet, with a role there is no such thing as, is refused as /auth/users has it",
           res["applied"] == 0 and reasons(res) == ["unknown role"], "%r" % res)
-    res = push(owner_act, owner["id"], {"name": "Bhuwan Garg", "role": "owner", "_deleted": True})
+    res = push(owner_act, owner["id"], {"name": "Owner Renamed", "role": "owner", "_deleted": True})
     check("but not their own, as /auth/users/delete refuses it",
           res["applied"] == 0 and reasons(res) == ["you cannot delete the account you are signed in with"], "%r" % res)
     other_owner = {"id": "u-not-a-login", "role": "owner"}
-    res = push(other_owner, owner["id"], {"name": "Bhuwan Garg", "role": "owner", "_deleted": True})
+    res = push(other_owner, owner["id"], {"name": "Owner Renamed", "role": "owner", "_deleted": True})
     check("nor the last owner's", res["applied"] == 0 and reasons(res) == [
         "that is the last owner \u2014 the garage would be locked out"], "%r" % res)
     with S._lock:
