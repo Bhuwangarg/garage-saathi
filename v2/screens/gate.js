@@ -173,6 +173,8 @@
     gateDecidedGo: { en: 'Saved. {0} may go.', hi: 'सेव हो गया। {0} जा सकती है।' },         // NEW (draft)
     gateDecidedBy: { en: 'Decided by {0}.', hi: '' },                                       // NEW, pending with its row (draft on the list)
     gateDecideRefused: { en: 'Not saved: {0}', hi: 'सेव नहीं हुआ: {0}' },                    // NEW (draft)
+    // NEW (draft): Saathi Next's word for the same thing (next/words.js gateSentAgain)
+    gateSentAgain: { en: 'This check was sent again after you opened it. Look at it again, then decide.', hi: 'यह जाँच आपके खोलने के बाद फिर से भेजी गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' },
     gateCheckOf: { en: 'Check of {0}', hi: '{0} की जाँच' },                                 // NEW (draft)
 
     /* step 1 — the driver, named once, before anything is written */
@@ -893,8 +895,8 @@
         + refusedLine(p)
         // Round 9, item 10: the decision, for the owner or a supervisor who did not run the check.
         + (p.mayDecide
-          ? '<div class="gt-decide"><button type="button" class="btn btn-primary" data-act="go">' + esc(say('gcGo')) + '</button>'
-            + '<button type="button" class="btn btn-danger" data-act="hold">' + esc(say('gcHold')) + '</button></div>'
+          ? '<div class="gt-decide"><button type="button" class="btn btn-primary" data-act="go"' + sentAttr(sendingOf(p.check)) + '>' + esc(say('gcGo')) + '</button>'
+            + '<button type="button" class="btn btn-danger" data-act="hold"' + sentAttr(sendingOf(p.check)) + '>' + esc(say('gcHold')) + '</button></div>'
           : '');
     }
     if (s === 'held' || s === 'approved') {
@@ -941,16 +943,24 @@
     return named && String(named.busId) === String(ui.busId) ? named : currentFor(ui.busId);
   }
 
+  /* WHICH SENDING OF THE CHECK. A check held, gone over again and sent again is the same record, still waiting, with other
+   * items failing perhaps, and a go or a hold is about the one the person read. The server stamps `sentAt` at each
+   * sending, and the items cannot change before the next. So the two buttons carry the `sentAt` of the panel they were
+   * drawn on, and the sheet takes it from the button that was pressed: the panel behind it may be drawn again while the
+   * reason is typed. '' is a check that has none, which is the same only as another that has none. */
+  function sendingOf(c) { return c.sentAt === undefined || c.sentAt === null ? '' : String(c.sentAt); }
+  function sentAttr(sent) { return ' data-sent="' + esc(sent) + '"'; }
+
   /* GO OR HOLD (the old app's gateDecide): one sheet, a reason that is required, its placeholder by the choice, and
    * the button saying the choice again. */
-  function decideSheet(v) {
+  function decideSheet(v, sent) {
     const c = checkFor();
     const go = v === 'go';
     if (!c) return;
     const ov = V();
     if (!ov || typeof ov.openSheet !== 'function') return;
     ov.openSheet(say(go ? 'gcGo' : 'gcHold') + ' — ' + (c.regNo || c.busId || ''),
-      '<div class="gt-sheet" data-sheet="gatedecide" data-check="' + esc(c.id) + '">'
+      '<div class="gt-sheet" data-sheet="gatedecide" data-check="' + esc(c.id) + '"' + sentAttr(sent) + '>'
       + '<label class="field"><span class="num-l">' + esc(say('gcReason')) + '</span>'
       + '<textarea class="field" rows="3" data-gc-reason aria-invalid="false" placeholder="'
       + esc(say(go ? 'gcReasonGoPh' : 'gcReasonHoldPh')) + '"></textarea></label>'
@@ -981,6 +991,14 @@
     // The check read again: still waiting, not this person's own, and theirs to decide (the server's three rules).
     if (!c || c.status !== 'awaiting' || String(c.userId || '') === String(meId(null)) || !can(null, 'gateDecide')) {
       const ov0 = V(); if (ov0 && typeof ov0.closeSheet === 'function') ov0.closeSheet();
+      await reload();
+      return;
+    }
+    // ... and the sending the panel showed. Sent again since: nothing is written, and the sheet, which shows only the
+    // reason, makes way for the panel, which shows the check as it now stands with the two buttons.
+    if (sendingOf(c) !== form.getAttribute('data-sent')) {
+      const ov1 = V(); if (ov1 && typeof ov1.closeSheet === 'function') ov1.closeSheet();
+      toast(say('gateSentAgain'), 'warn');
       await reload();
       return;
     }
@@ -1260,7 +1278,7 @@
       return;
     }
     // Round 9, item 10: go or hold, and its save.
-    if (act === 'go' || act === 'hold') { if (ev.preventDefault) ev.preventDefault(); decideSheet(act); return; }
+    if (act === 'go' || act === 'hold') { if (ev.preventDefault) ev.preventDefault(); decideSheet(act, el.getAttribute('data-sent') || ''); return; }
     if (act === 'decideSave') {
       if (ev.preventDefault) ev.preventDefault();
       if (el.getAttribute('aria-disabled') === 'true') return;

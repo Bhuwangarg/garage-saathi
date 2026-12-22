@@ -15,6 +15,8 @@
  *   - the Profile sheet shows each owner extra only to a role that holds its cap, flips Check in -> time +
  *     Check out from the attendance records, and shows "Not sent" only when something is waiting
  *   - App.sheet: an unknown name does not throw; a spec's onOpen is handed the handle; a duplicate id throws
+ *   - a change the server did not accept is said when it happens, once, in words and in both languages, and what is
+ *     refused is named on Not sent (in a browser: test_next_refused.js)
  *
  * Each claim was broken once, alone, and watched go red; the mutation in the build report names which. */
 const assert = require('assert');
@@ -424,6 +426,292 @@ test('every word profile.js and app.js register has English and Hindi', () => {
   const miss = Object.keys(global.W.all()).filter((id) => /^(pf|fr)[A-Z]/.test(id)).filter((id) => !global.W.all()[id].en || !global.W.all()[id].hi);
   assert.deepStrictEqual(miss, []);
   assert.ok(Object.keys(global.W.all()).filter((id) => /^pf[A-Z]/.test(id)).length > 20);
+});
+
+/* ------------------------------------------------------------------ a change the server did not accept */
+
+/* The real words, icons, kit, session and Profile in one window, as the page has them. A refusal arrives as v2/sync.js
+   hands one over: on Sync.refused()'s list, newest first, and then the callback Session gave Sync.start. What is held here
+   is what is said, about which record, and to whom: Kit.note writes down what it is asked to put up. How the note sits on
+   the page is test_next_refused.js's, in a browser. */
+const GATE_WHY = 'only a check waiting for the office can be approved or held';
+const DECIDED_OLD = 'this check changed after you decided: look at it again, then decide';
+const SENT_AGAIN = 'this check was sent again after you opened it: look at it again, then decide';
+const FLEET = {
+  buses: { b1: { id: 'b1', regNo: 'XX00 RR 0001' }, b2: { id: 'b2', regNo: 'XX00 RR 0002' }, b9: { id: 'b9', regNo: 'XX00 RR 0009', _deleted: true } },
+  drivers: { c1: { id: 'c1', name: 'Test Driver' } }, parts: { p1: { id: 'p1', name: 'Brake pad' } }, vendors: { v1: { id: 'v1', name: 'Test Traders' } },
+  gatechecks: { g1: { id: 'g1', busId: 'b1', regNo: 'XX00 RR 0001' }, g2: { id: 'g2', busId: 'b2', regNo: 'XX00 RR 0002' } },
+  jobcards: { j1: { id: 'j1', busId: 'b1', problem: 'Brakes make a noise' } }
+};
+async function refusalPage(o) {
+  o = o || {};
+  const rows = Object.assign({}, FLEET, o.rows || {}), list = [], defs = {}, notes = [], opened = [], kept = {};
+  let wired = null, at = 1000;
+  const win = {
+    addEventListener() {}, setTimeout, clearTimeout, console, location: { reload() {} },
+    localStorage: { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); } },
+    DB: { _rawGet: (s, id) => (o.read ? o.read(s, id, rows) : Promise.resolve((rows[s] || {})[id] || null)) },
+    Sync: { start: (opts) => { wired = opts; }, refused: () => list.slice().sort((a, b) => b.at - a.at), info: () => ({ pending: 0 }), logout() {}, setActor() {}, setActorHere() {}, leave() {},
+      retry: (k) => off(k), discard: (k) => Promise.resolve(off(k)) },
+    App: { defineSheet(n, fn) { defs[n] = fn; }, sheet(n, a, el) { opened.push([n, el]); return { el: {} }; } }
+  };
+  const off = (k) => { const i = list.findIndex((r) => r.key === k); if (i >= 0) list.splice(i, 1); return i >= 0; };
+  win.window = win;
+  vm.createContext(win);
+  ['words.js', 'icons.js', 'kit.js', 'session.js', 'screens/profile.js'].forEach((f) => vm.runInContext(read(path.join(NEXT, f)), win));
+  win.Kit.note = (spec) => {
+    const n = { spec, el: { note: notes.length }, up: true, close() { if (n.up) { n.up = false; if (spec.onGone) spec.onGone(); } } };
+    notes.forEach((x) => { x.up = false; });       // the kit has one note: the next takes its place, and that is not "gone"
+    notes.push(n);
+    return n;
+  };
+  win.Kit.toast = () => {};
+  win.W.setLang(o.lang || 'en');
+  if (o.user !== null) await win.Session.enter({ id: 'u-sup', name: 'Test Supervisor', role: 'supervisor' });
+  else win.Sync.start({});
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const page = {
+    win, list, notes, opened, defs, settle, sync: () => wired, clock: (to) => { at = to; },
+    /* the server's answer to one push (or one page of a pull): every record it did not take, then the one call */
+    refuse(recs, reasons) {
+      recs.forEach((r) => { off(r[0] + '|' + r[1]); list.unshift({ key: r[0] + '|' + r[1], store: r[0], id: r[1], reason: r[2], status: 403, at: ++at, by: 'u-sup' }); });
+      const all = reasons || recs.map((r) => r[2]);
+      wired.onRefused(all.length, all);
+      return settle();
+    },
+    up: () => notes.filter((n) => n.up)[0] || null,
+    says() { const n = page.up(); return n ? [n.spec.title].concat(Array.from(n.spec.lines)) : null; },
+    /* the Not sent list, open: the element it is on, and what it shows, row by row as [name, reason] */
+    openList() {
+      const taps = [], el = { addEventListener: (t, fn) => { taps.push(fn); }, contains: () => true, querySelector: () => null };
+      const spec = defs.pfRefused(undefined, {});
+      let body = spec.body;
+      const h = { el, update: (b) => { body = b; }, close: () => { if (spec.onClose) spec.onClose(); } };
+      if (spec.onOpen) spec.onOpen(h);
+      const text = (s) => s.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+      return {
+        close: h.close, html: () => body,
+        rows: () => body.split('class="k-row"').slice(1).map((r) => [(/k-row-title">([\s\S]*?)<\/span>/.exec(r) || [])[1], (/k-row-sub">([\s\S]*?)<\/span>/.exec(r) || [])[1]].map((x) => text(String(x)))),
+        tap(act, args) {
+          const b = { getAttribute: (n) => ({ 'data-act': act, 'data-args': args }[n] === undefined ? null : { 'data-act': act, 'data-args': args }[n]), closest: () => b, parentElement: null };
+          taps.forEach((fn) => fn({ target: b }));
+          return settle();
+        }
+      };
+    }
+  };
+  return page;
+}
+const WHERE = { en: 'It is in Profile, under Not sent.', hi: 'यह प्रोफ़ाइल में "भेजा नहीं गया" के नीचे है।' };
+
+test('a refusal is said the moment it happens: the record in words, the server\'s own reason and where it is kept, in both languages', async () => {
+  const en = await refusalPage();
+  await en.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.ok(en.up(), 'the server did not take the change, and nothing was said');
+  assert.deepStrictEqual(en.says(), ['The server did not take a change', 'Gate check: XX00 RR 0001', GATE_WHY, WHERE.en]);
+  const hi = await refusalPage({ lang: 'hi' });
+  await hi.refuse([['jobcards', 'j1', 'you are not on this job']]);
+  assert.deepStrictEqual(hi.says(), ['सर्वर ने एक बदलाव नहीं लिया', 'जॉब कार्ड: XX00 RR 0001 · Brakes make a noise', 'you are not on this job', WHERE.hi]);
+});
+test('a tap on it opens the Not sent list from where the note is, and the list, once open by any road, takes the note down', async () => {
+  const p = await refusalPage();
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.ok(p.up(), 'nothing was said');
+  p.up().spec.onTap(p.up().el);
+  assert.deepStrictEqual(p.opened, [['pfRefused', p.up().el]]);
+  assert.ok(p.up(), 'the note is gone although no list opened: "Discard this?" was asked first, say, and answered Keep editing');
+  const list = p.openList();
+  await p.settle();
+  assert.strictEqual(p.up(), null, 'the list shows it, and the note is still up');
+  /* the list is on the screen: nothing to open a second time */
+  await p.refuse([['gatechecks', 'g2', GATE_WHY]]);
+  p.up().spec.onTap(p.up().el);
+  assert.strictEqual(p.opened.length, 1);
+  assert.strictEqual(p.up(), null);
+  list.close();
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  p.up().spec.onTap(p.up().el);
+  assert.strictEqual(p.opened.length, 2, 'the list was closed, and the tap opens nothing');
+});
+
+const DAY = new Date(2026, 11, 7, 9, 30).getTime();
+/* [store, its row (or null: not on this device), English, Hindi] */
+const NAMED = [
+  ['jobcards', { busId: 'b1', problem: 'Brakes  make a\nnoise' }, 'Job card: XX00 RR 0001 · Brakes make a noise', 'जॉब कार्ड: XX00 RR 0001 · Brakes make a noise'],
+  ['buses', { regNo: 'XX00 RR 0007' }, 'Bus: XX00 RR 0007', 'बस: XX00 RR 0007'],
+  ['drivers', { name: 'Test Conductor' }, 'Crew: Test Conductor', 'स्टाफ़: Test Conductor'],
+  ['users', { name: 'Test Mechanic' }, 'Staff login: Test Mechanic', 'स्टाफ़ का लॉगिन: Test Mechanic'],
+  ['parts', { name: 'Air filter' }, 'Part: Air filter', 'पार्ट: Air filter'],
+  ['fuel', { busId: 'b1', at: DAY }, 'Fuel fill: XX00 RR 0001 · 7 Dec', 'डीज़ल भराई: XX00 RR 0001 · 7 दिस॰'],
+  ['def', { busId: 'b2', loggedAt: DAY }, 'Fuel fill: XX00 RR 0002 · 7 Dec', 'डीज़ल भराई: XX00 RR 0002 · 7 दिस॰'],
+  ['dutylog', { crewId: 'c1', busId: 'b1' }, 'Duty board: Test Driver · XX00 RR 0001', 'ड्यूटी बोर्ड: Test Driver · XX00 RR 0001'],
+  ['nightlist', { date: '2026-12-07' }, 'Duty board: 7 Dec', 'ड्यूटी बोर्ड: 7 दिस॰'],
+  ['gatechecks', { busId: 'b2' }, 'Gate check: XX00 RR 0002', 'गेट चेक: XX00 RR 0002'],
+  ['gatepasses', { no: 'OJ-12', busId: 'b1' }, 'Gate pass: OJ-12 · XX00 RR 0001', 'गेट पास: OJ-12 · XX00 RR 0001'],
+  ['purchases', { vendorId: 'v1', billNo: 'B-77' }, 'Bill: Test Traders · B-77', 'बिल: Test Traders · B-77'],
+  ['vendors', { name: 'Other Traders' }, 'Supplier: Other Traders', 'सप्लायर: Other Traders'],
+  ['ledger', { partId: 'p1', at: DAY }, 'Stock: Brake pad · 7 Dec', 'स्टॉक: Brake pad · 7 दिस॰'],
+  ['audits', { at: DAY }, 'Stock count: 7 Dec', 'स्टॉक की गिनती: 7 दिस॰'],
+  ['driverreports', { busId: 'b1', problem: 'Horn is dead' }, 'Report: XX00 RR 0001 · Horn is dead', 'रिपोर्ट: XX00 RR 0001 · Horn is dead'],
+  ['incidents', { driverId: 'c1', at: DAY }, 'Incident: Test Driver · 7 Dec', 'घटना: Test Driver · 7 दिस॰'],
+  ['crewnotes', { crewId: 'c1', at: DAY }, 'Note: Test Driver · 7 Dec', 'नोट: Test Driver · 7 दिस॰'],
+  ['attendance', { userId: 'u-sup', at: DAY }, 'Attendance: 7 Dec', 'हाज़िरी: 7 दिस॰'],
+  ['components', { label: 'Test tyre', serial: 'S-9' }, 'Tyres and batteries: Test tyre · S-9', 'टायर और बैटरी: Test tyre · S-9'],
+  ['breakdowns', { busId: 'b1', at: DAY }, 'Breakdown: XX00 RR 0001 · 7 Dec', 'ब्रेकडाउन: XX00 RR 0001 · 7 दिस॰'],
+  ['claims', { busId: 'b1' }, 'Insurance claim: XX00 RR 0001', 'बीमा क्लेम: XX00 RR 0001'],
+  ['routes', { name: 'Test City A - B' }, 'Route: Test City A - B', 'रूट: Test City A - B'],
+  ['rbalias', { name: 'Tst Drvr' }, 'redBus name: Tst Drvr', 'redBus नाम: Tst Drvr'],
+  ['meta', {}, 'Garage setup', 'गैराज सेटअप'],
+  /* a kind nobody gave a word, a bus since deleted, a record the refused change itself deletes, a bus only the record knows */
+  ['trips', { busId: 'b1' }, 'Record: XX00 RR 0001', 'रिकॉर्ड: XX00 RR 0001'],
+  ['gatechecks', { busId: 'b9' }, 'Gate check: XX00 RR 0009', 'गेट चेक: XX00 RR 0009'],
+  ['parts', { name: 'Old filter', _deleted: true }, 'Part: Old filter', 'पार्ट: Old filter'],
+  ['gatechecks', { busId: 'gone', regNo: 'XX00 RR 0005' }, 'Gate check: XX00 RR 0005', 'गेट चेक: XX00 RR 0005'],
+  /* half known, and not known at all: only then the id */
+  ['fuel', { busId: 'gone', at: DAY }, 'Fuel fill: 7 Dec', 'डीज़ल भराई: 7 दिस॰'],
+  ['jobcards', {}, 'Job card: x31', 'जॉब कार्ड: x31'],
+  ['gatechecks', null, 'Gate check: x32', 'गेट चेक: x32']
+];
+test('Not sent names every record in words, read from the device by its id, and shows an id only when nothing better is known', async () => {
+  for (const lang of ['en', 'hi']) {
+    const rows = {};
+    NAMED.forEach((n, i) => { if (n[1]) { rows[n[0]] = rows[n[0]] || Object.assign({}, FLEET[n[0]]); rows[n[0]]['x' + (i + 1)] = Object.assign({ id: 'x' + (i + 1) }, n[1]); } });
+    const p = await refusalPage({ lang, rows });
+    NAMED.forEach((n, i) => p.list.push({ key: n[0] + '|x' + (i + 1), store: n[0], id: 'x' + (i + 1), reason: 'no', status: 403, at: 900 - i, by: 'u-sup' }));
+    const list = p.openList();
+    await p.settle();
+    assert.deepStrictEqual(list.rows().map((r) => r[0]), NAMED.map((n) => n[lang === 'en' ? 2 : 3]));
+  }
+});
+test('a record that cannot be read still says its kind, and the note is still put up', async () => {
+  const p = await refusalPage({ read: () => Promise.reject(new Error('no such store')) });
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.deepStrictEqual(p.says(), ['The server did not take a change', 'Gate check: g1', GATE_WHY, WHERE.en]);
+});
+
+const STALE = { en: 'Someone else changed this record first, and your change could not be put on top. Open it, look, and save again.',
+  hi: 'किसी और ने यही रिकॉर्ड पहले बदल दिया और आपका बदलाव उस पर नहीं लग सका। उसे खोलकर देखें और फिर से सेव करें।' };
+const OLD = { en: 'This check changed after you decided. Look at it again, then decide.', hi: 'आपके फ़ैसले के बाद यह जाँच बदल गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' };
+const AGAIN = { en: 'This check was sent again after you opened it. Look at it again, then decide.', hi: 'यह जाँच आपके खोलने के बाद फिर से भेजी गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' };
+test('the reasons the app knows are said in the person\'s language, on the note and in the list; one that is a letter off is shown as it came', async () => {
+  for (const lang of ['en', 'hi']) {
+    const cases = [['stale-unresolved', STALE[lang]], [DECIDED_OLD, OLD[lang]], [SENT_AGAIN, AGAIN[lang]],
+      ['stale-unresolved.', 'stale-unresolved.'], [DECIDED_OLD + '.', DECIDED_OLD + '.'], ['This check was sent again', 'This check was sent again'], ['toString', 'toString']];
+    for (const [why, words] of cases) {
+      const p = await refusalPage({ lang });
+      await p.refuse([['gatechecks', 'g1', why]]);
+      assert.ok(p.up(), 'nothing was said');
+      assert.strictEqual(p.says()[2], words);
+      const list = p.openList();
+      await p.settle();
+      assert.strictEqual(list.rows()[0][1], words);
+    }
+  }
+});
+test('two people changing one thing is said as that: the person\'s own value is kept and on its way, and nothing says it is under Not sent', async () => {
+  const words = { en: ['Two people changed the same thing', 'What you saved was kept and is on its way.'], hi: ['दो लोगों ने एक ही चीज़ बदली', 'आपका बदलाव रखा गया है और भेजा जा रहा है।'] };
+  for (const lang of ['en', 'hi']) {
+    for (const why of ['stale-conflict (problem, priority)', 'stale-conflict']) {
+      const p = await refusalPage({ lang });
+      p.list.push({ key: 'jobcards|j1', store: 'jobcards', id: 'j1', reason: 'you are not on this job', status: 403, at: 1, by: 'u-sup' });     // an old refusal, nothing to do with it
+      await p.refuse([], [why]);
+      assert.ok(p.up(), 'nothing was said');
+      assert.deepStrictEqual(p.says(), words[lang]);
+      if (p.up().spec.onTap) p.up().spec.onTap(p.up().el);
+      assert.deepStrictEqual(p.opened, [], 'the tap opened a list this change is not on');
+    }
+  }
+  /* only that exact form: anything else is a refusal like the others, and is on the list */
+  const p = await refusalPage();
+  await p.refuse([['jobcards', 'j1', 'stale-conflicts are not allowed']]);
+  assert.deepStrictEqual(p.says(), ['The server did not take a change', 'Job card: XX00 RR 0001 · Brakes make a noise', 'stale-conflicts are not allowed', WHERE.en]);
+});
+test('several at once are one note about the newest, with the count; one that comes while the note is up is added to it', async () => {
+  const p = await refusalPage();
+  await p.refuse([['gatechecks', 'g1', GATE_WHY], ['gatechecks', 'g2', GATE_WHY], ['jobcards', 'j1', 'you are not on this job']]);
+  assert.strictEqual(p.notes.length, 1, 'one call, ' + p.notes.length + ' notes');
+  assert.deepStrictEqual(p.says(), ['The server did not take 3 changes', 'Job card: XX00 RR 0001 · Brakes make a noise, and 2 more', 'you are not on this job', 'They are in Profile, under Not sent.']);
+  await p.refuse([['buses', 'b2', 'your role may not change this']]);
+  assert.strictEqual(p.says()[0], 'The server did not take 4 changes');
+  assert.strictEqual(p.says()[1], 'Bus: XX00 RR 0002, and 3 more');
+  /* the same record refused again is the same one change */
+  await p.refuse([['buses', 'b2', 'your role may not change this']]);
+  assert.strictEqual(p.says()[0], 'The server did not take 4 changes');
+  /* once it has gone, the next refusal is counted from one */
+  p.up().close();
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.strictEqual(p.says()[0], 'The server did not take a change');
+  const hi = await refusalPage({ lang: 'hi' });
+  await hi.refuse([['gatechecks', 'g1', GATE_WHY], ['gatechecks', 'g2', GATE_WHY]]);
+  assert.deepStrictEqual(hi.says(), ['सर्वर ने 2 बदलाव नहीं लिए', 'गेट चेक: XX00 RR 0002 और 1 अन्य', GATE_WHY, 'ये प्रोफ़ाइल में "भेजा नहीं गया" के नीचे हैं।']);
+});
+test('refusals one after the other, faster than a record is read, are all in the note', async () => {
+  const p = await refusalPage({ read: (s, id, rows) => new Promise((r) => setTimeout(() => r((rows[s] || {})[id] || null), 20)) });
+  p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  await p.refuse([['gatechecks', 'g2', GATE_WHY]]);
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(p.notes.length, 1, p.notes.length + ' notes for two refusals read together');
+  assert.deepStrictEqual(p.says().slice(0, 2), ['The server did not take 2 changes', 'Gate check: XX00 RR 0002, and 1 more']);
+});
+test('a pull that brings both: the refused one is named, and the other is said beside it, not counted with it', async () => {
+  const p = await refusalPage();
+  await p.refuse([['gatechecks', 'g1', DECIDED_OLD]], ['stale-conflict (problem)', DECIDED_OLD]);
+  assert.deepStrictEqual(p.says(), ['The server did not take a change', 'Gate check: XX00 RR 0001', OLD.en, WHERE.en, 'Two people changed the same thing. What you saved was kept and is on its way.']);
+  p.up().close();
+  await p.refuse([['gatechecks', 'g2', GATE_WHY]]);
+  assert.deepStrictEqual(p.says(), ['The server did not take a change', 'Gate check: XX00 RR 0002', GATE_WHY, WHERE.en], 'the one after it says again what two people changed');
+});
+test('a refusal is said once: not the older ones on the list, not again for the same one, and again only when the server refuses it again', async () => {
+  const p = await refusalPage();
+  p.list.push({ key: 'jobcards|j1', store: 'jobcards', id: 'j1', reason: 'you are not on this job', status: 403, at: 1, by: 'u-sup' });
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.ok(p.up(), 'nothing was said');
+  assert.strictEqual(p.says()[0], 'The server did not take a change', 'a refusal from before was counted as new');
+  p.up().close();
+  const list = p.openList();
+  await p.settle();
+  assert.strictEqual(p.notes.length, 1);
+  await list.tap('pfFix', 'gatechecks|g1');
+  assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Job card: XX00 RR 0001 · Brakes make a noise'], 'Fix takes it off the list');
+  assert.strictEqual(p.up(), null);
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.ok(p.up(), 'sent again and refused again, and nothing was said');
+  assert.strictEqual(p.says()[1], 'Gate check: XX00 RR 0001');
+  assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Gate check: XX00 RR 0001', 'Job card: XX00 RR 0001 · Brakes make a noise'], 'the open list does not show it again');
+  /* the phone's clock set back since: the new one is not the newest on the list, and the one said before is not said for it */
+  p.clock(500);
+  await p.refuse([['gatechecks', 'g2', GATE_WHY]]);
+  assert.strictEqual(p.says()[1], 'Gate check: XX00 RR 0002, and 1 more');
+});
+test('signed out, a session that ended, a device somebody else took over: the note goes with the person, and one still being read is never put up', async () => {
+  const ways = { 'signed out': (p) => p.win.Session.signOut(), 'the session ended': (p) => p.win.Session.expire(),
+    'signed out in another tab': (p) => { p.win.Sync.info = () => ({ left: true }); p.sync().onStatus('idle'); } };
+  for (const way of Object.keys(ways)) {
+    const p = await refusalPage();
+    await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+    assert.ok(p.up(), way + ': nothing was said');
+    ways[way](p);
+    assert.strictEqual(p.up(), null, way + ': the note is left up for the next person');
+    /* the answer lands, and the person is gone before the record's name is read */
+    const late = await refusalPage();
+    late.refuse([['gatechecks', 'g2', GATE_WHY]]);
+    ways[way](late);
+    await late.settle();
+    assert.strictEqual(late.notes.length, 0, way + ': a note for somebody who has gone');
+  }
+  /* the next person's own refusal is counted from one, with nothing of the last person's in it */
+  const p = await refusalPage();
+  await p.refuse([['gatechecks', 'g1', DECIDED_OLD]], ['stale-conflict (problem)', DECIDED_OLD]);
+  p.win.Session.signOut();
+  await p.win.Session.enter({ id: 'u-m1', name: 'Test Mechanic', role: 'mechanic' });
+  await p.refuse([['jobcards', 'j1', 'you are not on this job']]);
+  assert.deepStrictEqual(p.says(), ['The server did not take a change', 'Job card: XX00 RR 0001 · Brakes make a noise', 'you are not on this job', WHERE.en]);
+});
+test('a refusal that arrives with nobody signed in is not said', async () => {
+  const p = await refusalPage();
+  p.win.Session.expire();
+  await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
+  assert.strictEqual(p.notes.length, 0);
 });
 
 /* ------------------------------------------------------------------ the slot seam (S0 of saathi-next-gaps) */

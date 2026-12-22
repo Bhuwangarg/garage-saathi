@@ -93,5 +93,5 @@
 .dk-base > .n4 > .k-section { grid-column: 2; grid-row: 4; }
 .dk-base > .n4 > .n4-summary { grid-column: 2; grid-row: 5; }
 
-/* toasts sit over the detail pane, not the middle of the window */
-.dk-on .k-toast { left: 620px; }
+/* toasts, and the kit's note, sit over the detail pane, not the middle of the window */
+.dk-on .k-toast, .dk-on .k-note { left: 620px; }

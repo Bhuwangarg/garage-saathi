@@ -773,6 +773,12 @@ dismisses.
 Standard toasts: "Saved" · "Saved on this phone. It will send when there is a signal." (offline write) · "Not
 saved. Try again." (failed write) · "Sent" · screen-specific ones in §7.
 
+**The note** is a toast with a few lines, for a change the server did not accept (§7.2, item 5): that is known only
+after "Saved" was read, while the person is doing something else. Same ground and radius; `warning`, a title line, the
+lines, a `chevron` because a tap opens the list, and an X. Stays 15s, not counting the time the page is hidden. It sits
+8px above the top sheet's buttons, the tab bar, a toast or the keyboard, and above the field being typed in when it
+would cover that. It never takes the cursor and never closes or redraws a sheet.
+
 ---
 
 ## 5. Copy rules
@@ -969,7 +975,8 @@ Body:
    `person`.
 5. Group "NOT SENT", only if something of this person's is waiting or was refused: "{n} waiting to send" (no
    chevron, `--c-text-3`); "{n} not accepted by the server" (chevron → sheet listing each with "Fix" and "Discard"
-   pill buttons, as v2's refused-change rules).
+   pill buttons, as v2's refused-change rules). The list names each by its kind and what it is called ("Gate check:
+   {bus}") with the reason under it, and a note says it the moment it happens (§4.20); a tap opens this list.
 6. Group with one destructive row "Sign out".
 
 Sign out → dialog "Sign out?" with message, chosen in this order: if work is waiting: "{n} entries are waiting to be
