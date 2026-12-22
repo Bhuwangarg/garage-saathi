@@ -146,7 +146,7 @@ slice that wants a 45th route escalates to the lead instead of adding one.
 GET /pull?since=<int>&deviceId=<id>[&store=a,b][&defer=c,d]
 → 200 { records: [{store,id,data,updatedAt,rev}],
         maxRev: <int>, more: <bool>, tableMax: <int>,
-        serverTime: <ms>, flags: [<string>], protocol: 1 }
+        serverTime: <ms>, flags: [<string>], protocol: 1, hears: <bool> }
    Cache-Control: no-store
 ```
 
@@ -166,6 +166,8 @@ GET /pull?since=<int>&deviceId=<id>[&store=a,b][&defer=c,d]
   entitlement therefore requires rewinding **both** client cursors (`lastRev` and
   `lastRevDeferred`), which is what `pullScope`/`SCOPE_V` exists for. §3.5.
 - `flags` is the `FEATURE_FLAGS` env list; a flag is off unless named.
+- `hears`, and `heard` on a record of the five stores of §4.7, say which of the asker's
+  own sendings the server has taken (§4.7, "One change, sent more than once").
 
 ### 2.2 `POST /push`
 
@@ -603,7 +605,8 @@ Break the else branch and `test_pushstale.py` goes red. Break a merge rule and
 
 > Server-bugs report of 17 Dec, D2 and W2; review of 18 Dec, R2-2. Revised a third
 > time on 19 Dec; the server half and the sync lane's client half are built against it.
-> Amended on 22 Dec: a go or a hold on a gate check, and a push sent again.
+> Amended on 22 Dec: a go or a hold on a gate check, a push sent again, and which
+> sending of a change a push is.
 
 §4.3's comparison misses the commonest loss. A phone pushes the **whole record**,
 and its edit can be newer than a change its copy predates: the supervisor closed a
@@ -714,11 +717,66 @@ stamp, no history, no alert. Beside §2.2's stamps this sets aside, and nothing 
 It is for the person whose write is the stored one, and only while the stored row is
 newer than the copy sent, so that their next pull brings it. Any other difference, or
 somebody else's write since, is judged as before: a tick or a name on redBus sent again
-after somebody else changed it still lands over theirs. One exception: the sending of a
+after somebody else changed it still lands over theirs (a record of the five stores does
+not: below). One exception: the sending of a
 check the office has decided on since, known by the `sentAt` it came with, is `applied`
 too, the decision stands, and the next pull brings it. An edit with the pair on an old
 copy that comes to what is stored already has landed as well; without the pair, one the
 merge completed from the stored row is applied again, the same record, a later stamp.
+
+**One change, sent more than once (22 Dec).** All of that compares whole records, and a
+person does not wait for the phone. A priority made high, taken, its answer lost, then
+made normal again was no difference from the copy it started from: nothing was named, the
+server kept high, and nobody was told. Naming the field all the same is wrong the other
+way round: where the first sending never arrived nobody has changed anything, and a field
+named for nothing undoes what somebody else wrote there since. Only the server knows
+which it was, so every sending has a name and the server keeps which ones it took.
+
+- **The wire.** Beside `base` and `touched`, `sending`, an object. `id`: `[page, number]`,
+  a random name each opening of the app gives itself (each tab its own) and the count of
+  its pushes; not a count kept on the phone, which a power cut can set back to one the
+  server has had. A record unchanged since a sending that got no answer goes as that one
+  again. `was`: `{field: id}`, for a field whose value a sending before this one carried,
+  the first that did. `back`: `{field: id}`, for a field that is back at the value the
+  copy had, the first sending that carried another. `over`: the last sending of this
+  change from every other page. All but `id` are left out when empty.
+- **What is named.** `touched` is every field that differs from the copy the change
+  started from, and every field a sending with no answer has named. A sending is written
+  into the phone's snapshot of that copy before its request goes out, so the next try says
+  the same from another tab or after the app was closed. A record made on the phone names
+  every field in its first sending and has them out of the list from then on (above).
+- **The server** keeps, for each record of the five stores, the last sending it took from
+  each page: whose, its number, the stamp it left and whether it was stored as sent. The
+  latest sixteen pages; in a column of its own, `records.heard`, which the server adds at
+  its start, because the build before it would take a list in the record for a field the
+  phone had left out. Of `touched` it then takes off a field whose `was` it has taken:
+  what stands there came after it. And a field whose `back` it has not taken: nothing was
+  changed. (If sixteen pages have written the record since `base`, one may have been
+  forgotten, and the phone's word stands.) And every field, when it has taken this sending
+  or a later one of the same page, those named in `over` counting as earlier ones: a
+  request the phone gave up on can land after the next. When nothing is left, no guard is
+  asked, the record stays as it is and whose it is, and the answer is `applied`. A record
+  that stands just as this phone last sent it is not an old copy for it, so a reading its
+  owner typed wrong and puts right goes down (W2). A refused sending is not kept.
+- **A pull** says `hears: true` when the server keeps them, and beside a record `heard`,
+  `{page: number}`: the last it took of each page of the person who asks, of nobody else's,
+  and `null` when one of theirs may have been forgotten. On that copy the phone puts back
+  a pending field only if the server has not had it: not one whose value was in a sending
+  it took, and one that is back at the copy's value only if another value was taken.
+- **When a name is dropped, and why that is safe.** With its snapshot, when a sending of
+  the record is answered as taken and nothing was saved since, or the change is discarded.
+  Up to the sending answered, when something was. When a copy the server sends becomes the
+  one the change is measured from: each field whose present value that copy's `heard`
+  covers, and a gate check's `status` and `decision` where the check has moved on (above).
+  Each time the server has said what became of it. Until then the name stays, through a
+  refusal and through a copy that cannot say, and that is safe too: whether there is
+  anything in it is the server's to say, each time it arrives.
+
+Without `sending`, or with one not of this shape, a record is judged by `base` and
+`touched` alone, and so it is by a server that keeps none (`hears` false or missing: one
+from before this, or one whose database would not take the column). The phone still names
+what it once sent, so a value put back is kept there too, and a change sent again counts
+as arriving then.
 
 **Why `touched` names every field.** The 18 Dec version named only the R fields
 (§4.4) and put back only those, so every other field of an old copy went in as the
@@ -741,7 +799,7 @@ every Retry refused again. And the corrected-payload path already applied a stal
 push whose payload a guard or the merge had changed, old R values included, so the
 refusal would not have been reached for most of these anyway.
 
-**What it does not fix.** A field two people changed goes to whichever change
+**What it does not fix.** A field two people changed goes to whichever change first
 arrives later, whatever either clock said; §4.4's rules still decide the readings,
 lists and maps. A gate check's `items` is one field, so a phone that changed one item
 sends them all, and another item changed since goes back to what that phone held.
@@ -756,6 +814,10 @@ again sections of `test_pg_live.py` (Postgres). `test_gatecheck.py` and
 `test_gateround.py` hold what the one who ran a check cannot write, and
 `test_sent_again.py` pushes twice a save of every store a phone writes, by every role
 that writes it, each guarded step of a gate check and a job card included.
+`test_sync_sendings.js` holds what is said about a change sent more than once, the three
+real files of the phone against the real server on a clock the checks move, and
+`test_sendings_heard.py` what the server keeps of it, tells whom, and does without the
+column.
 `test_push_base.py` also fails if the stores `v2/db.js` `R_FIELDS` keeps a base for
 and the stores the server reads the pair on part.
 
@@ -1216,4 +1278,5 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-19 | **§4.7 revised a third time** — `touched` names every top-level field an edit changed, not the R fields alone, and every field it does not name keeps the stored value, put back before the guards, which judge the record as it will be stored (review of 18 Dec, R2-2). An edit on the latest copy stamped behind the stored row lands just above it, no longer refused. A pair onto a deleted record, or on a store outside the five, is not read. §4.4's `jobcards` and `drivers` rows follow. | The sweep's lead; the sync lane builds the client half against it |
 | 2026-12-22 | **§4.7 amended** — a go or a hold on a gate check counts for the sending it was decided on, named by `sentAt`: given on an earlier one it is refused, a pending one goes back only on a copy at the same status and sending, and the deciding sheet writes nothing when the check was sent again under it. **Sent again** (§2.2, §4.7) — a push repeated because its answer was lost is `applied` and changes nothing, whatever the server wrote into the record as it landed. The one who ran a check cannot write its `sentAt`, `releasedAt` or `pastDecisions` (§4.4 `gatechecks`). | The sweep's lead; the sync and screens lanes build their halves from the same text |
 | 2026-12-22 | **§4.7, a record made on the phone** — it names every field the first time it is sent and, its answer lost, only what was changed since. No server change: a row that is not there is stored whole as before. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10g) |
+| 2026-12-22 | **§4.7, one change sent more than once** — a push says which sending it is (`sending`), the server keeps the last one it took of each page of the app beside the record (`records.heard`, a column it adds at its start), and a pull says which of the asker's own it has (`heard`, `hears`). A value put back after an answer was lost is kept; one put back where nothing had arrived undoes nobody's change; a change somebody has changed since is not brought back by sending it again; a request that lands behind a newer one changes nothing. Without `sending`, as before. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |

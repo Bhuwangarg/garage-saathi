@@ -369,7 +369,7 @@ const _sameHashed = (m, v) => {
  * since, and a note added offline to a card closed meanwhile put the card back open. The push sends it as `base`, and
  * beside it, always, `touched`: every field the record that goes has changed from the copy held here (basesOf,
  * touchedFrom). With both, a server holding a newer copy keeps this device's value of the fields named and its own of
- * every other (the contract's third revision, 19 Dec; why `base` never goes alone is in v2/sync.js, withBase).
+ * every other (the contract's third revision, 19 Dec; why `base` never goes alone is in v2/sync.js, sayWhatChanged).
  * 0 for a record this device makes, which started from nothing; null where the copy carries no stamp, and then
  * neither goes rather than a guess. */
 function _baseRow(store, id, row) {
@@ -410,10 +410,89 @@ function _namesOf(snap, row) {
   return names.sort();
 }
 // What touched() names against a snapshot of either kind, or [] for one that cannot say (none, or an earlier build's
-// `unbounded`).
+// `unbounded`): every field that differs from it, and every field a sending with no answer yet has named (below).
 function _namesFrom(store, snap, row) {
   if (!snap || !row || snap.unbounded || !snap.base) return [];
-  return snap.whole ? _namesOf(snap, row) : _touchedOf(store, snap.base, row);
+  if (!snap.whole) return _touchedOf(store, snap.base, row);
+  const names = _namesOf(snap, row);
+  return snap.sent ? [...new Set(names.concat(Object.keys(snap.sent.f)))].sort() : names;
+}
+
+/* THE SENDINGS OF A CHANGE THAT HAVE HAD NO ANSWER (22 Dec 2026; contract 4.7, "Sent again").
+ *
+ * A push that gets no answer may have been taken. A field changed, sent, and put back to what the snapshot holds before
+ * the next try is no difference, so it was not named, and the server kept the value put back: a priority made high and
+ * then normal again stayed high, with nothing owed and nobody told. So before a record goes out, its snapshot remembers
+ * the sending, and every field any unanswered one named stays named:
+ *
+ *   sent: { last: [page, no],      the last sending of this change: which opening of the app, and its number there
+ *           over: { page: no },    the last one of each page that has sent it
+ *           f: { field: { a, w, v } } }   a: the first sending that named the field; w: the first of the run that carried
+ *                                  the value it had in the last one; v: that value's hash and length, null for none
+ *
+ * A name that is kept says "this may have changed", which only the server can settle, so the push says it all: `was`,
+ * the sending that first carried a field's present value, and `back`, for one that is back at the snapshot's value, the
+ * first that carried another. The server drops what it has had already and a value put back to where nothing was ever
+ * taken (sync_server.py _still_new), so a name kept too long undoes nobody's later change. They go when a sending of
+ * the record is answered, the snapshot with them, or when a copy from the server comes with what it has taken
+ * (_unheard). Kept in the snapshot, so they are written before the request goes and outlive the page, both tabs of a
+ * person read the same ones, and they stay in that person's own copy. */
+const _printOf = (v) => { if (v === undefined) return null; const j = _canon(v); return [_hash53(j), j.length]; };
+const _samePrint = (a, b) => (a && b ? a[0] === b[0] && a[1] === b[1] : !a && !b);
+const _hasHeard = (heard, s) => (heard[s[0]] || 0) >= s[1];
+/* What is left of them once a copy from the server is the one the change is measured from. `news` is what came with it:
+ * `heard`, { page: number }, the last sending of each page the server had taken when it wrote that copy (none for a
+ * server that cannot say, and then they stay), and `left`, the fields this device's word on is given up (a gate check
+ * that has moved on: v2/pullapply.js). A field whose last value was taken goes: what the copy holds there came after it.
+ * One whose earlier value was taken stays, from the next sending on. */
+function _unheard(sent, news) {
+  if (!sent || !news) return sent;
+  const heard = news.heard || {}, left = news.left || [], f = {}, over = {};
+  Object.keys(sent.f).forEach((k) => {
+    const s = sent.f[k];
+    if (left.indexOf(k) < 0 && !_hasHeard(heard, s.w)) f[k] = _hasHeard(heard, s.a) ? { a: [s.w[0], (heard[s.w[0]] || 0) + 1], w: s.w, v: s.v } : s;
+  });
+  Object.keys(sent.over).forEach((p) => { if (!_hasHeard(heard, [p, sent.over[p]])) over[p] = sent.over[p]; });
+  return Object.keys(f).length || Object.keys(over).length ? { last: sent.last, over: over, f: f } : undefined;
+}
+/* How a record goes out as the sending `id` ([page, no]): what is said beside it, and the snapshot to keep for it, null
+ * when it is as it is. Nothing changed since the last sending: it is that one again, under its own number.
+ *   A RECORD MADE HERE NAMES EVERY FIELD ONCE. It started from nothing, so its first sending names them all, and so did
+ * every later one: a card whose answer was lost, sent again hours after the office had put a mechanic on it, put its
+ * problem right and closed it, went back to an open card with nobody on it, and nobody was told
+ * (test_seam_data_line.js, 10g). From this sending on, what the record says is what is changed after it: the copy that
+ * goes now is what its change is measured from, still with no server stamp (0). A server that never had it takes it
+ * whole whatever is named, as any new record; one that has it keeps what others have written since. */
+function _sendAs(snap, rec, id) {
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const data = rec.data, was = snap.sent ? snap.sent.f : {};
+  const plain = _namesOf(snap, data);
+  const names = [...new Set(plain.concat(Object.keys(was)))].sort();
+  const made = snap.baseAt === 0 && !snap.sent && !Object.keys(snap.base).length && !snap.hashed;
+  let as = id, f = was, row = null;
+  if (snap.sent && names.every((k) => has(was, k) && _samePrint(was[k].v, _printOf(data[k])))) as = snap.sent.last;
+  else {
+    f = {};
+    names.forEach((k) => {
+      const v = _printOf(data[k]), s = has(was, k) ? was[k] : null;
+      f[k] = { a: s ? s.a : id, w: s && _samePrint(s.v, v) ? s.w : id, v: v };
+    });
+    const over = Object.assign({}, snap.sent ? snap.sent.over : {});
+    over[id[0]] = id[1];
+    row = Object.assign(made ? _baseRow(rec.store, rec.id, Object.assign({}, data, { updatedAt: 0 })) : Object.assign({}, snap),
+                        { sent: { last: id, over: over, f: made ? {} : f } });
+  }
+  const say = { id: as }, first = {}, back = {}, over = [];
+  names.forEach((k) => {
+    if (f[k].w[0] !== as[0] || f[k].w[1] !== as[1]) first[k] = f[k].w;
+    if (plain.indexOf(k) < 0) back[k] = f[k].a;
+  });
+  const pages = snap.sent ? snap.sent.over : {};
+  Object.keys(pages).forEach((p) => { if (p !== as[0]) over.push([p, pages[p]]); });
+  if (Object.keys(first).length) say.was = first;
+  if (Object.keys(back).length) say.back = back;
+  if (over.length) say.over = over;
+  return { said: { base: snap.baseAt, touched: names, sending: say }, row: row };
 }
 
 /* WHICH SNAPSHOT A SAVE KEEPS: the copy a change still owed started from, and no other (D2, third revision).
@@ -714,9 +793,10 @@ const DB = {
   // on: a stale re-apply writes the server's copy with this device's change back on
   // top, so the record it stores is NOT its own base -- the server's copy is.
   // Default: the record written is the new base, because it is what the server has.
-  // Either way only for a record this device owes a change to (_rebase).
-  async putRaw(store, obj, baseFrom, gen) {
-    await this._write(store, obj, true, baseFrom, gen);
+  // Either way only for a record this device owes a change to (_rebase). `news`: what came with that copy of the sendings
+  // of this change (_unheard).
+  async putRaw(store, obj, baseFrom, gen, news) {
+    await this._write(store, obj, true, baseFrom, gen, news);
     return obj;
   },
   /* The two below are putRaw and _rawGet done a page at a time, for sync's pull.
@@ -771,8 +851,8 @@ const DB = {
     return rows.length;
   },
   // A write of a store that keeps no snapshot, or a remote one (putRaw). A local save on one that does is _saveSnapped.
-  async _write(store, obj, remote, baseFrom, gen) {
-    if (remote) await this._rebase(store, obj[STORES[store] || 'id'], baseFrom || obj, gen);
+  async _write(store, obj, remote, baseFrom, gen, news) {
+    if (remote) await this._rebase(store, obj[STORES[store] || 'id'], baseFrom || obj, gen, news);
     _markDirty(store);
     const os = await tx(store, 'readwrite', gen);
     return new Promise((res, rej) => {
@@ -792,10 +872,9 @@ const DB = {
    * (putRaw: the pull a record at a time, or a stale re-apply) sets it to the copy the
    * server has -- for a record this device owes a change to. One it owes nothing keeps
    * no snapshot (_owed). */
-  async _rebase(store, id, from, gen) {
+  async _rebase(store, id, from, gen, news) {
     if (!R_FIELDS[store] || id == null || _owed(store, id) === false) return;
-    const row = _baseRow(store, id, from);
-    if (row) await this._putBase(row, gen);
+    await this.rebase(store, id, from, gen, news);
   },
   /* A local save of one record on a store that keeps snapshots (put, softDel), in ONE readwrite transaction with its
    * snapshot: the snapshot held is read only for a record that may be owed, the record as it stood only when a
@@ -846,13 +925,20 @@ const DB = {
     await this._putBases(rows, gen);
   },
   // Written straight to its own store rather than through _write: the base is not
-  // app data, so marking it dirty would make load() re-read it for nobody.
-  async _putBase(row, gen) {
+  // app data, so marking it dirty would make load() re-read it for nobody. The sendings of its change that have had no
+  // answer stay on it, less those `news` accounts for (_unheard): read and written in one step.
+  async _putBase(row, gen, news) {
     const os = await tx(BASE_STORE, 'readwrite', gen);
     return new Promise((res, rej) => {
-      const r = os.put(row);
-      r.onsuccess = () => res(row);
-      r.onerror = () => rej(r.error);
+      const g = os.get(row.key);
+      g.onsuccess = () => {
+        const sent = _unheard(g.result ? g.result.sent : undefined, news);
+        if (sent) row.sent = sent;
+        const r = os.put(row);
+        r.onsuccess = () => res(row);
+        r.onerror = () => rej(r.error);
+      };
+      g.onerror = () => rej(g.error);
     });
   },
   /* A batch's snapshots in ONE transaction, landed before its rows are written. Each was a _putBase of its own,
@@ -894,7 +980,10 @@ const DB = {
    * a hash as that (sameBase compares it). The pull needs it to tell a field the
    * other device changed from one it carried forward untouched (round 3, returned a
    * fourth time). With it goes the stamp of that copy, as `updatedAt`, where the
-   * snapshot is of a whole copy whose stamp is known. */
+   * snapshot is of a whole copy whose stamp is known; and, as `_sent`, what the
+   * sendings with no answer said of a field: `a`, the first that named it; `w`, the
+   * first that carried the value it has here, if one did; and `back`, whether that
+   * is the base's (v2/pullapply.js stillOurs asks the arriving copy about them). */
   async touchedMany(store, ids, bases) {
     const out = {};
     const live = (ids || []).filter((id) => id != null);
@@ -911,13 +1000,46 @@ const DB = {
       const b = Object.assign({}, snap.base);
       for (const k of Object.keys(snap.hashed || {})) b[k] = new _Hashed(snap.hashed[k]);
       if (Number.isInteger(snap.baseAt)) b.updatedAt = snap.baseAt;
+      if (snap.sent) {
+        const plain = _namesOf(snap, row);
+        b._sent = {};
+        for (const k of Object.keys(snap.sent.f)) {
+          const s = snap.sent.f[k];
+          b._sent[k] = { a: s.a, w: _samePrint(s.v, _printOf(row[k])) ? s.w : null, back: plain.indexOf(k) < 0 };
+        }
+      }
       bases[id] = b;
     }
     return out;
   },
+  /* What each record of one push says beside itself, { "store|id": { base, touched, sending } }, for `recs` ({ store,
+   * id, data }, as they go out) sent by the page `page` as its number `no` (_sendAs), and each sending written down in
+   * the snapshots before this resolves, in one transaction. Nothing for a record whose snapshot cannot say what it
+   * started from (basesOf) or says a stamp past `latest`, one no copy the server holds can carry (v2/sync.js). */
+  async sending(recs, page, no, latest, gen) {
+    const list = (recs || []).filter((r) => r && R_FIELDS[r.store]);
+    const out = {};
+    if (!list.length) return out;
+    const os = await tx(BASE_STORE, 'readwrite', gen);
+    return new Promise((res, rej) => {
+      os.transaction.oncomplete = () => res(out);
+      os.transaction.onerror = () => rej(os.transaction.error);
+      os.transaction.onabort = () => rej(os.transaction.error || new Error('the sending was not written down'));
+      list.forEach((r) => {
+        const g = os.get(baseKey(r.store, r.id));
+        g.onsuccess = () => {
+          const snap = g.result;
+          if (!snap || !snap.whole || !snap.base || !Number.isInteger(snap.baseAt) || snap.baseAt < 0 || snap.baseAt > latest) return;
+          const as = _sendAs(snap, r, [page, no]);
+          if (as.row) os.put(as.row);
+          out[baseKey(r.store, r.id)] = as.said;
+        };
+      });
+    });
+  },
   /* What each pending change of one push started from, for its keys ("store|id"), in one read: { key: { baseAt,
    * snap } }, the stamp of that copy and the snapshot itself. The push sends the stamp as `base` and, measured from
-   * the snapshot against the record it sends (touchedFrom), `touched` (server bug D2; v2/sync.js withBase). Only a
+   * the snapshot against the record it sends (touchedFrom), `touched` (server bug D2; v2/sync.js sayWhatChanged). Only a
    * snapshot this build took, of the whole record, with a stamp, is in the answer: not a store that keeps none, no
    * snapshot, or an earlier build's, which held the R fields alone (with no stamp before that). touched() answers
    * their R fields; the push cannot, because a field left out of `touched` is one the server puts back to its own.
@@ -954,9 +1076,9 @@ const DB = {
    * report nothing as pending, and the next stale refusal would be unresolvable. The
    * server's copy is the base. (putRaw's third argument is the same thing for one
    * record; this is the bulk path, which has to re-base after the write.) */
-  async rebase(store, id, from, gen) {
+  async rebase(store, id, from, gen, news) {
     const row = _baseRow(store, id, from);
-    if (row) await this._putBase(row, gen);
+    if (row) await this._putBase(row, gen, news);
   },
   // A key that is no longer pending has no base. Left behind, the next edit to
   // that record would be measured against a state two saves old, and a re-apply

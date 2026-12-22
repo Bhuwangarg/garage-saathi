@@ -200,7 +200,7 @@ def build_fixture(seed=7, analyze=False):
         left[st] -= batch
     with S._lock:
         c = S.db()
-        c.executemany("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)", rows)
+        c.executemany("INSERT OR REPLACE INTO records(store,id,data,updatedAt,rev) VALUES(?,?,?,?,?)", rows)
         c.commit()
         # sync_server never runs ANALYZE, so a fresh table has no statistics and the
         # planner chooses on heuristics alone. The fixture matches that by default;

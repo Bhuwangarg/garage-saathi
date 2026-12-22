@@ -48,7 +48,7 @@ with S._lock:
     c = S.db()
     for n in range(400):
         store = ("gpsevents", "jobcards", "buses", "parts")[n % 4]
-        c.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)",
+        c.execute("INSERT OR REPLACE INTO records(store,id,data,updatedAt,rev) VALUES(?,?,?,?,?)",
                   (store, "r%d" % n, '{"x":1}', 1762000000000 + n, n + 1))
     c.commit()
     c.execute("ANALYZE")

@@ -72,18 +72,19 @@
    * is an earlier build's snapshot, which holds the items alone, and nothing here applies. With the status among them
    * it is a check made on this device: that starts open, here and on the server.
    *
-   * Returns { names: the fields to put back, moved, refused, landed, done }. */
+   * Returns { names: the fields to put back, left: the ones not, moved, refused, landed, done }. */
   const GATE_STEPS = ['status', 'decision'];
   const GATE_MOVED = 'this check changed after you decided: look at it again, then decide';
   function gateSteps(store, copy, local, names, base, who) {
     const all = Array.isArray(names) ? names : [];
-    const out = { names: all, moved: false, refused: '', landed: false, done: false };
+    const out = { names: all, left: [], moved: false, refused: '', landed: false, done: false };
     if (store !== 'gatechecks' || !copy || !local || !base) return out;
     if (base.status === undefined && all.indexOf('status') < 0) return out;
     const from = base.status === undefined ? 'open' : base.status;
     if (sameVal(copy.status, from) && sameVal(copy.sentAt, base.sentAt)) return out;
     out.moved = true;
     out.names = all.filter(function (f) { return GATE_STEPS.indexOf(f) < 0; });
+    out.left = GATE_STEPS;
     const verdict = local.status === 'approved' ? 'go' : local.status === 'held' ? 'hold' : '';
     const mine = local.decision || {};
     const made = [copy.decision].concat(copy.pastDecisions).filter(Boolean);
@@ -96,6 +97,25 @@
     }
     out.done = !out.refused && out.names.every(function (f) { return sameVal(local[f], copy[f]); });
     return out;
+  }
+
+  /* WHAT OF A PENDING CHANGE IS STILL OURS ON AN ARRIVING COPY (contract 4.7, "Sent again", 22 Dec 2026). A push whose
+   * answer was lost may have been taken, and the copy that comes says so: `heard`, { page: number }, the last sending of
+   * each page of this person's that it holds (null when the server cannot say; then every name stays). A field whose
+   * value here was in one of them has reached the server: what the copy holds there came after it, and is taken. A
+   * field back at the value its change started from is ours only if the server took another value from us in between.
+   * `names` is every field changed or once sent, `base._sent` what is known of the sendings (v2/db.js touchedMany). */
+  function sentOf(base, f) {
+    const sent = base && base._sent;
+    return sent && Object.prototype.hasOwnProperty.call(sent, f) ? sent[f] : null;
+  }
+  function took(heard, sending) { return !!heard && !!sending && (heard[sending[0]] || 0) >= sending[1]; }
+  function stillOurs(names, base, heard) {
+    if (!heard || !Array.isArray(names)) return names;
+    return names.filter(function (f) {
+      const s = sentOf(base, f);
+      return !s || (!took(heard, s.w) && (!s.back || took(heard, s.a)));
+    });
   }
 
   /* records: the page, already validated (store known, data an object, key matching).
@@ -125,7 +145,7 @@
    *                 every named field is, as before: a sync.js that hands none in
    *                 would tell nobody of the decision left out.
    *
-   * Returns { winners, merges, conflicts, refused, landed, done }:
+   * Returns { winners, merges, conflicts, refused, landed, done, left }:
    *   winners   - records to write, in page order. A record whose key is still in
    *               the outbox is written with this device's own pending fields put
    *               back on top, so the server's copy lands without the local edit
@@ -144,6 +164,9 @@
    *               nothing left to send once their copy is written. gateSteps says
    *               which is which. All of them are winners, and in merges too; what
    *               becomes of the key instead is v2/sync.js noteSteps'.
+   *   left      - { key: [field names] }, a gate check's steps that were not put
+   *               back: this device's word on them is given up, so a later push
+   *               names them only if they are changed again (DB.rebase).
    *
    * Why this file no longer discards a pending edit. v1 removed the key from the
    * outbox and counted a conflict, so the local change was gone and the user was
@@ -175,6 +198,7 @@
     const refused = [];
     const landed = [];
     const done = [];
+    const left = {};
 
     for (let i = 0; i < records.length; i++) {
       const r = records[i];
@@ -204,11 +228,12 @@
         if (step && step.refused) refused.push({ key: key, store: r.store, id: r.id, reason: step.refused });
         if (step && step.landed) landed.push(key);
         if (step && step.done) done.push(key);
-        winners.push(owed ? keepPending(r, local, unredact, step ? step.names : touched[key], merges, conflicts, bases[key],
-                                        sameBase, rFields ? (rFields[r.store] || []) : null) : r);
+        if (step && step.moved) left[key] = step.left;
+        winners.push(owed ? keepPending(r, local, unredact, stillOurs(step ? step.names : touched[key], bases[key], r.heard),
+                                        merges, conflicts, bases[key], sameBase, rFields ? (rFields[r.store] || []) : null) : r);
       }
     }
-    return { winners: winners, merges: merges, conflicts: conflicts, refused: refused, landed: landed, done: done };
+    return { winners: winners, merges: merges, conflicts: conflicts, refused: refused, landed: landed, done: done, left: left };
   }
 
   /* The remote record to write for a key we still owe the server, and which bucket
@@ -278,8 +303,11 @@
        * the server yet, which is what a close held while its photos wait looks like
        * (round 3, returned a fourth time: "stale-conflict (status)" was said for a card
        * whose close had not been sent, when the owner asked for a part on it). Our value
-       * is put back on top either way. Without a base, as before: not ours collides. */
-      const mayCollide = !rOnly || rOnly.indexOf(f) >= 0;
+       * is put back on top either way. Without a base, as before: not ours collides. Nor when the server has had a
+       * value of ours for it since (stillOurs): what it holds is that one, high where we now say normal again, and
+       * nobody else's -- or somebody's who saw it. */
+      const s = sentOf(base, f);
+      const mayCollide = (!rOnly || rOnly.indexOf(f) >= 0) && !(s && took(r.heard, s.a));
       if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);
       if (local[f] === undefined) delete data[f];
       else data[f] = local[f];
