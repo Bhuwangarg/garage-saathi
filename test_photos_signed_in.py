@@ -186,7 +186,7 @@ check("a browser that opens the address is asked to sign in, in both languages",
       and "Sign in to see this picture" in page[2].decode() and "साइन इन" in page[2].decode() and page[1].get("cache-control") == "no-store", page)
 check("...and that page is the same for a picture there is not", ask("/photos/" + GONE, accept="text/html")[2] == page[2])
 gone = ask("/photos/" + GONE, cookie=pic(PASS))
-check("signed in, a picture there is not: 404, kept nowhere", (gone[0], gone[1].get("cache-control")) == (404, "no-store"), gone)
+check("signed in, a picture there is not: 404, and that browser need not ask again for ten minutes", (gone[0], gone[1].get("cache-control")) == (404, "private, max-age=600"), gone)
 odd = {n: ask("/photos/" + n, cookie=pic(PASS))[0] for n in
        ("x.jpg", FACE + "/x", FACE[:-3] + "html", FACE.upper(), "../sync_server.py", "..%2Fsync_server.py", "", "a/" + FACE, FACE + "%00", "%2e%2e/" + FACE)}
 check("no other name is served", set(odd.values()) == {404}, odd)

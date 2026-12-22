@@ -217,6 +217,7 @@ var NextCrew = (function (root) {
   function t(id, a) { return W.t(id, a); }
   function K() { return Kit; }
   function esc(s) { return Kit.esc(s); }
+  function pic(s) { return Kit.pic(s); }                       // the address a record's picture is asked at
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function live(r) { return !!r && !r._deleted; }
   function trim(s) { return String(s === null || s === undefined ? '' : s).replace(/^\s+|\s+$/g, ''); }
@@ -323,7 +324,7 @@ var NextCrew = (function (root) {
   /* The counter's photo slot, reused by class name (UI 3.1.5). `src` is the chosen photo, if any. */
   function slotHtml(id, label, src) {
     return '<div class="cr-slot-wrap"><label class="ct-slot' + (src ? ' ct-slot-has' : '') + '">' +
-      (src ? '<img class="ct-slot-img" alt="" src="' + esc(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
+      (src ? '<img class="ct-slot-img" alt="" src="' + pic(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
       '<input class="k-vh" id="' + esc(id) + '" type="file" accept="image/*" capture="environment"></label></div>';
   }
   /* A second photo can be chosen while the first is still being opened. The box it was chosen in is taken off the page when
@@ -341,7 +342,7 @@ var NextCrew = (function (root) {
         shown = mine;
         store.photo = data;
         slot.className = 'ct-slot ct-slot-has';
-        slot.innerHTML = '<img class="ct-slot-img" alt="" src="' + esc(data) + '"><input class="k-vh" id="' + id + '" type="file" accept="image/*" capture="environment">';
+        slot.innerHTML = '<img class="ct-slot-img" alt="" src="' + pic(data) + '"><input class="k-vh" id="' + id + '" type="file" accept="image/*" capture="environment">';
         el.dispatchEvent(new root.Event('input', { bubbles: true }));
         var s = root.Sync;
         if (s && typeof s.uploadPhoto === 'function') Promise.resolve(s.uploadPhoto(data)).then(function (url) { if (url && store.photo === data) store.photo = url; }, function () { /* the data URL stands */ });
@@ -883,7 +884,7 @@ var NextCrew = (function (root) {
     if (!src || typeof src !== 'string') return '';
     if (isPdf(src)) return '';
     return '<button type="button" class="cr-docimg" data-act="crDocBig" aria-expanded="false" aria-label="' + esc(caption) + '">' +
-      '<img src="' + esc(src) + '" alt="" referrerpolicy="no-referrer"><span class="cr-docimg-c">' + esc(caption) + '</span></button>';
+      '<img src="' + pic(src) + '" alt="" referrerpolicy="no-referrer"><span class="cr-docimg-c">' + esc(caption) + '</span></button>';
   }
 
   function docViewSpec(args, ctx) {

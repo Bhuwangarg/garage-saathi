@@ -9421,8 +9421,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "unauthorized"}, cache="no-store", cors=False)
         try:
             raw, ctype = read_photo(name)
-        except photo_store.NotThere:
-            return self._send(404, {"error": "not found"}, cache="no-store", cors=False)
+        except photo_store.NotThere:                # for ten minutes: a page drawn again does not ask again for what was deleted
+            return self._send(404, {"error": "not found"}, cache="private, max-age=600", cors=False)
         except photo_store.NoAnswer as e:
             print("photo store: %s" % e)
             return self._send(502, {"error": "the photo store did not answer"}, cache="no-store", cors=False)

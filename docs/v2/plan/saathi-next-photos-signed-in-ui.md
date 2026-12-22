@@ -11,7 +11,7 @@ Reads `saathi-next-photos-signed-in-ux.md`. Chrome 109 floor. No new screen, no 
 | a name of another shape | 404 |
 | no pass, or one that is not good (section 2), and no session token either | 401; for a browser that asks for a page (`Accept: text/html`) the page of section 5, else `{"error": "unauthorized"}`; `no-store` |
 | the picture is there | 200, its bytes and type, `Cache-Control: private, max-age=2592000, immutable`, `X-Content-Type-Options: nosniff`, no CORS header |
-| no such picture | 404, `no-store` |
+| no such picture | 404, `private, max-age=600`: a page drawn again does not ask again for what was deleted |
 | the photo store does not answer, or refuses | 502, `no-store` |
 
 An `Authorization: Bearer` session is as good as a pass (for tools and tests).

@@ -226,6 +226,7 @@ var Session = (function (root) {
          every page of a drain arrives inside one tick. */
       onStatus: function (st) {
         if (st !== 'syncing') pullEnded();
+        if (st === 'synced') { var KP = pick('Kit'); if (KP && KP.picsAgain) KP.picsAgain(); }      // pictures it did not give before
         statusChanged();
       },
       onApplied: function () { pageApplied(); },
@@ -440,6 +441,12 @@ var Session = (function (root) {
     } catch (e) { /* storage: removed at the next chosen sign-out */ }
   }
 
+  /* The pictures go with the person: the pass that opens them, and what the browser kept of them (POST /photos/out,
+     saathi-next-photos-signed-in-ui.md 2). Asked and not waited for: with no signal the pass ends by itself. */
+  function picturesOut() {
+    try { root.fetch('/photos/out', { method: 'POST', keepalive: true }).catch(function () {}); } catch (e) { /* the same */ }
+  }
+
   function signOut() {
     var s = sync();
     var was = S.user && S.user.id ? String(S.user.id) : '';
@@ -447,6 +454,7 @@ var Session = (function (root) {
     var role = S.user && S.user.role ? String(S.user.role) : '';
     if (s && typeof s.logout === 'function') s.logout();
     if (s && typeof s.setActor === 'function') s.setActor('');      // the next person's work must not go out under this name
+    picturesOut();
     profile('forgetSaid');
     S.user = null; S.cache = {}; S.route = null;
     if (was) { try { forgetPin(was); } catch (e) { /* the old app's rule: tried at the next sign-out */ } }
