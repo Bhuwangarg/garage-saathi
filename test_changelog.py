@@ -31,9 +31,10 @@ def check(name, cond):
         fails.append(name)
 
 
-OWNER = {"id": "u-owner", "role": "owner"}
-CREWM = {"id": "u-crewm", "role": "crewmanager"}
-DRIVER = {"id": "u-drv", "role": "driver"}
+OWNER = {"id": "u-owner", "role": "owner", "name": "Test Owner"}
+SUPER = {"id": "u-sup", "role": "supervisor", "name": "Test Supervisor"}
+CREWM = {"id": "u-crewm", "role": "crewmanager", "name": "Test Crew Manager"}
+DRIVER = {"id": "u-drv", "role": "driver", "name": "Test Driver"}
 
 
 def push(actor, store, data, upd=None):
@@ -71,6 +72,9 @@ rows = log(store="fuel", rid="f-1")
 check("an edit is logged, newest first", len(rows) == 2 and rows[0]["action"] == "edit" and rows[0]["by"] == "u-owner")
 check("an edit names each changed field with old and new",
       rows and rows[0]["fields"] == {"litres": [375, 357], "cost": [35562, 33900]})
+check("every line says which fill it is about, though its bus and its day did not move",
+      all(x["about"] == {"busId": "bus-1", "at": AT} for x in rows))
+check("and who by name, as it was then", [x["byName"] for x in rows] == ["Test Owner", "Test Crew Manager"])
 
 time.sleep(0.01)
 push(OWNER, "fuel", fill(litres=357, cost=33900, updatedAt=S.now_ms() + 5))
@@ -80,10 +84,13 @@ time.sleep(0.01)
 push(OWNER, "fuel", fill(litres=357, cost=33900, _deleted=True))
 rows = log(store="fuel", rid="f-1")
 check("a delete is logged as delete", rows and rows[0]["action"] == "delete")
+check("and keeps what the fill held", rows and rows[0]["fields"].get("litres") == [357, None]
+      and rows[0]["fields"].get("cost") == [33900, None])
 time.sleep(0.01)
 push(OWNER, "fuel", fill(litres=357, cost=33900, _deleted=False))
 rows = log(store="fuel", rid="f-1")
 check("a restore is logged as restore", rows and rows[0]["action"] == "restore")
+check("and says what the fill holds again", rows and rows[0]["fields"].get("litres") == [None, 357])
 
 print("Refusals and skips")
 n = len(log())
@@ -114,6 +121,64 @@ push(OWNER, "jobcards", dict(card, assignees=[M2]))
 rows = log(store="jobcards", rid="jc-1")
 check("what the server keeps for itself is no change of its own",
       len(rows) == 2 and list(rows[0]["fields"]) == ["assignees"])
+
+print("What moved inside a record")
+LIC = {"license": {"number": "MP-1", "expiry": AT, "photo": "https://x/1.jpg", "at": 1, "by": "u-a"}, "pan": {"number": "P"}}
+push(OWNER, "drivers", {"id": "d-1", "name": "Ramesh", "docs": LIC})
+time.sleep(0.01)
+push(OWNER, "drivers", {"id": "d-1", "name": "Ramesh", "docs": dict(LIC, license=dict(LIC["license"], expiry=AT + 86400000, at=2, by="u-owner"))})
+rows = log(store="drivers", rid="d-1")
+check("a licence's new date is named, old and new, and nothing else of the papers",
+      rows[0]["fields"] == {"docs/license/expiry": [AT, AT + 86400000]} and rows[0]["about"] == {"name": "Ramesh"})
+PAPERS = [{"type": "Insurance", "number": "1", "expiry": AT}, {"type": "Road tax", "expiry": AT}]
+push(OWNER, "buses", {"id": "bus-7", "regNo": "MP09 AB 7777", "docs": PAPERS})
+time.sleep(0.01)
+push(OWNER, "buses", {"id": "bus-7", "regNo": "MP09 AB 7777", "docs": [PAPERS[1], dict(PAPERS[0], expiry=AT + 5)]})
+check("a bus's papers are told apart by what they are, not by their place in the list",
+      log(store="buses", rid="bus-7")[0]["fields"] == {"docs/Insurance/expiry": [AT, AT + 5]})
+stop = lambda n: {"id": "st-%d" % n, "name": "Stop %d" % n, "lat": 22.7, "lng": 75.8, "radiusM": 200}
+stops = lambda was, now: S.changelog_entry({"stops": [stop(n) for n in was]}, {"stops": [stop(n) for n in now]}, "routes")
+check("of a list, only what came and what went", stops([1, 2], [1, 3]) == ("edit", {"stops": [[{"name": "Stop 2"}], [{"name": "Stop 3"}]]}))
+check("the same entries in another order are a change too", stops([1, 2], [2, 1]) == ("edit", {"stops": ["(changed)", "(changed)"]}))
+came = stops([1], [1] + list(range(10, 19)))[1]["stops"][1]
+check("of many new ones the first six, and how many more", len(came) == 7 and came[6] == 3 and came[0] == {"name": "Stop 10"})
+
+print("Lists that are filled in")
+NIGHT = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 19800))
+push(SUPER, "nightlist", {"id": "nl-" + NIGHT, "date": NIGHT, "buses": {"bus-7": {"running": True}}})
+time.sleep(0.01)
+push(CREWM, "nightlist", {"id": "nl-" + NIGHT, "date": NIGHT, "buses": {"bus-7": {"running": True}, "bus-9": {"running": True}}})
+check("one bus more on tonight's list is not logged", not log(store="nightlist"))
+time.sleep(0.01)
+push(CREWM, "nightlist", {"id": "nl-" + NIGHT, "date": NIGHT, "buses": {"bus-7": {"running": False}, "bus-9": {"running": True}}})
+rows = log(store="nightlist")
+check("a bus taken off it is, by its own name", len(rows) == 1 and rows[0]["by"] == "u-crewm"
+      and rows[0]["fields"] == {"buses/bus-7/running": [True, False]} and rows[0]["about"] == {"date": NIGHT})
+GATE = {"busId": "bus-7", "regNo": "MP09 AB 7777", "date": NIGHT}
+filling = []
+S._log_change(filling, "gatechecks", "gc-1", dict(GATE, status="open", items={}), dict(GATE, status="open", items={"ac": {"ok": True}}), DRIVER)
+S._log_change(filling, "gatechecks", "gc-1", dict(GATE, status="open", items={}), dict(GATE, status="awaiting", items={"ac": {"ok": False}}), DRIVER)
+S._log_change(filling, "gatechecks", "gc-1", None, dict(GATE, status="open", items={}), DRIVER)
+check("a gate check is not logged while its driver fills it in", not filling)
+S._log_change(filling, "gatechecks", "gc-1", dict(GATE, status="awaiting", items={"ac": {"ok": False, "note": "warm"}}),
+              dict(GATE, status="approved", items={"ac": {"ok": False, "note": "warm"}}, decision={"verdict": "go"}), SUPER)
+S._log_change(filling, "gatechecks", "gc-1", dict(GATE, status="held", items={"ac": {"ok": False, "note": "warm"}}),
+              dict(GATE, status="awaiting", items={"ac": {"ok": True, "note": "warm", "at": 5}}), DRIVER)
+said = [json.loads(x[9]) for x in filling]
+check("the office's decision on it is", said[0].get("status") == ["awaiting", "approved"])
+check("and an item changed after it was held", len(said) == 2 and said[1].get("items/ac/ok") == [False, True] and "items/ac/at" not in said[1])
+
+print("The log and the save")
+many = [{"store": "parts", "id": "p-many-%d" % i, "updatedAt": S.now_ms(), "data": {"id": "p-many-%d" % i, "name": "Part %d" % i, "qty": i}}
+        for i in range(250)]
+check("a push of 250 records leaves 250 lines", S.push(many, OWNER)["applied"] == 250
+      and len([x for x in log(store="parts", limit=500) if x["recId"].startswith("p-many-")]) == 250)
+c = S.db(); c.execute("ALTER TABLE changelog RENAME TO changelog_away"); c.commit(); c.close()
+check("a log that cannot be written costs nobody their save", push(OWNER, "fuel", fill(id="f-9"))["applied"] == 1)
+c = S.db()
+there = c.execute("SELECT COUNT(*) FROM records WHERE store='fuel' AND id='f-9'").fetchone()[0]
+c.execute("ALTER TABLE changelog_away RENAME TO changelog"); c.commit(); c.close()
+check("and the save is there", there == 1)
 
 print("Reading")
 check("filter by person", all(x["by"] == "u-owner" for x in log(by="u-owner")) and log(by="u-owner"))
@@ -200,6 +265,35 @@ check("the answer is not cached", "no-store" in cc)
 st, body, _ = get(base, "/changelog?not=fuel,buses", tok["owner"])
 check("the page may ask for the rest", st == 200 and body["rows"] and not any(x["store"] in ("fuel", "buses") for x in body["rows"]))
 check("a bad number is 400", get(base, "/changelog?limit=abc", tok["owner"])[0] == 400)
+
+
+def post(path, body, auth):
+    req = urllib.request.Request(base + path, data=json.dumps(body).encode(), headers={"Authorization": auth, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read())
+
+
+p1, p2 = pin(), pin()
+made = post("/auth/users", {"name": "New Man", "role": "mechanic", "pin": p1}, tok["supervisor"])["user"]
+post("/auth/users/rename", {"id": made["id"], "name": "New Mann"}, tok["owner"])
+post("/auth/users/rename", {"id": made["id"], "name": "New Mann"}, tok["owner"])
+post("/auth/setpin", {"userId": made["id"], "pin": p2}, tok["supervisor"])
+given = post("/auth/register-roster", {"crew": [{"id": "u-drv-new", "name": "Crew Man", "role": "driver"}]}, tok["supervisor"])
+post("/auth/users/delete", {"id": made["id"]}, tok["owner"])
+st, body, _ = get(base, "/changelog?store=users&id=" + made["id"], tok["owner"])
+said = [(x["action"], x["byRole"], x["fields"]) for x in body["rows"]]
+check("a login made, renamed, given a new PIN and removed is four lines, each with who did it", said == [
+    ("delete", "owner", {"name": ["New Mann", None], "role": ["mechanic", None]}),
+    ("edit", "supervisor", {"pin": [None, "(changed)"]}),
+    ("edit", "owner", {"name": ["New Man", "New Mann"]}),
+    ("add", "supervisor", {"name": [None, "New Man"], "role": [None, "mechanic"]})])
+check("and says whose login it was", [x["about"] for x in body["rows"]] == [{"name": "New Mann"}] * 3 + [{"name": "New Man"}])
+rows = log(store="users", rid="u-drv-new")
+check("a login made from the crew list is there too", len(rows) == 1 and rows[0]["action"] == "add" and rows[0]["byRole"] == "supervisor")
+c = S.db()
+kept = " ".join(str(r[0]) for r in c.execute("SELECT fields FROM changelog WHERE store='users'").fetchall())
+c.close()
+check("no PIN is in the log", kept and not any(x in kept for x in (p1, p2, given["pins"]["u-drv-new"])))
 st, body, _ = get(base, "/pull?since=0", tok["owner"])
 check("/pull never carries the change log",
       st == 200 and not any((r.get("store") == "changelog") for r in (body.get("records") or [])))

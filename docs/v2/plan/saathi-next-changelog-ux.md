@@ -18,8 +18,8 @@ when a figure looks wrong, the question "who changed it, when, and what was it b
 1. **The owner looks at a record and asks what happened to it.** On a diesel fill: "Show changes" lists every
    save of that fill, newest first: who, when, and each field that changed from what to what.
 2. **The owner asks what one person did.** From Me: "Change log" lists the latest changes across the app,
-   newest first, with a filter by person and by kind of record (diesel, AdBlue, buses, crew, job cards, parts,
-   everything else).
+   newest first, with a filter by person and by kind of record (diesel, AdBlue, buses, crew, job cards, parts, money,
+   logins, everything else).
 3. **Nobody can hide a change.** The log is written by the server at the moment a change is accepted. No phone can
    add to it, edit it or delete it, the owner's included (same rule as `stockmoves`).
 
@@ -32,9 +32,15 @@ when a figure looks wrong, the question "who changed it, when, and what was it b
   (`updatedAt`, `_by`, `rev` and other `_` fields); writes made by the server itself (GPS, redBus, AI readings).
 - Not logged at all: `usage` (screen-open counts: thousands a day, and not a change to the business), and the stores
   the server alone writes.
-- **A new check-in, a new move on the duty board and a new bus on tonight's list are not logged** (22 Dec). Those records
-  are a log already: each says who wrote it and when, and nothing stood there before. A hundred people checking in every
-  day would bury the changes the owner is looking for. Changing or removing one of them is logged like anything else.
+- **A new check-in, a new move on the duty board, a new bus on tonight's list, a stock entry and a stop's time are not
+  logged** (22 Dec). Those records are a log already: each says who wrote it and when, and nothing stood there before. A
+  hundred people checking in every day would bury the changes the owner is looking for. Changing or removing one of them
+  is logged like anything else.
+- **A gate check is logged from the moment it has been sent.** While its driver fills it in, every item is a save of its
+  own (a dozen or more for one check), and none of them replaces anything. What the office decides, and anything
+  changed after the sending, is logged.
+- **Logins are logged too** (22 Dec): made, renamed, deleted, given a new PIN, and by whom. The log says that a PIN is
+  new. It never holds the PIN, nor anything a PIN could be worked out from.
 - A photo or a long text is not copied into the log: a photo is shown as "photo changed", text is cut at 200 letters.
 
 ## Who sees it
@@ -59,16 +65,25 @@ when a figure looks wrong, the question "who changed it, when, and what was it b
 
 The log was built on 16 December, before Saathi Next had stock arrivals, trip cash, breakdowns and suppliers. Since then:
 
-1. **Every kind of record has a name in the log**: a breakdown, a supplier, a supplier's bill, a trip's cash, a gate
-   check, a driver's report, a gate pass, a note about a person. Nothing reads as the program's own word for it.
-2. **Every field reads as words.** The usual ones have a word of their own in both languages. Any other is its own name in
-   plain letters ("Parts used"). A list reads as how many it holds, never as program text.
-3. **Older changes can be reached**: "Show older changes" under the list brings the next 200. A day of another year says
+1. **Every line says what it is about, and who did it, in names.** The bus and the day of a diesel fill, the fault on a
+   job card, the part, the person. The server writes these beside the change when it happens, so a line still reads
+   right after the record is deleted or the login is gone. No line ever shows a record's number.
+2. **Every kind of record has a name in the log**: a breakdown, a supplier, a supplier's bill, a trip's cash, a gate
+   check, a driver's report, a gate pass, a note about a person, a login. Nothing reads as the program's own word for it.
+3. **Every field reads as words.** The usual ones have a word of their own in both languages. Any other is its own name in
+   plain letters ("Parts used"). Nothing reads as program text.
+4. **Of a list, only what came and what went.** "Parts used: added Brake pads × 2", not the whole list twice.
+5. **The one paper, item or bus that moved is named.** "Licence, valid until: 3 Jan 2027 → 3 Jan 2032", not "Papers:
+   changed".
+6. **A deleted record's line keeps what it held**, so that "deleted a diesel fill" also says how many litres.
+7. **Older changes can be reached**: "Show older changes" under the list brings the next 200. A day of another year says
    its year.
-4. **When the log starts is told by the server**, not written into the page.
-5. **What the server keeps for itself is not a change** (who used to be on a job card, when a part was last counted).
+8. **When the log starts is told by the server**, not written into the page.
+9. **What the server keeps for itself is not a change** (who used to be on a job card, when a part was last counted).
+10. **The log never costs anybody their work.** It is written in the same moment as the change it is about. If it cannot
+   be written, the change is saved all the same and the server's own messages say what is missing.
 
-## Questions for the owner (built with the defaults meanwhile)
+## Answered by the owner, 22 December
 
-1. Owner only, or the supervisor too?
-2. Diesel and AdBlue for ever, everything else 365 days?
+1. **Only the owner reads it.** Not the supervisor.
+2. **Diesel and AdBlue changes are kept for ever, all others one year.**
