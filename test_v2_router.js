@@ -521,10 +521,27 @@ function main() {
    *
    * 47 until bus timing added the 48th, `busTiming`: reading the On time
    * figures and correcting a trip's bus (docs/v2/plan/bus-timing-ux.md, owner's
-   * question b). Checked below against the server's BUS_TIMING_ROLES. */
-  check('48 capabilities: v1\'s 37, four v2 names, the four minted from the '
+   * question b). Checked below against the server's BUS_TIMING_ROLES.
+   *
+   * 48 until the small rules added two (owner's answers of 22 Dec,
+   * docs/v2/plan/saathi-next-small-rules-ui.md): `markPaid`, a supplier's bill
+   * marked as paid, and `correctOdometer`, a bus's own reading put right. Both
+   * are checked below against the server's list. */
+  check('50 capabilities: v1\'s 37, four v2 names, the four minted from the '
         + 'server\'s own rules -- closeJob, moveJobBus, editFuelFill, '
-        + 'writeBusOdometer -- gatePass, sendClaim and busTiming (got ' + caps.length + ')', caps.length === 48);
+        + 'writeBusOdometer -- gatePass, sendClaim, busTiming, markPaid and correctOdometer (got ' + caps.length + ')',
+        caps.length === 50);
+  {
+    const srv = require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8');
+    [['markPaid', 'MARK_PAID_ROLES'], ['correctOdometer', 'ODOMETER_ROLES']].forEach(function (pair) {
+      const m = new RegExp('^' + pair[1] + ' = \\(([^)]*)\\)', 'm').exec(srv);
+      const server = m ? m[1].split(',').map(function (x) { return x.trim().replace(/"/g, ''); })
+        .filter(Boolean).sort().join(',') : '';
+      check(pair[0] + ' has the roles of the server\'s ' + pair[1] + ' (' + server + ')',
+            Array.isArray(Caps.PERMS[pair[0]]) && server !== ''
+            && Caps.PERMS[pair[0]].slice().sort().join(',') === server);
+    });
+  }
   {
     const srv = require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8');
     const m = /^BUS_TIMING_ROLES = \(([^)]*)\)/m.exec(srv);

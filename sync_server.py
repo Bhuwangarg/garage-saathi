@@ -2074,6 +2074,10 @@ FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
 # What a non-manager may change on a supplier bill after it is entered: marking it
 # paid (togglePaid in app.js). The amount and lines are fixed.
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
+# Who marks a supplier's bill as paid, and who puts a bus's own reading right that was typed too high (owner, 22 Dec).
+# v2/caps.js `markPaid` and `correctOdometer` say the same to the app; test_v2_router.js compares them.
+MARK_PAID_ROLES = ("owner", "supervisor")
+ODOMETER_ROLES = ("owner",)
 # Server stamps and bookkeeping that differ on every write and are not content.
 _META = ("updatedAt", "_by", "_byRole", "_org", "_createdBy", "_createdRole")
 # What the server keeps on a record for itself and no device reads: a job card's former crew, which only a
