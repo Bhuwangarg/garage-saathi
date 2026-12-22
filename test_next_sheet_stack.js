@@ -772,16 +772,12 @@ check('F3: a person opened from a bus: a note brings its own Save and saves; a d
     await p.click('.k-sheet[data-sheet="bus"] [data-act="n4Person"][data-args="' + R.rvCrew.driver + '"]');
     await waitTop(p, 'person');
   };
-  const slot = (sheet) => p.evaluate((s) => {
-    const b = Array.from(document.querySelectorAll('.k-sheet[data-sheet="person"] [data-act="slot"]')).filter((x) => (JSON.parse(x.getAttribute('data-args') || '{}').sheet) === s)[0];
-    if (!b) return false;
-    b.setAttribute('data-test-slot', s);
-    return true;
-  }, sheet);
+  /* a row by what it opens, not by a mark put on it: the person is drawn again when a change arrives, and the mark is gone */
+  const slot = (sheet) => '.k-sheet[data-sheet="person"] [data-act="slot"][data-args*=\'"sheet":"' + sheet + '"\']';
   for (const [sheet, save] of [['crewDoc', 'crSave'], ['crewEdit', 'crSave']]) {
     await person();
-    must(await slot(sheet), 'no ' + sheet + ' row on the person sheet');
-    await p.click('[data-test-slot="' + sheet + '"]');
+    must(await p.$(slot(sheet)), 'no ' + sheet + ' row on the person sheet');
+    await p.click(slot(sheet));
     await waitTop(p, sheet, 4000);
     const top = await topSheet(p);
     must(top.acts.indexOf(save) >= 0, sheet + ' over a person opened from a bus has no Save: its buttons are ' + json(top.acts));
@@ -790,8 +786,8 @@ check('F3: a person opened from a bus: a note brings its own Save and saves; a d
     await sleep(400);
   }
   await person();
-  must(await slot('crewNote'), 'no "Write what was said" row on the person sheet');
-  await p.click('[data-test-slot="crewNote"]');
+  must(await p.$(slot('crewNote')), 'no "Write what was said" row on the person sheet');
+  await p.click(slot('crewNote'));
   await waitTop(p, 'crewNote', 4000);
   must((await topSheet(p)).acts.indexOf('crSave') >= 0, 'the note over a person opened from a bus has no Save');
   await p.type('.k-sheet[data-sheet="crewNote"] #cr-text', 'Test: stack check note');
@@ -889,12 +885,10 @@ check('owner: a part, "Fit, remove or send out" as the second sheet, a tyre sear
   const p = t.p;
   await p.evaluate(() => { App.sheet('part', { id: 'p-r-tyre' }); return true; });
   await waitTop(p, 'part');
-  await waitFor(p, () => Array.from(document.querySelectorAll('.k-sheet[data-sheet="part"] [data-act="slot"]')).some((x) => {
-    if ((JSON.parse(x.getAttribute('data-args') || '{}').sheet) !== 'pieces') return false;
-    x.setAttribute('data-test-pieces', '1');
-    return true;
-  }), null, 8000, 'no "Fit, remove or send out" row on the part');
-  await p.click('[data-test-pieces="1"]');
+  /* by what the row opens, as above: the part is drawn again too */
+  const FIT = '.k-sheet[data-sheet="part"] [data-act="slot"][data-args*=\'"sheet":"pieces"\']';
+  await waitFor(p, (row) => !!document.querySelector(row), FIT, 8000, 'no "Fit, remove or send out" row on the part');
+  await p.click(FIT);
   await waitTop(p, 'pieces', 4000);
   await waitFor(p, () => document.querySelectorAll('.k-sheet[data-sheet="pieces"] [data-act="gpOpenPiece"]').length === 2, null, 8000,
     async () => 'the part\'s two tyres are not listed: ' + json(await sheets(p)));
