@@ -2565,10 +2565,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     for (const p of list) if (out.indexOf(p) < 0) out.push(p);
     return out;
   }
+  /* `lines`, beside `data` on every part and stock line: this phone's counts go by its stock lines, so the server moves
+   * a count by the line, once, and does not take the number this phone has left (saathi-next-small-rules-ui.md, R6a). A
+   * server from before does not read it. */
+  const COUNTED_BY_LINES = ['parts', 'ledger'];
   // The copy of a record that goes to the server: its joined photo lists with no bytes and no entry twice, and none of
   // this device's own marks (LOCAL_MARKS).
   function outgoing(rec) {
     if (!rec || !rec.data) return rec;
+    if (COUNTED_BY_LINES.indexOf(rec.store) >= 0) return Object.assign({}, rec, { lines: 1 });
     const fields = JOINED[rec.store] || [];
     let data = null;
     for (const m of LOCAL_MARKS) {

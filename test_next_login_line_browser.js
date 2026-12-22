@@ -17,6 +17,7 @@
  *   L6  the same for a bus's crew, at the desk: what to do is said, and the pane has the rows to do it with
  *   L7  the signal gone and back while a name, or a new login's PIN, is being typed: the box holds what was typed, the
  *       cursor is where it was, and what is typed on goes in there and is what is saved
+ *   L8  a part and a stock line go to the server saying that this phone's counts go by its stock lines
  *
  * Run: node test_next_login_line_browser.js        (exits non-zero on any failure)
  * Env: NEXTLOGIN_PORT  port for the server (default 8799; scripts/run-tests.py hands each browser suite one of its own)
@@ -426,6 +427,32 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       const b3 = await box('lg-name');
       check('L7 whoever has gone somewhere else meanwhile stays there', b3 && b3.join() === 'Line Else,', b3);
       check('L7 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    /* What a part and a stock line go with (saathi-next-small-rules-ui.md, R6a): the server moves the count by the line
+       for a record that says `lines`, and takes the number as before from one that does not. */
+    scene('L8', async () => {
+      const [me, pin] = await person('store'), p = await phone(me, pin);
+      await p.evaluate(() => {
+        const real = window.fetch;
+        window.__pushed = [];
+        window.fetch = function (url, o) {
+          if (/\/push$/.test(String(url))) JSON.parse(o.body).records.forEach((r) => window.__pushed.push([r.store, r.id, r.lines === undefined ? null : r.lines, r.data.lines === undefined]));
+          return real.apply(window, arguments);
+        };
+        return true;
+      });
+      await p.evaluate((me) => DB.put('parts', { id: 'seam-p1', name: 'Line Part', qty: 2, unit: 'pcs' })
+        .then(() => DB.put('ledger', { id: 'seam-l1', partId: 'seam-p1', delta: 2, type: 'in', at: Date.now() }))
+        .then(() => DB.put('driverreports', { id: 'seam-r1', userId: me, problem: 'Line', status: 'open', createdAt: Date.now() })), me);
+      await p.evaluate(() => Sync.tick());
+      await K.sent(p);
+      const got = await p.evaluate(() => window.__pushed);
+      const mark = (store, id) => got.filter((r) => r[0] === store && r[1] === id).map((r) => r[2]);
+      check('L8 a part and a stock line go with the mark, beside the record and not in it',
+        mark('parts', 'seam-p1')[0] === 1 && mark('ledger', 'seam-l1')[0] === 1 && got.every((r) => r[3]), got);
+      check('L8 ...and no other record has it', mark('driverreports', 'seam-r1').length > 0 && mark('driverreports', 'seam-r1').every((v) => v === null), got);
+      check('L8 nothing went wrong on the page', !quiet(p), quiet(p));
     }),
   ]);
 });
