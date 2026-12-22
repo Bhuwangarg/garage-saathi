@@ -21,7 +21,9 @@
  *     over the fills, the job cards and the bus's own odometer: readingsOf, pitOf), so one bus's rupees never divide by
  *     another's km;
  *   - the costliest buses are ranked on a COMPLETE total only (pitOf);
- *   - what is owed is every bill not marked paid; "over 30 days" is oldBills() (duesOf). */
+ *   - what is owed is every bill not marked paid; "over 30 days" is oldBills() (duesOf).
+ *
+ * The Trip cash row opens `n4Trips`, which is next/sheets/tripcash.js: the trips, an allowance, the expenses, closing. */
 var NextMoney = (function (root) {
   'use strict';
 
@@ -227,7 +229,7 @@ var NextMoney = (function (root) {
     } else if (partId === 'trip') {
       (list(cache.trips) || []).forEach(function (t) {
         if (!live(t) || !inWin(t.startedAt)) return;
-        (t.expenses || []).forEach(function (e) { if (e && isNum(e.amount)) add(t.startedAt, expenseName(e), t.busId, e.amount); });
+        (list(t.expenses) || []).forEach(function (e) { if (e && isNum(e.amount)) add(t.startedAt, expenseName(e), t.busId, e.amount); });
       });
     } else if (partId === 'misc') {
       (list(cache.incidents) || []).forEach(function (r) {
@@ -478,35 +480,6 @@ var NextMoney = (function (root) {
     };
   }
 
-  /* money.js tripsOf(): the trips of the period, open ones first, then the most recently closed. Read-only here:
-     allowance and expenses are written on the v2 screen's rules, which this slice does not carry (said in its report). */
-  function tripsSpec(args, ctx) {
-    var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
-    var win = windowOf(args && args.period || state.period, now);
-    var buses = {};
-    (list(cache.buses) || []).forEach(function (b) { if (live(b)) buses[b.id] = b; });
-    var trips = (list(cache.trips) || []).filter(function (t) { return live(t) && isNum(t.startedAt) && t.startedAt >= win.from && t.startedAt <= win.to; });
-    trips.sort(function (a, b) {
-      var ao = a.status !== 'closed', bo = b.status !== 'closed';
-      if (ao !== bo) return ao ? -1 : 1;
-      return (b.closedAt || b.startedAt) - (a.closedAt || a.startedAt);
-    });
-    var rows = trips.slice(0, ENTRY_CAP).map(function (t) {
-      var spent = 0, ok = true;
-      (t.expenses || []).forEach(function (e) { if (isNum(e && e.amount)) spent += e.amount; else ok = false; });
-      var b = buses[t.busId];
-      return K.row({
-        title: b ? String(b.regNo || b.id) : String(t.busId || ''), sub: K.ago(t.startedAt, now),
-        right: { text: t.status === 'closed' ? (ok ? W.t('n4MTripSpent', [u.rupees(spent)]) : W.t('n4MTripShut')) : W.t('n4MTripOpen') }
-      });
-    });
-    var coming = u.arriving(ctx);
-    return {
-      name: 'n4Trips', title: W.t('n4MTripsTitle'), sub: coming || undefined, detent: 'large',
-      body: rows.length ? K.group({ rows: rows }) : coming ? K.skeleton(3) : K.empty({ icon: 'money', title: W.t('n4MNoTrips') })
-    };
-  }
-
   if (typeof App !== 'undefined') {
     App.screen('money', {
       word: 'money', icon: 'money', render: render,
@@ -523,7 +496,6 @@ var NextMoney = (function (root) {
     App.defineSheet('n4Costliest', costliestSpec);
     App.defineSheet('n4Bills', billsSpec);
     App.defineSheet('n4Challans', challansSpec);
-    App.defineSheet('n4Trips', tripsSpec);
   }
 
   var api = {
