@@ -2099,6 +2099,21 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (!rec || settled(key) || !DB.rebase) return;
       try { await DB.rebase(rec.store, rec.id, rec.data, dgPush, { heard: heardBy(rec) }); } catch (e) { /* the next push is judged as before */ }
     };
+    /* A RECORD THE SERVER HOLDS AS IT WENT, UNDER AN EARLIER STAMP (contract 2.2, `same`): what was changed on it was
+     * changed back before it went, and nothing was stored. The row here takes the server's stamp, and so does the copy
+     * anything saved meanwhile is measured from. With its own, the later one, a change somebody else made before it and
+     * sent after it is the older of the two and never comes in: two people with no signal at once, and one phone went
+     * on without the other's remark for good. Done before the key leaves the list, so a page closed in between has it
+     * to do again. */
+    const asItStands = async (list) => {
+      for (const s of (Array.isArray(list) ? list : [])) {
+        const key = s ? byKey.get(s.store + '|' + s.id) : undefined, rec = sentAs.get(key);
+        if (!rec || !Number.isInteger(s.updatedAt) || !DB.restamp) continue;
+        try { await DB.restamp(rec.store, rec.id, rec.updatedAt, s.updatedAt, dgPush); } catch (e) { /* it keeps its own, as before */ }
+        sentAs.set(key, Object.assign({}, rec, { data: Object.assign({}, rec.data, { updatedAt: s.updatedAt }) }));
+      }
+      if (gen !== copyGen) throw staleCopy();
+    };
     let bytes = 0;
     for (const key of keys) {
       /* A RECORD WHOSE PHOTO IS STILL ON ITS WAY TO A URL WAITS ONE TICK, while uploads are going (round 3, item 1).
@@ -2182,6 +2197,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (gen !== copyGen) throw staleCopy();
     if (res.ok && !(body && body.ok === true)) throw unreadAnswer('push');
     if (!body || typeof body !== 'object') body = {};
+    await asItStands(body.same);
 
     /* SAME REFUSAL, ONE FATE (the stage-1 hand-over, round 2). The server answers a refused record pushed ON ITS OWN
      * with a 403 that carries the same `refused` list a batch's 200 carries (sync_server.py, /push: "older clients
@@ -2277,6 +2293,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         let said = null;
         try { said = await one.json(); } catch (e) { said = null; }
         if (!(said && said.ok === true)) throw unreadAnswer('push');
+        await asItStands(said.same);
         if (settled(key)) dropKey(key);
         else await onServer(key);
         saveOutbox();

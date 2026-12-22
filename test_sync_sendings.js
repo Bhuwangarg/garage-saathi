@@ -22,6 +22,9 @@
  *      one that lands after a copy came down without it is undone by the next sending
  *   6  a reading typed wrong, taken, its answer lost, is put right by the owner; nobody is told that a note the server
  *      has was not accepted
+ *   7  changed and changed back before anything went: the phone has the server's record after it, and takes what
+ *      somebody else had written before that and sent later; so when the records had to go one by one, and what is saved
+ *      while it is out is no change of a copy nobody had
  *
  * The devices are the sync engine's own files against the real server on a clock the checks move (sync_days_kit.js).
  *
@@ -40,6 +43,7 @@ const FIXTURE = [
   ['buses', 'b2', { regNo: 'XX00 SY 0002', company: 'Test Travels', model: 'Test Coach', odometer: 2000 }],
   ['drivers', 'c1', { name: 'Driver One', userId: 'd-one', busId: 'b1', status: 'active' }],
   ['jobcards', 'j1', CARD],
+  ['parts', 'p1', { name: 'Clutch plate', partNo: 'SY-1', unit: 'pc', qty: 10, minQty: 2, unitCost: 500, rack: 'A1' }],
 ];
 /* A world with the fixture on it and these people's devices, up to date. */
 async function garage(...people) {
@@ -370,6 +374,76 @@ CASES.push(['6b nobody is told that a note the server has was not accepted', asy
   await w.settle();
   await holds(w, 'the note stands, and so does the move', 'jobcards', 'j1', { notes: 'plate is worn', assignedTo: 'u-m2' });
   check('the mechanic was told nothing of a refusal, and owes nothing', !m1.told.length && !m1.waiting().length && !Object.keys(m1.refused()).length, J([m1.told, m1.waiting(), m1.refused()]));
+  await w.close();
+}]);
+
+CASES.push(['7  a change undone before it was sent leaves the phone on the server\'s record', async () => {
+  for (const [what, store, id, there, back, theirs] of [
+    ['a card\'s priority', 'jobcards', 'j1', { priority: 'high' }, { priority: 'normal' }, { remark: 'spare ordered' }],
+    ['a part\'s minimum', 'parts', 'p1', { minQty: 9 }, { minQty: 2 }, { rack: 'B2' }],
+  ]) {
+    const [w, sup, own] = await garage('u-sup', 'u-own');
+    const from = await w.row(store, id);
+    sup.online = own.online = false;
+    await own.save(store, id, theirs);                 // made first, and sent last
+    await w.run(5000);
+    await sup.save(store, id, there);
+    await w.run(5000);
+    await sup.save(store, id, back);
+    sup.online = true; sup.fire('online');
+    await w.run(3000);
+    check(what + ', changed and changed back with no signal, went and was nothing new', sup.sent.length === 1 && !sup.waiting().length && same(await w.row(store, id), from));
+    own.online = true; own.fire('online');
+    await w.settle();
+    await holds(w, what + ': what the owner had written before that is there', store, id, Object.assign({}, back, theirs));
+    await agreed(w, what, [sup, own], store, id);
+    await w.close();
+  }
+}]);
+
+CASES.push(['7a the same when the batch was turned away whole, and each record went on its own', async () => {
+  const [w, sup, own] = await garage('u-sup', 'u-own');
+  sup.online = own.online = false;
+  await own.save('buses', 'b1', { company: 'Second Travels' });
+  await w.run(5000);
+  await sup.save('buses', 'b1', { model: 'Test Coach 2' });
+  await sup.save('buses', 'b1', { model: 'Test Coach' });
+  await sup.save('drivers', 'c1', { busId: 'b2' });
+  let first = true;
+  sup.onSend = () => { if (!first) return null; first = false; return { status: 413, body: { error: 'too large' } }; };
+  sup.online = true; sup.fire('online');
+  await w.run(3000);
+  check('they went one by one', sup.sent.length === 2 && sup.sent.every((s) => s.records.length === 1) && !sup.waiting().length, J(sup.sent.map((s) => s.took)));
+  own.online = true; own.fire('online');
+  await w.settle();
+  await holds(w, 'the owner\'s company is there, and the driver\'s new bus', 'buses', 'b1', { company: 'Second Travels', model: 'Test Coach' });
+  await agreed(w, 'the bus', [sup, own], 'buses', 'b1');
+  await agreed(w, 'the driver', [sup, own], 'drivers', 'c1');
+  await w.close();
+}]);
+
+CASES.push(['7b and what is saved while that one is out is not taken for a change of a copy nobody had', async () => {
+  const [w, sup, own] = await garage('u-sup', 'u-own');
+  sup.online = own.online = false;
+  await own.save('buses', 'b1', { odometer: 1500 });   // read first, and sent last
+  await w.run(5000);
+  await sup.save('buses', 'b1', { model: 'Test Coach 2' });
+  await sup.save('buses', 'b1', { model: 'Test Coach' });
+  sup.down = 3000;
+  sup.online = true; sup.fire('online');
+  await w.run(1000);
+  await sup.save('buses', 'b1', { odometer: 1200 });
+  const saved = (await sup.row('buses', 'b1')).updatedAt;
+  sup.onSend = () => { sup.onSend = null; sup.online = false; throw new TypeError('Failed to fetch'); };
+  await w.run(9000);
+  sup.down = 100;
+  check('the first was answered, and a reading waits under the stamp of its own save', sup.sent.length === 1 && !sup.online && sup.waiting().length === 1
+    && (await sup.row('buses', 'b1')).updatedAt === saved, J([sup.sent.length, sup.online, sup.waiting(), saved, (await sup.row('buses', 'b1')).updatedAt]));
+  own.online = true; own.fire('online');
+  await w.run(3000);
+  await w.settle();
+  await holds(w, 'the higher reading, which the supervisor had not seen, stands', 'buses', 'b1', { odometer: 1500, model: 'Test Coach' });
+  await agreed(w, 'both', [sup, own], 'buses', 'b1');
   await w.close();
 }]);
 

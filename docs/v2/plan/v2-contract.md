@@ -175,8 +175,13 @@ GET /pull?since=<int>&deviceId=<id>[&store=a,b][&defer=c,d]
 POST /push  { deviceId, records: [{store,id,data,updatedAt}] }   ≤1000 recs, ≤6 MiB
 → 200 { ok:true, applied:<int>, rejected:<int>,
         refused: [{store,id,reason, server?:{data,updatedAt}}],
+        same?: [{store,id,updatedAt}],
         maxRev:<int> }
 ```
+
+`same`, there only when it has an entry: a record that is the stored one but for a later
+stamp of its own, with the stamp it is stored under, which the phone's row then takes
+(§4.7, "Sent again").
 
 Per record, in this order (do not reorder — each step depends on the one before):
 
@@ -714,11 +719,18 @@ stamp, no history, no alert. Beside §2.2's stamps this sets aside, and nothing 
   `decidedBy`, `decidedAt`, `history` and the AI's three. `nightlist`: each bus's `at`
   and `by`, and the buses not sent. `attendance`: a time the server put its own over.
 
-It is for the person whose write is the stored one, and only while the stored row is
-newer than the copy sent, so that their next pull brings it. Any other difference, or
-somebody else's write since, is judged as before: a tick or a name on redBus sent again
-after somebody else changed it still lands over theirs (a record of the five stores does
-not: below). One exception: the sending of a
+A record sent for the first time can be the stored one too: changed with no signal, and
+changed back before it went. Nothing is stored for it, and the phone's row carries a later
+stamp than the record keeps, so a change somebody else made before that and sent after it
+was the older one to that phone and never came in. The answer names it in `same` (§2.2)
+with the stamp the record keeps; the row takes that stamp, and so does the copy whatever
+was saved meanwhile is measured from.
+
+What the server wrote is set aside only for the person whose write is the stored one, and
+only while the stored row is newer than the copy sent, so that their next pull brings it.
+Any other difference, or somebody else's write since, is judged as before: a tick or a
+name on redBus sent again after somebody else changed it still lands over theirs (a
+record of the five stores does not: below). One exception: the sending of a
 check the office has decided on since, known by the `sentAt` it came with, is `applied`
 too, the decision stands, and the next pull brings it. An edit with the pair on an old
 copy that comes to what is stored already has landed as well; without the pair, one the
@@ -1279,4 +1291,5 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7 amended** — a go or a hold on a gate check counts for the sending it was decided on, named by `sentAt`: given on an earlier one it is refused, a pending one goes back only on a copy at the same status and sending, and the deciding sheet writes nothing when the check was sent again under it. **Sent again** (§2.2, §4.7) — a push repeated because its answer was lost is `applied` and changes nothing, whatever the server wrote into the record as it landed. The one who ran a check cannot write its `sentAt`, `releasedAt` or `pastDecisions` (§4.4 `gatechecks`). | The sweep's lead; the sync and screens lanes build their halves from the same text |
 | 2026-12-22 | **§4.7, a record made on the phone** — it names every field the first time it is sent and, its answer lost, only what was changed since. No server change: a row that is not there is stored whole as before. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10g) |
 | 2026-12-22 | **§4.7, one change sent more than once** — a push says which sending it is (`sending`), the server keeps the last one it took of each page of the app beside the record (`records.heard`, a column it adds at its start), and a pull says which of the asker's own it has (`heard`, `hears`). A value put back after an answer was lost is kept; one put back where nothing had arrived undoes nobody's change; a change somebody has changed since is not brought back by sending it again; a request that lands behind a newer one changes nothing. Without `sending`, as before. | The sweep's lead (the review of the joined tree, 22 Dec) |
+| 2026-12-22 | **§2.2, `same`** — a push that is the stored record under a later stamp of its own is answered with the stamp the record keeps, and the phone's row takes it. Without it the phone never took a change made before that stamp and sent after it. An older phone does not read it, and stays as it was. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |

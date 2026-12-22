@@ -5755,13 +5755,15 @@ def push(records, actor=None):
     record that was turned away. The counts alone were only ever enough because
     the client pushed a single record per request and could infer which one it
     was. Naming them lets it push the whole batch in one request and still
-    quarantine exactly the record the server objected to."""
+    quarantine exactly the record the server objected to. And `same`, only when there is one: a record that is the
+    stored one but for a later stamp of its own, with the stamp it is stored under (contract 2.2)."""
     with _lock:
         c = db()
         rev = _base_rev(c)
         applied = 0
         rejected = 0
         refused = []
+        same = []
         moves = []            # (partId, was, now) — logged once the batch is known
         applied_ledger = []   # ledger rows this push actually stored
         gate_alerts = []      # gate checks that just went to the office
@@ -5956,6 +5958,11 @@ def push(records, actor=None):
                 # Noted all the same: a request of this phone's from before it may still be on its way.
                 if said and not _took(heard, actor["id"], said["id"]):
                     _note_heard(c, store, rid, _hear(heard, actor["id"], said, row[0], True))
+                # What it changed it changed back before it went. Nothing is stored, so the phone has to hear the
+                # stamp the record keeps: with its own, the later one, it took no change somebody else had made
+                # before it and sent after it, and its copy stayed apart from everybody's.
+                if clamped or upd > (row[0] or 0):
+                    same.append({"store": store, "id": rid, "updatedAt": row[0]})
                 applied += 1
                 continue
             # Nothing left of it: the server has had all it says, or its person put back what they had changed. No
@@ -6142,8 +6149,8 @@ def push(records, actor=None):
     # After the lock is released: a push notification is a network call.
     for g in gate_alerts:
         _gate_alert(g)
-    return {"ok": True, "applied": applied, "rejected": rejected,
-            "refused": refused, "maxRev": rev}
+    return dict({"ok": True, "applied": applied, "rejected": rejected,
+                 "refused": refused, "maxRev": rev}, **({"same": same} if same else {}))
 
 
 # Contact and document fields that used to ship in the public seed bundle and now

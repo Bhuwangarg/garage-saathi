@@ -19,6 +19,8 @@
  *   loseAnswer    that many pushes from now are taken by the server and their answers never come back
  *   neverArrives  that many pushes from now never reach the server
  *   online        false: nothing goes out
+ *   onSend        asked with each push before it goes: what it returns, { status, body }, is the answer and the server
+ *                 never sees it; what it throws is the line's fault
  * and what it has seen: `sent` [{ n, at, took, status, records, answer }], its pushes as the server had them, `n` their
  * order there; `told`, the reasons it was given for what was not accepted.
  *
@@ -335,7 +337,8 @@ module.exports = function daysKit(o) {
       if (!d.online) throw gone();
       if (!push && !pull) return answer({ status: 200, body: {} });
       const body = push ? JSON.parse(op.body) : undefined;
-      if (push && d.onSend) await d.onSend(body);
+      const instead = push && d.onSend ? await d.onSend(body) : null;
+      if (instead) return answer(instead);
       await w.wait(ms(d.up));
       if (push && d.neverArrives > 0) { d.neverArrives--; if (LOG) say('lost', uid, body.records); throw gone(); }
       const a = await w.call(push ? 'POST' : 'GET', p, uid, body);

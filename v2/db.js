@@ -1080,6 +1080,21 @@ const DB = {
     const row = _baseRow(store, id, from);
     if (row) await this._putBase(row, gen, news);
   },
+  /* A row whose change came to nothing takes the stamp the server has the record under (v2/sync.js asItStands), unless
+   * it was saved again since it went, `was` being the stamp it went with. */
+  async restamp(store, id, was, to, gen) {
+    const os = await tx(store, 'readwrite', gen);
+    return new Promise((res, rej) => {
+      const g = os.get(id);
+      g.onsuccess = () => {
+        if (!g.result || g.result.updatedAt !== was) return res(false);
+        const p = os.put(Object.assign({}, g.result, { updatedAt: to }));
+        p.onsuccess = () => res(true);
+        p.onerror = () => rej(p.error);
+      };
+      g.onerror = () => rej(g.error);
+    });
+  },
   // A key that is no longer pending has no base. Left behind, the next edit to
   // that record would be measured against a state two saves old, and a re-apply
   // would put back a value somebody had already corrected.
