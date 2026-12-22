@@ -12,14 +12,17 @@
  *   10g    a job card made on the phone and worked on by others before it is sent again: what they did stays, and so
  *          does what its maker changed meanwhile
  *   10h    a record somebody else changed before it is sent again: their close, sign-off, issue or correction stays
+ *   10i-k  a part's count goes by its stock lines (contract 4.4 `parts`): two phones with no signal each take two of the
+ *          same ten; two are taken, the answer is lost and three more are taken; and one is sent again after a colleague
+ *          took one too and gave the part another name. Every line is counted once, and nobody is told anything
  *   11     forty trackers' positions posted while five people save and sync: every push lands, no pull misses a
  *          record, and the positions kept for bus timing (bt_pings) are the ones sent
  *
- * WHAT DOES NOT HOLD, and is not checked here. Under 10h the storekeeper is told that his count of the shelf and his fill
- * were not accepted ("stale-unresolved", "fuel entries cannot be changed once recorded") although the server has both:
- * neither store says what a phone changed (contract 4.4), so a record sent again over somebody else's cannot be told from
- * a new change. Nothing is lost; the build before this does the same. (A job card, a bus or a crew record says which
- * sending it is: test_sync_sendings.js.)
+ * WHAT DOES NOT HOLD, and is not checked here. Under 10h the storekeeper is told that his fill was not accepted ("fuel
+ * entries cannot be changed once recorded") although the server has it: the store does not say what a phone changed
+ * (contract 4.4), so a record sent again over somebody else's cannot be told from a new change. Nothing is lost; the
+ * build before this does the same. (A job card, a bus or a crew record says which sending it is: test_sync_sendings.js.
+ * A part goes by its lines: 10i-k.)
  *
  * Env: SEAMLINE_PORT (scripts/run-tests.py gives it one), SEAMLINE_SERVER and SEAMLINE_CLIENT (another tree's server or
  * pages), SEAMLINE_ONLY (a pattern of case names). */
@@ -45,7 +48,8 @@ const FIXTURE = [
   { store: 'parts', id: 'p-sl-2', at: T, data: { name: 'Oil filter', partNo: 'SL-2', unit: 'pc', qty: 4, minQty: 2, unitCost: 300 } },
   { store: 'parts', id: 'p-sl-3', at: T, data: { name: 'Fan belt', partNo: 'SL-3', unit: 'pc', qty: 6, minQty: 2, unitCost: 700 } },
   { store: 'vendors', id: 'vend-sl-1', at: T, data: { name: 'Test Supplier', category: '', isRepairVendor: false, phone: '' } },
-].concat(['1', '2', '3', '4', '5', '6', '7', '8'].map((n) => card('j-sl-' + n)));
+].concat(['4', '5', '6'].map((n) => ({ store: 'parts', id: 'p-sl-' + n, at: T, data: { name: 'Belt ' + n, partNo: 'SL-' + n, unit: 'pc', qty: 10, minQty: 2, unitCost: 700 } })),
+  ['1', '2', '3', '4', '5', '6', '7', '8'].map((n) => card('j-sl-' + n)));
 
 let owner, sup, store, store2, m1, all;
 async function before() {
@@ -53,7 +57,19 @@ async function before() {
   const s2 = await K.makeUser('Test Store Two', 'store');
   [owner, sup, store, store2, m1] = all = ['owner', 'supervisor', 'store', 'second store', 'mechanic'].map((n) => K.device(n));
   const who = ['u-owner', 'u-sup', 'u-store', s2, 'u-m1'];
+  all.forEach(byLines);
   for (let i = 0; i < all.length; i++) { await all[i].open(); await all[i].signIn(who[i]); }
+}
+/* v2/sync.js says `"lines": 1` beside every part and stock line it sends. Put on here where it has not, so that this file
+ * holds for the server beside a phone's side from before that. */
+function byLines(d) {
+  const fetch = d.fetch;
+  d.fetch = (page, url, req) => {
+    if (req.body == null || !/\/push$/.test(new URL(url, 'http://x/').pathname)) return fetch(page, url, req);
+    const b = JSON.parse(req.body);
+    b.records.forEach((r) => { if (r.store === 'parts' || r.store === 'ledger') r.lines = 1; });
+    return fetch(page, url, Object.assign({}, req, { body: JSON.stringify(b) }));
+  };
 }
 async function sync(...list) { for (const d of list) if (!await d.sync()) throw new Error(d.name + ' did not finish syncing: ' + JSON.stringify(d.owes())); }
 const server = async (st, id) => (await K.row(st, id) || {}).data;
@@ -109,7 +125,7 @@ async function once(d, sent, stamped) {
       { rev: [w.rev, r.rev], updatedAt: [w.updatedAt, r.updatedAt], moved });
   }
 }
-const moves = async (partId) => (await K.rows('stockmoves')).filter((m) => m.partId === partId).map((m) => [m.was, m.now, m.justified]);
+const moves = async (partId) => (await K.rows('stockmoves')).filter((m) => m.partId === partId).map((m) => [m.was, m.now, m.justified]).sort((a, b) => b[0] - a[0]);
 const lines = async (partId) => (await K.rows('ledger')).filter((l) => l.partId === partId).map((l) => [l.type, l.qty]);
 
 K.run([
@@ -207,8 +223,7 @@ K.run([
     await lost(store, () => issue(store, 'j-sl-6', 'p-sl-3', 1), async () => { await sync(store2); await issue(store2, 'j-sl-7', 'p-sl-3', 2); await sync(store2); });
     check('a part: both issues are in the ledger and off the shelf, once each', same((await lines('p-sl-3')).sort(), [['out', 1], ['out', 2]]) && (await server('parts', 'p-sl-3')).qty === 3 && (await moves('p-sl-3')).length === 2,
       { ledger: await lines('p-sl-3'), qty: (await server('parts', 'p-sl-3')).qty, moves: await moves('p-sl-3') });
-    await store.Sync.discard('parts|p-sl-3');           // told "not accepted" of a count the server has: the gap in the header
-    store.told.length = 0;
+    quietly('both storekeepers', [store, store2]);
     // a fill, and its litres put right by the supervisor
     await lost(store, () => fillAt(store, 'f-sl-3', { odometer: 119300 }), async () => {
       await sync(sup);
@@ -225,6 +240,42 @@ K.run([
     await everywhere('the part', [store, store2, sup], 'parts', 'p-sl-3');
     await everywhere('the fill', [store, sup], 'fuel', 'f-sl-3');
     quietly('the mechanic, the supervisor and the owner', [m1, sup, owner]);
+  }],
+
+  ['10i. two storekeepers with no signal, each two of the same ten', async () => {
+    await sync(store, store2);
+    store.offline(); store2.offline();
+    await issue(store, 'j-sl-6', 'p-sl-4', 2);
+    await issue(store2, 'j-sl-7', 'p-sl-4', 2);
+    check('each has eight on their phone', [store, store2].every((d) => d.S.cache.parts.find((p) => p.id === 'p-sl-4').qty === 8), 0);
+    store.online(); store2.online();
+    await sync(store); await sync(store2); await sync(store, sup);
+    check('the shelf has six, and both issues are explained', (await server('parts', 'p-sl-4')).qty === 6 && same(await moves('p-sl-4'), [[10, 8, true], [8, 6, true]]), { qty: (await server('parts', 'p-sl-4')).qty, moves: await moves('p-sl-4') });
+    await everywhere('the part', [store, store2, sup], 'parts', 'p-sl-4');
+    quietly('both', [store, store2]);
+  }],
+
+  ['10j. two taken, the answer lost, and three more taken before it is sent again', async () => {
+    await lost(store, () => issue(store, 'j-sl-6', 'p-sl-5', 2), () => issue(store, 'j-sl-7', 'p-sl-5', 3));
+    await sync(sup);
+    check('five are left, each issue counted once', (await server('parts', 'p-sl-5')).qty === 5 && same(await moves('p-sl-5'), [[10, 8, true], [8, 5, true]]) && same(await lines('p-sl-5'), [['out', 2], ['out', 3]]),
+      { qty: (await server('parts', 'p-sl-5')).qty, moves: await moves('p-sl-5'), ledger: await lines('p-sl-5') });
+    await everywhere('the part', [store, sup], 'parts', 'p-sl-5');
+    quietly('the storekeeper', [store]);
+  }],
+
+  ['10k. two taken, the answer lost, and a colleague takes one and names the part anew before it is sent again (R6d)', async () => {
+    await lost(store, () => issue(store, 'j-sl-6', 'p-sl-6', 2), async () => {
+      await sync(store2);
+      await issue(store2, 'j-sl-7', 'p-sl-6', 1);
+      await store2.ctx().write('parts', Object.assign(await store2.DB.get('parts', 'p-sl-6'), { name: 'Belt, long' }));
+      await sync(store2);
+    });
+    await sync(store2, sup);
+    const p = await server('parts', 'p-sl-6');
+    check('seven are left, and the new name stands', p.qty === 7 && p.name === 'Belt, long' && same(await moves('p-sl-6'), [[10, 8, true], [8, 7, true]]), { part: p, moves: await moves('p-sl-6') });
+    await everywhere('the part', [store, store2, sup], 'parts', 'p-sl-6');
+    quietly('both storekeepers', [store, store2]);
   }],
 
   ['11. bus positions coming in while five people work', async () => {

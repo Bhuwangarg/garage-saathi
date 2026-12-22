@@ -1259,6 +1259,50 @@ try:
     finally:
         srv.stop()
 
+    print("\nR6a. A part's count goes by its stock lines, through two containers at once (test_stock_lines.py has the table)")
+    name, url = scratch_db("lines")
+    a, b = Server(url), Server(url)
+    try:
+        sup, one = a.login("u-sup"), a.login("u-store")
+        t0 = int(time.time() * 1000) - 3600000
+
+        def took(n, qty, minute, what="out", pid="p-belt", **more):
+            """What a phone sends of one stock line: the line, and the part with the count it shows itself."""
+            at = t0 + minute * 60000
+            line = dict({"partId": pid, "type": what, "qty": n, "jobId": None, "by": "x", "at": at}, **more)
+            return [dict(rec("ledger", "l-%s-%d" % (pid, minute), line, at), lines=1),
+                    dict(rec("parts", pid, {"name": "Belt", "qty": qty}, at), lines=1)]
+
+        def book(pid="p-belt"):
+            with psycopg.connect(url) as c:
+                part = json.loads(c.execute("SELECT data FROM records WHERE store='parts' AND id=%s", (pid,)).fetchone()[0])
+                moves = sorted([json.loads(r[0]) for r in c.execute("SELECT data FROM records WHERE store='stockmoves'").fetchall()],
+                               key=lambda m: -m["was"])
+                log = c.execute("SELECT byid FROM changelog WHERE store='parts' AND recid=%s AND action='edit'", (pid,)).fetchall()
+            return part["qty"], [(m["was"], m["now"], m["justified"]) for m in moves if m["partId"] == pid], sorted(x[0] for x in log)
+        assert a.push(sup, [rec("parts", "p-belt", {"name": "Belt", "qty": 10}, t0)])[0] == 200
+        out = {}
+        going = [threading.Thread(target=lambda k=k, srv=srv, tok=tok, m=m: out.update({k: srv.push(tok, took(2, 8, m))}))
+                 for k, srv, tok, m in (("A", a, one, 1), ("B", b, sup, 2))]
+        for th in going:
+            th.start()
+        for th in going:
+            th.join()
+        check("two phones each take 2 of 10 and both send 8, at the same moment: 6 are left, and both moves are explained and logged",
+              all(v[0] == 200 and not v[1]["refused"] for v in out.values())
+              and book() == (6, [(10, 8, True), (8, 6, True)], ["u-store", "u-sup"]), "%s %s" % (out, book()))
+        again = b.push(one, took(2, 8, 1))
+        check("the first request again, through the other container: taken, and nothing moves", again[0] == 200 and again[1]["applied"] == 2
+              and book() == (6, [(10, 8, True), (8, 6, True)], ["u-store", "u-sup"]), "%s %s" % (again, book()))
+        counted = b.push(sup, took(1, 9, 0, counted=9))
+        check("a shelf count of 9 from before both, arriving last: 5", counted[0] == 200 and not counted[1]["refused"]
+              and book()[0] == 5 and book()[1][-1] == (6, 5, True), "%s %s" % (counted, book()))
+        alone = a.push(one, took(3, 0, 5)[:1])
+        check("a stock line without its part moves it all the same", alone[0] == 200 and book()[0] == 2, "%s %s" % (alone, book()))
+    finally:
+        a.stop()
+        b.stop()
+
     print("\nA container that goes silent in the middle of a write is ended by Postgres, and the others go on")
     name, url = scratch_db("silent")
     Server(url).stop()                              # the tables
