@@ -220,7 +220,14 @@ with one.
 
 ---
 
-## 7. Uploaded files are served to anyone holding the URL — PARTLY HARDENED
+## 7. Uploaded files are served to anyone holding the URL — CLOSED IN THE APP, 22 DEC 2026; THE BUCKET IS NEXT
+
+**22 Dec 2026, the owner's decision: pictures and papers open only for somebody signed in.** The server sends them itself,
+from `GET /photos/<name>`, to whoever shows the pass that signing in and every pull give (a cookie that opens pictures and
+nothing else: `photo_store.py`, `docs/v2/plan/saathi-next-photos-signed-in-ui.md`). `GET /uploads/<name>` follows the same rule.
+Saathi Next asks for every picture there. **Left to do, by the owner, some days after that is live:** close the bucket's public
+address in Cloudflare. Until then an old address still opens; from then on it does not, and the two older apps show no
+pictures. What follows is how it stood before.
 
 **Severity: medium-high.** Verified in source, not relayed.
 
@@ -384,6 +391,9 @@ FROM records WHERE store = 'gatechecks';
 ---
 
 ## 7b. What was done about the uploads route, and what was not
+
+*(As of 5 Nov 2026. Since 22 Dec the cookie named below is what is used: the app and the server share one origin now, and
+Saathi Next is served from nowhere else.)*
 
 **Hardened, 2026-11-05. Not fixed.** The distinction matters, so here it is
 plainly.

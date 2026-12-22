@@ -37,6 +37,7 @@ import coach_ai
 import core_ai
 import gate_ai
 import name_ai
+import photo_store
 import report_ai
 import review_ai
 import v2_perms
@@ -116,8 +117,10 @@ _SCHEMA_OK = False
 
 # Free, persistent photo storage: Cloudflare R2 (S3-compatible, 10 GB free).
 # Activated only when all of these are set; otherwise photos go to local disk
-# (fine for dev, ephemeral on a free host). The bucket must have public read
-# (an r2.dev URL or a custom domain) so the PWA can display the images.
+# (fine for dev, ephemeral on a free host). R2_PUBLIC_URL is what every stored
+# address starts with. Since 22 Dec 2026 the app asks this server for a picture
+# (GET /photos/<name>, photo_store.py), so the bucket need not be open to all; the
+# phones on an older version are the only ones that still read that address.
 R2_ACCOUNT_ID = os.environ.get("R2_ACCOUNT_ID", "")
 R2_ACCESS_KEY = os.environ.get("R2_ACCESS_KEY_ID", "")
 R2_SECRET_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "")
@@ -3343,7 +3346,7 @@ def _claim_files(internal):
         try:
             data, mime = claim_mail.load_attachment(
                 it["src"], R2_PUBLIC_URL if _USE_R2 else "", UPLOADS, _UPLOAD_NAME,
-                http_get=CLAIM_HTTP_GET)
+                http_get=CLAIM_HTTP_GET or _claim_photo_get)
         except claim_mail.NotOurs:
             not_ours.append({"key": it["key"], "name": it["name"]})
             continue
@@ -4544,7 +4547,10 @@ def gate_ai_tick(call=None):
                 c.commit()
             finally:
                 c.close()
-        params, keys = gate_ai.params_for(ch, AI_MODEL)
+        try:
+            params, keys = gate_ai.params_for(ch, AI_MODEL)
+        except photo_store.NoAnswer:
+            continue                      # the photo store did not answer: asked again next time
         err = None
         try:
             items = gate_ai.parse_message(call("POST", "/messages", params), keys) if params else {}
@@ -4585,7 +4591,10 @@ def read_bill(actor, photo, call=None):
         return 501, {"error": "AI not configured on server (ANTHROPIC_API_KEY)"}
     if actor.get("role") not in ("owner", "supervisor", "store"):
         return 403, {"error": "forbidden"}
-    image = gate_ai.image_block(photo)
+    try:
+        image = gate_ai.image_block(photo)
+    except photo_store.NoAnswer:
+        return 502, {"error": "the photo store did not answer"}
     if not image or len(photo) > 7_000_000:
         return 400, {"error": "send the bill photo as a link or a JPEG/PNG data URL under 5 MB"}
     key = "bill:%s:%s" % (actor["id"], datetime.utcnow().strftime("%Y-%m-%d"))
@@ -4657,7 +4666,10 @@ def core_ai_tick(call=None):
             finally:
                 c.close()
         part = parts.get(cr.get("partId") or "")
-        image = gate_ai.image_block(cr["photo"])
+        try:
+            image = gate_ai.image_block(cr["photo"])
+        except photo_store.NoAnswer:
+            continue                      # the photo store did not answer: asked again next time
         reading, err = None, None
         if image:
             try:
@@ -4737,7 +4749,10 @@ def report_ai_tick(call=None):
             finally:
                 c.close()
         bus = buses.get(r.get("busId") or "")
-        image = gate_ai.image_block(r.get("photo")) if r.get("photo") else None
+        try:
+            image = gate_ai.image_block(r.get("photo")) if r.get("photo") else None
+        except photo_store.NoAnswer:
+            image = None                  # the photo store did not answer: read by its words alone, as without a photo
         params = report_ai.params_for(r, bus, report_ai.history(bus, jobs, now_ms()), image, AI_MODEL)
         try:
             draft = report_ai.parse_message(call("POST", "/messages", params))
@@ -7856,6 +7871,68 @@ _UPLOAD_KINDS = ((b"\xff\xd8\xff", "jpg", "image/jpeg"),
 UPLOAD_CTYPES = {ext: ctype for _, ext, ctype in _UPLOAD_KINDS}
 
 
+def _photo_key():
+    """What a picture pass is signed with: a key made from the photo store's own secret, which every container has in its
+    environment, so that a picture costs no database connection. With no store (a disk of our own), from the session
+    secret."""
+    return hashlib.sha256(("picture pass|" + (R2_SECRET_KEY if _USE_R2 else _session_secret())).encode()).digest()
+
+
+def read_photo(name):
+    """(bytes, type) of one upload by the name this server gave it, wherever it lies. Raises photo_store.NotThere or
+    photo_store.NoAnswer."""
+    if not _UPLOAD_NAME.match(name):
+        raise photo_store.NotThere(name)
+    ctype = UPLOAD_CTYPES[name.rsplit(".", 1)[1]]
+    if _USE_R2:
+        try:
+            return photo_store.read(R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY, R2_SECRET_KEY, name), ctype
+        except photo_store.NotThere:
+            pass                                # it may lie on the disk: save_upload falls back to it
+        except photo_store.NoAnswer as e:
+            # As long as the bucket is open to all, a picture is not lost to a fault of this door: it is read by the public
+            # address, and the server's log says so. No such line for some days is what shows the bucket can be closed.
+            raw = photo_store.read_public(R2_PUBLIC_URL, name)
+            if raw is None:
+                raise
+            print("photo store: %s; read by its public address" % e)
+            return raw, ctype
+    try:
+        with open(os.path.join(UPLOADS, name), "rb") as f:
+            return f.read(), ctype
+    except OSError:
+        raise photo_store.NotThere(name) from None
+
+
+def own_photo_name(address):
+    """The name of one of our uploads out of its stored address, or None for anybody else's address."""
+    if not isinstance(address, str):
+        return None
+    ours = R2_PUBLIC_URL and address.startswith(R2_PUBLIC_URL + "/")
+    m = re.match(r"^(?:https?://[^/?#]+)?/(?:uploads|photos)/([^/?#]+)$", address)
+    name = address[len(R2_PUBLIC_URL) + 1:] if ours else m.group(1) if m else ""
+    return name if _UPLOAD_NAME.match(name) else None
+
+
+def _own_photo(address):
+    """read_photo() for a stored address: (bytes, type), or None when the address is not one of ours. For what reads a
+    picture on this server, which must not need the store's public address (gate_ai.READ)."""
+    name = own_photo_name(address)
+    return read_photo(name) if name else None
+
+
+gate_ai.READ = _own_photo
+
+
+def _claim_photo_get(url, timeout):
+    """A claim's attachment (claim_mail.load_attachment), through the photo store's private interface."""
+    try:
+        got = _own_photo(url)
+    except (photo_store.NotThere, photo_store.NoAnswer) as e:
+        raise OSError(type(e).__name__) from None
+    return got if got else claim_mail._http_get(url, timeout)
+
+
 def delete_uploads(urls):
     """Remove uploaded images for good: a replaced document photo, a removed
     document, a crew member removed from the register.
@@ -8690,6 +8767,16 @@ def _one_request(handle):
     return run
 
 
+# What somebody who is not signed in sees at a picture's address. It does not say whether there is one.
+PHOTO_SIGN_IN = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Garage Saathi</title><style>body{font:17px/1.5 -apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;margin:0;padding:48px 24px;
+text-align:center;color:#1c1c1e;background:#f2f2f7}h1{font-size:22px;line-height:1.35;margin:0 0 4px}p{margin:0 0 20px;color:#6c6c70}
+a{display:inline-block;padding:12px 24px;border-radius:12px;background:#0071e3;color:#fff;text-decoration:none;font-weight:600}</style>
+<h1>Sign in to see this picture</h1><p>Pictures from the garage open only for people who are signed in.</p>
+<h1 lang="hi">यह फ़ोटो देखने के लिए साइन इन करें</h1><p lang="hi">गैराज की फ़ोटो सिर्फ़ साइन इन किए हुए लोगों को दिखती हैं।</p>
+<a href="/">Open Garage Saathi</a></html>""".encode()
+
+
 class Handler(BaseHTTPRequestHandler):
     # A connection that stops sending holds a thread; do not wait on it forever.
     timeout = 60
@@ -8842,6 +8929,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @_one_request
     def do_GET(self):
+        path = urlparse(self.path).path
+        if path.startswith(("/photos/", "/uploads/")):
+            return self._photo(path.split("/", 2)[2])       # before _boot(): it needs no database
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))
         # "/" is the app when the PWA is bundled with the function, and only falls
@@ -8953,41 +9043,6 @@ class Handler(BaseHTTPRequestHandler):
                                      # never the host, the user, an address or the password.
                                      "mailSet": claim_mail.mail_set(claim_mail.config()),
                                      "mailMaxMb": claim_mail.config()["maxMb"]})
-        if u.path.startswith("/uploads/"):
-            name = os.path.basename(u.path)
-            fp = os.path.join(UPLOADS, name)
-            if not os.path.isfile(fp):
-                return self._send(404, {"error": "not found"})
-            if not _UPLOAD_NAME.match(name):
-                return self._send(404, {"error": "not found"})
-            ct = UPLOAD_CTYPES[name.rsplit(".", 1)[1]]
-            # These files are crew identity documents, gate-check selfies and
-            # supplier bills, and this route still authenticates NOTHING -- the
-            # only protection is that the name is 32 random hex characters
-            # (LIVE-ISSUES.md issue 7). Requiring a token here would break every
-            # photograph in the app at once, because all 32 of its image sites
-            # are plain <img src> tags and a plain image request carries no
-            # headers. So the real fix is a client change and is not done here.
-            #
-            # What IS done here is closing the leak paths that cost nothing:
-            #
-            # `private, no-store` because an Aadhaar photograph must never sit in
-            # a shared or intermediate cache, and this route sent no
-            # Cache-Control at all, which left that to heuristics. The service
-            # worker's Cache API is explicit rather than heuristic, so offline
-            # still works.
-            #
-            # `cors=False` so a page on another origin cannot fetch() these and
-            # read the bytes. An <img> is unaffected: displaying a cross-origin
-            # image needs no CORS, and nothing in this app canvas-reads an
-            # uploaded URL -- gradePartWear takes a data URL and already catches
-            # the taint throw.
-            #
-            # `nosniff` so a crafted upload cannot be re-interpreted as markup.
-            with open(fp, "rb") as f:
-                return self._send(200, raw=f.read(), ctype=ct,
-                                  cache="private, no-store", cors=False,
-                                  extra={"X-Content-Type-Options": "nosniff"})
         # The login screen is built from whoever this device knows about, and a
         # device that has never synced knows only the bundled roster. So a person
         # created on the office laptop had no tile on a new phone, and the tile is
@@ -9042,7 +9097,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/pull":
             me = self._auth_user()
             if not me:
-                return self._send(401, {"error": "unauthorized"})
+                # A login deleted or given a new PIN loses its pictures here too, not a day later.
+                return self._send(401, {"error": "unauthorized"}, extra=self._no_picture_pass())
             if self._rate_limited(me, "sync"):
                 return None
             q = parse_qs(u.query)
@@ -9088,7 +9144,7 @@ class Handler(BaseHTTPRequestHandler):
                 fresh = renewed_token(_h[7:] if _h.startswith("Bearer ") else "")
                 if fresh:
                     out["token"] = fresh
-            return self._send(200, out, cache="no-store")
+            return self._send(200, out, cache="no-store", extra=self._picture_pass(me["id"]))
         if u.path == "/gps":
             # Live position, speed and ignition of a named bus. Registration
             # numbers are painted on the buses, so this must not be anonymous.
@@ -9329,8 +9385,55 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             print("bootstrap failed: %s" % e)
 
+    def _https(self):
+        """Whether the caller came over https. Behind a TLS proxy the request arrives here as http and the proxy says
+        so; any host that is not this machine is taken to be behind one."""
+        host = self.headers.get("Host") or ""
+        said = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip()
+        return (said or ("http" if host.startswith(("localhost", "127.")) else "https")) == "https"
+
+    def _picture_pass(self, uid):
+        """The header that gives this phone its picture pass, or None when the one it has will do (photo_store.py)."""
+        key = _photo_key()
+        if photo_store.pass_fresh(key, photo_store.from_cookies(self.headers.get("Cookie")), uid):
+            return None
+        return {"Set-Cookie": photo_store.cookie(photo_store.make_pass(key, uid), self._https())}
+
+    def _no_picture_pass(self):
+        """The header that takes the pass away, or None when the phone has none."""
+        if not photo_store.from_cookies(self.headers.get("Cookie")):
+            return None
+        return {"Set-Cookie": photo_store.cookie("", self._https(), 0)}
+
+    def _photo(self, name):
+        """GET /photos/<name>: a picture or a paper, for somebody signed in (saathi-next-photos-signed-in-ui.md 1).
+
+        Licences and Aadhaar cards, faces, bills. They lay at a public address whose only lock was its 128-bit name, and an
+        address gets out: a screenshot, a forwarded message, the phone of somebody who left. An <img> can carry no header,
+        so the sign-in is shown by a cookie that opens this and nothing else. Kept by the browser it was sent to for
+        thirty days, and by no other cache: a picture never changes under its name. `cors=False`: a page elsewhere cannot
+        read the bytes. `nosniff`: an upload is never taken for a page."""
+        if not _UPLOAD_NAME.match(name):
+            return self._send(404, {"error": "not found"}, cors=False)
+        if not photo_store.pass_uid(_photo_key(), photo_store.from_cookies(self.headers.get("Cookie"))) and not self._auth_user():
+            if "text/html" in (self.headers.get("Accept") or ""):
+                return self._send(401, raw=PHOTO_SIGN_IN, ctype="text/html; charset=utf-8", cache="no-store", cors=False)
+            return self._send(401, {"error": "unauthorized"}, cache="no-store", cors=False)
+        try:
+            raw, ctype = read_photo(name)
+        except photo_store.NotThere:
+            return self._send(404, {"error": "not found"}, cache="no-store", cors=False)
+        except photo_store.NoAnswer as e:
+            print("photo store: %s" % e)
+            return self._send(502, {"error": "the photo store did not answer"}, cache="no-store", cors=False)
+        return self._send(200, raw=raw, ctype=ctype, cache="private, max-age=2592000, immutable", cors=False,
+                          extra={"X-Content-Type-Options": "nosniff"})
+
     @_one_request
     def do_POST(self):
+        if urlparse(self.path).path == "/photos/out":       # signing out: the pass goes, and what the browser kept
+            return self._send(200, {"ok": True}, cors=False, extra={
+                "Set-Cookie": photo_store.cookie("", self._https(), 0), "Clear-Site-Data": '"cache"'})
         self._boot()
         u = urlparse(self.path)._replace(path=self._unversion(urlparse(self.path).path))
         if self._content_length() is None:
@@ -9371,7 +9474,7 @@ class Handler(BaseHTTPRequestHandler):
                 # screen already lists every account on the roster by name and id.
                 return self._send(401, {"error": "invalid PIN", "known": user_exists(uid)})
             release_attempt(uid, ip, attempt)
-            return self._send(200, r)
+            return self._send(200, r, extra=self._picture_pass(uid))
 
         if u.path == "/odometer/submit":
             # Transport-independent capture. Exists so the whole flow — routing,
@@ -9642,11 +9745,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, str) or not data.startswith("data:"):
                 return self._send(400, {"error": "expected data URL"})
             _host = self.headers.get("Host", f"localhost:{PORT}")
-            # Behind Render/any TLS proxy the request arrives as https; honor
-            # X-Forwarded-Proto, and default to https for any non-local host.
-            _proto = (self.headers.get("X-Forwarded-Proto")
-                      or ("http" if _host.startswith(("localhost", "127.")) else "https"))
-            saved = save_upload(data, _host, _proto)
+            saved = save_upload(data, _host, "https" if self._https() else "http")
             code = 200 if "error" not in saved else (503 if saved.get("storage") else 400)
             return self._send(code, saved)
 
