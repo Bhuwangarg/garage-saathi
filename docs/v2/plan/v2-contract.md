@@ -1234,6 +1234,10 @@ Two consequences for any design:
     such a record go with the bytes inside, the fallback above: alone, after everything
     else, and once in five minutes.
 
+  The link is put where the bytes were. A photo inside a field is queued by its way there,
+  in dots (`docs.license.photo` is `docs` → `license` → `photo`), and a paper that has been
+  taken off meanwhile is not brought back by its photo.
+
 ---
 
 ## 13. Change log after publication
@@ -1258,3 +1262,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§2, rows 20–23 and 25 on a bad line** — no server change. None of these calls had a limit, so a server that hung left the button at work for as long as it hung, and every failure was told as "not saved", the lost answer to a rename or a delete that was done too. What a phone knows, and may say, after each kind of failure is written down. | The sweep's lead (`test_next_login_line_browser.js`) |
 | 2026-12-22 | **§2, row 20 takes a `key`** — a new login asked for again after a lost answer is the login already made. Every call made one, so the second press on a bad line left two logins of one name. Optional: without it nothing changes, and the first app and v2's screens stay in use without it. | The sweep's lead (`test_login_repeat.py`, `test_next_login_line_browser.js` L3, `test_pg_live.py` for two containers) |
 | 2026-12-22 | **§2, row 23 repeats the same PIN** until it is answered — no server change. A new PIN whose answer was lost was told as "No new PIN was made": the person was locked out by a PIN that nobody had seen, and the next press made another. The way on after a row 25 answer that is lost is written down beside it. | The sweep's lead (`test_next_login_line_browser.js` L4–L6, `test_next_s3.js`) |
+| 2026-12-22 | **§12, the photo of a crew member's paper** — no server change. Saved before its photo was up, a paper kept the photo's bytes for good, and the link went into a new field beside the papers, named `docs.<kind>.photo`, which the office was sent. The link is put in the paper now, where the bytes were. | The sweep's lead (`test_next_photo_line_browser.js` P8) |

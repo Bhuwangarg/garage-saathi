@@ -2728,9 +2728,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     photoQ[qk] = small; savePhotoQ();
     return small;
   }
-  /* `dataUrl` swapped for its hosted `url` in rec[field], a list or one photo. False when there is nothing to change.
-   * In a list the link is there once, whatever was there before (round 3, returned twice), and it is put there even
-   * when a save or a pull took the bytes off the record meanwhile: the waiting list was the photo's keeper. */
+  /* `dataUrl` swapped for its hosted `url` where the photo stands, a list or one photo. False when there is nothing to
+   * change. In a list the link is there once, whatever was there before (round 3, returned twice), and it is put there
+   * even when a save or a pull took the bytes off the record meanwhile: the waiting list was the photo's keeper.
+   *   Where it stands is a field of the record, or the way to it by dots: a crew member's paper is queued as
+   * `docs.license.photo` (next/sheets/crew.js). Read as one field's name until 22 Dec 2026, the link went into a new field
+   * of that name beside the papers, which the office was sent (the server keeps `docs` from it, not that), and the paper
+   * kept the bytes for good. A paper that is not there any more is not brought back by its photo. */
   /* swapOne, with this phone's mark moved along (markOn): off once the link is on the record, onto the smaller picture
    * when a too-big one is made small. */
   function swapMarked(rec, field, dataUrl, url) {
@@ -2743,14 +2747,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     return changed || marked;
   }
   function swapOne(rec, field, dataUrl, url) {
-    const v = rec[field];
+    const way = field.split('.'), last = way.pop();
+    const at = way.reduce((o, k) => (o && typeof o === 'object' ? o[k] : null), rec);
+    if (!at || typeof at !== 'object') return false;
+    const v = at[last];
     if (Array.isArray(v)) {
       const has = v.indexOf(dataUrl) >= 0;
       if (!has && v.indexOf(url) >= 0 && once(v).length === v.length) return false;
-      rec[field] = once(has ? v.map((p) => (p === dataUrl ? url : p)) : v.concat([url]));
+      at[last] = once(has ? v.map((p) => (p === dataUrl ? url : p)) : v.concat([url]));
       return true;
     }
-    if (v === dataUrl || v == null) { rec[field] = url; return true; }
+    if (v === dataUrl || v == null) { at[last] = url; return true; }
     return false;
   }
   /* PHOTOS THIS PAGE HAS SENT, and each one's hosted link, for the open copy (round 3). push() reads it to write the
@@ -2779,26 +2786,24 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507); h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return s.length + ':' + (4294967296 * (2097151 & h2) + (h1 >>> 0));
   }
-  // Does this record carry, as bytes, a photo this page has sent? Photo fields are top-level, as flushPhotos patches.
+  // Does this record carry, as bytes, a photo this page has sent? Anywhere in it: a crew member's papers hold theirs inside.
   function carriesHosted(rec) {
     const m = hostedFor();
-    if (!m.size || !rec) return false;
-    return Object.keys(rec).some((f) => {
-      const v = rec[f];
-      return Array.isArray(v) ? v.some((p) => !!m.get(p)) : !!m.get(v);
-    });
+    const has = (v) => (v && typeof v === 'object' ? Object.values(v).some(has) : !!m.get(v));
+    return m.size > 0 && has(rec);
   }
   // Every such photo in `rec` swapped for its link, in place; true when one was (the DB.patch contract).
   function swapHosted(rec) {
     const m = hostedFor();
     let n = 0;
-    const one = (p) => { const u = m.get(p); if (u) { n++; return u; } return p; };
-    Object.keys(rec).forEach((f) => {
-      const v = rec[f];
-      const was = n;
-      const w = Array.isArray(v) ? once(v.map(one)) : one(v);     // a link already beside its bytes: once
-      if (n > was) rec[f] = w;
-    });
+    const swap = (v) => {
+      if (Array.isArray(v)) { const was = n, w = v.map(swap); return n > was ? once(w) : v; }     // a link already beside its bytes: once
+      if (v && typeof v === 'object') { for (const k of Object.keys(v)) v[k] = swap(v[k]); return v; }
+      const u = m.get(v);
+      if (u) n++;
+      return u || v;
+    };
+    swap(rec);
     return n > 0;
   }
   async function healHosted(store, id) {

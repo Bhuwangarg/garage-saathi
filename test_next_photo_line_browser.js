@@ -18,6 +18,8 @@
  *   P6  the sync's own requests fail beside a picture that fills the line: once it is through they go at once, and the
  *       back-off they had run up is not waited out
  *   P7  a bill that has to carry its picture and never gets through goes alone, once, and holds nothing else back
+ *   P8  a crew member's paper put on file from its sheet, with Save pressed before the photo is up: the link lands in the
+ *       paper, where the bytes were, and the office, who may not see papers, is not sent it
  *
  * Run: node test_next_photo_line_browser.js        (exits non-zero on any failure)
  * Env: NEXTPHOTO_PORT  port for the server (default 8796; scripts/run-tests.py hands each browser suite one of its own)
@@ -27,9 +29,9 @@
  * A PICTURE CARRIES ITS NAME in its bytes, so the server can be told what to do with each one: TOLD["how"][name] is
  * "hang" (read whole, never answered), "slow" (answered once it is told something else), "cut" (the line closed), "fail"
  * (500) or "store" (503, no place to keep it), until it is taken off; TOLD["seen"] lists every upload that arrived, by
- * name, and TOLD["at"] when. TOLD["no"] holds the people whose other requests all have their line closed; TOLD["nobytes"]
- * is one whose pushes fail when a picture is in them, each listed in TOLD["failed"]. The scenes run side by side, each on
- * a phone of its own.
+ * name ("?" for one that carries none), and TOLD["at"] when. TOLD["no"] holds the people whose other requests all have
+ * their line closed; TOLD["nobytes"] is one whose pushes fail when a picture is in them, each listed in TOLD["failed"].
+ * The scenes run side by side, each on a phone of its own.
  *
  * THE PAGE'S CLOCK. An upload may stand still for a minute and more before it is given up on, which is not waited for:
  * window.__hurry divides the long delays the page asks setTimeout for (20 seconds and over). Nothing else is changed.
@@ -65,7 +67,7 @@ def do_POST(self):
             return self._send(500, {"error": "told to fail by the check"})
         if T["no"].get(person(self)): return self._drop()
         return as_it_came(self, body)
-    try: name = base64.b64decode(json.loads(body)["data"].partition(",")[2]).partition(b"photo:")[2].partition(b";")[0].decode()
+    try: name = base64.b64decode(json.loads(body)["data"].partition(",")[2]).partition(b"photo:")[2].partition(b";")[0].decode() or "?"
     except Exception: name = "?"
     T["seen"].append(name); T["at"].append([name, time.time()])
     T["who"].append([name, person(self)])
@@ -82,6 +84,7 @@ S.Handler.do_POST, S.Handler.do_GET = do_POST, do_GET
 c = S.db(); rev = S._base_rev(c)
 for i in range(6):
     rev = S._upsert_record(c, "buses", "b-ph-%d" % i, {"id": "b-ph-%d" % i, "regNo": "XX00 PH 000%d" % i, "model": "Test", "status": "active"}, S.now_ms(), rev)
+rev = S._upsert_record(c, "drivers", "d-ph-1", {"id": "d-ph-1", "name": "Test Person", "crewRole": "driver", "status": "active", "docs": {"license": {"number": "TEST-0001"}}}, S.now_ms(), rev)
 rev = S._upsert_record(c, "parts", "p-ph-1", {"id": "p-ph-1", "name": "Test Part", "qty": 5, "min": 1, "unitCost": 100}, S.now_ms(), rev)
 c.commit(); c.close()
 `;
@@ -115,11 +118,11 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   const how = (name, what) => s.py('S.TOLD["how"][' + JSON.stringify(name) + '] = ' + JSON.stringify(what || '') + '\n');
   const line = (uid, up) => s.py('S.TOLD["no"][' + JSON.stringify(uid) + '] = ' + (up ? 0 : 1) + '\n');
   const tries = async (name) => (await s.py('out["n"] = S.TOLD["seen"].count(' + JSON.stringify(name) + ')')).n;
-  const phone = async (uid) => {
+  const phone = async (uid, pin) => {
     const dev = await K.device(browser, ORIGIN, K.PHONE);
     await dev.addInitScript(HURRY);
     const p = await K.pageOn(dev);
-    await p.goto(ORIGIN + '/next/'); await K.signIn(p, uid); await K.synced(p);
+    await p.goto(ORIGIN + '/next/'); await K.signIn(p, uid, pin); await K.synced(p);
     return p;
   };
   /* Signed out, the pad is still the last person's: "Not you?", "Someone else" where others have signed in here before,
@@ -295,6 +298,49 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       await how('big');
       check('P7 the server able to keep pictures again, the bill goes with its link', await until(async () => links([(await s.rec('purchases', 'pur-p7') || {}).billPhoto]), 25000), await left(p));
       check('P7 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('P8', async () => {
+      const who = await s.addLogins(['crewmanager', 'office']);
+      const [p, m] = await Promise.all([phone(...who.crewmanager), phone(...who.office)]);
+      const paper = async () => (((await s.rec('drivers', 'd-ph-1')) || {}).docs || {}).aadhaar || {};
+      const top = (rec) => Object.keys(rec || {}).filter((k) => /^docs./.test(k));
+      await how('?', 'slow');                                                  // the page draws a chosen picture again: no name in it
+      await p.evaluate(() => { App.sheet('crewDoc', { crewId: 'd-ph-1', kind: 'aadhaar' }); return true; });
+      await p.waitForSelector('#cr-docphoto');
+      await p.evaluate(async () => {
+        const c = document.createElement('canvas'); c.width = 60; c.height = 40; c.getContext('2d').fillRect(5, 5, 20, 20);
+        const file = new File([await new Promise((r) => c.toBlob(r, 'image/png'))], 'paper.png', { type: 'image/png' });
+        const d = new DataTransfer(), i = document.querySelector('#cr-docphoto'); d.items.add(file); i.files = d.files;
+        i.dispatchEvent(new Event('change', { bubbles: true })); return true;
+      });
+      await p.waitForSelector('.ct-slot-has');
+      await p.click('.k-sheet[data-sheet="crewDoc"] [data-act="crSave"]');
+      const saved = await until(() => p.evaluate(async () => /^data:/.test((((await DB.get('drivers', 'd-ph-1')).docs || {}).aadhaar || {}).photo || '')), 6000);
+      await sleep(9000);                                                       // two ticks and more
+      check('P8 a paper saved before its photo is up waits for the link (the check runs what it names)', saved && (await tries('?')) >= 1 && !(await paper()).at, { saved, tries: await tries('?'), sent: inside(await paper()) ? 'with the bytes' : JSON.stringify(await paper()) });
+      await p.evaluate(async () => { window.__was = await DB.get('drivers', 'd-ph-1'); return true; });
+      await how('?');
+      const up = await until(async () => links([(await paper()).photo]), 15000), rec = await s.rec('drivers', 'd-ph-1');
+      check('P8 its photo up, the paper on the server holds the link and no bytes', up && !inside(rec) && (rec.docs.license || {}).number === 'TEST-0001', { photo: String((await paper()).photo).slice(0, 40), beside: top(rec), left: await left(p) });
+      check('P8 ...and nothing is written beside the papers', !!rec && !top(rec).length, top(rec));
+      await K.synced(m);
+      const seen = await until(() => m.evaluate(async () => { const r = await DB.get('drivers', 'd-ph-1'); return r && r._redacted ? JSON.stringify(r) : ''; }), 9000);
+      check('P8 the office is sent the person, not the paper nor its photo\'s link', /Test Person/.test(seen) && !/uploads|docs/.test(seen), seen || 'no record');
+      await p.evaluate(async () => { const c = App.context(false), r = window.__was; r.bloodGroup = 'O+'; r.updatedAt = c.now(); await c.write('drivers', r); return true; });
+      const over = await until(async () => ((await s.rec('drivers', 'd-ph-1')) || {}).bloodGroup === 'O+', 12000);
+      check('P8 a save made from a copy older than the link does not bring the bytes back', over && links([(await paper()).photo]) && !inside(await s.rec('drivers', 'd-ph-1')), { over, photo: String((await paper()).photo).slice(0, 40) });
+      await how('dropped', 'slow');
+      await p.evaluate(async (pic) => {
+        const c = App.context(false), r = await DB.get('drivers', 'd-ph-1'), put = (d) => { r.docs = Object.assign({}, r.docs, d); r.updatedAt = c.now(); return c.write('drivers', r); };
+        await put({ pan: { photo: pic, at: c.now() } }); Sync.queuePhoto('drivers', 'd-ph-1', 'docs.pan.photo', pic); return true;
+      }, picture('dropped'));
+      const flies = await until(async () => (await tries('dropped')) === 1, 8000);
+      await p.evaluate(async () => { const c = App.context(false), r = await DB.get('drivers', 'd-ph-1'); delete r.docs.pan; r.bloodGroup = 'A+'; r.updatedAt = c.now(); await c.write('drivers', r); return true; });
+      await how('dropped');
+      const done = await until(async () => ((await s.rec('drivers', 'd-ph-1')) || {}).bloodGroup === 'A+' && await K.sent(p, 500), 12000);
+      check('P8 a paper taken off while its photo is on its way is not brought back by it, and nothing waits for it', flies && done && !((await s.rec('drivers', 'd-ph-1')).docs || {}).pan && !top(await s.rec('drivers', 'd-ph-1')).length, { flies, done, left: await left(p) });
+      check('P8 nothing went wrong on the page', !quiet(p) && !quiet(m), quiet(p) || quiet(m));
     }),
   ]);
 });
