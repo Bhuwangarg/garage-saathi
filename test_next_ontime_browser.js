@@ -161,8 +161,18 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await phone.addInitScript(HURRY);
   const p = await K.pageOn(phone);
   await p.goto(ORIGIN + '/next/'); await K.signIn(p, 'u-owner'); await K.synced(p);
+  /* no signal, then a server that fails, then the figures: the entry row says each while it is so, and no longer */
+  await p.setOffline(true);
   await tab(p, 'fleet');
-  await until(async () => /Running now/.test(await entry(p) || ''), 8000);
+  const noSignal = await until(async () => /Needs a connection/.test(await entry(p) || ''), 6000);
+  await s.rule('fail 500', '/bus/now');
+  await p.setOffline(false);
+  check('phone, Fleet: "Needs a connection" while there is none, and not once there is', noSignal && await until(async () => /Figures did not load/.test(await entry(p) || ''), 6000), await entry(p));
+  await s.clear();
+  await openOnTime(p);
+  await until(() => said(p, SHEET, 'Varanasi'), 8000);
+  await back(p, SHEET);
+  check('...and what On time then read, the row on Fleet says too', await until(async () => /Running now/.test(await entry(p) || ''), 3000), await entry(p));
   check('phone: Fleet says what is running and how many are late', /^On time \/ Running now · Trips: 6 \/ 2 late$/.test(await entry(p) || ''), await entry(p));
   await openOnTime(p);
   await until(() => said(p, SHEET, 'Varanasi'), 8000);

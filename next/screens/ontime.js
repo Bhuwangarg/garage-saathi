@@ -637,6 +637,7 @@ var NextOnTime = (function (root) {
         if (which === 'now') { st.now = a.body; st.nowAt = wallNow(); }
         else if (which === 'fix') st.fix = a.body;
         else st.days[date] = a.body;
+        entryTake(st, which, date, a.body);
       } else if (had) {
         Kt().toast(W.t('shRefresh', [hm(had.computedAt)]));
       } else st.fail[key] = failKind(a);
@@ -1054,18 +1055,20 @@ var NextOnTime = (function (root) {
 
   /* ===== the entry row: a module cache, read at most every 10 minutes (UI 2) ================================ */
 
+  /* What is kept 10 minutes is an answer, or the server's failure to give one. No signal is neither: nothing was asked, so
+     nothing is kept, and the row asks at the first draw there is a signal for; a question the network lost is asked again
+     a minute later. (Kept like an answer, "Needs a connection" stood for ten minutes with the signal back.) */
   var entry = { at: 0, inflight: false, now: null, yday: null, status: null };
+
+  function entryWords(ctx) { return JSON.stringify(entryText(entry, ctx.now())); }
+  function entrySaid(ctx, before) { if (entryWords(ctx) !== before && typeof ctx.redraw === 'function') ctx.redraw(); }
 
   function entryRefresh(ctx) {
     var S0 = root.Sync;
     if (!S0 || typeof S0.busRead !== 'function' || entry.inflight) return;
     if (entry.at && wallNow() - entry.at < ENTRY_MS) return;
-    var before = JSON.stringify(entryText(entry, ctx.now()));
-    if (offline()) {
-      entry.status = 'offline'; entry.at = wallNow();
-      if (JSON.stringify(entryText(entry, ctx.now())) !== before && typeof ctx.redraw === 'function') ctx.redraw();
-      return;
-    }
+    var before = entryWords(ctx);
+    if (offline()) { entry.status = 'offline'; entry.ctx = ctx; entrySaid(ctx, before); return; }
     entry.inflight = true;
     read('now').then(function (a) {
       if (!a.ok) return a;
@@ -1074,10 +1077,26 @@ var NextOnTime = (function (root) {
       return read('day', addDays(istDate(ctx.now()), -1)).then(function (b) { if (b.ok) entry.yday = b.body; return b; });
     }).then(function (a) {
       entry.inflight = false;
-      entry.at = wallNow();
       entry.status = a.ok ? 'ok' : a.kind === 'offline' ? 'offline' : 'fail';
-      if (JSON.stringify(entryText(entry, ctx.now())) !== before && typeof ctx.redraw === 'function') ctx.redraw();
+      entry.at = wallNow() - (entry.status === 'offline' ? ENTRY_MS - MIN : 0);
+      entrySaid(ctx, before);
     });
+  }
+
+  /* What the open view has just read is the row's answer too: the row does not say the figures did not load over a sheet
+     that has drawn them. With nothing running and yesterday not read, the row still has its own reads to make. */
+  function entryTake(st, which, date, body) {
+    var ctx = st.ctx, now = ctx.now(), yday = addDays(istDate(now), -1), before = entryWords(ctx);
+    if (which === 'now') entry.now = body;
+    else if (which === 'day' && date === yday) entry.yday = body;
+    else return;
+    if (entry.now && (running(entry.now, now).length || (entry.yday && entry.yday.date === yday))) { entry.status = 'ok'; entry.at = wallNow(); }
+    if (st.mode === 'sheet') entrySaid(ctx, before);
+  }
+
+  /* the signal back while the row says there is none: drawn again, and that draw asks */
+  if (typeof root.addEventListener === 'function') {
+    root.addEventListener('online', function () { if (entry.status === 'offline' && entry.ctx && typeof entry.ctx.redraw === 'function') entry.ctx.redraw(); });
   }
 
   /* ===== registration ====================================================================================== */

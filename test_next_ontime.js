@@ -156,6 +156,41 @@ test('the entry row says what is running, or yesterday, from its cache', () => {
   assert.ok(!none.sub && !none.right && none.seg === 'auto', 'not loaded: title only');
 });
 
+test('the entry row keeps an answer 10 minutes, a failure too, a lost question 1 minute, and "no signal" not at all', async () => {
+  const realNow = Date.now, nav = Object.getOwnPropertyDescriptor(global, 'navigator');
+  let wall = NOW, online = false;
+  Date.now = () => wall;
+  Object.defineProperty(global, 'navigator', { configurable: true, get: () => ({ onLine: online }) });
+  try {
+    OT._resetEntry();
+    const c = ctxFor('owner'), board = { ok: true, body: { services: 3, trips: [trip({ depSched: NOW - HOUR })] } };
+    let now = board;
+    const calls = fakeSync({ now: () => now });
+    const drawn = async () => { const h = App.slotRows('busesTop', c)[0]; await flush(); return h; };
+    await drawn();
+    assert.strictEqual(calls.length, 0, 'the server was asked with no signal');
+    assert.ok((await drawn()).indexOf(W.t('shOffline')) >= 0, 'no signal is not said');
+    online = true; now = { ok: false, kind: 'offline', status: 0 };
+    await drawn(); assert.strictEqual(calls.length, 1, 'the first draw with a signal does not ask');
+    wall += 59000; await drawn(); assert.strictEqual(calls.length, 1, 'a question the network lost is asked again within the minute');
+    wall += 2000; now = { ok: false, kind: 'server', status: 500 };
+    await drawn(); assert.strictEqual(calls.length, 2, 'a question the network lost is not asked again after a minute');
+    assert.ok((await drawn()).indexOf(W.t('btEntryNoFig')) >= 0, 'a failure is not said');
+    wall += 9 * MIN; await drawn(); assert.strictEqual(calls.length, 2, 'a failing server is asked again within ten minutes');
+    /* the open sheet's own answer is the row's */
+    now = board;
+    const spec = OT.sheets.ontime({ seg: 'now' }, c), h = handle();
+    spec.onOpen(h); await flush(); spec.onClose();
+    assert.strictEqual(calls.length, 3);
+    assert.ok((await drawn()).indexOf(W.t('btEntryRunning', [1])) >= 0, 'On time has the figures and the row on Fleet does not');
+    wall += 9 * MIN; await drawn(); assert.strictEqual(calls.length, 3, 'an answer is asked for again within ten minutes');
+    wall += 2 * MIN; await drawn(); assert.strictEqual(calls.length, 4, 'an answer is kept past ten minutes');
+  } finally {
+    Date.now = realNow; if (nav) Object.defineProperty(global, 'navigator', nav); else delete global.navigator;
+    delete global.Sync; OT._resetEntry();
+  }
+});
+
 test('the desk lists "On time" after Buses, behind busTiming, for owner and supervisor', () => {
   global.Desk = require(path.join(NEXT, 'desk.js'));
   const it = Desk.ITEMS.filter((x) => x.id === 'ontime')[0];
