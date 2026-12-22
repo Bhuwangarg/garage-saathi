@@ -2071,8 +2071,7 @@ APPEND_ONLY_FOR_STAFF = ("audits", "fuel", "def")
 # Who besides a manager may correct or remove a fill (caps.js editFuelFill). The owner
 # gave the crew manager this on 7 Dec; audits stay manager-only.
 FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
-# What a non-manager may change on a supplier bill after it is entered: marking it
-# paid (togglePaid in app.js). The amount and lines are fixed.
+# What marking a supplier's bill as paid changes, and nothing else does.
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
 # Who marks a supplier's bill as paid, and who puts a bus's own reading right that was typed too high (owner, 22 Dec).
 # v2/caps.js `markPaid` and `correctOdometer` say the same to the app; test_v2_router.js compares them.
@@ -2708,11 +2707,18 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             return "%s entries cannot be deleted" % store
         return None
 
-    if store == "purchases" and not manager and old:
+    if store == "purchases" and actor["role"] not in MARK_PAID_ROLES:
+        # Paid means money has left the business, so whoever enters the bill does not say it (owner, 22 Dec).
+        if not old:
+            if data.get("paymentStatus") != "pending" or data.get("paidAt") or data.get("paidBy"):
+                data.update(paymentStatus="pending", paidAt=None, paidBy=None)     # a correction: their phone hears it
+            return None
         if data.get("_deleted"):
             return "bills cannot be deleted"
         if not _same_except(old, data, PURCHASE_STAFF_FIELDS):
-            return "a bill cannot be changed after it is entered, only marked paid"
+            return "a bill cannot be changed after it is entered"
+        if not _same_except(old, data, ()):
+            return "only the owner or a supervisor marks a bill as paid"
         return None
 
     if store == "driverreports" and not manager:

@@ -76,8 +76,11 @@ def main():
     tick()
     check("store cannot change a bill amount", not ok(push(STORE, "purchases", "pur-1", {"amount": 10, "paymentStatus": "pending"})))
     tick()
-    check("store can still mark a bill paid",
-          ok(push(STORE, "purchases", "pur-1", {"amount": 1000, "paymentStatus": "paid", "paidAt": S.now_ms()})))
+    check("store cannot mark a bill paid (the owner's rule of 22 Dec)",
+          not ok(push(STORE, "purchases", "pur-1", {"amount": 1000, "paymentStatus": "paid", "paidAt": S.now_ms()})))
+    tick()
+    check("a supervisor can", ok(push(SUP, "purchases", "pur-1", {"amount": 1000, "paymentStatus": "paid", "paidAt": S.now_ms()})))
+    tick()
     check("the owner can still correct a bill", ok(push(OWNER, "purchases", "pur-1", {"amount": 900, "paymentStatus": "paid"})))
     push(SUP, "drivers", "d-1", {"name": "D1", "userId": "u-d1", "busId": "b1", "status": "active"})
     push(SUP, "drivers", "d-2", {"name": "D2", "userId": "u-d2", "busId": "b2", "status": "active"})
