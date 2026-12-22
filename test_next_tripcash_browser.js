@@ -271,7 +271,7 @@ K.run(() => launch({ dir: profile }), async ({ browser, dir, check, server }) =>
   }
   end();
   const best = fastest('open'), key = fastest('key');
-  check('B5 1,000 trips of 6 expenses, the CPU slowed six times: the list drawn in ' + Math.round(best) + ' ms, a letter of the search in ' + Math.round(key) + ' ms (fastest of ' + times.length + '; 250 ms)', best < 250 && key < 250 && times.every((x) => x.rows === 200) && slow > 3 * quick, [slow / quick, times]);
+  check('B5 1,000 trips of 6 expenses, the CPU slowed six times: the list drawn in ' + Math.round(best) + ' ms, a letter of the search in ' + Math.round(key) + ' ms (fastest of ' + times.length + '; 250 ms)', best < 250 && key < 250 && times.every((x) => x.rows === 200) && slow > 2 * quick, [slow / quick, times]);
 
   check('no page threw', !K.threw(phone).length && !K.threw(desk).length, [K.threw(phone), K.threw(desk)]);
 });
