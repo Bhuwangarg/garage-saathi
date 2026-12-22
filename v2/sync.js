@@ -127,7 +127,7 @@ const Sync = (function () {
    * `:<their id>` after it for everybody else (`ns`, set by useCopy() below). The session, the server's clock, the
    * flags, the back-off and the one-time jobs stay the device's: one person signed in at a time, one device. */
   const PER_COPY = ['outbox', 'outboxBy', 'quarantine', 'photoQueue', 'lastRev', 'lastRevDeferred', 'tableMax',
-                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch', 'v2PhotoRefused'];
+                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch', 'v2PhotoRefused', 'v2Settled', 'v2Looks'];
   let ns = '';
   const own = (k) => {
     const base = Object.prototype.hasOwnProperty.call(OWN, k) ? OWN[k] : k;
@@ -408,6 +408,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * reached the server open, and nothing was left to send). push() notes the count when it reads a record and takes
    * the key off only if no write came after. In memory only: what it guards is one push, inside one page. */
   const writeSeq = new Map();
+  const savedAt = new Map();                 // the keys of this tab's own saves still to go -> how many looks there had been (look)
   let actor = ls.getItem('syncActor') || '';
   // Server clock minus this phone's clock, from the last pull. Evidence stamped
   // with a time (attendance) uses the server's clock, not a phone set back.
@@ -547,21 +548,50 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * memory (`outbox`) and used to write that whole over the stored list, so the other tab's changes went off it: one
    * saved with no signal in a tab that was then closed was on no list, and never sent. It writes its own keys and the
    * rest of the list as it finds it (`others`), less what it has done with since it last wrote (`off`). A key it had
-   * from the list, not from a save of its own, and is not there any more was settled by another tab, and goes. */
-  let listText, others = new Set();
-  const off = new Set(), leftBehind = new Set();
+   * from the list, not from a save of its own, and is not there any more was settled by another tab, and goes.
+   *   One it saved itself is not let go for that -- a tab of an older build writes the list without it -- but when the
+   * tab that settled it says so. Every look a tab takes at the records, to send or to settle them, has a number, one more
+   * than the last (`v2Looks`), and `v2Settled` is { key: the look that settled it }: a save made here before that look was
+   * in what it saw. By count and not by the clock, which may be put back in between. Kept, such a key went out again as
+   * this tab found the line: a change that had gone hours before, from a copy others had changed since, was refused as
+   * older and its person told; and the next save of the record was measured from nothing, so the whole old copy went over
+   * what others had written.
+   *   What the server refused is the copy's as well (`quarantine`), and the stored one is the truth: each tab kept its
+   * own and wrote it over the others', so a refusal was on one tab's list only, and stayed there after its person had
+   * sent it again, or thrown it away, in the other. */
+  let listText, doneText, refusedText, doneWith = {}, others = new Set();
+  const off = new Set(), leftBehind = new Set(), SETTLED_KEPT = 500;
+  function readRefused() {
+    const text = ls.getItem('quarantine');
+    if (text !== refusedText) { refusedText = text; quarantine = parseJson(text, {}) || {}; }
+  }
   function readList() {
-    const text = ls.getItem('outbox');
-    if (text === listText) return;
-    listText = text;
+    readRefused();
+    const text = ls.getItem('outbox'), done = ls.getItem('v2Settled');
+    if (text === listText && done === doneText) return;
+    listText = text; doneText = done; doneWith = parseJson(done, {}) || {};
     const l = parseJson(text, []), on = new Set(Array.isArray(l) ? l : []);
-    outbox.forEach((k) => { if (!on.has(k) && !writeSeq.get(k)) { outbox.delete(k); leftBehind.delete(k); } });
+    outbox.forEach((k) => {
+      if (savedAt.has(k) ? doneWith[k] > savedAt.get(k) : !on.has(k)) { outbox.delete(k); savedAt.delete(k); leftBehind.delete(k); }
+    });
     others = new Set([...on].filter((k) => !outbox.has(k) && !off.has(k)));
   }
-  const saveOutbox = () => {
+  const looked = () => Number(ls.getItem('v2Looks')) || 0;
+  // Storage full: the number stands, and a save made in it stays on the list of the tab that made it.
+  const look = () => { try { ls.setItem('v2Looks', String(looked() + 1)); } catch (e) { /* as it says */ } return looked(); };
+  // This tab's to send from now on.
+  function takeUp(key) { outbox.add(key); others.delete(key); off.delete(key); leftBehind.delete(key); savedAt.set(key, looked()); }
+  // `asOf`: the look that found these keys settled. Without one, everything saved until now is.
+  const saveOutbox = (asOf) => {
     readList();
     const text = JSON.stringify([...outbox, ...others]);
-    ls.setItem('outbox', text); listText = text; off.clear();
+    ls.setItem('outbox', text); listText = text;
+    if (off.size) {
+      off.forEach((k) => { delete doneWith[k]; doneWith[k] = asOf || look(); });    // the latest last
+      Object.keys(doneWith).slice(0, -SETTLED_KEPT).forEach((k) => { delete doneWith[k]; });
+      try { doneText = JSON.stringify(doneWith); ls.setItem('v2Settled', doneText); } catch (e) { doneText = undefined; }
+      off.clear();
+    }
     for (const k of Object.keys(outboxBy)) if (!outbox.has(k)) delete outboxBy[k];
     let by = outboxBy;
     if (others.size) {                                   // whose the others are stays with them
@@ -584,9 +614,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     readList();
     seenThere.forEach((t, k) => { if (!others.has(k)) seenThere.delete(k); });
     if (!others.size) return;
-    const at = Date.now(), refusedThere = parseJson(ls.getItem('quarantine'), {}) || {}, by = parseJson(ls.getItem('outboxBy'), {}) || {};
+    const at = Date.now(), by = parseJson(ls.getItem('outboxBy'), {}) || {};
     others.forEach((k) => {
-      if (refusedThere[k]) return;
+      if (quarantine[k]) return;
       if (!seenThere.has(k)) { seenThere.set(k, at); return; }
       if (Math.abs(at - seenThere.get(k)) < LEFT_BEHIND_MS) return;
       outbox.add(k); others.delete(k); leftBehind.add(k); seenThere.delete(k);
@@ -599,7 +629,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * re-apply would put back a value somebody had already corrected; the budget
    * would make an unrelated collision months later start at round three. */
   const dropKey = (key) => {
-    outbox.delete(key); others.delete(key); off.add(key);      // off the stored list too, whichever tab put it there
+    outbox.delete(key); others.delete(key); off.add(key); savedAt.delete(key);      // off the stored list too, whichever tab put it there
     if (staleRounds[key] !== undefined) { delete staleRounds[key]; saveStaleRounds(); }
     const i = key.indexOf('|');
     if (i > 0 && DB.untouch) { try { DB.untouch(key.slice(0, i), key.slice(i + 1)); } catch (e) { /* local note only */ } }
@@ -609,15 +639,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * change (v2/db.js, _owed). Read from storage too, not only from memory: another tab of the same copy lists its own
    * saves there, and the base of its pending change must stand. */
   function owedKeys() {
-    const keys = new Set(outbox);
-    Object.keys(quarantine).forEach((k) => keys.add(k));
-    readList(); others.forEach((k) => keys.add(k));
-    Object.keys(parseJson(ls.getItem('quarantine'), {}) || {}).forEach((k) => keys.add(k));
-    return keys;
+    readList();
+    return new Set([...outbox, ...others, ...Object.keys(quarantine)]);
   }
   const owes = (storeName, id) => {
     const key = storeName + '|' + id;
-    return waits()(key) || !!quarantine[key] || !!(parseJson(ls.getItem('quarantine'), {}) || {})[key];
+    return waits()(key) || !!quarantine[key];
   };
   /* The snapshots an earlier build wrote for every record it pulled, dropped once at start and at each switch of copy
    * (v2/db.js keepBases): left alone, the store keeps one for every job card, bus, crew member, component and gate
@@ -652,7 +679,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       return false;
     }
   };
-  const saveQuarantine = () => ls.setItem('quarantine', JSON.stringify(quarantine));
+  // After a change of it, made on the list as it is stored (readRefused).
+  const saveQuarantine = () => { const text = JSON.stringify(quarantine); ls.setItem('quarantine', text); refusedText = text; };
 
   /* Stores to read again from the start, one at a time, behind the cursor: [{ store, rev }]. A change its author
    * discarded (discard()) is taken off the device, and the server's copy comes back with this; so do the records the
@@ -675,13 +703,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     lastRevDeferred = parseInt(ls.getItem('lastRevDeferred') || '0', 10) || 0;
     tableMax = parseInt(ls.getItem('tableMax') || '0', 10) || 0;
     lastSyncAt = readSyncedAt();
-    outbox = new Set(); listText = undefined; off.clear(); seenThere.clear(); leftBehind.clear();
+    outbox = new Set(); listText = doneText = refusedText = undefined; off.clear(); savedAt.clear(); seenThere.clear(); leftBehind.clear();
     readList();
     outbox = others; others = new Set();
     outboxBy = parseJson(ls.getItem('outboxBy'), {}) || {};
     photoQ = parseJson(ls.getItem('photoQueue'), {}) || {};
     refusedPhotos = null;                    // this copy's refused photos, read when first asked (photoRefused)
-    quarantine = parseJson(ls.getItem('quarantine'), {}) || {};
     staleRounds = parseJson(ls.getItem('staleRounds'), {}) || {};
     pullSkips = parseJson(ls.getItem('pullSkips'), {}) || {};
     const rr = parseJson(store.getItem(REREAD + ns), null);
@@ -956,6 +983,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       const url = photoQ[p.qk];
       return !(Array.isArray(v) ? v.indexOf(url) >= 0 : (typeof v === 'string' && v === url));
     }).map((p) => p.qk);
+    readRefused();
     for (const k of notMine) {
       outbox.delete(k); off.add(k); delete outboxBy[k]; delete quarantine[k];
       if (staleRounds[k] !== undefined) delete staleRounds[k];
@@ -1099,20 +1127,23 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * left out here because its gate check had moved on, with this build's (refuseStep). Its author can send it again
    * (retry), fix it and save it again (markDirty: a new version is tried again), or discard it. */
   function refused() {
+    readList();
+    const by = parseJson(ls.getItem('outboxBy'), {}) || {};
     return Object.keys(quarantine).map((k) => {
       const i = k.indexOf('|');
       const q = quarantine[k] || {};
       return { key: k, store: i > 0 ? k.slice(0, i) : '', id: i > 0 ? k.slice(i + 1) : k,
-               reason: q.reason || 'refused', status: q.status || 0, at: q.at || 0, by: outboxBy[k] || '' };
+               reason: q.reason || 'refused', status: q.status || 0, at: q.at || 0, by: outboxBy[k] || by[k] || '' };
     }).sort((a, b) => (b.at || 0) - (a.at || 0));
   }
   // Send this one again: off the refused list, on the "to send" list (an older build took a lone refusal off it).
   function retry(key) {
     const k = String(key || '');
+    readList();
     if (!quarantine[k]) return false;
     delete quarantine[k];
     if (staleRounds[k] !== undefined) { delete staleRounds[k]; saveStaleRounds(); }
-    readList(); outbox.add(k); others.delete(k);
+    takeUp(k);
     if (!outboxBy[k] && actor) outboxBy[k] = actor;
     saveQuarantine(); saveOutbox();
     kick();
@@ -1125,9 +1156,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const k = String(key || '');
     const i = k.indexOf('|');
     if (i <= 0 || !STORES.includes(k.slice(0, i))) return false;
+    readList();
     if (!outbox.has(k) && !quarantine[k]) return false;
-    const me = actor || tokenUser();
-    if (outboxBy[k] && me && outboxBy[k] !== me) return false;
+    const me = actor || tokenUser(), by = outboxBy[k] || (parseJson(ls.getItem('outboxBy'), {}) || {})[k];
+    if (by && me && by !== me) return false;
     const gen = copyGen;
     dropKey(k);
     delete quarantine[k];
@@ -1765,7 +1797,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * copy was opened (v2/db.js says which database it went to). It goes on THAT copy's list, where its row is --
      * on the open copy's it would be dropped as a row that vanished, and the row would never be sent. */
     if (into && DB.name && into !== DB.name()) { listOn(into, key); return; }
-    outbox.add(key); others.delete(key); off.delete(key); leftBehind.delete(key);
+    readList();
+    takeUp(key);
     writeSeq.set(key, (writeSeq.get(key) || 0) + 1);
     if (actor) outboxBy[key] = actor;
     /* Saved again after the server refused it: a new version, so it is tried again. This is how a refused record
@@ -2032,6 +2065,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * False when the key is there already: the push of a tick runs before its pull, so the server may have refused this
    * decision first, and its reason stays. */
   function refuseStep(key, reason) {
+    readRefused();
     if (quarantine[key]) return false;
     quarantine[key] = { at: Date.now(), status: 409, reason: reason };
     if (staleRounds[key] !== undefined) { delete staleRounds[key]; saveStaleRounds(); }
@@ -2134,7 +2168,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const recs = [];
     const byKey = new Map();
     const readAt = new Map();                  // key -> its write count when it was read for this push (writeSeq)
-    const settled = (key) => (writeSeq.get(key) || 0) === readAt.get(key);
+    const settled = (key) => (writeSeq.get(key) || 0) === readAt.get(key), began = look();
     const sentAs = new Map();                  // key -> the record as it went, for onServer below
     /* A RECORD THE SERVER TOOK WHILE IT WAS SAVED AGAIN HERE stays on the list (writeSeq), and the change still owed
      * now sits on the copy that went, not on the one it was first made on (server bug D2). Its base is moved to that
@@ -2201,10 +2235,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         if (gen !== copyGen) throw staleCopy();
         if (rec && carriesHosted(rec.data)) swapHosted(rec.data);   // an older db.js: at least the server gets links
       }
-      if (!rec) { dropKey(key); saveOutbox(); continue; }   // row vanished
+      if (!rec) { dropKey(key); saveOutbox(began); continue; }   // row vanished
       // A copy with private fields removed must never be written back: the
       // server would store the gaps as the record.
-      if (rec.data && rec.data._redacted) { dropKey(key); saveOutbox(); continue; }
+      if (rec.data && rec.data._redacted) { dropKey(key); saveOutbox(began); continue; }
       if (leftBehind.has(key) && hasOwnBytes(rec)) continue;            // its photo is another tab's to send (lookAtOthers)
       /* A CARD IS NOT SENT AS CLOSED WHILE A PHOTO OF IT IS STILL WAITING (round 3, returned a third time: the audit's
        * point 1). Its photos go as links only (outgoing), so a close sent before they had gone reached the server with
@@ -2295,17 +2329,20 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
           // device changed. That is the residual contract §4.1 calls **R**, and it
           // is the one case a person is told about — with a reason and a Retry
           // (clearQuarantine), never with a question about a clock.
+          readRefused();
           quarantine[key] = { at: Date.now(), status: 409, reason: 'stale-unresolved' };
+          saveQuarantine();
           if (staleRounds[key] !== undefined) { delete staleRounds[key]; saveStaleRounds(); }
           refusals.push('stale-unresolved');
           continue;
         }
         // Saved again while this push was out (writeSeq): that newer version is the one tried next tick, and judged.
+        readRefused();
         if (!settled(key)) continue;
         quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };
+        saveQuarantine();
         refusals.push(r.reason || 'refused');
       }
-      saveQuarantine();
       // A refused write is the quietest way to lose work: the change sits in
       // this phone's database, "Waiting to send" drops to zero, and the server
       // never has it. The server says WHY — pass it on.
@@ -2314,8 +2351,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // used to be cleared here too, with the screen reporting it sent. (A 403
       // applied nothing at all, so on one nothing leaves the list here.)
       if (res.ok) for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
+      saveOutbox(began);
       if (res.ok) for (const key of byKey.values()) await onServer(key);
-      saveOutbox();
       return;
     }
 
@@ -2324,8 +2361,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // what it understood. Clearing the batch is right — a record it silently skipped
       // would otherwise be resent forever.
       for (const key of byKey.values()) { if (settled(key)) dropKey(key); }
+      saveOutbox(began);
       for (const key of byKey.values()) await onServer(key);
-      saveOutbox();
       return;
     }
 
@@ -2334,8 +2371,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // something is actually wrong.
     for (const key of byKey.values()) {
       readAt.set(key, writeSeq.get(key) || 0);
-      const read1 = await recordForKey(key);
-      if (!read1) { dropKey(key); saveOutbox(); continue; }
+      const readNow = look(), read1 = await recordForKey(key);
+      if (!read1) { dropKey(key); saveOutbox(readNow); continue; }
       const rec = outgoing(read1);               // the same copy the batch sent: links only, each once
       await sayWhatChanged([rec], dgPush);       // measured against this read: a save since the batch's is in it
       if (gen !== copyGen) throw staleCopy();
@@ -2362,7 +2399,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         await asItStands(said.same);
         if (settled(key)) dropKey(key);
         else await onServer(key);
-        saveOutbox();
+        saveOutbox(readNow);
         continue;
       }
       if (one.status === 401) throw sessionDead('push', sent1);
@@ -2371,9 +2408,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         if (!settled(key)) continue;            // saved again meanwhile: the newer version is tried next tick
         let why = '';
         try { why = ((await one.json()) || {}).error || ''; } catch (e) { /* no body */ }
+        readRefused();
         quarantine[key] = { at: Date.now(), status: one.status, reason: why };
         saveQuarantine();
-        dropKey(key); saveOutbox();
+        dropKey(key); saveOutbox(readNow);
         if (cbRefused) cbRefused(1, [why || ('server said ' + one.status)]);
         continue;
       }
@@ -2951,12 +2989,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       usable.push(r);
     }
 
-    const spent = new Map();                    // key -> its write count (writeSeq) when the page was decided: noteSteps
+    const spent = new Map(), asOf = usable.length ? look() : 0;      // key -> its write count (writeSeq) when the page was decided: noteSteps
     const noteStored = (r) => {
       const key = r.store + '|' + r.id;
       applied++;
       if (pullSkips[key]) { delete pullSkips[key]; savePullSkips(); }
-      if (spent.has(key) && spent.get(key) === (writeSeq.get(key) || 0) && !quarantine[key]) { dropKey(key); saveOutbox(); }
+      if (spent.has(key) && spent.get(key) === (writeSeq.get(key) || 0) && !quarantine[key]) { dropKey(key); saveOutbox(asOf); }
     };
     /* A record that will not store must not be walked past. The cursor used to
      * advance to the page's maxRev regardless, so the server never offered that
@@ -2995,6 +3033,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * Only while the copy this page is for is the open one: both lists are a person's. */
     const noteSteps = (d) => {
       if (g0 !== copyGen) throw staleCopy();
+      readRefused();
       (d.refused || []).forEach((c) => { if (refuseStep(c.key, c.reason)) pullRefusals.push(c.reason); });
       (d.landed || []).forEach((key) => { if (quarantine[key]) { delete quarantine[key]; saveQuarantine(); } });
       (d.done || []).forEach((key) => spent.set(key, writeSeq.get(key) || 0));
@@ -3217,7 +3256,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     try {
       for (const store of NEW) {
         const rows = (DB && DB.all) ? await DB.all(store) : [];
-        for (const r of rows) { if (r && r.id) outbox.add(store + '|' + r.id); }
+        for (const r of rows) { if (r && r.id) takeUp(store + '|' + r.id); }
       }
       saveOutbox();
       ls.setItem(V, String(Date.now()));
@@ -3325,11 +3364,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   };
   const staleUnresolvedCount = () => Object.keys(quarantine)
     .filter((k) => quarantine[k] && quarantine[k].reason === 'stale-unresolved').length;
-  const info = () => ({ deviceId, lastRev, lastRevDeferred, tableMax,
+  const info = () => { readList(); return { deviceId, lastRev, lastRevDeferred, tableMax,
     stale: Object.keys(staleRounds).length,
     staleUnresolved: staleUnresolvedCount(),
     reasons: quarantineReasons(),
-    behind: replicaState().behind, complete: replicaState().complete, pending: outbox.size,
+    behind: replicaState().behind, complete: replicaState().complete, pending: outbox.size + others.size,
     heldForOthers: [...outbox].filter((k) => outboxBy[k] && outboxBy[k] !== actor).length, url: baseUrl(), status, authed: !!token, lastSyncAt, lastError, lastErrorAt, notStored: Object.keys(pullSkips).length,
                         // Why the last tick failed ('offline' | 'error' | 'throttled' | ''), whether the
                         // server refused this device's session, and when the session runs out (ms, 0 = none).
@@ -3342,7 +3381,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
                         // A newer build with other copy rules is in charge, and this page waits to move onto it (standDown).
                         standing,
                         // This tab's person is no longer the device's: it syncs as nobody, and the page reloads (leave).
-                        left: hasLeft });
+                        left: hasLeft }; };
 
   // Sync-safe delete used by feature code: tombstone + dirty so the deletion
   // propagates to every device (see DB.softDel).
@@ -3352,12 +3391,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // created here while offline is not on that roster yet.
   function pendingIds(store) {
     const pre = store + '|';
-    return [...outbox].filter((k) => k.indexOf(pre) === 0).map((k) => k.slice(pre.length));
+    readList();
+    return [...outbox, ...others].filter((k) => k.indexOf(pre) === 0).map((k) => k.slice(pre.length));
   }
   // Drain the quarantine so retried/fixed records get another chance.
   function clearQuarantine() {
     readList();
-    Object.keys(quarantine).forEach((k) => { outbox.add(k); others.delete(k); if (!outboxBy[k] && actor) outboxBy[k] = actor; });
+    Object.keys(quarantine).forEach((k) => { takeUp(k); if (!outboxBy[k] && actor) outboxBy[k] = actor; });
     quarantine = {}; saveQuarantine(); saveOutbox(); kick();
   }
 

@@ -17,6 +17,11 @@
  *   6  somebody else signs in on the same page while an answer is missing: they carry nothing of the first one's, and
  *      the first one's change is still theirs when they are back
  *   7  a hold given in a tab that was closed, on a gate check sent again since: said once by the tab left open
+ *   8  a change the server refused is on one list, whichever tab sent it: sent again or thrown away in one, it is off
+ *      the other's, whose next change of the record is measured from the record as it stands
+ *   9  what both saved before one of them sent it is not sent again by the other, whatever the clock did in between; what
+ *      is saved after that is, and what a tab saved in one person's copy says nothing of the next one's
+ *  10  an answer that comes after the other tab's pull has taken the change in: nothing is owed, nothing goes again
  *
  * The devices are the sync engine's own files against the real server on a clock the checks move (sync_days_kit.js).
  *
@@ -55,12 +60,12 @@ async function holds(w, label, store, id, want) {
   const bad = Object.keys(want).filter((f) => !same(r[f], want[f]));
   check(label, !bad.length, 'the server has ' + bad.map((f) => f + ' ' + J(r[f]) + ', not ' + J(want[f])).join('; '));
 }
-async function agreed(w, label, devs) {
+async function agreed(w, label, devs, what) {
   const bad = [];
   for (const d of devs) {
     if (d.waiting().length) bad.push(d.name + ' still owes ' + d.waiting());
     if (d.told.length || Object.keys(d.refused()).length) bad.push(d.name + ' was told ' + J(d.told) + ' ' + J(d.refused()));
-    for (const [store, id] of FIXTURE) bad.push(...await K.differs(d, store, id));
+    for (const [store, id] of what || FIXTURE) bad.push(...await K.differs(d, store, id));
   }
   check(label + ': one copy everywhere, nothing owed, nobody told of a refusal', !bad.length, bad.join('\n        '));
 }
@@ -68,6 +73,21 @@ async function agreed(w, label, devs) {
 const slowAnswer = (d) => { d.onSend = () => { d.onSend = null; d.down = 9000; d.onTaken = () => { d.onTaken = null; setImmediate(() => { d.down = 100; }); }; return null; }; };
 const off = (...tabs) => tabs.forEach((d) => { d.online = false; });
 const back = (...tabs) => tabs.forEach((d) => { d.online = true; d.fire('online'); });
+
+const items = (bad) => Object.assign({}, ...ITEMS.map((k) => ({ [k]: bad.indexOf(k) < 0 ? { ok: true, photo: '/uploads/i.jpg' } : { ok: false, note: 'worn' } })));
+/* The supervisor with the app open twice, and a gate check with a failed item that waits for the office. */
+async function office() {
+  const w = await K.world();
+  await w.seed('u-own', FIXTURE);
+  const bus = await w.open('u-sup2'), one = await w.open('u-sup', { name: 'the first tab' });
+  await bus.make('gatechecks', 'g1', { busId: 'b1', regNo: 'XX00 SY 0001', driverId: 'c1', driverName: 'Driver One', date: '2026-12-18', selfie: '/uploads/s.jpg', startedAt: w.t, status: 'open', items: {} });
+  await w.run(5000);
+  await bus.save('gatechecks', 'g1', { items: items(['ac']), status: 'awaiting' });
+  await w.run(9000);
+  const two = await one.tab({ name: 'the second tab' });
+  await w.run(9000);
+  return [w, one, two, bus];
+}
 
 const CASES = [];
 
@@ -79,6 +99,7 @@ CASES.push(['1  a change saved in a tab that was closed goes out from the one le
   await two.save('jobcards', 'j2', { priority: 'high' });
   await w.run(2000);
   check('both wait on the list, with whose each is', same(two.waiting().sort(), ['jobcards|j1', 'jobcards|j2']) && same(two.note('v2OutboxBy'), { 'jobcards|j1': 'u-sup', 'jobcards|j2': 'u-sup' }), J([two.waiting(), two.note('v2OutboxBy')]));
+  check('and either tab says that two are waiting, and which', [one, two].every((d) => d.Sync.info().pending === 2 && same(d.Sync.pendingIds('jobcards').sort(), ['j1', 'j2'])), J([one, two].map((d) => [d.Sync.info().pending, d.Sync.pendingIds('jobcards')])));
   one.close();
   back(two);
   await w.run(90000);
@@ -373,16 +394,7 @@ CASES.push(['6  somebody else signs in on the same page while an answer is missi
 }]);
 
 CASES.push(['7  a hold given in a tab that was closed, on a check sent again since', async () => {
-  const w = await K.world();
-  const items = (bad) => Object.assign({}, ...ITEMS.map((k) => ({ [k]: bad.indexOf(k) < 0 ? { ok: true, photo: '/uploads/i.jpg' } : { ok: false, note: 'worn' } })));
-  await w.seed('u-own', FIXTURE);
-  const bus = await w.open('u-sup2'), one = await w.open('u-sup', { name: 'the first tab' });
-  await bus.make('gatechecks', 'g1', { busId: 'b1', regNo: 'XX00 SY 0001', driverId: 'c1', driverName: 'Driver One', date: '2026-12-18', selfie: '/uploads/s.jpg', startedAt: w.t, status: 'open', items: {} });
-  await w.run(5000);
-  await bus.save('gatechecks', 'g1', { items: items(['ac']), status: 'awaiting' });
-  await w.run(9000);
-  const two = await one.tab({ name: 'the second tab' });
-  await w.run(9000);
+  const [w, one, two, bus] = await office();
   off(one);
   await one.save('gatechecks', 'g1', { status: 'held', decision: { reason: 'mend the AC' } });
   await w.run(1000);
@@ -399,6 +411,253 @@ CASES.push(['7  a hold given in a tab that was closed, on a check sent again sin
   check('and nobody sent it', two.sent.length === 0, two.sent.length);
   const apart = await K.differs(two, 'gatechecks', 'g1');
   check('one copy of the check', !apart.length, apart.join(', '));
+  await w.close();
+}]);
+
+/* The mechanic with the app open twice. A mechanic may not close a job. */
+async function yard() {
+  const w = await K.world();
+  await w.seed('u-own', FIXTURE);
+  const one = await w.open('u-m1', { name: 'the first tab' }), own = await w.open('u-own');
+  await w.run(5000);
+  const two = await one.tab({ name: 'the second tab' });
+  await w.run(9000);
+  return [w, one, two, own];
+}
+const CLOSE = 'only an owner or supervisor may close a job', JOBS = FIXTURE.filter((r) => r[0] === 'jobcards');
+const listed = (d) => J(d.Sync.refused().map((r) => [r.key, r.reason, r.by]));
+
+CASES.push(['8  a change the server refused is on one list, whichever tab sent it, and thrown away in one it is off the other\'s', async () => {
+  const [w, one, two, own] = await yard();
+  await one.save('jobcards', 'j1', { status: 'done' });
+  await w.run(9000);
+  check('both tabs name it, with the reason and whose it is', listed(one) === J([['jobcards|j1', CLOSE, 'u-m1']]) && listed(two) === listed(one), J([listed(one), listed(two)]));
+  await one.save('jobcards', 'j2', { status: 'done' });
+  await w.run(9000);
+  await two.save('jobcards', 'j3', { status: 'done' });
+  await w.run(9000);
+  check('one refused in the other tab does not take these off', one.Sync.refused().length === 3 && two.Sync.refused().length === 3 && Object.keys(one.refused()).length === 3, J([listed(one), listed(two), one.refused()]));
+  for (const id of ['j1', 'j2', 'j3']) await two.Sync.discard('jobcards|' + id);
+  await w.run(9000);
+  check('thrown away in the second, they are on neither\'s, and nothing waits', listed(one) === '[]' && listed(two) === '[]' && !one.waiting().length && !one.Sync.info().pending, J([listed(one), listed(two), one.waiting(), one.Sync.info().pending]));
+  await w.act('u-own', 'jobcards', 'j1', { priority: 'high' });
+  await one.save('jobcards', 'j1', { mechNote: 'heard a noise' });      // on the card as it was a moment before
+  await w.run(9000);
+  await holds(w, 'the next change made in the first is measured from the card as it stands: the owner\'s is still there', 'jobcards', 'j1', { priority: 'high', mechNote: 'heard a noise' });
+  one.told.length = 0;                                 // the three refusals, told as they came
+  await agreed(w, 'then', [one, two, own], JOBS);
+  await w.close();
+}]);
+
+CASES.push(['8b sent again from the other tab, it goes once, and is on neither\'s list', async () => {
+  const [w, one, two, own] = await yard();
+  await w.act('u-own', 'jobcards', 'j1', { assignees: [{ userId: 'u-m2' }], assignedTo: 'u-m2' });
+  await one.save('jobcards', 'j1', { mechNote: 'heard a noise' });
+  await w.run(9000);
+  check('refused: the card is somebody else\'s', J(one.told) === '["you are not on this job"]', J(one.told));
+  await w.act('u-own', 'jobcards', 'j1', { assignees: [{ userId: 'u-m1' }], assignedTo: 'u-m1' });
+  await w.run(9000);
+  two.Sync.retry('jobcards|j1');
+  await w.run(9000);
+  await holds(w, 'given back, the note went', 'jobcards', 'j1', { mechNote: 'heard a noise' });
+  one.told.length = 0;
+  await w.run(60000);
+  await agreed(w, 'then', [one, two, own], JOBS);
+  check('neither tab lists it', listed(one) === '[]' && listed(two) === '[]', J([listed(one), listed(two)]));
+  await w.close();
+}]);
+
+CASES.push(['8c two refused at the same time, each in its own tab, are both on it', async () => {
+  const [w, one, two] = await yard();
+  one.down = 3000;
+  await one.save('jobcards', 'j1', { status: 'done' });
+  await two.save('jobcards', 'j2', { status: 'done' });
+  await w.run(1500);
+  check('the second tab\'s is there first', Object.keys(one.refused()).join() === 'jobcards|j2', J(one.refused()));
+  await w.run(9000);
+  check('and the first one\'s does not take it off', Object.keys(one.refused()).sort().join() === 'jobcards|j1,jobcards|j2' && listed(one) === listed(two), J([one.refused(), listed(one), listed(two)]));
+  check('each went once, and was told once', one.sent.length === 2 && one.told.length === 2, J([one.sent.length, one.told]));
+  await w.close();
+}]);
+
+CASES.push(['8d what one tab has just done with a refusal, the other knows at once', async () => {
+  const [w, one, two] = await yard();
+  await one.save('jobcards', 'j1', { status: 'done' });
+  await one.save('jobcards', 'j2', { status: 'done' });
+  await w.run(9000);
+  check('both are on it', two.Sync.refused().length === 2, listed(two));
+  await one.Sync.discard('jobcards|j1');
+  check('thrown away in the first, the second cannot send it again', two.Sync.retry('jobcards|j1') === false && !two.waiting().length, J(two.waiting()));
+  await one.Sync.discard('jobcards|j2');
+  check('nor does it list it', two.Sync.refused().length === 0, listed(two));
+  await w.run(9000);
+  await one.save('jobcards', 'j3', { status: 'done' });
+  for (let i = 0; i < 100 && !Object.keys(one.refused()).length; i++) await w.run(20);
+  check('refused a moment ago in the first, it can be thrown away in the second', await two.Sync.discard('jobcards|j3') === true && !Object.keys(one.refused()).length, J(one.refused()));
+  await w.close();
+}]);
+
+CASES.push(['9  what both tabs saved before one of them sent it is not sent again by the other', async () => {
+  for (const [store, id, first, second, theirs] of [
+    ['jobcards', 'j1', { priority: 'high' }, { priority: 'urgent' }, { priority: 'normal', remark: 'spare ordered' }],
+    ['parts', 'p1', { minQty: 7 }, { minQty: 8 }, { minQty: 3, rack: 'B2' }],
+  ]) {
+    const [w, one, two, own] = await garage();
+    two.onSend = () => { off(two); throw new TypeError('Failed to fetch'); };     // the second tab loses the signal as it would send
+    await one.save(store, id, first);
+    await w.run(300);
+    await two.save(store, id, second);
+    await w.run(9000);
+    await holds(w, store + ': the first sent both', store, id, second);
+    off(one);
+    await w.run(5000);
+    await own.save(store, id, theirs);
+    await w.run(1000);
+    two.onSend = null;
+    back(two, one);
+    await w.run(60000);
+    await holds(w, store + ': what the owner changed after that stands', store, id, theirs);
+    check(store + ': it was sent once', one.sent.length === 1, one.sent.length);
+    await agreed(w, store, [one, two, own]);
+    await w.close();
+  }
+}]);
+
+CASES.push(['9a nor when the clock of the device is put back between the save and the sending', async () => {
+  const [w, one, two, own] = await garage();
+  one.onSend = () => { off(one); throw new TypeError('Failed to fetch'); };
+  await one.save('jobcards', 'j1', { priority: 'high' });
+  await w.run(2000);
+  one.skew = two.skew = -2 * 3600e3;
+  await w.run(60000);
+  check('the other tab sent it', one.sent.length === 1 && !two.waiting().length, J([one.sent.length, two.waiting()]));
+  await own.save('jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
+  await w.run(1000);
+  one.onSend = null;
+  back(one);
+  await w.run(60000);
+  check('it was sent once', one.sent.length === 1, one.sent.length);
+  await holds(w, 'and what the owner changed after that stands', 'jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
+  await agreed(w, 'then', [one, two, own]);
+  await w.close();
+}]);
+
+CASES.push(['9b but one saved as the answer to the other\'s is being read still goes', async () => {
+  const [w, one, two, own] = await garage();
+  const read = one.DB.bulkRawGet;
+  let landed = 0;
+  one.onTaken = () => {
+    one.onTaken = null;
+    one.DB.bulkRawGet = async function (...a) {
+      const rows = await read.apply(this, a);
+      if (a[0] === 'parts' && !landed++) { await w.wait(50); await two.save('parts', 'p1', { rack: 'B2' }); }
+      return rows;
+    };
+  };
+  await one.save('parts', 'p1', { minQty: 7 });
+  await w.run(1500);
+  check('the second tab saved between the first\'s look at the record and its word that it was sent', landed >= 1);
+  await w.run(60000);
+  await holds(w, 'both are there', 'parts', 'p1', { minQty: 7, rack: 'B2' });
+  await agreed(w, 'then', [one, two, own]);
+  await w.close();
+}]);
+
+CASES.push(['9c nor is one lost that is saved after that in a tab then closed, or by a clock put back since', async () => {
+  const [w, one, two, own] = await garage();
+  await one.save('jobcards', 'j1', { priority: 'high' });
+  await w.run(300);
+  await two.save('jobcards', 'j1', { remark: 'by the door' });
+  await w.run(9000);
+  check('the first tab sent both', one.sent.length === 1 && !two.waiting().length, J([one.sent.length, two.waiting()]));
+  off(one);
+  await one.save('jobcards', 'j1', { notes: 'keep the old plate' });
+  await w.run(1000);
+  one.close();
+  await w.run(60000);
+  await holds(w, 'the closed tab\'s next change went from the other', 'jobcards', 'j1', { priority: 'high', remark: 'by the door', notes: 'keep the old plate' });
+  two.skew = -3 * 3600e3;                              // this device's clock is put back three hours
+  await two.save('jobcards', 'j1', { priority: 'urgent' });
+  await w.run(2000);
+  await holds(w, 'and what is saved after the clock was put back goes at once', 'jobcards', 'j1', { priority: 'urgent' });
+  await w.run(9000);
+  await agreed(w, 'then', [two, own]);
+  await w.close();
+}]);
+
+CASES.push(['9d what is written down of it for the other tab does not grow for ever', async () => {
+  const [w, one, two] = await garage();
+  two.close();
+  one.write('v2Settled', Object.assign({ 'jobcards|j1': 1 }, ...Array.from({ length: 700 }, (x, i) => ({ ['parts|old' + i]: 1 }))));
+  await one.save('jobcards', 'j1', { priority: 'high' });
+  await w.run(9000);
+  const kept = Object.keys(one.note('v2Settled'));
+  check('the latest five hundred are kept, this one with them', kept.length === 500 && kept.indexOf('jobcards|j1') === 499 && kept[0] === 'parts|old201', J([kept.length, kept[0], kept[499]]));
+  await w.close();
+}]);
+
+CASES.push(['9e and what a tab saved in one person\'s copy says nothing of the next one\'s', async () => {
+  const [w, page, two, own] = await garage();
+  two.close();
+  off(page);
+  await page.save('jobcards', 'j1', { priority: 'high' });
+  await w.run(1000);
+  const signIn = async (who) => { page.online = true; await page.signIn(who); };    // on a line that comes and goes
+  await signIn('u-sup2');
+  await w.run(9000);
+  for (const n of ['n1', 'n2', 'n3']) { await page.save('jobcards', 'j2', { notes: n }); await w.run(3000); }
+  off(page);
+  await page.save('jobcards', 'j1', { notes: 'looked at' });
+  await w.run(1000);
+  await signIn('u-sup');
+  off(page);
+  const next = await page.tab({ name: 'their second tab', online: true });
+  await w.run(60000);
+  await holds(w, 'the first one\'s change went from their second tab', 'jobcards', 'j1', { priority: 'high' });
+  await own.save('jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
+  await w.run(1000);
+  const before = page.sent.length;
+  back(page);
+  await w.run(30000);
+  check('the page they share does not send it again', page.sent.length === before, page.sent.length - before);
+  await holds(w, 'and what the owner changed after that stands', 'jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
+  await agreed(w, 'then', [page, next, own]);
+  await w.close();
+}]);
+
+CASES.push(['10 an answer that comes after the other tab\'s pull has taken the change in', async () => {
+  const [w, one, two, bus] = await office();
+  slowAnswer(one);
+  await one.save('gatechecks', 'g1', { status: 'held', decision: { reason: 'mend the AC' } });
+  await w.run(6000);
+  check('the hold is on the server, and on the device as it stands there', !one.waiting().length && !(await K.differs(two, 'gatechecks', 'g1')).length, J([one.waiting(), await K.differs(two, 'gatechecks', 'g1')]));
+  off(two);
+  await w.run(4000);
+  check('the answer is in, and nothing waits', one.down === 100 && !one.waiting().length && !one.Sync.info().pending, J([one.down, one.waiting(), one.Sync.info().pending]));
+  await bus.save('gatechecks', 'g1', { items: items(['tyres']), status: 'awaiting' });
+  await w.run(9000);
+  back(two);
+  await w.run(30000);
+  check('it went once', one.sent.length === 1, one.sent.length);
+  await agreed(w, 'the check sent again since', [one, two, bus], [['gatechecks', 'g1']]);
+  await w.close();
+}]);
+
+CASES.push(['10b but one saved as the other tab writes that page is not lost without a word', async () => {
+  const [w, one, two] = await office();
+  const put = two.DB.bulkPutRaw;
+  let landed = 0;
+  two.DB.bulkPutRaw = async function (store, ...a) {
+    const left = await put.call(this, store, ...a);
+    if (store === 'gatechecks' && !landed++) await one.save('gatechecks', 'g1', { items: items(['ac', 'water']) });
+    return left;
+  };
+  slowAnswer(one);
+  await one.save('gatechecks', 'g1', { status: 'held', decision: { reason: 'mend the AC' } });
+  await w.run(6000);
+  check('the first tab saved between the second\'s write and its word that nothing waits', landed === 1);
+  await w.run(30000);
+  check('it went, and the office is told that it may not answer for the driver', one.sent.length === 2 && one.told.length === 1, J([one.sent.length, one.told]));
   await w.close();
 }]);
 

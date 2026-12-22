@@ -808,6 +808,18 @@ and the list of what waits to be sent, and each remembers what it saved itself.
   the server has refused, whose person has been told, and not a record that still holds a
   photo's bytes, which the tab with the photo sends. What it only had from the list it
   forgets when the key has left it.
+- What it saved itself it forgets when another tab says that it is settled: taken by the
+  server, overtaken, or thrown away. Each look a tab takes at the records to send or to
+  settle them has a number (`v2Looks`), and beside the list stands the look that settled a
+  key (`v2Settled`, the latest 500). A save made before that look was in what it saw; one
+  made since is not, and stays. By count, for the device's clock may be put back in
+  between. A key only gone from the list says nothing, a tab of an older build writes the
+  list without it. A change that had gone from the other tab was sent again hours later, on
+  a card others had changed since: refused, its person told; or, saved on top of, sent
+  whole, over what they had changed.
+- What the server refused is the person's as well, not the tab's: every tab lists it, with
+  the reason and whose it is, and sent again or thrown away in one it is off the list of
+  each. What waits (`info().pending`, `pendingIds`) is counted over all of them.
 - A pull asks the list, not the tab: a record with a change waiting in any tab is one this
   device still owes. On a store that sends no pair such a record is not written over by the
   copy that comes. Nothing says which of its fields are ours, and the copy pushed back in
@@ -817,7 +829,9 @@ and the list of what waits to be sent, and each remembers what it saved itself.
   or another, is left as it is and decided again.
 - When a push is answered and the record has been saved meanwhile in another tab, the key
   stays on the list, as when it was saved in this one; and the copy the change is measured
-  from does not go back to the one that went when a newer has been pulled since.
+  from does not go back to the one that went when a newer has been pulled since. When it
+  has not been saved, but the other tab's pull has taken the change in and settled it,
+  nothing is owed.
 
 **A phone whose clock was put back (22 Dec).** A save is stamped with the phone's clock put
 right by the last pull (§4.0). Put back after it, or wrong from the start on a PC with a
@@ -1354,3 +1368,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, a value put back on a store judged by its stamp** — the server keeps the stamp a person last sent a record as it stands under, and a request of theirs from before it that lands behind it is `stale`. It was the later of the two, since nothing was kept of the other: the value that had been put back came in, with nobody told. Server only; the live build does the same. | The sweep's lead (the review's days on a bad line, day 70194) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |
 | 2026-12-22 | **§4.7, a change the server refused** — what somebody else changed on the record is on the phone under it, also when their copy came down while the change was still on its way: that store is read again from there once the change is refused. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
+| 2026-12-22 | **§4.7, what one tab has settled** the others of that person know, and what the server refused is on one list for all of them. A change that had gone from one tab was sent again by the other, whole, over what others had changed, or refused with its person told; a refusal thrown away in one stayed on the other's list. No server change. | The sweep's lead (`test_sync_days.js`, days with a second tab) |
