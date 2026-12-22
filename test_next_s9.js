@@ -16,6 +16,8 @@
  *     Money segment (Money.wire + a handler of the host's own on the same element) opens the sheet ONCE
  *   - every co word has English and Hindi, every sheet has its adPl_ label, no emoji / hex / inset in the files
  *   - the days on the bill's screen are in the language of the app, in the text that goes out they stay English
+ * and of Money's own sheets, here because test_next_owner.js is red for another reason and a red suite cannot go red:
+ *   - what is listed under Trip cash says what each expense was for, as every app writes it (`cat`), in both languages
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
 const assert = require('assert');
@@ -464,6 +466,34 @@ test('Money draws the row in its lower group (owner tab and the supervisor\'s se
     assert(/data-act="slot"/.test(html));
   });
   assert(!/By company/.test(NextMoney.body(env('store').ctx)));
+});
+
+/* It read `category`, which no app writes, so an owner looking for what a driver had spent on the road saw "Trip expense"
+   on every row (review, 22 Dec 2026). The kinds are read out of the two forms that write them. */
+test('Trip cash: each expense says what it was for, for every kind the apps write, in both languages', () => {
+  const src = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+  const v1 = [...src('app.js').match(/const EXPENSE_CATS = \{([\s\S]*?)\n\};/)[1].matchAll(/^ {2}(\w+):/gm)].map((m) => m[1]);
+  const v2 = [...src('v2/screens/money.js').match(/var CATS = \[([\s\S]*?)\];/)[1].matchAll(/\['(\w+)', 'mo/g)].map((m) => m[1]);
+  assert(v1.length >= 8 && /\bcat, mode: catMeta/.test(src('app.js')) && /\bcat: vals\.cat/.test(src('v2/screens/money.js')), 'both forms write the kind as cat: ' + v1);
+  assert.deepStrictEqual(v2, v1, 'and offer the same ones');
+  const WORDS = {
+    en: ['Diesel on the road', 'FASTag', 'Food', 'Breakdown', 'Police', 'RTO', 'Toll in cash', 'Other'],
+    hi: ['रास्ते में डीज़ल', 'FASTag', 'खाना', 'ब्रेकडाउन', 'पुलिस', 'RTO', 'नकद टोल', 'और कुछ']
+  };
+  const f = fixture();
+  f.trips = [{ id: 't1', busId: 'b1', startedAt: at(2026, 11, 3), status: 'closed', closedAt: at(2026, 11, 4), allowance: 5000,
+    expenses: v1.map((cat, i) => ({ id: 'e' + i, cat, mode: 'cash', amount: 100 + i })).concat([
+      { id: 'e8', category: 'food', amount: 108 }, { id: 'e9', cat: 'parking', amount: 109 }, { id: 'e10', amount: 110 }]) }];
+  const e = env('owner', f);
+  Object.keys(WORDS).forEach((lang) => {
+    W.setLang(lang);
+    try {
+      const html = App.registry().sheets.moneyCategory({ id: 'trip', period: 'this' }, e.ctx).body;
+      const rows = [...html.matchAll(/k-row-title">([^<]*)<[\s\S]*?k-row-r[^>]*>₹(\d+)</g)].sort((a, b) => a[2] - b[2]).map((m) => m[1]);
+      assert.deepStrictEqual(rows, WORDS[lang].concat([WORDS[lang][2], 'parking', W.t('n4MTripExp')]),
+        lang + ': the eight kinds, one written under the other name, one there is no word for, one that says nothing');
+    } finally { W.setLang('en'); }
+  });
 });
 
 /* A tap on the By company row inside the supervisor's Money segment: fleet.js wires a 'slot' handler on the element and
