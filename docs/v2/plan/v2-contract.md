@@ -345,7 +345,7 @@ see on its v1 screens.
 
 | Applies to | Fields removed | For | Change |
 |---|---|---|---|
-| `drivers` (not own row) | `phone, altPhone, address, dob, bloodGroup, license, docs, salaryMonthly` **+ `emgPhone`, `emgName`, `emgRelation`, `refPhone`, `refName`** | roles below PII | **`emg*`/`ref*` added** — `LIVE-ISSUES.md` 2, `03 §9.26`, Q11 |
+| `drivers` (not own row) | `phone, altPhone, address, dob, bloodGroup, license, docs, salaryMonthly` **+ `emgPhone`, `emgName`, `emgRelation`, `refPhone`, `refName`**, and any field whose name begins `docs.` | roles below PII | **`emg*`/`ref*` added** — `LIVE-ISSUES.md` 2, `03 §9.26`, Q11; `docs.` added 22 Dec 2026 (§12) |
 | `buses` | `crewPhone` | roles below PII | unchanged |
 | `odometerlogs` | — | — | store now reaches nobody |
 | `rbreviews`, `rbcomplaints` | `pnr, tin, seats, fare, boardAt, doj, amount` | `office` | unchanged |
@@ -1263,3 +1263,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§2, row 20 takes a `key`** — a new login asked for again after a lost answer is the login already made. Every call made one, so the second press on a bad line left two logins of one name. Optional: without it nothing changes, and the first app and v2's screens stay in use without it. | The sweep's lead (`test_login_repeat.py`, `test_next_login_line_browser.js` L3, `test_pg_live.py` for two containers) |
 | 2026-12-22 | **§2, row 23 repeats the same PIN** until it is answered — no server change. A new PIN whose answer was lost was told as "No new PIN was made": the person was locked out by a PIN that nobody had seen, and the next press made another. The way on after a row 25 answer that is lost is written down beside it. | The sweep's lead (`test_next_login_line_browser.js` L4–L6, `test_next_s3.js`) |
 | 2026-12-22 | **§12, the photo of a crew member's paper** — no server change. Saved before its photo was up, a paper kept the photo's bytes for good, and the link went into a new field beside the papers, named `docs.<kind>.photo`, which the office was sent. The link is put in the paper now, where the bytes were. | The sweep's lead (`test_next_photo_line_browser.js` P8) |
+| 2026-12-22 | **§3.3a, `drivers`: a field whose name begins `docs.` is taken off with `docs`.** Until today a paper's photo link could land in one (the row above), and a record keeps it for good. The stamp that makes a phone read everything again is left as it was: an office PC that holds such a link loses it when that person's record next changes, not before. | The sweep's lead (`test_office.py`) |

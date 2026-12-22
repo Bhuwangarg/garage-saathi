@@ -6407,7 +6407,10 @@ def redact_for(actor, rec):
         # leaderboard needs the stars, the words, the route and whose trip it was.
         drop = v2_perms.FIELD_REDACT[st]
     elif st == "drivers" and d.get("userId") != actor.get("id"):
-        drop = _DRIVER_PRIVATE
+        # With them a paper's photo link that a client wrote beside `docs`, in a field named by its way there
+        # (docs.license.photo; Saathi Next until 22 Dec 2026). The records that have one keep it: a field the
+        # stored record holds is carried over every later write.
+        drop = _DRIVER_PRIVATE + tuple(k for k in d if k.startswith("docs."))
     elif st == "buses":
         drop = v2_perms.FIELD_REDACT["buses"]
     else:
