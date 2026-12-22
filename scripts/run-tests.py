@@ -179,6 +179,8 @@ PORT_VARS = {
     "test_next_camera_browser.js": "NEXTCAM_PORT",
     # A step inside a sheet, unsaved work, a new job card told what to start with, the rows from other files.
     "test_next_step_browser.js": "NEXTSTEP_PORT",
+    # A road breakdown and its job card, and the suppliers and what each is owed (22 Dec): walked, saved, read back.
+    "test_next_supply_browser.js": "NEXTSUPPLY_PORT",
     # A part's level and its count, a closed trip and expenses from a phone that has not heard of the close.
     "test_level_and_close.js": "LEVELCLOSE_PORT",
 }
