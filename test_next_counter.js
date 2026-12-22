@@ -12,6 +12,7 @@
  *     Counter re-implements those rules; this is what stops the two drifting.
  *   - an unknown stock figure is never "none left" (v2's three zeroes), and Order is drawn only for a real zero
  *   - a control is drawn only to a role that holds its cap, and every control a cap names is in the markup
+ *   - what the part sheet offers a role is what the server takes from it, for all eight (next_server_roles.js)
  *   - every word the two files register has English and Hindi
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
@@ -357,6 +358,24 @@ test('the part sheet: the four figures, the history, Count this part, and Issue 
   assert.ok(!has((mech.actions || []).join(''), 'part-issue'));
   const zero = reg.sheets.part({ id: 'p2' }, ctxFor('store'));
   assert.ok(has(zero.body, 'ct-red'), 'a real zero is red');
+});
+/* A mechanic finds a part from My work and was offered "Count this part": his phone then said what he had typed, and the
+   server refused all three records it had made (review of 22 Dec). What each act writes stands beside it, and who may is
+   asked of the server itself. The pieces' row comes through a slot, so the real App and its file stand in for it here. */
+test('the part sheet offers a role only what the server takes from it: the count, the issue and the pieces, for all eight roles', () => {
+  const WRITES = { ctCountThis: ['audits', 'parts', 'ledger'], ctIssueThis: ['ledger', 'parts', 'jobcards'], pieces: ['components', 'gatepasses'] };
+  const server = require('./next_server_roles.js')(['audits', 'parts', 'ledger', 'jobcards', 'components', 'gatepasses']);
+  assert.strictEqual(server.roles.length, 8, 'eight roles: ' + server.roles);
+  const stub = global.App;
+  try {
+    global.App = require(path.join(NEXT, 'app.js'));
+    require(path.join(NEXT, 'sheets', 'passes.js'));
+    server.roles.forEach((role) => {
+      const spec = reg.sheets.part({ id: 'p1' }, ctxFor(role)), markup = spec.body + (spec.actions || []).join('');
+      const offered = Object.keys(WRITES).filter((act) => has(markup, act === 'pieces' ? '&quot;sheet&quot;:&quot;pieces&quot;' : 'data-act="' + act + '"'));
+      assert.deepStrictEqual(offered, Object.keys(WRITES).filter((act) => server.takes(role, WRITES[act])), role + ': what the sheet offers is not what the server takes');
+    });
+  } finally { global.App = stub; }
 });
 
 /* ------------------------------------------------------------------ 4. Me */

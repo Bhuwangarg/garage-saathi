@@ -307,6 +307,13 @@ var NextJob = (function (root) {
     return c.status === 'verified' ? can('moveJobBus') : (can('addJob') || can('moveJobBus'));
   }
 
+  /* Who adds a photo to a card: whoever may close it, since the photos are what the close waits for. That is the owner and
+     the supervisor, and the server takes a job card from both. A mechanic and the storekeeper look at the photos and are
+     given no camera (docs/v2/plan/screens-work.md 3.10; v2/screens/jobcard.js mayCapture). A crew manager opens a bus's
+     cards too and may write none: the camera he was given kept his photo on his phone, refused by the server (review of
+     22 Dec). */
+  function mayPhoto(ctx) { return ctx.can('closeJob'); }
+
   /* What the card's footer is, by state (ui.md 7.5.2's table). Pure: `can` is ctx.can, `passes` the gate passes. */
   function footer(c, me, can, passes) {
     if (!c || !me) return { kind: 'none' };
@@ -577,9 +584,9 @@ var NextJob = (function (root) {
 
   function jobBodyHtml(ctx, c) {
     var users = ctx.rows('users'), buses = ctx.rows('buses'), parts = ctx.rows('parts'), now = ctx.now();
-    var me = ctx.user, isMech = ctx.role === 'mechanic', isStore = ctx.role === 'store';
+    var me = ctx.user, isMech = ctx.role === 'mechanic';
     var mayAsk = isMech || ctx.can('requestPart');
-    var photoCap = !isMech && !isStore && !closed(c);
+    var photoCap = mayPhoto(ctx) && !closed(c);
     var out = badgesFor(c, ctx) + personLine(c, users, now);
     out += timeline(c, now, ctx.can);
     out += crewBlock(c, users, ctx.can);
@@ -760,7 +767,7 @@ var NextJob = (function (root) {
         return addPhoto(id, field, data, function (row) {
           if (closed(row)) return false;
           if (field === 'billPhotos') return ctx.can('outsideJob') && photoN(row.billPhotos) < BILL_MAX;
-          return role !== 'mechanic' && role !== 'store';
+          return mayPhoto(ctx);
         }).then(function () { return reread(); });
       });
     });
