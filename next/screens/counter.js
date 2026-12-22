@@ -889,6 +889,12 @@ var NextCounter = (function (root) {
     });
   }
 
+  /* Who is offered a count. It writes an audit, the part and a ledger row, and the server takes those from the owner, the
+     supervisor and the store (sync_server.py WRITE_ROLES): the three who may issue a part. Not `viewStore`, which lets a
+     mechanic look a part up: he was offered "Count this part", his phone then said what he had typed, and the server
+     refused all three (review of 22 Dec). */
+  function mayCount(ctx) { return ctx.can('issuePart'); }
+
   function partBody(p, cache, ctx) {
     var K = root.Kit, now = ctx.now(), moved = ledgerIndex(cache.ledger), st = stockState(p, moved);
     var known = st !== 'never' && st !== 'unknown';
@@ -913,7 +919,7 @@ var NextCounter = (function (root) {
     var hist = historyRows(cache, p, now);
     if (typeof App !== 'undefined' && App.slotRows) { var pa = App.slotGroup('partActions', ctx, p); if (pa) out += '<div class="ct-gap"></div>' + pa; }
     out += '<div class="ct-gap"></div>' + K.group({ head: W.t('ctHistory'), rows: hist.length ? hist : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('ctNoHistory')) + '</span>' } })] });
-    out += '<div class="ct-gap"></div>' + K.group({ rows: [K.row({ act: 'ctCountThis', title: { html: '<span class="ct-tint">' + esc(W.t('ctCountThis')) + '</span>' } })] });
+    if (mayCount(ctx)) out += '<div class="ct-gap"></div>' + K.group({ rows: [K.row({ act: 'ctCountThis', title: { html: '<span class="ct-tint">' + esc(W.t('ctCountThis')) + '</span>' } })] });
     return out;
   }
 

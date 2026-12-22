@@ -161,6 +161,9 @@ PORT_VARS = {
     "test_next_refused.js": "NEXTREF_PORT",
     # Logins on a bad line (22 Dec): a server that hangs or loses its answer, and the same button pressed again.
     "test_next_login_line_browser.js": "NEXTLOGIN_PORT",
+    # A row's label beside a long value (22 Dec), measured at 360 px and on the desk, in both languages: the label is read
+    # whole and the value gives way.
+    "test_next_labels_browser.js": "NEXTLABELS_PORT",
     # On time against the real server (the seams, 22 Dec): the timetable, the positions and the recompute of one half as
     # the other half draws them, for the owner's phone and the supervisor's desk, and refused to everybody else.
     "test_next_ontime_browser.js": "NEXTBUS_PORT",

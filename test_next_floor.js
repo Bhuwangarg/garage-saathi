@@ -12,6 +12,7 @@
  *   - the writes are v2's record shapes (the new card, the part request, a seat, a gate check, a decision); no field is
  *     invented on a shared record, a selfie is a hosted url never bytes
  *   - a control is drawn only to a role that holds its cap, and every control a cap names is in the markup
+ *   - the camera on a job card is given to no role whose photo the server refuses, all eight asked (next_server_roles.js)
  *   - every word these files register has English and Hindi; floor.css has no hex or rgba() and uses only tokens
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
@@ -270,6 +271,39 @@ test('the card\'s action rows are drawn only to the cap that owns each (deleteJo
   assert.ok(control(body('supervisor', ['deleteJob']), 'job-delete'));
   assert.ok(!control(body('supervisor', ['deleteJob', 'moveJobBus']), 'job-away'), 'without outsideJob there is no "send away"');
   assert.ok(!control(body('supervisor', ['outsideJob']), 'job-part'), 'without requestPart a part cannot be asked for');
+});
+/* A crew manager opens a bus's job card from Diesel, and was given the camera on it although no job card is his to write:
+   the photo stayed on his phone, refused (review of 22 Dec). Who may write a card is asked of the server itself. A mechanic
+   and the storekeeper may, and are still given no camera: docs/v2/plan/screens-work.md 3.10. */
+test('a job card gives the camera to whoever may close it and to nobody the server would refuse, for all eight roles', async () => {
+  const server = require('./next_server_roles.js')(['jobcards']);
+  assert.strictEqual(server.roles.length, 8, 'eight roles: ' + server.roles);
+  const on = (role) => ctxFor(role, null, null, role === 'mechanic' ? 'u-m1' : 'u-' + role);
+  const camera = (role) => /data-photo="(before|after)Photos"/.test(reg.sheets.job({ id: 'j1' }, on(role)).body);
+  const given = server.roles.filter(camera);
+  assert.deepStrictEqual(given.filter((r) => !server.takes(r, ['jobcards'])), [], 'given a camera whose photo the server refuses');
+  assert.deepStrictEqual(given, ['owner', 'supervisor'], 'the two who close a card');
+  /* and a picture that comes back from a camera all the same is kept on the card for those two and nobody else */
+  const was = { url: global.URL.createObjectURL, off: global.URL.revokeObjectURL, img: global.Image, doc: global.document, patch: global.DB.patch };
+  const kept = [];
+  try {
+    global.URL.createObjectURL = () => 'blob:photo'; global.URL.revokeObjectURL = () => {};
+    global.Image = function () { const i = this; i.width = i.height = 10; Object.defineProperty(i, 'src', { set() { setImmediate(() => i.onload()); } }); };
+    global.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,eA==' }) };
+    for (const role of server.roles) {
+      const row = JSON.parse(JSON.stringify(jobcards[0])), listeners = {};
+      global.DB.patch = async (store, id, fn) => { if (fn(row) === false) return null; kept.push(role); return row; };
+      const el = { addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); }, contains: () => true, querySelector: () => null, appendChild() {} };
+      reg.sheets.job({ id: 'j1' }, on(role)).onOpen({ el, update() {}, close() {} });
+      const box = { files: [{}], value: 'x', getAttribute: (k) => (k === 'data-photo' ? 'afterPhotos' : null) };
+      listeners.change.forEach((fn) => fn({ target: box }));
+      for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+    }
+  } finally {
+    global.URL.createObjectURL = was.url; global.URL.revokeObjectURL = was.off; global.Image = was.img; global.document = was.doc;
+    if (was.patch) global.DB.patch = was.patch; else delete global.DB.patch;
+  }
+  assert.deepStrictEqual(kept, ['owner', 'supervisor'], 'whose photo is put on the card');
 });
 test('the controls the card names are every cap it uses', () => {
   const c = reg.controls.job;

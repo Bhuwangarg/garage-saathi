@@ -70,6 +70,14 @@ var NextMoney = (function (root) {
     n4MJobOutside: { en: 'Outside work on a job card', hi: 'जॉब कार्ड का बाहर का काम' },
     n4MSentOut: { en: 'Piece sent out or returned', hi: 'पुर्ज़ा भेजा या लौटा' },
     n4MTripExp: { en: 'Trip expense', hi: 'ट्रिप का खर्च' },
+    n4MExp_diesel: { en: 'Diesel on the road', hi: 'रास्ते में डीज़ल' },
+    n4MExp_fastag: { en: 'FASTag', hi: 'FASTag' },
+    n4MExp_food: { en: 'Food', hi: 'खाना' },
+    n4MExp_breakdown: { en: 'Breakdown', hi: 'ब्रेकडाउन' },
+    n4MExp_police: { en: 'Police', hi: 'पुलिस' },
+    n4MExp_rto: { en: 'RTO', hi: 'RTO' },
+    n4MExp_toll: { en: 'Toll in cash', hi: 'नकद टोल' },
+    n4MExp_other: { en: 'Other', hi: 'और कुछ' },
     n4MIncident: { en: 'Damage not on a job card', hi: 'बिना जॉब कार्ड का नुकसान' },
     n4MMore: { en: '{0} shown. {1} more.', hi: '{0} दिख रहे हैं। {1} और हैं।' }
   });
@@ -168,6 +176,15 @@ var NextMoney = (function (root) {
     return out;
   }
 
+  /* What a trip's expense was for. Every app writes it as `cat`, one of these eight (app.js EXPENSE_CATS, v2/screens/
+     money.js moCat...); this read `category`, which none of them writes, so every expense was a "Trip expense" (review,
+     22 Dec 2026). A kind there is no word for is shown as it was written. */
+  var EXPENSES = ['diesel', 'fastag', 'food', 'breakdown', 'police', 'rto', 'toll', 'other'];
+  function expenseName(e) {
+    var kind = String(e.cat || e.category || '');
+    return EXPENSES.indexOf(kind) >= 0 ? W.t('n4MExp_' + kind) : kind || W.t('n4MTripExp');
+  }
+
   /* what one category holds, for its sheet: date, what, bus, amount. The three repair parts come card by card from
      Cost.forCard (the same partsOf/labourOf/cardsOutsideOf as the totals, healed from the ledger); the rest are the
      records themselves. */
@@ -210,7 +227,7 @@ var NextMoney = (function (root) {
     } else if (partId === 'trip') {
       (list(cache.trips) || []).forEach(function (t) {
         if (!live(t) || !inWin(t.startedAt)) return;
-        (t.expenses || []).forEach(function (e) { if (e && isNum(e.amount)) add(t.startedAt, String(e.category || '') || W.t('n4MTripExp'), t.busId, e.amount); });
+        (t.expenses || []).forEach(function (e) { if (e && isNum(e.amount)) add(t.startedAt, expenseName(e), t.busId, e.amount); });
       });
     } else if (partId === 'misc') {
       (list(cache.incidents) || []).forEach(function (r) {

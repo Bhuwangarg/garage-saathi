@@ -152,8 +152,9 @@ var NextFleet = (function (root) {
     n4FlLastLogged: { en: 'Last fill logged', hi: 'आखिरी फ़िल दर्ज' },
     n4FlLastLoggedSub: { en: '{0} · by {1}', hi: '{0} · {1} ने' },
     n4FlFillHistory: { en: 'Fill history', hi: 'फ़िल का इतिहास' },
-    n4FlLoggedLine: { en: 'Logged {0} by {1}', hi: '{0} को {1} ने दर्ज किया' },
-    n4FlLoggedLate: { en: 'Logged {0} by {1}, {2} d after the fill', hi: '{0} को {1} ने दर्ज किया, फ़िल के {2} दिन बाद' },
+    n4FlLoggedLine: { en: 'Logged {0} by {1}', hi: '{0} {1} ने दर्ज किया' },
+    n4FlLoggedLate: { en: 'Logged {0} by {1}, {2} d after the fill', hi: '{0} {1} ने दर्ज किया, फ़िल के {2} दिन बाद' },
+    n4FlOnDay: { en: '{0}', hi: '{0} को' },
     n4FlFilledOn: { en: 'Filled on', hi: 'फ़िल की तारीख' },
     n4FlLoggedOn: { en: 'Logged', hi: 'दर्ज किया' },
     n4FlNeedKm: { en: 'Type the km reading.', hi: 'किमी रीडिंग लिखें।' },
@@ -683,8 +684,12 @@ var NextFleet = (function (root) {
     for (i = 0; i < us.length; i++) if (us[i] && String(us[i].id) === String(id)) return String(us[i].name || id);
     return String(id);
   }
+  /* "Logged 3 h ago by {who}". In Hindi only a date on its own takes को ("5 दिस॰ 2025 को"). "3 घंटे पहले", "कल 14:05 बजे" and
+     "2 दिस॰, 09:05 बजे" stand without it, and the line put it after each of them (review, 22 Dec 2026). Kit.ago writes a
+     date on its own, the same as Kit.day, for what is over a year old. */
   function loggedText(cache, r, now) {
     var who = whoName(cache, r.by != null ? r.by : r._createdBy), late = daysLate(r), when = Kt().ago(loggedAt(r), now);
+    if (when && when === dayYear(loggedAt(r))) when = W.t('n4FlOnDay', [when]);
     return late > 0 ? W.t('n4FlLoggedLate', [when, who, late]) : W.t('n4FlLoggedLine', [when, who]);
   }
   /* the fill typed in last, of either kind -> {r, kind} or null */

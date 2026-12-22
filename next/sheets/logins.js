@@ -546,6 +546,21 @@ var Logins = (function (root) {
     r.addEventListener('offline', draw);
     return function () { r.removeEventListener('online', draw); r.removeEventListener('offline', draw); };
   }
+  /* The same for a form. The signal going takes its boxes away, and the signal coming back draws them again out of what
+     was typed (each form's own `form`). The cursor is not in the markup: it goes back to where it was, so that whoever
+     was typing can type on, unless they have gone somewhere else meanwhile. */
+  function watchForm(h, form, acts) {
+    var at = null;
+    return watchOnline(function () {
+      var d = root.document, on = d && d.activeElement;
+      if (on && /^lg-(name|pin)$/.test(on.id) && h.el.contains(on)) at = { id: on.id, from: on.selectionStart, to: on.selectionEnd };
+      h.update(form()); setAct(h, acts());
+      var box = at && h.el.querySelector('#' + at.id);
+      if (!box) return;                                          // no signal yet: the place is kept until the box is back
+      if (!d.activeElement || d.activeElement === d.body) { box.focus({ preventScroll: true }); box.setSelectionRange(at.from, at.to); }
+      at = null;
+    });
+  }
   function setAct(h, html) {
     var a = h && h.el && h.el.querySelector ? h.el.querySelector('.k-sheet-act') : null;
     if (a) a.innerHTML = html;
@@ -682,10 +697,12 @@ var Logins = (function (root) {
     staffRows(ctx).forEach(function (x) { if (x.id === id) cur = x; });
     if (!cur) { var cu = userById(ctx, id); if (cu) cur = { id: id, name: String(cu.name || cu.id), role: String(cu.role) }; }
     if (!ctx.can('manageCrewLogins') || !cur || !mayRename(ctx.role, cur.role)) return deny(w('lgRename'));
+    /* `val` is what the box holds and what Save sends. The box is drawn from it too: it was drawn from the old name, so a
+       signal that went and came back showed the old name while Save sent the one typed before (review, 22 Dec 2026). */
     var val = cur.name, saving = false;
     var form = function () {
       return offline() ? k.group({ rows: [offlineRow()] })
-        : k.group({ rows: [k.field({ id: 'lg-name', label: w('lgName'), value: cur.name, stack: true })] });
+        : k.group({ rows: [k.field({ id: 'lg-name', label: w('lgName'), value: val, stack: true })] });
     };
     var acts = function () {
       if (offline()) return '';
@@ -696,7 +713,7 @@ var Logins = (function (root) {
       name: 'lgRename', title: w('lgRename'), sub: cur.name, detent: 'medium', body: form(), actions: [acts()],
       onClose: function () { if (off) off(); off = null; },
       onOpen: function (h) {
-        off = watchOnline(function () { h.update(form()); setAct(h, acts()); });
+        off = watchForm(h, form, acts);
         h.el.addEventListener('input', function (ev) {
           if (ev.target && ev.target.id === 'lg-name') { val = ev.target.value; setAct(h, acts()); }
         });
@@ -752,7 +769,7 @@ var Logins = (function (root) {
       name: 'lgAdd', title: w('lgNew'), detent: 'large', body: form(), actions: [acts()],
       onClose: function () { if (off) off(); off = null; st.pin = ''; st.name = ''; st.gone = true; },
       onOpen: function (h) {
-        off = watchOnline(function () { h.update(form()); setAct(h, acts()); });
+        off = watchForm(h, form, acts);
         var showErr = function (t) {
           st.err = t;
           var e = h.el.querySelector('#lg-err');
