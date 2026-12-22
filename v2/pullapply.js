@@ -36,6 +36,68 @@
     return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
   };
 
+  /* WHAT OF A GATE CHECK MAY GO BACK ON TOP OF A NEWER COPY OF IT (contract 4.7, the amendment of 22 Dec 2026). One
+   * helper for the two places that put a pending change back, the pull (decidePage) and the re-apply after a stale
+   * refusal (v2/sync.js reapplyStale), so the two cannot drift.
+   *
+   * Any other field a device changes says the same on a newer copy. A gate check's `status` and `decision` are steps,
+   * and a step answers the check as it stood when it was taken. What identifies that check is its sending: `sentAt`, which
+   * the server stamps each time the person at the bus sends it, its items unable to change between one and the next. So
+   * a step goes back only on a copy still where this device's change started, at the same status and the same sentAt.
+   * Put back on one sent again since, an approval given when only the AC had failed landed on a worn tyre nobody in
+   * the office had seen, and the server could not tell, the base having moved with it. Put back on one the office had
+   * answered, it told the person at the bus "waiting" for a bus that could go.
+   *
+   * `moved`: a copy that is not there any more is written whatever the two stamps say. The office decides at 10:01 on
+   * the copy from before the 10:00 sending, so its own stamp is the later one; skipped for that, the new sending never
+   * came again, the cursor being past it, and the phone said "approved" for good for a check the server held as
+   * waiting. A pull carries the server's row as it stands, so this never brings back an older one.
+   *
+   * A GO OR A HOLD LEFT OUT is told to its author (`refused`, the reason, which the screens match word for word) unless
+   * it stands (`landed`). It stands when the arriving copy carries that decision by that person, given on the sending
+   * they saw or a later one: it reached the server and the answer was lost, or they gave it from another device too.
+   * It may be a past one by now, the check sent again or decided by somebody else after it. Nobody may read "not
+   * accepted" about it. Somebody else's answer in its place is the other case: theirs did not count, and they are
+   * told, whether or not anything is left for them to decide. `at` keeps a hold the same person gave an earlier sending
+   * in the same words from passing for this one. Neither, where the row here holds a decision as the server stamped it:
+   * that is the server's copy, written by a page cut off before it could move the base, and nothing of this device's
+   * is left on it to speak of.
+   *
+   * `done`: with the steps left out, the copy holds this device's value of everything it changed, so there is nothing
+   * more to send, and the key leaves the list with the write. Sent all the same, it would name nothing, and once the
+   * check had moved on again the gate check's rules would refuse it ("only a check waiting for the office can be
+   * approved or held"): a decision that stands, told as not accepted after all.
+   *
+   * `base` is what the change started from (DB.touchedMany). With no status in it and none among the changed names, it
+   * is an earlier build's snapshot, which holds the items alone, and nothing here applies. With the status among them
+   * it is a check made on this device: that starts open, here and on the server.
+   *
+   * Returns { names: the fields to put back, moved, refused, landed, done }. */
+  const GATE_STEPS = ['status', 'decision'];
+  const GATE_MOVED = 'this check changed after you decided: look at it again, then decide';
+  function gateSteps(store, copy, local, names, base, who) {
+    const all = Array.isArray(names) ? names : [];
+    const out = { names: all, moved: false, refused: '', landed: false, done: false };
+    if (store !== 'gatechecks' || !copy || !local || !base) return out;
+    if (base.status === undefined && all.indexOf('status') < 0) return out;
+    const from = base.status === undefined ? 'open' : base.status;
+    if (sameVal(copy.status, from) && sameVal(copy.sentAt, base.sentAt)) return out;
+    out.moved = true;
+    out.names = all.filter(function (f) { return GATE_STEPS.indexOf(f) < 0; });
+    const verdict = local.status === 'approved' ? 'go' : local.status === 'held' ? 'hold' : '';
+    const mine = local.decision || {};
+    const made = [copy.decision].concat(copy.pastDecisions).filter(Boolean);
+    // A go or a hold among what was left out, and not one the server stamped.
+    if (verdict && out.names.length < all.length && !made.some(function (d) { return sameVal(d, mine); })) {
+      out.landed = made.some(function (d) {
+        return d.by === who && d.verdict === verdict && d.reason === mine.reason && (d.at || 0) >= (base.sentAt || 0);
+      });
+      if (!out.landed) out.refused = GATE_MOVED;
+    }
+    out.done = !out.refused && out.names.every(function (f) { return sameVal(local[f], copy[f]); });
+    return out;
+  }
+
   /* records: the page, already validated (store known, data an object, key matching).
    * locals:  { "store|id": row|null } for exactly those records, read in bulk.
    * opts.now:       the clock, injected so this is testable.
@@ -56,8 +118,12 @@
    * opts.rFields:   { store: [field names] }, the fields that may collide (DB.rFields,
    *                 contract §4.4's R fields): see keepPending. Without it every
    *                 field named may collide, as before.
+   * opts.by:        (key) => the id of the person whose change that is. With it, what
+   *                 of a gate check may be put back is gateSteps' to say. Without it
+   *                 every named field is, as before: a sync.js that hands none in
+   *                 would tell nobody of the decision left out.
    *
-   * Returns { winners, merges, conflicts }:
+   * Returns { winners, merges, conflicts, refused, landed, done }:
    *   winners   - records to write, in page order. A record whose key is still in
    *               the outbox is written with this device's own pending fields put
    *               back on top, so the server's copy lands without the local edit
@@ -70,6 +136,12 @@
    *               holding, and no domain rule decides between them. Named with a
    *               reason so it can be surfaced with a Retry -- never as a number in
    *               a toast, and never as a dialog.
+   *   refused   - [{ key, store, id, reason }] for a go or a hold on a gate check
+   *               that has moved on since: not put back, and its author is to be
+   *               told. landed: the keys of those that stand. done: the keys with
+   *               nothing left to send once their copy is written. gateSteps says
+   *               which is which. All of them are winners, and in merges too; what
+   *               becomes of the key instead is v2/sync.js noteSteps'.
    *
    * Why this file no longer discards a pending edit. v1 removed the key from the
    * outbox and counted a conflict, so the local change was gone and the user was
@@ -93,10 +165,14 @@
     const bases = o.bases || {};
     const sameBase = typeof o.sameBase === 'function' ? o.sameBase : sameVal;
     const rFields = o.rFields && typeof o.rFields === 'object' ? o.rFields : null;
+    const by = typeof o.by === 'function' ? o.by : null;
     const ls = locals || {};
     const winners = [];
     const merges = [];
     const conflicts = [];
+    const refused = [];
+    const landed = [];
+    const done = [];
 
     for (let i = 0; i < records.length; i++) {
       const r = records[i];
@@ -112,13 +188,18 @@
       const localTs = local ? (local.updatedAt || 0) : 0;
       const localAt = localTs > now + FUTURE_MS ? 0 : localTs;
       const remoteTs = (r.data && r.data.updatedAt) || 0;
+      const owed = inOutbox(key);
+      const step = owed && by ? gateSteps(r.store, r.data, local, touched[key], bases[key], by(key)) : null;
 
-      if (!local || unredact || remoteTs > localAt) {
-        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key],
-                                                 sameBase, rFields ? (rFields[r.store] || []) : null) : r);
+      if (!local || unredact || remoteTs > localAt || (step && step.moved)) {
+        if (step && step.refused) refused.push({ key: key, store: r.store, id: r.id, reason: step.refused });
+        if (step && step.landed) landed.push(key);
+        if (step && step.done) done.push(key);
+        winners.push(owed ? keepPending(r, local, unredact, step ? step.names : touched[key], merges, conflicts, bases[key],
+                                        sameBase, rFields ? (rFields[r.store] || []) : null) : r);
       }
     }
-    return { winners: winners, merges: merges, conflicts: conflicts };
+    return { winners: winners, merges: merges, conflicts: conflicts, refused: refused, landed: landed, done: done };
   }
 
   /* The remote record to write for a key we still owe the server, and which bucket
@@ -127,7 +208,8 @@
    * objects and also computes the cursor from them.
    *
    * `fields` is what DB.touchedMany() named: every top-level field this device
-   * altered, measured against the whole copy its change started from (v2/db.js).
+   * altered, measured against the whole copy its change started from (v2/db.js),
+   * less a gate check's steps where the check has moved on (gateSteps).
    * Every one is put back on top of the server's copy, whatever kind of field it
    * is, because the key kept here pushes the row as it then stands, naming those
    * same fields: one left at the server's value would go back to the server as
@@ -381,7 +463,7 @@
                         'vendors', 'components', 'attendance', 'breakdowns',
                         'gatechecks', 'driverreports', 'crewnotes', 'nightlist'];
 
-  const api = { decidePage: decidePage, byStore: byStore, drainPlan: drainPlan,
+  const api = { decidePage: decidePage, gateSteps: gateSteps, byStore: byStore, drainPlan: drainPlan,
                 FIRST_STORES: FIRST_STORES,
                 replicaState: replicaState, FUTURE_MS: FUTURE_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

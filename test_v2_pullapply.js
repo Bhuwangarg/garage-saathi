@@ -479,5 +479,90 @@ for (const [what, from, to] of [
   check('W MUTANT must fail: ' + what, SRC_PA.indexOf(from) >= 0 && broken);
 }
 
+/* ---- a gate check's go or hold is about the check that was looked at (contract 4.7, the amendment of 22 Dec) ----
+ * What the module decides on its own; the stories, each on the real db.js and sync.js, are in test_v2_gate_steps.js.
+ * `status` and `decision` go back on an arriving copy only where it is still at the status and the sentAt the change
+ * started from. Where it is not, the copy is written whatever the stamps say, and a go or a hold left out is refused
+ * unless the copy carries it. */
+function checkSteps(P2, say) {
+  const ok = [];
+  const key = 'gatechecks|g1', T = NOW - 60 * MIN;                       // T: the sending the office looked at
+  const BASE = { id: 'g1', status: 'awaiting', sentAt: T, items: { ac: 0 }, notes: '' };
+  const GO = Object.assign({}, BASE, { status: 'approved', decision: { reason: 'one trip' }, updatedAt: NOW - MIN });
+  const pull = (server, local, touched, opts) => P2.decidePage([rec('gatechecks', 'g1', NOW - 10 * MIN, server)], { [key]: local },
+    Object.assign({ now: NOW, by: () => 'u-sup' }, owed(key, { [key]: touched }), { bases: { [key]: BASE } }, { rFields: R_OF }, opts || {}));
+  const steps = (server, local, base) => P2.gateSteps('gatechecks', Object.assign({}, BASE, server), local || GO, ['decision', 'status'], base || BASE, 'u-sup');
+  const mine = (d) => ({ decision: Object.assign({ by: 'u-sup', byRole: 'supervisor', at: T + MIN, verdict: 'go', reason: 'one trip' }, d || {}) });
+
+  const put = P2.decidePage([rec('gatechecks', 'g1', NOW, Object.assign({}, BASE, { notes: 'theirs' }))], { [key]: GO },
+    Object.assign({ now: NOW, by: () => 'u-sup' }, owed(key, { [key]: ['decision', 'status'] }), { bases: { [key]: BASE } }, { rFields: R_OF }));
+  ok.push(['G1 a copy still at the status and sentAt the decision was made on takes it, on top of what else changed', put.winners.length === 1
+    && put.winners[0].data.status === 'approved' && put.winners[0].data.notes === 'theirs' && !put.refused.length && !put.landed.length]);
+  const skipped = pull(Object.assign({}, BASE, { notes: 'theirs' }), GO, ['decision', 'status']);
+  ok.push(['G2 ...and with the earlier stamp it is not written at all, as any pending record', !skipped.winners.length && !skipped.refused.length]);
+  const moved = pull(Object.assign({}, BASE, { sentAt: T + 5 * MIN, items: { tyres: 0 } }), GO, ['decision', 'status']);
+  ok.push(['G3 one sent again since is written though its stamp is the earlier, without the decision, which is refused word for word', moved.winners.length === 1
+    && moved.winners[0].data.status === 'awaiting' && !('decision' in moved.winners[0].data)
+    && JSON.stringify(moved.refused) === JSON.stringify([{ key, store: 'gatechecks', id: 'g1', reason: 'this check changed after you decided: look at it again, then decide' }])]);
+  ok.push(['G4 ...its key kept, as any merge\'s, and nobody told of a collision', moved.merges.indexOf(key) >= 0 && !moved.conflicts.length]);
+  const old = pull(Object.assign({}, BASE, { sentAt: T + 5 * MIN }), GO, ['decision', 'status'], { by: undefined });
+  ok.push(['G5 a sync.js that hands in no opts.by is served as before: it could tell nobody of the refusal', !old.winners.length && !old.refused.length && !old.landed.length]);
+  const none = pull(Object.assign({}, BASE, { status: 'held' }), Object.assign({}, BASE, { updatedAt: NOW - MIN }), []);
+  ok.push(['G6 a check with nothing of this phone\'s on it takes a copy that has moved on whatever the stamps, and nothing is refused: not a hold it only shows either', none.winners.length === 1
+    && none.winners[0].data.status === 'held' && !none.refused.length
+    && !P2.gateSteps('gatechecks', Object.assign({}, BASE, { sentAt: T + 5 * MIN }), Object.assign({}, BASE, { status: 'held', decision: { by: 'u-own', reason: 'no' } }), [], BASE, 'u-sup').refused]);
+  const free = P2.decidePage([rec('gatechecks', 'g1', NOW - 10 * MIN, Object.assign({}, BASE, { status: 'held' }))], { [key]: GO },
+    { now: NOW, by: () => 'u-sup', touched: { [key]: ['status'] }, bases: { [key]: BASE } });
+  ok.push(['G7 one this phone owes nothing on is judged by its stamp alone', !free.winners.length]);
+
+  const S0 = Object.assign({}, BASE); delete S0.sentAt;
+  ok.push(['G8 no sentAt is the same as no sentAt, and as null, and as no time at all', !P2.gateSteps('gatechecks', S0, GO, ['status'], S0, '').moved
+    && !P2.gateSteps('gatechecks', Object.assign({}, S0, { sentAt: null }), GO, ['status'], S0, '').moved
+    && P2.gateSteps('gatechecks', BASE, GO, ['status'], S0, '').moved && P2.gateSteps('gatechecks', S0, GO, ['status'], BASE, '').moved]);
+  const card = P2.gateSteps('jobcards', { status: 'verified' }, { status: 'approved', decision: { reason: 'x' } }, ['status', 'decision'], { status: 'done' }, 'u-sup');
+  ok.push(['G9 a status anywhere else is a field like any other', !card.moved && !card.refused && card.names.length === 2]);
+  const filler = P2.gateSteps('gatechecks', Object.assign({}, BASE, { status: 'approved' }, mine()), Object.assign({}, BASE, { items: { ac: 1 } }), ['items', 'status'],
+    Object.assign({}, BASE, { status: 'open', sentAt: undefined }), 'd-ram');
+  ok.push(['G10 the sending or the release of the person at the bus is left out the same way and is no refusal; their answers stay named', filler.moved
+    && !filler.refused && !filler.landed && filler.names.join() === 'items']);
+
+  const landed = (r) => r.landed && !r.refused, refused = (r) => !r.landed && !!r.refused;
+  ok.push(['G11 the same decision by the same person on the arriving copy stands, now or among its past ones', landed(steps(Object.assign({ status: 'approved' }, mine())))
+    && landed(steps({ sentAt: T + 5 * MIN, status: 'held', decision: { by: 'u-own', at: T + 6 * MIN, verdict: 'hold', reason: 'no' }, pastDecisions: [mine().decision] }))]);
+  ok.push(['G12 the other verdict in the same words is not it', refused(steps(Object.assign({ status: 'held' }, mine({ verdict: 'hold' }))))]);
+  ok.push(['G13 nor the same verdict in other words: what this person wrote here is not on the record', refused(steps(Object.assign({ status: 'approved' }, mine({ reason: 'two trips' }))))]);
+  ok.push(['G14 nor one given before the sending they looked at', refused(steps(Object.assign({ status: 'approved' }, mine({ at: T - 1 }))))]);
+  ok.push(['G15 nor somebody else\'s', refused(steps(Object.assign({ status: 'approved' }, mine({ by: 'u-own' }))))]);
+  const note = (server) => P2.gateSteps('gatechecks', Object.assign({}, BASE, { status: 'approved' }, server), Object.assign({}, BASE, { notes: 'spare short' }),
+    ['notes', 'status'], Object.assign({}, BASE, { status: 'open' }), 'd-ram').done;
+  ok.push(['G16 a step left out, with the copy holding every other thing this device changed, leaves nothing to send; a refused one, or a note the copy lacks, does',
+    steps(Object.assign({ status: 'approved' }, mine())).done && !steps({ sentAt: T + 5 * MIN }).done && note({ notes: 'spare short' }) && !note({})
+    && JSON.stringify(pull(Object.assign({}, BASE, { status: 'approved' }, mine()), GO, ['decision', 'status']).done) === JSON.stringify([key])]);
+  const cut = Object.assign({}, BASE, { status: 'approved' }, mine({ by: 'u-own' }));
+  const again = P2.gateSteps('gatechecks', cut, cut, ['decision', 'status'], BASE, 'u-sup');
+  ok.push(['G17 a row that is the server\'s copy already, its base not moved yet, is neither refused nor a decision that stands', again.moved && !again.refused && !again.landed]);
+  if (say) ok.forEach(([n, c]) => check(n, c));
+  return ok.filter(([, c]) => !c).length;
+}
+if (typeof P.gateSteps === 'function') checkSteps(P, true); else check('G v2/pullapply.js says what of a gate check may be put back (gateSteps)', false);
+for (const [what, from, to] of [
+  ['the verdict is not compared', ' && d.verdict === verdict', ''],
+  ['the words are not compared', ' && d.reason === mine.reason', ''],
+  ['when it was given is not compared', ' && (d.at || 0) >= (base.sentAt || 0)', ''],
+  ['who gave it is not compared', 'd.by === who && ', ''],
+  ['every store\'s status is a step', "if (store !== 'gatechecks' || !copy || !local || !base) return out;", 'if (!copy || !local || !base) return out;'],
+  ['a step left out is always a go or a hold', '    if (verdict && out.names.length < all.length', '    if (out.names.length < all.length'],
+  ['a check with nothing named on it is still somebody\'s decision', '    if (verdict && out.names.length < all.length && ', '    if (verdict && '],
+  ['the row here being the server\'s own copy is not seen', ' && !made.some(function (d) { return sameVal(d, mine); })', ''],
+  ['a refused decision has nothing left to send', '    out.done = !out.refused && ', '    out.done = '],
+  ['a field the copy does not hold is taken for sent', 'out.names.every(function (f) { return sameVal(local[f], copy[f]); })', 'true'],
+  ['a missing sentAt is not the same as null', 'sameVal(copy.sentAt, base.sentAt)', 'copy.sentAt === base.sentAt'],
+  ['a decision left out with no opts.by, so with nobody told', 'const step = owed && by ? ', 'const step = owed ? '],
+  ['a check nobody owes is written against its stamp', 'const step = owed && by ? ', 'const step = by ? ']]) {
+  let broken;
+  try { broken = checkSteps(paFrom(SRC_PA.replace(from, to)), false) > 0; } catch (e) { broken = true; }
+  check('G MUTANT must fail: ' + what, SRC_PA.split(from).length === 2 && broken);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');
 process.exit(fails ? 1 : 0);

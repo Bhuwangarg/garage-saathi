@@ -1394,6 +1394,93 @@ const keysPushed = (srv, who) => [].concat.apply([], srv.pushes.filter((p) => !w
     h.stop();
   }
 
+  /* ===== a refusal found while another person's copy is being opened is on nobody else's list =====
+   * The re-apply after a "stale" answer may put the change on the refused list, from what it has just read. The list
+   * is the open copy's, so it looks again, once it has read, whether the copy it read is still the open one. */
+  {
+    const listOf = (dev, h, uid, name) => dev.ls[name + nsOf(copiesOf(h), uid)];
+    const opens = (h, uid) => { h.Sync.logout(); h.Sync.setActor(''); if (typeof h.Sync.useCopy === 'function') h.Sync.useCopy(uid); };
+    // The owner's change is answered "stale", and the supervisor's copy opens as the re-apply reads.
+    const dev = device();
+    const srv = newServer(fleet());
+    const h = load(dev, srv);
+    await boot(h);
+    await signIn(h, 'u-owner');
+    srv.down = true;
+    await h.DB.get('jobcards', 'j1').then((j) => h.DB.put('jobcards', Object.assign({}, j, { remark: 'waiting for the part' })));
+    srv.down = false;
+    let answered = false, switched = false;
+    srv.refuse = () => { answered = true; return 'stale'; };
+    const read = h.DB._rawGet;
+    h.DB._rawGet = async function () {
+      if (answered && !switched) { switched = true; opens(h, 'u-sup'); }     // not the push's own reads
+      return read.apply(h.DB, arguments);
+    };
+    await h.Sync.tick().catch(() => {});
+    await settle(30);
+    const supQ = JSON.parse(listOf(dev, h, 'u-sup', 'v2Quarantine') || '{}'), ownQ = JSON.parse(listOf(dev, h, 'u-owner', 'v2Quarantine') || '{}');
+    check('RACE 7. a "stale" answer to the owner\'s change to a job card, being re-applied as the supervisor\'s copy opens, puts nothing on '
+      + 'the supervisor\'s refused list, and the change is still on the owner\'s to send', switched
+      && !Object.keys(supQ).length && !Object.keys(ownQ).length && JSON.parse(listOf(dev, h, 'u-owner', 'v2Outbox') || '[]').indexOf('jobcards|j1') >= 0,
+    JSON.stringify({ switched, supQ, ownQ }));
+    h.stop();
+
+    /* A go or a hold on a gate check sent again since goes on that list too (v2/sync.js refuseStep, 22 Dec), from the
+     * re-apply and from a pull. Each has read whose change it was before it says so, and looks again first. */
+    const sent = (at, items) => ({ busId: 'b1', regNo: 'RJ14 PB 1001', status: 'awaiting', sentAt: at, items, updatedAt: at });
+    const go = async (d) => d.DB.put('gatechecks', Object.assign({}, await d.DB.get('gatechecks', 'g1'), { status: 'approved', decision: { reason: 'one trip' }, updatedAt: Date.now() }));
+    const decided = async (then) => {             // the owner approves the first sending with no signal, and it is sent again
+      const dev2 = device(), srv2 = newServer(fleet());
+      srv2.add('gatechecks', 'g1', sent(T0, { ac: { ok: false } }));
+      const h2 = load(dev2, srv2);
+      await boot(h2);
+      await signIn(h2, 'u-owner');
+      srv2.down = true;
+      await go(h2);
+      if (then) await then(dev2, srv2, h2);
+      srv2.down = false;
+      srv2.add('gatechecks', 'g1', sent(Date.now(), { ac: { ok: true }, tyres: { ok: false } }));
+      return [dev2, srv2, h2];
+    };
+    {
+      const [dev2, srv2, h2] = await decided();
+      let refused = false, opened = false;
+      srv2.refuse = () => { refused = true; return 'stale'; };
+      const named = h2.DB.touchedMany;
+      h2.DB.touchedMany = async (...a) => { const got = await named.apply(h2.DB, a); if (refused && !opened) { opened = true; opens(h2, 'u-sup'); } return got; };
+      await h2.Sync.tick().catch(() => {});
+      await settle(30);
+      const q = JSON.parse(listOf(dev2, h2, 'u-sup', 'v2Quarantine') || '{}');
+      check('RACE 8. the owner\'s approval of a gate check sent again since, being re-applied as the supervisor\'s copy opens, puts nothing on the '
+        + 'supervisor\'s refused list, and is still on the owner\'s to send', opened && !Object.keys(q).length
+        && JSON.parse(listOf(dev2, h2, 'u-owner', 'v2Outbox') || '[]').indexOf('gatechecks|g1') >= 0, JSON.stringify({ opened, q }));
+      h2.stop();
+    }
+    {
+      // Both have approved it on this device, and the supervisor's pull has read their row when the owner's copy opens.
+      const [dev2, srv2, h2] = await decided(async (d, sv, x) => {
+        await signOut(x, 'u-owner');
+        sv.down = false; await signIn(x, 'u-sup'); sv.down = true;
+        await go(x);
+      });
+      const named = h2.DB.touchedMany, rows = h2.DB.bulkRawGet;
+      let next = false, opened = false;
+      h2.DB.touchedMany = async (...a) => { const got = await named.apply(h2.DB, a); next = !opened; return got; };
+      h2.DB.bulkRawGet = async function (store) {
+        const got = await rows.apply(h2.DB, arguments);
+        if (next && store === 'gatechecks') { next = false; opened = true; opens(h2, 'u-owner'); }
+        return got;
+      };
+      await h2.Sync.reset().catch(() => {});       // the cursor rewound: this tick pulls before it pushes
+      await settle(30);
+      const q = JSON.parse(listOf(dev2, h2, 'u-owner', 'v2Quarantine') || '{}');
+      check('RACE 9. what a pull of the supervisor\'s finds about their own approval, as the owner\'s copy opens, does not put the owner\'s '
+        + 'approval of the same check on the refused list', opened && !Object.keys(q).length
+        && JSON.parse(listOf(dev2, h2, 'u-owner', 'v2Outbox') || '[]').indexOf('gatechecks|g1') >= 0, JSON.stringify({ opened, q }));
+      h2.stop();
+    }
+  }
+
   /* ===== the first person on a new device uses the first database ===== */
   {
     const dev = device();

@@ -1044,8 +1044,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   /* ---------- refused records, one by one (audit A3 option 3) ------------------------------------------------------
-   * Each record the server would not take, on the open copy's list, with the server's own reason. Its author can
-   * send it again (retry), fix it and save it again (markDirty: a new version is tried again), or discard it. */
+   * Each record the server would not take, on the open copy's list, with the server's own reason; and a go or a hold
+   * left out here because its gate check had moved on, with this build's (refuseStep). Its author can send it again
+   * (retry), fix it and save it again (markDirty: a new version is tried again), or discard it. */
   function refused() {
     return Object.keys(quarantine).map((k) => {
       const i = k.indexOf('|');
@@ -1936,6 +1937,23 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   const asBase = (data, at) => (Number.isInteger(at) && data && typeof data === 'object'
     ? Object.assign({}, data, { updatedAt: at }) : data);
 
+  /* A GO OR A HOLD ON A GATE CHECK THAT HAS MOVED ON SINCE (v2/pullapply.js gateSteps, which says when, and why it is
+   * not put back). Its key goes on the refused list and stays on the "to send" one, as a refusal in a batch leaves it:
+   * nothing sends the old decision, Retry sends back the server's own copy, which changes nothing, and the next one
+   * its author saves takes the key off (markDirty) and starts from the check as it then stands. BEFORE that copy is
+   * written, so a page closed between the two leaves a decision that was told, not one that went without a word.
+   * False when the key is there already: the push of a tick runs before its pull, so the server may have refused this
+   * decision first, and its reason stays. */
+  function refuseStep(key, reason) {
+    if (quarantine[key]) return false;
+    quarantine[key] = { at: Date.now(), status: 409, reason: reason };
+    if (staleRounds[key] !== undefined) { delete staleRounds[key]; saveStaleRounds(); }
+    saveQuarantine();
+    return true;
+  }
+  // Whose change a pending key is: who saved it (markDirty), or whom the server will take it from.
+  const madeBy = (key) => outboxBy[key] || tokenUser();
+
   /* A `"stale"` refusal, resolved without anybody being asked about a clock.
    *
    * The server refused this record because the stored row's updatedAt is not lower
@@ -1947,7 +1965,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * So: take that copy, put this device's change back on top of it (every field
    * DB.touched() names, measured against the copy the change started from, and a
    * field the change took off taken off again -- the same fields a pull puts back,
-   * v2/pullapply.js keepPending), and stamp it above the stored row. A field left
+   * v2/pullapply.js keepPending, less a gate check's steps where the check has moved
+   * on, gateSteps), and stamp it above the stored row. A field left
    * at the server's value here would go home as this device's change on the next
    * push, and the change itself would be gone with nobody told (this lane's probe,
    * 18 Dec: labour hours saved with a note). The `+1` is load-bearing -- step 6
@@ -1956,7 +1975,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * re-stamped, and the key STAYS in the outbox: the next tick pushes it.
    *
    * Returns true if the key is still in play, false if it cannot be resolved here
-   * -- and then the caller names it, with a reason and a Retry. */
+   * -- and then the caller names it, with a reason and a Retry -- or the reason a go
+   * or a hold was left out, on the refused list already. */
   async function reapplyStale(key, r, dg) {
     const rounds = staleRounds[key] || 0;
     if (rounds >= STALE_RETRIES) return false;             // budget spent
@@ -1969,20 +1989,29 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // inside this same budget — one stale job card full of inline photos must not
     // become a 6 MiB response, and must not become a silent loss either.
     if (!srv || !srv.data || typeof srv.data !== 'object') return true;
+    const seq = writeSeq.get(key) || 0;
     const local = DB._rawGet ? await DB._rawGet(store, id) : await DB.get(store, id);
+    const was = {};
+    const fields = (DB.touchedMany ? await DB.touchedMany(store, [id], was) : {})[id] || [];
+    // Another person's copy was opened while this was read: what is said from here on would go on their refused list.
+    if (dg !== null && DB.gen() !== dg) throw staleCopy();
     if (!local) return false;                              // the row went away under us
-    const fields = (DB.touched ? await DB.touched(store, id) : []) || [];
     // Nothing we can name as ours. Not "nothing changed" -- it also means no
     // snapshot was recorded, or an earlier build's was too large to hold, and they
     // are the same answer: do not guess which field was whose. Surface it instead.
     if (!fields.length) return false;
+    const step = PullApply.gateSteps ? PullApply.gateSteps(store, srv.data, local, fields, was[id], madeBy(key)) : { names: fields };
     const merged = Object.assign({}, srv.data);
-    for (const f of fields) { if (local[f] === undefined) delete merged[f]; else merged[f] = local[f]; }
+    for (const f of step.names) { if (local[f] === undefined) delete merged[f]; else merged[f] = local[f]; }
     merged[keyField(store)] = id;                          // the server's copy decides nothing about the key
-    merged.updatedAt = Math.max(Number(srv.updatedAt || 0) + 1, now());
+    // Nothing of ours left on it: the server's copy, at the server's stamp.
+    if (step.names.length) merged.updatedAt = Math.max(Number(srv.updatedAt || 0) + 1, now());
+    if (step.refused) refuseStep(key, step.refused);
     // The change now sits on the server's copy, so that copy is its base, `base` and all (server bug D2).
     await DB.putRaw(store, merged, asBase(srv.data, srv.updatedAt), dg);
-    return true;
+    if (step.done && seq === (writeSeq.get(key) || 0)) dropKey(key);   // nothing left to send (gateSteps), nor saved since
+    if (step.moved && cbApplied) cbApplied(1);             // the pull may not bring this copy again: the screens read it now
+    return step.refused || true;
   }
 
   async function push() {
@@ -2150,8 +2179,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         if (!key) continue;
         byKey.delete(mapKey);
         if (r.reason === 'stale') {
-          // Still in play: the key stays in the outbox and goes out next tick.
-          if (await reapplyStale(key, r, dgPush)) continue;
+          // Still in play: the key stays in the outbox and goes out next tick. Or a decision on a gate check that has
+          // moved on, told with its own reason.
+          const again = await reapplyStale(key, r, dgPush);
+          if (again) { if (again !== true) refusals.push(again); continue; }
           // Two rounds and it still will not land, or we cannot say what this
           // device changed. That is the residual contract §4.1 calls **R**, and it
           // is the one case a person is told about — with a reason and a Retry
@@ -2663,7 +2694,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * wasteful -- it is the only way to learn WHICH row failed, and a record written
    * by another tab between the batch and this retry should win on its own merits
    * rather than be overwritten by a decision taken before it existed. */
-  async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, dg) {
+  async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, onSteps, dg) {
     const g0 = copyGen;
     for (const r of rows) {
       if (g0 !== copyGen) throw staleCopy();      // another person's copy was opened: not this one's to write
@@ -2674,8 +2705,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const d = PullApply.decidePage([r], one,
-        { now: now(), inOutbox: (k) => outbox.has(k), sameBase: DB.sameBase, rFields: DB.rFields,
+        { now: now(), inOutbox: (k) => outbox.has(k), sameBase: DB.sameBase, rFields: DB.rFields, by: madeBy,
           touched: touched || {}, bases: bases || {} });
+      onSteps(d);
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
       if (!d.winners.length) continue;
@@ -2794,10 +2826,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       usable.push(r);
     }
 
+    const spent = new Map();                    // key -> its write count (writeSeq) when the page was decided: noteSteps
     const noteStored = (r) => {
       const key = r.store + '|' + r.id;
       applied++;
       if (pullSkips[key]) { delete pullSkips[key]; savePullSkips(); }
+      if (spent.has(key) && spent.get(key) === (writeSeq.get(key) || 0) && !quarantine[key]) { dropKey(key); saveOutbox(); }
     };
     /* A record that will not store must not be walked past. The cursor used to
      * advance to the page's maxRev regardless, so the server never offered that
@@ -2828,6 +2862,17 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const noteConflict = (c) => {
       const fields = (c && c.fields && c.fields.length) ? ' (' + c.fields.join(', ') + ')' : '';
       pullRefusals.push(((c && c.reason) || 'stale-conflict') + fields);
+    };
+    /* A go or a hold whose gate check has moved on (refuseStep), told once: the page may be decided twice, when its
+     * write fails (applyEachInTurn). One that stands after all takes back a refusal of it, the server's for a decision
+     * sent again after its answer was lost. And a key with nothing left to send leaves the list when its copy is
+     * written (noteStored), unless its author must act on a refusal or something newer has been saved on it since.
+     * Only while the copy this page is for is the open one: both lists are a person's. */
+    const noteSteps = (d) => {
+      if (g0 !== copyGen) throw staleCopy();
+      (d.refused || []).forEach((c) => { if (refuseStep(c.key, c.reason)) pullRefusals.push(c.reason); });
+      (d.landed || []).forEach((key) => { if (quarantine[key]) { delete quarantine[key]; saveQuarantine(); } });
+      (d.done || []).forEach((key) => spent.set(key, writeSeq.get(key) || 0));
     };
 
     const grouped = PullApply.byStore(usable);
@@ -2861,12 +2906,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // so one unreadable store cannot cost the rest of the page.
         locals = null;
       }
-      if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg); continue; }
+      if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, dg); continue; }
 
       // DB.sameBase and DB.rFields: how a field held as a hash is compared, and which fields may collide (keepPending).
       const d = PullApply.decidePage(rows, locals,
-        { now: now(), inOutbox: (k) => outbox.has(k), sameBase: DB.sameBase, rFields: DB.rFields,
+        { now: now(), inOutbox: (k) => outbox.has(k), sameBase: DB.sameBase, rFields: DB.rFields, by: madeBy,
           touched: touched, bases: bases });
+      noteSteps(d);
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
       if (!d.winners.length) continue;
@@ -2900,7 +2946,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const origin = {};
         for (const r of rows) origin[r.store + '|' + r.id] = r;
         const again = d.winners.map((w) => origin[w.store + '|' + w.id] || w);
-        await applyEachInTurn(again, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, dg);
+        await applyEachInTurn(again, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, dg);
       }
     }
     if (g0 !== copyGen) throw staleCopy();
