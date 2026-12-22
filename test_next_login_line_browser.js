@@ -15,6 +15,8 @@
  *       answer it is said that it may be working; when whoever asked has signed out, it is not shown to who has the phone
  *   L5  the first PIN of somebody with no login: the answer that had it is lost, and Try again gives one that works
  *   L6  the same for a bus's crew, at the desk: what to do is said, and the pane has the rows to do it with
+ *   L7  the signal gone and back while a name, or a new login's PIN, is being typed: the box holds what was typed, the
+ *       cursor is where it was, and what is typed on goes in there and is what is saved
  *
  * Run: node test_next_login_line_browser.js        (exits non-zero on any failure)
  * Env: NEXTLOGIN_PORT  port for the server (default 8799; scripts/run-tests.py hands each browser suite one of its own)
@@ -371,6 +373,59 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       await press(p, next); await asks(p, 'Give Line Driver Four a new PIN?'); await yes(p);
       check('L6 opened from there, New PIN shows a PIN that works', await isPin("id = 'u-seam-d4'", await shown(p)));
       check('L6 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L7', async () => {
+      const [me, pin] = await person('owner'), mech = (await person('mechanic'))[0], p = await phone(me, pin);
+      /* what a box holds and where the cursor is in it, null when the cursor is somewhere else; the cursor put there; and
+         words typed on at the cursor, wherever that is */
+      const box = (id) => p.evaluate((i) => { const b = document.getElementById(i); return b && [b.value, document.activeElement === b ? b.selectionStart : null]; }, id);
+      const put = (id, n) => p.evaluate((a) => { document.getElementById(a.id).setSelectionRange(a.n, a.n); return true; }, { id, n });
+      const on = (words) => p.evaluate((w) => document.execCommand('insertText', false, w), words);
+      /* the signal goes, and the form with it; it comes back */
+      const blink = async (name) => {
+        await p.setOffline(true);
+        const away = await until(async () => /Needs a connection/.test(await text(p, sheet(name))) && !(await p.$(sheet(name) + ' input')), 5000);
+        await p.setOffline(false);
+        return away && !!(await until(() => p.$(sheet(name) + ' input'), 5000));
+      };
+      await register(p); await login(p, mech);
+      await press(p, sheet('lgStaff') + ' [data-act="lgRenameGo"]');
+      await p.waitForSelector(sheet('lgRename')); await write(p, '#lg-name', 'Line Typd'); await put('lg-name', 8);
+      check('L7 the signal goes while a login is renamed, and comes back: the box goes and is there again (the check runs what it names)', await blink('lgRename'), await top(p));
+      const b1 = await box('lg-name');
+      check('L7 the box holds the name that was typed, with the cursor where it was', b1 && b1.join() === 'Line Typd,8', b1);
+      await on('e');
+      const b2 = await box('lg-name');
+      await press(p, sheet('lgRename') + ' [data-act="lgSaveGo"]');
+      const w1 = await hears(p), now = (await users("id = '" + mech + "'"))[0];
+      check('L7 typed on, it goes in there, and what the box shows is what is saved', b2 && b2.join() === 'Line Typed,9' && w1 === 'Name saved' && now[1] === 'Line Typed', { b2, w1, now });
+
+      await until(async () => !(await p.$(sheet('lgRename'))), 3000);
+      await p.evaluate(() => { if (document.querySelector('[data-sheet="lgStaff"]')) Kit.sheet.top().close(); return true; });
+      await until(async () => !(await p.$(sheet('lgStaff'))), 3000);
+      const digits = aPin();
+      await press(p, sheet('staffLogins') + ' [data-act="lgAddOpen"]'); await p.waitForSelector(sheet('lgAdd'));
+      await p.type('#lg-name', 'Line Blink'); await press(p, sheet('lgAdd') + ' [data-act="lgRole"][data-args="store"]'); await p.type('#lg-pin', digits.slice(0, 2));
+      const gone = await blink('lgAdd'), name = await box('lg-name'), half = await box('lg-pin');
+      check('L7 a new login half typed: the name is there, and the PIN so far with the cursor after it', gone && name && name.join() === 'Line Blink,' && half && half[0] === digits.slice(0, 2) && half[1] === 2,
+        { gone, name, digits: half && half[0].length, right: !!half && half[0] === digits.slice(0, 2), at: half && half[1] });
+      await on(digits.slice(2));
+      await press(p, sheet('lgAdd') + ' [data-act="lgAddGo"]');
+      const w2 = await hears(p);
+      check('L7 typed on and added: the login has the role chosen before and the PIN typed on both sides of the gap', w2 === 'Login added for Line Blink' && await isPin("name = 'Line Blink' AND role = 'store'", digits), w2);
+
+      /* somebody who has gone to another box meanwhile is not pulled back */
+      await press(p, sheet('staffLogins') + ' [data-act="lgAddOpen"]'); await p.waitForSelector(sheet('lgAdd'));
+      await p.type('#lg-name', 'Line Else');
+      await p.setOffline(true);
+      await until(async () => !(await p.$(sheet('lgAdd') + ' input')), 5000);
+      await p.evaluate(() => { document.querySelector('[data-sheet="lgAdd"] .k-close').focus(); return true; });
+      await p.setOffline(false);
+      await until(() => p.$(sheet('lgAdd') + ' input'), 5000);
+      const b3 = await box('lg-name');
+      check('L7 whoever has gone somewhere else meanwhile stays there', b3 && b3.join() === 'Line Else,', b3);
+      check('L7 nothing went wrong on the page', !quiet(p), quiet(p));
     }),
   ]);
 });

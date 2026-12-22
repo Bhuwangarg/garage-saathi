@@ -18,6 +18,7 @@
  *      real bad line are test_login_repeat.py's and test_next_login_line_browser.js's
  *   7. a new PIN whose answer is lost may be working: that is said, the next press sends the same PIN, and it is shown
  *      once the server has said yes; meanwhile it is kept for whoever asked and is nowhere else (claim 2)
+ *   8. the two forms, drawn again when the signal comes back, hold what was typed in them, which is what they send
  * Each claim was broken once, alone, and watched go red; the mutation is in the build report. */
 const assert = require('assert');
 const fs = require('fs');
@@ -829,6 +830,43 @@ const no = (call, status) => Object.assign(new Error(call + ' ' + status), { sta
     assert.deepStrictEqual(calls, [['u-cm', 'Crew Chief']]);
     assert.deepStrictEqual(toasts, ['Name saved']);
     assert.strictEqual(h.closed, 1);
+  });
+  /* 22 Dec 2026: Rename was drawn again with the old name in it, and Save sent the typed one. What a real Chrome shows,
+     and where the cursor is, is test_next_login_line_browser.js L7. */
+  await test('the signal goes and comes back over a half-filled form: its boxes show what was typed, and that is what is sent', async () => {
+    const heard = { online: [], offline: [] };
+    global.addEventListener = (t, f) => { heard[t].push(f); };
+    global.removeEventListener = (t, f) => { heard[t].splice(heard[t].indexOf(f), 1); };
+    const signal = (on) => { online(on); heard[on ? 'online' : 'offline'].slice().forEach((f) => f()); };
+    /* a sheet, what its body says now, and what one of its boxes holds: null when the box is not there */
+    const open = (spec) => {
+      const h = Kit.sheet.open(spec); h.now = spec.body; h.update = (html) => { h.now = html; }; spec.onOpen(h);
+      h.type = (id, value) => h.el.listeners.input.forEach((f) => f({ target: { id, value } }));
+      h.box = (id) => { const tag = h.now.match(new RegExp('<input[^>]*id="' + id + '"[^>]*>')); return tag && (tag[0].match(/ value="([^"]*)"/) || [0, ''])[1]; };
+      return h;
+    };
+    try {
+      const sent = [];
+      global.Sync = { renameStaff: async (id, name) => { sent.push(name); return {}; }, addStaff: async (o) => { sent.push([o.name, o.role, o.pin]); return { id: 'u-n', name: o.name, role: o.role }; } };
+      const r = open(sheets.lgRename({ id: 'u-st' }, ctxFor('owner')));
+      assert.strictEqual(r.box('lg-name'), 'Store One', 'it opens with the name the login has');
+      r.type('lg-name', 'Store Two');
+      signal(false);
+      assert(r.box('lg-name') === null && /Needs a connection/.test(r.now), 'without a signal there is no box, and it says why');
+      signal(true);
+      assert.strictEqual(r.box('lg-name'), 'Store Two', 'Rename');
+      r.el.acts.lgSaveGo({}); await settle();
+      assert.deepStrictEqual(sent.splice(0), ['Store Two']);
+
+      const a = open(sheets.lgAdd(undefined, ctxFor('owner')));
+      a.type('lg-name', 'New Person'); a.el.acts.lgRole({ args: 'store' }); a.type('lg-pin', '7390');
+      signal(false); assert.strictEqual(a.box('lg-name'), null); signal(true);
+      assert.deepStrictEqual([a.box('lg-name'), a.box('lg-pin')], ['New Person', '7390'], 'New login');
+      assert(/aria-selected="true" data-act="lgRole" data-args="store"/.test(a.now), 'and the role chosen');
+      a.el.acts.lgAddGo({}); await settle();
+      assert.deepStrictEqual(sent, [['New Person', 'store', '7390']]);
+      assert.deepStrictEqual([heard.online.length, heard.offline.length], [0, 0], 'both closed: nothing listens for the signal any more');
+    } finally { delete global.addEventListener; delete global.removeEventListener; }
   });
   await test('lgRename: an empty name sends nothing', async () => {
     let n = 0; global.Sync = { renameStaff: async () => { n++; } };
