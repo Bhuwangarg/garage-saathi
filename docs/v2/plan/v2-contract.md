@@ -857,17 +857,18 @@ and the list of what waits to be sent, and each remembers what it saved itself.
   it found on the list when it opened. A change another tab left there it sends after half
   a minute of good pulls with the key still on the list, that tab taken for closed: not one
   the server has refused, whose person has been told, and not a record that still holds a
-  photo's bytes, which the tab with the photo sends. What it only had from the list it
-  forgets when the key has left it.
-- What it saved itself it forgets when another tab says that it is settled: taken by the
-  server, overtaken, or thrown away. Each look a tab takes at the records to send or to
-  settle them has a number (`v2Looks`), and beside the list stands the look that settled a
-  key (`v2Settled`, the latest 500). A save made before that look was in what it saw; one
-  made since is not, and stays. By count, for the device's clock may be put back in
-  between. A key only gone from the list says nothing, a tab of an older build writes the
-  list without it. A change that had gone from the other tab was sent again hours later, on
-  a card others had changed since: refused, its person told; or, saved on top of, sent
-  whole, over what they had changed.
+  photo's bytes, which the tab with the photo sends.
+- What is its to send, saved there or found, it forgets when another tab says that it is
+  settled: taken by the server, overtaken, or thrown away. Each look a tab takes at the
+  records to send or to settle them has a number (`v2Looks`), and beside the list stands
+  the look that settled a key (`v2Settled`, the latest 500), written before the key goes
+  off it. A save made before that look was in what it saw; one made since is not, and
+  stays; what was found is settled by any word later than the one there was of it then. By
+  count, for the device's clock may be put back in between. A key only gone from the list
+  says nothing, a tab of an older build writes the list without it: it stays with the tab
+  that has it, and is on the list again at its next push. A change that had gone from the
+  other tab was sent again hours later, on a card others had changed since: refused, its
+  person told; or, saved on top of, sent whole, over what they had changed.
 - What the server refused is the person's as well, not the tab's: every tab lists it, with
   the reason and whose it is, and sent again or thrown away in one it is off the list of
   each. What waits (`info().pending`, `pendingIds`) is counted over all of them.
@@ -1448,6 +1449,8 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, a driver's own check** is the one they started, judged on the stored record: with the pair the id alone was enough to release a round the supervisor was running for them. | The sweep's lead (server review, `test_gateround.py`) |
 | 2026-12-22 | **§4.7, a change the server refused** — what somebody else changed on the record is on the phone under it, also when their copy came down while the change was still on its way: that store is read again from there once the change is refused. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, what one tab has settled** the others of that person know, and what the server refused is on one list for all of them. A change that had gone from one tab was sent again by the other, whole, over what others had changed, or refused with its person told; a refusal thrown away in one stayed on the other's list. No server change. | The sweep's lead (`test_sync_days.js`, days with a second tab) |
+| 2026-12-22 | **§4.7, what a tab found on the list** it lets go only when another tab says it is settled, as it does its own saves. Taken for settled once off the list, a change found by a tab reopened on this build was lost with nobody told when a tab of the build before, open beside it, saved anything. No server change. | The sweep's lead (the whole app's review, `test_sync_tabs.js` 11) |
+| 2026-12-22 | **A copy an earlier build left wrong is read again, once** (`v2ReadAgain`, one for each person's copy) — a phone whose clock ran ahead kept its own copy of a record over what others changed after it, and the server's pulls passed over records two containers wrote at once. Both are mended (§4.3, §2.2), and the copies already wrong stayed so. A page a tick behind the cursor, without the GPS events: at the fleet's size 21 pages for the owner and the supervisor, 9 for the store, 5 for a mechanic, 1 for a driver. No server change. | The sweep's lead (the whole app's review, `test_seam_data_upgrade.js` 7) |
 | 2026-12-22 | **§4.7, a slow answer does not move the phone's clock** — an offset that fits between the question and the answer stays. One taken as of the answer's arrival stamped the next saves early by the time it was on its way, and a second save of a part was refused as older. No server change. | The sweep's lead (`test_sync_days.js`, day 1020 of fields one person changes) |
 | 2026-12-22 | **§4.4 `gatechecks`, a held check gone over again** — no server change: what `_guard_gatecheck` has asked for all along is written down. An answer changed on a held check is sent with `status: open`; both new apps sent it as `held` and had it refused, "invalid gate check status". | The sweep's lead (`test_next_gate.js` G4, `test_v2_gate.js`, `test_gatecheck.py`) |
 | 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |

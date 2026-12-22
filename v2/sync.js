@@ -127,7 +127,7 @@ const Sync = (function () {
    * `:<their id>` after it for everybody else (`ns`, set by useCopy() below). The session, the server's clock, the
    * flags, the back-off and the one-time jobs stay the device's: one person signed in at a time, one device. */
   const PER_COPY = ['outbox', 'outboxBy', 'quarantine', 'photoQueue', 'lastRev', 'lastRevDeferred', 'tableMax',
-                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch', 'v2PhotoRefused', 'v2Settled', 'v2Looks'];
+                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch', 'v2PhotoRefused', 'v2Settled', 'v2Looks', 'v2ReadAgain'];
   let ns = '';
   const own = (k) => {
     const base = Object.prototype.hasOwnProperty.call(OWN, k) ? OWN[k] : k;
@@ -410,7 +410,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // The first-screen pass's cursor. In memory and never written down: it is a
   // head start, not a record of what this device has.
   let scratchRev = 0;
-  /* The re-read's cursor, `{ rev, upTo, checkOld }`, or null: see rereadStep().
+  /* The re-read's cursor, `{ rev, upTo, checkOld, defer }`, or null: see rereadStep() and readAgainOnce().
    * Stored, so a reload carries on from the page it had reached. */
   let reread = null;
   try {
@@ -468,7 +468,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * reached the server open, and nothing was left to send). push() notes the count when it reads a record and takes
    * the key off only if no write came after. In memory only: what it guards is one push, inside one page. */
   const writeSeq = new Map();
-  const savedAt = new Map();                 // the keys of this tab's own saves still to go -> how many looks there had been (look)
+  const savedAt = new Map();                 // every key of `outbox` -> what a word that it is settled must be past (readList)
   let actor = ls.getItem('syncActor') || '';
   // Server clock minus this phone's clock, from the last pull. Evidence stamped
   // with a time (attendance) uses the server's clock, not a phone set back.
@@ -609,19 +609,22 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   /* THE LIST ON THE DEVICE IS THE COPY'S, AND A PERSON'S TABS SHARE IT (22 Dec 2026). A tab keeps what it has to send in
    * memory (`outbox`) and used to write that whole over the stored list, so the other tab's changes went off it: one
    * saved with no signal in a tab that was then closed was on no list, and never sent. It writes its own keys and the
-   * rest of the list as it finds it (`others`), less what it has done with since it last wrote (`off`). A key it had
-   * from the list, not from a save of its own, and is not there any more was settled by another tab, and goes.
-   *   One it saved itself is not let go for that -- a tab of an older build writes the list without it -- but when the
-   * tab that settled it says so. Every look a tab takes at the records, to send or to settle them, has a number, one more
-   * than the last (`v2Looks`), and `v2Settled` is { key: the look that settled it }: a save made here before that look was
-   * in what it saw. By count and not by the clock, which may be put back in between. Kept, such a key went out again as
-   * this tab found the line: a change that had gone hours before, from a copy others had changed since, was refused as
-   * older and its person told; and the next save of the record was measured from nothing, so the whole old copy went over
-   * what others had written.
+   * rest of the list as it finds it (`others`), less what it has done with since it last wrote (`off`).
+   *   A key of its own is let go when the tab that settled it says so, never because the list no longer has it: a tab of
+   * an older build writes the list without it. Taken for settled, a change this tab had found on the list as it opened was
+   * lost with nobody told, the first day of a new build, when a tab of the old one beside it saved anything (review of
+   * 22 Dec). Off the list it goes back on it at the next push (`knocked`).
+   *   Every look a tab takes at the records, to send or to settle them, has a number, one more than the last (`v2Looks`),
+   * and `v2Settled` is { key: the look that settled it }: a save made here before that look was in what it saw, and a key
+   * found on the list is settled by any word later than the one there was of it then. By count and not by the clock, which
+   * may be put back in between. Kept, such a key went out again as this tab found the line: a change that had gone hours
+   * before, from a copy others had changed since, was refused as older and its person told; and the next save of the
+   * record was measured from nothing, so the whole old copy went over what others had written.
    *   What the server refused is the copy's as well (`quarantine`), and the stored one is the truth: each tab kept its
    * own and wrote it over the others', so a refusal was on one tab's list only, and stayed there after its person had
    * sent it again, or thrown it away, in the other. */
-  let listText, doneText, refusedText, doneWith = {}, others = new Set();
+  const parseJson = (raw, dflt) => { try { const v = JSON.parse(raw || 'null'); return v == null ? dflt : v; } catch (e) { return dflt; } };
+  let listText, doneText, refusedText, doneWith = {}, others = new Set(), knocked = false;
   const off = new Set(), leftBehind = new Set(), SETTLED_KEPT = 500;
   function readRefused() {
     const text = ls.getItem('quarantine');
@@ -634,26 +637,29 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     listText = text; doneText = done; doneWith = parseJson(done, {}) || {};
     const l = parseJson(text, []), on = new Set(Array.isArray(l) ? l : []);
     outbox.forEach((k) => {
-      if (savedAt.has(k) ? doneWith[k] > savedAt.get(k) : !on.has(k)) { outbox.delete(k); savedAt.delete(k); leftBehind.delete(k); }
+      if (doneWith[k] > savedAt.get(k)) { outbox.delete(k); savedAt.delete(k); leftBehind.delete(k); }
     });
+    knocked = [...outbox].some((k) => !on.has(k));
     others = new Set([...on].filter((k) => !outbox.has(k) && !off.has(k)));
   }
   const looked = () => Number(ls.getItem('v2Looks')) || 0;
   // Storage full: the number stands, and a save made in it stays on the list of the tab that made it.
   const look = () => { try { ls.setItem('v2Looks', String(looked() + 1)); } catch (e) { /* as it says */ } return looked(); };
+  const find = (key) => savedAt.set(key, doneWith[key] || 0);       // a key this tab has from the list
+  readList(); outbox.forEach(find);
   // This tab's to send from now on.
   function takeUp(key) { outbox.add(key); others.delete(key); off.delete(key); leftBehind.delete(key); savedAt.set(key, looked()); }
   // `asOf`: the look that found these keys settled. Without one, everything saved until now is.
   const saveOutbox = (asOf) => {
     readList();
     const text = JSON.stringify([...outbox, ...others]);
-    ls.setItem('outbox', text); listText = text;
-    if (off.size) {
+    if (off.size) {                                      // said before the key is off the list, or another tab could look in between
       off.forEach((k) => { delete doneWith[k]; doneWith[k] = asOf || look(); });    // the latest last
       Object.keys(doneWith).slice(0, -SETTLED_KEPT).forEach((k) => { delete doneWith[k]; });
       try { doneText = JSON.stringify(doneWith); ls.setItem('v2Settled', doneText); } catch (e) { doneText = undefined; }
-      off.clear();
     }
+    ls.setItem('outbox', text); listText = text; knocked = false;
+    off.clear();
     for (const k of Object.keys(outboxBy)) if (!outbox.has(k)) delete outboxBy[k];
     let by = outboxBy;
     if (others.size) {                                   // whose the others are stays with them
@@ -681,7 +687,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (quarantine[k]) return;
       if (!seenThere.has(k)) { seenThere.set(k, at); return; }
       if (Math.abs(at - seenThere.get(k)) < LEFT_BEHIND_MS) return;
-      outbox.add(k); others.delete(k); leftBehind.add(k); seenThere.delete(k);
+      outbox.add(k); others.delete(k); find(k); leftBehind.add(k); seenThere.delete(k);
       if (by[k]) outboxBy[k] = by[k];
     });
   }
@@ -749,7 +755,6 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * move to per-person copies took out of a copy (settleCopies). One page a tick, after the tick's own work, like the
    * re-read. Kept per copy. One with a `key` is the copy a pull left out for that record's waiting change (noteLeftOut):
    * read from there on, and only if the change is refused (refetchStep). */
-  const parseJson = (raw, dflt) => { try { const v = JSON.parse(raw || 'null'); return v == null ? dflt : v; } catch (e) { return dflt; } };
   let refetch = (parseJson(ls.getItem('v2Refetch'), []) || []).filter((j) => j && typeof j.store === 'string' && typeof j.rev === 'number');
   const saveRefetch = () => { try { if (refetch.length) ls.setItem('v2Refetch', JSON.stringify(refetch)); else ls.removeItem('v2Refetch'); } catch (e) { /* next tick */ } };
   function addRefetch(storeName) {
@@ -767,7 +772,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     lastSyncAt = readSyncedAt();
     outbox = new Set(); listText = doneText = refusedText = undefined; off.clear(); savedAt.clear(); seenThere.clear(); leftBehind.clear();
     readList();
-    outbox = others; others = new Set();
+    outbox = others; others = new Set(); outbox.forEach(find);
     outboxBy = parseJson(ls.getItem('outboxBy'), {}) || {};
     photoQ = parseJson(ls.getItem('photoQueue'), {}) || {};
     refusedPhotos = null;                    // this copy's refused photos, read when first asked (photoRefused)
@@ -777,6 +782,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     reread = rr && typeof rr.rev === 'number' && typeof rr.upTo === 'number' && rr.upTo > rr.rev ? rr : null;
     refetch = (parseJson(ls.getItem('v2Refetch'), []) || []).filter((j) => j && typeof j.store === 'string' && typeof j.rev === 'number');
     scratchRev = 0;
+    readAgainOnce();
   }
 
   /* ---------- the copies on this device: one per person (audit A3, round 2) ----------------------------------------
@@ -2238,6 +2244,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   async function push() {
     await flushPhotos();                       // the links of the photos that have gone, and the next one started
     readList();                                // what another tab has settled since is not sent again
+    if (knocked) saveOutbox();
     if (!outbox.size) return;
     /* The copy this push is made from. An answer that comes back after another person's copy was opened is about
      * the copy before: applied now it would take keys off the wrong list. It is dropped; the keys are still on their
@@ -3042,7 +3049,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * its way, or in another tab. Not under a refusal: that change has been told, and the copy may land. */
   const meetsAtPush = (key, owed) => !(DB.rFields || {})[key.slice(0, key.indexOf('|'))] && owed(key) && !quarantine[key];
 
-  async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, onSteps, onLeftOut, dg) {
+  async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, onSteps, onLeftOut, dg, again) {
     const g0 = copyGen;
     for (const r of rows) {
       if (g0 !== copyGen) throw staleCopy();      // another person's copy was opened: not this one's to write
@@ -3055,7 +3062,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       const owed = waits();
       if (local && meetsAtPush(key, owed)) { onLeftOut(r, local, owed); continue; }
       const d = PullApply.decidePage([r], one,
-        { now: now(), inOutbox: owed, sameBase: DB.sameBase, rFields: DB.rFields, by: madeBy,
+        { now: now(), again: again, inOutbox: owed, sameBase: DB.sameBase, rFields: DB.rFields, by: madeBy,
           touched: touched || {}, bases: bases || {} });
       onSteps(d);
       d.merges.forEach(onMerge);
@@ -3088,10 +3095,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // job it is for -- a rewind that ends the re-read meanwhile must not have
     // this page write its cursor back.
     const job = (opts && opts.reread) ? reread : refetchJob;
-    if (opts && opts.reread && !job) return false;
+    const readAgain = !!(opts && opts.reread);
+    if (readAgain && !job) return false;
     const since = scratch ? scratchRev : job ? job.rev : only ? lastRevDeferred : lastRev;
     const filter = only ? '&store=' + encodeURIComponent(only.join(','))
-      : defer ? '&defer=' + encodeURIComponent(defer.join(',')) : '';
+      : defer || (job && job.defer) ? '&defer=' + encodeURIComponent((defer || DEFERRED_STORES).join(',')) : '';
     // Bounded, and the bound covers reading the body too -- a stall can just as
     // easily be mid-response as before the first byte, so clearing the timer the
     // moment the headers land would leave the part that carries the records
@@ -3299,11 +3307,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       }
       const owed = waits(), page = rows;
       if (locals) rows = rows.filter((r) => !(locals[r.store + '|' + r.id] && meetsAtPush(r.store + '|' + r.id, owed)));
-      if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, noteLeftOut, dg); continue; }
+      if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, noteLeftOut, dg, readAgain); continue; }
 
       // DB.sameBase and DB.rFields: how a field held as a hash is compared, and which fields may collide (keepPending).
       const d = PullApply.decidePage(rows, locals,
-        { now: now(), inOutbox: owed, sameBase: DB.sameBase, rFields: DB.rFields, by: madeBy,
+        { now: now(), again: readAgain, inOutbox: owed, sameBase: DB.sameBase, rFields: DB.rFields, by: madeBy,
           touched: touched, bases: bases });
       noteSteps(d);
       d.merges.forEach(noteMerge);
@@ -3348,7 +3356,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const origin = {};
         for (const r of rows) origin[r.store + '|' + r.id] = r;
         const again = d.winners.map((w) => origin[w.store + '|' + w.id] || w);
-        await applyEachInTurn(again, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, noteLeftOut, dg);
+        await applyEachInTurn(again, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, noteLeftOut, dg, readAgain);
       }
     }
     if (g0 !== copyGen) throw staleCopy();
@@ -3432,6 +3440,21 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (reread === job && (!more || job.rev >= job.upTo)) { reread = null; saveReread(); }
   }
 
+  /* ONCE PER COPY, WHAT EARLIER BUILDS LEFT WRONG ON IT (review of 22 Dec 2026). A phone kept its own copy of a record
+   * when that was stamped later than the one that came, so one whose clock ran ahead never showed what others changed in
+   * the minutes after its own save; and the server's pulls passed over records that two of its containers wrote at once.
+   * Both are mended, but a copy that is wrong already would stay so, and say "synced", until somebody changed the record
+   * again: a gate check held on the supervisor's phone, sent again by the driver an hour ago. So the table is read again
+   * behind the cursor, as above: nothing on the screen goes back to "loading". Not the GPS events: they are more than
+   * half of it, and never change once written. A copy that starts from nothing now has nothing to read again. */
+  function readAgainOnce() {
+    try {
+      if (ls.getItem('v2ReadAgain')) return;
+      if (lastRev > 0) { reread = { rev: 0, upTo: Math.max(lastRev, reread ? reread.upTo : 0), checkOld: false, defer: !reread }; saveReread(); }
+      ls.setItem('v2ReadAgain', String(Date.now()));
+    } catch (e) { /* storage full: at the next start */ }
+  }
+
   /* One page of the first store waiting to be read again (refetch, above), after the tick's own work. A rewind of the
    * whole cursor fetches it anyway, and the job ends with the store's last page. One for a record whose change waits
    * stays while it does, and goes when the change went through; refused, it has its turn: decidePage then takes the copy,
@@ -3487,6 +3510,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     backfillOnce().then(kick);               // enqueue any stranded records, then sync
     tick();
     healOnce();                              // once per device: re-read the table
+    readAgainOnce();                         // once per copy, behind the cursor
   }
 
   /* The sync destination decides where every later PIN and session goes, so only

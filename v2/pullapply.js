@@ -121,6 +121,7 @@
   /* records: the page, already validated (store known, data an object, key matching).
    * locals:  { "store|id": row|null } for exactly those records, read in bulk.
    * opts.now:       the clock, injected so this is testable.
+   * opts.again:     the page is one of the table read again: see where it is used.
    * opts.inOutbox:  (key) => boolean, whether we still owe the server that record.
    * opts.touched:   { "store|id": [field names] } for the keys we still owe, read in
    *                 bulk from DB.touched() before this runs. A map rather than a
@@ -224,7 +225,9 @@
       const owed = inOutbox(key);
       const step = owed && by ? gateSteps(r.store, r.data, local, touched[key], bases[key], by(key)) : null;
 
-      if (!local || unredact || remoteTs > localAt || (step && step.moved)) {
+      /* A page of the re-read (opts.again; v2/sync.js readAgainOnce): with nothing of ours on its way the server's copy is
+       * right whichever is stamped later. The copy to be put right is one stamped by a clock that ran ahead. */
+      if (!local || unredact || remoteTs > localAt || (o.again && !owed && remoteTs !== localTs) || (step && step.moved)) {
         if (step && step.refused) refused.push({ key: key, store: r.store, id: r.id, reason: step.refused });
         if (step && step.landed) landed.push(key);
         if (step && step.done) done.push(key);

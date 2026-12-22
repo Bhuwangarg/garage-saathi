@@ -181,7 +181,7 @@ async function before() {
   PEOPLE['crew manager'] = await K.makeUser('Test Crew Manager', 'crewmanager');
   const dk = await K.makeUser('Test Desk', 'supervisor');
   for (const as of ['u-owner', 'u-sup']) await K.seed([].concat(...EDITS.filter((e) => (e.as || 'u-owner') === as).map((e) => [].concat(...WAYS.map((w) => e.seed(w))))), as);
-  await K.seed([bus('b-su-1', 1), bus('b-su-2', 2), driver('c-pc', 40)].concat(['j-off-live', 'j-off-up', 'j-off-stays', 'j-off-back', 'j-off-open', 'j-twice', 'j-next', 'j-again', 'j-fast', 'j-fast2'].map((id) => card(id))));
+  await K.seed([bus('b-su-1', 1), bus('b-su-2', 2), driver('c-pc', 40)].concat(['j-off-live', 'j-off-up', 'j-off-stays', 'j-off-back', 'j-off-open', 'j-twice', 'j-next', 'j-again', 'j-fast', 'j-fast2', 'j-fast3', 'j-fast4'].map((id) => card(id))));
   const at = async (d, uid) => { await d.open({ root: OLD }); await d.signIn(uid); return d; };
   await K.seed([bus('b-gc-early', 30), driver('c-gc-early', 30, { busId: 'b-gc-early', driverSlot: 'driver1' })]);
   await K.seed([{ store: 'gatechecks', id: 'gc-su-early', at: T, data: { busId: 'b-gc-early', regNo: 'XX00 SU 0030', driverId: 'c-gc-early', driverName: 'Test Driver 30', startedAt: T, date: 'early', selfie: PH(8), faceVerified: false,
@@ -296,9 +296,15 @@ K.run([
     await pc.signIn(PEOPLE['crew manager']);
     pc.offline();
     await phone(pc, 'c-pc', '9000000097');
-    // a PC three hours fast: one change sent, one waiting
+    // a PC three hours fast: one change sent, one waiting; and what the build before leaves wrong on it
     await fast.edit('j-fast', (c) => { c.remark = 'ask for the invoice'; });
+    await fast.edit('j-fast3', (c) => { c.priority = 'high'; });
     await sync(fast);
+    await desk.edit('j-fast3', (c) => { c.problem = 'Clutch and gearbox'; });
+    await sync(desk, fast);
+    check('what somebody changes after it on the PC\'s card does not show there', (await server('jobcards', 'j-fast3')).problem === 'Clutch and gearbox' && (await fast.row('jobcards', 'j-fast3')).problem === 'Clutch slipping');
+    Object.keys(fast.disk.dbs).forEach((n) => { const s = fast.disk.dbs[n].stores.jobcards; if (s) s.rows.delete('j-fast4'); });     // as when its server's pull passed over one
+    check('nor does a card that a pull passed over', !await fast.row('jobcards', 'j-fast4'));
     fast.offline();
     await fast.edit('j-fast2', (c) => { c.remark = 'ask for the invoice'; });
     await meanwhile('live', 'up', 'stays');
@@ -389,6 +395,8 @@ K.run([
     check('as it was left', left(x), [x.had.owes, x.has.owes]);
     await online(fast);
     check('the change that waited is on the server', (await server('jobcards', 'j-fast2')).remark === 'ask for the invoice');
+    check('what the build before did not show there shows now, and the card its pull had passed over is there', (await fast.row('jobcards', 'j-fast3')).problem === 'Clutch and gearbox' && !!await fast.row('jobcards', 'j-fast4'),
+      [await fast.row('jobcards', 'j-fast3'), await fast.row('jobcards', 'j-fast4')]);
     await desk.edit('j-fast', (c) => { c.remark = 'invoice received'; });
     await sync(desk, fast);
     check('and what somebody else changes reaches the PC, over a copy the build before had stamped three hours ahead', (await fast.row('jobcards', 'j-fast')).remark === 'invoice received', (await fast.row('jobcards', 'j-fast')).remark);

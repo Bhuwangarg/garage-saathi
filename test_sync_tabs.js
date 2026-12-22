@@ -22,6 +22,8 @@
  *   9  what both saved before one of them sent it is not sent again by the other, whatever the clock did in between; what
  *      is saved after that is, and what a tab saved in one person's copy says nothing of the next one's
  *  10  an answer that comes after the other tab's pull has taken the change in: nothing is owed, nothing goes again
+ *  11  a tab of an older build writes the list without what this one found on it, as it opened or when another was
+ *      closed: it goes all the same, and is on the list again; what another tab has sent or is sending goes once
  *
  * The devices are the sync engine's own files against the real server on a clock the checks move (sync_days_kit.js).
  *
@@ -658,6 +660,98 @@ CASES.push(['10b but one saved as the other tab writes that page is not lost wit
   check('the first tab saved between the second\'s write and its word that nothing waits', landed === 1);
   await w.run(30000);
   check('it went, and the office is told that it may not answer for the driver', one.sent.length === 2 && one.told.length === 1, J([one.sent.length, one.told]));
+  await w.close();
+}]);
+
+/* What a tab of an older build does to the list: it writes its own over it, here with nothing left to send. */
+const olderTabWrites = (d) => d.write('v2Outbox', []);
+
+CASES.push(['11 a change found on the list as the tab opened goes, though a tab of an older build writes the list without it', async () => {
+  for (const [store, id, change] of [['jobcards', 'j1', { priority: 'high' }], ['parts', 'p1', { minQty: 7 }]]) {
+    const [w, one, two, own] = await garage();
+    off(one, two);
+    await one.save(store, id, change);
+    await w.run(3000);
+    two.close();
+    const page = await one.again({ name: 'the first tab, opened again' });
+    await w.run(5000);
+    check(store + ': it is on the list', page.waiting().join() === store + '|' + id, J(page.waiting()));
+    olderTabWrites(page);
+    await w.run(400);
+    check(store + ': off the list, it is still said to be waiting', page.Sync.info().pending === 1, page.Sync.info().pending);
+    await w.run(9000);
+    check(store + ': and it is on the list again', page.waiting().join() === store + '|' + id, J(page.waiting()));
+    olderTabWrites(page);
+    back(page);
+    await w.run(60000);
+    await holds(w, store + ': it went', store, id, change);
+    check(store + ': once', page.sent.length === 1, page.sent.length);
+    await agreed(w, store, [page, own]);
+    await w.close();
+  }
+}]);
+
+CASES.push(['11a nor is one lost that a closed tab left, taken up and not yet sent', async () => {
+  const [w, one, two, own] = await garage();
+  off(two);
+  await two.save('jobcards', 'j1', { priority: 'high' });
+  await w.run(1000);
+  two.close();
+  let out = 0;
+  one.onSend = () => { out++; off(one); throw new TypeError('Failed to fetch'); };
+  for (let i = 0; i < 60 && !out; i++) await w.run(1000);
+  check('the tab left open took it up and could not send it', out === 1 && !one.sent.length, J([out, one.sent.length]));
+  olderTabWrites(one);
+  await w.run(5000);
+  one.onSend = null;
+  back(one);
+  await w.run(60000);
+  await holds(w, 'it went', 'jobcards', 'j1', { priority: 'high' });
+  await agreed(w, 'then', [one, own]);
+  await w.close();
+}]);
+
+CASES.push(['11b nor does that one go twice, when a tab opened meanwhile has sent it', async () => {
+  const [w, one, two, own] = await garage();
+  off(two);
+  await two.save('jobcards', 'j1', { priority: 'high' });
+  await w.run(1000);
+  two.close();
+  let out = 0;
+  one.onSend = () => { out++; off(one); throw new TypeError('Failed to fetch'); };
+  for (let i = 0; i < 60 && !out; i++) await w.run(1000);
+  one.onSend = null;
+  const next = await one.tab({ name: 'a tab opened meanwhile', online: true });
+  await w.run(60000);
+  check('the new tab sent it', out === 1 && one.sent.length === 1 && !next.waiting().length, J([out, one.sent.length, next.waiting()]));
+  await own.save('jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
+  await w.run(1000);
+  back(one);
+  await w.run(30000);
+  check('it went once', one.sent.length === 1, one.sent.length);
+  await holds(w, 'and what the owner changed after that stands', 'jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
+  await agreed(w, 'then', [one, next, own]);
+  await w.close();
+}]);
+
+CASES.push(['11c nor one found on the list while another tab\'s push of it is out', async () => {
+  const [w, one, two, own] = await garage();
+  two.close();
+  slowAnswer(one);
+  await one.save('jobcards', 'j1', { priority: 'high' });
+  for (let i = 0; i < 80 && !one.sent.length; i++) await w.run(100);
+  const next = await one.tab({ name: 'a tab opened meanwhile', online: false });
+  await w.run(3000);
+  check('it found the change on the list', next.waiting().join() === 'jobcards|j1' && next.Sync.info().pending === 1, J([next.waiting(), next.Sync.info().pending]));
+  await w.run(9000);
+  check('the answer is in, and it knows', !next.waiting().length && next.Sync.info().pending === 0, J([next.waiting(), next.Sync.info().pending]));
+  await own.save('jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
+  await w.run(1000);
+  back(next);
+  await w.run(30000);
+  check('it went once', one.sent.length === 1, one.sent.length);
+  await holds(w, 'and what the owner changed after that stands', 'jobcards', 'j1', { priority: 'normal', remark: 'spare ordered' });
+  await agreed(w, 'then', [one, next, own]);
   await w.close();
 }]);
 
