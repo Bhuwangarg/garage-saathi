@@ -442,6 +442,44 @@ test('a bus correction: POST /bus/assign, the trip takes the answer, Back to the
   spec.onClose(); tspec.onClose();
 });
 
+test('a bus set on a trip that had none, or none that reports: neither is said of it until it is measured again', async () => {
+  for (const was of ['nobus', 'nogps']) {
+    const t = () => trip(was === 'nobus' ? { state: 'nobus', reg: null, regText: null, source: null, lastPing: null, stops: [stop(0, 'Jaipur', ist(TODAY, 21, 30), 'pending')] }
+      : { state: 'nogps', lastPing: null, stops: [stop(0, 'Jaipur', ist(TODAY, 21, 30), 'pending')] });
+    const day = { date: TODAY, services: 3, computedAt: NOW, headline: { ran: 1, noBus: 1, noGps: 0 }, trips: [t()] };
+    const answers = { now: { ok: true, body: { computedAt: NOW, services: 3, trips: [t()] } }, '/bus/assign': (b) => ({ ok: true, body: { ok: true, reg: b.reg ? 'RJ14PB2222' : null, regText: b.reg ? 'RJ14 PB 2222' : null, source: 'office' } }) };
+    fakeSync(answers);
+    const c = ctxFor('owner', { rows: { buses: [{ id: 'b1', regNo: 'RJ14 PB 2222' }] } });
+    const spec = OT.sheets.ontime({ seg: 'now' }, c); spec.onOpen(handle()); await flush();
+    const view = OT._view(), ts = OT.sheets.btTrip({ serviceId: 'S1', date: TODAY, from: 'now', view: view.id }, c), th = handle();
+    ts.onOpen(th);
+    await OT._trip().showPick(); await OT._trip().pick('RJ14 PB 2222'); await flush();
+    const untrue = ['btNoBusFoot', 'btNoGpsFoot', 'btNoGpsYet', 'btNoGps', 'btNoBus', 'btNoBusKnown', 'btStopsFoot'].filter((k) => th.body.indexOf('>' + W.t(k) + '<') >= 0 || (k !== 'btNoBus' && k !== 'btNoGps' && th.body.indexOf(W.t(k)) >= 0));
+    assert.deepStrictEqual(untrue, [], was + ': the trip still says ' + untrue.map((k) => W.t(k)).join(' | '));
+    assert.ok(th.body.indexOf(W.t('btSaved')) >= 0, was + ': it does not say when it is measured');
+    const nowRow = OT.rowsNow(view.now, NOW).groups[0].rows[0];
+    assert.strictEqual(nowRow.right, '\u2014', was + ': its row on Now says ' + nowRow.right);
+    assert.deepStrictEqual(nowRow.subs, ['RJ14 PB 2222 · ' + W.t('btSrcOffice'), W.t('btSaved')]);
+    day.trips = view.now.trips;
+    const g = OT.rowsDay(day).groups;
+    assert.strictEqual(g.length, 1); assert.strictEqual(g[0].id, 'leftout', was + ': still out of the figures shown');
+    assert.strictEqual(g[0].rows[0].right, '\u2014', was + ': its row on Day says ' + g[0].rows[0].right);
+    assert.ok(g[0].rows[0].subs.indexOf(W.t('btSaved')) >= 0 && g[0].rows[0].subs.indexOf(W.t('btNoGpsWhy')) < 0);
+    /* the same bus picked again confirms it and changes nothing; and no bus is no bus */
+    await OT._trip().pick(null); await flush();
+    assert.ok(th.body.indexOf(W.t('btNoBusFoot')) >= 0, was + ': cleared, it does not say it has no bus');
+    ts.onClose(); spec.onClose();
+  }
+  /* a bus that sends nothing, confirmed: it still sends nothing */
+  fakeSync({ now: { ok: true, body: { computedAt: NOW, services: 3, trips: [trip({ state: 'nogps', lastPing: null, source: 'gps' })] } }, '/bus/assign': { ok: true, body: { ok: true, reg: 'RJ14PA1023', regText: 'RJ14 PA 1023', source: 'office' } } });
+  const c2 = ctxFor('owner', { rows: { buses: [{ id: 'b1', regNo: 'RJ14 PA 1023' }] } });
+  const s2 = OT.sheets.ontime({ seg: 'now' }, c2); s2.onOpen(handle()); await flush();
+  const t2 = OT.sheets.btTrip({ serviceId: 'S1', date: TODAY, from: 'now', view: OT._view().id }, c2), h2 = handle(); t2.onOpen(h2);
+  await OT._trip().showPick(); await OT._trip().pick('RJ14 PA 1023'); await flush();
+  assert.ok(h2.body.indexOf(W.t('btNoGpsFoot')) >= 0 && h2.body.indexOf(W.t('btFromOffice')) >= 0, 'the same bus confirmed lost its "sent no GPS"');
+  t2.onClose(); s2.onClose();
+});
+
 /* ================================================================== the files */
 
 test('v2/sync.js: the three reads are asked under /v2/data/, the two saves are POSTs', () => {

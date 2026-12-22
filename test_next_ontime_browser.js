@@ -253,6 +253,19 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await back(p, TRIP);
   await hurry(p, 1);
 
+  /* the correction this screen is for: a trip with no bus is given one. Its figures are the server's to make, within 10
+     minutes; till then neither the trip nor its row says it has no bus, or that the bus sends nothing */
+  await p.click(await row(p, SHEET, 'Ajmer'));
+  const noBus = await text(p, TRIP);
+  await p.click(TRIP + ' [data-act="btChange"]');
+  await p.click(await row(p, TRIP + ' .bt-pick', 'RJ14 PA 1008'));
+  await until(async () => /Set by the office/.test(await text(p, TRIP)), 8000);
+  const given = await text(p, TRIP), rowNow = await said(p, SHEET, 'Ajmer');
+  check('phone: a bus set on a trip that had none: the trip says so, and that it will be measured', /No bus is known for this trip/.test(noBus) && /RJ14 PA 1008\nSet by the office/.test(given) &&
+    !/No bus|No GPS|GPS/.test(given) && /measured again within 10 minutes/.test(given.split('Stops · 6')[1] || ''), given.replace(/\n/g, ' / '));
+  check('...and its row on Now', /RJ14 PA 1008 · Office \/ .*measured again within 10 minutes\. \/ \u2014$/.test(rowNow || ''), rowNow);
+  await back(p, TRIP);
+
   /* read again every 2 minutes while it is looked at, and only then */
   const asks = async (ms) => { await s.asked(); await sleep(ms); return (await s.asked()).filter((a) => a[1] === '/bus/now').length; };
   await hurry(p, 200);
