@@ -248,11 +248,14 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   await p.clear(BILLS + ' #ct-bill-total');
   check('A4 a total he emptied is asked for', (await hint(p, BILLS)) === 'Type the bill total.', await hint(p, BILLS));
   await p.type(BILLS + ' #ct-bill-total', '424.8');
+  /* the bill's own stores counted, not what waits to be sent: the app writes its usage row once a minute, and that waits too */
+  const kept = () => p.evaluate(() => Promise.all(['purchases', 'ledger', 'parts', 'vendors'].map((n) => DB.all(n).then((r) => r.length))));
+  const inBook = await kept();
   await p.evaluate(() => { window.__put = DB.putMany; DB.putMany = () => Promise.reject(new Error('full')); return true; });
   await p.click(save);
   const failed = await until(async () => /Not saved\. Nothing was added to the book\. Try again\./.test(await K.toasts(p)), 4000);
-  v = { no: await val(p, '#ct-bill-no'), total: await val(p, '#ct-bill-total'), on: await until(() => at(p, save), 2000), pending: await p.evaluate(() => Sync.info().pending), qty: await p.evaluate(() => DB.get('parts', 'p-belt').then((x) => x.qty)) };
-  check('A4 a save the phone could not make says so, writes nothing and keeps what was typed', failed && v.no === ' ts-9' && v.total === '424.8' && v.on && v.pending === 0 && v.qty === 5, v);
+  v = { no: await val(p, '#ct-bill-no'), total: await val(p, '#ct-bill-total'), on: await until(() => at(p, save), 2000), rows: await kept(), was: inBook, qty: await p.evaluate(() => DB.get('parts', 'p-belt').then((x) => x.qty)) };
+  check('A4 a save the phone could not make says so, writes nothing and keeps what was typed', failed && v.no === ' ts-9' && v.total === '424.8' && v.on && JSON.stringify(v.rows) === JSON.stringify(inBook) && v.qty === 5, v);
   await p.evaluate(() => { DB.putMany = window.__put; return true; });
   await p.click(save);
   check('A4 saved with no signal: it says that it is on this phone, and closes', await until(async () => /[Ss]aved on this phone/.test(await K.toasts(p)), 4000) && await gone(p, BILLS), await K.toasts(p));
