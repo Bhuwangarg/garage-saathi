@@ -55,6 +55,11 @@ var NextMe = (function (root) {
     meSent: { en: 'Sent', hi: 'भेजी' },
     meJobMade: { en: 'Job card made', hi: 'जॉब कार्ड बना' },
     meCancelled: { en: 'Cancelled', hi: 'रद्द' },
+    meTakeBack: { en: 'Take back', hi: 'वापस लें' },
+    meTakeBackT: { en: 'Take back this report?', hi: 'यह रिपोर्ट वापस लें?' },
+    meTakeBackMsg: { en: '{0}. The supervisor will no longer see it.', hi: '{0}। सुपरवाइज़र को यह अब नहीं दिखेगी।' },
+    meTaken: { en: 'Report taken back', hi: 'रिपोर्ट वापस ली गई' },
+    meTooLate: { en: 'This report is already being dealt with. It cannot be taken back now.', hi: 'इस रिपोर्ट पर काम शुरू हो चुका है। अब वापस नहीं ली जा सकती।' },
     meWhichPart: { en: 'Which part', hi: 'कौन सा हिस्सा' },
     meWrong: { en: 'What is wrong?', hi: 'क्या खराबी है?' },
     meWrongPh: { en: 'For example: brakes pull to the left', hi: 'जैसे: ब्रेक बाईं ओर खिंचते हैं' },
@@ -139,6 +144,9 @@ var NextMe = (function (root) {
       return r && !r._deleted && ((user && user.id && r.by === user.id) || (crew && r.driverId === crew.id));
     }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
   }
+
+  /* A report can be taken back while it is open and has no job card: what the server takes from its reporter. */
+  function takeable(r) { return String(r.status || '') === 'open' && !r.jobId; }
 
   /* v2 AREAS: `value` is the stable English the record carries; the label beside it is a word. */
   var AREAS = [
@@ -253,8 +261,34 @@ var NextMe = (function (root) {
     return sectionHead(W.t('meMyReports'), '') + K.group({ rows: mine.slice(0, 5).map(function (r) {
       var cancelled = String(r.status || '') === 'cancelled', taken = r.jobId || String(r.status || '') === 'addressed';
       var badge = cancelled ? K.badge(W.t('meCancelled'), 'grey') : (taken ? K.badge(W.t('meJobMade'), 'green') : K.badge(W.t('meSent'), 'grey'));
-      return K.row({ title: String(r.problem || '') || areaWord(r.category), sub: [areaWord(r.category), r.at ? K.ago(r.at, now) : ''].filter(function (x) { return !!x; }).join(' · '), badge: badge });
+      var row = { title: String(r.problem || '') || areaWord(r.category), sub: [areaWord(r.category), r.at ? K.ago(r.at, now) : ''].filter(function (x) { return !!x; }).join(' · '), badge: badge };
+      if (takeable(r)) {
+        row.act = 'meTakeBack'; row.args = String(r.id);
+        row.right = { html: '<span class="ct-tint">' + esc(W.t('meTakeBack')) + '</span>' };
+      }
+      return K.row(row);
     }) });
+  }
+
+  /* Asks, then reads the report again in the one transaction that writes it: a report that got its job card while the
+     question was up is left as it is. A report never sent yet goes once, already cancelled. */
+  function takeBack(ctx, id) {
+    var K = root.Kit, r = byId(ctx.rows('driverreports'), id);
+    if (!r || !takeable(r)) return Promise.resolve();
+    var what = (String(r.problem || '') || areaWord(r.category)).replace(/[\s.।]+$/, '');
+    return K.dialog({ title: W.t('meTakeBackT'), body: W.t('meTakeBackMsg', [what]), ok: W.t('meTakeBack') }).then(function (yes) {
+      if (!yes) return null;
+      var already = false;
+      return root.DB.patch('driverreports', r.id, function (row) {
+        if (row.status === 'cancelled') { already = true; return false; }
+        if (!takeable(row)) return false;
+        row.status = 'cancelled';
+        row.resolvedAt = ctx.now();
+      }).then(function (saved) {
+        K.toast(W.t(saved || already ? 'meTaken' : 'meTooLate'));
+        return Promise.resolve(ctx.load(['driverreports'])).then(function () { ctx.redraw(); });
+      }).then(null, function () { K.toast(W.t('shNotSaved')); });
+    });
   }
 
   /* The whole Me, as one string. o.ready: the stores have been read (the check-in button is drawn before: a person at a
@@ -307,6 +341,7 @@ var NextMe = (function (root) {
     });
     K.on(el, 'meReport', function (b) { cur.ctx.open('reportProblem', undefined, b); });
     K.on(el, 'meFuel', function (b) { cur.ctx.open('fuelEntry', undefined, b); });
+    K.on(el, 'meTakeBack', function (b) { takeBack(cur.ctx, b.args); });
     K.on(el, 'meRetry', function () { ui.key = null; ui.failed = false; cur.ctx.redraw(); });
   }
 
