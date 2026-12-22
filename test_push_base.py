@@ -901,11 +901,13 @@ for who in (OWNER, SUP):
     got, r = corrected(who, "jobcards", rid, {"labourHours": 4})
     check("the %s puts labour hours 10 down to 4 on the latest copy: stored 4" % who["role"],
           landed(r) and got.get("labourHours") == 4, "%s %s" % (r, got.get("labourHours")))
-for who, odo in ((OWNER, 125000), (SUP, 120000)):
-    got, r = corrected(who, "buses", "b-w", {"odometer": odo, "lastServiceOdo": odo - 1000})
-    check("the %s puts the odometer down to %d and the last service to %d: both stored"
-          % (who["role"], odo, odo - 1000),
-          landed(r) and got.get("odometer") == odo and got.get("lastServiceOdo") == odo - 1000, str(got))
+got, r = corrected(OWNER, "buses", "b-w", {"odometer": 125000, "lastServiceOdo": 124000})
+check("the owner puts the odometer down to 125000 and the last service to 124000: both stored",
+      landed(r) and got.get("odometer") == 125000 and got.get("lastServiceOdo") == 124000, str(got))
+# A bus's own reading is the owner's alone to put down (owner, 22 Dec; test_small_rules.py has the rest of it).
+got, r = corrected(SUP, "buses", "b-w", {"odometer": 120000, "lastServiceOdo": 119000, "company": "Volvo"})
+check("a supervisor puts them down: they stay, and the rest of the save lands",
+      landed(r) and (got.get("odometer"), got.get("lastServiceOdo"), got.get("company")) == (125000, 124000, "Volvo"), str(got))
 opened("jc-w-m", labourHours=10)
 for who in (MECH, STORE):
     got, r = corrected(who, "jobcards", "jc-w-m", {"labourHours": 4})

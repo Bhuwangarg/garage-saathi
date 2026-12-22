@@ -5358,8 +5358,10 @@ _MERGE_UNION_BY = {
 # newer truth — which is a domain rule, so it needs no clock. This is the
 # clock-independence proof: the merge is right even when the newer write carries
 # the smaller number. The one exception is somebody correcting a reading they can
-# see: push() lets the owner or a supervisor whose base is the stored stamp put
-# this, and the readings below, down (server-bugs report, W2).
+# see: push() lets the owner whose base is the stored stamp put this down, and the
+# owner or a supervisor the readings below (server-bugs report, W2; a bus's own is
+# the owner's alone since 22 Dec, and _odo_fix_refusal is how the owner's sheet
+# says it).
 _MERGE_MAX = {"buses": ("odometer", "odometerAt", "lastServiceOdo")}
 # Written by exactly one role each (completeAt is the mechanic's, DECISIONS.md
 # §6), so "non-null wins, then larger" decides them without knowing intent.
@@ -5398,6 +5400,35 @@ _MERGE_STORES = frozenset({
     "driverreports", "incidents", "breakdowns", "vendors", "gatepasses",
     "routes", "usage", "claims",
 })
+
+
+# THE OWNER PUTS A BUS'S READING RIGHT (contract 4.4, `buses`; the owner's answer of 22 Dec). The record then carries
+# `odoFix`: { was, svcWas, at }, the reading and the last service that were wrong, and when. A phone out of signal, or
+# one that had yet to hear of a fill, sends it on an old copy, where a lower reading is never the newer truth; `was` is
+# what says that the number put down is still the one its person looked at.
+def _odo_fix_refusal(stored, data, actor):
+    """Why a write that names `odoFix` is not taken, or None: the three readings then stand as they were sent."""
+    if actor["role"] not in ODOMETER_ROLES:
+        return "only the owner corrects the odometer of a bus"
+    fix = data.get("odoFix")
+    was = fix.get("was") if isinstance(fix, dict) else None
+    if was is None or was != stored.get("odometer"):
+        return "the reading of this bus changed after it was opened"
+    return None
+
+
+def _wrong_again(stored, data):
+    """The stored readings to keep, on a write that does not say what it changed and brings a corrected number again.
+
+    The oldest app sends a bus whole, as it last read it. The larger reading wins there, so the first fill logged on
+    such a phone would have put the wrong number back for everybody."""
+    fix, keep = stored.get("odoFix") if isinstance(stored, dict) else None, {}
+    if isinstance(fix, dict) and not data.get("_deleted"):
+        if fix.get("was") is not None and data.get("odometer") == fix["was"]:
+            keep.update({f: stored.get(f) for f in ("odometer", "odometerAt")})
+        if fix.get("svcWas") is not None and data.get("lastServiceOdo") == fix["svcWas"]:
+            keep["lastServiceOdo"] = stored.get("lastServiceOdo")
+    return keep
 
 
 def _elem_key(el, fields):
@@ -6077,7 +6108,8 @@ CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
 # Kept with no time limit, as the fills themselves are: a corrected figure can be questioned long afterwards.
 CHANGELOG_FOREVER = ("fuel", "def")
 CHANGELOG_SWEEP = 5000                   # how many lines past their time one read removes
-_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
+# `odoFix` says again what the line's own readings say.
+_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id", "odoFix"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
 # What a line is about, kept with every line: an edit names only the fields that moved, and by the time the log is read
 # the record may be gone, or never have reached the phone that reads it. A store not named here is known by its name.
 _CL_ABOUT = {
@@ -6483,9 +6515,22 @@ def push(records, actor=None):
             # the sender saw the reading it is changing. The odometer and labour hours merge as "the larger
             # wins", right for a phone that never saw a higher reading and wrong for somebody who looked at
             # it and put it right: a typed 1,250,000 km stayed for good, owner included, and the push said
-            # applied. The owner or a supervisor on the latest copy may put such a reading down. Nobody
-            # else, and nobody on an old copy: there the higher reading may be one they never saw.
-            lowering = paired and not old_copy and actor["role"] in ("owner", "supervisor")
+            # applied. The owner or a supervisor on the latest copy may put such a reading down, a bus's own
+            # the owner alone (22 Dec). Nobody else, and nobody on an old copy: there the higher reading may
+            # be one they never saw.
+            lowering = (paired and not old_copy
+                        and actor["role"] in (ODOMETER_ROLES if store == "buses" else MANAGER_ROLES))
+            # On an old copy the owner's sheet says which number it puts right (_odo_fix_refusal). One that is here
+            # already is no change any more, whatever the bus has read since; and what a phone that names no fields
+            # has of it is only what it last pulled.
+            if store == "buses" and actor is not None and isinstance(existing, dict) and not existing.get("_deleted"):
+                if paired:
+                    if "odoFix" in touched and existing.get("odoFix") and data.get("odoFix") == existing["odoFix"]:
+                        touched = [f for f in touched if f != "odoFix"]
+                elif "odoFix" in existing:
+                    data["odoFix"] = existing["odoFix"]
+                else:
+                    data.pop("odoFix", None)
             # The close a card was signed off on, arriving again: the answer to it never reached the phone, and the card
             # was signed off before the phone tried again. As "the later arrival" it put the card back to closed, the
             # sign-off undone, its hours and parts open to change again, and nobody told (test_seam_data_line.js, 10h;
@@ -6610,11 +6655,14 @@ def push(records, actor=None):
                 before_guard = _as_compared(store, data)
                 cleared = ()
                 reason = None
+                fixing = store == "buses" and paired and "odoFix" in touched
                 if paired:
                     stored = json.loads(row[1])
                     cleared = _keep_untouched(store, data, stored, touched, actor)
                     if store == "gatechecks":
                         reason = _decided_unseen(stored, data, seen, actor)
+                    if fixing:
+                        reason = _odo_fix_refusal(stored, data, actor)
                     # A departure stands against a copy from before it, its status named or not (review of 18
                     # Dec, R2-1; _undoes_departure): it goes back with what was written beside it, and the
                     # phone's own changes land. Only bringing somebody back, a new rejoinedAt, undoes it.
@@ -6630,7 +6678,8 @@ def push(records, actor=None):
                     applied += 1
                     continue
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
-                        if lowering else {})
+                        if lowering or fixing else
+                        _wrong_again(existing, data) if store == "buses" and not paired else {})
                 reason = reason or _guard_write(store, rid, data, actor, existing, c)
                 if reason:
                     rejected += 1
@@ -6672,7 +6721,7 @@ def push(records, actor=None):
                               and upd <= (row[0] or 0))
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
-                        data[f] = v              # the reading sent stands, below the stored one or not
+                        data[f] = v              # this one stands, whichever is the larger
                 if (old_copy or unheard or _as_compared(store, data) != before_guard and not stale_undo
                         or (relinked or recast or marked or relevelled) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
