@@ -594,6 +594,14 @@ minute, a megabyte nine.
   only by the `ledger` rows stored in the same push. A client that sends them apart shows the
   owner a shortage that is none.
 
+**An answer is waited for to its last byte** (22 Dec 2026; the client's rule). `/push`,
+`/pull` and `/roster` are given up on when nothing of the answer has come for 25 seconds
+(for a push, 15 or more until it begins, as above). A page that keeps coming is let finish,
+however long it takes: it may hold 2.5 MB. A push whose answer stopped half way settles
+nothing, and its records go again (§2.2). The sign-in and the login calls have one limit for
+the whole of it. A push or a page that is still out when another person signs in on the
+device is called off: nothing of it is kept, and what was in it stays on its owner's list.
+
 ### 4.5 What the client does (`v2/sync.js` only — v1's `sync.js` is not touched)
 
 Today, `v2/sync.js:850` clears the whole batch under `// everything else landed`.
@@ -1281,3 +1289,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§12, the photo of a crew member's paper** — no server change. Saved before its photo was up, a paper kept the photo's bytes for good, and the link went into a new field beside the papers, named `docs.<kind>.photo`, which the office was sent. The link is put in the paper now, where the bytes were. | The sweep's lead (`test_next_photo_line_browser.js` P8) |
 | 2026-12-22 | **§3.3a, `drivers`: a field whose name begins `docs.` is taken off with `docs`.** Until today a paper's photo link could land in one (the row above), and a record keeps it for good. The stamp that makes a phone read everything again is left as it was: an office PC that holds such a link loses it when that person's record next changes, not before. | The sweep's lead (`test_office.py`) |
 | 2026-12-22 | **§4.4, what goes in one push** — no server change. Every push had 15 seconds, whatever was in it, and was sent again whole, so what a slow line could not carry in that time never went: sixty saves of 1.5 KB at 6 KB a second, none on the server after 100 s. A push holds what the line has shown it carries now, and a record too big for that has longer. A part and its stock lines stay in one push. | The sweep's lead (`test_sync_line.js`, `test_sync_line_server.js`) |
+| 2026-12-22 | **§4.4, an answer is waited for to its last byte** — no server change. The limit on a push came off when the headers came, and `/roster` had none: an answer that stopped after its first bytes held the sync, or the names of the sign-in screen, for as long as the phone kept the line open. A page had 25 seconds for the whole of it, so on a line of 6 KB a second one of 650 KB never came in. What is limited is silence now. | The sweep's lead (`test_sync_line.js` L9–L11) |

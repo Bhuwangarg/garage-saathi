@@ -18,7 +18,14 @@
  *   L6   what is cut into smaller pushes arrives in the order it was saved;
  *   L7   but a part's count and the stock lines that explain it always go in one push, whatever stands between them;
  *   L8   a good line still takes 250 records in one push, and is back to that soon after a push that hung;
- *   L9   a push still out for one person does not hold up the next one to sign in on the device.
+ *   L9   a push still out for one person does not hold up the next one to sign in on the device, and nor does a page;
+ *   L10  an answer that stops after its first bytes is given up on after 25 seconds, and the sync goes on: a push's, one
+ *        record's of a batch the server turned down whole, a page's; and so are the names of the sign-in screen, the
+ *        sign-in, and every call that makes or changes a login;
+ *   L11  a page that keeps coming is let finish, however long it takes, and arrives letter for letter.
+ *
+ * L10 and L11, measured the same day: with the first bytes of a push's answer come and no more, one push in 70 s and
+ * nothing in or out, because the limit came off with the headers; and a page had 25 seconds for the whole of it.
  * The mutants at the end break the change one way each, and a check must go red for each.
  *
  * SYNCLINE_ROOT: another tree's v2/, to see what it does. SYNCLINE_ONLY: a pattern, the checks to run. */
@@ -134,6 +141,7 @@ function load(net) {
     if (where === 'push') {
       const recs = JSON.parse(body).records;
       server.pushes.push({ at: clock.now(), keys: recs.map((r) => r.store + '|' + r.id), recs });
+      if (server.no && server.no(recs)) return [400, { error: 'the request could not be read' }];
       recs.forEach((r) => { const k = r.store + '|' + r.id; if (!server.has.has(k)) server.first.push(k); server.has.set(k, r); });
       return [200, { ok: true, applied: recs.length, rejected: 0, refused: [], maxRev: 11 }];
     }
@@ -199,13 +207,15 @@ function load(net) {
   vm.runInContext(DB_SRC, ctx, { filename: 'v2/db.js' });
   vm.runInContext(PATCHED || SYNC_SRC, ctx, { filename: 'v2/sync.js' });
   const h = {
-    clock, line, server, DB: vm.runInContext('DB', ctx), Sync: vm.runInContext('Sync', ctx), told: [],
+    clock, line, server, DB: vm.runInContext('DB', ctx), Sync: vm.runInContext('Sync', ctx), said: [],
+    cursor: () => Number(kept.v2LastRev),
+    async save(rec) { const p = h.DB.put('buses', rec); await settle(); await p; },
     owed: () => h.Sync.info().pending,
     /* Signed in with no signal, `records` saved one after another, and the line back: what a phone does in the yard. */
     async backlog(records) {
       line.off = true;
       await h.Sync.settleCopies([]);
-      h.Sync.start({ onRefused: (n, why) => h.told.push(why) });
+      h.Sync.start({ onStatus: (x) => h.said.push(x) });
       await settle();
       for (const r of records) { h.Sync.setActor('u-cm'); const p = h.DB.put(r.store, clone(r.data)); await settle(); await p; }
       if (h.owed() !== records.length) throw new Error('the case did not start: ' + h.owed() + ' waiting of ' + records.length);
@@ -349,24 +359,71 @@ test('L8 a good line takes 250 records in one push, and is soon back to that aft
   say('250 records on a good line: 1 push; when the first one hangs: ' + pushesOf(g).length + ' pushes, ' + back.toFixed(0) + ' s');
 });
 
-test('L9 a push still out for the person before does not hold up the next one to sign in', async () => {
-  const h = load({ how: (where, n) => (where === 'push' && n <= 2 ? 'hang' : '') });
-  await h.backlog([{ store: 'purchases', data: { id: 'pu1', billPhoto: 'data:image/jpeg;base64,' + text(1000000) } }]);
-  await h.clock.advance(60000, () => pushesOf(h).length === 2);           // given up on once, and out again, for a minute
-  await h.clock.advance(5000);
-  const out = () => pushesOf(h).filter((a) => a.held === null).length;
-  if (pushesOf(h).length !== 2 || !out()) throw new Error('the case did not start: ' + pushesOf(h).length + ' tries, ' + out() + ' out');
-  h.Sync.logout();
-  const asked = h.Sync.login('u-two', 'not a real one', { timeoutMs: 20000 });
-  await h.clock.advance(1000);
-  if (!((await asked) || {}).user) throw new Error('the next person was not signed in: ' + JSON.stringify(await asked));
-  h.Sync.setActor('u-two');
-  const saved = h.DB.put('buses', { id: 'n1', note: 'theirs' }), t0 = h.clock.now();
-  await settle(); await saved;
-  const gone = await h.clock.advance(120000, () => h.server.has.has('buses|n1'));
+test('L9 a push or a page still out for the person before does not hold up the next one to sign in', async () => {
+  for (const [where, tries] of [['push', 2], ['pull', 1]]) {
+    // the push given up on once, and out again for a minute; the page on its way, at 60 bytes a second
+    const h = load({ how: (w, n) => (w === 'push' && where === 'push' && n <= 2 ? 'hang' : '') });
+    if (where === 'pull') { h.line.down = 0.06; h.server.page = () => ({ records: [], maxRev: 10, more: false, tableMax: 10, flags: [text(20000)] }); }
+    await h.backlog(where === 'push' ? [{ store: 'purchases', data: { id: 'pu1', billPhoto: 'data:image/jpeg;base64,' + text(1000000) } }] : saves(1, 100));
+    const asked = () => h.server.asked.filter((a) => a.where === where);
+    await h.clock.advance(60000, () => asked().length === tries);
+    await h.clock.advance(10000);
+    if (asked().length !== tries || asked()[tries - 1].held !== null) throw new Error('the case did not start: ' + JSON.stringify(asked()));
+    h.Sync.logout();
+    h.line.down = Infinity; h.said.length = 0;
+    const signIn = h.Sync.login('u-two', 'not a real one', { timeoutMs: 20000 });
+    await h.clock.advance(1000);
+    if (!((await signIn) || {}).user) throw new Error('the next person was not signed in: ' + JSON.stringify(await signIn));
+    h.Sync.setActor('u-two');
+    const t0 = h.clock.now();
+    await h.save({ id: 'n1', note: 'theirs' });
+    const gone = await h.clock.advance(300000, () => h.server.has.has('buses|n1'));
+    h.clock.stop();
+    if (!gone || h.clock.now() - t0 > 5000) throw new Error('a ' + where + ' was out, and what they saved ' + (gone ? 'took ' + (h.clock.now() - t0) / 1000 + ' s' : 'was not there after five minutes'));
+    if (h.said.indexOf('offline') >= 0) throw new Error('a ' + where + ' was called off, and the next one was told that there is no signal: ' + h.said.join(', '));
+    if (h.server.has.has('purchases|pu1')) throw new Error('the bill of the person before went under the next one\'s name');
+  }
+});
+
+test('L10 an answer that stops after its first bytes is given up on after 25 seconds, and the sync goes on', async () => {
+  for (const [what, where, nth, no] of [
+    ['a push', 'push', 1], ['one record of a batch turned down whole', 'push', 2, (recs) => recs.length > 1], ['a page', 'pull', 1]]) {
+    const h = load({ how: (w, n) => (w === where && n === nth ? 'half' : '') });
+    h.server.no = no;
+    await h.backlog(saves(3, 500));
+    await h.clock.advance(5000);
+    await h.save({ id: 'late', note: 'saved while the answer stood still' });
+    const s = await h.gone(60000), half = h.server.asked.filter((a) => a.where === where)[nth - 1];
+    h.clock.stop();
+    if (s === null || !h.server.has.has('buses|late')) throw new Error('the answer to ' + what + ' stopped, and ' + h.owed() + ' still waited after a minute');
+    if (!(half.held <= 25200)) throw new Error('the answer to ' + what + ' was waited for ' + half.held / 1000 + ' s');
+  }
+  for (const how of ['half', 'hang']) {
+    const h = load({ how: (w) => (w === 'pull' || w === 'push' ? '' : how) });
+    for (const [what, call] of [['the names of the sign-in screen', () => h.Sync.roster()], ['a sign-in', () => h.Sync.login('u-two', 'not a real one', { timeoutMs: 20000 }).then((r) => { if (r && r.offline) throw new Error('offline'); })],
+      ['a new login', () => h.Sync.addStaff({ name: 'Somebody', role: 'driver' })], ['a new PIN', () => h.Sync.setPin('u-two', 'not a real one')], ['a new name', () => h.Sync.renameStaff('u-two', 'Somebody')],
+      ['a login taken off', () => h.Sync.deleteStaff('u-two')], ['the logins of a bus', () => h.Sync.registerRoster([])]]) {
+      let end = '';
+      call().then(() => { end = 'answered'; }, () => { end = 'given up'; });
+      await h.clock.advance(26000);
+      if (end !== 'given up') throw new Error(what + ' (' + how + '): ' + (end || 'still waiting') + ' after 26 s');
+    }
+    h.clock.stop();
+  }
+});
+
+test('L11 a page that keeps coming is let finish, however long it takes, and arrives letter for letter', async () => {
+  const h = load({ up: 6, down: 6, lag: 300 }), note = 'क्लच प्लेट घिस गई '.repeat(12);
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ store: 'buses', id: 'h' + i, rev: 11 + i, updatedAt: 5, data: { id: 'h' + i, note, updatedAt: 5 } }));
+  h.server.page = (url) => (/since=10&/.test(url) ? { records: rows, maxRev: 1010, more: false, tableMax: 1010 } : { records: [], maxRev: 1010, more: false, tableMax: 1010 });
+  await h.backlog(saves(1, 100));
+  const there = await h.clock.advance(300000, () => h.cursor() === 1010), s = (h.clock.now() - h.t0) / 1000;
   h.clock.stop();
-  if (!gone || h.clock.now() - t0 > 5000) throw new Error('what they saved ' + (gone ? 'took ' + (h.clock.now() - t0) / 1000 + ' s' : 'was not there after two minutes'));
-  if (h.server.has.has('purchases|pu1')) throw new Error('the bill of the person before went under the next one\'s name');
+  if (!there) throw new Error('a page of ' + Math.round(Buffer.byteLength(JSON.stringify(rows)) / 1000) + ' KB was not in after five minutes at 6 KB a second');
+  let got = null; h.DB.all('buses').then((r) => { got = r; }); await settle();
+  const right = got.filter((r) => r.id[0] === 'h' && r.note === note).length;
+  if (right !== 1000) throw new Error(right + ' of its 1,000 records arrived as they were sent');
+  say('a page of ' + Math.round(Buffer.byteLength(JSON.stringify(rows)) / 1000) + ' KB at 6 KB/s: ' + s.toFixed(0) + ' s');
 });
 
 const MUTANTS = [
@@ -388,7 +445,19 @@ const MUTANTS = [
   ['a push stays out when somebody else signs in',
    "    if (wire && wire.stop) wire.stop();", "    void wire;", /^L9/],
   ['a push called off for somebody else is told as a line that failed',
-   "      if (gen !== copyGen) throw staleCopy();  // called off\n", '', /^L9/],
+   "      if (gen !== copyGen) throw staleCopy();  // called off\n      if (bound", "      if (bound", /^L9/],
+  ['a page stays out when somebody else signs in',
+   "const bound = wire = boundRequest(PULL_TIMEOUT_MS);", "const bound = boundRequest(PULL_TIMEOUT_MS);", /^L9/],
+  ['a page called off for somebody else is told as a line that failed',
+   "      if (gen !== copyGen) throw staleCopy();  // called off\n      throw e;", "      throw e;", /^L9/],
+  ['the limit on a push comes off with the headers',
+   "try { j = await readAnswer(res, bound); } catch (e) { cut = e; }", "bound.clear(); try { j = await res.json(); } catch (e) { cut = e; }", /^L10/],
+  ['the names of the sign-in screen have no limit',
+   "headers: { 'Accept': 'application/json' }, signal: bound.signal });", "headers: { 'Accept': 'application/json' } });", /^L10/],
+  ['a page has 25 seconds in all',
+   "      bound.again(PULL_TIMEOUT_MS);\n      text +=", "      text +=", /^L11/],
+  ['a letter that comes in two pieces is read as two',
+   "letters.decode(p.value, { stream: true })", "letters.decode(p.value)", /^L11/],
 ];
 
 async function run(filter) {

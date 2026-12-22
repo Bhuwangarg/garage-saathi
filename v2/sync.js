@@ -312,17 +312,37 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * cannot tell that apart from a stall -- too short a bound would turn weak
    * signal into a retry loop and the backoff would then sync them less often,
    * not more. 25s sits above a realistic transfer and below the stalls actually
-   * observed. A push gets less, and holds only what the line carries in it (sendRecords). */
+   * observed. A push gets less, and holds only what the line carries in it (sendRecords).
+   * Since 22 Dec 2026 both are the wait for an answer to begin: one that keeps coming is not cut (readAnswer). */
   const PULL_TIMEOUT_MS = 25000;
   const PUSH_TIMEOUT_MS = 15000;
   function boundRequest(ms) {
-    if (typeof AbortController === 'undefined') return { signal: undefined, clear: function () {} };
+    if (typeof AbortController === 'undefined') return { signal: undefined, clear: function () {}, again: function () {} };
     const c = new AbortController();
-    const id = setTimeout(function () { c.abort(); }, ms);
-    return { signal: c.signal, clear: function () { clearTimeout(id); }, stop: function () { c.abort(); } };
+    let id = 0;
+    const again = function (wait) { clearTimeout(id); id = setTimeout(function () { c.abort(); }, wait); };
+    again(ms);
+    return { signal: c.signal, clear: function () { clearTimeout(id); }, stop: function () { c.abort(); }, again };
   }
-  /* The push that is out now, or null. Another person's copy opened on this device calls it off (switchTo): its answer
-   * is not theirs, and on a slow line their own first sync would wait minutes for it. */
+  /* AN ANSWER THAT STOPS HALF WAY (22 Dec 2026). A push's limit was taken off when the headers came, and the roster had
+   * none: an answer that stopped after its first bytes held the sync, or the sign-in screen's names, for as long as the
+   * phone kept the line open (measured: one push in 70 s, and nothing in or out). So the limit stays on until the last
+   * byte is read. What is limited from the headers on is silence, not the whole: a page of a first sync is up to 2.5 MB,
+   * which a weak signal takes minutes over and must be let finish, and each piece that comes starts the wait again. */
+  async function readAnswer(res, bound) {
+    bound.again(PULL_TIMEOUT_MS);
+    const reader = res.body && res.body.getReader && typeof TextDecoder !== 'undefined' ? res.body.getReader() : null;
+    if (!reader) return res.json();                      // no way to hear the pieces: the whole of it in that time
+    const letters = new TextDecoder();
+    let text = '';
+    for (let p = await reader.read(); !p.done; p = await reader.read()) {
+      bound.again(PULL_TIMEOUT_MS);
+      text += letters.decode(p.value, { stream: true });
+    }
+    return JSON.parse(text + letters.decode());
+  }
+  /* The sync's request that is out now, a push or a page, or null. Another person's copy opened on this device calls it
+   * off (switchTo): its answer is not theirs, and on a slow line their own first sync would wait minutes for it. */
   let wire = null;
 
   /* WHAT THE LINE CARRIES IN THE TIME A PUSH IS GIVEN (22 Dec 2026). Every push had fifteen seconds, whatever was in
@@ -348,7 +368,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       });
       const carries = size * PUSH_TIMEOUT_MS / 2 / Math.max(1, Date.now() - began);
       pushRoom = Math.min(PUSH_MAX_BYTES, Math.max(pushRoom, carries));
-      return res;
+      /* Read here, under the limit, and handed on as an answer that is already whole; one that stopped half way fails
+       * when it is looked at, as one that cannot be read does, and settles nothing. */
+      let j = null, cut = null;
+      try { j = await readAnswer(res, bound); } catch (e) { cut = e; }
+      const answer = { ok: res.ok, status: res.status, headers: res.headers, clone: () => answer,
+        json: async () => { if (cut) throw cut; return j; } };
+      return answer;
     } catch (e) {
       if (gen !== copyGen) throw staleCopy();  // called off
       if (bound.signal && bound.signal.aborted) pushRoom = Math.min(pushRoom, size) / 4;
@@ -712,7 +738,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     rewinds++;                                  // a page asked for the copy before is not this copy's (sameCopy)
     copyGen++;                                  // nor is an answer to a push made from it (push, flushPhotos)
     stopPhotos();                               // a picture on its way was the copy before's: it stays on that list
-    if (wire && wire.stop) wire.stop();         // and so do the records of a push on its way (sendRecords)
+    if (wire && wire.stop) wire.stop();         // and so do the records of a push on its way; a page is asked for again
     pullAfter = false;
     beat();
     unsentReady = requeueUnsent().catch(() => {});   // this copy's photos marked as not sent, back on its list
@@ -1298,10 +1324,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * which is built from the very roster it is missing. This breaks that circle.
    * Returns id/name/role only; the server sends no credential of any kind. */
   async function roster() {
-    const res = await fetch(ownAnswer('/roster'), { headers: { 'Accept': 'application/json' } });
-    if (!res.ok) throw new Error('roster ' + res.status);
-    const j = await res.json();
-    return Array.isArray(j.users) ? j.users : [];
+    const bound = boundRequest(PULL_TIMEOUT_MS);
+    try {
+      const res = await fetch(ownAnswer('/roster'), { headers: { 'Accept': 'application/json' }, signal: bound.signal });
+      if (!res.ok) throw new Error('roster ' + res.status);
+      const j = await readAnswer(res, bound);
+      return Array.isArray(j.users) ? j.users : [];
+    } finally { bound.clear(); }
   }
 
   /* Sessions last 12 hours. When one expired, pull() threw, tick() caught it and
@@ -2934,10 +2963,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // Bounded, and the bound covers reading the body too -- a stall can just as
     // easily be mid-response as before the first byte, so clearing the timer the
     // moment the headers land would leave the part that carries the records
-    // unguarded.
+    // unguarded. A body that keeps coming is let finish (readAnswer).
     if (!token) throw noTokenNow();
-    const sent = token, rewound = rewinds;
-    const bound = boundRequest(PULL_TIMEOUT_MS);
+    const sent = token, rewound = rewinds, gen = copyGen;
+    const bound = wire = boundRequest(PULL_TIMEOUT_MS);
     let j;
     try {
       // `renew=1`: this app reads a fresh session off the answer (below); the server renews only for a pull that asks.
@@ -2946,8 +2975,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (res.status === 401) throw sessionDead('pull', sent);
       if (res.status === 429) throw await throttled(res, 'pull');
       if (!res.ok) throw httpError('pull', res.status);
-      j = await res.json();
-    } finally { bound.clear(); }
+      j = await readAnswer(res, bound);
+    } catch (e) {
+      if (gen !== copyGen) throw staleCopy();  // called off
+      throw e;
+    } finally { bound.clear(); wire = null; }
     /* THE COPY THIS PAGE WAS FETCHED FOR. A page is written only if this device
      * still holds it when the page lands: the same person signed in, and no
      * rebuild of the copy under way (Cache.scopeTo, at a sign-in that finds
