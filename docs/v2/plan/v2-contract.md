@@ -784,6 +784,26 @@ which it was, so every sending has a name and the server keeps which ones it too
   refusal and through a copy that cannot say, and that is safe too: whether there is
   anything in it is the server's to say, each time it arrives.
 
+**One list, however many tabs (22 Dec).** A person's tabs share the records on the device
+and the list of what waits to be sent, and each remembers what it saved itself.
+
+- A tab writes only its own keys on the list and off it. It sends what it saved, and what
+  it found on the list when it opened. A change another tab left there it sends after half
+  a minute of good pulls with the key still on the list, that tab taken for closed: not one
+  the server has refused, whose person has been told, and not a record that still holds a
+  photo's bytes, which the tab with the photo sends. What it only had from the list it
+  forgets when the key has left it.
+- A pull asks the list, not the tab: a record with a change waiting in any tab is one this
+  device still owes. On a store that sends no pair such a record is not written over by the
+  copy that comes. Nothing says which of its fields are ours, and the copy pushed back in
+  the change's place reached the server as nobody's change, with nobody told. The two meet
+  at the push: the later save stands, and the one that does not is told.
+- A page is written only over the records it was decided on. One saved since, in this tab
+  or another, is left as it is and decided again.
+- When a push is answered and the record has been saved meanwhile in another tab, the key
+  stays on the list, as when it was saved in this one; and the copy the change is measured
+  from does not go back to the one that went when a newer has been pulled since.
+
 Without `sending`, or with one not of this shape, a record is judged by `base` and
 `touched` alone, and so it is by a server that keeps none (`hears` false or missing: one
 from before this, or one whose database would not take the column). The phone still names
@@ -829,7 +849,8 @@ that writes it, each guarded step of a gate check and a job card included.
 `test_sync_sendings.js` holds what is said about a change sent more than once, the three
 real files of the phone against the real server on a clock the checks move, and
 `test_sendings_heard.py` what the server keeps of it, tells whom, and does without the
-column.
+column. `test_sync_tabs.js` opens the app twice for one person, and saves while a page is
+being written.
 `test_push_base.py` also fails if the stores `v2/db.js` `R_FIELDS` keeps a base for
 and the stores the server reads the pair on part.
 
@@ -1292,4 +1313,5 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, a record made on the phone** — it names every field the first time it is sent and, its answer lost, only what was changed since. No server change: a row that is not there is stored whole as before. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10g) |
 | 2026-12-22 | **§4.7, one change sent more than once** — a push says which sending it is (`sending`), the server keeps the last one it took of each page of the app beside the record (`records.heard`, a column it adds at its start), and a pull says which of the asker's own it has (`heard`, `hears`). A value put back after an answer was lost is kept; one put back where nothing had arrived undoes nobody's change; a change somebody has changed since is not brought back by sending it again; a request that lands behind a newer one changes nothing. Without `sending`, as before. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§2.2, `same`** — a push that is the stored record under a later stamp of its own is answered with the stamp the record keeps, and the phone's row takes it. Without it the phone never took a change made before that stamp and sent after it. An older phone does not read it, and stays as it was. | The sweep's lead (the review of the joined tree, 22 Dec) |
+| 2026-12-22 | **§4.7, one list, however many tabs** — a tab keeps what another has put on the list, sends what a closed one left there, and its pull writes over neither a change waiting in another tab nor a save that landed since the page was read; on a store that sends no pair a waiting change is not written over at all. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |

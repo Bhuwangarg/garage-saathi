@@ -835,10 +835,16 @@ const DB = {
   // stores: 2,511 after the owner's first sync of the fleet fixture (measured 19
   // Dec 2026), not one of them needed, and each the wrong base for its record's
   // next edit once the record had moved on.
-  async bulkPutRaw(store, rows, gen) {
-    if (!rows || !rows.length) return 0;
+  //
+  // `was`, { "store|id": row }: the records as they stood when the page was decided. `owed`: asked once this write's
+  // turn has come, says which records have a change waiting. Every save made before this write has landed by then, so
+  // one saved since the page was decided is among them: when its row is not the one decided on it is left as it is, its
+  // id is in the answer, and v2/sync.js decides it again.
+  async bulkPutRaw(store, rows, gen, was, owed) {
+    if (!rows || !rows.length) return [];
     _markDirty(store);
     const os = await tx(store, 'readwrite', gen);
+    const late = [];
     await new Promise((res, rej) => {
       os.transaction.oncomplete = () => { _markDirty(store); res(); };   // landed: see _dirtyGen
       os.transaction.onerror = () => rej(os.transaction.error);
@@ -846,9 +852,24 @@ const DB = {
       // One bad row aborts the whole transaction, which is why the caller falls
       // back to writing that store a record at a time -- that path is where a
       // record that cannot be stored gets counted and the cursor held back.
-      rows.forEach((o) => { const r = os.put(o); r.onerror = () => rej(r.error); });
+      const write = (o) => { const r = os.put(o); r.onerror = () => rej(r.error); };
+      if (!was || !owed) { rows.forEach(write); return; }
+      const idOf = (o) => o[STORES[store] || 'id'];
+      const look = (id, then) => {
+        const g = os.get(id);
+        g.onerror = () => rej(g.error);
+        g.onsuccess = () => { try { then(g.result); } catch (e) { rej(e); try { os.transaction.abort(); } catch (er) { /* finishing */ } } };
+      };
+      look(idOf(rows[0]), () => {
+        const waiting = owed();
+        rows.forEach((o) => {
+          const id = idOf(o), key = baseKey(store, id), stood = was[key];
+          if (!waiting(key)) { write(o); return; }
+          look(id, (row) => { if ((row && row.updatedAt) === (stood && stood.updatedAt)) write(o); else late.push(id); });
+        });
+      });
     });
-    return rows.length;
+    return late;
   },
   // A write of a store that keeps no snapshot, or a remote one (putRaw). A local save on one that does is _saveSnapped.
   async _write(store, obj, remote, baseFrom, gen, news) {
@@ -933,6 +954,8 @@ const DB = {
       const g = os.get(row.key);
       g.onsuccess = () => {
         const sent = _unheard(g.result ? g.result.sent : undefined, news);
+        // Moved on since the record went, by a pull of another tab's: that copy stays the base.
+        if (g.result && news && Number.isInteger(news.base) && g.result.baseAt !== news.base) row = Object.assign({}, g.result, { sent: undefined });
         if (sent) row.sent = sent;
         const r = os.put(row);
         r.onsuccess = () => res(row);

@@ -1869,7 +1869,7 @@ test('H23 a press on the delete sheet\'s Delete that reaches anyone but the owne
 const MUTANTS = [
   // Round 3, returned twice (RETURN-ORDER-2.md point 1, small things 1 and 2, break 02).
   ['sync.js', 'a push carries a photo\'s bytes in a joined list again', '      rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)', '', /^T[123]/],
-  ['sync.js', 'a pull lets a waiting photo go from this device\'s card', 'await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg);', 'await DB.bulkPutRaw(store, d.winners.map((r) => r.data), dg);', /^T3/],
+  ['sync.js', 'a pull lets a waiting photo go from this device\'s card', 'await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg, locals, waits);', 'await DB.bulkPutRaw(store, d.winners.map((r) => r.data), dg, locals, waits);', /^T3/],
   ['sync.js', 'a link already beside its bytes is written a second time', "      const w = Array.isArray(v) ? once(v.map(one)) : one(v);     // a link already beside its bytes: once", '      const w = Array.isArray(v) ? v.map(one) : one(v);', /^T4 /],
   ['sync.js', 'the link of a photo whose bytes a save took off is never put on the card', "      rec[field] = once(has ? v.map((p) => (p === dataUrl ? url : p)) : v.concat([url]));", "      if (!has) return false;\n      rec[field] = v.map((p) => (p === dataUrl ? url : p));", /^T4b/],
   ['sync.js', 'nothing tells the screen a photo was sent', "      if (sent.any && cbPhotos) { try { cbPhotos('sent'); } catch (e) { /* the next drawing says it */ } }", '', /^T5/],

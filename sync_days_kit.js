@@ -1,6 +1,6 @@
 /* Garage Saathi v2 -- the sync engine alone, several devices against the real server, on a clock that moves only when a
  * check moves it. Not a check itself (no `test_` prefix, so scripts/run-tests.py does not run it); test_sync_sendings.js
- * is what uses it.
+ * and test_sync_tabs.js are what use it.
  *
  * WHAT IS REAL. The server is sync_server.py of the tree, on loopback, answering HTTP. A device's page is v2/db.js,
  * v2/pullapply.js and v2/sync.js of the tree, in a window of their own, started as the app starts them (Sync.start): its
@@ -24,7 +24,8 @@
  * and what it has seen: `sent` [{ n, at, took, status, records, answer }], its pushes as the server had them, `n` their
  * order there; `told`, the reasons it was given for what was not accepted.
  *
- * Every login gets a session made on the throwaway server; no PIN is made, printed or needed.
+ * Every login gets a session made on the throwaway server; no PIN is made, printed or needed. d.signIn(uid) is somebody
+ * else signing in on the same page, on the copy of their own the device gives them.
  *
  * Env, for proving a check can fail and for comparing builds (P is the suite's prefix):
  *   P_PORT     the server's port (0: one the system picks)
@@ -209,6 +210,7 @@ module.exports = function daysKit(o) {
   const LOG = process.env[P + '_LOG'] === '1';
   const PEOPLE = o.people || [['u-own', 'owner'], ['u-sup', 'supervisor'], ['u-sup2', 'supervisor'], ['u-m1', 'mechanic'], ['u-m2', 'mechanic'],
     ['u-store', 'store'], ['u-crew', 'crewmanager'], ['d-one', 'driver'], ['d-two', 'driver']];
+  const ROLE = Object.fromEntries(PEOPLE);
   const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-days-'));
   const agent = new http.Agent({ keepAlive: true, maxSockets: 4 });
   let port = Number(process.env[P + '_PORT'] || 0);
@@ -318,7 +320,7 @@ module.exports = function daysKit(o) {
 
   /* A page of the app: one person, one tab, on `opts.disk` (a new device's when none is given). */
   async function page(w, uid, opts) {
-    const disk = opts.disk || { dbs: {}, ls: { v2OwnState: JSON.stringify({ settled: true }), v2Token: uid + '.sig.x', v2SyncActor: uid,
+    const disk = opts.disk || { dbs: {}, ls: { v2OwnState: JSON.stringify({ settled: true }), v2Token: uid + '.sig.x', v2SyncActor: uid, v2ReplicaFor: uid,
       v2SyncHeal_pullPaging_v1: '1', v2SyncBackfill_compdefvendtrip_v1: '1' } };
     const d = { w, uid, disk, name: opts.name || uid, client: path.resolve(opts.client || CLIENT), dead: false, asked: 0, txs: [], online: opts.online !== false,
       skew: opts.skew || 0, up: opts.up === undefined ? 100 : opts.up, down: opts.down === undefined ? 100 : opts.down, loseAnswer: 0, neverArrives: 0,
@@ -335,15 +337,17 @@ module.exports = function daysKit(o) {
       const push = p === '/push', pull = p.indexOf('/pull?') >= 0;
       if (d.dead) return never();
       if (!d.online) throw gone();
+      if (p === '/auth/login') { const who = JSON.parse(op.body).userId; return answer({ status: 200, body: { ok: true, token: who + '.sig.x', user: { id: who, role: ROLE[who] } } }); }
       if (!push && !pull) return answer({ status: 200, body: {} });
       const body = push ? JSON.parse(op.body) : undefined;
       const instead = push && d.onSend ? await d.onSend(body) : null;
       if (instead) return answer(instead);
       await w.wait(ms(d.up));
       if (push && d.neverArrives > 0) { d.neverArrives--; if (LOG) say('lost', uid, body.records); throw gone(); }
-      const a = await w.call(push ? 'POST' : 'GET', p, uid, body);
+      const as = /^Bearer ([^.]+)\./.exec(op.headers.Authorization)[1];
+      const a = await w.call(push ? 'POST' : 'GET', p, as, body);
       if (push) {
-        const e = { n: ++w.taken, at: w.t, status: a.status, records: body.records, answer: a.body, took: [] };
+        const e = { n: ++w.taken, at: w.t, as, status: a.status, records: body.records, answer: a.body, took: [] };
         const no = new Set((a.body.refused || []).map((r) => r.store + '|' + r.id));
         if (a.status === 200) e.took = body.records.filter((r) => !no.has(r.store + '|' + r.id)).map((r) => r.store + '|' + r.id);
         d.sent.push(e);
@@ -404,7 +408,11 @@ module.exports = function daysKit(o) {
     d.make = (store, id, data) => d.DB.put(store, Object.assign({ id }, clone(data)));
     d.waiting = () => { const no = d.refused(); return JSON.parse(disk.ls[mine('v2Outbox')] || '[]').filter((k) => !no[k]); };
     d.refused = () => JSON.parse(disk.ls[mine('v2Quarantine')] || '{}');
-    const mine = (k) => { const c = JSON.parse(disk.ls.v2Copies || 'null'); return k + (c && c[uid] ? c[uid].ns : ''); };
+    d.note = (k) => JSON.parse(disk.ls[mine(k)] || 'null');                   // what the device has written down for this person
+    d.write = (k, v) => { disk.ls[mine(k)] = JSON.stringify(v); };
+    const mine = (k) => { const c = JSON.parse(disk.ls.v2Copies || 'null'); return k + (c && c[d.uid] ? c[d.uid].ns : ''); };
+    d.signIn = async (who) => { await d.Sync.login(who, ''); d.Sync.setActor(who); d.uid = who; };
+    if (d.Sync.settleCopies) await d.Sync.settleCopies([]);
     d.Sync.start({ onRefused: (n, reasons) => { d.told.push(...clone(reasons)); } });
     return d;
   }

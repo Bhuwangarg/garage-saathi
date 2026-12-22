@@ -270,15 +270,10 @@
      * surfaces it with a reason and a Retry, which is where an unnameable
      * collision belongs.
      *
-     * Say what this does NOT fix, because it looks fixed. v2/db.js keeps a
-     * snapshot only for the five stores that hold contract §4.4's R fields --
-     * correct for the push path it was built for, where every other store is
-     * merged on the server and never refused. Pull-apply is a different path and
-     * such a store does reach it: a pending `routes` or `meta` edit that has not
-     * been pushed yet is overwritten by the arriving copy, and the key kept here
-     * then pushes the server's own data back. The key is no longer dropped, which
-     * is this slice; the payload behind it is only as good as the snapshot
-     * DB.touched() has. Keeping one for those stores is a change to v2/db.js. */
+     * v2/db.js keeps a snapshot only for the five stores that hold contract §4.4's
+     * R fields. A pending `parts` or `meta` edit written over here pushed the
+     * server's own data back, so v2/sync.js hands this no copy of such a record while
+     * a change of it waits: the two meet at the push (meetsAtPush there). */
     const names = Array.isArray(fields) ? fields : [];
     /* An unredaction is not an edit of ours and the local copy is strictly less
      * information, so putting its fields back would write a stripped value over a
