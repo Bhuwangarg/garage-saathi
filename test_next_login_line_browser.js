@@ -4,12 +4,17 @@
  *
  * Until 22 Dec 2026 none of the calls that make or change a login had a limit, so "Working" and "Saving" stayed for as
  * long as the server hung; and every failure was told as "not done", which after a lost answer is untrue. A login added
- * that way was said to be "Not saved", and the second press made a second login of the same name.
+ * that way was said to be "Not saved", and the second press made a second login of the same name; a new PIN was said not
+ * to have been made, so nobody knew it and the person it was for was locked out.
  *   L1  each of the five calls is given up on; it is known apart whether the server said no, the phone has no
  *       connection, or nobody can say; an answer that is slow but comes is taken
  *   L2  a login renamed or deleted: no answer is told as no answer, and pressed again it is done and said to be done
  *   L3  a login added: however often it is pressed, in the same form or in one opened again, there is one login, and the
  *       PIN typed last is its PIN
+ *   L4  a new PIN: the one that is shown is the one that works, also when the first request arrives after all; without an
+ *       answer it is said that it may be working
+ *   L5  the first PIN of somebody with no login: the answer that had it is lost, and Try again gives one that works
+ *   L6  the same for a bus's crew, at the desk: what to do is said, and the pane has the rows to do it with
  *
  * Run: node test_next_login_line_browser.js        (exits non-zero on any failure)
  * Env: NEXTLOGIN_PORT  port for the server (default 8799; scripts/run-tests.py hands each browser suite one of its own)
@@ -17,9 +22,10 @@
  *      NEXTLOGIN_ONLY  a pattern: only the scenes whose name it matches run
  *
  * THE LINE is told apart by person and by path, so the scenes run side by side, each with a person of its own on a phone
- * of their own: "hang" never answers till it is told something else, "mute" does the work and loses the answer, "cut"
- * closes the line with nothing done, "slow 3" answers three seconds later, "fail 403" says so. It stands until it is
- * taken off: Chrome sends a request again by itself when a kept connection closes on it.
+ * of their own: "hang" never answers till it is told something else, "mute" does the work and loses the answer, "late"
+ * does the same but only once the check lets it go, "cut" closes the line with nothing done, "slow 3" answers three
+ * seconds later, "fail 403" says so. It stands until it is taken off: Chrome sends a request again by itself when a kept
+ * connection closes on it.
  * THE PAGE'S CLOCK. A wait of a second and more is divided by window.__hurry, so a limit is not waited out in full; it is
  * one again as soon as the call is out, so nothing else is hurried.
  * WHAT WAS SAID: every toast is kept in window.__said, since one is gone after three seconds.
@@ -51,6 +57,9 @@ def do_POST(self):
         while told() == "hang": time.sleep(0.05)
         return self._drop()
     if how == "cut": return self._drop()
+    if how == "late":
+        while not T.get(who + " let go"): time.sleep(0.05)
+        how = "mute"
     if how and how.startswith("slow"): time.sleep(float(how.split()[1]))
     if how and how.startswith("fail"):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -75,8 +84,8 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   const s = await server({ tree: ROOT, port: PORT, dir, build: K.sha('aa') }).start();
   await s.py(LINE);
   const line = (uid, call, how) => s.py('S.TOLD[' + JSON.stringify(uid + ' ' + call) + '] = ' + JSON.stringify(how || ''));
-  const phone = async (uid, pin) => {
-    const dev = await K.device(browser, ORIGIN, K.PHONE);
+  const phone = async (uid, pin, size) => {
+    const dev = await K.device(browser, ORIGIN, size || K.PHONE);
     await dev.addInitScript(PAGE);
     const p = await K.pageOn(dev);
     await p.goto(ORIGIN + '/next/'); await K.signIn(p, uid, pin); await K.synced(p);
@@ -89,7 +98,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   const said = (p) => p.evaluate(() => window.__said.splice(0).join(' | '));
   const hears = async (p, ms) => (await until(() => p.evaluate(() => window.__said.length > 0), ms || 8000)) && said(p);
   const top = (p) => text(p, '.k-sheet');
-  const sheet = (name) => '.k-sheet[data-sheet="' + name + '"]';
+  const sheet = (name) => '[data-sheet="' + name + '"]';                    // the phone's sheet, or the desk's pane
   const press = async (p, sel) => { await p.waitForSelector(sel, { timeout: 8000 }); await p.click(sel); };
   const write = async (p, sel, words) => { await p.clear(sel); await p.type(sel, words); };
   const yes = (p) => press(p, '.k-dialog [data-v="1"]');
@@ -109,13 +118,26 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   const aPin = () => String(1000 + randomInt(9000));
   const isPin = async (where, pin) => (await s.py('c = S.db(); r = c.execute("SELECT salt, pin_hash FROM users WHERE ' + where + '").fetchall(); c.close(); out["is"] = len(r) == 1 and S.hash_pin(r[0][0], ' + JSON.stringify(pin) + ') == r[0][1]')).is;
 
+  /* what the server keeps of a login's PIN; whether `pin` is the one that was kept then; the PIN on the screen */
+  const kept = async (id) => (await s.py('c = S.db(); out["k"] = list(c.execute("SELECT salt, pin_hash FROM users WHERE id=?", (' + JSON.stringify(id) + ',)).fetchone()); c.close()')).k;
+  const matches = async (k, pin) => (await s.py('out["is"] = S.hash_pin(' + JSON.stringify(k[0]) + ', ' + JSON.stringify(pin) + ') == ' + JSON.stringify(k[1]))).is;
+  const shown = (p) => until(() => text(p, sheet('pinOnce') + ' .lg-pin'), 8000);
+  /* the question that is up, once it begins with `words`; '' when it does not come */
+  const asks = async (p, words, ms) => (await until(async () => { const t = await text(p, '.k-dialog'); return t.startsWith(words) && t; }, ms || 8000)) || '';
+  /* a record the server has from before; a person's or a bus's sheet */
+  const record = (store, rec) => s.py('c = S.db(); S._upsert_record(c, ' + JSON.stringify(store) + ', ' + JSON.stringify(rec.id) + ', json.loads(' + JSON.stringify(JSON.stringify(rec)) + '), S.now_ms(), S._base_rev(c)); c.commit(); c.close()');
+  const crew = async (p, name, id) => { await p.evaluate((a) => { App.sheet(a.name, { id: a.id }); return true; }, { name, id }); await p.waitForSelector(sheet(name)); };
+
+  /* a roster that makes nobody a login. An empty one would: the server then takes everybody whose record it has, and the
+     PINs of the scenes beside this one would go to the wrong page. */
+  const NOBODY = [{ id: 'nobody', name: 'Nobody At All', role: 'store' }];
   /* the five calls at once, each as "done", "said no <status>", "unsure <status>" or "waiting" when nothing came of it */
-  const five = (p) => p.evaluate(async () => {
+  const five = (p) => p.evaluate(async (nobody) => {
     const n = new Uint32Array(1); crypto.getRandomValues(n);
     const pin = String(1000 + n[0] % 9000);
     const calls = {
       setPin: () => Sync.setPin('u-store', pin), addStaff: () => Sync.addStaff({ name: 'Nobody At All', role: 'store', pin }),
-      renameStaff: () => Sync.renameStaff('u-store', 'Nobody At All'), deleteStaff: () => Sync.deleteStaff('u-nobody'), registerRoster: () => Sync.registerRoster([])
+      renameStaff: () => Sync.renameStaff('u-store', 'Nobody At All'), deleteStaff: () => Sync.deleteStaff('u-nobody'), registerRoster: () => Sync.registerRoster(nobody)
     };
     const out = {};
     await Promise.all(Object.keys(calls).map((k) => Promise.race([
@@ -123,7 +145,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       new Promise((r) => setTimeout(() => r('waiting'), 60000))
     ]).then((v) => { out[k] = v; })));
     return out;
-  });
+  }, NOBODY);
   const all = (got, want) => Object.keys(got).length === 5 && Object.keys(got).every((k) => got[k] === want);
 
   await Promise.all([
@@ -147,7 +169,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       const slow = await hurried(p, () => p.evaluate((id) => Sync.renameStaff(id, 'Line Owner').then((r) => r.user.name, (e) => 'given up: ' + e.message), me), 5);
       check('L1 an answer that takes its time is waited for', slow === 'Line Owner', slow);
       await line(me, '/auth/register-roster', 'slow 3');                    // eighteen seconds
-      const pins = await hurried(p, () => p.evaluate(() => Sync.registerRoster([]).then((r) => typeof r.pins, (e) => 'given up: ' + e.message)), 6);
+      const pins = await hurried(p, () => p.evaluate((nobody) => Sync.registerRoster(nobody).then((r) => typeof r.pins, (e) => 'given up: ' + e.message), NOBODY), 6);
       check('L1 ...and the one that brings PINs, which are answered once, longer than the others', pins === 'object', pins);
       check('L1 nothing went wrong on the page', !quiet(p), quiet(p));
     }),
@@ -237,6 +259,96 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       const w4 = await hears(p);
       check('L3 the sheet closed and opened again for the same name and role: the same login', w4 === 'Login added for Line Mechanic Two' && (await named('Line Mechanic Two')) === 1 && await isPin("name = 'Line Mechanic Two'", two), { w4, logins: await named('Line Mechanic Two') });
       check('L3 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L4', async () => {
+      const [me, pin] = await person('owner'), [who, old] = await person('driver'), set = '/auth/setpin';
+      await record('drivers', { id: 'seam-d1', name: 'Line Driver', crewRole: 'driver', status: 'active', userId: who });
+      const p = await phone(me, pin);
+      const named = (await users("id = '" + who + "'"))[0][1], MAY = 'No answer came\n' + named + '\'s new PIN may already be working. Try again to see it.';
+      const his = "id = '" + who + "'", go = sheet('person') + ' [data-control="person-signin"]';
+      await line(me, set, 'late');
+      await crew(p, 'person', 'seam-d1');
+      await press(p, go);
+      await hurried(p, async () => { await asks(p, 'Give ' + named + ' a new PIN?'); await yes(p); await until(() => dead(p, go), 2000); });
+      check('L4 a PIN is being made, and the row says so', /Working/.test(await text(p, go)) && await dead(p, go), await text(p, go));
+      const w1 = await asks(p, 'No answer came');
+      check('L4 the server hangs: it is said that no answer came, that the PIN may be working and what to do', w1.startsWith(MAY), { w1, said: await said(p) });
+      check('L4 ...no PIN is shown, and the row is there to be pressed again', !(await p.$(sheet('pinOnce'))) && await free(p, go) && await isPin(his, old), await top(p));
+      if (w1) await press(p, '.k-dialog [data-v="0"]');
+      await line(me, set);
+      await press(p, go); await asks(p, 'Give '); await yes(p);
+      const x = await shown(p), k1 = await kept(who);
+      check('L4 pressed again and answered: a PIN is shown, and it is the one that works', await isPin(his, x));
+      await s.py('S.TOLD[' + JSON.stringify(me + ' let go') + '] = "yes"');
+      const late = await until(async () => (await kept(who)).join() !== k1.join(), 5000);
+      check('L4 the first request arrives after all: the PIN that was shown still works', late && await isPin(his, x), { late });
+      await press(p, sheet('pinOnce') + ' [data-act="lgPinDone"]'); await until(async () => !(await p.$(sheet('pinOnce'))), 3000);
+
+      await line(me, set, 'mute');
+      const k2 = (await kept(who)).join();
+      await press(p, go); await asks(p, 'Give '); await yes(p);
+      const w2 = await asks(p, 'No answer came'), k3 = await kept(who);
+      check('L4 the PIN is set and the answer is lost: the same is said, and no PIN is shown', w2.startsWith(MAY) && k3.join() !== k2 && !(await p.$(sheet('pinOnce'))), { w2, said: await said(p) });
+      await line(me, set);
+      if (w2) await yes(p); else { await press(p, go); await asks(p, 'Give '); await yes(p); }
+      const y = await shown(p);
+      check('L4 Try again shows the PIN that has been working since', await matches(k3, y) && await isPin(his, y));
+      check('L4 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L5', async () => {
+      const [me, pin] = await person('owner'), roster = '/auth/register-roster';
+      await record('drivers', { id: 'seam-d2', name: 'Line Driver Two', crewRole: 'driver', status: 'active' });
+      await record('drivers', { id: 'seam-d3', name: 'Line Conductor', crewRole: 'conductor', status: 'active' });
+      const p = await phone(me, pin), one = sheet('person') + ' [data-control="person-makepin"]', next = sheet('person') + ' [data-control="person-signin"]';
+      const may = (name) => 'No answer came\n' + name + '\'s new PIN may already be working. Try again to see it.';
+      await line(me, roster, 'mute');
+      await crew(p, 'person', 'seam-d2'); await press(p, one);
+      const w1 = await asks(p, 'No answer came');
+      check('L5 a login is made for somebody and the answer with its PIN is lost: that is said', w1.startsWith(may('Line Driver Two')) && (await users("id = 'u-seam-d2'")).length === 1, { w1, said: await said(p) });
+      check('L5 ...and the sheet under it has the login, and New PIN in place of the row that would do nothing now', !(await p.$(one)) && !!(await p.$(next)), await top(p));
+      await line(me, roster);
+      if (w1) await yes(p);
+      const x = w1 && await shown(p);
+      check('L5 Try again shows a PIN that works', !!x && await isPin("id = 'u-seam-d2'", x), await top(p));
+      await p.evaluate(() => { while (Kit.sheet.top()) Kit.sheet.top().close(); return true; });
+      await until(async () => !(await p.$('.k-sheet')), 3000);
+
+      await line(me, roster, 'hang');
+      await crew(p, 'person', 'seam-d3');
+      const w2 = await hurried(p, async () => {
+        await press(p, one);
+        check('L5 a login is being made, and the row says so', await until(async () => /Working/.test(await text(p, one)), 3000), await top(p));
+        return asks(p, 'No answer came', 15000);
+      });
+      check('L5 the server hangs: the same is said', w2.startsWith(may('Line Conductor')) && !(await users("id = 'u-seam-d3'")).length, { w2, said: await said(p) });
+      await line(me, roster, 'slow 1');
+      if (w2) await yes(p);
+      check('L5 Try again: the row that is there now says that it is at work', await until(async () => /Working/.test(await text(p, next)), 3000), await top(p));
+      const y = w2 && await shown(p);
+      check('L5 Try again makes the login, and its PIN works', !!y && await isPin("id = 'u-seam-d3'", y), { shown: !!y, asked: await text(p, '.k-dialog'), said: await said(p), sheet: await top(p) });
+      check('L5 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L6', async () => {
+      const [me, pin] = await person('owner'), roster = '/auth/register-roster';
+      await record('buses', { id: 'seam-b2', regNo: 'XX00 SM 0002', status: 'active' });
+      await record('drivers', { id: 'seam-d4', name: 'Line Driver Four', crewRole: 'driver', status: 'active', busId: 'seam-b2', driverSlot: 1 });
+      await record('drivers', { id: 'seam-d5', name: 'Line Conductor Five', crewRole: 'conductor', status: 'active', busId: 'seam-b2' });
+      const p = await phone(me, pin, K.DESK), all = sheet('bus') + ' [data-control="bus-makepins"]', next = sheet('person') + ' [data-control="person-signin"]';
+      await line(me, roster, 'mute');
+      await crew(p, 'bus', 'seam-b2');
+      await press(p, all); await asks(p, 'Make PINs for 2 people'); await yes(p);
+      const w1 = await until(() => text(p, '.k-note'), 8000);
+      check('L6 a bus\'s two logins are made and the answer with their PINs is lost: that is said, and what to do',
+        w1 === 'No answer came\nThe PINs may be made, but nobody has seen them.\nOpen each person and press New PIN.' && (await users("id IN ('u-seam-d4', 'u-seam-d5')")).length === 2, { w1, said: await said(p) });
+      check('L6 ...and the row that would do nothing now is gone from the pane', !(await p.$(all)) && /Line Driver Four/.test(await text(p, sheet('bus'))), await text(p, sheet('bus')));
+      await line(me, roster);
+      await p.click(await K.row(p, sheet('bus'), 'Line Driver Four'));
+      await press(p, next); await asks(p, 'Give Line Driver Four a new PIN?'); await yes(p);
+      check('L6 opened from there, New PIN shows a PIN that works', await isPin("id = 'u-seam-d4'", await shown(p)));
+      check('L6 nothing went wrong on the page', !quiet(p), quiet(p));
     }),
   ]);
 });

@@ -16,6 +16,8 @@
  *   6. a login asked for goes with a random key, the same one until the server has answered (22 Dec 2026): the server
  *      makes one login for one key, so pressing again after a lost answer never makes a second. The real server and a
  *      real bad line are test_login_repeat.py's and test_next_login_line_browser.js's
+ *   7. a new PIN whose answer is lost may be working: that is said, the next press sends the same PIN, and it is shown
+ *      once the server has said yes; meanwhile it is kept for whoever asked and is nowhere else (claim 2)
  * Each claim was broken once, alone, and watched go red; the mutation is in the build report. */
 const assert = require('assert');
 const fs = require('fs');
@@ -39,8 +41,8 @@ global.Caps = require(path.join(__dirname, 'v2', 'caps.js'));
 global.Seats = require(path.join(__dirname, 'v2', 'seats.js'));
 
 /* the overlays, recorded */
-let opened, dialogs, toasts, dialogAnswer, writes;
-function reset() { opened = []; dialogs = []; toasts = []; dialogAnswer = true; writes = []; }
+let opened, dialogs, toasts, notes, dialogAnswer, writes;
+function reset() { opened = []; dialogs = []; toasts = []; notes = []; dialogAnswer = true; writes = []; }
 reset();
 Kit.sheet.open = (spec) => {
   const el = { acts: {}, listeners: {}, addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }, querySelector() { return null; } };
@@ -50,8 +52,14 @@ Kit.sheet.open = (spec) => {
 };
 Kit.sheet.close = () => {};
 Kit.on = (el, act, fn) => { el.acts[act] = fn; };
-Kit.dialog = (o) => { dialogs.push(o); return Promise.resolve(dialogAnswer); };
+/* a list answers one dialog each (a function as it is pressed), and Cancel when it has run out */
+Kit.dialog = (o) => {
+  dialogs.push(o);
+  const a = Array.isArray(dialogAnswer) ? dialogAnswer.shift() : dialogAnswer;
+  return Promise.resolve(typeof a === 'function' ? a() : !!a);
+};
 Kit.toast = (t) => { toasts.push(String(t)); };
+Kit.note = (o) => { notes.push(o); };
 Kit.shake = () => {};
 
 global.App = require(path.join(NEXT, 'app.js'));
@@ -121,6 +129,7 @@ function assertNowhere(pin) {
   assert(!leaks.storage.some((c) => c.indexOf(pin) >= 0), 'the PIN reached web storage');
   assert(!toasts.some((c) => c.indexOf(pin) >= 0), 'the PIN is in a toast');
   assert(!dialogs.some((d) => s(d).indexOf(pin) >= 0), 'the PIN is in a dialog');
+  assert(!notes.some((d) => s(d).indexOf(pin) >= 0), 'the PIN is in a note');
   assert(!openedViaCtx().some((o) => s(o).indexOf(pin) >= 0), 'the PIN went through ctx.open args');
   pinSheets().forEach((p) => {
     assert(s(p.spec.title).indexOf(pin) < 0, 'the PIN is in the sheet title');
@@ -130,6 +139,11 @@ function assertNowhere(pin) {
     assert(p.spec.args === undefined && p.spec.sub === undefined, 'pinOnce carries args or a sub');
   });
 }
+
+/* what Sync throws (v2/sync.js loginCall): nobody can say whether it was done; or the server said no, 0 being a phone
+   with no connection, which has sent nothing */
+const lost = (call, status) => Object.assign(new Error(call + ' ' + (status || 0)), { status: status || 0, unsure: true });
+const no = (call, status) => Object.assign(new Error(call + ' ' + status), { status, unsure: false });
 
 (async function main() {
   /* ------------------------------------------------------------------ the source */
@@ -213,17 +227,80 @@ function assertNowhere(pin) {
   });
   await test('New PIN: 403 says so, a dead connection says so, and neither shows a PIN', async () => {
     drawing([2718]);
-    global.Sync = { setPin: async () => { throw new Error('setPin 403'); } };
+    global.Sync = { setPin: async () => { throw no('setPin', 403); } };
     sheets.lgNewPin({ id: 'u-me' }, ctxFor('owner'));
     await settle();
     assert.deepStrictEqual(toasts, ['You cannot change this login.']);
     toasts.length = 0; drawing([2718]);
-    global.Sync = { setPin: async () => { throw new Error('Failed to fetch'); } };
+    global.Sync = { setPin: async () => { throw no('setPin', 0); } };
     sheets.lgNewPin({ id: 'u-me' }, ctxFor('owner'));
     await settle();
     assert.deepStrictEqual(toasts, ['No new PIN was made. Try again when there is a signal.']);
+    assert.strictEqual(dialogs.length, 2, 'the question each time, and nothing that says it may be working');
     assert.strictEqual(pinSheets().length, 0);
     assertNowhere('2718');
+  });
+  /* 22 Dec 2026: "No new PIN was made" was said over a PIN that the server had set, so nobody knew it and the person was
+     locked out; and the next press made another, which a first request arriving late would have taken back. */
+  await test('New PIN: no answer came: it is said that the PIN may be working, and the next press sends the same one', async () => {
+    const sent = [];
+    let fail = lost('setPin');
+    global.Sync = { setPin: async (id, pin) => { sent.push(id + ' ' + pin); const f = typeof fail === 'function' ? fail(pin) : fail; if (f) throw f; return true; } };
+    const press = async (id, answers, ctx) => { sent.length = dialogs.length = toasts.length = 0; dialogAnswer = answers; sheets.lgNewPin({ id }, ctx || ctxFor('owner')); await settle(); };
+    const said = () => dialogs.slice(1).map((d) => [d.title, d.body, d.cancel, d.ok].join(' / '));
+    const maybe = (name) => ['No answer came / ' + name + '\'s new PIN may already be working. Try again to see it. / Close / Try again'];
+    drawing([2718, 3141, 4821, 5926, 6071, 7283, 8305, 9417]);
+
+    await press('u-st', [true]);
+    assert.deepStrictEqual(sent, ['u-st 2718']);
+    assert.deepStrictEqual(said(), maybe('Store One'), 'said in a dialog, which stays until it is read');
+    assert.deepStrictEqual(toasts, [], 'and nowhere that nothing was made');
+    assert.strictEqual(pinSheets().length, 0, 'nobody knows that it works, so it is not shown');
+    fail = lost('setPin', 500);
+    await press('u-st', [true, true]);
+    assert.deepStrictEqual(sent, ['u-st 2718', 'u-st 2718'], 'the next press, and Try again: the same PIN');
+    assert.deepStrictEqual(said(), maybe('Store One').concat(maybe('Store One')));
+    await press('u-me', [true]);
+    assert.deepStrictEqual(sent, ['u-me 3141'], 'another login: a PIN of its own');
+    fail = no('setPin', 0);
+    await press('u-st', [true]);
+    assert.deepStrictEqual([said(), toasts], [maybe('Store One'), []], 'no connection now: the one sent before may still be working');
+    fail = no('setPin', 403);
+    await press('u-st', [true]);
+    assert.deepStrictEqual([said(), toasts], [[], ['You cannot change this login.']]);
+    fail = lost('setPin');
+    await press('u-st', [true, () => { online(false); return true; }]);
+    assert.deepStrictEqual([sent, said(), toasts], [['u-st 2718'], maybe('Store One'), ['Needs a connection']], 'Try again with no connection says why nothing comes of it');
+    online(true); fail = null;
+    await press('u-st', [true]);
+    assert.deepStrictEqual(sent, ['u-st 2718'], 'and is kept all the while');
+    assert.strictEqual(pinSheets().length, 1);
+    assert(pinSheets()[0].spec.body.indexOf('>2718<') >= 0, 'the server has said yes: shown');
+    pinSheets()[0].close();
+    await press('u-st', [true]);
+    assert.deepStrictEqual(sent, ['u-st 4821'], 'and not kept any longer: the next one is a new PIN');
+    pinSheets()[1].close();
+
+    fail = no('setPin', 404);
+    await press('u-me', [true]);
+    assert.deepStrictEqual([sent, said(), toasts], [['u-me 3141'], [], ['No new PIN was made. Try again when there is a signal.']], 'the server has no such login: nothing is working');
+    fail = lost('setPin');
+    await press('u-me', [true]);
+    assert.deepStrictEqual(sent, ['u-me 5926'], 'nor is that PIN kept');
+    fail = (pin) => (pin === '5926' ? no('setPin', 400) : null);
+    await press('u-me', [true]);
+    assert.deepStrictEqual(sent, ['u-me 5926', 'u-me 6071'], 'the server had refused it, and that was the answer that was lost: another one');
+    pinSheets()[2].close();
+    fail = lost('setPin');
+    await press('u-st', [true]);
+    await press('u-st', [true], ctxFor('supervisor', 'u-sup'));
+    assert.deepStrictEqual(sent, ['u-st 8305'], 'somebody else on this device: not the PIN the first one had sent');
+    fail = null;
+    await press('u-st', [true]);
+    assert.deepStrictEqual(sent, ['u-st 9417'], 'and it is not kept behind them');
+    pinSheets()[3].close();
+    assert.strictEqual(Logins.isHeld(), false);
+    ['2718', '3141', '4821', '5926', '6071', '7283', '8305', '9417'].forEach(assertNowhere);
   });
   await test('New PIN: cancelling the dialog sends nothing', async () => {
     let n = 0; global.Sync = { setPin: async () => { n++; } };
@@ -414,12 +491,70 @@ function assertNowhere(pin) {
     assert.strictEqual(b.confirmClose, undefined, 'no PIN on it: closing asks nothing');
     b.onClose();
   });
-  await test('bus batch: a failed call shows no sheet', async () => {
-    global.Sync = { tick: async () => {}, registerRoster: async () => { throw new Error('registerRoster 500'); } };
-    sheets.lgBusPins({ busId: 'b1' }, ctxFor('owner'));
+  /* The login records are written before the server is asked, so "Make PINs for this bus" has nobody left to ask for when
+     the call fails: the way on is New PIN on each of them, which makes the login too where there is none (setPin 404). */
+  await test('bus batch: a failed call shows no sheet, and says what to do; no answer is not told as "not made"', async () => {
+    const note = async (e) => {
+      reset();
+      global.Sync = { tick: async () => {}, registerRoster: async () => { throw e; } };
+      sheets.lgBusPins({ busId: 'b1' }, ctxFor('owner'));
+      await settle();
+      assert.strictEqual(pinSheets().length, 0);
+      assert.deepStrictEqual([dialogs.length, toasts, notes.length], [1, [], 1], 'said once, in a note, which is there for longer than a toast');
+      return [notes[0].title].concat(notes[0].lines);
+    };
+    assert.deepStrictEqual(await note(lost('registerRoster', 500)),
+      ['No answer came', 'The PINs may be made, but nobody has seen them.', 'Open each person and press New PIN.']);
+    assert.deepStrictEqual(await note(no('registerRoster', 0)),
+      ['No new PIN was made. Try again when there is a signal.', 'Open each person and press New PIN.']);
+    /* only one of them had no login: that one is named, and there is Try again */
+    reset(); dialogAnswer = [true];
+    const ctx = ctxFor('owner'), rows = ctx.rows;
+    ctx.rows = (s) => (s === 'users' ? rows(s).concat([{ id: 'c1', name: 'Conductor Needs', role: 'conductor' }]) : rows(s));
+    global.Sync = { tick: async () => {}, registerRoster: async () => { throw lost('registerRoster'); } };
+    sheets.lgBusPins({ busId: 'b1' }, ctx);
     await settle();
-    assert.strictEqual(pinSheets().length, 0);
-    assert.deepStrictEqual(toasts, ['No new PIN was made. Try again when there is a signal.']);
+    assert.deepStrictEqual([dialogs[1].title, dialogs[1].body, notes, toasts], ['No answer came', 'Driver Needs\'s new PIN may already be working. Try again to see it.', [], []]);
+  });
+  await test('bus batch: the connection lost while it asks: nothing is written, and the row still works', async () => {
+    let n = 0; global.Sync = { tick: async () => {}, registerRoster: async () => { n++; return { pins: {} }; } };
+    const ctx = ctxFor('owner');
+    sheets.lgBusPins({ busId: 'b1' }, ctx);
+    online(false);
+    await settle();
+    assert.deepStrictEqual([n, writes.length, toasts], [0, 0, ['Needs a connection']]);
+    online(true);
+    assert(/Make PINs for this bus \(2\)/.test(App.slotRows('busCrew', ctx, BUSES[0]).join('')));
+  });
+  await test('Make a PIN: no answer came: the login may be made and its PIN is lost, so Try again gives it one from here', async () => {
+    let sent = [], there = true, fail = lost('registerRoster');
+    global.Sync = {
+      tick: async () => {},
+      registerRoster: async (crew) => { sent.push('roster ' + crew.map((c) => c.id)); if (fail) throw fail; return { pins: { 'u-d2': '6071' } }; },
+      setPin: async (id, pin) => { sent.push(id + ' ' + pin); if (!there) throw no('setPin', 404); return true; }
+    };
+    const again = 'No answer came / Driver Needs\'s new PIN may already be working. Try again to see it. / Close / Try again';
+    const said = () => dialogs.map((d) => [d.title, d.body, d.cancel, d.ok].join(' / '));
+    drawing([4821, 5926, 8305]); dialogAnswer = [true];
+    sheets.lgMakeOne({ id: 'd2' }, ctxFor('supervisor'));
+    await settle();
+    assert.deepStrictEqual([said(), toasts], [[again], []]);
+    assert.deepStrictEqual(sent, ['roster u-d2', 'u-d2 4821'], 'the login is there: a PIN made here');
+    assert(pinSheets().length === 1 && pinSheets()[0].spec.body.indexOf('>4821<') >= 0);
+    assertNowhere('4821'); pinSheets()[0].close();
+
+    reset(); sent = []; there = false; dialogAnswer = [true];
+    const ctx = ctxFor('supervisor');
+    sheets.lgMakeOne({ id: 'd2' }, ctx);
+    await settle();
+    assert.deepStrictEqual(sent, ['roster u-d2', 'u-d2 5926', 'roster u-d2'], 'the server has no such login: asked for once more');
+    assert.deepStrictEqual([said(), toasts], [[again, again], []], 'and lost again: said again');
+    sent = []; fail = null; dialogAnswer = true;
+    sheets.lgNewPin({ id: 'u-d2' }, ctx);
+    await settle();
+    assert.deepStrictEqual(sent, ['u-d2 8305', 'roster u-d2'], 'New PIN later on does the same');
+    assert(pinSheets().length === 1 && pinSheets()[0].spec.body.indexOf('>6071<') >= 0, 'the PIN the server made is shown');
+    ['4821', '5926', '8305', '6071'].forEach(assertNowhere);
   });
   await test('bus batch: one without a login asks the singular question', async () => {
     global.Sync = { tick: async () => {}, registerRoster: async () => ({ pins: {} }) };

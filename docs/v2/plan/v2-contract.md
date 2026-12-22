@@ -119,7 +119,7 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 20 ★ | POST | `/auth/users` | S | owner any role; supervisor store/mechanic/driver/conductor | `{name,role,pin,key?}` | `200 {user:{id,name,role}}` | `400`, `403`, `409` made with this `key` and deleted since | with `key`, yes: below. **Without it no — a second call makes a second account** |
 | 21 ★ | POST | `/auth/users/rename` | S | owner, supervisor (not an owner account) | `{id,name}` | `200 {ok,user:{id,was,name,role}}` | `404`, `403` | yes |
 | 22 ★ | POST | `/auth/users/delete` | S | owner | `{id}` | `200 {ok,deleted:{…}}` + tombstone | `400` self/last owner, `404` there is no such login (any more) | yes; a `404` is a delete done |
-| 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?}` | `200 {ok}` | `400` not 4 digits / retired, `404` | yes; **not rate limited** |
+| 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?}` | `200 {ok}` | `400` not 4 digits / retired, `404` | yes, with the same `pin` until it is answered: below; **not rate limited** |
 | 24 | POST | `/admin/backfill-contacts` | S | owner, supervisor | `{records:[…]}` | `200 {ok,added,merged}` | `413` | yes (fills empty fields only) |
 | 25 ★ | POST | `/auth/register-roster` | S | owner, supervisor | `{crew?:[…]}` | `200 {ok,created,pins:{id:pin},deleted:[id],reset}`, `no-store`; `deleted` names the logins it left alone because they were deleted (only the owner's roster row brings one back: `_guard_undelete`) | — | yes for existing; creating is one-shot | 
 | 26 ★ | POST | `/push` | S | all 8, per-store matrix | §2.2 | §2.2 | `413`, 401, 429; `403` only for a **single-record** push where nothing applied | §4 |
@@ -142,6 +142,12 @@ cannot be asked for again. A `4xx` is a no: nothing was done. Anything else that
 could read (no answer, the wait run out, a `5xx`) **may have been done**, and the screen says that no answer
 came, never that nothing was saved. So each of them has to be safe to press again: a rename is the same
 rename, and a delete answered `404` is done.
+
+A new PIN (row 23) goes again, the **same** PIN, until the server has said yes, and only then is it shown.
+With another in its place the person would be told one PIN and have the other, should the first request
+reach the server after the second. The PINs in an answer to row 25 that is lost are lost with it. The way on
+is row 23 for each of those people; a `404` there says that the login was never made, and then it is row 25
+for that one.
 
 **A new login carries a `key`** (row 20): 16 to 64 characters the client draws at random, the same ones for
 as long as the form is about the same login. The server works the login's id out of the person asking, the
@@ -1251,3 +1257,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |
 | 2026-12-22 | **§2, rows 20–23 and 25 on a bad line** — no server change. None of these calls had a limit, so a server that hung left the button at work for as long as it hung, and every failure was told as "not saved", the lost answer to a rename or a delete that was done too. What a phone knows, and may say, after each kind of failure is written down. | The sweep's lead (`test_next_login_line_browser.js`) |
 | 2026-12-22 | **§2, row 20 takes a `key`** — a new login asked for again after a lost answer is the login already made. Every call made one, so the second press on a bad line left two logins of one name. Optional: without it nothing changes, and the first app and v2's screens stay in use without it. | The sweep's lead (`test_login_repeat.py`, `test_next_login_line_browser.js` L3, `test_pg_live.py` for two containers) |
+| 2026-12-22 | **§2, row 23 repeats the same PIN** until it is answered — no server change. A new PIN whose answer was lost was told as "No new PIN was made": the person was locked out by a PIN that nobody had seen, and the next press made another. The way on after a row 25 answer that is lost is written down beside it. | The sweep's lead (`test_next_login_line_browser.js` L4–L6, `test_next_s3.js`) |
