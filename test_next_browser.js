@@ -133,7 +133,10 @@ async function run() {
       await pickFace(page, L.id);
       await typePin(page, L.pin);
       await page.waitForSelector('.k-title, .k-tabbar', { timeout: 30000 });
-      await page.waitForTimeout(800);        // first pull + redraw settle
+      /* The person's first copy of the data, waited for by name and not by the clock: until it is here a screen says
+         "Loading" in place of its figures, and so without their controls (test_next_first_copy_browser.js). */
+      await page.waitForFunction(() => { const r = Session.replica(); return !!r && !r.filling && r.complete; }, null, { timeout: 60000 });
+      await page.waitForTimeout(500);        // the redraw that follows it
       const tabs = await tabLabels(page);
       check(L.role + ': lands on its home with ' + (L.tabs ? L.tabs.join('/') : 'no tab bar'),
         JSON.stringify(tabs) === JSON.stringify(L.tabs || []), 'tabs were ' + JSON.stringify(tabs));
