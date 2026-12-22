@@ -39,11 +39,16 @@ What must hold, and the finding each section is about:
       never refused as stale: a mechanic's offline note no longer opens a card the supervisor closed, and a
       storekeeper's part issue no longer gives a card back to the mechanic it was taken from (R2-2, the
       contract's third revision). The guards judge the record as it will be stored: a close and a sign-off
-      stay (R2-4), a gate release is judged on the stored items (F3), a departure stands (R2-1). A field the
+      stay (R2-4), a gate release is judged on the stored items (F3), a departure stands (R2-1). A go or a hold
+      made on the copy of a check sent to the office again since is refused, saying so (22 Dec). A field the
       sender's role is never sent cannot be removed by naming it. Without the pair, as a delete, or onto a
       deleted record, as before, W1 included. test_push_base.py has the rest on SQLite.
   W2  The owner or a supervisor, on the latest copy, can put a reading down: an odometer, a last service,
       labour hours. They could not, nor can anyone else, nor anyone on an old copy.
+  Sent again  A push whose answer was lost, sent again as it was, is answered applied and changes nothing: each
+      step of a gate check, a card closed and signed off, a check-in timed by the server, the night list, a name
+      on redBus, an edit on an old copy; and a gate check's sending after the office decided on it leaves the
+      decision. test_sent_again.py has every store and role on SQLite.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
       MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
   R2-3 A sign-in is answered without waiting out another container's write (review of 18 Dec). The time
@@ -565,7 +570,7 @@ try:
     name, url = scratch_db("oldcopy")
     srv = Server(url)
     try:
-        tok = {u: srv.login(u) for u in ("u-owner", "u-sup", "u-store", "u-m1")}
+        tok = {u: srv.login(u) for u in ("u-owner", "u-sup", "u-store", "u-m1", "u-d1")}
 
         def ms():
             time.sleep(0.003)
@@ -785,6 +790,49 @@ try:
         check("  ...and once the AC is re-checked, the same release from the old copy lands, on the stored items",
               landed(a) and got.get("status") == "released" and got.get("releasedAt")
               and got["items"]["ac"].get("ok") is True, "%s %s" % (a, got))
+        # Contract 4.7, amendment of 22 Dec: a go or a hold is about the sending the office looked at.
+        def step(who, rid, **change):
+            """`who`, holding the latest copy of the check, changes `change`; the stored copy and its stamp."""
+            copy, base = row_of("gatechecks", rid)
+            a = send(who, "gatechecks", dict(copy, **change), ms(), base=base, touched=sorted(change))
+            assert landed(a), a
+            return row_of("gatechecks", rid)
+
+        named = ["decision", "status"]
+        ac_failed = dict(every, ac={"ok": False, "note": "warm"})
+        for status, reason in (("approved", "AC is fine for one trip"), ("held", "fix the AC first")):
+            rid, t0 = "gc-again-" + status, ms()
+            assert landed(send("u-sup", "gatechecks", {"id": rid, "busId": "b1", "driverId": "d-1", "status": "open",
+                                                       "startedAt": t0, "items": ac_failed}, t0))
+            first, base = step("u-sup", rid, status="awaiting")
+            step("u-owner", rid, status="held", decision={"reason": "AC not cold"})
+            step("u-sup", rid, status="awaiting", items=dict(every, tyres={"ok": False, "note": "worn"}))
+            second = row_of("gatechecks", rid)
+            st, out = send("u-owner", "gatechecks", dict(first, status=status, decision={"reason": reason}), ms(),
+                           base=base, touched=named)
+            check("a check %s on the copy of its first sending, held, re-checked and sent again since: refused, "
+                  "saying so, the check as it was (%s)" % (status, st),
+                  [x.get("reason") for x in out.get("refused") or []]
+                  == ["this check was sent again after you opened it: look at it again, then decide"]
+                  and row_of("gatechecks", rid) == second, "%s %s" % (out, row_of("gatechecks", rid)))
+            a = send("u-owner", "gatechecks", dict(second[0], status=status, decision={"reason": reason}), ms(),
+                     base=second[1], touched=named)
+            got, _ = row_of("gatechecks", rid)
+            check("  ...and on the second sending the same decision lands",
+                  landed(a) and got.get("status") == status and got["decision"].get("reason") == reason,
+                  "%s %s" % (a, got))
+        assert landed(send("u-owner", "drivers", {"id": "d-dr", "name": "Kesar", "busId": "b3", "status": "active",
+                                                  "userId": "u-d1"}, ms()))
+        t0 = ms()
+        assert landed(send("u-d1", "gatechecks", {"id": "gc-svc", "busId": "b3", "driverId": "d-dr", "status": "open",
+                                                  "startedAt": t0, "items": ac_failed}, t0))
+        first, base = step("u-d1", "gc-svc", status="awaiting")
+        step("u-d1", "gc-svc", serviceId="svc-7")
+        a = send("u-owner", "gatechecks", dict(first, status="approved", decision={"reason": "seen at the gate"}),
+                 ms(), base=base, touched=named)
+        got, _ = row_of("gatechecks", "gc-svc")
+        check("a go on a copy from before the driver named the service, the sending the same: lands, the service kept",
+              landed(a) and got.get("status") == "approved" and got.get("serviceId") == "svc-7", "%s %s" % (a, got))
         for label, pair in (("base and no touched", lambda b: {"base": b}),
                             ("touched that is text", lambda b: {"base": b, "touched": "notes"})):
             rid = "jc-x-" + label.split()[-1]
@@ -878,6 +926,65 @@ try:
             check("labour hours 10 put down to 4 by %s%s: stored %d" % (
                       who, " on an old copy" if old else " with base and no touched" if alone else "", want),
                   landed(a) and got.get("labourHours") == want, "%s %s" % (a, got.get("labourHours")))
+
+        print("\nSent again. A push whose answer was lost is taken as the write that landed, and changes nothing")
+
+        def as_stored(r):
+            with psycopg.connect(url) as c:
+                return c.execute("SELECT data, updatedAt, rev FROM records WHERE store=%s AND id=%s",
+                                 (r["store"], r["id"])).fetchone()
+
+        def same(label, who, r):
+            before = as_stored(r)
+            a = srv.push(tok[who], [r])
+            check(label, landed(a) and as_stored(r) == before, "%s %s, was %s" % (a, as_stored(r), before))
+
+        def twice(label, who, store, data, paired, held=None):
+            """`who` saves `data`, made from the stored copy or from `held`, and their phone sends it twice."""
+            copy, base = held or row_of(store, data["id"])
+            r = rec(store, data["id"], data, ms())
+            if paired and store in S._PAIRED_STORES:
+                r.update(base=base or 0, touched=sorted(k for k in set(copy or {}) | set(data) if k not in S._META
+                                                        and (copy or {}).get(k) != data.get(k)))
+            a = srv.push(tok[who], [r])
+            if landed(a):
+                same(label, who, r)
+            else:
+                check(label, False, "the first push did not land: %s" % (a,))
+            return r
+
+        for paired in (False, True):
+            how = "with base and touched" if paired else "without them"
+            for who, bus, driver in (("u-sup", "b1", "d-1"), ("u-d1", "b3", "d-dr")):
+                rid = "gc-2x-%s-%d" % (who, paired)
+
+                def now_held(**change):
+                    return dict(row_of("gatechecks", rid)[0], **change)
+                twice("%s starts a gate check, %s" % (who, how), who, "gatechecks", {
+                    "id": rid, "busId": bus, "driverId": driver, "status": "open", "startedAt": ms(), "items": {}}, paired)
+                twice("  ...answers its items, the AC failed", who, "gatechecks", now_held(items=ac_failed), paired)
+                sending = twice("  ...sends it to the office", who, "gatechecks", now_held(status="awaiting"), paired)
+                twice("  ...the owner holds it", "u-owner", "gatechecks", now_held(
+                    status="held", decision={"reason": "AC first"}), paired)
+                same("  ...the sending again after that: the hold stands", who, sending)
+                twice("  ...%s re-checks and releases it" % who, who, "gatechecks", now_held(
+                    status="released", items=every), paired)
+            rid = "jc-2x-%d" % paired
+            copy, base = open_card(rid)
+            closed_at = ms()
+            twice("u-sup closes a job card, %s" % how, "u-sup", "jobcards", dict(copy, status="done", closedAt=closed_at), paired)
+            twice("  ...the owner signs it off", "u-owner", "jobcards", dict(
+                row_of("jobcards", rid)[0], status="verified", verifiedBy="u-owner", verifiedAt=ms()), paired)
+        twice("a remark on the copy from before the close, with base and touched", "u-sup", "jobcards", dict(
+            copy, remark="belt ordered"), True, held=(copy, base))
+        twice("a check-in an hour ahead, which the server timed", "u-d1", "attendance", {
+            "id": "a-2x", "type": "in", "at": ms() + 3600000}, False)
+        twice("the night list", "u-owner", "nightlist", {
+            "id": "nl-2026-12-21", "date": "2026-12-21", "buses": {"b1": {"running": True}}}, False)
+        for crew_id in ("d-1", "d-dr"):
+            twice("a name on redBus said to be %s" % crew_id, "u-owner", "rbalias", {
+                "id": S._alias_id("KESAR", "b1"), "name": "KESAR", "regNo": "b1", "role": "driver", "status": "crew",
+                "crewId": crew_id}, False)
     finally:
         srv.stop()
 

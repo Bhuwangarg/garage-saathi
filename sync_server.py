@@ -1938,6 +1938,15 @@ _REPLAY_STAMPED = {
 }
 
 
+# And what it fills in on later writes too: who closed a card and who signed it off, and when; who said who a name
+# is, and what was said before. Set aside only for the person whose write is the stored one, from a phone that has
+# yet to pull it (_sent_again): somebody else signing the same card off has to be told whose signature stands.
+_FILLED_IN = {
+    "jobcards": ("closedBy", "verifiedBy", "verifiedAt") + _SERVER_ONLY["jobcards"],
+    "rbalias":  ("decidedBy", "decidedAt", "history", "auto", "reason", "evidence"),
+}
+
+
 def _same_except(a, b, allowed):
     """Are records a and b equal apart from the `allowed` fields and metadata?"""
     keys = (set(a) | set(b)) - set(allowed) - set(_META)
@@ -2291,6 +2300,16 @@ def _recompute_external_cost(c, rid, data, old):
         data["externalCost"] = total
 
 
+def _check_in_time(at, now):
+    """The time a check-in was sent with, or None when the server takes its own `now` instead: none sent, one that is
+    not a number, or one further ahead than a wrong clock is allowed."""
+    try:
+        at = int(at or 0)
+    except (TypeError, ValueError):
+        return None
+    return at if at and at <= now + MAX_FUTURE_SKEW_MS else None
+
+
 def _guard_write(store, rid, data, actor, existing, c=None):
     """Enforce, server-side, the rules the app promises — then merge. §4.4.
 
@@ -2450,11 +2469,8 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
             # phone set back (or held offline) cannot pass as on time unseen.
             now = now_ms()
             data["receivedAt"] = now
-            try:
-                at = int(data.get("at") or 0)
-            except (TypeError, ValueError):
-                at = 0
-            if not at or at > now + MAX_FUTURE_SKEW_MS:
+            at = _check_in_time(data.get("at"), now)
+            if at is None:
                 data["at"] = now
             elif now - at > ATTENDANCE_TRUST_MS:
                 data["atUnverified"] = True
@@ -5272,6 +5288,95 @@ def _keep_untouched(store, data, stored, touched, actor):
     return cleared
 
 
+def _decided_unseen(stored, data, seen, actor):
+    """Why a go or a hold sent with `base` and `touched` does not count, when the check was sent to the office
+    again since the copy it was decided on; or None. Contract 4.7, amendment of 22 Dec.
+
+    The put-back judges a change against the stored record, which is right for a field and wrong for a decision: a
+    go given while only the AC had failed landed on the same check held, re-checked and sent again since, now with
+    a worn tyre nobody in the office had seen. What a person decided on is one sending, and `sentAt`, stamped here
+    at each, names it: the items cannot change between one sending and the next. `seen` is the one in the record
+    as the phone sent it, read before the put-back makes it the stored one. The base cannot say it, since a phone
+    moves the base of a change it still owes onto each newer copy it pulls. Whoever ran the check has the guard's
+    own refusal, and without the pair the guard compares the whole check, as before."""
+    if (stored.get("status") == "awaiting" and data.get("status") in ("approved", "held")
+            and actor["role"] in MANAGER_ROLES and stored.get("userId") != actor["id"]
+            and seen != stored.get("sentAt")):
+        return "this check was sent again after you opened it: look at it again, then decide"
+    return None
+
+
+def _gate_marks_back(data, stored, paired, actor):
+    """Put back what the server wrote on a gate check, on a write by whoever fills the check in; whether that
+    changed what they sent.
+
+    When it was sent and released, and the decisions before the last, are the server's (contract 4.4), and nothing
+    kept the phone at the bus from writing over them. An earlier sending's `sentAt` put back on a later one let a go
+    given on the first stand for the second (_decided_unseen). Who ran the check is the server's too, and a phone
+    has no `userId` to send until it has pulled its own start back: without base and touched an item ticked before
+    then was refused, "who did the check, when and the selfie cannot be changed". A missing one is the sender, and
+    the guard judges it as it judges one that is sent; with the pair, _keep_untouched puts it back. The step that
+    stamps these does so in the guard, after this. A check just started has none of them (`stored` is empty): a
+    modified app could start one with a go on it that the owner never gave, which v1 shows as the check's history.
+    What the office sends is compared as sent."""
+    if stored and actor["role"] in MANAGER_ROLES and stored.get("userId") != actor["id"]:
+        return False
+    was = dict(data)
+    for f in ("sentAt", "releasedAt", "pastDecisions"):
+        if f in stored:
+            data[f] = stored[f]
+        else:
+            data.pop(f, None)
+    if not paired:
+        data.setdefault("userId", actor["id"])
+    return data != was
+
+
+def _sent_again(store, data, stored, seen, actor):
+    """Whether this write, which is not the stored record field for field, is the one that stored it, sent again
+    because its answer never arrived. Contract 2.2 and 4.7.
+
+    The phone sends what it sent before, so the two differ by what the server wrote into the record as it landed, and
+    the guards judged that difference as a change: every step of a gate check was refused although it had landed
+    ("only a check waiting for the office can be approved or held", for the hold just given), a check-in the server
+    had put its own time on could not be sent twice, and a name on redBus was dated again. Only what the server writes
+    is set aside. Any other field that differs, or anybody else's write since, and the guards judge it as ever; and
+    push() asks only for a phone that has yet to pull the stored record.
+
+    One write is known again after somebody else's: the sending of a check the office has decided on since. A hold was
+    undone by the sending it answered, or the person at the bus told that the server had not accepted it. That it is
+    this sending, and not a later one, shows in `seen`, the `sentAt` it came with: a check sent back as it is after a
+    hold carries the one the hold was about."""
+    if store == "gatechecks" and stored.get("userId") == actor["id"]:
+        # The items that ever failed are worked out from the stored ones, from the second save on; until then a check
+        # the office started has the driver's name as the crew record has it.
+        aside = ("failedBefore",) if "failedBefore" in stored else () if actor["role"] == "driver" else ("driverName",)
+        past = stored.get("pastDecisions")
+        last = past[-1] if isinstance(past, list) and past else None
+        if (data.get("status") == "awaiting" and seen != stored.get("sentAt")
+                and data.get("decision") in (last, stored.get("decision"))):
+            aside += ("status", "decision")
+        return _same_except(stored, data, aside)
+    if stored.get("_by") != actor["id"]:
+        return False
+    if store == "gatechecks":
+        said, stands = data.get("decision"), stored.get("decision")
+        return (isinstance(said, dict) and isinstance(stands, dict)
+                and _same_except(stands, said, ("by", "byRole", "at") + (() if said.get("verdict") else ("verdict",)))
+                and _same_except(stored, data, ("decision", "pastDecisions")))
+    if store == "attendance":
+        got = stored.get("receivedAt")
+        return (isinstance(got, (int, float)) and stored.get("at") == got
+                and _check_in_time(data.get("at"), got) is None
+                and _same_except(stored, data, _REPLAY_STAMPED[store] + ("at",)))
+    if store == "nightlist":
+        said, stands = data.get("buses"), stored.get("buses") or {}
+        return (isinstance(said, dict) and _same_except(stored, data, ("buses",))
+                and all(isinstance(e, dict) and b in stands and e.get("running") is stands[b].get("running")
+                        for b, e in said.items()))
+    return store in _FILLED_IN and _same_except(stored, data, _FILLED_IN[store])
+
+
 def _log_stock_moves(c, moves, ledger_rows, actor, rev):
     """Append an immutable record of each quantity change in one push.
 
@@ -5596,7 +5701,8 @@ def push(records, actor=None):
             # Clamp, do not reject: phone clocks drift, and refusing the write
             # would lose real work. But a date beyond the skew window would make
             # the record permanent under last-write-wins.
-            if upd > now_ms() + MAX_FUTURE_SKEW_MS:
+            clamped = upd > now_ms() + MAX_FUTURE_SKEW_MS
+            if clamped:
                 upd = now_ms()
             # Devices order records by data.updatedAt, not the envelope. Clamping
             # only the envelope let a far-future payload make every device ignore
@@ -5631,6 +5737,10 @@ def push(records, actor=None):
                       and isinstance(base, int) and not isinstance(base, bool) and base >= 0
                       and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
             old_copy = paired and base < (row[0] or 0)
+            # Whether the phone gets the stored row from its next pull as it is, that row being newer than the copy it
+            # sends: only then may a write that changes nothing be answered without a new stamp. (A phone so far ahead
+            # that its stamp was clamped takes no row until its clock is passed, a new stamp or not.)
+            behind = isinstance(existing, dict) and (clamped or upd < (row[0] or 0))
             # The other side of the same fact (server-bugs report, W2): a base at the stored stamp means
             # the sender saw the reading it is changing. The odometer and labour hours merge as "the larger
             # wins", right for a phone that never saw a higher reading and wrong for somebody who looked at
@@ -5700,17 +5810,25 @@ def push(records, actor=None):
             #
             # Byte-identical after the server's own stamps are removed is the only
             # safe test: those differ on every write and are not content.
-            # `_same_except` already exists for exactly this shape.
+            # `_same_except` already exists for exactly this shape. What the
+            # server writes into a record beyond them is set aside further down,
+            # case by case (_sent_again).
             if (actor and isinstance(data, dict) and isinstance(existing, dict)
                     and _same_except(existing, data, _REPLAY_STAMPED.get(store, ()))):
                 applied += 1
                 continue
             if actor:
+                seen = data.get("sentAt")       # the sending of a gate check this phone has seen, before any put-back
+                marked = (store == "gatechecks" and _gate_marks_back(
+                    data, existing if isinstance(existing, dict) else {}, paired, actor))
                 before_guard = _as_compared(store, data)
                 cleared = ()
+                reason = None
                 if paired:
                     stored = json.loads(row[1])
                     cleared = _keep_untouched(store, data, stored, touched, actor)
+                    if store == "gatechecks":
+                        reason = _decided_unseen(stored, data, seen, actor)
                     # A departure stands against a copy from before it, its status named or not (review of 18
                     # Dec, R2-1; _undoes_departure): it goes back with what was written beside it, and the
                     # phone's own changes land. Only bringing somebody back, a new rejoinedAt, undoes it.
@@ -5720,9 +5838,12 @@ def push(records, actor=None):
                                 data[f] = stored[f]
                             else:
                                 data.pop(f, None)
+                if behind and _sent_again(store, data, existing, seen, actor):
+                    applied += 1
+                    continue
                 sent = ({f: data.get(f) for f in _MERGE_MAX.get(store, ()) + _MERGE_NONNULL_MAX.get(store, ())}
                         if lowering else {})
-                reason = _guard_write(store, rid, data, actor, existing, c)
+                reason = reason or _guard_write(store, rid, data, actor, existing, c)
                 if reason:
                     rejected += 1
                     refused.append({"store": store, "id": rid, "reason": reason})
@@ -5731,6 +5852,12 @@ def push(records, actor=None):
                 for f in cleared:
                     if data.get(f) is None:
                         data.pop(f, None)       # named and not sent: no guard or rule brought it back
+                # An old copy's change that comes to what is stored already has landed before: the same push, its
+                # answer lost. Stored again it would only go out again to every phone. Without the pair nothing says
+                # the phone has not seen the row, and a change of its that the server undid has to go back to it.
+                if old_copy and behind and _same_except(json.loads(row[1]), data, ()):
+                    applied += 1
+                    continue
                 # _guard_write does not only accept or refuse: it CORRECTS. It
                 # merges back a parts line a stale device dropped, marks an
                 # attendance time unverified, carries a job's crew over. The
@@ -5757,7 +5884,7 @@ def push(records, actor=None):
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
                 if (old_copy or _as_compared(store, data) != before_guard and not stale_undo
-                        or (relinked or recast) and (row is None or upd > (row[0] or 0))):
+                        or (relinked or recast or marked) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts

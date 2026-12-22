@@ -92,6 +92,22 @@ check("a driver cannot start a check for a bus that is not theirs",
 check("a check must start open", push(DRV, "gatechecks", dict(base, id="gc-y", status="released"))["rejected"] == 1)
 check("the driver starts their own check", push(DRV, "gatechecks", base)["applied"] == 1)
 check("userId is stamped from the token", stored("gc-1")["userId"] == "u-drvA")
+# What the server writes on a check, a phone cannot start one with: v1 shows the past decisions as the check's history.
+for who, actor in (("the driver", DRV), ("a supervisor", SUPER)):
+    made_up = dict(base, id="gc-made-up-" + actor["id"], sentAt=5, releasedAt=6,
+                   pastDecisions=[{"by": "u-owner", "verdict": "go", "reason": "AC is fine", "at": 5}])
+    check("%s starts a check with an owner's go on it that nobody gave, sent and released: none of it is stored" % who,
+          push(actor, "gatechecks", made_up)["applied"] == 1
+          and not {"sentAt", "releasedAt", "pastDecisions"} & set(stored(made_up["id"])))
+# Both apps leave userId to the server, so until the phone has pulled its start back the next save has none.
+early = dict(base, id="gc-early")
+push(DRV, "gatechecks", early)
+check("the driver passes an item before the phone has pulled the start back",
+      push(DRV, "gatechecks", dict(early, items={"water": {"ok": True}}))["applied"] == 1
+      and stored("gc-early")["userId"] == "u-drvA" and stored("gc-early")["items"] == {"water": {"ok": True}})
+check("...but cannot make it somebody else's check",
+      push(DRV, "gatechecks", dict(stored("gc-early"), userId="u-drvB"))["rejected"] == 1)
+check("...nor nobody's", push(DRV, "gatechecks", dict(stored("gc-early"), userId=None))["rejected"] == 1)
 
 # Filling and releasing.
 cur = dict(stored("gc-1"))
@@ -137,6 +153,8 @@ check("…and the earlier failure stays on record", o.get("failedBefore") == ["a
 check("fixed and all passed → released", push(DRV, "gatechecks", dict(o, items=all_pass(), status="released"))["applied"] == 1)
 r = stored("gc-1")
 check("released is stamped by the server", isinstance(r.get("releasedAt"), int) and r.get("failedBefore") == ["ac"])
+push(DRV, "gatechecks", dict(r, releasedAt=1))
+check("...and the driver cannot write another time over it", stored("gc-1")["releasedAt"] == r["releasedAt"])
 check("a released check is locked", push(DRV, "gatechecks", dict(r, items=fail, status="open"))["rejected"] == 1)
 check("…even for the owner", push(OWNER, "gatechecks", dict(r, status="held", decision={"reason": "x"}))["rejected"] == 1)
 
@@ -161,6 +179,9 @@ g = stored("gc-4")
 check("…and the earlier hold is kept as history",
       [d["verdict"] for d in g.get("pastDecisions", [])] == ["hold"] and g["decision"]["verdict"] == "go")
 check("history cannot be forged by the office", push(OWNER, "gatechecks", dict(g, status="held", pastDecisions=[], decision={"reason": "x"}))["rejected"] == 1)
+push(DRV, "gatechecks", dict(g, pastDecisions=[], sentAt=1))
+check("...nor by the driver, nor when it went to the office",
+      [stored("gc-4").get(k) for k in ("pastDecisions", "sentAt")] == [g["pastDecisions"], g["sentAt"]])
 
 # The office alert fires once, when a check first goes to the office.
 sent = []

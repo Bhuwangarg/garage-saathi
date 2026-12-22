@@ -37,6 +37,9 @@ What must hold:
     supervisor's bus change on an old copy of a card signed off since is the owner's; a storekeeper's old
     copy of a card sent outside since does not change its outside fields, and naming one it does not send
     clears it, which is refused as a clearing is;
+  - a go or a hold on a gate check is about the sending the office looked at (amendment of 22 Dec): refused, saying
+    so, when the `sentAt` in the record as the phone sent it is not the stored one, and judged on the stored check,
+    as any other change, when it is; without the pair, as on bc79b27;
   - two devices editing different fields from one base both land; the same field from both: the later
     push wins, whatever its stamp; a gate check's items are one field;
   - a write on the latest copy, its own stamp older than the stored row: applied, stamped just above it;
@@ -525,6 +528,146 @@ got, _ = row("gatechecks", "gc-4")
 check("  ...and sending it to the office from the desk's old copy lands, on the stored items",
       landed(r) and got.get("status") == "awaiting" and got.get("sentAt")
       and got["items"]["blankets"].get("photo") == "/uploads/b2.jpg", str(r))
+
+print("\nA go or a hold is about the sending the office looked at (contract 4.7, amendment of 22 Dec)")
+# The server stamps `sentAt` each time the one who ran a check sends it to the office, and its items cannot change
+# between one sending and the next, so `sentAt` says which check a person decided on. The put-back alone judged a
+# decision made on an old copy against the stored check: "AC is fine for one trip", for a check where only the AC
+# had failed, let the bus go on the same check held, re-checked and sent again since, now with a worn tyre nobody
+# in the office had seen (p_gate_old_decision.py). bc79b27 refused it, the old copy's items being another check's.
+SUP2 = {"id": "u-sup2", "role": "supervisor"}
+DRV = {"id": "u-dr", "role": "driver"}
+TYRES_FAILED = dict(ALL, tyres={"ok": False, "note": "rear left worn to the wire"})
+SENT_AGAIN = ["this check was sent again after you opened it: look at it again, then decide"]
+OWN_CHECK = ["you ran this check \u2014 somebody else decides go or hold"]
+
+
+def step(actor, rid, **change):
+    """`actor`, holding the latest copy of the check, changes `change`; returns the stored copy and its stamp."""
+    copy, base = row("gatechecks", rid)
+    r = push(actor, "gatechecks", dict(copy, **change), stamp(), base=base, touched=sorted(change))
+    assert landed(r), r
+    return row("gatechecks", rid)
+
+
+def sent_twice(rid, again=TYRES_FAILED):
+    """A check sent to the office with the AC failed, held by a supervisor, and sent again with `again`. Returns the
+    copy the office had of the first sending, and its stamp."""
+    started(rid, AC_FAILED)
+    first, base = step(SUP, rid, status="awaiting")
+    step(SUP2, rid, status="held", decision={"reason": "AC not cold"})
+    step(SUP, rid, status="awaiting", items=again)
+    return first, base
+
+
+def decided(actor, rid, copy, status, reason, **pair):
+    """`actor` decides on `copy`, the copy they looked at; the answer."""
+    return push(actor, "gatechecks", dict(copy, status=status, decision={"reason": reason}), stamp(), **pair)
+
+
+NAMED = ["decision", "status"]
+for word, status, reason, again in (("go", "approved", "AC is fine for one trip", TYRES_FAILED),
+                                    ("hold", "held", "fix the AC first", AC_FAILED)):
+    rid = "gc-again-" + word
+    first, base = sent_twice(rid, again)
+    before, at = row("gatechecks", rid)
+    r = decided(OWNER, rid, first, status, reason, base=base, touched=NAMED)
+    check("a %s on the copy of a check held, re-checked and sent again since%s: refused, saying so" % (
+              word, "" if again is TYRES_FAILED else ", the same item failed still"),
+          reasons(r) == SENT_AGAIN and r["applied"] == 0, "%s, stored %s" % (r, row("gatechecks", rid)[0]))
+    check("  ...and the check is as it was, waiting for the office", row("gatechecks", rid) == (before, at)
+          and before["status"] == "awaiting", str(row("gatechecks", rid)))
+    # The phone moves a pending change's base onto a newer copy it pulls (keepPending), so the base alone says nothing
+    # of which sending was looked at: the record as the phone sent it does.
+    r = decided(OWNER, rid, first, status, reason, base=at, touched=NAMED)
+    check("  ...the same with its base at the stored row: refused the same, the record being the first sending's",
+          reasons(r) == SENT_AGAIN and row("gatechecks", rid) == (before, at), str(r))
+    r = decided(OWNER, rid, before, status, reason, base=at, touched=NAMED)
+    got, _ = row("gatechecks", rid)
+    check("  ...the same %s made on the second sending lands" % word,
+          landed(r) and got["status"] == status and got["decision"].get("reason") == reason
+          and got["decision"].get("by") == OWNER["id"] and got.get("sentAt") == before["sentAt"]
+          and [d.get("by") for d in got.get("pastDecisions") or []] == [SUP2["id"]], "%s %s" % (r, got))
+first, base = sent_twice("gc-again-own")
+before = row("gatechecks", "gc-again-own")
+r = decided(SUP, "gc-again-own", first, "approved", "fine for one trip", base=base, touched=NAMED)
+check("the one who ran the check, deciding on the copy of its first sending: told it is not theirs to decide, as ever",
+      reasons(r) == OWN_CHECK and row("gatechecks", "gc-again-own") == before, str(r))
+# A copy older in other fields only, the sending the same: a driver may name the service after sending.
+assert landed(push(OWNER, "drivers", {"id": "d-dr", "name": "Kesar", "busId": "b3", "driverSlot": 1,
+                                      "status": "active", "userId": DRV["id"]}, stamp()))
+for word, status in (("go", "approved"), ("hold", "held")):
+    rid = "gc-service-" + word
+    at = stamp()
+    assert landed(push(DRV, "gatechecks", {"id": rid, "busId": "b3", "driverId": "d-dr", "status": "open",
+                                           "startedAt": at, "items": AC_FAILED}, at))
+    first, base = step(DRV, rid, status="awaiting")
+    step(DRV, rid, serviceId="svc-7")
+    r = decided(OWNER, rid, first, status, "seen at the gate", base=base, touched=NAMED)
+    got, _ = row("gatechecks", rid)
+    check("a %s on a copy from before the driver named the service, the sending the same: lands, the service kept"
+          % word, landed(r) and got["status"] == status and got["decision"].get("by") == OWNER["id"]
+          and got.get("serviceId") == "svc-7", "%s %s" % (r, got))
+# A missing sentAt is only the same as a missing one: a row that holds none, as nothing the server stores today does.
+for label, stored_at, seen_at, want in (("none stored, none on the copy: lands", None, None, []),
+                                        ("none stored, one on the copy: refused", None, 1, SENT_AGAIN),
+                                        ("one stored, none on the copy: refused", 1, None, SENT_AGAIN)):
+    rid = "gc-unsent-%s-%s" % (stored_at, seen_at)
+    started(rid, AC_FAILED)
+    copy, base = step(SUP, rid, status="awaiting")
+    bare = {k: v for k, v in copy.items() if k != "sentAt"}
+    c = S.db()
+    c.execute("UPDATE records SET data=? WHERE store='gatechecks' AND id=?",
+              (json.dumps(copy if stored_at else bare), rid))
+    c.commit()
+    c.close()
+    r = decided(OWNER, rid, copy if seen_at else bare, "approved", "fine for one trip", base=base, touched=NAMED)
+    check("a go, sentAt %s" % label, reasons(r) == want and landed(r) == (not want), str(r))
+# It says so only while nobody but the server writes it. The driver of a check could put the first sending's back on
+# the second, and a go given on the first then landed.
+for n, (label, pair) in enumerate((("without base and touched", lambda b: {}),
+                                   ("naming it", lambda b: {"base": b, "touched": ["sentAt"]}))):
+    rid = "gc-mark-%d" % n
+    at = stamp()
+    assert landed(push(DRV, "gatechecks", {"id": rid, "busId": "b3", "driverId": "d-dr", "status": "open",
+                                           "startedAt": at, "items": AC_FAILED}, at))
+    first, base = step(DRV, rid, status="awaiting")
+    step(SUP2, rid, status="held", decision={"reason": "AC not cold"})
+    second, at = step(DRV, rid, status="awaiting", items=TYRES_FAILED)
+    r = push(DRV, "gatechecks", dict(second, sentAt=first["sentAt"]), stamp(), **pair(at))
+    got, _ = row("gatechecks", rid)
+    check("the driver writes the first sending's sentAt over the second's, %s: the server's stands" % label,
+          got.get("sentAt") == second["sentAt"] and got["status"] == "awaiting", "%s %s" % (r, got))
+    r = decided(OWNER, rid, first, "approved", "AC is fine for one trip", base=base, touched=NAMED)
+    check("  ...and a go on the copy of the first sending is refused, saying so",
+          reasons(r) == SENT_AGAIN and row("gatechecks", rid)[0]["status"] == "awaiting",
+          "%s %s" % (r, row("gatechecks", rid)[0]))
+before = row("gatechecks", "gc-mark-0")
+unpulled = {k: v for k, v in before[0].items() if k != "sentAt"}
+r = push(DRV, "gatechecks", dict(unpulled, serviceId="svc-old"), before[1] - 1)
+check("a driver's older save, from before the phone had its sentAt: refused as stale, putting it back being no correction",
+      reasons(r) == ["stale"] and row("gatechecks", "gc-mark-0") == before, str(r))
+upd = stamp()
+r = push(DRV, "gatechecks", dict(unpulled, serviceId="svc-7"), upd)
+got, now = row("gatechecks", "gc-mark-0")
+check("  ...a newer one lands with the server's, stamped later than it was sent, so that the phone pulls it",
+      landed(r) and got.get("serviceId") == "svc-7" and got.get("sentAt") == before[0]["sentAt"] and now > upd,
+      "%s %s at %s, sent at %s" % (r, got, now, upd))
+# Without the pair nothing of this applies: bc79b27's verdicts, in its words.
+first, base = sent_twice("gc-again-plain")
+before = row("gatechecks", "gc-again-plain")
+r = decided(OWNER, "gc-again-plain", first, "approved", "AC is fine for one trip")
+check("without base and touched, a go on the copy of the first sending: refused as on bc79b27",
+      reasons(r) == ["the office decides go or hold; it does not change the check"]
+      and row("gatechecks", "gc-again-plain") == before, str(r))
+r = decided(OWNER, "gc-again-plain", before[0], "approved", "fine for one trip")
+check("  ...and on the second sending it lands", landed(r)
+      and row("gatechecks", "gc-again-plain")[0]["status"] == "approved", str(r))
+first, base = sent_twice("gc-again-same", AC_FAILED)
+r = decided(OWNER, "gc-again-same", first, "approved", "AC is fine for one trip")
+check("  ...and with the same item failed on both, refused on the first sending's copy, by its sentAt alone",
+      reasons(r) == ["the office decides go or hold; it does not change the check"]
+      and row("gatechecks", "gc-again-same")[0]["status"] == "awaiting", str(r))
 
 print("\nThe guards judge a job card as it will be stored, as they judge the latest copy")
 # A mechanic's note on their open copy of a card signed off since. The guard saw the phone's status, open, on a
