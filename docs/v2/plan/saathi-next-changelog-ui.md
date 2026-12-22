@@ -31,10 +31,15 @@ passes every rule and wins the timestamp comparison, right before `_upsert_recor
 - `add` keeps the new record's fields as `[null, now]`, clipped the same way, at most 30 keys.
 - No endpoint writes to it, and none deletes from it except the retention sweep.
 
-`GET /changelog` (signed in, **owner only**, else 403). Query: `store`, `id` (with store), `by`, `before` (ms, for the
-next page), `limit` (default 200, max 500). Answers `{ rows: [...newest first], more: bool }`, `Cache-Control:
-no-store`. Rows older than `CHANGELOG_DAYS` (env, default 365) are not returned and are swept on read, at most 500
-at a time.
+`GET /changelog` (signed in, **owner only**, else 403). Query: `store`, `id` (with store), `by`, `before` and `last` (the
+time and the id of the last row shown, for the next page: one save can carry many records, and they share a
+millisecond), `limit` (default 200, max 500). Answers `{ rows: [...newest first], more: bool, since }`, `Cache-Control:
+no-store`. `since` is when the oldest change still kept was made, null while there is none.
+
+- `fuel` and `def` have no time limit (`CHANGELOG_FOREVER`). Every other row older than `CHANGELOG_DAYS` (env, default
+  365) is not returned and is swept on read, at most 500 at a time.
+- An `add` of `attendance`, `dutylog` or `nightlist` writes no row (`CHANGELOG_NO_ADD`): the record says who and when.
+- The fields only the server writes (`_SERVER_ONLY`: `prevAssignees`, `wholeAt`) are skipped with the stamps.
 
 ## 2. App: capability `viewChangelog` (owner)
 
@@ -72,10 +77,65 @@ Owner only, in `next/caps.js` beside `viewAdoption`.
 
 All strings in `W.register` with en + hi. Sheet label `adPl_changes` for "Who opened what".
 
-## 6. Tests
+## 6. Brought up to the version of 22 December
+
+The sheet of 16 December stands. What is added to it:
+
+### 6.1 Names of things
+Every store a person writes has a word, in the row ("Asha changed a breakdown MP09 AB 1234"):
+
+| Store | English | Hindi (draft) | Label after it |
+|---|---|---|---|
+| `breakdowns` | a breakdown | ब्रेकडाउन | the bus |
+| `vendors` | supplier | सप्लायर | the name |
+| `purchases` | a supplier's bill | सप्लायर का बिल | the bill number, else the supplier |
+| `trips` | trip cash | ट्रिप का कैश | the bus |
+| `gatechecks` | a gate check | गेट चेक | the bus |
+| `driverreports` | a driver's report | ड्राइवर की रिपोर्ट | the bus |
+| `gatepasses` | a gate pass | गेट पास | the pass number |
+| `components` | a fitted part | लगा हुआ पुर्ज़ा | its name, else the bus |
+| `incidents` | an incident | घटना | the person |
+| `claims` | an insurance claim | बीमा क्लेम | the bus |
+| `crewnotes` | a note about a person | व्यक्ति पर नोट | the person |
+| `attendance` | attendance | हाज़िरी | the person |
+| `dutylog` | a seat on the duty board | ड्यूटी बोर्ड की सीट | the bus |
+| `nightlist` | tonight's list | आज रात की सूची | the bus |
+| `ledger` | a stock entry | स्टॉक एंट्री | the part |
+| `audits` | a stock count | स्टॉक की गिनती | none |
+| `routes` | a route | रूट | its name |
+| `meta` | the garage's settings | गैराज की सेटिंग | none |
+| `users` | a login | लॉगिन | the name |
+| `rbalias` | a name on redBus | redBus पर नाम | the name |
+| `triplog` | a trip entry | ट्रिप एंट्री | the bus |
+
+A label that is not in the change itself is looked up in the phone's own copy of the record. None found: the word alone.
+Never the record's id.
+
+The chips keep the first six kinds and gain "Money" (`purchases`, `vendors`, `trips`, `ledger`) and "Other" (all that no
+chip names). A chip with more than one store asks the server for them together: `store=a,b,c`; "Other" asks
+`not=<every store a chip names>`.
+
+### 6.2 Values
+- A field with no word of its own: its key in plain letters, first letter large ("partsUsed" reads "Parts used").
+- A list: names when its items have one (`name`, `title`, `label`, or a `userId` the phone knows), up to three, then
+  "+2 more"; else "3 items", and "none" for an empty one. An object: "changed". Never program text.
+- A time (`…At`, `at`, `date`, `day`) as a day and a time; a day of another year says its year.
+- Money in rupees as everywhere (`cost`, `amount`, `price`, `total`, `rate`, `labourCost`, `partsCost`, `allowance`).
+- `status` in the words the app already has for it where it has them, else plain letters.
+
+### 6.3 Older changes
+Under a full page: a row "Show older changes". It asks with `before` and `last` and adds the answer below; the list
+stays where it is. The foot "Showing the latest 200" goes.
+
+### 6.4 The start of the log
+Under the last row, and in the empty state: "Changes are kept since {day}." with the server's `since`. With `since`
+null: "The log starts with the next change." Diesel's rows say nothing more: they have no limit.
+
+## 7. Tests
 
 - `test_changelog.py`: push add, edit (fields carry old and new), delete, restore; a replay writes nothing; a refused
   write writes nothing; a stamp-only edit writes nothing; a photo is clipped; `usage` is not logged; only the owner
   reads `/changelog` (403 for every other role, 401 signed out); filters by store+id and by person; `/pull` never
   carries it.
-- `test_next_changelog.js`: row text for add / edit / delete; filter by store and person; field words; the 200 cap.
+- `test_next_changelog.js`: row text for add / edit / delete; filter by store and person; field words; older pages; every
+  store of `WRITE_ROLES` that is logged has a word (read out of `sync_server.py`), and no value reads as program text.

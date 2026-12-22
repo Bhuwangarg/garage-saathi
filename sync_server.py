@@ -6078,20 +6078,23 @@ def _log_change(c, store, rid, existing, data, actor):
                json.dumps(fields, ensure_ascii=False, default=str, separators=(",", ":"))))
 
 
-def read_changelog(store=None, rid=None, by=None, before=None, limit=200, last=None):
+def read_changelog(store=None, rid=None, by=None, before=None, limit=200, last=None, but=None):
     """Newest first. Diesel and AdBlue have no time limit; the rest stay CHANGELOG_DAYS, and what is older is swept here,
     500 at a time. `since`: when the oldest change still kept was made, or None while there is none.
 
+    `store` is one store or several with commas between; `but` leaves those named out (the sheet's "Other").
     The next page is asked with `before` and `last`, the time and the id of the last row shown: one save can carry many
     records, and they share a millisecond."""
     limit = max(1, min(int(limit or 200), 500))
     cutoff = now_ms() - CHANGELOG_DAYS * 86400000
     ever = "store IN (" + ",".join("?" * len(CHANGELOG_FOREVER)) + ")"
     where, args = ["(at >= ? OR " + ever + ")"], [cutoff] + list(CHANGELOG_FOREVER)
-    if store:
-        where.append("store = ?"); args.append(store)
-        if rid:
-            where.append("recid = ?"); args.append(str(rid))
+    for names, word in ((store, "IN"), (but, "NOT IN")):
+        names = [x for x in str(names or "").split(",") if x][:60]
+        if names:
+            where.append("store " + word + " (" + ",".join("?" * len(names)) + ")"); args += names
+    if store and rid:
+        where.append("recid = ?"); args.append(str(rid))
     if by:
         where.append("byid = ?"); args.append(by)
     if before and last:
@@ -8842,8 +8845,8 @@ class Handler(BaseHTTPRequestHandler):
                 limit = int(one("limit")) if one("limit") else 200
             except ValueError:
                 return self._send(400, {"error": "before and limit are numbers"})
-            return self._send(200, read_changelog(one("store"), one("id"), one("by"), before, limit, one("last")),
-                              cache="no-store")
+            return self._send(200, read_changelog(one("store"), one("id"), one("by"), before, limit, one("last"),
+                                                  one("not")), cache="no-store")
         if u.path == "/my/coaching":                 # a driver/conductor's own approved weekly notes
             me = self._auth_user()
             if not me:

@@ -117,6 +117,9 @@ check("what the server keeps for itself is no change of its own",
 
 print("Reading")
 check("filter by person", all(x["by"] == "u-owner" for x in log(by="u-owner")) and log(by="u-owner"))
+kinds = lambda **kw: set(x["store"] for x in log(limit=500, **kw))
+check("several kinds at once", kinds(store="fuel,buses") == {"fuel", "buses"})
+check("all but the kinds named", kinds(but="fuel,buses") == kinds() - {"fuel", "buses"} and kinds(but="fuel,buses"))
 check("limit and more", S.read_changelog(limit=1)["more"] is True and len(S.read_changelog(limit=1)["rows"]) == 1)
 OLD = S.now_ms() - (S.CHANGELOG_DAYS + 1) * 86400000
 
@@ -194,6 +197,8 @@ for role in ("supervisor", "crewmanager", "store"):
 st, body, cc = get(base, "/changelog?store=fuel&id=f-1", tok["owner"])
 check("the owner reads one record's changes", st == 200 and body["rows"] and all(x["recId"] == "f-1" for x in body["rows"]))
 check("the answer is not cached", "no-store" in cc)
+st, body, _ = get(base, "/changelog?not=fuel,buses", tok["owner"])
+check("the page may ask for the rest", st == 200 and body["rows"] and not any(x["store"] in ("fuel", "buses") for x in body["rows"]))
 check("a bad number is 400", get(base, "/changelog?limit=abc", tok["owner"])[0] == 400)
 st, body, _ = get(base, "/pull?since=0", tok["owner"])
 check("/pull never carries the change log",
