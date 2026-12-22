@@ -113,6 +113,7 @@ const SHEETS = {
     ['mechBoard', undefined, () => [W.t('wsSub', [1, 0, 0]), W.t('wsSub', [0, 0, 0])]],
     ['yardMech', { id: 'u-nobody' }, () => [W.t('flYMechNone')]],
     ['rvNames', undefined, () => [W.t('crLeftN', [0]), W.t('crAllDone')]],
+    ['gate', { busId: 'fc-b' }, () => [W.t('flGNoCrew'), W.t('flGNoCrewHint')]],
     ['fuelEntry', { busId: 'fc-b' }, () => [W.t('n4FlPnFirst')]],
     ['fuelEntry', { busId: 'fc-b', kind: 'def' }, () => [W.t('n4FlLastKmNone')]]
   ],

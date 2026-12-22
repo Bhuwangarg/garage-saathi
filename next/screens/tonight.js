@@ -663,6 +663,7 @@ var NextTonight = (function (root) {
     var drawn = null;
     /* The writes of this check, one after another (write() below); here for the same reason. */
     var writes = Promise.resolve();
+    var again = null;                    // draws this sheet again, once it is open
     var holdTimer = null;
     var bus = byId(ctx.rows('buses'), busId) || { id: busId, regNo: busId };
 
@@ -727,7 +728,9 @@ var NextTonight = (function (root) {
         var first = drivers.slice(0, 2), rest = crew.filter(function (d) { return first.indexOf(d) < 0; });
         if (!st.driverId && drivers.length) st.driverId = String(drivers[0].id);
         if (!drivers.length) {
-          body += K1.group({ head: tt('flGWho'), rows: [K1.row({ title: { html: '<span class="k-muted">' + esc(tt('flGNoCrew')) + '</span>' } })], foot: tt('flGNoCrewHint') });
+          /* nobody on this bus, or the first copy of the data is still arriving (app.js ctx.arriving) and they have not come */
+          var coming = ctx.arriving ? ctx.arriving(again) : '';
+          body += K1.group({ head: tt('flGWho'), rows: [K1.row({ title: { html: '<span class="k-muted">' + esc(coming || tt('flGNoCrew')) + '</span>' } })], foot: coming ? undefined : tt('flGNoCrewHint') });
         } else {
           var r = crewRows(first);
           if (rest.length) r += K1.row({ act: 'gElse', title: tt('flGElse'), chevron: true });
@@ -797,7 +800,7 @@ var NextTonight = (function (root) {
       onOpen: function (h) {
         var NJx = NJ();
         /* what a save or an upload that landed draws: not under a press, and not over the list of drivers (jobcard.js) */
-        var later = NJx.drawLater(h, paint);
+        var later = again = NJx.drawLater(h, paint);
         function paint() {
           var scroller = h.el.querySelector('.k-sheet-body');
           var top = scroller ? scroller.scrollTop : 0;

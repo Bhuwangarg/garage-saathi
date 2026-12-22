@@ -326,21 +326,25 @@ var NextCrew = (function (root) {
       (src ? '<img class="ct-slot-img" alt="" src="' + esc(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
       '<input class="k-vh" id="' + esc(id) + '" type="file" accept="image/*" capture="environment"></label></div>';
   }
+  /* A second photo can be chosen while the first is still being opened. The box it was chosen in is taken off the page when
+     the first is shown, so it is the slot that listens, which stays. The photo chosen last is the one that is shown, kept
+     and sent, whichever of them opens first; the upload of one that is not shown any more changes nothing. */
   function wirePhoto(el, id, label, max, store) {
-    var inp = el.querySelector('#' + id);
-    if (!inp) return;
-    inp.addEventListener('change', function () {
-      if (!inp.files || !inp.files[0]) return;
-      shrink(inp.files[0], max).then(function (data) {
-        if (!data) return;
+    var inp = el.querySelector('#' + id), slot = inp && inp.parentNode, asked = 0, shown = 0;
+    if (!slot) return;
+    slot.addEventListener('change', function (ev) {
+      var file = ev.target.files && ev.target.files[0], mine;
+      if (!file) return;
+      mine = ++asked;
+      shrink(file, max).then(function (data) {
+        if (!data || mine < shown) return;
+        shown = mine;
         store.photo = data;
-        var slot = inp.parentNode;
         slot.className = 'ct-slot ct-slot-has';
         slot.innerHTML = '<img class="ct-slot-img" alt="" src="' + esc(data) + '"><input class="k-vh" id="' + id + '" type="file" accept="image/*" capture="environment">';
-        wirePhoto(el, id, label, max, store);
         el.dispatchEvent(new root.Event('input', { bubbles: true }));
         var s = root.Sync;
-        if (s && typeof s.uploadPhoto === 'function') Promise.resolve(s.uploadPhoto(data)).then(function (url) { if (url) store.photo = url; }, function () { /* the data URL stands */ });
+        if (s && typeof s.uploadPhoto === 'function') Promise.resolve(s.uploadPhoto(data)).then(function (url) { if (url && store.photo === data) store.photo = url; }, function () { /* the data URL stands */ });
       });
     });
   }
@@ -836,12 +840,14 @@ var NextCrew = (function (root) {
     DOCS.forEach(function (x) { if (x.key === kind) def = x; });
     if (!d || !def) return noPerson('crewDoc', t('crDocLicence'));
     if (!canDocs(ctx, d)) return noOpen();
-    var prev = (d.docs && d.docs[kind]) || null, form = { photo: '' };
+    /* `num` and `exp`: what stood in the boxes when the signal went. The boxes go with it, and come back with that in them. */
+    var prev = (d.docs && d.docs[kind]) || null;
+    var form = { photo: '', num: prev && prev.number, exp: prev && prev.expiry ? utcDay(prev.expiry) : '' };
     function onlineBody() {
       var rws = [];
-      if (def.num) rws.push(Kt.field({ id: 'cr-num', label: t('crNumber'), stack: true, autocap: 'characters', value: prev && prev.number }));
-      if (def.exp) rws.push(Kt.field({ id: 'cr-exp', label: t('crExpiry'), type: 'date', value: prev && prev.expiry ? utcDay(prev.expiry) : '' }));
-      return slotHtml('cr-docphoto', t('crDocPhotoSlot'), prev && prev.photo) + (rws.length ? '<div class="sh-gap"></div>' + Kt.group({ rows: rws }) : '');
+      if (def.num) rws.push(Kt.field({ id: 'cr-num', label: t('crNumber'), stack: true, autocap: 'characters', value: form.num }));
+      if (def.exp) rws.push(Kt.field({ id: 'cr-exp', label: t('crExpiry'), type: 'date', value: form.exp }));
+      return slotHtml('cr-docphoto', t('crDocPhotoSlot'), form.photo || (prev && prev.photo)) + (rws.length ? '<div class="sh-gap"></div>' + Kt.group({ rows: rws }) : '');
     }
     var on = online(), off = null;
     return {
@@ -853,8 +859,10 @@ var NextCrew = (function (root) {
           var now = online();
           if (act) act.hidden = !now;
           var b = el.querySelector('.k-sheet-body');
-          if (!now) { if (b) b.innerHTML = offlineGroup(); return; }
-          if (b && !b.querySelector('.ct-slot')) { b.innerHTML = onlineBody(); wirePhoto(el, 'cr-docphoto', t('crDocPhotoSlot'), 1400, form); }
+          if (!b || now === !!b.querySelector('.ct-slot')) return;
+          if (!now) { form.num = val(el, 'cr-num'); form.exp = val(el, 'cr-exp'); b.innerHTML = offlineGroup(); return; }
+          b.innerHTML = onlineBody();
+          wirePhoto(el, 'cr-docphoto', t('crDocPhotoSlot'), 1400, form);
         }
         if (act) act.hidden = !on;
         wirePhoto(el, 'cr-docphoto', t('crDocPhotoSlot'), 1400, form);

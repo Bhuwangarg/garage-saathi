@@ -245,7 +245,9 @@ var NextSetup = (function (root) {
       }, function () { g = false; draw(); });
     }
 
-    var onOnline = function () { if (mode === 'offline') read(); else K.afterPress(draw); };      // the form, whatever is pressed in it (kit.js)
+    /* The form stands as it is when the signal goes and when it comes back: nothing in it depends on it, and drawing it
+       again out of the stored row took away what had been typed. */
+    var onOnline = function () { if (mode === 'offline') read(); else if (mode !== 'form') draw(); };
     var onOffline = function () { if (mode !== 'form') draw(); };
     if (root.addEventListener) { root.addEventListener('online', onOnline); root.addEventListener('offline', onOffline); }
     cleanup = function () {

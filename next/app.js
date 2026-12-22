@@ -704,8 +704,10 @@ var App = (function (root) {
   /* Session.hooks.askPin: nobody is signed in. user is the person to open the PIN pad on (a chosen sign-out, or a
      session that ended -- note 'ended' says why), or null for a device that has no one yet: the last person
      who signed in here if there is one (UX Sign-in B), else the welcome (A). */
+  var asked = 0;               // how often the gate has been put up: unlock() below
   function askPin(user, note) {
     if (!build()) return;
+    asked++;
     var K = kit();
     if (note === 'ended' && user) { lastUser = user.id; lastRoute = state().route || shown; } else if (!note) { lastUser = null; lastRoute = null; }
     closeSheets();
@@ -740,18 +742,22 @@ var App = (function (root) {
   }
 
   /* Row M11. The frame has been drawn under the gate (draw(opts.entered)), so the gate goes out and the frame
-     comes in together, starting only after the frame has painted once: two animation frames. */
+     comes in together, starting only after the frame has painted once: two animation frames. Somebody who signs out
+     before it is over, or a session that ends then, has the gate up again: that one stays. It was emptied and hidden
+     with the frame hidden too, and the page was blank until it was loaded again. */
   function unlock() {
-    var f = els.frame, g = els.gate;
+    var f = els.frame, g = els.gate, was = asked;
     if (!g || g.hidden || !g.firstChild) { if (g) g.hidden = true; return; }
     f.classList.add('fr-unlock-pre');
     var raf = root.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
     raf(function () { raf(function () {
       f.classList.remove('fr-unlock-pre');
+      if (was !== asked) return;
       f.classList.add('fr-unlock-in');
       g.classList.add('fr-unlock-out');
       setTimeout(function () {
         f.classList.remove('fr-unlock-in');
+        if (was !== asked) return;
         g.className = 'fr-gate';
         g.innerHTML = '';
         g.hidden = true;

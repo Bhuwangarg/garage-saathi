@@ -569,6 +569,10 @@ var Logins = (function (root) {
     var a = h && h.el && h.el.querySelector ? h.el.querySelector('.k-sheet-act') : null;
     if (a) a.innerHTML = html;
   }
+  function setLine(h, which, text) {
+    var l = h && h.el && h.el.querySelector ? h.el.querySelector('.k-sheet-' + which) : null;
+    if (l) l.textContent = text;
+  }
 
   /* what the reader has seen change this session, until the next pull says the same: a rename, a delete, a new login */
   var seen = { names: {}, gone: {}, added: [] };
@@ -617,7 +621,7 @@ var Logins = (function (root) {
   function staffSpec(args, ctx) {
     var k = K();
     if (!ctx.can('manageStaff')) return deny(w('lgStaff'));
-    var limit = 200, off = null;
+    var limit = 200, off = null, opened = false;
     function sub() { var n = staffRows(ctx).length; return arriving(ctx) || (n === 1 ? w('lgCount1') : w('lgCount', [n])); }
     return {
       name: 'staffLogins', title: w('lgStaff'), sub: sub(), detent: 'large',
@@ -628,13 +632,17 @@ var Logins = (function (root) {
           h.update(staffListBody(ctx, limit));
           setAct(h, staffActions(ctx));
         };
+        if (off) off();
         off = watchOnline(draw);
         var again = function () {
           draw();
-          var t = h.el.querySelector('.k-sheet-sub');
-          if (t) t.textContent = sub();
+          setLine(h, 'sub', sub());
         };
         redrawList = function () { k.afterPress(again); };      // the answer about a login can come after its sheet was left
+        /* The desk opens it again when the sheet over it closes, from the list it was first drawn with (desk.js showTop):
+           a name saved, a login added or deleted since then was not in it until the list was opened anew. */
+        if (opened) again();
+        opened = true;
         k.on(h.el, 'lgStaffOpen', function (b) { ctx.open('lgStaff', { id: String(b.args) }, b); });
         k.on(h.el, 'lgAddOpen', function (b) { ctx.open('lgAdd', undefined, b); });
         k.on(h.el, 'lgMore', function () { limit += 200; draw(); });
@@ -666,7 +674,10 @@ var Logins = (function (root) {
       name: 'lgStaff', title: u.name, sub: roleWord(u.role), detent: 'large', body: draw(),
       onClose: function () { if (off) off(); off = null; },
       onOpen: function (h) {
+        if (off) off();
         off = watchOnline(function () { h.update(draw()); });
+        staffRows(ctx).forEach(function (x) { if (x.id === u.id) u = x; });      // renamed in a sheet over this one: as above
+        setLine(h, 'title', u.name);
         k.on(h.el, 'lgNewPinGo', function (b) { newPinFlow(ctx, { id: u.id, name: u.name, role: u.role }, b); });
         k.on(h.el, 'lgRenameGo', function (b) { ctx.open('lgRename', { id: u.id }, b); });
         k.on(h.el, 'lgDeleteGo', function (b) {
