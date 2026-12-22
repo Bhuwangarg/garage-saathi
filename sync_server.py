@@ -3380,6 +3380,13 @@ def _guard_gatecheck(data, actor, old, manager, c):
                 return "no crew record is linked to this login"
             if data.get("driverId") != crew.get("id") or (old and old.get("driverId") != crew.get("id")):
                 return "a driver can only fill in their own gate check"
+            # Theirs is the one they started, which is the one they are sent (v2_perms OWN_ROWS_ONLY): a round the office
+            # runs names the driver too. Judged on the stored check, not on what the push says of it: with `base` and
+            # `touched` the server fills in every field a push leaves out (_keep_untouched), so the id alone released a
+            # bus the supervisor was holding back for a tyre (review of 22 Dec). A push of the whole check, as phones
+            # sent before, needed a copy the driver never had.
+            if old and old.get("userId") != actor["id"]:
+                return "a driver can only fill in their own gate check"
         if data.get("decision") != (old or {}).get("decision"):
             return "only the office can approve or hold a bus"
         if not old:                                  # a driver starting their own
@@ -8512,8 +8519,12 @@ class Handler(BaseHTTPRequestHandler):
         # such header and the browser caps it at /next/, as it caps v2's before the cutover.
         if _next_at_root() and rel == "next/sw.js":
             extra = {"Service-Worker-Allowed": "/"}
+        # ...and whose "/" is, beside the build, on the day it is Saathi Next's: its worker asks for the build at each
+        # open, and without this it had to fetch "/" as well, to see whose page came, and wait for that (next/sw.js).
         if build:
             extra = dict(extra or {}, **{"X-GS-Build": build})
+            if _next_at_root():
+                extra["X-GS-Root"] = "next"
         # Written out, and left alone. predeploy-gate.sh greps for this exact
         # line, and check-v2-isolation.sh counts the basename test and expects
         # ONE. Hoisting it into a variable broke the first; keeping a variable

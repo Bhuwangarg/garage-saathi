@@ -77,14 +77,18 @@ const fast = { setTimeout: (f, ms) => setTimeout(f, Math.max(1, (ms || 0) / 100)
 
 /* ---------------------------------------------------------------- the world: a server, the device's caches */
 
+const named = (name, words) => Object.assign(new Error(words), { name });
+
 function world() {
   const srv = {
     build: 'a1b2c3d',        // what every file of v2 says it is (X-GS-Build); null: the server says nothing
     rev: 1,                  // what changes between two "dev-" builds that the build's name does not show
     root: 'next',            // what the server answers "/" with: 'next' (NEXT_AT_ROOT=1) or 'v2'
+    saysRoot: true,          // the server says beside its build when "/" is this app's (X-GS-Root); one from before does not
     down: false,             // no signal: every request fails at once
     fail: new Set(),         // paths answered 500
     hang: new Set(),         // paths never answered
+    lose: new Set(),         // paths whose next answer is lost on the way (once)
     lie: {},                 // path of a v2 file -> the build it says, when not srv.build
     onRequest: null,         // called with each request's address as it arrives (a deploy in the middle of a take)
     slow: 0,                 // ms between one file's answer and the next (a slow line): files come one at a time
@@ -101,23 +105,32 @@ function world() {
   const stores = new Map();  // cache name -> Map(href -> response), in the order the caches were made
   const keyOf = (q) => new URL(typeof q === 'string' ? q : q.url, SW_URL).href;
 
-  /* An answer. Its body travels as `body` (what a worker passes on to new Response) and is read as _body. */
+  /* An answer. Its body travels as `body` (what a worker passes on to new Response) and is read as _body. body.beside:
+   * a clone of it was read to its end, which a page must not be given (openApp holds it). */
   function respond(href, status, body, headers) {
-    const h = new Headers(headers || {});
-    return {
-      url: href, status, ok: status >= 200 && status < 300, redirected: false, body: { cancel() {}, _text: body },
+    const h = new Headers(headers || {}), b = { cancel() {}, _text: body, beside: false };
+    const read = (v) => () => Promise.resolve(v());
+    const r = {
+      url: href, status, ok: status >= 200 && status < 300, redirected: false, body: b,
       headers: h,
-      clone: () => respond(href, status, body, h),
-      text: () => Promise.resolve(body),
-      arrayBuffer: () => Promise.resolve(Buffer.from(body)),
+      clone: () => {
+        const c = respond(href, status, body, h);
+        ['text', 'blob', 'arrayBuffer'].forEach((k) => { const f = c[k]; c[k] = () => f().then((v) => { b.beside = true; return v; }); });
+        return c;
+      },
+      text: read(() => body),
+      blob: read(() => ({ _text: body })),
+      arrayBuffer: read(() => Buffer.from(body)),
       _body: body
     };
+    return r;
   }
   /* What the server sends: the build and the file it is, so a check can read off every answer which build it came from. */
   const pathOf = (u) => new URL(u, SW_URL).pathname;
   function serve(href) {
     const u = new URL(href);
     let p = u.pathname;
+    if (srv.fail.has(p)) return respond(href, 500, 'server error', {});
     if (p === '/next' || p === '/next/') p = '/next/index.html';
     if (p === '/' && srv.root === 'v2') return respond(href, 200, '<base href="/v2/"> v2 page ' + srv.build, {});
     if (p === '/') p = '/next/index.html';
@@ -132,6 +145,7 @@ function world() {
     // the cache words sync_server.py sends with every file of the app, for the edge and the browser's own cache
     const h = { 'Cache-Control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=86400' };
     if (said) h['X-GS-Build'] = said;
+    if (said && srv.root === 'next' && srv.saysRoot) h['X-GS-Root'] = 'next';
     return respond(href, 200, page + 'build ' + srv.build + '.' + srv.rev + ' ' + p + tags, h);
   }
   /* The browser's own HTTP cache, when W.swr: what sync_server.py's cache words (max-age=0, stale-while-revalidate)
@@ -155,6 +169,7 @@ function world() {
     if (srv.onRequest) srv.onRequest(href);
     const p = new URL(href).pathname;
     if (srv.hang.has(p)) return new Promise(() => {});
+    if (srv.lose.delete(p)) return Promise.reject(new TypeError('Failed to fetch'));
     const r = serve(href);
     // which build it is, answered at once and arriving `late` ms after (a slow line)
     if (srv.late && new URL(href).search) return new Promise((res) => setTimeout(() => res(r), srv.late));
@@ -177,12 +192,21 @@ function world() {
 
   function cacheOf(m, n) {
     return {
-      put: (q, r) => { m.set(keyOf(q), r); if (W.onPut) W.onPut(n, keyOf(q)); return Promise.resolve(); },
+      put: (q, r) => {
+        if (W.breaks) { W.breaks = false; return Promise.reject(named('NetworkError', 'Cache.put() encountered a network error')); }
+        if (W.room <= 0) return Promise.reject(named(W.refusal, 'no room'));
+        W.room--;
+        m.set(keyOf(q), r);
+        if (W.onPut) W.onPut(n, keyOf(q));
+        return Promise.resolve();
+      },
       match: (q) => Promise.resolve(m.get(keyOf(q))),
       keys: () => Promise.resolve(Array.from(m.keys()).map((url) => ({ url }))),
       delete: (q) => Promise.resolve(m.delete(keyOf(q)))
     };
   }
+  /* W.dead: every call to Cache Storage fails, as Chrome's do on a disk that cannot be read. */
+  const alive = (f) => function () { return W.dead ? Promise.reject(named('UnknownError', 'Unexpected internal error.')) : f.apply(null, arguments); };
   const caches = {
     open: (n) => { if (!stores.has(n)) stores.set(n, new Map()); return Promise.resolve(cacheOf(stores.get(n), n)); },
     has: (n) => Promise.resolve(stores.has(n)),
@@ -194,10 +218,26 @@ function world() {
       return Promise.resolve(undefined);
     }
   };
+  Object.keys(caches).forEach((k) => { caches[k] = alive(caches[k]); });
   /* deletes: false -- Cache Storage keeps what the worker deletes, as it does when the worker is stopped before it
    * gets that far: two builds kept whole side by side. */
-  const W = { srv, stores, caches, fetch, respond, deletes: true, swr: false, onPut: null };   // onPut(cache, href): as each is written
+  const W = { srv, stores, caches, fetch, respond, deletes: true, swr: false, onPut: null,   // onPut(cache, href): as each is written
+    room: Infinity,          // how many files Cache Storage still takes before it refuses every write (a full disk),
+    refusal: 'QuotaExceededError',   // ...and what it calls that
+    breaks: false,           // the next file it writes: the download breaks off in the middle
+    dead: false };
   return W;
+}
+/* What a power cut soon after a file was written leaves of it: nothing, or a file cut short, for which Chrome answers
+ * nothing either ('gone'); or a file that answers like any other and fails while it is read ('unreadable'). */
+function damage(W, cache, href, how) {
+  const m = W.stores.get(cache);
+  assert.ok(m && m.has(href), cache + ' does not hold ' + href);
+  if (how === 'gone') { m.delete(href); return; }
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+  const r = Object.assign({}, m.get(href), { _body: 'cannot be read', body: { cancel() {}, _text: 'cannot be read' }, text: lost, blob: lost, arrayBuffer: lost });
+  r.clone = () => r;
+  m.set(href, r);
 }
 
 /* A worker of the source under test, in this world. Every instance shares the world's server and caches, as two
@@ -218,8 +258,10 @@ function worker(W, src) {
     Object.assign(this, init || {});
   }
   function Response(body, init) {
-    const text = body && typeof body === 'object' && '_text' in body ? body._text : String(body);
-    return W.respond('', (init && init.status) || 200, text, (init && init.headers) || {});
+    const passed = body && typeof body === 'object' && '_text' in body;
+    const r = W.respond('', (init && init.status) || 200, passed ? body._text : String(body), (init && init.headers) || {});
+    if (passed) r.body.beside = body.beside;
+    return r;
   }
   const ctx = vm.createContext(Object.assign({ self, URL, Request, Response, Headers, AbortController, fetch: W.fetch, caches: W.caches, console }, fast));
   vm.runInContext(src || SRC, ctx);
@@ -279,6 +321,10 @@ async function openApp(W, w, at, client, o) {
     }));
   }
   if (!(o && o.noSettle)) await nav.settle();
+  /* Chrome now and then gave a page nothing of an answer whose clone the worker had read to its end first (next/sw.js,
+     again): kit.js came empty at 5 opens of 172 on a slowed machine, and the app was a blank page. Every open here. */
+  const beside = [['the page', doc]].concat(Object.keys(files).map((k) => [k, files[k]])).filter(([, r]) => r && r.body && r.body.beside).map(([k]) => k);
+  assert.deepStrictEqual(beside, [], 'given to the page beside a clone that was read first');
   return { doc, files, atDoc, byWorker };
 }
 /* Waits, in real time, until fn() is true. */
@@ -433,9 +479,14 @@ check('7. "/" that is no longer this app\'s (NEXT_AT_ROOT switched off) is v2\'s
   const r = await page.answered;
   await page.settle();
   assert.ok(r && /v2 page/.test(r._body || ''), '"/" is not v2\'s page once the server says so: ' + (r && r._body));
+  assert.ok(!r.body.beside, 'v2\'s page at "/" was given beside a clone that was read first');
   const dep = ask(w, ORIGIN + '/v2/db.js', { clientId: 'tab-2' });
   const got = dep.called ? await dep.answered : null;
   assert.ok(!dep.called || buildOf(got) === 'b2c3d4e', 'v2\'s page at "/" was given ' + buildOf(got) + '\'s db.js from this app\'s copy');
+  W.srv.lose.add('/v2/sync.js');                           // nor when the server's answer is lost on the way
+  const dep2 = ask(w, ORIGIN + '/v2/sync.js', { clientId: 'tab-2' });
+  assert.ok(!dep2.called || !(await dep2.answered.catch(() => null)), 'v2\'s page at "/" was given this app\'s copy of sync.js when the server\'s was lost on the way');
+  W.srv.lose.clear();
   // the worker started again since (it remembers no page): v2's page still gets v2's file from the server
   const again = ask(worker(W), ORIGIN + '/v2/db.js', { clientId: 'tab-2' });
   const got2 = again.called ? await again.answered : await W.fetch(ORIGIN + '/v2/db.js');
@@ -708,6 +759,165 @@ check('19. a deploy taken by both workers at once: once one has it whole, the ot
     W.srv.down = true;
     allOf(await openApp(W, x, '/next/', 'tab-2'), 'b2c3d4e', 'with no signal after the deploy\'s own worker\'s download ended (' + how + ')');
   }
+});
+
+/* A power cut soon after a deploy was written, on an office PC: the build is marked whole and a file of it is not. */
+check('20. a kept file the disk lost or gives back damaged comes from the server, that file alone, and is put back: the next open has it with no signal', async () => {
+  const A = 'garage-saathi-next-build-a1b2c3d';
+  for (const [u, how] of [['app.js', 'gone'], ['/v2/sync.js', 'gone'], ['index.html', 'gone'], ['index.html', 'unreadable']]) {
+    const f = abs(u), what = new URL(f).pathname + ' ' + how;
+    const W = world();
+    await install(worker(W));
+    damage(W, A, f, how);
+    const w = worker(W);                                   // the worker started again since, as after a power cut
+    W.srv.log = [];
+    allOf(await openApp(W, w, '/next/', 'tab-1'), 'a1b2c3d', 'the open that finds ' + what);
+    assert.deepStrictEqual(shellAsked(W.srv.log), [f], 'files of the shell downloaded by the open that finds ' + what);
+    W.srv.log = [];
+    allOf(await openApp(W, w, '/next/', 'tab-2'), 'a1b2c3d', 'the open after it');
+    assert.deepStrictEqual(shellAsked(W.srv.log), [], 'files downloaded again by the open after the one that found ' + what);
+    W.srv.down = true;
+    allOf(await openApp(W, w, '/next/', 'tab-3'), 'a1b2c3d', 'with no signal after an open found ' + what);
+  }
+  // the page damaged, on a line slower than the worker's waits: what the open that hears the build late does behind it
+  const W2 = world(), w2 = worker(W2);
+  await install(w2);
+  damage(W2, A, abs('index.html'), 'unreadable');
+  W2.srv.late = 150;
+  await openApp(W2, w2, '/next/', 'tab-1');
+  W2.srv.late = 0;
+  W2.srv.down = true;
+  allOf(await openApp(W2, w2, '/next/', 'tab-2'), 'a1b2c3d', 'with no signal after an open on a slow line found the page damaged');
+  // a page open since before the worker was started again, asking for a file of next/ the disk has lost
+  const W4 = world(), late = abs('screens/profile.js');
+  await install(worker(W4));
+  damage(W4, A, late, 'gone');
+  const w4 = worker(W4);
+  for (const n of [1, 0]) {                                // from the server once, and from the build after that
+    W4.srv.log = [];
+    const q = ask(w4, late, { clientId: 'tab-old' });
+    assert.strictEqual(buildOf(await q.answered), 'a1b2c3d', 'a lost file asked for by a page open since before the worker was started again');
+    await q.settle();
+    assert.strictEqual(shellAsked(W4.srv.log).length, n, 'times the server was asked for it, ' + (n ? 'the first time' : 'after that'));
+  }
+  // the whole build thrown away by the browser (it makes room) while the worker runs: taken again at the next open
+  const W5 = world(), w5 = worker(W5);
+  await install(w5);
+  allOf(await openApp(W5, w5, '/next/', 'tab-1'), 'a1b2c3d', 'a warm open');
+  W5.stores.delete(A);
+  allOf(await openApp(W5, w5, '/next/', 'tab-2'), 'a1b2c3d', 'the open after the browser threw the build away');
+  W5.srv.log = [];
+  allOf(await openApp(W5, w5, '/next/', 'tab-3'), 'a1b2c3d', 'the open after that');
+  assert.deepStrictEqual(shellAsked(W5.srv.log), [], 'files downloaded again by the second open after the browser threw the build away');
+  // a deploy has landed since the page opened: its file is not written into the build before (next/ says no build)
+  for (const f of ['app.js', '/v2/sync.js'].map(abs)) {
+    const W3 = world(), w3 = worker(W3);
+    await install(w3);
+    await openApp(W3, w3, '/next/', 'tab-1');
+    damage(W3, A, f, 'gone');
+    W3.srv.build = 'b2c3d4e';
+    const q = ask(w3, f, { clientId: 'tab-1' });
+    await (q.called ? q.answered : null);
+    await q.settle();
+    const now = W3.stores.get(A).get(f);
+    assert.ok(!now || buildOf(now) === 'a1b2c3d', 'the build kept was given ' + buildOf(now) + '\'s ' + f);
+  }
+});
+
+check('21. a deploy there is no room to keep (the disk is full) runs all the same at the very next open, from the server; with no signal the build before opens; it is kept once there is room', async () => {
+  const B = 'garage-saathi-next-build-b2c3d4e';
+  // no room at all; room for thirty of its files; and the two things Chrome says on a disk that is full
+  for (const [room, refusal] of [[0, 'QuotaExceededError'], [30, 'QuotaExceededError'], [30, 'UnknownError'], [0, 'InvalidAccessError']]) {
+    const what = (room ? 'room for ' + room + ' files' : 'no room') + ', ' + refusal;
+    const W = world(), w = worker(W);
+    W.refusal = refusal;
+    W.swr = true;
+    await firstVisit(W);
+    await install(w);
+    W.srv.build = 'b2c3d4e';
+    W.room = room;
+    if (!room) {
+      // two files do not come the first time the page asks for them, one lost on the way and one answered 500: nothing
+      // kept can stand in for them
+      const once = new Set(['/next/kit.css']);
+      W.srv.lose.add('/next/app.js');
+      W.srv.onRequest = (href) => { const p = new URL(href).pathname; if (once.delete(p)) W.srv.fail.add(p); else W.srv.fail.delete(p); };
+    }
+    const o = await openApp(W, w, '/next/', 'tab-1');
+    W.srv.onRequest = null;
+    allOf(o, 'b2c3d4e', 'the very next open after a deploy there is no room for (' + what + ')');
+    assert.deepStrictEqual(sayStale(Array.from(o.byWorker).map((k) => [k, o.files[k]])), [], 'files given from the server still say stale-while-revalidate (' + what + ')');
+    assert.ok(!W.stores.has(B), 'part of a deploy there is no room for was left in Cache Storage (' + what + ')');
+    W.srv.down = true;
+    allOf(await openApp(W, w, '/next/', 'tab-2'), 'a1b2c3d', 'with no signal after a deploy there was no room for (' + what + ')');
+    W.srv.down = false;
+    W.room = Infinity;
+    allOf(await openApp(W, w, '/next/', 'tab-3'), 'b2c3d4e', 'the open once there is room (' + what + ')');
+    W.srv.down = true;
+    allOf(await openApp(W, w, '/next/', 'tab-4'), 'b2c3d4e', 'with no signal after that (' + what + ')');
+  }
+  // a file whose download breaks off while it is written is the line's fault: the build kept opens, whole
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.breaks = true;
+  allOf(await openApp(W, w, '/next/', 'tab-1'), 'a1b2c3d', 'the open of a deploy one file of which breaks off as it is written');
+  allOf(await openApp(W, w, '/next/', 'tab-2'), 'b2c3d4e', 'the open after it');
+});
+
+/* The server answers which build it is from the edge, at once; "/" itself can meet a function that is starting (30 s). */
+check('22. an open of "/" waits for the one question and not for "/", when the server says beside its build that this app is there; an error from "/" opens the build kept', async () => {
+  const soon = (p, what) => Promise.race([p, new Promise((res, rej) => setTimeout(() => rej(new Error(what + ' was still waiting after 3 s')), 3000))]);
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.hang.add('/');                                     // "/" never answers
+  W.srv.log = [];
+  allOf(await soon(openApp(W, w, '/', 'tab-1', { noSettle: true }), 'an open of "/", which does not answer,'), 'a1b2c3d', 'an open of "/", which does not answer');
+  assert.deepStrictEqual(W.srv.log.map((h) => h.replace(ORIGIN, '')), ['/v2/seats.js?build'], 'what a warm open of "/" asks the server');
+  // a deploy, and one that adds a shell file, opened at "/"
+  W.srv.build = 'b2c3d4e';
+  allOf(await soon(openApp(W, w, '/', 'tab-2', { noSettle: true }), 'the first open of "/" after a deploy'), 'b2c3d4e', 'the first open of "/" after a deploy');
+  W.srv.build = 'c3d4e5f';
+  W.srv.add = [ADDED];
+  allOf(await soon(openApp(W, w, '/', 'tab-3', { noSettle: true, files: pageOf([ADDED], []) }), 'the first open of "/" after a deploy that adds a file'), 'c3d4e5f',
+    'the first open of "/" after a deploy that adds a file');
+  // a server from before it said so (a deploy taken back) is asked for "/"; an error page from it is no page to show
+  const W2 = world(), w2 = worker(W2);
+  await install(w2);
+  W2.srv.saysRoot = false;
+  allOf(await openApp(W2, w2, '/', 'tab-1'), 'a1b2c3d', 'an open of "/" on a server that does not say whose it is');
+  W2.srv.fail.add('/');
+  allOf(await openApp(W2, w2, '/', 'tab-2'), 'a1b2c3d', 'an open of "/", which answers 500');
+});
+
+check('23. with Cache Storage failing altogether (a disk that cannot be read) the app opens from the server, at /next/ and at "/"', async () => {
+  for (const at of ['/next/', '/']) {
+    for (const saysRoot of [true, false]) {
+      const W = world();
+      await install(worker(W));
+      W.srv.saysRoot = saysRoot;
+      W.dead = true;
+      const w = worker(W);
+      allOf(await openApp(W, w, at, 'tab-1'), 'a1b2c3d', 'an open of ' + at + ' with Cache Storage failing');
+      // a page open since before the worker was started again, and one it opened from the build kept before the disk went
+      W.dead = false;
+      await openApp(W, w, at, 'tab-2');
+      W.dead = true;
+      for (const c of ['tab-old', 'tab-2']) {
+        for (const f of ['screens/profile.js', '/v2/db.js']) {
+          assert.strictEqual(buildOf(await ask(w, abs(f), { clientId: c }).answered.catch((e) => ({ error: e }))), 'a1b2c3d', f + ' asked for by ' + c + ' with Cache Storage failing');
+        }
+      }
+    }
+  }
+  // failing for the page and not for the files after it, on the day of a deploy: nothing kept goes beside the server's page
+  const W = world(), w = worker(W);
+  await install(w);
+  W.srv.build = 'b2c3d4e';
+  W.dead = true;
+  assert.strictEqual(buildOf(await ask(w, ORIGIN + '/next/', { mode: 'navigate', resultingClientId: 'tab-1' }).answered), 'b2c3d4e', 'the page');
+  W.dead = false;
+  for (const f of ['app.js', '/v2/db.js']) assert.strictEqual(buildOf(await ask(w, abs(f), { clientId: 'tab-1' }).answered), 'b2c3d4e', f + ' after a page Cache Storage failed for');
 });
 
 (async () => {
