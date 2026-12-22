@@ -114,6 +114,8 @@ PORT_VARS = {
     # Saathi Next's worker against the real server (17 Dec speed audit, #5a): a warm open downloads no file of the
     # shell, the very next open after a deploy runs it, and an open with no signal runs the build kept.
     "test_next_sw_browser.js": "NEXTSW_PORT",
+    # ...and that worker's first deploy over the one before it, the deploy taken back, and put forward again (22 Dec).
+    "test_next_sw_upgrade_browser.js": "NEXTSWUP_PORT",
     # The kit's two sheets (client sweep, 17 Dec): a third takes the second's place whole, and a sheet opened as
     # another closes keeps its own history entry, so closing it never leaves the app.
     "test_next_sheet_stack.js": "NEXTSTACK_PORT",
