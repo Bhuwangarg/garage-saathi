@@ -148,6 +148,8 @@ Done:
       (`aws-0-ap-south-1.pooler.supabase.com`); `/health` reports `dbMode: postgres`,
       `persistent: true`. The server refuses to start if `DATABASE_URL` is set but
       Postgres is unreachable, rather than quietly serving an empty database.
+      A container opens at most `PG_MAX_CONNS` connections (default 8), and one more for the
+      request that is writing. Lower it if the pooler ever says it has too many clients.
 - [x] **Photos in object storage** — Cloudflare R2 (`R2_*` env vars); `/health` reports
       `photos: r2`, `photosPersistent: true`. No photo depends on the function's disk.
 

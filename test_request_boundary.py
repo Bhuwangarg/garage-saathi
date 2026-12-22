@@ -223,6 +223,10 @@ def main():
         ("id 123, a number", {"store": "buses", "id": 123, "data": {"id": 123}, "updatedAt": now}),
         ("no store", {"id": "b-nostore", "data": {"id": "b-nostore"}, "updatedAt": now}),
         ("store 7, a number", {"store": 7, "id": "b-st7", "data": {"id": "b-st7"}, "updatedAt": now}),
+        # A list inside the record that is no list: these two raised out of push() (review of 22 Dec, SRV-5).
+        ("a job card's crew true", rec("jobcards", "j-crew", {"busId": "b1", "status": "open", "assignees": True}, now)),
+        ("a job card's crew 7", rec("jobcards", "j-crew7", {"busId": "b1", "status": "open", "assignees": 7}, now)),
+        ("a piece's history 1.5", rec("components", "cp-hist", {"type": "tyre", "state": "store", "history": 1.5}, now)),
     ]
     for name, bad in one:
         good = rec("buses", "b-good-" + uuid.uuid4().hex[:6], {"regNo": "RJ14 G 1"}, now)
@@ -240,6 +244,15 @@ def main():
     check("updatedAt 1e400 (no number at all once read) is refused on its own, and the rest lands",
           st == 200 and refused_alone(body, "buses", "b-inf") and stored("buses", "b-fine") is not None,
           "got %s %r" % (st, body))
+
+    # Stored that way all the same (an import has no guards): whoever reads or writes it afterwards is still answered.
+    S.push([rec("jobcards", "j-was", {"busId": "b1", "status": "open", "problem": "Brake", "assignees": True}, now - 9000),
+            rec("components", "cp-was", {"type": "tyre", "state": "store", "history": 1.5}, now - 9000)])
+    st, body = push(OWNER, [rec("jobcards", "j-was", {"busId": "b1", "status": "open", "problem": "Brakes", "assignees": []}, now),
+                            rec("components", "cp-was", {"type": "tyre", "state": "store", "history": [{"id": "h1", "type": "issue", "at": now}]}, now)])
+    check("a card and a piece already stored so are put right by the next save of each",
+          st == 200 and not (body or {}).get("refused") and (stored("jobcards", "j-was") or {}).get("assignees") == []
+          and len((stored("components", "cp-was") or {}).get("history") or []) == 1, "got %s %r" % (st, body))
 
     print("\nThe boundary itself: a handler that raises, whatever the input")
     mark = "x" + uuid.uuid4().hex             # stands for request text an error message may quote

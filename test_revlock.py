@@ -74,6 +74,9 @@ check("the first statement takes the advisory lock, and does nothing else",
       "sent %r" % pg.sent)
 check("a transaction lock, released by the commit, not a session lock left on a pooled connection",
       bool(pg.sent) and "pg_advisory_xact_lock(" in pg.sent[0])
+check("with it, for that transaction only, Postgres is told to end one that stands silent for a minute: a container stopped "
+      "in the middle of a write does not hold up every other one until somebody finds it",
+      bool(pg.sent) and "set_config('idle_in_transaction_session_timeout', '60000', true)" in pg.sent[0], "sent %r" % pg.sent[:1])
 check("MAX(rev) is read in the statement after it", pg.sent[1:] == ["SELECT COALESCE(MAX(rev),0) FROM records"],
       "sent %r" % pg.sent)
 
@@ -115,7 +118,7 @@ class _SignIn(S._PgConn):
 
     def execute(self, sql, params=()):
         self.sent.append(sql)
-        if sql == "SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK:
+        if sql.startswith("SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK):
             self.sent.append("ROLLBACK")            # _PgConn rolls a failed statement's transaction back
             raise RuntimeError("canceling statement due to lock timeout")
         return types.SimpleNamespace(fetchone=lambda: self.row, fetchall=lambda: [self.row])
@@ -128,6 +131,9 @@ class _SignIn(S._PgConn):
 
     def close(self):
         self.commit()
+
+    def put_down(self, leaving=False):
+        pass                                        # it has no pool to hand anything back to
 
 
 pin, salt = S.random_pin(), "5a" * 16
@@ -216,7 +222,7 @@ check("  ...the attempt counted under the account's and the address's own locks,
       and any(s.startswith("DELETE FROM loginfails WHERE k=?") for s in sent), "sent %r" % sent)
 check("  ...its time committed to the users table, and no rev asked for without the write lock",
       any(s.startswith("UPDATE users SET last_login") for s in sent) and "COMMIT" in sent
-      and "SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK not in sent, "sent %r" % sent)
+      and not any(s.startswith("SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK) for s in sent), "sent %r" % sent)
 
 print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
 sys.exit(1 if FAILS else 0)

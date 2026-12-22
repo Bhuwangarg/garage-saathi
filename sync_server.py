@@ -79,6 +79,11 @@ class DatabaseUnavailable(RuntimeError):
     pass
 
 
+class DatabaseBusy(DatabaseUnavailable):
+    """Every Postgres connection this process may have is out, and none came back in _PgConn.WAIT_SEC.
+    Answered 503 by _one_request: the phone keeps what it was sending and asks again."""
+
+
 # Persistence has to be OBSERVED, not inferred. Reporting `persistent: true`
 # because DB_PATH starts with /data says nothing about whether a disk is mounted
 # there — an unmounted /data is ordinary container storage that resets on every
@@ -165,10 +170,19 @@ class _WriteLock:
     On SQLite a write that raised is dropped with its connection. On Postgres it
     stayed open on the thread's connection, holding its row locks, until the end
     of the request, and a later block in the same request that swallowed the error
-    and committed something else committed it too (server-bugs report, S3)."""
+    and committed something else committed it too (server-bugs report, S3).
+
+    A request queued here holds no Postgres connection, and the one that has the
+    lock is given one at once (_PgConn._take), so neither can wait for the other.
+    Every poll and every push passes through this lock, and the one inside it may
+    be waiting for another container's long write (_base_rev). Each request queued
+    behind it used to hold a connection of its own all that time, and one more was
+    opened for whoever had waited 5 s for one: 97 of the database's 100 within 12 s
+    of a 20 s stall, and then answers of 500 (review of 22 Dec, SRV-2)."""
 
     def __init__(self):
         self._l = threading.Lock()
+        self._who = None                # the thread that has it
 
     def __enter__(self):
         self.acquire()
@@ -179,23 +193,31 @@ class _WriteLock:
             if kind is not None and _PG_CONN is not None:
                 _PG_CONN.rollback()
         finally:
-            self._l.release()
+            self.release()
         return False
 
     def acquire(self, blocking=True, timeout=-1):
-        # This thread's Postgres connection first, then the lock; never the other way round (_PgConn.hold).
         if _PG_CONN is not None:
-            try:
-                _PG_CONN.hold()
-            except Exception:
-                pass                # the block's first statement meets the same failure, as it always did
-        return self._l.acquire(blocking, timeout)
+            _PG_CONN.put_down()
+        if not self._l.acquire(blocking, timeout):
+            return False
+        self._who = threading.get_ident()
+        return True
 
     def release(self):
-        self._l.release()
+        try:
+            if _PG_CONN is not None:
+                _PG_CONN.put_down(leaving=True)     # before the next writer gets in, so that it finds this one
+        finally:
+            self._who = None
+            self._l.release()
 
     def locked(self):
         return self._l.locked()
+
+    def mine(self):
+        """Whether this thread has the lock."""
+        return self._who == threading.get_ident()
 
 
 _lock = _WriteLock()
@@ -558,11 +580,16 @@ class _PgConn:
     drift apart — the statements themselves are already portable now that the
     INSERT OR REPLACEs are ON CONFLICT.
 
-    One connection per thread, kept between requests: /pull runs on a 4-second
-    timer on every device, and opening a fresh Postgres connection per request
-    would be both slow and a good way to exhaust Supabase's connection limit. A
-    request hands its connection back when it ends (release()) and the next one
-    takes it; close() therefore commits and keeps the socket.
+    One connection per transaction, and the socket kept for the next one: /pull
+    runs on a 4-second timer on every device, and opening a fresh Postgres
+    connection per request would be both slow and a good way to exhaust Supabase's
+    connection limit. A thread is given one by its first statement and keeps it
+    until close(), which commits and hands it on; under _lock, until the lock is
+    left. Whatever a request still has when it ends goes back too (release()).
+
+    It was kept from a request's first statement to its last until 22 Dec, through
+    everything a request does in between that is not the database: reading a photo
+    a phone was still sending, standing in the queue for _lock (_WriteLock).
 
     It was one connection for the whole process, and `python sync_server.py`
     serves each request on a thread of its own, so every request in flight was
@@ -576,15 +603,18 @@ class _PgConn:
     # instance serves one request at a time and reuses one; a threaded server
     # keeps a few, and opens more only while more requests overlap.
     KEEP_IDLE = 4
-    # ...but never more than MAX_OPEN at once, spares and all. Nothing bounded
-    # it: 24 polls at once on a threaded server opened 13 new Postgres sessions
-    # (review of 18 Dec, R2-6), and each is one of the client slots Supabase
-    # limits. A request past it waits for a connection to be handed back, which
-    # for a poll is a few milliseconds.
+    # ...but never more than MAX_OPEN at once, spares and all, and one besides for
+    # the thread that has _lock. Nothing bounded it: 24 polls at once on a threaded
+    # server opened 13 new Postgres sessions (review of 18 Dec, R2-6), and each is
+    # one of the client slots Supabase limits. A request past it waits for a
+    # connection to be handed back, which for a poll is a few milliseconds.
     MAX_OPEN = max(1, int(os.environ.get("PG_MAX_CONNS", "8")))
-    # If none is handed back in this long, one more is opened and the log says
-    # so: a stall must not turn into an outage. A phone gives a push 15 s.
-    WAIT_SEC = 5.0
+    # If none is handed back in this long, the request is told so (DatabaseBusy)
+    # and the log says it. One more used to be opened for it after 5 s, so that a
+    # stall did not turn into an outage; but it made one, by taking every
+    # connection the database allows from every other container too (_WriteLock).
+    # A phone gives a small push 15 s and a poll longer; what it was sending it keeps.
+    WAIT_SEC = 20.0
 
     def __init__(self, dsn):
         import psycopg
@@ -598,6 +628,7 @@ class _PgConn:
         self._freed = threading.Condition(self._spare_lock)
         self._waiting = 0
         self._opening = 0
+        self._writers = None            # the one given to the thread that has _lock
         # Every connection opened that still exists. Weak, so that one whose
         # thread ended without handing it back (psycopg closes it as it goes)
         # stops counting against MAX_OPEN instead of keeping its place for good.
@@ -617,49 +648,76 @@ class _PgConn:
     def _c(self, c):
         self._mine.c = c
 
-    def hold(self):
-        """Give this thread its connection now, if it has none. _lock does this
-        before it is taken: a request that held _lock while it waited for a
-        connection could be waiting on the very requests queued for _lock."""
-        return self._c
-
-    def _count(self):
-        """Connections open or being opened. Call with _spare_lock held."""
-        return self._opening + sum(1 for c in self._made if not c.closed)
+    def _out(self):
+        """Connections requests have or are opening, but for the one of the thread
+        that has _lock. Call with _spare_lock held."""
+        return self._opening + sum(1 for c in self._made
+                                   if not c.closed and c is not self._writers and c not in self._spare)
 
     def _take(self):
-        """A spare, else a new connection while fewer than MAX_OPEN are open,
-        else the next one handed back."""
-        until = time.monotonic() + self.WAIT_SEC
+        """A spare, else a new connection. At once for the thread that has _lock:
+        whoever has a connection may be waiting for that lock, so it must never be
+        the other way round as well. Any other thread waits while MAX_OPEN are out,
+        WAIT_SEC at most, and is refused after that."""
+        writing = _lock.mine()
         with self._freed:
-            while not self._spare and self._count() >= self.MAX_OPEN:
-                left = until - time.monotonic()
-                if left <= 0:
-                    print("Postgres: none of %d open connections handed back in %g s; opening one more"
-                          % (self._count(), self.WAIT_SEC))
-                    break
-                self._waiting += 1
-                try:
-                    # Half a second at most: a connection that went with its
-                    # thread is not handed back, and notifies nobody.
-                    self._freed.wait(min(left, 0.5))
-                finally:
-                    self._waiting -= 1
+            if not writing:
+                # A request turned away once is not made to wait again by its next
+                # statement: much of what is asked here is best effort, and goes on.
+                until = time.monotonic() + (0 if getattr(self._mine, "refused", False) else self.WAIT_SEC)
+                while self._out() >= self.MAX_OPEN:
+                    left = until - time.monotonic()
+                    if left <= 0:
+                        self._mine.refused = True
+                        print("Postgres: none of %d connections handed back in %g s; a request was turned away"
+                              % (self._out(), self.WAIT_SEC))
+                        raise DatabaseBusy("no database connection was free")
+                    self._waiting += 1
+                    try:
+                        # Half a second at most: a connection that went with its
+                        # thread is not handed back, and notifies nobody.
+                        self._freed.wait(min(left, 0.5))
+                    finally:
+                        self._waiting -= 1
             if self._spare:
-                return self._spare.pop()
-            self._opening += 1
+                c = self._spare.pop()
+                if writing:
+                    self._writers = c
+                return c
+            if not writing:
+                self._opening += 1
         try:
             return self._open()
         finally:
-            with self._freed:
-                self._opening -= 1
-                self._freed.notify()
+            if not writing:
+                with self._freed:
+                    self._opening -= 1
+                    self._freed.notify()
 
     def release(self):
         """The request on this thread is over: its connection goes back for the
-        next one. Anything it left uncommitted is rolled back first, as SQLite
-        does with a connection that is dropped -- a request commits what it
-        means to keep, and every write in this file does."""
+        next one, if it still has one."""
+        self._mine.refused = False
+        self._hand_back()
+
+    def put_down(self, leaving=False):
+        """Hand this thread's connection back if no transaction is open on it: before it
+        queues for _lock, and as it leaves the lock. With one open it keeps it, as any
+        request does, and is counted among them once it has left the lock."""
+        c = getattr(self._mine, "c", None)
+        if c is None:
+            return
+        if c.closed or c.info.transaction_status == self._idle:
+            self._hand_back()
+        elif leaving:
+            with self._freed:
+                self._writers = None
+
+    def _hand_back(self):
+        """This thread's connection goes to the spares or to whoever waits for one.
+        Anything left uncommitted on it is rolled back first, as SQLite does with a
+        connection that is dropped -- a request commits what it means to keep, and
+        every write in this file does."""
         c = getattr(self._mine, "c", None)
         self._mine.c = None
         if c is None:
@@ -671,6 +729,8 @@ class _PgConn:
         except Exception:
             keep = False
         with self._freed:
+            if c is self._writers:
+                self._writers = None
             # A request waiting for a connection takes this one, rather than
             # this one being closed and that one opening its own.
             if keep and len(self._spare) < max(self.KEEP_IDLE, self._waiting):
@@ -693,6 +753,8 @@ class _PgConn:
         c = self._psycopg.connect(self._dsn, autocommit=False, prepare_threshold=None)
         with self._spare_lock:
             self._made.add(c)
+            if _lock.mine():
+                self._writers = c
         return c
 
     def _reconnect(self):
@@ -748,6 +810,8 @@ class _PgConn:
             raise
 
     def commit(self):
+        if getattr(self._mine, "c", None) is None:
+            return                      # nothing was asked of the database since the last close()
         try:
             self._c.commit()
         except Exception:
@@ -761,9 +825,10 @@ class _PgConn:
             self._abort()
 
     def close(self):
-        # Deliberately NOT closing: the connection is kept for this thread's next
-        # statement, and then for the next request.
+        """Commit, and hand the connection on. Under _lock it is kept: the next db() in the same block goes on with it."""
         self.commit()
+        if not _lock.mine():
+            self._hand_back()
 
 
 # --------------------------- static PWA hosting ----------------------------
@@ -888,7 +953,8 @@ def _heard_col(c):
     """The column of `records` a record's sendings are kept in (_hear, contract 4.7): "heard", added here to a table from
     before it. "NULL" if it cannot be: then no sending is told from another, and push() judges a record by its base and
     touched alone. Looked for before it is added, because ALTER waits for whoever is reading the table and holds up
-    everybody behind it whether or not the column is there; two seconds of that, and the next start tries again."""
+    everybody behind it whether or not the column is there; two seconds of that, and a later push tries again
+    (_heard_again)."""
     look, why = "SELECT heard FROM records LIMIT 0", None
     for sql in (look, "ALTER TABLE records ADD COLUMN heard TEXT", look):       # again: another container was first
         try:
@@ -905,10 +971,22 @@ def _heard_col(c):
 
 
 _HEARD_COL = "NULL"                          # until db() has looked
+_HEARD_AT = 0.0                              # when that was
+_HEARD_AGAIN_SEC = 60
+
+
+def _heard_again(c):
+    """Look for the column again in a container that could not add it when it started, once a minute at most. It never
+    did, and for as long as it lived it told no sending from another, beside containers that do: a value put back after
+    a lost answer could stay changed (review of 22 Dec, SRV-4). For push(), before its transaction begins."""
+    global _HEARD_COL, _HEARD_AT
+    if _HEARD_COL != "heard" and time.monotonic() - _HEARD_AT >= _HEARD_AGAIN_SEC:
+        _HEARD_AT = time.monotonic()
+        _HEARD_COL = _heard_col(c)
 
 
 def db():
-    global _SCHEMA_OK, _HEARD_COL
+    global _SCHEMA_OK, _HEARD_COL, _HEARD_AT
     c = _connect()
     if not _SCHEMA_OK:                      # create the schema once per process
         c.execute("""CREATE TABLE IF NOT EXISTS records(
@@ -949,7 +1027,7 @@ def db():
                 c.execute(_ix)
             except Exception:
                 pass
-        _HEARD_COL = _heard_col(c)
+        _HEARD_COL, _HEARD_AT = _heard_col(c), time.monotonic()
         c.execute("""CREATE TABLE IF NOT EXISTS users(
             id TEXT PRIMARY KEY, name TEXT, role TEXT, salt TEXT, pin_hash TEXT)""")
         # When this account last authenticated. Without it two accounts with the
@@ -1169,6 +1247,7 @@ def _upsert_record(c, store, rid, data, updated, base_rev, heard=None):
 # The key of the one advisory lock every writer of a rev takes on Postgres. Any
 # number nothing else in the database locks on; this one is a hash of the name.
 _REV_LOCK = 86925391995874562
+_WRITER_SILENT_MS = 60000
 # The login counters' advisory locks (reserve_attempt) use the two-number form,
 # whose keys can never meet a one-number key like _REV_LOCK: the first number
 # says which kind of key, the second is a hash of the key itself.
@@ -1186,9 +1265,16 @@ def _base_rev(c):
     advisory lock that is held until its transaction ends, and reads MAX(rev) only
     once it has it, when the last writer's rows are committed. Two statements, not
     one: a statement reads the database as it was when the statement began, which
-    for a combined one is before the wait for the lock. SQLite is as it was."""
+    for a combined one is before the wait for the lock. SQLite is as it was.
+
+    With the lock comes a limit on how long its transaction may stand with nothing
+    asked of it. A container that is stopped in the middle of a write, its
+    connection left open, would otherwise hold up every write in every other one
+    until somebody found it; Postgres now ends such a transaction after a minute.
+    The setting ends with the transaction, and no write here pauses that long."""
     if isinstance(c, _PgConn):
-        c.execute("SELECT pg_advisory_xact_lock(%d)" % _REV_LOCK)
+        c.execute("SELECT pg_advisory_xact_lock(%d), set_config('idle_in_transaction_session_timeout', '%d', true)"
+                  % (_REV_LOCK, _WRITER_SILENT_MS))
     return c.execute("SELECT COALESCE(MAX(rev),0) FROM records").fetchone()[0]
 
 
@@ -2693,6 +2779,10 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         return None
 
     if store == "jobcards":
+        # `true` here raised out of push(), and one card the server could not read held everything else its phone had
+        # to send, for good (review of 22 Dec, SRV-5). The same of a piece's history, below.
+        if data.get("assignees") is not None and not isinstance(data["assignees"], list):
+            return "a job card's crew must be a list"
         status = data.get("status")
         prev = old.get("status")
 
@@ -2878,6 +2968,8 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         return v2_outside.guard_gatepass(data, actor, old)
 
     if store == "components":
+        if data.get("history") is not None and not isinstance(data["history"], list):
+            return "a piece's history must be a list"
         # A piece's history is unioned by entry id (the merge below does it), and
         # the refurbishment count is DERIVED from it rather than incremented: the
         # same return pushed twice is one `return` entry and so one count.
@@ -3666,6 +3758,27 @@ def _clean_service(r):
     return sid, out
 
 
+def _redpro_ids(kind, rows, day):
+    """{store: [ids]} of the records a page of these rows reads and may write, each once."""
+    ids = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        if kind == "reviews":
+            want = [("rbreviews", (_clean_review(r) or {}).get("id"))]
+        elif kind == "complaints":
+            want = [("rbcomplaints", (_clean_complaint(r) or {}).get("id"))]
+        elif kind == "assignments":
+            sid = (_clean_assign(r) or {}).get("serviceId")
+            want = [("rbassign", sid and "as-%s-%s" % (sid, day)), ("rbservices", sid)]
+        else:
+            want = [("rbservices", (_clean_service(r) or (None,))[0])]
+        for store, rid in want:
+            if rid:
+                ids.setdefault(store, {})[rid] = 1
+    return {store: list(d) for store, d in ids.items()}
+
+
 def ingest_redpro(body, now=None):
     """Apply one collector post. Returns counts. Records are written with a
     fresh rev so every device pulls them like any other change."""
@@ -3679,14 +3792,24 @@ def ingest_redpro(body, now=None):
     cap = body.get("capturedAt")
     cap = int(cap) if isinstance(cap, (int, float)) and now - 7 * 86400000 < cap <= now + MAX_FUTURE_SKEW_MS else now
     written = skipped = 0
+    day = _ist_day(cap)
+    want = _redpro_ids(kind, rows, day)
     with _lock:
         c = db()
         rev = _base_rev(c)
+        # What is stored of every record this page can touch, read in one statement for each store and not one for
+        # each row: every other writer waits while this page has the lock (_base_rev), and most of a page is unchanged.
+        have = {}
+        for store, ids in want.items():
+            for n in range(0, len(ids), 200):
+                part = ids[n:n + 200]
+                for rid, raw in c.execute("SELECT id,data FROM records WHERE store=? AND id IN (%s)" % ",".join("?" * len(part)),
+                                          [store] + part).fetchall():
+                    have[store, rid] = raw
 
         def get(store, rid):
-            row = c.execute("SELECT data FROM records WHERE store=? AND id=?", (store, rid)).fetchone()
             try:
-                return json.loads(row[0]) if row else None
+                return json.loads(have[store, rid])
             except Exception:
                 return None
 
@@ -3696,6 +3819,7 @@ def ingest_redpro(body, now=None):
             rec["_by"] = "redpro-collector"
             rec["_org"] = "mahalaxmi"
             rev = _upsert_record(c, store, rec["id"], rec, now, rev)
+            have[store, rec["id"]] = _json_text(rec)      # the same record again further down the page
             written += 1
 
         for r in rows:
@@ -3727,7 +3851,6 @@ def ingest_redpro(body, now=None):
                 if not a:
                     skipped += 1
                     continue
-                day = _ist_day(cap)
                 rid = "as-%s-%s" % (a["serviceId"], day)
                 old = get("rbassign", rid) or {"id": rid, "serviceId": a["serviceId"], "date": day, "obs": []}
                 obs = list(old.get("obs") or [])
@@ -5003,8 +5126,13 @@ def _qty(v):
         return 0.0
 
 
+def _as_list(v):
+    """`v` if it is a list, else an empty one: what a record holds in a list's place may be anything a client sent."""
+    return v if isinstance(v, list) else []
+
+
 def _parts_key(line):
-    return (line.get("partId"), bool(line.get("reused")))
+    return v2_outside.hashable((line.get("partId"), bool(line.get("reused"))))
 
 
 def _merge_parts_used(old_lines, new_lines):
@@ -5022,13 +5150,13 @@ def _merge_parts_used(old_lines, new_lines):
     work (hours, photos), and refusing it would lose that instead."""
     merged = []
     seen = {}
-    for line in new_lines or []:
+    for line in _as_list(new_lines):
         if not isinstance(line, dict):
             continue
         copy = dict(line)
         merged.append(copy)
         seen.setdefault(_parts_key(line), copy)
-    for line in old_lines or []:
+    for line in _as_list(old_lines):
         if not isinstance(line, dict):
             continue
         key = _parts_key(line)
@@ -5141,16 +5269,16 @@ def _elem_key(el, fields):
         return el if isinstance(el, str) else json.dumps(el, sort_keys=True)
     if not isinstance(el, dict):
         return json.dumps(el, sort_keys=True)
-    return tuple(el.get(f) for f in fields)
+    return v2_outside.hashable(tuple(el.get(f) for f in fields))
 
 
 def _union_by(old_list, new_list, fields):
     """`_merge_parts_used`'s rule, one level up: an element missing from the
     incoming write is a device that loaded the record before it was added, not
     somebody removing it. Nothing is dropped and nothing is reordered."""
-    merged = list(new_list or [])
+    merged = list(_as_list(new_list))
     seen = {_elem_key(el, fields) for el in merged}
-    for el in old_list or []:
+    for el in _as_list(old_list):
         if _elem_key(el, fields) not in seen:
             merged.append(el)
     return merged
@@ -5179,11 +5307,12 @@ def _paper_removed(paper):
 
 def _union_papers(old_list, new_list, fields=("type", "number")):
     """`_union_by` for a bus's papers, with the rule above for two copies of one paper."""
+    old_list, new_list = _as_list(old_list), _as_list(new_list)
     stored = {}
-    for el in old_list or []:
+    for el in old_list:
         stored.setdefault(_elem_key(el, fields), el)
     merged, seen = [], set()
-    for el in new_list or []:
+    for el in new_list:
         k = _elem_key(el, fields)
         seen.add(k)
         old = stored.get(k)
@@ -5195,7 +5324,7 @@ def _union_papers(old_list, new_list, fields=("type", "number")):
                 win = dict(win, ver=top)
             el = win
         merged.append(el)
-    for el in old_list or []:
+    for el in old_list:
         if _elem_key(el, fields) not in seen:
             merged.append(el)
     return merged
@@ -5808,6 +5937,7 @@ def push(records, actor=None):
     stored one but for a later stamp of its own, with the stamp it is stored under (contract 2.2)."""
     with _lock:
         c = db()
+        _heard_again(c)
         rev = _base_rev(c)
         applied = 0
         rejected = 0
@@ -8083,7 +8213,7 @@ def bus_map(body):
 
 
 def _release_db():
-    """The request on this thread is over: its Postgres connection goes back for
+    """The request on this thread is over: a Postgres connection it still has goes back for
     the next request (see _PgConn.release). SQLite opens a connection per db()."""
     if _PG_CONN is not None:
         _PG_CONN.release()
@@ -8132,6 +8262,14 @@ def _one_request(handle):
             if not self._answered:
                 try:
                     self._send(400, {"ok": False, "error": str(e)})
+                except Exception:
+                    pass
+        except DatabaseBusy as e:
+            # Nothing was done: what the phone sent it keeps, and sends again.
+            _release_db()
+            if not self._answered:
+                try:
+                    self._send(503, {"ok": False, "error": str(e)}, retry_after=5)
                 except Exception:
                     pass
         except Exception as e:

@@ -157,6 +157,10 @@ last, and with nothing written when that is the PIN it has. From somebody else, 
 role, the same key is another request. A login deleted since stays deleted: `409`, and the client lets the
 key go. The first app and v2's screens send no `key`, and for them the route is as it was.
 
+**`503` from any route that needs the database**, with `Retry-After: 5`: every connection the container may
+have was out for 20 seconds. Nothing was done. A phone keeps what it was sending and asks again as after
+any `5xx`.
+
 (Rows 1 and 3–45 are the 44; row 2 is the shell.) **No endpoint is added by v2.**
 Every v2 need is served by `/pull`, `/push` and the existing account routes. A
 slice that wants a 45th route escalates to the lead instead of adding one.
@@ -228,6 +232,11 @@ Per record, in this order (do not reorder — each step depends on the one befor
 is named in `refused` with `reason:"stale"` and, when it fits the byte cap, the
 stored copy in `server`. It is **not** counted in `applied` and **is** counted in
 `rejected`.
+
+**A value of the wrong kind** in a field never fails the push. A job card whose `assignees` is not a list, and
+a piece whose `history` is not one, are named in `refused` with the reason; where anything else is not the
+list it should be, it counts as an empty one when lists are joined (§4.4), so the next good save puts it
+right. The other records of the push land. (`test_odd_values.py`)
 
 **Idempotency, per write.** Replaying an unchanged text record is harmless
 (last-write-wins, equal timestamp does not apply). Replaying into an append-only
@@ -1451,6 +1460,7 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, what one tab has settled** the others of that person know, and what the server refused is on one list for all of them. A change that had gone from one tab was sent again by the other, whole, over what others had changed, or refused with its person told; a refusal thrown away in one stayed on the other's list. No server change. | The sweep's lead (`test_sync_days.js`, days with a second tab) |
 | 2026-12-22 | **§4.7, what a tab found on the list** it lets go only when another tab says it is settled, as it does its own saves. Taken for settled once off the list, a change found by a tab reopened on this build was lost with nobody told when a tab of the build before, open beside it, saved anything. No server change. | The sweep's lead (the whole app's review, `test_sync_tabs.js` 11) |
 | 2026-12-22 | **A copy an earlier build left wrong is read again, once** (`v2ReadAgain`, one for each person's copy) — a phone whose clock ran ahead kept its own copy of a record over what others changed after it, and the server's pulls passed over records two containers wrote at once. Both are mended (§4.3, §2.2), and the copies already wrong stayed so. A page a tick behind the cursor, without the GPS events: at the fleet's size 21 pages for the owner and the supervisor, 9 for the store, 5 for a mechanic, 1 for a driver. No server change. | The sweep's lead (the whole app's review, `test_seam_data_upgrade.js` 7) |
+| 2026-12-22 | **§2, `503` when the database has no connection free; §2.2, a value of the wrong kind** — a request holds a connection for as long as its transaction and not for as long as it lasts, and none while it queues to write. One write that stood still for 20 s took 89 of a test database's 100 connections with 100 phones asking, and 22 of their requests were answered 500; now it takes 8 and all are answered. A job card whose crew was not a list, or a piece whose history was not, raised, and everything else its phone had to send waited behind it for good. | The sweep's lead (the whole app's review, `test_pgconn.py`, `test_pg_live.py`, `test_odd_values.py`) |
 | 2026-12-22 | **§4.7, a slow answer does not move the phone's clock** — an offset that fits between the question and the answer stays. One taken as of the answer's arrival stamped the next saves early by the time it was on its way, and a second save of a part was refused as older. No server change. | The sweep's lead (`test_sync_days.js`, day 1020 of fields one person changes) |
 | 2026-12-22 | **§4.4 `gatechecks`, a held check gone over again** — no server change: what `_guard_gatecheck` has asked for all along is written down. An answer changed on a held check is sent with `status: open`; both new apps sent it as `held` and had it refused, "invalid gate check status". | The sweep's lead (`test_next_gate.js` G4, `test_v2_gate.js`, `test_gatecheck.py`) |
 | 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |

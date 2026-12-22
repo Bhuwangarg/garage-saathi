@@ -20,10 +20,16 @@ test_pg_live.py runs the same failures against a real Postgres where one is avai
 
 The review of 18 Dec, R2-6: on `python sync_server.py` every request that overlaps another opens a
 connection of its own, and nothing bounded how many. 24 polls at once opened 13 new Postgres sessions, and
-each is one of the client slots Supabase limits. The process now holds MAX_OPEN at most; a request past
-that waits for one to be handed back. A wait like that must never be a deadlock (a request holding _lock,
-waiting for a connection held by requests waiting for _lock) and must never shrink for good (a thread that
-ends without handing its connection back).
+each is one of the client slots Supabase limits. The process now holds MAX_OPEN at most, and one besides
+for the request that has _lock; a request past that waits for one to be handed back. A wait like that must
+never be a deadlock (a request holding _lock, waiting for a connection held by requests waiting for _lock)
+and must never shrink for good (a thread that ends without handing its connection back).
+
+The review of 22 Dec, SRV-2: that bound gave way when it was needed. A request held its connection from its
+first statement to its end, so a write that stood still for 20 s had one waiting behind it for every phone
+that asked, and each that had waited 5 s opened one more: 97 of the database's 100 connections in 12 s, and
+answers of 500. Now a connection is held for a transaction and not for a request, whoever queues for _lock
+holds none, and the bound is one: a request that finds none free in WAIT_SEC is answered 503.
 
     /usr/bin/python3 test_pgconn.py
 """
@@ -396,16 +402,146 @@ check("six requests on two connections, each handed on to a request waiting (%d 
       all(done[1].is_set() for _, done in burst) and len(FakeConn.opened) == 2)
 check("and once nobody waits, closed as KEEP_IDLE says", all(c.closed for c in FakeConn.opened))
 
-print("\nIf none is handed back in WAIT_SEC, one more is opened: a stall does not become an outage")
+print("\nIf none is handed back in WAIT_SEC the request is told so, and no connection is opened past MAX_OPEN")
 pg = fresh()                       # this thread holds the one connection MAX_OPEN allows, and keeps it
 pg.MAX_OPEN, pg.WAIT_SEC = 1, 0.3
-t0 = time.monotonic()
+pg.execute("SELECT 1")
+Busy = getattr(S, "DatabaseBusy", None)
+told = []
+
+
+def _turned_away():
+    for _ in range(2):             # the statement that waited, and the next one of the same request
+        t0 = time.monotonic()
+        told.append((raised(lambda: pg.execute("SELECT 1")), time.monotonic() - t0))
+    release(pg)                    # the request is over
+    t0 = time.monotonic()
+    told.append((raised(lambda: pg.execute("SELECT 1")), time.monotonic() - t0))
+
+
+t, _ = on_thread((GO, _turned_away))
+t.join(5)
+check("it is told after WAIT_SEC, with an error of its own kind (%s)" % ["%s %.2f s" % (type(e).__name__, w) for e, w in told],
+      Busy is not None and len(told) == 3 and isinstance(told[0][0], Busy) and 0.25 <= told[0][1] < 2.0)
+check("its next statement does not wait all over again", len(told) == 3 and isinstance(told[1][0], Busy or int) and told[1][1] < 0.1)
+check("the next request on that thread does wait its turn", len(told) == 3 and told[2][1] >= 0.25)
+check("and no second connection was opened (%d)" % len(FakeConn.opened), len(FakeConn.opened) == 1)
+release(pg)
 t, done = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close(), release(pg))))
 t.join(5)
-waited = time.monotonic() - t0
-check("the request waited WAIT_SEC, then was answered on one more connection (%.2f s)" % waited,
-      done[0].is_set() and 0.25 <= waited < 2.0 and len(FakeConn.opened) == 2)
+check("once one is handed back, requests are answered again, on it", done[0].is_set() and len(FakeConn.opened) == 1)
+
+print("\nA request holds a connection for a transaction, not from its first statement to its last")
+pg = fresh()
 release(pg)
+pg.MAX_OPEN, pg.WAIT_SEC = 1, 3
+photo = threading.Event()          # a photo a phone is still sending: the login is checked, the body is not all here
+t1, done1 = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close())),
+                      (photo, lambda: (pg.execute("SELECT 2"), pg.close(), release(pg))))
+done1[0].wait(5)
+t0 = time.monotonic()
+t2, done2 = on_thread((GO, lambda: (pg.execute("SELECT 3"), pg.close(), release(pg))))
+t2.join(5)
+check("somebody else's poll is answered while the photo is still coming in (%.2f s)" % (time.monotonic() - t0),
+      done2[0].is_set() and time.monotonic() - t0 < 0.5)
+photo.set()
+t1.join(5)
+check("and the photo's request goes on when it is here, on the same one connection",
+      done1[1].is_set() and len(FakeConn.opened) == 1 and FakeConn.opened[0].log.count("COMMIT") == 3)
+
+print("\nRequests queued for _lock hold no connection, however long the one inside it takes")
+pg = fresh()
+release(pg)
+pg.MAX_OPEN, pg.WAIT_SEC = 2, 3
+was_pg, S._PG_CONN = S._PG_CONN, pg
+try:
+    inside, let_go, asked, answered = threading.Event(), threading.Event(), [], []
+
+    def _stands_still():
+        with S._lock:
+            pg.execute("SELECT pg_advisory_xact_lock(1)")      # waiting for another container's write
+            inside.set()
+            let_go.wait(10)
+            pg.close()
+        release(pg)
+
+    def _queued(n):
+        pg.execute("SELECT 1")                                 # who is asking
+        pg.commit()                                            # committed, not closed: the lock takes it back all the same
+        asked.append(n)
+        with S._lock:
+            pg.execute("UPDATE records SET data='%d'" % n)
+            pg.close()
+        answered.append(n)
+        release(pg)
+    slow = threading.Thread(target=_stands_still)
+    slow.start()
+    inside.wait(5)
+    queue = [threading.Thread(target=_queued, args=(n,)) for n in range(20)]
+    for t in queue:
+        t.start()
+    until = time.monotonic() + 5
+    while len(asked) < 20 and time.monotonic() < until:
+        time.sleep(0.01)
+    time.sleep(0.1)
+    check("twenty have asked and are waiting (%d), with %d connections open in all" % (len(asked), len(FakeConn.opened)),
+          len(asked) == 20 and not answered and len(FakeConn.opened) <= 3)
+    t0 = time.monotonic()
+    t, done = on_thread((GO, lambda: (pg.execute("SELECT 1"), pg.close(), release(pg))))
+    t.join(5)
+    check("a request that does not need _lock is answered meanwhile (%.2f s)" % (time.monotonic() - t0),
+          done[0].is_set() and time.monotonic() - t0 < 0.5)
+    let_go.set()
+    for t in [slow] + queue:
+        t.join(10)
+    check("and all twenty once it lets go, with no more connections (%d)" % len(FakeConn.opened),
+          len(answered) == 20 and len(FakeConn.opened) <= 3)
+finally:
+    let_go.set()
+    S._PG_CONN = was_pg
+
+print("\nUnder _lock the connection is kept over close(), and handed back when the lock is left")
+pg = fresh()
+release(pg)
+was_pg, S._PG_CONN = S._PG_CONN, pg
+try:
+    kept = []
+
+    def _writes():
+        with S._lock:
+            pg.execute("INSERT INTO records VALUES ('a')")
+            pg.close()
+            kept.append(getattr(pg._mine, "c", None) is not None)
+            pg.execute("INSERT INTO records VALUES ('b')")
+            pg.close()
+        kept.append(getattr(pg._mine, "c", None) is None)
+    for _ in range(5):
+        t, _done = on_thread((GO, _writes))
+        t.join(5)
+    check("five writers one after another, two transactions each, on one connection (%d opened)" % len(FakeConn.opened),
+          kept == [True, True] * 5 and len(FakeConn.opened) == 1)
+
+    left, later = threading.Event(), threading.Event()
+
+    def _leaves_it_open():
+        with S._lock:
+            pg.execute("INSERT INTO records VALUES ('mine')")
+        left.set()
+        later.wait(5)
+        pg.close()
+        release(pg)
+    t, _done = on_thread((GO, _leaves_it_open))
+    left.wait(5)
+    t2, _done = on_thread((GO, _writes))
+    t2.join(5)
+    mine = [c for c in FakeConn.opened if "INSERT INTO records VALUES ('mine')" in c.log]
+    check("a transaction still open when the lock is left stays with its request, and the next writer has another",
+          len(mine) == 1 and mine[0].log[-1] == "INSERT INTO records VALUES ('mine')" and not t2.is_alive())
+    later.set()
+    t.join(5)
+    check("until that request ends it", mine[0].log[-1] == "COMMIT")
+finally:
+    S._PG_CONN = was_pg
 
 print("\nA WhatsApp delivery, handled off the request thread, hands its connection back when it is done")
 pg = fresh()
@@ -462,10 +598,11 @@ try:
     go_on.set()
     for t in [tw] + behind:
         t.join(10)
-    check("the request that asked for _lock with no connection was answered once one was handed back (%.2f s)"
-          % took.get("s", 99), took.get("s", 99) < 1.5)
+    check("the request that asked for _lock with no connection was answered at once (%.2f s)"
+          % took.get("s", 99), took.get("s", 99) < 0.25)
     check("the requests it found holding the connections were answered too", not any(t.is_alive() for t in [tw] + behind))
-    check("and no more than MAX_OPEN connections were opened", len(FakeConn.opened) <= 2)
+    check("on one connection besides the MAX_OPEN they hold, which is the one kept for whoever has _lock (%d)"
+          % len(FakeConn.opened), len(FakeConn.opened) <= 3)
 finally:
     S._PG_CONN = was_pg
 
@@ -523,6 +660,16 @@ try:
           and (h.sent[0][1] or {}).get("ok") is False and bool((h.sent[0][1] or {}).get("error")))
     check("after the push's transaction was rolled back", bool(h.sent) and h.sent[0][2][-1:] == ["ROLLBACK"]
           and "COMMIT" not in h.sent[0][2][-2:])
+
+    print("\nA request that finds no connection free is answered 503, and told when to ask again")
+
+    def _no_connection(self):
+        raise Busy("no database connection was free") if Busy else RuntimeError("DatabaseBusy is not there")
+    h = _Handler()
+    h._send = lambda code, payload=None, **kw: h.sent.append((code, payload, kw))
+    err = raised(lambda: S._one_request(_no_connection)(h))
+    check('503, {"ok": false} and Retry-After', err is None and len(h.sent) == 1 and h.sent[0][0] == 503
+          and (h.sent[0][1] or {}).get("ok") is False and 1 <= (h.sent[0][2].get("retry_after") or 0) <= 30)
 finally:
     S._PG_CONN = was_pg
 

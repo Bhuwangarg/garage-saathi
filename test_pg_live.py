@@ -60,9 +60,14 @@ What must hold, and the finding each section is about:
       1,000-row push to commit, alone or behind a push of its own container waiting for it; it now waits
       LOGIN_STAMP_WAIT_MS at most, keeps the time in the users table, and leaves the roster to the next
       sign-in. A push still waits for the lock.
-  R2-6 A burst of polls on one threaded server holds no more Postgres connections than PG_MAX_CONNS (review
-      of 18 Dec). Every request that overlapped another opened one of its own, and nothing bounded how
-      many: 24 polls at once opened 13 new sessions, each one of the client slots Supabase limits.
+  R2-6 A burst of polls on one threaded server holds no more Postgres connections than PG_MAX_CONNS, and one
+      besides for the request that is writing (review of 18 Dec). Every request that overlapped another
+      opened one of its own, and nothing bounded how many: 24 polls at once opened 13 new sessions, each
+      one of the client slots Supabase limits.
+  SRV-2 Nor when another container's write stands still for longer than anybody waits (review of 22 Dec):
+      each request behind it held a connection, and one more was opened for each that had waited 5 s: 97
+      of the database's 100, and answers of 500. And a photo still coming in holds none.
+  A container that stops in the middle of a write holds everybody's writes up for a minute, not for good.
 
 It needs a Postgres it may create and drop databases on, and psycopg for the Python that runs it:
 
@@ -1147,11 +1152,95 @@ try:
             after = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
         check("all 72 polls of three bursts of 24 were answered", answers.count(200) == 72,
               "answers %s" % collections.Counter(answers))
-        check("no more than PG_MAX_CONNS (3) connections were open at once (at most %d seen)" % peak[0],
-              0 < peak[0] <= 3)
-        check("and no more than that are kept once the bursts are over (%d)" % after, after <= 3)
+        check("no more than PG_MAX_CONNS (3), and one for the request that is writing, were open at once (at most %d seen)"
+              % peak[0], 0 < peak[0] <= 4)
+        check("and no more than that are kept once the bursts are over (%d)" % after, after <= 4)
+
+        print("\nSRV-2. Another container's write stands still for 8 s, and phones go on asking")
+        sup = srv.login("u-sup")
+        peak[0], done, answers = 0, threading.Event(), []
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        asked = []
+
+        def ask(i):
+            tok = toks[i % len(toks)]
+            t0 = time.perf_counter()
+            if i % 3 == 0:
+                st = srv.push(sup, [rec("buses", "b-srv2-%d" % i, {"regNo": "RJ14 S %d" % i}, int(time.time() * 1000))])[0]
+            else:
+                st = srv.req("GET", "/pull?since=%d" % cursors[tok], token=tok, timeout=40)[0]
+            answers.append((st, time.perf_counter() - t0))
+        try:
+            with psycopg.connect(url, autocommit=False) as other:
+                other.execute("SELECT pg_advisory_xact_lock(%d)" % S._REV_LOCK)
+                for i in range(40):                 # one every 0.2 s: the last asks as the write ends
+                    asked.append(threading.Thread(target=ask, args=(i,)))
+                    asked[-1].start()
+                    time.sleep(0.2)
+                other.rollback()
+            for th in asked:
+                th.join()
+        finally:
+            done.set()
+            watcher.join()
+        check("all forty are answered once it ends (%s, the longest after %.1f s)"
+              % (dict(collections.Counter(a for a, _ in answers)), max(w for _, w in answers)),
+              [a for a, _ in answers].count(200) == 40)
+        # the other container's own is one of those seen
+        check("and this container held no more than its bound meanwhile (%d)" % (peak[0] - 1), peak[0] - 1 <= 4)
+
+        slow = []
+        for _ in range(6):                          # more photos on their way than PG_MAX_CONNS
+            sk = socket.create_connection(("127.0.0.1", int(srv.base.rsplit(":", 1)[1])))
+            sk.sendall(("POST /upload HTTP/1.0\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\n"
+                        "Content-Length: 400000\r\n\r\n{\"data\":\"data:image/jpeg;base64," % sup).encode() + b"A" * 4000)
+            slow.append(sk)
+        time.sleep(1.0)
+        t0 = time.perf_counter()
+        st = srv.req("GET", "/pull?since=%d" % cursors[toks[0]], token=toks[0])[0]
+        took = time.perf_counter() - t0
+        for sk in slow:
+            sk.close()
+        check("with six photos half sent, somebody's poll is answered at once (%.2f s)" % took, st == 200 and took < 1.0)
     finally:
         srv.stop()
+
+    print("\nA container that goes silent in the middle of a write is ended by Postgres, and the others go on")
+    name, url = scratch_db("silent")
+    Server(url).stop()                              # the tables
+    was = S._WRITER_SILENT_MS
+    S._WRITER_SILENT_MS = 700                       # a minute, in production
+    try:
+        stopped, going = S._PgConn(url), S._PgConn(url)
+        S._base_rev(stopped)
+        stopped.execute("INSERT INTO records(store,id,data,updatedAt,rev) VALUES('buses','b-half','{}',1,1)")
+        t0 = time.perf_counter()
+        S._base_rev(going)
+        waited = time.perf_counter() - t0
+        n = going.execute("SELECT COUNT(*) FROM records WHERE id='b-half'").fetchone()[0]
+        going.commit()
+        check("the next writer has the lock after %.1f s, and what the silent one had written is not there" % waited,
+              0.4 < waited < 4.0 and n == 0, "%d row(s)" % n)
+        try:
+            stopped.execute("INSERT INTO records(store,id,data,updatedAt,rev) VALUES('buses','b-half2','{}',1,2)")
+            stopped.commit()
+            said = None
+        except Exception as e:
+            said = e
+        check("and it is told, if it ever goes on, that its transaction is gone", said is not None)
+        S._WRITER_SILENT_MS = 60000
+        S._base_rev(stopped)
+        stopped.commit()
+        left = stopped.execute("SHOW idle_in_transaction_session_timeout").fetchone()[0]
+        stopped.commit()
+        check("the limit ends with the transaction it was set for (%s)" % left, left == "0")
+        for pg in (stopped, going):
+            pg.release()
+            for cn in pg._spare:
+                cn.close()
+    finally:
+        S._WRITER_SILENT_MS = was
 finally:
     drop_dbs()
 

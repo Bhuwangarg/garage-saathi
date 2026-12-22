@@ -183,23 +183,34 @@ def guard_gatepass(data, actor, old):
     return None
 
 
+def hashable(key):
+    """`key`, or its text when there is a list or an object in it. What an entry of a record has for its id may be
+    anything a client sent, and one that could not be looked up raised out of push(), with every other change in it."""
+    try:
+        hash(key)
+        return key
+    except TypeError:
+        return ("text", repr(key))
+
+
 def history_key(el):
     """How two history entries are judged to be the same event: by entry id, and
     for entries written before ids existed (v1's) by (type, at)."""
     if isinstance(el, dict) and el.get("id"):
-        return ("id", el["id"])
+        return hashable(("id", el["id"]))
     if isinstance(el, dict):
-        return ("ta", el.get("type"), el.get("at"))
+        return hashable(("ta", el.get("type"), el.get("at")))
     return ("raw", repr(el))
 
 
 def merge_history(old_history, new_history):
     """Union by entry id, then (type, at). The incoming copy wins a collision and
     nothing is dropped or reordered -- a missing entry is a device that loaded the
-    piece before it was written, not a removal."""
+    piece before it was written, not a removal. A stored history that is not a list
+    holds no entries (a pushed one is refused before it comes here)."""
     merged = list(new_history or [])
     seen = {history_key(el) for el in merged}
-    for el in old_history or []:
+    for el in old_history if isinstance(old_history, list) else []:
         k = history_key(el)
         if k not in seen:
             merged.append(el)

@@ -225,7 +225,7 @@ class _Kept:
         return (lambda: shut.commit()) if name == "close" else getattr(shut, name)
 
 
-was = S._connect, S._SCHEMA_OK, S._HEARD_COL
+was = S._connect, S._SCHEMA_OK, S._HEARD_COL, S._HEARD_AT
 S._connect, S._SCHEMA_OK = lambda: _Kept(), False
 try:
     r = S.push([{"store": "jobcards", "id": "j1", "data": dict(CARD, updatedAt=2000, priority="high"), "updatedAt": 2000,
@@ -234,8 +234,30 @@ try:
     card = [x for x in p["records"] if x["store"] == "jobcards"]
     check("takes the push and answers the pull, and does not claim to know", S._HEARD_COL == "NULL" and r["refused"] == [] and len(card) == 1
           and card[0]["data"]["priority"] == "high" and "heard" not in card[0] and p["hears"] is False, repr((S._HEARD_COL, r, p.get("hears"))))
+
+    # It looked once, when it started, and never again: for as long as that container lived it knew no sending, beside
+    # containers that did (review of 22 Dec, SRV-4). Here whoever held the table has let it go.
+    looked = []
+    shut.set_authorizer(lambda what, *a: sqlite3.SQLITE_OK)
+    shut.set_trace_callback(lambda q: looked.append(q) if q.startswith(("SELECT heard", "ALTER TABLE records")) else None)
+
+    def one_more(t, **changed):
+        return S.push([{"store": "jobcards", "id": "j1", "data": dict(CARD, updatedAt=t, **changed), "updatedAt": t,
+                        "base": 2000, "touched": sorted(changed), "sending": {"id": ["pa", t]}}], SUP)
+    r = one_more(3000, remark="a")
+    check("within the minute it does not look again", r["refused"] == [] and looked == [] and S._HEARD_COL == "NULL", repr((looked, r)))
+    S._HEARD_AT -= 61
+    r = one_more(4000, remark="b")
+    p = S.pull(0, actor=dict(SUP, name="u-sup"))
+    check("a push a minute later looks, adds it, and this container knows its sendings from then on",
+          r["refused"] == [] and S._HEARD_COL == "heard" and any(q.startswith("ALTER TABLE records") for q in looked) and p["hears"] is True
+          and shut.execute("SELECT heard FROM records WHERE id='j1'").fetchone()[0] is not None, repr((looked, r, S._HEARD_COL)))
+    del looked[:]
+    S._HEARD_AT -= 61
+    one_more(5000, remark="c")
+    check("and looks no more", looked == [], repr(looked))
 finally:
-    S._connect, S._SCHEMA_OK, S._HEARD_COL = was
+    S._connect, S._SCHEMA_OK, S._HEARD_COL, S._HEARD_AT = was
 
 print("\nRESULT: " + ("ALL PASS" if not FAILS else "%d FAILED -> %s" % (len(FAILS), FAILS)))
 sys.exit(1 if FAILS else 0)

@@ -313,10 +313,15 @@ def job_crew_ids(rec):
 
     The fallback is ordered, not combined: a card WITH assignees is described by
     them alone, so a stale `assignedTo` on a reassigned card grants nothing.
+
+    `assignees` that is not a list names nobody. No app writes one, push() refuses
+    it (_guard_write), and a row that has it all the same must not fail every
+    request that reads it.
     """
     rec = rec or {}
     ids = []
-    for a in rec.get("assignees") or []:
+    crew = rec.get("assignees")
+    for a in crew if isinstance(crew, list) else []:
         uid = a.get("userId") if isinstance(a, dict) else None
         if uid and str(uid) not in ids:
             ids.append(str(uid))
