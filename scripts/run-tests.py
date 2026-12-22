@@ -81,6 +81,10 @@ PORT_VARS = {
     "test_thief.py": "THIEF_PORT",
     "test_pin_rotation.py": "TEST_PORT",
     "test_agent_endpoints.py": "AGENT_ENDPOINTS_PORT",
+    # A new login asked for again after a lost answer (22 Dec 2026).
+    "test_login_repeat.py": "LOGINREPEAT_PORT",
+    # A push given up on is sent again in smaller ones (22 Dec 2026): what the real server makes of its records.
+    "test_sync_line_server.js": "SYNCLINE_PORT",
     # Audit A2 (22 Nov 2026): /pull renews a session that is close to its end.
     "test_session_renew.py": "RENEW_PORT",
     # The owner's sign-in sentences in a real browser against the real server (audit
@@ -155,9 +159,13 @@ PORT_VARS = {
     # A change the server does not accept is said when it happens (22 Dec), over whatever is open, and named in words on
     # Not sent, on the phone and at the desk, in both languages.
     "test_next_refused.js": "NEXTREF_PORT",
+    # Logins on a bad line (22 Dec): a server that hangs or loses its answer, and the same button pressed again.
+    "test_next_login_line_browser.js": "NEXTLOGIN_PORT",
     # On time against the real server (the seams, 22 Dec): the timetable, the positions and the recompute of one half as
     # the other half draws them, for the owner's phone and the supervisor's desk, and refused to everybody else.
     "test_next_ontime_browser.js": "NEXTBUS_PORT",
+    # Photos on a line that hangs: seven phones on a real server of its own.
+    "test_next_photo_line_browser.js": "NEXTPHOTO_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

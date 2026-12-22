@@ -1346,4 +1346,45 @@ test('MUTANT must fail: the route taken again at every draw, so a closed panel c
   assert(/data-act="hold"/.test(l.Gate.render(m)), 'the mutant kept it closed: this check cannot fail');
 });
 
+/* =====================================================================================================
+ * A HELD CHECK, GONE OVER AGAIN BY WHO RAN IT. The office holds the bus, the fault is put right, and the answers are
+ * changed on the same check. The server takes that only on the check OPENED AGAIN (sync_server.py _guard_gatecheck;
+ * contract 4.4): written as still "held" it was refused, "invalid gate check status", and the answer was set aside.
+ * The first app opens it first (app.js gateRecheck). Nothing else opens it: looked at, it stays held.
+ * ===================================================================================================== */
+const OFFICE_HOLD = { verdict: 'hold', reason: 'brake warning light', at: NOW - 600000, by: 'u-sup2', byRole: 'supervisor' };
+const heldMine = () => check({ status: 'held', items: R9_FAILED, sentAt: NOW - 1200000, decision: OFFICE_HOLD, updatedAt: NOW - 600000 });
+async function goneOverRule(src) {
+  const ways = {
+    Pass: (l) => r9Press(l, { 'data-act': 'pass', 'data-item': 'tyres' }),
+    'a note': (l) => l.changes.forEach((f) => f({ target: { value: 'Rear left still worn', files: null, getAttribute: (k) => (k === 'data-note' ? 'tyres' : null) } })),
+    'a photo': (l) => { l.win.V2.shrinkPhoto = async () => 'data:image/jpeg;base64,' + 'A'.repeat(64); l.changes.forEach((f) => f({ target: { files: [{ name: 'a.jpg' }], getAttribute: (k) => (k === 'name' ? 'photo-ac' : null) } })); },
+  };
+  for (const way of Object.keys(ways)) {
+    const c = heldMine();
+    const l = mountGate(load({ cache: cacheOf([c]), gateSrc: src }));
+    r9Press(l, { 'data-act': 'open', 'data-bus': 'b1' });
+    await r9Ticks();
+    assert.strictEqual(l.puts.length, 0, 'a held check only looked at was written');
+    ways[way](l);
+    await r9Ticks();
+    assert.strictEqual(l.puts.length, 1, way + ': wrote ' + l.puts.length + ' records');
+    const w = l.puts[0].obj;
+    assert.strictEqual(w.status, 'open', way + ' on a held check was written as "' + w.status + '", which the server refuses');
+    for (const k of Object.keys(c)) if (['status', 'items', 'updatedAt'].indexOf(k) < 0) assert.deepEqual(w[k], c[k], way + ' changed the check\'s ' + k);
+    // being gone over again, it still says what the office held it for, and it can be sent
+    const html = l.Gate.render(model({ cache: cacheOf([w]) }), { busId: 'b1', running: ['b1'] });
+    assert(/brake warning light/.test(html), way + ': the reason the office gave went from the screen with the first answer');
+    if (way === 'a note') assert(/data-act="send"/.test(html), way + ': there is no way to send it to the office again');
+  }
+}
+test('an answer, a note or a photo changed on a held check opens it again, the decision and the rest as they were; one only looked at stays held', () => goneOverRule(null));
+test('MUTANT must fail: a held check saved with its answers and still "held"', async () => {
+  const from = "status: c.status === 'held' ? 'open' : c.status";
+  assert(GATE_JS.indexOf(from) >= 0, 'the mutant target is gone');
+  let e = null;
+  try { await goneOverRule(GATE_JS.replace(from, 'status: c.status')); } catch (x) { e = x; }
+  assert(e && /which the server refuses/.test(e.message), 'a held check saved as held went unnoticed: ' + (e && e.message));
+});
+
 run();

@@ -872,6 +872,7 @@ test('Q2 a card is sent with its photos\' hosted URLs and never with their bytes
   assert(sent.length, 'the card was never sent');
   for (const r of sent) {
     assert(!JSON.stringify(r.data.beforePhotos).includes('data:'), 'the card went with a photo\'s bytes: ' + JSON.stringify(r.data.beforePhotos).slice(0, 120));
+    assert(r.data.beforePhotos.length, 'the card went ahead of its photos, with none, while they were going');
   }
   assert.deepStrictEqual(clone(sent[sent.length - 1].data.beforePhotos), ['/uploads/p1.jpg', '/uploads/p2.jpg'], 'the card did not carry both hosted URLs');
 });
@@ -1155,6 +1156,7 @@ const marked = (h, id) => sentOf(h, id).filter((r) => r.data._unsent !== undefin
 async function reloaded(h, o) {                // the same database and small storage; the page's memory gone
   h.stop();
   const h2 = syncPage(Object.assign({ store: h.store, idb: h.idb }, o || {}));
+  if (o && o.slowCards) { const all = h2.DB.all.bind(h2.DB); h2.DB.all = async (s) => { if (s === 'jobcards') await sleep(o.slowCards); return all(s); }; }   // a big copy on an old PC
   if (typeof h2.Sync.settleOwn === 'function') await h2.Sync.settleOwn();
   h2.server.keep = h.server.keep;
   h2.Sync.start({});
@@ -1316,8 +1318,8 @@ test('K5 a full phone, a card closed while its photo waits, then a reload: the p
   await ticks(h0, 2);
   await h0.DB.patch('jobcards', 'j1', (c) => { c.status = 'done'; c.closedAt = Date.now(); });
   await ticks(h0, 4);
-  const h = await reloaded(h0);                              // signal again
-  await ticks(h, 12);
+  const h = await reloaded(h0, { slowCards: 150 });          // signal again; the first tick is due before the list is rebuilt
+  await ticks(h, 18);
   const srv = h.server.keep.get('jobcards|j1'), here = await h.DB.get('jobcards', 'j1');
   const pushes = [].concat.apply([], h.server.pushes).filter((r) => r.id === 'j1');
   h.stop();
@@ -1870,8 +1872,8 @@ const MUTANTS = [
   // Round 3, returned twice (RETURN-ORDER-2.md point 1, small things 1 and 2, break 02).
   ['sync.js', 'a push carries a photo\'s bytes in a joined list again', '      rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)', '', /^T[123]/],
   ['sync.js', 'a pull lets a waiting photo go from this device\'s card', 'await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg, locals, waits);', 'await DB.bulkPutRaw(store, d.winners.map((r) => r.data), dg, locals, waits);', /^T3/],
-  ['sync.js', 'a link already beside its bytes is written a second time', "      const w = Array.isArray(v) ? once(v.map(one)) : one(v);     // a link already beside its bytes: once", '      const w = Array.isArray(v) ? v.map(one) : one(v);', /^T4 /],
-  ['sync.js', 'the link of a photo whose bytes a save took off is never put on the card', "      rec[field] = once(has ? v.map((p) => (p === dataUrl ? url : p)) : v.concat([url]));", "      if (!has) return false;\n      rec[field] = v.map((p) => (p === dataUrl ? url : p));", /^T4b/],
+  ['sync.js', 'a link already beside its bytes is written a second time', 'return n > was ? once(w) : v; }     // a link already beside its bytes: once', 'return n > was ? w : v; }', /^T4 /],
+  ['sync.js', 'the link of a photo whose bytes a save took off is never put on the card', "      at[last] = once(has ? v.map((p) => (p === dataUrl ? url : p)) : v.concat([url]));", "      if (!has) return false;\n      at[last] = v.map((p) => (p === dataUrl ? url : p));", /^T4b/],
   ['sync.js', 'nothing tells the screen a photo was sent', "      if (sent.any && cbPhotos) { try { cbPhotos('sent'); } catch (e) { /* the next drawing says it */ } }", '', /^T5/],
   ['jobcard.js', 'the Close rule counts entries, not photos', 'var b = photoN(card.beforePhotos), a = photoN(card.afterPhotos);', 'var b = (card.beforePhotos || []).length, a = (card.afterPhotos || []).length;', /^T6/],
   ['ui/photos.js', 'an unreadable picture is answered only when the 20 s run out (the audit\'s break 02)', "        img.onerror = function () { finish(''); };", '', /^T7/],
@@ -1908,7 +1910,10 @@ const MUTANTS = [
   ['jobcard.js', 'the odometer sheet carries no record of what it opened on', "+ '\"' + wasAttr(card, ['odometer']) + '>'", "+ '\">'", /^7b/],
   ['cache.js', 'the signature is count and newest only again', "return arr.length + ':' + max + ':' + sum;", "return arr.length + ':' + max;", /^7c/],
   ['sync.js', 'one queue entry per field again', "while (photoQ[qk] !== undefined && photoQ[qk] !== dataUrl) qk = base + '|' + (++n);", '', /^Q1/],
-  ['sync.js', 'a card goes before its photos have URLs', 'if (photosGo && photoWaits(key)) continue;', '', /^Q2/],
+  /* CHANGED ON PURPOSE (22 Dec 2026): the photos are uploaded beside the sync and no longer inside its tick
+   * (test_next_photo_line_browser.js), so the lines that eight of these breaks take away read differently now. Each still
+   * breaks the rule it broke, and the checks are as they were; the ones that break something else now say so below. */
+  ['sync.js', 'a card goes before its photos have URLs', 'if (photoHolds(key, rec, recs.length)) continue;', '', /^Q2/],
   ['sync.js', 'a photo already sent goes out as bytes again', 'if (rec && carriesHosted(rec.data)) {', 'if (false) {', /^Q3/],
   ['sync.js', 'the photo link is written as a get and a put again', "if (typeof DB.patch === 'function') {\n        /* In one step", "if (false) {\n        /* In one step", /^Q4/],
   ['sync.js', 'a save made during its push leaves the list with it', 'if (res.ok) for (const key of byKey.values()) { if (settled(key)) dropKey(key); }', 'if (res.ok) for (const key of byKey.values()) { dropKey(key); }', /^Q5/],
@@ -1926,8 +1931,10 @@ const MUTANTS = [
   ['sync.js', 'a refused write of the waiting list throws again', "    try { ls.setItem('photoQueue', JSON.stringify(photoQ)); return true; } catch (e) {", "    ls.setItem('photoQueue', JSON.stringify(photoQ)); return true; {", /^P4/],
   ['sync.js', 'the person is not told the phone is full', "if (!photosFullSaid && cbPhotos) { photosFullSaid = true; try { cbPhotos('full'); } catch (er) { /* the next one says it */ } }", '', /^P4/],
   ['sync.js', 'a refused photo\'s tile is not drawn again', "    if (cbPhotos) { try { cbPhotos('refused'); } catch (e) { /* the next drawing says it */ } }\n", '', /^P5/],
-  ['sync.js', 'a photo the server refuses holds up the ones behind it', "      if (!url && neverTaken(lastUploadStatus)) { refusePhoto(qk, dataUrl, lastUploadError); continue; }\n", '', /^P5/],
-  ['sync.js', 'a too-big picture is not made small', "        if (small) { dataUrl = small; url = await uploadPhoto(dataUrl); if (gen !== copyGen) return false; }", '', /^P6/],
+  // A refused photo no longer holds up the ones behind it, whatever becomes of it (nextPhoto); taken for one that may go
+  // later, it would be sent again and again, and never said to be refused.
+  ['sync.js', 'a photo the server refuses is taken for one that may go later', '      if (end.url || neverTaken(end.status)) {', '      if (end.url) {', /^P5/],
+  ['sync.js', 'a too-big picture is not made small', "        if (small) continue;                     // it goes next, small\n", '', /^P6/],
   ['jobcard.js', 'who may add a photo is decided apart from the write', "          if (!mayAddPhoto(row, me, field)) return false;\n", '', /^P7/],
   ['sync.js', 'the bill photos and a bus\'s photos are not among the lists the server joins', "const JOINED = { jobcards: ['beforePhotos', 'afterPhotos', 'billPhotos'], buses: ['photos'] };",
     "const JOINED = { jobcards: ['beforePhotos', 'afterPhotos'] };", /^T8/],
@@ -1939,14 +1946,17 @@ const MUTANTS = [
   // Round 3, returned a third time: a close waits for its photos, the closer is not offered Sign off, a photo survives a reload.
   /* CHANGED ON PURPOSE (round 3, returned a third time): this break's filter was /^K1/, which also takes K10 to K13, so
    * it could be answered by a check that is not K1 (measured: K13 went red under it too). K1 alone now. */
-  ['sync.js', 'a card goes as closed while its photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '', /^K1 /],
+  ['sync.js', 'a card goes as closed while its photo waits', '      if (closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '', /^K1 /],
   ['jobcard.js', 'the closer on this device is offered Sign off again', '    if (card._closedHere) return false;\n', '', /^K3/],
   ['jobcard.js', 'a close made here is not marked', "    c._closedHere = String(me.id);", "    c._nothing = String(me.id);", /^K3/],
   ['jobcard.js', 'the next step offers Sign off on a close made here', "      if (card._closedHere) return { kind: String(card._closedHere) === String(me.id) ? 'youClosed' : 'waitOther' };\n", '', /^K3/],
   ['sync.js', 'a pull takes the device\'s close mark off', "    if (local._closedHere && !r.data.closedBy && (r.data.status === 'done' || r.data.status === 'verified')) {", "    if (false) {", /^K4/],
   ['sync.js', 'a send carries this device\'s own marks', '      delete data[m];\n', '', /^K4/],
   ['sync.js', 'a photo taken is not marked on its record', '    markUnsent(store, id, field, dataUrl, true);', '', /^K5/],
-  ['sync.js', 'the first tick goes before the waiting list is rebuilt', '      await unsentReady;', '', /^K5/],
+  // Two guards since 22 Dec 2026: a close is held by the mark on its own photos too, whether the list is rebuilt or not.
+  // With both gone the reload sends it without them, which is what this check is for.
+  ['sync.js', 'the first tick goes before the waiting list is rebuilt, and a close is not held by its own photos\' marks',
+    ['      await unsentReady;', '(photoWaits(key) || hasOwnBytes(rec))'], ['', 'photoWaits(key)'], /^K5/],
   ['sync.js', 'bytes with no mark of this phone are sent again',
     ["        const marks = r && r._unsent;\n        if (!marks || typeof marks !== 'object' || r._deleted) continue;", '            if (!isBytes(p) || fps.indexOf(printOf(p)) < 0) continue;'],
     ["        const marks = { beforePhotos: [], afterPhotos: [], billPhotos: [], photos: [], billPhoto: [] };\n        if (!r || r._deleted) continue;", '            if (!isBytes(p)) continue;'], /^K6/],
@@ -1965,11 +1975,11 @@ const MUTANTS = [
   ['sync.js', 'a send leaves out every photo held as bytes again, the server\'s too', '      const w = once(v.filter((p) => !own(p)));', '      const w = once(v.filter((p) => !isBytes(p)));', /^K7/],
   ['jobcard.js', 'a photo goes on the card without this phone\'s mark', '          if (SM && typeof SM.markTaken === \'function\') SM.markTaken(row, field, data);\n', '', /^K8/],
   ['sync.js', 'a pull takes a refused photo off this phone\'s card', '        if (add.length) data[f] = cur.concat(add);\n', '', /^K9/],
-  ['sync.js', 'an outside card goes as closed while its bill photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '', /^K13 /],
+  ['sync.js', 'an outside card goes as closed while its bill photo waits', '      if (closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '', /^K13 /],
   ['jobcard.js', 'the closer of an outside card on this device is offered Sign off again', '    if (card._closedHere) return false;\n', '', /^K14 /],
-  ['sync.js', 'the hold keeps back every closed card, a photo waiting or not', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (closesHere(rec)) continue;\n', /^K15 /],
+  ['sync.js', 'the hold keeps back every closed card, a photo waiting or not', '      if (closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (closesHere(rec)) continue;\n', /^K15 /],
   ['sync.js', 'a refusal that speaks of photos is let go unsaid', "        if (!settled(key)) continue;\n        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };", "        if (!settled(key) || /photos/.test(r.reason || '')) continue;\n        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };", /^K15 /],
-  ['sync.js', 'an open card is held back too while its photo waits', '      if (!photosGo && closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (!photosGo && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', /^K2 /],
+  ['sync.js', 'an open card is held back too while its photo waits', '      if (closesHere(rec) && (photoWaits(key) || hasOwnBytes(rec))) continue;\n', '      if (photoWaits(key) || hasOwnBytes(rec)) continue;\n', /^K2 /],
   // Round 3, returned a fourth time: the held close and another phone's change.
   ['pullapply.js', 'a field the other phone carried forward untouched collides again', "      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);", "      if (mayCollide && !sameVal(local[f], r.data[f])) collided.push(f);", /^K1[68] /],
   ['pullapply.js', 'a field the other phone set to something else is let go unsaid', "      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);", "      if (false) collided.push(f);", /^K17 /],
@@ -1981,7 +1991,7 @@ const MUTANTS = [
   ['jobcard.js', 'a closed card offers the mechanic "I have started" again', "      if (isClosed(card)) return { kind: 'none' };\n", '', /^R6a/],
   ['ui/photos.js', 'an old photo, a plain address, is not a picture', "    if (typeof p === 'string') p = { url: p, local: /^data:/i.test(p) };\n", '', /^R6b/],
   ['jobcard.js', 'a delete leaves the parts on the ledger', "          np.qty = (Number(p.qty) || 0) + q;", "          np.qty = Number(p.qty) || 0;", /^R6c/],
-  ['sync.js', 'a picture this page has sent is uploaded again', '      let url = hostedFor().get(dataUrl) || await uploadPhoto(dataUrl);', '      let url = await uploadPhoto(dataUrl);', /^K10/],
+  ['sync.js', 'a picture this page has sent is uploaded again', '    const known = hostedFor().get(dataUrl);', '    const known = null;', /^K10/],
   ['jobcard.js', 'every photo held as bytes says "Sending" again', "      var mine = /^data:/i.test(u) && own(u);", "      var mine = /^data:/i.test(u);", /^K11/],
   ['jobcard.js', 'a refused photo counts at Close', "      if (S && typeof S.photoRefused === 'function' && S.photoRefused(k)) continue;\n", '', /^K12/],
   ['buses.js', 'the service card\'s photos are not marked as this phone\'s', "    eachPhoto(function (list, u) { if (S2 && typeof S2.markTaken === 'function') S2.markTaken(card, list, u); });\n", '', /^S1/],

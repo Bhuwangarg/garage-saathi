@@ -520,6 +520,13 @@ card -> `Kit.empty({ icon: 'check-circle', title: 'All names are confirmed' })`.
 Every control here needs the network. Offline: status rows stay, every action row is replaced by the one
 "Needs a connection" row. Nothing is queued.
 
+**No answer is not a no** (22 Dec 2026). A call that gets no answer within its limit (15 seconds; 25 for a crew's
+PINs), or a server error, may have been carried out all the same. The row or the button comes back, and the words
+say that no answer came and what to do, never that nothing was saved: "No answer came. It may be done already. Press
+again to be sure." (`v2-contract.md` §2, rows 20-25.) Pressing again never makes a second login: the form carries a
+random key, the same one until the server has answered. A new PIN asked for again is the same PIN, and it is shown once
+the server has said yes; until then it is said that it may be working (§6.1).
+
 ### 6.1 Person sheet, group "Signing in" (`personSignin`)
 
 Rows, top to bottom:
@@ -536,14 +543,23 @@ Rows, top to bottom:
 2. Ok -> the row's `right` reads "Working" and the row is `aria-disabled`. The PIN is made on the device with
    `crypto.getRandomValues` and sent with `Sync.setPin(userId, pin)`, retrying a server-rejected (400) PIN as
    `v2/screens/people.js:1950-1995` does. Never `Math.random`.
-3. Success -> `pinOnce`. 403 -> toast "You cannot change this login." Anything else -> toast "No new PIN was made. Try
-   again when there is a signal." The row comes back.
+3. Success -> `pinOnce`. 403 -> toast "You cannot change this login." Anything else the server or the phone is sure of
+   -> toast "No new PIN was made. Try again when there is a signal." The row comes back.
+4. No answer -> `Kit.dialog`, because the person may be locked out until this is done and a toast is gone in three
+   seconds: title "No answer came", body "{name}'s new PIN may already be working. Try again to see it.", cancel
+   "Close", ok "Try again". Try again, and "New PIN" at any time later, sends the PIN of step 2 once more and shows it
+   when the server has said yes. "Make a PIN for {name}" has the same dialog. Its PIN was in the answer that is lost, so
+   Try again gives the person one made here, and the sheet under it is drawn again with the login and "New PIN".
 
 ### 6.2 Bus sheet: "Make PINs for this bus ({n})" (`busCrew`)
 
 cap `manageCrewLogins`; title returns `null` when no seat-holder lacks a login. Icon `key`. Tap -> `Kit.dialog` title
 "Make PINs for {n} people on {reg}?" (singular: "Make a PIN for {name} on {reg}?"), body "Each PIN is shown once.",
-cancel "Cancel", ok "Make the PINs". Then `Sync.registerRoster` with those seat-holders, then `pinOnce` (batch).
+cancel "Cancel", ok "Make the PINs". Then `Sync.registerRoster` with those seat-holders, then `pinOnce` (batch). When that
+fails their login records are there all the same, so this row is gone and the way on is each person's own sheet:
+`Kit.note` "No answer came" with "The PINs may be made, but nobody has seen them." and "Open each person and press New
+PIN.", or, when nothing was made, "No new PIN was made. Try again when there is a signal." with the last of those. One
+person with no answer: the dialog of §6.1 step 4.
 
 ### 6.3 `pinOnce` — the show-once PIN
 
@@ -558,7 +574,8 @@ Opened only by `logins.js` itself with `Kit.sheet.open`, never through `ctx.open
 
 **A bus batch.** Title "PINs for {reg}". Body: one group, one row per person: avatar, title the name, sub the seat
 (Driver 1 / Driver 2 / Conductor), `right` `{ html: '<span class="lg-pin-s">4817</span>' }`. A person the server did
-not make a login for: `right` "Not made" in `--red`, and the footnote "{n} not made. Try again from the bus." Footer
+not make a login for: `right` "Not made" in `--red`, and the footnote "{n} not made. Open that person and press New PIN."
+(the bus's own row is gone by then: they all have a login record). Footer
 primary "Done".
 
 ```
@@ -573,6 +590,10 @@ new one.", cancel "Keep it open", ok "Close", danger. Applies to the close butto
 
 **Never stored, never logged** (S3's test asserts each):
 - The PIN lives in one closure variable in `logins.js`; `onClose` sets it to `null`. The kit removes the sheet's DOM.
+  Before it is shown, a PIN that was sent and has no answer is kept in a second one, for whoever asked and nobody else,
+  until the server has said yes or refused it.
+- When whoever asked has signed out by the time the answer comes, it is not shown and nothing is said: somebody else may
+  have the phone. They ask for a new one when they are back.
 - It is never in: a word id or `W` string, a toast, the sheet title or sub, an `aria-live` region, a `data-*`
   attribute, `spec.args`, `history.state`, `localStorage`, `sessionStorage`, IndexedDB, `usage`, `console.*`, an error
   message, the URL. No Copy and no Share button (D4).
@@ -595,15 +616,19 @@ cached `users`, no chevrons, the "Needs a connection" row first, footer empty. E
 
 `lgStaff`: title the name; sub the role. Group: "New PIN" (same flow as §6.1), "Rename the login". Owner only, never
 own: a last group with the destructive row "Delete this login" -> `Kit.dialog` title "Delete {name}'s login?", body
-"They cannot sign in any more. Their past work stays.", Cancel · "Delete" (danger). `Sync.deleteStaff`. Toast "Login
-deleted". The sheet closes back to the list.
+"They cannot sign in any more. Their past work stays.", Cancel · "Delete" (danger). `Sync.deleteStaff`; the row reads
+"Working" meanwhile. Toast "Login deleted", for a login that is gone already too (404: the answer to the first press may
+have been lost). The sheet closes back to the list.
 
 `lgAdd` (large): title "New login". Group: Name (field). Heading "Role" + chips (owner: Supervisor, Crew manager,
 Store, Mechanic, Office; supervisor: Store, Mechanic). Group: PIN (field, `type text`, `inputmode numeric`, `maxlength
 4`, placeholder "4 digits", `autocomplete off`). Footer "Add the login"; hints "Type the name", "Choose the role",
 "Type a 4-digit PIN". On success the field is cleared before the sheet closes; toast "Login added for {name}" (no
-PIN). 400 -> `sh-err` under the PIN group: "This PIN is too easy to guess. Choose another." 409 -> "{name} already has a
-login."
+PIN). 400 -> `sh-err` under the PIN group: "This PIN is too easy to guess. Choose another." No answer -> there too, "No
+answer came. It may be done already. Press again to be sure.": the form stays, and pressing again finds the login if it
+was made (a toast, when the sheet has been closed meanwhile). 409 -> `lgWasDel` there: this form's login was made and the
+owner has deleted it since. (Until 22 Dec 2026 a 409 was to say "{name} already has a login". The server never sent one,
+and two people may have one name.)
 
 `lgRename` (medium): title "Rename the login"; one `stack` field "Name", value the current name. Footer "Save the
 name"; hint "Type the name". Toast "Name saved".
@@ -616,16 +641,19 @@ name"; hint "Type the name". Toast "Name saved".
 | lgNewPin / lgRename / lgMakeOne | New PIN / Rename the login / Make a PIN for {0} | नया PIN / लॉगिन का नाम बदलें / {0} का PIN बनाएँ |
 | lgNewQ / lgStops / lgMake | Give {0} a new PIN? / Their current PIN stops working at once. / Make a new PIN | {0} को नया PIN दें? / उनका अभी का PIN तुरंत बंद हो जाएगा। / नया PIN बनाएँ |
 | lgWorking / lgRefused / lgFailed | Working / You cannot change this login. / No new PIN was made. Try again when there is a signal. | हो रहा है / आप यह लॉगिन नहीं बदल सकते। / नया PIN नहीं बना। सिग्नल मिलने पर फिर कोशिश करें। |
+| lgMaybe | No answer came. It may be done already. Press again to be sure. | जवाब नहीं आया। काम शायद हो चुका है। पक्का करने के लिए फिर दबाएँ। |
+| lgNoAnswer / lgPinMaybe / lgAgain | No answer came / {0}'s new PIN may already be working. Try again to see it. / Try again | जवाब नहीं आया / {0} का नया PIN शायद चालू हो चुका है। देखने के लिए फिर कोशिश करें। / फिर कोशिश करें |
+| lgBusMaybe / lgEach | The PINs may be made, but nobody has seen them. / Open each person and press New PIN. | PIN शायद बन चुके हैं, पर किसी ने देखे नहीं। / हर व्यक्ति को खोलें और नया PIN दबाएँ। |
 | lgBusRow / lgBusQ / lgBusQ1 / lgOnce / lgMakeAll | Make PINs for this bus ({0}) / Make PINs for {0} people on {1}? / Make a PIN for {0} on {1}? / Each PIN is shown once. / Make the PINs | इस बस के PIN बनाएँ ({0}) / {1} के {0} लोगों के PIN बनाएँ? / {1} पर {0} का PIN बनाएँ? / हर PIN एक ही बार दिखेगा। / PIN बनाएँ |
 | lgPinT / lgBusT / lgShown / lgDone | New PIN / PINs for {0} / Shown once. Tell {0} now or write it down. / Done | नया PIN / {0} के PIN / एक ही बार दिखेगा। {0} को अभी बताएँ या लिख लें। / हो गया |
-| lgNotMade / lgNotMadeN | Not made / {0} not made. Try again from the bus. | नहीं बना / {0} नहीं बने। बस से फिर कोशिश करें। |
+| lgNotMade / lgNotMadeN | Not made / {0} not made. Open that person and press New PIN. | नहीं बना / {0} नहीं बने। उस व्यक्ति को खोलें और नया PIN दबाएँ। |
 | lgWasDel | {0}'s login was deleted. Only the owner can bring it back. | {0} का लॉगिन हटाया जा चुका है। इसे सिर्फ़ मालिक वापस ला सकते हैं। |
 | lgOnlyOwner | Only the owner can bring back a deleted login. | हटाया गया लॉगिन सिर्फ़ मालिक वापस ला सकते हैं। |
 | lgCloseQ / lgCloseMsg / lgKeep / lgClose | Close without the PIN? / You cannot see it again. You would have to make a new one. / Keep it open / Close | PIN के बिना बंद करें? / यह फिर नहीं दिखेगा। नया बनाना पड़ेगा। / खुला रखें / बंद करें |
 | lgStaff / lgCount / lgYou | Staff logins / {0} logins / {0}, you | स्टाफ़ लॉगिन / {0} लॉगिन / {0}, आप |
 | lgAdd / lgNew / lgRole / lgPin / lgPinPh | Add a login / New login / Role / PIN / 4 digits | लॉगिन जोड़ें / नया लॉगिन / काम / PIN / 4 अंक |
 | lgAddSave / lgNeedRole / lgNeedPin / lgAdded | Add the login / Choose the role / Type a 4-digit PIN / Login added for {0} | लॉगिन जोड़ें / काम चुनें / 4 अंकों का PIN लिखें / {0} का लॉगिन जुड़ गया |
-| lgEasy / lgHas | This PIN is too easy to guess. Choose another. / {0} already has a login. | यह PIN आसानी से पहचाना जा सकता है। दूसरा चुनें। / {0} का लॉगिन पहले से है। |
+| lgEasy | This PIN is too easy to guess. Choose another. | यह PIN आसानी से पहचाना जा सकता है। दूसरा चुनें। |
 | lgDelete / lgDeleteQ / lgDeleteMsg / lgDeleted | Delete this login / Delete {0}'s login? / They cannot sign in any more. Their past work stays. / Login deleted | यह लॉगिन हटाएँ / {0} का लॉगिन हटाएँ? / वे अब लॉगिन नहीं कर पाएँगे। उनका पुराना काम रहेगा। / लॉगिन हटाया गया |
 | lgSaveName / lgNameSaved / lgNoStaff | Save the name / Name saved / No staff logins yet | नाम सहेजें / नाम सहेजा गया / अभी कोई स्टाफ़ लॉगिन नहीं |
 

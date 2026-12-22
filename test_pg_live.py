@@ -51,6 +51,10 @@ What must hold, and the finding each section is about:
       decision. test_sent_again.py has every store and role on SQLite.
   S5  A burst of wrong PINs for one login, sent at once to several containers, has no more than
       MAX_FAILS of them checked. Each container counted on its own, and 6 to 9 were.
+  Asked twice  A new login asked for again after a lost answer, at two containers at once, is one login and both are
+      told so (22 Dec). The look for it and the making of it are one step under the lock D4 hands revs out under:
+      without it both looked, both found nothing and the second was answered 500. test_login_repeat.py has the rest
+      on SQLite.
   R2-3 A sign-in is answered without waiting out another container's write (review of 18 Dec). The time
       it puts on the roster record needs the lock D4 hands revs out under, and a sign-in waited for a
       1,000-row push to commit, alone or behind a push of its own container waiting for it; it now waits
@@ -149,6 +153,10 @@ sys.dont_write_bytecode = True
 import sync_server as S
 from http.server import ThreadingHTTPServer
 slow = float(os.environ.get("GS_TEST_SLOW_GUARD") or 0)
+# A PIN's hash that takes a moment: whatever is done around one is then not over before another container comes.
+if os.environ.get("GS_TEST_SLOW_PIN"):
+    _hash = S.hash_pin
+    S.hash_pin = lambda salt, pin: (time.sleep(float(os.environ["GS_TEST_SLOW_PIN"])), _hash(salt, pin))[1]
 _guard = S._guard_write
 def _test_guard(store, rid, data, actor, existing, c=None):
     if slow and str(rid).startswith("slow-"):
@@ -1012,6 +1020,32 @@ try:
                   seen[401] + seen[429] == 24, "answers %s" % dict(seen))
         check("no burst had more than %d PINs checked (per burst: %s)" % (S.MAX_FAILS, checked),
               all(n <= S.MAX_FAILS for n in checked))
+    finally:
+        for sv in srvs:
+            sv.stop()
+
+    print("\nAsked twice. The same new login asked for at four containers at once")
+    name, url = scratch_db("newlogin")
+    srvs = [Server(url, extra={"GS_TEST_SLOW_PIN": "0.03"}) for _ in range(4)]
+    try:
+        tok = srvs[0].login("u-owner")
+        for n in range(3):
+            form = {"name": "Asked Twice %d" % n, "role": "store", "pin": S.random_pin(), "key": "%032x" % (n + 1)}
+            go, got = threading.Barrier(4), []
+
+            def ask(sv, form=form, go=go, got=got):
+                go.wait()
+                got.append(sv.req("POST", "/auth/users", form, token=tok))
+            ths = [threading.Thread(target=ask, args=(sv,)) for sv in srvs]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            with psycopg.connect(url) as c:
+                made = [r[0] for r in c.execute("SELECT id FROM users WHERE name=%s", (form["name"],)).fetchall()]
+            check("%d. all four are answered 200 with the one login there is" % (n + 1),
+                  len(made) == 1 and [st for st, _b in got] == [200] * 4 and {b["user"]["id"] for _st, b in got} == set(made),
+                  "answers %s, %d login(s)" % (sorted(str(st) for st, _b in got), len(made)))
     finally:
         for sv in srvs:
             sv.stop()

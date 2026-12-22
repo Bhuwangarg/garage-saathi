@@ -13,6 +13,11 @@
  *   G3  Tonight's gate sheet on the phone, held by the second supervisor
  * In each the decision made after reading the new sending is then saved, and read back from the server.
  *
+ * And the other side of a hold: the one who ran the check goes over it again.
+ *   G4  an answer changed on a held check opens it again, which is how the server takes it (still "held" it is refused,
+ *       "invalid gate check status"); the owner who held it has it in the Inbox again only once it is sent again, and
+ *       a held check that was only looked at stays held
+ *
  * Run: node test_next_gate.js
  * Env: NEXTGATE_PORT  the server's port (8980 unless said; scripts/run-tests.py hands it one of its own; never 8766 or
  *                     8800-8919)
@@ -34,9 +39,9 @@ const kit = require('./v2_browser_kit.js');
 const { launch } = require('./next_cdp.js');
 
 /* This suite's own buses, invented like the rest ("XX00": no state has that code), each with the driver who takes it out. */
-const BUS = { phone: 'b-gate-1', desk: 'b-gate-2', tonight: 'b-gate-3' };
-const REG = { phone: 'XX00 RR 0401', desk: 'XX00 RR 0402', tonight: 'XX00 RR 0403' };
-const CREW = { phone: 'c-gate-1', desk: 'c-gate-2', tonight: 'c-gate-3' };
+const BUS = { phone: 'b-gate-1', desk: 'b-gate-2', tonight: 'b-gate-3', again: 'b-gate-4' };
+const REG = { phone: 'XX00 RR 0401', desk: 'XX00 RR 0402', tonight: 'XX00 RR 0403', again: 'XX00 RR 0404' };
+const CREW = { phone: 'c-gate-1', desk: 'c-gate-2', tonight: 'c-gate-3', again: 'c-gate-4' };
 const FIXTURE = '\n# ---- test_next_gate.js: a bus and its driver per check, on tonight\'s list ----\n' +
   'for bid, reg, cid in ' + JSON.stringify(Object.keys(BUS).map((k) => [BUS[k], REG[k], CREW[k]])) + ':\n' +
   '    rec("buses", bid, {"regNo": reg, "routeLabel": "Test City A - Test City B", "status": "active", "odometer": 100000})\n' +
@@ -246,6 +251,47 @@ check('G3, second supervisor, phone 360x640: Tonight\'s gate sheet does the same
   const srv = await decided(id, 'held');
   must(srv.sentAt === again.sentAt && srv.decision.by === K.idOf('sup2'), 'the hold is not on the new sending: ' + json([srv.sentAt, srv.decision]));
   noErrors(t);
+});
+
+/* ================================================================= G4: gone over again by the one who ran it */
+
+check('G4, the one who ran it, phone 360x640: an answer changed on a held check opens it again and the server takes it; the owner sees it again only when it is sent again', 'u-sup', PHONE, async (t) => {
+  const p = t.p, id = 'gc-gate-again';
+  await sendCheck('again', id);
+  const held = await write('u-owner', id, { status: 'held', decision: { reason: 'Test: fix the AC first' } });
+  const office = await fresh('u-owner', PHONE), row = '#screen [data-act="n4Item"][data-args="gateDecide:' + id + '"]';
+  try {
+    const has = (page, status) => waitFor(page, (a) => Promise.resolve(DB.get('gatechecks', a.id)).then((c) => !!c && c.status === a.status), { id, status }, 30000, 'the device never had the check as "' + status + '"');
+    await has(p, 'held');
+    await office.p.click('.k-tab[data-args="inbox"]');
+    await p.evaluate((b) => { App.sheet('gate', { busId: b }); return true; }, BUS.again);
+    const sheet = '.k-sheet[data-sheet="gate"]', tyres = sheet + ' [data-gnote="tyres"]';
+    await p.waitForSelector(sheet);
+    must(/fix the AC first/.test(await textOf(p, sheet)), 'the sheet does not say what the office held it for');
+    await p.evaluate(() => Sync.tick());
+    const looked = K.srvRec('gatechecks', id);
+    must(looked.status === 'held' && looked.updatedAt === held.updatedAt, 'a held check that was only looked at was written: ' + json([looked.status, looked.updatedAt - held.updatedAt]));
+    /* another fault, found while the AC was looked at */
+    await p.click(btn(sheet, 'gItem', 'tyres:fail'));
+    await p.waitForSelector(tyres);
+    await p.type(tyres, 'Test: rear left worn to the wire');
+    await p.evaluate((s) => { document.querySelector(s).blur(); return true; }, tyres);
+    const took = await K.srvWait('the changed answer', () => { const c = K.srvRec('gatechecks', id); return c.items.tyres.ok === false && /worn to the wire/.test(c.items.tyres.note) ? c : null; }, 15000)
+      .catch(async (e) => { throw new Error('the server never took the answer changed on the held check. Refused on this phone: ' + json(await p.evaluate(() => Sync.refused().map((r) => r.reason))) + '; the check here: ' + (await p.evaluate((i) => DB.get('gatechecks', i).then((c) => c.status), id)) + ' (' + e.message + ')'); });
+    must(took.status === 'open' && took.sentAt === held.sentAt && json(took.decision) === json(held.decision), 'the check is not opened again with the hold still on it: ' + json([took.status, took.sentAt, took.decision]));
+    must(/fix the AC first/.test(await textOf(p, sheet)), 'what the office held it for went from the sheet with the first answer');
+    await shot(p, 'gone-over-again');
+    await has(office.p, 'open');
+    must(!(await office.p.$(row)), 'the check is in the owner\'s Inbox before it was sent again');
+    /* and sent again */
+    await live(p, btn(sheet, 'gSend'));
+    await p.click(btn(sheet, 'gSend'));
+    const again = await decided(id, 'awaiting');
+    must(again.sentAt > held.sentAt && again.items.ac.ok === false && again.items.tyres.ok === false, 'the second sending is not the check as it was left: ' + json([again.sentAt - held.sentAt, again.items.ac, again.items.tyres]));
+    await waitFor(office.p, (s) => !!document.querySelector(s), row, 30000, 'the check sent again never came back into the owner\'s Inbox');
+    must((await p.evaluate(() => Sync.refused().length)) === 0, 'something of it was refused');
+    noErrors(t); noErrors(office);
+  } finally { await office.ctx.close().catch(() => {}); }
 });
 
 /* ================================================================= the run */

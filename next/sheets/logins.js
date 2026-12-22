@@ -11,8 +11,9 @@
  *   - shown by `pinOnce`, opened from THIS file with Kit.sheet.open and never through ctx.open: ctx.open puts its args
  *     in a data attribute, a history entry and the desk's back stack, and the PIN would be in all three. On the desk the
  *     sheet is `modal` (D3) so the detail pane never keeps it.
- *   - held in one closure variable (`shown`), nulled by the sheet's onClose. Never in a toast, a word, a data attribute,
- *     storage or the console. No Copy and no Share (D4): a PIN in a clipboard or a chat is a stored PIN.
+ *   - held in one closure variable (`shown`), nulled by the sheet's onClose; before that, one that was sent and has no
+ *     answer yet, in another (`asked`), so that the next press sends the same. Never in a toast, a word, a data
+ *     attribute, storage or the console. No Copy and no Share (D4): a PIN in a clipboard or a chat is a stored PIN.
  *   - this file has no console call at all, and no Math.random. test_next_s3.js reads the source for both.
  *
  * WHO MAY ACT ON WHOM mirrors sync_server.py and the server stays the judge (a 403 still shows its toast):
@@ -39,6 +40,12 @@ var Logins = (function (root) {
     lgWorking: { en: 'Working', hi: 'हो रहा है' },
     lgRefused: { en: 'You cannot change this login.', hi: 'आप यह लॉगिन नहीं बदल सकते।' },
     lgFailed: { en: 'No new PIN was made. Try again when there is a signal.', hi: 'नया PIN नहीं बना। सिग्नल मिलने पर फिर कोशिश करें।' },
+    lgMaybe: { en: 'No answer came. It may be done already. Press again to be sure.', hi: 'जवाब नहीं आया। काम शायद हो चुका है। पक्का करने के लिए फिर दबाएँ।' },
+    lgNoAnswer: { en: 'No answer came', hi: 'जवाब नहीं आया' },
+    lgPinMaybe: { en: '{0}\'s new PIN may already be working. Try again to see it.', hi: '{0} का नया PIN शायद चालू हो चुका है। देखने के लिए फिर कोशिश करें।' },
+    lgAgain: { en: 'Try again', hi: 'फिर कोशिश करें' },
+    lgBusMaybe: { en: 'The PINs may be made, but nobody has seen them.', hi: 'PIN शायद बन चुके हैं, पर किसी ने देखे नहीं।' },
+    lgEach: { en: 'Open each person and press New PIN.', hi: 'हर व्यक्ति को खोलें और नया PIN दबाएँ।' },
     lgBusRow: { en: 'Make PINs for this bus ({0})', hi: 'इस बस के PIN बनाएँ ({0})' },
     lgBusQ: { en: 'Make PINs for {0} people on {1}?', hi: '{1} के {0} लोगों के PIN बनाएँ?' },
     lgBusQ1: { en: 'Make a PIN for {0} on {1}?', hi: '{1} पर {0} का PIN बनाएँ?' },
@@ -49,7 +56,7 @@ var Logins = (function (root) {
     lgShown: { en: 'Shown once. Tell {0} now or write it down.', hi: 'एक ही बार दिखेगा। {0} को अभी बताएँ या लिख लें।' },
     lgDone: { en: 'Done', hi: 'हो गया' },
     lgNotMade: { en: 'Not made', hi: 'नहीं बना' },
-    lgNotMadeN: { en: '{0} not made. Try again from the bus.', hi: '{0} नहीं बने। बस से फिर कोशिश करें।' },
+    lgNotMadeN: { en: '{0} not made. Open that person and press New PIN.', hi: '{0} नहीं बने। उस व्यक्ति को खोलें और नया PIN दबाएँ।' },
     lgCloseQ: { en: 'Close without the PIN?', hi: 'PIN के बिना बंद करें?' },
     lgCloseMsg: { en: 'You cannot see it again. You would have to make a new one.', hi: 'यह फिर नहीं दिखेगा। नया बनाना पड़ेगा।' },
     lgKeep: { en: 'Keep it open', hi: 'खुला रखें' },
@@ -67,7 +74,6 @@ var Logins = (function (root) {
     lgNeedPin: { en: 'Type a 4-digit PIN', hi: '4 अंकों का PIN लिखें' },
     lgAdded: { en: 'Login added for {0}', hi: '{0} का लॉगिन जुड़ गया' },
     lgEasy: { en: 'This PIN is too easy to guess. Choose another.', hi: 'यह PIN आसानी से पहचाना जा सकता है। दूसरा चुनें।' },
-    lgHas: { en: '{0} already has a login.', hi: '{0} का लॉगिन पहले से है।' },
     lgDelete: { en: 'Delete this login', hi: 'यह लॉगिन हटाएँ' },
     lgDeleteQ: { en: 'Delete {0}\'s login?', hi: '{0} का लॉगिन हटाएँ?' },
     lgDeleteMsg: { en: 'They cannot sign in any more. Their past work stays.', hi: 'वे अब लॉगिन नहीं कर पाएँगे। उनका पुराना काम रहेगा।' },
@@ -144,21 +150,26 @@ var Logins = (function (root) {
   }
 
   /* Make a PIN and send it; a server 400 is "choose a different PIN" (a demo or the old shared one), so make another.
-     Three tries, as v2 does. Resolves the PIN; rejects with the server's error (the caller reads only its status). */
-  function setPinFor(userId) {
-    var s = root.Sync;
+     Three tries, as v2 does. One sent before and not answered goes again, the same one (`asked`): with another in its
+     place the person would be locked out if the first request reached the server after this one. Resolves the PIN;
+     rejects with the server's error (the caller reads only its status). */
+  function setPinFor(ctx, userId) {
+    var pins = askedBy(ctx).pins, id = String(userId);
     var attempt = function (left) {
-      var made = freshPin();
+      var made = pins[id] || freshPin();
       if (!made) return Promise.reject(new Error('no random'));
-      return Promise.resolve(s.setPin(userId, made)).then(function () { return made; }, function (e) {
-        if (left > 1 && /setPin 400/.test(String(e && e.message))) return attempt(left - 1);
+      return Promise.resolve(root.Sync.setPin(id, made)).then(function () { delete pins[id]; return made; }, function (e) {
+        var msg = String(e && e.message);
+        if (e && e.unsure) pins[id] = made;
+        else if (/setPin 40[04]/.test(msg)) delete pins[id];
+        if (left > 1 && /setPin 400/.test(msg)) return attempt(left - 1);
         throw e;
       });
     };
     return attempt(3);
   }
 
-  /* The one place a PIN is held. Set when pinOnce draws, nulled by its onClose. */
+  /* The one place a PIN on the screen is held. Set when pinOnce draws, nulled by its onClose. */
   var shown = null;
 
   function pinCardHtml(pin) { return '<div class="lg-pin">' + esc(pin) + '</div>'; }
@@ -206,15 +217,58 @@ var Logins = (function (root) {
     } else go();
   }
 
+  /* ===== asked for, and not answered yet =================================================================== */
+
+  /* No answer is not a no (`unsure`, v2/sync.js loginCall): what was asked for may have been done. So it is kept until
+     the server has answered, and pressing again asks for the same thing once more and not for a second one. It is the
+     person's who asked: held in this closure, for nobody else, and gone with the page.
+     `keys` has the key of each new login, by role and name: random, and the server makes one login for one key. The
+     form it was made for keeps it as long as it is open. Another form for the same name and role is the same login
+     asked for again for ten minutes; after that the list has it, and this is somebody else of that name.
+     `pins` has the new PIN of a login, by its id: it may be working by now, and nobody has seen it. */
+  var asked = { by: '', keys: {}, pins: {} };
+  var KEY_MS = 600000;
+  function askedBy(ctx) {
+    var me = selfId(ctx);
+    if (asked.by !== me) asked = { by: me, keys: {}, pins: {} };
+    return asked;
+  }
+  /* 128 random bits, or undefined where there is no random source: then the login is asked for without one, as v2 does. */
+  function freshKey() {
+    var c = root.crypto, a, i, s = '';
+    if (!c || typeof c.getRandomValues !== 'function') return undefined;
+    a = new Uint32Array(4);
+    c.getRandomValues(a);
+    for (i = 0; i < 4; i++) s += ('0000000' + a[i].toString(16)).slice(-8);
+    return s;
+  }
+  function keyFor(keys, id, form) {
+    var k = keys[id], now = Date.now();
+    if (!k || (k.form !== form && now - k.at > KEY_MS)) k = keys[id] = { key: freshKey() };
+    k.form = form; k.at = now;
+    return k.key;
+  }
+
   /* ===== the row that says "Working" ======================================================================= */
 
   var busy = false;
 
-  /* A slot row opens a sheet function, which is handed no element, so the tapped row is the focused one. Sheets in
-     this file pass their own element. Returns a function that puts the row back. */
+  /* The end of a call that `busy` stood for: `undo` puts its row back. False when whoever asked is not the one signed in
+     here any more. The answer can come seconds later, and a PIN is not for who has the phone by then. */
+  function over(ctx, undo) {
+    busy = false; undo();
+    return selfId(A().context(false)) === selfId(ctx);
+  }
+
+  /* A slot row opens a sheet function, which is handed no element: the tapped row is the focused one, until a dialog
+     takes the focus. Sheets in this file pass their own element. */
+  function tapped() {
+    var d = doc(), a = d && d.activeElement;
+    return a && a.classList && a.classList.contains('k-row') ? a : null;
+  }
+  /* Returns a function that puts the row back. */
   function working(el) {
     var d = doc();
-    if (!el && d && d.activeElement && d.activeElement.classList && d.activeElement.classList.contains('k-row')) el = d.activeElement;
     if (!el || !el.setAttribute) return function () {};
     var r = el.querySelector('.k-row-r'), made = null, was = null;
     if (r) { was = r.innerHTML; r.textContent = w('lgWorking'); }
@@ -227,9 +281,10 @@ var Logins = (function (root) {
     };
   }
 
-  function refusedOrFailed(e, refusedId, failedId) {
-    return /\b403\b|forbidden|only the owner/.test(String(e && e.message)) ? w(refusedId) : w(failedId);
-  }
+  /* Why a call did not go through: the server refused it, nobody can say whether it was done (`unsure`: no answer came,
+     v2/sync.js loginCall), or it was not. */
+  function refused(e) { return /\b403\b|forbidden|only the owner/.test(String(e && e.message)); }
+  function refusedOrFailed(e, refusedId, failedId) { return w(refused(e) ? refusedId : e && e.unsure ? 'lgMaybe' : failedId); }
 
   /* ===== the login of a crew person ======================================================================== */
 
@@ -251,32 +306,41 @@ var Logins = (function (root) {
 
   /* ===== flows ============================================================================================== */
 
-  /* New PIN for one login: the dialog, then the PIN made here and sent, then pinOnce. `el` is the row to mark.
-     A crew login whose users row has synced but whose server account was never made answers setPin with 404: that
-     is registerRoster's job (it makes the account and hands the PIN back), as v2's mintPins does for them. */
+  /* New PIN for one login: the dialog, then givePin. `el` is the row to mark. */
   function newPinFlow(ctx, user, el) {
     if (busy) return;
-    var name = String(user.name || user.id);
-    K().dialog({ title: w('lgNewQ', [name]), body: w('lgStops'), ok: w('lgMake'), danger: true }).then(function (yes) {
-      if (!yes || busy) return;
-      busy = true;
-      var undo = working(el);
-      setPinFor(user.id).then(function (pin) {
-        busy = false; undo();
-        openPin({ one: { id: user.id, name: name, role: user.role, pin: pin } });
-      }, function (e) {
-        var crew = user.role === 'driver' || user.role === 'conductor';
-        if (crew && /setPin 404/.test(String(e && e.message)) && root.Sync && typeof root.Sync.registerRoster === 'function') {
-          busy = false; undo();
-          hostArgs = null;
-          rosterFlow(ctx, [], [{ id: String(user.id), name: name, role: user.role }], function (pins, gone) {
-            showMade(ctx, [{ id: String(user.id), name: name, role: user.role }], pins, gone);
-          });
-          return;
-        }
-        busy = false; undo();
-        K().toast(refusedOrFailed(e, 'lgRefused', 'lgFailed'));
-      });
+    var who = { id: String(user.id), name: String(user.name || user.id), role: user.role }, row = el || tapped();
+    K().dialog({ title: w('lgNewQ', [who.name]), body: w('lgStops'), ok: w('lgMake'), danger: true }).then(function (yes) {
+      if (yes) givePin(ctx, who, row);
+    });
+  }
+
+  /* The PIN made here and sent, then pinOnce. A crew login whose users row has synced but whose server account was never
+     made answers setPin with 404: that is registerRoster's job (it makes the account and hands the PIN back), as v2's
+     mintPins does for them. */
+  function givePin(ctx, who, row) {
+    if (busy) return;
+    if (offline()) { K().toast(w('shOffline')); return; }
+    busy = true;
+    var undo = working(row);
+    setPinFor(ctx, who.id).then(function (pin) {
+      if (over(ctx, undo)) openPin({ one: { id: who.id, name: who.name, role: who.role, pin: pin } });
+    }, function (e) {
+      if (!over(ctx, undo)) return;
+      var crew = who.role === 'driver' || who.role === 'conductor';
+      if (crew && /setPin 404/.test(String(e && e.message)) && root.Sync && typeof root.Sync.registerRoster === 'function') {
+        host = null;
+        rosterFlow(ctx, [], [who], [who], row);
+      } else if (askedBy(ctx).pins[who.id] && !refused(e)) noAnswer(ctx, who, row);
+      else K().toast(refusedOrFailed(e, 'lgRefused', 'lgFailed'));
+    });
+  }
+
+  /* A PIN was sent, or a first one asked for, and no answer came: it may be working by now, and nobody has seen it. A
+     dialog and not a toast, which is gone in three seconds, because somebody may be locked out until this is done. */
+  function noAnswer(ctx, who, row) {
+    K().dialog({ title: w('lgNoAnswer'), body: w('lgPinMaybe', [who.name]), cancel: w('lgClose'), ok: w('lgAgain') }).then(function (yes) {
+      if (yes) givePin(ctx, who, row);
     });
   }
 
@@ -319,38 +383,54 @@ var Logins = (function (root) {
     return chain.then(function () { return gone; });
   }
 
-  /* writeLogins, then registerRoster; the PINs come back once, keyed by login id, and `gone` says whose login was deleted */
-  function rosterFlow(ctx, make, roster, done) {
+  /* writeLogins, then registerRoster; the PINs come back once, keyed by login id, and `gone` says whose login was deleted.
+     `people` are the ones asked for and come first in `roster`; `row` is the one to mark. When it fails the login
+     records are there all the same, so what this was pressed on would do nothing now, and New PIN is the way on: it
+     makes the login too where the server has none, and where only the answer is lost it gives a PIN in place of the one
+     nobody has seen. */
+  function rosterFlow(ctx, make, roster, people, row, title) {
     if (busy) return;
-    var s = root.Sync;
     busy = true;
-    var undo = working(null);
-    writeLogins(ctx, make).then(function () { return s.registerRoster(roster); }).then(function (r) {
+    var undo = working(row);
+    writeLogins(ctx, make).then(function () { return root.Sync.registerRoster(roster); }).then(function (r) {
       return letGo(ctx, r).then(function (gone) {
-        busy = false; undo();
+        if (!over(ctx, undo)) return;
         refreshHost(ctx);
-        done((r && r.pins) || {}, gone);
+        showMade(ctx, people, (r && r.pins) || {}, gone, title);
       });
-    }, function () {
-      busy = false; undo();
-      K().toast(w('lgFailed'));
+    }, function (e) {
+      if (!over(ctx, undo)) return;
+      var el = refreshHost(ctx), unsure = !!(e && e.unsure);
+      if (people.length > 1) K().note(unsure ? { title: w('lgNoAnswer'), lines: [w('lgBusMaybe'), w('lgEach')] } : { title: w('lgFailed'), lines: [w('lgEach')] });
+      else if (unsure) noAnswer(ctx, roster[0], el ? el.querySelector('[data-control="person-signin"]') : row);
+      else K().toast(w('lgFailed'));
     });
   }
 
-  /* The sheet under the PIN (a person's, a bus's) is drawn again from the host's own spec, so it shows the login
-     that now exists instead of "Make a PIN". Best effort: the screen behind is redrawn by the write. */
+  /* The sheet a row was tapped in (a person's, a bus's), taken down as it is tapped: by the time the answer comes
+     somebody else's may be open, which has the same name. On the desk it is the pane, which is not on the kit's stack. */
+  var host = null;
+  function hostOf(name, args) {
+    var d = doc(), top = K().sheet.top && K().sheet.top();
+    return { name: name, args: args, top: top, el: top ? top.el : d && d.querySelector('.dk-d') };
+  }
+  /* It is drawn again from its own spec, so it shows the login that now exists instead of "Make a PIN". Best effort: the
+     screen behind is redrawn by the write. Returns its element. */
   function refreshHost(ctx) {
     try {
-      var host = hostArgs;
-      hostArgs = null;
-      var top = host && K().sheet.top && K().sheet.top();
-      if (!top || !top.el || top.el.getAttribute('data-sheet') !== host.name) return;
-      var fn = root.App && root.App.registry().sheets[host.name];
-      var sp = fn ? fn(host.args, ctx) : null;
-      if (sp && sp.body) top.update(sp.body);
+      var h = host;
+      host = null;
+      if (!h || !h.el || h.el.getAttribute('data-sheet') !== h.name) return null;
+      var fn = root.App && root.App.registry().sheets[h.name];
+      var sp = fn ? fn(h.args, ctx) : null;
+      if (sp && sp.body) {
+        if (h.top) h.top.update(sp.body);
+        else h.el.querySelector('.k-sheet-body').innerHTML = sp.body;
+        return h.el;
+      }
     } catch (e) { /* the sheet stays as it was */ }
+    return null;
   }
-  var hostArgs = null;
 
   /* Show what registerRoster returned: the people asked for, in order, and then anyone else whose PIN it reset (crew
      still on the old shared PIN get a fresh one on every call, and this is the only time it exists). One person and
@@ -400,11 +480,9 @@ var Logins = (function (root) {
     if (offline()) { K().toast(w('shOffline')); return null; }
     var d = personOf(ctx, args && args.id);
     if (!d || loginOf(ctx, d)) return null;
-    var id = mintIdOf(d), name = String(d.name || d.id), role = crewRole(d);
-    hostArgs = { name: 'person', args: { id: String(d.id) } };
-    rosterFlow(ctx, [{ d: d, id: id, role: role }], [{ id: id, name: name, role: role }], function (pins, gone) {
-      showMade(ctx, [{ id: id, name: name, role: role }], pins, gone);
-    });
+    var who = { id: mintIdOf(d), name: String(d.name || d.id), role: crewRole(d) };
+    host = hostOf('person', { id: String(d.id) });
+    rosterFlow(ctx, [{ d: d, id: who.id, role: who.role }], [who], [who], tapped());
     return null;
   }
 
@@ -443,17 +521,17 @@ var Logins = (function (root) {
     var need = busNeeds(ctx, bus);
     if (!need.length) return null;
     var reg = String(bus.regNo || bus.id), n = need.length;
-    hostArgs = { name: 'bus', args: { id: String(bus.id) } };
+    var row = tapped(), from = hostOf('bus', { id: String(bus.id) });
     K().dialog({
       title: n === 1 ? w('lgBusQ1', [String(need[0].d.name || need[0].d.id), reg]) : w('lgBusQ', [n, reg]),
       body: w('lgOnce'), ok: w('lgMakeAll')
     }).then(function (yes) {
       if (!yes) return;
-      var asked = need.map(function (x) { return { d: x.d, id: mintIdOf(x.d), role: crewRole(x.d), name: String(x.d.name || x.d.id), seat: w(x.seat) }; });
-      var roster = asked.map(function (a) { return { id: a.id, name: a.name, role: a.role }; }).concat(busHeld(ctx, bus));
-      rosterFlow(ctx, asked, roster, function (pins, gone) {
-        showMade(ctx, asked, pins, gone, w('lgBusT', [reg]));
-      });
+      if (offline()) { K().toast(w('shOffline')); return; }
+      var people = need.map(function (x) { return { d: x.d, id: mintIdOf(x.d), role: crewRole(x.d), name: String(x.d.name || x.d.id), seat: w(x.seat) }; });
+      var roster = people.map(function (a) { return { id: a.id, name: a.name, role: a.role }; }).concat(busHeld(ctx, bus));
+      host = from;
+      rosterFlow(ctx, people, roster, people, row, w('lgBusT', [reg]));
     });
     return null;
   }
@@ -572,17 +650,24 @@ var Logins = (function (root) {
         off = watchOnline(function () { h.update(draw()); });
         k.on(h.el, 'lgNewPinGo', function (b) { newPinFlow(ctx, { id: u.id, name: u.name, role: u.role }, b); });
         k.on(h.el, 'lgRenameGo', function (b) { ctx.open('lgRename', { id: u.id }, b); });
-        k.on(h.el, 'lgDeleteGo', function () {
+        k.on(h.el, 'lgDeleteGo', function (b) {
           k.dialog({ title: w('lgDeleteQ', [u.name]), body: w('lgDeleteMsg'), ok: w('lgDelete'), danger: true }).then(function (yes) {
             if (!yes || busy) return;
             busy = true;
-            Promise.resolve(root.Sync.deleteStaff(u.id)).then(function () {
-              busy = false;
+            var undo = working(b);
+            var gone = function () {
+              busy = false; undo();
               seen.gone[u.id] = true;
               k.toast(w('lgDeleted'));
               if (redrawList) redrawList();
               h.close();
-            }, function (e) { busy = false; k.toast(refusedOrFailed(e, 'lgRefused', 'shNotSaved')); });
+            };
+            Promise.resolve(root.Sync.deleteStaff(u.id)).then(gone, function (e) {
+              /* no such login: it is gone, which is what was asked. The answer to the first press may have been lost. */
+              if (e && e.status === 404) { gone(); return; }
+              busy = false; undo();
+              k.toast(refusedOrFailed(e, 'lgRefused', 'shNotSaved'));
+            });
           });
         });
       }
@@ -665,7 +750,7 @@ var Logins = (function (root) {
     };
     return {
       name: 'lgAdd', title: w('lgNew'), detent: 'large', body: form(), actions: [acts()],
-      onClose: function () { if (off) off(); off = null; st.pin = ''; st.name = ''; },
+      onClose: function () { if (off) off(); off = null; st.pin = ''; st.name = ''; st.gone = true; },
       onOpen: function (h) {
         off = watchOnline(function () { h.update(form()); setAct(h, acts()); });
         var showErr = function (t) {
@@ -690,8 +775,11 @@ var Logins = (function (root) {
           if (st.saving) return;
           if (missing()) { k.shake(b); return; }
           var name = String(st.name).replace(/\s+/g, ' ').replace(/^ | $/g, '');
+          var keys = askedBy(ctx).keys, id = st.role + ' ' + name;
           st.saving = true; setAct(h, acts());
-          Promise.resolve(root.Sync.addStaff({ name: name, role: st.role, pin: st.pin })).then(function (u) {
+          if (st.err) showErr('');
+          Promise.resolve(root.Sync.addStaff({ name: name, role: st.role, pin: st.pin, key: keyFor(keys, id, st) })).then(function (u) {
+            delete keys[id];
             var f = h.el.querySelector('#lg-pin');
             if (f) f.value = '';
             st.pin = '';
@@ -703,9 +791,11 @@ var Logins = (function (root) {
             st.saving = false; setAct(h, acts());
             var msg = String(e && e.message);
             if (/\b403\b/.test(msg)) k.toast(w('lgRefused'));
-            else if (/\b409\b/.test(msg)) showErr(w('lgHas', [name]));
+            /* this form's login was made, its answer lost, and the owner has deleted it since */
+            else if (/\b409\b/.test(msg)) { delete keys[id]; showErr(w('lgWasDel', [name])); }
             else if (/\b400\b/.test(msg)) showErr(w('lgEasy'));
-            else k.toast(w('shNotSaved'));
+            else if (e && e.unsure && !st.gone) showErr(w('lgMaybe'));
+            else k.toast(w(e && e.unsure ? 'lgMaybe' : 'shNotSaved'));
           });
         });
       }

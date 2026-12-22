@@ -113,6 +113,10 @@ var Profile = (function (root) {
     return { checkedIn: false, at: null, type: null };
   }
 
+  /* What this phone still has to send: the records on its list, and those that have gone without a picture that is still
+     on its way (v2/sync.js info().owed; `pending` alone from a build before it). */
+  function owed(info) { return Number(info.owed) || Number(info.pending) || 0; }
+
   /* The sign-out dialog's sentence, in the order ui.md 7.2 gives: work waiting, else a role whose records are
      taken off the phone at sign-out (Cache.REMOVE_ON_SIGN_OUT; empty today), else the plain one. */
   function signOutMessage(o) {
@@ -320,7 +324,7 @@ var Profile = (function (root) {
 
     var s = root.Sync, info = {}, refused = refusedList();
     try { info = (s && s.info) ? s.info() : {}; } catch (e) { info = {}; }
-    var pending = Number(info.pending) || 0;
+    var pending = owed(info);
     if (pending > 0 || refused.length) {
       if (pending > 0) rows.push(K.row({ title: { html: '<span class="k-muted">' + K.esc(W.t('pfWaiting', [pending])) + '</span>' } }));
       if (refused.length) rows.push(K.row({ act: 'pfRefusedOpen', title: W.t('pfRefused', [refused.length]), chevron: true, icon: { name: 'warning', tone: 'red' } }));
@@ -360,7 +364,7 @@ var Profile = (function (root) {
           var s = root.Sync, info = {};
           try { info = (s && s.info) ? s.info() : {}; } catch (e) { info = {}; }
           var C = root.Cache;
-          var m = signOutMessage({ pending: Number(info.pending) || 0, role: ctx.role, removeRoles: (C && C.REMOVE_ON_SIGN_OUT) || [] });
+          var m = signOutMessage({ pending: owed(info), role: ctx.role, removeRoles: (C && C.REMOVE_ON_SIGN_OUT) || [] });
           K.dialog({ title: W.t('pfSignOutTitle'), body: W.t(m.id, m.args), ok: W.t('signOut'), danger: true }).then(function (yes) {
             if (yes) { h.close(); A().signOut(); }
           });

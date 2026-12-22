@@ -178,6 +178,24 @@ check("a re-sent check can be decided again",
 g = stored("gc-4")
 check("…and the earlier hold is kept as history",
       [d["verdict"] for d in g.get("pastDecisions", [])] == ["hold"] and g["decision"]["verdict"] == "go")
+# An answer changed on a held check, in one write: the check opened again with it, as both apps on the phone save it
+# (next/screens/tonight.js and v2/screens/gate.js writeItem). The hold stays on it until the office decides again.
+g5 = dict(base, id="gc-5")
+push(DRV, "gatechecks", g5)
+push(DRV, "gatechecks", dict(stored("gc-5"), items=fail, status="awaiting"))
+push(SUPER, "gatechecks", dict(stored("gc-5"), status="held", decision={"reason": "fix AC"}))
+h5, worn = stored("gc-5"), dict(fail, tyres={"ok": False, "note": "worn"})
+check("an answer changed on a held check that still says held is refused",
+      push(DRV, "gatechecks", dict(h5, items=worn))["refused"][0]["reason"] == "invalid gate check status" and stored("gc-5") == h5)
+check("…and with the check opened again in the same write it is taken, the hold still on it",
+      push(DRV, "gatechecks", dict(h5, items=worn, status="open"))["applied"] == 1
+      and stored("gc-5")["status"] == "open" and stored("gc-5")["items"]["tyres"]["ok"] is False
+      and stored("gc-5")["decision"] == h5["decision"])
+check("…then the next sending goes to the office, and is decided on its own",
+      push(DRV, "gatechecks", dict(stored("gc-5"), status="awaiting"))["applied"] == 1
+      and stored("gc-5")["sentAt"] >= h5["sentAt"] and stored("gc-5")["failedBefore"] == ["ac", "tyres"]
+      and push(OWNER, "gatechecks", dict(stored("gc-5"), status="approved", decision={"reason": "tyre changed"}))["applied"] == 1
+      and [d["reason"] for d in stored("gc-5")["pastDecisions"]] == ["fix AC"])
 check("history cannot be forged by the office", push(OWNER, "gatechecks", dict(g, status="held", pastDecisions=[], decision={"reason": "x"}))["rejected"] == 1)
 push(DRV, "gatechecks", dict(g, pastDecisions=[], sentAt=1))
 check("...nor by the driver, nor when it went to the office",

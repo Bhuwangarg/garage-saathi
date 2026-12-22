@@ -116,10 +116,10 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 17 ★ | POST | `/auth/login` | — | anyone | `{userId,pin}` | `200 {token,user:{id,name,role}}` | `401 {error:"invalid PIN",known}`, `403 demo_pin\|default_pin\|account_disabled` (all `known:true`), `429 {retryAfterSec}` | no — stamps `lastLoginAt`, writes a `users` revision |
 | 18 | POST | `/odometer/submit` | S | owner, supervisor | `{phone,image,dry?}` | `200 {status:enrol\|unreadable\|held\|accepted,reply,…}` | `400` | no |
 | 19 | POST | `/wa/webhook` | Meta HMAC | Meta | Meta payload | `200 {ok:true}` always | `403` bad sig, `503` no secret | no (no message-id dedupe) |
-| 20 ★ | POST | `/auth/users` | S | owner any role; supervisor store/mechanic/driver/conductor | `{name,role,pin}` | `200 {user:{id,name,role}}` | `400`, `403` | **no — a second call makes a second account** |
+| 20 ★ | POST | `/auth/users` | S | owner any role; supervisor store/mechanic/driver/conductor | `{name,role,pin,key?}` | `200 {user:{id,name,role}}` | `400`, `403`, `409` made with this `key` and deleted since | with `key`, yes: below. **Without it no — a second call makes a second account** |
 | 21 ★ | POST | `/auth/users/rename` | S | owner, supervisor (not an owner account) | `{id,name}` | `200 {ok,user:{id,was,name,role}}` | `404`, `403` | yes |
-| 22 ★ | POST | `/auth/users/delete` | S | owner | `{id}` | `200 {ok,deleted:{…}}` + tombstone | `400` self/last owner, `404` | yes |
-| 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?}` | `200 {ok}` | `400` not 4 digits / retired, `404` | yes; **not rate limited** |
+| 22 ★ | POST | `/auth/users/delete` | S | owner | `{id}` | `200 {ok,deleted:{…}}` + tombstone | `400` self/last owner, `404` there is no such login (any more) | yes; a `404` is a delete done |
+| 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?}` | `200 {ok}` | `400` not 4 digits / retired, `404` | yes, with the same `pin` until it is answered: below; **not rate limited** |
 | 24 | POST | `/admin/backfill-contacts` | S | owner, supervisor | `{records:[…]}` | `200 {ok,added,merged}` | `413` | yes (fills empty fields only) |
 | 25 ★ | POST | `/auth/register-roster` | S | owner, supervisor | `{crew?:[…]}` | `200 {ok,created,pins:{id:pin},deleted:[id],reset}`, `no-store`; `deleted` names the logins it left alone because they were deleted (only the owner's roster row brings one back: `_guard_undelete`) | — | yes for existing; creating is one-shot | 
 | 26 ★ | POST | `/push` | S | all 8, per-store matrix | §2.2 | §2.2 | `413`, 401, 429; `403` only for a **single-record** push where nothing applied | §4 |
@@ -135,6 +135,27 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 36–43 | POST | `/ai/digest`, `/ai/coaching`, `/ai/coaching/decide`, `/ai/reports`, `/ai/core`, `/ai/gate`, `/ai/names`, `/ai/reviews` | T \| S | per `04 §1` rows 36–43 | per `04 §6` | per `04 §6` | `501`, `502`, `429` | yes (hash/week keyed) except `decide` |
 | 44 | POST | `/redpro/ingest` | `REDPRO_INGEST_TOKEN` only | office collector | `{kind,rows:[≤2000],capturedAt}` | `200 {ok,kind,written,skipped,maxRev}` | `400`, `401`, `503` | yes |
 | 45 | POST | `/gps/ingest` | GPS only | provider | `{events:[…]}` | `200 {ok,accepted,events}` | `400`, `401`, `503` | **no — a retry duplicates events** |
+
+**The calls that make or change a login (rows 20–23, 25) on a bad line.** They are never queued: whoever
+pressed waits for the answer, 15 seconds at most, and 25 for row 25, whose PINs are answered once and
+cannot be asked for again. A `4xx` is a no: nothing was done. Anything else that is not a `2xx` the phone
+could read (no answer, the wait run out, a `5xx`) **may have been done**, and the screen says that no answer
+came, never that nothing was saved. So each of them has to be safe to press again: a rename is the same
+rename, and a delete answered `404` is done.
+
+A new PIN (row 23) goes again, the **same** PIN, until the server has said yes, and only then is it shown.
+With another in its place the person would be told one PIN and have the other, should the first request
+reach the server after the second. The PINs in an answer to row 25 that is lost are lost with it. The way on
+is row 23 for each of those people; a `404` there says that the login was never made, and then it is row 25
+for that one.
+
+**A new login carries a `key`** (row 20): 16 to 64 characters the client draws at random, the same ones for
+as long as the form is about the same login. The server works the login's id out of the person asking, the
+key, the name and the role (an HMAC under its own secret; `u-` and sixteen hex digits, where a login made
+without a key has six). So the same request again is the same login: answered as before, with the PIN typed
+last, and with nothing written when that is the PIN it has. From somebody else, or for another name or
+role, the same key is another request. A login deleted since stays deleted: `409`, and the client lets the
+key go. The first app and v2's screens send no `key`, and for them the route is as it was.
 
 (Rows 1 and 3–45 are the 44; row 2 is the shell.) **No endpoint is added by v2.**
 Every v2 need is served by `/pull`, `/push` and the existing account routes. A
@@ -331,7 +352,7 @@ see on its v1 screens.
 
 | Applies to | Fields removed | For | Change |
 |---|---|---|---|
-| `drivers` (not own row) | `phone, altPhone, address, dob, bloodGroup, license, docs, salaryMonthly` **+ `emgPhone`, `emgName`, `emgRelation`, `refPhone`, `refName`** | roles below PII | **`emg*`/`ref*` added** — `LIVE-ISSUES.md` 2, `03 §9.26`, Q11 |
+| `drivers` (not own row) | `phone, altPhone, address, dob, bloodGroup, license, docs, salaryMonthly` **+ `emgPhone`, `emgName`, `emgRelation`, `refPhone`, `refName`**, and any field whose name begins `docs.` | roles below PII | **`emg*`/`ref*` added** — `LIVE-ISSUES.md` 2, `03 §9.26`, Q11; `docs.` added 22 Dec 2026 (§12) |
 | `buses` | `crewPhone` | roles below PII | unchanged |
 | `odometerlogs` | — | — | store now reaches nobody |
 | `rbreviews`, `rbcomplaints` | `pnr, tin, seats, fare, boardAt, doj, amount` | `office` | unchanged |
@@ -555,7 +576,7 @@ else:
 | `trips` | **F** + R | `expenses` union by element id; an already-claimed expense cannot be changed or removed (already enforced). Bus, allowance and start are frozen; a closed trip is frozen entirely, so a stale push onto one is a refusal, not a merge. |
 | `triplog` | **A** | One arrival per stop per bus per day; never edited. |
 | `components` | **F** | `history` union by element — append-only in effect. `state` is **R**. |
-| `gatechecks` | **F** + R | `items` merge **per item key**, with the `_merge_parts_used` domain rule applied: *an item absent from the incoming write is a stale device, not an un-tick*, so it is restored from the stored copy. An item present in both with different content is **R** — rare by construction, since the gate round is one person with one phone (`DECISIONS.md §12`). `GATE_FIXED`, `releasedAt`, `sentAt`, `decision.*`, `failedBefore`, `pastDecisions` stay server-accumulated, whatever the phone of the one who ran the check sends. A go or a hold counts for one sending of the check, named by its `sentAt` (§4.7). |
+| `gatechecks` | **F** + R | `items` merge **per item key**, with the `_merge_parts_used` domain rule applied: *an item absent from the incoming write is a stale device, not an un-tick*, so it is restored from the stored copy. An item present in both with different content is **R** — rare by construction, since the gate round is one person with one phone (`DECISIONS.md §12`). `GATE_FIXED`, `releasedAt`, `sentAt`, `decision.*`, `failedBefore`, `pastDecisions` stay server-accumulated, whatever the phone of the one who ran the check sends. A go or a hold counts for one sending of the check, named by its `sentAt` (§4.7). A held check is gone over again as `open`: the app writes that status with the first answer changed, the decision left on it, and an answer on a check that still says `held` is refused. |
 | `driverreports` | **F**, narrowed | A reporter may only move `status` to `cancelled` while open and unlinked; that is the whole surface. |
 | `incidents`, `breakdowns`, `vendors`, `gatepasses` | **F** | Independent fields; `gatepasses` return fields are single-owner. |
 | `routes` | **F** | `stops` union by stop `id`. |
@@ -563,6 +584,30 @@ else:
 | `nightlist` | **S** | Per-bus entries, ordered by **server time**: `_guard_write` stamps each changed entry's `at` from the server and its `by` from the token, exactly as `attendance.receivedAt`, `dutylog.by` and `gatechecks.decision.at` are stamped today. So per-bus last-write-wins is **server-ordered, not clock-ordered**, and a phone with a wrong clock cannot win or lose a tick. The store is new, so there is no v1 copy to keep compatible — it is immune by construction, which is the advantage of adding a store rather than a field. §5. |
 | `challans`, `gpsevents`, `gpslive`, `odometerlogs`, `waconv`, `itslookup`, `rb*` ingest, all `*ai`, `digest`, `aimeta` | — | Server-written; no client pushes them, so staleness cannot arise. |
 | `rbalias` | **F** | A person's write clears the AI's `auto/reason/evidence`; `history` is server-accumulated. |
+
+**What goes in one push, and how long it is waited for** (22 Dec 2026; the client's rule,
+the server has no part in it). The records that wait go in the order they were first saved,
+at most 250 of them or 1.5 MB. A push that has no answer after 15 seconds is given up on, and
+the next one holds a quarter of its bytes, down to one record. After a push that was answered
+the next may hold as much as the line has shown it carries in half that time, so a good line
+is back to full pushes in two or three. One record bigger than that is given longer in the same
+proportion, at most a minute and the time its bytes need at 2 KB a second: a small one a
+minute, a megabyte nine.
+
+- A push given up on may have been taken. Its records go again as they were, in smaller
+  pushes, and are `applied` (§2.2).
+- **A part's count and the stock lines waiting with it are never in two pushes**, whatever
+  was saved between them: a changed `parts.qty` is accounted for (`stockmoves.justified`)
+  only by the `ledger` rows stored in the same push. A client that sends them apart shows the
+  owner a shortage that is none.
+
+**An answer is waited for to its last byte** (22 Dec 2026; the client's rule). `/push`,
+`/pull` and `/roster` are given up on when nothing of the answer has come for 25 seconds
+(for a push, 15 or more until it begins, as above). A page that keeps coming is let finish,
+however long it takes: it may hold 2.5 MB. A push whose answer stopped half way settles
+nothing, and its records go again (§2.2). The sign-in and the login calls have one limit for
+the whole of it. A push or a page that is still out when another person signs in on the
+device is called off: nothing of it is kept, and what was in it stays on its owner's list.
 
 ### 4.5 What the client does (`v2/sync.js` only — v1's `sync.js` is not touched)
 
@@ -1355,6 +1400,25 @@ Two consequences for any design:
   driver phone once failed to store crew because of 21 MB of it). Whatever replaces
   the open URL must not make that fallback path worse, because that path is the one
   a yard phone with no signal actually takes.
+- **While a picture is on its way** (22 Dec 2026; the client's rule, the server has no
+  part in it). The pictures a screen queues (`Sync.queuePhoto`) go up beside the sync,
+  one at a time: no push and no pull waits for one. An upload is given up on when
+  nothing of it has moved for a minute, and tried again after 15 seconds, then twice
+  that, up to five minutes; one that moves is let finish however long it takes. What is
+  sent meanwhile:
+  - a **job card** (`beforePhotos`, `afterPhotos`, `billPhotos`) and a **bus**
+    (`photos`) wait one tick for the link, then go without the picture and never with
+    its bytes; the link follows. A card that closes waits for all of its pictures.
+  - a **bill, an incident, a claim, a gate pass or a crew member's paper** waits for the
+    link: the server lets a storekeeper mark an entered bill as paid and change nothing
+    else on it, so a link that comes after the bill is refused. Only when the server has
+    answered that it cannot keep the picture (any answer but 400, 401, 413 and 429) does
+    such a record go with the bytes inside, the fallback above: alone, after everything
+    else, and once in five minutes.
+
+  The link is put where the bytes were. A photo inside a field is queued by its way there,
+  in dots (`docs.license.photo` is `docs` → `license` → `photo`), and a paper that has been
+  taken off meanwhile is not brought back by its photo.
 
 ---
 
@@ -1385,3 +1449,12 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, a change the server refused** — what somebody else changed on the record is on the phone under it, also when their copy came down while the change was still on its way: that store is read again from there once the change is refused. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, what one tab has settled** the others of that person know, and what the server refused is on one list for all of them. A change that had gone from one tab was sent again by the other, whole, over what others had changed, or refused with its person told; a refusal thrown away in one stayed on the other's list. No server change. | The sweep's lead (`test_sync_days.js`, days with a second tab) |
 | 2026-12-22 | **§4.7, a slow answer does not move the phone's clock** — an offset that fits between the question and the answer stays. One taken as of the answer's arrival stamped the next saves early by the time it was on its way, and a second save of a part was refused as older. No server change. | The sweep's lead (`test_sync_days.js`, day 1020 of fields one person changes) |
+| 2026-12-22 | **§4.4 `gatechecks`, a held check gone over again** — no server change: what `_guard_gatecheck` has asked for all along is written down. An answer changed on a held check is sent with `status: open`; both new apps sent it as `held` and had it refused, "invalid gate check status". | The sweep's lead (`test_next_gate.js` G4, `test_v2_gate.js`, `test_gatecheck.py`) |
+| 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |
+| 2026-12-22 | **§2, rows 20–23 and 25 on a bad line** — no server change. None of these calls had a limit, so a server that hung left the button at work for as long as it hung, and every failure was told as "not saved", the lost answer to a rename or a delete that was done too. What a phone knows, and may say, after each kind of failure is written down. | The sweep's lead (`test_next_login_line_browser.js`) |
+| 2026-12-22 | **§2, row 20 takes a `key`** — a new login asked for again after a lost answer is the login already made. Every call made one, so the second press on a bad line left two logins of one name. Optional: without it nothing changes, and the first app and v2's screens stay in use without it. | The sweep's lead (`test_login_repeat.py`, `test_next_login_line_browser.js` L3, `test_pg_live.py` for two containers) |
+| 2026-12-22 | **§2, row 23 repeats the same PIN** until it is answered — no server change. A new PIN whose answer was lost was told as "No new PIN was made": the person was locked out by a PIN that nobody had seen, and the next press made another. The way on after a row 25 answer that is lost is written down beside it. | The sweep's lead (`test_next_login_line_browser.js` L4–L6, `test_next_s3.js`) |
+| 2026-12-22 | **§12, the photo of a crew member's paper** — no server change. Saved before its photo was up, a paper kept the photo's bytes for good, and the link went into a new field beside the papers, named `docs.<kind>.photo`, which the office was sent. The link is put in the paper now, where the bytes were. | The sweep's lead (`test_next_photo_line_browser.js` P8) |
+| 2026-12-22 | **§3.3a, `drivers`: a field whose name begins `docs.` is taken off with `docs`.** Until today a paper's photo link could land in one (the row above), and a record keeps it for good. The stamp that makes a phone read everything again is left as it was: an office PC that holds such a link loses it when that person's record next changes, not before. | The sweep's lead (`test_office.py`) |
+| 2026-12-22 | **§4.4, what goes in one push** — no server change. Every push had 15 seconds, whatever was in it, and was sent again whole, so what a slow line could not carry in that time never went: sixty saves of 1.5 KB at 6 KB a second, none on the server after 100 s. A push holds what the line has shown it carries now, and a record too big for that has longer. A part and its stock lines stay in one push. | The sweep's lead (`test_sync_line.js`, `test_sync_line_server.js`) |
+| 2026-12-22 | **§4.4, an answer is waited for to its last byte** — no server change. The limit on a push came off when the headers came, and `/roster` had none: an answer that stopped after its first bytes held the sync, or the names of the sign-in screen, for as long as the phone kept the line open. A page had 25 seconds for the whole of it, so on a line of 6 KB a second one of 650 KB never came in. What is limited is silence now. | The sweep's lead (`test_sync_line.js` L9–L11) |
