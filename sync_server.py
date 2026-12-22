@@ -2083,11 +2083,13 @@ _REPLAY_STAMPED = {
 }
 
 
-# And what it fills in on later writes too: who closed a card and who signed it off, and when; who said who a name
-# is, and what was said before. Set aside only for the person whose write is the stored one, from a phone that has
-# yet to pull it (_sent_again): somebody else signing the same card off has to be told whose signature stands.
+# And what it fills in on later writes too: who closed a card and who signed it off, and when; who closed a trip; who
+# said who a name is, and what was said before. Set aside only for the person whose write is the stored one, from a
+# phone that has yet to pull it (_sent_again): somebody else signing the same card off has to be told whose signature
+# stands.
 _FILLED_IN = {
     "jobcards": ("closedBy", "verifiedBy", "verifiedAt") + _SERVER_ONLY["jobcards"],
+    "trips":    ("closedBy",),
     "rbalias":  ("decidedBy", "decidedAt", "history", "auto", "reason", "evidence"),
 }
 
