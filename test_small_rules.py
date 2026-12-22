@@ -3,6 +3,7 @@
 
 R1   a supplier's bill is marked paid by the owner and the supervisors; the storekeeper enters it, unpaid.
 R2   a person changes their own PIN with the one they use now; a wrong one counts as a wrong sign-in.
+R4   a bus's own reading is put down by the owner alone, who says which number was wrong.
 
 Drives push() against a throwaway SQLite file and, where a sign-in is part of it, a real server on loopback on a
 port the OS picks. PINs are made up for the run and never printed.
@@ -136,6 +137,104 @@ check("  ...and sent again because the answer was lost it is taken, and changes 
       r["applied"] == 1 and not r["refused"] and row("purchases", "pu-2")[1] == now_at, r)
 r = push(SUP, rec("purchases", bill("pu-3", **paid(SUP))))
 check("a new bill a supervisor sends as paid is paid", landed(r) and row("purchases", "pu-3")[0]["paymentStatus"] == "paid", r)
+
+print("\nR4. A bus's own reading is put right by the owner")
+OWNERS, MOVED = "only the owner corrects the odometer of a bus", "the reading of this bus changed after it was opened"
+WRONG, SVC = 1250000, 1240000
+
+
+def bus(rid, **more):
+    push(OWNER, rec("buses", dict({"id": rid, "regNo": "RJ14 T 1", "company": "Test A", "odometer": WRONG, "odometerAt": 1000,
+                                   "lastServiceOdo": SVC, "serviceIntervalKm": 10000}, **more)))
+    return row("buses", rid)
+
+
+def right(was, km, svc=None, svc_was=None):
+    """What the owner's sheet writes (plan, section 4)."""
+    at = stamp()
+    return dict({"odometer": km, "odometerAt": at, "odoFix": {"was": was, "svcWas": svc_was, "at": at}},
+                **({} if svc is None else {"lastServiceOdo": svc}))
+
+
+def reads(rid):
+    b = row("buses", rid)[0]
+    return b["odometer"], b["lastServiceOdo"]
+
+
+bus("b-1")
+r = edit(OWNER, "buses", "b-1", right(WRONG, 125000, 124000, SVC))
+got = row("buses", "b-1")[0]
+check("the owner puts 1,250,000 down to 125,000 and the last service with it: stored, with the day and what was wrong",
+      landed(r) and reads("b-1") == (125000, 124000) and got["odometerAt"] == got["odoFix"]["at"]
+      and got["odoFix"]["was"] == WRONG, [r, got])
+was = row("buses", "b-1")
+r = edit(SUP, "buses", "b-1", right(125000, 120000))
+check("a supervisor sending the same is refused, and nothing moved", why(r) == [OWNERS] and row("buses", "b-1") == was, r)
+sent_at = stamp()
+r = push(SUP, rec("buses", dict(was[0], odometer=120000, lastServiceOdo=119000, company="Test B"), sent_at, base=was[1],
+                  touched=["odometer", "lastServiceOdo", "company"]))
+check("a supervisor's lower readings, without it: they go back to the stored ones, and the rest of the save lands",
+      landed(r) and reads("b-1") == (125000, 124000) and row("buses", "b-1")[0]["company"] == "Test B", r)
+check("  ...above the stamp it came with, so that phone hears it", row("buses", "b-1")[1] > sent_at)
+r = edit(SUP, "buses", "b-1", {"odometer": 125500})
+check("a higher one lands, as ever", landed(r) and reads("b-1")[0] == 125500, r)
+
+old = bus("b-2")
+edit(SUP, "buses", "b-2", {"company": "Test C", "docs": [{"type": "permit", "number": "T-9"}]})
+fix = right(WRONG, 125000, 124000, SVC)
+r = edit(OWNER, "buses", "b-2", fix, held=old)
+got = row("buses", "b-2")[0]
+check("on a copy from before somebody else's save: the readings stand as sent, and that save stays",
+      landed(r) and reads("b-2") == (125000, 124000) and got["company"] == "Test C" and len(got["docs"]) == 1, [r, got])
+edit(SUP, "buses", "b-2", {"odometer": 125300})
+was = row("buses", "b-2")
+r = edit(OWNER, "buses", "b-2", fix, held=old)
+check("sent again after a lost answer, and after the bus has read more: taken, and the newer reading stays",
+      r["applied"] == 1 and not r["refused"] and reads("b-2") == (125300, 124000), [r, reads("b-2")])
+say = {"id": ["pageb", 1], "was": {}, "back": {}, "over": []}
+old = bus("b-3")
+r = edit(OWNER, "buses", "b-3", fix, sending=say)
+was = row("buses", "b-3")
+r2 = edit(OWNER, "buses", "b-3", fix, held=old, sending=dict(say, id=["pageb", 2], was={f: ["pageb", 1] for f in fix}))
+check("  ...and where the phone says which sending it is, nothing is left of the second", landed(r) and landed(r2)
+      and row("buses", "b-3") == was, [r, r2])
+
+old = bus("b-4")
+edit(SUP, "buses", "b-4", {"odometer": 1250300})
+was = row("buses", "b-4")
+for held, how in ((old, "on the copy from before it"), (was, "on the newest copy, its number the one from before")):
+    r = edit(OWNER, "buses", "b-4", right(WRONG, 125000), held=held)
+    check("the reading moved while the sheet was open, sent %s: refused, saying so, nothing moved" % how,
+          why(r) == [MOVED] and row("buses", "b-4") == was, r)
+r = push(OWNER, rec("buses", dict(was[0], odometer=125000, odoFix={"at": 1}), base=was[1], touched=["odometer", "odoFix"]))
+check("a correction that does not say what was wrong is refused the same", why(r) == [MOVED], r)
+
+bus("b-5")
+before = row("buses", "b-5")[0]                       # as the oldest app still has it
+edit(OWNER, "buses", "b-5", right(WRONG, 125000, 124000, SVC))
+fixed = row("buses", "b-5")[0]
+r = push(SUP, rec("buses", dict(before, company="Test D")))
+got = row("buses", "b-5")[0]
+check("the oldest app sends the bus whole from before: neither wrong number comes back, and what it changed lands",
+      landed(r) and reads("b-5") == (125000, 124000) and got["company"] == "Test D", [r, got])
+check("  ...the day of the reading and what was wrong stay with it",
+      (got.get("odometerAt"), got.get("odoFix")) == (fixed["odometerAt"], fixed["odoFix"]), got)
+r = push(OWNER, rec("buses", dict(before, company="Test E", odometerAt=fixed["odometerAt"] + 60000)))
+check("  ...and again after that, from a phone whose clock is a minute ahead: neither the number nor its day",
+      landed(r) and reads("b-5") == (125000, 124000) and row("buses", "b-5")[0]["odometerAt"] == fixed["odometerAt"], r)
+r = push(SUP, rec("buses", dict(before, odometer=125400, lastServiceOdo=None)))
+check("a right, higher reading from it lands", landed(r) and reads("b-5") == (125400, 124000), reads("b-5"))
+r = push(SUP, rec("buses", dict(row("buses", "b-5")[0], odoFix={"was": 125400, "svcWas": None, "at": 1})))
+check("a whole copy does not say what was wrong: that stays the owner's", landed(r)
+      and row("buses", "b-5")[0]["odoFix"] == fixed["odoFix"], [r, row("buses", "b-5")[0]["odoFix"]])
+r = edit(SUP, "buses", "b-5", {"odometer": WRONG})
+check("somebody who names that very number again is believed: it is a reading", landed(r) and reads("b-5")[0] == WRONG, r)
+c = S.db()
+line = [json.loads(x[0]) for x in c.execute("SELECT fields FROM changelog WHERE recid='b-1' ORDER BY at, id").fetchall()
+        if "odometer" in x[0] and json.loads(x[0]).get("odometer", [None])[0] == WRONG]
+c.close()
+check("the change log has both numbers of the correction", len(line) == 1 and line[0]["odometer"] == [WRONG, 125000]
+      and line[0]["lastServiceOdo"] == [SVC, 124000] and "odoFix" not in line[0], line)
 
 print("\nR2. A person changes their own PIN with the one they use now")
 from http.server import ThreadingHTTPServer  # noqa: E402

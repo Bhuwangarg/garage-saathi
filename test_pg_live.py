@@ -43,8 +43,9 @@ What must hold, and the finding each section is about:
       made on the copy of a check sent to the office again since is refused, saying so (22 Dec). A field the
       sender's role is never sent cannot be removed by naming it. Without the pair, as a delete, or onto a
       deleted record, as before, W1 included. test_push_base.py has the rest on SQLite.
-  W2  The owner or a supervisor, on the latest copy, can put a reading down: an odometer, a last service,
-      labour hours. They could not, nor can anyone else, nor anyone on an old copy.
+  W2  The owner or a supervisor, on the latest copy, can put labour hours down; they could not, nor can
+      anyone else, nor anyone on an old copy. A bus's own readings the owner alone (22 Dec), and on an
+      old copy too, by the number that was wrong.
   Sent again  A push whose answer was lost, sent again as it was, is answered applied and changes nothing: each
       step of a gate check, a card closed and signed off, a check-in timed by the server, the night list, a name
       on redBus, an edit on an old copy; and a gate check's sending after the office decided on it leaves the
@@ -933,7 +934,16 @@ try:
         check("the owner puts a typed odometer 1,250,000 down to 125,000, and the last service with it",
               landed(a) and got["odometer"] == 125000 and got["lastServiceOdo"] == 124000, str(got))
         a, got = correct("u-sup", "buses", "b-w", {"odometer": 120000})
-        check("a supervisor puts it down again: 120,000", landed(a) and got["odometer"] == 120000, str(got))
+        check("a supervisor puts it down again: it stays, a bus's own reading is the owner's to put down (22 Dec)",
+              landed(a) and got["odometer"] == 125000, str(got))
+        a, got = correct("u-owner", "buses", "b-w", {"odometer": 121000, "odoFix": {"was": 125000, "svcWas": None, "at": ms()}},
+                         old=True)
+        check("the owner does on an old copy, saying which number was wrong: 121,000", landed(a) and got["odometer"] == 121000, str(got))
+        whole = {k: v for k, v in dict(got, odometer=125000).items() if k != "odoFix"}
+        a = send("u-sup", "buses", whole, ms())
+        got = row_of("buses", "b-w")[0]
+        check("  ...and an old phone's whole copy does not raise it to that number again",
+              landed(a) and got["odometer"] == 121000 and got["odoFix"]["was"] == 125000, "%s %s" % (a, got))
         for n, (who, old, alone, want) in enumerate((("u-sup", False, False, 4), ("u-m1", False, False, 10),
                                                      ("u-owner", True, False, 10), ("u-owner", False, True, 10))):
             rid = "jc-w-%d" % n
