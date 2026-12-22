@@ -453,7 +453,8 @@ const no = (call, status) => Object.assign(new Error(call + ' ' + status), { sta
     assert.strictEqual(b.title, 'PINs for RJ14 PB 0001');
     assert(b.body.indexOf('>6071<') >= 0, 'the made PIN is shown');
     assert(b.body.indexOf('>7283<') >= 0, 'a PIN reset for someone else on the bus is shown too');
-    assert(/Not made/.test(b.body) && /1 not made\. Try again from the bus\./.test(b.body), 'the missing one says so');
+    assert(/Not made/.test(b.body) && /1 not made\. Open that person and press New PIN\./.test(b.body), 'the missing one says so');
+    assert.strictEqual(App.slotRows('busCrew', ctx, BUSES[0]).join(''), '', 'and not "from the bus": everybody on it has a login record now, so its row is gone');
     assert(/Driver 2/.test(b.body) && /Conductor/.test(b.body));
     assertNowhere('6071'); assertNowhere('7283');
     b.onClose();
@@ -511,7 +512,7 @@ const no = (call, status) => Object.assign(new Error(call + ' ' + status), { sta
     await settle();
     b = pinSheets()[0].spec;
     assert(/Login deleted/.test(b.body) && /Not made/.test(b.body), b.body);
-    assert(/1 not made\. Try again from the bus\. Only the owner can bring back a deleted login\./.test(b.body), b.body);
+    assert(/1 not made\. Open that person and press New PIN\. Only the owner can bring back a deleted login\./.test(b.body), b.body);
     assert.strictEqual(b.confirmClose, undefined, 'no PIN on it: closing asks nothing');
     b.onClose();
   });

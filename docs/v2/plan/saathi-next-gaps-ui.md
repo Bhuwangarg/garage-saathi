@@ -574,7 +574,8 @@ Opened only by `logins.js` itself with `Kit.sheet.open`, never through `ctx.open
 
 **A bus batch.** Title "PINs for {reg}". Body: one group, one row per person: avatar, title the name, sub the seat
 (Driver 1 / Driver 2 / Conductor), `right` `{ html: '<span class="lg-pin-s">4817</span>' }`. A person the server did
-not make a login for: `right` "Not made" in `--red`, and the footnote "{n} not made. Try again from the bus." Footer
+not make a login for: `right` "Not made" in `--red`, and the footnote "{n} not made. Open that person and press New PIN."
+(the bus's own row is gone by then: they all have a login record). Footer
 primary "Done".
 
 ```
@@ -645,7 +646,7 @@ name"; hint "Type the name". Toast "Name saved".
 | lgBusMaybe / lgEach | The PINs may be made, but nobody has seen them. / Open each person and press New PIN. | PIN शायद बन चुके हैं, पर किसी ने देखे नहीं। / हर व्यक्ति को खोलें और नया PIN दबाएँ। |
 | lgBusRow / lgBusQ / lgBusQ1 / lgOnce / lgMakeAll | Make PINs for this bus ({0}) / Make PINs for {0} people on {1}? / Make a PIN for {0} on {1}? / Each PIN is shown once. / Make the PINs | इस बस के PIN बनाएँ ({0}) / {1} के {0} लोगों के PIN बनाएँ? / {1} पर {0} का PIN बनाएँ? / हर PIN एक ही बार दिखेगा। / PIN बनाएँ |
 | lgPinT / lgBusT / lgShown / lgDone | New PIN / PINs for {0} / Shown once. Tell {0} now or write it down. / Done | नया PIN / {0} के PIN / एक ही बार दिखेगा। {0} को अभी बताएँ या लिख लें। / हो गया |
-| lgNotMade / lgNotMadeN | Not made / {0} not made. Try again from the bus. | नहीं बना / {0} नहीं बने। बस से फिर कोशिश करें। |
+| lgNotMade / lgNotMadeN | Not made / {0} not made. Open that person and press New PIN. | नहीं बना / {0} नहीं बने। उस व्यक्ति को खोलें और नया PIN दबाएँ। |
 | lgWasDel | {0}'s login was deleted. Only the owner can bring it back. | {0} का लॉगिन हटाया जा चुका है। इसे सिर्फ़ मालिक वापस ला सकते हैं। |
 | lgOnlyOwner | Only the owner can bring back a deleted login. | हटाया गया लॉगिन सिर्फ़ मालिक वापस ला सकते हैं। |
 | lgCloseQ / lgCloseMsg / lgKeep / lgClose | Close without the PIN? / You cannot see it again. You would have to make a new one. / Keep it open / Close | PIN के बिना बंद करें? / यह फिर नहीं दिखेगा। नया बनाना पड़ेगा। / खुला रखें / बंद करें |

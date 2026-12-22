@@ -56,7 +56,7 @@ var Logins = (function (root) {
     lgShown: { en: 'Shown once. Tell {0} now or write it down.', hi: 'एक ही बार दिखेगा। {0} को अभी बताएँ या लिख लें।' },
     lgDone: { en: 'Done', hi: 'हो गया' },
     lgNotMade: { en: 'Not made', hi: 'नहीं बना' },
-    lgNotMadeN: { en: '{0} not made. Try again from the bus.', hi: '{0} नहीं बने। बस से फिर कोशिश करें।' },
+    lgNotMadeN: { en: '{0} not made. Open that person and press New PIN.', hi: '{0} नहीं बने। उस व्यक्ति को खोलें और नया PIN दबाएँ।' },
     lgCloseQ: { en: 'Close without the PIN?', hi: 'PIN के बिना बंद करें?' },
     lgCloseMsg: { en: 'You cannot see it again. You would have to make a new one.', hi: 'यह फिर नहीं दिखेगा। नया बनाना पड़ेगा।' },
     lgKeep: { en: 'Keep it open', hi: 'खुला रखें' },
