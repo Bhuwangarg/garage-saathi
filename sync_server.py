@@ -2071,6 +2071,8 @@ APPEND_ONLY_FOR_STAFF = ("audits", "fuel", "def")
 # Who besides a manager may correct or remove a fill (caps.js editFuelFill). The owner
 # gave the crew manager this on 7 Dec; audits stay manager-only.
 FILL_EDITORS = {"fuel": ("crewmanager",), "def": ("crewmanager",)}
+# What somebody is told who corrected a fill that was removed meanwhile (next/screens/profile.js WHY has its words).
+FILL_GONE = "this fill was removed, so the change to it was not saved"
 # What a non-manager may change on a supplier bill after it is entered: marking it
 # paid (togglePaid in app.js). The amount and lines are fixed.
 PURCHASE_STAFF_FIELDS = ("paymentStatus", "paidAt", "paidBy")
@@ -2703,6 +2705,19 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         if data.get("_deleted"):
             return "%s entries cannot be deleted" % store
         return None
+
+    if store in FILL_EDITORS and old:
+        # WHO LOGGED A FILL, AND WHEN, STAY AS THEY WERE, whoever corrects it (the diesel calendar, 22 Dec). Kept, not
+        # refused: the older apps send the whole of their copy, and a correction of the litres is not to come back for
+        # it. A fill from before 7 Dec has no `loggedAt`: it was dated the moment it was typed, so that moment is kept
+        # when its day is moved, once.
+        for f in ("by", "loggedAt"):
+            if old.get(f) is not None:
+                data[f] = old[f]
+            else:
+                data.pop(f, None)
+        if data.get("loggedAt") is None and isinstance(old.get("at"), (int, float)) and data.get("at") != old["at"]:
+            data["loggedAt"] = old["at"]
 
     if store == "purchases" and not manager and old:
         if data.get("_deleted"):
@@ -5538,7 +5553,7 @@ def _merge_stale_fields(store, data, old):
 # for (v2/db.js R_FIELDS). A pair on any other record is not read, as on bc79b27: no client measures `touched`
 # for it, and an empty list from one would put every field of the record back.
 _PAIRED_STORES = frozenset({"jobcards", "buses", "drivers", "components", "gatechecks",
-                            "breakdowns", "vendors", "purchases"})
+                            "breakdowns", "vendors", "purchases", "fuel", "def"})
 # What the paired path never puts back: the server's own stamps, the redaction mark and the delete flag, which
 # keep their own handling, and the record's own key, which push() has already matched to the id it authorised.
 # _SERVER_ONLY's fields are left out beside these: their guard works them out again on every write.
@@ -6560,6 +6575,26 @@ def push(records, actor=None):
                     _note_heard(c, store, rid, heard)
                 applied += 1
                 continue
+            # A REMOVED FILL STAYS REMOVED until somebody puts it back (the diesel calendar, 22 Dec). Putting it back is
+            # `_deleted: false`, named where the write names anything: a fill put back once carries that value ever
+            # after. Sent as it was once more, its answer lost, or removed on this phone too, it has landed and stands
+            # as it is. A correction of it is refused, so that whoever made it is told: as a write to any other deleted
+            # record it brought the fill back, and one that had pulled the removal first changed it unseen.
+            if (actor and store in FILL_EDITORS and isinstance(existing, dict) and existing.get("_deleted")
+                    and may_write(actor["role"], store)):
+                named = touched if isinstance(touched, list) else None
+                back = data.get("_deleted") is False and (named is None or "_deleted" in named)
+                if not back and (named is not None and (not named or "_deleted" in named)
+                                 or _same_except(existing, data, ("_deleted",))):
+                    if not behind:              # the phone's stamp is the later one: it takes the removal only from this
+                        upd = max(upd, now_ms(), row[0] or 0) + 1
+                        rev = _upsert_record(c, store, rid, dict(existing, updatedAt=upd), upd, rev)
+                    applied += 1
+                    continue
+                if not back:
+                    rejected += 1
+                    refused.append({"store": store, "id": rid, "reason": FILL_GONE})
+                    continue
             if actor:
                 seen = data.get("sentAt")       # the sending of a gate check this phone has seen, before any put-back
                 marked = (store == "gatechecks" and _gate_marks_back(

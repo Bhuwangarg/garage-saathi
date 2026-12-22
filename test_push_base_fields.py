@@ -2,8 +2,8 @@
 """Each field of a record base and touched apply to, by each role that writes it, old copy or latest: as 4.7 says.
 
 Contract 4.7 as revised on 19 Dec. A write of jobcards, buses, drivers, components or gatechecks, and since 22 Dec
-of breakdowns, vendors or purchases, sent with `base` and `touched` keeps the stored value of every top-level field `touched` does not name, put back before the guards;
-a field it names and leaves out stays out, unless a rule of 4.4 keeps it (a reading, a list, a map, a card's
+of breakdowns, vendors, purchases, fuel or def, sent with `base` and `touched` keeps the stored value of every
+top-level field `touched` does not name, put back before the guards; a field it names and leaves out stays out, unless a rule of 4.4 keeps it (a reading, a list, a map, a card's
 parts, a piece's history) or the sender's role never receives it. push() holds such a field as None through the
 guards (_keep_untouched), so that a guard reading a missing field as "keep" refuses its removal as it refuses its
 clearing, and takes it out again after the merge. A guard that cannot take that None raises, and the push with it;
@@ -13,7 +13,7 @@ realistic record of each store -- the shapes v2_layout_fleet.py's fleet and Next
 outside, closed, signed off; a bus; a crew record seated and one marked left; a tyre; a gate round open, with the
 office (the office deciding), held (the one who ran it re-checking) and a driver's own with the office (the office
 deciding, on a copy older in another field); a breakdown with its job card and hours; a supplier; a bill to pay and
-one paid -- each field named and left out in turn, by each role that may write
+one paid; a fill of diesel and one of AdBlue -- each field named and left out in turn, by each role that may write
 the store, on the latest copy and on a copy from before somebody else's change.
 
 What must hold, for each push:
@@ -244,6 +244,18 @@ def bill(rid, state):
     return "purchases", rid, [(OWNER, {"amount": 4700, "billNo": "SA-78"})], {} if state == "paid" else {STORE["id"]: pay}
 
 
+def fill(rid, state):
+    t0 = stamp()
+    d = {"id": rid, "busId": "b1", "at": t0 - 86400000, "loggedAt": t0, "by": STORE["id"], "litres": 212.4,
+         "cost": 19600, "odometer": 453634}
+    if state == "fuel":
+        d.update({"full": True, "pump": "IOCL Shahpura", "place": "26.90000, 75.80000", "lat": 26.9, "lng": 75.8,
+                  "odoBelowLast": 454000})
+    must(push(STORE, state, d, t0), "logging " + rid)
+    # Since: the crew manager puts the day right while the litres are being corrected from the pump's bill.
+    return state, rid, [(CM, {"at": t0 - 2 * 86400000, "cost": 19650})], {}
+
+
 SCENES = [(card, "open", (OWNER, SUP, STORE, MECH)), (card, "outside", (OWNER, SUP, STORE, MECH)),
           (card, "done", (OWNER, SUP, STORE, MECH)), (card, "verified", (OWNER, SUP, STORE, MECH)),
           (bus, "", (OWNER, SUP)),
@@ -252,7 +264,8 @@ SCENES = [(card, "open", (OWNER, SUP, STORE, MECH)), (card, "outside", (OWNER, S
           (gate, "open", (SUP, SUP2, OWNER)), (gate, "awaiting", (SUP, SUP2, OWNER)),
           (gate, "held", (SUP, SUP2, OWNER)), (gate, "driver", (DRV, SUP, OWNER)),
           (trouble, "", (OWNER, SUP)), (supplier, "", (OWNER, SUP, STORE)),
-          (bill, "pending", (OWNER, SUP, STORE)), (bill, "paid", (OWNER, SUP, STORE))]
+          (bill, "pending", (OWNER, SUP, STORE)), (bill, "paid", (OWNER, SUP, STORE)),
+          (fill, "fuel", (OWNER, SUP, CM, STORE)), (fill, "def", (OWNER, SUP, CM, STORE))]
 
 # What the server works out itself on a write it lets through, whatever the body held: a piece's refurbishment
 # count from its history (contract 4.3; the fleet's pieces carry a count their history does not bear out), and a
@@ -269,7 +282,7 @@ def kept(store, field, actor, stored, old):
     guard that keeps it whatever the body says (who closed a card, a signed-off card's sign-off, and a card's crew
     against a mechanic, who does not set it), because it is the record's own key, which push() takes from the
     envelope, because it is the server's own mark on a gate check, which the one who ran it cannot take off (when it
-    was sent or released, the decisions before the last), or because a departure stands against an old copy, its
+    was sent or released, the decisions before the last), because nobody takes off who logged a fill and when, or because a departure stands against an old copy, its
     status named or not (review of 18 Dec, R2-1)."""
     if field == "id" or (store == "drivers" and old and field == "status"
                          and stored.get("status") in ("left", "archived")):
@@ -280,7 +293,8 @@ def kept(store, field, actor, stored, old):
     if (field in (S._MERGE_UNION_BY.get(store) or {}) or field in S._MERGE_MAX.get(store, ())
             or field in S._MERGE_NONNULL_MAX.get(store, ()) or field in S._MERGE_BY_KEY.get(store, ())
             or (store, field) in (("jobcards", "partsUsed"), ("components", "history"))
-            or store == "gatechecks" and field in ("sentAt", "releasedAt", "pastDecisions")):
+            or store == "gatechecks" and field in ("sentAt", "releasedAt", "pastDecisions")
+            or store in ("fuel", "def") and field in ("by", "loggedAt")):
         return True
     return store == "jobcards" and (
         field == "closedBy" or field in ("verifiedBy", "verifiedAt") and stored.get("status") == "verified"

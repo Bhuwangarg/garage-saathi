@@ -305,6 +305,10 @@ const R_FIELDS = {
   breakdowns: [],
   vendors:    [],
   purchases:  [],
+  /* Diesel and AdBlue, since the calendar puts old fills right (22 Dec 2026): one person corrects the litres and another
+   * the day, and the later save took the other's back. */
+  fuel:       [],
+  def:        [],
 };
 /* A field whose JSON is longer than this is not something one person typed --
  * gatechecks.items carries an item's photos, a card can carry an upload that

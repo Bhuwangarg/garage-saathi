@@ -64,6 +64,7 @@ var Profile = (function (root) {
     pfClashKept: { en: 'What you saved was kept and is on its way.', hi: 'आपका बदलाव रखा गया है और भेजा जा रहा है।' },
     pfWhyStale: { en: 'Someone else changed this record first, and your change could not be put on top. Open it, look, and save again.', hi: 'किसी और ने यही रिकॉर्ड पहले बदल दिया और आपका बदलाव उस पर नहीं लग सका। उसे खोलकर देखें और फिर से सेव करें।' },
     pfWhyDecidedOld: { en: 'This check changed after you decided. Look at it again, then decide.', hi: 'आपके फ़ैसले के बाद यह जाँच बदल गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' },
+    pfWhyFillGone: { en: 'This fill was removed meanwhile, so your change to it was not saved.', hi: 'यह फ़िल इस बीच हटा दी गई, इसलिए आपका बदलाव सेव नहीं हुआ।' },
     /* a record's kind: v2's words where it had one (v2/screens/me.js meRec...), then the words the screens use */
     pfRecJob: { en: 'Job card', hi: 'जॉब कार्ड' },
     pfRecBus: { en: 'Bus', hi: 'बस' },
@@ -426,12 +427,13 @@ var Profile = (function (root) {
   }
 
   /* The server's sentence is shown as it comes, as v2 does. These the app knows (v2/sync.js, v2/pullapply.js, and the gate
-     rule of sync_server.py), so it says them in the person's language: only for exactly these, because a sentence that
+     and fill rules of sync_server.py), so it says them in the person's language: only for exactly these, because a sentence that
      merely looks like one of them says something else. */
   var WHY = {
     'stale-unresolved': 'pfWhyStale',
     'this check changed after you decided: look at it again, then decide': 'pfWhyDecidedOld',
-    'this check was sent again after you opened it: look at it again, then decide': 'gateSentAgain'
+    'this check was sent again after you opened it: look at it again, then decide': 'gateSentAgain',
+    'this fill was removed, so the change to it was not saved': 'pfWhyFillGone'
   };
   function whyText(reason) { return WHY.hasOwnProperty(reason) ? W.t(WHY[reason]) : reason; }
   /* Not a refusal, though it arrives with them (v2/sync.js noteConflict): two people changed the same field, this person's

@@ -29,6 +29,30 @@ disagree about how it looks, moves or reads, this doc wins.
      person who corrected it must be told" holds when the two devices never meet before the server does.
    Each rule gets a server test that fails before the change is made.
 
+**What has changed since this was written (22 Dec). Where it differs from the text below, this counts.**
+1. **The owner's answers.** Q1 to Q5 as recommended (UX doc, section 8). On 22 Dec: the change log goes live before
+   this; the supervisors and the crew manager do the clean-up, against the pump's bills; a past month's company bill may
+   change, and the office tells that company. The first month is D8's.
+2. **The server's rules are built** (contract 4.4, `test_fuel_corrections.py`). Who logged a fill and when are kept as
+   stored, not refused, because the older apps send the whole of their copy. `fuel` and `def` are paired stores (contract
+   4.7): a write puts right only the fields that differ from the copy it was made on, so section 7.4's step 6 holds on
+   the server too. The merge bug is fixed: `doEditFill` writes `null`, `''` and `false`.
+3. **The kit has moved on.** A third sheet now replaces the second one with its footer (`replaceTop`), asks about typing
+   first, and the second one's content is gone. So a page (K1) is still what the calendar needs, but the first two reasons
+   under "Why not the third-sheet rule" are the old kit's. K3 and K4 are done (`typed(ev)` in `kit.js`; `askFirst` in
+   `desk.js`): their checks C14 and C15 are still wanted. A sheet is drawn over only when no press is down (`Kit.afterPress`), and what
+   draws itself again uses `h.renew`.
+4. **"Still arriving"** is `arriving(ctx, again)` in `next/screens/fleet.js`: its sentence, or null. The calendar uses it.
+5. **The fill form takes a second Save for a reading out of order** (`judge()` in `entrySpec`); the correction form still
+   has the tick, and gets the same rule (D16).
+6. **Pictures of records** are asked for with `Kit.pic(address)` once that is on main. This feature draws none.
+7. **One line is added to the correction form, the Remove question and Add**, because the office has to tell the company:
+   when the fill's day, before or after the change, is in a month before this one, and its bus belongs to a company,
+   `dcBill`: "This changes {company}'s bill for {month}. The office tells them." / "इससे {company} का {month} का बिल बदलेगा।
+   ऑफ़िस उन्हें बताएगा।" Grey (`k-foot`), above Save. For Remove it is the last sentence of the body. A fill moved between
+   two companies' buses names both, each on its own line.
+8. Line numbers below are those of 18 Dec.
+
 ---
 
 ## 1. Floor, tokens, icons
