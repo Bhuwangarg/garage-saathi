@@ -129,6 +129,8 @@ PORT_VARS = {
     # "Edit this fill" by each login that may correct a fill (18 Dec): what was taken off a fill stays off on the
     # server and on the phone, read back after the phone has pulled the server's copy.
     "test_next_fuel.js": "NEXTFUEL_PORT",
+    # Pictures and papers for somebody signed in (22 Dec): a real browser, the server and a photo store closed to the public.
+    "test_next_photos_browser.js": "NEXTPHOTOS_PORT",
     # The desk's pane asks before a click in the list or the sidebar, its own Back or the browser's Back throws away
     # what was typed in it (client sweep, 17 Dec, F6).
     "test_next_desk_browser.js": "NEXTDESK_PORT",

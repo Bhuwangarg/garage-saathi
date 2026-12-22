@@ -89,7 +89,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   const urls = ['ac', 'blankets'].map((k) => (both[k] || {}).photo || '');
   const shown = await p.evaluate(() => Array.from(document.querySelectorAll('[data-sheet] img')).map((i) => i.getAttribute('src') || ''));
   check('C1 gate check: the photo taken while the one before was still going up is on the check, and on the sheet',
-    urls[0] && urls[1] && urls[0] !== urls[1] && urls.every((u) => shown.some((x) => x.split('?')[0] === u.split('?')[0])), { urls, shown });
+    urls[0] && urls[1] && urls[0] !== urls[1] && urls.every((u) => shown.indexOf('/photos/' + u.split('/').pop()) >= 0), { urls, shown });   // asked of the server by name (Kit.pic)
   const stored = async () => (await s.py(`c = S.db(); out["items"] = [json.loads(r[0]).get("items") or {} for r in c.execute("SELECT data FROM records WHERE store='gatechecks'").fetchall() if '"${BUS}"' in r[0]]; c.close()`)).items[0] || {};
   const onServer = await until(async () => { const it = await stored(); return (it.ac || {}).photo && (it.blankets || {}).photo ? it : null; }, 15000);
   check('C1 gate check: both reach the server', onServer && onServer.ac.photo === urls[0] && onServer.blankets.photo === urls[1], onServer);
