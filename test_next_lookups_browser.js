@@ -183,9 +183,8 @@ K.run(launch, async ({ browser, dir, check, server }) => {
     await own.clear('#n4-rvq');
   }
   await typeIn(own, '#n4-rvq', word);
-  /* each word is found on its own, so "4 december" is on the night of the 14th too: every night that says both, and no other */
-  const nights = Array.from({ length: 35 }, (_, i) => { const d = new Date(MID - (4 + i) * DAY); return (d.getDate() + ' ' + MON[d.getMonth()] + ' XX00LK0001 Test words ' + (i === 2 ? '' : i)).toLowerCase(); }).filter((t) => word.split(' ').every((w) => t.indexOf(w) >= 0)).length;
-  check('R a day with its month in full finds that night', await until(async () => (await drawn(own, '#n4-rv-list .n4-rv')) === nights, 3000) && new RegExp('(^| )' + eighth.getDate() + ' ' + MON[eighth.getMonth()].slice(0, 3)).test(await say(own, '#n4-rv-list .n4-rvs')), { nights, said: await say(own, '#n4-rv-list') });
+  /* that night alone: not every night whose words, bus or day have the number in them somewhere, beside the month */
+  check('R a day with its month in full finds that night, and no other', await until(async () => (await drawn(own, '#n4-rv-list .n4-rv')) === 1, 3000) && new RegExp('(^| )' + eighth.getDate() + ' ' + MON[eighth.getMonth()].slice(0, 3)).test(await say(own, '#n4-rv-list .n4-rvs')), await say(own, '#n4-rv-list'));
   await own.click('[data-act="n4Rv"][data-args="low"]');
   check('R a chip narrows what the search found, and says so when nothing is left', await says(own, '#n4-rv-list', /No reviews under Low ratings/), await say(own, '#n4-rv-list'));
   await own.clear('#n4-rvq'); await typeIn(own, '#n4-rvq', 'xyzzy');

@@ -15,6 +15,15 @@
  *   G5  at the desk, a new person's form with "Already in the crew bank?" over it: every line is as it was typed when it is
  *       back, and Save sends them.
  *   G6  at the desk, a page scrolled down, a job card opened from it and closed: it stands where it was left.
+ *   G7  what is searched for in a list, or chosen in a sheet, is the sheet's own, and it follows the records all the same:
+ *       bills, suppliers and one supplier, parts running low and one part, tyres and parts on buses, gate passes and one
+ *       pass, every job card and those of one bus, the workshop, a job card, who was on a bus, a person's paper. A change
+ *       made elsewhere is on each while it is open, with the cursor in its search box, which stays the box it was: a word
+ *       the phone's keyboard is still making goes on. With nothing new to say, a row stays the element it was.
+ *   G8  a step that is filled in inside a sheet stays while the record under it changes: a new reorder level, the ticks of
+ *       "Who is on it?"; and the sheet says the change when the step is over. One that is only read, a bill in its
+ *       supplier's sheet, says it at once.
+ *   G9  at the desk, with the cursor in the search box of the list, the page beside it says a change at once.
  *
  * Run: node test_next_pages_browser.js       (exits non-zero on any failure)
  * Env: NEXTPAGES_PORT  port for the server (default 8795; scripts/run-tests.py hands each browser suite one of its own)
@@ -40,6 +49,13 @@ def put(store, id, r):
     r = dict(r); r["id"] = w + id; rev = S._upsert_record(c, store, w + id, r, now, rev)
 put("buses", "bus", {"regNo": "XX00 PG 000${n}", "model": "Test Coach", "status": "active", "odometer": 1000})
 put("drivers", "drv", {"name": "Page Driver", "crewRole": "driver", "status": "active", "phone": "900000000${n}", "docs": {}, "busId": w + "bus", "driverSlot": 1})
+put("drivers", "doc", {"name": "Paper Person " + w, "crewRole": "conductor", "status": "active", "phone": "910000000${n}", "docs": {"license": {"number": "OLD-1", "expiry": now + 90 * 86400000}}})
+put("dutylog", "dl", {"crewId": w + "drv", "crewName": "Page Driver", "role": "driver", "busId": w + "bus", "at": now - 30 * 86400000, "reason": "baseline"})
+put("parts", "belt", {"name": "Fan belt " + w, "partNo": "FB-" + w, "category": "Engine", "qty": 1, "unit": "pc", "reorderLevel": 4, "unitCost": 100})
+put("vendors", "ven", {"name": "Traders " + w, "category": "", "phone": "920000000${n}", "gstin": "", "city": "Oldtown"})
+put("purchases", "bill", {"supplier": "Traders " + w, "vendorId": w + "ven", "billNo": "B-" + w, "amount": 700, "items": "belt", "lines": [], "paymentStatus": "pending", "at": now - 4 * 86400000, "by": "u-store"})
+put("gatepasses", "gp", {"no": "GP-" + w, "busId": w + "bus", "vendorName": "Works " + w, "items": "pump", "status": "out", "outAt": now - 2 * 86400000, "at": now - 2 * 86400000, "by": "u-store"})
+put("components", "tyre", {"kind": "tyre", "type": "tyre", "name": "Tyre " + w, "serial": "TY-" + w, "busId": w + "bus", "position": "Front left", "state": "in-service", "fittedAt": now - 20 * 86400000, "events": []})
 for k in range(5):
     put("jobcards", "job%d" % k, {"busId": w + "bus", "problem": "Old noise %d" % k, "priority": "medium", "type": "general", "status": "in-progress",
         "assignees": [{"userId": "u-m1", "task": ""}], "createdAt": now - (9 - k) * 86400000, "enterAt": now - (9 - k) * 86400000})
@@ -72,6 +88,99 @@ async function saved(p, check, where, what, page, row, sheet, fill, save, says, 
   const shutIt = await gone(p, sheet);
   const now = await until(async () => { const t = await flat(p, at(page)); return t.indexOf(says) >= 0 && (!not || t.indexOf(not) < 0) && t; }, 1500);
   check('G1 ' + where + ': ' + what, !!shutIt && !!now, { closed: !!shutIt, wanted: says, says: await flat(p, at(page)) });
+}
+
+/* G7: the sheet, what is searched for in it and in which box, the change made elsewhere, and what it says then */
+const FOLLOW = (w, n) => [
+  ['bills', {}, '#ct-bq', 'Traders ' + w, ['purchases', 'bill', 'amount', 4320 + n], '\u20b94,32' + n],
+  ['suppliers', {}, '#sp-q', 'Traders ' + w, ['purchases', 'bill', 'amount', 5430 + n], '\u20b95,43' + n],
+  ['supplier', { id: w + 'ven' }, null, '', ['vendors', 'ven', 'city', 'Newtown ' + w], 'Newtown ' + w],
+  ['ctLow', {}, null, '', ['parts', 'belt', 'name', 'Long belt ' + w], 'Long belt ' + w],
+  ['part', { id: w + 'belt' }, null, '', ['parts', 'belt', 'qty', 37], '37'],
+  ['pieces', {}, '#gp-q', 'TY-' + w, ['components', 'tyre', 'position', 'Rear left'], 'Rear left'],
+  ['passes', {}, '#gp-q', 'GP-' + w, ['gatepasses', 'gp', 'vendorName', 'Second Works ' + w], 'Second Works ' + w],
+  ['pass', { id: w + 'gp' }, null, '', ['gatepasses', 'gp', 'vendorName', 'Third Works ' + w], 'Third Works ' + w],
+  ['jobHistory', {}, '#jh-q', 'PG000' + n, ['jobcards', 'job1', 'problem', 'Hiss one ' + w], 'Hiss one ' + w],
+  ['jobHistory', { busId: w + 'bus' }, '#jh-q', w + 'job1', ['jobcards', 'job1', 'problem', 'Hiss two ' + w], 'Hiss two ' + w],
+  ['workshop', {}, '#fl-yard-q', 'PG000' + n, ['jobcards', 'job1', 'problem', 'Hiss three ' + w], 'Hiss three ' + w],
+  ['job', { id: w + 'job1' }, null, '', ['jobcards', 'job1', 'problem', 'Hiss four ' + w], 'Hiss four ' + w],
+  ['whoWas', { busId: w + 'bus' }, null, '', ['drivers', 'drv', 'name', 'Seated ' + w], 'Seated ' + w],
+  ['crewDocView', { crewId: w + 'doc', kind: 'license' }, null, '', ['drivers', 'doc', 'docs', { license: { number: 'NEW-2', expiry: Date.now() + 90 * 86400000 } }], 'NEW-2']
+];
+async function follow(p, check, s, where, desk, w, [sheet, args, box, typed, change, says]) {
+  await open(p, sheet, args);
+  await sleep(400);                                     // what it reads as it opens has come
+  const half = typed.slice(0, 4);
+  if (box) {
+    await p.click(box);
+    await p.compose(half);                              // the keyboard is in the middle of the word
+    await p.evaluate((x) => { window.__box = document.querySelector(x); return true; }, box);
+    await sleep(200);
+  }
+  const before = await flat(p, at(sheet));
+  await elsewhere(s, change[0], w + change[1], change[2], change[3]);
+  const came = await until(async () => (await flat(p, at(sheet))).indexOf(says) >= 0, 15000);
+  let kept = true, ends = '';
+  if (box) {
+    kept = await p.evaluate(() => window.__box.isConnected && document.activeElement === window.__box);
+    await p.compose(typed);
+    await p.keys(typed);
+    await sleep(300);
+    ends = await value(p, box);
+  }
+  /* nothing new: the row under the search is the one it was */
+  const same = await p.evaluate(async (x) => {
+    const rows = document.querySelectorAll(x + ' .k-sheet-body [data-act]'), row = rows[rows.length - 1];
+    Session.redraw(); await new Promise((r) => setTimeout(r, 500));
+    return !row || row.isConnected;
+  }, at(sheet));
+  const now = await flat(p, at(sheet));
+  check('G7 ' + where + ': ' + sheet + (args.busId || args.id ? ' of one' : '') + ' says a change made elsewhere while it is open' + (box ? ', around the box somebody is typing in' : ''),
+    before.indexOf(says) < 0 && !!came && kept && ends === typed && same && now.indexOf(says) >= 0,
+    { before: before.indexOf(says) < 0, came: !!came, 'the same box': kept, typed: ends, 'the same row': same, now: now.slice(0, 400) });
+  await shut(p, desk, sheet);
+}
+
+/* G8 */
+async function steps(p, check, s, where, desk, w) {
+  const cached = (store, id, field, v) => until(() => p.evaluate((a) => S.cache[a.store].some((r) => r.id === a.id && r[a.field] === a.v), { store, id, field, v }), 15000);
+  await open(p, 'part', { id: w + 'belt' });
+  await p.click(at('part') + ' [data-act="ctLevel"]');
+  await p.waitForSelector('#ct-level', { timeout: 5000 });
+  await p.clear('#ct-level'); await p.type('#ct-level', '29');
+  await elsewhere(s, 'parts', w + 'belt', 'qty', 41);
+  await cached('parts', w + 'belt', 'qty', 41); await sleep(500);
+  const typed = await value(p, '#ct-level');
+  if (typed !== null) await p.click(at('part') + ' [data-act="ctLevelSave"]');
+  const page = await until(async () => { const t = await flat(p, at('part')); return /\b41\b/.test(t) && /\b29\b/.test(t) && t; }, 4000);
+  check('G8 ' + where + ': a reorder level half typed stays while the stock of the part changes, is saved, and the part says both', typed === '29' && !!page, { typed, page: (await flat(p, at('part'))).slice(0, 300) });
+  await shut(p, desk, 'part');
+
+  await open(p, 'job', { id: w + 'job2' });
+  await p.click(at('job') + ' [data-act="jCrew"]');
+  await p.waitForSelector(at('job') + ' .fl-backrow', { timeout: 5000 });
+  const ticks = () => p.evaluate((x) => Array.from(document.querySelectorAll(x + ' .k-sheet-body [data-act]')).map((e) => e.outerHTML.length).join(), at('job'));
+  await p.click(at('job') + ' .k-group .k-row:last-child');
+  await sleep(200);
+  const was = await ticks();
+  await elsewhere(s, 'jobcards', w + 'job2', 'problem', 'Under the list ' + w);
+  await cached('jobcards', w + 'job2', 'problem', 'Under the list ' + w); await sleep(500);
+  const list = !!(await p.$(at('job') + ' .fl-backrow')), still = await ticks();
+  if (list) await p.click(at('job') + ' .fl-backrow');
+  const card = await until(async () => { const t = await flat(p, at('job')); return t.indexOf('Under the list ' + w) >= 0 && t; }, 3000);
+  check('G8 ' + where + ': the list of who is on a job card stays as it was ticked while the card changes, and Back shows the change', list && was === still && !!card, { list, ticked: was === still, card: !!card });
+  await shut(p, desk, 'job');
+
+  await open(p, 'supplier', { id: w + 'ven' });
+  await p.click(at('supplier') + ' [data-act="spBill"]');
+  await p.waitForSelector(at('supplier') + ' [data-act="ctMarkPaid"]', { timeout: 5000 });
+  await elsewhere(s, 'purchases', w + 'bill', 'paymentStatus', 'paid');
+  const paid = await until(async () => !(await p.$(at('supplier') + ' [data-act="ctMarkPaid"]')) && /Paid/.test(await flat(p, at('supplier'))), 15000);
+  const inStep = !!(await p.$(at('supplier') + ' .fl-backrow'));
+  if (inStep) await p.click(at('supplier') + ' .fl-backrow');
+  const owed = await until(async () => { const t = await flat(p, at('supplier')); return /Nothing owed/i.test(t) && t; }, 3000);
+  check('G8 ' + where + ': a bill open in its supplier\'s sheet says at once that somebody else marked it paid, and the supplier under it too', !!paid && inStep && !!owed, { paid: !!paid, inStep, says: (await flat(p, at('supplier'))).slice(0, 300) });
+  await shut(p, desk, 'supplier');
 }
 
 async function walk(check, { person, s }, where, size, w) {
@@ -155,8 +264,23 @@ async function walk(check, { person, s }, where, size, w) {
   const under = await until(async () => (await flat(p, at('bus'))).indexOf('Under ' + w) >= 0, 1500);
   check('G2 ' + where + ': ...with a form over the page, what is typed in the form stands, and the page under it has the change', typed === 'Half typed' && !!under, { typed, under: !!under });
 
-  if (desk) await atDesk(p, check, s);
+  await shut(p, desk, 'bus');
+  for (const row of FOLLOW(w, desk ? 2 : 1)) await follow(p, check, s, where, desk, w, row);
+  await steps(p, check, s, where, desk, w);
+  if (desk) { await open(p, 'bus', { id: bus }); await atDesk(p, check, s); await beside(p, check, s, w); }
   check(where + ': nothing was thrown', !K.threw(p).length, K.threw(p));
+}
+
+/* G9 */
+async function beside(p, check, s, w) {
+  await p.click('.dk-nav [data-act="dkGo"][data-args="buses"]');
+  await p.waitForSelector('#n4-fq', { timeout: 8000 });
+  await open(p, 'bus', { id: w + 'bus' });
+  await p.click('#n4-fq'); await p.keys('PG');
+  await elsewhere(s, 'buses', w + 'bus', 'model', 'Beside ' + w);
+  const said = await until(async () => (await flat(p, at('bus'))).indexOf('Beside ' + w) >= 0, 15000);
+  const box = await p.evaluate(() => ({ cursor: document.activeElement && document.activeElement.id, value: document.querySelector('#n4-fq').value }));
+  check('G9 desk: with the cursor in the search box of the list, the page beside it says a change at once', !!said && box.cursor === 'n4-fq' && box.value === 'PG', { said: !!said, box });
 }
 
 async function atDesk(p, check, s) {

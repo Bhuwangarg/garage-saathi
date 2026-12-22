@@ -48,7 +48,6 @@ var App = (function (root) {
       shNotSent: { en: 'Not sent yet', hi: 'अभी भेजा नहीं गया' },
       shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
       shUpdated: { en: 'Updated {0}', hi: '{0} अपडेट हुआ' },
-      shNotUpdated: { en: 'Not updated from the server yet', hi: 'सर्वर से अभी अपडेट नहीं हुआ' },
       shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
       shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
       shRefresh: { en: 'Could not refresh · {0}', hi: 'ताज़ा नहीं हुआ · {0}' },
@@ -461,11 +460,18 @@ var App = (function (root) {
      had been saved "Not recorded", and a renamed person the old name; on the phone too a job card made from a bus was not
      among the bus's cards (real saves, 22 Dec 2026). What people do next is enter it again. So the open ones are drawn
      again with every redraw of the screen, which a save brings and a change made elsewhere too, and when the sheet over one
-     closes: only if they say something else by then, and scrolled to where they were.
-     A form is never one: what stands in its boxes would go. Nor is a sheet that keeps a choice of its own (a search, a
-     month) or watches for changes itself: it draws itself. test_next_pages_browser.js. */
-  var PAGES = ['bus', 'person', 'part', 'profile', 'yardMech', 'mechBoard', 'gpPiece', 'ctBill', 'moneyCategory', 'n4Costliest',
-    'n4Bills', 'n4Challans', 'byCompany', 'companyBill'];
+     closes: only if they say something else by then (kit.js renew), and scrolled to where they were.
+     There are two kinds. The ones named here have nothing of their own: each is made again from its spec. One that keeps
+     something, what is searched for or which list is on show, or that has more to draw than its body, says in its spec how it
+     draws itself: `fresh(handle)`. The lists of bills, suppliers, passes, tyres and parts running low, every job card and
+     the job card itself had no such thing, and a storekeeper's list said "Unpaid" of a bill the owner had paid while it was
+     open (a review, the same day).
+     A step or a list that stands in a sheet in place of its view (step.js; jobcard.js pickInto) is never drawn over: when
+     it ends it draws the view itself, from the records as they are by then. (A step that is only read says how it is
+     drawn again, step.js `fresh`.) A form is no page and has no `fresh`: what stands in its boxes would go.
+     test_next_pages_browser.js. */
+  var PAGES = ['bus', 'person', 'profile', 'yardMech', 'mechBoard', 'myScore', 'gpPiece', 'ctBill', 'moneyCategory', 'n4Costliest',
+    'n4Bills', 'n4Challans', 'byCompany', 'companyBill', 'crewDocView'];
   var pages = [];              // the open ones, each as what draws it again; the one in front is last
   function drawPages() {
     if (!state().user) return;
@@ -497,38 +503,47 @@ var App = (function (root) {
     /* A sheet function may return the spec (the contract), or a handle it opened itself (it has .el and
        .close): both work. A spec may carry `onOpen(handle)`, called here right after the kit opens it, which is
        where a sheet wires Kit.on(handle.el, ...) -- the spec is all the sheet function has handed over, so
-       without this nothing could be tapped. The kit ignores keys it does not know. */
+       without this nothing could be tapped. It may carry `fresh(handle)` too (Pages, above). The kit ignores keys it does
+       not know. */
     if (spec.el && typeof spec.close === 'function') return spec;
     var open = function (s) {
       var o = {}, h = null, run = s.onOpen;
       for (var k in s) o[k] = s[k];
       if (!o.name) o.name = name;
       if (originEl && !o.origin) o.origin = originEl;
-      var wire = usageWatch(o.name, o), closed = o.onClose, page = PAGES.indexOf(name) >= 0;
-      /* The sheet made again, and drawn if it says something else now. `o` too: the desk draws a sheet again from it. A
-         sheet whose own record had not come had nothing to wire until now, unless it has been closed or is under another.
+      var wire = usageWatch(o.name, o), closed = o.onClose, page = PAGES.indexOf(name) >= 0, own = s.fresh;
+      /* As it is now: by its own `fresh`, else made again and drawn if it says something else. `o` too: the desk draws a
+         sheet again from it. A sheet whose own record had not come had nothing to wire until now, unless it has been closed
+         or is under another. When the record went, the same name can give another sheet (a paper that was taken off its
+         person: the form for a new one), and that one is not drawn in this one's place.
          (One that hands over a promise of its spec is not made again. None does.) */
       var again = function () {
+        if (!h) return;
+        if (h.el.__step && h.el.__step.fresh) h.el.__step.fresh();
+        if (h.el.querySelector('.fl-backrow')) return;
+        if (typeof own === 'function') { own(h); return; }
         var n = fn(args, context(isDesk()));
-        if (!h || !n || n.body === undefined) return;
+        if (!n || n.body === undefined || (n.name || name) !== o.name) return;
         ['title', 'sub'].forEach(function (k) {
           var line = h.el.querySelector('.k-sheet-' + k), was = said(o[k]);
           o[k] = n[k];
           if (line && said(n[k]) !== was) line.innerHTML = said(n[k]);
         });
-        if (n.body === o.body) return;
         o.body = n.body;
-        h.update(n.body);
+        h.renew(n.body);
         if (typeof run !== 'function' && typeof n.onOpen === 'function') {
           run = n.onOpen;
+          own = n.fresh;
+          enlist();
           if (h.el.isConnected) run(h);
         }
       };
+      var enlist = function () { if ((page || typeof own === 'function') && pages.indexOf(again) < 0) pages.push(again); };
       /* The kit and the desk run it themselves where a sheet opens after a question ("Discard this?"), and the desk each
          time it draws the sheet: that is where its handle is known in every case. */
       o.onOpen = function (x) {
         h = x;
-        if (page && pages.indexOf(again) < 0) pages.push(again);
+        enlist();
         if (typeof run === 'function') run(x);
         if (waits) { waits = false; arriving(again); }              // ...so it is made again when the copy is here
       };
@@ -845,8 +860,8 @@ var App = (function (root) {
     watchErrors();
     root.Kit.setClock(clockNow);
     if (!build()) { started = false; return; }
-    /* The two hooks are the whole of the frame's side of Session. */
-    sess().start({ draw: draw, askPin: askPin });
+    /* The three hooks are the whole of the frame's side of Session. */
+    sess().start({ draw: draw, askPin: askPin, sheets: drawPages });
   }
 
   var api = {

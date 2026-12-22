@@ -353,9 +353,9 @@ var NextCounter = (function (root) {
   }
 
   function vendorOf(vendors, name) {
-    var want = trim(name).toLowerCase(), l = arr(vendors), i;
+    var want = sameName(name), l = arr(vendors), i;
     if (!want) return null;
-    for (i = 0; i < l.length; i++) if (l[i] && !l[i]._deleted && trim(l[i].name).toLowerCase() === want) return l[i];
+    for (i = 0; i < l.length; i++) if (l[i] && !l[i]._deleted && sameName(l[i].name) === want) return l[i];
     return null;
   }
 
@@ -1062,12 +1062,12 @@ var NextCounter = (function (root) {
     var h = null, step = null;
     /* a step that is open stays: the view is drawn again when it ends */
     function late() { K.afterPress(again); }
-    function again() { var c = cacheOf(ctx), q = byId(c.parts, p.id); if (h && q && !(step && step.on())) h.update(partBody(q, c, ctx, again)); }
+    function again() { var c = cacheOf(ctx), q = byId(c.parts, p.id); if (h && q && !(step && step.on())) h.renew(partBody(q, c, ctx, again)); }
     var acts = ctx.can('issuePart') ? [K.button({ label: W.t('ctIssueThis'), kind: 'primary', act: 'ctIssueThis', control: 'part-issue' })] : undefined;
     return {
       name: 'part', title: String(p.name == null ? p.id : p.name),
       sub: [p.category ? String(p.category) : '', p.unit ? String(p.unit) : ''].filter(function (x) { return !!x; }).join(' · ') || undefined,
-      detent: 'large', body: partBody(p, cache, ctx, again), actions: acts,
+      detent: 'large', body: partBody(p, cache, ctx, again), actions: acts, fresh: again,
       onOpen: function (handle) {
         h = handle;
         ctx.load(['ledger', 'purchases', 'components', 'jobcards']).then(late, late);
@@ -1106,10 +1106,7 @@ var NextCounter = (function (root) {
       saveLevel(id, n, ctx).then(function () {
         count('part:level');
         K.toast(W.t(away() ? 'shSavedPhone' : 'ctLevelSaved'));
-        K.afterPress(function () {
-          if (step.on()) { h.dirty(false); step.end(); }
-          if (lowAgain) lowAgain();
-        });
+        K.afterPress(function () { if (step.on()) { h.dirty(false); step.end(); } });
       }, function () { working = false; K.toast(W.t('shNotSaved')); if (step.on()) foot(); });
     });
     return step;
@@ -1117,7 +1114,6 @@ var NextCounter = (function (root) {
 
   /* ===== Running low (the whole list behind "See all") ====================================================== */
 
-  var lowAgain = null;       // the open list's own redraw: a level set on a part over it changes what it says
   function lowSpec(args, ctx) {
     var K = root.Kit;
     function body() {
@@ -1126,14 +1122,13 @@ var NextCounter = (function (root) {
           right: { text: W.t('ctReorderAt', [figure(p), group(Number(p.reorderLevel))]), tone: 'amber' } });
       }) });
     }
+    function again(h) { h.renew(body()); }
     return {
-      name: 'ctLow', title: W.t('ctLowTitle'), detent: 'large', body: body(),
+      name: 'ctLow', title: W.t('ctLowTitle'), detent: 'large', body: body(), fresh: again,
       onOpen: function (h) {
-        lowAgain = function () { h.update(body()); };
-        lowAgain();
+        again(h);                       // the desk brings it back with the body it had at first
         K.on(h.el, 'ctPart', function (b) { ctx.open('part', { id: String(b.args) }, b); });
-      },
-      onClose: function () { lowAgain = null; }
+      }
     };
   }
 
@@ -1767,14 +1762,18 @@ var NextCounter = (function (root) {
 
   function billsSpec(args, ctx) {
     var K = root.Kit, limit = BILL_CAP, q = '', el = null;
-    /* the list alone, under what is typed: for a letter, for the stores once read, and when the first copy is here */
-    var again = function () { var l = el && el.querySelector('#ct-bills-list'); if (l) l.innerHTML = list(); };
+    /* the list alone, under what is typed: for a letter, for the stores once read, and as the bills change */
+    var again = function () { K.renew(el && el.querySelector('#ct-bills-list'), list()); };
     function list() { return billList(cacheOf(ctx), q, limit, arriving(ctx, again)); }
+    var first = list();
     return {
       name: 'bills', title: W.t('ctBills'), detent: 'large',
-      body: K.search({ id: 'ct-bq', placeholder: W.t('ctFindBill') }) + '<div id="ct-bills-list" data-control="bills-list">' + list() + '</div>',
+      body: K.search({ id: 'ct-bq', placeholder: W.t('ctFindBill') }) + '<div id="ct-bills-list" data-control="bills-list">' + first + '</div>', fresh: again,
       onOpen: function (h) {
         el = h.el;
+        K.said(el.querySelector('#ct-bills-list'), first);
+        var box = el.querySelector('#ct-bq');
+        if (box) box.value = q;                         // at the desk it comes back here with a new box
         ctx.load(['purchases', 'parts', 'vendors']).then(again, again);
         el.addEventListener('input', function (ev) { if (ev.target && ev.target.id === 'ct-bq') { q = ev.target.value; limit = BILL_CAP; again(); } });
         K.on(el, 'ctBill', function (b) { ctx.open('ctBill', { id: String(b.args) }, b); });
@@ -1826,8 +1825,13 @@ var NextCounter = (function (root) {
         K.on(h.el, 'ctMarkPaid', function () {
           markPaid(b, ctx).then(function (r) { if (r.ok) h.close(); });
         });
-        /* the supplier the bill was entered against, else the name written on it (parity UI 12.3) */
-        K.on(h.el, 'ctSupplier', function (el) { ctx.open('supplier', b.vendorId ? { id: String(b.vendorId) } : { name: String(b.supplier || '') }, el); });
+        /* the supplier the bill was entered against, else the name written on it (parity UI 12.3): both are handed on, for
+           a supplier who has been taken off the list since */
+        K.on(h.el, 'ctSupplier', function (el) {
+          var to = { name: word(b.supplier) };
+          if (b.vendorId) to.id = String(b.vendorId);
+          ctx.open('supplier', to, el);
+        });
       }
     };
   }

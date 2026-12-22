@@ -70,7 +70,8 @@ var NextSuppliers = (function (root) {
   function esc(s) { return K().esc(s); }
   function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
   function text(v) { return v === null || v === undefined || typeof v === 'object' ? '' : String(v).replace(/^\s+|\s+$/g, ''); }
-  function low(v) { return text(v).toLowerCase(); }
+  /* a name as the counter tells it from another (counter.js sameName): its case and the number of its spaces say nothing */
+  function low(v) { return text(v).toLowerCase().replace(/\s+/g, ' '); }
   function arr(l) { return Array.isArray(l) ? l : []; }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
   function offline() { return !!(root.navigator && root.navigator.onLine === false); }
@@ -199,11 +200,7 @@ var NextSuppliers = (function (root) {
   function wrap(s) { return { html: '<span class="sh-wrap">' + esc(s) + '</span>' }; }
   function dayText(at, now) { return num(at) === null ? '' : K().day(at, new Date(at).getFullYear() !== new Date(now).getFullYear()); }
   function footLine(s) { return '<p class="k-foot">' + esc(s) + '</p>'; }
-  function updated(now) {
-    var at = null;
-    try { at = root.NextToday.util.lastSyncAt(); } catch (e) { /* no line then */ }
-    return at ? footLine(tt('shUpdated', [K().ago(at, now)])) : '';
-  }
+  function updated(ctx, again) { var s = root.NextToday.util.updatedLine(ctx, again); return s ? footLine(s) : ''; }
   function moreButton(left, act) { return '<button type="button" class="k-btn k-btn-plain n4-more" data-act="' + act + '">' + esc(tt('shMore', [Math.min(CAP, left)])) + '</button>'; }
   function lock(name, title) { return { name: name, title: title, detent: 'medium', body: K().empty({ icon: 'lock', title: tt('shNoOpen'), sub: tt('shAsk') }) }; }
 
@@ -220,8 +217,8 @@ var NextSuppliers = (function (root) {
 
   /* Under the search box. `coming`: the first copy of the records is still arriving (app.js ctx.arriving), so the names
      that have come are drawn, and nothing is said of what anybody is owed, or is not. */
-  function listHtml(ix, q, limit, now, coming) {
-    var KT = K(), hit = text(q) ? matcher(q) : function () { return true; }, foot = updated(now);
+  function listHtml(ix, q, limit, now, coming, foot) {
+    var KT = K(), hit = text(q) ? matcher(q) : function () { return true; };
     if (coming) {
       var some = ix.owed.concat(ix.none).filter(hit).sort(byName).slice(0, limit);
       return some.length ? KT.group({ rows: some.map(function (r) { return rowHtml(r, now, true); }).concat([mutedRow(coming)]) }) : KT.skeleton(5);
@@ -240,7 +237,7 @@ var NextSuppliers = (function (root) {
   function suppliersSpec(args, ctx) {
     var KT = K();
     if (!ctx.can('bills')) return lock('suppliers', tt('spTitle'));
-    var q = '', limit = CAP, failed = false, el = null, again = false, ix = null, from = [];
+    var q = '', limit = CAP, failed = false, el = null, first = null, ix = null, from = [];
     /* Worked out again only when one of the two lists is another list: a write or a sync puts a new one in the cache. */
     function index() {
       var c = cacheNow();
@@ -250,37 +247,31 @@ var NextSuppliers = (function (root) {
     function region() {
       if (failed || (loaded() && unread())) return KT.error({ title: tt('shCouldNot', [tt('spWhat')]), act: 'spRetry' });
       if (!loaded()) return KT.skeleton(5);
-      return listHtml(index(), q, limit, ctx.now(), ctx.arriving ? ctx.arriving(draw) : '');
+      return listHtml(index(), q, limit, ctx.now(), ctx.arriving ? ctx.arriving(draw) : '', updated(ctx, draw));
     }
-    function draw() { var n = el && el.querySelector('[data-sp-list]'); if (n) n.innerHTML = region(); }
+    function draw() { var n = el && el.querySelector('[data-sp-list]'); if (n) KT.renew(n, region()); }
     function load() { Promise.resolve(ctx.load(STORES)).then(function () { failed = false; draw(); }, function () { failed = true; draw(); }); }
+    first = region();
     return {
       name: 'suppliers', title: tt('spTitle'), detent: 'large',
-      body: KT.search({ id: 'sp-q', placeholder: tt('spSearch') }) + '<div data-sp-list data-control="suppliers-list">' + region() + '</div>',
+      body: KT.search({ id: 'sp-q', placeholder: tt('spSearch') }) + '<div data-sp-list data-control="suppliers-list">' + first + '</div>', fresh: draw,
       /* On the desk this runs again each time a supplier closes back onto the list: the box, the rows and the figures come
          from here, not from the body it had at first. */
       onOpen: function (h) {
         el = h.el;
         var n = el.querySelector('[data-sp-list]'), box = el.querySelector('#sp-q');
-        if (n) n.__spDraw = draw;                        // so a bill paid in the sheet above is off this list (repaint)
         if (box) {
           box.value = q;
           box.addEventListener('input', function () { q = box.value; limit = CAP; draw(); });
         }
         KT.on(el, 'spOpen', function (b) { ctx.open('supplier', { id: String(b.args) }, b); });
         KT.on(el, 'spMore', function () { limit += CAP; draw(); });
-        KT.on(el, 'spRetry', function () { failed = false; if (n) n.innerHTML = KT.skeleton(5); load(); });
-        if (again) draw();
-        again = true;
+        KT.on(el, 'spRetry', function () { failed = false; if (n) KT.renew(n, KT.skeleton(5)); load(); });
+        if (first === null) draw(); else KT.said(n, first);
+        first = null;
         if (!loaded()) load();
       }
     };
-  }
-
-  /* The list again where it stands, under the supplier on a phone. */
-  function repaint() {
-    var doc = root.document, all = doc && doc.querySelectorAll ? doc.querySelectorAll('[data-sp-list]') : [];
-    for (var i = 0; i < all.length; i++) if (all[i].__spDraw) all[i].__spDraw();
   }
 
   /* ===== One supplier ====================================================================================== */
@@ -341,11 +332,12 @@ var NextSuppliers = (function (root) {
     if (!ctx.can('bills')) return lock('supplier', tt('ctSupplier'));
     var limit = CAP, failed = false, hh = null, step = null, fix = null, busy = false, again = false, timer = 0;
 
+    /* a bill hands on both: whoever it was entered against, or once they are off the list, the one of the name on it, as
+       By supplier counts the bill */
     function vendor() {
       var l = arr(cacheNow().vendors), i;
-      if (!id) return root.NextCounter.vendorOf(l, name);
-      for (i = 0; i < l.length; i++) if (l[i] && !l[i]._deleted && String(l[i].id) === id) return l[i];
-      return null;
+      for (i = 0; id && i < l.length; i++) if (l[i] && !l[i]._deleted && String(l[i].id) === id) return l[i];
+      return name ? root.NextCounter.vendorOf(l, name) : null;
     }
     function coming() { return ctx.arriving ? ctx.arriving(draw) : ''; }
     function title() { var v = loaded() ? vendor() : null; return v ? nameOf(v) : (name || tt('ctSupplier')); }
@@ -353,17 +345,17 @@ var NextSuppliers = (function (root) {
       if (failed || (loaded() && unread())) return KT.error({ title: tt('shCouldNot', [tt('spWhatOne')]), act: 'spRetry' });
       if (!loaded()) return KT.skeleton(4);
       var c = cacheNow(), v = vendor(), wait = coming(), now = ctx.now();
-      if (!v && (id || !name)) return wait ? KT.skeleton(4) : KT.empty({ icon: 'people', title: tt('spGone') });
+      if (!v && !name) return wait ? KT.skeleton(4) : KT.empty({ icon: 'people', title: tt('spGone') });
       var bills = billsOf(c.vendors, c.purchases, v, name);
       return (v ? detailsHtml(v, ctx) : (wait ? '' : '<p class="sh-fact">' + esc(tt('spNotOnList')) + '</p>')) +
-        unpaidHtml(bills, now, wait) + updated(now) + billsHtml(bills, limit, now, wait);
+        unpaidHtml(bills, now, wait) + updated(ctx, draw) + billsHtml(bills, limit, now, wait);
     }
     /* Not over a step: what is typed in it stays, and its way back draws this from the records as they are then. */
     function draw() {
       if (!hh || !hh.el || (step && step.on())) return;
       var t = hh.el.querySelector('.k-sheet-title');
       if (t) t.textContent = title();
-      hh.update(body());
+      hh.renew(body());
       watch();
     }
     /* "Not sent yet" goes when it is sent, which nothing tells a sheet: while a bill here says it, the list of what waits
@@ -381,10 +373,14 @@ var NextSuppliers = (function (root) {
 
     /* A bill: the bill sheet's own body, with no way from its supplier to its supplier. */
     function openBill(from) {
-      var c = cacheNow(), b = arr(c.purchases).filter(function (x) { return x && !x._deleted && String(x.id) === String(from.args); })[0];
-      if (!b) { draw(); return; }
-      step = root.NextStep.open(hh, { body: root.NextCounter.billBody(b, c, ctx, { still: true }), onBack: function () { step = null; draw(); }, from: from });
-      step.bill = String(b.id);
+      var id = String(from.args), html = bill();
+      function bill() {
+        var c = cacheNow(), b = arr(c.purchases).filter(function (x) { return x && !x._deleted && String(x.id) === id; })[0];
+        return b ? root.NextCounter.billBody(b, c, ctx, { still: true }) : '';
+      }
+      if (!html) { draw(); return; }
+      step = root.NextStep.open(hh, { body: html, fresh: bill, onBack: function () { step = null; draw(); }, from: from });
+      step.bill = id;
     }
     /* Read again first: somebody may have paid it, or its photo may have gone up, since this was drawn. */
     function payBill() {
@@ -399,7 +395,6 @@ var NextSuppliers = (function (root) {
         if (!r || !r.ok) return;
         if (!r.was && offline()) KT.toast(tt('shSavedPhone'));
         if (mine.on()) mine.end(); else draw();
-        repaint();
       }, function () { busy = false; KT.toast(tt('shNotSaved')); });
     }
 
@@ -450,13 +445,12 @@ var NextSuppliers = (function (root) {
           if (typeof App !== 'undefined' && App.count) App.count('supplier:details');
           KT.toast(tt(offline() ? 'shSavedPhone' : 'spFixSaved'));
           if (at.on()) { hh.dirty(false); at.end(); } else draw();
-          repaint();
         });
       }).catch(function () { back('shNotSaved'); });
     }
 
     return {
-      name: 'supplier', title: title(), detent: 'large', body: body(),
+      name: 'supplier', title: title(), detent: 'large', body: body(), fresh: draw,
       onOpen: function (h) {
         hh = h;
         var el = h.el;

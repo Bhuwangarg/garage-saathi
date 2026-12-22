@@ -583,20 +583,12 @@ var NextPasses = (function (root) {
   function commit(ctx, entries) {
     var D = root.DB, stores = [];
     entries.forEach(function (e) { if (stores.indexOf(e.store) < 0) stores.push(e.store); });
-    var done = function () { refreshAll(); return ctx.load(stores).then(function () { ctx.redraw(); }, function () {}); };
+    var done = function () { return ctx.load(stores).then(function () { ctx.redraw(); }, function () {}); };
     if (D && typeof D.putMany === 'function') return Promise.resolve(D.putMany(entries)).then(done);
     var chain = Promise.resolve();
     entries.forEach(function (e) { chain = chain.then(function () { return ctx.write(e.store, e.obj); }); });
-    return chain.then(function () { refreshAll(); });
+    return chain;
   }
-
-  /* The sheets open under another redraw their lists when a write lands (a register behind a closed piece sheet), but
-     never under a press (kit.js afterPress). */
-  var refreshers = [];
-  function refreshAll() {
-    refreshers.slice().forEach(function (f) { K().afterPress(function () { try { f(); } catch (e) { /* a sheet that has gone */ } }); });
-  }
-  function track(fn) { refreshers.push(fn); return function () { var i = refreshers.indexOf(fn); if (i >= 0) refreshers.splice(i, 1); }; }
 
   function offline() { return typeof root.navigator !== 'undefined' && root.navigator && root.navigator.onLine === false; }
 
@@ -668,6 +660,8 @@ var NextPasses = (function (root) {
      piece that is not in the register may only not have come, so nothing is called empty and nothing is counted. */
   function arriving(ctx, redraw) { return ctx.arriving ? ctx.arriving(redraw) : ''; }
   function setSub(el, text) { var s = el.querySelector('.k-sheet-sub'); if (s) s.textContent = text; }
+  /* what is searched for, in a box that was drawn new; the one with the cursor has it (kit.js renew) */
+  function keepTyped(el, q) { var b = el.querySelector('#gp-q'); if (b && b.value !== q) b.value = q; }
   function swap(h, ctx, name, args) { h.close(); setTimeout(function () { ctx.open(name, args); }, 300); }
 
   /* a button's label while its write runs ("Saving"), and back */
@@ -768,25 +762,22 @@ var NextPasses = (function (root) {
 
   function passesSpec(args, ctx) {
     if (!ctx.can('gatePass')) return denied();
-    var st = { view: 'vendor', q: '', shown: CAP, ready: false, failed: false, draw: function () { if (drawn) drawn(); } }, off, drawn = null;
+    var st = { view: 'vendor', q: '', shown: CAP, ready: false, failed: false, draw: function () { if (drawn) drawn(); } }, drawn = null;
     function sub() { return arriving(ctx, st.draw) || t('gpAtVendorN', [passModel(ctx.rows('gatepasses'), ctx.rows('buses'), ctx.now(), 'vendor', '').counts.vendor]); }
     return {
       name: 'passes', title: t('gpPasses'), sub: sub(), detent: 'large',
-      body: '',
+      body: '', fresh: st.draw,
       onOpen: function (h) {
         var el = h.el, ready = function () { return PASS_STORES.every(function (n) { return root.S && root.S.cache ? root.S.cache[n] !== undefined : true; }); };
         var draw = function () {
-          var q = el.querySelector('#gp-q'), had = q === document.activeElement;
-          h.update(st.failed && !ctx.rows('gatepasses').length ? K().error({ title: t('shCouldNot', [t('gpPasses')]), act: 'gpRetry' }) : passesBody(st, ctx, cacheOf(ctx)));
+          h.renew(st.failed && !ctx.rows('gatepasses').length ? K().error({ title: t('shCouldNot', [t('gpPasses')]), act: 'gpRetry' }) : passesBody(st, ctx, cacheOf(ctx)));
           setSub(el, sub());
-          q = el.querySelector('#gp-q');
-          if (q) { q.value = st.q; if (had) q.focus(); }
+          keepTyped(el, st.q);
         };
         drawn = draw;
         var run = loader(h, ctx, PASS_STORES, draw, st);
         if (ready()) { st.ready = true; draw(); }
         run();
-        off = track(draw);
         K().on(el, 'gpView', function (b) { st.view = String(b.args); st.shown = CAP; draw(); });
         K().on(el, 'gpMore', function () { st.shown += CAP; draw(); });
         K().on(el, 'gpRetry', function () { run(); });
@@ -794,11 +785,9 @@ var NextPasses = (function (root) {
         el.addEventListener('input', function (ev) {
           if (!ev.target || ev.target.id !== 'gp-q') return;
           st.q = ev.target.value; st.shown = CAP;
-          var list = el.querySelector('.gp-list');
-          if (list) list.innerHTML = passRowsHtml(st, passModel(ctx.rows('gatepasses'), ctx.rows('buses'), ctx.now(), st.view, st.q), ctx.now(), cacheOf(ctx), arriving(ctx, st.draw));
+          draw();
         });
-      },
-      onClose: function () { if (off) off(); }
+      }
     };
   }
 
@@ -947,33 +936,35 @@ var NextPasses = (function (root) {
     if (!ctx.can('gatePass')) return denied();
     var id = args && (args.id || args.passId), p = byId(ctx.rows('gatepasses'), id), k = K();
     if (!p) return { title: t('gpPasses'), detent: 'medium', body: k.empty({ icon: 'truck', title: t('gpNone') }) };
-    var off;
+    var again = null, atBill = false;            // the photo of its bill stands in place of the slip
+    function later() { if (again && !atBill) again(); }
     return {
       name: 'pass', title: t('gpTitle', [str(p.no)]), sub: passSubHtml(p, ctx.now()), detent: 'large',
-      body: slipSheetBody(p, ctx), actions: passActions(p, ctx),
+      body: slipSheetBody(p, ctx), actions: passActions(p, ctx), fresh: later,
       onOpen: function (h) {
         var el = h.el;
-        var again = function () {
+        atBill = false;
+        again = function () {
           var q = byId(ctx.rows('gatepasses'), id);
           if (!q) return;
-          h.update(slipSheetBody(q, ctx));
+          h.renew(slipSheetBody(q, ctx));
           var sub = el.querySelector('.k-sheet-sub');
           if (sub) sub.innerHTML = passSubHtml(q, ctx.now()).html;
           /* returned on another phone: "Received back" is gone on this draw */
           if (!isOpen(q)) { var b = el.querySelector('[data-act="gpReceive"]'); if (b) b.parentNode.removeChild(b); }
         };
-        ctx.load(PASS_STORES).then(again, again);
-        off = track(again);
+        ctx.load(PASS_STORES).then(later, later);
         K().on(el, 'gpPrint', function () { var q = byId(ctx.rows('gatepasses'), id) || p; printSlip(slipModel(q, cacheOf(ctx), ctx.now())); });
         K().on(el, 'gpReceive', function () { swap(h, ctx, 'passBack', { passId: id }); });
         K().on(el, 'gpBill', function () {
           var q = byId(ctx.rows('gatepasses'), id) || p;
-          if (q.billPhoto) h.update('<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + esc(q.billPhoto) + '"></div>' + '<div class="sh-gap"></div>' +
+          if (!q.billPhoto) return;
+          atBill = true;
+          h.update('<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + esc(q.billPhoto) + '"></div>' + '<div class="sh-gap"></div>' +
             K().group({ rows: [K().row({ act: 'gpBillBack', title: { html: '<span class="gp-tint">' + esc(t('gpBackTo')) + '</span>' } })] }));
         });
-        K().on(el, 'gpBillBack', again);
-      },
-      onClose: function () { if (off) off(); }
+        K().on(el, 'gpBillBack', function () { atBill = false; again(); });
+      }
     };
   }
 
@@ -1139,28 +1130,25 @@ var NextPasses = (function (root) {
 
   function piecesSpec(args, ctx) {
     if (!ctx.can('manageComponents')) return denied();
-    var st = { state: 'in-service', q: '', shown: CAP, partId: args && args.partId ? String(args.partId) : '', ready: false, failed: false, draw: function () { if (drawn) drawn(); } }, off, drawn = null, k = K();
+    var st = { state: 'in-service', q: '', shown: CAP, partId: args && args.partId ? String(args.partId) : '', ready: false, failed: false, draw: function () { if (drawn) drawn(); } }, drawn = null, k = K();
     function sub() {
       var n = pieceModel(ctx.rows('components'), ctx.rows('buses'), 'in-service', '', st.partId).total;
       return arriving(ctx, st.draw) || (n === 1 ? t('gpPiecesOne') : t('gpPiecesN', [n]));
     }
     return {
-      name: 'pieces', title: t('gpPieces'), sub: sub(), detent: 'large', body: '',
+      name: 'pieces', title: t('gpPieces'), sub: sub(), detent: 'large', body: '', fresh: st.draw,
       actions: [k.button({ label: t('gpFitA'), kind: 'primary', act: 'gpFitNew', control: 'pieces-fit' })],
       onOpen: function (h) {
         var el = h.el;
         var draw = function () {
-          var q = el.querySelector('#gp-q'), had = q === document.activeElement;
-          h.update(st.failed && !ctx.rows('components').length ? k.error({ title: t('shCouldNot', [t('gpPieces')]), act: 'gpRetry' }) : piecesBody(st, ctx, cacheOf(ctx)));
+          h.renew(st.failed && !ctx.rows('components').length ? k.error({ title: t('shCouldNot', [t('gpPieces')]), act: 'gpRetry' }) : piecesBody(st, ctx, cacheOf(ctx)));
           setSub(el, sub());
-          q = el.querySelector('#gp-q');
-          if (q) { q.value = st.q; if (had) q.focus(); }
+          keepTyped(el, st.q);
         };
         drawn = draw;
         var run = loader(h, ctx, PIECE_STORES, draw, st);
         if (!root.S || !root.S.cache || PIECE_STORES.every(function (s) { return root.S.cache[s] !== undefined; })) { st.ready = true; draw(); }
         run();
-        off = track(draw);
         K().on(el, 'gpState', function (b) { st.state = String(b.args); st.shown = CAP; draw(); });
         K().on(el, 'gpMore', function () { st.shown += CAP; draw(); });
         K().on(el, 'gpRetry', function () { run(); });
@@ -1169,11 +1157,9 @@ var NextPasses = (function (root) {
         el.addEventListener('input', function (ev) {
           if (!ev.target || ev.target.id !== 'gp-q') return;
           st.q = ev.target.value; st.shown = CAP;
-          var list = el.querySelector('.gp-list');
-          if (list) list.innerHTML = pieceRowsHtml(st, pieceModel(ctx.rows('components'), ctx.rows('buses'), st.state, st.q, st.partId), ctx.now(), cacheOf(ctx), arriving(ctx, st.draw));
+          draw();
         });
-      },
-      onClose: function () { if (off) off(); }
+      }
     };
   }
 
@@ -1410,7 +1396,7 @@ var NextPasses = (function (root) {
     slipModel: slipModel, slipHtml: slipHtml, printHtml: printHtml, buildIssue: buildIssue, buildReturn: buildReturn,
     buildFit: buildFit, buildRemove: buildRemove, positionsFor: positionsFor, issueFlow: issueFlow, returnFlow: returnFlow,
     fitFlow: fitFlow, removeFlow: removeFlow, passesBody: passesBody, piecesBody: piecesBody, pieceBody: pieceBody, issueBody: issueBody,
-    backBody: backBody, fitBody: fitBody, fitReason: fitReason, printSlip: printSlip, _refreshers: refreshers
+    backBody: backBody, fitBody: fitBody, fitReason: fitReason, printSlip: printSlip
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

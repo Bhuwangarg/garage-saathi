@@ -37,7 +37,6 @@ global.W.register = function (o) { Object.keys(o).forEach((k) => { REGISTERED[k]
 realRegister.call(global.W, {
   shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
   shUpdated: { en: 'Updated {0}', hi: '{0} अपडेट हुआ' },
-  shNotUpdated: { en: 'Not updated from the server yet', hi: 'सर्वर से अभी अपडेट नहीं हुआ' },
   shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
   shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
   shNoOpen: { en: 'You cannot open this', hi: 'आप इसे नहीं खोल सकते' },
@@ -119,6 +118,15 @@ test('C13: the day as the card shows it, in either language whatever the app is 
   const day = () => [['8 dec', ['r2']], ['8 दिस॰', ['r2']], ['8 दिस', ['r2']], ['8 december', ['r2']], ['december', ['r1', 'r2']], ['8 oct', ['r4']], ['20 nov', ['r3']]].forEach((c) => assert.deepStrictEqual(finds(c[0]), c[1], '"' + c[0] + '"'));
   day(); inHindi(day);
   assert.ok(RF.textOf(byId('r2'), NAMES).split('\n').indexOf(Kit.day(FL.reviewDay(byId('r2')).ms).toLowerCase()) >= 0, 'the day it finds is the day it draws');
+});
+test('a number beside a month is that day alone: not the 8 of a bus, nor the 18th or the 28th; four digits after it are its year, or the bus', () => {
+  const R = [['a', '2026-12-08', '8063', 'Fine'], ['b', '2026-12-18', '8063', ''], ['c', '2026-12-21', '8063', 'Late on 8 Dec too'], ['d', '2026-12-28', '8063', 'Bad since 18 dec'],
+    ['e', '2026-08-08', '8063', ''], ['f', '2025-12-08', '2026', '']].map((r) => rv(r[0], 3, r[1], 'XX00 PB ' + r[2], r[3], on('c1')));
+  const f = (q) => R.filter((r) => RF.match(r, q, NAMES)).map((r) => r.id).join('');
+  const all = () => [['8063 8 dec', 'ac'], ['8 dec 8063', 'ac'], ['8 dec', 'acf'], ['Dec 8', 'acf'], ['8dec', 'acf'], ['08 Dec.', 'acf'], ['8 decem', 'af'], ['8 दिस', 'af'], ['\u096E दिस॰', 'af'],
+    ['8 dec 2026', 'acf'], ['21 dec 2026', 'c'], ['8 dec, 2025 ramesh', 'f'], ['dec 2025', 'f'], ['December 2026', 'abcdf'], ['2026', 'f'], ['8063', 'abcde'], ['8 aug', 'e'], ['18 dec', 'bd'], ['31 dec', ''], ['8', 'abcdef'],
+    ['8 de', 'abcdf'], ['dec', 'abcdf']].forEach((c) => assert.strictEqual(f(c[0]), c[1], '"' + c[0] + '"'));
+  all(); inHindi(all);
 });
 test('nothing is found across two parts of a review, nor in what a reader cannot see; a letter typed two ways is one letter', () => {
   assert.strictEqual(RF.match(rv('x', 5, '2026-12-03', 'AB1', 'red', on('c3')), 'redimran', NAMES), false);

@@ -64,6 +64,7 @@ var NextInbox = (function (root) {
     n4ISecond: { en: '{0}. Closed {1} ago by {2}. Needs a second signature.', hi: '{0}। {1} पहले {2} ने बंद किया। दूसरे दस्तख़त चाहिए।' },
     n4IBreakN: { en: '{0} breakdowns', hi: '{0} ब्रेकडाउन' },
     n4IBreakWhy: { en: '{0} breakdowns in 30 days: {1}. The fleet average is {2}.', hi: '30 दिन में {0} ब्रेकडाउन: {1}। बेड़े का औसत {2} है।' },
+    n4IBreakWhyN: { en: '{0} breakdowns in 30 days: {1}.', hi: '30 दिन में {0} ब्रेकडाउन: {1}।' },
     n4INoDriver: { en: 'No driver tonight', hi: 'आज रात ड्राइवर नहीं' },
     n4INoConductor: { en: 'No conductor tonight', hi: 'आज रात कंडक्टर नहीं' },
     n4INoCrew: { en: 'No crew tonight', hi: 'आज रात क्रू नहीं' },
@@ -438,7 +439,8 @@ var NextInbox = (function (root) {
   /* The average is over EVERY bus in the fleet, to one decimal. v2's attention.js still takes it over the buses that broke
      down alone, so a bus that broke down three times while no other did was "on the average" and never said (parity UI
      11.4, D6). A breakdown of a bus that has left the fleet counts in neither figure. What failed is said in words
-     (next/sheets/breakdown.js, which loads after this file and is there by the time anything is drawn). */
+     (next/sheets/breakdown.js, which loads after this file and is there by the time anything is drawn). An average that
+     would read 0.0 is not said: three breakdowns of one bus of a hundred and ten, in the first weeks of writing them down. */
   function breakdownRows(read, me, now) {
     var buses = indexById(live(read('buses'))), list = live(read('breakdowns')), since = now - BREAK_DAYS * DAY;
     var per = Object.create(null), total = 0, fleet = Object.keys(buses).length, B = root.NextBreakdown, i;
@@ -457,7 +459,8 @@ var NextInbox = (function (root) {
       if (n < BREAK_MIN || n <= avg) continue;
       var what = B && B.systemsText ? B.systemsText(e.all) : '', hours = (now - e.last) / HOUR, reg = busName(buses, key);
       var made = row(KINDS[8], {
-        id: key, basis: hours, title: reg, why: W.t('n4IBreakWhy', [String(n), what, F && F.oneDecimal ? F.oneDecimal(avg) : avg.toFixed(1)]),
+        id: key, basis: hours, title: reg,
+        why: Math.round(avg * 10) ? W.t('n4IBreakWhy', [String(n), what, F && F.oneDecimal ? F.oneDecimal(avg) : avg.toFixed(1)]) : W.t('n4IBreakWhyN', [String(n), what]),
         act: { text: String(n) }, busId: key,
         facts: [fact('n4FBus', reg), fact('n4FCount', W.t('n4IBreakN', [n])), fact('n4FWhat', what)],
         links: [{ word: 'n4LBus', sheet: 'bus', args: { id: key } }]

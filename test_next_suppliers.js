@@ -46,11 +46,11 @@ const vendor = (id, name, o) => Object.assign({ id, name, phone: '', gstin: '', 
 const bill = (id, o) => Object.assign({ id, supplier: '', billNo: id, amount: 1000, paymentStatus: 'pending', at: NOW - 3 * DAY }, o);
 
 const toasts = [], asked = [];
-let answer = true, online = true, painted = [], fine = false;
+let answer = true, online = true, fine = false;
 Kit.toast = (s) => { toasts.push(s); };
 Kit.dialog = (o) => { asked.push(o); return Promise.resolve(answer); };
 Object.defineProperty(global, 'navigator', { configurable: true, value: { get onLine() { return online; } } });
-global.document = { querySelectorAll: () => painted, documentElement: {} };
+global.document = { documentElement: {} };
 global.matchMedia = () => ({ matches: fine });
 const text = (h) => String(h).replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 const tick = (ms) => new Promise((go) => setTimeout(go, ms || 0));
@@ -59,7 +59,7 @@ function world(role, stores, o) {
   const db = JSON.parse(JSON.stringify(stores)), w = { db, writes: [], opened: [], fail: false };
   global.S.user = { id: 'u-x', role }; global.S.cache = Object.assign({}, stores);
   global.DB = { get: (s, id) => Promise.resolve(JSON.parse(JSON.stringify((db[s] || []).filter((r) => r.id === id)[0] || null))) };
-  toasts.length = asked.length = counted.length = 0; painted = []; answer = true; online = true; fine = false;
+  toasts.length = asked.length = counted.length = 0; answer = true; online = true; fine = false;
   w.ctx = Object.assign({
     user: global.S.user, role, can: (c) => global.Caps.can(role, c), now: () => NOW, rows: (n) => global.S.cache[n] || [], desk: false, redraw() {},
     load: () => Promise.resolve(), arriving: () => '',
@@ -88,7 +88,7 @@ function open(w, name, args) {
   }
   const el = { addEventListener(t, f) { if (t === 'input') s.input.push(f); }, contains: () => true, appendChild() {},
     querySelector(q) { return q === '[data-sp-list]' ? (name === 'suppliers' ? s.list : null) : q[0] === '#' ? box(q.slice(1)) : q === '.k-sheet-act' ? s.foot : q === '.k-sheet-title' ? s.title : { focus() {} }; } };
-  s.h = { el, update(h) { s.html = h; s.boxes = {}; }, dirty(on) { if (on !== undefined) s.isDirty = !!on; return s.isDirty; }, close() { s.closed = true; } };
+  s.h = { el, update(h) { s.html = h; s.boxes = {}; }, renew(h) { if (h !== s.html) this.update(h); }, dirty(on) { if (on !== undefined) s.isDirty = !!on; return s.isDirty; }, close() { s.closed = true; } };
   global.NextStep = { open(h, o) { s.boxes = {}; const st = { o, on: () => s.step === st, end() { s.step = null; s.boxes = {}; o.onBack(); } }; s.step = st; s.foot.innerHTML = o.footer || ''; return st; } };
   if (spec.onOpen) spec.onOpen(s.h);
   s.see = () => text(name === 'suppliers' && s.list.innerHTML !== null ? s.list.innerHTML : s.step ? s.step.o.body : s.html);
@@ -198,6 +198,21 @@ test('a name from an old bill: its supplier when the list has it, else said to b
   assert.ok(t.indexOf('This name is not on the supplier list. Unpaid Total ₹700') === 0 && t.indexOf('Correct the details') < 0 && /Bill b8/.test(t), t);
   assert.ok(text(open(w, 'supplier', { id: 'v4' }).spec.body).indexOf('This supplier is no longer on the list.') >= 0);
 });
+test('a bill hands on the supplier it was entered against and the name on it: one who is off the list leads to the one of that name, who has the bill', () => {
+  const w = world('owner', stores({ purchases: BILLS.concat(bill('b9', { vendorId: 'v4', supplier: 'Agrawal Test Spares', amount: 6000 })) }));
+  const s = open(w, 'supplier', { id: 'v4', name: 'Agrawal Test Spares' }), t = text(s.spec.body);
+  assert.strictEqual(s.spec.title, 'Agrawal Test Spares');
+  assert.ok(/City Kota .*Unpaid Total ₹6,000 .*Bill b9/.test(t), t);
+  assert.strictEqual(open(w, 'supplier', { id: 'v1', name: 'Agrawal Test Spares' }).spec.title, 'Test Auto Electricals', 'the one it was entered against, while they are on the list');
+  const gone = text(open(w, 'supplier', { id: 'v4', name: 'Gone Test' }).spec.body);
+  assert.ok(gone.indexOf('This name is not on the supplier list. Unpaid Total ₹1') === 0 && /Bill b6/.test(gone), gone);
+});
+test('the spaces inside a name say nothing: a bill with two of them is that supplier\'s, on the list and at the counter', () => {
+  const ix = P.indexOf(VENDORS, [bill('d1', { supplier: 'Test  Auto   Electricals', amount: 300 })]);
+  assert.deepStrictEqual([ix.loose, ix.owed.map((r) => [r.id, r.due.owed])], [0, [['v1', 300]]]);
+  assert.strictEqual(global.NextCounter.vendorOf(VENDORS, ' test auto  electricals').id, 'v1');
+  assert.strictEqual(global.NextCounter.vendorOf([vendor('w', 'Shree  Ganesh Auto')], 'Shree Ganesh Auto').id, 'w');
+});
 
 /* ================================================================== 4. Correct the details */
 test('correcting the details writes what changed, onto the record as it stands, and never the name (C21)', async () => {
@@ -234,17 +249,15 @@ test('a write that fails says so and keeps what was typed; with no signal it say
 });
 
 /* ================================================================== 5. a bill */
-test('a bill opens as a step; Mark paid is asked once, on the bill read again, and the list under it is drawn again', async () => {
+test('a bill opens as a step; Mark paid is asked once, on the bill read again, and the supplier says what is owed now', async () => {
   const w = world('store', stores()), s = open(w, 'supplier', { id: 'v1' });
   await s.tap('spBill', 'b1');
   assert.ok(s.step && /Mark paid/.test(s.see()) && s.step.o.body.indexOf('ctSupplier') < 0, 'its supplier is this one: no way to it');
-  let drawn = 0; painted = [{ __spDraw() { drawn++; } }];
   w.db.purchases[0].billPhoto = 'https://x/p.jpg';
   s.tap('ctMarkPaid'); s.tap('ctMarkPaid'); await tick(10);
   assert.strictEqual(asked.length, 1);
   assert.deepStrictEqual(w.writes, [['purchases', Object.assign({}, BILLS[0], { billPhoto: 'https://x/p.jpg', paymentStatus: 'paid', paidAt: NOW, paidBy: 'u-x', updatedAt: NOW })]]);
   assert.strictEqual(s.step, null);
-  assert.strictEqual(drawn, 1);
   assert.ok(s.see().indexOf('Total ₹550 Bills 1 Oldest 2 days') > 0, s.see());
 });
 test('Not yet, or a bill somebody else paid meanwhile: nothing is written', async () => {

@@ -38,7 +38,6 @@ global.W.register = function (o) { Object.keys(o).forEach((k) => { REGISTERED[k]
 realRegister.call(global.W, {
   shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
   shUpdated: { en: 'Updated {0}', hi: '{0} अपडेट हुआ' },
-  shNotUpdated: { en: 'Not updated from the server yet', hi: 'सर्वर से अभी अपडेट नहीं हुआ' },
   shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
   shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
   shNoOpen: { en: 'You cannot open this', hi: 'आप इसे नहीं खोल सकते' },
@@ -257,9 +256,15 @@ test('the foot says when the phone last heard from the server', () => {
   const real = NextToday.util.lastSyncAt;
   try {
     NextToday.util.lastSyncAt = () => NOW - 5 * MIN;
-    assert.ok(/<p class="k-foot">Updated 5 min ago<\/p>$/.test(ask('2026-12-02')));
+    assert.ok(/<p class="k-foot">Updated 5 min ago<\/p>$/.test(open({ busId: 'b1' }, ctxOf('owner', fixture())).answer()));
+    /* a new phone, the log here and the last of the first sync still coming: no line, and it is drawn when that ends */
     NextToday.util.lastSyncAt = () => null;
-    assert.ok(/Not updated from the server yet<\/p>$/.test(ask('2026-12-02')));
+    let ended = null;
+    const w = open({ busId: 'b1' }, ctxOf('owner', fixture(), { arriving: (fn, store) => { if (store !== 'gpsevents') return ''; ended = fn; return 'Loading'; } }));
+    assert.ok(/gone in the log/.test(w.answer()) && w.answer().indexOf('k-foot') < 0, w.answer());
+    NextToday.util.lastSyncAt = () => NOW;
+    ended();
+    assert.ok(/<p class="k-foot">Updated [^<]+<\/p>$/.test(w.answer()), w.answer());
   } finally { NextToday.util.lastSyncAt = real; }
 });
 test('the log is put in order once, and again only when it has been read again; never seatHoldersDuring', () => {

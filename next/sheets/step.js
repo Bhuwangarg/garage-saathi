@@ -11,6 +11,8 @@
  *     o.guard    function -> true while the step holds typing nobody has saved: Back asks "Discard this?" first
  *     o.onBack   draws the sheet's own view again, from its own state (kept html may be old by then)
  *     o.from     the control that opened the step, which has the focus again on the way back (default: the focused one)
+ *     o.fresh    function -> the body as it is now, for a step that is read and not filled in (a bill in its supplier's
+ *                sheet): it is drawn again as the records change, as a page is (app.js Pages). Every other step is let be
  *   step.end()   the view again and nothing asked: after a save, or a choice made
  *   step.on()    whether this step is still the one on show (a save that lands late asks before it draws)
  *
@@ -62,7 +64,9 @@ var NextStep = (function (root) {
       focusOn(el, was.key);
     }
     el.__step = step;
-    h.update('<button type="button" class="fl-backrow" data-act="stepBack">' + root.Icon('back', 16) + '<span>' + K().esc(t('back')) + '</span></button>' + (o.body || ''));
+    var top = '<button type="button" class="fl-backrow" data-act="stepBack">' + root.Icon('back', 16) + '<span>' + K().esc(t('back')) + '</span></button>';
+    h.update(top + (o.body || ''));
+    if (o.fresh) step.fresh = function () { var now = step.on() ? o.fresh() : null; if (now) h.renew(top + now); };
     foot(el, o.footer, o.n, was.cls);
     body.scrollTop = 0;
     K().on(el, 'stepBack', function () {

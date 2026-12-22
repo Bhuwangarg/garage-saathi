@@ -49,10 +49,6 @@ var NextJobHistory = (function (root) {
   function grouped(n) { return root.NextToday.util.group(n); }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
   function loaded(c) { return STORES.every(function (n) { return Array.isArray(c[n]); }); }
-  function lastSync() {
-    var T = root.NextToday;
-    try { return T && T.util && T.util.lastSyncAt ? T.util.lastSyncAt() : null; } catch (e) { return null; }
-  }
   function byIdOf(list) {
     var by = Object.create(null);
     J().live(list).forEach(function (x) { if (by[x.id] === undefined) by[x.id] = x; });
@@ -93,20 +89,19 @@ var NextJobHistory = (function (root) {
   }
 
   /* Every word typed is found in the card's text: the Yard's haystack (bus, fault, town, vendor, each mechanic and task,
-     spaces dropped) and its number. */
-  function words(q) { return String(q || '').toLowerCase().split(/\s+/).filter(Boolean); }
+     spaces dropped) and its number. A Hindi letter with its dot can be typed as one sign or as two: one spelling here. */
+  function plain(s) { return s.normalize ? s.normalize('NFC') : s; }
+  function words(q) { return plain(String(q || '').toLowerCase()).split(/\s+/).filter(Boolean); }
   function matches(e, ws) {
-    if (e.text === null) e.text = root.NextYard.haystack(e.c, e.users, e.buses) + e.id.toLowerCase().replace(/\s+/g, '');
+    if (e.text === null) e.text = plain(root.NextYard.haystack(e.c, e.users, e.buses) + e.id.toLowerCase().replace(/\s+/g, ''));
     for (var i = 0; i < ws.length; i++) if (e.text.indexOf(ws[i]) < 0) return false;
     return true;
   }
 
   /* Who has the card: the outside vendor it went to, else its first mechanic, else nobody yet. */
   function whoOf(e) {
-    var vendor = words1(e.c.externalVendor);
-    if (vendor) return vendor;
-    var cr = J().crew(e.c);
-    return cr.length ? (words1(J().nameOf(e.users, cr[0].userId)) || cr[0].userId) : tt('flYNobody');
+    var vendor = words1(e.c.externalVendor), cr = vendor ? [] : J().crew(e.c);
+    return vendor || (cr.length ? words1(J().nameOf(e.users, cr[0].userId)) || cr[0].userId : tt('flYNobody'));
   }
 
   /* Where the card stands, as the Yard says it: signed off, waiting for sign-off, away, or in our yard. */
@@ -142,10 +137,8 @@ var NextJobHistory = (function (root) {
 
   /* Under the search box: the count, the rows, Show more and the foot; or what stands in their place. `coming`: the first
      copy of the data is still arriving (app.js ctx.arriving), so what is not found may only not have come. */
-  function regionHtml(all, every, now, q, limit, coming) {
-    var K1 = K(), at = lastSync();
-    var foot = at ? '<p class="k-foot">' + esc(tt('shUpdated', [K1.ago(at, now)])) + '</p>'
-      : coming ? '' : '<p class="k-foot">' + esc(tt('shNotUpdated')) + '</p>';
+  function regionHtml(all, every, now, q, limit, coming, updated) {
+    var K1 = K(), foot = updated ? '<p class="k-foot">' + esc(updated) + '</p>' : '';
     if (!all.length) return (coming ? K1.skeleton(5) : K1.empty({ icon: 'list', title: tt('n4FlNoHistory') })) + foot;
     var ws = words(q), hits = ws.length ? all.filter(function (e) { return matches(e, ws); }) : all;
     var n = ws.length ? tt('jhCountOf', [grouped(hits.length), grouped(all.length)]) : (all.length === 1 ? tt('jhCountOne') : tt('jhCount', [grouped(all.length)]));
@@ -180,17 +173,17 @@ var NextJobHistory = (function (root) {
       var c = cacheNow();
       if (failed) return K1.error({ title: tt('shCouldNot', [tt('jhWhat')]), act: 'jhRetry' });
       if (!loaded(c)) return K1.skeleton(5);
-      return regionHtml(list(c), every, ctx.now(), kept[key] || '', limit, ctx.arriving ? ctx.arriving(again) : '');
+      return regionHtml(list(c), every, ctx.now(), kept[key] || '', limit, ctx.arriving ? ctx.arriving(again) : '', root.NextToday.util.updatedLine(ctx, again));
     }
     return {
       name: 'jobHistory', title: title, detent: 'large',
       /* The region is drawn by onOpen, from the state, and not here as well: when "Back to" returns to this entry the desk
          draws it again from its spec, with whatever body it had when it opened, and two hundred rows drawn twice is half
          the time an open takes. */
-      body: K1.search({ id: 'jh-q', placeholder: tt(every ? 'flYSearch' : 'jhSearchBus') }) + '<div id="jh-out" data-control="jobhistory-list"></div>',
+      body: K1.search({ id: 'jh-q', placeholder: tt(every ? 'flYSearch' : 'jhSearchBus') }) + '<div id="jh-out" data-control="jobhistory-list"></div>', fresh: again,
       onOpen: function (h) {
         var el = h.el;
-        function draw() { var o = el.querySelector('#jh-out'); if (o) o.innerHTML = region(); }
+        function draw() { K1.renew(el.querySelector('#jh-out'), region()); }
         redraw = draw;
         function load() {
           Promise.resolve(ctx.load(STORES)).then(function () { failed = false; draw(); }, function () { failed = true; draw(); });

@@ -138,7 +138,9 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await until(() => phone.evaluate((t) => !document.querySelector(t), T('breakdown')), 3000);
   await press(phone, T('bus'), 'belt gone');
   await phone.waitForSelector('#bd-hours');
-  await s.py('with S._lock:\n  c = S.db(); r = json.loads(c.execute("SELECT data FROM records WHERE store=\'breakdowns\' AND id=?", (' + JSON.stringify(off.id) + ',)).fetchone()[0]); r["place"] = "Kotputli"; r["updatedAt"] = S.now_ms(); S._upsert_record(c, "breakdowns", r["id"], r, S.now_ms(), S._base_rev(c)); c.commit(); c.close()');
+  /* what somebody else puts in, on another phone */
+  const elsewhere = (st, id, k, v) => s.py('with S._lock:\n  c = S.db(); st, i, k, v = json.loads(' + JSON.stringify(JSON.stringify([st, id, k, v])) + '); r = json.loads(c.execute("SELECT data FROM records WHERE store=? AND id=?", (st, i)).fetchone()[0]); r[k] = v; r["updatedAt"] = S.now_ms(); S._upsert_record(c, st, i, r, S.now_ms(), S._base_rev(c)); c.commit(); c.close()');
+  await elsewhere('breakdowns', off.id, 'place', 'Kotputli');
   /* it comes to the phone while the sheet stands open on the copy from before it */
   await until(async () => { await phone.evaluate(() => { Sync.tick(); return true; }); await sleep(300); return (await rec(phone, 'breakdowns', 'x.id === "' + off.id + '"')).place === 'Kotputli'; }, 10000);
   await phone.type('#bd-hours', '721');
@@ -151,6 +153,17 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await K.sent(phone);
   const both = await until(async () => { const r = await s.rec('breakdowns', off.id); return r.downtimeHours === 6.5 && r; }, 8000) || await s.rec('breakdowns', off.id);
   check('P5 a correction writes the hours alone: what somebody else put in meanwhile stays', both.downtimeHours === 6.5 && both.place === 'Kotputli' && both.description === 'belt gone', both);
+  /* and when this phone has not heard of it: no signal while the hours are typed, and the server has the other change first */
+  await phone.setOffline(true);
+  await elsewhere('breakdowns', off.id, 'jobId', 'jc-su-x');
+  await phone.clear('#bd-hours');
+  await phone.type('#bd-hours', '7');
+  await phone.click('[data-act="bdSave"]');
+  await toast(phone, /Saved on this phone/);
+  await phone.setOffline(false);
+  await K.sent(phone);
+  const two = await until(async () => { const r = await s.rec('breakdowns', off.id); return r.downtimeHours === 7 && r; }, 8000) || await s.rec('breakdowns', off.id);
+  check('P5 no signal, and somebody linked its job card meanwhile: the server has the hours and the card, and nobody is told anything', two.downtimeHours === 7 && two.jobId === 'jc-su-x' && two.place === 'Kotputli' && !(await phone.evaluate(() => Sync.info().quarantined || 0)), two);
   await phone.click(T('breakdown') + ' .k-close');
 
   /* ================================================================ P6, the storekeeper */
@@ -183,8 +196,11 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await K.sent(store);
   let v = await s.rec('vendors', 'v-su-99');
   check('C21 the server has the GSTIN and the notes, and the name and the phone as they were', v.gstin === '08AABCS1429B1Z7' && v.notes === '' && v.name === 'Zz Test Auto Electricals, Sanganer' && v.phone === '98290 51234', v);
-  /* again with no signal */
+  /* again with no signal, and meanwhile somebody else, whose changes this phone has not heard of, writes a note on the
+     supplier and what is on the bill */
   await store.setOffline(true);
+  await elsewhere('vendors', 'v-su-99', 'notes', 'Paid by cheque');
+  await elsewhere('purchases', 'p-su-b', 'items', 'Test fuses');
   await store.click('[data-act="spFix"]');
   await store.waitForSelector('#sp-city');
   await store.clear('#sp-city'); await store.type('#sp-city', 'Jaipur');
@@ -201,6 +217,8 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   check('P6 no signal: Back asks before typing goes; the details and a bill are saved on the phone', asks && here && await shows(store, V, /Unpaid Nothing owed .*No bill number [^₹]*Not sent yet ₹550 Paid/), await says(store, V));
   await store.setOffline(false);
   check('P6 the signal is back: the server has both, and the bill no longer says "Not sent yet"', await until(async () => (await s.rec('vendors', 'v-su-99')).city === 'Jaipur' && (await s.rec('purchases', 'p-su-b')).paymentStatus === 'paid' && !/Not sent yet/.test(await says(store, V)), 20000), await says(store, V));
+  v = await s.rec('vendors', 'v-su-99'); bill = await s.rec('purchases', 'p-su-b');
+  check('P6 and what somebody else had put in meanwhile is there beside both, and is drawn', v.notes === 'Paid by cheque' && v.gstin === '08AABCS1429B1Z7' && bill.items === 'Test fuses' && await shows(store, V, /Notes Paid by cheque/), { v, bill, said: await says(store, V) });
 
   /* the owner, at the desk, from Money */
   await go(desk, 'money');

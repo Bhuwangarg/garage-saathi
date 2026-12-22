@@ -46,7 +46,6 @@ global.W.register = function (o) { Object.keys(o).forEach((k) => { REGISTERED[k]
 realRegister.call(global.W, {
   shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
   shUpdated: { en: 'Updated {0}', hi: '{0} अपडेट हुआ' },
-  shNotUpdated: { en: 'Not updated yet', hi: 'अभी अपडेट नहीं हुआ' },
   shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
   shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
   shNoOpen: { en: 'You cannot open this', hi: 'आप इसे नहीं खोल सकते' },
@@ -271,6 +270,15 @@ test('the search: the Yard\'s haystack and the card number, every word typed, an
   assert.strictEqual(count(s.shown()), '0 of 10 match');
   assert.ok(s.shown().indexOf('<p class="k-foot">Nothing matches clutch horn</p>') >= 0, s.shown());
   assert.ok(s.shown().indexOf('id="jh-list"') < 0, 'nothing matches stands in place of the list');
+  s.type('');
+});
+test('the search: a Hindi letter with its dot is one letter, typed as one sign or as two', () => {
+  needSheet();
+  const cache = fixture();
+  cache.jobcards = [card('h1', 'b1', { problem: 'गा\u0921\u093C\u0940 बंद' }), card('h2', 'b1', { problem: 'गा\u095C\u0940 गरम' })];
+  const s = openSheet('jobHistory', { busId: 'b1' }, ctxOf('owner', cache));
+  ['गा\u095C\u0940', 'गा\u0921\u093C\u0940'].forEach((q) => { s.type(q); assert.deepStrictEqual(ids(s.shown()).sort(), ['h1', 'h2'], q); });
+  s.type('');
 });
 test('the search uses the Yard\'s own haystack (yard.js exports it), so the two searches cannot drift', () => {
   needSheet();
@@ -361,6 +369,14 @@ test('no jobs, one card, and the foot that says when the phone last heard from t
   try {
     const f = openSheet('jobHistory', { busId: 'b5' }, ctxOf('owner', cache)).shown();
     assert.ok(f.indexOf('<p class="k-foot">Updated 5 min ago</p>') >= 0, f);
+    /* a new phone, its cards here and the last of the first sync still coming: no line, and it is drawn when that ends */
+    NextToday.util.lastSyncAt = () => null;
+    let ended = null;
+    const s = openSheet('jobHistory', { busId: 'b5' }, Object.assign(ctxOf('owner', cache), { arriving: (fn, store) => { if (store !== 'gpsevents') return ''; ended = fn; return 'Loading'; } }));
+    assert.deepStrictEqual([ids(s.shown()), count(s.shown()), s.shown().indexOf('k-foot')], [['one'], '1 job card', -1], s.shown());
+    NextToday.util.lastSyncAt = () => NOW;
+    ended();
+    assert.ok(/<p class="k-foot">Updated [^<]+<\/p>$/.test(s.shown()), s.shown());
   } finally { NextToday.util.lastSyncAt = real; }
 });
 test('while the first copy is arriving: not "No jobs yet", no count, not "Nothing matches"; the cards that have come are drawn', () => {
@@ -457,9 +473,10 @@ test('odd records: a day that is no date, a bus that is gone, a fault that is no
   cache.jobcards = [
     card('o1', 'gone-bus', { problem: { en: 'x' }, createdAt: 'last week', assignees: 'nobody' }),
     card('o2', undefined, { problem: 42, createdAt: NaN, enterAt: null, externalVendor: { name: 'x' } }),
-    card('o3', 'b1', { createdAt: 9e99, status: 'verified', verifiedAt: 'soon', assignees: [null, { userId: 'left' }] }), null];
+    card('o3', 'b1', { createdAt: 9e99, status: 'verified', verifiedAt: 'soon', assignees: [null, { userId: 'left' }] }),
+    card('o4', 'b1', { createdAt: NOW - DAY, assignedTo: { id: 'u-m1' } }), null];
   const s = allCards(cache);
-  assert.deepStrictEqual(ids(s.shown()).sort(), ['o1', 'o2', 'o3']);
+  assert.deepStrictEqual(ids(s.shown()).sort(), ['o1', 'o2', 'o3', 'o4']);
   s.type('42');
   s.type('');
   assert.ok(!/NaN|undefined|Invalid|\[object|>null/.test(s.shown()), s.shown());

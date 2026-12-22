@@ -250,6 +250,10 @@ function makePage(send, b, sessionId, ctx) {
       await page.click(sel, o);
       await S('Input.insertText', { text: String(text) });
     },
+    /* the word a phone's keyboard is still making in the box that has the cursor: another call makes it another word, and
+       keys(text) ends it with that text */
+    async compose(text) { await S('Input.imeSetComposition', { text: String(text), selectionStart: String(text).length, selectionEnd: String(text).length }); },
+    async keys(text) { await S('Input.insertText', { text: String(text) }); },
     /* a box emptied as a person empties it: a click, its text selected, then Backspace as the keyboard sends it */
     async clear(sel, o) {
       await page.click(sel, o);

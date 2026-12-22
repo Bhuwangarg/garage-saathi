@@ -69,7 +69,7 @@ No prefix above is used by any word registered in `next/` today (checked by grep
 | File | Change |
 |---|---|
 | `next/kit.js`, `next/desk.js` | K6 (§2.1) |
-| `next/app.js` | Words `shUpdated` and `shNotUpdated` (§16.1). `USAGE_ACTS` gains `trip:expenses`, `trip:close`, `part:level`, `supplier:details`, `bill:read` (§2.6) |
+| `next/app.js` | Word `shUpdated` (§16.1). `USAGE_ACTS` gains `trip:expenses`, `trip:close`, `part:level`, `supplier:details`, `bill:read` (§2.6) |
 | `next/index.html` | `<script src="/duty.js">` after `/v2/seats.js`; the eight new scripts after `sheets/importxl.js` and before `desk.js`, in the order of the table above; `sheets/parity.css` after `sheets/adoption.css` |
 | `next/sw.js` | The same nine files and `/duty.js` in the precache list. `CACHE` goes from `garage-saathi-next-4` to `garage-saathi-next-5`, or the office keeps the old files |
 | `duty.js` (root) | Two pure additions for the lookup's budget (§17): `index(log)` and `seatHoldersIn(ix, busId, role, from, to)`. `seatHoldersDuring` and everything v1 calls stay as they are |
@@ -335,7 +335,7 @@ paths above are the same for both.
 |---|---|
 | Loading | `Kit.skeleton(n)`, static, after 150ms (`saathi-next-ui.md` §4.19). `n` is given per screen |
 | Could not load | `Kit.error({ title: shCouldNot [what], act })`: "Could not load {what}", then "Tap to try again". A tap loads again |
-| Offline, data on the phone | The screen works on what is on the phone. A foot line says when the phone last heard from the server: "Updated {ago}" (`shUpdated`), or "Not updated from the server yet" (`shNotUpdated`) when it never has |
+| Offline, data on the phone | The screen works on what is on the phone. A foot line says when the phone last heard from the server: "Updated {ago}" (`shUpdated`, drawn by `NextToday.util.updatedLine`). Until the first whole sync of a new phone has ended there is no line; it is drawn when that ends. (Until 22 Dec it said "Not updated from the server yet", under rows that had just come) |
 | Offline, needs the server | Reading a bill (§5.3) and reviews (§9): `Kit.empty({ icon: 'cloud-off' })` or one line, as given |
 | Saved without signal | Toast `shSavedPhone`: "Saved on this phone. It will send when there is a signal." The record's row shows "Not sent yet" (`shNotSent`) while `Sync.pendingIds(store)` holds its id |
 | Too much data | Lists stop at 200 rows. A `k-btn k-btn-plain n4-more` button follows: "Show {n} more" (`shMore`). Search covers every record on the phone |
@@ -360,6 +360,15 @@ paths above are the same for both.
   - every word typed must be found;
   - in bus numbers, spaces are ignored on both sides, so "8117", "PA8117" and "pa 8117" all find "RJ14 PA 8117".
 - **No match:** "Nothing matches {q}" (`shNothing`) as a `k-foot` line in place of the list.
+- **An open sheet follows the records** (added after the review of 22 Dec: a bill the owner had paid stayed "Unpaid" on the
+  storekeeper's open list, over "Updated just now"). Every sheet that is read and not filled in is drawn again when a
+  record it reads has changed, here or on another phone, and when the sheet over it closes. What was searched for, the
+  chip, how many rows are shown and the place it was scrolled to stay, and nothing is redrawn that would say the same.
+  - A sheet with nothing of its own is made again from its spec: it is named in `PAGES` (`next/app.js`). One that keeps a
+    search or a choice gives its spec `fresh(handle)`, which draws it from its own state.
+  - A form is never drawn again, and a step stands in the way of its sheet's redraw until it ends: what was typed stays. A
+    step that is only read (a supplier's bill) gives `NextStep.open` a `fresh` of its own.
+  - It does not wait for the cursor to leave a search box: only what is under the box is drawn.
 
 ### 4.5 Hindi at 360px
 - Facts joined with " · " sit in a `.k-row-sub` wrapped in `<span class="sh-wrap">`, so they wrap and are never cut.
@@ -733,6 +742,11 @@ the supervisor's Fleet segment.
   - the passenger's words;
   - the review's day as it is shown ("3 Dec"), and also in the other language ("3 दिस॰") and with the English month in
     full ("3 december"). A date typed either way finds it.
+- **A number beside a month is that day** (changed after the review of 22 Dec: "8063 8 dec" gave every December review of
+  the bus, because the 8 was found in its number). A number of one or two digits before or after a month's name, three
+  letters of it or more in English and two in Hindi, with or without a space or a dot, is one day: "8 dec" is not the 18th
+  and not the 28th. It is found in the review's own day and in the passenger's words. Four digits after the month are its
+  year, or the number of a bus. Anywhere else a number is a word like any other, so "2026" finds a bus and not a year.
 - **The chips** (All, Low ratings, Not traced) narrow the matches. Their counts are counts of the matches.
 - **30 cards,** then "Show {n} more", as today.
 - **Nothing matches:** "Nothing matches {q}" in place of the cards. The chips stay, at 0.
@@ -956,7 +970,8 @@ In `busSpec`, the order becomes: head, tiles, `busTop`, Crew (now with On anothe
 
 ### 11.4 The Inbox breakdown row (`inbox.js` `breakdownRows`)
 - **Its sentence, in the reader's language:** "{n} breakdowns in 30 days: {systems}. The fleet average is {avg}."
-  (`n4IBreakWhy`, changed). E.g. "4 breakdowns in 30 days: brakes, engine. The fleet average is 0.3."
+  (`n4IBreakWhy`, changed). E.g. "4 breakdowns in 30 days: brakes, engine. The fleet average is 0.3." Where the average
+  would read 0.0 the second sentence is left out (`n4IBreakWhyN`): one bus of 110 with three, in the first weeks.
   - `{systems}` are the system words (`NextBreakdown.systemWord`), lower-cased in English, most frequent first, then
     in the chip order, joined with ", ".
   - The `n4FWhat` fact uses the same words. A stored code is never shown.
@@ -1004,7 +1019,9 @@ In `busSpec`, the order becomes: head, tiles, `busTop`, Crew (now with On anothe
 | One supplier | One row. "1 bill unpaid" |
 | No permission | Not drawn without `bills` |
 
-### 12.2 Supplier, phone (`args: { id }` or `{ name }`)
+### 12.2 Supplier, phone (`args: { id }`, `{ name }` or both)
+With both, the supplier of that id, and when they are off the list the one of that name, as By supplier counts the bill.
+Names are told apart as at the counter: their case and the number of spaces in them say nothing.
 - **Title.** The supplier's name. No sub.
 1. **Details group** (no head):
    - **Phone.** With a number: icon `phone`, title the number as stored, e.g. "98290 51234". On a phone or tablet,
@@ -1046,7 +1063,7 @@ In `busSpec`, the order becomes: head, tiles, `busTop`, Crew (now with On anothe
 **Correct the details (a step).**
 1. One `Kit.group`:
    - "Phone": `type="tel"`, `maxlength="20"`;
-   - "GSTIN": `autocapitalize="characters"`, `maxlength="15"`;
+   - "GSTIN": `autocapitalize="characters"`, `maxlength="24"`, so that one pasted with its spaces is not cut short;
    - "City": `maxlength="40"`.
 2. A `.fl-lab-t` "Notes", then `<div class="k-group"><textarea class="me-text" id="sp-notes" rows="3"
    maxlength="300">`.
@@ -1064,13 +1081,13 @@ In `busSpec`, the order becomes: head, tiles, `busTop`, Crew (now with On anothe
    - counted as `supplier:details`.
 
 **The bill sheet** (`ctBill`, changed). Its Supplier row gets an act for `bills` holders: `act: 'ctSupplier'`,
-chevron. It opens `supplier` with the bill's `vendorId`, else with its `supplier` name.
+chevron. It opens `supplier` with the `supplier` name on the bill, and its `vendorId` when it has one.
 
 | State | Supplier |
 |---|---|
 | Loading | `Kit.skeleton(4)` |
 | Could not load | `Kit.error`: "Could not load the supplier" (`shCouldNot` + `spWhatOne`) |
-| Gone (an id no longer there) | `Kit.empty({ icon: 'people', title: 'This supplier is no longer on the list.' })` (`spGone`) |
+| Gone (an id no longer there, and no name to go by) | `Kit.empty({ icon: 'people', title: 'This supplier is no longer on the list.' })` (`spGone`) |
 | No bills | Unpaid: "Nothing owed". Bills group: a muted row "No bills yet" (`spNoBills`) |
 | Offline | Works. Saving details keeps them on the phone |
 | No permission | Not drawn without `bills`. No "Correct the details" without `addPurchase` |
@@ -1351,7 +1368,6 @@ Hindi conventions:
 | Id | English | Hindi | Source |
 |---|---|---|---|
 | shUpdated | Updated {0} | {0} अपडेट हुआ | `workshop.js` `wsUpdated` |
-| shNotUpdated | Not updated from the server yet | सर्वर से अभी अपडेट नहीं हुआ | draft |
 
 ### 16.2 `counter.js` (`ct`, new)
 | Id | English | Hindi | Source |
@@ -1495,6 +1511,7 @@ Hindi conventions:
 | bdHoursOff | {0} h off the road | {0} घंटे बंद | v1 `bdHrs`, joined |
 | bdTowedShort | towed | टो हुई | draft |
 | n4IBreakWhy (changed) | {0} breakdowns in 30 days: {1}. The fleet average is {2}. | 30 दिन में {0} ब्रेकडाउन: {1}। बेड़े का औसत {2} है। | Next's, without "all" |
+| n4IBreakWhyN | {0} breakdowns in 30 days: {1}. | 30 दिन में {0} ब्रेकडाउन: {1}। | the first half of the row above |
 
 ### 16.8 `suppliers.js` (`sp`)
 | Id | English | Hindi | Source |

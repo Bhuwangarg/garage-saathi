@@ -4,10 +4,11 @@
  * what v2/boot.js does around them: own the state object `S` those modules read, settle the device once, restore or
  * receive a session, scope the replica to the person, wire sync, and read the stores. It does none of boot.js's
  * drawing: the frame (next/app.js) and the sign-in (next/signin.js) are somebody else's. This file calls them
- * through two hooks and never writes markup:
+ * through three hooks and never writes markup:
  *
  *   Session.hooks.draw({ route })   draw the frame now (the first paint; a redraw after data arrived)
  *   Session.hooks.askPin(user, note) show the PIN pad for this person, with the reason (an ended session)
+ *   Session.hooks.sheets()          draw the open sheets alone: somebody is typing on the screen
  *
  * Each function below names the v2/boot.js function it reproduces, and says what it leaves out and why. Left out on
  * purpose, each one a v2 feature with its own audit history that Saathi Next has not asked for: the density
@@ -28,7 +29,7 @@ var Session = (function (root) {
   var PRUNE_DELAY_MS = 8000;      // v2/boot.js PRUNE_DELAY_MS: housekeeping after the first paint, never before
   var REDRAW_MS = 120;            // v2/boot.js REDRAW_MS: redraws coalesce to one per tick of the poller
 
-  var hooks = { draw: function () {}, askPin: function () {} };
+  var hooks = { draw: function () {}, askPin: function () {}, sheets: function () {} };
   var started = false;
 
   /* Every dependency is looked up when it is needed, never captured at load (v2/boot.js pick()): a script order
@@ -103,7 +104,14 @@ var Session = (function (root) {
     draw(false);
   }
   function draw(moved) {
-    if (!moved && S.user && editing()) { redrawOnBlur(); return; }
+    /* The screen waits until the field is left. The open sheets do not: none of them draws over a field (app.js Pages). On
+       the desk the box somebody searches in is on the screen, whether it is the list's or the sheet's beside it, and the
+       sheet went on saying what was owed before the last bill for as long as the cursor stood there. */
+    if (!moved && S.user && editing()) {
+      redrawOnBlur();
+      try { hooks.sheets(); } catch (e) { if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e); }
+      return;
+    }
     /* A screen that throws must not stop the next redraw: the timer is already cleared. The console line is the
        half that matters (v2/boot.js, the same sentence). */
     try { hooks.draw({ route: moved }); } catch (e) {

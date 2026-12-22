@@ -103,11 +103,6 @@ var NextWhoWas = (function (root) {
   /* ===== drawing ============================================================================================ */
 
   function wrap(s) { return { html: '<span class="sh-wrap">' + esc(s) + '</span>' }; }
-  function footHtml(now) {
-    var T = root.NextToday, at = null;
-    try { at = T && T.util && T.util.lastSyncAt ? T.util.lastSyncAt() : null; } catch (e) { at = null; }
-    return '<p class="k-foot">' + esc(at ? t('shUpdated', [K().ago(at, now)]) : t('shNotUpdated')) + '</p>';
-  }
   function seatHtml(head, people, day, open) {
     var K1 = K();
     return K1.group({ head: head, rows: people.length ? people.map(function (p) {
@@ -125,8 +120,8 @@ var NextWhoWas = (function (root) {
       return K().row({ title: text(c.driverName) || (d && text(d.name)) || '\u2014', sub: wrap((at === null ? '' : clock(at) + ' \u00b7 ') + state) });
     }) });
   }
-  /* what the log says of one bus on one day; `open`: a tap on a person opens them */
-  function answerHtml(busId, dayStr, now, open) {
+  /* what the log says of one bus on one day; `open`: a tap on a person opens them; `updated`: how old this copy is */
+  function answerHtml(busId, dayStr, now, open, updated) {
     var day = dayOf(dayStr);
     if (!busId || !day || day.from > now) return '';      // no day, or one that has not begun: nothing to say of it
     var ix = indexNow(), start = ix.from;
@@ -137,7 +132,7 @@ var NextWhoWas = (function (root) {
     return (start > day.from ? '<p class="sh-fact">' + esc(t('wwPartial', [clock(start)])) + '</p>' : '') +
       seatHtml(t('wwDrivers'), peopleOf(ix, busId, 'driver', day), day, open) +
       seatHtml(t('n4FlConductor'), peopleOf(ix, busId, 'conductor', day), day, open) +
-      gateHtml(gatesOf(cacheNow().gatechecks, busId, dayStr)) + footHtml(now);
+      gateHtml(gatesOf(cacheNow().gatechecks, busId, dayStr)) + (updated ? '<p class="k-foot">' + esc(updated) + '</p>' : '');
   }
 
   /* the bus finder: every bus by number, spaces dropped on both sides */
@@ -174,7 +169,7 @@ var NextWhoWas = (function (root) {
       if (!loaded()) return K1.skeleton(3);
       var wait = coming();
       if (wait) return K1.skeleton(3) + '<p class="k-foot">' + esc(wait) + '</p>';      // a seat may only look empty yet
-      return answerHtml(st.busId, st.day, ctx.now(), ctx.can('crewPerf'));
+      return answerHtml(st.busId, st.day, ctx.now(), ctx.can('crewPerf'), root.NextToday.util.updatedLine(ctx, again));
     }
     function finderRows() {
       if (!Array.isArray(cacheNow().buses)) return K1.skeleton(5);
@@ -188,12 +183,12 @@ var NextWhoWas = (function (root) {
     }
 
     return {
-      name: 'whoWas', title: t('wwTitle'), detent: 'large', body: viewHtml(''),
+      name: 'whoWas', title: t('wwTitle'), detent: 'large', body: viewHtml(''), fresh: function () { if (redraw) redraw(); },
       onOpen: function (h) {
         var el = h.el, step = null;
         function q(sel) { return el.querySelector(sel); }
-        function drawAnswer() { var o = q('#ww-answer'); if (o) o.innerHTML = region(); }
-        function drawFinder() { var o = q('#ww-list'); if (o) o.innerHTML = finderRows(); }
+        function drawAnswer() { K1.renew(q('#ww-answer'), region()); }
+        function drawFinder() { var o = q('#ww-list'); if (o) K1.renew(o, finderRows()); }
         /* The day drawn is the day in the box. The box keeps its own events: choosing a day to look at is not typing that
            could be lost, so closing asks nothing. */
         function wireDay() {
@@ -209,13 +204,13 @@ var NextWhoWas = (function (root) {
           box.addEventListener('change', changed);
         }
         function later() { K1.afterPress(drawAnswer); }
-        function view() { h.update(viewHtml(region())); wireDay(); }
-        /* the stores or the rest of the first copy came: whichever view is open, and in it only what they change */
+        function view() { h.update(viewHtml('')); drawAnswer(); wireDay(); }
+        /* the stores or the rest of the first copy came, or a record changed: whichever view is open, and in it only what
+           they change. The box with the day stays the box it is. */
         redraw = function () {
           drawFinder();
           var r = q('#ww-reg');
-          if (r) r.innerHTML = busRight();
-          drawAnswer();
+          if (r) { K1.renew(r, busRight()); drawAnswer(); }
         };
         function load() {
           Promise.resolve(ctx.load(STORES)).then(function () { st.failed = false; again(); }, function () { st.failed = true; again(); });

@@ -200,6 +200,18 @@ test('breakdowns are the one kind that differs from v2: a bus alone in breaking 
   assert.strictEqual(mine(I.index(even, 'owner', NOW, 'u-sup', []).rows).length, 0, 'every bus on the average');
 });
 
+test('an average that would read as nothing is not said: three breakdowns of one bus in a fleet of 110', () => {
+  const at = (d) => NOW - d * 86400000, buses = Array.from({ length: 110 }, (_, i) => ({ id: 'f' + i, regNo: 'XX00 FL ' + (1000 + i) }));
+  const why = (n) => {
+    const c = Object.assign(fixture(), { buses, breakdowns: Array.from({ length: n }, (_, i) => ({ id: 'k' + i, busId: 'f' + (i < 3 ? 1 : i), system: 'brakes', at: at(2) })) });
+    return Array.from(I.index(c, 'supervisor', NOW, 'u-sup', []).rows).filter((r) => r.id.indexOf('breakdown:') === 0).map((r) => r.why);
+  };
+  assert.deepStrictEqual(why(3), ['3 breakdowns in 30 days: brakes.']);
+  assert.deepStrictEqual(why(6), ['3 breakdowns in 30 days: brakes. The fleet average is 0.1.']);
+  W.setLang('hi');
+  try { assert.deepStrictEqual(why(3), ['30 दिन में 3 ब्रेकडाउन: ब्रेक।']); } finally { W.setLang('en'); }
+});
+
 test('a login that holds no cap for a kind is never read for it (an unheld kind reads no store)', () => {
   const cache = fixture();
   const got = I.index(cache, 'driver', NOW, 'u-x', []);

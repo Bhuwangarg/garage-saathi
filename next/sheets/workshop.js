@@ -193,12 +193,12 @@ var NextWorkshop = (function (root) {
     function paint() {
       if (!open) return;
       var head = ctx.can('addJob') ? '<div class="fl-cta">' + K1.button({ label: tt('wsNewJob'), icon: 'plus', act: 'wsNew', control: 'workshop-new' }) + '</div>' : '';
-      Y.body(open.querySelector('.k-sheet-body'), ctx, { view: view, head: head, redraw: paint });
+      Y.body(open.querySelector('.k-sheet-body'), ctx, { view: view, head: head, redraw: paint, renew: true });
       var sub = open.querySelector('.k-sheet-sub');
       if (sub) sub.textContent = openN();
     }
     return {
-      name: 'workshop', title: tt('wsShop'), sub: openN(), detent: 'large', body: '',
+      name: 'workshop', title: tt('wsShop'), sub: openN(), detent: 'large', body: '', fresh: paint,
       onOpen: function (h) {
         var el = h.el.querySelector('.k-sheet-body');
         open = h.el;

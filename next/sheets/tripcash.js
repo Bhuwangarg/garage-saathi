@@ -411,11 +411,6 @@ var NextTripCash = (function (root) {
       (total > a.length + b.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="tcMore">' + esc(t('shMore', [Math.min(CAP, total - a.length - b.length)])) + '</button>' : '');
   }
 
-  function footLine(ctx) {
-    var at = U().lastSyncAt();
-    return at ? t('shUpdated', [K().ago(at, ctx.now())]) : t('shNotUpdated');
-  }
-
   function tripsSpec(args, ctx) {
     if (!ctx.can('money')) return lockSpec('n4Trips', t('n4MTripsTitle'));
     var period = (args && args.period) || M()._state.period;
@@ -430,7 +425,7 @@ var NextTripCash = (function (root) {
       if (!model || s.some(function (x, i) { return x !== sign[i]; })) { model = listModel(c, M().windowOf(period, now)); sign = s; }
       return tripsHtml(model, q, limit, now, pending, coming, M().periodName(period, now));
     }
-    function foot() { return failed || !loaded(LIST_STORES) || arriving(ctx, again) ? '' : footLine(ctx); }
+    function foot() { return failed || !loaded(LIST_STORES) || arriving(ctx, again) ? '' : U().updatedLine(ctx, again); }
     return {
       name: 'n4Trips', title: t('n4MTripsTitle'), sub: arriving(ctx, again) || undefined, detent: 'large',
       body: K().search({ id: 'tc-q', placeholder: t('tcFind') }) + '<div data-tc-list>' + region() + '</div><p class="k-foot" data-tc-foot>' + esc(foot()) + '</p>',

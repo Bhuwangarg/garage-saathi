@@ -72,7 +72,7 @@ const RECORDS = [
   ['drivers', { id: 'fc-d', name: 'Crew One', crewRole: 'driver', status: 'active', busId: 'fc-c' }],
   ['parts', { id: 'fc-p', name: 'Oil filter', category: 'Filters', qty: 4, unit: 'pc' }],
   ['jobcards', { id: 'fc-j', busId: 'fc-b', problem: 'Brake noise', priority: 'medium', type: 'general', status: 'in-progress', assignees: [{ userId: 'u-m1', task: '' }], createdAt: T0 - DAY, enterAt: T0 - DAY, startAt: T0 - DAY + 60000 }],
-  /* for the Inbox: a job that waits to be signed off, and a bus that broke down three times where the fleet's average is two */
+  /* for the Inbox: a job that waits to be signed off, and a bus that broke down three times where the three of the fleet have 1.3 each */
   ['buses', { id: 'fc-e', regNo: 'XX00 FC 0003', model: 'Test', status: 'active', company: 'Test Travels' }],
   ['jobcards', { id: 'fc-k', busId: 'fc-e', problem: 'Horn weak', priority: 'medium', type: 'general', status: 'done', assignees: [], createdAt: T0 - 4 * DAY, enterAt: T0 - 4 * DAY, closedAt: T0 - 2 * DAY, closedBy: 'u-m1' }]
 ].concat([['fc-e', 3], ['fc-e', 5], ['fc-e', 7], ['fc-b', 9]].map(([busId, d], i) => ['breakdowns', { id: 'fc-x' + i, busId, system: 'engine', at: T0 - d * DAY }]));
@@ -220,7 +220,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   check('F2 a mechanic: with the copy whole, nothing else and nothing done yet', !w && (await words(mech, '#screen')).indexOf(rest[0]) < 0, w);
 
   const sup = await arrive('supervisor', {}), badge = () => words(sup, '.k-tab[data-args="inbox"] .k-tab-n'), inYard = await said(sup, [['flYSubOne']]);
-  const often = await said(sup, [['n4IBreakWhy', '3', 'engine', '2'], ['n4IWaitingN', 2], ['n4IWaitingN', 1]]);
+  const often = await said(sup, [['n4IBreakWhy', '3', 'engine', '1.3'], ['n4IWaitingN', 2], ['n4IWaitingN', 1]]);
   await letGo(sup, 'first');
   await K.until(async () => (await words(sup, '#screen')).indexOf('XX00 FC 0001') >= 0, 15000);
   await K.sleep(700);

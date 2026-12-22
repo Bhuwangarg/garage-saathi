@@ -302,15 +302,19 @@ var NextYard = (function (root) {
       var more = App.slotGroup('yardDone', ctx);      // "Every job card" (jobhistory.js)
       if (more) html += '<div class="sh-gap"></div>' + more;
     }
-    el.innerHTML = html + '</div>';
+    html += '</div>';
+    if (!opts.renew) el.innerHTML = html;
+    else if (!K1.renew(el, html)) return;             // it says what it said, and is wired
 
     var q = el.querySelector('#fl-yard-q');
-    if (q) {
+    if (q && !q.__wired) {                            // the box that has the cursor stays the box it was (kit.js renew)
+      q.__wired = true;
       q.value = v.q;
-      /* The list alone is redrawn as someone types, so the field keeps focus (and the keyboard stays up). */
+      /* The list alone is redrawn as someone types, so the field keeps focus (and the keyboard stays up); a sheet draws
+         all of it around the box. */
       q.addEventListener('input', function () {
         v.q = q.value;
-        el.querySelector('#fl-yard-list').innerHTML = list();
+        if (opts.renew) redraw(); else el.querySelector('#fl-yard-list').innerHTML = list();
       });
     }
     K1.on(el, 'flSeg', function (b) { v.seg = String(b.args); v.filter = null; redraw(); });

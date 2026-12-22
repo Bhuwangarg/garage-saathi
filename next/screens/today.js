@@ -321,6 +321,15 @@ var NextToday = (function (root) {
     var s = root.Sync;
     try { var i = s && s.info ? s.info() : null; return i && isNum(i.lastSyncAt) && i.lastSyncAt > 0 ? i.lastSyncAt : null; } catch (e) { return null; }
   }
+  /* The last line of a sheet that reads this device's copy: "Updated 5 min ago". On a new phone nothing is said until the
+     first whole sync has ended: "Not updated from the server yet" stood under rows that had just come, and stayed (a
+     review, 22 Dec 2026). `again` draws the sheet once it has ended; the GPS events are the last of it. */
+  function updatedLine(ctx, again) {
+    var at = api.util.lastSyncAt();
+    if (at) return W.t('shUpdated', [Kt().ago(at, ctx.now())]);
+    if (ctx.arriving) ctx.arriving(again, 'gpsevents');
+    return '';
+  }
 
   /* The four weekly bars (Juice .weekly-bars): the biggest week is 44px, the rest in proportion, 4px at least; the
      newest is black, the others the track tone. */
@@ -460,7 +469,7 @@ var NextToday = (function (root) {
     util: {
       isNum: isNum, live: live, list: list, lakh: lakh, rupees: rupees, group: group, dayKey: dayKey, weekKey: weekKey,
       sigOf: sigOf, unread: unread, bucketByBus: bucketByBus, rowsFor: rowsFor, fleetOver: fleetOver, standing: standing,
-      dues: dues, billAmount: billAmount, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, arriving: arriving,
+      dues: dues, billAmount: billAmount, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, updatedLine: updatedLine, arriving: arriving,
       COST_STORES: COST_STORES, DAY: DAY, PART_IDS: PART_IDS
     }
   };

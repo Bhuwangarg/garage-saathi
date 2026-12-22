@@ -5,8 +5,8 @@
  * ONE SEARCH, TWO PLACES. Reviews (screens/fleet.js reviewsList) searches every review, the sheet here those of one
  * person, both through found(): every word typed is in the review's text, and that is its bus, the crew it is traced to,
  * the passenger's words, and the day as the card shows it, in both languages and with the month in full in English, so "8
- * Dec", "8 दिस॰" and "8 december" find the same day. The card is fleet.js's own (rvCard), so a review reads the same in
- * both.
+ * Dec", "8 दिस॰" and "8 december" find the same day. A number beside a month is that day and nothing else (words()). The
+ * card is fleet.js's own (rvCard), so a review reads the same in both.
  *
  * FROM THE SERVER, NEVER FROM THIS DEVICE. The reviews are the server's answer (v2/crewrv.js), held for this page alone.
  * With no signal and nothing held the sheet says it needs a connection, and asks again by itself when there is one.
@@ -31,20 +31,61 @@ var NextReviewFind = (function (root) {
   function F() { return root.NextFleet; }
   function esc(s) { return K().esc(s); }
   function text(v) { return typeof v === 'string' || typeof v === 'number' ? String(v) : ''; }
-  /* one spelling for letters that can be typed two ways (a Hindi letter with its dot, as one sign or as two) */
-  function plain(s) { s = String(s).toLowerCase(); return s.normalize ? s.normalize('NFC') : s; }
+  /* one spelling for letters that can be typed two ways (a Hindi letter with its dot, as one sign or as two), and for the
+     digits of a Hindi keyboard */
+  function plain(s) {
+    s = String(s).toLowerCase();
+    if (/[\u0966-\u096f]/.test(s)) s = s.replace(/[\u0966-\u096f]/g, function (c) { return String(c.charCodeAt(0) - 0x966); });
+    return s.normalize ? s.normalize('NFC') : s;
+  }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
 
   /* ===== what a search finds (tested in node) =============================================================== */
 
-  function words(q) { return plain(q === null || q === undefined ? '' : q).split(/\s+/).filter(Boolean); }
-  /* the day in each language and with the month in full: "8 dec", "8 दिस॰", "8 december" */
   var months = null;                 // [{ en, hi }], asked of the word table once: W.all() copies the whole of it
+  function monthNames() {
+    if (months) return months;
+    for (var i = 0, all = W.all(), l = []; i < 12; i++) l.push(all['kitMon' + i] || { en: '', hi: '' });
+    months = l;
+    return l;
+  }
+  /* a month as people type one, with or without its dot: three letters of it or more in English, two in Hindi */
+  function monthOf(w) {
+    w = w ? w.replace(/[.,\u0970]+$/, '') : '';
+    for (var i = 0, l = monthNames(); i < 12; i++) if ((w.length > 2 && MONTHS[i].indexOf(w) === 0) || (w.length > 1 && plain(l[i].hi).indexOf(w) === 0)) return w;
+    return '';
+  }
+  /* What was typed, as what a text must have: words, and { day, year } for a day. "8 dec", "dec 8" and "8dec" are one day.
+     As two words they found the 8 in a bus's number and the 18th and the 28th as well: "8063 8 dec" gave every December
+     review of the bus, 42 for the 2 of that day (a review, 22 Dec 2026). Four digits after a month are its year, or the
+     number of a bus; anywhere else they are never a year. */
+  function words(q) {
+    var ws = plain(q === null || q === undefined ? '' : q).replace(/(^|\s)(\d{1,2})([^\s\d]{2,})(?=\s|$)/g, function (all, gap, n, w) { return monthOf(w) ? gap + n + ' ' + w : all; }).split(/\s+/).filter(Boolean);
+    var out = [], i = 0, n, m;
+    function num(w) { return /^\d{1,2},?$/.test(w || '') ? parseInt(w, 10) + ' ' : ''; }
+    while (i < ws.length) {
+      n = num(ws[i]);
+      m = monthOf(ws[n ? i + 1 : i]);
+      if (!m) { out.push(ws[i++]); continue; }
+      i += n ? 2 : 1;
+      if (!n && (n = num(ws[i]))) i++;
+      var y = /^\d{4}$/.test(ws[i] || '') ? ws[i++] : '';
+      out.push(n || y ? { day: n + m, year: y } : m);
+    }
+    return out;
+  }
+  /* the day in each language and with the month in full, "8 dec", "8 दिस॰", "8 december", and its year as one sign that
+     nobody types: with its digits there, "2026" would find every review of the year */
+  function yearSign(y) { return String.fromCharCode(0xE000 + Number(y) - 2000); }
   function dayText(ms) {
-    var d = new Date(ms), m = d.getMonth(), n = d.getDate() + ' ', i, all;
+    var d = new Date(ms), m = d.getMonth(), n = d.getDate() + ' ', l = monthNames();
     if (ms === null || !isFinite(d.getTime())) return '';
-    if (!months) for (months = [], all = W.all(), i = 0; i < 12; i++) months.push(all['kitMon' + i] || { en: '', hi: '' });
-    return n + months[m].en + '\n' + n + months[m].hi + '\n' + n + MONTHS[m];
+    return n + l[m].en + '\n' + n + l[m].hi + '\n' + n + MONTHS[m] + '\n' + yearSign(d.getFullYear());
+  }
+  function hasDay(hay, w) {
+    if (w.year && hay.indexOf(yearSign(w.year)) < 0 && hay.indexOf(w.year) < 0) return false;
+    for (var i = hay.indexOf(w.day); i >= 0; i = hay.indexOf(w.day, i + 1)) if (!i || !/\d/.test(hay.charAt(i - 1))) return true;
+    return false;
   }
   /* The text of one review. Its parts are on lines of their own, so nothing is found across two of them; the bus number is
      there as written and without its spaces and dashes. `names`: person id -> name. */
@@ -54,7 +95,7 @@ var NextReviewFind = (function (root) {
     return plain(parts.join('\n'));
   }
   function inText(hay, ws) {
-    for (var i = 0; i < ws.length; i++) if (hay.indexOf(ws[i]) < 0) return false;
+    for (var i = 0; i < ws.length; i++) if (typeof ws[i] === 'string' ? hay.indexOf(ws[i]) < 0 : !hasDay(hay, ws[i])) return false;
     return true;
   }
   /* section 9.1's rule for one review: every word of `q` is in it */
@@ -134,10 +175,10 @@ var NextReviewFind = (function (root) {
 
     return {
       name: 'personReviews', title: titleNow(), detent: 'large',
-      body: '<div data-control="personreviews-list"><div id="rf-top"></div><div id="rf-out"></div></div>',
+      body: '<div data-control="personreviews-list"><div id="rf-top"></div><div id="rf-out"></div></div>', fresh: again,
       onOpen: function (h) {
         var el = h.el;
-        function draw() { var o = el.querySelector('#rf-out'); if (o) o.innerHTML = region(); }
+        function draw() { K1.renew(el.querySelector('#rf-out'), region()); }
         var typing = F().perFrame(draw);
         function top() {
           var t = el.querySelector('#rf-top');

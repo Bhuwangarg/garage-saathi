@@ -183,6 +183,7 @@ var Desk = (function (root) {
     up.detail.innerHTML = entryHtml(e.spec, backLabelFor(i));
     var el = up.detail.firstChild;
     e.h.el = el;
+    K().said(bodyOf(e), e.spec.body || '');
     /* typing marks the entry, as the kit marks a sheet and by its rule (kit.js typed: a search box is not typing), on
        each element it is drawn onto */
     el.addEventListener('input', function (ev) { if (K().typed(ev)) e.dirty = true; });
@@ -190,16 +191,17 @@ var Desk = (function (root) {
   }
 
   function handleFor(entry) {
+    function draw(html, over) {
+      var b = entry.h.el && bodyOf(entry);
+      if (!b) return;
+      var s = b.scrollTop;
+      if (over) { K().said(b, html); b.innerHTML = html; } else if (!K().renew(b, html)) return;
+      b.scrollTop = s;
+    }
     return {
       el: null,
-      update: function (html) {
-        if (!entry.h.el) return;
-        var b = entry.h.el.querySelector('.k-sheet-body');
-        if (!b) return;
-        var s = b.scrollTop;
-        b.innerHTML = html;
-        b.scrollTop = s;
-      },
+      update: function (html) { draw(html, true); },
+      renew: function (html) { draw(html, false); },
       dirty: function (on) { if (on !== undefined) entry.dirty = !!on; return entry.dirty; },      // kit.js handleOf
       close: function () { closeEntry(entry); }
     };

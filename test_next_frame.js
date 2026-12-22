@@ -548,7 +548,8 @@ test('somebody typing in a search box when the copy is here types on: a screen i
 function sheetPage(o) {
   const p = copyPage(o), line = {}, shown = [];
   p.win.Kit.sheet.open = (spec) => {
-    const h = { spec, el: { isConnected: true, addEventListener() {}, querySelector: (s) => (line[s] = line[s] || {}) }, close() {}, update: (b) => { shown.push(b); } };
+    const h = { spec, el: { isConnected: true, addEventListener() {}, querySelector: (s) => (s === '.fl-backrow' ? null : (line[s] = line[s] || {})) }, close() {}, update: (b) => { shown.push(b); }, said: spec.body,
+      renew: (b) => { if (b !== h.said) { h.said = b; shown.push(b); } } };
     return h;
   };
   return Object.assign(p, { shown, line: (n) => (line['.k-sheet-' + n] || {}).innerHTML });
