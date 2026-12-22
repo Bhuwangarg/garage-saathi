@@ -13,6 +13,7 @@ DEMONSTRATE the production architecture locally; swap for Supabase / hosted Node
 Run:  python3 sync_server.py        (listens on 0.0.0.0:8766)
 """
 import base64
+import collections
 import hashlib
 import hmac
 import secrets as _secrets
@@ -485,6 +486,7 @@ OWN_ANSWER_ROUTES = frozenset((
     "/health", "/roster",
     "/crew/reviews",      # round 6b: the server's trace of every review, for the logins that read crew performance
     "/bus/now", "/bus/day", "/bus/fix",   # bus timing: owner and supervisor (docs/v2/plan/bus-timing-ui.md 0.3)
+    "/changelog",         # 16 Dec: who changed what, the owner's alone (saathi-next-changelog-ui.md)
 ))
 
 
@@ -809,10 +811,30 @@ class _PgConn:
             self._abort()
             raise
 
+    def aside(self, stmts):
+        """Statements, [(sql, params)], whose failure must not take the transaction with it: behind a savepoint. For
+        execute() a failure ends the transaction, which is right for a record and wrong for a line about one (the
+        change log). The error goes up all the same; what was written before the savepoint stands. A connection that
+        broke is no such failure: then the commit that follows fails, and says so."""
+        # Not through execute(): that ends the transaction when the savepoint cannot be set, and the commit after it
+        # would have nothing in it and still say that all is well.
+        self._run("SAVEPOINT aside", ())
+        try:
+            for sql, params in stmts:
+                self._run(sql.replace("?", "%s"), params)
+            self._run("RELEASE SAVEPOINT aside", ())
+        except Exception:
+            if not self._c.closed:
+                self._run("ROLLBACK TO SAVEPOINT aside", ())
+            raise
+
     def commit(self):
         if getattr(self._mine, "c", None) is None:
             return                      # nothing was asked of the database since the last close()
         try:
+            if self._c.info.transaction_status == self._psycopg.pq.TransactionStatus.INERROR:
+                # Postgres takes COMMIT for a failed transaction as ROLLBACK, and says nothing.
+                raise RuntimeError("a statement of this transaction failed: nothing of it can be committed")
             self._c.commit()
         except Exception:
             self._abort()
@@ -1086,6 +1108,7 @@ def db():
             c.commit()
         except Exception:
             pass
+        _changelog_table(c)
         # Bus timing's server-only tables (bt_*): never records, never pulled.
         try:
             bustime_store.ensure_schema(c)
@@ -1740,7 +1763,7 @@ def login_id_for(actor_id, key, name, role):
     return "u-" + hmac.new(_session_secret().encode(), msg.encode(), hashlib.sha256).hexdigest()[:16]
 
 
-def create_user(name, role, pin, uid=None):
+def create_user(name, role, pin, uid=None, actor=None):
     """Make a login and its roster record. With `uid` (login_id_for) the login may be there already, made by the
     same request before its answer was lost: then it is answered as it stands, with the PIN typed last, and nothing
     is written when that is the PIN it has (a new salt would sign its owner out). None when it has been deleted
@@ -1755,6 +1778,7 @@ def create_user(name, role, pin, uid=None):
             row = c.execute("SELECT name,role,salt,pin_hash FROM users WHERE id=?", (uid,)).fetchone()
             if row and hash_pin(row[2], pin) != row[3]:
                 c.execute("UPDATE users SET salt=?, pin_hash=? WHERE id=?", (salt, hash_pin(salt, pin), uid))
+                _log_login(c, actor, uid, "edit", row[0], pin=True)
                 c.commit()
             if row or _user_tombstoned(c, uid):
                 c.close()
@@ -1763,12 +1787,13 @@ def create_user(name, role, pin, uid=None):
         c.execute("INSERT INTO users(id,name,role,salt,pin_hash) VALUES(?,?,?,?,?)",
                   (uid, name, role, salt, hash_pin(salt, pin)))
         _upsert_record(c, "users", uid, {"id": uid, "name": name, "role": role}, now_ms(), rev)
+        _log_login(c, actor, uid, "add", name, {"name": [None, name], "role": [None, role]})
         c.commit()
         c.close()
     return {"id": uid, "name": name, "role": role}
 
 
-def rename_user(user_id, name):
+def rename_user(user_id, name, actor=None):
     """Correct the name on an account itself, not just on the synced record.
 
     Two places carry a person's name: the `users` table, which is what the
@@ -1797,21 +1822,24 @@ def rename_user(user_id, name):
         data.pop("_deleted", None)
         rev = _base_rev(c)
         _upsert_record(c, "users", user_id, data, now_ms(), rev)
+        if row[1] != name:
+            _log_login(c, actor, user_id, "edit", name, {"name": [row[1], name]})
         c.commit()
         c.close()
     return {"id": row[0], "was": row[1], "name": name, "role": row[2]}
 
 
-def set_pin(user_id, pin):
+def set_pin(user_id, pin, actor=None):
     """Rotate a user's PIN (new salt + hash). Returns False if no such user."""
     with _lock:
         c = db()
-        row = c.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone()
+        row = c.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
         if not row:
             c.close()
             return False
         salt = uuid.uuid4().hex
         c.execute("UPDATE users SET salt=?, pin_hash=? WHERE id=?", (salt, hash_pin(salt, pin), user_id))
+        _log_login(c, actor, user_id, "edit", row[0], pin=True)
         c.commit()
         c.close()
     return True
@@ -6000,6 +6028,302 @@ def _shape_problem(r):
     return None
 
 
+# --- change log (docs/v2/plan/saathi-next-changelog-ui.md) ---------------------------------------------------
+# `usage` is screen-open counting, thousands of rows a day and not a change to the business; the stores the server
+# alone writes are never pushed by a person.
+CHANGELOG_SKIP = frozenset({"usage"}) | frozenset(SERVER_INGEST_ONLY)
+# Stores that are a log already: a new check-in, seat, stock entry, stop, gate check or bus on tonight's list says who
+# wrote it and when, and nothing stood there before. A hundred check-ins a day would bury the changes. A change or
+# removal of one is logged (a gate check's once it has been sent, see _cl_filling). And a login: the request that makes
+# it has its own line (_log_login), and the apps send its record besides.
+CHANGELOG_NO_ADD = frozenset({"attendance", "dutylog", "nightlist", "gatechecks", "ledger", "triplog", "users"})
+CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
+# Kept with no time limit, as the fills themselves are: a corrected figure can be questioned long afterwards.
+CHANGELOG_FOREVER = ("fuel", "def")
+CHANGELOG_SWEEP = 5000                   # how many lines past their time one read removes
+# No app writes a PIN into a record. If somebody does it by hand, the log does not repeat it.
+_CL_SKIP_KEYS = (frozenset({"updatedAt", "rev", "id", "pin", "salt", "pin_hash", "token"})
+                 | frozenset(k for ks in _SERVER_ONLY.values() for k in ks))
+# What a line is about, kept with every line: an edit names only the fields that moved, and by the time the log is read
+# the record may be gone, or never have reached the phone that reads it. A store not named here is known by its name.
+_CL_ABOUT = {
+    "fuel": ("busId", "at"), "def": ("busId", "at"), "trips": ("busId", "startedAt"), "breakdowns": ("busId", "at"),
+    "jobcards": ("busId", "problem"), "driverreports": ("busId", "problem"), "gatechecks": ("busId", "date"),
+    "claims": ("busId",), "components": ("label", "kind", "busId"), "incidents": ("driverId", "busId", "at"),
+    "crewnotes": ("crewId",), "attendance": ("userId", "at"), "dutylog": ("crewName", "regNo"), "nightlist": ("date",),
+    "triplog": ("busId", "day"), "ledger": ("partId",), "purchases": ("billNo", "supplier", "at"),
+    "gatepasses": ("no", "unitName"), "audits": ("at",),
+}
+# Objects whose parts are looked at one by one: "Papers: changed" would not say that a licence's date was moved.
+_CL_OPEN = {"buses": ("docs",), "drivers": ("docs",), "gatechecks": ("items",), "nightlist": ("buses",)}
+# ...and where a part that was not there before is no change but the filling in of a list.
+_CL_OPEN_FILLS = frozenset({"gatechecks", "nightlist"})
+# What an entry of a list keeps in the log: what tells it apart for a person.
+_CL_ITEM = ("userId", "partId", "partName", "name", "title", "label", "type", "cat", "mode", "qty", "amount", "cost",
+            "status", "busId", "from", "to")
+_CL_ITEMS_MAX = 6
+
+
+def _cl_clip(v):
+    """A value as the log keeps it: a photo is named, long text is cut, and of an object only that there is one."""
+    if isinstance(v, str):
+        if v.startswith("data:"):
+            return "(photo)"
+        return v if len(v) <= 200 else v[:200] + "\u2026"
+    return "(changed)" if isinstance(v, (list, dict)) else v
+
+
+def _cl_item(x):
+    if not isinstance(x, dict):
+        return _cl_clip(x)
+    kept = {k: _cl_clip(x[k]) for k in _CL_ITEM if isinstance(x.get(k), (str, int, float)) and x[k] != ""}
+    return kept or "(changed)"
+
+
+def _cl_list(items):
+    """Up to six entries of a list, then how many more there were, as a number."""
+    kept = [_cl_item(x) for x in items[:_CL_ITEMS_MAX]]
+    return kept + [len(items) - _CL_ITEMS_MAX] if len(items) > _CL_ITEMS_MAX else kept
+
+
+def _cl_same(a, b):
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+
+
+def _cl_pair(a, b):
+    """[was, now] as the log keeps it. Of two lists, only what each has and the other has not."""
+    if not isinstance(a, list) and not isinstance(b, list):
+        return [_cl_clip(a), _cl_clip(b)]
+    # Counted, not looked for one by one: this runs under _lock, and two lists of 7,000 texts took a minute.
+    texts = lambda v: [json.dumps(x, sort_keys=True, default=str) for x in v] if isinstance(v, list) else []
+
+    def only(v, mine, others):
+        there, out = collections.Counter(others), []
+        for x, k in zip(v if isinstance(v, list) else [], mine):
+            if there[k]:
+                there[k] -= 1
+            else:
+                out.append(x)
+        return out
+    was, now = texts(a), texts(b)
+    gone, come = only(a, was, now), only(b, now, was)
+    if not gone and not come and isinstance(a, list) and isinstance(b, list):
+        return ["(changed)", "(changed)"]                       # the same entries in another order
+    return [_cl_list(gone), _cl_list(come)]
+
+
+def _cl_parts(v):
+    """An object's parts by their names. A bus's papers are a list: by their type."""
+    if isinstance(v, dict):
+        return {str(k): x for k, x in v.items()}
+    out = {}
+    for i, x in enumerate(v if isinstance(v, list) else []):
+        name = str((x.get("type") if isinstance(x, dict) else None) or i + 1)
+        out[name + " " + str(i + 1) if name in out else name] = x
+    return out
+
+
+def _cl_open(fields, store, k, a, b):
+    """The parts of `k` that moved, each under its own path: "docs/license/expiry". The `at` and `by` inside one say
+    what the line says."""
+    was, now = _cl_parts(a), _cl_parts(b)
+    for name in sorted(set(was) | set(now)):
+        x, y = was.get(name), now.get(name)
+        if _cl_same(x, y) or (x is None and store in _CL_OPEN_FILLS):
+            continue
+        if not isinstance(x, dict) and not isinstance(y, dict):
+            fields[k + "/" + name] = [_cl_clip(x), _cl_clip(y)]
+            continue
+        x, y = x if isinstance(x, dict) else {}, y if isinstance(y, dict) else {}
+        for f in sorted((set(x) | set(y)) - {"at", "by", "type"}):
+            if not _cl_same(x.get(f), y.get(f)):
+                fields[k + "/" + name + "/" + str(f)] = [_cl_clip(x.get(f)), _cl_clip(y.get(f))]
+
+
+def changelog_entry(existing, data, store=None):
+    """(action, fields) for one accepted write, or None when nothing a person would call a change moved.
+
+    A new record keeps its values as [null, now]. A deleted one keeps what it held as [was, null], a restored one what
+    it holds again: "Deleted" alone would not say which fill, or how many litres. At most 30 such fields; those that
+    really moved are all there."""
+    if not isinstance(data, dict):
+        return None
+    old = existing if isinstance(existing, dict) else None
+    if data.get("_deleted") and (old is None or old.get("_deleted")):
+        return None                     # gone before anybody else saw it, or gone already
+    named = lambda d: set(k for k in d if k not in _CL_SKIP_KEYS and not str(k).startswith("_"))
+    if old is None:
+        return ("add", {k: _cl_pair(None, data[k]) for k in
+                        [k for k in sorted(named(data)) if data[k] not in (None, "", [], {})][:30]})
+    was_del, now_del = bool(old.get("_deleted")), bool(data.get("_deleted"))
+    fields = {}
+    for k in sorted(named(data) | named(old)):
+        a, b = old.get(k), data.get(k)
+        if _cl_same(a, b):
+            continue
+        if k in _CL_OPEN.get(store, ()):
+            _cl_open(fields, store, k, a, b)
+        else:
+            fields[k] = _cl_pair(a, b)
+    if was_del == now_del:
+        return ("edit", fields) if fields else None
+    held = old if now_del else data
+    for k in [k for k in sorted(named(held)) if k not in fields and held[k] not in (None, "", [], {})][:30]:
+        fields[k] = _cl_pair(held[k], None) if now_del else _cl_pair(None, held[k])
+    return ("delete" if now_del else "restore", fields)
+
+
+def _cl_about(store, existing, data):
+    out, old = {}, existing if isinstance(existing, dict) else {}
+    for k in _CL_ABOUT.get(store, ("name", "regNo")):
+        v = data.get(k)
+        v = old.get(k) if v in (None, "") else v
+        if isinstance(v, str) and v and not v.startswith("data:"):
+            out[k] = v[:80]
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v
+    return out
+
+
+def _cl_filling(store, existing):
+    """A gate check while its driver is still filling it in: every item is a save of its own, and none was there
+    before."""
+    return store == "gatechecks" and isinstance(existing, dict) and existing.get("status") in (None, "", "open")
+
+
+def _log_line(actor, store, rid, action, about, fields):
+    """One line of the log. The name too, as it is now: a login can be renamed or deleted, and the line stays."""
+    # Plain ASCII, as records are stored: half an emoji in an old record is no text a database takes, and it cost every
+    # line of the request.
+    text = lambda v: json.dumps(v, default=str, separators=(",", ":"))
+    # 16 hex digits, not a whole uuid: the id stands in the row and in its index, and there are a few hundred a day.
+    return ("cl-" + uuid.uuid4().hex[:16], now_ms(), store, str(rid), action, actor.get("id"), actor.get("name"),
+            actor.get("role"), text(about), text(fields))
+
+
+def _log_change(lines, store, rid, existing, data, actor):
+    """Add to `lines` the line of one accepted write, if it is a change (push)."""
+    if not actor or store in CHANGELOG_SKIP or _cl_filling(store, existing):
+        return
+    e = changelog_entry(existing, data, store)
+    if e is None or (e[0] == "add" and store in CHANGELOG_NO_ADD):
+        return
+    fields = {str(k)[:80]: e[1][k] for k in list(e[1])[:200]}
+    lines.append(_log_line(actor, store, rid, e[0], _cl_about(store, existing, data), fields))
+
+
+_CL_COLS = "id,at,store,recid,action,byid,byname,role,about,fields"
+
+
+def _write_log(c, lines):
+    """Write the lines of one request, in the transaction of the changes they are about: neither is there without the
+    other. But the log never costs anybody their work: on Postgres a statement that fails takes the whole transaction
+    with it, so these stand behind a savepoint, and what cannot be written is said in the server's own log."""
+    if not lines:
+        return
+    stmts = []
+    for i in range(0, len(lines), 90):                  # one statement for many: a phone back from a dead spot sends 400
+        some = lines[i:i + 90]
+        stmts.append(("INSERT INTO changelog(" + _CL_COLS + ") VALUES " +
+                      ",".join(["(?,?,?,?,?,?,?,?,?,?)"] * len(some)), tuple(v for line in some for v in line)))
+    try:
+        if isinstance(c, _PgConn):
+            c.aside(stmts)
+        else:
+            for sql, params in stmts:
+                c.execute(sql, params)
+    except Exception as e:
+        print("change log: %d line(s) not written: %s" % (len(lines), _redact(e)))
+
+
+def _log_login(c, actor, uid, action, name, fields=None, pin=False):
+    """A login made, renamed or removed, or given a new PIN: requests of their own, not pushes, and exactly what the
+    owner would look for. That a PIN is new is all the log knows of it."""
+    if actor:
+        _write_log(c, [_log_line(actor, "users", uid, action, {"name": name},
+                                 {"pin": [None, "(changed)"]} if pin else fields)])
+
+
+def _changelog_table(c):
+    """The log's table: one row per accepted change a person made, written in the same commit as the change. A table of
+    its own, not a `records` store, so /pull never sends it and no phone keeps a copy; the owner reads it through
+    GET /changelog. Two containers starting at once can collide here, so nothing in it may stop a start."""
+    def done(sql, quiet=False):
+        try:
+            c.execute(sql)
+            c.commit()
+            return True
+        except Exception as e:
+            if not quiet:
+                print("change log table: %s" % type(e).__name__)
+            return False
+    done("CREATE TABLE IF NOT EXISTS changelog(id TEXT PRIMARY KEY, at BIGINT, store TEXT, recid TEXT, action TEXT, "
+         "byid TEXT, byname TEXT, role TEXT, about TEXT, fields TEXT)")
+    if not done("SELECT byname,about FROM changelog LIMIT 0", quiet=True):      # made by the first draft of this
+        done("ALTER TABLE changelog ADD COLUMN byname TEXT")
+        done("ALTER TABLE changelog ADD COLUMN about TEXT")
+    done("CREATE INDEX IF NOT EXISTS changelog_at ON changelog(at)")
+    done("CREATE INDEX IF NOT EXISTS changelog_rec ON changelog(store, recid)")
+    if isinstance(c, _PgConn):
+        # Supabase serves every table without row level security to whoever holds the project's public key. `records` and
+        # `users` have it; a table made later does not get it by itself. This server's own login passes it by.
+        try:
+            row = c.execute("SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('changelog')").fetchone()
+            c.commit()
+            if row and not row[0]:
+                done("ALTER TABLE changelog ENABLE ROW LEVEL SECURITY")
+        except Exception as e:
+            print("change log table: %s" % type(e).__name__)
+
+
+def read_changelog(store=None, rid=None, by=None, before=None, limit=200, last=None, but=None):
+    """Newest first. Diesel and AdBlue have no time limit; the rest stay CHANGELOG_DAYS, and what is older is swept
+    here. `since`: when the oldest change still kept was made, or None while there is none.
+
+    `store` is one store or several with commas between; `but` leaves those named out (the sheet's "Other").
+    The next page is asked with `before` and `last`, the time and the id of the last row shown: one save can carry many
+    records, and they share a millisecond."""
+    limit = max(1, min(int(limit or 200), 500))
+    cutoff = now_ms() - CHANGELOG_DAYS * 86400000
+    ever = "store IN (" + ",".join("?" * len(CHANGELOG_FOREVER)) + ")"
+    where, args = ["(at >= ? OR " + ever + ")"], [cutoff] + list(CHANGELOG_FOREVER)
+    for names, word in ((store, "IN"), (but, "NOT IN")):
+        names = [x for x in str(names or "").split(",") if x][:60]
+        if names:
+            where.append("store " + word + " (" + ",".join("?" * len(names)) + ")"); args += names
+    if store and rid:
+        where.append("recid = ?"); args.append(str(rid))
+    if by:
+        where.append("byid = ?"); args.append(by)
+    if before and last:
+        where.append("(at < ? OR (at = ? AND id < ?))"); args += [int(before), int(before), str(last)]
+    elif before:
+        where.append("at < ?"); args.append(int(before))
+    with _lock:
+        c = db()
+        rows = c.execute("SELECT " + _CL_COLS + " FROM changelog WHERE " + " AND ".join(where) +
+                         " ORDER BY at DESC, id DESC LIMIT ?", tuple(args + [limit + 1])).fetchall()
+        first = c.execute("SELECT MIN(at) FROM changelog WHERE (at >= ? OR " + ever + ")",
+                          tuple([cutoff] + list(CHANGELOG_FOREVER))).fetchone()
+        over = " FROM changelog WHERE at < ? AND NOT " + ever
+        stale = tuple([cutoff] + list(CHANGELOG_FOREVER))
+        if c.execute("SELECT 1" + over + " LIMIT 1", stale).fetchone():
+            c.execute("DELETE FROM changelog WHERE id IN (SELECT id" + over + " LIMIT ?)", stale + (CHANGELOG_SWEEP,))
+            c.commit()
+        c.close()
+    out = []
+    for r in rows[:limit]:
+        said = []
+        for text in r[8:10]:
+            try:
+                said.append(json.loads(text or "{}"))
+            except Exception:
+                said.append({})
+        out.append({"id": r[0], "at": r[1], "store": r[2], "recId": r[3], "action": r[4], "by": r[5], "byName": r[6],
+                    "byRole": r[7], "about": said[0], "fields": said[1]})
+    return {"rows": out, "more": len(rows) > limit, "since": first[0] if first else None}
+
+
 def push(records, actor=None):
     """Apply pushed records. When `actor` (the authenticated user) is given, enforce
     the write matrix and stamp immutable server-truth provenance (_by/_byRole/_org)
@@ -6019,6 +6343,7 @@ def push(records, actor=None):
         refused = []
         same = []
         moves = []            # (partId, was, now) — logged once the batch is known
+        lines = []            # of the change log, written once for the whole batch
         applied_ledger = []   # ledger rows this push actually stored
         gate_alerts = []      # gate checks that just went to the office
         for r in records:
@@ -6386,6 +6711,10 @@ def push(records, actor=None):
                 if (store == "gatechecks" and isinstance(data, dict) and data.get("status") == "awaiting"
                         and (existing or {}).get("status") != "awaiting"):
                     gate_alerts.append(data)
+                try:
+                    _log_change(lines, store, rid, existing, data, actor)
+                except Exception as e:                   # the log never costs anybody their work
+                    print("change log: no line for %s/%s: %s" % (store, rid, type(e).__name__))
                 heard = (_hear(heard, actor["id"], said, upd, as_sent) if said
                          else _hear(heard, actor["id"], unsaid, upd, False) if unsaid and _HEARD_COL == "heard" else None)
                 rev = _upsert_record(c, store, rid, data, upd, rev, heard)
@@ -6437,6 +6766,7 @@ def push(records, actor=None):
                 refused.append(entry)
         if moves:
             rev = _log_stock_moves(c, moves, applied_ledger, actor, rev)
+        _write_log(c, lines)
         c.commit()
         c.close()
     # After the lock is released: a push notification is a network call.
@@ -6496,7 +6826,7 @@ def backfill_contacts(records, actor):
     return {"ok": True, "added": added, "merged": merged}
 
 
-def register_roster(crew=None, pins_out=None, deleted_out=None):
+def register_roster(crew=None, pins_out=None, deleted_out=None, actor=None):
     """Materialize server login accounts for every crew (driver/conductor) who has
     none yet, so they can server-authenticate and their writes carry a real,
     attributable identity.
@@ -6562,18 +6892,20 @@ def register_roster(crew=None, pins_out=None, deleted_out=None):
             salt = uuid.uuid4().hex
             c.execute("INSERT INTO users(id,name,role,salt,pin_hash) VALUES(?,?,?,?,?)",
                       (rid, name or rid, role, salt, hash_pin(salt, pin)))
+            _log_login(c, actor, rid, "add", name or rid, {"name": [None, name or rid], "role": [None, role]})
             if pins_out is not None:
                 pins_out[rid] = pin
             created += 1
         # Existing crew still on the old shared PIN. Login refuses it, so until
         # this runs they cannot sign in; after it, each has a PIN of their own.
-        for rid, role, salt, ph in c.execute(
-                "SELECT id,role,salt,pin_hash FROM users WHERE role IN ('driver','conductor')").fetchall():
+        for rid, name, salt, ph in c.execute(
+                "SELECT id,name,salt,pin_hash FROM users WHERE role IN ('driver','conductor')").fetchall():
             if hash_pin(salt, CREW_DEFAULT_PIN) != ph:
                 continue
             pin = random_pin()
             nsalt = uuid.uuid4().hex
             c.execute("UPDATE users SET salt=?, pin_hash=? WHERE id=?", (nsalt, hash_pin(nsalt, pin), rid))
+            _log_login(c, actor, rid, "edit", name, pin=True)
             if pins_out is not None:
                 pins_out[rid] = pin
         c.commit()
@@ -8701,6 +9033,23 @@ class Handler(BaseHTTPRequestHandler):
                 rows = c.execute("SELECT id,name,role FROM users ORDER BY role,name").fetchall()
                 c.close()
             return self._send(200, {"users": [{"id": r[0], "name": r[1], "role": r[2]} for r in rows]})
+        if u.path == "/changelog":                   # who changed what: the owner's alone (saathi-next-changelog-ui.md)
+            me = self._auth_user()
+            if not me:
+                return self._send(401, {"error": "unauthorized"})
+            if me.get("role") != "owner":
+                return self._send(403, {"error": "forbidden"})
+            if self._rate_limited(me, "sync"):
+                return None
+            q = parse_qs(u.query)
+            one = lambda k: (q.get(k) or [""])[0] or None
+            try:
+                before = int(one("before")) if one("before") else None
+                limit = int(one("limit")) if one("limit") else 200
+            except ValueError:
+                return self._send(400, {"error": "before and limit are numbers"})
+            return self._send(200, read_changelog(one("store"), one("id"), one("by"), before, limit, one("last"),
+                                                  one("not")), cache="no-store")
         if u.path == "/my/coaching":                 # a driver/conductor's own approved weekly notes
             me = self._auth_user()
             if not me:
@@ -9126,7 +9475,7 @@ class Handler(BaseHTTPRequestHandler):
             key = b.get("key")
             if key is not None and not (_text_ok(key) and 16 <= len(key) <= 64):
                 return self._send(400, {"error": "key must be 16 to 64 characters"})
-            user = create_user(name, role, pin, login_id_for(me["id"], key, name, role) if key else None)
+            user = create_user(name, role, pin, login_id_for(me["id"], key, name, role) if key else None, me)
             if not user:
                 return self._send(409, {"error": "this login was made and has been deleted since"})
             return self._send(200, {"user": user})
@@ -9154,7 +9503,7 @@ class Handler(BaseHTTPRequestHandler):
             # owner's account is the first move in making a fake one look real.
             if row[0] == "owner" and me["role"] != "owner":
                 return self._send(403, {"error": "only the owner can rename an owner account"})
-            out = rename_user(uid, name)
+            out = rename_user(uid, name, me)
             if not out:
                 return self._send(404, {"error": "no such account"})
             return self._send(200, {"ok": True, "user": out})
@@ -9188,6 +9537,7 @@ class Handler(BaseHTTPRequestHandler):
                 # can no longer authenticate.
                 rev = _base_rev(c)
                 _upsert_record(c, "users", uid, {"id": uid, "_deleted": True}, now_ms(), rev)
+                _log_login(c, me, uid, "delete", row[1], {"name": [row[1], None], "role": [row[2], None]})
                 c.commit()
                 c.close()
             # Historical records still carry this uid in `_by`; that provenance is
@@ -9215,7 +9565,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "forbidden"})
             if pin_refusal(target, trole, pin):
                 return self._send(400, {"error": "choose a different PIN"})
-            if not set_pin(target, pin):
+            if not set_pin(target, pin, me):
                 return self._send(404, {"error": "no such user"})
             return self._send(200, {"ok": True})
 
@@ -9234,7 +9584,7 @@ class Handler(BaseHTTPRequestHandler):
             if me["role"] not in ("owner", "supervisor"):
                 return self._send(403, {"error": "forbidden"})
             pins, gone = {}, []
-            created = register_roster(self._body().get("crew"), pins_out=pins, deleted_out=gone)
+            created = register_roster(self._body().get("crew"), pins_out=pins, deleted_out=gone, actor=me)
             # The PINs go back to this manager's device and nowhere else; the
             # server keeps only their hashes. The response must not be cached.
             return self._send(200, {"ok": True, "created": created, "pins": pins, "deleted": gone,

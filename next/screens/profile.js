@@ -42,6 +42,7 @@ var Profile = (function (root) {
     pfSaveWithout: { en: 'Save without it', hi: 'बिना लोकेशन दर्ज करें' },
     pfCheckFailed: { en: 'Could not save. Try again.', hi: 'दर्ज नहीं हो सका। फिर कोशिश करें।' },
     pfAdoption: { en: 'Who opened what', hi: 'किसने क्या खोला' },
+    pfChangelog: { en: 'Change log', hi: 'बदलाव का रिकॉर्ड' },
     pfImport: { en: 'Import from Excel', hi: 'एक्सेल से लाएं' },
     pfSetup: { en: 'Garage setup', hi: 'गैराज सेटअप' },
     pfStaff: { en: 'Staff logins', hi: 'स्टाफ़ लॉगिन' },
@@ -313,6 +314,8 @@ var Profile = (function (root) {
 
     var extra = [];
     if (ctx.can('viewAdoption')) extra.push(K.row({ act: 'pfOpen', args: 'adoption', title: W.t('pfAdoption'), icon: { name: 'people', tone: 'grey' }, chevron: true, control: 'profile-adoption' }));
+    /* who changed what, asked of the server when it opens (saathi-next-changelog-ui.md 4) */
+    if (ctx.can('viewAdoption')) extra.push(K.row({ act: 'pfOpen', args: 'changes', title: W.t('pfChangelog'), icon: { name: 'clock', tone: 'grey' }, chevron: true, control: 'profile-changelog' }));
     if (ctx.can('viewAdoption') && ctx.can('addPurchase')) extra.push(K.row({ act: 'pfOpen', args: 'importExcel', title: W.t('pfImport'), icon: { name: 'box', tone: 'grey' }, chevron: true, control: 'profile-import' }));
     if (ctx.can('garageSetup')) extra.push(K.row({ act: 'pfOpen', args: 'garageSetup', title: W.t('pfSetup'), icon: { name: 'wrench', tone: 'grey' }, chevron: true, control: 'profile-setup' }));
     if (ctx.can('manageStaff')) extra.push(K.row({ act: 'pfOpen', args: 'staffLogins', title: W.t('pfStaff'), icon: { name: 'person', tone: 'grey' }, chevron: true, control: 'profile-staff' }));

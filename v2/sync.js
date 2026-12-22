@@ -1750,6 +1750,18 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       return { ok: true, body: await res.json() };
     } catch (e) { return { offline: true }; }
   }
+  // Owner: the server's change log (docs/v2/plan/saathi-next-changelog-ui.md). q: { store, id, by, before, limit }.
+  // { ok, body } | { offline } | { failed: status }; asked fresh every time, kept by no device.
+  async function changelog(q) {
+    if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return { offline: true };
+    const qs = Object.keys(q || {}).filter((k) => q[k] !== undefined && q[k] !== null && q[k] !== '')
+      .map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(q[k])).join('&');
+    try {
+      const res = await fetch(ownAnswer('/changelog' + (qs ? '?' + qs : '')), { headers: authHeaders(), cache: 'no-store' });
+      if (!res.ok) { return { failed: res.status }; }
+      return { ok: true, body: await res.json() };
+    } catch (e) { return { offline: true }; }
+  }
   // A driver/conductor's own redBus reviews, traced on the server (their phone is not sent the
   // reviews themselves). null when offline or signed out: the app keeps showing the last copy.
   async function myReviews() {
@@ -3654,7 +3666,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { return null; }
   }
 
-  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, busRead, busSave, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, changelog, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, busRead, busSave, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.

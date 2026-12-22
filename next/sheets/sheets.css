@@ -12,6 +12,8 @@
 .sh-err { margin: 8px 4px 0; font-size: var(--fs-12); line-height: 16px; color: var(--red); }
 .sh-gap { height: 14px; }
 .sh-wrap { white-space: normal; overflow: visible; }
+/* the change log: a line's title is a sentence, shown whole however long the fault's own words are */
+.k-sheet[data-sheet="changes"] .k-row-title { display: block; }
 .sh-fact { margin: 4px 4px 0; font-size: var(--fs-12); line-height: 16px; color: var(--text-2); }
 .sh-gone { opacity: 0; transition: opacity var(--d-fast) var(--e-out); }
 :lang(hi) .sh-stack .k-field-l, :lang(hi) .sh-err, :lang(hi) .sh-fact { line-height: 20px; }

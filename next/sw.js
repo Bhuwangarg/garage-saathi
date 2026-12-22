@@ -143,6 +143,7 @@ const SHELL = [
   'sheets/breakdown.js',
   'sheets/suppliers.js',
   'sheets/tripcash.js',
+  'sheets/changelog.js',
   'desk.js',
 ];
 
