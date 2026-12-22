@@ -240,10 +240,15 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await s.clear();
   if (await p.$(SHEET + ' [data-act="btRetry"]')) await p.click(SHEET + ' [data-act="btRetry"]');
   await p.waitForSelector(SHEET + ' .bt-figs', { timeout: 8000 });
-  /* Day: a trip of the day before whose bus was last heard on its way */
+  /* Day: a trip of the day before whose bus was last heard on its way, and today's trips that have measured nothing yet */
   await dayTo(p, SHEET, seeded.back.silent[1]);
   const over = await until(() => said(p, SHEET, 'Kota'), 5000);
   check('phone, Day: a trip long over that was never heard at its last stop is not still on its way', /Arrival not measured/.test(over || '') && !/Not arrived yet|Running/.test(over || ''), over);
+  await dayTo(p, SHEET, seeded.when.origin);
+  const figures = await text(p, SHEET + ' .bt-c'), listed = await p.evaluate(() => Array.from(document.querySelectorAll('.bt-c [data-act="btTrip"]')).filter((e) => /No GPS$/.test(e.innerText.trim())).length);
+  const counted = /(\d+) with no GPS/.exec(figures);
+  check('...and the trips counted "with no GPS" are the ones listed so: not a bus standing at its origin with its GPS on', counted ? Number(counted[1]) === listed : listed === 0 && /None left out/.test(figures),
+    'counted ' + (counted && counted[1]) + ', listed ' + listed + ': ' + (/\d+ trips ran[^\n]*/.exec(figures) || [''])[0]);
 
   await seg(p, SHEET, 'now');
   await p.click(await row(p, SHEET, 'Udaipur'));

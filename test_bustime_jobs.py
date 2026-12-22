@@ -117,6 +117,18 @@ class Day(unittest.TestCase):
         self.assertTrue(later["final"])
         self.assertEqual(later["headline"]["noGps"], 1)
 
+    def test_with_no_gps_counts_the_trips_that_say_so(self):
+        # 18:20: S1's bus stands at A with its GPS on, 20 min after its time. Nothing is measured yet, and it is not a bus
+        # with no GPS: the count was 2 over a list of 1.
+        now = B.ist_ms(D1, "18:20")
+        for sid, reg in (("S1", "RJ14PA1004"), ("S2", "RJ14PA1002")):
+            B.set_assignment(self.c, D1, sid, reg, "office")
+        B.add_pings(self.c, "RJ14PA1004", [(now - k * MIN, 26.0, 75.0, 0) for k in range(0, 40, 2)])
+        J.tick(self.c, now, rows(), mailer=None)
+        rep = J.day_report(self.c, D1, now)
+        self.assertEqual([self.trip(rep, s)["state"] for s in ("S1", "S2", "S3")], ["late", "nogps", "nobus"])
+        self.assertEqual((rep["headline"]["ran"], rep["headline"]["noBus"], rep["headline"]["noGps"]), (3, 1, 1))
+
 
 class Now(unittest.TestCase):
     def test_running_late_bus_with_next_stop(self):

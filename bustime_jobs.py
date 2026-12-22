@@ -212,7 +212,9 @@ def _count(ok, n):
 def day_report(c, date, now, settings=Settings()):
     trips = trips_of(c, date, now, settings)
     with_bus = [t for t in trips if t["reg"]]
-    no_gps = [t for t in with_bus if t["stopsMeasured"] == 0 and now > t["depSched"]]
+    # By the trip's own word, as the list under the count goes by it (leftOutKind in next/screens/ontime.js): a bus standing
+    # at its origin after its time, or on its way to its first stop, has measured nothing yet and has GPS all the same.
+    no_gps = [t for t in with_bus if t["state"] == "nogps" or (t["state"] == "done" and t["stopsMeasured"] == 0)]
     counted = [t for t in with_bus if t not in no_gps]
     deps = [t["dep"] for t in counted if t["dep"]]
     arrs = [t["arr"] for t in counted if t["arr"]]
