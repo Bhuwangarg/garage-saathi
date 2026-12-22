@@ -2062,7 +2062,8 @@ _META = ("updatedAt", "_by", "_byRole", "_org", "_createdBy", "_createdRole")
 # remark and priority with it (review of 18 Dec, F1); bc79b27 refused that write as stale. push() leaves
 # these out when it asks whether the guards changed a payload, and a retry is judged without them, as the
 # device that sent it never had them.
-_SERVER_ONLY = {"jobcards": ("prevAssignees",)}
+# And a part's last whole write, where the record is stamped above it (_whole_at).
+_SERVER_ONLY = {"jobcards": ("prevAssignees",), "parts": ("wholeAt",)}
 
 
 # Fields the server stamps from the token or its own clock on the FIRST write, so
@@ -2080,6 +2081,7 @@ _REPLAY_STAMPED = {
     # person typed -- and the sent record is never the device's to change anyway.
     "claims":     ("toldOtherWayBy", "claimNoBy", "claimNoAt") + claim_mail.SENT_FIELDS,
     "jobcards":   _SERVER_ONLY["jobcards"],
+    "parts":      _SERVER_ONLY["parts"],
 }
 
 
@@ -2104,14 +2106,15 @@ _LEVEL = ("reorderLevel", "levelAt")
 
 
 def _level_sent(data, stored, stamp, upd):
-    """What a pushed part says of its reorder level (contract 4.4, `parts`): "alone", "older" or None.
+    """What a pushed part says of its reorder level (contract 4.4, `parts`): "alone", "late", "older" or None.
 
     A part is sent whole, its count with it, as that phone last read it, and is judged whole by its stamp, because
     nothing decides between two counts. So a level set on a phone that had not heard of the morning's issues put the
     shelf back to the count of before them, and `stockmoves` wrote the difference down as stock nobody could account
     for, against whoever had set the level. `levelAt` is when the level was set. v2/db.js gives it the stamp of the
-    save itself when that save changed the level and nothing else that still waits to be sent: "alone". On any other
-    save it is behind the stamp, and where the stored level was set after it, the stored one stands: "older".
+    save itself when that save changed the level and nothing else that still waits to be sent: "alone", or "late" where
+    the stored level was set after it, and then nothing of it is taken. On any other save it is behind the stamp, and
+    where the stored level was set after it, the stored one stands: "older".
 
     `stamp` is the record's as it was sent and `upd` as push() takes it: a stamp too far ahead is brought down there,
     and the level's with it."""
@@ -2127,9 +2130,22 @@ def _level_sent(data, stored, stamp, upd):
     if not isinstance(stored, dict) or stored.get("_deleted") or data.get("_deleted"):
         return None
     had = stored["levelAt"] if _whole(stored.get("levelAt")) else 0
-    if alone and at >= had:
-        return "alone"
-    return "older" if at < had and not alone else None      # alone and older: its stamp is behind the record's, `stale`
+    if alone:
+        return "alone" if at >= had else "late"             # late: its stamp is behind the record's too, `stale`
+    return "older" if at < had else None
+
+
+def _whole_at(stored, stamp):
+    """The stamp a write of a whole part has to be later than: that of the last one taken (contract 4.4, `parts`).
+
+    It is the record's own, `stamp`, but where that was lifted. A level set alone goes out above the record and says
+    nothing of the count, and what somebody had issued or received before it with no signal was then refused as older
+    than the level: the stock line said four had gone, the shelf still had them, and whoever had handed them over was
+    told to save again, which would have issued them twice (review of 22 Dec, F1). So `wholeAt` keeps the stamp the
+    last whole write came with wherever the record stands above it, and the next is judged by that, as if no level
+    had been set. A whole write that leaves all but the level as it stands says nothing of the count either."""
+    at = stored.get("wholeAt") if isinstance(stored, dict) else None
+    return at if _whole(at) else stamp or 0
 
 
 def _whole(v):
@@ -6097,9 +6113,18 @@ def push(records, actor=None):
                       and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
             # A part's reorder level, saved by itself, is such a change too, though the phone sends no pair for a part
             # (_level_sent): the level is taken and everything else, the count first of all, stays as it is here.
-            level = _level_sent(data, existing, r.get("updatedAt"), upd) if store == "parts" and actor is not None else None
-            if level == "alone":
-                paired, base, touched = True, 0, list(_LEVEL)
+            level, own, unheard, unsaid = None, upd, False, None
+            if store == "parts" and actor is not None:
+                level = _level_sent(data, existing, r.get("updatedAt"), upd)
+                whole = _whole_at(existing, row[0] if row is not None else 0)
+                data.pop("wholeAt", None)           # the server's word, whatever a phone's copy has there
+                if level == "alone":
+                    paired, base, touched = True, 0, list(_LEVEL)
+                    data["wholeAt"] = whole
+                # Older than the record and no older than its count: that count is as good as if no level had been set.
+                # Not a delete, which is told that the part was changed since.
+                unheard = (level not in ("alone", "late") and isinstance(existing, dict) and not existing.get("_deleted")
+                           and not data.get("_deleted") and whole < upd <= (row[0] or 0))
             # And which sending it came in (4.7, "Sent again"): what of it the server has had already is no change any
             # more, whoever wrote there since. A record that stands just as this phone last sent it is a copy it has
             # seen, though the answer never told it so.
@@ -6218,10 +6243,11 @@ def push(records, actor=None):
                 # before it and sent after it, and its copy stayed apart from everybody's. Where only the stamp says
                 # which of a person's requests is the later one, this one's is kept beside the record: with nothing of
                 # it kept, the change they had taken back came in over it when its request landed behind.
-                if clamped or upd > (row[0] or 0):
+                latest = clamped or upd > (row[0] or 0)
+                if latest:
                     same.append({"store": store, "id": rid, "updatedAt": row[0]})
-                    if not said and not paired and _HEARD_COL == "heard":
-                        _note_heard(c, store, rid, _hear(heard, actor["id"], {"id": ["", upd], "over": []}, row[0], False))
+                if (latest or unheard) and not said and not paired and _HEARD_COL == "heard":
+                    _note_heard(c, store, rid, _hear(heard, actor["id"], {"id": ["", upd], "over": []}, row[0], False))
                 applied += 1
                 continue
             # Nothing left of it: the server has had all it says, or its person put back what they had changed. No
@@ -6309,7 +6335,7 @@ def push(records, actor=None):
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
-                if (old_copy or _as_compared(store, data) != before_guard and not stale_undo
+                if (old_copy or unheard or _as_compared(store, data) != before_guard and not stale_undo
                         or (relinked or recast or marked or relevelled) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
@@ -6348,6 +6374,11 @@ def push(records, actor=None):
                     was, now_q = _qty(existing.get("qty")), _qty(data.get("qty"))
                     if was != now_q:
                         moves.append((rid, was, now_q))
+                    if level != "alone":                # stored above the last whole write's stamp: _whole_at
+                        if _same_except(existing, data, _LEVEL + _SERVER_ONLY["parts"]):
+                            unsaid, own = {"id": ["", own], "over": []}, whole      # and noted, as a replay's stamp is
+                        if own < upd:
+                            data["wholeAt"] = own
                 if store == "ledger" and actor and isinstance(data, dict) and not data.get("_deleted"):
                     applied_ledger.append(data)
                 if store == "drivers" and isinstance(data, dict):
@@ -6355,8 +6386,9 @@ def push(records, actor=None):
                 if (store == "gatechecks" and isinstance(data, dict) and data.get("status") == "awaiting"
                         and (existing or {}).get("status") != "awaiting"):
                     gate_alerts.append(data)
-                rev = _upsert_record(c, store, rid, data, upd, rev,
-                                     _hear(heard, actor["id"], said, upd, as_sent) if said else None)
+                heard = (_hear(heard, actor["id"], said, upd, as_sent) if said
+                         else _hear(heard, actor["id"], unsaid, upd, False) if unsaid and _HEARD_COL == "heard" else None)
+                rev = _upsert_record(c, store, rid, data, upd, rev, heard)
                 applied += 1
                 if (store == "incidents" and isinstance(data, dict) and data.get("_deleted")
                         and not (existing or {}).get("_deleted")):

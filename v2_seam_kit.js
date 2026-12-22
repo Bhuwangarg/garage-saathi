@@ -498,10 +498,11 @@ module.exports = function seamKit(o) {
   }
 
   /* ---------- the comparison ---------- */
-  /* The server's own marks on a record: whose write it is, and who was on a job card before (kept for the pull that
-   * takes it out of their My work, and read by no device). Putting one on is no correction, so a device that wrote last
-   * holds its copy as it sent it, the marks of the copy before included, until somebody writes the record again. */
-  const STAMPS = ['_by', '_byRole', '_org', '_createdBy', '_createdRole', 'prevAssignees'];
+  /* The server's own marks on a record: whose write it is, who was on a job card before (kept for the pull that takes it
+   * out of their My work) and when a part was last sent whole; no device reads the two. Putting one on is no correction,
+   * so a device that wrote last holds its copy as it sent it, the marks of the copy before included, until somebody
+   * writes the record again. */
+  const STAMPS = ['_by', '_byRole', '_org', '_createdBy', '_createdRole', 'prevAssignees', 'wholeAt'];
   /* The server's copy of a record as this person is sent it: their own pull, their session. */
   async function sentTo(d, store, id) {
     const r = await row(store, id);

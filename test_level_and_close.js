@@ -16,6 +16,9 @@
  *   6  a phone whose clock was put back sets a level on a copy stamped later than its clock
  *   7  expenses written on a trip closed since: they are kept, the trip stays closed, by whom and when it was
  *   8  two people close one trip: the first close stands; and a trip made and closed with no signal has its name
+ *   9  an issue or a delivery with no signal, and somebody else's level set before it is sent: both are taken, whichever
+ *      reaches the server first, and with a level or without it the count comes to the same (review of 22 Dec, F1)
+ *  10  random days of one storekeeper's counts and everybody's levels on a bad line: the shelf is what the stock lines say
  *
  * The devices are the sync engine's own files against the real server on a clock the checks move (sync_days_kit.js).
  *
@@ -23,7 +26,7 @@
  * its server or its v2/), LEVELCLOSE_ONLY (a pattern of case names), LEVELCLOSE_LOG=1 (every push and its answer). */
 'use strict';
 const kit = require('./sync_days_kit.js');
-const { same } = kit;
+const { same, rng } = kit;
 const K = kit({ prefix: 'LEVELCLOSE' });
 const { check } = K;
 
@@ -50,6 +53,12 @@ async function issue(d, n) {
   const p = await d.DB.get('parts', 'p1');
   await d.make('ledger', 'l-' + (++lines), { partId: 'p1', type: 'out', qty: n, reason: 'Job card issue', by: d.uid, at: d.Sync.now() });
   await d.DB.put('parts', Object.assign({}, p, { qty: p.qty - n }));
+}
+/* As Stock arrived does it: a line in, and the count and the price of the delivery on the part. */
+async function arrival(d, n, price) {
+  const p = await d.DB.get('parts', 'p1');
+  await d.make('ledger', 'l-' + (++lines), { partId: 'p1', type: 'in', qty: n, reason: 'Stock received', by: d.uid, at: d.Sync.now() });
+  await d.DB.put('parts', Object.assign({}, p, { qty: p.qty + n, unitCost: price }));
 }
 /* As the level step does it (next/screens/counter.js): the part read again, the level set, and the field that says when. */
 async function level(d, n) {
@@ -211,6 +220,146 @@ CASES.push(['6  a phone whose clock was put back sets a level', async () => {
   await part(w, 'the level is taken and the count stays', 6, 5);
   await agreed(w, 'then', [store, sup, own]);
   await w.close();
+}]);
+
+CASES.push(['9  an issue with no signal, and the level set by somebody else before the signal is back', async () => {
+  const [w, store, sup, own] = await garage();
+  off(store);
+  await issue(store, 4);
+  await w.run(300000);
+  await level(own, 8);
+  await w.run(300000);
+  await w.settle();
+  await part(w, 'the four are gone from the shelf, and the level is the owner\'s', 6, 8);
+  await unexplained('they are accounted for', own);
+  await agreed(w, 'then', [store, sup, own]);
+  await w.close();
+}]);
+
+CASES.push(['9b the same of a delivery at a new price', async () => {
+  const [w, store, sup, own] = await garage();
+  off(store);
+  await arrival(store, 10, 550);
+  await w.run(60000);
+  await level(own, 8);
+  await w.run(60000);
+  await w.settle();
+  await part(w, 'the ten are on the shelf, and the level is the owner\'s', 20, 8);
+  check('at the new price', (await w.data('parts', 'p1')).unitCost === 550, J(await w.data('parts', 'p1')));
+  await unexplained('they are accounted for', own);
+  await agreed(w, 'then', [store, sup, own]);
+  await w.close();
+}]);
+
+CASES.push(['9c both online: the issue saved first, on a slow line, and the level there before it', async () => {
+  const [w, store, sup, own] = await garage();
+  store.up = 1500;
+  await issue(store, 4);
+  await w.run(300);
+  await level(own, 8);
+  await w.settle();
+  await part(w, 'both are taken', 6, 8);
+  await agreed(w, 'then', [store, sup, own]);
+  await w.close();
+}]);
+
+CASES.push(['9d the issue there, its answer lost, and a level set before it is sent again', async () => {
+  const [w, store, sup, own] = await garage();
+  store.loseAnswer = 1;
+  await issue(store, 4);
+  await w.run(1500);
+  store.online = false;
+  await level(own, 8);
+  await w.run(5000);
+  await w.settle();
+  check('it went twice', store.sent.length === 2, store.sent.length);
+  await part(w, 'the four went once', 6, 8);
+  await unexplained('no stock stands unexplained', own);
+  await agreed(w, 'then', [store, sup, own]);
+  await w.close();
+}]);
+
+CASES.push(['9e a level of the storekeeper\'s own beside the issue, later than the owner\'s that is there before it', async () => {
+  const [w, store, sup, own] = await garage();
+  off(store); off(own);
+  await issue(store, 4);
+  await w.run(60000);
+  await level(own, 8);
+  await w.run(60000);
+  await level(store, 6);
+  await w.run(60000);
+  own.online = true; own.fire('online');
+  await w.run(9000);
+  await part(w, 'first the owner\'s is there, and nothing of the issue', 10, 8);
+  await w.settle();
+  await part(w, 'then the issue, and the later level', 6, 6);
+  await agreed(w, 'then', [store, sup, own]);
+  await w.close();
+}]);
+
+/* Two people issue the same part with no signal: only one of the two counts can stand, and which one is not for a level
+ * to say. The same morning with the level and without it, and each way round. */
+for (const first of ['store', 'sup']) CASES.push(['9f two issues of one part with no signal, ' + first + '\'s sent first: a level between them changes nothing', async () => {
+  const came = [];
+  for (const levelled of [false, true]) {
+    const [w, store, sup, own] = await garage();
+    off(store); off(sup);
+    await issue(store, 4);
+    await w.run(60000);
+    await issue(sup, 1);
+    await w.run(60000);
+    if (levelled) await level(own, 8);
+    await w.run(60000);
+    for (const d of first === 'store' ? [store, sup] : [sup, store]) { d.online = true; d.fire('online'); await w.run(30000); }
+    const p = await w.data('parts', 'p1');
+    came.push({ count: p.qty, 'told the storekeeper': store.told.map((t) => t.reason || t), 'told the supervisor': sup.told.map((t) => t.reason || t),
+      unexplained: (await own.DB.all('stockmoves')).filter((m) => m.justified === false).map((m) => [m.by, m.from, m.to]) });
+    if (levelled) check('and the level is there', p.reorderLevel === 8, p.reorderLevel);
+    await w.close();
+  }
+  check('the count, what each was told and what stands unexplained are the same', J(came[0]) === J(came[1]), 'without: ' + J(came[0]) + '\n        with:    ' + J(came[1]));
+}]);
+
+/* A storekeeper issues and receives, on a line that comes and goes, loses answers and holds requests back; three people
+ * set levels meanwhile, on lines no better. One person counts, so the shelf has to be exactly what the stock lines say. */
+CASES.push(['10 random days', async () => {
+  const DAYS = Number(process.env.LEVELCLOSE_DAYS) || 8;
+  for (let seed = 1; seed <= DAYS; seed++) {
+    const [w, store, sup, own] = await garage();
+    const r = rng(seed * 104729), pick = (l) => l[Math.floor(r() * l.length)];
+    const second = await w.open('u-own', { name: 'the owner\'s other phone' });
+    await w.run(5000);
+    const devs = [store, sup, own, second], did = [];
+    let count = 10, last = { at: 0, to: 2 };
+    for (let step = 0; step < 40; step++) {
+      const d = pick(devs), x = r();
+      if (x < 0.22) { const n = 1 + Math.floor(r() * 3); if (count >= n) { await issue(store, n); count -= n; did.push('out ' + n); } }
+      else if (x < 0.32) { const n = 5 + Math.floor(r() * 5); await arrival(store, n, 500 + step); count += n; did.push('in ' + n); }
+      else if (x < 0.60) {
+        const to = 1 + Math.floor(r() * 20);
+        await level(d, to);
+        const at = (await d.row('parts', 'p1')).levelAt;
+        if (at >= last.at) last = { at, to };
+        did.push(d.name + ' level ' + to);
+      } else if (x < 0.75) { d.online = !d.online; if (d.online) d.fire('online'); did.push(d.name + (d.online ? ' on' : ' off')); }
+      else if (x < 0.85) { d.loseAnswer = 1; did.push(d.name + ' loses an answer'); }
+      else if (x < 0.92) { d.up = pick([100, 1500, 20000]); did.push(d.name + ' up ' + d.up); }
+      else d.skew = pick([0, -600000, 120000]);
+      await w.run(pick([200, 900, 4000, 30000, 200000]));
+    }
+    await w.settle();
+    const p = await w.data('parts', 'p1');
+    const sum = (await own.DB.all('ledger')).reduce((s, l) => s + (l.type === 'in' ? l.qty : -l.qty), 10);
+    const odd = (await own.DB.all('stockmoves')).filter((m) => m.justified === false);
+    const bad = [];
+    if (p.qty !== count || sum !== count) bad.push('the shelf has ' + p.qty + ', the stock lines come to ' + sum + ', the storekeeper made it ' + count);
+    if (p.reorderLevel !== last.to) bad.push('the level is ' + p.reorderLevel + ', the last one set was ' + last.to);
+    if (odd.length) bad.push('unexplained ' + J(odd.map((m) => [m.by, m.from, m.to])));
+    
+    for (const e of devs) if (!Object.keys(e.refused()).length) bad.push(...await K.differs(e, 'parts', 'p1'));
+    check('day ' + seed + ': the shelf is what the stock lines say (' + count + '), under the last level set (' + last.to + ')', !bad.length, bad.join('\n        ') + '\n        ' + did.join(', '));
+    await w.close();
+  }
 }]);
 
 CASES.push(['7  expenses written on a trip that was closed since', async () => {

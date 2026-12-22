@@ -3,7 +3,8 @@
 
 test_level_and_close.js runs both through real phones. Here is what no phone of ours sends, or not in a way a check
 there could tell apart: whose name a close has when the phone says another, a level dated in the future, a level that
-is no time at all, a driver's own close, and what each of these leaves in the stock moves.
+is no time at all, a count whose request lands behind a later one's, a driver's own close, and what each of these leaves
+in the stock moves.
 
     /usr/bin/python3 test_level_and_close.py
 """
@@ -92,6 +93,39 @@ check("a newer level beside another change goes in whole with it", (p["qty"], p[
 
 r = push(STORE, "parts", "p2", dict(PART, levelAt=NOW - 10), NOW - 10)
 check("a part that is not there yet is stored whole", r["applied"] == 1 and row("parts", "p2")["qty"] == 10)
+
+print("a level set alone, and the counts made before it")
+T = NOW - 6000
+push(STORE, "parts", "p3", PART, T)
+push(OWNER, "parts", "p3", dict(PART, reorderLevel=8, levelAt=T + 2000), T + 2000)
+p = row("parts", "p3")
+check("the time of the last count stays beside the record's own", p["wholeAt"] == T and p["stamp"] >= T + 2000, p)
+r, was = push(STORE, "parts", "p3", dict(PART, qty=6), T + 1000), p["stamp"]
+p = row("parts", "p3")
+check("an issue made before the level and sent after it is taken, under the level",
+      r["applied"] == 1 and (p["qty"], p["reorderLevel"], p["wholeAt"]) == (6, 8, T + 1000), [r, p])
+check("under a stamp later than both, so that every phone reads it again", p["stamp"] > was, p)
+r = push(STORE, "parts", "p3", dict(PART, qty=6), T + 1000)
+check("sent again it changes nothing", r["applied"] == 1 and row("parts", "p3") == p, [r, row("parts", "p3")])
+r = push(SUP, "parts", "p3", dict(PART, qty=9, wholeAt=T - 5000), T + 500)
+check("a count older than that one is refused, whatever its phone says the last one was", bool(r["refused"]) and row("parts", "p3") == p, r)
+r = push(OWNER, "parts", "p3", {"_deleted": True}, T + 1500)
+check("a delete older than the level is refused: the part was changed since", bool(r["refused"]) and not row("parts", "p3").get("_deleted"), r)
+r = push(OWNER, "parts", "p3", dict(PART, reorderLevel=3, levelAt=T + 1700), T + 1700)
+check("a level set before the one there is refused", bool(r["refused"]) and row("parts", "p3")["reorderLevel"] == 8, r)
+at = S.now_ms() + 50
+r = push(STORE, "parts", "p3", dict(PART, qty=5, reorderLevel=8, levelAt=p["levelAt"], wholeAt=at + 9999), at)
+p = row("parts", "p3")
+check("a count newer than the record is the last one: nothing is kept beside its stamp, nor what a phone wrote there",
+      r["applied"] == 1 and p["qty"] == 5 and "wholeAt" not in p and p["stamp"] == at, p)
+
+push(STORE, "parts", "p4", PART, T)
+push(OWNER, "parts", "p4", dict(PART, reorderLevel=8, levelAt=T + 2000), T + 2000)
+p = row("parts", "p4")
+r = push(STORE, "parts", "p4", PART, T + 1000)                          # handed out and taken back: 10 again, and this request lands first
+check("a count that is what the shelf has leaves the record as it is", r["applied"] == 1 and row("parts", "p4") == p, [r, row("parts", "p4")])
+r = push(STORE, "parts", "p4", dict(PART, qty=6), T + 900)
+check("and the one its person took back, landing behind it, is refused", bool(r["refused"]) and row("parts", "p4")["qty"] == 10, [r, row("parts", "p4")])
 
 print("a trip's close")
 S.push([{"store": "drivers", "id": "d1", "updatedAt": NOW - 9000, "data": {"id": "d1", "name": "Driver", "userId": "u-drv", "busId": "b1"}}], None)

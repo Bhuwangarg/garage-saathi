@@ -525,6 +525,10 @@ function _owed(store, id) {
   if (typeof DB.owes !== 'function') return null;
   try { const o = DB.owes(store, id); return o === true ? true : o === false ? false : null; } catch (e) { return null; }
 }
+// Whether a change of this record the server refused is no longer in the row, the server's copy written since (v2/sync.js).
+function replaced(store, id, row) {
+  try { return typeof DB.replaced === 'function' && !!DB.replaced(store, id, row.updatedAt); } catch (e) { return false; }
+}
 /* The snapshot a local save writes beside `prev`, the record as it stood before the save, or null to keep the one
  * `held`. A record nobody owes starts its change from `prev`, whatever is held. One owed keeps the snapshot it has:
  * first base wins. One owed with none -- a change an earlier build made with nothing kept, or one the server refused
@@ -555,11 +559,15 @@ const KEEP_RECENT_MS = 60000;
  * phone's was put back since, or a PC with a flat battery started with a wrong one -- a save is stamped just after
  * `over`, the record it is made on. Every store but those that say what they changed (R_FIELDS) is judged by the stamp alone: a
  * part's new minimum, stamped hours before the copy it was typed on, was refused as older than a record nobody else had
- * touched, and so was every Retry (22 Dec). */
+ * touched, and so was every Retry (22 Dec). The same over a copy stamped no further ahead than the server lets a stamp
+ * be (its MAX_FUTURE_SKEW_MS, v2/pullapply.js FUTURE_MS), whatever this clock is known to be: a phone set two minutes
+ * on by its network stamped one save by that, was told the time by the next pull, and its second save of the part was
+ * refused as older than its first. A copy stamped further ahead is no stamp of the server's, and not one to follow. */
+const AHEAD_MS = 5 * 60 * 1000;
 const behind = () => typeof DB.behind === 'function' && !!DB.behind();
 function stampNow(over) {
   const c = typeof DB.clock === 'function' ? Number(DB.clock()) : NaN, t = isFinite(c) && c > 0 ? c : Date.now();
-  return over && over.updatedAt >= t && behind() ? over.updatedAt + 1 : t;
+  return over && over.updatedAt >= t && (behind() || over.updatedAt <= t + AHEAD_MS) ? over.updatedAt + 1 : t;
 }
 
 const DB = {
@@ -619,7 +627,8 @@ const DB = {
    * `own`: the name of a field that says when one thing on the record was changed, for a store that is judged whole by
    * its stamp (parts.levelAt, contract 4.4). It is given this save's own stamp when that one thing is all this device
    * still has to send of the record, and is put a moment behind it when an earlier change waits too, or may: the server
-   * then takes the whole record, where of the first it takes that one thing and leaves the rest as it has it. */
+   * then takes the whole record, where of the first it takes that one thing and leaves the rest as it has it (_saveOver
+   * says which it is). */
   async put(store, obj, own) {
     obj.updatedAt = stampNow();
     /* The copy the write goes to is the one open now: if another person's copy is opened before the write reaches the
@@ -633,13 +642,15 @@ const DB = {
     const id = obj[STORES[store] || 'id'];
     const snaps = !!R_FIELDS[store] && id != null, counted = snaps || store === 'parts';
     const owed = snaps || own ? _owed(store, id) : null;   // asked before anything is awaited: see _owed
+    const again = own && owed === true && !_saving.has(baseKey(store, id));
     if (counted) _savingAdd(baseKey(store, id), 1);
     _begin(into);
     try {
-      if (behind()) obj.updatedAt = stampNow(await this._rawGet(store, id));
-      if (own) obj[own] = obj.updatedAt - (owed === false ? 0 : 1);
-      if (snaps) await this._saveSnapped(store, id, obj, owed, gen);
-      else await this._write(store, obj, false, undefined, gen);
+      if (snaps) {
+        if (behind()) obj.updatedAt = stampNow(await this._rawGet(store, id));
+        await this._saveSnapped(store, id, obj, owed, gen);
+      } else if (id == null) await this._write(store, obj, false, undefined, gen);
+      else await this._saveOver(store, id, obj, own, owed === false, again, gen);
       if (typeof DB.onChange === 'function') DB.onChange(store, id, into);
       return obj;
     } finally { _end(into); if (counted) _savingAdd(baseKey(store, id), -1); }
@@ -683,7 +694,7 @@ const DB = {
       if (gen !== _dbGen) throw copyMoved();
       const now = stampNow();
       list.forEach((e) => { e.obj.updatedAt = now; });
-      if (behind()) for (let i = 0; i < list.length; i++) list[i].obj.updatedAt = stampNow(await this._rawGet(list[i].store, ids[i]));
+      if (behind()) for (let i = 0; i < list.length; i++) if (snaps[i]) list[i].obj.updatedAt = stampNow(await this._rawGet(list[i].store, ids[i]));
       await new Promise((res, rej) => {
         const t = db.transaction(needsBase ? names.concat(BASE_STORE) : names, 'readwrite');
         t.oncomplete = () => res();
@@ -700,11 +711,17 @@ const DB = {
         };
         const prev = [], held = [];
         let left = 0;
+        const done = () => { if (--left === 0) writeAll(prev, held); };
         list.forEach((e, i) => {
-          if (!snaps[i]) return;
           const id = ids[i];
+          if (!snaps[i]) {                                   // judged by its stamp: put after the copy it is made on (stampNow)
+            if (id == null) return;
+            left++;
+            const c = t.objectStore(e.store).get(id);
+            c.onsuccess = () => { e.obj.updatedAt = stampNow(c.result); done(); };
+            return;
+          }
           left += owed[i] === false ? 1 : 2;
-          const done = () => { if (--left === 0) writeAll(prev, held); };
           const a = t.objectStore(e.store).get(id);
           a.onsuccess = () => { prev[i] = a.result; done(); };
           if (owed[i] === false) return;
@@ -902,6 +919,32 @@ const DB = {
       const r = os.put(obj);
       r.onsuccess = () => { _markDirty(store); res(obj); };   // landed: see _dirtyGen
       r.onerror = () => rej(r.error);
+    });
+  },
+  /* A local save of one record on a store judged by its stamp (put), in ONE readwrite transaction with a look at the copy
+   * it is made on, which the stamp goes after (stampNow).
+   *
+   * `own` (put): all this device still has to send is that one thing when nothing of the record is owed (`first`), and
+   * also when what is owed (`again`) is an earlier save of the same thing: that left the two stamps equal. A level set
+   * twice before the first had its answer went as a whole part, the count of this device's copy with it (22 Dec). Nor is
+   * anything else left of a change the server refused once the server's own copy stands in its place (DB.replaced). */
+  async _saveOver(store, id, obj, own, first, again, gen) {
+    _markDirty(store);
+    const os = await tx(store, 'readwrite', gen);
+    await new Promise((res, rej) => {
+      const a = os.get(id);
+      a.onerror = () => rej(a.error);
+      a.onsuccess = () => {
+        const was = a.result;
+        obj.updatedAt = stampNow(was);
+        if (own) obj[own] = obj.updatedAt - (first || again && was && (was[own] === was.updatedAt || replaced(store, id, was)) ? 0 : 1);
+        // A value IndexedDB will not store fails the save, and writes nothing.
+        try {
+          const r = os.put(obj);
+          r.onsuccess = () => { _markDirty(store); res(); };   // landed: see _dirtyGen
+          r.onerror = () => rej(r.error);
+        } catch (e) { rej(e); }
+      };
     });
   },
   /* Record the base, at the only places a row is ever written, so no caller has to
