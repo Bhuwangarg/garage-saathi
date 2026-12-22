@@ -173,7 +173,7 @@ var Desk = (function (root) {
 
   /* What the "back" above the head says: the one beneath it in the stack, or Today when the stack stands on Today. */
   function backLabelFor(i) {
-    if (i > 0) return t('dkBack', [plain(up.stack[i - 1].spec.title)]);
+    if (i > 0) { var s = up.stack[i - 1].spec; return t('dkBack', [plain(has(s.backAs) ? s.backAs : s.title)]); }
     var p = placeById(up.placeId);
     return p && p.wide ? t('dkBack', [t(p.word)]) : '';
   }

@@ -751,7 +751,7 @@ var App = (function (root) {
 
   function closeSheets() {
     var K = kit();
-    var guard = 4;
+    var guard = 20;                                          // two sheets, and the pages on them (kit.js openPage)
     while (guard-- > 0 && K.sheet.top()) K.sheet.close();
   }
 

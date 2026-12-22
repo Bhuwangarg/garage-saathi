@@ -146,6 +146,7 @@ W.register({
 
   /* the kit's own words (draft Hindi, for the owner's review list) */
   kitClose: { en: 'Close', hi: 'बंद करें' },
+  kitBackTo: { en: 'Back to {0}', hi: '{0} पर वापस' },
   kitProfile: { en: 'Your profile', hi: 'आपकी प्रोफ़ाइल' },
   kitLoading: { en: 'Loading', hi: 'लोड हो रहा है' },
   kitTapRetry: { en: 'Tap to try again', hi: 'फिर कोशिश करने के लिए छुएं' },
