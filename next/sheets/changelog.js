@@ -296,7 +296,7 @@ var NextChangelog = (function (root) {
     });
   }
 
-  /* "a diesel fill MP44ZF2198 · 3 Dec", "a job card MP09AB1234 · Brake noise", "crew Ramesh" */
+  /* "a diesel fill MP09AB1234 · 3 Dec", "a job card MP09AB1234 · Brake noise", "crew Ramesh" */
   function thingText(row, c) {
     var about = row.about || {}, word = W.t(THINGS.hasOwnProperty(row.store) ? 'clThing_' + row.store : 'clThing_other'), said = [];
     Object.keys(about).forEach(function (k) {
