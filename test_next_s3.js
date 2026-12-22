@@ -13,6 +13,9 @@
  *      one whose login was deleted says that, and who can bring it back
  *   5. the staff register: groups in order, no crew, ", you", offline has no actions; lgAdd offers the right roles,
  *      says why on 400 and 409, and clears the typed PIN; delete is the owner's and never their own
+ *   6. a login asked for goes with a random key, the same one until the server has answered (22 Dec 2026): the server
+ *      makes one login for one key, so pressing again after a lost answer never makes a second. The real server and a
+ *      real bad line are test_login_repeat.py's and test_next_login_line_browser.js's
  * Each claim was broken once, alone, and watched go red; the mutation is in the build report. */
 const assert = require('assert');
 const fs = require('fs');
@@ -524,8 +527,8 @@ function assertNowhere(pin) {
   });
 
   /* ------------------------------------------------------------------ lgAdd, lgRename */
-  function addHarness(role) {
-    const spec = sheets.lgAdd(undefined, ctxFor(role));
+  function addHarness(role, id) {
+    const spec = sheets.lgAdd(undefined, ctxFor(role, id));
     const h = Kit.sheet.open(spec);
     const field = { id: 'lg-pin', value: '' };
     h.el.querySelector = (q) => (q === '#lg-pin' ? field : null);
@@ -559,6 +562,8 @@ function assertNowhere(pin) {
     const close = t.h.close; t.h.close = function () { valueAtClose = t.field.value; close.call(this); };
     t.h.el.acts.lgAddGo({});
     await settle();
+    assert(/^[0-9a-f]{32}$/.test(sent[0].key), 'a random key goes with it');
+    delete sent[0].key;
     assert.deepStrictEqual(sent, [{ name: 'New Person', role: 'mechanic', pin: '7390' }]);
     assert.strictEqual(valueAtClose, '', 'cleared first');
     assert.deepStrictEqual(toasts, ['Login added for New Person']);
@@ -566,21 +571,90 @@ function assertNowhere(pin) {
     assertNowhere('7390');
     assert(/New Person/.test(sheets.staffLogins(undefined, ctxFor('owner')).body), 'listed at once');
   });
-  await test('lgAdd: 400 and 409 say why under the PIN; the form is kept', async () => {
-    const t = addHarness('owner');
+  /* a sheet with its error line, filled in; press() sends it and says what the line then says */
+  function addForm(name, role, pin, who, id) {
+    const t = addHarness(who || 'owner', id);
     const err = { textContent: '', attrs: {}, removeAttribute(k) { delete this.attrs[k]; }, setAttribute(k, v) { this.attrs[k] = v; } };
     t.h.el.querySelector = (q) => (q === '#lg-pin' ? t.field : q === '#lg-err' ? err : null);
-    t.type('lg-name', 'Dup Person'); t.h.el.acts.lgRole({ args: 'store' }); t.type('lg-pin', '2468');
-    global.Sync = { addStaff: async () => { throw new Error('addStaff 400'); } };
-    t.h.el.acts.lgAddGo({}); await settle();
-    assert.strictEqual(err.textContent, 'This PIN is too easy to guess. Choose another.');
+    t.type('lg-name', name); t.h.el.acts.lgRole({ args: role }); t.type('lg-pin', pin);
+    t.press = async () => { t.h.el.acts.lgAddGo({}); await settle(); return err.textContent; };
+    return t;
+  }
+  /* 22 Dec 2026: the 409 used to say "{name} already has a login", which the server never answered and which would have
+     been wrong: two people may have one name. It is a login this form had made and the owner has deleted since. */
+  await test('lgAdd: 400, 409 and no answer say why under the PIN; the form is kept', async () => {
+    const t = addForm('Dup Person', 'store', '2468');
+    const failing = (msg, more) => { global.Sync = { addStaff: async () => { throw Object.assign(new Error(msg), more); } }; };
+    failing('addStaff 400', { status: 400, unsure: false });
+    assert.strictEqual(await t.press(), 'This PIN is too easy to guess. Choose another.');
     assert.strictEqual(t.h.closed, 0); assert.strictEqual(t.field.value, '2468');
-    global.Sync = { addStaff: async () => { throw new Error('addStaff 409'); } };
-    t.h.el.acts.lgAddGo({}); await settle();
-    assert.strictEqual(err.textContent, 'Dup Person already has a login.');
-    global.Sync = { addStaff: async () => { throw new Error('addStaff 403'); } };
-    t.h.el.acts.lgAddGo({}); await settle();
+    failing('addStaff 0', { status: 0, unsure: true });
+    assert.strictEqual(await t.press(), 'No answer came. It may be done already. Press again to be sure.');
+    assert.strictEqual(t.h.closed, 0); assert.strictEqual(t.field.value, '2468');
+    failing('addStaff 409', { status: 409, unsure: false });
+    assert.strictEqual(await t.press(), 'Dup Person\'s login was deleted. Only the owner can bring it back.');
+    assert.deepStrictEqual(toasts, [], 'said once, where the form is');
+    failing('addStaff 403', { status: 403, unsure: false });
+    assert.strictEqual(await t.press(), '', 'what was said before is taken back when it is pressed again');
     assert.deepStrictEqual(toasts, ['You cannot change this login.']);
+    toasts.length = 0;
+    failing('addStaff 0', { status: 0, unsure: true });
+    t.h.el.acts.lgAddGo({}); t.h.close(); await settle();
+    assert.deepStrictEqual(toasts, ['No answer came. It may be done already. Press again to be sure.'], 'the sheet closed meanwhile: a toast');
+  });
+  await test('lgAdd: the key stays with the login asked for until the server has answered', async () => {
+    setCrypto(require('crypto').webcrypto);
+    const keys = [];
+    let fail = null;
+    global.Sync = { addStaff: async (o) => { keys.push(o.key); if (fail) throw fail; return { id: 'u-' + keys.length, name: o.name, role: o.role }; } };
+    const lost = Object.assign(new Error('addStaff 0'), { status: 0, unsure: true });
+    const said = (n) => Object.assign(new Error('addStaff ' + n), { status: n, unsure: false });
+    const last = () => keys[keys.length - 1];
+
+    fail = lost;
+    const t = addForm('Key Person', 'store', '2468');
+    await t.press(); const first = last();
+    assert(/^[0-9a-f]{32}$/.test(first), 'a key goes with the form');
+    t.type('lg-pin', '8642'); await t.press();
+    assert.strictEqual(last(), first, 'pressed again, with another PIN: the same key');
+    fail = said(400); await t.press(); fail = lost; await t.press();
+    assert.strictEqual(last(), first, 'a PIN refused in between does not change what is asked for');
+    t.type('lg-name', 'Key Persons'); await t.press();
+    assert.notStrictEqual(last(), first, 'another name is another login');
+    t.type('lg-name', 'Key Person'); t.h.el.acts.lgRole({ args: 'mechanic' }); await t.press();
+    assert.notStrictEqual(last(), first, 'and so is another role');
+    t.h.el.acts.lgRole({ args: 'store' }); await t.press();
+    assert.strictEqual(last(), first, 'the first one again: its own key');
+    t.h.close();
+
+    await addForm('Key Person', 'store', '2468').press();
+    assert.strictEqual(last(), first, 'the sheet closed and opened again: the same key');
+    await addForm('Key Person', 'store', '2468', 'supervisor', 'u-sup').press();
+    const theirs = last();
+    assert.notStrictEqual(theirs, first, 'somebody else on this device: their own');
+    await addForm('Key Person', 'store', '2468').press();
+    const mine = last();
+    assert(mine !== first && mine !== theirs, 'and what the first person had asked for is not kept behind them');
+
+    const real = Date.now;
+    try {
+      const open = addForm('Key Person', 'store', '2468'); await open.press();
+      Date.now = () => real() + 11 * 60000;
+      await open.press();
+      assert.strictEqual(last(), mine, 'the same form eleven minutes later: the same key');
+      Date.now = () => real() + 22 * 60000;
+      fail = null; await addForm('Key Person', 'store', '2468').press();
+      assert.notStrictEqual(last(), mine, 'another form eleven minutes later is about another person of that name');
+    } finally { Date.now = real; }
+    const answered = last();
+    await addForm('Key Person', 'store', '2468').press();
+    assert.notStrictEqual(last(), answered, 'answered: the next login of that name and role is a new one');
+    fail = said(409); const g = addForm('Gone Person', 'store', '2468'); await g.press(); const gone = last();
+    fail = null; await g.press();
+    assert.notStrictEqual(last(), gone, 'told that the login was deleted, pressing again asks for a new one');
+
+    setCrypto(undefined); await addForm('Plain Person', 'store', '2468').press();
+    assert.strictEqual(last(), undefined, 'no random source: no key, as before, and never a made-up one');
   });
   await test('lgRename: a supervisor may rename a crew manager but not an owner; save calls renameStaff', async () => {
     assert(/cannot open/.test(sheets.lgRename({ id: 'u-own' }, ctxFor('supervisor', 'u-sup')).body));

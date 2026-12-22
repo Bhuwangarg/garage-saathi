@@ -1609,14 +1609,41 @@ def user_for_token(token):
     return {"id": row[0], "name": row[1], "role": row[2]}
 
 
-def create_user(name, role, pin):
-    uid = "u-" + uuid.uuid4().hex[:6]
+def login_id_for(actor_id, key, name, role):
+    """The id of the login a request with a key is for: the same request always names the same login.
+
+    The new-login sheet sends a random key with its form and sends it again while the form is about the same login,
+    so a request made twice because its answer was lost finds the login the first one made (create_user). Who asks,
+    the name and the role count too: the same key from somebody else, or for another login, is another request.
+    It is worked out under the server's own secret, as its tokens are, so nobody can choose a key that lands on
+    somebody else's login; and it is sixteen hex digits where create_user draws six, because two alike are refused
+    by the table when they are drawn, and here would be taken for one login."""
+    msg = json.dumps(["new login", actor_id, key, name, role])
+    return "u-" + hmac.new(_session_secret().encode(), msg.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def create_user(name, role, pin, uid=None):
+    """Make a login and its roster record. With `uid` (login_id_for) the login may be there already, made by the
+    same request before its answer was lost: then it is answered as it stands, with the PIN typed last, and nothing
+    is written when that is the PIN it has (a new salt would sign its owner out). None when it has been deleted
+    since: a request sent again never brings back a login somebody took away."""
     salt = uuid.uuid4().hex
     with _lock:
         c = db()
+        # First, so that the same request at two containers is one after the other: the second looks once the first
+        # has committed (_base_rev), and does not try to make the same login.
+        rev = _base_rev(c)
+        if uid:
+            row = c.execute("SELECT name,role,salt,pin_hash FROM users WHERE id=?", (uid,)).fetchone()
+            if row and hash_pin(row[2], pin) != row[3]:
+                c.execute("UPDATE users SET salt=?, pin_hash=? WHERE id=?", (salt, hash_pin(salt, pin), uid))
+                c.commit()
+            if row or _user_tombstoned(c, uid):
+                c.close()
+                return {"id": uid, "name": row[0], "role": row[1]} if row else None
+        uid = uid or "u-" + uuid.uuid4().hex[:6]
         c.execute("INSERT INTO users(id,name,role,salt,pin_hash) VALUES(?,?,?,?,?)",
                   (uid, name, role, salt, hash_pin(salt, pin)))
-        rev = _base_rev(c)
         _upsert_record(c, "users", uid, {"id": uid, "name": name, "role": role}, now_ms(), rev)
         c.commit()
         c.close()
@@ -8644,7 +8671,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "pin must be 4 digits"})
             if pin_refusal("", role, pin):
                 return self._send(400, {"error": "choose a different PIN"})
-            return self._send(200, {"user": create_user(name, role, pin)})
+            # The key makes this request safe to send again (login_id_for). Without one, as the first app and v2's
+            # screens send it, every request makes a login.
+            key = b.get("key")
+            if key is not None and not (_text_ok(key) and 16 <= len(key) <= 64):
+                return self._send(400, {"error": "key must be 16 to 64 characters"})
+            user = create_user(name, role, pin, login_id_for(me["id"], key, name, role) if key else None)
+            if not user:
+                return self._send(409, {"error": "this login was made and has been deleted since"})
+            return self._send(200, {"user": user})
 
         if u.path == "/auth/users/rename":   # correct a name (owner/supervisor)
             me = self._auth_user()

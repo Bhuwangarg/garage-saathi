@@ -81,6 +81,8 @@ PORT_VARS = {
     "test_thief.py": "THIEF_PORT",
     "test_pin_rotation.py": "TEST_PORT",
     "test_agent_endpoints.py": "AGENT_ENDPOINTS_PORT",
+    # A new login asked for again after a lost answer (22 Dec 2026).
+    "test_login_repeat.py": "LOGINREPEAT_PORT",
     # Audit A2 (22 Nov 2026): /pull renews a session that is close to its end.
     "test_session_renew.py": "RENEW_PORT",
     # The owner's sign-in sentences in a real browser against the real server (audit

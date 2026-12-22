@@ -68,7 +68,6 @@ var Logins = (function (root) {
     lgNeedPin: { en: 'Type a 4-digit PIN', hi: '4 अंकों का PIN लिखें' },
     lgAdded: { en: 'Login added for {0}', hi: '{0} का लॉगिन जुड़ गया' },
     lgEasy: { en: 'This PIN is too easy to guess. Choose another.', hi: 'यह PIN आसानी से पहचाना जा सकता है। दूसरा चुनें।' },
-    lgHas: { en: '{0} already has a login.', hi: '{0} का लॉगिन पहले से है।' },
     lgDelete: { en: 'Delete this login', hi: 'यह लॉगिन हटाएँ' },
     lgDeleteQ: { en: 'Delete {0}\'s login?', hi: '{0} का लॉगिन हटाएँ?' },
     lgDeleteMsg: { en: 'They cannot sign in any more. Their past work stays.', hi: 'वे अब लॉगिन नहीं कर पाएँगे। उनका पुराना काम रहेगा।' },
@@ -205,6 +204,37 @@ var Logins = (function (root) {
       k.sheet.close();
       root.setTimeout(go, 300);
     } else go();
+  }
+
+  /* ===== asked for, and not answered yet =================================================================== */
+
+  /* No answer is not a no (`unsure`, v2/sync.js loginCall): what was asked for may have been done. So it is kept until
+     the server has answered, and pressing again asks for the same thing once more and not for a second one. It is the
+     person's who asked: held in this closure, for nobody else, and gone with the page.
+     `keys` has the key of each new login, by role and name: random, and the server makes one login for one key. The
+     form it was made for keeps it as long as it is open. Another form for the same name and role is the same login
+     asked for again for ten minutes; after that the list has it, and this is somebody else of that name. */
+  var asked = { by: '', keys: {} };
+  var KEY_MS = 600000;
+  function askedBy(ctx) {
+    var me = selfId(ctx);
+    if (asked.by !== me) asked = { by: me, keys: {} };
+    return asked;
+  }
+  /* 128 random bits, or undefined where there is no random source: then the login is asked for without one, as v2 does. */
+  function freshKey() {
+    var c = root.crypto, a, i, s = '';
+    if (!c || typeof c.getRandomValues !== 'function') return undefined;
+    a = new Uint32Array(4);
+    c.getRandomValues(a);
+    for (i = 0; i < 4; i++) s += ('0000000' + a[i].toString(16)).slice(-8);
+    return s;
+  }
+  function keyFor(keys, id, form) {
+    var k = keys[id], now = Date.now();
+    if (!k || (k.form !== form && now - k.at > KEY_MS)) k = keys[id] = { key: freshKey() };
+    k.form = form; k.at = now;
+    return k.key;
   }
 
   /* ===== the row that says "Working" ======================================================================= */
@@ -676,7 +706,7 @@ var Logins = (function (root) {
     };
     return {
       name: 'lgAdd', title: w('lgNew'), detent: 'large', body: form(), actions: [acts()],
-      onClose: function () { if (off) off(); off = null; st.pin = ''; st.name = ''; },
+      onClose: function () { if (off) off(); off = null; st.pin = ''; st.name = ''; st.gone = true; },
       onOpen: function (h) {
         off = watchOnline(function () { h.update(form()); setAct(h, acts()); });
         var showErr = function (t) {
@@ -701,8 +731,11 @@ var Logins = (function (root) {
           if (st.saving) return;
           if (missing()) { k.shake(b); return; }
           var name = String(st.name).replace(/\s+/g, ' ').replace(/^ | $/g, '');
+          var keys = askedBy(ctx).keys, id = st.role + ' ' + name;
           st.saving = true; setAct(h, acts());
-          Promise.resolve(root.Sync.addStaff({ name: name, role: st.role, pin: st.pin })).then(function (u) {
+          if (st.err) showErr('');
+          Promise.resolve(root.Sync.addStaff({ name: name, role: st.role, pin: st.pin, key: keyFor(keys, id, st) })).then(function (u) {
+            delete keys[id];
             var f = h.el.querySelector('#lg-pin');
             if (f) f.value = '';
             st.pin = '';
@@ -714,9 +747,11 @@ var Logins = (function (root) {
             st.saving = false; setAct(h, acts());
             var msg = String(e && e.message);
             if (/\b403\b/.test(msg)) k.toast(w('lgRefused'));
-            else if (/\b409\b/.test(msg)) showErr(w('lgHas', [name]));
+            /* this form's login was made, its answer lost, and the owner has deleted it since */
+            else if (/\b409\b/.test(msg)) { delete keys[id]; showErr(w('lgWasDel', [name])); }
             else if (/\b400\b/.test(msg)) showErr(w('lgEasy'));
-            else k.toast(w('shNotSaved'));
+            else if (e && e.unsure && !st.gone) showErr(w('lgMaybe'));
+            else k.toast(w(e && e.unsure ? 'lgMaybe' : 'shNotSaved'));
           });
         });
       }

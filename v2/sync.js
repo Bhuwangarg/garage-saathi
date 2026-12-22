@@ -1381,9 +1381,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * the server roster, which is a different table. This moves both. */
   function renameStaff(id, name) { return loginCall('renameStaff', '/auth/users/rename', { id, name }, true); }
 
-  // Owner/supervisor: create a staff account on the server.
-  async function addStaff({ name, role, pin }) {
-    return (await loginCall('addStaff', '/auth/users', { name, role, pin })).user;
+  // Owner/supervisor: create a staff account on the server. `key` is the caller's, random and the same one each time
+  // it asks for the same login: the server makes one login for one key, so asking again after a lost answer is safe
+  // (v2-contract.md row 20). Without it every call makes a login.
+  async function addStaff({ name, role, pin, key }) {
+    return (await loginCall('addStaff', '/auth/users', { name, role, pin, key })).user;
   }
 
   // AI advisor via the server proxy (key stays server-side). Returns

@@ -3,10 +3,13 @@
  * presses them; what the server has made of it is read back from the server.
  *
  * Until 22 Dec 2026 none of the calls that make or change a login had a limit, so "Working" and "Saving" stayed for as
- * long as the server hung; and every failure was told as "not done", which after a lost answer is untrue.
+ * long as the server hung; and every failure was told as "not done", which after a lost answer is untrue. A login added
+ * that way was said to be "Not saved", and the second press made a second login of the same name.
  *   L1  each of the five calls is given up on; it is known apart whether the server said no, the phone has no
  *       connection, or nobody can say; an answer that is slow but comes is taken
  *   L2  a login renamed or deleted: no answer is told as no answer, and pressed again it is done and said to be done
+ *   L3  a login added: however often it is pressed, in the same form or in one opened again, there is one login, and the
+ *       PIN typed last is its PIN
  *
  * Run: node test_next_login_line_browser.js        (exits non-zero on any failure)
  * Env: NEXTLOGIN_PORT  port for the server (default 8799; scripts/run-tests.py hands each browser suite one of its own)
@@ -24,6 +27,7 @@
  * No PIN is written here or printed: they are drawn when the check runs, and compared inside the server or the page.
  * No Chrome: NOT MEASURED, and the suite exits 0. */
 'use strict';
+const { randomInt } = require('crypto');
 const { launch } = require('./next_cdp.js');
 const K = require('./next_seam_kit.js');
 const path = require('path');
@@ -101,6 +105,10 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   /* a person of the check's own: [id, PIN] */
   const person = async (role) => (await s.addLogins([role]))[role];
 
+  /* a PIN of the check's own, and whether it is the PIN of the one login that `where` finds */
+  const aPin = () => String(1000 + randomInt(9000));
+  const isPin = async (where, pin) => (await s.py('c = S.db(); r = c.execute("SELECT salt, pin_hash FROM users WHERE ' + where + '").fetchall(); c.close(); out["is"] = len(r) == 1 and S.hash_pin(r[0][0], ' + JSON.stringify(pin) + ') == r[0][1]')).is;
+
   /* the five calls at once, each as "done", "said no <status>", "unsure <status>" or "waiting" when nothing came of it */
   const five = (p) => p.evaluate(async () => {
     const n = new Uint32Array(1); crypto.getRandomValues(n);
@@ -150,7 +158,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       const rename = '/auth/users/rename', drop = '/auth/users/delete', now = async () => (await users("id = '" + mech + "'"))[0];
       await register(p); await login(p, mech);
       await press(p, sheet('lgStaff') + ' [data-act="lgRenameGo"]');
-      await p.waitForSelector(sheet('lgRename')); await write(p, '#lg-name', 'Line Mechanic');
+      await p.waitForSelector(sheet('lgRename')); await write(p, '#lg-name', 'Line Renamed');
       await line(me, rename, 'hang');
       await hurried(p, () => p.click(save));
       check('L2 a name is being saved (the check runs what it names)', await until(async () => /Saving/.test(await text(p, save)), 3000), await top(p));
@@ -160,7 +168,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       await line(me, rename, 'mute');
       await p.click(save);
       const w2 = await hears(p);
-      check('L2 the name is saved and the answer is lost: the same is said', w2 === MAYBE && (await now())[1] === 'Line Mechanic', w2);
+      check('L2 the name is saved and the answer is lost: the same is said', w2 === MAYBE && (await now())[1] === 'Line Renamed', w2);
       await line(me, rename);
       await free(p, save); await p.click(save);
       const w3 = await hears(p);
@@ -182,8 +190,53 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       await free(p, del); await press(p, del); await yes(p);
       const w6 = await hears(p);
       const back = await until(async () => !(await p.$(sheet('lgStaff'))), 3000), listed = await text(p, sheet('staffLogins'));
-      check('L2 pressed again it says that the login is deleted, and the list is there without it', w6 === 'Login deleted' && back && /Store/.test(listed) && !/Line Mechanic/.test(listed), { w6, back, listed });
+      check('L2 pressed again it says that the login is deleted, and the list is there without it', w6 === 'Login deleted' && back && /Store/.test(listed) && !/Line Renamed/.test(listed), { w6, back, listed });
       check('L2 nothing went wrong on the page', !quiet(p), quiet(p));
+    }),
+
+    scene('L3', async () => {
+      const [me, pin] = await person('owner'), p = await phone(me, pin), add = sheet('lgAdd') + ' [data-act="lgAddGo"]';
+      const form = async (name, role, digits) => {
+        await press(p, sheet('staffLogins') + ' [data-act="lgAddOpen"]'); await p.waitForSelector(sheet('lgAdd'));
+        await p.type('#lg-name', name); await press(p, sheet('lgAdd') + ' [data-act="lgRole"][data-args="' + role + '"]'); await p.type('#lg-pin', digits);
+      };
+      const err = (ms) => until(async () => (await text(p, sheet('lgAdd') + ' #lg-err')) || false, ms || 8000);
+      const named = async (name) => (await users("name = '" + name + "'")).length;
+      const one = aPin(); let two = one; while (two === one) two = aPin();
+      await register(p);
+
+      await form('Line Store', 'store', one);
+      await line(me, '/auth/users', 'mute');
+      await p.click(add);
+      const w1 = await err();
+      check('L3 the login is made and the answer is lost: it is said that no answer came, and the form stays', w1 === MAYBE && (await named('Line Store')) === 1 && await free(p, add), { w1, logins: await named('Line Store') });
+      await p.click(add);
+      await until(async () => !(await text(p, sheet('lgAdd') + ' #lg-err')), 3000);
+      const w2 = await err();
+      check('L3 pressed again and lost again: still one login', w2 === MAYBE && (await named('Line Store')) === 1, { w2, logins: await named('Line Store') });
+      await line(me, '/auth/users');
+      await write(p, '#lg-pin', two); await p.click(add);
+      const w3 = await hears(p);
+      check('L3 pressed again with another PIN and answered: the login is added, and there is one', w3 === 'Login added for Line Store' && (await named('Line Store')) === 1, { w3, logins: await named('Line Store') });
+      check('L3 ...whose PIN is the one typed last', await isPin("name = 'Line Store'", two));
+      await until(async () => !(await p.$(sheet('lgAdd'))), 3000);
+      check('L3 ...and the list has it once', (await text(p, sheet('staffLogins'))).split('\n').filter((l) => l === 'Line Store').length === 1, await text(p, sheet('staffLogins')));
+
+      await form('Line Mechanic Two', 'mechanic', one);
+      await line(me, '/auth/users', 'mute');
+      await p.click(add); await err();
+      await line(me, '/auth/users', 'hang');
+      await hurried(p, () => p.click(add));
+      check('L3 a login is being added (the check runs what it names)', await until(async () => /Saving/.test(await text(p, add)), 3000), await top(p));
+      check('L3 the server hangs: the button comes back, and it is said that no answer came', await free(p, add) && (await err()) === MAYBE, await top(p));
+      await p.evaluate(() => { Kit.sheet.top().close(); return true; });
+      if (await until(() => p.$('.k-dialog'), 600)) await yes(p);
+      await until(async () => !(await p.$(sheet('lgAdd'))), 3000);
+      await line(me, '/auth/users');
+      await form('Line Mechanic Two', 'mechanic', two); await p.click(add);
+      const w4 = await hears(p);
+      check('L3 the sheet closed and opened again for the same name and role: the same login', w4 === 'Login added for Line Mechanic Two' && (await named('Line Mechanic Two')) === 1 && await isPin("name = 'Line Mechanic Two'", two), { w4, logins: await named('Line Mechanic Two') });
+      check('L3 nothing went wrong on the page', !quiet(p), quiet(p));
     }),
   ]);
 });

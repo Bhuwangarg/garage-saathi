@@ -116,7 +116,7 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 17 ★ | POST | `/auth/login` | — | anyone | `{userId,pin}` | `200 {token,user:{id,name,role}}` | `401 {error:"invalid PIN",known}`, `403 demo_pin\|default_pin\|account_disabled` (all `known:true`), `429 {retryAfterSec}` | no — stamps `lastLoginAt`, writes a `users` revision |
 | 18 | POST | `/odometer/submit` | S | owner, supervisor | `{phone,image,dry?}` | `200 {status:enrol\|unreadable\|held\|accepted,reply,…}` | `400` | no |
 | 19 | POST | `/wa/webhook` | Meta HMAC | Meta | Meta payload | `200 {ok:true}` always | `403` bad sig, `503` no secret | no (no message-id dedupe) |
-| 20 ★ | POST | `/auth/users` | S | owner any role; supervisor store/mechanic/driver/conductor | `{name,role,pin}` | `200 {user:{id,name,role}}` | `400`, `403` | **no — a second call makes a second account** |
+| 20 ★ | POST | `/auth/users` | S | owner any role; supervisor store/mechanic/driver/conductor | `{name,role,pin,key?}` | `200 {user:{id,name,role}}` | `400`, `403`, `409` made with this `key` and deleted since | with `key`, yes: below. **Without it no — a second call makes a second account** |
 | 21 ★ | POST | `/auth/users/rename` | S | owner, supervisor (not an owner account) | `{id,name}` | `200 {ok,user:{id,was,name,role}}` | `404`, `403` | yes |
 | 22 ★ | POST | `/auth/users/delete` | S | owner | `{id}` | `200 {ok,deleted:{…}}` + tombstone | `400` self/last owner, `404` there is no such login (any more) | yes; a `404` is a delete done |
 | 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?}` | `200 {ok}` | `400` not 4 digits / retired, `404` | yes; **not rate limited** |
@@ -142,6 +142,14 @@ cannot be asked for again. A `4xx` is a no: nothing was done. Anything else that
 could read (no answer, the wait run out, a `5xx`) **may have been done**, and the screen says that no answer
 came, never that nothing was saved. So each of them has to be safe to press again: a rename is the same
 rename, and a delete answered `404` is done.
+
+**A new login carries a `key`** (row 20): 16 to 64 characters the client draws at random, the same ones for
+as long as the form is about the same login. The server works the login's id out of the person asking, the
+key, the name and the role (an HMAC under its own secret; `u-` and sixteen hex digits, where a login made
+without a key has six). So the same request again is the same login: answered as before, with the PIN typed
+last, and with nothing written when that is the PIN it has. From somebody else, or for another name or
+role, the same key is another request. A login deleted since stays deleted: `409`, and the client lets the
+key go. The first app and v2's screens send no `key`, and for them the route is as it was.
 
 (Rows 1 and 3–45 are the 44; row 2 is the shell.) **No endpoint is added by v2.**
 Every v2 need is served by `/pull`, `/push` and the existing account routes. A
@@ -1242,3 +1250,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.4 `gatechecks`, a held check gone over again** — no server change: what `_guard_gatecheck` has asked for all along is written down. An answer changed on a held check is sent with `status: open`; both new apps sent it as `held` and had it refused, "invalid gate check status". | The sweep's lead (`test_next_gate.js` G4, `test_v2_gate.js`, `test_gatecheck.py`) |
 | 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |
 | 2026-12-22 | **§2, rows 20–23 and 25 on a bad line** — no server change. None of these calls had a limit, so a server that hung left the button at work for as long as it hung, and every failure was told as "not saved", the lost answer to a rename or a delete that was done too. What a phone knows, and may say, after each kind of failure is written down. | The sweep's lead (`test_next_login_line_browser.js`) |
+| 2026-12-22 | **§2, row 20 takes a `key`** — a new login asked for again after a lost answer is the login already made. Every call made one, so the second press on a bad line left two logins of one name. Optional: without it nothing changes, and the first app and v2's screens stay in use without it. | The sweep's lead (`test_login_repeat.py`, `test_next_login_line_browser.js` L3, `test_pg_live.py` for two containers) |

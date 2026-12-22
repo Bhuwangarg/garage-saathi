@@ -523,7 +523,8 @@ Every control here needs the network. Offline: status rows stay, every action ro
 **No answer is not a no** (22 Dec 2026). A call that gets no answer within its limit (15 seconds; 25 for a crew's
 PINs), or a server error, may have been carried out all the same. The row or the button comes back, and the words
 say that no answer came and what to do, never that nothing was saved: "No answer came. It may be done already. Press
-again to be sure." (`v2-contract.md` §2, rows 20-25.)
+again to be sure." (`v2-contract.md` §2, rows 20-25.) Pressing again never makes a second login: the form carries a
+random key, the same one until the server has answered.
 
 ### 6.1 Person sheet, group "Signing in" (`personSignin`)
 
@@ -608,8 +609,11 @@ have been lost). The sheet closes back to the list.
 Store, Mechanic, Office; supervisor: Store, Mechanic). Group: PIN (field, `type text`, `inputmode numeric`, `maxlength
 4`, placeholder "4 digits", `autocomplete off`). Footer "Add the login"; hints "Type the name", "Choose the role",
 "Type a 4-digit PIN". On success the field is cleared before the sheet closes; toast "Login added for {name}" (no
-PIN). 400 -> `sh-err` under the PIN group: "This PIN is too easy to guess. Choose another." 409 -> "{name} already has a
-login."
+PIN). 400 -> `sh-err` under the PIN group: "This PIN is too easy to guess. Choose another." No answer -> there too, "No
+answer came. It may be done already. Press again to be sure.": the form stays, and pressing again finds the login if it
+was made (a toast, when the sheet has been closed meanwhile). 409 -> `lgWasDel` there: this form's login was made and the
+owner has deleted it since. (Until 22 Dec 2026 a 409 was to say "{name} already has a login". The server never sent one,
+and two people may have one name.)
 
 `lgRename` (medium): title "Rename the login"; one `stack` field "Name", value the current name. Footer "Save the
 name"; hint "Type the name". Toast "Name saved".
@@ -632,7 +636,7 @@ name"; hint "Type the name". Toast "Name saved".
 | lgStaff / lgCount / lgYou | Staff logins / {0} logins / {0}, you | स्टाफ़ लॉगिन / {0} लॉगिन / {0}, आप |
 | lgAdd / lgNew / lgRole / lgPin / lgPinPh | Add a login / New login / Role / PIN / 4 digits | लॉगिन जोड़ें / नया लॉगिन / काम / PIN / 4 अंक |
 | lgAddSave / lgNeedRole / lgNeedPin / lgAdded | Add the login / Choose the role / Type a 4-digit PIN / Login added for {0} | लॉगिन जोड़ें / काम चुनें / 4 अंकों का PIN लिखें / {0} का लॉगिन जुड़ गया |
-| lgEasy / lgHas | This PIN is too easy to guess. Choose another. / {0} already has a login. | यह PIN आसानी से पहचाना जा सकता है। दूसरा चुनें। / {0} का लॉगिन पहले से है। |
+| lgEasy | This PIN is too easy to guess. Choose another. | यह PIN आसानी से पहचाना जा सकता है। दूसरा चुनें। |
 | lgDelete / lgDeleteQ / lgDeleteMsg / lgDeleted | Delete this login / Delete {0}'s login? / They cannot sign in any more. Their past work stays. / Login deleted | यह लॉगिन हटाएँ / {0} का लॉगिन हटाएँ? / वे अब लॉगिन नहीं कर पाएँगे। उनका पुराना काम रहेगा। / लॉगिन हटाया गया |
 | lgSaveName / lgNameSaved / lgNoStaff | Save the name / Name saved / No staff logins yet | नाम सहेजें / नाम सहेजा गया / अभी कोई स्टाफ़ लॉगिन नहीं |
 
