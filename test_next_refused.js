@@ -507,7 +507,8 @@ check('K3, owner, desk 1366x768: the step stands in the pane, and Open it puts t
   const p = t.p;
   await ownList(p);
   await refuse(p, [['jobcards', RR.R.cards.open]]);
-  await p.evaluate(() => { App.sheet('pfRefused'); return true; });
+  await p.evaluate(() => { App.sheet('profile'); return true; });
+  await p.click('.dk-detail [data-act="pfRefusedOpen"]');
   await p.click(row('desk', 'jobcards', RR.R.cards.open));
   await p.waitForSelector(LIST.desk + ' [data-act="pfOpenIt"]');
   must(await whole(p), 'a button of the step is off the screen or its words are cut');
@@ -515,7 +516,7 @@ check('K3, owner, desk 1366x768: the step stands in the pane, and Open it puts t
   await unread(p);
   await p.click(LIST.desk + ' [data-act="pfOpenIt"]');
   await waitFor(p, (r) => { const e = document.querySelector('.dk-detail .dk-d[data-sheet="job"]'); return !!e && e.innerText.indexOf(r) >= 0; }, RR.R.regs.b1, 6000, 'the job card is not in the pane');
-  must(!(await p.$(LIST.desk)), 'Not sent is still in the pane');
+  must(!(await p.$(LIST.desk)) && !(await p.$('.dk-detail .dk-d[data-sheet="profile"]')), 'Not sent or Profile is still in the pane');
   noErrors(t);
 });
 
