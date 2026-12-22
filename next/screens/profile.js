@@ -66,7 +66,6 @@ var Profile = (function (root) {
     pfPinNo: { en: 'This PIN cannot be used. Choose another.', hi: 'यह PIN नहीं रखा जा सकता। दूसरा चुनिए।' },
     pfPinUnsure: { en: 'No answer came. The PIN may have changed. When asked to sign in, try the new PIN first, then the old one.', hi: 'जवाब नहीं आया। PIN शायद बदल चुका है। लॉगिन माँगा जाए तो पहले नया PIN डालिए, फिर पुराना।' },
     pfPinDone: { en: 'PIN changed. Your other phones will ask for the new one.', hi: 'PIN बदल गया। आपके दूसरे फ़ोन नया PIN माँगेंगे।' },
-    pfFix: { en: 'Fix', hi: 'ठीक करें' },
     pfDiscard: { en: 'Discard', hi: 'हटाएं' },
     pfSentAgain: { en: 'Sent again', hi: 'फिर भेज दिया' },
     pfDiscardTitle: { en: 'Discard this change?', hi: 'यह बदलाव हटा दें?' },
@@ -80,6 +79,17 @@ var Profile = (function (root) {
     pfClash: { en: 'Two people changed the same thing', hi: 'दो लोगों ने एक ही चीज़ बदली' },
     pfClashKept: { en: 'What you saved was kept and is on its way.', hi: 'आपका बदलाव रखा गया है और भेजा जा रहा है।' },
     pfWhyStale: { en: 'Someone else changed this record first, and your change could not be put on top. Open it, look, and save again.', hi: 'किसी और ने यही रिकॉर्ड पहले बदल दिया और आपका बदलाव उस पर नहीं लग सका। उसे खोलकर देखें और फिर से सेव करें।' },
+    pfWhyPaid: { en: 'Only the owner or a supervisor marks a bill as paid.', hi: 'बिल चुकाया गया है, यह सिर्फ़ मालिक या सुपरवाइज़र लिखते हैं।' },
+    pfWhyBill: { en: 'A bill cannot be changed after it is entered.', hi: 'दर्ज होने के बाद बिल नहीं बदला जा सकता।' },
+    pfWhyReport: { en: 'This report is already being dealt with, so it was not taken back.', hi: 'इस रिपोर्ट पर काम शुरू हो चुका है, इसलिए यह वापस नहीं ली गई।' },
+    pfWhyOdoOwner: { en: 'Only the owner corrects the odometer of a bus.', hi: 'बस के मीटर की रीडिंग सिर्फ़ मालिक ठीक करते हैं।' },
+    pfWhyOdoMoved: { en: 'The reading of this bus changed after you opened it. Drop your change, look at the bus, then correct it again.', hi: 'आपके खोलने के बाद इस बस की रीडिंग बदल गई। अपना बदलाव हटाइए, बस देखिए, फिर ठीक कीजिए।' },
+    pfWhyHead: { en: 'Why', hi: 'वजह' },
+    pfWhenHead: { en: 'When', hi: 'कब' },
+    pfOpenIt: { en: 'Open it', hi: 'खोलें' },
+    pfAgain: { en: 'Send again', hi: 'फिर भेजें' },
+    pfDropMine: { en: 'Drop my change', hi: 'मेरा बदलाव हटाएं' },
+    pfMineShown: { en: 'It opens with your change in it. Put it right and save, or drop it.', hi: 'यह आपके बदलाव के साथ खुलेगा। ठीक करके दर्ज कीजिए, या बदलाव हटाइए।' },
     pfWhyDecidedOld: { en: 'This check changed after you decided. Look at it again, then decide.', hi: 'आपके फ़ैसले के बाद यह जाँच बदल गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' },
     /* a record's kind: v2's words where it had one (v2/screens/me.js meRec...), then the words the screens use */
     pfRecJob: { en: 'Job card', hi: 'जॉब कार्ड' },
@@ -444,8 +454,10 @@ var Profile = (function (root) {
     return out;
   }
 
+  var profileUp = null;    // the open Profile sheet: "Open it" on a refused change leaves it too
+
   function profileSpec(args, ctx) {
-    var K = Ki();
+    var K = Ki(), mine = null;
     return {
       name: 'profile', title: W.t('pfTitle'),
       /* ui.md 7.2 says the starting detent is medium. The kit (next/kit.js) can leave medium only by a text field
@@ -453,8 +465,10 @@ var Profile = (function (root) {
          the fold -- Sign out among them -- cannot be reached from a medium sheet. Large until the kit has both. */
       detent: 'large',
       body: profileBody(ctx),
+      onClose: function () { if (profileUp === mine) profileUp = null; },
       onOpen: function (h) {
         var el = h.el;
+        profileUp = mine = h;
         var again = function () {
           var b = el.querySelector('.k-sheet-body');
           if (!b) return;
@@ -531,13 +545,18 @@ var Profile = (function (root) {
     });
   }
 
-  /* The server's sentence is shown as it comes, as v2 does. These the app knows (v2/sync.js, v2/pullapply.js, and the gate
-     rule of sync_server.py), so it says them in the person's language: only for exactly these, because a sentence that
-     merely looks like one of them says something else. */
+  /* The server's sentence is shown as it comes, as v2 does. These the app knows (v2/sync.js, v2/pullapply.js, and the rules
+     of sync_server.py), so it says them in the person's language: only for exactly these, because a sentence that merely
+     looks like one of them says something else. */
   var WHY = {
     'stale-unresolved': 'pfWhyStale',
     'this check changed after you decided: look at it again, then decide': 'pfWhyDecidedOld',
-    'this check was sent again after you opened it: look at it again, then decide': 'gateSentAgain'
+    'this check was sent again after you opened it: look at it again, then decide': 'gateSentAgain',
+    'only the owner or a supervisor marks a bill as paid': 'pfWhyPaid',
+    'a bill cannot be changed after it is entered': 'pfWhyBill',
+    'this report is already being dealt with': 'pfWhyReport',
+    'only the owner corrects the odometer of a bus': 'pfWhyOdoOwner',
+    'the reading of this bus changed after it was opened': 'pfWhyOdoMoved'
   };
   function whyText(reason) { return WHY.hasOwnProperty(reason) ? W.t(WHY[reason]) : reason; }
   /* Not a refusal, though it arrives with them (v2/sync.js noteConflict): two people changed the same field, this person's
@@ -589,43 +608,131 @@ var Profile = (function (root) {
     if (note) note.close();
   }
 
-  /* The refused records one by one, each named and with its reason (v2/screens/me.js refusals). Fix sends the record
-     again (Sync.retry: off the refused list, back on the to-send list); Discard throws the change away, asking first
-     (Sync.discard). v2 has a third way, "open it to fix it", which needs each record's own sheet; this one stays with
-     the two ui.md 7.2 names. `names` by the record's key: until one is read, the row says its kind. */
+  /* The sheet a refused record can be opened in, and the stores that sheet draws from: Profile loads few of them, and a
+     sheet whose rows are not read says that nothing is there. */
+  var DRAWS = {
+    job: ['jobcards', 'buses', 'users', 'drivers', 'parts', 'ledger', 'meta'],
+    bus: ['buses', 'jobcards', 'drivers', 'fuel', 'challans', 'meta'],
+    person: ['drivers', 'incidents', 'attendance', 'buses', 'crewnotes', 'meta'],
+    part: ['parts', 'ledger', 'jobcards', 'buses', 'users', 'purchases', 'vendors', 'meta'],
+    fuelFill: ['fuel', 'def', 'buses', 'users'],
+    ctBill: ['purchases', 'parts', 'vendors', 'ledger'],
+    supplier: ['vendors', 'purchases'],
+    trip: ['trips', 'buses', 'drivers', 'users'],
+    breakdown: ['breakdowns', 'jobcards', 'buses', 'users']
+  };
+  /* The record's own sheet as [name, args]. null for a kind that has none, and for a record, or the one it is shown
+     in, that is deleted on this phone. */
+  function opener(r) {
+    function at(sheet, store, id) {
+      return row(store, id).then(function (x) { return x && !x._deleted ? [sheet, { id: String(id) }] : null; });
+    }
+    return row(r.store, r.id).then(function (rec) {
+      var s = r.store;
+      if (!rec || rec._deleted) return null;
+      if (s === 'jobcards') return ['job', { id: r.id }];
+      if (s === 'buses') return ['bus', { id: r.id }];
+      if (s === 'drivers') return ['person', { id: r.id }];
+      if (s === 'incidents' || s === 'crewnotes') return at('person', 'drivers', rec.crewId || rec.driverId);
+      if (s === 'parts') return ['part', { id: r.id }];
+      if (s === 'ledger') return at('part', 'parts', rec.partId);
+      if (s === 'fuel' || s === 'def') return ['fuelFill', { key: s + ':' + r.id }];
+      if (s === 'purchases') return ['ctBill', { id: r.id }];
+      if (s === 'vendors') return ['supplier', { id: r.id, name: rec.name }];
+      if (s === 'trips') return ['trip', { id: r.id }];
+      if (s === 'breakdowns') return ['breakdown', { id: r.id }];
+      return null;
+    });
+  }
+
+  /* The refused records one by one, each named and with its reason (v2/screens/me.js refusals). A row opens a step that
+     says why and when, with what can be done: open the record where it has a sheet (saving it there takes it off the
+     list), send it again as it is (Sync.retry), or drop the change, asking first (Sync.discard, which fetches the
+     server's copy again). `names` by the record's key: until one is read, the row says its kind. The row's act keeps the
+     name pfFix: test_next_press_browser.js presses it. */
   function refusedBody(names) {
     var K = Ki(), list = refusedList();
     if (!list.length) return K.empty({ icon: 'check-circle', title: W.t('pfNotSent') });
     return '<div class="pf-refs">' + K.group({ rows: list.map(function (r) {
-      return K.row({
-        title: names[r.key] || W.t((KINDS[r.store] || ['pfRecOther'])[0]), sub: whyText(r.reason),
-        right: { html: '<span class="pf-pills"><button type="button" class="pf-pill" data-act="pfFix" data-args="' + K.esc(r.key) + '">' + K.esc(W.t('pfFix')) +
-          '</button><button type="button" class="pf-pill pf-pill-red" data-act="pfDrop" data-args="' + K.esc(r.key) + '">' + K.esc(W.t('pfDiscard')) + '</button></span>' }
-      });
+      return K.row({ act: 'pfFix', args: r.key, chevron: true, title: names[r.key] || W.t((KINDS[r.store] || ['pfRecOther'])[0]), sub: whyText(r.reason) });
     }) }) + '</div>';
   }
 
-  function refusedSpec() {
-    var K = Ki(), names = {}, draw = null;
+  function stepBody(r, name, canOpen) {
+    var K = Ki(), rows = [K.row({ title: W.t('pfWhyHead'), sub: whyText(r.reason) })];
+    if (r.at) rows.push(K.row({ title: W.t('pfWhenHead'), sub: K.day(r.at) + ', ' + clock(r.at) }));
+    return '<div class="pf-refs">' + K.group({ head: name, rows: rows, foot: canOpen ? W.t('pfMineShown') : undefined }) + '</div>';
+  }
+  function stepFoot(canOpen) {
+    var K = Ki();
+    return (canOpen ? K.button({ label: W.t('pfOpenIt'), act: 'pfOpenIt' }) : '') +
+      K.button({ label: W.t('pfAgain'), kind: canOpen ? 'secondary' : 'primary', act: 'pfAgain' }) +
+      K.button({ label: W.t('pfDropMine'), kind: 'secondary', act: 'pfDropMine' });
+  }
+
+  function refusedSpec(args, ctx) {
+    var K = Ki(), names = {}, draw = null, heard = null;
     return {
       name: 'pfRefused', title: W.t('pfNotSent'), detent: 'large', body: refusedBody(names),
-      onClose: function () { if (drawList === draw) drawList = null; },
+      onClose: function () {
+        if (drawList === draw) drawList = null;
+        draw = null;
+        if (heard && root.removeEventListener) root.removeEventListener('storage', heard);
+      },
       onOpen: function (h) {
-        var s = root.Sync;
-        draw = function () {
+        var s = root.Sync, step = null, on = null, asked = 0, drawn = '';
+        function item(key) { return refusedList().filter(function (r) { return r.key === key; })[0] || null; }
+        function onList() { return JSON.stringify(refusedList().map(function (r) { return [r.key, r.at]; })); }
+        function paint() {
+          if (step && step.on()) return;      // the step stands in the list's place, and draws it when it ends
+          drawn = onList();
           h.update(refusedBody(names));
+        }
+        var again = draw = function () {
+          if (step && step.on()) {
+            if (!item(on.key)) step.end();    // sent again or dropped by another road: back to the list
+            return;
+          }
+          paint();
           Promise.all(refusedList().map(function (r) {
             return names[r.key] ? false : nameOf(r).then(function (name) { names[r.key] = name; return true; });
-          })).then(function (read) { if (read.some(Boolean)) K.afterPress(function () { h.update(refusedBody(names)); }); });
+          })).then(function (read) { if (read.some(Boolean)) K.afterPress(paint); });
         };
         draw();
         drawList = draw;
         if (told.length) forgetSaid();      // the list shows them
-        K.on(h.el, 'pfFix', function (b) { if (s.retry(String(b.args))) K.toast(W.t('pfSentAgain')); draw(); });
-        K.on(h.el, 'pfDrop', function (b) {
+        /* settled in another tab of this phone, which says nothing to this one but that storage changed */
+        heard = function () { if (draw === again && onList() !== drawn) K.afterPress(again); };
+        if (root.addEventListener) root.addEventListener('storage', heard);
+        K.on(h.el, 'pfFix', function (b) {
+          var key = String(b.args), r = item(key), mine = ++asked;
+          if (!r) { again(); return; }
+          Promise.all([names[key] || nameOf(r), opener(r)]).then(function (got) {
+            if (mine !== asked || draw !== again || (step && step.on()) || !item(key)) return;
+            on = { key: key, to: got[1] };
+            step = root.NextStep.open(h, { body: stepBody(r, got[0], !!on.to), footer: stepFoot(!!on.to), n: 1, onBack: again, from: b });
+          });
+        });
+        K.on(h.el, 'pfOpenIt', function () {
+          if (!step || !step.on() || !on.to) return;
+          var to = on.to, here = step;
+          Promise.resolve(ctx.load ? ctx.load(DRAWS[to[0]]) : null).then(null, function () { /* the sheet says what it lacks */ }).then(function () {
+            if (draw !== again || !here.on()) return;      // closed, or gone back, while the stores were read
+            h.close();
+            if (profileUp) profileUp.close();
+            setTimeout(function () { A().sheet(to[0], to[1]); }, 300);       // as the counter's swap does
+          });
+        });
+        K.on(h.el, 'pfAgain', function () {
+          if (!step || !step.on()) return;
+          if (s.retry(on.key)) K.toast(W.t('pfSentAgain'));
+          step.end();
+        });
+        K.on(h.el, 'pfDropMine', function () {
+          if (!step || !step.on()) return;
+          var key = on.key;
           K.dialog({ title: W.t('pfDiscardTitle'), body: W.t('pfDiscardMsg'), ok: W.t('pfDiscard'), danger: true }).then(function (yes) {
-            if (!yes) return;
-            Promise.resolve(s.discard(String(b.args))).then(draw);
+            if (yes) Promise.resolve(s.discard(key)).then(again);
           });
         });
       }

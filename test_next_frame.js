@@ -746,6 +746,9 @@ async function refusalPage(o) {
   win.window = win;
   vm.createContext(win);
   ['words.js', 'icons.js', 'kit.js', 'session.js', 'screens/profile.js'].forEach((f) => vm.runInContext(read(path.join(NEXT, f)), win));
+  /* a step stands in the sheet's own element (sheets/step.js, drawn in test_next_refused.js): here only that it is open,
+     and the way back */
+  win.NextStep = { open: (h, step) => { let up = true; return { on: () => up, end() { up = false; step.onBack(); } }; } };
   win.Kit.note = (spec) => {
     const n = { spec, el: { note: notes.length }, up: true, close() { if (n.up) { n.up = false; if (spec.onGone) spec.onGone(); } } };
     notes.forEach((x) => { x.up = false; });       // the kit has one note: the next takes its place, and that is not "gone"
@@ -778,7 +781,7 @@ async function refusalPage(o) {
       const text = (s) => s.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
       return {
         close: h.close, html: () => body,
-        rows: () => body.split('class="k-row"').slice(1).map((r) => [(/k-row-title">([\s\S]*?)<\/span>/.exec(r) || [])[1], (/k-row-sub">([\s\S]*?)<\/span>/.exec(r) || [])[1]].map((x) => text(String(x)))),
+        rows: () => body.split(/class="k-row(?: k-row-tap)?"/).slice(1).map((r) => [(/k-row-title">([\s\S]*?)<\/span>/.exec(r) || [])[1], (/k-row-sub">([\s\S]*?)<\/span>/.exec(r) || [])[1]].map((x) => text(String(x)))),
         tap(act, args) {
           const b = { getAttribute: (n) => ({ 'data-act': act, 'data-args': args }[n] === undefined ? null : { 'data-act': act, 'data-args': args }[n]), closest: () => b, parentElement: null };
           taps.forEach((fn) => fn({ target: b }));
@@ -880,9 +883,23 @@ const STALE = { en: 'Someone else changed this record first, and your change cou
   hi: 'किसी और ने यही रिकॉर्ड पहले बदल दिया और आपका बदलाव उस पर नहीं लग सका। उसे खोलकर देखें और फिर से सेव करें।' };
 const OLD = { en: 'This check changed after you decided. Look at it again, then decide.', hi: 'आपके फ़ैसले के बाद यह जाँच बदल गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' };
 const AGAIN = { en: 'This check was sent again after you opened it. Look at it again, then decide.', hi: 'यह जाँच आपके खोलने के बाद फिर से भेजी गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' };
+/* the small rules' refusals: the server's sentence, then what each language says */
+const SMALL = [
+  ['only the owner or a supervisor marks a bill as paid', 'Only the owner or a supervisor marks a bill as paid.', 'बिल चुकाया गया है, यह सिर्फ़ मालिक या सुपरवाइज़र लिखते हैं।'],
+  ['a bill cannot be changed after it is entered', 'A bill cannot be changed after it is entered.', 'दर्ज होने के बाद बिल नहीं बदला जा सकता।'],
+  ['this report is already being dealt with', 'This report is already being dealt with, so it was not taken back.', 'इस रिपोर्ट पर काम शुरू हो चुका है, इसलिए यह वापस नहीं ली गई।'],
+  ['only the owner corrects the odometer of a bus', 'Only the owner corrects the odometer of a bus.', 'बस के मीटर की रीडिंग सिर्फ़ मालिक ठीक करते हैं।'],
+  ['the reading of this bus changed after it was opened', 'The reading of this bus changed after you opened it. Drop your change, look at the bus, then correct it again.',
+    'आपके खोलने के बाद इस बस की रीडिंग बदल गई। अपना बदलाव हटाइए, बस देखिए, फिर ठीक कीजिए।']
+];
+test('each of those sentences is one the server says, to the letter', () => {
+  const server = read(path.join(__dirname, 'sync_server.py'));
+  SMALL.forEach((w) => assert.ok(server.indexOf('"' + w[0] + '"') >= 0, 'sync_server.py never says "' + w[0] + '"'));
+});
 test('the reasons the app knows are said in the person\'s language, on the note and in the list; one that is a letter off is shown as it came', async () => {
   for (const lang of ['en', 'hi']) {
     const cases = [['stale-unresolved', STALE[lang]], [DECIDED_OLD, OLD[lang]], [SENT_AGAIN, AGAIN[lang]],
+      ...SMALL.map((w) => [w[0], w[lang === 'en' ? 1 : 2]]),
       ['stale-unresolved.', 'stale-unresolved.'], [DECIDED_OLD + '.', DECIDED_OLD + '.'], ['This check was sent again', 'This check was sent again'], ['toString', 'toString']];
     for (const [why, words] of cases) {
       const p = await refusalPage({ lang });
@@ -960,8 +977,9 @@ test('a refusal is said once: not the older ones on the list, not again for the 
   const list = p.openList();
   await p.settle();
   assert.strictEqual(p.notes.length, 1);
-  await list.tap('pfFix', 'gatechecks|g1');
-  assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Job card: XX00 RR 0001 · Brakes make a noise'], 'Fix takes it off the list');
+  await list.tap('pfFix', 'gatechecks|g1');     // the row is pressed, and its step offers Send again
+  await list.tap('pfAgain');
+  assert.deepStrictEqual(list.rows().map((r) => r[0]), ['Job card: XX00 RR 0001 · Brakes make a noise'], 'Send again takes it off the list');
   assert.strictEqual(p.up(), null);
   await p.refuse([['gatechecks', 'g1', GATE_WHY]]);
   assert.ok(p.up(), 'sent again and refused again, and nothing was said');
