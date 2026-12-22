@@ -138,6 +138,18 @@ const quoted = (m) => (m ? (m[1].match(/'([^']+)'/g) || []).map((q) => q.slice(1
 const SHELL = quoted(shellSrc), ALSO = quoted(alsoSrc);
 const resolve = (u) => (u === './' ? '/next/' : abs(u));
 
+/* next_seam_kit.js named two suites that were never there (review, 22 Dec 2026). Whoever changes a shared helper reads its
+   head to know what to run. */
+test('a suite named in the head of a shared helper is there, and one the seam kit names uses it', () => {
+  const named = (f) => Array.from(new Set((/^\/\*[\s\S]*?\*\//.exec(read(path.join(ROOT, f))) || [''])[0].match(/\btest_\w+\.(?:js|py)\b/g) || []));
+  const helpers = fs.readdirSync(ROOT).filter((f) => /\.js$/.test(f) && !/^test_/.test(f));
+  const gone = [];
+  helpers.forEach((f) => named(f).forEach((s) => { if (!fs.existsSync(path.join(ROOT, s))) gone.push(f + ' names ' + s); }));
+  assert.deepStrictEqual(gone, []);
+  const users = named('next_seam_kit.js');
+  assert.ok(users.length > 1, 'the seam kit names its suites: ' + users);
+  users.forEach((s) => assert.ok(/require\('\.\/next_seam_kit\.js'\)/.test(read(path.join(ROOT, s))), s + ' does not use the seam kit'));
+});
 test("sw.js's precache list is index.html's asset list, entry for entry, plus the page itself", () => {
   const want = ['/next/', '/next/index.html'].concat(refs.map(abs));
   assert.deepStrictEqual(SHELL.map(resolve), want);

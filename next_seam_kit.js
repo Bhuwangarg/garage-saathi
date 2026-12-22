@@ -1,5 +1,5 @@
-/* What the suites of the joined app share: test_next_first_deploy_browser.js, test_next_ontime_browser.js and
- * test_next_first_minutes_browser.js. Not a check (no `test_` prefix).
+/* What the suites of the joined app share: test_next_camera_browser.js, test_next_login_line_browser.js,
+ * test_next_ontime_browser.js and test_next_photo_line_browser.js. Not a check (no `test_` prefix).
  *
  * THE SERVER is a tree's own sync_server.py on a throwaway SQLite file, answering on one port, told on stdin what to be:
  *   server.build(sha)              the commit it is built from (what Vercel sets; read per request)
