@@ -36,7 +36,7 @@ global.Kit = require(path.join(NEXT, 'kit.js'));
 global.S = { user: null, cache: {} };
 const reg = { sheets: {}, controls: {}, slots: [] }, counted = [];
 global.App = { screen() {}, defineSheet(n, fn, c) { reg.sheets[n] = fn; reg.controls[n] = c; }, slot(n, e) { reg.slots.push([n, e]); }, count(a) { counted.push(a); }, registry: () => reg };
-[['NextToday', 'screens/today'], ['NextInbox', 'screens/inbox'], ['NextMoney', 'screens/money'], ['NextFleet', 'screens/fleet'], ['NextYard', 'screens/yard'], ['NextJob', 'screens/jobcard'], ['NextCounter', 'screens/counter'], ['NextSuppliers', 'sheets/suppliers']]
+[['NextToday', 'screens/today'], ['NextInbox', 'screens/inbox'], ['NextMoney', 'screens/money'], ['NextFleet', 'screens/fleet'], ['NextYard', 'screens/yard'], ['NextJob', 'screens/jobcard'], ['NextBillRead', 'sheets/billread'], ['NextCounter', 'screens/counter'], ['NextSuppliers', 'sheets/suppliers']]
   .forEach(([g, f]) => { global[g] = require(path.join(NEXT, f + '.js')); });
 const P = global.NextSuppliers, W = global.W;
 const first = require('./next_first_copy.js');
@@ -132,6 +132,21 @@ test('an amount that cannot be read makes the figure a dash and never a smaller 
   const v = [vendor('a', 'A'), vendor('b', 'B')], ix = P.indexOf(v, [bill('1', { vendorId: 'a', amount: 500 }), bill('2', { vendorId: 'a', amount: null }), bill('3', { vendorId: 'b', amount: '250' })]);
   assert.deepStrictEqual(ix.owed.map((r) => [r.id, r.due.owed, r.due.n]), [['b', 250, 1], ['a', null, 2]]);
   assert.ok(/A 2 bills unpaid —/.test(text(open(world('owner', { vendors: v, purchases: [bill('1', { vendorId: 'a', amount: 500 }), bill('2', { vendorId: 'a', amount: 'x' })] }), 'suppliers', {}).spec.body)));
+});
+test('one bill, one sum: Money, its list of bills, the Inbox, the supplier and the bill itself read an amount alike', () => {
+  const v = [vendor('a', 'A')], T = global.NextToday.util;
+  [[1200, '₹1,200'], ['1200', '₹1,200'], ['1,200', '₹1,200'], [0, '₹0'], ['', null], [null, null], ['x', null], [{ a: 1 }, null], [NaN, null]].forEach(([amount, want]) => {
+    const p = [bill('1', { vendorId: 'a', amount })], w = world('owner', { vendors: v, purchases: p }), said = (t) => { const m = text(t).match(/₹[\d,]+|—|–/g) || []; return m.length && m.every((x) => (want ? x === want : !/₹/.test(x))); };
+    const d = T.dues({ purchases: p }, NOW), what = JSON.stringify(amount === amount ? amount : 'NaN');
+    assert.strictEqual(d.amount === null ? null : T.rupees(d.amount), want, 'Money, ' + what);
+    assert.strictEqual(P.indexOf(v, p).owed[0].due.owed, d.amount, 'the suppliers, ' + what);
+    global.S.cache.purchases = p.map((b) => Object.assign({}, b, { at: NOW - 40 * DAY }));
+    const old = global.NextInbox.rows(global.S.cache, 'owner', NOW, 'u-x', '').filter((r) => r.kind === 'oldBill');
+    assert.ok(old.length === 1 && old[0].basis === d.amount, 'the Inbox, ' + what + ': ' + JSON.stringify(old));
+    global.S.cache.purchases = p;
+    assert.ok(said(reg.sheets.n4Bills({}, w.ctx).body), 'the bills in Money, ' + what + ': ' + text(reg.sheets.n4Bills({}, w.ctx).body));
+    assert.ok(said(global.NextCounter.billBody(p[0], w.db, w.ctx).replace(/<[^>]*>\s*Bill (no|number)[\s\S]*?<\/div>/i, '')), 'the bill, ' + what + ': ' + text(global.NextCounter.billBody(p[0], w.db, w.ctx)));
+  });
 });
 test('more than 200: 200 over both groups, then the rest', async () => {
   const v = Array.from({ length: 260 }, (_, i) => vendor('v' + i, 'Many ' + String(i).padStart(3, '0')));
@@ -280,7 +295,13 @@ test('odd records draw and throw nothing odd', () => {
   const w = world('owner', { vendors: [null, {}, vendor('o1', null, { phone: 9829051234, city: { a: 1 }, notes: ['x'] }), vendor('o2', '<b>x</b>', { gstin: undefined }), vendor('o3', '', { isRepairVendor: 'yes' })],
     purchases: [null, {}, { id: 'p1', vendorId: 'o1', amount: { a: 1 }, at: 'x', billNo: {} }, { id: 'p2', vendorId: 'o1', amount: NaN, at: null }, { id: 'p3', vendorId: 'o2', amount: '', at: NOW + 5 * DAY, billNo: 7 }] });
   const html = [reg.sheets.suppliers({}, w.ctx).body, reg.sheets.supplier(null, w.ctx).body].concat(['o1', 'o2', 'o3'].map((id) => reg.sheets.supplier({ id }, w.ctx).body));
+  /* and each of those bills on its own sheet, and the storekeeper's list of them */
+  const odd = w.db.purchases.filter((b) => b && b.id).concat([{ id: 'p9', supplier: { a: 1 }, vendorId: 'o1', items: [{ partId: 'x' }], amount: 5, at: NOW }]);
+  global.S.cache.purchases = odd;
+  odd.forEach((b) => html.push(global.NextCounter.billBody(b, { vendors: w.db.vendors }, w.ctx)));
+  html.push(reg.sheets.bills({}, w.ctx).body, reg.sheets.n4Bills({}, w.ctx).body);
   html.forEach((h, i) => assert.ok(!/NaN|undefined|\[object|Invalid|<b>x/.test(h), i + ': ' + text(h)));
+  assert.ok(html.slice(5, 8).every((h) => !/₹/.test(h)), 'a sum nobody can read is no sum: ' + html.slice(5, 8).map(text).join(' / '));
   assert.ok(/98290|9829051234/.test(html[2]), 'a phone kept as a number is still a phone');
 });
 test('every sp word has English and Hindi, and the page and the worker name the file (C17)', () => {

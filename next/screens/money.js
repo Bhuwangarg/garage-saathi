@@ -445,11 +445,11 @@ var NextMoney = (function (root) {
     var bills = (list(cache.purchases) || []).filter(function (p) { return live(p) && p.paymentStatus !== 'paid'; })
       .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
     var rows = bills.slice(0, ENTRY_CAP).map(function (p) {
-      var age = isNum(p.at) ? Math.floor((now - p.at) / DAY) : null;
+      var age = isNum(p.at) ? Math.max(0, Math.floor((now - p.at) / DAY)) : null, amount = u.billAmount(p);      // a bill dated tomorrow is no days old
       return K.row({
-        title: ctx.can('bills') ? String(p.supplier || W.t('n4IBillNoName')) : W.t('n4IBillNoName'),
+        title: ctx.can('bills') && p.supplier && typeof p.supplier !== 'object' ? String(p.supplier) : W.t('n4IBillNoName'),
         sub: age === null ? '' : (age > 30 ? W.t('n4IDays', [age]) : W.t(age === 1 ? 'n4IDay' : 'n4IDays', [age])),
-        right: isNum(p.amount) ? { text: u.rupees(p.amount), tone: age !== null && age > 30 ? 'red' : undefined } : { text: '—' }
+        right: amount !== null ? { text: u.rupees(amount), tone: age !== null && age > 30 ? 'red' : undefined } : { text: '—' }
       });
     });
     return {

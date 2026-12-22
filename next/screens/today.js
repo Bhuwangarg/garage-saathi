@@ -191,8 +191,12 @@ var NextToday = (function (root) {
     return { onRoad: on < 0 ? null : on, inShop: nShop, away: nAway, total: total, shop: shop, awayBus: awayBus };
   }
 
+  /* What a bill comes to, or null when what is stored cannot be read as a sum: one reading for Money, the suppliers and
+     the bill itself (sheets/billread.js num). */
+  function billAmount(p) { var B = root.NextBillRead; return B ? B.num(p.amount) : isNum(p.amount) ? p.amount : null; }
+
   /* v2/screens/money.js duesOf(): every bill not marked paid; null while purchases are not read; a bill whose amount
-     is not a number makes the whole figure unknown rather than smaller. */
+     cannot be read makes the whole figure unknown rather than smaller. */
   function dues(cache, now) {
     var rows = list(cache.purchases);
     if (!rows) return null;
@@ -201,7 +205,8 @@ var NextToday = (function (root) {
       var p = rows[i];
       if (!live(p) || p.paymentStatus === 'paid') continue;
       count++;
-      if (amount !== null) amount = isNum(p.amount) ? amount + p.amount : null;
+      var a = billAmount(p);
+      amount = amount === null || a === null ? null : amount + a;
       if (isNum(p.at) && Math.floor((now - p.at) / DAY) > 30) old++;
     }
     return { amount: amount, count: count, old: old };
@@ -455,7 +460,7 @@ var NextToday = (function (root) {
     util: {
       isNum: isNum, live: live, list: list, lakh: lakh, rupees: rupees, group: group, dayKey: dayKey, weekKey: weekKey,
       sigOf: sigOf, unread: unread, bucketByBus: bucketByBus, rowsFor: rowsFor, fleetOver: fleetOver, standing: standing,
-      dues: dues, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, arriving: arriving,
+      dues: dues, billAmount: billAmount, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, arriving: arriving,
       COST_STORES: COST_STORES, DAY: DAY, PART_IDS: PART_IDS
     }
   };

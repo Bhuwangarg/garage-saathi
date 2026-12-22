@@ -577,6 +577,32 @@ test('the part sheet draws pieces only to manageComponents, and only the ones th
   assert.ok(!has(without.body, 'JK-1'));
   assert.ok(!has(reg.sheets.part({ id: 'p1' }, ctxFor('store', {}, cache)).body, 'JK-1'), 'a clutch plate is not a tyre');
 });
+test('a bill marked paid is the bill as it stands after the answer, not as its page was drawn', async () => {
+  const drawn = Object.assign({}, purchases[0]), was = { dialog: Kit.dialog, toast: Kit.toast, DB: global.DB };
+  let stored, asked = '', said = '';
+  const ctx = ctxFor('store', {});
+  Kit.toast = (t) => { said = t; };
+  /* the answer takes a while: what `meanwhile` does to the record is done before it comes */
+  const pay = async (meanwhile, c) => {
+    stored = Object.assign({}, purchases[0]); said = '';
+    global.DB = { get: async (st, id) => (st === 'purchases' && stored && stored.id === id ? Object.assign({}, stored) : null) };
+    Kit.dialog = async (o) => { asked = o.body; meanwhile(); return true; };
+    (c || ctx).writes.length = 0;
+    return C.markPaid(drawn, c || ctx);
+  };
+  try {
+    let r = await pay(() => { stored.billPhoto = '/uploads/late.jpg'; stored.amount = 4400; });
+    assert.ok(/Balaji Spares/.test(asked) && /4,450/.test(asked), asked);
+    const o = ctx.writes[0].obj;
+    assert.deepStrictEqual([r, ctx.writes.length, o.billPhoto, o.amount, o.paymentStatus, o.paidBy, o.paidAt, o.billNo], [{ ok: true }, 1, '/uploads/late.jpg', 4400, 'paid', 'u-store', NOW, '2231'], 'the photo and the amount that came while it was asked');
+    r = await pay(() => { stored.paymentStatus = 'paid'; stored.paidBy = 'u-own'; });
+    assert.deepStrictEqual([r.ok, ctx.writes.length], [true, 0], 'paid by somebody else meanwhile: their name stays');
+    r = await pay(() => { stored._deleted = true; });
+    assert.deepStrictEqual([r.ok, ctx.writes.length], [true, 0], 'deleted meanwhile: not brought back');
+    r = await pay(() => {}, ctxFor('store', { write: () => Promise.reject(new Error('full')) }));
+    assert.ok(!r.ok && said === W.t('ctPaidFailed'), JSON.stringify([r, said]));
+  } finally { Kit.dialog = was.dialog; Kit.toast = was.toast; global.DB = was.DB; }
+});
 test('the stylesheet reads tokens only, and neither file uses an emoji or a fixed hue', () => {
   const css = fs.readFileSync(path.join(NEXT, 'screens', 'counter.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(css), 'hex literal');

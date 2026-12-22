@@ -308,7 +308,7 @@ var NextInbox = (function (root) {
       if (p.paymentStatus === 'paid') continue;
       var age = num(p.at) !== null ? Math.floor((now - p.at) / DAY) : null;
       if (age === null || age <= 30) continue;          // v2/screens/money.js oldBills(): more than 30 days
-      var amt = num(p.amount), who = String(p.supplier || W.t('n4IBillNoName'));
+      var u = T(), amt = u ? u.billAmount(p) : num(p.amount), who = p.supplier && typeof p.supplier !== 'object' ? String(p.supplier) : W.t('n4IBillNoName');
       var made = row(KINDS[11], {
         id: String(p.id), basis: amt, title: who, why: W.t('n4IOldBill', [dateName(p.at), age]),
         act: actMoney(amt), ref: { billId: p.id },

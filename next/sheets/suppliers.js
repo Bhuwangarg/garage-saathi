@@ -89,7 +89,7 @@ var NextSuppliers = (function (root) {
   function digits(s) { return latin(s).replace(/\D/g, ''); }
   function compact(s) { return latin(s).toUpperCase().replace(/[^0-9A-Z]/g, ''); }
 
-  function amountOf(b) { return typeof b.amount === 'string' && b.amount.replace(/\s/g, '') !== '' ? num(Number(b.amount)) : num(b.amount); }
+  function amountOf(b) { return root.NextToday.util.billAmount(b); }
   function paid(b) { return b.paymentStatus === 'paid'; }
   function ageDays(at, now) { return Math.max(0, Math.floor((now - at) / DAY)); }
   function daysText(n) { return n === 1 ? tt('spDayOne') : tt('spDays', [n]); }

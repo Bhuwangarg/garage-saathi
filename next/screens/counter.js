@@ -1737,12 +1737,15 @@ var NextCounter = (function (root) {
 
   /* ===== Bills ============================================================================================== */
 
+  /* What a bill says, for a reader: a sum that is no number is a dash, never nothing owed; what is no word is left out. */
+  function word(v) { return v !== null && typeof v === 'object' ? '' : trim(v); }
+  function billSum(b) { var a = num(b.amount); return a === null ? '–' : rupees(a); }
   function billRowHtml(b) {
     var K = root.Kit, paid = b.paymentStatus === 'paid';
-    var when = dateName(b.at);
-    return K.row({ act: 'ctBill', args: String(b.id), title: String(b.supplier || '') || W.t('ctNoSupplier'),
-      sub: b.billNo ? W.t('ctBillLine', [String(b.billNo), when]) : W.t('ctBillNoNumber', [when]),
-      right: { html: '<span class="ct-amt">' + esc(rupees(Number(b.amount) || 0)) + '</span> ' + K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } });
+    var when = dateName(b.at), no = word(b.billNo);
+    return K.row({ act: 'ctBill', args: String(b.id), title: word(b.supplier) || W.t('ctNoSupplier'),
+      sub: no ? W.t('ctBillLine', [no, when]) : W.t('ctBillNoNumber', [when]),
+      right: { html: '<span class="ct-amt">' + esc(billSum(b)) + '</span> ' + K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } });
   }
   function billList(cache, q, limit, coming) {
     var K = root.Kit, rows = billRows(cache.purchases, cache.parts, q);
@@ -1773,15 +1776,15 @@ var NextCounter = (function (root) {
 
   /* `o.still`: drawn inside that supplier's own sheet (suppliers.js), so the name is no way to it. */
   function billBody(b, cache, ctx, o) {
-    var K = root.Kit, paid = b.paymentStatus === 'paid', rows = [], names = String(b.supplier || '') || b.vendorId;
+    var K = root.Kit, paid = b.paymentStatus === 'paid', rows = [], name = word(b.supplier), names = name || b.vendorId, items = word(b.items);
     function r(label, value) { return K.row({ title: label, right: { text: value } }); }
     if (names && !(o && o.still) && ctx.can('bills') && typeof App !== 'undefined' && App.registry && App.registry().sheets.supplier) {
-      rows.push(K.row({ act: 'ctSupplier', title: W.t('ctSupplier'), right: { text: String(b.supplier || '') || W.t('ctNoSupplier') }, chevron: true, control: 'bill-supplier' }));
-    } else rows.push(r(W.t('ctSupplier'), String(b.supplier || '') || W.t('ctNoSupplier')));
-    if (trim(b.items)) rows.push(K.row({ title: W.t('ctItems'), sub: { html: '<span class="ct-wrap">' + esc(String(b.items)) + '</span>' } }));
-    rows.push(r(W.t('ctBillNo'), b.billNo ? String(b.billNo) : '–'));
-    rows.push(r(W.t('ctDate'), dateName(b.at)));
-    rows.push(r(W.t('ctTotal'), rupees(Number(b.amount) || 0)));
+      rows.push(K.row({ act: 'ctSupplier', title: W.t('ctSupplier'), right: { text: name || W.t('ctNoSupplier') }, chevron: true, control: 'bill-supplier' }));
+    } else rows.push(r(W.t('ctSupplier'), name || W.t('ctNoSupplier')));
+    if (items) rows.push(K.row({ title: W.t('ctItems'), sub: { html: '<span class="ct-wrap">' + esc(items) + '</span>' } }));
+    rows.push(r(W.t('ctBillNo'), word(b.billNo) || '–'));
+    rows.push(r(W.t('ctDate'), dateName(b.at) || '–'));
+    rows.push(r(W.t('ctTotal'), billSum(b)));
     rows.push(K.row({ title: paid ? W.t('ctPaid') : W.t('ctUnpaid'), right: { html: K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } }));
     return (b.billPhoto ? '<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + esc(b.billPhoto) + '"></div>' : '') +
       K.group({ rows: rows }) +
@@ -1789,14 +1792,19 @@ var NextCounter = (function (root) {
   }
 
   /* v2 markPaid(): one question first, naming the supplier and the amount; the only three fields a non-manager may
-     change after entry (paymentStatus, paidAt, paidBy) and the stamp. Nothing in either app takes a payment back. */
+     change after entry (paymentStatus, paidAt, paidBy) and the stamp. Nothing in either app takes a payment back.
+     The bill is read again after the answer: its page was drawn from the lists as they stood when it was opened, and the
+     link of its photo, or somebody else's mark, may have come since. Paid or deleted meanwhile: nothing is left to do. */
   function markPaid(b, ctx) {
     var K = root.Kit;
-    return K.dialog({ title: W.t('ctMarkPaid'), body: W.t('ctPaidAsk', [String(b.supplier || '') || '–', rupees(Number(b.amount) || 0)]), ok: W.t('ctMarkPaid') }).then(function (yes) {
+    return K.dialog({ title: W.t('ctMarkPaid'), body: W.t('ctPaidAsk', [word(b.supplier) || '–', billSum(b)]), ok: W.t('ctMarkPaid') }).then(function (yes) {
       if (!yes) return { ok: false };
-      var now = ctx.now(), nx = copy(b);
-      nx.paymentStatus = 'paid'; nx.paidAt = now; nx.paidBy = ctx.user && ctx.user.id ? ctx.user.id : null; nx.updatedAt = now;
-      return ctx.write('purchases', nx).then(function () { return { ok: true }; }, function () { K.toast(W.t('ctPaidFailed')); return { ok: false }; });
+      return Promise.resolve(root.DB.get('purchases', b.id)).then(function (nx) {
+        if (!nx || nx._deleted || nx.paymentStatus === 'paid') return { ok: true, was: true };
+        var now = ctx.now();
+        nx.paymentStatus = 'paid'; nx.paidAt = now; nx.paidBy = ctx.user && ctx.user.id ? ctx.user.id : null; nx.updatedAt = now;
+        return ctx.write('purchases', nx).then(function () { return { ok: true }; });
+      }).catch(function () { K.toast(W.t('ctPaidFailed')); return { ok: false }; });
     });
   }
 
@@ -1804,7 +1812,7 @@ var NextCounter = (function (root) {
     var K = root.Kit, cache = cacheOf(ctx), b = byId(cache.purchases, args && args.id);
     if (!b) return null;
     return {
-      name: 'ctBill', title: String(b.supplier || '') || W.t('ctNoSupplier'), detent: 'large', body: billBody(b, cache, ctx),
+      name: 'ctBill', title: word(b.supplier) || W.t('ctNoSupplier'), detent: 'large', body: billBody(b, cache, ctx),
       onOpen: function (h) {
         K.on(h.el, 'ctMarkPaid', function () {
           markPaid(b, ctx).then(function (r) { if (r.ok) h.close(); });
