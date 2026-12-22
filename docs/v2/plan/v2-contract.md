@@ -119,7 +119,7 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 20 ★ | POST | `/auth/users` | S | owner any role; supervisor store/mechanic/driver/conductor | `{name,role,pin,key?}` | `200 {user:{id,name,role}}` | `400`, `403`, `409` made with this `key` and deleted since | with `key`, yes: below. **Without it no — a second call makes a second account** |
 | 21 ★ | POST | `/auth/users/rename` | S | owner, supervisor (not an owner account) | `{id,name}` | `200 {ok,user:{id,was,name,role}}` | `404`, `403` | yes |
 | 22 ★ | POST | `/auth/users/delete` | S | owner | `{id}` | `200 {ok,deleted:{…}}` + tombstone | `400` self/last owner, `404` there is no such login (any more) | yes; a `404` is a delete done |
-| 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?}` | `200 {ok}` | `400` not 4 digits / retired, `404` | yes, with the same `pin` until it is answered: below; **not rate limited** |
+| 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?,old?}`; `old`, the PIN in use now, for oneself | `200 {ok}`; for oneself `200 {ok,token}` | `400` not 4 digits / retired / for oneself no `old`, `404`; for oneself `403` `old` is not right, `429 {retryAfterSec}` | for somebody else yes, with the same `pin` until it is answered: below; for oneself no: below |
 | 24 | POST | `/admin/backfill-contacts` | S | owner, supervisor | `{records:[…]}` | `200 {ok,added,merged}` | `413` | yes (fills empty fields only) |
 | 25 ★ | POST | `/auth/register-roster` | S | owner, supervisor | `{crew?:[…]}` | `200 {ok,created,pins:{id:pin},deleted:[id],reset}`, `no-store`; `deleted` names the logins it left alone because they were deleted (only the owner's roster row brings one back: `_guard_undelete`) | — | yes for existing; creating is one-shot | 
 | 26 ★ | POST | `/push` | S | all 8, per-store matrix | §2.2 | §2.2 | `413`, 401, 429; `403` only for a **single-record** push where nothing applied | §4 |
@@ -148,6 +148,16 @@ With another in its place the person would be told one PIN and have the other, s
 reach the server after the second. The PINs in an answer to row 25 that is lost are lost with it. The way on
 is row 23 for each of those people; a `404` there says that the login was never made, and then it is row 25
 for that one.
+
+**One's own PIN** (row 23, `userId` one's own or left out; 22 Dec 2026). A phone left open on a table is not its
+owner, so the PIN in use now goes with the new one, as `old`. In this order: not four digits, `400`; no `old`,
+`400` "type the PIN you use now as well"; a PIN that nobody may have, `400` "choose a different PIN", which costs
+no try; too many tries, `429` with `retryAfterSec`, on the sign-in's own counters, so five wrong ones close the
+sign-in too; `old` not right, `403` "the PIN you use now is not right", and not `401`, which the app takes for
+the end of the session. Done, the answer has a `token` made with the new PIN: every session of before has ended,
+this one and those of the person's other phones. Of two changes at once the second is told that `old` is not
+right. The same request again after a lost answer is a `401`, its session having ended: the phone finds out by
+signing in with the new PIN. The first app sends no `old`, and is refused.
 
 **A new login carries a `key`** (row 20): 16 to 64 characters the client draws at random, the same ones for
 as long as the form is about the same login. The server works the login's id out of the person asking, the
@@ -1480,3 +1490,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, `breakdowns`, `vendors` and `purchases` take the pair** — §4.4 has called their fields independent all along, and they were judged whole: of twenty random days with three people at the same breakdown, supplier and bill, eighteen ended with a change lost or two copies apart, and none of 220 since. A job card linked to a breakdown on one phone was lost under the hours typed at the desk, and a storekeeper's "paid" on a copy from before the office corrected the bill was refused as a change of its amount. An older phone sends no pair and is judged as before; an older server ignores it. | The sweep's lead (`test_sync_days.js`, `test_push_base.py`, `test_push_base_fields.py`) |
 | 2026-12-22 | **§4.4, `parts`: a level makes no count stale (`wholeAt`)** — an issue handed over with no signal was refused as older than the level the owner had set meanwhile: its stock line said four had gone, the shelf still had ten, and the storekeeper was told to save again, which would have issued them twice. A level set twice before its answer, or after a refused one, went as a whole part with that phone's old count; and a phone whose clock was put on by two minutes had its second save refused as older than its first. Of eight random days, seven ended with a wrong shelf; of ninety since, none. An older phone's level goes whole as before, and an older server ignores the field. | The sweep's lead (the review of the seven features, F1; `test_level_and_close.js`, `test_level_and_close.py`) |
 | 2026-12-22 | **§4.4, `purchases`: who marks a bill paid** — the owner and the supervisors; it was the storekeeper too. A storekeeper's mark is refused with a sentence of its own, and a new bill they send as paid is stored as not paid. An older phone still has the button: the mark is refused, and the bill reads Paid there until they drop the change. | The builders of the small rules (`saathi-next-small-rules-ui.md` 1; `test_small_rules.py`) |
+| 2026-12-22 | **§2, row 23: one's own PIN** — the PIN in use now goes with it (`old`), a wrong one counts as a wrong sign-in, and the answer has the token the phone goes on with. Anybody who picked up a phone that was signed in could change its PIN, and the change signed that phone out. A PIN made for somebody else is as it was. | The builders of the small rules (`saathi-next-small-rules-ui.md` 2; `test_small_rules.py`, `test_pg_live.py`) |

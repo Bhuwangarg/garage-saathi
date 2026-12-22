@@ -1839,6 +1839,39 @@ def set_pin(user_id, pin, actor=None):
     return True
 
 
+def pin_is(user_id, pin):
+    """Whether this is the PIN the login has now."""
+    c = db()
+    row = c.execute("SELECT salt,pin_hash FROM users WHERE id=?", (user_id,)).fetchone()
+    c.close()
+    return bool(row) and _secret_eq(hash_pin(row[0], pin), row[1])
+
+
+def change_own_pin(user_id, old, new, actor=None):
+    """A person's own PIN, from the one they use now to a new one. The new salt, or None: `old` is not their PIN.
+
+    It writes only where the salt is still the one `old` was checked against. _lock is per process, so of two changes
+    at once in two containers both could find the old PIN right, and the later one would have replaced a PIN its
+    person had just been told was set. On Postgres the second update waits for the first and then finds no row; what
+    is stored afterwards says whose it was."""
+    with _lock:
+        c = db()
+        row = c.execute("SELECT name,salt,pin_hash FROM users WHERE id=?", (user_id,)).fetchone()
+        if not row or not _secret_eq(hash_pin(row[1], old), row[2]):
+            c.close()
+            return None
+        salt = uuid.uuid4().hex
+        c.execute("UPDATE users SET salt=?, pin_hash=? WHERE id=? AND salt=?", (salt, hash_pin(salt, new), user_id, row[1]))
+        now = c.execute("SELECT salt FROM users WHERE id=?", (user_id,)).fetchone()
+        if not now or now[0] != salt:
+            c.close()
+            return None
+        _log_login(c, actor, user_id, "edit", row[0], pin=True)
+        c.commit()
+        c.close()
+    return salt
+
+
 # ----------------------------- sync helpers --------------------------------
 # Server-side write enforcement (mirrors the client PERMS matrix in app.js so no
 # legitimate flow is denied). Allow-list: a role may push to a store only if listed.
@@ -9540,8 +9573,28 @@ class Handler(BaseHTTPRequestHandler):
             # the owner's PIN and then sign in as the owner.
             if target != me["id"] and not may_manage(me["role"], trole):
                 return self._send(403, {"error": "forbidden"})
+            own = target == me["id"]
+            old = str(b.get("old") or "")
+            if own and not old:
+                return self._send(400, {"error": "type the PIN you use now as well"})
             if pin_refusal(target, trole, pin):
                 return self._send(400, {"error": "choose a different PIN"})
+            if own:
+                # A phone left open on a table is not its owner: whoever changes their own PIN says the one they use
+                # now, counted with the sign-in's own tries, or this would be a second door to guess at. A wrong one
+                # is 403 and not 401, which the app takes for the end of the session.
+                ip, attempt = client_ip(self), uuid.uuid4().hex
+                wait = reserve_attempt(target, ip, attempt)
+                if wait:
+                    return self._send(429, {"error": "too many attempts", "retryAfterSec": wait})
+                salt = None
+                if pin_is(target, old):
+                    release_attempt(target, ip, attempt)
+                    salt = change_own_pin(target, old, pin, me)
+                if not salt:
+                    return self._send(403, {"error": "the PIN you use now is not right"})
+                # The new salt ends every session the login had, this one too: the phone goes on with the new token.
+                return self._send(200, {"ok": True, "token": _make_token(target, salt)})
             if not set_pin(target, pin, me):
                 return self._send(404, {"error": "no such user"})
             return self._send(200, {"ok": True})
