@@ -63,10 +63,15 @@ h1, h2, p { margin: 0; font-weight: inherit; }
 .k-row::after { content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background-color: var(--fill); opacity: 0; pointer-events: none; }
 .k-row-tap:active::after { opacity: 1; transition: none; }
 .k-row-tap::after { transition: opacity var(--d-release) var(--e-out); }
-.k-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.k-row-title { font-size: var(--fs-13); line-height: 17px; font-weight: 600; letter-spacing: -0.2px; color: var(--ink); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.k-row-sub { font-size: var(--fs-12); line-height: 15px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.k-row-r { font-size: var(--fs-12); line-height: 16px; font-weight: 500; color: var(--text-2); flex-shrink: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The label and its value share one line, and it is the value that gives way: it goes over as many lines as it needs, and
+   the label keeps the room of its own words, up to 96px (a longer label has its second line for the rest). It was the
+   other way round, so at 360px a chosen part or supplier with a long name pushed "Part" and "Supplier" out of their own
+   rows. In the label, `width` and `max-width` are what it asks the row for, and `min-width` fills what it is given; the
+   line under it asks for nothing and is cut, as before. */
+.k-row-main { flex: 1; min-width: min-content; display: flex; flex-direction: column; gap: 2px; }
+.k-row-title { width: max-content; max-width: 96px; min-width: 100%; font-size: var(--fs-13); line-height: 17px; font-weight: 600; letter-spacing: -0.2px; color: var(--ink); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.k-row-sub { width: 0; min-width: 100%; font-size: var(--fs-12); line-height: 15px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-row-r { min-width: 0; font-size: var(--fs-12); line-height: 16px; font-weight: 500; color: var(--text-2); text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .k-row-r[class*="k-tone-"] { font-weight: 600; }
 .k-chev { display: inline-flex; color: var(--chevron); flex-shrink: 0; }
 .k-dot-s { width: 8px; height: 8px; border-radius: var(--r-full); flex-shrink: 0; }
