@@ -481,9 +481,13 @@ test('Trip cash: each expense says what it was for, for every kind the apps writ
   const v2 = [...src('v2/screens/money.js').match(/var CATS = \[([\s\S]*?)\];/)[1].matchAll(/\['(\w+)', 'mo/g)].map((m) => m[1]);
   assert(v1.length >= 8 && /\bcat, mode: catMeta/.test(src('app.js')) && /\bcat: vals\.cat/.test(src('v2/screens/money.js')), 'both forms write the kind as cat: ' + v1);
   assert.deepStrictEqual(v2, v1, 'and offer the same ones');
+  /* Saathi Next's own form (tripcash.js) offers the same kinds, and a kind has one word: the one on the button that wrote it
+     is the one Money reads back ("Other" was अन्य on the button and और कुछ in the list, 22 Dec 2026) */
+  const form = [...src('next/sheets/tripcash.js').match(/var KINDS = \[([\s\S]*?)\n {2}\];/)[1].matchAll(/id: '(\w+)', word: '(\w+)'/g)];
+  assert.deepStrictEqual(form.map((m) => m[1]), v1, 'and so does the form of Saathi Next');
   const WORDS = {
     en: ['Diesel on the road', 'FASTag', 'Food', 'Breakdown', 'Police', 'RTO', 'Toll in cash', 'Other'],
-    hi: ['रास्ते में डीज़ल', 'FASTag', 'खाना', 'ब्रेकडाउन', 'पुलिस', 'RTO', 'नकद टोल', 'और कुछ']
+    hi: ['रास्ते में डीज़ल', 'FASTag', 'खाना', 'ब्रेकडाउन', 'पुलिस', 'RTO', 'नकद टोल', 'अन्य']
   };
   const f = fixture();
   f.trips = [{ id: 't1', busId: 'b1', startedAt: at(2026, 11, 3), status: 'closed', closedAt: at(2026, 11, 4), allowance: 5000,
@@ -493,6 +497,7 @@ test('Trip cash: each expense says what it was for, for every kind the apps writ
   Object.keys(WORDS).forEach((lang) => {
     W.setLang(lang);
     try {
+      assert.deepStrictEqual(form.map((m) => W.t(m[2])), WORDS[lang], lang + ': the words on the buttons of the form');
       const html = App.registry().sheets.moneyCategory({ id: 'trip', period: 'this' }, e.ctx).body;
       const rows = [...html.matchAll(/k-row-title">([^<]*)<[\s\S]*?k-row-r[^>]*>₹(\d+)</g)].sort((a, b) => a[2] - b[2]).map((m) => m[1]);
       assert.deepStrictEqual(rows, WORDS[lang].concat([WORDS[lang][2], 'parking', W.t('n4MTripExp')]),
