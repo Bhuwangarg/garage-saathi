@@ -323,7 +323,7 @@ var Logins = (function (root) {
       busy = false; undo();
       var crew = who.role === 'driver' || who.role === 'conductor';
       if (crew && /setPin 404/.test(String(e && e.message)) && root.Sync && typeof root.Sync.registerRoster === 'function') {
-        hostArgs = null;
+        host = null;
         rosterFlow(ctx, [], [who], [who], row);
       } else if (askedBy(ctx).pins[who.id] && !refused(e)) noAnswer(ctx, who, row);
       else K().toast(refusedOrFailed(e, 'lgRefused', 'lgFailed'));
@@ -401,26 +401,30 @@ var Logins = (function (root) {
     });
   }
 
-  /* The sheet under the PIN (a person's, a bus's) is drawn again from the host's own spec, so it shows the login
-     that now exists instead of "Make a PIN". On the desk it is the pane, which is not on the kit's stack. Best effort:
-     the screen behind is redrawn by the write. Returns the element that was drawn again. */
+  /* The sheet a row was tapped in (a person's, a bus's), taken down as it is tapped: by the time the answer comes
+     somebody else's may be open, which has the same name. On the desk it is the pane, which is not on the kit's stack. */
+  var host = null;
+  function hostOf(name, args) {
+    var d = doc(), top = K().sheet.top && K().sheet.top();
+    return { name: name, args: args, top: top, el: top ? top.el : d && d.querySelector('.dk-d') };
+  }
+  /* It is drawn again from its own spec, so it shows the login that now exists instead of "Make a PIN". Best effort: the
+     screen behind is redrawn by the write. Returns its element. */
   function refreshHost(ctx) {
     try {
-      var host = hostArgs, d = doc();
-      hostArgs = null;
-      var top = host && K().sheet.top && K().sheet.top(), el = top ? top.el : host && d && d.querySelector('.dk-d');
-      if (!el || el.getAttribute('data-sheet') !== host.name) return null;
-      var fn = root.App && root.App.registry().sheets[host.name];
-      var sp = fn ? fn(host.args, ctx) : null;
+      var h = host;
+      host = null;
+      if (!h || !h.el || h.el.getAttribute('data-sheet') !== h.name) return null;
+      var fn = root.App && root.App.registry().sheets[h.name];
+      var sp = fn ? fn(h.args, ctx) : null;
       if (sp && sp.body) {
-        if (top) top.update(sp.body);
-        else el.querySelector('.k-sheet-body').innerHTML = sp.body;
-        return el;
+        if (h.top) h.top.update(sp.body);
+        else h.el.querySelector('.k-sheet-body').innerHTML = sp.body;
+        return h.el;
       }
     } catch (e) { /* the sheet stays as it was */ }
     return null;
   }
-  var hostArgs = null;
 
   /* Show what registerRoster returned: the people asked for, in order, and then anyone else whose PIN it reset (crew
      still on the old shared PIN get a fresh one on every call, and this is the only time it exists). One person and
@@ -471,7 +475,7 @@ var Logins = (function (root) {
     var d = personOf(ctx, args && args.id);
     if (!d || loginOf(ctx, d)) return null;
     var who = { id: mintIdOf(d), name: String(d.name || d.id), role: crewRole(d) };
-    hostArgs = { name: 'person', args: { id: String(d.id) } };
+    host = hostOf('person', { id: String(d.id) });
     rosterFlow(ctx, [{ d: d, id: who.id, role: who.role }], [who], [who], tapped());
     return null;
   }
@@ -511,7 +515,7 @@ var Logins = (function (root) {
     var need = busNeeds(ctx, bus);
     if (!need.length) return null;
     var reg = String(bus.regNo || bus.id), n = need.length;
-    var row = tapped();
+    var row = tapped(), from = hostOf('bus', { id: String(bus.id) });
     K().dialog({
       title: n === 1 ? w('lgBusQ1', [String(need[0].d.name || need[0].d.id), reg]) : w('lgBusQ', [n, reg]),
       body: w('lgOnce'), ok: w('lgMakeAll')
@@ -520,7 +524,7 @@ var Logins = (function (root) {
       if (offline()) { K().toast(w('shOffline')); return; }
       var people = need.map(function (x) { return { d: x.d, id: mintIdOf(x.d), role: crewRole(x.d), name: String(x.d.name || x.d.id), seat: w(x.seat) }; });
       var roster = people.map(function (a) { return { id: a.id, name: a.name, role: a.role }; }).concat(busHeld(ctx, bus));
-      hostArgs = { name: 'bus', args: { id: String(bus.id) } };
+      host = from;
       rosterFlow(ctx, people, roster, people, row, w('lgBusT', [reg]));
     });
     return null;

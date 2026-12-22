@@ -301,6 +301,7 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       const [me, pin] = await person('owner'), roster = '/auth/register-roster';
       await record('drivers', { id: 'seam-d2', name: 'Line Driver Two', crewRole: 'driver', status: 'active' });
       await record('drivers', { id: 'seam-d3', name: 'Line Conductor', crewRole: 'conductor', status: 'active' });
+      await record('drivers', { id: 'seam-d6', name: 'Line Driver Six', crewRole: 'driver', status: 'active' });
       const p = await phone(me, pin), one = sheet('person') + ' [data-control="person-makepin"]', next = sheet('person') + ' [data-control="person-signin"]';
       const may = (name) => 'No answer came\n' + name + '\'s new PIN may already be working. Try again to see it.';
       await line(me, roster, 'mute');
@@ -312,8 +313,17 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       if (w1) await yes(p);
       const x = w1 && await shown(p);
       check('L5 Try again shows a PIN that works', !!x && await isPin("id = 'u-seam-d2'", x), await top(p));
-      await p.evaluate(() => { while (Kit.sheet.top()) Kit.sheet.top().close(); return true; });
-      await until(async () => !(await p.$('.k-sheet')), 3000);
+      const shut = async () => { await p.evaluate(() => { while (Kit.sheet.top()) Kit.sheet.top().close(); return true; }); await until(async () => !(await p.$('.k-sheet')), 3000); };
+      await shut();
+
+      await line(me, roster, 'slow 1');
+      await crew(p, 'person', 'seam-d6'); await press(p, one);
+      await until(async () => /Working/.test(await text(p, one)), 3000);
+      await shut();
+      await crew(p, 'person', 'seam-d2');
+      const z = await shown(p), under = await text(p, sheet('person'));
+      check('L5 somebody else\'s sheet opened while the answer is on its way stays theirs', await isPin("id = 'u-seam-d6'", z) && /^Line Driver Two\n/.test(under) && /Signs in as Line Driver Two/.test(under), under);
+      await shut();
 
       await line(me, roster, 'hang');
       await crew(p, 'person', 'seam-d3');
