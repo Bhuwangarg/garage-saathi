@@ -312,14 +312,48 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * cannot tell that apart from a stall -- too short a bound would turn weak
    * signal into a retry loop and the backoff would then sync them less often,
    * not more. 25s sits above a realistic transfer and below the stalls actually
-   * observed. Push is one record, so it gets far less. */
+   * observed. A push gets less, and holds only what the line carries in it (sendRecords). */
   const PULL_TIMEOUT_MS = 25000;
   const PUSH_TIMEOUT_MS = 15000;
   function boundRequest(ms) {
     if (typeof AbortController === 'undefined') return { signal: undefined, clear: function () {} };
     const c = new AbortController();
     const id = setTimeout(function () { c.abort(); }, ms);
-    return { signal: c.signal, clear: function () { clearTimeout(id); } };
+    return { signal: c.signal, clear: function () { clearTimeout(id); }, stop: function () { c.abort(); } };
+  }
+  /* The push that is out now, or null. Another person's copy opened on this device calls it off (switchTo): its answer
+   * is not theirs, and on a slow line their own first sync would wait minutes for it. */
+  let wire = null;
+
+  /* WHAT THE LINE CARRIES IN THE TIME A PUSH IS GIVEN (22 Dec 2026). Every push had fifteen seconds, whatever was in
+   * it, and one given up on was sent again whole. So a backlog the line could not carry in fifteen seconds never went:
+   * sixty saves of 1.5 KB at 6 KB a second, none of them on the server after 100 s, for as long as the app was open.
+   *   The next push now holds a quarter of what was given up on, down to one record, and after one that was answered as
+   * much as the line has shown it carries in half its time, so a good line is back to full batches in two or three.
+   *   A record is never cut. One that is bigger than that has longer in the same proportion, and at the most a minute and
+   * the time its bytes need at 2 KB a second, as a photo has (PHOTO_STILL_MS): a small one is given up on in a minute
+   * at the most when the server never answers, a megabyte in ten.
+   *   A push given up on here may have been taken there. Its records go again as they were, which the server takes as the
+   * same write (its replay check). `size` is the records' own, before `base` and `touched` go on them. */
+  let pushRoom = PUSH_MAX_BYTES;
+  async function sendRecords(records, size) {
+    const bound = boundRequest(Math.min(PHOTO_STILL_MS + size / PHOTO_SLOWEST, PUSH_TIMEOUT_MS * Math.max(1, size / pushRoom)));
+    const began = Date.now(), gen = copyGen;
+    wire = bound;
+    try {
+      const res = await fetch(baseUrl() + '/push', {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ deviceId, records }),
+        signal: bound.signal,
+      });
+      const carries = size * PUSH_TIMEOUT_MS / 2 / Math.max(1, Date.now() - began);
+      pushRoom = Math.min(PUSH_MAX_BYTES, Math.max(pushRoom, carries));
+      return res;
+    } catch (e) {
+      if (gen !== copyGen) throw staleCopy();  // called off
+      if (bound.signal && bound.signal.aborted) pushRoom = Math.min(pushRoom, size) / 4;
+      throw e;                                 // offline, or given up on: the keys stay, and go again
+    } finally { bound.clear(); wire = null; }
   }
 
   let lastRev = parseInt(ls.getItem('lastRev') || '0', 10);
@@ -678,6 +712,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     rewinds++;                                  // a page asked for the copy before is not this copy's (sameCopy)
     copyGen++;                                  // nor is an answer to a push made from it (push, flushPhotos)
     stopPhotos();                               // a picture on its way was the copy before's: it stays on that list
+    if (wire && wire.stop) wire.stop();         // and so do the records of a push on its way (sendRecords)
     pullAfter = false;
     beat();
     unsentReady = requeueUnsent().catch(() => {});   // this copy's photos marked as not sent, back on its list
@@ -2068,8 +2103,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // Bounded per tick, so a large outbox can never starve pull(). The rest goes
     // out on following ticks; the poller runs every 4s.
     const me = tokenUser();
-    const keys = insideLast([...outbox]).filter((k) => !quarantine[k] && (!outboxBy[k] || outboxBy[k] === me))
-      .slice(0, PUSH_PER_TICK);
+    const keys = insideLast([...outbox]).filter((k) => !quarantine[k] && (!outboxBy[k] || outboxBy[k] === me));
     if (!keys.length) return;
     setStatus('syncing');
 
@@ -2101,8 +2135,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (!rec || settled(key) || !DB.rebase) return;
       try { await DB.rebase(rec.store, rec.id, rec.data, dgPush); } catch (e) { /* the next push is judged as before */ }
     };
-    let bytes = 0;
+    /* A FULL BATCH STILL TAKES THE REST OF ITS PARTS. The batch is the first of the list, in the list's order, because
+     * what is saved first may have to be there first (a pass, and the card that closes on it). But a part's count and
+     * the stock lines that explain it go in one push: the server calls the change accounted for only by lines stored
+     * with it (sync_server.py _log_stock_moves), and shows the owner the others as stock nobody can explain. So once the
+     * batch is full, the list is read on for what belongs to a part that is in it, and for nothing else. */
+    let bytes = 0, full = false;
+    const partsIn = new Set();
+    const mayBelong = (key) => (key.indexOf('ledger|') === 0 ? partsIn.size > 0 : key.indexOf('parts|') === 0 && partsIn.has(key.slice(6)));
     for (const key of keys) {
+      if (full && !mayBelong(key)) continue;
       readAt.set(key, writeSeq.get(key) || 0);
       let rec = await recordForKey(key);
       if (gen !== copyGen) throw staleCopy();
@@ -2138,7 +2180,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       // its own, because dropping it would wedge the outbox forever — better
       // one oversized request that may fail than a row that is never tried.
       const size = JSON.stringify(rec).length;
-      if (recs.length && bytes + size > PUSH_MAX_BYTES) break;
+      const part = rec.store === 'parts' ? String(rec.id) : rec.store === 'ledger' ? String((rec.data || {}).partId || '') : '';
+      if (recs.length >= PUSH_PER_TICK || (recs.length && bytes + size > pushRoom)) full = true;
+      if (full && !partsIn.has(part)) continue;
+      if (part) partsIn.add(part);
       recs.push(rec);
       bytes += size;
       byKey.set(rec.store + '|' + rec.id, key);
@@ -2181,19 +2226,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (gen !== copyGen) throw staleCopy();
     }
 
-    let res;
     if (!token) throw noTokenNow();
     const sent = token;
-    try {
-      const bound = boundRequest(PUSH_TIMEOUT_MS);
-      try {
-        res = await fetch(baseUrl() + '/push', {
-          method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ deviceId, records: recs }),
-          signal: bound.signal,
-        });
-      } finally { bound.clear(); }
-    } catch (e) { throw e; }                    // offline → retry later, keep keys
+    const res = await sendRecords(recs, bytes);  // offline → retry later, keep keys
 
     if (gen !== copyGen) throw staleCopy();
     if (res.status === 401) throw sessionDead('push', sent);
@@ -2290,19 +2325,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       if (!read1) { dropKey(key); saveOutbox(); continue; }
       const rec = outgoing(read1);               // the same copy the batch sent: links only, each once
       sentAs.set(key, rec);
-      let one;
       if (!token) throw noTokenNow();
       const sent1 = token;
-      try {
-        const bound = boundRequest(PUSH_TIMEOUT_MS);
-        try {
-          one = await fetch(baseUrl() + '/push', {
-            method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ deviceId, records: [rec] }),
-            signal: bound.signal,
-          });
-        } finally { bound.clear(); }
-      } catch (e) { throw e; }
+      const one = await sendRecords([rec], JSON.stringify(rec).length);
       if (one.ok) {
         // Read by the batch's rule above: a 2xx settles the record only when it parsed and says ok.
         let said = null;

@@ -83,6 +83,8 @@ PORT_VARS = {
     "test_agent_endpoints.py": "AGENT_ENDPOINTS_PORT",
     # A new login asked for again after a lost answer (22 Dec 2026).
     "test_login_repeat.py": "LOGINREPEAT_PORT",
+    # A push given up on is sent again in smaller ones (22 Dec 2026): what the real server makes of its records.
+    "test_sync_line_server.js": "SYNCLINE_PORT",
     # Audit A2 (22 Nov 2026): /pull renews a session that is close to its end.
     "test_session_renew.py": "RENEW_PORT",
     # The owner's sign-in sentences in a real browser against the real server (audit

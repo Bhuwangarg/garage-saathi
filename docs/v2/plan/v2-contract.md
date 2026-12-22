@@ -578,6 +578,22 @@ else:
 | `challans`, `gpsevents`, `gpslive`, `odometerlogs`, `waconv`, `itslookup`, `rb*` ingest, all `*ai`, `digest`, `aimeta` | — | Server-written; no client pushes them, so staleness cannot arise. |
 | `rbalias` | **F** | A person's write clears the AI's `auto/reason/evidence`; `history` is server-accumulated. |
 
+**What goes in one push, and how long it is waited for** (22 Dec 2026; the client's rule,
+the server has no part in it). The records that wait go in the order they were first saved,
+at most 250 of them or 1.5 MB. A push that has no answer after 15 seconds is given up on, and
+the next one holds a quarter of its bytes, down to one record. After a push that was answered
+the next may hold as much as the line has shown it carries in half that time, so a good line
+is back to full pushes in two or three. One record bigger than that is given longer in the same
+proportion, at most a minute and the time its bytes need at 2 KB a second: a small one a
+minute, a megabyte nine.
+
+- A push given up on may have been taken. Its records go again as they were, in smaller
+  pushes, and are `applied` (§2.2).
+- **A part's count and the stock lines waiting with it are never in two pushes**, whatever
+  was saved between them: a changed `parts.qty` is accounted for (`stockmoves.justified`)
+  only by the `ledger` rows stored in the same push. A client that sends them apart shows the
+  owner a shortage that is none.
+
 ### 4.5 What the client does (`v2/sync.js` only — v1's `sync.js` is not touched)
 
 Today, `v2/sync.js:850` clears the whole batch under `// everything else landed`.
@@ -1264,3 +1280,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§2, row 23 repeats the same PIN** until it is answered — no server change. A new PIN whose answer was lost was told as "No new PIN was made": the person was locked out by a PIN that nobody had seen, and the next press made another. The way on after a row 25 answer that is lost is written down beside it. | The sweep's lead (`test_next_login_line_browser.js` L4–L6, `test_next_s3.js`) |
 | 2026-12-22 | **§12, the photo of a crew member's paper** — no server change. Saved before its photo was up, a paper kept the photo's bytes for good, and the link went into a new field beside the papers, named `docs.<kind>.photo`, which the office was sent. The link is put in the paper now, where the bytes were. | The sweep's lead (`test_next_photo_line_browser.js` P8) |
 | 2026-12-22 | **§3.3a, `drivers`: a field whose name begins `docs.` is taken off with `docs`.** Until today a paper's photo link could land in one (the row above), and a record keeps it for good. The stamp that makes a phone read everything again is left as it was: an office PC that holds such a link loses it when that person's record next changes, not before. | The sweep's lead (`test_office.py`) |
+| 2026-12-22 | **§4.4, what goes in one push** — no server change. Every push had 15 seconds, whatever was in it, and was sent again whole, so what a slow line could not carry in that time never went: sixty saves of 1.5 KB at 6 KB a second, none on the server after 100 s. A push holds what the line has shown it carries now, and a record too big for that has longer. A part and its stock lines stay in one push. | The sweep's lead (`test_sync_line.js`, `test_sync_line_server.js`) |
