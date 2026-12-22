@@ -118,7 +118,7 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 19 | POST | `/wa/webhook` | Meta HMAC | Meta | Meta payload | `200 {ok:true}` always | `403` bad sig, `503` no secret | no (no message-id dedupe) |
 | 20 ★ | POST | `/auth/users` | S | owner any role; supervisor store/mechanic/driver/conductor | `{name,role,pin}` | `200 {user:{id,name,role}}` | `400`, `403` | **no — a second call makes a second account** |
 | 21 ★ | POST | `/auth/users/rename` | S | owner, supervisor (not an owner account) | `{id,name}` | `200 {ok,user:{id,was,name,role}}` | `404`, `403` | yes |
-| 22 ★ | POST | `/auth/users/delete` | S | owner | `{id}` | `200 {ok,deleted:{…}}` + tombstone | `400` self/last owner, `404` | yes |
+| 22 ★ | POST | `/auth/users/delete` | S | owner | `{id}` | `200 {ok,deleted:{…}}` + tombstone | `400` self/last owner, `404` there is no such login (any more) | yes; a `404` is a delete done |
 | 23 ★ | POST | `/auth/setpin` | S | self any role; owner any; supervisor store/mechanic/driver/conductor | `{pin,userId?}` | `200 {ok}` | `400` not 4 digits / retired, `404` | yes; **not rate limited** |
 | 24 | POST | `/admin/backfill-contacts` | S | owner, supervisor | `{records:[…]}` | `200 {ok,added,merged}` | `413` | yes (fills empty fields only) |
 | 25 ★ | POST | `/auth/register-roster` | S | owner, supervisor | `{crew?:[…]}` | `200 {ok,created,pins:{id:pin},deleted:[id],reset}`, `no-store`; `deleted` names the logins it left alone because they were deleted (only the owner's roster row brings one back: `_guard_undelete`) | — | yes for existing; creating is one-shot | 
@@ -135,6 +135,13 @@ Auth key: **S** = session bearer. **—** = none. **GPS** = `GPS_INGEST_TOKEN`.
 | 36–43 | POST | `/ai/digest`, `/ai/coaching`, `/ai/coaching/decide`, `/ai/reports`, `/ai/core`, `/ai/gate`, `/ai/names`, `/ai/reviews` | T \| S | per `04 §1` rows 36–43 | per `04 §6` | per `04 §6` | `501`, `502`, `429` | yes (hash/week keyed) except `decide` |
 | 44 | POST | `/redpro/ingest` | `REDPRO_INGEST_TOKEN` only | office collector | `{kind,rows:[≤2000],capturedAt}` | `200 {ok,kind,written,skipped,maxRev}` | `400`, `401`, `503` | yes |
 | 45 | POST | `/gps/ingest` | GPS only | provider | `{events:[…]}` | `200 {ok,accepted,events}` | `400`, `401`, `503` | **no — a retry duplicates events** |
+
+**The calls that make or change a login (rows 20–23, 25) on a bad line.** They are never queued: whoever
+pressed waits for the answer, 15 seconds at most, and 25 for row 25, whose PINs are answered once and
+cannot be asked for again. A `4xx` is a no: nothing was done. Anything else that is not a `2xx` the phone
+could read (no answer, the wait run out, a `5xx`) **may have been done**, and the screen says that no answer
+came, never that nothing was saved. So each of them has to be safe to press again: a rename is the same
+rename, and a delete answered `404` is done.
 
 (Rows 1 and 3–45 are the 44; row 2 is the shell.) **No endpoint is added by v2.**
 Every v2 need is served by `/pull`, `/push` and the existing account routes. A
@@ -1234,3 +1241,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |
 | 2026-12-22 | **§4.4 `gatechecks`, a held check gone over again** — no server change: what `_guard_gatecheck` has asked for all along is written down. An answer changed on a held check is sent with `status: open`; both new apps sent it as `held` and had it refused, "invalid gate check status". | The sweep's lead (`test_next_gate.js` G4, `test_v2_gate.js`, `test_gatecheck.py`) |
 | 2026-12-22 | **§12, a picture on its way** — no server change. The queued pictures were uploaded inside the sync's own tick, before its push and its pull: one upload that got no answer stopped everything on that phone, the next person's sign-in too. They go beside it now; what each kind of record does meanwhile is written down. A bill goes with its picture inside only when the server says it cannot keep the picture, no longer whenever an upload failed. | The sweep's lead (`test_next_photo_line_browser.js`) |
+| 2026-12-22 | **§2, rows 20–23 and 25 on a bad line** — no server change. None of these calls had a limit, so a server that hung left the button at work for as long as it hung, and every failure was told as "not saved", the lost answer to a rename or a delete that was done too. What a phone knows, and may say, after each kind of failure is written down. | The sweep's lead (`test_next_login_line_browser.js`) |

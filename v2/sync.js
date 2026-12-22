@@ -1329,59 +1329,61 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * counts that way. */
   function unreadAnswer(where) { return new Error(where + ': the answer could not be read'); }
 
+  /* The calls that make or change a login. None is queued: whoever pressed is standing there for the answer, so each has
+   * a limit, as every other question to the server has (boundRequest). Without one, a server that took the call and
+   * never answered left "Working" or "Saving" on the button for as long as it hung (22 Dec 2026).
+   *
+   * Every failure is thrown, and says what is known. `status` is the server's, when it answered: the message is its own
+   * words when `words` is asked for, else "<name> <status>", which the screens read. `unsure` is set when nobody can say
+   * whether it was done: no answer came that this device could read, the wait ran out, or the server broke off (5xx).
+   * The server may have done it all the same, so it is never told as "not done". An offline phone sends nothing, and
+   * that one is a plain failure. */
+  async function loginCall(name, path, body, words, ms) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error(name + ' 0');
+    const bound = boundRequest(ms || PUSH_TIMEOUT_MS);
+    let status = 0, j = null;
+    try {
+      const res = await fetch(baseUrl() + path, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(body), signal: bound.signal,
+      });
+      status = res.status;
+      j = await res.json();
+      if (res.ok && j) return j;
+    } catch (e) { /* no answer, or not one that could be read */ }
+    finally { bound.clear(); }
+    throw Object.assign(new Error((words && j && j.error) || (name + ' ' + status)),
+                        { status, unsure: !(status >= 400 && status < 500) });
+  }
+
   // Owner/supervisor: materialize server login accounts for the whole synced crew
   // roster (drivers/conductors) so they can authenticate online, each with their
   // own PIN, and their writes carry a real, server-verified identity.
   // Returns { created, reset, pins: {userId: pin} } or throws (offline / not authed).
-  // `pins` holds every PIN the server just set — it keeps only their hashes.
-  async function registerRoster(crew) {
-    // The bundled seed loads crew with notify=false (never pushed), so the server
-    // has no crew records to scan — we SEND the roster the owner device holds.
-    const res = await fetch(baseUrl() + '/auth/register-roster', {
-      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ crew: crew || [] }),
-    });
-    if (!res.ok) throw new Error('registerRoster ' + res.status);
-    return await res.json();
+  // `pins` holds every PIN the server just set — it keeps only their hashes, so this
+  // answer cannot be asked for twice: it is given the longer of the two waits.
+  // The bundled seed loads crew with notify=false (never pushed), so the server
+  // has no crew records to scan — we SEND the roster the owner device holds.
+  function registerRoster(crew) {
+    return loginCall('registerRoster', '/auth/register-roster', { crew: crew || [] }, false, PULL_TIMEOUT_MS);
   }
 
   /* Owner: delete a login for good. Tombstoning the synced roster row takes the
    * name off every login screen, but the credential itself lives in the server's
    * own users table and survives that — so an account removed only client-side
    * could still authenticate. This removes it. */
-  async function deleteStaff(id) {
-    const res = await fetch(baseUrl() + '/auth/users/delete', {
-      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ id }),
-    });
-    let j = {}; try { j = await res.json(); } catch (e) { /* ignore */ }
-    if (!res.ok) throw new Error(j.error || ('deleteStaff ' + res.status));
-    return j;
-  }
+  function deleteStaff(id) { return loginCall('deleteStaff', '/auth/users/delete', { id }, true); }
 
   /* Owner/supervisor: correct the name on an account.
    *
    * The login screen reads the synced `users` record, so renaming there is
    * enough for a device that has synced — but a brand-new device falls back to
    * the server roster, which is a different table. This moves both. */
-  async function renameStaff(id, name) {
-    const res = await fetch(baseUrl() + '/auth/users/rename', {
-      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ id, name }),
-    });
-    let j = {}; try { j = await res.json(); } catch (e) { /* ignore */ }
-    if (!res.ok) throw new Error(j.error || ('renameStaff ' + res.status));
-    return j;
-  }
+  function renameStaff(id, name) { return loginCall('renameStaff', '/auth/users/rename', { id, name }, true); }
 
   // Owner/supervisor: create a staff account on the server.
   async function addStaff({ name, role, pin }) {
-    const res = await fetch(baseUrl() + '/auth/users', {
-      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ name, role, pin }),
-    });
-    if (!res.ok) throw new Error('addStaff ' + res.status);
-    return (await res.json()).user;
+    return (await loginCall('addStaff', '/auth/users', { name, role, pin })).user;
   }
 
   // AI advisor via the server proxy (key stays server-side). Returns
@@ -1664,11 +1666,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
 
   // Change a user's PIN on the server (self, or owner resetting staff).
   async function setPin(userId, pin) {
-    const res = await fetch(baseUrl() + '/auth/setpin', {
-      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ userId, pin }),
-    });
-    if (!res.ok) throw new Error('setPin ' + res.status);
+    await loginCall('setPin', '/auth/setpin', { userId, pin });
     return true;
   }
 

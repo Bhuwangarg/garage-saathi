@@ -520,6 +520,11 @@ card -> `Kit.empty({ icon: 'check-circle', title: 'All names are confirmed' })`.
 Every control here needs the network. Offline: status rows stay, every action row is replaced by the one
 "Needs a connection" row. Nothing is queued.
 
+**No answer is not a no** (22 Dec 2026). A call that gets no answer within its limit (15 seconds; 25 for a crew's
+PINs), or a server error, may have been carried out all the same. The row or the button comes back, and the words
+say that no answer came and what to do, never that nothing was saved: "No answer came. It may be done already. Press
+again to be sure." (`v2-contract.md` §2, rows 20-25.)
+
 ### 6.1 Person sheet, group "Signing in" (`personSignin`)
 
 Rows, top to bottom:
@@ -595,8 +600,9 @@ cached `users`, no chevrons, the "Needs a connection" row first, footer empty. E
 
 `lgStaff`: title the name; sub the role. Group: "New PIN" (same flow as §6.1), "Rename the login". Owner only, never
 own: a last group with the destructive row "Delete this login" -> `Kit.dialog` title "Delete {name}'s login?", body
-"They cannot sign in any more. Their past work stays.", Cancel · "Delete" (danger). `Sync.deleteStaff`. Toast "Login
-deleted". The sheet closes back to the list.
+"They cannot sign in any more. Their past work stays.", Cancel · "Delete" (danger). `Sync.deleteStaff`; the row reads
+"Working" meanwhile. Toast "Login deleted", for a login that is gone already too (404: the answer to the first press may
+have been lost). The sheet closes back to the list.
 
 `lgAdd` (large): title "New login". Group: Name (field). Heading "Role" + chips (owner: Supervisor, Crew manager,
 Store, Mechanic, Office; supervisor: Store, Mechanic). Group: PIN (field, `type text`, `inputmode numeric`, `maxlength
@@ -616,6 +622,7 @@ name"; hint "Type the name". Toast "Name saved".
 | lgNewPin / lgRename / lgMakeOne | New PIN / Rename the login / Make a PIN for {0} | नया PIN / लॉगिन का नाम बदलें / {0} का PIN बनाएँ |
 | lgNewQ / lgStops / lgMake | Give {0} a new PIN? / Their current PIN stops working at once. / Make a new PIN | {0} को नया PIN दें? / उनका अभी का PIN तुरंत बंद हो जाएगा। / नया PIN बनाएँ |
 | lgWorking / lgRefused / lgFailed | Working / You cannot change this login. / No new PIN was made. Try again when there is a signal. | हो रहा है / आप यह लॉगिन नहीं बदल सकते। / नया PIN नहीं बना। सिग्नल मिलने पर फिर कोशिश करें। |
+| lgMaybe | No answer came. It may be done already. Press again to be sure. | जवाब नहीं आया। काम शायद हो चुका है। पक्का करने के लिए फिर दबाएँ। |
 | lgBusRow / lgBusQ / lgBusQ1 / lgOnce / lgMakeAll | Make PINs for this bus ({0}) / Make PINs for {0} people on {1}? / Make a PIN for {0} on {1}? / Each PIN is shown once. / Make the PINs | इस बस के PIN बनाएँ ({0}) / {1} के {0} लोगों के PIN बनाएँ? / {1} पर {0} का PIN बनाएँ? / हर PIN एक ही बार दिखेगा। / PIN बनाएँ |
 | lgPinT / lgBusT / lgShown / lgDone | New PIN / PINs for {0} / Shown once. Tell {0} now or write it down. / Done | नया PIN / {0} के PIN / एक ही बार दिखेगा। {0} को अभी बताएँ या लिख लें। / हो गया |
 | lgNotMade / lgNotMadeN | Not made / {0} not made. Try again from the bus. | नहीं बना / {0} नहीं बने। बस से फिर कोशिश करें। |

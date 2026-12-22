@@ -39,6 +39,7 @@ var Logins = (function (root) {
     lgWorking: { en: 'Working', hi: 'हो रहा है' },
     lgRefused: { en: 'You cannot change this login.', hi: 'आप यह लॉगिन नहीं बदल सकते।' },
     lgFailed: { en: 'No new PIN was made. Try again when there is a signal.', hi: 'नया PIN नहीं बना। सिग्नल मिलने पर फिर कोशिश करें।' },
+    lgMaybe: { en: 'No answer came. It may be done already. Press again to be sure.', hi: 'जवाब नहीं आया। काम शायद हो चुका है। पक्का करने के लिए फिर दबाएँ।' },
     lgBusRow: { en: 'Make PINs for this bus ({0})', hi: 'इस बस के PIN बनाएँ ({0})' },
     lgBusQ: { en: 'Make PINs for {0} people on {1}?', hi: '{1} के {0} लोगों के PIN बनाएँ?' },
     lgBusQ1: { en: 'Make a PIN for {0} on {1}?', hi: '{1} पर {0} का PIN बनाएँ?' },
@@ -227,8 +228,11 @@ var Logins = (function (root) {
     };
   }
 
+  /* Why a call did not go through: the server refused it, nobody can say whether it was done (`unsure`: no answer came,
+     v2/sync.js loginCall), or it was not. */
   function refusedOrFailed(e, refusedId, failedId) {
-    return /\b403\b|forbidden|only the owner/.test(String(e && e.message)) ? w(refusedId) : w(failedId);
+    if (/\b403\b|forbidden|only the owner/.test(String(e && e.message))) return w(refusedId);
+    return w(e && e.unsure ? 'lgMaybe' : failedId);
   }
 
   /* ===== the login of a crew person ======================================================================== */
@@ -572,17 +576,24 @@ var Logins = (function (root) {
         off = watchOnline(function () { h.update(draw()); });
         k.on(h.el, 'lgNewPinGo', function (b) { newPinFlow(ctx, { id: u.id, name: u.name, role: u.role }, b); });
         k.on(h.el, 'lgRenameGo', function (b) { ctx.open('lgRename', { id: u.id }, b); });
-        k.on(h.el, 'lgDeleteGo', function () {
+        k.on(h.el, 'lgDeleteGo', function (b) {
           k.dialog({ title: w('lgDeleteQ', [u.name]), body: w('lgDeleteMsg'), ok: w('lgDelete'), danger: true }).then(function (yes) {
             if (!yes || busy) return;
             busy = true;
-            Promise.resolve(root.Sync.deleteStaff(u.id)).then(function () {
-              busy = false;
+            var undo = working(b);
+            var gone = function () {
+              busy = false; undo();
               seen.gone[u.id] = true;
               k.toast(w('lgDeleted'));
               if (redrawList) redrawList();
               h.close();
-            }, function (e) { busy = false; k.toast(refusedOrFailed(e, 'lgRefused', 'shNotSaved')); });
+            };
+            Promise.resolve(root.Sync.deleteStaff(u.id)).then(gone, function (e) {
+              /* no such login: it is gone, which is what was asked. The answer to the first press may have been lost. */
+              if (e && e.status === 404) { gone(); return; }
+              busy = false; undo();
+              k.toast(refusedOrFailed(e, 'lgRefused', 'shNotSaved'));
+            });
           });
         });
       }

@@ -147,6 +147,8 @@ PORT_VARS = {
     # A change the server does not accept is said when it happens (22 Dec), over whatever is open, and named in words on
     # Not sent, on the phone and at the desk, in both languages.
     "test_next_refused.js": "NEXTREF_PORT",
+    # Logins on a bad line (22 Dec): a server that hangs or loses its answer, and the same button pressed again.
+    "test_next_login_line_browser.js": "NEXTLOGIN_PORT",
     # On time against the real server (the seams, 22 Dec): the timetable, the positions and the recompute of one half as
     # the other half draws them, for the owner's phone and the supervisor's desk, and refused to everybody else.
     "test_next_ontime_browser.js": "NEXTBUS_PORT",
