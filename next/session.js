@@ -85,21 +85,30 @@ var Session = (function (root) {
 
   var redrawTimer = null, routeChanged = false;
   /* opts.route: the person moved (sign-in, sign-out, a tab). Anything else is a BACKGROUND redraw, and a background
-     redraw never lands under a field that has the cursor. */
+     redraw never lands under a field that has the cursor, nor under a finger: a colleague's change that arrives while a
+     row is being pressed is drawn once that press has had its click (kit.js afterPress). */
   function redraw(opts) {
     if (opts && opts.route) routeChanged = true;
     if (redrawTimer) return;
     redrawTimer = setTimeout(function () {
       redrawTimer = null;
-      var moved = routeChanged;
+      var moved = routeChanged, K = pick('Kit');
       routeChanged = false;
-      if (!moved && S.user && editing()) { redrawOnBlur(); return; }
-      /* A screen that throws must not stop the next redraw: the timer is already cleared. The console line is the
-         half that matters (v2/boot.js, the same sentence). */
-      try { hooks.draw({ route: moved }); } catch (e) {
-        if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e);
-      }
+      if (moved || !K || !K.afterPress) draw(moved);
+      else K.afterPress(drawBehind);
     }, REDRAW_MS);
+  }
+  function drawBehind() {
+    if (redrawTimer) return;       // asked for again while it waited, or the press moved the person: that one draws this too
+    draw(false);
+  }
+  function draw(moved) {
+    if (!moved && S.user && editing()) { redrawOnBlur(); return; }
+    /* A screen that throws must not stop the next redraw: the timer is already cleared. The console line is the
+       half that matters (v2/boot.js, the same sentence). */
+    try { hooks.draw({ route: moved }); } catch (e) {
+      if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e);
+    }
   }
 
   /* ===== Reading the stores (v2/boot.js refresh) ============================================================= */

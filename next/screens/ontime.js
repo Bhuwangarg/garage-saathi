@@ -546,6 +546,9 @@ var NextOnTime = (function (root) {
       date: addDays(istDate(now), -1), now: null, nowAt: 0, days: {}, fix: null, timer: null, alive: true,
       busy: {}, fail: {}, cap: {}, h: null, el: null, listening: false
     };
+    /* what a read, the two minutes and a save draw: never under a press (kit.js afterPress) */
+    var draw = function () { paint(st); };
+    st.later = function () { Kt().afterPress(draw); };
     VIEWS[st.id] = st;
     lastView = st;
     return st;
@@ -633,7 +636,7 @@ var NextOnTime = (function (root) {
     if (st.busy[key] || !isAlive(st)) return Promise.resolve();
     if (which === 'now') stopTimer(st);
     st.busy[key] = true;
-    paint(st);
+    st.later();
     return read(which, which === 'day' ? date : undefined).then(function (a) {
       st.busy[key] = false;
       if (!isAlive(st)) return;                          /* closed while the read was out: draw nothing, arm nothing */
@@ -652,11 +655,11 @@ var NextOnTime = (function (root) {
         st.auto = false;
         if (a.ok && st.seg === 'now' && !running(st.now, st.ctx.now()).length && rowsNow(st.now, st.ctx.now()).kind !== 'notimetable') {
           st.seg = 'day';
-          paint(st);
+          st.later();
           return load(st, 'day');
         }
       }
-      paint(st);
+      st.later();
       if (which === 'now') arm(st);
     });
   }
@@ -849,7 +852,7 @@ var NextOnTime = (function (root) {
           st.fix.matches = st.fix.matches.filter(function (m) { return m !== mt; });
           st.now = null; st.days = {};               /* the next show re-reads them */
           K.toast(W.t(yes ? 'btMatched' : 'btUnmatched'));
-          paint(st);
+          st.later();
           return;
         }
         for (var j = 0; j < btns.length; j++) btns[j].removeAttribute('aria-disabled');
@@ -1023,8 +1026,8 @@ var NextOnTime = (function (root) {
         if (!t.reg) t.state = 'nobus';
         else if (t.reg !== was && (t.state === 'nobus' || t.state === 'nogps')) t.state = 'set';      /* nowRow says what that is */
         ts.mode = 'stops';
-        drawTrip(ts);
-        if (ts.view && isAlive(ts.view)) paint(ts.view);
+        K.afterPress(function () { drawTrip(ts); });
+        if (ts.view && isAlive(ts.view)) ts.view.later();
         K.toast(W.t('btSaved'));
         return;
       }
@@ -1032,7 +1035,7 @@ var NextOnTime = (function (root) {
       else if (a.kind === 'refused') K.toast(W.t('shNoOpen'));
       else if (a.kind === 'offline') K.toast(W.t('shOffline'));
       else { ts.failed = key; K.toast(W.t('shNotSaved')); }
-      drawTrip(ts);
+      K.afterPress(function () { drawTrip(ts); });
     });
   }
 

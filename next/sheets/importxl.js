@@ -802,7 +802,7 @@ var NextImport = (function (root) {
       });
     });
 
-    var again = function () { if (state === 'choose') draw(); };
+    var again = function () { if (state === 'choose') K.afterPress(draw); };      // the signal went or came back, whatever is pressed
     live.off = again;
     if (root.addEventListener) { root.addEventListener('online', again); root.addEventListener('offline', again); }
     draw();

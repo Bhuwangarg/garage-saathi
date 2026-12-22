@@ -387,24 +387,25 @@ var Logins = (function (root) {
      `people` are the ones asked for and come first in `roster`; `row` is the one to mark. When it fails the login
      records are there all the same, so what this was pressed on would do nothing now, and New PIN is the way on: it
      makes the login too where the server has none, and where only the answer is lost it gives a PIN in place of the one
-     nobody has seen. */
+     nobody has seen. Either way the answer can come seconds later, with another row of the sheet being pressed by then:
+     what it draws waits for that press (kit.js afterPress). */
   function rosterFlow(ctx, make, roster, people, row, title) {
     if (busy) return;
     busy = true;
     var undo = working(row);
     writeLogins(ctx, make).then(function () { return root.Sync.registerRoster(roster); }).then(function (r) {
-      return letGo(ctx, r).then(function (gone) {
+      return letGo(ctx, r).then(function (gone) { K().afterPress(function () {
         if (!over(ctx, undo)) return;
         refreshHost(ctx);
         showMade(ctx, people, (r && r.pins) || {}, gone, title);
-      });
-    }, function (e) {
+      }); });
+    }, function (e) { K().afterPress(function () {
       if (!over(ctx, undo)) return;
       var el = refreshHost(ctx), unsure = !!(e && e.unsure);
       if (people.length > 1) K().note(unsure ? { title: w('lgNoAnswer'), lines: [w('lgBusMaybe'), w('lgEach')] } : { title: w('lgFailed'), lines: [w('lgEach')] });
       else if (unsure) noAnswer(ctx, roster[0], el ? el.querySelector('[data-control="person-signin"]') : row);
       else K().toast(w('lgFailed'));
-    });
+    }); });
   }
 
   /* The sheet a row was tapped in (a person's, a bus's), taken down as it is tapped: by the time the answer comes
@@ -539,8 +540,8 @@ var Logins = (function (root) {
   /* ===== sheet plumbing ===================================================================================== */
 
   /* redraw a part of an open sheet when the connection comes or goes; the listener is removed in onClose */
-  function watchOnline(draw) {
-    var r = root;
+  function watchOnline(redraw) {
+    var r = root, draw = function () { K().afterPress(redraw); };      // not under a press (kit.js)
     if (!r.addEventListener) return function () {};
     r.addEventListener('online', draw);
     r.addEventListener('offline', draw);
@@ -625,12 +626,13 @@ var Logins = (function (root) {
           setAct(h, staffActions(ctx));
         };
         off = watchOnline(draw);
-        redrawList = function () {
+        var again = function () {
           draw();
           var t = h.el.querySelector('.k-sheet-sub');
           var n = staffRows(ctx).length;
           if (t) t.textContent = n === 1 ? w('lgCount1') : w('lgCount', [n]);
         };
+        redrawList = function () { k.afterPress(again); };      // the answer about a login can come after its sheet was left
         k.on(h.el, 'lgStaffOpen', function (b) { ctx.open('lgStaff', { id: String(b.args) }, b); });
         k.on(h.el, 'lgAddOpen', function (b) { ctx.open('lgAdd', undefined, b); });
         k.on(h.el, 'lgMore', function () { limit += 200; draw(); });

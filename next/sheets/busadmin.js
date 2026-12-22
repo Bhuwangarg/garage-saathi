@@ -504,6 +504,7 @@ var NextBusAdmin = (function (root) {
         }
         function photoErr() { var p = el.querySelector('#ba-pp-err'); if (p) { p.textContent = st.state === 'failed' ? W.t('baPhotoFail') : ''; p.hidden = st.state !== 'failed'; } }
         function drawPhoto() { var b = el.querySelector('#ba-pp-ph'); if (b) b.innerHTML = slotHtml(!!st.shown, st.shown, W.t('baPaperPhoto'), 'paper'); photoErr(); paint(el, need(), busy); }
+        function photoLater() { K.afterPress(drawPhoto); }      // made small, then sent: neither lands under a press
         el.addEventListener('input', function () { paint(el, need(), busy); });
         el.addEventListener('change', function (ev) {
           var t = ev.target;
@@ -511,12 +512,12 @@ var NextBusAdmin = (function (root) {
           /* made small as the old app makes a document (1400 px), sent at once, its link kept (v2 takePaperPhoto) */
           shrink(t.files[0], 1400).then(function (data) {
             if (!data) return null;
-            st.shown = data; st.state = 'sending'; drawPhoto();
+            st.shown = data; st.state = 'sending'; photoLater();
             return Promise.resolve(root.Sync && typeof root.Sync.uploadPhoto === 'function' ? root.Sync.uploadPhoto(data) : '').then(function (url) { return url; }, function () { return ''; });
           }).then(function (url) {
             if (url === null || url === undefined) return;
             if (url && /^https?:|^\/uploads\//.test(String(url))) { st.url = String(url); st.state = ''; } else st.state = 'failed';
-            drawPhoto();
+            photoLater();
           });
         });
         K.on(el, 'baSave', function (b) {
@@ -752,7 +753,7 @@ var NextBusAdmin = (function (root) {
         el.addEventListener('change', function (ev) {
           var t = ev.target, key = t && t.getAttribute ? t.getAttribute('data-ba-photo') : null;
           if (!key || !t.files || !t.files[0]) return;
-          shrink(t.files[0], 900).then(function (data) { if (data) { st[key] = data; drawPhotos(); paint(el, need(), busy); } });
+          shrink(t.files[0], 900).then(function (data) { if (data) { st[key] = data; K.afterPress(function () { drawPhotos(); paint(el, need(), busy); }); } });
         });
         K.on(el, 'baSave', function (b) {
           if (busy) return;
@@ -863,14 +864,14 @@ var NextBusAdmin = (function (root) {
       },
       wire: function (el, onChange) {
         function changed() { if (typeof onChange === 'function') onChange(); }
-        /* the place is read when the box is left, not on every key: "26.9" is not an error while it is being typed */
+        /* the place is read when the box is left, not on every key: "26.9" is not an error while it is being typed. The
+           line it adds pushes "Filled to full" down, so it is drawn once the press that left the box is over (kit.js
+           afterPress). */
         el.addEventListener('change', function (ev) {
           if (!ev.target || ev.target.id !== 'ba-place') return;
           api.read(el);
-          var t = spaced(st.place);
-          if (!t) { setNote(el, null); return; }
-          var p = parsePlace(t);
-          setNote(el, p ? { text: W.t('baPlace', [fmtPlace(p)]) } : { err: true, text: W.t('baNoPlace') });
+          var t = spaced(st.place), p = parsePlace(t);
+          K.afterPress(function () { setNote(el, !t ? null : p ? { text: W.t('baPlace', [fmtPlace(p)]) } : { err: true, text: W.t('baNoPlace') }); });
         });
         K.on(el, 'baLocate', function (b) {
           if (st.busy) return;

@@ -167,6 +167,9 @@ PORT_VARS = {
     # On time against the real server (the seams, 22 Dec): the timetable, the positions and the recompute of one half as
     # the other half draws them, for the owner's phone and the supervisor's desk, and refused to everybody else.
     "test_next_ontime_browser.js": "NEXTBUS_PORT",
+    # A press the page drew the button away from under (22 Dec): the mouse and a finger on the gate check, the job card,
+    # the Yard and every other sheet that draws itself, on the phone and at the desk.
+    "test_next_press_browser.js": "NEXTPRESS_PORT",
     # Photos on a line that hangs: seven phones on a real server of its own.
     "test_next_photo_line_browser.js": "NEXTPHOTO_PORT",
     # A photo taken while the sheet under the camera is drawn again: the gate check, the job card, the new card's form.

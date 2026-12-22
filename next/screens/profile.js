@@ -452,7 +452,7 @@ var Profile = (function (root) {
     fresh.forEach(function (r) { said[r.key] = r.at; });
     told = fresh.concat(told.filter(function (o) { return !fresh.some(function (r) { return r.key === o.key; }); }));
     if (clashes) clash = true;
-    if (drawList) drawList();
+    if (drawList) Ki().afterPress(drawList);      // the server's answer, whatever is being pressed in the list
     var mine = ++turn, r = told[0], many = told.length - 1;
     (r ? nameOf(r) : Promise.resolve()).then(function (name) {
       if (mine !== turn) return;
@@ -507,7 +507,7 @@ var Profile = (function (root) {
           h.update(refusedBody(names));
           Promise.all(refusedList().map(function (r) {
             return names[r.key] ? false : nameOf(r).then(function (name) { names[r.key] = name; return true; });
-          })).then(function (read) { if (read.some(Boolean)) h.update(refusedBody(names)); });
+          })).then(function (read) { if (read.some(Boolean)) K.afterPress(function () { h.update(refusedBody(names)); }); });
         };
         draw();
         drawList = draw;
