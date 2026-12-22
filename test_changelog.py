@@ -100,19 +100,64 @@ check("long text is cut at 200", rows and len(rows[0]["fields"]["notes"][1]) == 
 S.push([{"store": "fuel", "id": "f-3", "updatedAt": S.now_ms(), "data": fill(id="f-3")}])
 check("a write with no person (the server's own) is not logged", not log(store="fuel", rid="f-3"))
 
+push(CREWM, "attendance", {"id": "at-1", "userId": "u-crewm", "day": "2026-12-16", "inAt": AT})
+check("a new check-in is not logged: the record says who and when", not log(store="attendance"))
+time.sleep(0.01)
+push(OWNER, "attendance", {"id": "at-1", "userId": "u-crewm", "day": "2026-12-16", "inAt": AT + 3600000})
+rows = log(store="attendance")
+check("a changed one is", len(rows) == 1 and rows[0]["action"] == "edit" and rows[0]["fields"] == {"inAt": [AT, AT + 3600000]})
+M1, M2 = {"userId": "u-m1", "task": "pads"}, {"userId": "u-m2", "task": "belt"}
+card = {"id": "jc-1", "busId": "bus-9", "status": "open", "assignees": [M1, M2], "tasks": []}
+push(OWNER, "jobcards", card)
+time.sleep(0.01)
+push(OWNER, "jobcards", dict(card, assignees=[M2]))
+rows = log(store="jobcards", rid="jc-1")
+check("what the server keeps for itself is no change of its own",
+      len(rows) == 2 and list(rows[0]["fields"]) == ["assignees"])
+
 print("Reading")
 check("filter by person", all(x["by"] == "u-owner" for x in log(by="u-owner")) and log(by="u-owner"))
 check("limit and more", S.read_changelog(limit=1)["more"] is True and len(S.read_changelog(limit=1)["rows"]) == 1)
-c = S.db()
-c.execute("INSERT INTO changelog(id,at,store,recid,action,byid,role,fields) VALUES(?,?,?,?,?,?,?,?)",
-          ("cl-old", S.now_ms() - (S.CHANGELOG_DAYS + 1) * 86400000, "fuel", "f-1", "edit", "u-owner", "owner", "{}"))
-c.commit()
-c.close()
-check("a row past the window is not returned", not any(x["id"] == "cl-old" for x in log(store="fuel", rid="f-1")))
-c = S.db()
-left = c.execute("SELECT COUNT(*) FROM changelog WHERE id='cl-old'").fetchone()[0]
-c.close()
-check("and is swept on read", left == 0)
+OLD = S.now_ms() - (S.CHANGELOG_DAYS + 1) * 86400000
+
+
+def plant(cid, at, store, rid):
+    c = S.db()
+    c.execute("INSERT INTO changelog(id,at,store,recid,action,byid,role,fields) VALUES(?,?,?,?,?,?,?,?)",
+              (cid, at, store, rid, "edit", "u-owner", "owner", "{}"))
+    c.commit()
+    c.close()
+
+
+def kept(cid):
+    c = S.db()
+    n = c.execute("SELECT COUNT(*) FROM changelog WHERE id=?", (cid,)).fetchone()[0]
+    c.close()
+    return n == 1
+
+
+plant("cl-old", OLD, "buses", "bus-9")
+check("a row past the window is not returned", not any(x["id"] == "cl-old" for x in log(store="buses", rid="bus-9")))
+check("and is swept on read", not kept("cl-old"))
+since = S.read_changelog()["since"]
+check("the log says since when it is kept", since == min(x["at"] for x in log(limit=500)) and since > OLD)
+for store in ("fuel", "def"):
+    plant("cl-old-" + store, OLD, store, "f-1")
+check("a diesel or AdBlue change has no time limit",
+      any(x["id"] == "cl-old-fuel" for x in log(store="fuel", rid="f-1"))
+      and any(x["id"] == "cl-old-def" for x in log(store="def", rid="f-1")) and kept("cl-old-fuel") and kept("cl-old-def"))
+check("and is the oldest the log says it has", S.read_changelog()["since"] == OLD)
+same = S.now_ms() + 1000
+for i in range(5):
+    plant("cl-same-%d" % i, same, "parts", "p-%d" % i)
+got, page = [], S.read_changelog(store="parts", limit=2)
+while True:
+    got += [x["id"] for x in page["rows"]]
+    if not page["more"]:
+        break
+    page = S.read_changelog(store="parts", limit=2, before=page["rows"][-1]["at"], last=page["rows"][-1]["id"])
+check("changes of one millisecond are all on a page, each once",
+      sorted(x for x in got if x.startswith("cl-same-")) == ["cl-same-%d" % i for i in range(5)] and len(got) == len(set(got)))
 
 
 def pin():

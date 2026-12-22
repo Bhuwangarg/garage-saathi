@@ -32,6 +32,9 @@ when a figure looks wrong, the question "who changed it, when, and what was it b
   (`updatedAt`, `_by`, `rev` and other `_` fields); writes made by the server itself (GPS, redBus, AI readings).
 - Not logged at all: `usage` (screen-open counts: thousands a day, and not a change to the business), and the stores
   the server alone writes.
+- **A new check-in, a new move on the duty board and a new bus on tonight's list are not logged** (22 Dec). Those records
+  are a log already: each says who wrote it and when, and nothing stood there before. A hundred people checking in every
+  day would bury the changes the owner is looking for. Changing or removing one of them is logged like anything else.
 - A photo or a long text is not copied into the log: a photo is shown as "photo changed", text is cut at 200 letters.
 
 ## Who sees it
@@ -42,15 +45,30 @@ when a figure looks wrong, the question "who changed it, when, and what was it b
 
 ## How long it is kept
 
-- **365 days** on the server, by default (an env var changes it). The owner's call. Phones never download the log:
-  the page asks the server when it opens, so it needs a signal.
+- **Diesel and AdBlue: for ever. Everything else: 365 days** (an env var changes the number). The fills themselves are
+  kept for ever, and a corrected figure can be questioned long after it was put right: a dispute with a pump, a driver's
+  mileage, a company's bill (diesel calendar, Q1). The owner's call. Phones never download the log: the page asks the
+  server when it opens, so it needs a signal.
 
 ## What is dropped from the ask
 
 - Undo from the log ("put the old value back"): not now. The owner edits the record as today.
 - A log of sign-ins and failed PINs: not this; the server already keeps failed logins separately.
 
+## Brought up to the version of 22 December
+
+The log was built on 16 December, before Saathi Next had stock arrivals, trip cash, breakdowns and suppliers. Since then:
+
+1. **Every kind of record has a name in the log**: a breakdown, a supplier, a supplier's bill, a trip's cash, a gate
+   check, a driver's report, a gate pass, a note about a person. Nothing reads as the program's own word for it.
+2. **Every field reads as words.** The usual ones have a word of their own in both languages. Any other is its own name in
+   plain letters ("Parts used"). A list reads as how many it holds, never as program text.
+3. **Older changes can be reached**: "Show older changes" under the list brings the next 200. A day of another year says
+   its year.
+4. **When the log starts is told by the server**, not written into the page.
+5. **What the server keeps for itself is not a change** (who used to be on a job card, when a part was last counted).
+
 ## Questions for the owner (built with the defaults meanwhile)
 
 1. Owner only, or the supervisor too?
-2. Keep 365 days?
+2. Diesel and AdBlue for ever, everything else 365 days?

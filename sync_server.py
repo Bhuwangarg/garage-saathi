@@ -6016,8 +6016,13 @@ def _shape_problem(r):
 # `usage` is screen-open counting, thousands of rows a day and not a change to the business; the stores the server
 # alone writes are never pushed by a person.
 CHANGELOG_SKIP = frozenset({"usage"}) | frozenset(SERVER_INGEST_ONLY)
+# Stores that are a log already: a new check-in, seat or bus on tonight's list says who wrote it and when, and nothing
+# stood there before. A hundred check-ins a day would bury the changes. A change or removal of one is logged.
+CHANGELOG_NO_ADD = frozenset({"attendance", "dutylog", "nightlist"})
 CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
-_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id"})
+# Kept with no time limit, as the fills themselves are: a corrected figure can be questioned long afterwards.
+CHANGELOG_FOREVER = ("fuel", "def")
+_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
 
 
 def _cl_clip(v):
@@ -6064,33 +6069,44 @@ def _log_change(c, store, rid, existing, data, actor):
     if not actor or store in CHANGELOG_SKIP:
         return
     e = changelog_entry(existing, data)
-    if e is None:
+    if e is None or (e[0] == "add" and store in CHANGELOG_NO_ADD):
         return
     action, fields = e
+    # 16 hex digits, not a whole uuid: the id stands in the row and in its index, and there are a few hundred a day.
     c.execute("INSERT INTO changelog(id,at,store,recid,action,byid,role,fields) VALUES(?,?,?,?,?,?,?,?)",
-              ("cl-" + uuid.uuid4().hex, now_ms(), store, str(rid), action, actor.get("id"), actor.get("role"),
-               json.dumps(fields, ensure_ascii=False, default=str)))
+              ("cl-" + uuid.uuid4().hex[:16], now_ms(), store, str(rid), action, actor.get("id"), actor.get("role"),
+               json.dumps(fields, ensure_ascii=False, default=str, separators=(",", ":"))))
 
 
-def read_changelog(store=None, rid=None, by=None, before=None, limit=200):
-    """Newest first, inside the retention window; the window's older rows are swept, 500 at a time."""
+def read_changelog(store=None, rid=None, by=None, before=None, limit=200, last=None):
+    """Newest first. Diesel and AdBlue have no time limit; the rest stay CHANGELOG_DAYS, and what is older is swept here,
+    500 at a time. `since`: when the oldest change still kept was made, or None while there is none.
+
+    The next page is asked with `before` and `last`, the time and the id of the last row shown: one save can carry many
+    records, and they share a millisecond."""
     limit = max(1, min(int(limit or 200), 500))
     cutoff = now_ms() - CHANGELOG_DAYS * 86400000
-    where, args = ["at >= ?"], [cutoff]
+    ever = "store IN (" + ",".join("?" * len(CHANGELOG_FOREVER)) + ")"
+    where, args = ["(at >= ? OR " + ever + ")"], [cutoff] + list(CHANGELOG_FOREVER)
     if store:
         where.append("store = ?"); args.append(store)
         if rid:
             where.append("recid = ?"); args.append(str(rid))
     if by:
         where.append("byid = ?"); args.append(by)
-    if before:
+    if before and last:
+        where.append("(at < ? OR (at = ? AND id < ?))"); args += [int(before), int(before), str(last)]
+    elif before:
         where.append("at < ?"); args.append(int(before))
     with _lock:
         c = db()
         rows = c.execute("SELECT id,at,store,recid,action,byid,role,fields FROM changelog WHERE " + " AND ".join(where) +
-                         " ORDER BY at DESC LIMIT ?", tuple(args + [limit + 1])).fetchall()
+                         " ORDER BY at DESC, id DESC LIMIT ?", tuple(args + [limit + 1])).fetchall()
+        first = c.execute("SELECT MIN(at) FROM changelog WHERE (at >= ? OR " + ever + ")",
+                          tuple([cutoff] + list(CHANGELOG_FOREVER))).fetchone()
         try:
-            old = c.execute("SELECT id FROM changelog WHERE at < ? LIMIT 500", (cutoff,)).fetchall()
+            old = c.execute("SELECT id FROM changelog WHERE at < ? AND NOT " + ever + " LIMIT 500",
+                            tuple([cutoff] + list(CHANGELOG_FOREVER))).fetchall()
             for r in old:
                 c.execute("DELETE FROM changelog WHERE id = ?", (r[0],))
             if old:
@@ -6106,7 +6122,7 @@ def read_changelog(store=None, rid=None, by=None, before=None, limit=200):
             f = {}
         out.append({"id": r[0], "at": r[1], "store": r[2], "recId": r[3], "action": r[4],
                     "by": r[5], "byRole": r[6], "fields": f})
-    return {"rows": out, "more": len(rows) > limit}
+    return {"rows": out, "more": len(rows) > limit, "since": first[0] if first else None}
 
 
 def push(records, actor=None):
@@ -8826,7 +8842,8 @@ class Handler(BaseHTTPRequestHandler):
                 limit = int(one("limit")) if one("limit") else 200
             except ValueError:
                 return self._send(400, {"error": "before and limit are numbers"})
-            return self._send(200, read_changelog(one("store"), one("id"), one("by"), before, limit), cache="no-store")
+            return self._send(200, read_changelog(one("store"), one("id"), one("by"), before, limit, one("last")),
+                              cache="no-store")
         if u.path == "/my/coaching":                 # a driver/conductor's own approved weekly notes
             me = self._auth_user()
             if not me:
