@@ -100,6 +100,24 @@ class Day(unittest.TestCase):
         self.assertEqual(J.day_report(c, D0, B.ist_ms(D1, "08:00"))["headline"]["dep"], {"ok": 0, "n": 0})
 
 
+    def test_a_trip_long_over_and_never_heard_at_its_last_stop_is_not_still_running(self):
+        # Its bus was heard at A and lost on the way to B. "silent" is right while the trip may still be on the road; kept
+        # for good, the Day list said "Not arrived yet", "Running" of a trip of last week.
+        dep = B.ist_ms(D0, "18:00")
+        B.set_assignment(self.c, D0, "S3", "RJ14PA1003", "office")
+        B.add_pings(self.c, "RJ14PA1003", [(dep + k * MIN, 26.0 if k < 4 else 26.0 + k / 360, 75.0, 0 if k < 4 else 40) for k in range(-20, 60, 2)])
+        J.tick(self.c, B.ist_ms(D1, "08:00"), rows(), mailer=None)
+        night = self.trip(J.day_report(self.c, D0, B.ist_ms(D1, "08:00")), "S3")
+        self.assertEqual((night["state"], night["stopsMeasured"], night["arr"]), ("silent", 1, None))
+        later = J.day_report(self.c, D0, B.ist_ms(D1, "12:30"))        # last due 00:00, over 12 h after it
+        t = self.trip(later, "S3")
+        self.assertEqual((t["state"], t["stopsMeasured"], t["arr"]), ("measured", 1, None))
+        self.assertEqual(self.trip(later, "S1")["state"], "done")
+        self.assertEqual(self.trip(later, "S2")["state"], "nogps")
+        self.assertTrue(later["final"])
+        self.assertEqual(later["headline"]["noGps"], 1)
+
+
 class Now(unittest.TestCase):
     def test_running_late_bus_with_next_stop(self):
         c = fresh()

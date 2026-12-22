@@ -240,6 +240,11 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await s.clear();
   if (await p.$(SHEET + ' [data-act="btRetry"]')) await p.click(SHEET + ' [data-act="btRetry"]');
   await p.waitForSelector(SHEET + ' .bt-figs', { timeout: 8000 });
+  /* Day: a trip of the day before whose bus was last heard on its way */
+  await dayTo(p, SHEET, seeded.back.silent[1]);
+  const over = await until(() => said(p, SHEET, 'Kota'), 5000);
+  check('phone, Day: a trip long over that was never heard at its last stop is not still on its way', /Arrival not measured/.test(over || '') && !/Not arrived yet|Running/.test(over || ''), over);
+
   await seg(p, SHEET, 'now');
   await p.click(await row(p, SHEET, 'Udaipur'));
   await p.click(TRIP + ' [data-act="btChange"]');

@@ -145,6 +145,11 @@ def _trip(date, svc, evs, state, asg, now, settings, kinds):
         st = "nobus"
     elif state.get("finished"):
         st = "done"
+    elif now > arr_e["sched_ms"] + 12 * 60 * MIN:
+        # Over (the 12 h of recompute and now_board), and never heard at its last stop: what was measured stands. The
+        # rules below are for a trip that may still be on the road: by them a bus lost on its way stayed "silent" for
+        # good, and the Day list said "Not arrived yet", "Running" of a trip of the day before.
+        st = "measured" if measured else "nogps"
     elif lp is None:
         st = "before" if now < dep_e["sched_ms"] else "nogps"
     elif dep_e["status"] not in MEASURED and now < dep_e["sched_ms"]:
