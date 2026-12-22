@@ -13,7 +13,8 @@
  * closing". Who closed it is the server's word; what this file writes is shown until the server has said.
  *
  * An open trip is on the list whatever the period: the cash is still out, and Money's own list used to drop the one that
- * left before the month began. The closed ones follow Money's period, by the day they started, as its figures do. */
+ * left before the month began. The closed ones are those of Money's period, which their head names: the ones that started
+ * in it, as its figures count them, and the ones closed in it, so that who has just closed an older one still has it. */
 var NextTripCash = (function (root) {
   'use strict';
 
@@ -174,10 +175,14 @@ var NextTripCash = (function (root) {
       var m = modeOf(e);
       s[m] = s[m] === null || !isNum(e.amount) ? null : s[m] + e.amount;
     });
-    s.all = s.cash === null || s.card === null ? null : s.cash + s.card;
-    s.left = isNum(trip.allowance) && s.cash !== null ? trip.allowance - s.cash : null;
+    ['cash', 'card'].forEach(function (m) { s[m] = paise(s[m]); });
+    s.all = s.cash === null || s.card === null ? null : paise(s.cash + s.card);
+    s.left = isNum(trip.allowance) && s.cash !== null ? paise(trip.allowance - s.cash) : null;
     return s;
   }
+  /* A sum to the paisa: 258.73 + 398.93 + 104.36 + 99.98 is 862.0000000000001 to a computer, and an allowance of 862 spent
+     to the last rupee was "Spent beyond the allowance", in red. */
+  function paise(v) { return v === null ? null : Math.round(v * 100) / 100; }
 
   function mapOf(rows) {
     var m = {};
@@ -211,14 +216,16 @@ var NextTripCash = (function (root) {
   }
 
   /* The trips to list: every open one, then the closed ones that started in the period (money.js: its figures count a
-     trip on the day it started). Each with its bus number squashed for the search, and drawn when it is first shown. */
+     trip on the day it started) or were closed in it. Each with its bus number squashed for the search, and drawn when it
+     is first shown. */
   function listModel(cache, win) {
     var buses = mapOf(cache.buses), drivers = mapOf(cache.drivers), all = (list(cache.trips) || []).filter(live);
     var row = function (trip) { var reg = regIn(buses, trip.busId); return { trip: trip, reg: reg, key: squash(reg), html: '' }; };
+    var within = function (ts) { return isNum(ts) && ts >= win.from && ts <= win.to; };
     return {
       drivers: drivers,
       open: all.filter(isOpen).sort(newest(function (x) { return x.startedAt; })).map(row),
-      shut: all.filter(function (x) { return !isOpen(x) && isNum(x.startedAt) && x.startedAt >= win.from && x.startedAt <= win.to; })
+      shut: all.filter(function (x) { return !isOpen(x) && (within(x.startedAt) || within(x.closedAt)); })
         .sort(newest(function (x) { return isNum(x.closedAt) ? x.closedAt : x.startedAt; })).map(row)
     };
   }
@@ -392,7 +399,7 @@ var NextTripCash = (function (root) {
     return K().row({ act: 'tcOpen', args: String(trip.id), title: r.reg, sub: wrap(parts.join(' \u00b7 ')), right: right, chevron: true });
   }
 
-  function tripsHtml(m, q, limit, now, pending, coming) {
+  function tripsHtml(m, q, limit, now, pending, coming, period) {
     if (!m.open.length && !m.shut.length) return coming ? K().skeleton(4) : K().empty({ icon: 'money', title: t('n4MNoTrips') });
     var ws = words(q), hit = function (r) { return !ws.length || has(r.key, ws); };
     var open = m.open.filter(hit), shut = m.shut.filter(hit), total = open.length + shut.length;
@@ -400,7 +407,7 @@ var NextTripCash = (function (root) {
     var draw = function (r) { return r.html || (r.html = rowHtml(r, m, now, pending, coming)); };
     var a = open.slice(0, limit), b = shut.slice(0, limit - a.length);
     return (a.length ? K().group({ head: t('n4MTripOpen'), rows: a.map(draw) }) : '') +
-      (b.length ? K().group({ head: t('n4MTripShut'), rows: b.map(draw) }) : '') +
+      (b.length ? K().group({ head: [t('n4MTripShut'), period].filter(Boolean).join(' \u00b7 '), rows: b.map(draw) }) : '') +
       (total > a.length + b.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="tcMore">' + esc(t('shMore', [Math.min(CAP, total - a.length - b.length)])) + '</button>' : '');
   }
 
@@ -421,7 +428,7 @@ var NextTripCash = (function (root) {
       /* made once from the records as they stand, not once for each letter of a search */
       var s = [c.trips, c.buses, c.drivers, Object.keys(pending).join('|'), dayStart(now), coming, W.lang()];
       if (!model || s.some(function (x, i) { return x !== sign[i]; })) { model = listModel(c, M().windowOf(period, now)); sign = s; }
-      return tripsHtml(model, q, limit, now, pending, coming);
+      return tripsHtml(model, q, limit, now, pending, coming, M().periodName(period, now));
     }
     function foot() { return failed || !loaded(LIST_STORES) || arriving(ctx, again) ? '' : footLine(ctx); }
     return {
@@ -471,7 +478,7 @@ var NextTripCash = (function (root) {
   }
 
   function tripHtml(trip, cache, now, coming, closing) {
-    var drivers = mapOf(cache.drivers), users = mapOf(cache.users), s = sumsOf(trip), rows, over = s.left !== null && s.left < 0;
+    var drivers = mapOf(cache.drivers), users = mapOf(cache.users), s = sumsOf(trip), rows, over = s.left !== null && Math.round(-s.left) > 0;      // in whole rupees, as it is said
     var by = function (id) { return nameIn([users, drivers], id, coming); };
     var driver = nameIn([drivers, users], trip.driverId, coming), shutAt = isOpen(trip) ? null : trip.closedAt;
     var out = K().group({ rows: [
@@ -487,7 +494,7 @@ var NextTripCash = (function (root) {
     out += '<div class="ct-gap"></div>' + K().group({ rows: [
       K().row({ title: t('tcSpentCash'), right: figure(s.cash) }),
       K().row({ title: t('tcSpentCard'), right: figure(s.card) }),
-      K().row({ title: t(over ? 'tcOver' : 'tcLeft'), sub: wrap(t('tcLeftSub')), right: over ? { text: U().rupees(-s.left), tone: 'red' } : figure(s.left) })
+      K().row({ title: t(over ? 'tcOver' : 'tcLeft'), sub: wrap(t('tcLeftSub')), right: over ? { text: U().rupees(-s.left), tone: 'red' } : figure(s.left === null ? null : Math.max(0, s.left)) })
     ] });
     if (!isOpen(trip)) return out + kfoot(t('tcFrozen'));
     return out + wide({ label: t(closing ? 'shSaving' : 'tcClose'), kind: 'secondary', act: 'tcClose', control: 'trip-close' });

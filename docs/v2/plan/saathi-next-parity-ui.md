@@ -384,12 +384,14 @@ Everything not marked new is today's `stockBody` (`counter.js:1080`), unchanged.
 2. **New: the reading block**, `<div id="br-read">`. It is drawn only when there is a photo, the reader holds
    `receiveStock`, and `Sync.aiBill` exists. A `.ct-gap` follows it. Its states are in §5.2.
 3. **Supplier group** (head "Supplier"). The picker row "Supplier" (value, or "Choose" in `.ct-tint`), then the field
-   "Or a new supplier".
+   "Or a new supplier": its label above, the field below it at the full width (`Kit.field`, `stack: true`), so that a
+   name a reading filled in can be read to its end.
    - **New:** when the supplier will be new at Save (typed, or read and matching nobody), an `.sh-fact` line under
      the group: "New supplier. It is added to the list when you save."
    - **New:** when a GSTIN was read, a row in the group: title "GSTIN", right the 15 characters, e.g.
      "08AAACS1234K1Z5". No act.
-4. **Bill group** (head "Bill"). Bill number, Date (`type="date"`), as today.
+4. **Bill group** (head "Bill"). Bill number, at the full width under its label as well; Date (`type="date"`, `max` is
+   today).
 5. **Items group** (head "Items"). One `Kit.row` per item, then "Add an item" (as today):
    - title: the part's name, e.g. "Clutch plate — Tata 1512". A part made on this bill also carries `Kit.badge('New
      part', 'blue')` beside its name;
@@ -414,6 +416,8 @@ Everything not marked new is today's `stockBody` (`counter.js:1080`), unchanged.
      - **Duplicate bill.** "This supplier's bill {no} was already entered on {date}." (`ctDupBill`). It shows when a
        live purchase has the same supplier (same `vendorId`, or the same name, case and spaces ignored) and the same
        bill number (trimmed, case ignored). It is a warning only (v2 `store.js:1792-1798`).
+     - **A day ahead.** "This date has not come yet." (`ctDateAhead`), before the duplicate line, while the date in the
+       field is after today. It is a warning only.
      - **The reading's checks**, one sentence each (§5.3).
 8. **Footer:** "Save the bill" (`ctSaveBill`), primary, `control: 'stockin-save'`. Its hint names the first thing
    missing (§5.5).
@@ -448,6 +452,11 @@ It writes nothing. It changes the sheet's draft, then draws the sheet again and 
 **Never replaced.** A field the storekeeper typed in before the answer came back keeps what he typed. That covers
 Supplier, Or a new supplier, Bill number, Date and Bill total.
 
+**Emptied when this photo does not say it.** The form says what this photo says and what he typed, and no more. A wrong
+bill photographed first, then the right one with no number or GSTIN of its own to read, was saved with those of the
+first (22 Dec 2026). So a second reading empties the supplier, the new supplier, the GSTIN and the bill number that it did
+not read, unless he typed them, and puts the date back to today.
+
 **The supplier:**
 - the read name matches a supplier (`vendorOf`: name, case and outer spaces ignored), **or** the read GSTIN equals a
   supplier's GSTIN: that supplier is chosen;
@@ -455,7 +464,8 @@ Supplier, Or a new supplier, Bill number, Date and Bill total.
 
 **The bill:**
 - bill number: the read `billNo`;
-- date: the read `date` (`YYYY-MM-DD`), into the date field;
+- date: the read `date` (`YYYY-MM-DD`), into the date field. A day that has not come yet was misread: the field says
+  today;
 - total: the read `total`, unless the storekeeper typed one. Nothing is filled when no total was read.
 
 **Each read line** (`bill.lines`, in the bill's order):
@@ -488,6 +498,9 @@ bill's order. Amounts are `fmt` rupees.
   still in the DOM and that the draft is the one it asked for.
 - An answer that arrives while Item is open on top updates the draft beneath. The open item keeps its own copy, and
   "Done" writes it back by its key.
+  - Finished after the reading, his item counts once: an item the reading had put on the bill for that same part goes, and
+    so does the unmatched line with the name of the part he made (`NextBillRead.settle`). It is what the rule above does
+    when he finishes first.
 
 ### 5.4 The bill total field
 - **Typed by hand from the start:** the field shows the sum of the items, live, as its value (not as a placeholder).
@@ -590,7 +603,8 @@ This is today's `finder(h, o, done)`, with two additions.
   - the quantity is a number above 0;
   - the price is a number above 0.
 - **The hint** is "Choose a part, then type how many and the price." (`ctItemHint`, today). For a new part with no
-  name: "Type the part's name." (`ctNeedName`).
+  name: "Type the part's name." (`ctNeedName`). For a quantity that comes to no whole piece ("0.4"), whatever else is
+  there: "Type how many as a whole number, 1 or more." (`ctNeedWhole`).
 - **After a tap,** an `.sh-err` line under Reorder at when it is not a whole number 0 or more: "Type a whole number, 0
   or more." (`ctLevelBad`).
 
@@ -1078,8 +1092,9 @@ chevron. It opens `supplier` with the bill's `vendorId`, else with its `supplier
        - the driver's name only when one is named;
      - right: "₹5,000 given" (`tcGiven`);
      - `act: 'tcOpen'`, chevron.
-   - **Closed group** (head "Closed", `n4MTripShut`). The period's closed trips, most recently closed first (Money's
-     period, as today):
+   - **Closed group** (head "Closed · December": `n4MTripShut` and the name of Money's period). The closed trips that
+     started in the period, as Money's figures count them, or were closed in it, most recently closed first. By the start
+     alone a trip that left in November and was closed today was gone from the list with the press that closed it:
      - sub "{driver} · Closed {when}" (`tcClosedOn`), or "Closed, nothing spent" (`tcClosedZero`);
      - right "₹3,240 spent" (`n4MTripSpent`); none when nothing was spent.
    - **{when}**, here and in every trip sheet: "today at 14:10" (`tcTodayAt`); "yesterday at 14:10"
@@ -1094,7 +1109,7 @@ are not filtered by period at all now.
 |---|---|
 | Loading | `Kit.skeleton(4)` while `trips`, `buses` and `drivers` load |
 | Could not load | `Kit.error`: "Could not load the trips" (`shCouldNot` + `tcWhat`) |
-| Empty | No open trips and none closed in the period: `Kit.empty({ icon: 'money', title: 'No trips in this period' })` (`n4MNoTrips`). Give allowance stays |
+| Empty | No open trips, and none that started or closed in the period: `Kit.empty({ icon: 'money', title: 'No trips in this period' })` (`n4MNoTrips`). Give allowance stays |
 | Nothing matches | "Nothing matches {q}" |
 | Too much data | 200 rows across both groups, open first, then Show more |
 | One trip | One row. "1 expense back so far" |
@@ -1119,8 +1134,9 @@ are not filtered by period at all now.
    - "Spent in cash" (`tcSpentCash`), and "Spent on card" (`tcSpentCard`);
    - **when the allowance less the cash lines is 0 or more:** "Left of the allowance" (`tcLeft`), sub "From the cash
      expenses written down" (`tcLeftSub`), right the figure;
-   - **when it is below 0:** "Spent beyond the allowance" (`tcOver`), the same sub, right the figure without a minus,
-     `tone: 'red'`.
+   - **when it is below 0 by a rupee or more:** "Spent beyond the allowance" (`tcOver`), the same sub, right the figure
+     without a minus, `tone: 'red'`. Sums are kept to the paisa: 258.73 + 398.93 + 104.36 + 99.98 is a hair above 862 to
+     a computer, and an allowance spent to the last rupee was called overspent.
 4. **Open trip:** `.ct-more` holding a secondary button, "Close this trip" (`tcClose`), `control: 'trip-close'`.
    - **Footer:** "Add expenses" (`tcAdd`), primary, `control: 'trip-add'`.
    - "Close" is in the body and not beside Add expenses, so that the one-way action is not under the thumb.
@@ -1343,6 +1359,7 @@ Hindi conventions:
 | ctBillTotal | Bill total, ₹ | बिल का कुल, ₹ | draft |
 | ctSumOff | The items add up to {0}. The bill total is {1}. | सामान का जोड़ {0} है। बिल का कुल {1} है। | v2 `stLinesSum`, reworded |
 | ctSumOffSub | The items add up to {0}. The bill's subtotal is {1}. | सामान का जोड़ {0} है। बिल का उप-जोड़ {1} है। | draft |
+| ctDateAhead | This date has not come yet. | यह तारीख़ अभी आई नहीं है। | draft |
 | ctDupBill | This supplier's bill {0} was already entered on {1}. | इस सप्लायर का बिल {0}, {1} को पहले ही भरा जा चुका है। | v2 `stDupBill`, with the number |
 | ctNeedPhoto | Take the photo of the bill. | बिल की फ़ोटो लीजिए। | draft |
 | ctNeedSupplier | Choose the supplier. | सप्लायर चुनिए। | v2, reworded |
@@ -1358,6 +1375,7 @@ Hindi conventions:
 | ctUnit | Unit | इकाई | v2 `stNewPartUnit` |
 | ctPartNoRead | Part number {0}, from the bill | पार्ट नंबर {0}, बिल से | draft |
 | ctNeedName | Type the part's name. | पुर्ज़े का नाम लिखिए। | draft |
+| ctNeedWhole | Type how many as a whole number, 1 or more. | कितने हैं, पूरी संख्या में लिखिए, 1 या ज़्यादा। | draft |
 | ctLevelSet | Set | तय कीजिए | draft |
 | ctLevelChange | Change | बदलिए | draft |
 | ctLevelZero | 0 means not set. | 0 का मतलब है तय नहीं। | draft |

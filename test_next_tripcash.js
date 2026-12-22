@@ -2,7 +2,8 @@
  * Run: node test_next_tripcash.js   (needs no browser; exits non-zero on any failure)
  * What is pressed, saved and read back from a server is test_next_tripcash_browser.js.
  * docs/v2/plan/saathi-next-parity-ui.md section 13. What this file holds:
- *   1. C20: an open trip is listed whatever the period, the closed ones by the day they started; order, search, 200 rows
+ *   1. C20: an open trip is listed whatever the period, the closed ones that started or were closed in it, whose head
+ *      names it; order, search, 200 rows
  *   2. a row's words: the driver only when one is named, one expense in the singular, nothing spent said as that
  *   3. the trip: cash apart from card, what is left out of the cash only, over the allowance without a minus, a line
  *      entered after closing marked, who closed it as the record says
@@ -57,6 +58,7 @@ const trips = () => [
   trip('t-zero', 'b4', { status: 'closed', startedAt: at(12, 2, 8), closedAt: at(12, 3, 9), closedBy: 'u-sup' }),
   trip('t-shut', 'b5', { status: 'closed', startedAt: at(12, 1, 8), closedAt: at(12, 7, 9), closedBy: 'u-owner', driverId: 'd2', expenses: [line('5', 'toll', 1240, { at: at(12, 7, 8) }), line('6', 'food', 2000, { at: at(12, 7, 10) })] }),
   trip('t-nov', 'b5', { status: 'closed', startedAt: at(11, 20, 8), closedAt: at(12, 2, 9) }),                                    // started in another period
+  trip('t-oct', 'b5', { status: 'closed', startedAt: at(10, 2, 8), closedAt: at(10, 4, 9) }),
   trip('t-del', 'b1', { _deleted: true })
 ];
 const cacheOf = (o) => Object.assign({ buses, drivers, users, trips: trips() }, o);
@@ -73,10 +75,15 @@ const win = (p) => NextMoney.windowOf(p, NOW);
 const withLang = (l, fn) => { const was = W.lang(); W.setLang(l); try { return fn(); } finally { W.setLang(was); } };
 
 /* ---- 1. the list */
-test('C20 an open trip is listed whatever the period, and first; the closed ones by the day they started, last closed first', () => {
-  assert.deepStrictEqual(ids(sheet('n4Trips', { period: 'this' }).body), ['t-one', 't-some', 't-old', 't-shut', 't-zero']);
+test('C20 an open trip is listed whatever the period, and first; the closed ones that started or were closed in it, last closed first', () => {
+  assert.deepStrictEqual(ids(sheet('n4Trips', { period: 'this' }).body), ['t-one', 't-some', 't-old', 't-shut', 't-zero', 't-nov']);
   assert.deepStrictEqual(ids(sheet('n4Trips', { period: 'last' }).body), ['t-one', 't-some', 't-old', 't-nov']);
-  assert.deepStrictEqual(ids(sheet('n4Trips', { period: 'year' }).body), ['t-one', 't-some', 't-old', 't-shut', 't-zero', 't-nov']);
+  assert.deepStrictEqual(ids(sheet('n4Trips', { period: 'year' }).body), ['t-one', 't-some', 't-old', 't-shut', 't-zero', 't-nov', 't-oct']);
+});
+test('the head of the closed ones names their period: with Money moved on to another, the open list says what it shows', () => {
+  const heads = (p) => (sheet('n4Trips', { period: p }).body.match(/<h2 class="k-section-t">[^<]*/g) || []).map((h) => h.replace(/^[^>]*>/, ''));
+  assert.deepStrictEqual(['this', 'last', 'm3', 'year'].map((p) => heads(p)[1]), ['Closed \u00b7 December', 'Closed \u00b7 November', 'Closed \u00b7 the last 3 months', 'Closed \u00b7 this year']);
+  withLang('hi', () => assert.ok(/^बंद \u00b7 [\u0900-\u097f]+$/.test(heads('this')[1]), heads('this')[1]));
 });
 test('the search finds a bus with spaces in it or not, any case, every word; and says what it did not find', () => {
   const m = TC.listModel(cacheOf(), win('this')), find = (q) => TC.tripsHtml(m, q, 200, NOW, {}, '');
@@ -256,6 +263,14 @@ test('odd records: no throw and no NaN, undefined or [object Object], in either 
       [TC.findHtml(TC.driverItems(cache.drivers, cache.buses), '', 50, '', ''), TC.findHtml(TC.busItems(cache.buses), '', 50, '', ''), TC.giveHtml({ busId: 'b1', driverId: 'zz', day: '', amount: '' }, cache, NOW)]);
     all.forEach((h) => assert.ok(!/NaN|undefined|Invalid|\[object|null/.test(first.words(h)), first.words(h)));
   }));
+});
+test('an allowance spent to the last paisa is not "beyond" it, and what is less than a rupee over is not said as ₹0 over', () => {
+  const of = (allowance, sums) => { const t = trip('t', 'b1', { allowance, expenses: sums.map((v, i) => line(String(i), 'toll', v)) }); return [TC.sumsOf(t).left, first.words(TC.tripHtml(t, cacheOf(), NOW, '')).replace(/^.*(Spent on card)/, '$1')]; };
+  const exact = [258.73, 398.93, 104.36, 99.98];
+  assert.ok(exact.reduce((a, b) => a + b, 0) > 862, 'the sum a computer makes of them is not 862');
+  assert.deepStrictEqual(of(862, exact), [0, 'Spent on card ₹0 Left of the allowance From the cash expenses written down ₹0 Close this trip']);
+  assert.deepStrictEqual(of(862, [862.4]), [-0.4, 'Spent on card ₹0 Left of the allowance From the cash expenses written down ₹0 Close this trip']);
+  assert.deepStrictEqual(of(862, [862.5]), [-0.5, 'Spent on card ₹0 Spent beyond the allowance From the cash expenses written down ₹1 Close this trip']);
 });
 test('an amount that is no number makes its sum unknown, never smaller', () => {
   const s = TC.sumsOf(trip('t', 'b1', { expenses: [line('1', 'food', 5), line('2', 'food', '5'), line('3', 'diesel', 9, { mode: 'card' })] }));

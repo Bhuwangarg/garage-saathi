@@ -9,7 +9,8 @@
  *   - a line is matched to a part only when it is sure, the part number exactly, else the name exactly, as v2 did
  *     (v2/screens/store.js matchPart; the node test holds the two together). Anything less is listed for him to say: a
  *     wrong part received is stock under the wrong name;
- *   - a line for a part he has already added by hand is left out: added, the same stock would be on the book twice.
+ *   - a line for a part he has already added by hand is left out: added, the same stock would be on the book twice. An
+ *     item still open while the reading lands is settled when he finishes it (settle).
  *
  * THE DRAFT is the counter's (stockSpec), and these fields of it are read and set here:
  *   supplier, newSupplier, gstin, billNo, date, total, totalBy    the form ('sum' | 'read' | 'own': whose the total is)
@@ -19,6 +20,7 @@
  *   lines       the lines of the bill matched to no part: [{ key, at, text, partNo, unit, qty, rate, amount }]
  *   newParts    the parts made on this bill: [{ key, name, unit, level, partNo }]
  *   openKey     the item or line that is open in its own sheet: a reading leaves that one alone
+ *   today       the day the sheet was opened, as the app's clock has it: the date a bill has when none was read or typed
  *   read        what the last reading said, for the checks and for the bill's record; null before the first
  *   rd          { state: 'idle' | 'reading' | 'read' | 'failed' | 'limit', since }: where the reading stands */
 var NextBillRead = (function (root) {
@@ -131,21 +133,22 @@ var NextBillRead = (function (root) {
     return by;
   }
 
-  /* The answer put into the draft. `uid()` names a line or an item. Returns the groups it changed, for the fade. */
+  /* The answer put into the draft. `uid()` names a line or an item. Returns the groups it changed, for the fade.
+     The form says what this photo says and what he typed, and no more. A wrong bill photographed first and the right one
+     after it, with no number or GSTIN of its own to read, was saved with those of the first; so what this reading does not
+     have is emptied, unless he typed it, and the date is today's again. A day that has not come yet was misread. */
   function fill(st, res, parts, vendors, uid) {
     var b = res.bill, ch = {}, ix = index(parts), mine = {}, kept = {}, items = [], lines = [];
+    var put = function (k, v, group) { if (st[k] !== v) { st[k] = v; ch[group] = true; } };
 
-    if (b.gstin && b.gstin !== st.gstin) { st.gstin = b.gstin; ch.supplier = true; }
-    if (!(st.typed.supplier && (trim(st.supplier) || trim(st.newSupplier))) && (b.supplier || b.gstin)) {
+    put('gstin', b.gstin, 'supplier');
+    if (!(st.typed.supplier && (trim(st.supplier) || trim(st.newSupplier)))) {
       var v = supplierBy(vendors, b.supplier, b.gstin);
-      if (v || b.supplier) {
-        st.supplier = v ? trim(v.name) : '';
-        st.newSupplier = v ? '' : b.supplier;
-        ch.supplier = true;
-      }
+      put('supplier', v ? trim(v.name) : '', 'supplier');
+      put('newSupplier', v ? '' : b.supplier, 'supplier');
     }
-    if (b.billNo && !(st.typed.billNo && trim(st.billNo))) { st.billNo = b.billNo; ch.bill = true; }
-    if (b.date && !(st.typed.date && st.date)) { st.date = b.date; ch.bill = true; }
+    if (!(st.typed.billNo && trim(st.billNo))) put('billNo', b.billNo, 'bill');
+    if (!(st.typed.date && st.date)) put('date', b.date && b.date <= st.today ? b.date : st.today, 'bill');
     /* no total read: the field stands empty for him to type in. The sum of the lines would look like the bill's own. */
     if (!(st.totalBy === 'own' && trim(st.total))) { st.total = b.total === null ? '' : plain(b.total); st.totalBy = 'read'; ch.total = true; }
 
@@ -174,6 +177,15 @@ var NextBillRead = (function (root) {
     st.lines = lines;
     st.read = { bill: b, checks: res.checks, model: res.model };
     return ch;
+  }
+
+  /* An item finished in its own sheet after a reading had landed under it, which fill() could not leave out: it was no
+     item yet, or an item of another part. What the reading put on the bill for the same part goes, as it would have stayed
+     off had he finished first; so does the unmatched line that is the part he made. Bought once, it was on the shelf
+     twice. */
+  function settle(st, item, made) {
+    st.items = st.items.filter(function (it) { return !it.read || it.key === item.key || !item.partId || it.partId !== item.partId; });
+    if (made) st.lines = st.lines.filter(function (l) { return low(l.text) !== low(made.name); });
   }
 
   /* What the server found does not add up (bill_ai.py checks), one sentence each. The lines count from 1, as they do on
@@ -230,7 +242,7 @@ var NextBillRead = (function (root) {
     return '';
   }
 
-  var api = { num: num, plain: plain, said: said, index: index, matchPart: matchPart, UNITS: UNITS, unitOf: unitOf, read: read, answer: answer, fill: fill,
+  var api = { num: num, plain: plain, said: said, index: index, matchPart: matchPart, UNITS: UNITS, unitOf: unitOf, read: read, answer: answer, fill: fill, settle: settle,
     checkLines: checkLines, record: record, offline: offline, stateOf: stateOf, secs: secs, blockHtml: blockHtml, WAIT_MS: WAIT_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

@@ -89,7 +89,7 @@ K.run(() => launch({ dir: profile }), async ({ browser, dir, check, server }) =>
   await phone.click('[data-control="money-trips"]');
   await sleep(400);
   let v = await top(phone);
-  check('L1 C20 Money\'s row opens the list, and the trip open for 45 days is on it, whatever the period', /^Trip cash Open .*XX00 PA 0001 Driver One Of A Long Name · Open since .* expenses not back ₹1,25,000 given.* Closed XX00 PA 0005/.test(v), v);
+  check('L1 C20 Money\'s row opens the list, and the trip open for 45 days is on it, whatever the period', /^Trip cash Open .*XX00 PA 0001 Driver One Of A Long Name · Open since .* expenses not back ₹1,25,000 given.* Closed · [A-Z][a-z]+ XX00 PA 0005/.test(v), v);
   await phone.type('[data-top] #tc-q', 'pa0002');
   v = await until(async () => { const x = await top(phone); return !/0001/.test(x) && x; }, 3000) || await top(phone);
   check('L1 the search leaves the one bus, and the box keeps the cursor', /0002/.test(v) && !/0003/.test(v) && await phone.evaluate(() => document.activeElement.id === 'tc-q'), v);

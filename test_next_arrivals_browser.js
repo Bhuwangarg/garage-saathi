@@ -16,6 +16,9 @@
  *   A8  Hindi at 360x740: no word of the bill, the item and the part is cut (C17)
  *   A9  the supervisor at a desk: the same in the pane, where the bill waits under the item
  *   A10 B6: a read bill of 40 lines against 2,400 parts, applied and drawn, on a processor slowed six times
+ *   A11 the answer lands while an item is open over the bill: the part he finishes is on the bill once, as he typed it, and
+ *       on the shelf once; a long number and a long name are there to be read to the end; how many is asked for as a number
+ *       of pieces; and a second photo, of another bill, takes the first one's number with it
  *
  * Run: node test_next_arrivals_browser.js        (exits non-zero on any failure)
  * Env: NEXTARRIVE_PORT   port for the server (default 8798; scripts/run-tests.py hands each browser suite one of its own)
@@ -310,6 +313,42 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   v = { sup: await val(p, '#ct-new-supplier'), pending: await p.evaluate(() => Sync.info().pending), bills: (await rows('purchases')).length - n0, wrong: K.threw(p) };
   check('C8 the sheet closed while it was read: the answer writes nothing, and the next sheet is empty', !/Relay|Clutch/.test(t) && v.sup === '' && v.pending === 0 && v.bills === 0 && !v.wrong.length, { t, v });
   await drop(p);
+
+  /* ---- A11 */
+  await open(p);
+  await photo(p);
+  await reads({ bill: Object.assign({}, BILL, { supplier: 'Test Traders and Spare Parts Jaipur', billNo: 'TT/2026-27/004512' }), wait: 1.6 });
+  await p.click(BILLS + ' [data-act="brRead"]');
+  await has(p, BILLS + ' #br-read', 'Reading the bill');
+  await p.click(BILLS + ' [data-act="ctAddItem"]');
+  await p.click(ITEM + ' [data-act="ctPickPart"]');
+  await p.type(ITEM + ' #ct-pick-q', 'engine');
+  await p.click(ITEM + ' [data-act="ctPickIt"][data-args="p-oil"]');
+  await p.type(ITEM + ' #ct-item-rate', '310');
+  await p.type(ITEM + ' #ct-item-qty', '0.4');
+  const less = await hint(p, ITEM);
+  await p.clear(ITEM + ' #ct-item-qty'); await p.type(ITEM + ' #ct-item-qty', '20');
+  const landed = await has(p, BILLS + ' #br-read', 'Read by Claude. Check every line.', 6000) && !!(await p.$(ITEM));
+  check('A11 less than one piece: it asks for a whole number, and not for what is there already', less === 'Type how many as a whole number, 1 or more.', less);
+  await p.click(ITEM + ' [data-act="ctItemAdd"]');
+  await gone(p, ITEM);
+  v = await p.evaluate(() => { const cut = (q) => { const e = document.querySelector(q); return e.scrollWidth - e.clientWidth; };
+    return { rows: Array.from(document.querySelectorAll('[data-sheet="stockIn"] [data-act="ctItemOpen"]')).map((e) => e.innerText.replace(/\n/g, ' ')), no: cut('#ct-bill-no'), name: cut('#ct-new-supplier') }; });
+  check('A11 the bill was read while an item was open: the part he finished is on it once, as he typed it', landed && v.rows.filter((r) => /Engine oil/.test(r)).join() === 'Engine oil 15W-40 × 20 · ₹310 each ₹6,200' && /Clutch plate 1512 × 2/.test(v.rows.join()), { landed, v });
+  check('A11 the number and the name that were read can be read to the end', v.no <= 0 && v.name <= 0, v);
+  await shot(p, 'phone-long-number');
+  await photo(p, 1);
+  await reads({ bill: Object.assign({}, BILL, { supplier: 'Test Spares', gstin: '', billNo: '', date: '', lines: [line('Clutch plate 1512', 1, 'PC', 90)], subtotal: 90, gst: 0, total: 90 }), wait: 0 });
+  await has(p, BILLS + ' #br-read', 'Read the bill', 4000);
+  await read(p);
+  t = (await K.text(p, BILLS + ' .k-sheet-body')).replace(/\n/g, ' ');
+  v = { no: await val(p, '#ct-bill-no'), date: await val(p, '#ct-bill-date'), today: await p.evaluate(() => { const d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }) };
+  check('A11 the right bill photographed after a wrong one, with no number or GSTIN on it: those of the first are gone', v.no === '' && v.date === v.today && !/08AAACS1234K1Z5/.test(t) && /Supplier Test Spares/.test(t), { v, t });
+  const oil = (await s.rec('parts', 'p-oil')).qty;
+  await p.click(BILLS + ' [data-act="ctSaveBill"]');
+  await gone(p, BILLS);
+  await K.synced(p);
+  check('A11 saved: what he typed himself is on the shelf once', (await until(async () => (await s.rec('parts', 'p-oil')).qty !== oil, 8000)) && (await s.rec('parts', 'p-oil')).qty === oil + 20, { was: oil, is: (await s.rec('parts', 'p-oil')).qty });
 
   /* ---- A7 */
   const PART = '[data-sheet="part"]';

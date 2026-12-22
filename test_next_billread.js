@@ -198,6 +198,40 @@ test('C7 a line of a part he has added by hand is left out, and his own stands a
   const off = filled({ newParts: [{ key: 'n1', name: 'Relay 24V', unit: 'pc', level: '2', partNo: '' }] });
   same(off.lines.map((l) => l.text), ['Relay 24V', 'Freight'], 'a new part whose item was removed again takes no line off the bill');
 });
+test('an item finished after a reading landed under it counts once: what the reading put there for the same part goes', () => {
+  const st = filled({}), done = (o) => Object.assign({ key: 'mine', partId: null, newKey: null, qty: 1, rate: 90, line: null }, o);
+  B.settle(st, done({ partId: 'p1' }), null);                                                  // "Add an item", and the part is on the bill by now
+  same([st.items.map((i) => i.partId), st.lines.length], [['p2'], 2]);
+  B.settle(st, done({ key: st.items[0].key, partId: 'p2' }), null);
+  same(st.items.map((i) => i.partId), ['p2'], 'the reading\'s own item, opened and finished, is that item');
+  st.items.push({ key: 'his', partId: 'p3', qty: 1, rate: 1, line: null });
+  B.settle(st, done({ partId: 'p3' }), null);
+  same(st.items.map((i) => i.partId), ['p2', 'p3'], 'two items he typed himself are two');
+  B.settle(st, done({ newKey: 'n1' }), { key: 'n1', name: 'relay 24v ' });
+  same([st.items.map((i) => i.partId), st.lines.map((l) => l.text)], [['p2', 'p3'], ['Freight']], 'a part he made is not listed as matched to none');
+});
+test('a second photo of another bill: nothing the first reading filled in stays, unless he typed it', () => {
+  const other = BILL({ supplier: 'Test Spares', gstin: '', billNo: '', date: '', total: 400, lines: [LINE('Clutch Plate', { qty: 1, rate: 400 })] });
+  const form = (st) => [st.supplier, st.newSupplier, st.gstin, st.billNo, st.date, st.total];
+  const st = filled({});
+  same(form(st), ['', 'Test Traders', '08AAACS1234K1Z5', 'T-77', '2026-12-05', '12862']);
+  same(B.fill(st, ANSWER(other), PARTS, VENDORS, uid), { supplier: true, bill: true, total: true, items: true, lines: true });
+  same(form(st), ['Test Spares', '', '', '', '2026-12-07', '400'], 'the number, the day and the GSTIN of the first bill were saved with the second');
+  B.fill(st, ANSWER(BILL({ supplier: '', gstin: '' })), PARTS, VENDORS, uid);
+  same(form(st), ['', '', '', 'T-77', '2026-12-05', '12862'], 'nor its supplier');
+  const his = filled({ typed: { supplier: true, billNo: true, date: true }, newSupplier: 'My Own', billNo: 'mine-1', date: '2026-12-01' });
+  B.fill(his, ANSWER(other), PARTS, VENDORS, uid);
+  same(form(his), ['', 'My Own', '', 'mine-1', '2026-12-01', '400']);
+});
+test('a day that has not come yet was misread: the bill has today\'s; one he typed is said to be ahead', () => {
+  ['2026-12-08', '2027-12-05', '2062-12-05'].forEach((d) => same(filled({}, BILL({ date: d })).date, '2026-12-07', d));
+  same(filled({}, BILL({ date: '2026-12-07' })).date, '2026-12-07');
+  const st = draft({ date: '2026-12-08' });
+  assert.strictEqual(said(st), 'This date has not come yet.');
+  st.date = '2026-12-07';
+  assert.strictEqual(said(st), '');
+  assert.ok(/id="ct-bill-date" type="date" max="2026-12-07"/.test(stock(st)));
+});
 test('a second reading takes the place of the first, and leaves what he has touched since and what is open', () => {
   const st = filled({});
   st.items[0] = { key: st.items[0].key, partId: 'p1', qty: 7, rate: 1, line: null };        // opened, changed and Done

@@ -129,6 +129,7 @@ var NextCounter = (function (root) {
     ctBillTotal: { en: 'Bill total, ₹', hi: 'बिल का कुल, ₹' },
     ctSumOff: { en: 'The items add up to {0}. The bill total is {1}.', hi: 'सामान का जोड़ {0} है। बिल का कुल {1} है।' },
     ctSumOffSub: { en: 'The items add up to {0}. The bill\'s subtotal is {1}.', hi: 'सामान का जोड़ {0} है। बिल का उप-जोड़ {1} है।' },
+    ctDateAhead: { en: 'This date has not come yet.', hi: 'यह तारीख़ अभी आई नहीं है।' },
     ctDupBill: { en: 'This supplier\'s bill {0} was already entered on {1}.', hi: 'इस सप्लायर का बिल {0}, {1} को पहले ही भरा जा चुका है।' },
     ctNeedPhoto: { en: 'Take the photo of the bill.', hi: 'बिल की फ़ोटो लीजिए।' },
     ctNeedSupplier: { en: 'Choose the supplier.', hi: 'सप्लायर चुनिए।' },
@@ -145,6 +146,7 @@ var NextCounter = (function (root) {
     ctNeedName: { en: 'Type the part\'s name.', hi: 'पुर्ज़े का नाम लिखिए।' },
     ctWhatStock: { en: 'the parts and suppliers', hi: 'पुर्ज़े और सप्लायर' },
     ctItemHint: { en: 'Choose a part, then type how many and the price.', hi: 'पुर्ज़ा चुनिए, फिर कितने और भाव लिखिए।' },
+    ctNeedWhole: { en: 'Type how many as a whole number, 1 or more.', hi: 'कितने हैं, पूरी संख्या में लिखिए, 1 या ज़्यादा।' },
     ctBillSaved: { en: 'Bill saved. {0} parts added to the book.', hi: 'बिल दर्ज हुआ। बही में {0} पुर्ज़े जुड़े।' },
     ctBillSavedOne: { en: 'Bill saved. 1 part added to the book.', hi: 'बिल दर्ज हुआ। बही में 1 पुर्ज़ा जुड़ा।' },
     ctBillFailed: { en: 'Not saved. Nothing was added to the book. Try again.', hi: 'दर्ज नहीं हुआ। बही में कुछ नहीं जुड़ा। फिर कोशिश करें।' },
@@ -1244,7 +1246,7 @@ var NextCounter = (function (root) {
      reading may change in it. `totalBy`: the total follows the sum of the items until somebody types one or a bill is
      read, and is theirs from then on. */
   function newDraft(now) {
-    return { photo: '', supplier: '', newSupplier: '', gstin: '', billNo: '', date: ymd(now), total: '', totalBy: 'sum',
+    return { photo: '', supplier: '', newSupplier: '', gstin: '', billNo: '', date: ymd(now), today: ymd(now), total: '', totalBy: 'sum',
       typed: {}, items: [], lines: [], newParts: [], openKey: null, read: null, rd: { state: 'idle', since: 0 }, working: false };
   }
   function num(v) { return root.NextBillRead.num(v); }
@@ -1291,6 +1293,7 @@ var NextCounter = (function (root) {
     var out = [], sum = sumOf(st), sub = st.read ? st.read.bill.subtotal : null, against = sub > 0 ? sub : num(totalOf(st)) || 0;
     if (sum > 0 && against > 0 && Math.abs(sum - against) > Math.max(50, against * 0.05)) out.push(W.t(sub > 0 ? 'ctSumOffSub' : 'ctSumOff', [rupees(sum), rupees(against)]));
     var dup = dupBill(cache.purchases, cache.vendors, trim(st.supplier) || st.newSupplier, st.billNo);
+    if (st.date > ymd(now)) out.push(W.t('ctDateAhead'));
     if (dup) out.push(W.t('ctDupBill', [trim(st.billNo), root.Kit.day(Number(dup.at), new Date(Number(dup.at)).getFullYear() !== new Date(now).getFullYear()) || '–']));
     return out.concat(root.NextBillRead.checkLines(st.read)).map(function (x) { return '<p class="fl-warn">' + esc(x) + '</p>'; }).join('');
   }
@@ -1339,8 +1342,8 @@ var NextCounter = (function (root) {
       var sub = billLine(l);
       return K.row({ act: 'ctLineOpen', args: l.key, title: l.text, sub: sub ? wrapped(sub) : undefined, right: { html: '<span class="ct-tint">' + esc(W.t('ctChoose')) + '</span>' }, chevron: true });
     });
-    var supplier = [valueRow(W.t('ctSupplier'), st.supplier, 'ctPickSupplier'),
-      '<label class="k-field"><span class="k-field-l">' + esc(W.t('ctNewSupplier')) + '</span><input class="k-field-in" id="ct-new-supplier" type="text" autocomplete="off" value="' + esc(st.newSupplier) + '"></label>'];
+    /* a name and a number that a reading filled in are there to be checked to the last digit: each has the whole width */
+    var supplier = [valueRow(W.t('ctSupplier'), st.supplier, 'ctPickSupplier'), K.field({ id: 'ct-new-supplier', label: W.t('ctNewSupplier'), value: st.newSupplier, stack: true })];
     if (st.gstin) supplier.push(K.row({ title: W.t('brGstin'), right: { text: st.gstin } }));
     /* each group in its own box, for the fade of what a reading filled in */
     var part = function (name, html) { return '<div class="ct-gap"></div><div data-ct-part="' + name + '">' + html + '</div>'; };
@@ -1349,8 +1352,8 @@ var NextCounter = (function (root) {
       (o.failed ? '<p class="sh-err">' + esc(W.t('shCouldNot', [W.t('ctWhatStock')])) + '</p><div class="ct-more">' + K.button({ label: W.t('kitTapRetry'), kind: 'secondary', act: 'ctStockRetry' }) + '</div>' : '') +
       part('supplier', K.group({ head: W.t('ctSupplier'), rows: supplier }) + '<div id="ct-new-sup">' + newSupplierNote(st, cache, o) + '</div>') +
       part('bill', K.group({ head: W.t('ctBillHead'), rows: [
-        '<label class="k-field"><span class="k-field-l">' + esc(W.t('ctBillNo')) + '</span><input class="k-field-in" id="ct-bill-no" type="text" autocomplete="off" value="' + esc(st.billNo) + '"></label>',
-        '<label class="k-field"><span class="k-field-l">' + esc(W.t('ctDate')) + '</span><input class="k-field-in" id="ct-bill-date" type="date" value="' + esc(st.date) + '"></label>'] })) +
+        K.field({ id: 'ct-bill-no', label: W.t('ctBillNo'), value: st.billNo, stack: true }),
+        '<label class="k-field"><span class="k-field-l">' + esc(W.t('ctDate')) + '</span><input class="k-field-in" id="ct-bill-date" type="date" max="' + esc(ymd(now)) + '" value="' + esc(st.date) + '"></label>'] })) +
       part('items', K.group({ head: W.t('ctItems'), rows: items })) +
       (lines.length ? part('lines', K.group({ head: W.t('brUnmatchedHead'), rows: lines, foot: W.t('brUnmatchedFoot') })) : '') +
       part('total', K.group({ head: W.t('ctTotal'), rows: [
@@ -1452,7 +1455,11 @@ var NextCounter = (function (root) {
           title: { html: '<span class="fl-danger">' + esc(W.t('ctItemRemove')) + '</span>' } })] }) : '');
     };
     var ready = function () { return !!(st.partId || (st.made && trim(st.made.name))) && Math.round(num(st.qty) || 0) > 0 && num(st.rate) > 0; };
-    var hint = function () { return W.t(st.made && !trim(st.made.name) ? 'ctNeedName' : 'ctItemHint'); };
+    /* the first thing that is wrong; with all three there, it can only be a number of pieces that is none ("0.4") */
+    var hint = function () {
+      if (st.made && !trim(st.made.name)) return W.t('ctNeedName');
+      return W.t(trim(st.qty) && !(Math.round(num(st.qty) || 0) > 0) ? 'ctNeedWhole' : 'ctItemHint');
+    };
     return {
       name: 'ctItem', title: W.t(from ? 'ctItemEdit' : 'ctAddItem'), detent: 'large', body: form(),
       actions: [K.button({ label: W.t(from ? 'ctItemDone' : 'ctAdd'), kind: 'primary', act: 'ctItemAdd', disabled: !ready(), hint: hint() })],
@@ -1620,15 +1627,17 @@ var NextCounter = (function (root) {
     function mark() { var b = h.el.querySelector('.k-sheet-body'); if (b) top = b.scrollTop; }
     function at(list, key) { for (var i = 0; i < list.length; i++) if (list[i].key === key) return i; return -1; }
     function openItem(o, b) {
-      var key = o.item || o.line ? (o.item || o.line).key : null;
+      var key = o.item || o.line ? (o.item || o.line).key : null, seen = st.read;
       st.openKey = key;
       mark();
       o.news = function () { return st.newParts.filter(function (n) { return st.items.some(function (it) { return it.newKey === n.key; }); }); };
       o.key = uid;
       o.closed = function () { st.openKey = null; };
       o.done = function (item, made) {
-        var i = at(st.items, key), l = at(st.lines, key), n = made ? at(st.newParts, made.key) : -1;
+        var i, l, n = made ? at(st.newParts, made.key) : -1;
         item.key = key || uid();
+        if (st.read !== seen) B.settle(st, item, made);         // read while this was open: what he finished counts once
+        i = at(st.items, key); l = at(st.lines, key);
         if (i >= 0) st.items[i] = item; else st.items.push(item);
         if (l >= 0) st.lines.splice(l, 1);
         if (made) { if (n >= 0) st.newParts[n] = made; else st.newParts.push(made); }
@@ -1692,7 +1701,7 @@ var NextCounter = (function (root) {
               if (box) { box.textContent = W.t('ctChoose'); box.className = 'ct-val ct-val-empty'; }
             }
           } else if (id === 'ct-bill-no') { st.billNo = v; st.typed.billNo = true; }
-          else if (id === 'ct-bill-date') { st.date = v; st.typed.date = true; return; }
+          else if (id === 'ct-bill-date') { st.date = v; st.typed.date = true; }
           else if (id === 'ct-bill-total') { st.total = v; st.totalBy = 'own'; }
           else return;
           notes();

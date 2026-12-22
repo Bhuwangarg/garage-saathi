@@ -499,7 +499,7 @@ var NextMoney = (function (root) {
   }
 
   var api = {
-    totals: totals, entries: entries, windowOf: windowOf, PERIODS: PERIODS, STORES: STORES,
+    totals: totals, entries: entries, windowOf: windowOf, periodName: periodName, PERIODS: PERIODS, STORES: STORES,
     body: body, wire: wire, show: show, settle: settle, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
