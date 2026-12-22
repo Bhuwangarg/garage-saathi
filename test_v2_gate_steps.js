@@ -545,8 +545,9 @@ async function heldThenSentStory(src, say, order) {
 /* The check was started on this phone and the answer to that was lost, so the copy that comes back is this phone's own
  * start. Its change has no copy to be compared with -- it started from nothing -- and it has not moved on: the sending
  * made meanwhile goes. */
-async function startedHereStory(src, say) {
+async function startedHereStory(src, say, road) {
   const e = await atTheBus(src), { w, server, dev } = e;
+  ROADS[road](dev);
   dev.loseAnswer = true; await dev.tick(); dev.online = false;
   if (server.row().status !== 'open' || !dev.listed()) throw new Error('the start did not land with its answer lost');
   w.at(8); await dev.fill({ items: AC_BAD, status: 'awaiting' });
@@ -666,7 +667,7 @@ story('at the bus, sent, seen, and held before the next push', sentThenSeenStory
 story('at the bus, the step landed and the note did not', stepLandedNoteDidNotStory);
 story('the tap during the pull', tapDuringPullStory);
 story('the page closed', pageClosedStory);
-story('at the bus, started here', startedHereStory);
+['a page', 'a page whose base will not move'].forEach((road) => story('at the bus, started here, ' + road, (src, say) => startedHereStory(src, say, road)));
 CLOCKS.forEach((clock) => story('an earlier build\'s snapshot, decided ' + clock + ' it was sent again', (src, say) => olderSnapshotStory(src, say, clock)));
 ['it was sent again', 'it is where it was', 'this decision is already on it', 'a new decision is made as the copy lands', 'the page closes as the copy lands'].forEach((what) =>
   story('stale, and ' + what, (src, say) => reapplyStory(src, say, what)));
@@ -686,7 +687,7 @@ function tell(src, name) {
 const MUTANTS = [
   ['a go or a hold is put back whatever the check has become', 'pa', [['    out.names = all.filter(function (f) { return GATE_STEPS.indexOf(f) < 0; });', '    out.names = all;']],
     'sent again since, the pull first, decided before it, a page'],
-  ['a copy that has moved on is written only when its stamp is the later one', 'pa', [[' || (step && step.moved)) {', ') {']], 'sent again since, the push first, decided after it, a page'],
+  ['a copy that has moved on is written only when its stamp is the later one', 'pa', [[' || (step && step.moved)) {', ') {']], 'sent again since, the pull first, decided after it, a page'],
   ['the sending is not compared', 'pa', [[' && sameVal(copy.sentAt, base.sentAt)', '']], 'sent again since, the pull first, decided before it, a page'],
   ['the status is not compared', 'pa', [['sameVal(copy.status, from) && ', '']], 'held by the owner since, the pull first, decided before it'],
   ['a decision left out is told to nobody', 'pa', [['    if (!out.landed) out.refused = GATE_MOVED;\n', '']], 'held by the owner since, the pull first, decided after it'],
@@ -696,7 +697,7 @@ const MUTANTS = [
   ['anybody\'s decision in the same words passes for this person\'s', 'pa', [['d.by === who && ', '']], 'approved by the owner in the same words since, the pull first, decided before it'],
   ['the server\'s copy, already in the row here, is judged as this person\'s own decision', 'pa', [[' && !made.some(function (d) { return sameVal(d, mine); })', '']],
     'at the bus, approved since, a page whose base will not move'],
-  ['a check started on this phone counts as moved on', 'pa', [["base.status === undefined ? 'open' : base.status", 'base.status']], 'at the bus, started here'],
+  ['a check started on this phone counts as moved on', 'pa', [["base.status === undefined ? 'open' : base.status", 'base.status']], 'at the bus, started here, a page whose base will not move'],
   ['an earlier build\'s snapshot, which holds the items alone, is read as the whole check', 'pa', [["    if (base.status === undefined && all.indexOf('status') < 0) return out;\n", '']],
     'an earlier build\'s snapshot, decided after it was sent again'],
   ['a page of a pull lists no refusal', 'sync', [['      noteSteps(d);\n', '']], 'sent again since, the pull first, decided before it, a page'],
