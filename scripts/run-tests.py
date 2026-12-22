@@ -176,6 +176,8 @@ PORT_VARS = {
     "test_next_camera_browser.js": "NEXTCAM_PORT",
     # A step inside a sheet, unsaved work, a new job card told what to start with, the rows from other files.
     "test_next_step_browser.js": "NEXTSTEP_PORT",
+    # A part's level and its count, a closed trip and expenses from a phone that has not heard of the close.
+    "test_level_and_close.js": "LEVELCLOSE_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

@@ -357,10 +357,10 @@ var App = (function (root) {
         var Ca = root.Cache;
         return Promise.resolve(Ca ? Ca.load(names) : null).then(noPress, function (e) { return noPress().then(function () { throw e; }); });
       },
-      write: function (store, obj) {
+      write: function (store, obj, own) {                 // `own`: see DB.put
         var D = root.DB;
         if (!D) return Promise.reject(new Error('no database'));
-        return Promise.resolve(D.put(store, obj)).then(function (saved) {
+        return Promise.resolve(D.put(store, obj, own)).then(function (saved) {
           var Ca = root.Cache;
           return Promise.resolve(Ca ? Ca.load([store]) : null).then(function () {
             if (sess()) sess().redraw();

@@ -2098,6 +2098,42 @@ def _same_except(a, b, allowed):
     return all(a.get(k) == b.get(k) for k in keys)
 
 
+_LEVEL = ("reorderLevel", "levelAt")
+
+
+def _level_sent(data, stored, stamp, upd):
+    """What a pushed part says of its reorder level (contract 4.4, `parts`): "alone", "older" or None.
+
+    A part is sent whole, its count with it, as that phone last read it, and is judged whole by its stamp, because
+    nothing decides between two counts. So a level set on a phone that had not heard of the morning's issues put the
+    shelf back to the count of before them, and `stockmoves` wrote the difference down as stock nobody could account
+    for, against whoever had set the level. `levelAt` is when the level was set. v2/db.js gives it the stamp of the
+    save itself when that save changed the level and nothing else that still waits to be sent: "alone". On any other
+    save it is behind the stamp, and where the stored level was set after it, the stored one stands: "older".
+
+    `stamp` is the record's as it was sent and `upd` as push() takes it: a stamp too far ahead is brought down there,
+    and the level's with it."""
+    if not isinstance(data, dict):
+        return None
+    at = data.get("levelAt")
+    if not _whole(at):
+        data.pop("levelAt", None)               # none, or no time at all: then nothing is said about the level
+        at = 0
+    alone = at > 0 and at == stamp
+    if at > upd:
+        at = data["levelAt"] = upd
+    if not isinstance(stored, dict) or stored.get("_deleted") or data.get("_deleted"):
+        return None
+    had = stored["levelAt"] if _whole(stored.get("levelAt")) else 0
+    if alone and at >= had:
+        return "alone"
+    return "older" if at < had and not alone else None      # alone and older: its stamp is behind the record's, `stale`
+
+
+def _whole(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
 def _as_compared(store, data):
     """`data` as push() compares it before and after the guards: without what only the server reads."""
     skip = _SERVER_ONLY.get(store)
@@ -2669,14 +2705,34 @@ def _guard_rules(store, rid, data, actor, existing, c=None):
         if old:
             if old.get("status") == "closed":
                 return "a closed trip cannot be changed"
-            if not _same_except(old, data, ("expenses", "status", "closedAt")):
+            if not _same_except(old, data, ("expenses", "status", "closedAt", "closedBy")):
                 return "a trip's bus, allowance and start cannot be changed"
             if data.get("status") not in ("active", "closed"):
                 return "invalid trip status"
             before, after = old.get("expenses") or [], data.get("expenses") or []
             if not isinstance(after, list) or after[:len(before)] != before:
                 return "expenses already claimed cannot be changed or removed"
-        return None
+
+    if store == "trips" and not data.get("_deleted"):
+        # Closed once, and by whom is the server's word, as a job card's close is (contract 4.4, `trips`).
+        if old.get("status") == "closed":
+            # A phone that had not heard of the close still sends the trip as open, with what was spent on it. The
+            # lines are kept and nothing else of it: that later save used to open the trip again.
+            lines = _as_list(old.get("expenses"))
+            have = {_elem_key(l, ("id",)) for l in lines}
+            late = [l for l in _as_list(data.get("expenses")) if _elem_key(l, ("id",)) not in have]
+            for f in set(data) | set(old):
+                if f not in _META:
+                    if f in old:
+                        data[f] = old[f]
+                    else:
+                        data.pop(f, None)
+            if late:
+                data["expenses"] = lines + late
+        elif data.get("status") == "closed":
+            data["closedBy"] = actor["id"]
+        else:
+            data.pop("closedBy", None)
 
     if store == "triplog" and actor["role"] == "driver":
         # A stop arrival is punctuality evidence. A driver may only log their own
@@ -6036,6 +6092,11 @@ def push(records, actor=None):
                       and not existing.get("_deleted") and not data.get("_deleted")
                       and isinstance(base, int) and not isinstance(base, bool) and base >= 0
                       and isinstance(touched, list) and all(isinstance(f, str) for f in touched))
+            # A part's reorder level, saved by itself, is such a change too, though the phone sends no pair for a part
+            # (_level_sent): the level is taken and everything else, the count first of all, stays as it is here.
+            level = _level_sent(data, existing, r.get("updatedAt"), upd) if store == "parts" and actor is not None else None
+            if level == "alone":
+                paired, base, touched = True, 0, list(_LEVEL)
             # And which sending it came in (4.7, "Sent again"): what of it the server has had already is no change any
             # more, whoever wrote there since. A record that stands just as this phone last sent it is a copy it has
             # seen, though the answer never told it so.
@@ -6110,6 +6171,15 @@ def push(records, actor=None):
                         and not data["userId"] and bool(existing.get("userId")))
             if relinked:
                 data["userId"] = existing["userId"]
+            # The same of a part whose reorder level was set by somebody else since this phone read it: that level stands,
+            # put back before the guards so that keeping it never makes an older count win.
+            relevelled = level == "older"
+            if relevelled:
+                for f in _LEVEL:
+                    if f in existing:
+                        data[f] = existing[f]
+                    else:
+                        data.pop(f, None)
             # A login keeps the role it was made with, and its roster record says that role (S2). A copy that
             # says another is put right here, for the reason the link above is: _guard_users used to do it,
             # which changed the payload, and a copy edited before the owner renamed the login then came in
@@ -6237,7 +6307,7 @@ def push(records, actor=None):
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
                 if (old_copy or _as_compared(store, data) != before_guard and not stale_undo
-                        or (relinked or recast or marked) and (row is None or upd > (row[0] or 0))):
+                        or (relinked or recast or marked or relevelled) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
                     # This line used to read `max(upd + 1, now_ms())`, which lifts

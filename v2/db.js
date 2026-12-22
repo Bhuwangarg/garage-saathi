@@ -608,8 +608,13 @@ const DB = {
     Object.keys(STORES).forEach(_markDirty);
     return true;
   },
-  // Local write: stamps updatedAt (stampNow) and notifies the sync engine (outbox).
-  async put(store, obj) {
+  /* Local write: stamps updatedAt (stampNow) and notifies the sync engine (outbox).
+   *
+   * `own`: the name of a field that says when one thing on the record was changed, for a store that is judged whole by
+   * its stamp (parts.levelAt, contract 4.4). It is given this save's own stamp when that one thing is all this device
+   * still has to send of the record, and is put a moment behind it when an earlier change waits too, or may: the server
+   * then takes the whole record, where of the first it takes that one thing and leaves the rest as it has it. */
+  async put(store, obj, own) {
     obj.updatedAt = stampNow();
     /* The copy the write goes to is the one open now: if another person's copy is opened before the write reaches the
      * database, the write fails instead (tx), so it can never land in one copy and be listed on another's. */
@@ -620,17 +625,18 @@ const DB = {
     // a `meta` row (keyed by `key`) reported an id of undefined, so the garage
     // settings could never enter the outbox even once the store was synced.
     const id = obj[STORES[store] || 'id'];
-    const snaps = !!R_FIELDS[store] && id != null;
-    const owed = snaps ? _owed(store, id) : null;          // asked before anything is awaited: see _owed
-    if (snaps) _savingAdd(baseKey(store, id), 1);
+    const snaps = !!R_FIELDS[store] && id != null, counted = snaps || store === 'parts';
+    const owed = snaps || own ? _owed(store, id) : null;   // asked before anything is awaited: see _owed
+    if (counted) _savingAdd(baseKey(store, id), 1);
     _begin(into);
     try {
       if (behind()) obj.updatedAt = stampNow(await this._rawGet(store, id));
+      if (own) obj[own] = obj.updatedAt - (owed === false ? 0 : 1);
       if (snaps) await this._saveSnapped(store, id, obj, owed, gen);
       else await this._write(store, obj, false, undefined, gen);
       if (typeof DB.onChange === 'function') DB.onChange(store, id, into);
       return obj;
-    } finally { _end(into); if (snaps) _savingAdd(baseKey(store, id), -1); }
+    } finally { _end(into); if (counted) _savingAdd(baseKey(store, id), -1); }
   },
   /* Several records across several stores in ONE readwrite transaction.
    *
