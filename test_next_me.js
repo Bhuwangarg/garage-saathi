@@ -7,6 +7,7 @@
  * the database are stand-ins that keep what they were given. */
 'use strict';
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
@@ -164,6 +165,28 @@ test('take back: a phone that cannot write says so', async () => {
   DB.patch = () => Promise.reject(new Error('quota'));
   try { press(s.el, s.heard, 'meTakeBack', 'r-open'); await settle(); } finally { DB.patch = real; }
   assert.deepStrictEqual(said, ['Not saved. Try again.']);
+});
+
+/* छुट्टी is what a person calls a day off, and a driver going off duty at night took it for asking for one (owner,
+ * 22 Dec 2026). The button, and what is said after it, say ड्यूटी खत्म, in both apps, the oldest one and the manual. */
+test('the word for going off duty is ड्यूटी खत्म everywhere, and छुट्टी is nowhere', () => {
+  const files = ['i18n-hi.js', 'v2/screens/me.js', 'TRAINING_MANUAL.html'];
+  (function walk(dir) {
+    fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).forEach((f) => {
+      if (f.isDirectory()) walk(dir + '/' + f.name); else if (/\.js$/.test(f.name)) files.push(dir + '/' + f.name);
+    });
+  })('next');
+  assert.ok(files.indexOf('next/screens/me.js') > 0 && files.indexOf('next/screens/profile.js') > 0, 'the walk found the pages');
+  assert.deepStrictEqual(files.filter((f) => fs.readFileSync(path.join(ROOT, f), 'utf8').indexOf('छुट्टी') >= 0), []);
+  CACHE.attendance = [{ id: 'a1', userId: 'u-d1', type: 'in', at: NOW - 3600000 }];
+  const s = screen('driver');
+  W.setLang('hi');
+  try {
+    const on = M.html(s.ctx, { ready: true });
+    assert.ok(/data-kind="out">[\s\S]*?<span>ड्यूटी खत्म<\/span>/.test(on), 'the button');
+    CACHE.attendance = CACHE.attendance.concat([{ id: 'a2', userId: 'u-d1', type: 'out', at: NOW - 60000 }]);
+    assert.ok(M.html(s.ctx, { ready: true }).indexOf('बजे ड्यूटी खत्म हुई') >= 0, 'the line under it');
+  } finally { W.setLang('en'); CACHE.attendance = []; }
 });
 
 runAll();

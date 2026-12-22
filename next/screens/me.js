@@ -30,11 +30,11 @@ var NextMe = (function (root) {
 
   W.register({
     meCheckIn: { en: 'Check in', hi: 'हाज़िरी लगाएं' },
-    meCheckOut: { en: 'Check out', hi: 'छुट्टी लगाएं' },
+    meCheckOut: { en: 'Check out', hi: 'ड्यूटी खत्म' },
     meNoteIn: { en: 'Takes a selfie and your location', hi: 'सेल्फ़ी और आपकी लोकेशन लेता है' },
     meNoteCheckedIn: { en: 'Checked in at {0}', hi: '{0} बजे हाज़िरी लगी' },
     meNoteCheckedInAt: { en: 'Checked in at {0} · {1}', hi: '{0} बजे हाज़िरी लगी · {1}' },
-    meNoteCheckedOut: { en: 'Checked out at {0}', hi: '{0} बजे छुट्टी लगी' },
+    meNoteCheckedOut: { en: 'Checked out at {0}', hi: '{0} बजे ड्यूटी खत्म हुई' },
     meBusTonight: { en: 'Your bus tonight', hi: 'आज रात आपकी बस' },
     meNoBus: { en: 'No bus for you tonight', hi: 'आज रात आपके लिए कोई बस नहीं' },
     meSeat1: { en: 'Driver 1', hi: 'ड्राइवर 1' },

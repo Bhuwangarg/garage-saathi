@@ -180,13 +180,13 @@
 
     // ---- block 2, check in / check out ---------------------------------
     meCheckIn: { en: 'Check in', hi: 'हाज़िरी लगाएं' },           // FROM i18n-hi.js line 15 (checkin)
-    meCheckOut: { en: 'Check out', hi: 'छुट्टी' },                // FROM i18n-hi.js line 15 (checkout)
+    meCheckOut: { en: 'Check out', hi: 'ड्यूटी खत्म' },                // FROM i18n-hi.js line 15 (checkout)
     meCheckingIn: { en: 'Checking in...', hi: 'हाज़िरी लग रही है…' },  // NEW, on his checkin (line 15)
-    meCheckingOut: { en: 'Checking out...', hi: 'छुट्टी लग रही है…' },  // NEW, on his checkout (line 15)
+    meCheckingOut: { en: 'Checking out...', hi: 'ड्यूटी खत्म हो रही है…' },  // NEW, on his checkout (line 15)
     // {0} is the time. A whole form, not a prefix glued on by the caller:
     // Hindi word order is not English word order.
     meCheckedAt: { en: 'Checked in at {0}', hi: '{0} पर हाज़िरी लगी' },  // NEW
-    meCheckedOutAt: { en: 'Checked out at {0}', hi: '{0} पर छुट्टी लगी' },  // NEW
+    meCheckedOutAt: { en: 'Checked out at {0}', hi: '{0} पर ड्यूटी खत्म हुई' },  // NEW
     meFace: { en: 'Take your photo', hi: 'फोटो' },               // FROM i18n-hi.js line 164 (drvPhotoBtn)
     meCheckFailed: { en: 'Not recorded. Try again.', hi: 'दर्ज नहीं हुआ। दोबारा कोशिश कीजिए।' },  // NEW, on his cbNotRecorded (line 268)
     /* Round 9, item 6 (round9-change-and-refuse-ui.md section 6): no photo, no record; no position, asked first (the
@@ -199,7 +199,7 @@
     // ---- block 3, the person's own attendance --------------------------
     meAttendance: { en: 'Your attendance', hi: 'हाज़िरी' },        // FROM i18n-hi.js line 17 (attendance)
     meIn: { en: 'In', hi: 'हाज़िरी' },  // FROM i18n-hi.js line 17 (attendance): the row says what was marked
-    meOut: { en: 'Out', hi: 'छुट्टी' },  // FROM i18n-hi.js line 15 (checkout)
+    meOut: { en: 'Out', hi: 'ड्यूटी खत्म' },  // FROM i18n-hi.js line 15 (checkout)
     meLate: { en: 'Late', hi: 'देर' },  // FROM i18n-hi.js line 140 (mpLate)
     meNoLocation: { en: 'Location not recorded', hi: 'लोकेशन नहीं' },  // FROM i18n-hi.js line 319 (gcNoLocation)
     // {0} is the distance in metres, grouped.
