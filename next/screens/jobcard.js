@@ -675,10 +675,11 @@ var NextJob = (function (root) {
         head.insertBefore(b, head.querySelector('.k-close'));
       }
     }
-    function reread() { return ensure(ctx, ['jobcards', 'buses', 'users', 'parts']).then(paint); }
+    var later = drawLater(h, paint);
+    function reread() { return ensure(ctx, ['jobcards', 'buses', 'users', 'parts']).then(later); }
     paint();
     /* the gate passes of an away card (for Outside.gateMet) are not in the first copy of the device */
-    ensure(ctx, ['gatepasses']).then(paint);
+    ensure(ctx, ['gatepasses']).then(later);
 
     if (typeof App !== 'undefined' && App.slotOpen) KT.on(el, 'slot', App.slotOpen(ctx));
     KT.on(el, 'jEdit', function (b) { A().sheet('newJob', { id: id }, b); });
@@ -693,7 +694,11 @@ var NextJob = (function (root) {
           var list = ids.map(function (u) { return { userId: String(u), task: tasks[u] || '' }; });
           card.assignees = list;
           card.assignedTo = list.length ? list[0].userId : null;
-        }).then(function (r) { KT.toast(tt(r ? 'flJCrewSaved' : 'flJNotDone')); paint(); });
+        }).then(function (r) {
+          KT.toast(tt(r ? 'flJCrewSaved' : 'flJNotDone'));
+          /* this one draws over the list, which is done with; the card is put back where it was once it is drawn (crewInto) */
+          return new Promise(function (drawn) { KT.afterPress(function () { paint(); drawn(); }); });
+        });
       } });
     });
     KT.on(el, 'jPart', function (b) { A().sheet('needPart', { id: id }, b); });
@@ -703,7 +708,7 @@ var NextJob = (function (root) {
     KT.on(el, 'jBack', function () {
       KT.dialog({ title: tt('flJBackTitle'), body: tt('flJBackBody'), ok: tt('flJBackYes') }).then(function (yes) {
         if (!yes) return;
-        edit(ctx, id, function (c) { c.outside = false; c.outAt = Date.now(); }).then(function (r) { if (r) { KT.toast(tt('flJBackDone')); paint(); } });
+        edit(ctx, id, function (c) { c.outside = false; c.outAt = Date.now(); }).then(function (r) { if (r) { KT.toast(tt('flJBackDone')); later(); } });
       });
     });
     KT.on(el, 'jDelete', function () {
@@ -719,7 +724,7 @@ var NextJob = (function (root) {
       b.setAttribute('aria-disabled', 'true');
       edit(ctx, id, function (c) { if (c.status !== 'verified' || num(c.outAt) !== null) return false; c.outAt = Date.now(); }).then(function (r) {
         if (r) KT.toast(tt('flJOutToast'));
-        b.removeAttribute('aria-disabled'); paint();
+        b.removeAttribute('aria-disabled'); later();
       });
     });
     KT.on(el, 'jVerify', function (b) {
@@ -729,7 +734,7 @@ var NextJob = (function (root) {
       edit(ctx, id, function (c) {
         if (!mayVerify(c, ctx.user, ctx.can)) return false;
         c.status = 'verified'; c.verifiedBy = ctx.user.id; c.verifiedAt = Date.now();
-      }).then(function (r) { if (r) KT.toast(tt('flJSignedToast')); else KT.toast(tt('flJNotDone')); paint(); });
+      }).then(function (r) { if (r) KT.toast(tt('flJSignedToast')); else KT.toast(tt('flJNotDone')); later(); });
     });
     KT.on(el, 'jClose', function (b) {
       var c = current();
@@ -746,7 +751,7 @@ var NextJob = (function (root) {
          the garage asks for the labour hours first; an away card with its bill closes at once (its labour is in the bill) */
       if (isOutside(c) && !gateReady(c, passes)) { A().sheet('jobNoBill', { id: id, onClosed: function () { paint(); } }, b); return; }
       if (!isOutside(c)) { A().sheet('jobHours', { id: id, onClosed: function () { paint(); } }, b); return; }
-      closeNow(ctx, id, {}).then(function (r) { if (r) KT.toast(tt('flJClosed')); paint(); });
+      closeNow(ctx, id, {}).then(function (r) { if (r) KT.toast(tt('flJClosed')); later(); });
     });
     el.addEventListener('change', function (ev) {
       var t = ev.target;
@@ -855,6 +860,15 @@ var NextJob = (function (root) {
       if (hits.length > cap) rows += KT.row({ title: { html: '<span class="k-muted">' + esc(tt('flJTypeToNarrow')) + '</span>' } });
     }
     return rows;
+  }
+  /* What draws a sheet again for a reason of its own: a photo that came back, a save or a load that landed. It never lands
+     under a press (kit.js afterPress), and it leaves alone a list that is open in the sheet (the two below; their Back row
+     says so): a photo that came back to the job card while "Who is on it?" was open took the list off the page and its
+     ticks with it (22 Dec 2026). Nothing is lost by it: Back and the choice draw the sheet again, with what came
+     meanwhile on it. */
+  function drawLater(h, draw) {
+    function now() { if (!h.el.querySelector('.fl-backrow')) draw(); }
+    return function () { K().afterPress(now); };
   }
   /* Draws the pick view into the sheet and wires it; `back()` restores the form, `pick(item)` is the choice. */
   function pickInto(h, o) {
@@ -1211,6 +1225,7 @@ var NextJob = (function (root) {
           var b = el.querySelector('#fl-nj-broken'); if (b) st.odoBroken = b.checked;
         }
         function draw() { h.update(body()); drawFoot(); }
+        var later = drawLater(h, function () { grab(); draw(); });
         /* The footer is looked up where the sheet is now, not where it first opened: the desk draws a sheet again onto
            a new element when the one above it closes (desk.js showTop), and this form, written into the first one,
            left Save grey under a form that had the bus and the fault (client sweep, 17 Dec, F7). */
@@ -1226,7 +1241,7 @@ var NextJob = (function (root) {
           var t = ev.target;
           if (t && t.id === 'fl-nj-broken') { grab(); draw(); return; }
           if (t && t.getAttribute && t.getAttribute('data-photo') && t.files && t.files[0]) {
-            shrink(t.files[0], 900).then(function (data) { if (data) { grab(); st.photos.push(data); draw(); } });
+            shrink(t.files[0], 900).then(function (data) { if (data) { st.photos.push(data); later(); } });
           }
         });
         KT.on(el, 'njPrio', function (b) { grab(); st.priority = String(b.args); draw(); });
@@ -1393,6 +1408,11 @@ var NextJob = (function (root) {
       body: body(), actions: [KT.button({ label: tt('flJMarkDone'), kind: 'primary', act: 'dnSave', control: 'done-save' })],
       onOpen: function (h) {
         var el = h.el, note = '';
+        var later = drawLater(h, function () {
+          var n = el.querySelector('#fl-dn-note'); if (n) note = n.value;
+          h.update(body());
+          var n2 = el.querySelector('#fl-dn-note'); if (n2) n2.value = note;
+        });
         el.addEventListener('input', function (ev) { if (ev.target && ev.target.id === 'fl-dn-note') note = ev.target.value; });
         el.addEventListener('change', function (ev) {
           var t = ev.target;
@@ -1400,9 +1420,7 @@ var NextJob = (function (root) {
             shrink(t.files[0], 900).then(function (data) {
               if (!data) return;
               photos.push(data);
-              var n = el.querySelector('#fl-dn-note'); if (n) note = n.value;
-              h.update(body());
-              var n2 = el.querySelector('#fl-dn-note'); if (n2) n2.value = note;
+              later();
             });
           }
         });
@@ -1470,7 +1488,7 @@ var NextJob = (function (root) {
     mayVerify: mayVerify, mayMove: mayMove, footer: footer, closeHint: closeHint, missingPhotos: missingPhotos,
     ageText: ageText, ageTone: ageTone, newRecord: newRecord, requestRecord: requestRecord, clock: clock, istDay: istDay,
     byId: byId, live: live, nameOf: nameOf, regOf: regOf, shrink: shrink, ensure: ensure, durWords: durWords, edit: edit,
-    pickView: pickView, pickInto: pickInto, setBusy: setBusy, unbusy: unbusy, areaField: areaField, inputField: inputField, block: block,
+    pickView: pickView, pickInto: pickInto, drawLater: drawLater, setBusy: setBusy, unbusy: unbusy, areaField: areaField, inputField: inputField, block: block,
     setFooter: setFooter, tint: tint, photoTile: photoTile,
     PHOTOS_NEEDED: PHOTOS_NEEDED
   };
