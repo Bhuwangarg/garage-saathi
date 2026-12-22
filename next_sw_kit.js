@@ -46,6 +46,10 @@ class Srv(ThreadingHTTPServer):
     request_queue_size = 128
     daemon_threads = True
 srv = Srv(("127.0.0.1", port), H)
+def say(o):
+    # one whole line in one write
+    sys.stdout.write(json.dumps(o) + "\\n")
+    sys.stdout.flush()
 def orders():
     global EDGE
     for line in sys.stdin:
@@ -61,9 +65,9 @@ def orders():
         elif w[0] == "log":
             out["log"] = LOG[:]
             del LOG[:]
-        print(json.dumps(out), flush=True)
+        say(out)
 threading.Thread(target=orders, daemon=True).start()
-print(json.dumps({"ready": True}), flush=True)
+say({"ready": True})
 srv.serve_forever()
 `;
 
@@ -98,11 +102,13 @@ module.exports = function (port) {
       const timer = setTimeout(() => reject(new Error('the server did not start in 60 s: ' + err.slice(-800))), 60000);
       proc.stdout.on('data', (d) => {
         s.out += d;
-        if (!server && s.out.indexOf('{"ready": true}') >= 0) { clearTimeout(timer); server = s; resolve(s); }
         let i;
+        /* Whole lines only, "ready" too: with PYTHONUNBUFFERED set, a print() is two writes, the text and then its line end. An order
+         * sent between the two was answered on the same line as "ready", and its answer was never found. */
         while ((i = s.out.indexOf('\n')) >= 0) {
           const line = s.out.slice(0, i);
           s.out = s.out.slice(i + 1);
+          if (line === '{"ready": true}') { clearTimeout(timer); server = s; resolve(s); }
           if (line.indexOf('{"done"') === 0) { const m = JSON.parse(line); const w = s.waiters.shift(); if (w) w(m); }
         }
       });
