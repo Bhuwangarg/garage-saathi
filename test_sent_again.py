@@ -408,8 +408,9 @@ def scenes(p):
                 ("parts", cur("parts", part, qty=row("parts", part)[0]["qty"] + 2)),
                 ("ledger", {"id": "l-in-" + n, "partId": part, "type": "in", "qty": 2, "jobId": None, "reason": "Purchase",
                             "unitCost": 2400, "by": who["id"], "at": t}))
-        p.twice("the %s marks it paid" % who["role"], who, ("purchases", cur(
-            "purchases", "pur-" + n, paymentStatus="paid", paidAt=stamp(), paidBy=who["id"])))
+        if who is not STORE:                # the owner and the supervisors only (22 Dec)
+            p.twice("the %s marks it paid" % who["role"], who, ("purchases", cur(
+                "purchases", "pur-" + n, paymentStatus="paid", paidAt=stamp(), paidBy=who["id"])))
         q = row("parts", part)[0]["qty"]
         p.twice("the %s counts the shelf, one short" % who["role"], who,
                 ("audits", {"id": "au-" + n, "at": t, "by": who["id"], "mode": "full", "shrinkValue": 2400, "foundValue": 0,

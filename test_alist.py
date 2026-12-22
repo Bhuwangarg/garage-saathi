@@ -122,8 +122,8 @@ def main():
     check("the new crew member signs in with their own PIN", st == 200 and drv)
     st, cond, _ = login("u-cond-old", pins.get("u-cond-old", ""))
     check("the reset conductor signs in with the new PIN", st == 200 and cond)
-    st, _ = http("/auth/setpin", {"pin": "0000"}, drv)
-    check("crew cannot set the shared PIN again", st == 400)
+    st, r = http("/auth/setpin", {"pin": "0000", "old": pins.get("u-drv-new", "")}, drv)
+    check("crew cannot set the shared PIN again", st == 400 and r.get("error") == "choose a different PIN")
 
     print("A3/A4 — supervisor to owner")
     make_user("u-super", "Supervisor", "supervisor", "5931")

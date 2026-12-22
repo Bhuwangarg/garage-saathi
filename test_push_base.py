@@ -43,9 +43,9 @@ What must hold:
   - two devices editing different fields from one base both land; the same field from both: the later
     push wins, whatever its stamp; a gate check's items are one field;
   - a breakdown, a supplier and a bill the same (22 Dec): the job card linked on one phone stays under the hours
-    typed at the desk on a copy from before it; a storekeeper's "paid" on a copy from before the office corrected
-    the bill lands beside the correction, where it was refused as a change of the bill, and naming the amount
-    still is;
+    typed at the desk on a copy from before it; a supervisor's "paid" on a copy from before the owner corrected
+    the bill lands beside the correction; a storekeeper changes nothing on a bill that is entered, and "paid"
+    has a sentence of its own (owner, 22 Dec), on an old copy as on the latest;
   - a write on the latest copy, its own stamp older than the stored row: applied, stamped just above it;
     a field it changed and did not name is the stored row's;
   - a record with no base, with base but no valid touched, a delete, a write onto a deleted record, and a
@@ -424,8 +424,8 @@ WORK = {
                 "the supplier's phone corrected on one, its GSTIN on another"),
     "purchases": ({"supplier": "Sharma Auto Spares", "billNo": "SA-7", "amount": 4800, "billPhoto": "/uploads/a.jpg",
                    "paymentStatus": "pending", "paidAt": None, "paidBy": None},
-                  (OWNER, {"amount": 4700}), (STORE, {"paymentStatus": "paid", "paidAt": 1, "paidBy": STORE["id"]}),
-                  "the amount corrected by the office, the bill marked paid by the storekeeper on the copy from before"),
+                  (OWNER, {"amount": 4700}), (SUP, {"paymentStatus": "paid", "paidAt": 1, "paidBy": SUP["id"]}),
+                  "the amount corrected by the owner, the bill marked paid by a supervisor on the copy from before"),
 }
 for store, (first, one, two, what) in WORK.items():
     for newer in (True, False):
@@ -442,11 +442,20 @@ for store, (first, one, two, what) in WORK.items():
 copy, base = row("purchases", "purchases-new")
 r = push(STORE, "purchases", dict(copy, amount=1), stamp(), base=base, touched=["amount"])
 check("the storekeeper naming the amount is refused, on the latest copy as before",
-      reasons(r) == ["a bill cannot be changed after it is entered, only marked paid"]
+      reasons(r) == ["a bill cannot be changed after it is entered"]
       and row("purchases", "purchases-new")[0]["amount"] == 4700, str(r))
 r = push(STORE, "purchases", dict(copy, amount=1), stamp(), base=base - 1, touched=["amount", "paymentStatus"])
-check("  ...and on an old one", reasons(r) == ["a bill cannot be changed after it is entered, only marked paid"]
+check("  ...and on an old one", reasons(r) == ["a bill cannot be changed after it is entered"]
       and row("purchases", "purchases-new")[0]["amount"] == 4700, str(r))
+rid, first = "purchases-st", WORK["purchases"][0]
+assert landed(push(STORE, "purchases", dict(first, id=rid), stamp()))
+copy, base = row("purchases", rid)
+assert landed(push(OWNER, "purchases", dict(copy, amount=4700), stamp(), base=base, touched=["amount"]))
+r = push(STORE, "purchases", dict(copy, paymentStatus="paid", paidAt=1, paidBy=STORE["id"]), stamp(), base=base,
+         touched=["paymentStatus", "paidAt", "paidBy"])
+check("  ...and their \"paid\" from an old copy is refused for what it is, not as a change of the amount",
+      reasons(r) == ["only the owner or a supervisor marks a bill as paid"]
+      and row("purchases", rid)[0]["paymentStatus"] == "pending", str(r))
 
 print("\nEvery field of every store is put back unless named")
 S.push([{"store": "drivers", "id": "d-1", "updatedAt": stamp(),

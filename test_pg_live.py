@@ -1058,6 +1058,36 @@ try:
         for sv in srvs:
             sv.stop()
 
+    print("\nOwn PIN. One person's PIN changed at two containers at once")
+    name, url = scratch_db("ownpin")
+    srvs = [Server(url, extra={"GS_TEST_SLOW_PIN": "0.05"}) for _ in range(2)]
+    try:
+        for n, uid in enumerate(("u-m1", "u-m2", "u-m3")):
+            tok = srvs[0].login(uid)
+            new = [p for p in (S.random_pin() for _ in range(40)) if p != PINS[uid]]
+            new = [new[0], next(p for p in new if p != new[0])]
+            go, got = threading.Barrier(2), {}
+
+            def change(i, uid=uid, tok=tok, new=new, go=go, got=got):
+                go.wait()
+                got[i] = srvs[i].req("POST", "/auth/setpin", {"old": PINS[uid], "pin": new[i]}, token=tok)
+            ths = [threading.Thread(target=change, args=(i,)) for i in range(2)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            won = [i for i in got if got[i][0] == 200]
+            lets_in = [srvs[0].req("POST", "/auth/login", {"userId": uid, "pin": new[i]})[0] for i in range(2)]
+            # 401 for the second: its session ended with the first change, before it was looked at.
+            check("%d. one is done and the other told no, and the PIN is the one that was said to be done" % (n + 1),
+                  len(won) == 1 and got[1 - won[0]][0] in (401, 403) and lets_in[won[0]] == 200 and lets_in[1 - won[0]] == 401,
+                  "answers %s, sign-ins %s" % ([got[i][0] for i in sorted(got)], lets_in))
+            check("  ...and its token opens /pull", len(won) == 1 and srvs[1].req(
+                "GET", "/pull?since=999999999", token=got[won[0]][1].get("token"))[0] == 200)
+    finally:
+        for sv in srvs:
+            sv.stop()
+
     print("\nR2-3. A sign-in does not wait out another container's write to put its time on the roster")
     name, url = scratch_db("stamp")
     srv = Server(url)
