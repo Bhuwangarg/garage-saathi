@@ -12,7 +12,7 @@
  *   F1  a save that fails says so, keeps what was typed, and the next one is the only one
  *   O1  an allowance given with no signal is listed as "Not sent yet" until it has gone
  *   C17 nothing is cut in Hindi or in English at 360x740, nor in Hindi at the desk
- *   B5  1,000 trips of 6 expenses: from the press to the list drawn, the CPU slowed six times, fastest of five: 250 ms
+ *   B5  1,000 trips of 6 expenses: from the press to the list drawn, and a letter of its search: 250 ms on the office's PC (K.costs)
  *
  * Run: node test_next_tripcash_browser.js     (exits non-zero on any failure)
  * Env: NEXTTRIPCASH_PORT  the server's port (default 8811; scripts/run-tests.py gives each suite its own)
@@ -28,20 +28,6 @@ const PORT = Number(process.env.NEXTTRIPCASH_PORT || 8811), ORIGIN = 'http://127
 const { sleep, until } = K;
 const PHONE = { viewport: { width: 360, height: 740 } };
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'next-tc-'));
-
-/* The CPU of the page with that title slowed `rate` times: a second line to the same Chrome, for next_cdp.js has no call for it. */
-async function slowed(title, rate) {
-  const [port, tail] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n');
-  const ws = new WebSocket('ws://127.0.0.1:' + port + tail), wait = {};
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (wait[m.id]) wait[m.id](m); };
-  let n = 0;
-  const send = (method, params, sessionId) => new Promise((res, rej) => { const id = ++n; wait[id] = (m) => (m.error ? rej(new Error(m.error.message)) : res(m.result)); ws.send(JSON.stringify({ id, method, params, sessionId })); });
-  const t = (await send('Target.getTargets', {})).targetInfos.filter((x) => x.type === 'page' && x.title === title)[0];
-  const { sessionId } = await send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
-  await send('Emulation.setCPUThrottlingRate', { rate }, sessionId);
-  return () => ws.close();                               // the rate goes with this line
-}
 
 const SEED = `import datetime
 c = S.db(); rev = S._base_rev(c); now = S.now_ms(); H = 3600000; D = 24*H
@@ -252,26 +238,12 @@ K.run(() => launch({ dir: profile }), async ({ browser, dir, check, server }) =>
       expenses: Array.from({ length: 6 }, (_, j) => ({ id: 'x' + i + '-' + j, cat: 'toll', mode: j % 2 ? 'cash' : 'card', amount: 100 + j, at: now, by: 'u-sup' })) }));
     return true;
   });
-  const loop = () => phone.evaluate(() => { let best = 1e9; for (let k = 0; k < 5; k++) { const t = performance.now(); let x = 0; for (let i = 0; i < 1e7; i++) x += i % 7; best = Math.min(best, performance.now() - t + (x < 0)); } return best; });
-  const quick = await loop();
-  await phone.evaluate(() => { document.title = 'to be slowed'; return true; });
-  const end = await slowed('to be slowed', 6), slow = await loop();
-  /* the fastest of five; when that is over, ten more, for a machine that is busy with something else */
-  const times = [], fastest = (k) => Math.min(...times.map((x) => x[k]));
-  for (let i = 0; i < 15 && (i < 5 || fastest('open') >= 250 || fastest('key') >= 250); i++) {
-    const r = await phone.evaluate(async () => {
-      const frame = () => new Promise((r) => requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }));
-      let t = performance.now(); App.sheet('n4Trips', { period: 'year' }); await frame(); const open = performance.now() - t;
-      const rows = document.querySelectorAll('[data-tc-list] .k-row').length, box = document.querySelector('#tc-q');
-      t = performance.now(); box.value = 'qa 10'; box.dispatchEvent(new Event('input', { bubbles: true })); await frame(); const key = performance.now() - t;
-      Kit.sheet.close();
-      return { open, key, rows };
-    });
-    times.push(r); await until(() => phone.evaluate(() => !document.querySelector('.k-sheet')), 3000); await sleep(150);
-  }
-  end();
-  const best = fastest('open'), key = fastest('key');
-  check('B5 1,000 trips of 6 expenses, the CPU slowed six times: the list drawn in ' + Math.round(best) + ' ms, a letter of the search in ' + Math.round(key) + ' ms (fastest of ' + times.length + '; 250 ms)', best < 250 && key < 250 && times.every((x) => x.rows === 200) && slow > 2 * quick, [slow / quick, times]);
+  const frame = 'const frame = () => new Promise((r) => requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }));';
+  const took = await K.costs(K.lineTo(profile), phone, {
+    open: () => phone.evaluate('(async () => { ' + frame + ' App.sheet("n4Trips", { period: "year" }); await frame(); return document.querySelectorAll("[data-tc-list] .k-row").length; })()'),
+    key: () => phone.evaluate('(async () => { ' + frame + ' const box = document.querySelector("#tc-q"); box.value = "qa 10"; box.dispatchEvent(new Event("input", { bubbles: true })); await frame(); return true; })()')
+  }, 250, async () => { await phone.evaluate(() => { while (Kit.sheet.top()) Kit.sheet.close(); return true; }); await until(() => phone.evaluate(() => !document.querySelector('.k-sheet')), 3000); await sleep(150); });
+  check('B5 1,000 trips of 6 expenses: the list drawn in ' + took.ms.open + ' ms, a letter of the search in ' + took.ms.key + ' ms, of 250 on the office\'s PC', took.ms.open > 0 && took.ms.key > 0 && took.ms.open <= 250 && took.ms.key <= 250 && took.outs.open.every((n) => n === 200), took);
 
   check('no page threw', !K.threw(phone).length && !K.threw(desk).length, [K.threw(phone), K.threw(desk)]);
 });

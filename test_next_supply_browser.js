@@ -9,38 +9,23 @@
  *       has them and the name as it was (C21); again with no signal; the owner comes to the same list from Money
  *   C17 in Hindi at 360 by 740 nothing in these sheets is cut
  *   C22 a login without the capability gets the lock sheet
- *   B3  the suppliers from the tap to the list drawn, 60 suppliers and 2,000 bills, on a processor six times slower than
- *       this one: under 250 ms, the fastest of five
+ *   B3  the suppliers from the tap to the list drawn, 60 suppliers and 2,000 bills: 250 ms on the office's PC (K.costs)
  *
  * Run: node test_next_supply_browser.js        (exits non-zero on any failure)
  * Env: NEXTSUPPLY_PORT  port for the server (default 8799; scripts/run-tests.py hands each browser suite one of its own)
  *      NEXTSUPPLY_ROOT  another copy of the tree to run against
  * No PIN and no token is written or printed (next_seam_kit.js). No Chrome: NOT MEASURED, and the suite exits 0. */
 'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { launch } = require('./next_cdp.js');
 const K = require('./next_seam_kit.js');
 const PORT = Number(process.env.NEXTSUPPLY_PORT || 8799), ORIGIN = 'http://127.0.0.1:' + PORT;
 const { sleep, until } = K;
 const PHONE = { viewport: { width: 360, height: 740 } };
-
-/* Slowing the processor is not a call next_cdp.js has: a second line to the same Chrome, held while it is measured. */
-let line = null;
-const Socket = global.WebSocket;
-if (Socket) global.WebSocket = class extends Socket { constructor(u) { super(u); line = line || u; } };
-async function slowed(origin, rate, work) {
-  const ws = new Socket(line), waits = new Map();
-  let n = 0;
-  await new Promise((go, no) => { ws.onopen = go; ws.onerror = no; });
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (waits.has(m.id)) { waits.get(m.id)(m); waits.delete(m.id); } };
-  const send = (method, params, sessionId) => new Promise((go) => { waits.set(++n, go); ws.send(JSON.stringify({ id: n, method, params, sessionId })); });
-  const pages = (await send('Target.getTargets', {})).result.targetInfos.filter((t) => t.type === 'page' && t.url.indexOf(origin) === 0);
-  for (const t of pages) {
-    const { sessionId } = (await send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).result;
-    const r = await send('Emulation.setCPUThrottlingRate', { rate }, sessionId);
-    if (r.error) throw new Error('the processor was not slowed: ' + r.error.message);
-  }
-  try { return await work(); } finally { ws.close(); }
-}
+const own = fs.mkdtempSync(path.join(os.tmpdir(), 'next-supply-'));
+process.on('exit', () => { try { fs.rmSync(own, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ } });
 
 const SEED = `c = S.db(); rev = S._base_rev(c); now = S.now_ms(); DAY = 86400000
 def put(store, r):
@@ -58,7 +43,7 @@ for i in range(2000):
     put("purchases", {"id": "p-su-%04d" % i, "vendorId": "v-su-%02d" % (i % 50), "supplier": "Test Supplier %02d" % (i % 50), "billNo": "T-%d" % i, "amount": 100 + i, "paymentStatus": "pending" if i % 4 == 0 else "paid", "at": now - (i % 300) * DAY})
 c.commit(); c.close()`;
 
-K.run(launch, async ({ browser, dir, check, server }) => {
+K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   const s = await server({ tree: process.env.NEXTSUPPLY_ROOT || __dirname, port: PORT, dir }).start();
   await s.py(SEED);
   const [phone, desk, store, mech] = await Promise.all([PHONE, K.DESK, PHONE, PHONE].map(async (z) => K.pageOn(await K.device(browser, ORIGIN, z))));
@@ -252,23 +237,13 @@ K.run(launch, async ({ browser, dir, check, server }) => {
   await hindi(phone, [['bus', { id: 'b-su-4' }], ['breakdown', { busId: 'b-su-1' }], ['breakdown', { id: off.id }], ['suppliers', {}], ['supplier', { id: 'v-su-01' }], ['supplier', { id: 'v-su-99' }, '[data-act="spFix"]'], ['supplier', { id: 'v-su-01' }, '[data-act="spBill"]']]);
 
   /* ================================================================ B3 */
-  const times = await slowed(ORIGIN, 6, async () => {
-    const out = [];
-    for (let i = 0; i < 5; i++) {
-      out.push(await store.evaluate(async () => {
-        while (Kit.sheet.top()) Kit.sheet.close();
-        await new Promise((go) => setTimeout(go, 500));
-        const t0 = performance.now();
-        App.sheet('suppliers', {});
-        while (!document.querySelector('[data-sp-list] .k-row')) await new Promise((go) => setTimeout(go, 0));
-        await new Promise((go) => requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = go; c.port2.postMessage(0); }));      // drawn: after the frame it is in
-        return Math.round(performance.now() - t0);
-      }));
-    }
-    return out;
-  });
-  console.log('      B3 on a processor six times slower: ' + times.join(', ') + ' ms');
-  check('B3 the suppliers are drawn in 250 ms', Math.min.apply(null, times) <= 250, times);
+  const took = await K.costs(K.lineTo(own), store, { open: () => store.evaluate(async () => {
+    App.sheet('suppliers', {});
+    while (!document.querySelector('[data-sp-list] .k-row')) await new Promise((go) => setTimeout(go, 0));
+    await new Promise((go) => requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = go; c.port2.postMessage(0); }));      // drawn: after the frame it is in
+    return document.querySelectorAll('[data-sp-list] .k-row').length;
+  }) }, 250, () => store.evaluate(async () => { while (Kit.sheet.top()) Kit.sheet.close(); await new Promise((go) => setTimeout(go, 500)); return true; }));
+  check('B3 the suppliers are drawn: ' + took.ms.open + ' ms of 250 on the office\'s PC', took.ms.open > 0 && took.ms.open <= 250 && took.outs.open.every((n) => n > 20), took);
 
   const wrong = [phone, desk, store, mech].reduce((a, p) => a.concat(K.threw(p)), []);
   check('nothing went wrong on the four pages', !wrong.length, wrong);

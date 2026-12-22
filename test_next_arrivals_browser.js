@@ -15,7 +15,7 @@
  *   A7  "Reorder at" set on the part's sheet: the level and not the count, and typing in it is asked about
  *   A8  Hindi at 360x740: no word of the bill, the item and the part is cut (C17)
  *   A9  the supervisor at a desk: the same in the pane, where the bill waits under the item
- *   A10 B6: a read bill of 40 lines against 2,400 parts, applied and drawn, on a processor slowed six times
+ *   A10 B6: a read bill of 40 lines against 2,400 parts, applied and drawn, in the time the office's PC takes
  *   A11 the answer lands while an item is open over the bill: the part he finishes is on the bill once, as he typed it, and
  *       on the shelf once; a long number and a long name are there to be read to the end; how many is asked for as a number
  *       of pieces; and a second photo, of another bill, takes the first one's number with it
@@ -63,23 +63,6 @@ const BILL = { supplier: 'Test Traders', gstin: '08AAACS1234K1Z5', billNo: 'TT-1
 
 const own = fs.mkdtempSync(path.join(os.tmpdir(), 'next-arrive-'));
 process.on('exit', () => { try { fs.rmSync(own, { recursive: true, force: true }); } catch (e) { /* tmp */ } });
-
-/* The processor slowed `rate` times on the page that shows `url`: a second line to the same browser (next_cdp.js has no
-   call for it). The setting lasts as long as the line. */
-async function slowed(rate, work) {
-  const at = fs.readFileSync(path.join(own, 'DevToolsActivePort'), 'utf8').split('\n'), ws = new WebSocket('ws://127.0.0.1:' + at[0] + at[1]);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('no second line to the browser')); });
-  const waits = new Map(); let id = 0;
-  ws.onmessage = (m) => { const r = JSON.parse(m.data), w = waits.get(r.id); if (w) { waits.delete(r.id); if (r.error) w[1](new Error(r.error.message)); else w[0](r.result); } };
-  const send = (method, params, sessionId) => new Promise((res, rej) => { waits.set(++id, [res, rej]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
-  try {
-    for (const t of (await send('Target.getTargets')).targetInfos.filter((x) => x.type === 'page' && x.url.indexOf(ORIGIN) === 0)) {
-      const { sessionId } = await send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
-      await send('Emulation.setCPUThrottlingRate', { rate }, sessionId);
-    }
-    return await work();
-  } finally { ws.close(); }
-}
 
 K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   const s = await server({ tree: ROOT, port: PORT, dir }).start();
@@ -455,22 +438,16 @@ c.commit(); c.close()`);
   await p.evaluate(() => { Sync.kick(); return true; });
   await until(() => p.evaluate(() => S.cache.parts.length >= 2400), 40000);
   const lines = []; for (let i = 0; i < 40; i++) lines.push(i % 4 === 3 ? line('Something else ' + i, 1, 'NOS', 90) : line('Catalogue part ' + (i * 57), 2, 'NOS', 150, i % 2 ? { name: 'As written ' + i, partNo: 'cat-' + (i * 57) } : {}));
-  const times = [];
-  for (let i = 0; i < 5; i++) {
-    await open(p);
-    await photo(p, i % 2);
-    times.push(await slowed(6, () => p.evaluate((a) => new Promise((res) => {
-      const real = Sync.aiBill; let t0 = 0;
-      Sync.aiBill = () => new Promise((ok) => setTimeout(() => { t0 = performance.now(); ok(a); }, 300));
-      const look = () => { if (!document.querySelector('[data-sheet="stockIn"] .pa-arrive')) { requestAnimationFrame(look); return; }
-        requestAnimationFrame(() => setTimeout(() => { Sync.aiBill = real; res({ ms: Math.round(performance.now() - t0), items: document.querySelectorAll('[data-sheet="stockIn"] [data-act="ctItemOpen"]').length, lines: document.querySelectorAll('[data-sheet="stockIn"] [data-act="ctLineOpen"]').length }); }, 0)); };
-      document.querySelector('[data-sheet="stockIn"] [data-act="brRead"]').click();
-      requestAnimationFrame(look);
-    }), { ok: true, bill: Object.assign({}, BILL, { lines }), checks: [], model: 'm' })));
-    await drop(p);
-  }
-  const best = Math.min.apply(null, times.map((x) => x.ms));
-  check('B6 a read bill of 40 lines against 2,400 parts, applied and drawn, six times slower: ' + best + ' ms of 250 (all five: ' + times.map((x) => x.ms).join(', ') + ')', best <= 250 && times.every((x) => x.items === 30 && x.lines === 10), times);
+  const took = await K.costs(K.lineTo(own), p, { bill: () => p.evaluate((a) => new Promise((res) => {
+    const real = Sync.aiBill;
+    Sync.aiBill = () => new Promise((ok) => setTimeout(() => ok(a), 300));
+    const look = () => { if (!document.querySelector('[data-sheet="stockIn"] .pa-arrive')) { requestAnimationFrame(look); return; }
+      requestAnimationFrame(() => setTimeout(() => { Sync.aiBill = real; res({ items: document.querySelectorAll('[data-sheet="stockIn"] [data-act="ctItemOpen"]').length, lines: document.querySelectorAll('[data-sheet="stockIn"] [data-act="ctLineOpen"]').length }); }, 0)); };
+    document.querySelector('[data-sheet="stockIn"] [data-act="brRead"]').click();
+    requestAnimationFrame(look);
+  }), { ok: true, bill: Object.assign({}, BILL, { lines }), checks: [], model: 'm' }) }, 250, async (i) => { if (i) await drop(p); await open(p); await photo(p, i % 2); });
+  await drop(p);
+  check('B6 a read bill of 40 lines against 2,400 parts, applied and drawn: ' + took.ms.bill + ' ms of 250 on the office\'s PC', took.ms.bill > 0 && took.ms.bill <= 250 && took.outs.bill.every((x) => x.items === 30 && x.lines === 10), took);
 
   const wrong = K.threw(phone).concat(K.threw(desk));
   check('nothing went wrong on either page', !wrong.length, wrong);
