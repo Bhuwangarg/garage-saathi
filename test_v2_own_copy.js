@@ -663,6 +663,7 @@ const keysPushed = (srv, who) => [].concat.apply([], srv.pushes.filter((p) => !w
       v2OutboxBy: JSON.stringify({ 'vendors|v-own': 'u-owner' }),
       v2LastRev: '10', v2LastRevDeferred: '10', v2TableMax: '10', v2PullScope: 'full:v2',
       v2SyncHeal_pullPaging_v1: '1', v2SyncBackfill_compdefvendtrip_v1: '1', v2DeviceId: 'dev-owners-pc',
+      v2ReadAgain: '1',      // what every copy reads again once, behind the cursor, is test_v2_own_state.js 8's; here, the move's own rule
       'gs-recent': JSON.stringify(['u-owner']), creds: JSON.stringify({ 'u-d1': madeUp(), 'u-p7': madeUp(), 'u-p8': madeUp() }),
     });
     const srv = newServer(fleet());
