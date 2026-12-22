@@ -595,10 +595,14 @@ var NextCounter = (function (root) {
       }
     }
 
-    /* counterMore (UI 2.2): the gaps slices' rows come first (their orders are 10-50, Count and Bills keep 80, 90) */
-    var more = typeof App !== 'undefined' && App.slotRows ? App.slotRows('counterMore', ctx) : [];
+    /* counterMore (UI 2.2): the slices' rows by their orders, around the screen's own two: Count a shelf at 80, Bills
+       at 90 (parity UI 2.4: Suppliers, 95, stands next to Bills) */
+    var slot = function (from, below) { return typeof App !== 'undefined' && App.slotRows ? App.slotRows('counterMore', ctx, undefined, [from, below]) : []; };
+    var more = slot(-Infinity, 80);
     if (ctx.can('viewStore')) more.push(K.row({ act: 'ctCount', title: W.t('ctCountShelf'), icon: { name: 'box', tone: 'grey' }, chevron: true, control: 'counter-count' }));
+    more = more.concat(slot(80, 90));
     if (ctx.can('bills')) more.push(K.row({ act: 'ctBills', title: W.t('ctBills'), icon: { name: 'receipt', tone: 'grey' }, chevron: true, control: 'counter-bills' }));
+    more = more.concat(slot(90, Infinity));
     if (more.length) out += '<div class="ct-lows">' + K.group({ rows: more }) + '</div>';
     return '<div class="ct-screen ct-counter">' + out + '</div>';
   }
@@ -1289,10 +1293,13 @@ var NextCounter = (function (root) {
     };
   }
 
-  function billBody(b, cache, ctx) {
-    var K = root.Kit, paid = b.paymentStatus === 'paid', rows = [];
+  /* `o.still`: drawn inside that supplier's own sheet (suppliers.js), so the name is no way to it. */
+  function billBody(b, cache, ctx, o) {
+    var K = root.Kit, paid = b.paymentStatus === 'paid', rows = [], names = String(b.supplier || '') || b.vendorId;
     function r(label, value) { return K.row({ title: label, right: { text: value } }); }
-    rows.push(r(W.t('ctSupplier'), String(b.supplier || '') || W.t('ctNoSupplier')));
+    if (names && !(o && o.still) && ctx.can('bills') && typeof App !== 'undefined' && App.registry && App.registry().sheets.supplier) {
+      rows.push(K.row({ act: 'ctSupplier', title: W.t('ctSupplier'), right: { text: String(b.supplier || '') || W.t('ctNoSupplier') }, chevron: true, control: 'bill-supplier' }));
+    } else rows.push(r(W.t('ctSupplier'), String(b.supplier || '') || W.t('ctNoSupplier')));
     if (trim(b.items)) rows.push(K.row({ title: W.t('ctItems'), sub: { html: '<span class="ct-wrap">' + esc(String(b.items)) + '</span>' } }));
     rows.push(r(W.t('ctBillNo'), b.billNo ? String(b.billNo) : '–'));
     rows.push(r(W.t('ctDate'), dateName(b.at)));
@@ -1324,6 +1331,8 @@ var NextCounter = (function (root) {
         K.on(h.el, 'ctMarkPaid', function () {
           markPaid(b, ctx).then(function (r) { if (r.ok) h.close(); });
         });
+        /* the supplier the bill was entered against, else the name written on it (parity UI 12.3) */
+        K.on(h.el, 'ctSupplier', function (el) { ctx.open('supplier', b.vendorId ? { id: String(b.vendorId) } : { name: String(b.supplier || '') }, el); });
       }
     };
   }
@@ -1357,7 +1366,7 @@ var NextCounter = (function (root) {
   var api = {
     waiting: waiting, shelf: shelf, low: low, partHits: partHits, billRows: billRows, age: age,
     issueView: issueView, hand: hand, issueWrites: issueWrites, receiveWrites: receiveWrites, receiveReady: receiveReady,
-    countWrites: countWrites, html: html, _reset: _reset, _handed: _handed
+    countWrites: countWrites, billBody: billBody, markPaid: markPaid, vendorOf: vendorOf, html: html, _reset: _reset, _handed: _handed
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;

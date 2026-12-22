@@ -1176,10 +1176,14 @@ var NextJob = (function (root) {
     var reportId = from.reportId ? String(from.reportId) : null;
     var st = {
       bus: editing ? byId(ctx.rows('buses'), editing.busId) : given,
-      problem: editing ? editing.problem || '' : String(from.problem || from.fault || ''), priority: editing ? editing.priority || 'medium' : 'medium',
+      problem: editing ? editing.problem || '' : String(from.problem || from.fault || ''),
+      priority: editing ? editing.priority || 'medium' : (['high', 'medium', 'low'].indexOf(from.priority) >= 0 ? from.priority : 'medium'),
       crew: [], odo: '', odoBroken: !!(given && given.odoBroken === true), photos: [], notes: editing && typeof editing.notes === 'string' ? editing.notes : ''
     };
     var mayMark = ctx.can('writeBusOdometer');
+    /* onDone(cardId): the card this form came to, made here or the open one it offered; never called when it is closed
+       without either (parity UI 2.3: a breakdown keeps the number of its card). */
+    function tell(cardId) { if (typeof from.onDone === 'function') from.onDone(String(cardId)); }
 
     function openFor(bus) {
       return live(ctx.rows('jobcards')).filter(function (c) { return String(c.busId) === String(bus.id) && !closed(c) && (!editing || c.id !== editing.id); })[0] || null;
@@ -1266,6 +1270,7 @@ var NextJob = (function (root) {
         KT.on(el, 'njOpen', function (b) {
           var id = b.args;
           h.close();
+          tell(id);
           setTimeout(function () { A().sheet('job', { id: id }); }, 0);
         });
         KT.on(el, 'njCrew', function () {
@@ -1317,6 +1322,7 @@ var NextJob = (function (root) {
               h.close(); KT.toast(tt('flJNewSaved', [st.bus.regNo || st.bus.id]));
               /* the place the form was opened from, told the card is made (inbox.js: the report it answered) */
               if (typeof from.onSaved === 'function') from.onSaved(rec);
+              tell(rec.id);
             }, function () { unbusy(b, tt('flJNewSave')); KT.toast(tt('flJNewFailed')); });
           };
           /* v2/screens/jobs.js readingOk(): below the last reading is refused, far above it is asked about once */

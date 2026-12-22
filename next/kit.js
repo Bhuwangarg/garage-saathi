@@ -854,6 +854,10 @@ var Kit = (function () {
         /* new content can be taller: a medium sheet grows to keep all of it in reach */
         if (e.detent === 'medium') { e.rest = restingTransform(e); el.style.transform = e.rest; }
       },
+      /* Whether the X asks "Discard this?" (parity UI 2.1, K6). dirty(false): what was typed here is saved, though the
+         sheet stays open. dirty(true): it holds work no `input` told of: a photo, a bill read, a chip, an item taken
+         off. With nothing passed, how it stands. Typing marks it by itself, as ever. */
+      dirty: function (on) { if (on !== undefined && e.el === el) e.dirty = !!on; return e.el === el && e.dirty; },
       close: function () { if (e.el === el) closeEntry(e, false); }
     };
   }

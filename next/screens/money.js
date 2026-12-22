@@ -320,6 +320,7 @@ var NextMoney = (function (root) {
       K.row({ title: W.t('n4MOver30'), right: d.old > 0 ? { text: String(d.old), tone: 'red' } : { text: String(d.old) } })
     ];
     if (ctx.can('bills')) rows.push(K.row({ act: 'n4Bills', title: W.t('n4MOpenBills'), chevron: true, control: 'money-bills' }));
+    if (typeof App !== 'undefined' && App.slotRows) rows = rows.concat(App.slotRows('moneyOwed', ctx));      // "By supplier" (suppliers.js)
     return '<div id="n4-owed">' + K.group({ head: W.t('n4MOwed'), rows: rows, foot: ctx.can('bills') ? undefined : W.t('n4MNoNames') }) + '</div>';
   }
 

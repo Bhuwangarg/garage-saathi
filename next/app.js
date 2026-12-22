@@ -47,6 +47,8 @@ var App = (function (root) {
       shOffline: { en: 'Needs a connection', hi: 'इंटरनेट चाहिए' },
       shNotSent: { en: 'Not sent yet', hi: 'अभी भेजा नहीं गया' },
       shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
+      shUpdated: { en: 'Updated {0}', hi: '{0} अपडेट हुआ' },
+      shNotUpdated: { en: 'Not updated from the server yet', hi: 'सर्वर से अभी अपडेट नहीं हुआ' },
       shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
       shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
       shRefresh: { en: 'Could not refresh · {0}', hi: 'ताज़ा नहीं हुआ · {0}' },
@@ -145,9 +147,10 @@ var App = (function (root) {
     return out;
   }
 
-  function slotRows(name, ctx, rec) {
+  /* `range` [from, below]: only the entries whose order is in it, for a host with rows of its own in between. */
+  function slotRows(name, ctx, rec, range) {
     var K = kit();
-    return slotEntries(name, ctx, rec).filter(function (x) { return !x.e.link; }).map(function (x) {
+    return slotEntries(name, ctx, rec).filter(function (x) { return !x.e.link && (!range || (x.ord >= range[0] && x.ord < range[1])); }).map(function (x) {
       var e = x.e, o = { title: x.title, act: undefined };
       var sub = val(e.sub, ctx, rec), right = val(e.right, ctx, rec);
       if (sub !== null && sub !== undefined && sub !== '') o.sub = sub;
@@ -210,7 +213,8 @@ var App = (function (root) {
        3. WRITES ARE LOW-RATE: counts collect in memory, and go out every 20 s while there is anything new, and when
           the page is hidden. The row is read again before the put and the counts are added to what is there (the
           server merges with max, so one person on two phones on one day is under-counted; the sheet says so). */
-  var USAGE_ACTS = ['importExcel:add', 'companyBill:copy', 'seg:money', 'seg:stock', 'seg:people', 'seg:fuel', 'seg:reviews', 'seg:buses'];       // the named acts that are not a slot tap or a save
+  var USAGE_ACTS = ['importExcel:add', 'companyBill:copy', 'seg:money', 'seg:stock', 'seg:people', 'seg:fuel', 'seg:reviews', 'seg:buses',
+    'bill:read', 'part:level', 'supplier:details', 'trip:expenses', 'trip:close'];       // the named acts that are not a slot tap or a save
   var USAGE_MS = 20000;
   var usageQ = {};                                          // row id -> counts not yet written
   var usageTimer = null, usageWired = false;

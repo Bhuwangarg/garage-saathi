@@ -1196,21 +1196,24 @@ var NextFleet = (function (root) {
     });
     var papersH = K.group({ head: W.t('n4FlPapers'), rows: papers });
 
+    /* The bus's job cards, for a login that holds job cards (caps.js viewJobs): the crew manager, who opens a bus from
+       Diesel, does not (parity UX Q6, the owner's yes of 22 Dec). */
     var hist = '';
-    if (list(cache.jobcards)) {
+    if (ctx.can('viewJobs') && list(cache.jobcards)) {
       var busCards = list(cache.jobcards).filter(function (j) { return live(j) && String(j.busId) === id; });
       var cards = busCards.sort(function (a, b) { return (b.createdAt || b.enterAt || 0) - (a.createdAt || a.enterAt || 0); }).slice(0, 5);
       var histRows = cards.length ? cards.map(function (j) {
         var at = isNum(j.createdAt) ? j.createdAt : (isNum(j.enterAt) ? j.enterAt : null);
         return K.row({ act: 'n4Job', args: String(j.id), title: String(j.problem || j.id), sub: at !== null ? K.ago(at, now) : '', chevron: true });
       }) : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoHistory')) + '</span>' } })];
-      /* Every card of the bus is a sheet away (saathi-next-ui.md 7.4.2), offered to a login that holds job cards, as the
-         sheet is. Who sees the five above is unchanged: whether the crew manager should is the owner's call. */
-      if (busCards.length > 5 && ctx.can('viewJobs')) {
+      /* Every card of the bus is a sheet away (saathi-next-ui.md 7.4.2). */
+      if (busCards.length > 5) {
         histRows.push(K.row({ act: 'slot', args: { sheet: 'jobHistory', args: { busId: id } }, title: W.t('seeAll') + ' ' + busCards.length, chevron: true, control: 'bus-jobs-all' }));
       }
       hist = K.group({ head: W.t('n4FlHistory'), rows: histRows });
     }
+    /* and beside it the bus's breakdowns (next/sheets/breakdown.js), '' for a login that may not log one */
+    var broke = root.NextBreakdown && root.NextBreakdown.busGroup ? root.NextBreakdown.busGroup(ctx, bus) : '';
 
     var chal = '';
     if (ctx.can('challans') && list(cache.challans)) {
@@ -1224,8 +1227,9 @@ var NextFleet = (function (root) {
     var btn = ctx.can('addJob') ? '<div class="n4-bus-act" data-control="bus-newjob">' + K.button({ label: W.t('n4FlNewJob'), act: 'n4NewJob', args: id }) + '</div>' : '';
     return {
       name: 'bus', title: String(bus.regNo || bus.id), detent: 'large',
-      body: head + tiles + slotGroup('busTop', ctx, bus) + crewRowsH + papersH + hist + chal + btn,
+      body: head + tiles + slotGroup('busTop', ctx, bus) + crewRowsH + papersH + hist + broke + chal + btn,
       onOpen: function (h) {
+        if (root.NextBreakdown && root.NextBreakdown.wireBus) root.NextBreakdown.wireBus(h, ctx, bus);
         if (typeof App !== 'undefined' && App.slotRows) K.on(h.el, 'slot', App.slotOpen(ctx));
         K.on(h.el, 'n4Person', function (b) { ctx.open('person', { id: String(b.args) }, b); });
         K.on(h.el, 'n4Job', function (b) { ctx.open('job', { id: String(b.args) }, b); });

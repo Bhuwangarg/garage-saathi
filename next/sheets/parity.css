@@ -1,0 +1,13 @@
+/* next/sheets/parity.css: the classes the parity sheets add (docs/v2/plan/saathi-next-parity-ui.md 1.5). Tokens only;
+   everything else is the kit's. */
+/* The part sheet's "Reorder at" tile, as a button for receiveStock holders. .ct-stat gives the box, .k-press the press. */
+.pa-stat { width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.pa-stat-a { margin-top: 2px; font-size: var(--fs-12); line-height: 16px; font-weight: 600; color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .pa-stat:hover { border-color: var(--border); } }
+/* Figures that change while the reader watches (the reading's seconds, totals) keep their width. */
+.pa-num { font-variant-numeric: tabular-nums; }
+:lang(hi) .pa-stat-a { line-height: 20px; }
+/* A bill's reading has just filled these groups: they fade up once (section 15). Opacity only, so it stays under
+   reduced motion, and it starts at 0.35 so nothing appears from nothing. */
+@keyframes pa-arrive { from { opacity: 0.35; } to { opacity: 1; } }
+.pa-arrive { animation: pa-arrive var(--d-base) var(--e-out); }

@@ -200,6 +200,7 @@ var Desk = (function (root) {
         b.innerHTML = html;
         b.scrollTop = s;
       },
+      dirty: function (on) { if (on !== undefined) entry.dirty = !!on; return entry.dirty; },      // kit.js handleOf
       close: function () { closeEntry(entry); }
     };
   }

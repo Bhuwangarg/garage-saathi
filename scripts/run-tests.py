@@ -174,6 +174,8 @@ PORT_VARS = {
     "test_next_photo_line_browser.js": "NEXTPHOTO_PORT",
     # A photo taken while the sheet under the camera is drawn again: the gate check, the job card, the new card's form.
     "test_next_camera_browser.js": "NEXTCAM_PORT",
+    # A step inside a sheet, unsaved work, a new job card told what to start with, the rows from other files.
+    "test_next_step_browser.js": "NEXTSTEP_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

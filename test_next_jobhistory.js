@@ -188,15 +188,15 @@ test('the bus sheet: five rows as before, then "See all {n}" to the sheet, for a
   assert.strictEqual(all[2], 'See all 10', 'every live card of the bus, the deleted one and other buses\' not counted');
   assert.ok(h.lastIndexOf('data-control="bus-jobs-all"') > h.lastIndexOf('data-act="n4Job"'), 'See all is the last row');
 });
-test('the bus sheet: no "See all" with five cards or fewer, nor for a login without job cards (who sees History is unchanged)', () => {
+test('the bus sheet: no "See all" with five cards or fewer; no History at all for a login without job cards (the owner\'s yes to Q6, 22 Dec)', () => {
   const cache = fixture();
   const five = history(reg.sheets.bus({ id: 'b2' }, ctxOf('owner', cache)).body);
   assert.strictEqual((five.match(/data-act="n4Job"/g) || []).length, 5);
   assert.ok(five.indexOf('bus-jobs-all') < 0, 'a bus with exactly five cards has nothing more to see');
   assert.ok(!Caps.can('crewmanager', 'viewJobs'), 'the fixture assumes the crew manager holds no job cards (v2/caps.js)');
-  const cm = history(reg.sheets.bus({ id: 'b1' }, ctxOf('crewmanager', cache)).body);
-  assert.strictEqual((cm.match(/data-act="n4Job"/g) || []).length, 5, 'the crew manager\'s five rows are as they were (Q6 is the owner\'s)');
-  assert.ok(cm.indexOf('bus-jobs-all') < 0, 'no way to every card for a login that does not hold job cards');
+  const cm = reg.sheets.bus({ id: 'b1' }, ctxOf('crewmanager', cache)).body;
+  assert.ok(cm.indexOf('data-act="n4Job"') < 0 && cm.indexOf('bus-jobs-all') < 0, 'no job card and no way to one for a login that does not hold job cards');
+  assert.throws(() => history(cm), /no History group/, 'and no empty group in their place');
 });
 
 /* ------------------------------------------------------------------ 2. the sheet */
