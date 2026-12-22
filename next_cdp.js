@@ -274,8 +274,8 @@ function makePage(send, b, sessionId, ctx) {
       move: (x, y) => S('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] }),
       end: () => S('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     },
-    async screenshot(o) {
-      const r = await S('Page.captureScreenshot', { format: 'png' });
+    async screenshot(o) {      // o: { path, clip: { x, y, width, height } }
+      const r = await S('Page.captureScreenshot', o && o.clip ? { format: 'png', clip: Object.assign({ scale: 1 }, o.clip) } : { format: 'png' });
       const buf = Buffer.from(r.data, 'base64');
       if (o && o.path) fs.writeFileSync(o.path, buf);
       return buf;

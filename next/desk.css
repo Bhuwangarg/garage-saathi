@@ -56,7 +56,8 @@
 .dk-list .fl-card.dk-sel { border-color: var(--ink); }
 .dk-list .k-row.dk-sel { background-color: var(--surface); border-color: var(--border); box-shadow: var(--sh-card); }
 .dk-list .k-row-title { -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis; }
-.dk-list .k-row-r { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* one line here too: a row's height is fixed */
+/* one line here too: a row's height is fixed. The 2px at its end are for a sign that hangs over its word (the ँ of मँगाएँ), which was cut */
+.dk-list .k-row-r { margin-right: -2px; padding-right: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dk-list .k-chev { display: none; }
 :lang(hi) .dk-list .k-row { height: 72px; min-height: 72px; }
 
