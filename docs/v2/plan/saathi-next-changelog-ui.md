@@ -98,12 +98,14 @@ with the same holder would only be one more thing to keep in step with the serve
 - Title: "Change log" (hi "बदलाव का रिकॉर्ड"). With a record: "Changes to this fill" style title from the store's
   name: "Changes to this record".
 - Top: chips (`K.chips`) for kind when no record is given (6.1).
-  Then a person row "Person: Everyone", chevron. Its picker: the people in the lines shown first, then everybody else
-  with a login, by name.
+  Then a person row "Person: Everyone", chevron. Its list: the people in the lines shown first, then everybody else
+  with a login, by name, with a box to search in when there are more than eight. It is a step inside the same sheet
+  (`NextStep`, with its Back row): opened from Me the log is the second sheet already, and a third would take its place.
 - List: one `K.group` per day (head "16 Dec"), rows newest first.
   - Row title: "{who} changed {kind} {label}" / "added" / "deleted" / "restored". Kind and label: 6.1.
   - Row sub: up to 3 "Field: was → now" pairs, joined by " · "; more as "+2 more". Words of fields and values: 6.2.
   - Right: time "14:38".
+  - A line is a sentence: its title and its fields wrap, and nothing of them is cut at the end of a line.
   - Tapping a row opens it expanded in place: every changed field, one line each.
 - Empty: K.empty "No changes yet" / with a filter: "No changes match".
 - Shows 200 rows, then "Show older changes" (6.3).
