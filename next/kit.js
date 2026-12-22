@@ -8,6 +8,8 @@
  * data-act. The element a handler gets is the one that carries data-act, with `el.args` already set to the
  * `args` the component was drawn with (a string stays a string; anything else went through JSON). Text options
  * (title, sub, right, label) are plain text and are escaped here; pass { html: '...' } where markup is meant.
+ * What is drawn again for a reason of its own (a save, a photo, the signal), and not in answer to the press it is
+ * wired to, is drawn through Kit.afterPress(fn): it would take the button from under a finger (see there).
  *
  * The overlays (sheet, dialog, toast, note, picker) draw themselves into document.body and hand back a handle.
  *
@@ -90,6 +92,57 @@ var Kit = (function () {
       });
     }
     m[act] = fn;
+  }
+
+  /* A PRESS IS NOT LOST BECAUSE THE PAGE DREW THE BUTTON AGAIN UNDER IT (22 Dec 2026). Everything here is drawn with
+     innerHTML, so drawing a screen or a sheet again replaces the very button somebody is pressing. Between the finger
+     coming down and the click that takes the button's click away: with a mouse no click comes at all, with a finger it
+     goes to whatever is under it by then, the next row or nothing. The tap was not taken, and nobody was told (measured
+     with a mouse: a note written on the gate check and the next item pressed, nine presses of nine). So what draws for a
+     reason other than the press itself asks here first: a save that landed, a photo that came back, a field that was
+     left, a change a colleague made. What the press itself asked for is drawn at once, as before.
+
+     No press on: fn runs now, before afterPress returns. A press on: fn runs just after the click it ends in, after that
+     click's own handlers, once however often it was asked for, and in the order asked. A press is on from pointerdown
+     until its click comes. What the click's handlers ask for themselves is not held: the desk draws the sheet under a
+     closed one as it first was and, in the same moment, again as it is now, and with the second held back a bill stood
+     there without its lines. The click comes after the lift: for a mouse at once, for a finger about 1 ms later (125 ms
+     on a page kept busy, the most measured), and a finger's click brings the `change` and the blur of the field it
+     leaves with it. So the lift is followed for CLICK_MS, which is also how long a press that ends in no click is waited
+     for. One the browser took for a scroll says so (pointercancel), and what waited runs then. Nothing waits longer than
+     PRESS_MS, whatever became of the press; that is longer than the gate's hold to release (screens/tonight.js HOLD_MS),
+     which a redraw in the middle throws away. */
+  var CLICK_MS = 400, PRESS_MS = 2000;
+  var press = null, afterIt = [], afterTimer = null;      // press: { id: the pointer's, ends: the timer that ends it, clicked }
+  function afterPress(fn) {
+    if (!press || press.clicked) { fn(); return; }
+    if (afterIt.indexOf(fn) < 0) afterIt.push(fn);
+    if (afterTimer === null) afterTimer = setTimeout(pressOver, PRESS_MS);
+  }
+  function pressOver() {
+    var fns = afterIt;
+    if (press) clearTimeout(press.ends);
+    clearTimeout(afterTimer);
+    press = null; afterIt = []; afterTimer = null;
+    fns.forEach(function (fn) { try { fn(); } catch (x) { setTimeout(function () { throw x; }, 0); } });
+  }
+  /* A page that sends no presses (the node suites draw on a stand-in) has none on, ever. */
+  if (hasDom() && document.addEventListener) {
+    document.addEventListener('pointerdown', function (ev) {
+      if (ev.button || ev.isPrimary === false) return;      // another button of the mouse, a second finger: neither clicks
+      if (press) clearTimeout(press.ends);                  // a new press before the last one's click: what waits, waits for this one
+      press = { id: ev.pointerId, ends: null, clicked: false };
+    }, true);
+    document.addEventListener('pointerup', function (ev) {
+      if (press && ev.pointerId === press.id) press.ends = setTimeout(pressOver, CLICK_MS);
+    }, true);
+    document.addEventListener('pointercancel', function (ev) {
+      if (press && ev.pointerId === press.id) pressOver();
+    }, true);
+    /* seen on its way down, before any handler has it: the timer runs when they are through, whatever they do with it */
+    document.addEventListener('click', function () {
+      if (press) { press.clicked = true; clearTimeout(press.ends); press.ends = setTimeout(pressOver, 0); }
+    }, true);
   }
 
   /* ------------------------------------------------------------------ avatar */
@@ -990,7 +1043,7 @@ var Kit = (function () {
   }
 
   return {
-    esc: esc, on: on, header: header, search: search, group: group, row: row, badge: badge,
+    esc: esc, on: on, afterPress: afterPress, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials,
     empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, field: field, photo: photo,

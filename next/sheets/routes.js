@@ -495,7 +495,7 @@ var NextRoutes = (function (root) {
           doMoveStop(ctx, { busId: busId, stopId: stopId, dir: dir }).then(function (r) {
             if (!r.ok) { setErr(r.reason); return; }
             K.toast(W.t(dir < 0 ? 'rtMovedUp' : 'rtMovedDown'));
-            redraw();
+            K.afterPress(redraw);      // "Move up" is tapped again before the first is saved
           }).then(null, function () { K.toast(W.t('shNotSaved')); });
         });
         K.on(el, 'rtRemove', function () {

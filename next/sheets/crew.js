@@ -345,6 +345,15 @@ var NextCrew = (function (root) {
     });
   }
 
+  /* The signal went or came back: the sheet is drawn for it, but not under a press (kit.js afterPress). Returns what
+     stops the watch. */
+  function watchLine(draw) {
+    function later() { K().afterPress(draw); }
+    root.addEventListener('online', later);
+    root.addEventListener('offline', later);
+    return function () { root.removeEventListener('online', later); root.removeEventListener('offline', later); };
+  }
+
   /* Long text, UI 3.1.6 */
   function textArea(id, placeholder) {
     return '<textarea class="me-text" id="' + esc(id) + '" rows="3"' + (placeholder ? ' placeholder="' + esc(placeholder) + '"' : '') + '></textarea>';
@@ -850,9 +859,7 @@ var NextCrew = (function (root) {
         if (act) act.hidden = !on;
         wirePhoto(el, 'cr-docphoto', t('crDocPhotoSlot'), 1400, form);
         wireSave(h, { check: function () { return form.photo || (prev && prev.photo) || trim(val(el, 'cr-num')) ? '' : t('crNeedDoc'); }, save: save });
-        root.addEventListener('online', sync);
-        root.addEventListener('offline', sync);
-        off = function () { root.removeEventListener('online', sync); root.removeEventListener('offline', sync); };
+        off = watchLine(sync);
         function save() {
           if (!canDocs(ctx, d)) return false;
           return fresh('drivers', d).then(function (cur) {
@@ -1036,9 +1043,7 @@ var NextCrew = (function (root) {
           if (b) b.innerHTML = now ? block('good', 'crWell') + block('fix', 'crFix') + block('tip', 'crTip') : offlineGroup();
         }
         if (act) act.hidden = !on;
-        root.addEventListener('online', sync);
-        root.addEventListener('offline', sync);
-        off = function () { root.removeEventListener('online', sync); root.removeEventListener('offline', sync); };
+        off = watchLine(sync);
         function decide(b, decision) {
           if (busy || !online()) return;
           busy = true;
@@ -1187,9 +1192,7 @@ var NextCrew = (function (root) {
       onOpen: function (h) {
         var el = h.el;
         function sync() { var b = el.querySelector('.k-sheet-body'); if (b) b.innerHTML = bodyHtml(); }
-        root.addEventListener('online', sync);
-        root.addEventListener('offline', sync);
-        off = function () { root.removeEventListener('online', sync); root.removeEventListener('offline', sync); };
+        off = watchLine(sync);
         function pairOf(b) { var id = String(b.args), q = queueOf(ctx), i; for (i = 0; i < q.length; i++) if (q[i].id === id) return q[i]; return null; }
         function answer(b, status, crewId) {
           var pair = pairOf(b), card = b.closest ? b.closest('.fl-icard') : null;
@@ -1198,12 +1201,14 @@ var NextCrew = (function (root) {
           for (i = 0; i < btns.length; i++) btns[i].setAttribute('aria-disabled', 'true');
           ctx.write('rbalias', aliasRecord(pair, status, crewId, ctx.user && ctx.user.id, ctx.now())).then(function () {
             card.classList.add('sh-gone');
-            setTimeout(function () {
+            /* The cards below move up by one, and the next is often under the finger by now: lifted, it answered the card
+               after the one it came down on. Not under a press (kit.js afterPress). */
+            setTimeout(function () { K().afterPress(function () {
               if (card.parentNode) card.parentNode.removeChild(card);
               var rest = queueOf(ctx).length, sub = el.querySelector('.k-sheet-sub');
               if (sub) sub.textContent = t('crLeftN', [rest]);
               if (!rest) { var body = el.querySelector('.k-sheet-body'); if (body) body.innerHTML = Kt.empty({ icon: 'check-circle', title: t('crAllDone') }); }
-            }, 150);
+            }); }, 150);
           }, function () {
             for (i = 0; i < btns.length; i++) btns[i].setAttribute('aria-disabled', 'false');
             Kt.toast(t('shNotSaved'));

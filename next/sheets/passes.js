@@ -590,9 +590,12 @@ var NextPasses = (function (root) {
     return chain.then(function () { refreshAll(); });
   }
 
-  /* The sheets open under another redraw their lists when a write lands (a register behind a closed piece sheet). */
+  /* The sheets open under another redraw their lists when a write lands (a register behind a closed piece sheet), but
+     never under a press (kit.js afterPress). */
   var refreshers = [];
-  function refreshAll() { refreshers.slice().forEach(function (f) { try { f(); } catch (e) { /* a sheet that has gone */ } }); }
+  function refreshAll() {
+    refreshers.slice().forEach(function (f) { K().afterPress(function () { try { f(); } catch (e) { /* a sheet that has gone */ } }); });
+  }
   function track(fn) { refreshers.push(fn); return function () { var i = refreshers.indexOf(fn); if (i >= 0) refreshers.splice(i, 1); }; }
 
   function offline() { return typeof root.navigator !== 'undefined' && root.navigator && root.navigator.onLine === false; }
@@ -1059,7 +1062,7 @@ var NextPasses = (function (root) {
           if (!ev.target || ev.target.id !== 'gp-bill-photo') return;
           var file = ev.target.files && ev.target.files[0];
           if (!file) return;
-          shrink(file, 900).then(function (data) { if (data) { st.photo = data; draw(); } });
+          shrink(file, 900).then(function (data) { if (data) { st.photo = data; k.afterPress(draw); } });
         });
         K().on(el, 'gpWhere', function (b) { st.where = String(b.args); foot(); });
         K().on(el, 'gpMark', function (b) {

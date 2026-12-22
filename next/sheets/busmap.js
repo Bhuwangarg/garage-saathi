@@ -662,13 +662,16 @@ var NextBusMap = (function (root) {
     var ctx = st.ctx;
     st.reading = true;
     st.mode = st.mode === 'needs' ? 'ok' : st.mode;
-    paint(st);
+    /* a read every minute draws, whoever is pressing what: never under a press (kit.js afterPress) */
+    function draw() { paint(st); }
+    function later() { Kt().afterPress(draw); }
+    later();
     function settled(fn) {
       return function (v) {
         if (!st.open) return;                   /* closed while the read was out: draw nothing, arm nothing */
         st.reading = false;
         fn(v);
-        paint(st);
+        later();
         arm(st);
       };
     }

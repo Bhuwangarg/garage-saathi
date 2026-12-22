@@ -1199,7 +1199,7 @@ var NextCounter = (function (root) {
           shrink(file, 900).then(function (data) {
             if (!data) return;
             st.photo = data;
-            redraw();
+            K.afterPress(redraw);      // seconds after the camera: not under a press
           });
         });
         el.addEventListener('input', function (ev) {
