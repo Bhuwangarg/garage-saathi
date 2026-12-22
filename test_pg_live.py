@@ -1136,7 +1136,7 @@ try:
         def watch():                       # from the admin database, so this connection is not counted
             with psycopg.connect(ADMIN, autocommit=True) as c:
                 while not done.is_set():
-                    n = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
+                    n = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s AND backend_type='client backend'", (name,)).fetchone()[0]
                     peak[0] = max(peak[0], n)
         watcher = threading.Thread(target=watch)
         watcher.start()
@@ -1152,7 +1152,7 @@ try:
             done.set()
             watcher.join()
         with psycopg.connect(ADMIN, autocommit=True) as c:
-            after = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
+            after = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s AND backend_type='client backend'", (name,)).fetchone()[0]
         check("all 72 polls of three bursts of 24 were answered", answers.count(200) == 72,
               "answers %s" % collections.Counter(answers))
         check("no more than PG_MAX_CONNS (3), and one for the request that is writing, were open at once (at most %d seen)"
