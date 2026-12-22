@@ -1796,7 +1796,7 @@ var NextCounter = (function (root) {
     rows.push(K.row({ title: paid ? W.t('ctPaid') : W.t('ctUnpaid'), right: { html: K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } }));
     return (b.billPhoto ? '<div class="ct-bill-photo"><img class="ct-bill-img" alt="" src="' + esc(b.billPhoto) + '"></div>' : '') +
       K.group({ rows: rows }) +
-      (!paid && ctx.can('bills') ? '<div class="ct-more">' + K.button({ label: W.t('ctMarkPaid'), kind: 'secondary', act: 'ctMarkPaid' }) + '</div>' : '');
+      (!paid && ctx.can('markPaid') ? '<div class="ct-more">' + K.button({ label: W.t('ctMarkPaid'), kind: 'secondary', act: 'ctMarkPaid', control: 'bill-markpaid' }) + '</div>' : '');
   }
 
   /* v2 markPaid(): one question first, naming the supplier and the amount; the only three fields a non-manager may
@@ -1823,7 +1823,11 @@ var NextCounter = (function (root) {
       name: 'ctBill', title: word(b.supplier) || W.t('ctNoSupplier'), detent: 'large', body: billBody(b, cache, ctx),
       onOpen: function (h) {
         K.on(h.el, 'ctMarkPaid', function () {
-          markPaid(b, ctx).then(function (r) { if (r.ok) h.close(); });
+          markPaid(b, ctx).then(function (r) {
+            if (!r.ok) return;
+            if (!r.was && away()) K.toast(W.t('shSavedPhone'));
+            h.close();
+          });
         });
         /* the supplier the bill was entered against, else the name written on it (parity UI 12.3): both are handed on, for
            a supplier who has been taken off the list since */
@@ -1858,7 +1862,7 @@ var NextCounter = (function (root) {
     App.defineSheet('stockIn', stockSpec, { receiveStock: { id: 'stockin-save', where: 'sheet:stockIn' }, addPurchase: { id: 'stockin-save', where: 'sheet:stockIn' } });
     App.defineSheet('countShelf', countSpec);
     App.defineSheet('bills', billsSpec, { bills: { id: 'bills-list', where: 'sheet:bills' }, addPurchase: { id: 'bills-list', where: 'sheet:bills' } });
-    App.defineSheet('ctBill', billSpec);
+    App.defineSheet('ctBill', billSpec, { markPaid: { id: 'bill-markpaid', where: 'sheet:ctBill' } });
     App.defineSheet('ctItem', itemSpec);
     App.defineSheet('ctLow', lowSpec);
   }

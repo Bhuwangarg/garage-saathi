@@ -47,7 +47,7 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   const s = await server({ tree: process.env.NEXTSUPPLY_ROOT || __dirname, port: PORT, dir }).start();
   await s.py(SEED);
   const [phone, desk, store, mech] = await Promise.all([PHONE, K.DESK, PHONE, PHONE].map(async (z) => K.pageOn(await K.device(browser, ORIGIN, z))));
-  await Promise.all([[phone, 'u-sup'], [desk, 'u-owner'], [store, 'u-store'], [mech, 'u-m1']].map(async ([p, u]) => { await p.goto(ORIGIN + '/next/'); await K.signIn(p, u); await K.synced(p); }));
+  await Promise.all([[phone, 'u-sup'], [desk, 'u-owner'], [store, 'u-sup'], [mech, 'u-m1']].map(async ([p, u]) => { await p.goto(ORIGIN + '/next/'); await K.signIn(p, u); await K.synced(p); }));
 
   const T = (n) => '[data-sheet="' + n + '"]';
   /* what a sheet says: on the desk every sheet is the pane */
@@ -151,8 +151,9 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   check('P5 no signal, and somebody linked its job card meanwhile: the server has the hours and the card, and nobody is told anything', two.downtimeHours === 7 && two.jobId === 'jc-su-x' && two.place === 'Kotputli' && !(await phone.evaluate(() => Sync.info().quarantined || 0)), two);
   await phone.click(T('breakdown') + ' .k-close');
 
-  /* ================================================================ P6, the storekeeper */
-  await press(store, '#frame', 'Suppliers');
+  /* ================================================================ P6, Suppliers on a phone. CHANGED ON PURPOSE (small
+     rules R1): this walk marks bills paid, which the storekeeper no longer does, so a supervisor walks it. */
+  await store.evaluate(() => { App.sheet('suppliers', {}); return true; });
   const L = T('suppliers'), V = T('supplier');
   check('P6 the list: who is owed first, with what, and no sum over them', await shows(store, L, /Owed Test Supplier \d\d Testpur · \d+ bills unpaid ₹/) && !/Total/.test(await says(store, L)), (await says(store, L)).slice(0, 200));
   await store.type('#sp-q', '+91 9829051234');
@@ -166,7 +167,7 @@ K.run(() => launch({ dir: own }), async ({ browser, dir, check, server }) => {
   check('P6 a bill marked paid: the supplier again, with one bill left, and the list under it too', await shows(store, V, /Unpaid Total ₹550 Bills 1 Oldest 2 days .*₹12,450 Paid/) && await shows(store, L, /1 bill unpaid ₹550/), await says(store, V));
   await K.sent(store);
   let bill = await s.rec('purchases', 'p-su-a');
-  check('P6 the server has it paid, and by whom', bill.paymentStatus === 'paid' && bill.paidBy === 'u-store' && bill.amount === 12450, bill);
+  check('P6 the server has it paid, and by whom', bill.paymentStatus === 'paid' && bill.paidBy === 'u-sup' && bill.amount === 12450, bill);
   /* the details */
   await store.click('[data-act="spFix"]');
   await store.waitForSelector('#sp-gstin');

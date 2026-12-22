@@ -249,8 +249,9 @@ test('a write that fails says so and keeps what was typed; with no signal it say
 });
 
 /* ================================================================== 5. a bill */
+/* CHANGED ON PURPOSE (small rules R1): the storekeeper marks no bill paid; these two are the supervisor's. */
 test('a bill opens as a step; Mark paid is asked once, on the bill read again, and the supplier says what is owed now', async () => {
-  const w = world('store', stores()), s = open(w, 'supplier', { id: 'v1' });
+  const w = world('supervisor', stores()), s = open(w, 'supplier', { id: 'v1' });
   await s.tap('spBill', 'b1');
   assert.ok(s.step && /Mark paid/.test(s.see()) && s.step.o.body.indexOf('ctSupplier') < 0, 'its supplier is this one: no way to it');
   w.db.purchases[0].billPhoto = 'https://x/p.jpg';
@@ -261,11 +262,24 @@ test('a bill opens as a step; Mark paid is asked once, on the bill read again, a
   assert.ok(s.see().indexOf('Total ₹550 Bills 1 Oldest 2 days') > 0, s.see());
 });
 test('Not yet, or a bill somebody else paid meanwhile: nothing is written', async () => {
-  const w = world('store', stores()), s = open(w, 'supplier', { id: 'v1' });
+  const w = world('supervisor', stores()), s = open(w, 'supplier', { id: 'v1' });
   await s.tap('spBill', 'b1'); answer = false; await s.tap('ctMarkPaid');
   assert.deepStrictEqual([w.writes.length, !!s.step], [0, true]);
   answer = true; w.db.purchases[0].paymentStatus = 'paid'; await s.tap('ctMarkPaid');
   assert.deepStrictEqual([w.writes.length, asked.length, s.step], [0, 1, null]);
+});
+
+test('Mark paid is the owner\'s and the supervisor\'s: of the eight roles two have the button, the rest read the badge and the total', () => {
+  const button = [];
+  ['owner', 'supervisor', 'store', 'mechanic', 'crewmanager', 'office', 'driver', 'conductor'].forEach((role) => {
+    const w = world(role, stores()), html = global.NextCounter.billBody(BILLS[0], w.db, w.ctx), t = text(html);
+    assert.ok(t.indexOf('Total ₹12,450') >= 0 && t.indexOf('Unpaid') >= 0, role + ': ' + t);
+    if (html.indexOf('data-act="ctMarkPaid"') >= 0) { button.push(role); assert.ok(html.indexOf('data-control="bill-markpaid"') >= 0, role); }
+  });
+  assert.deepStrictEqual(button, ['owner', 'supervisor']);
+  /* and inside the supplier, which draws the same body */
+  const w = world('store', stores()), s = open(w, 'supplier', { id: 'v1' });
+  return s.tap('spBill', 'b1').then(() => assert.ok(s.step && !/Mark paid/.test(s.see()) && /Unpaid/.test(s.see()), s.see()));
 });
 
 /* ================================================================== 6. arriving, unread */

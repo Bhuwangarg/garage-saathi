@@ -1103,8 +1103,10 @@ test('a bill with no number says so on the bill, the list is headed by the suppl
     'the payment states carry no mark of their own');
 });
 
+/* CHANGED ON PURPOSE (small rules R1): Mark paid was the storekeeper's here and in R9.9. It is the owner's and the
+ * supervisor's now, so the supervisor marks. */
 test('a saved bill says in words that it cannot be changed, and Mark paid is a control that works', async () => {
-  const l = asRole('u-store');
+  const l = asRole('u-sup');
   const sheet = l.win.Store.billSheet(model(l), 'pur-1');
   assert(/A saved bill cannot be changed\. Ask a supervisor\./.test(sheet));
   assert(/data-act="stMarkPaid"/.test(sheet));
@@ -1114,16 +1116,39 @@ test('a saved bill says in words that it cannot be changed, and Mark paid is a c
   assert.strictEqual(l.db.puts.length, 1);
   const b = l.db.puts[0].obj;
   assert.strictEqual(b.paymentStatus, 'paid');
-  assert.strictEqual(b.paidBy, 'u-store');
+  assert.strictEqual(b.paidBy, 'u-sup');
   assert(b.paidAt > 0);
   assert.strictEqual(b.amount, 28400, 'marking a bill paid changed another field');
   assert.strictEqual(b.billNo, 'MT-991');
 });
 
 test('a paid bill draws no Mark paid control at all', () => {
-  const l = asRole('u-store');
+  const l = asRole('u-sup');
   const sheet = l.win.Store.billSheet(model(l), 'pur-3');
   assert.strictEqual(countOf(sheet, /data-act="stMarkPaid"/g), 0);
+});
+
+test('a storekeeper reads Paid or Unpaid and is offered neither the button nor the choice; their delivery is entered unpaid', async () => {
+  const l = asRole('u-store');
+  const sheet = l.win.Store.billSheet(model(l), 'pur-1');
+  assert(/28,400/.test(sheet) && /MIDAS TYRE/.test(sheet), 'the bill itself is not drawn');
+  assert.strictEqual(countOf(sheet, /data-act="stMarkPaid"/g), 0, 'the storekeeper is offered Mark paid');
+  await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-1' } }), preventDefault: function () {} });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(l.db.puts, [], 'a press from an old page wrote the payment');
+  const draft = () => ({ supplier: 'MIDAS TYRE', billNo: 'MT-992', total: 1300, model: '', paid: 'pending', lines: [{ key: 'k1', partId: 'p-ok', qty: 2, rate: 650 }] });
+  l.win.Store._receive({ photos: [{ url: 'u1' }], reading: false, draft: draft() });
+  assert.strictEqual(countOf(l.win.Store.receiveSheet(model(l)), /stBillPaid/g), 0, 'the storekeeper is asked Unpaid or Paid');
+  /* a draft that says paid all the same is entered unpaid */
+  l.win.Store._receive({ photos: [], reading: false, draft: Object.assign(draft(), { paid: 'paid' }) });
+  await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stReceiveSave' } }), preventDefault: function () {} });
+  await new Promise((r) => setTimeout(r, 20));
+  const bill = l.db.puts.filter((p) => p.store === 'purchases')[0];
+  assert(bill, 'the delivery was not saved: ' + JSON.stringify(l.toasts));
+  assert.deepStrictEqual([bill.obj.paymentStatus, bill.obj.paidAt, bill.obj.paidBy], ['pending', null, null]);
+  const s = asRole('u-sup');
+  s.win.Store._receive({ photos: [], reading: false, draft: draft() });
+  assert.strictEqual(countOf(s.win.Store.receiveSheet(model(s)), /data-field="stBillPaid"/g), 1, 'the supervisor lost the choice');
 });
 
 /* =====================================================================================================
@@ -1781,18 +1806,18 @@ async function r9PaidRule(l, opts) {
   assert.strictEqual(l.db.puts.length - before, opts.no ? 0 : 1, opts.no ? 'Cancel wrote the payment' : 'Mark paid did not write it');
 }
 test('R9.9a "Mark paid" asks first, naming the supplier and the amount; Cancel writes nothing; yes writes it', async () => {
-  await r9PaidRule(asRole('u-store'), { no: true });
-  await r9PaidRule(asRole('u-store'));
+  await r9PaidRule(asRole('u-sup'), { no: true });
+  await r9PaidRule(asRole('u-sup'));
 });
 test('R9.9b a bill with no supplier is asked about by its amount alone', async () => {
-  const l = asRole('u-store', { cache: { purchases: [{ id: 'pur-9', supplier: '', billNo: 'X1', amount: 1500, paymentStatus: 'pending', at: Date.now() }] } });
+  const l = asRole('u-sup', { cache: { purchases: [{ id: 'pur-9', supplier: '', billNo: 'X1', amount: 1500, paymentStatus: 'pending', at: Date.now() }] } });
   await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-9' } }), preventDefault: function () {} });
   await new Promise((r) => setTimeout(r, 0));
   const ask = l.confirms[l.confirms.length - 1];
   assert(ask && ask.text === 'Mark this bill, ₹1,500, paid?', 'the question: ' + JSON.stringify(ask));
 });
 test('R9.9c a "Mark paid" that is not saved says so', async () => {
-  const l = asRole('u-store');
+  const l = asRole('u-sup');
   l.win.DB.put = function () { return Promise.reject(new Error('the disk said no')); };
   await l.win.Store.onClick({ target: target({ attrs: { 'data-act': 'stMarkPaid', 'data-bill': 'pur-1' } }), preventDefault: function () {} });
   await new Promise((r) => setTimeout(r, 0));
@@ -1807,8 +1832,8 @@ test('MUTANT must fail: "Mark paid" writes without asking (round 9, item 9)', as
   fs.writeFileSync(f, src.replace(from, '    var now = Date.now(), next = {}, k;'));
   let red = false;
   try {
-    const l = load({ me: USERS.filter((u) => u.id === 'u-store')[0], screen: f });
-    l.me = USERS.filter((u) => u.id === 'u-store')[0]; l.win.S.user = l.me; l.win.S.cache = cacheOf();
+    const l = load({ me: USERS.filter((u) => u.id === 'u-sup')[0], screen: f });
+    l.me = USERS.filter((u) => u.id === 'u-sup')[0]; l.win.S.user = l.me; l.win.S.cache = cacheOf();
     try { await r9PaidRule(l, { no: true }); } catch (e) { red = true; }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   assert(red, 'a payment written although the question was answered no went unnoticed');
