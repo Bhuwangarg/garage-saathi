@@ -138,6 +138,9 @@ PORT_VARS = {
     # A bus's job history (gaps sweep, A3): "See all" on the bus sheet, the phone's two sheets and the desk's pane, and
     # a search that is not something typed into a form.
     "test_next_jobhistory_browser.js": "NEXTJH_PORT",
+    # Trip cash (parity P7): an allowance, the expenses of two people at once, a trip closed while a phone has no signal,
+    # each read back from the server.
+    "test_next_tripcash_browser.js": "NEXTTRIPCASH_PORT",
     # The two halves together (22 Dec, the sweep's seams): the real pages of Saathi Next, a device a person and no
     # browser, against the real server (v2_seam_kit.js). This one: two people on one record, one with no signal.
     "test_seam_data.js": "SEAMDATA_PORT",

@@ -50,6 +50,7 @@ global.S = { user: null, cache: {} };
 global.App = require(path.join(NEXT, 'app.js'));
 global.NextToday = require(path.join(NEXT, 'screens', 'today.js'));
 global.NextMoney = require(path.join(NEXT, 'screens', 'money.js'));
+global.NextTripCash = require(path.join(NEXT, 'sheets', 'tripcash.js'));   // the sheet Money's Trip cash row opens
 global.NextFleet = require(path.join(NEXT, 'screens', 'fleet.js'));
 global.NextInbox = require(path.join(NEXT, 'screens', 'inbox.js'));
 const CO = require(path.join(NEXT, 'sheets', 'company.js'));
