@@ -60,6 +60,9 @@ var NextYard = (function (root) {
   function esc(s) { return K().esc(s); }
   function tt(id, a) { return W.t(id, a); }
   function live(l) { return (l || []).filter(function (x) { return x && !x._deleted; }); }
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here. A yard with
+     no bus in it may only be one whose cards have not come, so nothing here is called empty and nothing is counted. */
+  function arriving(ctx) { return ctx.arriving ? ctx.arriving() : ''; }
   function byId(list, id) {
     for (var i = 0; i < (list || []).length; i++) if (list[i] && String(list[i].id) === String(id)) return list[i];
     return null;
@@ -225,9 +228,10 @@ var NextYard = (function (root) {
 
   var FILTER_WORD = { notStarted: 'flYChipNot', started: 'flYChipStarted', part: 'flYChipPart' };
 
-  function listHtml(cache, now, ctx, view) {
+  function listHtml(cache, now, ctx, view, coming) {
     var K1 = K(), seg = view.seg, me = ctx.user;
     var all = rows(cache, seg, now, { q: view.q, filter: view.filter, me: me });
+    if (!all.length && coming) return K1.skeleton(3);
     if (!all.length) {
       var sure = !view.q && !view.filter;
       if (view.q) return '<p class="k-foot fl-empty">' + esc(tt('flYEmptyFound')) + '</p>';
@@ -243,7 +247,8 @@ var NextYard = (function (root) {
   function openWord(n) { return n === 1 ? tt('flYOpenOne') : tt('flYOpenN', [n]); }
 
   function mechHtml(cache, ctx) {
-    var K1 = K(), ms = mechanics(cache);
+    var K1 = K(), ms = mechanics(cache), coming = arriving(ctx);
+    if (!ms.length && coming) return '';
     /* S6's "See all" is the head's link (slot yardMech, link: true); null for anyone who does not hold its cap */
     var link = typeof App !== 'undefined' && App.slotRows ? App.slotLink('yardMech', ctx) : null;
     var head = link ? { title: tt('flYMechanics'), link: link } : tt('flYMechanics');
@@ -251,7 +256,7 @@ var NextYard = (function (root) {
     return K1.group({
       head: head,
       rows: ms.map(function (m) {
-        return K1.row({ act: 'flMech', args: m.id, avatar: { id: m.id, name: m.name }, title: m.name, right: openWord(m.open), chevron: true });
+        return K1.row({ act: 'flMech', args: m.id, avatar: { id: m.id, name: m.name }, title: m.name, right: coming ? '' : openWord(m.open), chevron: true });
       })
     });
   }
@@ -274,20 +279,20 @@ var NextYard = (function (root) {
     var cache = cacheNow(), now = ctx.now(), u = ctx.user || {};
     ensureLoaded(ctx, redraw);
     var loaded = STORES.every(function (n) { return Array.isArray(cache[n]); });
-    var n = counts(cache, now, u);
+    var n = counts(cache, now, u), coming = arriving(ctx);
     var segs = [{ id: 'yard', label: tt('flYSegYard') }];
     if (ctx.can('outsideJob')) segs.push({ id: 'away', label: tt('flYSegAway') });
     segs.push({ id: 'done', label: tt('flYSegDone') });
     if (!segs.some(function (s) { return s.id === v.seg; })) v.seg = 'yard';
-    var list = function () { return listHtml(cacheNow(), ctx.now(), ctx, v); };
+    var list = function () { return listHtml(cacheNow(), ctx.now(), ctx, v, arriving(ctx)); };
 
     var html = '<div class="fl fl-yard">' + (opts.head || '') + K1.search({ id: 'fl-yard-q', placeholder: tt('flYSearch') });
     html += K1.segmented({ id: 'flSeg', items: segs, on: v.seg }).replace('data-args="away"', 'data-args="away" data-control="yard-seg-away"');
     if (v.seg === 'yard') {
       html += K1.chips({ id: 'flChip', on: v.filter, items: [
-        { id: 'notStarted', label: tt('flYChipNot'), count: n.notStarted },
-        { id: 'started', label: tt('flYChipStarted'), count: n.started },
-        { id: 'part', label: tt('flYChipPart'), count: n.part }
+        { id: 'notStarted', label: tt('flYChipNot'), count: coming ? undefined : n.notStarted },
+        { id: 'started', label: tt('flYChipStarted'), count: coming ? undefined : n.started },
+        { id: 'part', label: tt('flYChipPart'), count: coming ? undefined : n.part }
       ] });
     }
     if (v.seg === 'away' && typeof App !== 'undefined' && App.slotRows) html += App.slotGroup('yardAway', ctx);
@@ -315,7 +320,8 @@ var NextYard = (function (root) {
   function render(el, ctx) {
     var K1 = K(), cache = cacheNow(), now = ctx.now(), u = ctx.user || {};
     var n = counts(cache, now, u);
-    var head = K1.header({ title: tt('flYTitle'), sub: n.buses === 1 ? tt('flYSubOne') : tt('flYSub', [n.buses]), avatar: { id: u.id, name: u.name } });
+    var sub = arriving(ctx) || (n.buses === 1 ? tt('flYSubOne') : tt('flYSub', [n.buses]));
+    var head = K1.header({ title: tt('flYTitle'), sub: sub, avatar: { id: u.id, name: u.name } });
     if (ctx.can('addJob')) head += '<div class="fl-cta">' + K1.button({ label: tt('flYNew'), icon: 'plus', act: 'flNew', control: 'yard-new' }) + '</div>';
     body(el, ctx, { head: head });
     K1.on(el, 'flNew', function (b) { ctx.open('newJob', {}); });
@@ -325,12 +331,12 @@ var NextYard = (function (root) {
   function mechSheet(args, ctx) {
     var K1 = K(), id = String(args && args.id), users = live(ctx.rows('users')), buses = live(ctx.rows('buses'));
     var name = nameOf(users, id);
-    var now = ctx.now();
+    var now = ctx.now(), coming = arriving(ctx);
     var list = live(ctx.rows('jobcards')).filter(function (c) { return J().inYard(c) && J().onJob(c, id); }).sort(byAge);
     var body = list.length ? '<div class="fl-cards">' + list.map(function (c) { return cardHtml(rowOf(c, 'yard', now, users, buses), 'yard'); }).join('') + '</div>'
-      : '<p class="k-foot fl-empty">' + esc(tt('flYMechNone')) + '</p>';
+      : coming ? K1.skeleton(2) : '<p class="k-foot fl-empty">' + esc(tt('flYMechNone')) + '</p>';
     return {
-      name: 'yardMech', title: tt('flYMechTitle', [name || id]), detent: 'large', body: body,
+      name: 'yardMech', title: tt('flYMechTitle', [name || id]), sub: coming || undefined, detent: 'large', body: body,
       onOpen: function (h) { K1.on(h.el, 'flOpen', function (b) { ctx.open('job', { id: String(b.args) }, b); }); }
     };
   }

@@ -13,6 +13,7 @@
  *     invented on a shared record, a selfie is a hosted url never bytes
  *   - a control is drawn only to a role that holds its cap, and every control a cap names is in the markup
  *   - the camera on a job card is given to no role whose photo the server refuses, all eight asked (next_server_roles.js)
+ *   - while the first copy of the records is arriving, nothing here is called empty and nothing is counted
  *   - every word these files register has English and Hindi; floor.css has no hex or rgba() and uses only tokens
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
@@ -48,6 +49,7 @@ global.Outside = require(path.join(ROOT, 'v2', 'outside.js'));
 global.Night = require(path.join(ROOT, 'v2', 'night.js'));
 const Caps = require(path.join(ROOT, 'v2', 'caps.js'));
 global.Caps = Caps;
+const first = require('./next_first_copy.js');
 
 const reg = { screens: {}, sheets: {}, controls: {} };
 global.App = {
@@ -709,6 +711,47 @@ test('the four hero states are drawn: Up next with the big start button, Finishe
 test('the mechanic\'s screen never draws another mechanic\'s card', () => {
   const html = draw('mywork', ctxFor('mechanic', null, null, 'u-m1'));
   assert.ok(!has(html, 'RJ14 PA 4161') && !has(html, 'radiator leak'), 'j2 is Imran\'s');
+});
+
+/* ------------------------------------------------------------------ the first copy of the records is still arriving */
+
+const NONE = { jobcards: [], buses: [], users: [], drivers: [], attendance: [], parts: [] };
+
+test('my work while the first copy is arriving: a mechanic whose cards have not come is not told that there is no job for him, nor that he has not checked in', () => {
+  const draws = (cache) => (over) => draw('mywork', ctxFor('mechanic', over, cache, 'u-m1'), cache);
+  first.bothWays(draws(NONE), { whole: () => [W.t('flMNoneTitle'), W.t('flMNoneSub'), W.t('flMNothingElse'), W.t('flMNothingDone'), W.t('flMNext', [0]), W.t('flMDoneToday', [0]), W.t('flMEyeOut', ['Suresh'])] });
+  /* the cards that have come are his: they are drawn, and what they are not yet is counted */
+  const some = Object.assign({}, NONE, { jobcards: [mine('j1'), mine('j3'), mine('j5')], buses, users });
+  first.bothWays(draws(some), {
+    drawn: () => ['XX00 RR 0102', 'clutch slipping', 'UP78 CT 7433', 'MH12 DE 3094'],
+    whole: () => [W.t('flMNext', [1]), W.t('flMDoneToday', [1]), W.t('flMEyeOut', ['Suresh'])]
+  });
+  /* what he looks for and is not among them may only not have come */
+  My.view.q = 'zebra';
+  try { first.bothWays(draws(some), { whole: () => [W.t('flMNoMatch')] }); } finally { My.view.q = ''; }
+  /* more than fit: the way to all of them is there, and how many there are is not said of half */
+  const lots = Object.assign({}, some, { jobcards: Array.from({ length: 12 }, (x, n) => mine('j1', { id: 'lots-' + n, startAt: null })) });
+  first.bothWays(draws(lots), { whole: () => [W.t('flMSeeAll', [11])] });
+  assert.ok(has(draws(lots)({ arriving: () => 'Loading' }), 'data-act="flSeeAll">See all<'));
+  /* his check-in has come: it is said */
+  global.Profile = { state: () => ({ checkedIn: true, at: NOW - 2 * HR }) };
+  try { first.bothWays(draws(NONE), { drawn: () => [W.t('flMEyeIn', ['Suresh', '18:30'])], silent: true }); } finally { delete global.Profile; }
+});
+test('the Yard while the first copy is arriving: no "0 buses in the workshop", no "No buses standing", no open jobs counted for a mechanic', () => {
+  const draws = (cache) => (over) => draw('yard', ctxFor('supervisor', over, cache, 'u-sup'), cache);
+  first.bothWays(draws(NONE), { whole: () => [W.t('flYSub', [0]), W.t('flYEmptyYard'), W.t('flYChipNot') + ' 0', W.t('flYChipStarted') + ' 0', W.t('flYChipPart') + ' 0', W.t('flYNoMech')] });
+  const some = Object.assign({}, NONE, { jobcards: jobcards.filter((c) => c.id === 'j1' || c.id === 'j3'), buses, users });
+  first.bothWays(draws(some), {
+    drawn: () => ['XX00 RR 0102', 'UP78 CT 7433', 'Suresh', 'Imran', 'Mukesh'],
+    whole: () => [W.t('flYSub', [2]), W.t('flYChipNot') + ' 2', W.t('flYChipPart') + ' 1', W.t('flYOpenOne'), W.t('flYOpenN', [2]), W.t('flYOpenN', [0])]
+  });
+});
+test('a mechanic\'s cards, and a job card opened from a link, while the first copy is arriving: neither "No open cards" nor "not on this device"', () => {
+  const sheet = (name, args, cache, uid) => (over) => { const s = reg.sheets[name](args, ctxFor('supervisor', over, cache, uid || 'u-sup')); return s.title + ' ' + (s.sub || '') + ' ' + s.body; };
+  const some = Object.assign({}, NONE, { jobcards: [jobcards[0]], users, buses });
+  first.bothWays(sheet('yardMech', { id: 'u-m3' }, some), { whole: () => [W.t('flYMechNone')], drawn: () => ['Mukesh'] });
+  first.bothWays(sheet('yardMech', { id: 'u-m1' }, some), { drawn: () => ['Suresh', 'XX00 RR 0102'] });
+  first.bothWays(sheet('job', { id: 'j1' }, NONE), { whole: () => [W.t('flJNotFound')] });
 });
 
 /* ------------------------------------------------------------------ 5. the rest */

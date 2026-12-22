@@ -363,8 +363,10 @@ var NextCompany = (function (root) {
     if (!ctx.can('viewCompanyBilling')) return lockedSpec('byCompany', W.t('coBy'));
     var M = Money(), period = args && args.period || M._state.period, now = ctx.now();
     function draw() {
-      var b = billing(cacheNow(), period, ctx.now(), M);
-      if (b.missing.length) return { b: b, html: K.skeleton(3) };
+      /* No company and no total while the first copy of the data is arriving (app.js ctx.arriving; App makes this sheet
+         again when it is here): a bill added up from the part that has come could be copied and sent. */
+      var b = billing(cacheNow(), period, ctx.now(), M), coming = ctx.arriving ? ctx.arriving() : '';
+      if (b.missing.length || coming) return { b: b, html: K.skeleton(3) };
       if (!b.any && !b.none) return { b: b, html: K.empty({ icon: 'receipt', title: W.t('coEmpty') }) };
       var rows = [];
       b.rows.forEach(function (g) {

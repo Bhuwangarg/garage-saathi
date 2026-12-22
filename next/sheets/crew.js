@@ -1156,6 +1156,7 @@ var NextCrew = (function (root) {
   function queueOf(ctx) {
     return nameQueue(ctx.rows('rbassign'), ctx.rows('rbalias'), ctx.rows('rbaliasai'), rows(ctx, 'drivers'));
   }
+  function arriving(ctx) { return ctx.arriving ? ctx.arriving() : ''; }
   /* untraced reviews on this bus: what a confirmed name would put a person on */
   function reviewsOn(reg) {
     var CR = root.CrewRv, body = CR && CR.state ? CR.state().body : null, n = 0, key = normReg(reg);
@@ -1176,8 +1177,12 @@ var NextCrew = (function (root) {
         '<button type="button" class="fl-ib" data-act="crElse" data-args="' + esc(q.id) + '">' + esc(t('crElse')) + '</button>' +
         '<button type="button" class="fl-ib" data-act="crNot" data-args="' + esc(q.id) + '">' + esc(t('crNotPerson')) + '</button></div></div>';
     }
+    /* While the first copy of the data is arriving (app.js ctx.arriving) a name already answered may read as one that is
+       not, and an empty list as all done: neither is drawn, and App makes the sheet again when the copy is here. */
     function bodyHtml() {
+      var coming = arriving(ctx);
       if (!online()) return offlineGroup();
+      if (coming) return Kt.skeleton(3);
       var q = queueOf(ctx), out = '', last = null;
       if (!q.length) return Kt.empty({ icon: 'check-circle', title: t('crAllDone') });
       q.slice(0, CAP).forEach(function (x) {
@@ -1186,7 +1191,7 @@ var NextCrew = (function (root) {
       });
       return out;
     }
-    function subText() { return online() ? t('crLeftN', [queueOf(ctx).length]) : undefined; }
+    function subText() { return online() ? arriving(ctx) || t('crLeftN', [queueOf(ctx).length]) : undefined; }
     return {
       name: 'rvNames', title: t('crNames'), sub: subText(), detent: 'large', body: bodyHtml(),
       onOpen: function (h) {
@@ -1271,7 +1276,7 @@ var NextCrew = (function (root) {
       title: function (ctx) {
         ensure(ctx, ['drivers', 'rbassign', 'rbalias', 'rbaliasai']);
         if (!online() || unread(ctx, 'rbassign') || unread(ctx, 'rbalias')) return null;
-        return queueOf(ctx).length ? t('crNames') : null;
+        return queueOf(ctx).length && !arriving(ctx) ? t('crNames') : null;
       },
       right: function (ctx) { return String(queueOf(ctx).length); } });
     A.slot('personNotes', { cap: 'crewNote', sheet: 'crewNote', icon: 'plus', order: 10,

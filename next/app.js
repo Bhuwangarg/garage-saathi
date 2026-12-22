@@ -371,9 +371,86 @@ var App = (function (root) {
       open: function (name, args, originEl) { return sheet(name, args, originEl); },
       go: function (id) { return go(id); },
       redraw: function () { if (sess()) sess().redraw(); },
+      arriving: arriving,
       desk: !!desk
     };
     return c;
+  }
+
+  /* ===== The first copy ====================================================================================== */
+
+  /* On a first sign-in the stores fill page by page, in seconds on a good line and in minutes on a bad one, and a list
+     that is empty meanwhile is empty because its rows are not here yet. A mechanic with seven jobs read "No job for you
+     right now", and a supervisor "0 buses in the workshop" (review, 22 Dec 2026). So until the first copy is whole a
+     screen calls nothing empty and gives no figure of the whole: it draws the kit's skeleton, as it does over a store
+     it has not read, and says "Loading" where its count stands. The rows that have come are drawn as they come. The
+     live app's Today does the same (v2/screens/today.js, audit A5).
+
+     Session.replica().filling asks this of every poll. Here it is asked of the first copy alone:
+       - once one whole sync is done (Sync's lastSyncAt, which each person's copy has of its own) it is never asked
+         again, so a morning's catching up takes no list away;
+       - it ends at the top of the server's table as it stood when the copy began. What is saved meanwhile puts that top
+         up again and `filling` with it, and a tracker saves an event every few seconds;
+       - it ends when the stores have been read again, not when the last page is on the device: in between, a screen
+         would still say it of the rows it read before.
+     A store that cannot be read has no part in it, so no screen waits for one.
+     The GPS events come after everything else (PullApply's last pass) and can take as long again. Nothing waits for them
+     but what is made of them alone. */
+  var LOOK_MS = 300;
+  var copies = { most: copyOf(null), gps: copyOf(null) };
+  var plain = 0;               // how often the answer was given to somebody with no redraw of its own (see sheet())
+
+  function copyOf(id) { return { who: id, top: 0, due: false, again: [] }; }
+  function syncInfo() {
+    var s = root.Sync;
+    try { return s && s.info ? s.info() : null; } catch (e) { return null; }
+  }
+  function here(k, i) {
+    var c = copies[k];
+    if (!c.top) c.top = Number(i.tableMax) || 0;
+    return !!i.lastSyncAt || (c.top > 0 && (k === 'gps' ? i.lastRevDeferred : i.lastRev) >= c.top);
+  }
+
+  /* ctx.arriving(redraw): '' when the first copy is on the device, else what to say of it: "Loading", or that it needs a
+     connection. `redraw` is an open sheet's own, called once when the copy is here: Session draws the screen again and
+     never a sheet. ctx.arriving(redraw, 'gpsevents') asks it of the GPS events. */
+  function arriving(redraw, store) {
+    var k = store === 'gpsevents' ? 'gps' : 'most', u = state().user, i = syncInfo();
+    if (!u || !i) return '';
+    if (copies[k].who !== u.id) copies[k] = copyOf(u.id);
+    var c = copies[k];
+    if (!c.due) {
+      if (here(k, i)) return '';
+      c.due = true;
+      look(k);
+    }
+    if (typeof redraw !== 'function') plain++;
+    else if (c.again.indexOf(redraw) < 0) c.again.push(redraw);
+    return t(i.status === 'offline' || i.status === 'nosession' ? 'shOffline' : 'kitLoading');
+  }
+  function look(k) {
+    var c = copies[k];
+    setTimeout(function () {
+      var u = state().user, i = syncInfo();
+      if (c !== copies[k]) return;
+      if (!u || u.id !== c.who || !i) { copies[k] = copyOf(null); return; }     // signed out, and the open sheets with it
+      if (!here(k, i)) { look(k); return; }
+      var ctx = context(false), done = function () {
+        if (c !== copies[k]) return;
+        var again = c.again;
+        c.due = false;
+        c.again = [];
+        underTyping(function (onScreen) {
+          again.forEach(function (fn) {
+            try { fn(); } catch (e) { if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e); }
+          });
+          /* Session leaves a screen alone while somebody types in a search box on it, and until they left the box it
+             would say "Loading" over the rows that have come. So it is drawn now, and they type on. */
+          if (onScreen) draw(); else ctx.redraw();
+        });
+      };
+      ctx.load(Object.keys(state().cache || {})).then(done, done);
+    }, LOOK_MS);
   }
 
   /* ===== Sheets ============================================================================================== */
@@ -390,7 +467,9 @@ var App = (function (root) {
     }
     var K = kit();
     usageCount('screens', name);
+    var was = plain;
     var spec = fn(args, context(isDesk()));
+    var waits = plain !== was;                 // it says of something that it is still arriving, and is drawn once
     if (!spec) return null;
     /* A sheet function may return the spec (the contract), or a handle it opened itself (it has .el and
        .close): both work. A spec may carry `onOpen(handle)`, called here right after the kit opens it, which is
@@ -406,6 +485,25 @@ var App = (function (root) {
       var h = K.sheet.open(o);
       if (h) wire(h.el);
       if (h && typeof s.onOpen === 'function') s.onOpen(h);
+      /* ...so it is made again when the copy is here. `o` too: the desk draws a sheet again from it. A sheet whose own
+         record had not come had nothing to wire until now, unless it has been closed or is under another. (One that
+         hands over a promise of its spec is not made again. None does.) */
+      var again = function () {
+        var n = fn(args, context(isDesk()));
+        if (!n || n.body === undefined) return;
+        ['title', 'sub'].forEach(function (k) {
+          var line = h.el.querySelector('.k-sheet-' + k), v = n[k];
+          o[k] = v;
+          if (line) line.innerHTML = v ? (v.html !== undefined ? v.html : K.esc(v)) : '';
+        });
+        o.body = n.body;
+        h.update(n.body);
+        if (typeof o.onOpen !== 'function' && typeof n.onOpen === 'function') {
+          o.onOpen = n.onOpen;
+          if (h.el.isConnected) n.onOpen(h);
+        }
+      };
+      if (h && waits) arriving(again);
       return h;
     };
     if (typeof spec.then === 'function') return spec.then(function (s) { return s ? open(s) : null; });
@@ -546,6 +644,20 @@ var App = (function (root) {
       els.tabs.innerHTML = h.tabs ? K.tabbar({ items: tabItems(h), on: id }) : '';
     }
     if (opts && opts.entered) unlock();
+  }
+
+  /* fn draws screens or sheets again, and somebody may be typing in a search box of one. A screen and a sheet keep what is
+     searched for and put it in the new box; here the cursor is put back where it was. fn is told whether that box is on
+     the screen (on the desk a sheet is too). */
+  function underTyping(fn) {
+    var box = doc() && doc().activeElement;
+    if (!box || !box.classList || !box.classList.contains('k-search-in')) { fn(false); return; }
+    var from = box.selectionStart, to = box.selectionEnd, within = box.closest('[data-sheet]') || doc();
+    fn(!!box.closest('#screen'));
+    var now = within.querySelector('#' + box.id);
+    if (!now) return;
+    now.focus({ preventScroll: true });
+    now.setSelectionRange(from, to);
   }
 
   /* A tab. Instant, nothing animates (4.12). Tapping the one already open goes to its top and clears its search. */

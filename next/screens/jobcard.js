@@ -647,7 +647,9 @@ var NextJob = (function (root) {
     var id = args && args.id;
     var c = byId(ctx.rows('jobcards'), id);
     if (!c || !guard(c, ctx.user)) {
-      return { name: 'job', title: tt('flJNotFound'), detent: 'large', body: K().empty({ icon: 'warning', title: tt('flJNotFound') }) };
+      /* while the first copy of the data is arriving (app.js ctx.arriving) it may only not have come */
+      var coming = ctx.arriving ? ctx.arriving() : '';
+      return { name: 'job', title: coming || tt('flJNotFound'), detent: 'large', body: coming ? K().skeleton(4) : K().empty({ icon: 'warning', title: tt('flJNotFound') }) };
     }
     var KT = K();
     var spec = {

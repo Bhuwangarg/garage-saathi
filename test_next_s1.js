@@ -14,6 +14,8 @@
  *   - "last seen" is the newest matching event, "not matched" is not "no position", and the scan over a 40,000-event fixture is timed
  *   - every row/button is drawn only to a role that holds its capability, and the fill form says "cannot be changed" only to
  *     a login without editFuelFill
+ *   - while the first copy of the records is arriving, Fleet's pages and sheets call nothing empty and work nothing out of what
+ *     has come, and a bus is looked for until the GPS events are here
  *   - every ba word has English and Hindi, and the files carry no emoji, hex colour or inset shorthand
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
@@ -49,6 +51,7 @@ global.NextToday = require(path.join(NEXT, 'screens', 'today.js'));
 global.NextFleet = require(path.join(NEXT, 'screens', 'fleet.js'));
 require(path.join(NEXT, 'screens', 'counter.js'));
 const BA = require(path.join(NEXT, 'sheets', 'busadmin.js'));
+const first = require('./next_first_copy.js');
 
 const DAY = 86400000;
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();
@@ -502,6 +505,93 @@ test('a corrected fill reads as a new fill does: the Diesel page and its trips, 
   const unmarked = asNew.map((f) => { const o = Object.assign({}, f); if (o.full === true) delete o.full; return o; });
   assert.deepStrictEqual(NextFleet.trips(unmarked), a.trips);
   assert(!Odo.mileage(bus(), unmarked.filter((f) => f.id !== 'n6')).ok, 'v2 took a fill with no mark for a full tank');
+});
+
+/* ------------------------------------------------------------------ the first copy of the records is still arriving */
+
+/* Fleet's pages and its sheets stand here because test_next_owner.js is red for another reason, and a red suite cannot go red. */
+const none = (over) => {
+  const c = {};
+  ['buses', 'drivers', 'jobcards', 'gatepasses', 'attendance', 'incidents', 'gpsevents', 'crewnotes', 'fuel', 'def', 'challans', 'users', 'meta'].forEach((s) => { c[s] = []; });
+  return Object.assign(c, over);
+};
+const page = (seg, role, cache) => (over) => {
+  const e = env(role, cache), was = NextFleet._state.seg, list = { innerHTML: '' };
+  const el = { innerHTML: '', addEventListener() {}, contains: () => true, querySelector: (q) => (q === '[data-n4-body]' ? list : null) };
+  NextFleet._state.seg = seg;
+  try { App.registry().screens.fleet.render(el, Object.assign(e.ctx, over)); return el.innerHTML + list.innerHTML; } finally { NextFleet._state.seg = was; }
+};
+const fleetSheet = (name, args, role, cache) => (over) => { const s = App.registry().sheets[name](args, Object.assign(env(role, cache).ctx, over)); return s.title + ' ' + (s.sub || '') + ' ' + s.body; };
+/* a bus with a job card and a person on it, a person whose bus has not come, two fills that make a trip */
+const some = () => none({
+  buses: [bus()],
+  drivers: [{ id: 'd1', name: 'Test Driver', crewRole: 'driver', busId: 'b1', driverSlot: 1, status: 'active', docs: {} }, { id: 'd2', name: 'Test Conductor', crewRole: 'conductor', status: 'active', docs: {} }],
+  jobcards: [{ id: 'j1', busId: 'b1', problem: 'Fan belt', status: 'open', createdAt: NOW - 2 * DAY }],
+  attendance: [{ id: 'a1', userId: 'd1', type: 'in', at: NOW - 2 * DAY, late: true }],
+  fuel: [{ id: 'f1', busId: 'b1', at: NOW - 4 * DAY, loggedAt: NOW - 4 * DAY, litres: 100, cost: 9000, odometer: 99400, full: true }, { id: 'f2', busId: 'b1', at: NOW - 2 * DAY, loggedAt: NOW - 2 * DAY, litres: 100, cost: 9000, odometer: 99900, full: true }]
+});
+
+test('Buses while the first copy is arriving: no "0 buses", no "No buses yet"; a bus that has come is listed, and is not said to be on the road', () => {
+  first.bothWays(page('buses', 'owner', none()), { whole: () => [W.t('n4FlBuses', [0]), W.t('n4FlNoBuses')] });
+  first.bothWays(page('buses', 'owner', some()), { drawn: () => ['RJ14 PA 1023'], whole: () => [W.t('n4FlBusesRoad', [1, 0]), W.t('n4FlShop'), W.t('n4FlRoad')] });
+  assert.deepStrictEqual(['Loading', ''].map((coming) => NextFleet.busRows(some(), NOW, coming).rows.map((r) => r.where)), [[null], ['shop']]);
+});
+test('People while the first copy is arriving: no "0 crew", nobody "under this filter", and nobody is given a score out of what has come', () => {
+  first.bothWays(page('people', 'owner', none()), { whole: () => [W.t('n4FlCrewCount', [0]), W.t('n4FlNoCrewList'), W.t('n4FlScoreFoot', [W.t('justNow')])] });
+  first.bothWays(page('people', 'owner', some()), { drawn: () => ['Test Driver', 'Test Conductor'], whole: () => [W.t('n4FlCrewCount', [2])] });
+  const pills = (over) => (page('people', 'owner', some())(over).match(/n4-pill n4-pill-\w+">\d+</g) || []).length;
+  assert.deepStrictEqual([pills({ arriving: () => 'Loading' }), pills({}) > 0], [0, true], 'the pills with a figure in them');
+});
+test('Fuel while the first copy is arriving: no "No fills yet", no litres of a month half here, no km/l, and no "last" fill', () => {
+  first.bothWays(page('fuel', 'owner', none()), { whole: () => [W.t('n4FlFuelNone')] });
+  first.bothWays(page('fuel', 'owner', some()), {
+    drawn: () => ['RJ14 PA 1023', '₹9,000', W.t('n4FlFillHistory')],
+    whole: () => [W.t('n4FlMonthL') + ' ' + W.t('n4FlLitresV', [200]), W.t('n4FlByBus'), W.t('n4FlLastLogged'), W.t('n4FlTripKm', [500])]
+  });
+});
+test('Reviews while the first copy is arriving: a traced review whose person has not come does not say that nobody was traced', () => {
+  global.CrewRv = { ensure: () => ({ state: 'ready', body: { reviews: [{ id: 'r1', stars: 4, comment: 'On time', boardAt: '2026-12-05', regNo: 'RJ14 PA 1023', crew: [{ crewId: 'd9' }] }] } }), personOf: () => null, state: () => ({ body: null }) };
+  try { first.bothWays(page('reviews', 'owner', none()), { drawn: () => ['On time', 'RJ14 PA 1023'], whole: () => [W.t('n4FlRvNobody')], zeros: true }); } finally { delete global.CrewRv; }
+});
+test('the sheets of a bus, a person and a fill while the first copy is arriving: no "No jobs yet", "No crew on this bus" or "No notes yet", and no figure', () => {
+  const bare = none({ buses: [bus()], drivers: [{ id: 'd2', name: 'Test Conductor', crewRole: 'conductor', status: 'active', docs: {} }] });
+  first.bothWays(fleetSheet('bus', { id: 'b1' }, 'owner', bare), { drawn: () => ['RJ14 PA 1023'], whole: () => [W.t('n4FlNoHistory'), W.t('n4FlNoCrew'), W.t('n4FlStateRoad')] });
+  /* the group of its job cards says it too: with none of them here it is not a blank row */
+  const early = first.words(fleetSheet('bus', { id: 'b1' }, 'owner', bare)({ arriving: () => 'Loading' }));
+  assert(early.indexOf(W.t('n4FlHistory') + ' Loading') >= 0, early);
+  first.bothWays(fleetSheet('bus', { id: 'b1' }, 'owner', none()), { whole: () => [W.t('n4FlNoBuses')], silent: true });
+  first.bothWays(fleetSheet('bus', { id: 'b1' }, 'owner', some()), { drawn: () => ['Test Driver', 'Fan belt'], whole: () => [W.t('n4FlStateShop'), W.t('n4FlMileage') + ' 5.0'], quiet: true });
+  first.bothWays(fleetSheet('person', { id: 'd2' }, 'owner', bare), { drawn: () => ['Test Conductor'], whole: () => [W.t('n4FlNoNotes'), W.t('n4FlIncidents') + ' 0'] });
+  first.bothWays(fleetSheet('fuelFill', { key: 'fuel:f2' }, 'owner', some()), { drawn: () => ['RJ14 PA 1023'], whole: () => [W.t('n4FlTripKm', [500])], quiet: true });
+  /* every card of the bus is behind "See all 7": the number of all of them */
+  const seven = some();
+  seven.jobcards = [1, 2, 3, 4, 5, 6, 7].map((i) => ({ id: 'k' + i, busId: 'b1', problem: 'Job ' + i, status: 'done', createdAt: NOW - i * DAY }));
+  first.bothWays(fleetSheet('bus', { id: 'b1' }, 'owner', seven), { drawn: () => ['Job 1', 'Job 5'], whole: () => [W.t('seeAll') + ' 7'], quiet: true });
+  /* what the bus has cost this month, its part and its two fills: a sum of all of them too */
+  const M = global.NextMoney = require(path.join(NEXT, 'screens', 'money.js')), paid = Object.assign(none(), some());
+  M.STORES.forEach((s) => { paid[s] = paid[s] || []; });
+  Object.assign(paid.jobcards[0], { status: 'done', jobDate: '2026-12-02', labourHours: 0, externalCost: 0, partsUsed: [{ partId: 'p1', qty: 1, cost: 2000 }] });
+  try { first.bothWays(fleetSheet('bus', { id: 'b1' }, 'owner', paid), { drawn: () => ['Fan belt'], whole: () => ['₹20,000'], quiet: true }); } finally { delete global.NextMoney; }
+});
+test('logging a fill while the first copy is arriving: the panel under the reading does not call it the first fill of the bus', () => {
+  const at = { at: NOW, odo: 100500, litres: 50, full: true };
+  assert(first.words(NextFleet.panelHtml(bus(), [], at)).indexOf(W.t('n4FlPnFirst')) >= 0);
+  assert.strictEqual(first.words(NextFleet.panelHtml(bus(), [], Object.assign({ coming: 'Loading' }, at))), 'Loading');
+  assert.strictEqual(first.words(NextFleet.panelHtml(bus(), some().fuel, Object.assign({ coming: 'Loading' }, at))), 'Loading', 'nor counts the run from the last fill that happens to be here');
+});
+/* The GPS events come after everything else and the oldest first, so of a bus the first of them do not name nothing is
+   known yet, and the newest that has come is not its last. */
+test('a bus is looked for until the GPS events are here: not "Not matched to a tracker", no Link GPS, no last position that is only the last to have come', () => {
+  const b = bus(), said = (events, coming) => {
+    const e = env('owner', { buses: [b], gpsevents: events }), asked = [];
+    e.ctx.arriving = (redraw, store) => { asked.push([typeof redraw, store]); return store === 'gpsevents' ? coming : ''; };
+    const t = App.slotRows('busTop', e.ctx, b);
+    assert.deepStrictEqual(asked[0], ['function', 'gpsevents'], 'it is told when they are here, and asks of them, not of the rest');
+    return first.words(t[0]);
+  };
+  const old = [{ id: 'g1', reg: 'RJ14PA1023', at: NOW - 3 * 3600000 }];
+  assert.deepStrictEqual([said([], 'Loading'), said(old, 'Loading')], [W.t('baSeenWait'), W.t('baSeenWait')]);
+  assert.deepStrictEqual([said([], ''), said(old, '')], [W.t('baNoTracker'), 'Last seen 3 h ago']);
 });
 
 /* ------------------------------------------------------------------ the sheets draw */

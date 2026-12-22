@@ -233,11 +233,16 @@ var NextSetup = (function (root) {
       paint();
     }
 
-    /* the one read: the row as it stands now, not the cache (a second person may have saved a minute ago) */
+    /* the one read: the row as it stands now, not the cache (a second person may have saved a minute ago). No row while
+       the first copy of the data is arriving (app.js ctx.arriving) is one that is not here yet: a form of blanks would
+       say that nothing has ever been set. */
     function read() {
       if (offline()) { draw(); return; }
-      Promise.resolve(D.get('meta', 'garage')).then(function (row) { g = row || { key: 'garage' }; draw(); },
-        function () { g = false; draw(); });
+      Promise.resolve(D.get('meta', 'garage')).then(function (row) {
+        if (!row && ctx.arriving && ctx.arriving(read)) return;
+        g = row || { key: 'garage' };
+        draw();
+      }, function () { g = false; draw(); });
     }
 
     var onOnline = function () { if (mode === 'offline') read(); else K.afterPress(draw); };      // the form, whatever is pressed in it (kit.js)

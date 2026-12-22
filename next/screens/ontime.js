@@ -949,9 +949,12 @@ var NextOnTime = (function (root) {
 
   function busKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
 
+  function busesOf(ts) { return (ts.ctx.rows('buses') || []).filter(function (b) { return b && !b._deleted && !b.archived && b.status !== 'archived' && b.regNo; }); }
+
   function pickListHtml(ts) {
     var K = Kt(), t = ts.trip, q = busKey(ts.q), cur = busKey(t.reg), dis = ts.saving !== null;
-    var buses = ts.buses;
+    /* while the first copy of the data is arriving (app.js ctx.arriving) a bus that is not listed may only not have come */
+    var buses = ts.buses, coming = ts.ctx.arriving ? ts.ctx.arriving(ts.again) : '';
     function row(id, title, sub, right, isCur) {
       var key = id === null ? '' : String(id);
       var r = right;
@@ -962,8 +965,9 @@ var NextOnTime = (function (root) {
       return dis ? h.replace('<button type="button"', '<button type="button" aria-disabled="true"') : h;
     }
     var rows = [row(null, W.t('btClearBus'), W.t('btClearSub'))];
-    if (!buses.length) return K.group({ rows: rows }) + K.empty({ icon: 'bus', title: W.t('btNoBuses') });
     var hits = buses.filter(function (b) { return !q || busKey(b.regNo).indexOf(q) >= 0; });
+    if (!hits.length && coming) return K.group({ rows: rows }) + K.skeleton(3);
+    if (!buses.length) return K.group({ rows: rows }) + K.empty({ icon: 'bus', title: W.t('btNoBuses') });
     hits.sort(function (a, b) {
       var x = busKey(a.regNo) === cur ? 0 : 1, y = busKey(b.regNo) === cur ? 0 : 1;
       return x - y || String(a.regNo).localeCompare(String(b.regNo));
@@ -1001,9 +1005,13 @@ var NextOnTime = (function (root) {
   function showPick(ts) {
     if (!ts.can || !ts.trip) return Promise.resolve();
     ts.mode = 'pick'; ts.q = ''; ts.saving = null; ts.failed = null;
+    ts.again = ts.again || function () {               // the list alone, under what is typed
+      var box = ts.open && ts.mode === 'pick' && ts.h && ts.h.el ? ts.h.el.querySelector('.bt-pick') : null;
+      if (box) { ts.buses = busesOf(ts); box.innerHTML = pickListHtml(ts); }
+    };
     return Promise.resolve(ts.ctx.load(['buses'])).then(null, function () { /* the replica already held is drawn */ }).then(function () {
       if (!ts.open) return;
-      ts.buses = (ts.ctx.rows('buses') || []).filter(function (b) { return b && !b._deleted && !b.archived && b.status !== 'archived' && b.regNo; });
+      ts.buses = busesOf(ts);
       drawTrip(ts);
     });
   }

@@ -164,6 +164,9 @@ PORT_VARS = {
     # A row's label beside a long value (22 Dec), measured at 360 px and on the desk, in both languages: the label is read
     # whole and the value gives way.
     "test_next_labels_browser.js": "NEXTLABELS_PORT",
+    # The first copy on its way (22 Dec): what every place and sheet says before the records are here, with the server's
+    # pages held back one by one, for all eight roles.
+    "test_next_first_copy_browser.js": "NEXTFIRST_PORT",
     # On time against the real server (the seams, 22 Dec): the timetable, the positions and the recompute of one half as
     # the other half draws them, for the owner's phone and the supervisor's desk, and refused to everybody else.
     "test_next_ontime_browser.js": "NEXTBUS_PORT",

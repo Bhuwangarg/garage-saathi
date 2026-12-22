@@ -254,7 +254,7 @@ var NextBusAdmin = (function (root) {
     return res;
   }
 
-  var seenLoad = null, seenBus = null;
+  var seenLoad = null, seenBus = null, seenCtx = null;
   function seenText(res, now) {
     if (!res.matched) return W.t('baNoTracker');
     if (res.at === null) return W.t('baNoPos');
@@ -263,25 +263,32 @@ var NextBusAdmin = (function (root) {
   /* gpsevents is not in the cache until something asks (it is the one big store). The bus sheet draws the row at once
      with "Looking for ...", the load is asked for once, and when it lands the row is written over in place and the
      Link GPS row is taken away if the bus turns out to match a tracker. The sheet is not drawn again: that would lose
-     the scroll and any open dialog. */
+     the scroll and any open dialog.
+     On a first copy of the data the events come last of all, the oldest first (app.js ctx.arriving). Until they are here a
+     bus none of them names is not "not matched", and the newest one is not its last: the row goes on looking, and is
+     written over when they are. */
   function askEvents(ctx) {
     if (seenLoad) return;
-    seenLoad = Promise.resolve(ctx.load(['gpsevents'])).then(function () {
-      seenLoad = null;
-      var d = root.document, bus = seenBus, ev = cacheNow().gpsevents;
-      if (!d || !bus || !Array.isArray(ev)) return;
-      var res = seenFor(ev, bus.regNo);
-      var t = d.querySelector('[data-control="bus-lastseen"] .k-row-title');
-      if (t) t.textContent = seenText(res, ctx.now());
-      var g = d.querySelector('[data-control="bus-gps"]');
-      if (g && res.matched && g.parentNode) g.parentNode.removeChild(g);
-    }, function () { seenLoad = null; });
+    seenLoad = Promise.resolve(ctx.load(['gpsevents'])).then(function () { seenLoad = null; writeSeen(); }, function () { seenLoad = null; });
   }
+  function writeSeen() {
+    var d = root.document, bus = seenBus, ev = cacheNow().gpsevents;
+    if (!d || !bus || !Array.isArray(ev) || seenComing(seenCtx)) return;
+    var res = seenFor(ev, bus.regNo);
+    var t = d.querySelector('[data-control="bus-lastseen"] .k-row-title');
+    if (t) t.textContent = seenText(res, seenCtx.now());
+    var g = d.querySelector('[data-control="bus-gps"]');
+    if (g && res.matched && g.parentNode) g.parentNode.removeChild(g);
+  }
+  /* People takes the events out of the cache again once it has counted them (fleet.js gpsRead) */
+  function seenHere() { if (Array.isArray(cacheNow().gpsevents)) writeSeen(); else askEvents(seenCtx); }
+  function seenComing(ctx) { return ctx.arriving ? ctx.arriving(seenHere, 'gpsevents') : ''; }
   function lastSeenTitle(ctx, bus) {
     if (!bus) return null;
     var ev = cacheNow().gpsevents;
-    if (!Array.isArray(ev)) { seenBus = bus; askEvents(ctx); return W.t('baSeenWait'); }
-    return seenText(seenFor(ev, bus.regNo), ctx.now());
+    seenBus = bus; seenCtx = ctx;
+    if (!Array.isArray(ev)) { askEvents(ctx); return W.t('baSeenWait'); }
+    return seenComing(ctx) ? W.t('baSeenWait') : seenText(seenFor(ev, bus.regNo), ctx.now());
   }
   function linkGpsTitle(ctx, bus) {
     if (!bus) return null;

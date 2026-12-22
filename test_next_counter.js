@@ -13,6 +13,7 @@
  *   - an unknown stock figure is never "none left" (v2's three zeroes), and Order is drawn only for a real zero
  *   - a control is drawn only to a role that holds its cap, and every control a cap names is in the markup
  *   - what the part sheet offers a role is what the server takes from it, for all eight (next_server_roles.js)
+ *   - while the first copy of the records is arriving, nothing here is called empty and no figure is worked out of half of it
  *   - every word the two files register has English and Hindi
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
@@ -42,6 +43,7 @@ global.fmt = require(path.join(ROOT, 'v2', 'fmt.js'));
 global.Seats = require(path.join(ROOT, 'v2', 'seats.js'));
 const Caps = require(path.join(ROOT, 'v2', 'caps.js'));
 global.Caps = Caps;
+const first = require('./next_first_copy.js');
 const V2Store = require(path.join(ROOT, 'v2', 'screens', 'store.js'));
 
 /* A stub App records what the two files register. profile.js is loaded for real: Me calls Profile.state / checkIn. */
@@ -480,6 +482,49 @@ test('my reports: mine only, newest first, with what became of each', () => {
 });
 
 /* ------------------------------------------------------------------ 5. words, controls, floor */
+
+/* ------------------------------------------------------------------ the first copy of the records is still arriving */
+
+const NONE = {};
+Object.keys(CACHE).forEach((s) => { NONE[s] = []; });
+
+test('the Counter while the first copy is arriving: not "Nobody is waiting", not "No shelf has been counted yet", no match worked out of half the counts', () => {
+  C._reset();
+  const draws = (cache, o) => (over) => C.html(ctxFor('store', over, cache), Object.assign({ ready: true }, o));
+  first.bothWays(draws(NONE), { whole: () => [W.t('ctNobody'), W.t('ctNoCountYet')] });
+  first.bothWays(draws(CACHE), {
+    drawn: () => ['Clutch Plate × 1', 'Coolant 5 L × 5', 'Brake Pad Set'],
+    whole: () => [W.t('ctLeft', [3]), W.t('ctMatch', [50])]
+  });
+  /* more than fit: the way to all of them is there, and how many there are is not said of half */
+  const lots = Object.assign({}, CACHE, {
+    parts: [1, 2, 3, 4, 5, 6].map((n) => ({ id: 'low' + n, name: 'Low part ' + n, qty: 1, reorderLevel: 5 })),
+    jobcards: Array.from({ length: 21 }, (x, n) => ({ id: 'w' + n, busId: 'b1', status: 'in-progress', partRequests: [{ id: 'w' + n + 'r', partId: 'low1', qty: 1, status: 'requested', requestedAt: NOW - 60000 }] }))
+  });
+  first.bothWays(draws(lots), { drawn: () => ['Low part 5'], whole: () => [W.t('seeAll') + ' 21', W.t('seeAll') + ' 6'] });
+  ['ctMoreWaiting', 'ctLow'].forEach((act) => assert.ok(has(draws(lots)({ arriving: () => 'Loading' }), 'data-act="' + act + '"'), act));
+  /* the search field says how many parts there are to find: the whole number, or none */
+  const box = (over) => /placeholder="([^"]*)"/.exec(draws(CACHE)(over))[1];
+  assert.deepStrictEqual([box({ arriving: () => 'Loading' }), box({})], [W.t('ctSearchAny'), W.t('ctSearchN', [4])]);
+  first.bothWays(draws(CACHE, { query: 'gearbox' }), { whole: () => [W.t('ctNoResults', ['gearbox'])], silent: true });
+  first.bothWays(draws(CACHE, { query: 'clutch' }), { drawn: () => ['Clutch Plate'], quiet: true });
+});
+test('the part sheet and the bills while the first copy is arriving: no "Nothing has moved yet", no figure of a month half here, no "No supplier bills yet"', () => {
+  const sheet = (name, args, cache) => (over) => { const s = reg.sheets[name](args, ctxFor('store', over, cache)); return s.title + ' ' + (s.sub || '') + ' ' + s.body; };
+  first.bothWays(sheet('part', { id: 'p1' }, Object.assign({}, NONE, { parts })), { whole: () => [W.t('ctNoHistory'), W.t('ctIssuedMonth') + ' 0'], drawn: () => ['Clutch Plate'] });
+  first.bothWays(sheet('part', { id: 'p1' }, CACHE), { whole: () => [W.t('ctIssuedMonth') + ' 1'], drawn: () => [W.t('ctHistory')], quiet: true });
+  first.bothWays(sheet('bills', undefined, NONE), { whole: () => [W.t('ctNoBills')], silent: true });
+  first.bothWays(sheet('bills', undefined, CACHE), { drawn: () => ['Balaji Spares', 'Sharma Auto Electricals'], quiet: true });
+});
+test('Me while the first copy is arriving: a driver is not told that he has no bus tonight, nor that he missed the week; he can check in', () => {
+  const draws = (cache) => (over) => M.html(dctx(over, cache), { ready: true });
+  first.bothWays(draws(NONE), { whole: () => [W.t('meNoBus'), W.t('meDaysOf', [0])] });
+  const week = [{ id: 'a1', userId: 'u-d1', type: 'in', at: at(8, 0, -1) }];
+  first.bothWays(draws(Object.assign({}, MECACHE, { attendance: week })), { drawn: () => ['RJ14 PB 8117', 'Volvo 9600 Sleeper'], whole: () => [W.t('meDaysOf', [1])] });
+  const early = draws(NONE)({ arriving: () => 'Loading' });
+  assert.ok(has(early, 'data-act="meCheck"'), 'nobody at a gate waits for a sync');
+  [W.t('meBusTonight'), W.t('meAttendance')].forEach((head) => assert.ok(first.words(early).indexOf(head + ' Loading') >= 0, 'beside ' + head + ': ' + first.words(early)));
+});
 
 test('every word the two files register has English and Hindi', () => {
   const all = global.W.all();

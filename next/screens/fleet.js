@@ -233,6 +233,10 @@ var NextFleet = (function (root) {
   function Ic(n, s) { return root.Icon(n, s); }
   function esc(s) { return Kt().esc(s); }
   function normReg(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here. The rows
+     that have come are drawn. None is called missing, and nothing is worked out of what is still coming: where a bus is
+     (no card yet reads as on the road), a score, a km/l, a month's litres. */
+  function arriving(ctx, redraw) { return T().arriving(ctx, redraw); }
 
   var state = { seg: 'buses', chip: null, q: '', limit: CAP, view: 'worst', rv: 'all', fuelKind: 'fuel', fuelAll: false, fuelHist: 10 };
 
@@ -276,8 +280,8 @@ var NextFleet = (function (root) {
 
   /* Every bus with where it is, for the list. Sorted as the spec says: the workshop first, then away, then papers due
      soonest, then by registration. */
-  function busRows(cache, now) {
-    var u = T(), buses = list(cache.buses) || [], st = u.standing(cache), known = st.onRoad !== null, out = [], i;
+  function busRows(cache, now, coming) {
+    var u = T(), buses = list(cache.buses) || [], st = u.standing(cache), known = st.onRoad !== null && !coming, out = [], i;
     for (i = 0; i < buses.length; i++) {
       var b = buses[i];
       if (!live(b)) continue;
@@ -305,10 +309,11 @@ var NextFleet = (function (root) {
   var WHERE_DOT = { road: 'green', shop: 'amber', away: 'grey' };
   var WHERE_WORD = { road: 'n4FlRoad', shop: 'n4FlShop', away: 'n4FlAway' };
 
-  function busListHtml(model) {
+  function busListHtml(model, coming) {
     var K = Kt(), rows = model.rows.filter(function (r) {
       return (!state.chip || r.where === state.chip) && matches(state.q, r.reg + r.model);
     });
+    if (!rows.length && coming) return K.skeleton(5);
     if (!model.rows.length) return K.empty({ icon: 'bus', title: W.t('n4FlNoBuses') });
     if (!rows.length) {
       return state.q ? K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoMatch', [state.q])) + '</span>' } })] })
@@ -341,8 +346,8 @@ var NextFleet = (function (root) {
   function busesBody(ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     u.ensureLoaded(ctx, BUS_STORES);
-    var m = busRows(cache, now);
-    var count = m.known && m.onRoad !== null ? W.t('n4FlBusesRoad', [u.group(m.total), u.group(m.onRoad)]) : W.t('n4FlBuses', [u.group(m.rows.length)]);
+    var coming = arriving(ctx), m = busRows(cache, now, coming);
+    var count = coming || (m.known && m.onRoad !== null ? W.t('n4FlBusesRoad', [u.group(m.total), u.group(m.onRoad)]) : W.t('n4FlBuses', [u.group(m.rows.length)]));
     var legend = '<div class="n4-legend">' + ['road', 'shop', 'away'].map(function (w) {
       return '<button type="button" class="n4-lg' + (state.chip === w ? ' on' : '') + '" data-act="n4Chip" data-args="' + w + '" aria-pressed="' + (state.chip === w) + '">' +
         '<span class="k-dot-s k-bg-' + WHERE_DOT[w] + '"></span>' + esc(W.t(WHERE_WORD[w])) + '</button>';
@@ -350,7 +355,7 @@ var NextFleet = (function (root) {
     if (!cache.buses) return K.skeleton(5);
     return toolbar(K.search({ id: 'n4-fq', placeholder: W.t('n4FlSearchBus') }), ctx, 'busesTool') +
       slotGroup('busesTop', ctx) +
-      '<p class="n4-count">' + esc(count) + '</p>' + (m.known ? legend : '') + '<div data-n4-list>' + busListHtml(m) + '</div>';
+      '<p class="n4-count">' + esc(count) + '</p>' + (m.known ? legend : '') + '<div data-n4-list>' + busListHtml(m, coming) + '</div>';
   }
 
   /* ===== people ============================================================================================ */
@@ -570,9 +575,9 @@ var NextFleet = (function (root) {
     try { var a = CR && CR.ensure ? CR.ensure() : null; return a && a.body && Array.isArray(a.body.reviews) ? a.body : null; } catch (e) { return null; }
   }
 
-  function crewRows(cache, now, can) {
+  function crewRows(cache, now, can, coming) {
     var seats = root.Seats ? root.Seats.of(list(cache.drivers) || []) : null;
-    var sc = scores(cache, now, can('crewPerf') ? rvBody() : null);
+    var sc = coming ? {} : scores(cache, now, can('crewPerf') ? rvBody() : null);
     var regOf = {};
     (list(cache.buses) || []).forEach(function (b) { if (live(b)) regOf[b.id] = String(b.regNo || b.id); });
     var all = (list(cache.drivers) || []).filter(live), out = [];
@@ -610,8 +615,9 @@ var NextFleet = (function (root) {
     return '<span class="n4-pill n4-pill-' + (score < 55 ? 'red' : score < 70 ? 'amber' : 'green') + '">' + score + '</span>';
   }
 
-  function peopleListHtml(rows, can) {
+  function peopleListHtml(rows, can, coming) {
     var K = Kt(), view = viewRows(rows, state.view).filter(function (r) { return matches(state.q, r.name + r.reg); });
+    if (!view.length && coming) return K.skeleton(5);
     if (!view.length) return state.q ? K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoMatch', [state.q])) + '</span>' } })] })
       : K.empty({ icon: 'people', title: W.t('n4FlNoCrewList') });
     var shown = view.slice(0, state.limit);
@@ -643,7 +649,7 @@ var NextFleet = (function (root) {
     gpsWatch(ctx);
     if (ctx.can('crewPerf') && root.CrewRv && root.CrewRv.ensure) { try { root.CrewRv.ensure(); } catch (e) { /* the score waits for it */ } }
     if (!cache.drivers || gpsFirst(cache)) return K.skeleton(5);
-    var rows = crewRows(cache, now, ctx.can);
+    var coming = arriving(ctx), rows = crewRows(cache, now, ctx.can, coming);
     var chips = [{ id: 'worst', label: W.t('n4FlChipWorst') }];
     if (ctx.can('manageDrivers')) chips.push({ id: 'expiring', label: W.t('n4FlChipExpiring') }, { id: 'docs', label: W.t('n4FlChipDocs') });
     chips.push({ id: 'left', label: W.t('n4FlChipLeft') });
@@ -652,9 +658,9 @@ var NextFleet = (function (root) {
     var at = u.lastSyncAt();
     return toolbar(K.search({ id: 'n4-fq', placeholder: W.t('n4FlSearchCrew') }), ctx, 'peopleTool') +
       '<div class="n4-chiprow">' + K.chips({ id: 'n4View', on: state.view, items: chips }) + '</div>' + slotGroup('peopleTop', ctx) +
-      '<p class="n4-count">' + esc(W.t('n4FlCrewCount', [u.group(current)])) + '</p>' +
-      '<div data-n4-list>' + peopleListHtml(rows, ctx.can) + '</div>' +
-      '<p class="k-foot">' + esc(W.t('n4FlScoreFoot', [at ? K.ago(at, now) : W.t('justNow')])) + '</p>';
+      '<p class="n4-count">' + esc(coming || W.t('n4FlCrewCount', [u.group(current)])) + '</p>' +
+      '<div data-n4-list>' + peopleListHtml(rows, ctx.can, coming) + '</div>' +
+      (coming ? '' : '<p class="k-foot">' + esc(W.t('n4FlScoreFoot', [at ? K.ago(at, now) : W.t('justNow')])) + '</p>');
   }
 
   /* ===== fuel ============================================================================================== */
@@ -787,7 +793,7 @@ var NextFleet = (function (root) {
     if (!cache.fuel || !cache.buses) return K.skeleton(4);
     var regOf = {};
     (list(cache.buses) || []).forEach(function (b) { if (live(b)) regOf[b.id] = String(b.regNo || b.id); });
-    var st = fuelStats(cache, now);
+    var coming = arriving(ctx), st = fuelStats(coming ? {} : cache, now);
     var tiles = '<div class="k-tiles">' +
       K.tile({ label: W.t('n4FlMonthL'), value: st.monthL === null ? '—' : W.t('n4FlLitresV', [u.group(Math.round(st.monthL))]) }) +
       (ctx.can('money') ? K.tile({ label: W.t('n4FlMonthRs'), value: st.monthRs === null ? '—' : u.lakh(st.monthRs, 2) }) : '') +
@@ -801,7 +807,7 @@ var NextFleet = (function (root) {
     var toCheck = st.check.length ? K.group({ head: W.t('n4FlToCheck'), rows: st.check.map(function (c) {
       return K.row({ act: 'n4Bus', args: String(c.busId), title: c.reg, sub: c.why, chevron: true });
     }) }) : '';
-    var all = fuelRows(cache), last = lastLogged(cache);
+    var all = fuelRows(cache), last = coming ? null : lastLogged(cache);
     var lastH = last ? K.group({ rows: [K.row({
       act: 'n4Fill', args: last.kind + ':' + last.r.id, icon: { name: 'clock', tone: 'grey' }, title: W.t('n4FlLastLogged'),
       sub: W.t('n4FlLastLoggedSub', [regOf[last.r.busId] || String(last.r.busId || ''), whoName(cache, last.r.by != null ? last.r.by : last.r._createdBy)]),
@@ -819,8 +825,8 @@ var NextFleet = (function (root) {
     });
     var moreHist = all.length > rows.length ? '<button type="button" class="k-btn k-btn-plain n4-more" data-act="n4FuelHist">' + esc(W.t('n4FlMore', [Math.min(20, all.length - rows.length)])) + '</button>' : '';
     var logBtn = ctx.can('addFuel') ? '<div class="n4-fuelbtn">' + K.button({ label: W.t('n4FlFuelLog'), icon: 'plus', act: 'n4FuelNew' }) + '</div>' : '';
-    return logBtn + lastH + tiles + byBus + toCheck +
-      (rows.length ? K.group({ head: W.t('n4FlFillHistory'), rows: rows }) + moreHist : K.empty({ icon: 'fuel', title: W.t('n4FlFuelNone') })) +
+    return logBtn + (coming ? '<p class="n4-count">' + esc(coming) + '</p>' : '') + lastH + tiles + byBus + toCheck +
+      (rows.length ? K.group({ head: W.t('n4FlFillHistory'), rows: rows }) + moreHist : coming ? K.skeleton(3) : K.empty({ icon: 'fuel', title: W.t('n4FlFuelNone') })) +
       slotGroup('fuelFoot', ctx);
   }
 
@@ -926,7 +932,8 @@ var NextFleet = (function (root) {
      the run and the km/l while the slip is still in their hand. o: {at, odo, litres, full, off}; odo and litres are
      numbers or null; o.ref (lastInfo) is the reading the Save checks against, which may be the bus's own (a job card's) and
      higher than the last fill's: then it is said too, and the run is counted from it, so the panel and Save agree.
-     The figures come from trips(), the same code the Diesel page uses, so the two never disagree. */
+     The figures come from trips(), the same code the Diesel page uses, so the two never disagree. o.coming: the bus's
+     fills are still arriving (arriving()), and that is all it says: the last one here may not be the last. */
   function panelHtml(bus, fills, o) {
     if (!bus) return '';
     o = o || {};
@@ -937,6 +944,7 @@ var NextFleet = (function (root) {
     function soft(word) { return { html: '<i>' + esc(W.t(word)) + '</i>' }; }
     function rowH(label, fig, red) { return typeof fig === 'string' ? row(label, fig, red) : '<div class="n4-fp-r"><span>' + esc(label) + '</span>' + fig.html + '</div>'; }
     if (o.off) return line('n4FlPnOdoOff');
+    if (o.coming) return wrap('<p class="n4-fp-one">' + esc(o.coming) + '</p>');
     var mine = (fills || []).filter(function (f) { return live(f) && f.busId === bus.id && isNum(f.at); });
     var at = isNum(o.at) ? o.at : Infinity, last = null;
     mine.forEach(function (f) { if (isNum(f.odometer) && f.odometer > 0 && f.at <= at && (!last || f.at > last.at)) last = f; });
@@ -1029,7 +1037,7 @@ var NextFleet = (function (root) {
       var why = a && a.state === 'offline' ? 'n4FlRvOffline' : (a && a.state === 'failed' ? 'n4FlRvFailed' : 'n4FlRvAsking');
       return (a && (a.state === 'offline' || a.state === 'failed')) ? K.empty({ icon: 'cloud-off', title: W.t(why) }) : K.skeleton(3) + '<p class="k-foot">' + esc(W.t('n4FlRvAsking')) + '</p>';
     }
-    var names = {};
+    var names = {}, coming = arriving(ctx);
     (list(cache.drivers) || []).forEach(function (d) { if (live(d)) names[d.id] = String(d.name || d.id); });
     var all = a.body.reviews.filter(function (r) { return !!r; });
     all.sort(function (x, y) { return (reviewDay(y).ms || 0) - (reviewDay(x).ms || 0); });
@@ -1044,7 +1052,7 @@ var NextFleet = (function (root) {
     var cards = shown.map(function (r) {
       var tags = '';
       if (r.regNo) tags += '<span class="k-badge k-b-grey">' + esc(r.regNo) + '</span>';
-      (r.crew || []).forEach(function (c) { tags += '<span class="k-badge k-b-grey">' + esc(names[c.crewId] || W.t('n4FlRvNobody')) + '</span>'; });
+      (r.crew || []).forEach(function (c) { tags += '<span class="k-badge k-b-grey">' + esc(names[c.crewId] || coming || W.t('n4FlRvNobody')) + '</span>'; });
       if (!tags) tags = '<span class="k-badge k-b-grey">' + esc(W.t('n4FlRvNobody')) + '</span>';
       return '<div class="n4-card n4-rv">' + '<div class="n4-rv-h">' + (isNum(r.stars) ? stars(r.stars) : '') + '<span class="n4-rv-w">' + esc(reviewDay(r).text) + '</span></div>' +
         (r.comment ? '<p class="n4-rv-t">“' + esc(String(r.comment)) + '”</p>' : '') + '<div class="n4-rv-g">' + tags + '</div>' +
@@ -1081,8 +1089,8 @@ var NextFleet = (function (root) {
     function repaintList() {
       var host = el.querySelector('[data-n4-list]');
       if (!host) { repaintAll(); return; }
-      var cache = u.cacheNow(), now = ctx.now();
-      host.innerHTML = seg === 'people' ? peopleListHtml(crewRows(cache, now, ctx.can), ctx.can) : busListHtml(busRows(cache, now));
+      var cache = u.cacheNow(), now = ctx.now(), coming = arriving(ctx);
+      host.innerHTML = seg === 'people' ? peopleListHtml(crewRows(cache, now, ctx.can, coming), ctx.can, coming) : busListHtml(busRows(cache, now, coming), coming);
     }
     var box = el.querySelector('#n4-fq');
     if (box) {
@@ -1141,9 +1149,10 @@ var NextFleet = (function (root) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     var bus = null;
     (list(cache.buses) || []).forEach(function (b) { if (live(b) && String(b.id) === String(args && args.id)) bus = b; });
-    if (!bus) return { name: 'bus', title: W.t('buses'), detent: 'large', body: K.empty({ icon: 'bus', title: W.t('n4FlNoBuses') }) };
+    var coming = arriving(ctx);
+    if (!bus) return { name: 'bus', title: W.t('buses'), detent: 'large', body: coming ? K.skeleton(4) : K.empty({ icon: 'bus', title: W.t('n4FlNoBuses') }) };
     var st = u.standing(cache), id = String(bus.id);
-    var where = st.onRoad === null ? null : (st.shop[id] ? 'shop' : (st.awayBus[id] ? 'away' : 'road'));
+    var where = st.onRoad === null || coming ? null : (st.shop[id] ? 'shop' : (st.awayBus[id] ? 'away' : 'road'));
     var stateWord = where === 'shop' ? 'n4FlStateShop' : where === 'away' ? 'n4FlStateAway' : 'n4FlStateRoad';
     var tone = where === 'shop' ? 'amber' : where === 'away' ? 'grey' : 'green';
     var head = '<div class="n4-card n4-bushead">' + (where ? K.badge(W.t(stateWord), tone) : '') +
@@ -1157,13 +1166,13 @@ var NextFleet = (function (root) {
       service = left >= 0 ? W.t('n4FlServiceIn', [u.group(left)]) : W.t('n4FlServiceOver', [u.group(-left)]);
     }
     var cost = '—', M = root.NextMoney;
-    if (M && ctx.can('money')) {
+    if (M && ctx.can('money') && !coming) {
       var m = M.totals(cache, 'this', now);
       if (!m.missing.length) m.perBus.forEach(function (r) { if (String(r.busId) === id && r.complete) cost = u.lakh(r.total, 2); });
     }
     /* the bus's km/l over its trips of the last 30 days (saathi-next-diesel-ux.md), a dash when no trip gives a figure */
     var kmpl = '—';
-    if (list(cache.fuel)) {
+    if (list(cache.fuel) && !coming) {
       var agg = tripsKmpl(trips(list(cache.fuel).filter(function (f) { return live(f) && f.busId === bus.id; })).byBus[bus.id], now - 30 * DAY);
       if (agg) kmpl = kmplText(agg.kmpl);
     }
@@ -1179,7 +1188,7 @@ var NextFleet = (function (root) {
         return K.row({ act: 'n4Person', args: String(d.id), avatar: { id: d.id, name: d.name, src: faceOf(d) }, title: String(d.name || d.id), sub: W.t(s[1]), chevron: true });
       });
       var crewSlot = typeof App !== 'undefined' && App.slotRows ? App.slotRows('busCrew', ctx, bus) : [];
-      crewRowsH = K.group({ head: W.t('n4FlCrewTonight'), rows: (seatRows.length ? seatRows : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoCrew')) + '</span>' } })]).concat(crewSlot) });
+      crewRowsH = K.group({ head: W.t('n4FlCrewTonight'), rows: (seatRows.length ? seatRows : [K.row({ title: { html: '<span class="k-muted">' + esc(coming || W.t('n4FlNoCrew')) + '</span>' } })]).concat(crewSlot) });
     }
 
     /* All five kinds always draw (UI 2.2): a paper nobody recorded says so, and with addBus every row opens
@@ -1210,6 +1219,8 @@ var NextFleet = (function (root) {
       if (busCards.length > 5) {
         histRows.push(K.row({ act: 'slot', args: { sheet: 'jobHistory', args: { busId: id } }, title: W.t('seeAll') + ' ' + busCards.length, chevron: true, control: 'bus-jobs-all' }));
       }
+      /* while the first copy is arriving: the cards that are here, and not how many there are */
+      if (coming) histRows = cards.length ? histRows.slice(0, 5) : [K.row({ title: { html: '<span class="k-muted">' + esc(coming) + '</span>' } })];
       hist = K.group({ head: W.t('n4FlHistory'), rows: histRows });
     }
     /* and beside it the bus's breakdowns (next/sheets/breakdown.js), '' for a login that may not log one */
@@ -1253,7 +1264,7 @@ var NextFleet = (function (root) {
     var d = null;
     (list(cache.drivers) || []).forEach(function (x) { if (live(x) && String(x.id) === String(args && args.id)) d = x; });
     if (!d) return { name: 'person', title: W.t('people'), detent: 'large', body: K.empty({ icon: 'person', title: W.t('n4FlLoadError') }) };
-    var sc = scores(cache, now, ctx.can('crewPerf') ? rvBody() : null)[d.id];
+    var coming = arriving(ctx), sc = coming ? null : scores(cache, now, ctx.can('crewPerf') ? rvBody() : null)[d.id];
     var seat = root.Seats ? root.Seats.of(list(cache.drivers) || []).where(d.id) : null;
     var regOf = '';
     if (seat) (list(cache.buses) || []).forEach(function (b) { if (live(b) && String(b.id) === String(seat.busId)) regOf = String(b.regNo || b.id); });
@@ -1309,7 +1320,7 @@ var NextFleet = (function (root) {
     if (ctx.can('crewNote') && list(cache.crewnotes)) {
       var ns = list(cache.crewnotes).filter(function (n) { return live(n) && String(n.crewId || n.driverId) === String(d.id); }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); }).slice(0, 5);
       var noteSlot = typeof App !== 'undefined' && App.slotRows ? App.slotRows('personNotes', ctx, d) : [];
-      notes = K.group({ head: W.t('n4FlNotes'), rows: (ns.length ? ns.map(function (n) { return K.row({ title: String(n.text || n.note || ''), sub: isNum(n.at) ? K.ago(n.at, now) : undefined }); }) : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4FlNoNotes')) + '</span>' } })]).concat(noteSlot) });
+      notes = K.group({ head: W.t('n4FlNotes'), rows: (ns.length ? ns.map(function (n) { return K.row({ title: String(n.text || n.note || ''), sub: isNum(n.at) ? K.ago(n.at, now) : undefined }); }) : [K.row({ title: { html: '<span class="k-muted">' + esc(coming || W.t('n4FlNoNotes')) + '</span>' } })]).concat(noteSlot) });
     }
     return {
       name: 'person', title: String(d.name || d.id), detent: 'large',
@@ -1337,7 +1348,7 @@ var NextFleet = (function (root) {
       K.row({ title: W.t('n4FlLoggedOn'), sub: loggedText(cache, r, now), right: { text: K.ago(loggedAt(r), now) } })
     ];
     if (kind === 'fuel') {
-      var t = trips((list(cache.fuel) || []).filter(function (f) { return live(f) && f.busId === r.busId; })).byFill[r.id];
+      var t = arriving(ctx) ? null : trips((list(cache.fuel) || []).filter(function (f) { return live(f) && f.busId === r.busId; })).byFill[r.id];
       rows.push(K.row({ title: W.t('n4FlTrip'), right: { text: t && t.km !== null ? W.t('n4FlTripKm', [u.group(t.km)]) : '—' } }));
       rows.push(K.row({ title: W.t('n4FlMileage'), sub: t && t.kmpl === null ? tripWhy(t) : undefined, right: { text: t && t.kmpl !== null ? kmplText(t.kmpl) : '—' } }));
     }
@@ -1360,11 +1371,11 @@ var NextFleet = (function (root) {
     var K = Kt(), u = T();
     var cache = u.cacheNow();
     var form = { busId: args && args.busId != null ? args.busId : null, kind: args && args.kind === 'def' ? 'def' : 'fuel', busy: false, day: ymd(ctx.now()), noKm: false, full: true, odo: '', odoTouched: false };
-    var buses = (list(cache.buses) || []).filter(live);
+    function fleetNow() { return (list(u.cacheNow().buses) || []).filter(live); }     // not only the buses that were here when it opened
     /* Pump and Where (UI 4.7) are drawn and read by next/sheets/busadmin.js, the same code fuelEdit uses; without that file the form is as it was. */
     var BA = root.NextBusAdmin;
     var fx = BA && BA.fillExtra ? BA.fillExtra({ pumps: BA.knownPumps(list(cache.fuel) || []) }) : null;
-    function busOf(id) { for (var i = 0; i < buses.length; i++) if (buses[i].id === id) return buses[i]; return null; }
+    function busOf(id) { for (var i = 0, l = fleetNow(); i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
     /* the original fills the reading in from the bus, so only the digits that moved are typed; a typed reading is kept */
     function seed() {
       var b = busOf(form.busId);
@@ -1429,15 +1440,15 @@ var NextFleet = (function (root) {
         function check() {
           var b = busOf(form.busId), fills = list(u.cacheNow().fuel) || [];
           var broken = form.kind === 'def' && !!(b && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(b));
-          var c = bounds(b, fills); c.broken = broken;
+          var c = bounds(b, fills), coming = arriving(ctx, filled); c.broken = broken;
           var r = judge(c), v = vals();
           var at = atOf(b, fills, ctx.now()), back = at !== null && dayStart(at) < dayStart(ctx.now());
           var ph = el.querySelector('#n4-panelhost');
           if (ph) {
             var t = String(v.odometer == null ? '' : v.odometer).replace(/[,\s]/g, '');
-            ph.innerHTML = panelHtml(b, fills, { at: at === null ? ctx.now() : at, ref: lastInfo(b, fills, back ? at : undefined), odo: /^\d+$/.test(t) ? Number(t) : null, litres: numOf(v.litres), full: form.full, off: form.noKm });
+            ph.innerHTML = panelHtml(b, fills, { at: at === null ? ctx.now() : at, ref: lastInfo(b, fills, back ? at : undefined), odo: /^\d+$/.test(t) ? Number(t) : null, litres: numOf(v.litres), full: form.full, off: form.noKm, coming: coming });
           }
-          var lk = el.querySelector('#n4-lastkm'); if (lk) lk.textContent = lastKmText(lastInfo(b, fills, back ? at : undefined), !!b);
+          var lk = el.querySelector('#n4-lastkm'); if (lk) lk.textContent = coming || lastKmText(lastInfo(b, fills, back ? at : undefined), !!b);
           var btn = el.querySelector('[data-act="n4Save"]'), hint = el.querySelector('.n4-fuelsave .k-hint');
           if (btn) btn.setAttribute('aria-disabled', (r.ok || r.again) && !form.busy ? 'false' : 'true');
           if (hint) hint.textContent = r.ok ? '' : (r.again || r.reason);
@@ -1462,21 +1473,23 @@ var NextFleet = (function (root) {
           if (ev.target && ev.target.id === 'n4-nokm') { form.noKm = !!ev.target.checked; redraw(); }
           if (ev.target && ev.target.id === 'n4-full') { form.full = !!ev.target.checked; check(); }
         });
+        /* The pumps come from the fills, and the reading and the panel need them too: with the fills not loaded yet, or the
+           first copy still arriving, they are filled in when they are here. A reading nobody typed is the form's own, so it
+           is put right as well: the bus's own may be lower than its last fill's. */
+        function filled() {
+          if (fx) fx.setPumps(el, BA.knownPumps(list(u.cacheNow().fuel) || []));
+          if (!form.odoTouched && busOf(form.busId)) { var o = el.querySelector('#n4-odo'); seed(); if (o) o.value = form.odo; }
+          check();
+        }
         if (fx) {
           fx.wire(el);
-          /* the pumps come from the fills; with the fills not loaded yet the list is filled in when they are */
-          Promise.resolve(ctx.load(['fuel'])).then(function () {
-            fx.setPumps(el, BA.knownPumps(list(u.cacheNow().fuel) || []));
-            /* the reading and the panel need the fills too */
-            if (!form.odoTouched && busOf(form.busId)) { var o = el.querySelector('#n4-odo'); seed(); if (o && !o.value) o.value = form.odo; }
-            check();
-          }, function () { /* the box still takes any pump typed */ });
+          Promise.resolve(ctx.load(['fuel'])).then(filled, function () { /* the box still takes any pump typed */ });
         }
         K.on(el, 'n4Kind', function (b) { form.kind = String(b.args); redraw(); });
         K.on(el, 'n4PickBus', function () {
           K.picker({
             title: W.t('n4FlPickBus'), search: true,
-            items: buses.map(function (b) { return { id: String(b.id), title: String(b.regNo || b.id), sub: String(b.model || '') }; })
+            items: fleetNow().map(function (b) { return { id: String(b.id), title: String(b.regNo || b.id), sub: String(b.model || '') }; })
           }).then(function (it) {
             if (!it) return;
             form.busId = busOf(it.id) ? busOf(it.id).id : it.id;

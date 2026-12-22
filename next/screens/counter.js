@@ -537,6 +537,10 @@ var NextCounter = (function (root) {
     return '<div class="k-section"><h2 class="k-section-t">' + esc(title) + '</h2>' + (meta ? '<span class="ct-meta">' + esc(meta) + '</span>' : '') + '</div>';
   }
 
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here. Nobody at
+     the counter, a shelf never counted and a part that is not found may only not have come yet. */
+  function arriving(ctx, redraw) { return ctx.arriving ? ctx.arriving(redraw) : ''; }
+
   /* The whole Counter, as one string. o.ready: the stores have been read (without it the waiting list is a skeleton, the
      tiles are still there: a person with a mechanic in front of them must not wait for a sync to hand over a part);
      o.failed: they could not be; o.query: what is typed in the search field. */
@@ -548,18 +552,18 @@ var NextCounter = (function (root) {
     var q = o.query === undefined ? ui.query : o.query;
     var u = ctx.user || {}, moved = ledgerIndex(cache.ledger);
     var mayIssue = ctx.can('issuePart'), mayReceive = ctx.can('receiveStock');
-    var g = garageName(cache.meta), nParts = 0, i;
+    var g = garageName(cache.meta), nParts = 0, i, coming = arriving(ctx);
     for (i = 0; i < cache.parts.length; i++) if (cache.parts[i] && !cache.parts[i]._deleted) nParts++;
 
     var out = K.header({ title: W.t('counter'), sub: g ? W.t('ctStoreOf', [g]) : '', avatar: { id: u.id, name: u.name } });
-    out += K.search({ id: 'ct-q', placeholder: ready && nParts ? W.t('ctSearchN', [group(nParts)]) : W.t('ctSearchAny') });
+    out += K.search({ id: 'ct-q', placeholder: ready && nParts && !coming ? W.t('ctSearchN', [group(nParts)]) : W.t('ctSearchAny') });
 
     if (trim(q)) {
       var hits = partHits(cache.parts, q, HIT_CAP);
       out += sectionHead(W.t('ctFound'), '');
       out += hits.length
         ? K.group({ rows: hits.map(function (p) { return partRow(p, moved); }) })
-        : K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('ctNoResults', [trim(q)])) + '</span>' } })] });
+        : coming ? K.skeleton(2) : K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('ctNoResults', [trim(q)])) + '</span>' } })] });
       return '<div class="ct-screen ct-counter">' + out + '</div>';
     }
 
@@ -571,26 +575,26 @@ var NextCounter = (function (root) {
     /* Waiting at the counter */
     var rows = ready ? waitingNow(cache, now) : [];
     var shown = ui.showAll ? rows : rows.slice(0, WAIT_CAP);
-    out += sectionHead(W.t('waitingAtCounter'), ready && rows.length ? W.t('ctLeft', [rows.length]) : '');
+    out += sectionHead(W.t('waitingAtCounter'), coming || (ready && rows.length ? W.t('ctLeft', [rows.length]) : ''));
     if (failed) out += K.error({ title: W.t('ctFailed'), act: 'ctRetry' });
-    else if (!ready) out += K.skeleton(2);
+    else if (!ready || (coming && !rows.length)) out += K.skeleton(2);
     else if (!rows.length) out += K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('ctNobody')) + '</span>' } })] });
     else {
       out += '<div class="ct-waits">' + shown.map(function (r) { return waitCard(r, ctx, now, mayIssue); }).join('') + '</div>';
-      if (rows.length > shown.length) out += '<div class="ct-more">' + K.button({ label: W.t('seeAll') + ' ' + rows.length, kind: 'secondary', act: 'ctMoreWaiting' }) + '</div>';
+      if (rows.length > shown.length) out += '<div class="ct-more">' + K.button({ label: W.t('seeAll') + (coming ? '' : ' ' + rows.length), kind: 'secondary', act: 'ctMoreWaiting' }) + '</div>';
     }
 
     /* The shelf */
     if (ready && !failed) {
       out += sectionHead(W.t('ctShelfHead'), '');
-      out += ringCard(shelf(cache.audits), cache);
+      out += coming ? K.skeleton(1) : ringCard(shelf(cache.audits), cache);
       var lows = low(cache.parts);
       if (lows.length) {
         var lrows = lows.slice(0, LOW_CAP).map(function (p) {
           return K.row({ act: 'ctPart', args: String(p.id), dot: 'amber', title: String(p.name == null ? p.id : p.name),
             right: { text: W.t('ctReorderAt', [figure(p), group(Number(p.reorderLevel))]), tone: 'amber' } });
         });
-        if (lows.length > LOW_CAP) lrows.push(K.row({ act: 'ctLow', title: W.t('seeAll') + ' ' + lows.length, chevron: true }));
+        if (lows.length > LOW_CAP) lrows.push(K.row({ act: 'ctLow', title: W.t('seeAll') + (coming ? '' : ' ' + lows.length), chevron: true }));
         out += '<div class="ct-lows">' + K.group({ rows: lrows }) + '</div>';
       }
     }
@@ -663,20 +667,30 @@ var NextCounter = (function (root) {
 
   /* ===== Pickers (the kit's picker draws every row; the part list has 2,400) ================================= */
 
-  /* o: { title, placeholder, find(q) -> { rows: [{ id, title, sub }], more: n }, back }
+  /* make() -> { placeholder, find(q) -> { rows: [{ id, title, sub }], more: n }, back }, out of the stores as they are:
+     asked again when the first copy of them is here.
      Draws a search field and a capped list into sheet handle h; done(item) when one is chosen, done(null) for Back. */
-  function finderList(o, q) {
+  function finderList(o, q, coming) {
     var K = root.Kit, f = o.find(q), r;
+    if (!f.rows.length && coming) return K.skeleton(3);
     if (!f.rows.length) return '<div class="k-group">' + K.row({ title: { html: '<span class="k-muted">' + esc(W.t('kitNoResults', [q])) + '</span>' } }) + '</div>';
     r = '<div class="k-group">' + f.rows.map(function (it) { return K.row({ act: 'ctPickIt', args: String(it.id), title: it.title, sub: it.sub }); }).join('') + '</div>';
     if (f.more) r += '<p class="k-foot">' + esc(W.t('ctKeepTyping', [f.rows.length])) + '</p>';
     return r;
   }
-  function finder(h, o, done) {
-    var K = root.Kit, el = h.el;
+  function finder(h, make, ctx, done) {
+    var K = root.Kit, el = h.el, o = make(), mine = { o: o, done: done };
+    /* the first copy is here: the list alone, under what is typed; not once this sheet has gone back to its form, or on to
+       another list */
+    var again = function () {
+      var list = el.querySelector('#ct-pick-list');
+      if (el.__ctFinder !== mine || !list) return;
+      mine.o = make();
+      list.innerHTML = finderList(mine.o, el.querySelector('#ct-pick-q').value);
+    };
     h.update((o.back ? '<div class="ct-back">' + K.button({ label: W.t('ctBack'), kind: 'secondary', act: 'ctPickBack' }) + '</div>' : '') +
-      K.search({ id: 'ct-pick-q', placeholder: o.placeholder }) + '<div id="ct-pick-list">' + finderList(o, '') + '</div>');
-    el.__ctFinder = { o: o, done: done };
+      K.search({ id: 'ct-pick-q', placeholder: o.placeholder }) + '<div id="ct-pick-list">' + finderList(o, '', arriving(ctx, again)) + '</div>');
+    el.__ctFinder = mine;
     K.on(el, 'ctPickIt', function (b) {
       var fx = el.__ctFinder, hit = null, q = el.querySelector('#ct-pick-q'), all = fx.o.find(q ? q.value : '').rows, i;
       for (i = 0; i < all.length; i++) if (String(all[i].id) === String(b.args)) hit = all[i];
@@ -688,18 +702,18 @@ var NextCounter = (function (root) {
       el.addEventListener('input', function (ev) {
         if (!ev.target || ev.target.id !== 'ct-pick-q' || !el.__ctFinder) return;
         var list = el.querySelector('#ct-pick-list');
-        if (list) list.innerHTML = finderList(el.__ctFinder.o, ev.target.value);
+        if (list) list.innerHTML = finderList(el.__ctFinder.o, ev.target.value, arriving(ctx));
       });
     }
   }
   /* Its own sheet over the one that asked (two sheets at most). Resolves the item, or null if it is closed. */
-  function pickSheet(o) {
+  function pickSheet(title, make, ctx) {
     return new Promise(function (resolve) {
       var settled = false;
-      var wire = function (h) { finder(h, o, function (item) { settled = true; resolve(item); h.close(); }); };
+      var wire = function (h) { finder(h, make, ctx, function (item) { settled = true; resolve(item); h.close(); }); };
       /* over a second sheet with typing the kit asks first, and opens this after the answer or never (kit.js openSheet) */
       var h = root.Kit.sheet.open({
-        name: 'ctPick', title: o.title, detent: 'large', body: '',
+        name: 'ctPick', title: title, detent: 'large', body: '',
         onOpen: wire,
         onClose: function () { if (!settled) { settled = true; resolve(null); } }
       });
@@ -710,7 +724,7 @@ var NextCounter = (function (root) {
   function partFinder(cache) {
     var moved = ledgerIndex(cache.ledger);
     return {
-      title: W.t('ctPartHead'), placeholder: W.t('ctFindPart'),
+      placeholder: W.t('ctFindPart'),
       find: function (q) {
         var hits = partHits(cache.parts, q, HIT_CAP + 1), more = hits.length > HIT_CAP;
         if (more) hits = hits.slice(0, HIT_CAP);
@@ -810,17 +824,19 @@ var NextCounter = (function (root) {
         var redraw = function () { h.update(issueBody(st, cacheOf(ctx))); foot(); };
         ctx.load(['parts', 'ledger', 'jobcards', 'buses']).then(redraw, redraw);
         K.on(el, 'ctPickCard', function () {
-          var c = cacheOf(ctx), open = openCards(c.jobcards);
-          pickSheet({ title: W.t('ctJobCard'), placeholder: W.t('ctFindCard'), find: function (q) {
-            var n = trim(q).toLowerCase().replace(/\s+/g, '');
-            var hits = open.filter(function (x) {
-              return !n || (regOf(c.buses, x.busId) + ' ' + String(x.problem || '') + ' ' + x.id).toLowerCase().replace(/\s+/g, '').indexOf(n) >= 0;
-            });
-            return { more: false, rows: hits.map(function (x) { return { id: x.id, title: regOf(c.buses, x.busId), sub: String(x.problem || '') + ' · ' + dateName(x.createdAt) }; }) };
-          } }).then(function (it) { if (it) { st.cardId = it.id; redraw(); } });
+          pickSheet(W.t('ctJobCard'), function () {
+            var c = cacheOf(ctx), open = openCards(c.jobcards);
+            return { placeholder: W.t('ctFindCard'), find: function (q) {
+              var n = trim(q).toLowerCase().replace(/\s+/g, '');
+              var hits = open.filter(function (x) {
+                return !n || (regOf(c.buses, x.busId) + ' ' + String(x.problem || '') + ' ' + x.id).toLowerCase().replace(/\s+/g, '').indexOf(n) >= 0;
+              });
+              return { more: false, rows: hits.map(function (x) { return { id: x.id, title: regOf(c.buses, x.busId), sub: String(x.problem || '') + ' · ' + dateName(x.createdAt) }; }) };
+            } };
+          }, ctx).then(function (it) { if (it) { st.cardId = it.id; redraw(); } });
         });
         K.on(el, 'ctPickPart', function () {
-          pickSheet(partFinder(cacheOf(ctx))).then(function (it) { if (it) { st.partId = it.id; redraw(); } });
+          pickSheet(W.t('ctPartHead'), function () { return partFinder(cacheOf(ctx)); }, ctx).then(function (it) { if (it) { st.partId = it.id; redraw(); } });
         });
         el.addEventListener('input', function (ev) {
           if (ev.target && ev.target.id === 'ct-qty') { st.qty = ev.target.value; foot(); }
@@ -901,14 +917,14 @@ var NextCounter = (function (root) {
 
   function partBody(p, cache, ctx) {
     var K = root.Kit, now = ctx.now(), moved = ledgerIndex(cache.ledger), st = stockState(p, moved);
-    var known = st !== 'never' && st !== 'unknown';
+    var known = st !== 'never' && st !== 'unknown', coming = arriving(ctx);
     var lvl = Number(p.reorderLevel), lp = lastPrice(cache, p);
     var zero = known && Number(p.qty) <= 0;
     function stat(label, value, cls) { return '<div class="ct-stat"><span class="ct-stat-l">' + esc(label) + '</span><span class="ct-stat-v' + (cls ? ' ' + cls : '') + '">' + esc(value) + '</span></div>'; }
     var out = '<div class="ct-stats">' +
       stat(W.t('ctOnTheShelf'), known ? figure(p) : '–', zero ? 'ct-red' : '') +
       stat(W.t('ctReorderLabel'), isNum(lvl) && lvl > 0 ? group(lvl) : W.t('ctNoLevel')) +
-      stat(W.t('ctIssuedMonth'), group(issuedThisMonth(cache.ledger, p.id, now))) +
+      stat(W.t('ctIssuedMonth'), coming ? '–' : group(issuedThisMonth(cache.ledger, p.id, now))) +
       stat(W.t('ctLastPrice'), lp === null ? '–' : rupees(lp)) + '</div>';
     if (ctx.can('manageComponents')) {
       var pcs = piecesOf(cache, p);
@@ -922,7 +938,8 @@ var NextCounter = (function (root) {
     }
     var hist = historyRows(cache, p, now);
     if (typeof App !== 'undefined' && App.slotRows) { var pa = App.slotGroup('partActions', ctx, p); if (pa) out += '<div class="ct-gap"></div>' + pa; }
-    out += '<div class="ct-gap"></div>' + K.group({ head: W.t('ctHistory'), rows: hist.length ? hist : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('ctNoHistory')) + '</span>' } })] });
+    if (coming && !hist.length) out += sectionHead(W.t('ctHistory'), coming) + K.skeleton(2);
+    else out += '<div class="ct-gap"></div>' + K.group({ head: W.t('ctHistory'), rows: hist.length ? hist : [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('ctNoHistory')) + '</span>' } })] });
     if (mayCount(ctx)) out += '<div class="ct-gap"></div>' + K.group({ rows: [K.row({ act: 'ctCountThis', title: { html: '<span class="ct-tint">' + esc(W.t('ctCountThis')) + '</span>' } })] });
     return out;
   }
@@ -1041,11 +1058,13 @@ var NextCounter = (function (root) {
           if (hint) hint.hidden = ok;
         };
         K.on(el, 'ctPickShelf', function () {
-          var shelves = shelfNames(cacheOf(ctx).parts);
-          pickSheet({ title: W.t('ctShelfPick'), placeholder: W.t('ctFindShelf'), find: function (q) {
-            var n = trim(q).toLowerCase();
-            return { more: false, rows: shelves.filter(function (s) { return !n || s.title.toLowerCase().indexOf(n) >= 0; }).map(function (s) { return { id: s.id, title: s.title, sub: W.t('ctPartsN', [group(s.n)]) }; }) };
-          } }).then(function (it) { if (it) { st.shelf = it.id; st.typed = {}; h.update(countBody(st, cacheOf(ctx))); foot(); } });
+          pickSheet(W.t('ctShelfPick'), function () {
+            var shelves = shelfNames(cacheOf(ctx).parts);
+            return { placeholder: W.t('ctFindShelf'), find: function (q) {
+              var n = trim(q).toLowerCase();
+              return { more: false, rows: shelves.filter(function (s) { return !n || s.title.toLowerCase().indexOf(n) >= 0; }).map(function (s) { return { id: s.id, title: s.title, sub: W.t('ctPartsN', [group(s.n)]) }; }) };
+            } };
+          }, ctx).then(function (it) { if (it) { st.shelf = it.id; st.typed = {}; h.update(countBody(st, cacheOf(ctx))); foot(); } });
         });
         el.addEventListener('input', function (ev) {
           var id = ev.target && ev.target.getAttribute && ev.target.getAttribute('data-ct-count');
@@ -1164,9 +1183,7 @@ var NextCounter = (function (root) {
         foot();
         /* The part is chosen in this same sheet: a third sheet would take the place of this one's content. */
         K.on(el, 'ctPickPart', function () {
-          var o = partFinder(cacheOf(ctx));
-          o.back = true;
-          finder(h, o, function (it) { if (it) st.partId = it.id; redraw(); });
+          finder(h, function () { var o = partFinder(cacheOf(ctx)); o.back = true; return o; }, ctx, function (it) { if (it) st.partId = it.id; redraw(); });
         });
         el.addEventListener('input', function (ev) {
           if (!ev.target) return;
@@ -1219,14 +1236,16 @@ var NextCounter = (function (root) {
           if (ev.target.id === 'ct-bill-date') st.date = ev.target.value;
         });
         K.on(el, 'ctPickSupplier', function () {
-          var vendors = arr(cacheOf(ctx).vendors).filter(function (v) { return v && !v._deleted; });
-          pickSheet({ title: W.t('ctSupplier'), placeholder: W.t('ctSupplier'), find: function (q) {
-            var n = trim(q).toLowerCase();
-            return { more: false, rows: vendors.filter(function (v) { return !n || String(v.name || '').toLowerCase().indexOf(n) >= 0; }).slice(0, 50)
-              .map(function (v) { return { id: v.id, title: String(v.name), sub: String(v.category || '') }; }) };
-          } }).then(function (it) {
+          pickSheet(W.t('ctSupplier'), function () {
+            var vendors = arr(cacheOf(ctx).vendors).filter(function (v) { return v && !v._deleted; });
+            return { placeholder: W.t('ctSupplier'), find: function (q) {
+              var n = trim(q).toLowerCase();
+              return { more: false, rows: vendors.filter(function (v) { return !n || String(v.name || '').toLowerCase().indexOf(n) >= 0; }).slice(0, 50)
+                .map(function (v) { return { id: v.id, title: String(v.name), sub: String(v.category || '') }; }) };
+            } };
+          }, ctx).then(function (it) {
             if (!it) return;
-            var v = byId(vendors, it.id);
+            var v = byId(cacheOf(ctx).vendors, it.id);
             st.supplier = v ? String(v.name) : ''; st.newSupplier = '';
             redraw();
           });
@@ -1269,8 +1288,9 @@ var NextCounter = (function (root) {
       sub: b.billNo ? W.t('ctBillLine', [String(b.billNo), when]) : W.t('ctBillNoNumber', [when]),
       right: { html: '<span class="ct-amt">' + esc(rupees(Number(b.amount) || 0)) + '</span> ' + K.badge(W.t(paid ? 'ctPaid' : 'ctUnpaid'), paid ? 'green' : 'orange') } });
   }
-  function billList(cache, q, limit) {
+  function billList(cache, q, limit, coming) {
     var K = root.Kit, rows = billRows(cache.purchases, cache.parts, q);
+    if (!rows.length && coming) return K.skeleton(4);
     if (!rows.length) return K.empty({ icon: 'receipt', title: trim(q) ? W.t('kitNoResults', [trim(q)]) : W.t('ctNoBills') });
     var shown = rows.slice(0, limit);
     return K.group({ rows: shown.map(billRowHtml) }) +
@@ -1278,13 +1298,15 @@ var NextCounter = (function (root) {
   }
 
   function billsSpec(args, ctx) {
-    var K = root.Kit, limit = BILL_CAP, q = '';
+    var K = root.Kit, limit = BILL_CAP, q = '', el = null;
+    /* the list alone, under what is typed: for a letter, for the stores once read, and when the first copy is here */
+    var again = function () { var l = el && el.querySelector('#ct-bills-list'); if (l) l.innerHTML = list(); };
+    function list() { return billList(cacheOf(ctx), q, limit, arriving(ctx, again)); }
     return {
       name: 'bills', title: W.t('ctBills'), detent: 'large',
-      body: K.search({ id: 'ct-bq', placeholder: W.t('ctFindBill') }) + '<div id="ct-bills-list" data-control="bills-list">' + billList(cacheOf(ctx), '', limit) + '</div>',
+      body: K.search({ id: 'ct-bq', placeholder: W.t('ctFindBill') }) + '<div id="ct-bills-list" data-control="bills-list">' + list() + '</div>',
       onOpen: function (h) {
-        var el = h.el;
-        var again = function () { var l = el.querySelector('#ct-bills-list'); if (l) l.innerHTML = billList(cacheOf(ctx), q, limit); };
+        el = h.el;
         ctx.load(['purchases', 'parts', 'vendors']).then(again, again);
         el.addEventListener('input', function (ev) { if (ev.target && ev.target.id === 'ct-bq') { q = ev.target.value; limit = BILL_CAP; again(); } });
         K.on(el, 'ctBill', function (b) { ctx.open('ctBill', { id: String(b.args) }, b); });

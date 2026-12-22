@@ -12,6 +12,7 @@
  *      query or on open), a skeleton while they load, 8 rows then a muted line, nothing without viewStore
  *   5. the controls the three roles' caps need are declared (test_next_caps.js reads them)
  *   6. at 360x740, in English and Hindi, as owner and as supervisor, no Fleet segment label is cut (part 2)
+ *   7. while the first copy of the records is arriving nothing here is called empty and nothing is counted
  * Each claim was broken once, alone, and watched go red; the build report names which. */
 const assert = require('assert');
 const fs = require('fs');
@@ -45,6 +46,7 @@ global.NextCounter = require(path.join(NEXT, 'screens', 'counter.js'));
 const Fleet = require(path.join(NEXT, 'screens', 'fleet.js'));
 const Stock = require(path.join(NEXT, 'sheets', 'stock.js'));
 global.NextStock = Stock;
+const first = require('./next_first_copy.js');
 
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();
 const DAY = 86400000;
@@ -307,6 +309,30 @@ test('My work\'s search draws the Parts group, and its Your job cards heading on
   const src = read(path.join(NEXT, 'screens', 'mywork.js'));
   assert.ok(/NextStock\.partsGroup\(App\.context\(\), q\)/.test(src), 'searchHtml asks stock.js');
   assert.ok(src.indexOf("tt('skYourCards')") >= 0 && /if \(parts && hits\.length\)/.test(src), 'heading only when both');
+});
+
+test('Stock while the first copy is arriving: no "No parts are low" and no count; a part or a piece that is not found is not called missing', () => {
+  const none = () => ({ parts: [], components: [], buses: [], ledger: [], purchases: [], meta: [] });
+  const stock = (cache, q) => (over) => {
+    reset(); S.cache = Object.assign({}, cache);
+    const ctx = ctxOf('owner', over), box = { value: '', addEventListener: (e, f) => { box.type = f; } };
+    Stock.body(ctx);
+    Stock.wire({ querySelector: (s) => (s === '#sk-q' ? box : null), addEventListener() {} }, ctx);
+    if (q) { box.value = q; box.type(); }
+    return Stock.body(ctx);
+  };
+  first.bothWays(stock(none()), { whole: () => [W.t('skNoneLow'), W.t('skWarranty') + ' 0'] });
+  first.bothWays(stock(fixture), { drawn: () => ['Filter 3'], whole: () => [W.t('skLow') + ' 11', W.t('skSeeAll', [11]), W.t('skWarranty') + ' 3'], zeros: true });
+  assert(/data-act="skLowAll"/.test(stock(fixture)({ arriving: () => 'Loading' })), 'the way to all the low parts is there, without how many');
+  first.bothWays(stock(fixture, 'zebra'), { whole: () => [W.t('skNoMatch', ['zebra'])], silent: true });
+  first.bothWays(stock(fixture, 'filter 3'), { drawn: () => ['Filter 3'], quiet: true });
+  const sheet = (cache) => (over) => { reset(); S.cache = Object.assign({}, cache); const s = App.registry().sheets.warranty(undefined, ctxOf('owner', over)); return s.title + ' ' + (s.sub || '') + ' ' + s.body; };
+  first.bothWays(sheet(none()), { whole: () => [W.t('skInN', [0]), W.t('skNone'), W.t('skIn') + ' 0', W.t('skEnded') + ' 0'] });
+  first.bothWays(sheet(fixture), { drawn: () => ['Tyre A', 'Battery B'], whole: () => [W.t('skInN', [3]), W.t('skIn') + ' 3', W.t('skEnded') + ' 2', W.t('skNoRecord', [4])] });
+  /* the mechanic's search in My work, once his parts have been read */
+  const mine = (over) => { reset(); S.cache = none(); const ctx = ctxOf('mechanic', over); Stock.partsGroup(ctx, 'zebra'); return Stock.partsGroup(ctx, 'zebra'); };
+  first.bothWays(mine, { whole: () => [W.t('skNoMatch', ['zebra'])], silent: true });
+  reset();
 });
 
 test('the words: every sk word has English and Hindi, the Hindi has no placeholder left over, and Stock is the right word', () => {

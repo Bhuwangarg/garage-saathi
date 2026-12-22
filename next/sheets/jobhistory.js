@@ -116,15 +116,17 @@ var NextJobHistory = (function (root) {
     });
   }
 
-  /* Under the search box: the count, the rows, Show more and the foot; or what stands in their place. */
-  function regionHtml(cache, busId, ctx, q, limit) {
+  /* Under the search box: the count, the rows, Show more and the foot; or what stands in their place. `coming`: the first
+     copy of the data is still arriving (app.js ctx.arriving), so what is not found may only not have come. */
+  function regionHtml(cache, busId, ctx, q, limit, coming) {
     var K1 = K(), now = ctx.now(), users = J().live(cache.users), buses = J().live(cache.buses);
     var all = cardsOf(cache, busId, ctx.user), at = lastSync();
     var foot = at ? '<p class="k-foot">' + esc(tt('jhUpdated', [K1.ago(at, now)])) + '</p>' : '';
-    if (!all.length) return K1.empty({ icon: 'list', title: tt('n4FlNoHistory') }) + foot;
+    if (!all.length) return (coming ? K1.skeleton(5) : K1.empty({ icon: 'list', title: tt('n4FlNoHistory') })) + foot;
     var ws = words(q), hits = ws.length ? all.filter(function (c) { return matches(c, ws, users, buses); }) : all;
     var n = ws.length ? tt('jhCountOf', [hits.length, all.length]) : (all.length === 1 ? tt('jhCountOne') : tt('jhCount', [all.length]));
-    var out = '<p class="n4-count">' + esc(n) + '</p>';
+    var out = '<p class="n4-count">' + esc(coming || n) + '</p>';
+    if (!hits.length && coming) return out + K1.skeleton(3) + foot;
     if (!hits.length) return out + '<p class="k-foot">' + esc(tt('shNothing', [String(q).replace(/^\s+|\s+$/g, '')])) + '</p>' + foot;
     var shown = hits.slice(0, limit);
     out += '<div id="jh-list">' + K1.group({ rows: shown.map(function (c) { return rowHtml(c, users, now); }) }) + '</div>';
@@ -140,12 +142,13 @@ var NextJobHistory = (function (root) {
     if (!ctx.can('viewJobs')) {
       return { name: 'jobHistory', title: title, detent: 'medium', body: K1.empty({ icon: 'lock', title: tt('shNoOpen'), sub: tt('shAsk') }) };
     }
-    var limit = CAP, failed = false;
+    var limit = CAP, failed = false, redraw = null;
+    function again() { if (redraw) redraw(); }
     function region() {
       var c = cacheNow();
       if (failed) return K1.error({ title: tt('shCouldNot', [tt('jhWhat')]), act: 'jhRetry' });
       if (!loaded(c)) return K1.skeleton(5);
-      return regionHtml(c, busId, ctx, kept[busId] || '', limit);
+      return regionHtml(c, busId, ctx, kept[busId] || '', limit, ctx.arriving ? ctx.arriving(again) : '');
     }
     return {
       name: 'jobHistory', title: title, detent: 'large',
@@ -155,6 +158,7 @@ var NextJobHistory = (function (root) {
       onOpen: function (h) {
         var el = h.el;
         function draw() { var o = el.querySelector('#jh-out'); if (o) o.innerHTML = region(); }
+        redraw = draw;
         function load() {
           Promise.resolve(ctx.load(STORES)).then(function () { failed = false; draw(); }, function () { failed = true; draw(); });
         }

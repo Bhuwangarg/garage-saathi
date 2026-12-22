@@ -260,9 +260,10 @@ var NextMoney = (function (root) {
   }
   function perKmText(v) { return isNum(v) && root.fmt ? '₹' + root.fmt.oneDecimal(v) : '—'; }
 
-  function totalCard(m, now) {
+  function totalCard(m, now, coming) {
     var u = T();
     var name = periodName(m.period, now);
+    if (coming) return Kt().skeleton(2) + '<p class="k-foot">' + esc(coming) + '</p>';
     if (m.missing.length) return Kt().skeleton(2);
     var anySpend = m.parts.some(function (p) { return isNum(p.value) && p.value > 0; });
     if (m.total === 0 || (m.total !== null && !anySpend)) {
@@ -310,10 +311,10 @@ var NextMoney = (function (root) {
     return K.group({ head: { title: W.t('n4MCostliest'), link: { label: W.t('n4MAllN', [m.pit.length]), act: 'n4AllBuses' } }, rows: rows });
   }
 
-  function owedGroup(m, ctx, cache, now) {
+  function owedGroup(m, ctx, cache, now, coming) {
     var K = Kt(), u = T();
     if (!ctx.can('bills') && !ctx.can('viewSpendTotals')) return '';
-    var d = u.dues(cache, now);
+    var d = coming ? null : u.dues(cache, now);
     if (!d) return K.skeleton(1);
     var rows = [
       K.row({ title: W.t('n4MUnpaid'), right: { text: u.lakh(d.amount, 2) } }),
@@ -346,12 +347,13 @@ var NextMoney = (function (root) {
     var K = Kt(), u = T();
     var names = STORES.slice();
     u.ensureLoaded(ctx, names);
-    var cache = u.cacheNow(), now = ctx.now();
-    var m = totals(cache, state.period, now);
+    var cache = u.cacheNow(), now = ctx.now(), coming = u.arriving(ctx);
+    var m = totals(cache, state.period, now), total = totalCard(m, now, coming);
     var html = '<div class="n4-seg-wrap" data-control="money-period">' + periodBar() + '</div>' +
       /* viewSpendTotals is what this card is (UX F14); the wrapper names the control through loading and no-spend states */
-      (ctx.can('viewSpendTotals') ? '<div data-control="money-total">' + totalCard(m, now) + '</div>' : totalCard(m, now));
-    if (!m.missing.length) {
+      (ctx.can('viewSpendTotals') ? '<div data-control="money-total">' + total + '</div>' : total);
+    /* no sum, no rank and no "nothing spent" over the part of the records that has come (app.js ctx.arriving) */
+    if (!coming && !m.missing.length) {
       var anySpend = m.parts.some(function (p) { return isNum(p.value) && p.value > 0; });
       if (anySpend || m.total === null) {
         html += categoryRows(m);
@@ -361,7 +363,7 @@ var NextMoney = (function (root) {
       }
       html += pitGroup(m, ctx);
     }
-    html += owedGroup(m, ctx, cache, now) + moreGroup(ctx);
+    html += owedGroup(m, ctx, cache, now, coming) + moreGroup(ctx);
     return html;
   }
 
@@ -468,9 +470,10 @@ var NextMoney = (function (root) {
           right: isNum(c.pendingFine) ? { text: u.rupees(c.pendingFine), tone: 'red' } : undefined, chevron: !!b
         });
       });
+    var coming = u.arriving(ctx);
     return {
-      name: 'n4Challans', title: W.t('n4MChallansTitle'), detent: 'large',
-      body: rows.length ? K.group({ rows: rows }) : K.empty({ icon: 'check-circle', title: W.t('n4MNoChallans') }),
+      name: 'n4Challans', title: W.t('n4MChallansTitle'), sub: coming || undefined, detent: 'large',
+      body: rows.length ? K.group({ rows: rows }) : coming ? K.skeleton(3) : K.empty({ icon: 'check-circle', title: W.t('n4MNoChallans') }),
       onOpen: function (h) { K.on(h.el, 'n4Bus', function (b) { ctx.open('bus', { id: String(b.args) }, b); }); }
     };
   }
@@ -497,9 +500,10 @@ var NextMoney = (function (root) {
         right: { text: t.status === 'closed' ? (ok ? W.t('n4MTripSpent', [u.rupees(spent)]) : W.t('n4MTripShut')) : W.t('n4MTripOpen') }
       });
     });
+    var coming = u.arriving(ctx);
     return {
-      name: 'n4Trips', title: W.t('n4MTripsTitle'), detent: 'large',
-      body: rows.length ? K.group({ rows: rows }) : K.empty({ icon: 'money', title: W.t('n4MNoTrips') })
+      name: 'n4Trips', title: W.t('n4MTripsTitle'), sub: coming || undefined, detent: 'large',
+      body: rows.length ? K.group({ rows: rows }) : coming ? K.skeleton(3) : K.empty({ icon: 'money', title: W.t('n4MNoTrips') })
     };
   }
 

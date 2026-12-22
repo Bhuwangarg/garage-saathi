@@ -20,6 +20,8 @@
  *      signature, and EVERY sheet in the registry has an adPl_ label in both languages (the names the other slices
  *      registered are labelled here too; see the report).
  *   7. Every word has English and Hindi, nothing has an emoji, and the controls the sheets declare are the ones caps sees.
+ *   8. While the first copy of the records is arriving, Garage setup draws no form of blanks over a row that has not come,
+ *      and Who opened what says of nobody that they never signed in.
  *
  * The node run has no DOMParser. A small XML reader below stands in for it; it implements only what importxl.js asks of the
  * DOM (getElementsByTagName, getAttribute, textContent, nodeName, parentNode), so what is proved here is the zip reader,
@@ -97,6 +99,7 @@ class FakeDOMParser {
 }
 global.DOMParser = FakeDOMParser;
 
+const first = require('./next_first_copy.js');
 collecting = true;
 const SETUP = require(path.join(NEXT, 'sheets', 'setup.js'));
 const IMP = require(path.join(NEXT, 'sheets', 'importxl.js'));
@@ -800,6 +803,60 @@ test('7c. the profile rows already open these three names (profile.js is not edi
   ['adoption', 'importExcel', 'garageSetup'].forEach((n) => assert.ok(src.indexOf("args: '" + n + "'") >= 0, n));
   const reg = App.registry().sheets;
   ['adoption', 'importExcel', 'garageSetup'].forEach((n) => assert.strictEqual(typeof reg[n], 'function', n));
+});
+
+/* ======================================================================================== 8. the first copy arriving */
+
+test('8. garage setup: a row that has not come is not a form of blanks; the form is drawn when the copy is here', async () => {
+  const was = global.DB, turn = () => new Promise((r) => setTimeout(r, 0));
+  let row, coming = true;
+  const asked = [];
+  global.DB = { get: async () => row };
+  const ctx = { can: () => true, arriving: (redraw) => { if (!coming) return ''; if (asked.indexOf(redraw) < 0) asked.push(redraw); return 'Loading'; } };
+  const open = () => {
+    const h = { body: '', el: { addEventListener() {}, querySelector: () => null }, update(html) { h.body = html; } };
+    const s = SETUP.spec(undefined, ctx);
+    h.body = s.body; s.onOpen(h);
+    return { h, close: s.onClose };
+  };
+  try {
+    let s = open();
+    await turn();
+    assert.ok(/aria-busy="true"/.test(s.h.body) && !/gs-biz/.test(s.h.body), 'a form of blanks over a row that has not come');
+    assert.strictEqual(asked.length, 1);
+    coming = false; row = { key: 'garage', biz: 'Two Gates', radiusM: 150 };
+    asked[0](); await turn();
+    assert.ok(/id="gs-biz"/.test(s.h.body) && s.h.body.indexOf('Two Gates') >= 0, 'the copy is here and the form is not');
+    s.close();
+    coming = true;                                               /* the row can be here before the rest of the copy */
+    s = open(); await turn();
+    assert.ok(s.h.body.indexOf('Two Gates') >= 0, 'the row is here and is not drawn');
+    s.close();
+    coming = false; row = undefined;                             /* a garage nobody has set up: the blanks, as before */
+    s = open(); await turn();
+    assert.ok(/id="gs-biz"/.test(s.h.body), 'a garage with no row has no form');
+    s.close();
+  } finally { global.DB = was; }
+});
+
+test('8b. who opened what: nobody is said never to have signed in, and nothing is counted, before the days have come', async () => {
+  const open = (cache, load) => (over) => {
+    global.S.cache = cache;
+    const s = App.registry().sheets.adoption(undefined, Object.assign({ can: () => true, now: () => NOW, load: load || (async () => {}) }, over));
+    return { s, html: '<p>' + s.sub + '</p>' + s.body };
+  };
+  const draw = (cache) => (over) => open(cache)(over).html;
+  first.bothWays(draw({ usage: [], users: USERS }), { whole: () => [W.t('adLogins', [7]), W.t('adNone'), W.t('adNever', [6])] });
+  first.bothWays(draw({ usage: USAGE, users: USERS }), { whole: () => [W.t('adLogins', [7]), W.t('adNever', [1]), W.t('adPeople', [3])] });
+  /* read off the phone while the copy is coming: what is there is drawn no more than what was not */
+  const cache = { users: USERS }, sub = { textContent: '' };
+  const h = { body: '', el: { addEventListener() {}, querySelector: (q) => (q === '.k-sheet-sub' ? sub : null) }, update(html) { h.body = html; } };
+  let coming = true;
+  const o = open(cache, async () => { cache.usage = USAGE; })({ arriving: () => (coming ? 'Loading' : '') });
+  o.s.onOpen(h);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(/aria-busy="true"/.test(h.body) && !/ad-tiles/.test(h.body) && sub.textContent === 'Loading', 'half the days are drawn as all of them: ' + sub.textContent + ' ' + h.body.slice(0, 200));
+  global.S.cache = {};
 });
 
 runAll();

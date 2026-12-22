@@ -97,6 +97,10 @@ var NextStock = (function (root) {
     });
   }
 
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here. A part that
+     is not found, a shelf with nothing low on it and a piece with no warranty may only not have come. */
+  function arriving(ctx, redraw) { return ctx.arriving ? ctx.arriving(redraw) : ''; }
+
   /* ===== Warranty =========================================================================================== */
 
   /* v2 pieceWarranty(): months and a purchase date, or nothing recorded. The end is the purchase date plus the months. */
@@ -154,27 +158,31 @@ var NextStock = (function (root) {
     return K.row(o);
   }
 
-  var wui = { chip: 'in', q: '', limit: ROW_CAP };
+  var wui = { chip: 'in', q: '', limit: ROW_CAP, draw: null };
+  /* the open sheet, drawn again as it is: with its chip and what is typed in its box */
+  function warrantyAgain() { if (wui.draw) wui.draw(); }
 
   function warrantyList(ctx) {
-    var K = root.Kit, now = ctx.now(), cache = cacheNow();
+    var K = root.Kit, now = ctx.now(), cache = cacheNow(), coming = arriving(ctx, warrantyAgain);
     var all = warrantyRows(cache.components, cache.buses, now, '');
     var res = wui.q ? warrantyRows(cache.components, cache.buses, now, wui.q) : all;
     var ended = wui.chip === 'ended', rows = ended ? res.ended : res.inW, shown = rows.slice(0, wui.limit), out = '';
+    if (!rows.length && coming) return K.skeleton(3);
     if (!all.inW.length && !all.ended.length) return K.empty({ icon: 'shield', title: W.t('skNone') });
     out += rows.length ? K.group({ rows: shown.map(function (x) { return warrantyRow(x, now, ended); }) })
       : K.group({ rows: [mutedRow(W.t('skNoMatch', [trim(wui.q)]))] });
     if (rows.length > shown.length) out += moreBtn('skWMore', rows.length - shown.length);
-    if (all.none) out += '<p class="k-foot">' + esc(all.none === 1 ? W.t('skNoRecord1') : W.t('skNoRecord', [group(all.none)])) + '</p>';
+    if (all.none && !coming) out += '<p class="k-foot">' + esc(all.none === 1 ? W.t('skNoRecord1') : W.t('skNoRecord', [group(all.none)])) + '</p>';
     return out;
   }
 
   function warrantyBody(ctx) {
     var K = root.Kit, now = ctx.now(), cache = cacheNow();
     if (!loaded(['components', 'buses'])) return K.skeleton(3);
-    var all = warrantyRows(cache.components, cache.buses, now, '');
+    var all = warrantyRows(cache.components, cache.buses, now, ''), coming = arriving(ctx, warrantyAgain);
     return K.chips({ id: 'skW', on: wui.chip, items: [
-      { id: 'in', label: W.t('skIn'), count: all.inW.length }, { id: 'ended', label: W.t('skEnded'), count: all.ended.length }] }) +
+      { id: 'in', label: W.t('skIn'), count: coming ? undefined : all.inW.length },
+      { id: 'ended', label: W.t('skEnded'), count: coming ? undefined : all.ended.length }] }) +
       K.search({ id: 'sk-wq', placeholder: W.t('skWSearch') }) + '<div id="sk-wl">' + warrantyList(ctx) + '</div>';
   }
 
@@ -183,18 +191,20 @@ var NextStock = (function (root) {
     if (!ctx.can('viewWarranty')) {
       return { name: 'warranty', title: W.t('skWarranty'), detent: 'large', body: K.empty({ icon: 'lock', title: W.t('shNoOpen'), sub: W.t('shAsk') }) };
     }
-    wui.chip = 'in'; wui.q = ''; wui.limit = ROW_CAP;
-    var n = loaded(['components']) ? inWarrantyCount(cacheNow().components, ctx.now()) : null;
+    wui.chip = 'in'; wui.q = ''; wui.limit = ROW_CAP; wui.draw = null;
+    function sub() { return arriving(ctx, warrantyAgain) || (loaded(['components']) ? W.t('skInN', [inWarrantyCount(cacheNow().components, ctx.now())]) : undefined); }
     return {
-      name: 'warranty', title: W.t('skWarranty'), sub: n === null ? undefined : W.t('skInN', [n]), detent: 'large',
+      name: 'warranty', title: W.t('skWarranty'), sub: sub(), detent: 'large',
       body: '<div data-control="warranty-list">' + warrantyBody(ctx) + '</div>',
       onOpen: function (h) {
         function draw() {
           var box = h.el.querySelector('[data-control="warranty-list"]');
           if (box) box.innerHTML = warrantyBody(ctx);
-          var q = h.el.querySelector('#sk-wq');
+          var q = h.el.querySelector('#sk-wq'), s = h.el.querySelector('.k-sheet-sub');
           if (q) q.value = wui.q;
+          if (s) s.textContent = sub() || '';
         }
+        wui.draw = draw;
         function inList() { var l = h.el.querySelector('#sk-wl'); if (l) l.innerHTML = warrantyList(ctx); }
         Promise.resolve(ctx.load(['components', 'buses'])).then(draw, draw);
         K.on(h.el, 'slot', function (b) { var a = b.args || {}; ctx.open(a.sheet, a.args, b); });
@@ -223,29 +233,29 @@ var NextStock = (function (root) {
   }
 
   function resultsHtml(ctx) {
-    var K = root.Kit, C = counter(), cache = cacheNow(), q = trim(ui.q), out = '';
+    var K = root.Kit, C = counter(), cache = cacheNow(), q = trim(ui.q), out = '', coming = arriving(ctx);
     if (!ui.ready) return K.skeleton(3);
     if (ui.failed) return K.error({ title: W.t('shCouldNot', [W.t('skStock')]), act: 'skRetry' });
     if (q) {
       var hits = C ? C.partHits(cache.parts, q, HIT_CAP + 1) : [];
-      if (!hits.length) return K.group({ rows: [mutedRow(W.t('skNoMatch', [q]))] });
+      if (!hits.length) return coming ? K.skeleton(3) : K.group({ rows: [mutedRow(W.t('skNoMatch', [q]))] });
       out = K.group({ rows: hits.slice(0, HIT_CAP).map(partRow) });
       if (hits.length > HIT_CAP) out += '<p class="k-foot">' + esc(W.t('skFirst50')) + '</p>';
       return out;
     }
     var lows = C ? C.low(cache.parts) : [];
-    out += sectionHead(W.t('skLow'), lows.length ? String(lows.length) : '');
+    out += sectionHead(W.t('skLow'), coming || (lows.length ? String(lows.length) : ''));
     if (lows.length) {
       var rows = lows.slice(0, LOW_CAP).map(function (p) {
         return K.row({ act: 'slot', args: { sheet: 'part', args: { id: String(p.id) } }, dot: 'amber', title: String(p.name == null ? p.id : p.name),
           right: { text: W.t('skLowRow', [figure(p), group(Number(p.reorderLevel))]), tone: 'amber' } });
       });
-      if (lows.length > LOW_CAP) rows.push(K.row({ act: 'skLowAll', title: W.t('skSeeAll', [lows.length]), chevron: true }));
+      if (lows.length > LOW_CAP) rows.push(K.row({ act: 'skLowAll', title: coming ? W.t('seeAll') : W.t('skSeeAll', [lows.length]), chevron: true }));
       out += K.group({ rows: rows });
-    } else out += K.group({ rows: [mutedRow(W.t('skNoneLow'))] });
+    } else out += coming ? K.skeleton(2) : K.group({ rows: [mutedRow(W.t('skNoneLow'))] });
     if (ctx.can('viewWarranty')) {
       out += K.group({ rows: [K.row({ act: 'skWarranty', icon: { name: 'shield', tone: 'grey' }, title: W.t('skWarranty'),
-        right: String(inWarrantyCount(cache.components, ctx.now())), chevron: true, control: 'stock-warranty' })] });
+        right: coming ? '' : String(inWarrantyCount(cache.components, ctx.now())), chevron: true, control: 'stock-warranty' })] });
     }
     return out;
   }
@@ -313,7 +323,7 @@ var NextStock = (function (root) {
       return head + K.skeleton(1);
     }
     var hits = C ? C.partHits(cacheNow().parts, n, MECH_CAP + 1) : [];
-    if (!hits.length) return head + K.group({ rows: [mutedRow(W.t('skNoMatch', [n]))] });
+    if (!hits.length) return head + (arriving(ctx) ? K.skeleton(1) : K.group({ rows: [mutedRow(W.t('skNoMatch', [n]))] }));
     var rows = hits.slice(0, MECH_CAP).map(partRow);
     if (hits.length > MECH_CAP) rows.push(mutedRow(W.t('skMoreParts')));
     return head + K.group({ rows: rows });

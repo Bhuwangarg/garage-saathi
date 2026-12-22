@@ -298,6 +298,9 @@ var Logins = (function (root) {
   function loginIdOf(d) { return String(d.userId || d.id); }
   function crewRole(d) { return d && d.crewRole === 'conductor' ? 'conductor' : 'driver'; }
   function loginOf(ctx, d) { return userById(ctx, loginIdOf(d)); }
+  /* While the first copy of the data is arriving (app.js ctx.arriving) somebody with no login here may only be one whose
+     login has not come: nobody is said to have none, and none is offered to be made. */
+  function arriving(ctx) { return ctx.arriving ? ctx.arriving() : ''; }
   function personOf(ctx, id) {
     var ds = ctx.rows('drivers'), i;
     for (i = 0; i < ds.length; i++) if (live(ds[i]) && String(ds[i].id) === String(id)) return ds[i];
@@ -588,7 +591,7 @@ var Logins = (function (root) {
     var k = K(), me = ctx.user ? String(ctx.user.id) : '', off = offline();
     var rows = staffRows(ctx), html = '', drawn = 0, left = 0;
     if (off) html += k.group({ rows: [offlineRow()] });
-    if (!rows.length) return html + k.empty({ icon: 'key', title: w('lgNoStaff') });
+    if (!rows.length) return html + (arriving(ctx) ? k.skeleton(4) : k.empty({ icon: 'key', title: w('lgNoStaff') }));
     STAFF_ORDER.forEach(function (role) {
       var mine = rows.filter(function (u) { return u.role === role; }).sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
       var shownRows = [];
@@ -615,9 +618,9 @@ var Logins = (function (root) {
     var k = K();
     if (!ctx.can('manageStaff')) return deny(w('lgStaff'));
     var limit = 200, off = null;
-    var count = staffRows(ctx).length;
+    function sub() { var n = staffRows(ctx).length; return arriving(ctx) || (n === 1 ? w('lgCount1') : w('lgCount', [n])); }
     return {
-      name: 'staffLogins', title: w('lgStaff'), sub: count === 1 ? w('lgCount1') : w('lgCount', [count]), detent: 'large',
+      name: 'staffLogins', title: w('lgStaff'), sub: sub(), detent: 'large',
       body: staffListBody(ctx, limit),
       actions: staffActions(ctx) ? [staffActions(ctx)] : undefined,
       onOpen: function (h) {
@@ -629,8 +632,7 @@ var Logins = (function (root) {
         var again = function () {
           draw();
           var t = h.el.querySelector('.k-sheet-sub');
-          var n = staffRows(ctx).length;
-          if (t) t.textContent = n === 1 ? w('lgCount1') : w('lgCount', [n]);
+          if (t) t.textContent = sub();
         };
         redrawList = function () { k.afterPress(again); };      // the answer about a login can come after its sheet was left
         k.on(h.el, 'lgStaffOpen', function (b) { ctx.open('lgStaff', { id: String(b.args) }, b); });
@@ -842,7 +844,7 @@ var Logins = (function (root) {
     var action = function (ctx, d) { var u = loginOf(ctx, d); return !u || mayPin(ctx.role, u.role, u.id, selfId(ctx)) || mayRename(ctx.role, u.role); };
     App.slot('personSignin', [
       { cap: 'manageCrewLogins', order: 10, icon: 'key',
-        title: function (ctx, d) { var u = loginOf(ctx, d); return u ? w('lgSignsAs', [String(u.name || u.id)]) : w('lgNone'); },
+        title: function (ctx, d) { var u = loginOf(ctx, d); return u ? w('lgSignsAs', [String(u.name || u.id)]) : arriving(ctx) || w('lgNone'); },
         sub: function (ctx, d) { var u = loginOf(ctx, d); return u ? roleWord(u.role) : null; } },
       { cap: 'manageCrewLogins', order: 20, icon: 'key', sheet: 'lgNewPin', control: 'person-signin',
         args: function (ctx, d) { return { id: loginIdOf(d) }; },
@@ -856,14 +858,14 @@ var Logins = (function (root) {
         title: function (ctx, d) { var u = loginOf(ctx, d); return !offline() && u && mayRename(ctx.role, u.role) ? w('lgRename') : null; } },
       { cap: 'manageCrewLogins', order: 40, icon: 'key', sheet: 'lgMakeOne', control: 'person-makepin',
         args: function (ctx, d) { return { id: String(d.id) }; },
-        title: function (ctx, d) { return !offline() && !loginOf(ctx, d) ? w('lgMakeOne', [String(d.name || d.id)]) : null; } }
+        title: function (ctx, d) { return !offline() && !loginOf(ctx, d) && !arriving(ctx) ? w('lgMakeOne', [String(d.name || d.id)]) : null; } }
     ]);
 
     /* busCrew: rec is the bus; the row is gone when every seat-holder already has a login */
     App.slot('busCrew', { cap: 'manageCrewLogins', order: 10, icon: 'key', sheet: 'lgBusPins', control: 'bus-makepins',
       args: function (ctx, bus) { return { busId: String(bus.id) }; },
       title: function (ctx, bus) {
-        var n = busNeeds(ctx, bus).length;
+        var n = arriving(ctx) ? 0 : busNeeds(ctx, bus).length;
         if (!n) return null;
         return offline() ? offlineTitle() : w('lgBusRow', [n]);
       } });

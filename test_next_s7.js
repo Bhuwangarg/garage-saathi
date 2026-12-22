@@ -10,6 +10,7 @@
  *   - the "Route" row and both sheets are drawn only to a role that holds manageRoutes
  *   - on-time % uses v1's threshold, 30 days, and is absent (never "0%") without rows
  *   - every rt word has English and Hindi; the files carry no emoji, hex colour or inset
+ *   - while the first copy of the records is arriving a bus is not said to have no route or no stops
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
 const assert = require('assert');
@@ -40,6 +41,7 @@ global.S = { user: null, cache: {} };
 global.App = require(path.join(NEXT, 'app.js'));
 global.NextBusAdmin = require(path.join(NEXT, 'sheets', 'busadmin.js'));
 const RT = require(path.join(NEXT, 'sheets', 'routes.js'));
+const first = require('./next_first_copy.js');
 
 const DAY = 86400000;
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();
@@ -179,6 +181,19 @@ test('the route sheet draws stops in order with times, "No place set" in amber, 
   assert(!/Not sent yet/.test(RT.routeBody(e4.ctx, bus())), 'no badge when nothing waits');
   global.Sync = { pendingIds: () => ['rt-1'] };
   assert(/Not sent yet/.test(RT.routeBody(e4.ctx, bus())), 'pending badge');
+});
+
+/* the route of a bus may only not have come yet; one that has come is drawn at once */
+test('while the first copy is arriving a bus is not said to have no route or no stops', () => {
+  const draw = (routes, what) => (over) => {
+    const ctx = Object.assign(env('owner', { buses: [bus()], routes }).ctx, over);
+    return what === 'row' ? App.slotRows('busTop', ctx, bus()).join('') : RT.sheets.route({ busId: 'b1' }, ctx).body;
+  };
+  const one = [route([stop('a', { schedTime: '06:30', name: 'Sindhi Camp' })])];
+  first.bothWays(draw([], 'row'), { whole: () => [W.t('rtNone')] });
+  first.bothWays(draw([], 'sheet'), { whole: () => [W.t('rtEmpty')], silent: true });
+  first.bothWays(draw(one, 'row'), { drawn: () => ['06:30'], quiet: true });
+  first.bothWays(draw(one, 'sheet'), { drawn: () => ['Sindhi Camp'], quiet: true });
 });
 
 /* ------------------------------------------------------------------ writes */

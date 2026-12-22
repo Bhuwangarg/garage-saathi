@@ -357,8 +357,13 @@ var NextToday = (function (root) {
     return t.length ? '<div class="k-tiles">' + t.join('') + '</div>' : '';
   }
 
-  function waitingHtml(rows) {
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here and in a
+     node test of one file. The owner's screens ask here. */
+  function arriving(ctx, redraw) { return ctx && ctx.arriving ? ctx.arriving(redraw) : ''; }
+
+  function waitingHtml(rows, coming) {
     var K = Kt(), N = root.NextInbox;
+    if (!rows.length && coming) return '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('n4Waiting')) + '</h2></div>' + K.skeleton(1);
     if (!rows.length) {
       return K.group({ head: { title: W.t('n4Waiting') }, rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4NothingWaiting')) + '</span>' } })] });
     }
@@ -384,6 +389,12 @@ var NextToday = (function (root) {
       (s.state === 'unread' ? body : '<div class="n4-card n4-summary" data-control="today-summary">' + body + '</div>' + foot);
   }
 
+  /* the Monday summary, here and as Inbox draws it for a reader whose home is not Today (the supervisor) */
+  function summaryBlock(cache, now, coming) {
+    var s = summaryOf(cache, now);
+    return summaryHtml(coming && s.state === 'none' ? { state: 'unread' } : s, now);
+  }
+
   var asked = {};
   function ensureLoaded(ctx, names) {
     var key = ctx.role + '|' + names.join(',');
@@ -401,14 +412,16 @@ var NextToday = (function (root) {
     ensureLoaded(ctx, want);
     var cache = cacheNow(), now = ctx.now();
     var u = ctx.user || {};
-    var f = figures(cache, now);
-    var rows = N ? N.rows(cache, ctx.role, now, u.id) : [];
+    /* no figure while the first copy is arriving: over half the records it is a smaller number drawn as the whole one */
+    var coming = arriving(ctx), f = coming ? null : figures(cache, now);
+    var rows = N ? N.rows(cache, ctx.role, now, u.id, coming) : [];
 
     var html = '<div class="n4 n4-today">' +
       K.header({ title: W.t('today'), sub: dateLine(now), avatar: { id: u.id, name: avatarName(u) } });
-    if (f.missing.length) html += K.skeleton(3);
+    if (coming) html += K.skeleton(3) + '<p class="k-foot">' + esc(coming) + '</p>';
+    else if (f.missing.length) html += K.skeleton(3);
     else html += (ctx.can('money') ? heroHtml(f, ctx) : '') + tilesHtml(f, ctx);
-    html += waitingHtml(rows) + (ctx.can('dashboard') ? summaryHtml(summaryOf(cache, now), now) : '') + '</div>';
+    html += waitingHtml(rows, coming) + (ctx.can('dashboard') ? summaryBlock(cache, now, coming) : '') + '</div>';
     el.innerHTML = html;
 
     K.on(el, 'n4Money', function () { var M = root.NextMoney; if (M) M.show({ period: 'this' }); ctx.go('money'); });
@@ -438,13 +451,11 @@ var NextToday = (function (root) {
   }
 
   var api = {
-    figures: figures, summaryOf: summaryOf, STORES: STORES, dateLine: dateLine,
-    /* the Monday summary as Inbox draws it for a reader whose home is not Today (the supervisor) */
-    summaryBlock: function (cache, now) { return summaryHtml(summaryOf(cache, now), now); },
+    figures: figures, summaryOf: summaryOf, STORES: STORES, dateLine: dateLine, summaryBlock: summaryBlock,
     util: {
       isNum: isNum, live: live, list: list, lakh: lakh, rupees: rupees, group: group, dayKey: dayKey, weekKey: weekKey,
       sigOf: sigOf, unread: unread, bucketByBus: bucketByBus, rowsFor: rowsFor, fleetOver: fleetOver, standing: standing,
-      dues: dues, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt,
+      dues: dues, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, arriving: arriving,
       COST_STORES: COST_STORES, DAY: DAY, PART_IDS: PART_IDS
     }
   };

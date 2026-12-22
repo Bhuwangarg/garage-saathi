@@ -12,7 +12,8 @@
  *      "m of n match", the query kept per bus for the session, and typing in it is not typing in a form (the X and the
  *      desk ask "Discard this?" about a sheet typed in; a search is never that)
  *   4. the states: loading, could not load and Tap to try again, no jobs, nothing matches, one card, 200 rows then
- *      Show more, and the lock sheet without viewJobs
+ *      Show more, and the lock sheet without viewJobs; and while the first copy of the records is arriving a card that is
+ *      not here is not called none, nor those that are here all of them
  *   5. every jh word has English and Hindi, and the sheet is loaded by index.html and kept by sw.js
  * Each claim was broken once, alone, and watched go red; the commit that brought it says how. */
 const assert = require('assert');
@@ -75,6 +76,7 @@ global.NextJob = require(path.join(NEXT, 'screens', 'jobcard.js'));
 let JH = null, JH_ERR = null;
 try { JH = require(path.join(NEXT, 'sheets', 'jobhistory.js')); global.NextJobHistory = JH; } catch (e) { JH_ERR = e; }
 
+const first = require('./next_first_copy.js');
 const DAY = 86400000, MIN = 60000;
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();   // 7 December 2026, noon, the device's own day
 
@@ -358,6 +360,30 @@ test('no jobs, one card, and the foot that says when the phone last heard from t
     const f = openSheet('jobHistory', { busId: 'b5' }, ctxOf('owner', cache)).shown();
     assert.ok(f.indexOf('<p class="k-foot">Updated 5 min ago</p>') >= 0, f);
   } finally { NextToday.util.lastSyncAt = real; }
+});
+test('while the first copy is arriving: not "No jobs yet", no count, not "Nothing matches"; the cards that have come are drawn', () => {
+  needSheet();
+  const cache = fixture();
+  const sheet = (busId, typed) => (over) => {
+    const s = openSheet('jobHistory', { busId }, Object.assign(ctxOf('owner', cache), over));
+    if (typed !== undefined) s.type(typed);
+    return s.shown();
+  };
+  first.bothWays(sheet('b4'), { whole: () => [W.t('n4FlNoHistory')], silent: true });
+  first.bothWays(sheet('b5'), { whole: () => [W.t('jhCountOne')], drawn: () => ['Wiper'] });
+  first.bothWays(sheet('b1'), { whole: () => [W.t('jhCount', [10])], drawn: () => ['Horn weak', 'Mirror cracked'] });
+  first.bothWays(sheet('b5', 'horn'), { whole: () => [W.t('jhCountOf', [0, 1]), W.t('shNothing', ['horn'])] });
+  sheet('b5', '')({});                                    /* the search is kept for the session: put it back */
+  /* what draws it again when the copy is here is the sheet's own: the search box is not touched */
+  let coming = true, again = null;
+  const ctx = Object.assign(ctxOf('owner', Object.assign(fixture(), { jobcards: [] })), { arriving: (redraw) => { if (!coming) return ''; again = redraw; return 'Loading'; } });
+  const s = openSheet('jobHistory', { busId: 'b5' }, ctx);
+  s.type('wip');
+  assert.ok(/aria-busy="true"/.test(s.shown()) && typeof again === 'function', s.shown());
+  coming = false; global.S.cache.jobcards = cards();
+  again();
+  assert.deepStrictEqual(ids(s.shown()), ['one']);
+  s.type('');
 });
 test('without viewJobs the sheet is the lock sheet, whatever path reached it', () => {
   needSheet();

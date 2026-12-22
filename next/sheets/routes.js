@@ -261,11 +261,14 @@ var NextRoutes = (function (root) {
   /* ===== the bus sheet row ===================================================================================== */
 
   function rowTitle() { return W.t('rtRow'); }
-  function rowSub(ctx, bus) { return routeSub(routeFor(ctx, bus.id)); }
+  /* A bus with no route may only be one whose route has not come: while the first copy of the data is arriving (app.js
+     ctx.arriving) this row and the sheet behind it say that, never "no stops". */
+  function arriving(ctx, redraw) { return ctx.arriving ? ctx.arriving(redraw) : ''; }
+  function rowSub(ctx, bus) { var route = routeFor(ctx, bus.id); return (!route && arriving(ctx)) || routeSub(route); }
 
   /* ===== route ============================================================================================== */
 
-  function routeBody(ctx, bus) {
+  function routeBody(ctx, bus, redraw) {
     var K = Kt(), route = routeFor(ctx, bus.id), stops = stopsOf(route), now = ctx.now(), logs = ctx.rows('triplog');
     var footer = '';
     var rows = [], any = false;
@@ -280,7 +283,7 @@ var NextRoutes = (function (root) {
         act: 'rtStop', args: { busId: bus.id, stopId: s.id }
       }));
     });
-    var body = (route ? pendingBadge(route.id) : '') + (rows.length ? K.group({ rows: rows }) : K.empty({ icon: 'pin', title: W.t('rtEmpty') }));
+    var body = (route ? pendingBadge(route.id) : '') + (rows.length ? K.group({ rows: rows }) : arriving(ctx, redraw) ? K.skeleton(3) : K.empty({ icon: 'pin', title: W.t('rtEmpty') }));
     if (any) body += '<p class="k-foot">' + esc(W.t('rtFoot')) + '</p>';
     return body + footer;
   }
@@ -290,17 +293,19 @@ var NextRoutes = (function (root) {
     if (!ctx.can('manageRoutes')) return lockedSpec(W.t('rtTitle'));
     var busId = args && args.busId, bus = busById(ctx, busId);
     if (!bus) return { title: W.t('rtTitle'), detent: 'large', body: K.empty({ icon: 'bus', title: W.t('rtBusGone') }) };
-    var cached = !!(root.S && root.S.cache && root.S.cache.routes);
+    var cached = !!(root.S && root.S.cache && root.S.cache.routes), drawn = null;
+    function again() { if (drawn) drawn(); }
     return {
-      name: 'route', title: W.t('rtTitle'), sub: regOf(bus), detent: 'large', body: cached ? routeBody(ctx, bus) : '',
+      name: 'route', title: W.t('rtTitle'), sub: regOf(bus), detent: 'large', body: cached ? routeBody(ctx, bus, again) : '',
       actions: [primary(W.t('rtAdd'), 'rtAdd', '', 'route-add', false)],
       onClose: function () { refreshBusBehind(ctx, bus.id); },
       onOpen: function (h) {
         var el = h.el, done = cached, timer = null;
         function draw() {
           var b = busById(ctx, busId);
-          h.update(b ? routeBody(ctx, b) : K.empty({ icon: 'bus', title: W.t('rtBusGone') }));
+          h.update(b ? routeBody(ctx, b, again) : K.empty({ icon: 'bus', title: W.t('rtBusGone') }));
         }
+        drawn = draw;
         function openStop(a, origin) {
           /* phone: the kit holds two sheets, so step out of the way and come back when the stop closes (see the header) */
           if (!ctx.desk) h.close();

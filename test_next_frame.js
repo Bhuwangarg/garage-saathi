@@ -17,6 +17,8 @@
  *   - App.sheet: an unknown name does not throw; a spec's onOpen is handed the handle; a duplicate id throws
  *   - a change the server did not accept is said when it happens, once, in words and in both languages, and what is
  *     refused is named on Not sent (in a browser: test_next_refused.js)
+ *   - the first copy of a person's records: a screen is told that it is still arriving until it is on the device and has
+ *     been read, never for ever, and then the screen and every open sheet that asked are drawn again, once
  *
  * Each claim was broken once, alone, and watched go red; the mutation in the build report names which. */
 const assert = require('assert');
@@ -336,6 +338,264 @@ test('ctx.can reads the capability table for the signed-in role', () => {
     assert.deepStrictEqual(c.rows('nothing'), []);
     assert.strictEqual(c.desk, false);
   } finally { delete global.S; delete global.Caps; }
+});
+
+/* ------------------------------------------------------------------ the first copy */
+
+/* The frame, the session, the words and v2's own cache in one window, over a device and a Sync that are what the test says
+   they are, and a clock that moves when it is told to. What is held here is when ctx.arriving says that the first copy is
+   still coming, when it stops, and what is drawn again then. What each screen does not say meanwhile is in that screen's own
+   suite; the server's own pages are in a browser, in test_next_first_copy_browser.js. */
+function copyPage(o) {
+  o = o || {};
+  const rows = {}, dirty = new Set(), timers = [], kept = {};
+  let clock = 0;
+  const info = Object.assign({ lastRev: 0, lastRevDeferred: 0, tableMax: 0, lastSyncAt: null, status: 'syncing' }, o.info || {});
+  const win = {
+    console: { info() {}, warn() {}, error() {} },
+    setTimeout: (fn, ms) => { timers.push({ at: clock + (ms || 0), fn }); return timers.length; }, clearTimeout() {}, addEventListener() {},
+    localStorage: { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); } },
+    DB: {
+      name: () => 'the copy', onChange() {}, dirtySnapshot: () => new Set(dirty), clearDirty: (done) => done.forEach((n) => dirty.delete(n)),
+      all: (n) => (page.broken === n ? Promise.reject(new Error('this store cannot be read')) : Promise.resolve((rows[n] || []).slice()))
+    },
+    Sync: { info: () => info }
+  };
+  win.window = win;
+  vm.createContext(win);
+  ['next/words.js', 'next/icons.js', 'next/kit.js', 'next/session.js', 'v2/cache.js', 'v2/caps.js', 'next/app.js'].forEach((f) => vm.runInContext(read(path.join(ROOT, f)), win));
+  vm.runInContext('this.S = S; this.App = App; this.W = W; this.Kit = Kit; this.Session = Session;', win);
+  win.S.user = { id: 'u-m1', name: 'Test Mechanic', role: 'mechanic' };
+  const page = {
+    win, info, drawn: [], broken: null, ctx: win.App.context(false),
+    /* what a page of the pull puts on the device; the screens hold what they read before until somebody reads again */
+    put(store, list) { rows[store] = list; dirty.add(store); },
+    async pass(ms) {
+      const to = clock + ms, turn = () => new Promise((r) => setImmediate(r));
+      for (;;) {
+        const due = timers.filter((x) => x.at <= to).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        timers.splice(timers.indexOf(due), 1);
+        clock = due.at;
+        due.fn();
+        await turn();
+      }
+      clock = to;
+      await turn();
+    }
+  };
+  win.Session.hooks.draw = () => { page.drawn.push([page.ctx.arriving(), page.ctx.rows('jobcards').length]); };
+  return page;
+}
+
+test('the first copy: a screen is told it is loading until the last page is on the device AND has been read, then is drawn', async () => {
+  const p = copyPage();
+  await p.ctx.load(['jobcards']);
+  assert.strictEqual(p.ctx.arriving(), 'Loading', 'nothing has come');
+  p.info.tableMax = 900;                            // the first page says how far the table goes
+  await p.pass(400);
+  p.info.lastRev = 500;
+  p.put('jobcards', [{ id: 'j1' }]);
+  await p.pass(400);
+  assert.strictEqual(p.ctx.arriving(), 'Loading', 'half of it is here');
+  assert.deepStrictEqual(p.drawn, [], 'and nothing is drawn for it: Session draws the pages as they come');
+  p.info.lastRev = 900;
+  p.put('jobcards', [{ id: 'j1' }, { id: 'j2' }]);
+  assert.strictEqual(p.ctx.arriving(), 'Loading', 'all of it is on the device, and the screens hold what they read before: "nothing here" would be said of the old rows');
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(), '');
+  assert.deepStrictEqual(p.drawn, [['', 2]], 'drawn once, with the rows of the last page in hand');
+});
+test('the first copy ends at the top of the table as it stood when it began: a tracker that saves an event every few seconds does not hold it open', async () => {
+  const p = copyPage({ info: { tableMax: 900, lastRev: 0 } });
+  assert.strictEqual(p.ctx.arriving(), 'Loading');
+  Object.assign(p.info, { tableMax: 950, lastRev: 900 });
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(), '');
+  Object.assign(p.info, { tableMax: 990 });
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(), '', 'and what is saved afterwards does not open it again');
+});
+test('the first copy of an empty table ends with the first whole sync, and a person who has had one is never told it again', async () => {
+  const p = copyPage();
+  assert.strictEqual(p.ctx.arriving(), 'Loading');
+  await p.pass(3000);
+  assert.strictEqual(p.ctx.arriving(), 'Loading', 'a server that has said nothing yet');
+  p.info.lastSyncAt = 1;
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(), '');
+  const back = copyPage({ info: { tableMax: 9000, lastRev: 100, lastSyncAt: 5 } });
+  assert.strictEqual(back.ctx.arriving(), '', 'a morning\'s catching up of a device that was here before');
+  assert.strictEqual(back.ctx.arriving(null, 'gpsevents'), '');
+});
+test('a store that cannot be read is not waited for: it is empty, as it was, once the copy is here', async () => {
+  const p = copyPage({ info: { tableMax: 900 } });
+  p.broken = 'jobcards';
+  await p.ctx.load(['jobcards', 'buses']);
+  assert.strictEqual(p.ctx.arriving(), 'Loading');
+  p.info.lastRev = 900;
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(), '');
+  assert.deepStrictEqual(p.drawn, [['', 0]]);
+});
+test('a device that cannot fetch its first copy says that it needs a connection, in both languages, and goes on when it has one', async () => {
+  const p = copyPage({ info: { status: 'offline' } });
+  assert.strictEqual(p.ctx.arriving(), 'Needs a connection');
+  p.win.W.setLang('hi');
+  assert.strictEqual(p.ctx.arriving(), 'इंटरनेट चाहिए');
+  p.info.status = 'nosession';
+  assert.strictEqual(p.ctx.arriving(), 'इंटरनेट चाहिए', 'signed in with the PIN the device kept, and no session with the server');
+  Object.assign(p.info, { status: 'syncing', tableMax: 900 });
+  assert.strictEqual(p.ctx.arriving(), 'लोड हो रहा है');
+  p.info.lastRev = 900;
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(), '');
+});
+test('an open sheet that asked with its own redraw is drawn once when the copy is here, however often it asked, and one that throws holds nobody up', async () => {
+  const p = copyPage({ info: { tableMax: 900 } }), done = [];
+  const mine = () => { done.push('mine:' + p.ctx.arriving(mine)); }, broken = () => { done.push('broken'); throw new Error('this sheet cannot be drawn'); };
+  assert.strictEqual(p.ctx.arriving(broken), 'Loading');
+  assert.strictEqual(p.ctx.arriving(mine), 'Loading');
+  assert.strictEqual(p.ctx.arriving(mine), 'Loading');
+  await p.pass(800);
+  assert.deepStrictEqual(done, []);
+  p.info.lastRev = 900;
+  await p.pass(5000);
+  assert.deepStrictEqual(done, ['broken', 'mine:']);
+  assert.strictEqual(p.drawn.length, 1);
+});
+test('the GPS events come last and have an end of their own: nothing else waits for them', async () => {
+  const p = copyPage({ info: { tableMax: 900 } }), done = [];
+  assert.strictEqual(p.ctx.arriving(() => done.push('gps'), 'gpsevents'), 'Loading');
+  assert.strictEqual(p.ctx.arriving(() => done.push('rest')), 'Loading');
+  p.info.lastRev = 900;
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(), '', 'the rest is here');
+  assert.strictEqual(p.ctx.arriving(null, 'gpsevents'), 'Loading', 'they are not');
+  assert.deepStrictEqual(done, ['rest']);
+  p.info.lastRevDeferred = 900;
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(null, 'gpsevents'), '');
+  assert.deepStrictEqual(done, ['rest', 'gps']);
+});
+test('signing out, or somebody else signing in, throws the watch away: no sheet of the person before is drawn for the next', async () => {
+  const p = copyPage({ info: { tableMax: 900 } }), done = [];
+  p.ctx.arriving(() => done.push('of the first'));
+  p.win.S.user = null;
+  assert.strictEqual(p.ctx.arriving(), '', 'nobody is signed in');
+  p.info.lastRev = 900;
+  await p.pass(800);
+  assert.deepStrictEqual([done, p.drawn], [[], []]);
+  /* the next person's copy is their own: it begins at nothing, and has its own top */
+  Object.assign(p.info, { lastRev: 0, tableMax: 1200 });
+  p.win.S.user = { id: 'u-sup', name: 'Test Supervisor', role: 'supervisor' };
+  assert.strictEqual(p.ctx.arriving(() => done.push('of the second')), 'Loading');
+  p.info.lastRev = 900;
+  await p.pass(800);
+  assert.strictEqual(p.ctx.arriving(), 'Loading');
+  /* a third at once, with no moment between them */
+  p.win.S.user = { id: 'u-store', name: 'Test Store', role: 'store' };
+  assert.strictEqual(p.ctx.arriving(() => done.push('of the third')), 'Loading');
+  await p.pass(400);                                // the watch of the second looks once more, and finds that it is over
+  p.info.tableMax = 1300;
+  assert.strictEqual(p.ctx.arriving(), 'Loading');
+  p.info.lastRev = 1200;
+  await p.pass(800);
+  assert.deepStrictEqual(done, ['of the third']);
+  assert.strictEqual(p.ctx.arriving(), '', 'it ends where it was to end when it began');
+});
+test('the next person signs in while the last read of the copy before is out: nothing of the person before is drawn', async () => {
+  const p = copyPage({ info: { tableMax: 900 } }), done = [], held = [];
+  p.win.S.cache.jobcards = [];
+  p.ctx.arriving(() => done.push('of the first'));
+  p.win.DB.all = () => new Promise((answer) => held.push(answer));
+  p.put('jobcards', []);
+  p.info.lastRev = 900;
+  await p.pass(800);
+  assert.strictEqual(held.length, 1, 'the read is out');
+  p.win.S.user = { id: 'u-sup', name: 'Test Supervisor', role: 'supervisor' };
+  Object.assign(p.info, { lastRev: 0, tableMax: 1200 });
+  assert.strictEqual(p.ctx.arriving(), 'Loading');
+  held[0]([]);
+  await p.pass(0);
+  assert.deepStrictEqual([done, p.drawn, p.ctx.arriving()], [[], [], 'Loading']);
+});
+test('a sync that cannot be asked holds no screen at "Loading"', () => {
+  const p = copyPage();
+  p.win.Sync.info = () => { throw new Error('no copy is open'); };
+  assert.strictEqual(p.ctx.arriving(), '');
+  p.win.Sync = undefined;
+  assert.strictEqual(p.ctx.arriving(), '');
+});
+test('somebody typing in a search box when the copy is here types on: a screen is drawn at once, for Session would wait until they leave the box, and the cursor is put back', async () => {
+  for (const [what, onScreen, inSheet] of [['the box of the screen', true, false], ['of a sheet on a phone', false, true], ['of a sheet at the desk', true, true]]) {
+    const p = copyPage({ info: { tableMax: 900 } }), did = [];
+    const drawn = { focus: (o) => did.push('focus ' + JSON.stringify(o)), setSelectionRange: (from, to) => did.push('cursor ' + from + '-' + to) };
+    const holds = (name) => ({ querySelector: (s) => { did.push(name + ' ' + s); return drawn; } }), sheet = holds('sheet');
+    p.win.document = Object.assign(holds('page'), {
+      activeElement: { id: 'x-q', selectionStart: 1, selectionEnd: 3, classList: { contains: (c) => c === 'k-search-in' }, closest: (s) => (s === '#screen' && onScreen ? {} : s === '[data-sheet]' && inSheet ? sheet : null) },
+      getElementById: (id) => { did.push('draw ' + id); return null; }           // the frame is not there: nothing to draw into
+    });
+    p.ctx.arriving(() => did.push('its own redraw'));
+    p.info.lastRev = 900;
+    await p.pass(800);
+    assert.deepStrictEqual(did.filter((x, i) => x !== did[i - 1]), ['its own redraw'].concat(onScreen ? ['draw app'] : [], [(inSheet ? 'sheet' : 'page') + ' #x-q', 'focus {"preventScroll":true}', 'cursor 1-3']), what);
+    assert.strictEqual(p.drawn.length, onScreen ? 0 : 1, what + ': the screen is ' + (onScreen ? 'left to Session' : 'not drawn'));
+  }
+});
+
+/* A sheet that is drawn once, as most are: it asks ctx.arriving() while it is being made and hands App its words. */
+function sheetPage(o) {
+  const p = copyPage(o), line = {}, shown = [];
+  p.win.Kit.sheet.open = (spec) => {
+    const h = { spec, el: { isConnected: true, addEventListener() {}, querySelector: (s) => (line[s] = line[s] || {}) }, close() {}, update: (b) => { shown.push(b); } };
+    return h;
+  };
+  return Object.assign(p, { shown, line: (n) => (line['.k-sheet-' + n] || {}).innerHTML });
+}
+test('a sheet that says something is still arriving is made again by App when it is here: title, line and body, on the page and in what the desk draws it from', async () => {
+  const p = sheetPage({ info: { tableMax: 900 } }), wired = [];
+  p.win.App.defineSheet('bills', (args, ctx) => {
+    const coming = ctx.arriving(), n = ctx.rows('jobcards').length;
+    return { title: coming ? 'Bills' : 'Bills & papers ' + args.of, sub: coming || undefined, body: coming ? 'skeleton' : n + ' rows', onOpen: () => { wired.push('open'); } };
+  });
+  await p.ctx.load(['jobcards']);
+  const h = p.win.App.sheet('bills', { of: 'x' });
+  assert.deepStrictEqual([h.spec.title, h.spec.sub, h.spec.body], ['Bills', 'Loading', 'skeleton']);
+  p.put('jobcards', [{ id: 'j1' }]);
+  p.info.lastRev = 900;
+  await p.pass(800);
+  assert.deepStrictEqual(p.shown, ['1 rows']);
+  assert.deepStrictEqual([p.line('title'), p.line('sub')], ['Bills &amp; papers x', ''], 'the line under the title said "Loading"');
+  assert.deepStrictEqual([h.spec.title, h.spec.sub, h.spec.body], ['Bills & papers x', undefined, '1 rows'], 'the desk draws a sheet again from its spec when the one above it closes');
+  assert.deepStrictEqual(wired, ['open'], 'its taps are wired once');
+  await p.pass(5000);
+  assert.strictEqual(p.shown.length, 1);
+});
+test('a sheet whose own record had not come had nothing to wire: it is wired when it is made again, unless it has been closed', async () => {
+  for (const open of [true, false]) {
+    const p = sheetPage({ info: { tableMax: 900 } }), wired = [];
+    p.win.App.defineSheet('card', (args, ctx) => (ctx.arriving() ? { title: 'Loading', body: 'skeleton' } : { title: 'The card', body: 'the card', onOpen: (h) => { wired.push(h); } }));
+    const h = p.win.App.sheet('card', { id: 'j1' });
+    h.el.isConnected = open;
+    p.info.lastRev = 900;
+    await p.pass(800);
+    assert.deepStrictEqual(p.shown, ['the card']);
+    assert.strictEqual(wired.length, open ? 1 : 0, open ? 'it cannot be tapped' : 'a sheet that is not on the page is wired');
+    assert.strictEqual(typeof h.spec.onOpen, 'function', 'on the desk it is wired when it is shown again');
+  }
+});
+test('a sheet that has its own redraw, or that did not ask, is not made again by App', async () => {
+  const p = sheetPage({ info: { tableMax: 900 } });
+  let made = 0, own = 0;
+  const again = () => { own++; };
+  p.win.App.defineSheet('own', (args, ctx) => { made++; ctx.arriving(again); return { title: 'T', body: 'b' }; });
+  p.win.App.defineSheet('plain', () => { made++; return { title: 'T', body: 'b' }; });
+  p.win.App.sheet('own');
+  p.win.App.sheet('plain');
+  p.info.lastRev = 900;
+  await p.pass(800);
+  assert.deepStrictEqual([made, own, p.shown], [2, 1, []]);
 });
 
 /* ------------------------------------------------------------------ Profile */
