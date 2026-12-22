@@ -11,7 +11,7 @@
  *   newContext({ profile: true }) is that folder's own profile (a window without it is private: kept in memory, gone with it)
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
  *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
- *         waitForFunction, waitForTimeout, setOffline, slowUpload, room, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
+ *         waitForFunction, waitForTimeout, setOffline, slowUpload, room, camera, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
  *         mouse.move/down/up, touch.start/move/end
  *
  * Only what the suites call is here. click() waits for the element to be drawn, scrolls
@@ -102,6 +102,7 @@ function makePage(send, b, sessionId, ctx) {
   const emit = (ev, v) => handlers[ev].forEach((h) => h(v));
   const reqs = new Map();
   const waiters = new Set();
+  const cameras = [];
   b.listeners.add((m) => {
     if (m.sessionId !== sessionId) return;
     const p = m.params;
@@ -124,6 +125,8 @@ function makePage(send, b, sessionId, ctx) {
       /* the page is stopped until it is answered: nothing evaluates there meanwhile, so a check that may meet one listens */
       emit('dialog', { type: () => p.type, message: () => p.message,
         accept: () => S('Page.handleJavaScriptDialog', { accept: true }), dismiss: () => S('Page.handleJavaScriptDialog', { accept: false }) });
+    } else if (m.method === 'Page.fileChooserOpened') {
+      if (cameras.length) cameras.shift()({ take: (file) => S('DOM.setFileInputFiles', { files: [file], backendNodeId: p.backendNodeId }) });
     } else if (m.method === 'Page.loadEventFired') {
       waiters.forEach((w) => w());
     }
@@ -185,6 +188,14 @@ function makePage(send, b, sessionId, ctx) {
     async setOffline(off) { await S('Network.emulateNetworkConditions', { offline: !!off, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); },
     /* What this page sends goes at so many bytes a second, or at full speed again without a number: a phone's weak line. */
     async slowUpload(perSecond) { await S('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: perSecond || -1 }); },
+    /* A control that opens the camera or the file list, pressed: the browser's own, held open where a person would be
+       looking through it. take(file) is the picture coming back to the very box it was opened from, drawn over or not. */
+    async camera(sel) {
+      await S('Page.setInterceptFileChooserDialog', { enabled: true });
+      const open = new Promise((res) => cameras.push(res));
+      await page.click(sel);
+      return Promise.race([open, sleep(10000).then(() => { throw new Error('no camera opened for ' + sel); })]);
+    },
     async waitForSelector(sel, o) {
       const end = Date.now() + ((o && o.timeout) || 30000);
       for (;;) {

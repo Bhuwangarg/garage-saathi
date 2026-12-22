@@ -799,6 +799,9 @@ var NextTonight = (function (root) {
           var top = scroller ? scroller.scrollTop : 0;
           var typed = h.el.querySelector('#fl-g-reason');
           if (typed) st.reason = typed.value;                  // the box is drawn again with what they typed
+          /* What is wrong with an item, half typed when a photo lands: its box is drawn again too, and they type on in it. */
+          var at = root.document && root.document.activeElement, note = at && h.el.contains(at) ? at.getAttribute('data-gnote') : null;
+          var line = note ? { v: at.value, a: at.selectionStart, z: at.selectionEnd } : null;
           /* SENT TO THE OFFICE AGAIN since this sheet last drew it: somebody else held it, and the one who ran it went over
              the bus again. It waits as before, and what is drawn now is not what the person was deciding on, so the sheet
              says so, from its top, and the decision starts again from the two buttons. */
@@ -811,6 +814,8 @@ var NextTonight = (function (root) {
           h.update('<div class="fl-gtop">' + sheetTitle() + '</div>' + m.body);
           NJx.setFooter(h, m.foot, m.two ? 2 : 1);
           if (scroller) scroller.scrollTop = top;
+          var again = note && h.el.querySelector('[data-gnote="' + note + '"]:not([readonly])');
+          if (again) { again.value = line.v; again.focus({ preventScroll: true }); again.setSelectionRange(line.a, line.z); }
           wireHold();
         }
         function wireHold() {

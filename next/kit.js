@@ -154,6 +154,34 @@ var Kit = (function () {
       var el = e.target;
       if (el && el.tagName === 'IMG' && el.className === 'k-av-img' && el.parentNode) el.parentNode.removeChild(el);
     }, true);
+    document.addEventListener('click', watchCamera, true);
+  }
+
+  /* A PICTURE THAT COMES BACK TO A BOX NO LONGER ON THE PAGE (22 Dec 2026). The camera covers the page for as long as
+     somebody takes over a photo, and the sheet under it can be drawn again meanwhile, by the photo before it landing. The
+     browser hands the picture to the very box the camera was opened from: taken off the page by then, its `change` reached
+     nobody, and the photo was gone without a word (measured on a slow line: the gate check's second photo of two taken one
+     after the other, and the job card's). So a box that has opened the camera is listened to itself. A picture that finds
+     it taken off its sheet is handed to that sheet, in a copy of the box, as if it had been chosen there. `cameraBox` is
+     what keeps it: the browser holds a box that is off the page only loosely, and could clear it away with its picture. */
+  var cameraBox = null;
+  function watchCamera(ev) {
+    var box = ev.target, host;
+    if (!box || box.tagName !== 'INPUT' || box.type !== 'file' || !box.closest) return;
+    cameraBox = box;
+    host = box.__kSheet ? null : box.closest('[data-sheet]');
+    if (!host) return;
+    box.__kSheet = host;
+    box.addEventListener('change', function () {
+      var copy;
+      if (host.contains(box) || !box.files || !box.files.length) return;
+      copy = box.cloneNode(false);
+      copy.files = box.files;
+      host.appendChild(copy);
+      copy.dispatchEvent(new Event('input', { bubbles: true }));
+      copy.dispatchEvent(new Event('change', { bubbles: true }));
+      if (copy.parentNode) copy.parentNode.removeChild(copy);
+    });
   }
 
   /* ------------------------------------------------------------------ plain components */

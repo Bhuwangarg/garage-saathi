@@ -166,6 +166,8 @@ PORT_VARS = {
     "test_next_ontime_browser.js": "NEXTBUS_PORT",
     # Photos on a line that hangs: seven phones on a real server of its own.
     "test_next_photo_line_browser.js": "NEXTPHOTO_PORT",
+    # A photo taken while the sheet under the camera is drawn again: the gate check, the job card, the new card's form.
+    "test_next_camera_browser.js": "NEXTCAM_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
