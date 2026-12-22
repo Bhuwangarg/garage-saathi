@@ -109,7 +109,7 @@ const Sync = (function () {
    * and stay shared on purpose: one device, one set of kept PINs. */
   const store = window.localStorage;
   const OWN = {
-    token: 'v2Token', syncActor: 'v2SyncActor',
+    token: 'v2Token', syncActor: 'v2SyncActor', pinOut: 'v2PinOut',
     outbox: 'v2Outbox', outboxBy: 'v2OutboxBy', quarantine: 'v2Quarantine', photoQueue: 'v2PhotoQueue',
     lastRev: 'v2LastRev', lastRevDeferred: 'v2LastRevDeferred', tableMax: 'v2TableMax',
     pullScope: 'v2PullScope', pullSkips: 'v2PullSkips',
@@ -1362,6 +1362,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       ls.setItem('pullScope', scope);
       // A good sign-in owes nothing to whatever failed before it, and the data is
       // wanted NOW: not when a wait built up on the sign-in screen runs out.
+      if (!pinOut) ls.removeItem('pinOut');     // a page closed while changing the PIN left its mark: answered now
       sessionRefused = false;
       clearFailure();
       pullSoon();
@@ -1442,8 +1443,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * sign-in: neither refused anybody's session. Marking them as refusals is how,
      * found by hand on 23 Nov 2026, a sign-in on the kept PIN right after a
      * sign-out was taken for a refused one and left silent (review gap 1). */
-    const mine = !!sent && sent === token;
-    if (mine) { token = ''; ls.removeItem('token'); sessionRefused = true; }
+    let mine = !!sent && sent === token;
+    if (mine) {
+      /* A change of this person's own PIN ends the session the request carried and answers with the next one (changePin):
+       * in another tab that one is in storage by now; here or there it may still be on its way. Neither is a sign-out. */
+      const kept = String(ls.getItem('token') || '');
+      if (kept && kept !== sent && isFor(kept, tokenUser())) { token = kept; mine = false; }
+      else if (pinAsking()) mine = false;
+      else { token = ''; ls.removeItem('token'); sessionRefused = true; }
+    }
     const e = new Error('session expired — sign in again (' + where + ' 401)');
     e.sessionExpired = mine;
     e.stale = !mine;
@@ -1487,6 +1495,63 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * counts that way. */
   function unreadAnswer(where) { return new Error(where + ': the answer could not be read'); }
 
+  /* CHANGING YOUR OWN PIN (saathi-next-small-rules-ui.md, R2). The server's new salt ends every session the login had,
+   * this one too, and it answers with the one this phone goes on with. While that is out no tick starts and a 401 on
+   * the old session is a late answer, not a sign-out: here, and in this person's other tabs, which read the mark in
+   * storage (who, and since when; never a PIN). A page closed in the middle leaves the mark: it is read no longer than
+   * the two calls below can take. */
+  const PIN_OUT_MS = 2 * PUSH_TIMEOUT_MS + 5000;
+  let pinOut = false;
+  function pinAsking() {
+    if (pinOut) return true;
+    const mark = String(ls.getItem('pinOut') || '').split('|');
+    return mark[0] === tokenUser() && Date.now() - Number(mark[1]) < PIN_OUT_MS;
+  }
+  const isFor = (t, uid) => typeof t === 'string' && !!uid && t.split('.').length === 3 && t.split('.')[0] === uid;
+
+  /* Answers { here }: true when this phone is signed in with the new PIN's session, false when the person signed out of
+   * it meanwhile. Throws what became of it: `status` 403 the PIN in use is not right, 429 too many tries
+   * (`retryAfterSec`), 400 not a PIN to have; `unsure` when nobody can say whether it was changed; any other, it was not.
+   * A lost answer, or a 401 (a browser that sends the call again after a lost answer sends the old session, which the
+   * change has ended), is found out by signing in once with the new PIN. */
+  async function changePin(old, pin) {
+    const me = tokenUser();
+    if (!me) throw Object.assign(new Error('changePin 0'), { status: 0 });
+    const mark = me + '|' + Date.now();
+    pinOut = true;
+    try { ls.setItem('pinOut', mark); } catch (e) { /* full: this tab still knows */ }
+    try {
+      let j = null;
+      try { j = await loginCall('changePin', '/auth/setpin', { userId: me, pin, old }); } catch (e) {
+        if (!e.unsure && e.status !== 401) throw e;          // the server said no, or nothing was sent
+      }
+      if (!j || !isFor(j.token, me)) j = await signInToSee(me, pin);
+      // Into memory and storage first -- and only while this device is still theirs.
+      const here = !hasLeft && tokenUser() === me && devicePerson() === me;
+      if (here) {
+        token = j.token; ls.setItem('token', token);
+        sessionRefused = false;
+        clearFailure();
+      }
+      return { here };
+    } finally {
+      pinOut = false;
+      if (ls.getItem('pinOut') === mark) ls.removeItem('pinOut');
+      pullSoon();
+    }
+  }
+  /* Whether the new PIN lets them in, and the session if it does. login() would keep that session even for a person who
+   * has signed out meanwhile, so this asks without it. */
+  async function signInToSee(me, pin) {
+    let j;
+    try { j = await loginCall('changePin', '/auth/login', { userId: me, pin }); } catch (e) {
+      if (e.status === 401 || e.status === 403) throw Object.assign(new Error('changePin refused'), { status: 0 });
+      throw Object.assign(new Error('changePin unsure'), { status: 0, unsure: true });
+    }
+    if (!isFor(j.token, me)) throw Object.assign(new Error('changePin unsure'), { status: 0, unsure: true });
+    return j;
+  }
+
   /* The calls that make or change a login. None is queued: whoever pressed is standing there for the answer, so each has
    * a limit, as every other question to the server has (boundRequest). Without one, a server that took the call and
    * never answered left "Working" or "Saving" on the button for as long as it hung (22 Dec 2026).
@@ -1511,7 +1576,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { /* no answer, or not one that could be read */ }
     finally { bound.clear(); }
     throw Object.assign(new Error((words && j && j.error) || (name + ' ' + status)),
-                        { status, unsure: !(status >= 400 && status < 500) });
+                        { status, unsure: !(status >= 400 && status < 500), retryAfterSec: Number(j && j.retryAfterSec) || 0 });
   }
 
   // Owner/supervisor: materialize server login accounts for the whole synced crew
@@ -2000,6 +2065,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     beat();                                   // this tab has this copy open (see LIVE)
     if (standing) return;                     // a newer build with other copy rules is in charge: this page moves, it does not sync
     if (busy) return;
+    if (pinAsking()) return;                  // the session is being changed with the PIN (changePin): asked after it
     const since = Date.now() - lastAskedAt;
     if (polled === true && pageHidden() && since >= 0 && since < POLL_HIDDEN_MS - POLL_MS / 2) return;   // THE POLL, above
     lastAskedAt = Date.now();
@@ -3167,8 +3233,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * under everybody who used the app across a working day. Taken only when it
      * is for the person already signed in on this device -- a token for anybody
      * else is not this device's to keep. */
-    if (j && typeof j.token === 'string' && token && j.token.split('.').length === 3
-        && j.token.split('.')[0] === tokenUser()) {
+    /* Nor when the session has been changed since this was asked (changePin, here or in another tab): a renewal of the
+     * old one would be written over the new one, and it died with the old PIN. */
+    if (j && isFor(j.token, tokenUser()) && token === sent && ls.getItem('token') === sent) {
       token = j.token; ls.setItem('token', token);
     }
     if (typeof j.serverTime === 'number') {
@@ -3671,7 +3738,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { return null; }
   }
 
-  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, changelog, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, busRead, busSave, fleet, latest, uploadPhoto,
+  return { start, tick, kick, markTaken, ownPhoto, setUrl, reset, info, login, logout, warmUp, roster, pendingIds, addStaff, deleteStaff, renameStaff, registerRoster, setPin, changePin, gps, validSyncUrl, backfillContacts, setActor, tokenUser, tokenExpiry, now, deleteUploads, ai, aiVision, challans, itsLookup, myReviews, crewReviews, changelog, aiReviews, aiNames, aiGate, aiBill, aiCore, aiReports, aiCoaching, coachDecide, myCoaching, aiDigest, claimPreview, claimSend, busRead, busSave, fleet, latest, uploadPhoto,
            queuePhoto, uploadError, photoRefused, remove, clearQuarantine, settleOwn,
            // Each person's own copy (audit A3, round 2): the switch, the move from one shared copy, the cap, the
            // sign-out clean-up, and the refused records one by one.

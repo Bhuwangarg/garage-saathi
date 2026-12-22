@@ -1,5 +1,5 @@
 /* Saathi Next -- the Profile sheet, and the attendance every role shares. Plain script, ES5; globals Profile and,
- * through App.defineSheet, the sheets `profile`, `pfCheck` (the selfie sheet) and `pfRefused`.
+ * through App.defineSheet, the sheets `profile`, `pfCheck` (the selfie sheet), `pfPin` (your own PIN) and `pfRefused`.
  * Spec: saathi-next-ui.md 7.2 (Profile) and 7.8 (the check-in the driver's Me shares), ux.md principle 3 ("You, not
  * a menu") and Sign-in D. Test: test_next_frame.js.
  *
@@ -50,6 +50,22 @@ var Profile = (function (root) {
     pfNotSent: { en: 'Not sent', hi: 'भेजा नहीं गया' },
     pfWaiting: { en: '{0} waiting to send', hi: '{0} भेजने के इंतज़ार में' },
     pfRefused: { en: '{0} not accepted by the server', hi: '{0} सर्वर ने नहीं लिए' },
+    /* change your own PIN */
+    pfPin: { en: 'Change your PIN', hi: 'अपना PIN बदलें' },
+    adPl_pfPin: { en: 'Change your PIN', hi: 'अपना PIN बदलें' },     // "who opened what" (adoption.js reads adPl_{name})
+    pfPinNow: { en: 'The PIN you use now', hi: 'अभी का PIN' },
+    pfPinNew: { en: 'New PIN', hi: 'नया PIN' },
+    pfPinAgain: { en: 'New PIN again', hi: 'नया PIN फिर से' },
+    pfPinSave: { en: 'Change the PIN', hi: 'PIN बदलें' },
+    pfPinSaving: { en: 'Changing', hi: 'बदल रहे हैं' },
+    pfPinNeed: { en: 'Type all three, four digits each.', hi: 'तीनों भरिए, हर एक में चार अंक।' },
+    pfPinDiffer: { en: 'The two new PINs are not the same.', hi: 'दोनों नए PIN एक जैसे नहीं हैं।' },
+    pfPinSame: { en: 'That is the PIN you have now.', hi: 'यह तो आपका अभी का PIN है।' },
+    pfPinWrong: { en: 'The PIN you use now is not right.', hi: 'अभी का PIN सही नहीं है।' },
+    pfPinLocked: { en: 'Too many wrong PINs. Try again in {0} min.', hi: 'कई बार गलत PIN डाला गया। {0} मिनट बाद फिर कोशिश कीजिए।' },
+    pfPinNo: { en: 'This PIN cannot be used. Choose another.', hi: 'यह PIN नहीं रखा जा सकता। दूसरा चुनिए।' },
+    pfPinUnsure: { en: 'No answer came. The PIN may have changed. When asked to sign in, try the new PIN first, then the old one.', hi: 'जवाब नहीं आया। PIN शायद बदल चुका है। लॉगिन माँगा जाए तो पहले नया PIN डालिए, फिर पुराना।' },
+    pfPinDone: { en: 'PIN changed. Your other phones will ask for the new one.', hi: 'PIN बदल गया। आपके दूसरे फ़ोन नया PIN माँगेंगे।' },
     pfFix: { en: 'Fix', hi: 'ठीक करें' },
     pfDiscard: { en: 'Discard', hi: 'हटाएं' },
     pfSentAgain: { en: 'Sent again', hi: 'फिर भेज दिया' },
@@ -293,6 +309,89 @@ var Profile = (function (root) {
     });
   }
 
+  /* ===== Change your PIN =================================================================================== */
+
+  var PIN_FIELDS = [['pf-pin-now', 'pfPinNow', 'old'], ['pf-pin-new', 'pfPinNew', 'pin'], ['pf-pin-again', 'pfPinAgain', 'again']];
+  function offline() { var n = root.navigator; return !!n && n.onLine === false; }
+
+  /* what became of a change that did not go through (v2/sync.js changePin), in words */
+  function pinWhy(e) {
+    if (e && e.unsure) return W.t('pfPinUnsure');
+    if (e && e.status === 403) return W.t('pfPinWrong');
+    if (e && e.status === 429) return W.t('pfPinLocked', [Math.max(1, Math.ceil((e.retryAfterSec || 60) / 60))]);
+    if (e && e.status === 400) return W.t('pfPinNo');
+    return W.t('shNotSaved');
+  }
+
+  /* The PINs are typed into this closure and nowhere else. Nothing is written as a record: the server is asked, and the
+     only thing kept is the PIN this phone signs in with when there is no signal, where it keeps one. */
+  function pinSpec(args, ctx) {
+    var K = Ki(), st = { old: '', pin: '', again: '', working: false, open: true }, off = null;
+    var four = function (v) { return /^\d{4}$/.test(v); };
+    var missing = function () {
+      if (offline()) return W.t('shOffline');
+      return four(st.old) && four(st.pin) && four(st.again) ? '' : W.t('pfPinNeed');
+    };
+    return {
+      name: 'pfPin', title: W.t('pfPin'), detent: 'large',
+      body: K.group({ rows: PIN_FIELDS.map(function (f) { return K.field({ id: f[0], label: W.t(f[1]), type: 'password', inputmode: 'numeric', maxlength: 4, stack: true }); }) }) +
+        '<p class="sh-err" id="pf-pin-err" role="alert" hidden></p>',
+      actions: [K.button({ label: W.t('pfPinSave'), act: 'pfPinGo', disabled: true, control: 'profile-pin-save', hint: missing() || W.t('pfPinNeed') })],
+      onClose: function () { st.open = false; st.old = st.pin = st.again = ''; if (off) off(); off = null; },
+      onOpen: function (h) {
+        var el = h.el;
+        var say = function (words) {
+          var line = el.querySelector('#pf-pin-err');
+          if (line) { line.textContent = words; line.hidden = !words; }
+        };
+        var foot = function () {
+          var why = missing(), bt = el.querySelector('[data-act="pfPinGo"]'), hint = el.querySelector('.k-hint');
+          if (!bt) return;
+          if (why || st.working) bt.setAttribute('aria-disabled', 'true'); else bt.removeAttribute('aria-disabled');
+          bt.querySelector('span').textContent = W.t(st.working ? 'pfPinSaving' : 'pfPinSave');
+          if (st.working) bt.setAttribute('data-why', W.t('pfPinSaving')); else bt.removeAttribute('data-why');   // said on a second press
+          if (hint) { hint.textContent = why; hint.hidden = !why || st.working; }
+        };
+        root.addEventListener('online', foot);
+        root.addEventListener('offline', foot);
+        off = function () { root.removeEventListener('online', foot); root.removeEventListener('offline', foot); };
+        el.addEventListener('input', function (ev) {
+          var t = ev.target;
+          PIN_FIELDS.forEach(function (f) {
+            if (!t || t.id !== f[0]) return;
+            var digits = String(t.value).replace(/\D/g, '').slice(0, 4);
+            if (digits !== t.value) t.value = digits;
+            st[f[2]] = digits;
+            say('');
+            foot();
+          });
+        });
+        K.on(el, 'pfPinGo', function () {
+          if (st.working || missing()) return;
+          if (st.pin !== st.again) return say(W.t('pfPinDiffer'));
+          if (st.pin === st.old) return say(W.t('pfPinSame'));
+          var user = ctx.user, pin = st.pin;
+          st.working = true; say(''); foot();
+          /* A sheet closed meanwhile still takes the answer, and says it. */
+          Promise.resolve(root.Sync.changePin(st.old, pin)).then(function (r) {
+            /* not for a person who has signed out of this phone meanwhile: their kept PIN is forgotten */
+            if (r && r.here && root.SignIn) root.SignIn.keepPin(user, pin);
+            if (st.open) h.close();
+            K.toast(W.t('pfPinDone'));
+          }).then(null, function (e) {
+            st.working = false;
+            if (!st.open) return K.toast(pinWhy(e));
+            say(pinWhy(e));
+            var now = el.querySelector('#pf-pin-now');
+            if (e && e.status === 403 && now) { now.value = ''; st.old = ''; now.focus(); }
+            foot();
+          });
+        });
+        foot();
+      }
+    };
+  }
+
   /* ===== The Profile sheet ================================================================================= */
 
   function profileBody(ctx) {
@@ -319,7 +418,7 @@ var Profile = (function (root) {
       right: { html: '<span class="pf-lang">' + K.segmented({ id: 'pfLang', on: W.lang(), items: [{ id: 'en', label: 'English' }, { id: 'hi', label: 'हिन्दी' }] }) + '</span>' }
     });
 
-    var extra = [];
+    var extra = [K.row({ act: 'pfOpen', args: 'pfPin', title: W.t('pfPin'), icon: { name: 'key', tone: 'grey' }, chevron: true, control: 'profile-pin' })];
     if (ctx.can('viewAdoption')) extra.push(K.row({ act: 'pfOpen', args: 'adoption', title: W.t('pfAdoption'), icon: { name: 'people', tone: 'grey' }, chevron: true, control: 'profile-adoption' }));
     /* who changed what, asked of the server when it opens (saathi-next-changelog-ui.md 4) */
     if (ctx.can('viewAdoption')) extra.push(K.row({ act: 'pfOpen', args: 'changes', title: W.t('pfChangelog'), icon: { name: 'clock', tone: 'grey' }, chevron: true, control: 'profile-changelog' }));
@@ -330,7 +429,7 @@ var Profile = (function (root) {
     var out = top;
     out += K.group({ head: W.t('pfAttendance'), rows: [attendance] });
     out += K.group({ head: W.t('language'), rows: [lang] });
-    if (extra.length) out += K.group({ rows: extra });
+    out += K.group({ rows: extra });
 
     var s = root.Sync, info = {}, refused = refusedList();
     try { info = (s && s.info) ? s.info() : {}; } catch (e) { info = {}; }
@@ -542,6 +641,7 @@ var Profile = (function (root) {
       manageStaff: { id: 'profile-staff', where: 'sheet:profile' }
     });
     App.defineSheet('pfCheck', checkSpec);
+    App.defineSheet('pfPin', pinSpec);
     App.defineSheet('pfRefused', refusedSpec);
   }
 

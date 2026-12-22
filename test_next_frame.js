@@ -643,6 +643,20 @@ test('each owner extra is drawn only to a role that holds its cap', () => {
   assert.ok(!has(mech, 'profile-adoption') && !has(mech, 'profile-setup') && !has(mech, 'profile-staff'), 'mechanic');
   [owner, sup, mech].forEach((b) => assert.ok(has(b, 'profile-signout') && has(b, 'profile-checkin'), 'every role can sign out and check in'));
 });
+test('Change your PIN is there for all eight roles, first of its group, and opens the sheet pfPin', () => {
+  const { defs } = loadProfile();
+  assert.ok(defs.pfPin, 'the sheet is not defined');
+  const roles = ['owner', 'supervisor', 'crewmanager', 'store', 'mechanic', 'driver', 'conductor', 'office'];
+  assert.strictEqual(roles.length, new Set(roles).size);
+  roles.forEach((role) => {
+    const b = defs.profile.fn(undefined, ctxFor(role)).body;
+    const row = (b.match(/<button[^>]*data-control="profile-pin"[^>]*>[\s\S]*?<\/button>/) || [''])[0];
+    assert.ok(row && /data-act="pfOpen"/.test(row) && /data-args="pfPin"/.test(row) && row.indexOf('Change your PIN') >= 0, role + ': ' + row);
+    /* the first row of the group it is in: what stands before it in the group is nothing */
+    const group = b.split('<div class="k-group').filter((g) => g.indexOf('data-control="profile-pin"') >= 0)[0];
+    assert.strictEqual((group.match(/data-control="[^"]+"/) || [''])[0], 'data-control="profile-pin"', role);
+  });
+});
 test('attendance: nothing today is Check in; an "in" today shows the time and Check out; an "out" newest is Check in again', () => {
   const { defs, P } = loadProfile();
   const mk = (rows) => defs.profile.fn(undefined, ctxFor('mechanic', { attendance: rows })).body;
