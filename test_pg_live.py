@@ -55,6 +55,9 @@ What must hold, and the finding each section is about:
       told so (22 Dec). The look for it and the making of it are one step under the lock D4 hands revs out under:
       without it both looked, both found nothing and the second was answered 500. test_login_repeat.py has the rest
       on SQLite.
+  The change log (22 Dec). Its lines are written in the transaction of the changes they are about, and what cannot be
+      written leaves those standing: on Postgres a statement that fails ends the whole transaction. test_changelog.py has
+      the rest on SQLite.
   R2-3 A sign-in is answered without waiting out another container's write (review of 18 Dec). The time
       it puts on the roster record needs the lock D4 hands revs out under, and a sign-in waited for a
       1,000-row push to commit, alone or behind a push of its own container waiting for it; it now waits
@@ -1203,6 +1206,56 @@ try:
         for sk in slow:
             sk.close()
         check("with six photos half sent, somebody's poll is answered at once (%.2f s)" % took, st == 200 and took < 1.0)
+    finally:
+        srv.stop()
+
+    print("\nThe change log. What it cannot write costs nobody their save")
+    name, url = scratch_db("log")
+    Server(url).stop()                              # every table but the log's, as the database is the day this goes live
+    with psycopg.connect(url, autocommit=True) as c:
+        c.execute("DROP TABLE changelog")
+    three = []
+    ths = [threading.Thread(target=lambda: three.append(Server(url))) for _ in range(3)]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    with psycopg.connect(url, autocommit=True) as c:
+        made = c.execute("SELECT count(*) FROM pg_indexes WHERE tablename='changelog'").fetchone()[0]
+    check("three containers that start at once on a database without the log's table all serve, and it is made",
+          len(three) == 3 and made == 3 and all(x.req("GET", "/health")[0] == 200 for x in three), "%d indexes" % made)
+    for x in three[1:]:
+        x.stop()
+    srv = three[0]
+    try:
+        own, sup = srv.login("u-owner"), srv.login("u-sup")
+        now = int(time.time() * 1000)
+        fill = lambda litres, n: rec("fuel", "f-log-1", {"busId": "b-log-1", "litres": litres, "at": now}, now + n)
+        one_line = lambda: srv.req("GET", "/changelog?store=fuel&id=f-log-1", token=own)[1].get("rows")
+        srv.push(sup, [fill(300, 0)])
+        srv.push(sup, [fill(310, 10)])
+        got = one_line()
+        check("a fill and its correction are two lines, newest first, with who and what", len(got) == 2
+              and got[0]["fields"] == {"litres": [300, 310]} and got[0]["by"] == "u-sup" and got[0]["byName"]
+              and got[0]["about"].get("busId") == "b-log-1", str(got)[:400])
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute("ALTER TABLE changelog ADD CONSTRAINT no_more CHECK (recid <> 'f-log-2') NOT VALID")
+        st, b = srv.push(sup, [rec("fuel", "f-log-%d" % i, {"busId": "b-log-1", "litres": i, "at": now}, now) for i in range(2, 122)])
+        check("120 fills, one of them with a line that is refused: every fill is stored", (st, b.get("applied")) == (200, 120)
+              and len(stored(url, "fuel", ["f-log-%d" % i for i in range(2, 122)])) == 120, "%s %s" % (st, str(b)[:200]))
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute("ALTER TABLE changelog RENAME TO changelog_away")
+        st, b = srv.push(sup, [fill(320, 20)])
+        made = srv.req("POST", "/auth/users", {"name": "Test Nobody", "role": "mechanic", "pin": "7%03d" % (now % 991)}, token=own)
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute("ALTER TABLE changelog_away RENAME TO changelog")
+            left = c.execute("SELECT data FROM records WHERE store='fuel' AND id='f-log-1'").fetchone()[0]
+        check("with no table for the log at all, a save is stored and answered", (st, b.get("applied")) == (200, 1)
+              and json.loads(left)["litres"] == 320, "%s %s" % (st, str(b)[:200]))
+        check("...and a login is made", made[0] == 200, str(made)[:200])
+        srv.push(sup, [fill(330, 30)])
+        got = one_line()
+        check("and the next change is in the log again", got[0]["fields"] == {"litres": [320, 330]} and len(got) == 3, str(got)[:300])
     finally:
         srv.stop()
 

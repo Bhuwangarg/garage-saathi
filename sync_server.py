@@ -810,6 +810,21 @@ class _PgConn:
             self._abort()
             raise
 
+    def aside(self, stmts):
+        """Statements, [(sql, params)], whose failure must not take the transaction with it: behind a savepoint. For
+        execute() a failure ends the transaction, which is right for a record and wrong for a line about one (the
+        change log). The error goes up all the same; what was written before the savepoint stands. A connection that
+        broke is no such failure: then the commit that follows fails, and says so."""
+        self.execute("SAVEPOINT aside")
+        try:
+            for sql, params in stmts:
+                self._run(sql.replace("?", "%s"), params)
+        except Exception:
+            if not self._c.closed:
+                self._run("ROLLBACK TO SAVEPOINT aside", ())
+            raise
+        self._run("RELEASE SAVEPOINT aside", ())
+
     def commit(self):
         if getattr(self._mine, "c", None) is None:
             return                      # nothing was asked of the database since the last close()
@@ -6183,23 +6198,22 @@ _CL_COLS = "id,at,store,recid,action,byid,byname,role,about,fields"
 def _write_log(c, lines):
     """Write the lines of one request, in the transaction of the changes they are about: neither is there without the
     other. But the log never costs anybody their work: on Postgres a statement that fails takes the whole transaction
-    with it, so it stands behind a savepoint, and what cannot be written is said in the server's own log."""
+    with it, so these stand behind a savepoint, and what cannot be written is said in the server's own log."""
     if not lines:
         return
-    pg = _PG_CONN is not None
+    stmts = []
+    for i in range(0, len(lines), 90):                  # one statement for many: a phone back from a dead spot sends 400
+        some = lines[i:i + 90]
+        stmts.append(("INSERT INTO changelog(" + _CL_COLS + ") VALUES " +
+                      ",".join(["(?,?,?,?,?,?,?,?,?,?)"] * len(some)), tuple(v for line in some for v in line)))
     try:
-        if pg:
-            c.execute("SAVEPOINT changelog")
-        for i in range(0, len(lines), 90):              # one statement for many: a phone back from a dead spot sends 400
-            some = lines[i:i + 90]
-            c.execute("INSERT INTO changelog(" + _CL_COLS + ") VALUES " +
-                      ",".join(["(?,?,?,?,?,?,?,?,?,?)"] * len(some)), tuple(v for line in some for v in line))
-        if pg:
-            c.execute("RELEASE SAVEPOINT changelog")
+        if isinstance(c, _PgConn):
+            c.aside(stmts)
+        else:
+            for sql, params in stmts:
+                c.execute(sql, params)
     except Exception as e:
         print("change log: %d line(s) not written: %s" % (len(lines), _redact(e)))
-        if pg:
-            c.execute("ROLLBACK TO SAVEPOINT changelog")
 
 
 def _log_login(c, actor, uid, action, name, fields=None, pin=False):

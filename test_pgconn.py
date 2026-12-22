@@ -123,7 +123,7 @@ class FakeCursor:
             if not c.closed:
                 c.status = _Status.INERROR       # Postgres: the transaction is dead until rolled back
             raise why
-        if c.status == _Status.INERROR:
+        if c.status == _Status.INERROR and not (sql.startswith("ROLLBACK TO SAVEPOINT ") and "SAVEPOINT " + sql.split()[-1] in c.log):
             raise Exception("current transaction is aborted, commands ignored until end of transaction block")
         c.log.append(sql)
         c.status = _Status.INTRANS
@@ -209,6 +209,28 @@ check("the transaction was rolled back, not abandoned on the connection", conn.l
 check("no second connection ran the tail of the batch", len(FakeConn.opened) == 1)
 err = raised(lambda: pg.execute("SELECT 1"))
 check("and the same connection serves the next transaction", err is None and conn.log[-1] == "SELECT 1")
+
+print("\nA statement that may fail (a line of the change log) does not take the transaction it stands in with it")
+pg = fresh()
+conn = FakeConn.opened[0]
+pg.execute("INSERT INTO records VALUES ('bus-S')")
+FakeConn.fail = once("INSERT INTO changelog VALUES ('2')", lambda: Exception('relation "changelog" does not exist'))
+err = raised(lambda: pg.aside([("INSERT INTO changelog VALUES ('1')", ()), ("INSERT INTO changelog VALUES ('2')", ())]))
+check("the caller is told", err is not None and "changelog" in str(err))
+check("the transaction is still open, back where it stood before the log", conn.status == _Status.INTRANS
+      and conn.log[-1] == "ROLLBACK TO SAVEPOINT aside" and "ROLLBACK" not in conn.log)
+err = raised(lambda: (pg.execute("INSERT INTO records VALUES ('bus-T')"), pg.commit()))
+check("and what it is about is committed", err is None and conn.log[0] == "INSERT INTO records VALUES ('bus-S')"
+      and conn.log[-2:] == ["INSERT INTO records VALUES ('bus-T')", "COMMIT"])
+FakeConn.fail = None
+pg.execute("INSERT INTO records VALUES ('bus-U')")
+pg.aside([("INSERT INTO changelog VALUES (?)", ("3",))])
+check("when nothing fails the savepoint is let go", conn.log[-2:] == ["INSERT INTO changelog VALUES (%s)", "RELEASE SAVEPOINT aside"])
+FakeConn.fail = once("INSERT INTO changelog VALUES ('4')", lambda: OperationalError("server closed the connection unexpectedly"), drop=True)
+err = raised(lambda: pg.aside([("INSERT INTO changelog VALUES ('4')", ())]))
+gone = raised(pg.commit)
+check("a connection that broke there fails the commit: the phone hears it and sends again",
+      isinstance(err, OperationalError) and isinstance(gone, OperationalError))
 
 print("\nA statement that fails on its own, with no transaction open, is reported, not re-run")
 pg = fresh()
