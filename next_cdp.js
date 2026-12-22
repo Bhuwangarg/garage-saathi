@@ -9,7 +9,7 @@
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
  *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
- *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
+ *         waitForFunction, waitForTimeout, setOffline, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
  *         mouse.move/down/up, touch.start/move/end
  *
  * Only what the suites call is here. click() waits for the element to be drawn, scrolls
@@ -176,6 +176,9 @@ function makePage(send, b, sessionId, ctx) {
     async addStyleTag(o) { await evaluate((c) => { const s = document.createElement('style'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
     async addScriptTag(o) { await evaluate((c) => { const s = document.createElement('script'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
     async waitForTimeout(ms) { await sleep(ms); },
+    /* The signal gone, or back: navigator.onLine, the page's own offline and online events, and no request of this page
+       gets out. Its worker is another program to the browser and is not cut off by this. */
+    async setOffline(off) { await S('Network.emulateNetworkConditions', { offline: !!off, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); },
     async waitForSelector(sel, o) {
       const end = Date.now() + ((o && o.timeout) || 30000);
       for (;;) {

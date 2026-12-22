@@ -1531,25 +1531,30 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     if (!res.ok || !j || typeof j !== 'object') return { ok: false, kind: 'server', status: res.status, body: j };
     return { ok: true, status: res.status, body: j };
   }
+  /* A server that takes the question and never answers is given up on, as a pull and a push are (boundRequest): without a
+   * limit the figures said "Loading" and a bus being changed said "Saving", its whole list dead, for as long as the
+   * server hung. A wait that ran out is kind 'server' with no status: the phone has a connection, so it is not told
+   * that it needs one. Both corrections may be pressed again: sent twice they are the same correction. */
+  async function busAsk(ms, ask) {
+    const bound = boundRequest(ms);
+    try { return await busAnswer(await ask(bound.signal)); }
+    catch (e) { return { ok: false, kind: bound.signal && bound.signal.aborted ? 'server' : 'offline', status: 0 }; }
+    finally { bound.clear(); }
+  }
   async function busRead(which, date) {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, kind: 'offline', status: 0 };
-    const opts = { headers: authHeaders(), cache: 'no-store' };
-    let res;
-    try {
-      if (which === 'day') res = await fetch(ownAnswer('/bus/day?date=' + encodeURIComponent(String(date || ''))), opts);
-      else if (which === 'fix') res = await fetch(ownAnswer('/bus/fix'), opts);
-      else res = await fetch(ownAnswer('/bus/now'), opts);
-    } catch (e) { return { ok: false, kind: 'offline', status: 0 }; }
-    return busAnswer(res);
+    return busAsk(PULL_TIMEOUT_MS, (signal) => {
+      const opts = { headers: authHeaders(), cache: 'no-store', signal };
+      if (which === 'day') return fetch(ownAnswer('/bus/day?date=' + encodeURIComponent(String(date || ''))), opts);
+      if (which === 'fix') return fetch(ownAnswer('/bus/fix'), opts);
+      return fetch(ownAnswer('/bus/now'), opts);
+    });
   }
   async function busSave(path, body) {
     if (path !== '/bus/assign' && path !== '/bus/map') return { ok: false, kind: 'bad', status: 0 };
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, kind: 'offline', status: 0 };
-    let res;
-    try {
-      res = await fetch(baseUrl() + path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) });
-    } catch (e) { return { ok: false, kind: 'offline', status: 0 }; }
-    return busAnswer(res);
+    return busAsk(PUSH_TIMEOUT_MS, (signal) => fetch(baseUrl() + path,
+      { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}), signal }));
   }
   const aiCoaching = () => _post('/ai/coaching');
   const aiDigest = (now) => _post('/ai/digest', now ? { now: true } : {});

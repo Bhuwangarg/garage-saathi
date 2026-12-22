@@ -145,6 +145,11 @@ def _trip(date, svc, evs, state, asg, now, settings, kinds):
         st = "nobus"
     elif state.get("finished"):
         st = "done"
+    elif now > arr_e["sched_ms"] + 12 * 60 * MIN:
+        # Over (the 12 h of recompute and now_board), and never heard at its last stop: what was measured stands. The
+        # rules below are for a trip that may still be on the road: by them a bus lost on its way stayed "silent" for
+        # good, and the Day list said "Not arrived yet", "Running" of a trip of the day before.
+        st = "measured" if measured else "nogps"
     elif lp is None:
         st = "before" if now < dep_e["sched_ms"] else "nogps"
     elif dep_e["status"] not in MEASURED and now < dep_e["sched_ms"]:
@@ -166,7 +171,8 @@ def _trip(date, svc, evs, state, asg, now, settings, kinds):
         "reg": reg, "regText": reg_text(reg), "source": source if reg or source == "office" else None,
         "originName": (dep_e["name"] or "").split(":")[0], "state": st,
         "delayMin": state.get("current_delay_min"), "lastPing": lp,
-        "next": {"name": nxt["name"], "sched": nxt["sched"], "expected": nxt["expected"]} if nxt else None,
+        # of a bus never heard from nothing is expected: the projection knows only that it is not there yet, so it said now
+        "next": {"name": nxt["name"], "sched": nxt["sched"], "expected": nxt["expected"]} if nxt and lp is not None else None,
         "dep": {"status": dep_e["status"], "delayMin": dep_e["delay_min"]} if dep_e["status"] in MEASURED else None,
         "arr": {"status": arr_e["status"], "delayMin": arr_e["delay_min"]} if arr_e["status"] in MEASURED else None,
         "stopsOk": sum(1 for e in measured if e["status"] == "on_time"), "stopsMeasured": len(measured),
@@ -207,7 +213,9 @@ def _count(ok, n):
 def day_report(c, date, now, settings=Settings()):
     trips = trips_of(c, date, now, settings)
     with_bus = [t for t in trips if t["reg"]]
-    no_gps = [t for t in with_bus if t["stopsMeasured"] == 0 and now > t["depSched"]]
+    # By the trip's own word, as the list under the count goes by it (leftOutKind in next/screens/ontime.js): a bus standing
+    # at its origin after its time, or on its way to its first stop, has measured nothing yet and has GPS all the same.
+    no_gps = [t for t in with_bus if t["state"] == "nogps" or (t["state"] == "done" and t["stopsMeasured"] == 0)]
     counted = [t for t in with_bus if t not in no_gps]
     deps = [t["dep"] for t in counted if t["dep"]]
     arrs = [t["arr"] for t in counted if t["arr"]]

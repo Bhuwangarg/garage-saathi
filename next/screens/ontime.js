@@ -282,10 +282,14 @@ var NextOnTime = (function (root) {
     }
   }
 
+  /* 'set' is this file's own word, never the server's: a bus has just been set on a trip that had none, or in place of one
+     that sent nothing. The figures are still the ones of before and are made again within 10 minutes (UI 5.2), so until
+     then the trip neither has no bus nor sends no GPS: its row says when it will be measured, and a dash (see pick). */
   function nowRow(t, now) {
     var r = nowRight(t);
     var o = { serviceId: t.serviceId, date: t.date, title: titleOf(t), subs: [busLine(t)], right: r.right, tone: r.tone, dot: r.tone, dash: !!r.dash };
-    if (t.state !== 'nobus') {
+    if (t.state === 'set') { o.subs.push(W.t('btSaved')); o.wrap = true; }
+    else if (t.state !== 'nobus') {
       if (t.state === 'before') o.subs.push(gpsLine(t, now));
       else {
         var nx = t.next, parts = [];
@@ -335,6 +339,7 @@ var NextOnTime = (function (root) {
      near any stop -- the trip says nogps, or it finished with no stop measured */
   function leftOutKind(t) {
     if (!t.reg || t.state === 'nobus') return 'nobus';
+    if (t.state === 'set') return 'set';
     if (t.state === 'nogps' || (t.state === 'done' && !(Number(t.stopsMeasured) > 0))) return 'nogps';
     return null;
   }
@@ -359,6 +364,7 @@ var NextOnTime = (function (root) {
     var o = { serviceId: t.serviceId, date: t.date, title: titleOf(t), subs: [busLine(t)] };
     var lo = leftOutKind(t);
     if (lo === 'nobus') { o.right = W.t('btNoBus'); o.tone = 'grey'; o.dot = 'grey'; return o; }
+    if (lo === 'set') { o.subs.push(W.t('btSaved')); o.wrap = true; o.right = DASH; o.dash = true; o.tone = 'grey'; o.dot = 'grey'; return o; }
     if (lo === 'nogps') { o.subs.push(W.t('btNoGpsWhy')); o.wrap = true; o.right = W.t('btNoGps'); o.tone = 'grey'; o.dot = 'grey'; return o; }
     o.subs.push(depWord(t) + ' · ' + arrWord(t));
     var w = t.worst, measured = Number(t.stopsMeasured) || 0;
@@ -396,7 +402,7 @@ var NextOnTime = (function (root) {
     var main = [], nobus = [], nogps = [];
     list.forEach(function (t) {
       var lo = leftOutKind(t);
-      if (lo === 'nobus') nobus.push(t); else if (lo === 'nogps') nogps.push(t); else main.push(t);
+      if (lo === 'nobus') nobus.push(t); else if (lo) nogps.push(t); else main.push(t);
     });
     main.sort(function (a, b) {
       var x = a.worst && isNum(a.worst.delayMin) ? a.worst.delayMin : null, y = b.worst && isNum(b.worst.delayMin) ? b.worst.delayMin : null;
@@ -450,7 +456,7 @@ var NextOnTime = (function (root) {
 
   /* one trip's stops, in seq order (UI 5.1). A dropping point is never "left early"; missed and unmeasured never late. */
   function stopRows(t) {
-    var none = t.state === 'nobus' || t.state === 'nogps';
+    var none = t.state === 'nobus' || t.state === 'nogps' || t.state === 'set';
     var list = (t.stops || []).filter(function (s) { return s && typeof s === 'object'; }).slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
     return list.map(function (s, i) {
       var parts = [W.t('btDueAt', [hm(s.sched)])], o = { title: String(s.name || ''), right: '', tone: 'grey', dot: 'grey', wrap: true };
@@ -637,6 +643,7 @@ var NextOnTime = (function (root) {
         if (which === 'now') { st.now = a.body; st.nowAt = wallNow(); }
         else if (which === 'fix') st.fix = a.body;
         else st.days[date] = a.body;
+        entryTake(st, which, date, a.body);
       } else if (had) {
         Kt().toast(W.t('shRefresh', [hm(had.computedAt)]));
       } else st.fail[key] = failKind(a);
@@ -926,13 +933,13 @@ var NextOnTime = (function (root) {
   function stopsViewHtml(ts) {
     var K = Kt(), t = ts.trip, html = '';
     html += K.group({ head: W.t('btBusHead'), rows: [busRowHtml(t, ts.can)], foot: t.reg && t.source === 'gps' ? W.t('btGuessFoot', [t.originName || '']) : undefined });
-    if (ts.args.from === 'now' && t.state !== 'nobus') {
+    if (ts.args.from === 'now' && t.state !== 'nobus' && t.state !== 'set') {
       var r = nowRight(t);
       var word = t.state === 'late' ? W.t('btRunLate', [Math.max(LATE_MIN + 1, rnd(t.delayMin))]) : r.right;
       html += '<p class="k-foot">' + esc(word + ' · ' + gpsLine(t, ts.ctx.now())) + '</p>';
     }
     var rows = stopRows(t);
-    var foot = t.state === 'nobus' ? W.t('btNoBusFoot') : t.state === 'nogps' ? W.t('btNoGpsFoot') : W.t('btStopsFoot');
+    var foot = W.t(t.state === 'nobus' ? 'btNoBusFoot' : t.state === 'nogps' ? 'btNoGpsFoot' : t.state === 'set' ? 'btSaved' : 'btStopsFoot');
     html += K.group({ head: W.t('btStopsHead', [rows.length]), rows: rows.map(function (r) { return rowHtml(r); }), foot: foot });
     return html;
   }
@@ -1011,9 +1018,10 @@ var NextOnTime = (function (root) {
       ts.saving = null;
       if (!ts.open) return;
       if (a.ok) {
-        var b = a.body || {};
+        var b = a.body || {}, was = t.reg;
         t.reg = b.reg || null; t.regText = b.regText || null; t.source = b.source || (t.reg ? 'office' : null);
         if (!t.reg) t.state = 'nobus';
+        else if (t.reg !== was && (t.state === 'nobus' || t.state === 'nogps')) t.state = 'set';      /* nowRow says what that is */
         ts.mode = 'stops';
         drawTrip(ts);
         if (ts.view && isAlive(ts.view)) paint(ts.view);
@@ -1054,18 +1062,20 @@ var NextOnTime = (function (root) {
 
   /* ===== the entry row: a module cache, read at most every 10 minutes (UI 2) ================================ */
 
+  /* What is kept 10 minutes is an answer, or the server's failure to give one. No signal is neither: nothing was asked, so
+     nothing is kept, and the row asks at the first draw there is a signal for; a question the network lost is asked again
+     a minute later. (Kept like an answer, "Needs a connection" stood for ten minutes with the signal back.) */
   var entry = { at: 0, inflight: false, now: null, yday: null, status: null };
+
+  function entryWords(ctx) { return JSON.stringify(entryText(entry, ctx.now())); }
+  function entrySaid(ctx, before) { if (entryWords(ctx) !== before && typeof ctx.redraw === 'function') ctx.redraw(); }
 
   function entryRefresh(ctx) {
     var S0 = root.Sync;
     if (!S0 || typeof S0.busRead !== 'function' || entry.inflight) return;
     if (entry.at && wallNow() - entry.at < ENTRY_MS) return;
-    var before = JSON.stringify(entryText(entry, ctx.now()));
-    if (offline()) {
-      entry.status = 'offline'; entry.at = wallNow();
-      if (JSON.stringify(entryText(entry, ctx.now())) !== before && typeof ctx.redraw === 'function') ctx.redraw();
-      return;
-    }
+    var before = entryWords(ctx);
+    if (offline()) { entry.status = 'offline'; entry.ctx = ctx; entrySaid(ctx, before); return; }
     entry.inflight = true;
     read('now').then(function (a) {
       if (!a.ok) return a;
@@ -1074,10 +1084,26 @@ var NextOnTime = (function (root) {
       return read('day', addDays(istDate(ctx.now()), -1)).then(function (b) { if (b.ok) entry.yday = b.body; return b; });
     }).then(function (a) {
       entry.inflight = false;
-      entry.at = wallNow();
       entry.status = a.ok ? 'ok' : a.kind === 'offline' ? 'offline' : 'fail';
-      if (JSON.stringify(entryText(entry, ctx.now())) !== before && typeof ctx.redraw === 'function') ctx.redraw();
+      entry.at = wallNow() - (entry.status === 'offline' ? ENTRY_MS - MIN : 0);
+      entrySaid(ctx, before);
     });
+  }
+
+  /* What the open view has just read is the row's answer too: the row does not say the figures did not load over a sheet
+     that has drawn them. With nothing running and yesterday not read, the row still has its own reads to make. */
+  function entryTake(st, which, date, body) {
+    var ctx = st.ctx, now = ctx.now(), yday = addDays(istDate(now), -1), before = entryWords(ctx);
+    if (which === 'now') entry.now = body;
+    else if (which === 'day' && date === yday) entry.yday = body;
+    else return;
+    if (entry.now && (running(entry.now, now).length || (entry.yday && entry.yday.date === yday))) { entry.status = 'ok'; entry.at = wallNow(); }
+    if (st.mode === 'sheet') entrySaid(ctx, before);
+  }
+
+  /* the signal back while the row says there is none: drawn again, and that draw asks */
+  if (typeof root.addEventListener === 'function') {
+    root.addEventListener('online', function () { if (entry.status === 'offline' && entry.ctx && typeof entry.ctx.redraw === 'function') entry.ctx.redraw(); });
   }
 
   /* ===== registration ====================================================================================== */
