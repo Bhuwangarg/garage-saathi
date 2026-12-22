@@ -38,10 +38,10 @@ def check(name, ok, detail=""):
         fails.append(name)
 
 
-def push(actor, store, rid, data):
+def push(actor, store, rid, data, **pair):
     data.setdefault("updatedAt", S.now_ms())
-    return S.push([{"store": store, "id": rid, "data": dict(data, id=rid),
-                    "updatedAt": data["updatedAt"]}], actor=actor)
+    return S.push([dict({"store": store, "id": rid, "data": dict(data, id=rid),
+                         "updatedAt": data["updatedAt"]}, **pair)], actor=actor)
 
 
 def ok(res):
@@ -136,7 +136,36 @@ r = push(DRIVER, "gatechecks", "gc-d2", round_rec(busId="b2", driverId="d2"))
 check("a driver still cannot check somebody else's bus", not ok(r),
       "applied=%r" % (r or {}).get("applied"))
 
-n = 14
+# A driver is sent the checks they started and no other (v2_perms OWN_ROWS_ONLY). Before `base` and `touched` a phone
+# had to send the whole of a check to write on it; with the pair the server fills in what is not named, so the id alone
+# released a bus the supervisor was holding back for a tyre (review of 22 Dec).
+print("\nA round the office runs is not the driver's to fill in")
+seven = round_rec()
+push(SUP, "gatechecks", "gc-7", dict(seven))
+push(SUP, "gatechecks", "gc-7", dict(seven, items=items(fail="tyres"), updatedAt=S.now_ms() + 5))
+
+
+def held_back():
+    d = next((x["data"] for x in S.pull(0, actor=OWNER).get("records", [])
+              if x["store"] == "gatechecks" and x["id"] == "gc-7"), {})
+    return d.get("status") == "open" and d["items"]["tyres"]["ok"] is False and d.get("_by") == "u-sup"
+
+
+check("  (a supervisor's round with a failed tyre is stored)", held_back())
+r = push(DRIVER, "gatechecks", "gc-7", {"items": items(), "status": "released"}, base=0, touched=["items", "status"])
+check("the driver it is about cannot release it, knowing only its id",
+      not ok(r) and why(r) == "a driver can only fill in their own gate check" and held_back(), why(r))
+r = push(DRIVER, "gatechecks", "gc-7", {"items": items()}, base=0, touched=["items"])
+check("  ...nor pass the item the supervisor failed", not ok(r) and held_back(), why(r))
+whole = next(x["data"] for x in S.pull(0, actor=OWNER)["records"] if x["store"] == "gatechecks" and x["id"] == "gc-7")
+r = push(DRIVER, "gatechecks", "gc-7", dict(whole, items=items(), status="released", updatedAt=S.now_ms() + 9))
+check("  ...nor with the whole of it in the push", not ok(r) and held_back(), why(r))
+own = next(x["data"] for x in S.pull(0, actor=DRIVER)["records"] if x["id"] == "gc-d1")
+r = push(DRIVER, "gatechecks", "gc-d1", {"items": items(), "status": "released", "updatedAt": S.now_ms() + 9},
+         base=own["updatedAt"], touched=["items", "status"])
+check("  ...while the one they started is theirs to finish", ok(r), why(r))
+
+n = 19
 print("\n%d of %d checks passed." % (n - len(fails), n))
 if fails:
     print("FAILED: " + "; ".join(fails))

@@ -650,6 +650,12 @@ device's value, the later arrival. A crew record's departure stands against an o
 copy even when `touched` names `status` (§4.4 `drivers`), and a job card's sign-off
 against the close it signed off, sent again: `done` with the stored `closedAt`.
 
+**Knowing the id is not knowing the record (22 Dec).** The server fills in what a push
+does not name, so a guard can no longer lean on the sender having to send the whole
+of a record to write on it. Whether a record is theirs to write on is judged on the
+stored one. A driver fills in the gate check they started (`userId`), which is the one
+they are sent (§3.4), and not a round the office runs that names them as the driver.
+
 **Everything else is as before** — no `base`, `base` without a list of strings in
 `touched`, a delete, a write onto a deleted record, and a pair on any other store:
 §4.3 as it was, the D2 bug, the un-delete rule and the stale refusal of a departure
@@ -1217,3 +1223,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7 amended** — a go or a hold on a gate check counts for the sending it was decided on, named by `sentAt`: given on an earlier one it is refused, a pending one goes back only on a copy at the same status and sending, and the deciding sheet writes nothing when the check was sent again under it. **Sent again** (§2.2, §4.7) — a push repeated because its answer was lost is `applied` and changes nothing, whatever the server wrote into the record as it landed. The one who ran a check cannot write its `sentAt`, `releasedAt` or `pastDecisions` (§4.4 `gatechecks`). | The sweep's lead; the sync and screens lanes build their halves from the same text |
 | 2026-12-22 | **§4.7, a record made on the phone** — it names every field the first time it is sent and, its answer lost, only what was changed since. No server change: a row that is not there is stored whole as before. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10g) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |
+| 2026-12-22 | **§4.7, a driver's own check** is the one they started, judged on the stored record: with the pair the id alone was enough to release a round the supervisor was running for them. | The sweep's lead (server review, `test_gateround.py`) |
