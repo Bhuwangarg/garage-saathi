@@ -797,6 +797,7 @@ var NextTonight = (function (root) {
 
     return {
       name: 'gate', title: tt('flGTitle'), detent: 'large', body: '',
+      onReturn: function () { again(); },            // at the desk, from under another sheet, as it was left (desk.js showTop)
       onOpen: function (h) {
         var NJx = NJ();
         /* what a save or an upload that landed draws: not under a press, and not over the list of drivers (jobcard.js) */

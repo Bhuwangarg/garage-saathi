@@ -544,7 +544,7 @@ var NextCompany = (function (root) {
             K.toast(offline() ? W.t('shSavedPhone') : W.t('coSaved'));
             var f = el.querySelector('#co-fact');
             if (r.existing && f) { f.textContent = W.t('coSavedAs', [r.existing]); f.hidden = false; }
-            setTimeout(function () { h.close(); refreshBusBehind(ctx, bus.id); }, r.existing ? 1600 : 0);
+            setTimeout(function () { h.close(); }, r.existing ? 1600 : 0);
           }).then(null, function () {
             busy = false;
             if (lab) lab.textContent = W.t('coSave');
@@ -554,16 +554,6 @@ var NextCompany = (function (root) {
         paint();
       }
     };
-  }
-
-  /* The bus sheet beneath stays open and was drawn before the write: draw it again in place (as busadmin.js does). */
-  function refreshBusBehind(ctx, busId) {
-    try {
-      var K = Kt(), top = K.sheet.top(), reg = root.App && root.App.registry && root.App.registry().sheets;
-      if (!top || !reg || !reg.bus || top.el.getAttribute('data-sheet') !== 'bus') return;
-      var spec = reg.bus({ id: busId }, ctx);
-      if (spec && typeof spec.body === 'string') top.update(spec.body);
-    } catch (e) { /* the next open reads the new row */ }
   }
 
   /* ===== registration ======================================================================================= */

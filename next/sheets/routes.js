@@ -298,7 +298,6 @@ var NextRoutes = (function (root) {
     return {
       name: 'route', title: W.t('rtTitle'), sub: regOf(bus), detent: 'large', body: cached ? routeBody(ctx, bus, again) : '',
       actions: [primary(W.t('rtAdd'), 'rtAdd', '', 'route-add', false)],
-      onClose: function () { refreshBusBehind(ctx, bus.id); },
       onOpen: function (h) {
         var el = h.el, done = cached, timer = null;
         function draw() {
@@ -322,17 +321,6 @@ var NextRoutes = (function (root) {
         }
       }
     };
-  }
-
-  /* The bus sheet beneath was drawn before this sheet changed the route: draw it again in place (the sheet on top of the
-     stack is that sheet once this one is closed; on the desk the stack is the pane's and this finds nothing). */
-  function refreshBusBehind(ctx, busId) {
-    try {
-      var top = Kt().sheet.top(), reg = root.App && root.App.registry && root.App.registry().sheets;
-      if (!top || !reg || !reg.bus || top.el.getAttribute('data-sheet') !== 'bus') return;
-      var spec = reg.bus({ id: busId }, ctx);
-      if (spec && typeof spec.body === 'string') top.update(spec.body);
-    } catch (e) { /* the bus sheet stays as it was; the next open reads the new row */ }
   }
 
   /* ===== routeStop ============================================================================================ */

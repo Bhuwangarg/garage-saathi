@@ -176,6 +176,8 @@ PORT_VARS = {
     # What was typed, chosen or changed is still there when the page draws itself again (22 Dec): the papers of a person,
     # the garage setup, staff logins at the desk, the first press at the sign-in.
     "test_next_kept_browser.js": "NEXTKEPT_PORT",
+    # A bus's or a person's page says what was saved from it, and a form at the desk stands under another sheet (22 Dec).
+    "test_next_pages_browser.js": "NEXTPAGES_PORT",
     # Photos on a line that hangs: seven phones on a real server of its own.
     "test_next_photo_line_browser.js": "NEXTPHOTO_PORT",
     # A photo taken while the sheet under the camera is drawn again: the gate check, the job card, the new card's form.

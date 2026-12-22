@@ -843,7 +843,9 @@ var NextInbox = (function (root) {
     return {
       name: 'inboxItem', title: itemTitle(r), detent: 'large',
       body: itemBody(r, ctx), actions: acts || undefined,
-      onOpen: function (h) { if (!showGone(h, r.id, ctx) && !showSentAgain(h, r, ctx, me)) wireItem(h, r, ctx, me); }
+      onOpen: function (h) { if (!showGone(h, r.id, ctx) && !showSentAgain(h, r, ctx, me)) wireItem(h, r, ctx, me); },
+      /* with a box for the reason it comes back at the desk as it was left (desk.js showTop) */
+      onReturn: function (h) { if (!showGone(h, r.id, ctx)) showSentAgain(h, r, ctx, me); }
     };
   }
 

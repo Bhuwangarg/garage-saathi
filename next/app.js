@@ -453,6 +453,28 @@ var App = (function (root) {
     }, LOOK_MS);
   }
 
+  /* ===== Pages =============================================================================================== */
+
+  /* The sheets that are read and not filled in. Such a sheet is drawn from its spec when it opens, and it went on saying
+     what it said then. At the desk a person whose note had just been saved still had "No notes yet", a bus whose company
+     had been saved "Not recorded", and a renamed person the old name; on the phone too a job card made from a bus was not
+     among the bus's cards (real saves, 22 Dec 2026). What people do next is enter it again. So the open ones are drawn
+     again with every redraw of the screen, which a save brings and a change made elsewhere too, and when the sheet over one
+     closes: only if they say something else by then, and scrolled to where they were.
+     A form is never one: what stands in its boxes would go. Nor is a sheet that keeps a choice of its own (a search, a
+     month) or watches for changes itself: it draws itself. test_next_pages_browser.js. */
+  var PAGES = ['bus', 'person', 'part', 'profile', 'yardMech', 'mechBoard', 'gpPiece', 'ctBill', 'moneyCategory', 'n4Costliest',
+    'n4Bills', 'n4Challans', 'byCompany', 'companyBill'];
+  var pages = [];              // the open ones, each as what draws it again; the one in front is last
+  function drawPages() {
+    if (!state().user) return;
+    pages.slice().forEach(function (again) {
+      try { again(); } catch (e) { if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e); }
+    });
+  }
+  /* a title, a sub-line or a body as it is put on the sheet: text, or { html } */
+  function said(v) { return !v ? '' : v.html !== undefined ? String(v.html) : kit().esc(v); }
+
   /* ===== Sheets ============================================================================================== */
 
   /* App.sheet opens any module's sheet by name, resolved at the tap. A name nobody defined is the typo a
@@ -477,34 +499,49 @@ var App = (function (root) {
        without this nothing could be tapped. The kit ignores keys it does not know. */
     if (spec.el && typeof spec.close === 'function') return spec;
     var open = function (s) {
-      var o = {};
+      var o = {}, h = null, run = s.onOpen;
       for (var k in s) o[k] = s[k];
       if (!o.name) o.name = name;
       if (originEl && !o.origin) o.origin = originEl;
-      var wire = usageWatch(o.name, o);
-      var h = K.sheet.open(o);
-      if (h) wire(h.el);
-      if (h && typeof s.onOpen === 'function') s.onOpen(h);
-      /* ...so it is made again when the copy is here. `o` too: the desk draws a sheet again from it. A sheet whose own
-         record had not come had nothing to wire until now, unless it has been closed or is under another. (One that
-         hands over a promise of its spec is not made again. None does.) */
+      var wire = usageWatch(o.name, o), closed = o.onClose, page = PAGES.indexOf(name) >= 0;
+      /* The sheet made again, and drawn if it says something else now. `o` too: the desk draws a sheet again from it. A
+         sheet whose own record had not come had nothing to wire until now, unless it has been closed or is under another.
+         (One that hands over a promise of its spec is not made again. None does.) */
       var again = function () {
         var n = fn(args, context(isDesk()));
-        if (!n || n.body === undefined) return;
+        if (!h || !n || n.body === undefined) return;
         ['title', 'sub'].forEach(function (k) {
-          var line = h.el.querySelector('.k-sheet-' + k), v = n[k];
-          o[k] = v;
-          if (line) line.innerHTML = v ? (v.html !== undefined ? v.html : K.esc(v)) : '';
+          var line = h.el.querySelector('.k-sheet-' + k), was = said(o[k]);
+          o[k] = n[k];
+          if (line && said(n[k]) !== was) line.innerHTML = said(n[k]);
         });
+        if (n.body === o.body) return;
         o.body = n.body;
         h.update(n.body);
-        if (typeof o.onOpen !== 'function' && typeof n.onOpen === 'function') {
-          o.onOpen = n.onOpen;
-          if (h.el.isConnected) n.onOpen(h);
+        if (typeof run !== 'function' && typeof n.onOpen === 'function') {
+          run = n.onOpen;
+          if (h.el.isConnected) run(h);
         }
       };
-      if (h && waits) arriving(again);
-      return h;
+      /* The kit and the desk run it themselves where a sheet opens after a question ("Discard this?"), and the desk each
+         time it draws the sheet: that is where its handle is known in every case. */
+      o.onOpen = function (x) {
+        h = x;
+        if (page && pages.indexOf(again) < 0) pages.push(again);
+        if (typeof run === 'function') run(x);
+        if (waits) { waits = false; arriving(again); }              // ...so it is made again when the copy is here
+      };
+      o.onClose = function () {
+        var i = pages.indexOf(again);
+        if (i >= 0) pages.splice(i, 1);
+        closed();
+        /* the one under it is in front again: on the phone it stands there and may be pressed by now, at the desk it is
+           drawn next, from its spec */
+        if (K.afterPress) K.afterPress(drawPages); else drawPages();
+      };
+      var up = K.sheet.open(o);
+      if (up) { wire(up.el); o.onOpen(up); }
+      return up;
     };
     if (typeof spec.then === 'function') return spec.then(function (s) { return s ? open(s) : null; });
     return open(spec);
@@ -643,6 +680,7 @@ var App = (function (root) {
       drawScreen(id, ctx);
       els.tabs.innerHTML = h.tabs ? K.tabbar({ items: tabItems(h), on: id }) : '';
     }
+    drawPages();
     if (opts && opts.entered) unlock();
   }
 

@@ -397,21 +397,6 @@ var NextCrew = (function (root) {
     return { check: check, reset: reset };
   }
 
-  /* After a write the person sheet underneath is drawn again, from the host's own spec, so it shows the change. */
-  function refreshPerson(ctx, id) {
-    try {
-      var top = K().sheet.top();
-      if (!top || !top.el || top.el.getAttribute('data-sheet') !== 'person') return;
-      var fn = root.App && root.App.registry().sheets.person;
-      var sp = fn ? fn({ id: String(id) }, ctx) : null;
-      if (sp && sp.body) {
-        top.update(sp.body);
-        var ti = top.el.querySelector('.k-sheet-title');
-        if (ti && sp.title) ti.textContent = sp.title;
-      }
-    } catch (e) { /* the screen behind is drawn again by the write; the sheet stays as it was */ }
-  }
-
   /* ===== pure halves of the writes (exported for the node test) ============================================= */
 
   /* Who is already in the crew bank under this phone, name, Aadhaar (8 digits or more) or licence (5 or more), every
@@ -819,7 +804,6 @@ var NextCrew = (function (root) {
           return fresh('drivers', d).then(function (cur) { return ctx.write('drivers', editPatch(cur, v, ctx.now())); }).then(function () {
             savedToast('crSaved');
             h.close();
-            refreshPerson(ctx, d.id);
           });
         }
         function save() {
@@ -880,7 +864,6 @@ var NextCrew = (function (root) {
             if (/^data:/i.test(form.photo) && root.Sync && typeof root.Sync.queuePhoto === 'function') root.Sync.queuePhoto('drivers', d.id, 'docs.' + kind + '.photo', form.photo);
             K().toast(t('crDocSaved'));
             h.close();
-            refreshPerson(ctx, d.id);
           });
         }
       },
@@ -977,7 +960,6 @@ var NextCrew = (function (root) {
           }).then(function () {
             savedToast('crLeftDone', [d.name || d.id]);
             h.close();
-            refreshPerson(ctx, d.id);
           });
         }
       }
@@ -999,7 +981,7 @@ var NextCrew = (function (root) {
           /* the seat is empty from now: one duty row, as the old app writes when a person's bus changes */
           if (held && cur.busId) return ctx.write('dutylog', dutyRow(cur, null, '', 'archived'));
         });
-      }).then(function () { savedToast('crArchived', [d.name || d.id]); refreshPerson(ctx, d.id); }, function () { K().toast(t('shNotSaved')); });
+      }).then(function () { savedToast('crArchived', [d.name || d.id]); }, function () { K().toast(t('shNotSaved')); });
     });
   }
 
@@ -1011,7 +993,7 @@ var NextCrew = (function (root) {
         var key = busId ? (roleOf(cur) === 'conductor' ? 'con' : (cur.driverSlot === 2 ? 'd2' : 'd1')) : null;
         var keep = !!busId && !holderOf(ctx, busId, key, cur.id);
         return ctx.write('drivers', backPatch(cur, ctx.now(), keep)).then(function () { if (keep) return seatPerson(ctx, busId, key, cur.id); });
-      }).then(function () { savedToast('crIsBack', [d.name || d.id]); refreshPerson(ctx, d.id); }, function () { K().toast(t('shNotSaved')); });
+      }).then(function () { savedToast('crIsBack', [d.name || d.id]); }, function () { K().toast(t('shNotSaved')); });
     });
   }
 
@@ -1063,7 +1045,6 @@ var NextCrew = (function (root) {
             K().toast(decision === 'approve' ? t('crSentTo', [d.name || d.id]) : t('crSkipped'));
             h.close();
             ctx.redraw();
-            refreshPerson(ctx, d.id);
           }, function () {
             busy = false;
             for (i = 0; i < btns.length; i++) btns[i].setAttribute('aria-disabled', 'false');
@@ -1128,7 +1109,7 @@ var NextCrew = (function (root) {
         function save() {
           if (!canLog(ctx, d)) return false;
           var rec = noteRecord(d.id, kind, val(el, 'cr-text'), ctx.user && ctx.user.id, scoreOf(ctx, d.id), args.reviewId, ctx.now());
-          return ctx.write('crewnotes', rec).then(function () { savedToast('crNoteSaved'); h.close(); refreshPerson(ctx, d.id); });
+          return ctx.write('crewnotes', rec).then(function () { savedToast('crNoteSaved'); h.close(); });
         }
       }
     };
@@ -1153,7 +1134,7 @@ var NextCrew = (function (root) {
         function save() {
           if (!ctx.can('logIncident')) return false;
           var rec = incidentRecord(d.id, type, val(el, 'cr-cost'), val(el, 'cr-inote'), ctx.user && ctx.user.id, ctx.now());
-          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); h.close(); refreshPerson(ctx, d.id); });
+          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); h.close(); });
         }
       }
     };
