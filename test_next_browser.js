@@ -161,7 +161,11 @@ async function run() {
           const c = App.controls()[a.scr] || {};
           return Object.keys(c).filter((cap) => c[cap].where === 'screen' && Caps.can(a.role, cap)).map((cap) => c[cap].id);
         }, { scr, role: L.role })).forEach((id) => want.push(id));
-        const grab = async () => (await page.$$eval('[data-control]', (els) => els.map((e) => e.getAttribute('data-control')))).forEach((c) => have.push(c));
+        /* A screen still loading draws skeletons where its controls go (Today's hero and tiles until its stores are in):
+           wait for them to go, not a fixed time. GitHub's runner, with seventeen browser suites at once, had not loaded
+           Today 500 ms after the tab (16 Dec). If they never go, the check below still names what is missing. */
+        const settled = () => page.waitForFunction(() => !document.querySelector('#app .k-sk'), null, { timeout: 15000 }).catch(() => {});
+        const grab = async () => { await settled(); (await page.$$eval('[data-control]', (els) => els.map((e) => e.getAttribute('data-control')))).forEach((c) => have.push(c)); };
         await grab();
         /* Fleet's Buses/People/Fuel/Reviews/Money are one screen's segments, each drawing its own controls: walk them. */
         if (scr === 'fleet') {
