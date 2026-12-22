@@ -1299,6 +1299,25 @@ try:
               and book()[0] == 5 and book()[1][-1] == (6, 5, True), "%s %s" % (counted, book()))
         alone = a.push(one, took(3, 0, 5)[:1])
         check("a stock line without its part moves it all the same", alone[0] == 200 and book()[0] == 2, "%s %s" % (alone, book()))
+
+        print("\nThe last stop of a route taken off and another added, through two containers at once (test_route_stops.py has the table)")
+        boss = b.login("u-owner")
+        first, new = {"id": "st-a", "name": "Gate"}, {"id": "st-b", "name": "Yard"}
+        base = {"busId": "b-1", "name": "R"}
+        assert a.push(sup, [rec("routes", "rt-1", dict(base, stops=[first]), t0)])[0] == 200
+        out, sent = {}, {"off": (a, sup, dict(base, stops=[], _deleted=True, stopsRemoved=[{"id": "st-a", "removedAt": t0 + 1000, "removedBy": "x"}]), t0 + 1000),
+                         "on": (b, boss, dict(base, stops=[first, new]), t0 + 2000)}
+        going = [threading.Thread(target=lambda k=k, v=v: out.update({k: v[0].push(v[1], [rec("routes", "rt-1", v[2], v[3])])})) for k, v in sent.items()]
+        for th in going:
+            th.start()
+        for th in going:
+            th.join()
+        with psycopg.connect(url) as c:
+            r = json.loads(c.execute("SELECT data FROM records WHERE store='routes' AND id='rt-1'").fetchone()[0])
+        check("the route goes on with the new stop alone, and the server knows who took the other off",
+              all(v[0] == 200 and not v[1]["refused"] for v in out.values()) and not r.get("_deleted")
+              and [s["id"] for s in r["stops"]] == ["st-b"] and [(m["id"], m["removedBy"]) for m in r["stopsRemoved"]] == [("st-a", "u-sup")],
+              "%s %s" % (out, r))
     finally:
         a.stop()
         b.stop()

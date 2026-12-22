@@ -5573,6 +5573,87 @@ def _union_papers(old_list, new_list, fields=("type", "number")):
 _MERGE_UNION_FN = {("buses", "docs"): _union_papers}
 
 
+# A STOP TAKEN OFF A ROUTE STAYS OFF (22 Dec). _union_by keeps every stored stop the incoming list does not have, so a
+# removal, which was only the shorter list, came back with the answer to it. A route therefore keeps the names of the
+# stops taken off, `stopsRemoved`: [{id, removedAt, removedBy}], a list that only grows. Not a mark on the stop itself,
+# as a bus's paper has (_union_papers): the old app would show such a stop, and note the bus's arrivals at it. And no
+# counter: the id of a stop is made once and never used again. The old app's own removal is still the shorter list,
+# which nothing tells from a phone that has not heard of the stop, so that one comes back as it always has; but for the
+# last one, which takes the route with it: a route is deleted no other way, so the stops on the deleted one are off.
+def _stops_off(route):
+    """The stops taken off a route, id -> mark."""
+    out = {}
+    for m in _as_list(route.get("stopsRemoved")):
+        if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]:
+            out[m["id"]] = m
+    return out
+
+
+def _stop_id(s):
+    return s["id"] if isinstance(s, dict) and isinstance(s.get("id"), str) else None
+
+
+def _without(stops, off):
+    return [s for s in _as_list(stops) if _stop_id(s) not in off]
+
+
+def _route_stops(data, stored, upd, stamp, clamped, actor):
+    """A route as sent, made to hold what was taken off it, here or on the phone. True when what stands in `data` now has
+    to be stored above both stamps, whichever is the older.
+
+    An older copy that says something new of the stops, one taken off or one added, gets just that onto the stored
+    route: the rest of it is older than what stands here. One that says nothing new is judged by its stamp as before."""
+    off, new = _stops_off(stored), _stops_off(data)
+    if data.get("_deleted"):
+        for s in _as_list(data.get("stops")):
+            if _stop_id(s):
+                new.setdefault(s["id"], {})
+    said = [i for i in new if i not in off]
+    for i in said:
+        at = new[i].get("removedAt")
+        off[i] = {"id": i, "removedAt": at if isinstance(at, int) and not isinstance(at, bool) else upd, "removedBy": actor["id"]}
+    data.pop("stopsRemoved", None)
+    if off:
+        data["stopsRemoved"] = list(off.values())
+    older, gone = upd <= stamp, bool(stored.get("_deleted"))
+    have, sent = _without(stored.get("stops"), off), _without(data.get("stops"), off)
+    dropped = len(sent) < len(_as_list(data.get("stops")))
+    unseen = clamped or upd >= stamp        # that phone takes the stored route from no pull, unless it is stored again
+    known = {_stop_id(s) for s in have}
+    added = [s for s in sent if _stop_id(s) and _stop_id(s) not in known]
+
+    def stands(stops):                      # the stored route with these stops, by whoever sent this
+        keep = {k: data[k] for k in _META if k in data}
+        data.clear()
+        data.update(json.loads(json.dumps(stored)), **keep)
+        data["stops"] = stops
+        if off:
+            data["stopsRemoved"] = list(off.values())
+        data.pop("_deleted", None)
+        if not stops:
+            data["_deleted"] = True
+        return True
+
+    if data.get("_deleted"):
+        # Its last stop was taken off, as far as that phone knew. What others added since stays, and the route with it.
+        if gone or not new:
+            return False
+        if have:
+            return stands(have) and (bool(said) or unseen)
+        return bool(said) and older
+    if older and added and (off or not gone):
+        return stands(have + added)
+    if older and said and not gone:
+        return stands(have)
+    if dropped and not sent and not have:   # nothing is left of it, nor of the route
+        return stands([]) and (bool(said) or unseen)
+    if dropped and not sent and older:      # nothing is left of it
+        return stands(have) and unseen
+    if dropped:
+        data["stops"] = sent
+    return dropped and unseen
+
+
 def _merge_usage(old, data):
     """A usage row's counters, merged per key.
 
@@ -5631,6 +5712,8 @@ def _merge_stale_fields(store, data, old):
         if isinstance(old.get(field), list) or isinstance(data.get(field), list):
             union = _MERGE_UNION_FN.get((store, field), _union_by)
             data[field] = union(old.get(field), data.get(field), fields)
+    if store == "routes" and data.get("stopsRemoved"):
+        data["stops"] = _without(data.get("stops"), _stops_off(data))
     if store == "jobcards":
         # Two devices each holding 3 bill photos would union to 6, and the next
         # write of that card would then be refused for carrying more than 4 -- a
@@ -6179,7 +6262,7 @@ CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
 # Kept with no time limit, as the fills themselves are: a corrected figure can be questioned long afterwards.
 CHANGELOG_FOREVER = ("fuel", "def")
 CHANGELOG_SWEEP = 5000                   # how many lines past their time one read removes
-_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
+_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id", "stopsRemoved"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
 # What a line is about, kept with every line: an edit names only the fields that moved, and by the time the log is read
 # the record may be gone, or never have reached the phone that reads it. A store not named here is known by its name.
 _CL_ABOUT = {
@@ -6694,6 +6777,10 @@ def push(records, actor=None):
                 if login and data.get("role") != login[0]:
                     data["role"] = login[0]
                     recast = True
+            # The stops taken off a route, before the replay check and the guards for the same reason: dropping one from an
+            # older copy is no correction that would bring the rest of that copy in.
+            restopped = (store == "routes" and actor is not None and isinstance(data, dict) and isinstance(existing, dict)
+                         and _route_stops(data, existing, upd, row[0] or 0, clamped, actor))
             # Idempotent replay, checked before every rule below.
             #
             # A phone that pushed successfully and lost the RESPONSE retries the
@@ -6709,7 +6796,7 @@ def push(records, actor=None):
             # `_same_except` already exists for exactly this shape. What the
             # server writes into a record beyond them is set aside further down,
             # case by case (_sent_again).
-            if (actor and isinstance(data, dict) and isinstance(existing, dict)
+            if (actor and isinstance(data, dict) and isinstance(existing, dict) and not restopped
                     and _same_except(existing, data, _REPLAY_STAMPED.get(store, ()))):
                 # Noted all the same: a request of this phone's from before it may still be on its way.
                 if said and not _took(heard, actor["id"], said["id"]):
@@ -6813,7 +6900,7 @@ def push(records, actor=None):
                 for f, v in sent.items():
                     if isinstance(v, (int, float)):
                         data[f] = v              # the reading sent stands, below the stored one or not
-                if (old_copy or unheard or _as_compared(store, data) != before_guard and not stale_undo
+                if (old_copy or unheard or restopped or _as_compared(store, data) != before_guard and not stale_undo
                         or (relinked or recast or marked or relevelled or m and m["off"]) and (row is None or upd > (row[0] or 0))):
                     # The stored row's stamp is in here too, and it has to be.
                     #
@@ -6837,7 +6924,7 @@ def push(records, actor=None):
                     # one that wrote the row: it lands just above the row, where bc79b27 refused it "stale".
                     upd = (row[0] or 0) + 1
                     data["updatedAt"] = upd
-            if late:
+            if late and not (restopped and _same_except(existing, data, ())):       # that is the stored route, once more
                 upd = min(upd, row[0] or 0)     # the older one, whatever the record's stamp and a guard's correction say
             if row is None or upd > (row[0] or 0):
                 # A part's quantity is money. Record every change of it in a store
