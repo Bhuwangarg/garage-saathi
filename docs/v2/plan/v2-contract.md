@@ -899,7 +899,11 @@ that writes it, each guarded step of a gate check and a job card included.
 real files of the phone against the real server on a clock the checks move, and
 `test_sendings_heard.py` what the server keeps of it, tells whom, and does without the
 column. `test_sync_tabs.js` opens the app twice for one person, and saves while a page is
-being written.
+being written. `test_sync_days.js` draws whole days from fixed seeds -- fields one person
+changes and fields several do, cards made on the phone, gate checks, refusals, a second
+tab, signal and answers lost, clocks hours off -- and at the end of each everybody holds
+what the server holds, a field has the value of the last change of it to arrive, and
+whoever's change did not go through was told, and nobody else.
 `test_push_base.py` also fails if the stores `v2/db.js` `R_FIELDS` keeps a base for
 and the stores the server reads the pair on part.
 

@@ -1,6 +1,6 @@
 /* Garage Saathi v2 -- the sync engine alone, several devices against the real server, on a clock that moves only when a
- * check moves it. Not a check itself (no `test_` prefix, so scripts/run-tests.py does not run it); test_sync_sendings.js
- * and test_sync_tabs.js are what use it.
+ * check moves it. Not a check itself (no `test_` prefix, so scripts/run-tests.py does not run it); test_sync_sendings.js,
+ * test_sync_tabs.js and test_sync_days.js are what use it.
  *
  * WHAT IS REAL. The server is sync_server.py of the tree, on loopback, answering HTTP. A device's page is v2/db.js,
  * v2/pullapply.js and v2/sync.js of the tree, in a window of their own, started as the app starts them (Sync.start): its
