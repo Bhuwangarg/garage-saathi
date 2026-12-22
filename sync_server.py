@@ -13,6 +13,7 @@ DEMONSTRATE the production architecture locally; swap for Supabase / hosted Node
 Run:  python3 sync_server.py        (listens on 0.0.0.0:8766)
 """
 import base64
+import collections
 import hashlib
 import hmac
 import secrets as _secrets
@@ -815,20 +816,25 @@ class _PgConn:
         execute() a failure ends the transaction, which is right for a record and wrong for a line about one (the
         change log). The error goes up all the same; what was written before the savepoint stands. A connection that
         broke is no such failure: then the commit that follows fails, and says so."""
-        self.execute("SAVEPOINT aside")
+        # Not through execute(): that ends the transaction when the savepoint cannot be set, and the commit after it
+        # would have nothing in it and still say that all is well.
+        self._run("SAVEPOINT aside", ())
         try:
             for sql, params in stmts:
                 self._run(sql.replace("?", "%s"), params)
+            self._run("RELEASE SAVEPOINT aside", ())
         except Exception:
             if not self._c.closed:
                 self._run("ROLLBACK TO SAVEPOINT aside", ())
             raise
-        self._run("RELEASE SAVEPOINT aside", ())
 
     def commit(self):
         if getattr(self._mine, "c", None) is None:
             return                      # nothing was asked of the database since the last close()
         try:
+            if self._c.info.transaction_status == self._psycopg.pq.TransactionStatus.INERROR:
+                # Postgres takes COMMIT for a failed transaction as ROLLBACK, and says nothing.
+                raise RuntimeError("a statement of this transaction failed: nothing of it can be committed")
             self._c.commit()
         except Exception:
             self._abort()
@@ -6028,13 +6034,16 @@ def _shape_problem(r):
 CHANGELOG_SKIP = frozenset({"usage"}) | frozenset(SERVER_INGEST_ONLY)
 # Stores that are a log already: a new check-in, seat, stock entry, stop, gate check or bus on tonight's list says who
 # wrote it and when, and nothing stood there before. A hundred check-ins a day would bury the changes. A change or
-# removal of one is logged (a gate check's once it has been sent, see _cl_filling).
-CHANGELOG_NO_ADD = frozenset({"attendance", "dutylog", "nightlist", "gatechecks", "ledger", "triplog"})
+# removal of one is logged (a gate check's once it has been sent, see _cl_filling). And a login: the request that makes
+# it has its own line (_log_login), and the apps send its record besides.
+CHANGELOG_NO_ADD = frozenset({"attendance", "dutylog", "nightlist", "gatechecks", "ledger", "triplog", "users"})
 CHANGELOG_DAYS = int(os.environ.get("CHANGELOG_DAYS", "365"))
 # Kept with no time limit, as the fills themselves are: a corrected figure can be questioned long afterwards.
 CHANGELOG_FOREVER = ("fuel", "def")
 CHANGELOG_SWEEP = 5000                   # how many lines past their time one read removes
-_CL_SKIP_KEYS = frozenset({"updatedAt", "rev", "id"}) | frozenset(k for ks in _SERVER_ONLY.values() for k in ks)
+# No app writes a PIN into a record. If somebody does it by hand, the log does not repeat it.
+_CL_SKIP_KEYS = (frozenset({"updatedAt", "rev", "id", "pin", "salt", "pin_hash", "token"})
+                 | frozenset(k for ks in _SERVER_ONLY.values() for k in ks))
 # What a line is about, kept with every line: an edit names only the fields that moved, and by the time the log is read
 # the record may be gone, or never have reached the phone that reads it. A store not named here is known by its name.
 _CL_ABOUT = {
@@ -6085,13 +6094,19 @@ def _cl_pair(a, b):
     """[was, now] as the log keeps it. Of two lists, only what each has and the other has not."""
     if not isinstance(a, list) and not isinstance(b, list):
         return [_cl_clip(a), _cl_clip(b)]
-    gone, come = list(a) if isinstance(a, list) else [], []
-    for x in b if isinstance(b, list) else []:
-        i = next((i for i, y in enumerate(gone) if _cl_same(x, y)), None)
-        if i is None:
-            come.append(x)
-        else:
-            gone.pop(i)
+    # Counted, not looked for one by one: this runs under _lock, and two lists of 7,000 texts took a minute.
+    texts = lambda v: [json.dumps(x, sort_keys=True, default=str) for x in v] if isinstance(v, list) else []
+
+    def only(v, mine, others):
+        there, out = collections.Counter(others), []
+        for x, k in zip(v if isinstance(v, list) else [], mine):
+            if there[k]:
+                there[k] -= 1
+            else:
+                out.append(x)
+        return out
+    was, now = texts(a), texts(b)
+    gone, come = only(a, was, now), only(b, now, was)
     if not gone and not come and isinstance(a, list) and isinstance(b, list):
         return ["(changed)", "(changed)"]                       # the same entries in another order
     return [_cl_list(gone), _cl_list(come)]
@@ -6134,6 +6149,8 @@ def changelog_entry(existing, data, store=None):
     if not isinstance(data, dict):
         return None
     old = existing if isinstance(existing, dict) else None
+    if data.get("_deleted") and (old is None or old.get("_deleted")):
+        return None                     # gone before anybody else saw it, or gone already
     named = lambda d: set(k for k in d if k not in _CL_SKIP_KEYS and not str(k).startswith("_"))
     if old is None:
         return ("add", {k: _cl_pair(None, data[k]) for k in
@@ -6176,7 +6193,9 @@ def _cl_filling(store, existing):
 
 def _log_line(actor, store, rid, action, about, fields):
     """One line of the log. The name too, as it is now: a login can be renamed or deleted, and the line stays."""
-    text = lambda v: json.dumps(v, ensure_ascii=False, default=str, separators=(",", ":"))
+    # Plain ASCII, as records are stored: half an emoji in an old record is no text a database takes, and it cost every
+    # line of the request.
+    text = lambda v: json.dumps(v, default=str, separators=(",", ":"))
     # 16 hex digits, not a whole uuid: the id stands in the row and in its index, and there are a few hundred a day.
     return ("cl-" + uuid.uuid4().hex[:16], now_ms(), store, str(rid), action, actor.get("id"), actor.get("name"),
             actor.get("role"), text(about), text(fields))
@@ -6189,7 +6208,8 @@ def _log_change(lines, store, rid, existing, data, actor):
     e = changelog_entry(existing, data, store)
     if e is None or (e[0] == "add" and store in CHANGELOG_NO_ADD):
         return
-    lines.append(_log_line(actor, store, rid, e[0], _cl_about(store, existing, data), e[1]))
+    fields = {str(k)[:80]: e[1][k] for k in list(e[1])[:200]}
+    lines.append(_log_line(actor, store, rid, e[0], _cl_about(store, existing, data), fields))
 
 
 _CL_COLS = "id,at,store,recid,action,byid,byname,role,about,fields"
@@ -6244,6 +6264,16 @@ def _changelog_table(c):
         done("ALTER TABLE changelog ADD COLUMN about TEXT")
     done("CREATE INDEX IF NOT EXISTS changelog_at ON changelog(at)")
     done("CREATE INDEX IF NOT EXISTS changelog_rec ON changelog(store, recid)")
+    if isinstance(c, _PgConn):
+        # Supabase serves every table without row level security to whoever holds the project's public key. `records` and
+        # `users` have it; a table made later does not get it by itself. This server's own login passes it by.
+        try:
+            row = c.execute("SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('changelog')").fetchone()
+            c.commit()
+            if row and not row[0]:
+                done("ALTER TABLE changelog ENABLE ROW LEVEL SECURITY")
+        except Exception as e:
+            print("change log table: %s" % type(e).__name__)
 
 
 def read_changelog(store=None, rid=None, by=None, before=None, limit=200, last=None, but=None):
@@ -6681,7 +6711,10 @@ def push(records, actor=None):
                 if (store == "gatechecks" and isinstance(data, dict) and data.get("status") == "awaiting"
                         and (existing or {}).get("status") != "awaiting"):
                     gate_alerts.append(data)
-                _log_change(lines, store, rid, existing, data, actor)
+                try:
+                    _log_change(lines, store, rid, existing, data, actor)
+                except Exception as e:                   # the log never costs anybody their work
+                    print("change log: no line for %s/%s: %s" % (store, rid, type(e).__name__))
                 heard = (_hear(heard, actor["id"], said, upd, as_sent) if said
                          else _hear(heard, actor["id"], unsaid, upd, False) if unsaid and _HEARD_COL == "heard" else None)
                 rev = _upsert_record(c, store, rid, data, upd, rev, heard)

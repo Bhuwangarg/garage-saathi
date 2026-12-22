@@ -243,6 +243,10 @@ test('no odd value or key reads as program text', () => {
     see(pair(k, 'u-unknown1', 'bus-unknown1'), k + ' unknown id');
     see(row({ action: 'add', about: {}, fields: { [k]: [null, 'u-unknown1'] } }, true), k + ' unknown id added');
   });
+  /* what a line is about can be odd as well: one such line kept the owner's whole list on "Loading" (review of 22 Dec) */
+  ['https://x', '', 0, null, true].forEach((v) => ['kind', 'label', 'name', 'busId', 'at', 'type', 'cat', 'no'].forEach((k) => {
+    try { see(row({ store: 'components', about: { [k]: v }, fields: { serial: ['a', 'b'] } }), 'about ' + k + ' ' + v); } catch (e) { bad.push('about ' + k + ' ' + v + ' threw ' + e.message); }
+  }));
   assert.deepStrictEqual(bad, []);
   assert.doesNotThrow(() => CL.rowFor({ id: 'cl-bare', at: AT, store: 'constructor' }, {}, true));
   see(row({ store: 'some_new_store', about: undefined, fields: undefined, action: undefined, by: undefined, byName: undefined }), 'a bare line');

@@ -304,7 +304,7 @@ var NextChangelog = (function (root) {
       if (blank(v) || (k === 'kind' && about.label) || (k === 'regNo' && row.store !== 'dutylog' && said.length)) return;
       if (isId(k, v)) s = nameOfId(k, v, c);
       else if (typeof v === 'number' && Math.abs(v) > 1e10) s = when(v, true);
-      else s = ymd(v) || (CODES[k] ? valText(k, v, c) : String(v));
+      else s = ymd(v) || (CODES[k] ? valText(k, v, c) || '' : String(v));   // a code it cannot say is left out
       if (s.length > 44) s = s.slice(0, 42) + '…';
       if (s) said.push(s);
     });

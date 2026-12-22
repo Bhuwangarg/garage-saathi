@@ -1224,6 +1224,25 @@ try:
         made = c.execute("SELECT count(*) FROM pg_indexes WHERE tablename='changelog'").fetchone()[0]
     check("three containers that start at once on a database without the log's table all serve, and it is made",
           len(three) == 3 and made == 3 and all(x.req("GET", "/health")[0] == 200 for x in three), "%d indexes" % made)
+    # On Supabase every table is served to whoever holds the project's public key, unless it has row level security: the
+    # role below stands for that key's.
+    with psycopg.connect(url, autocommit=True) as c:
+        web = "gs_web_%d" % os.getpid()
+        c.execute("CREATE ROLE %s" % web)
+        try:
+            c.execute("INSERT INTO changelog(id, at, store) VALUES ('cl-seen', 1, 'fuel')")
+            c.execute("GRANT SELECT ON changelog TO %s" % web)
+            c.execute("SET ROLE %s" % web)
+            seen = c.execute("SELECT count(*) FROM changelog").fetchone()[0]
+            c.execute("RESET ROLE")
+            there = c.execute("SELECT count(*) FROM changelog").fetchone()[0]
+        finally:
+            c.execute("RESET ROLE")
+            c.execute("DROP OWNED BY %s" % web)
+            c.execute("DROP ROLE %s" % web)
+            c.execute("DELETE FROM changelog WHERE id = 'cl-seen'")
+    check("a database login that is not the server's own reads no line of it, even where it may read the table",
+          (seen, there) == (0, 1), "%s of %s" % (seen, there))
     for x in three[1:]:
         x.stop()
     srv = three[0]
