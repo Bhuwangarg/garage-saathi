@@ -159,9 +159,11 @@ PORT_VARS = {
 # PORT_VARS must fail to bind.
 # Sixteen to a block (round 5): fifteen suites take a port now (round 3's return added two, round 5 three), and with
 # eight to a block two runs a few pids apart shared ports. 9200 + 149 * 16 + 15 is still under 11,600.
-# Thirty-two to a block (16 Dec): the seventeenth suite would have overrun a block of sixteen into the next pid's.
-# 9200 + 149 * 32 + 31 is 14,199.
-PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * 32))
+# Sixty-four to a block (22 Dec): thirty-two suites take a port now, which fills a block of thirty-two exactly, so the
+# next one would have run on the port of the next pid's first. 9200 + 149 * 64 + 63 is 18,799, and no suite here has a
+# fixed port between 14,200 (where the blocks of thirty-two ended) and there. main() stops when a block overflows.
+BLOCK = 64
+PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * BLOCK))
 
 
 def port_env(name):
@@ -266,6 +268,10 @@ def main(argv):
         for name, var in stale:
             print(f"  BROKEN   {name} no longer reads {var} — it would fall back to 8839")
         print("\n❌ PORT_VARS in run-tests.py is out of date; fix it before trusting a parallel run")
+        return 1
+    # The other way two runs meet on one port: more suites than a block holds, the last of them in the next pid's block.
+    if len(PORT_VARS) > BLOCK:
+        print(f"\n❌ PORT_VARS in run-tests.py names {len(PORT_VARS)} suites and a block holds {BLOCK}: widen BLOCK")
         return 1
 
     skipped = []
