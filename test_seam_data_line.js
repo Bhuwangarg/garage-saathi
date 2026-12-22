@@ -18,8 +18,8 @@
  * WHAT DOES NOT HOLD, and is not checked here. Under 10h the storekeeper is told that his count of the shelf and his fill
  * were not accepted ("stale-unresolved", "fuel entries cannot be changed once recorded") although the server has both:
  * neither store says what a phone changed (contract 4.4), so a record sent again over somebody else's cannot be told from
- * a new change. Nothing is lost; the build before this does the same. And a field two people changed goes to the later
- * arrival (4.7), a change sent again included.
+ * a new change. Nothing is lost; the build before this does the same. (A job card, a bus or a crew record says which
+ * sending it is: test_sync_sendings.js.)
  *
  * Env: SEAMLINE_PORT (scripts/run-tests.py gives it one), SEAMLINE_SERVER and SEAMLINE_CLIENT (another tree's server or
  * pages), SEAMLINE_ONLY (a pattern of case names). */

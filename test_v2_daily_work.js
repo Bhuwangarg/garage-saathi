@@ -1869,7 +1869,7 @@ test('H23 a press on the delete sheet\'s Delete that reaches anyone but the owne
 const MUTANTS = [
   // Round 3, returned twice (RETURN-ORDER-2.md point 1, small things 1 and 2, break 02).
   ['sync.js', 'a push carries a photo\'s bytes in a joined list again', '      rec = outgoing(rec);                       // its joined photo lists: links only, each once (see JOINED)', '', /^T[123]/],
-  ['sync.js', 'a pull lets a waiting photo go from this device\'s card', 'await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg);', 'await DB.bulkPutRaw(store, d.winners.map((r) => r.data), dg);', /^T3/],
+  ['sync.js', 'a pull lets a waiting photo go from this device\'s card', 'await DB.bulkPutRaw(store, d.winners.map((r) => withWaiting(r.store, r.id, r.data)), dg, locals, waits);', 'await DB.bulkPutRaw(store, d.winners.map((r) => r.data), dg, locals, waits);', /^T3/],
   ['sync.js', 'a link already beside its bytes is written a second time', "      const w = Array.isArray(v) ? once(v.map(one)) : one(v);     // a link already beside its bytes: once", '      const w = Array.isArray(v) ? v.map(one) : one(v);', /^T4 /],
   ['sync.js', 'the link of a photo whose bytes a save took off is never put on the card', "      rec[field] = once(has ? v.map((p) => (p === dataUrl ? url : p)) : v.concat([url]));", "      if (!has) return false;\n      rec[field] = v.map((p) => (p === dataUrl ? url : p));", /^T4b/],
   ['sync.js', 'nothing tells the screen a photo was sent', "      if (sent.any && cbPhotos) { try { cbPhotos('sent'); } catch (e) { /* the next drawing says it */ } }", '', /^T5/],
@@ -1956,7 +1956,7 @@ const MUTANTS = [
   ['jobcard.js', 'what a greyed Close needs is counted in entries (c15)', '    var b = photoN(c && c.beforePhotos), a = photoN(c && c.afterPhotos);', '    var b = ((c && c.beforePhotos) || []).length, a = ((c && c.afterPhotos) || []).length;', /^L3/],
   ['ui/photos.js', 'the whole sentence is not said under the photos (c12)', "    if (anyRefused) hint += '<p class=\"photos-hint photos-refused\">' + draw('offline', MARK_SIZE) + ' ' + esc(say('phRefused')) + '</p>';\n", '', /^L4/],
   // The line also takes its base at the row's stamp now (asBase, server bug D2); the break is the same: no withWaiting.
-  ['sync.js', 'a pull read one at a time lets a waiting photo go (c06)', '      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), asBase(r.data, r.updatedAt), dg); onStored(r); }', '      try { await DB.putRaw(r.store, d.winners[0].data, asBase(r.data, r.updatedAt), dg); onStored(r); }', /^L5/],
+  ['sync.js', 'a pull read one at a time lets a waiting photo go (c06)', '      try { await DB.putRaw(r.store, withWaiting(r.store, r.id, d.winners[0].data), asBase(r.data, r.updatedAt), dg, { heard: r.heard, left: d.left && d.left[key] }); onStored(r); }', '      try { await DB.putRaw(r.store, d.winners[0].data, asBase(r.data, r.updatedAt), dg); onStored(r); }', /^L5/],
   ['sync.js', 'a record sent on its own carries its bytes (c01)', '      const rec = outgoing(read1);', '      const rec = read1;', /^L6/],
   ['buses.js', 'Log service lists its photos only after the closed card is written',
     ["    eachPhoto(function (list, u) { if (S2 && typeof S2.queuePhoto === 'function') S2.queuePhoto('jobcards', card.id, list, u); });\n    try {", "      await stampService(busId, wholeNum(vals.odometer), vals.jobDate);\n"],

@@ -298,6 +298,11 @@ const ROADS = {
     const move = d.DB.rebase;
     d.DB.rebase = async () => { d.DB.rebase = move; throw new Error('transaction aborted'); };
   },
+  // Not a road of the pull: a push whose sending cannot be written down, so its snapshot stays where it was.
+  'a start that could not be written down': (d) => {
+    const down = d.DB.sending;
+    d.DB.sending = async () => { d.DB.sending = down; throw new Error('transaction aborted'); };
+  },
 };
 const ORDERS = ['the push first', 'the pull first'];
 const CLOCKS = ['before', 'after'];
@@ -571,7 +576,7 @@ async function olderSnapshotStory(src, say, clock) {
 }
 
 /* ---- the re-apply after a stale refusal: the same rule, from the same helper ---------------------------------
- * A server still refuses by stamp a record sent without `base` (a stamp its clock cannot hold: withBase). `next`
+ * A server still refuses by stamp a record sent without `base` (a stamp its clock cannot hold: sayWhatChanged). `next`
  * answers for it, so each story is what the re-apply does with the copy that refusal carries. No pull brings the check
  * here: the cursor is past it, and the re-apply is the only way it comes back. */
 async function reapplyStory(src, say, what) {
@@ -667,7 +672,7 @@ story('at the bus, sent, seen, and held before the next push', sentThenSeenStory
 story('at the bus, the step landed and the note did not', stepLandedNoteDidNotStory);
 story('the tap during the pull', tapDuringPullStory);
 story('the page closed', pageClosedStory);
-['a page', 'a page whose base will not move'].forEach((road) => story('at the bus, started here, ' + road, (src, say) => startedHereStory(src, say, road)));
+['a page', 'a page whose base will not move', 'a start that could not be written down'].forEach((road) => story('at the bus, started here, ' + road, (src, say) => startedHereStory(src, say, road)));
 CLOCKS.forEach((clock) => story('an earlier build\'s snapshot, decided ' + clock + ' it was sent again', (src, say) => olderSnapshotStory(src, say, clock)));
 ['it was sent again', 'it is where it was', 'this decision is already on it', 'a new decision is made as the copy lands', 'the page closes as the copy lands'].forEach((what) =>
   story('stale, and ' + what, (src, say) => reapplyStory(src, say, what)));
@@ -697,7 +702,7 @@ const MUTANTS = [
   ['anybody\'s decision in the same words passes for this person\'s', 'pa', [['d.by === who && ', '']], 'approved by the owner in the same words since, the pull first, decided before it'],
   ['the server\'s copy, already in the row here, is judged as this person\'s own decision', 'pa', [[' && !made.some(function (d) { return sameVal(d, mine); })', '']],
     'at the bus, approved since, a page whose base will not move'],
-  ['a check started on this phone counts as moved on', 'pa', [["base.status === undefined ? 'open' : base.status", 'base.status']], 'at the bus, started here, a page whose base will not move'],
+  ['a check started on this phone counts as moved on', 'pa', [["base.status === undefined ? 'open' : base.status", 'base.status']], 'at the bus, started here, a start that could not be written down'],
   ['an earlier build\'s snapshot, which holds the items alone, is read as the whole check', 'pa', [["    if (base.status === undefined && all.indexOf('status') < 0) return out;\n", '']],
     'an earlier build\'s snapshot, decided after it was sent again'],
   ['a page of a pull lists no refusal', 'sync', [['      noteSteps(d);\n', '']], 'sent again since, the pull first, decided before it, a page'],

@@ -193,5 +193,33 @@ check("office is alerted when a bus waits at the gate", len(sent) == 1 and "RJ09
 push(DRV, "gatechecks", stored("gc-3"))
 check("…and not again on a re-push", len(sent) == 1)
 
+# A check run with no signal, the push of its start lost as well: the server sees it for the first time as sent to the
+# office, or as passed (contract 4.4). Refused, "a gate check starts open", so was every Retry of it, and all ten
+# answers had to be given again. It is its start and that step, one after the other, and every rule of both holds.
+for who, actor in (("the driver", DRV), ("a supervisor", SUPER)):
+    def first(rid, **over):
+        return push(actor, "gatechecks", dict(base, id="gc-late-" + rid + actor["id"], **over))["applied"] == 1
+    t0 = S.now_ms()
+    del sent[:]
+    check("%s's check that comes for the first time as sent is taken, its time and its sender the server's" % who,
+          first("sent", items=fail, status="awaiting", sentAt=5, userId="u-forged"))
+    g = stored("gc-late-sent" + actor["id"]) or {}
+    check("...and the office is told of it", g.get("status") == "awaiting" and g.get("userId") == actor["id"]
+          and g.get("sentAt", 0) >= t0 and "releasedAt" not in g and len(sent) == 1)
+    check("...and decides on it", bool(g) and push(OWNER, "gatechecks", dict(g, status="held", decision={"reason": "AC first"}))["applied"] == 1)
+    check("one that comes as passed is taken too", first("passed", items=all_pass(), status="released")
+          and (stored("gc-late-passed" + actor["id"]) or {}).get("releasedAt", 0) >= t0)
+    check("...not one with an item failed, or not answered, or without its photo",
+          not first("no1", items=fail, status="released") and not first("no2", items=dict(half["items"]), status="released")
+          and not first("no3", items=noPhoto, status="released"))
+    check("...nor one with nothing for the office to decide", not first("no4", items=all_pass(), status="awaiting"))
+    check("...nor one that says the office has decided",
+          not first("no5", items=fail, status="approved") and not first("no6", items=fail, status="held")
+          and not first("no7", items=fail, status="awaiting", decision={"reason": "go"}))
+    check("...nor one of another bus, or from tomorrow, or with a service that is markup",
+          not first("no8", items=fail, status="awaiting", busId="bus-2")
+          and not first("no9", items=fail, status="awaiting", startedAt=S.now_ms() + 86400000)
+          and not first("no10", items=fail, status="awaiting", serviceId='"><x'))
+
 print("\n%d failed" % len(fails) if fails else "\nall passed")
 raise SystemExit(1 if fails else 0)

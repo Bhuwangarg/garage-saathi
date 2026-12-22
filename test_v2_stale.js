@@ -552,6 +552,9 @@ async function fastClockStampCase() {
   check('D3 …and an import (DB.bulkPut)', nearServer((await h.DB._rawGet('parts', 'p9')).updatedAt));
   await h.DB.softDel('jobcards', 'j1');
   check('D3 …and a delete (DB.softDel)', nearServer((await h.DB._rawGet('jobcards', 'j1')).updatedAt));
+  await h.DB.putRaw('jobcards', { id: 'j3', problem: 'Horn', status: 'open', updatedAt: Date.now() });
+  const c = await h.DB.patch('jobcards', 'j3', (x) => { x.problem = 'Horn dead'; });
+  check('D3 …and a change of a copy its own fast clock had stamped', nearServer(c && c.updatedAt));
   h.stopTimers();
 }
 
@@ -1021,12 +1024,14 @@ async function wholeTouchedCase(road) {
 }
 
 /* During a deploy a device can run this sync.js with the db.js before it (the service worker refreshes file by file),
- * whose basesOf answers { at, base }: R fields, which cannot say what else changed. Neither goes. */
+ * whose basesOf answers { at, base }: R fields, which cannot say what else changed, and which has no DB.sending. Neither
+ * goes. */
 async function mixedBuildCase() {
   const h = load({ outbox: JSON.stringify(['jobcards|j1']) });
   const S0 = Date.now() - 600000;
   await h.DB.putRaw('jobcards', { id: 'j1', problem: 'Horn', priority: 'normal', status: 'open', labourHours: 1, updatedAt: S0 });
   await h.DB.patch('jobcards', 'j1', (c) => { c.labourHours = 3; });
+  h.DB.sending = undefined;
   h.DB.basesOf = async (keys) => {
     const out = {};
     keys.forEach((k) => { out[k] = { at: S0, base: { problem: 'Horn', priority: 'normal', status: 'open' } }; });
@@ -1527,7 +1532,7 @@ async function probeRun(p, server) {
   await h.DB.putRaw(store, clone(card));                                              // the phone holds the record
   const theirs = Object.assign(clone(card), clone(p.theirs), { updatedAt: S1 });
   contractServer(h, [{ store, data: theirs }], { today: server !== 'revised' });       // the other device's change
-  if (server === 'today, sent neither') h.DB.basesOf = undefined;
+  if (server === 'today, sent neither') h.DB.basesOf = h.DB.sending = undefined;
   await h.DB.patch(store, id, (c) => { Object.assign(c, clone(p.mine)); });           // the phone's, offline
   // Back online. C as t_lost_update.py has it: the pull first, and the close in it, older than the note so it does not
   // land, beside a card that does.

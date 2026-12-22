@@ -79,6 +79,20 @@ EXPLAIN ANALYZE SELECT store,id,data,updatedAt,rev FROM records WHERE rev > 0 OR
 `Seq Scan on records` means the index is missing. `Index Scan using records_rev`
 means it is doing its job.
 
+## The records table gets a column
+
+`records.heard` (contract §4.7: which sendings a record has taken). The server adds it at its start and nothing has
+to be run by hand. Adding it needs the table to itself for a moment, so the server waits two seconds at most for the
+requests that are reading it and otherwise tries again at its next start. Until it is there everything works as before
+it, a change sent again after a lost answer counting as a new one. To have it there before the deploy, in the Supabase
+SQL editor:
+
+```sql
+ALTER TABLE records ADD COLUMN IF NOT EXISTS heard TEXT;
+```
+
+Going back to an older build needs nothing undone: it leaves the column alone.
+
 ## Local development
 One server: `sync_server.py` serves the app and the sync API from the same port.
 

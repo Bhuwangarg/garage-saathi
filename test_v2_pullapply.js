@@ -471,7 +471,7 @@ function checkWhole(P2, say) {
 }
 checkWhole(P, true);
 for (const [what, from, to] of [
-  ['every field named may collide again (opts.rFields ignored)', '      const mayCollide = !rOnly || rOnly.indexOf(f) >= 0;', '      const mayCollide = true;'],
+  ['every field named may collide again (opts.rFields ignored)', 'const mayCollide = (!rOnly || rOnly.indexOf(f) >= 0) && ', 'const mayCollide = '],
   ['a base held as a hash is compared as JSON (opts.sameBase ignored)', "    const sameBase = typeof o.sameBase === 'function' ? o.sameBase : sameVal;", '    const sameBase = sameVal;'],
   ['only R fields are put back', '      if (local[f] === undefined) delete data[f];', '      if (rOnly && rOnly.indexOf(f) < 0) continue;\n      if (local[f] === undefined) delete data[f];']]) {
   let broken;
