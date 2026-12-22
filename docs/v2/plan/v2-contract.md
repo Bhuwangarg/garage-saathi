@@ -828,6 +828,17 @@ pair was `"stale"` though nobody else had touched it, on every Retry. One somebo
 change since is told, as before. (A clock put back by less than the time since the last
 pull cannot be told; its stamps are still later than any copy the pull brought.)
 
+**A change the server refused (22 Dec)** is told and stays on the phone until its author
+sends it again, makes another or throws it away, and no push of it brings the record back.
+So under a refused change a copy is news when it is newer than the one the change started
+from, not than the change: it is taken, the change on top. A copy that came down while the
+change was still on its way was left for the push to meet, and the cursor does not come
+that way twice: the phone writes down where it lies (`v2Refetch`, with the record's `key`)
+and reads that store again from there if the change is refused. A mechanic who wrote a note
+while the pull with the card's move to somebody else was on its way back had the note
+refused and the card in My work as it had been, until the note was let go. When the change
+goes through, nothing is asked for.
+
 Without `sending`, or with one not of this shape, a record is judged by `base` and
 `touched` alone, and so it is by a server that keeps none (`hears` false or missing: one
 from before this, or one whose database would not take the column). The phone still names
@@ -1342,3 +1353,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, a gate check first seen as sent** — one run with no signal, its start never through, is taken as `awaiting` or `released` the first time it comes, by the rules of a start and of that step. It was refused, "a gate check starts open", however often it was sent. Server only; the live build refuses it too. | The sweep's lead (`test_sync_days.js`, gate days) |
 | 2026-12-22 | **§4.7, a value put back on a store judged by its stamp** — the server keeps the stamp a person last sent a record as it stands under, and a request of theirs from before it that lands behind it is `stale`. It was the later of the two, since nothing was kept of the other: the value that had been put back came in, with nobody told. Server only; the live build does the same. | The sweep's lead (the review's days on a bad line, day 70194) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |
+| 2026-12-22 | **§4.7, a change the server refused** — what somebody else changed on the record is on the phone under it, also when their copy came down while the change was still on its way: that store is read again from there once the change is refused. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |

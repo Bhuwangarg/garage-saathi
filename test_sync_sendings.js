@@ -27,6 +27,8 @@
  *      while it is out is no change of a copy nobody had
  *   8  saved after the device's clock was put back: what nobody else has changed goes through, however it was saved, and
  *      so does the next save of it after an answer was lost
+ *   9  a change the server refuses: what somebody else changed on the record is on the phone under it, also when their
+ *      copy had come down while the change was still on its way, and was left for the push
  *
  * The devices are the sync engine's own files against the real server on a clock the checks move (sync_days_kit.js).
  *
@@ -514,6 +516,77 @@ for (const opened of [false, true]) CASES.push(['8' + (opened ? 'b and with the 
   await w.settle();
   await holds(w, 'the second minimum is there', 'parts', 'p1', { minQty: 8 });
   await agreed(w, 'then', [sup, own], 'parts', 'p1');
+  await w.close();
+}]);
+
+/* A copy that comes down while a change of the record waits, saved before that change, is left for the push to meet; the
+ * pull does not come that way twice. */
+const NOTE = 'you are not on this job';
+for (const [n, how] of [['', 'though that came down before the answer'], ['a', 'and with the app closed before the answer'], ['b', 'and from a store that will not read many at once']]) {
+  CASES.push(['9' + (n || ' ') + ' a change the server refuses is on top of what somebody else had changed, ' + how, async () => {
+    let [w, m1, sup] = await garage('u-m1', 'u-sup');
+    await saveSent(w, sup, 'jobcards', 'j1', { assignees: [{ userId: 'u-m2' }], assignedTo: 'u-m2', priority: 'high' });
+    const many = m1.DB.bulkRawGet;
+    if (n === 'b') m1.DB.bulkRawGet = function (s, ...a) { return s === 'jobcards' ? Promise.reject(new Error('DataError')) : many.call(this, s, ...a); };
+    m1.down = 3000;                                    // the round of asking under way brings the move, and the mechanic writes meanwhile
+    m1.fire('online');
+    await w.run(1000);
+    await m1.save('jobcards', 'j1', { mechNote: 'heard a noise' });
+    await w.run(2200);
+    m1.DB.bulkRawGet = many;
+    const row = await m1.row('jobcards', 'j1');
+    check('the round came back, and the card waits as the mechanic left it', m1.waiting().length === 1 && !m1.told.length && row.priority === 'normal' && row.mechNote === 'heard a noise', J([m1.waiting(), m1.told, row]));
+    if (n === 'a') m1 = await m1.again();
+    m1.down = 100;
+    await w.run(20000);
+    check('it was refused, and the mechanic was told why', J(m1.told) === J([NOTE]) && Object.keys(m1.refused()).join() === 'jobcards|j1', J([m1.told, m1.refused()]));
+    const now = await K.differs(m1, 'jobcards', 'j1');
+    check('the phone has the move and the new priority, the note on top', J(now) === J(['mechNote: u-m1 has "heard a noise", the server undefined']), now.join('\n        '));
+    await m1.Sync.discard('jobcards|j1');
+    await w.settle();
+    const after = await K.differs(m1, 'jobcards', 'j1');
+    check('thrown away, one copy everywhere', !after.length && !m1.waiting().length && !Object.keys(m1.refused()).length && !m1.note('v2Refetch'), after.join(', '));
+    await w.close();
+  }]);
+}
+
+CASES.push(['9c the same on a store judged by its stamp, from a phone that reads five seconds behind', async () => {
+  const [w, sup, own] = await garage('u-sup', 'u-own');
+  sup.down = 5000;                                     // a slow line: the server's time is that old when it gets here
+  sup.fire('online');
+  await w.run(6000);
+  while (sup.Sync.status !== 'synced') await w.run(100);
+  await w.act('u-own', 'parts', 'p1', { rack: 'B2' });
+  sup.fire('online');
+  await w.run(500);
+  await sup.save('parts', 'p1', { minQty: 7 });        // while the round that brings the owner's rack is on its way back
+  await w.run(5000);
+  check('the round came back, and the part waits as it was left here', (await sup.row('parts', 'p1')).minQty === 7 && sup.waiting().length === 1, J([await sup.row('parts', 'p1'), sup.waiting()]));
+  sup.down = 100;
+  await w.run(30000);
+  check('the owner\'s save stands, the later by its stamp, and the supervisor was told', J(sup.told) === '["stale-unresolved"]', J([sup.told, sup.refused(), await w.data('parts', 'p1')]));
+  const now = await K.differs(sup, 'parts', 'p1');
+  check('and the phone shows the owner\'s', !now.length, now.join(', '));
+  await sup.Sync.discard('parts|p1');
+  await w.settle();
+  check('thrown away, one copy everywhere', !(await K.differs(sup, 'parts', 'p1')).length && !(await K.differs(own, 'parts', 'p1')).length && !sup.waiting().length);
+  await w.close();
+}]);
+
+CASES.push(['9d and a copy with nothing new in it is not asked for again', async () => {
+  const [w, sup] = await garage('u-sup');
+  sup.online = false;
+  await sup.save('jobcards', 'j1', { priority: 'high' });
+  await sup.save('parts', 'p1', { minQty: 7 });
+  await w.run(3000);
+  let noted = 'nothing was sent';
+  sup.onSend = () => { sup.onSend = null; noted = sup.note('v2Refetch'); return null; };
+  await sup.Sync.reset();                              // everything is downloaded again before they go, the copies they were made on too
+  sup.online = true; sup.fire('online');
+  await w.settle();
+  check('the ones the changes were made on came down again, and were not put down to be read once more', noted === null, J(noted));
+  await holds(w, 'the changes went', 'jobcards', 'j1', { priority: 'high' });
+  await holds(w, 'both', 'parts', 'p1', { minQty: 7 });
   await w.close();
 }]);
 

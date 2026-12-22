@@ -657,12 +657,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   /* Stores to read again from the start, one at a time, behind the cursor: [{ store, rev }]. A change its author
    * discarded (discard()) is taken off the device, and the server's copy comes back with this; so do the records the
    * move to per-person copies took out of a copy (settleCopies). One page a tick, after the tick's own work, like the
-   * re-read. Kept per copy. */
+   * re-read. Kept per copy. One with a `key` is the copy a pull left out for that record's waiting change (noteLeftOut):
+   * read from there on, and only if the change is refused (refetchStep). */
   const parseJson = (raw, dflt) => { try { const v = JSON.parse(raw || 'null'); return v == null ? dflt : v; } catch (e) { return dflt; } };
   let refetch = (parseJson(ls.getItem('v2Refetch'), []) || []).filter((j) => j && typeof j.store === 'string' && typeof j.rev === 'number');
   const saveRefetch = () => { try { if (refetch.length) ls.setItem('v2Refetch', JSON.stringify(refetch)); else ls.removeItem('v2Refetch'); } catch (e) { /* next tick */ } };
   function addRefetch(storeName) {
-    if (!STORES.includes(storeName) || refetch.some((j) => j.store === storeName && j.rev === 0)) return;
+    if (!STORES.includes(storeName) || refetch.some((j) => !j.key && j.store === storeName && j.rev === 0)) return;
     refetch = refetch.filter((j) => j.store !== storeName).concat([{ store: storeName, rev: 0 }]);
     saveRefetch();
   }
@@ -1059,7 +1060,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       try { if (DB.dropRows) await DB.dropRows(FIRST_DB, moved); } catch (err) { /* left: the next pull decides them */ }
       const stores = [...new Set(moved.map((k) => k.slice(0, k.indexOf('|'))))];
       const rf = parseJson(store.getItem(n('v2Refetch')), []) || [];
-      stores.forEach((st) => { if (STORES.includes(st) && !rf.some((j) => j && j.store === st && j.rev === 0)) rf.push({ store: st, rev: 0 }); });
+      stores.forEach((st) => { if (STORES.includes(st) && !rf.some((j) => j && !j.key && j.store === st && j.rev === 0)) rf.push({ store: st, rev: 0 }); });
       store.setItem(n('v2Refetch'), JSON.stringify(rf));
       if (ns === '') loadCopyState();
     }
@@ -2811,7 +2812,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * its way, or in another tab. Not under a refusal: that change has been told, and the copy may land. */
   const meetsAtPush = (key, owed) => !(DB.rFields || {})[key.slice(0, key.indexOf('|'))] && owed(key) && !quarantine[key];
 
-  async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, onSteps, dg) {
+  async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, onSteps, onLeftOut, dg) {
     const g0 = copyGen;
     for (const r of rows) {
       if (g0 !== copyGen) throw staleCopy();      // another person's copy was opened: not this one's to write
@@ -2822,14 +2823,14 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const owed = waits();
-      if (local && meetsAtPush(key, owed)) continue;
+      if (local && meetsAtPush(key, owed)) { onLeftOut(r, local, owed); continue; }
       const d = PullApply.decidePage([r], one,
         { now: now(), inOutbox: owed, sameBase: DB.sameBase, rFields: DB.rFields, by: madeBy,
           touched: touched || {}, bases: bases || {} });
       onSteps(d);
       d.merges.forEach(onMerge);
       d.conflicts.forEach(onConflict);
-      if (!d.winners.length) continue;
+      if (!d.winners.length) { onLeftOut(r, local, owed); continue; }
       d.winners[0] = withMarks(d.winners[0], local);                      // this device's own marks kept
       /* The WINNER, not the arriving record. On a key this device still owes, the
        * winner is the server's copy with this device's own pending fields put back
@@ -2999,6 +3000,23 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       (d.done || []).forEach((key) => spent.set(key, writeSeq.get(key) || 0));
     };
 
+    /* A COPY LEFT OUT FOR A CHANGE THAT WAITS -- older than the change (decidePage), or of a store judged whole
+     * (meetsAtPush) -- is met by its push. When the server refuses the change nothing meets, and the cursor does not come
+     * this way twice: a mechanic wrote a note while the pull with the move of the card to somebody else was on its way
+     * back, the note was refused ("you are not on this job"), and the card stayed in My work on that phone, as it had
+     * been, until the note was thrown away. So where that copy lies is written down, and the store read again from there
+     * if it comes to that (refetchStep). Not for a copy with nothing in it that is new here: the one the change was made
+     * on, or, on a store judged whole, one from before it. */
+    const startedAt = {};                       // key -> the stamp of the copy its waiting change started from
+    const noteLeftOut = (r, local, owed) => {
+      const key = r.store + '|' + r.id;
+      if (!local || !(r.rev > 0) || !owed(key) || quarantine[key]) return;
+      const at = asBase(r.data, r.updatedAt).updatedAt || 0;
+      if ((DB.rFields || {})[r.store] ? at === startedAt[key] : at <= (local.updatedAt || 0)) return;
+      refetch = refetch.filter((j) => j.key !== key).concat([{ store: r.store, rev: r.rev - 1, key: key }]);
+      saveRefetch();
+    };
+
     const grouped = PullApply.byStore(usable);
     /* One store at a time, and then, decided again from the start, what was saved here while its store was being
      * written (`late`, below). */
@@ -3024,6 +3042,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         for (const id of Object.keys(was)) {
           const key = store + '|' + id;
           bases[key] = was[id];
+          startedAt[key] = was[id].updatedAt;
           if (!quarantine[key]) delete bases[key].updatedAt;   // the stamp it started from: for a refused change only (decidePage)
         }
       } catch (e) { touched = {}; bases = {}; }   // no base readable -> decidePage keeps the key and says nothing
@@ -3038,9 +3057,9 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // so one unreadable store cannot cost the rest of the page.
         locals = null;
       }
-      const owed = waits();
+      const owed = waits(), page = rows;
       if (locals) rows = rows.filter((r) => !(locals[r.store + '|' + r.id] && meetsAtPush(r.store + '|' + r.id, owed)));
-      if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, dg); continue; }
+      if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, noteLeftOut, dg); continue; }
 
       // DB.sameBase and DB.rFields: how a field held as a hash is compared, and which fields may collide (keepPending).
       const d = PullApply.decidePage(rows, locals,
@@ -3049,6 +3068,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       noteSteps(d);
       d.merges.forEach(noteMerge);
       d.conflicts.forEach(noteConflict);
+      const taken = new Set(d.winners.map((r) => r.id));
+      page.forEach((r) => { if (!taken.has(r.id)) noteLeftOut(r, locals[r.store + '|' + r.id], owed); });
       if (!d.winners.length) continue;
       d.winners = d.winners.map((r) => withMarks(r, locals[r.store + '|' + r.id]));   // this device's own marks kept
       try {
@@ -3087,7 +3108,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const origin = {};
         for (const r of rows) origin[r.store + '|' + r.id] = r;
         const again = d.winners.map((w) => origin[w.store + '|' + w.id] || w);
-        await applyEachInTurn(again, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, dg);
+        await applyEachInTurn(again, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, noteLeftOut, dg);
       }
     }
     if (g0 !== copyGen) throw staleCopy();
@@ -3172,12 +3193,16 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   }
 
   /* One page of the first store waiting to be read again (refetch, above), after the tick's own work. A rewind of the
-   * whole cursor fetches it anyway, and the job ends with the store's last page. */
+   * whole cursor fetches it anyway, and the job ends with the store's last page. One for a record whose change waits
+   * stays while it does, and goes when the change went through; refused, it has its turn: decidePage then takes the copy,
+   * and the change stays on top. */
   async function refetchStep() {
-    const job = refetch[0];
+    const owed = waits(), kept = refetch.filter((j) => !j.key || quarantine[j.key] || owed(j.key));
+    if (kept.length !== refetch.length) { refetch = kept; saveRefetch(); }
+    const job = refetch.find((j) => !j.key || quarantine[j.key]);
     if (!job) return;
     const more = await pullPage({ refetch: job });
-    if (refetch[0] === job && !more) { refetch.shift(); saveRefetch(); }
+    if (!more && refetch.indexOf(job) >= 0) { refetch = refetch.filter((j) => j !== job); saveRefetch(); }
   }
 
   // One-time backfill for stores that were added to STORES after records already

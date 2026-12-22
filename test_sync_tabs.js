@@ -10,7 +10,7 @@
  *   1  a change saved in a tab that was closed goes out from the one left open, or at the next opening; but a card
  *      closed with a photo still to go waits for the tab that has the photo
  *   2  a pull in one tab leaves the other's pending change on the record: on a card, and on a store judged whole, where
- *      its person is told, as with one tab
+ *      its person is told, as with one tab; what it leaves out for the push costs no pull of its own
  *   3  saved in one tab while the other's push of the record is out: both changes go, that tab closed or not
  *   4  a save that lands while a page of a pull is being written stays, and so does what the page brought
  *   5  on a good line a change goes out once, from its own tab; one the server refused is not sent again by the other
@@ -172,6 +172,27 @@ CASES.push(['2b and on a store judged whole, where the later save wins, its pers
   await w.settle();
   await holds(w, 'the later save stands', 'parts', 'p1', { minQty: 2, rack: 'B2' });
   check('and the change that did not go through is on the list of its person', one.told.length === 1 && Object.keys(one.refused()).join() === 'parts|p1', J([one.told, one.refused()]));
+  await w.close();
+}]);
+
+CASES.push(['2c what came down while the change waited, and was left for its push, is not asked for again when that goes through', async () => {
+  const [w, one, two, own] = await garage();
+  one.onTaken = () => { one.onTaken = null; off(one); };
+  await one.save('jobcards', 'j1', { remark: 'spare ordered' });
+  await w.run(2000);
+  await holds(w, 'the first tab\'s remark was taken, its answer lost', 'jobcards', 'j1', { remark: 'spare ordered' });
+  await own.save('jobcards', 'j1', { notes: 'keep the old plate' });
+  await w.run(1000);
+  await one.save('jobcards', 'j1', { priority: 'high' });
+  await one.save('jobcards', 'j1', { priority: 'normal' });
+  one.close();
+  const asked = () => two.pulled.filter((p) => /&store=/.test(p)).length, before = asked();
+  await w.run(20000);
+  check('the owner\'s note came down on the other tab, older than the last save here, and is left for the push', (await two.row('jobcards', 'j1')).notes === '' && two.waiting().length === 1, J([await two.row('jobcards', 'j1'), two.waiting()]));
+  await w.run(60000);
+  await holds(w, 'the push had nothing the server did not know', 'jobcards', 'j1', { remark: 'spare ordered', notes: 'keep the old plate', priority: 'normal' });
+  await agreed(w, 'after it', [two, own]);
+  check('no pull was made for it alone, before or after', asked() === before && !two.note('v2Refetch'), J([two.pulled.slice(before - asked()), two.note('v2Refetch')]));
   await w.close();
 }]);
 

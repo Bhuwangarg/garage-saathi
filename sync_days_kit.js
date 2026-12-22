@@ -22,7 +22,7 @@
  *   onSend        asked with each push before it goes: what it returns, { status, body }, is the answer and the server
  *                 never sees it; what it throws is the line's fault
  * and what it has seen: `sent` [{ n, at, took, status, records, answer }], its pushes as the server had them, `n` their
- * order there; `told`, the reasons it was given for what was not accepted.
+ * order there; `pulled`, what it asked to pull; `told`, the reasons it was given for what was not accepted.
  *
  * Every login gets a session made on the throwaway server; no PIN is made, printed or needed. d.signIn(uid) is somebody
  * else signing in on the same page, on the copy of their own the device gives them.
@@ -324,7 +324,7 @@ module.exports = function daysKit(o) {
       v2SyncHeal_pullPaging_v1: '1', v2SyncBackfill_compdefvendtrip_v1: '1' } };
     const d = { w, uid, disk, name: opts.name || uid, client: path.resolve(opts.client || CLIENT), dead: false, asked: 0, txs: [], online: opts.online !== false,
       skew: opts.skew || 0, up: opts.up === undefined ? 100 : opts.up, down: opts.down === undefined ? 100 : opts.down, loseAnswer: 0, neverArrives: 0,
-      sent: opts.sent || [], told: opts.told || [], onSend: null, onTaken: null };
+      sent: opts.sent || [], pulled: opts.pulled || [], told: opts.told || [], onSend: null, onTaken: null };
     w.pages.push(d);
     const random = opts.random || rng(uid.length * 7919 + w.pages.length);
     const ms = (v) => (typeof v === 'function' ? v() : v);
@@ -339,6 +339,7 @@ module.exports = function daysKit(o) {
       if (!d.online) throw gone();
       if (p === '/auth/login') { const who = JSON.parse(op.body).userId; return answer({ status: 200, body: { ok: true, token: who + '.sig.x', user: { id: who, role: ROLE[who] } } }); }
       if (!push && !pull) return answer({ status: 200, body: {} });
+      if (pull) d.pulled.push(p);
       const body = push ? JSON.parse(op.body) : undefined;
       const instead = push && d.onSend ? await d.onSend(body) : null;
       if (instead) return answer(instead);
@@ -394,8 +395,8 @@ module.exports = function daysKit(o) {
     d.fire = (n) => { (listeners[n] || []).slice().forEach((f) => f({})); };
     d.close = () => { if (d.dead) return; d.dead = true; d.txs.slice().forEach((t) => t.abort()); };
     /* The page closed and opened again on the same device; another tab beside it. */
-    d.again = (more) => { d.close(); return page(w, uid, Object.assign({}, opts, { disk, client: d.client, skew: d.skew, online: d.online, up: d.up, down: d.down, sent: d.sent, told: d.told, random }, more)); };
-    d.tab = (more) => page(w, uid, Object.assign({}, opts, { disk, client: d.client, skew: d.skew, online: d.online, up: d.up, down: d.down, sent: d.sent, told: d.told, random }, more));
+    d.again = (more) => { d.close(); return page(w, uid, Object.assign({}, opts, { disk, client: d.client, skew: d.skew, online: d.online, up: d.up, down: d.down, sent: d.sent, pulled: d.pulled, told: d.told, random }, more)); };
+    d.tab = (more) => page(w, uid, Object.assign({}, opts, { disk, client: d.client, skew: d.skew, online: d.online, up: d.up, down: d.down, sent: d.sent, pulled: d.pulled, told: d.told, random }, more));
     d.row = (store, id) => d.DB._rawGet(store, id);
     /* A save as a screen makes it: the record read, these fields changed (undefined: taken off), and put back. */
     d.save = async (store, id, change) => {
