@@ -991,6 +991,8 @@ test('a surplus and a shortfall are two numbers and never one net figure', () =>
                            STOCKED, { id: 'u-store' }, NOW);
   assert.strictEqual(w.audit.shrinkValue, 820);
   assert.strictEqual(w.audit.foundValue, 1300);
+  /* each correction's line says what was counted: the server sets the book by it (small rules R6a) */
+  assert.deepStrictEqual(w.ledger.map((r) => [r.partId, r.counted]).sort(), [['p-low', 1], ['p-ok', 11]]);
   assert.strictEqual(w.ledger.filter((r) => r.type === 'in')[0].reason, 'Audit surplus');
 });
 

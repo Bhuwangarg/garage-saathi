@@ -496,7 +496,8 @@ var NextCounter = (function (root) {
       moves.push({
         id: 'l-' + now.toString(36) + '-' + i.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
         partId: p.id, type: variance < 0 ? 'out' : 'in', qty: Math.abs(variance), jobId: null,
-        reason: variance < 0 ? 'Audit shortfall (shrinkage)' : 'Audit surplus', by: by, at: now
+        reason: variance < 0 ? 'Audit shortfall (shrinkage)' : 'Audit surplus', by: by, at: now,
+        counted: counted        // what was on the shelf: the server sets the book by it, whenever the line arrives
       });
     }
     void k;

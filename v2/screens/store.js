@@ -2571,7 +2571,8 @@
         id: 'l-' + now.toString(36) + '-' + i.toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
         partId: p.id, type: variance < 0 ? 'out' : 'in', qty: Math.abs(variance), jobId: null,
         reason: recordValue(variance < 0 ? 'stRecShortfall' : 'stRecSurplus'),
-        by: who && who.id ? who.id : null, at: now
+        by: who && who.id ? who.id : null, at: now,
+        counted: counted        // what was on the shelf: the server sets the book by it, whenever the line arrives
       });
     }
     /* Short and found are two numbers, never one net figure: a shelf that is
