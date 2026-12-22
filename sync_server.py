@@ -2872,6 +2872,8 @@ GATE_ITEMS = [("ac", True), ("blankets", True), ("cabin", True), ("charging", Fa
 # Who the check is about, and what the driver proved at the start. Fixed once written.
 GATE_FIXED = ("busId", "regNo", "driverId", "driverName", "userId", "startedAt", "date",
               "selfie", "faceVerified", "lat", "lng", "onDutyBoard")
+# How a check may first reach the server: as its start, or with its runner's next step on it (_gate_step).
+GATE_FIRST = ("open", "awaiting", "released")
 
 
 def _guard_claim(rid, data, actor, old):
@@ -3389,6 +3391,31 @@ def _gate_failed(items):
     return [k for k, _ in GATE_ITEMS if isinstance(items.get(k), dict) and items[k].get("ok") is False]
 
 
+def _gate_step(data):
+    """What whoever runs a check has done with it, judged by its answers and stamped with the server's time: left it
+    open, sent it to the office, or passed it. None, or why it is refused.
+
+    The check may be one the server has never seen. It starts open; run with no signal, the push of its start lost
+    too, it comes for the first time as sent or as passed. That is its start and that step, one after the other, and
+    is judged as both. Refused for not being open, it was refused at every Retry, and all ten answers had to be given
+    again."""
+    status, sid = data.get("status"), data.get("serviceId")
+    if sid is not None and (not isinstance(sid, str) or len(sid) > 30 or _UNSAFE_ID.search(sid)):
+        return "invalid service"
+    if status == "open":
+        return None
+    why = _gate_items_problem(status, data.get("items"))
+    if why:
+        return why
+    if status == "released":
+        data["releasedAt"] = now_ms()
+        return None
+    if status == "awaiting":
+        data["sentAt"] = now_ms()
+        return None
+    return "invalid gate check status"
+
+
 def _guard_gatecheck(data, actor, old, manager, c):
     """The rules of the departure checklist, enforced where a modified app
     cannot skip them. A driver can only fill in their own check and can only
@@ -3415,7 +3442,7 @@ def _guard_gatecheck(data, actor, old, manager, c):
         if data.get("decision") != (old or {}).get("decision"):
             return "only the office can approve or hold a bus"
         if not old:                                  # a driver starting their own
-            if status != "open":
+            if status not in GATE_FIRST:
                 return "a gate check starts open"
             if not data.get("busId") or data.get("busId") != crew.get("busId"):
                 return "a gate check is for the driver's own bus"
@@ -3423,7 +3450,7 @@ def _guard_gatecheck(data, actor, old, manager, c):
             if not isinstance(at, (int, float)) or at > now_ms() + MAX_FUTURE_SKEW_MS:
                 return "a gate check needs a real start time"
             data["userId"] = actor["id"]
-            return None
+            return _gate_step(data)
         if any(data.get(k) != old.get(k) for k in GATE_FIXED):
             return "who did the check, when and the selfie cannot be changed"
         # Every item that has ever failed on this check stays on record, so a
@@ -3433,21 +3460,7 @@ def _guard_gatecheck(data, actor, old, manager, c):
             if data != old and (status != was or data.get("items") != old.get("items")):
                 return "this check is already with the office or released"
             return None
-        sid = data.get("serviceId")
-        if sid is not None and (not isinstance(sid, str) or len(sid) > 30 or _UNSAFE_ID.search(sid)):
-            return "invalid service"
-        if status == "open":
-            return None
-        why = _gate_items_problem(status, data.get("items"))
-        if why:
-            return why
-        if status == "released":
-            data["releasedAt"] = now_ms()
-            return None
-        if status == "awaiting":
-            data["sentAt"] = now_ms()
-            return None
-        return "invalid gate check status"
+        return _gate_step(data)
     if not manager:
         return "role may not write this store"
     # Owner / supervisor. Two things: START a round, and decide go or hold.
@@ -3461,7 +3474,7 @@ def _guard_gatecheck(data, actor, old, manager, c):
         # This answered "a gate check is started by the driver at the bus" until
         # now, which blocked that screen outright. The driver path above is NOT
         # loosened: a driver still may only check their own bus.
-        if status != "open":
+        if status not in GATE_FIRST:
             return "a gate check starts open"
         if data.get("decision") is not None:
             return "a gate check cannot be decided before it exists"
@@ -3484,7 +3497,7 @@ def _guard_gatecheck(data, actor, old, manager, c):
         # and the record has to say so -- that separation is the whole reason the
         # photograph still means something.
         data["userId"] = actor["id"]
-        return None
+        return _gate_step(data)
     if was != "awaiting" or status not in ("approved", "held"):
         return "only a check waiting for the office can be approved or held"
     # Nobody decides on a check they performed themselves. The same rule as a

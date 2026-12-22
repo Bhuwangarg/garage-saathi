@@ -638,6 +638,13 @@ others have written on it since. Naming every field each time, a card sent again
 after the office had put a mechanic on it and closed it went back to an open card with
 nobody on it (the seams' check, 22 Dec).
 
+A gate check starts `open`. Run with no signal, the push of its start lost too, it comes
+for the first time as `awaiting` or `released`: that is its start and that step, judged
+by the rules of both and stamped (`sentAt`, `releasedAt`) as it lands, as two pushes
+would have been. Refused for not being open, it was refused at every Retry, and its ten
+answers had to be given again (22 Dec). One that comes for the first time as decided, or
+with a decision on it, is still refused.
+
 **The paired path.** When `base` is such an integer, `touched` a list of strings,
 the record is not a delete and the stored row exists and is not deleted: after the
 replay check (§2.2, which still compares what the device sent) and **before**
@@ -1324,4 +1331,5 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§2.2, `same`** — a push that is the stored record under a later stamp of its own is answered with the stamp the record keeps, and the phone's row takes it. Without it the phone never took a change made before that stamp and sent after it. An older phone does not read it, and stays as it was. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, one list, however many tabs** — a tab keeps what another has put on the list, sends what a closed one left there, and its pull writes over neither a change waiting in another tab nor a save that landed since the page was read; on a store that sends no pair a waiting change is not written over at all. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, a phone whose clock was put back** — while it reads earlier than the server did at the last pull, a save is stamped just after the copy it is made on, so a store judged by the stamp takes it. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
+| 2026-12-22 | **§4.7, a gate check first seen as sent** — one run with no signal, its start never through, is taken as `awaiting` or `released` the first time it comes, by the rules of a start and of that step. It was refused, "a gate check starts open", however often it was sent. Server only; the live build refuses it too. | The sweep's lead (`test_sync_days.js`, gate days) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |
