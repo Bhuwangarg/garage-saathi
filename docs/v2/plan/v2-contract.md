@@ -621,6 +621,15 @@ listed. A field over 16 KB may be held on the phone as a hash and listed wheneve
 may have changed. A phone with an older snapshot sends neither, and none sends a
 `base` more than `FUTURE_MS` (five minutes) ahead of the server's clock.
 
+**A record made on the phone** started from nothing. It goes the first time with
+`base` 0 and every field it has, and after that, until an answer comes, with `base` 0
+and the fields changed since that first sending. The server may have it without the
+phone knowing, the answer lost: a server without the row takes the record whole
+whatever `touched` names, as it takes any new one, and one with the row keeps what
+others have written on it since. Naming every field each time, a card sent again hours
+after the office had put a mechanic on it and closed it went back to an open card with
+nobody on it (the seams' check, 22 Dec).
+
 **The paired path.** When `base` is such an integer, `touched` a list of strings,
 the record is not a delete and the stored row exists and is not deleted: after the
 replay check (§2.2, which still compares what the device sent) and **before**
@@ -638,7 +647,8 @@ re-stamped above the stored row and its own stamp, so its author pulls the store
 record. `base` at or past it, with its own stamp not above the stored row: stamped
 just above it. A field both this device and someone since changed takes this
 device's value, the later arrival. A crew record's departure stands against an old
-copy even when `touched` names `status` (§4.4 `drivers`).
+copy even when `touched` names `status` (§4.4 `drivers`), and a job card's sign-off
+against the close it signed off, sent again: `done` with the stored `closedAt`.
 
 **Everything else is as before** — no `base`, `base` without a list of strings in
 `touched`, a delete, a write onto a deleted record, and a pair on any other store:
@@ -1205,3 +1215,5 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-18 | **§4.7 added** — an edit made on an old copy carries `base` and `touched`; the R fields it did not touch keep the stored values and the write is applied, never refused as stale (server bugs D2, W2). The owner or a supervisor on the latest copy may put a max-merged reading down. Without the pair, nothing changes. | The sweep's lead; the sync lane builds the client half against it |
 | 2026-12-19 | **§4.7 revised a third time** — `touched` names every top-level field an edit changed, not the R fields alone, and every field it does not name keeps the stored value, put back before the guards, which judge the record as it will be stored (review of 18 Dec, R2-2). An edit on the latest copy stamped behind the stored row lands just above it, no longer refused. A pair onto a deleted record, or on a store outside the five, is not read. §4.4's `jobcards` and `drivers` rows follow. | The sweep's lead; the sync lane builds the client half against it |
 | 2026-12-22 | **§4.7 amended** — a go or a hold on a gate check counts for the sending it was decided on, named by `sentAt`: given on an earlier one it is refused, a pending one goes back only on a copy at the same status and sending, and the deciding sheet writes nothing when the check was sent again under it. **Sent again** (§2.2, §4.7) — a push repeated because its answer was lost is `applied` and changes nothing, whatever the server wrote into the record as it landed. The one who ran a check cannot write its `sentAt`, `releasedAt` or `pastDecisions` (§4.4 `gatechecks`). | The sweep's lead; the sync and screens lanes build their halves from the same text |
+| 2026-12-22 | **§4.7, a record made on the phone** — it names every field the first time it is sent and, its answer lost, only what was changed since. No server change: a row that is not there is stored whole as before. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10g) |
+| 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |

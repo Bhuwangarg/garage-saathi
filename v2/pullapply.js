@@ -110,7 +110,9 @@
    * opts.bases:     { "store|id": { field: value } }, the value each of those fields had
    *                 when this device started its change (DB.touchedMany's base), read
    *                 in the same bulk read. Without it a field collides whenever the
-   *                 server's copy is not ours, as before.
+   *                 server's copy is not ours, as before. An `updatedAt` in it is the
+   *                 stamp of the copy a REFUSED change started from: sync.js hands it
+   *                 in for those alone, and it decides what is news (below).
    * opts.sameBase:  (base, value) => boolean, whether a value is still the one in
    *                 opts.bases (DB.sameBase). The snapshot keeps a field too big to
    *                 hold as its hash and length, and only db.js can compare that.
@@ -185,7 +187,14 @@
        * stripped copy of every review it had already stored. */
       const unredact = !!(local && local._redacted && !(r.data && r.data._redacted));
 
-      const localTs = local ? (local.updatedAt || 0) : 0;
+      /* Under a change the server REFUSED, news is a copy newer than the one the change started from, not one newer than
+       * the change: no push of it will bring the server's copy back, and the cursor does not come this way twice. A
+       * mechanic taken off a card at 14:00 who wrote a note on it at 14:10 with no signal had the note refused ("you are
+       * not on this job") and the copy that takes the card off him skipped as older than his note: the card stayed in
+       * his My work until he let the note go (test_seam_data.js, 5b). His change stays on top of it, refused and told.
+       * A change still on its way keeps the rule it had: its push is where the two copies meet. */
+      const from = local && bases[key] ? bases[key].updatedAt : undefined;
+      const localTs = Number.isInteger(from) ? from : local ? (local.updatedAt || 0) : 0;
       const localAt = localTs > now + FUTURE_MS ? 0 : localTs;
       const remoteTs = (r.data && r.data.updatedAt) || 0;
       const owed = inOutbox(key);

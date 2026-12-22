@@ -407,6 +407,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
   // Server clock minus this phone's clock, from the last pull. Evidence stamped
   // with a time (attendance) uses the server's clock, not a phone set back.
   let clockOffset = parseInt(ls.getItem('clockOffset') || '0', 10) || 0;
+  // The server's own time at that pull: its clock is never behind this, whatever has been done to this phone's since.
+  let serverAt = parseInt(ls.getItem('v2ServerAt') || '0', 10) || 0;
   // Photos captured offline (no server URL yet): map of "store|id|field" -> dataUrl.
   // Re-uploaded when the network returns, then the record is patched to the URL.
   let photoQ = JSON.parse(ls.getItem('photoQueue') || '{}');
@@ -2117,10 +2119,29 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * with the server's, or since the clock jumped -- and the server stored that save clamped to its time. Sent, it
      * would say this change was made on a copy newer than anything the server has, so whatever landed since would be
      * written over rather than merged, and under the contract an owner's push could take back down a reading somebody
-     * else had moved up. Not known, so neither goes, on either road below. */
+     * else had moved up. Not known, so neither goes, on either road below.
+     *   Ahead of the LATER of two readings of its clock: this phone's (now()) and the time the server last gave. now()
+     * is this phone's clock and the difference measured at the last pull, so a clock put back since -- by hand, by the
+     * network, by a PC's flat battery at the next start -- reads the server's own stamps as hours in the future until
+     * the next pull, and the push goes before it. The pair was left off every change waiting then, and a mechanic's
+     * offline note re-opened the card the supervisor had closed, as on the build before it (test_seam_data.js, 3). */
     const skew = typeof PullApply.FUTURE_MS === 'number' ? PullApply.FUTURE_MS : 300000;
-    for (const key of Object.keys(bases)) { if (!(bases[key].baseAt <= now() + skew)) delete bases[key]; }
+    const latest = Math.max(now(), serverAt) + skew;
+    for (const key of Object.keys(bases)) { if (!(bases[key].baseAt <= latest)) delete bases[key]; }
     for (const [key, rec] of sentAs) withBase(rec, key, bases);
+    /* A RECORD MADE HERE NAMES EVERY FIELD ONCE. It started from nothing, so its first sending names them all, and so did
+     * every later one: a card whose answer was lost, sent again hours after the office had put a mechanic on it, put its
+     * problem right and closed it, went back to an open card with nobody on it, and nobody was told
+     * (test_seam_data_line.js, 10g; the builds before it did the same). From this sending on, what the record says is
+     * what is changed after it: the copy that goes now becomes what its change is measured from, still with no server
+     * stamp (0). A server that never had it takes it whole whatever is named, as it takes any new record; one that has it
+     * keeps what others have written since. Before the request, not after: a page shut while it is out never hears. */
+    for (const [key, rec] of sentAs) {
+      const b = bases[key];
+      if (!b || b.baseAt !== 0 || !DB.rebase || Object.keys(b.snap.base).length || b.snap.hashed) continue;
+      try { await DB.rebase(rec.store, rec.id, asBase(rec.data, 0), dgPush); } catch (e) { /* sent again, it names every field, as before */ }
+      if (gen !== copyGen) throw staleCopy();
+    }
 
     let res;
     if (!token) throw noTokenNow();
@@ -2785,7 +2806,10 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         && j.token.split('.')[0] === tokenUser()) {
       token = j.token; ls.setItem('token', token);
     }
-    if (typeof j.serverTime === 'number') { clockOffset = j.serverTime - Date.now(); ls.setItem('clockOffset', String(clockOffset)); }
+    if (typeof j.serverTime === 'number') {
+      clockOffset = j.serverTime - Date.now(); ls.setItem('clockOffset', String(clockOffset));
+      serverAt = j.serverTime; ls.setItem('v2ServerAt', String(serverAt));
+    }
     /* Not from a page of the re-read: it runs behind this app's own cursor, and
      * a record saved anywhere since the tick's own pull would raise the end of
      * the table past that cursor -- "still loading" (Boot.replica) on every
@@ -2893,7 +2917,11 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const got = (pend.length && DB.touchedMany) ? await DB.touchedMany(store, pend, was) : {};
         // Keyed by the outbox key, which is what decidePage looks up.
         for (const id of Object.keys(got)) touched[store + '|' + id] = got[id];
-        for (const id of Object.keys(was)) bases[store + '|' + id] = was[id];
+        for (const id of Object.keys(was)) {
+          const key = store + '|' + id;
+          bases[key] = was[id];
+          if (!quarantine[key]) delete bases[key].updatedAt;   // the stamp it started from: for a refused change only (decidePage)
+        }
       } catch (e) { touched = {}; bases = {}; }   // no base readable -> decidePage keeps the key and says nothing
       let locals = null;
       try {
