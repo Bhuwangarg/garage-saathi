@@ -1117,6 +1117,7 @@ def db():
             bustime_store.ensure_schema(c)
         except Exception as e:                       # a missing feature table must not stop a boot
             print("bus-timing schema skipped: %s" % type(e).__name__)
+        _close_tables(c)
         _SCHEMA_OK = True
     return c
 
@@ -6279,16 +6280,35 @@ def _changelog_table(c):
         done("ALTER TABLE changelog ADD COLUMN about TEXT")
     done("CREATE INDEX IF NOT EXISTS changelog_at ON changelog(at)")
     done("CREATE INDEX IF NOT EXISTS changelog_rec ON changelog(store, recid)")
-    if isinstance(c, _PgConn):
-        # Supabase serves every table without row level security to whoever holds the project's public key. `records` and
-        # `users` have it; a table made later does not get it by itself. This server's own login passes it by.
+
+
+# Every table this server makes, the bus timing's from its own module.
+_OWN_TABLES = ("records", "users", "sys", "pushsubs", "gpslive", "loginfails", "disabledlogins", "aiusage", "ratelimit",
+               "changelog") + bustime_store.TABLES
+
+
+def _close_tables(c):
+    """Supabase serves every table without row level security at a web address of its own, to read and to write, for whoever
+    holds the project's public key. This server is the only door there should be: its own login passes the rule by, and no
+    policy lets anybody else in. A table is closed once and stays so; one that cannot be had within two seconds is left
+    for the next start, since a start must not wait for it and nobody's saving should stand behind it."""
+    if not isinstance(c, _PgConn):
+        return
+    try:
+        rows = c.execute("SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' "
+                         "AND NOT relrowsecurity AND relname = ANY(?)", (list(_OWN_TABLES),)).fetchall()
+        c.commit()
+    except Exception as e:
+        print("tables not looked at: %s" % type(e).__name__)
+        return
+    for (name,) in rows:
         try:
-            row = c.execute("SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('changelog')").fetchone()
+            c.execute("SET LOCAL lock_timeout = '2s'")
+            c.execute("ALTER TABLE %s ENABLE ROW LEVEL SECURITY" % name)
             c.commit()
-            if row and not row[0]:
-                done("ALTER TABLE changelog ENABLE ROW LEVEL SECURITY")
+            print("table %s: closed to the database's own web address" % name)
         except Exception as e:
-            print("change log table: %s" % type(e).__name__)
+            print("table %s: not closed yet (%s)" % (name, type(e).__name__))
 
 
 def read_changelog(store=None, rid=None, by=None, before=None, limit=200, last=None, but=None):
