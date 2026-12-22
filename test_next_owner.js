@@ -3,7 +3,9 @@
  *
  * What the slice cut (saathi-next-frontend-slices.md, N4) asks this file to hold:
  *   1. NextInbox.rows is v2's Attention.index: the same rows, in the same order, for every role, on one fixture
- *      (v2/screens/attention.js is loaded here as the ORACLE; the Inbox re-implements its rules and this stops them drifting)
+ *      (v2/screens/attention.js is loaded here as the ORACLE; the Inbox re-implements its rules and this stops them drifting).
+ *      One kind differs on purpose, `breakdown`: its average is over the whole fleet and its words are words (parity UI
+ *      11.4, D6). The first test's records hold no breakdowns; the one after it holds the two apart on that kind alone
  *   2. NextMoney.totals: the six categories add up to the total, and the total is withheld when a store is unread
  *   3. NextToday.figures: the standing adds up to the fleet, and an unknown is null, never 0
  *   4. the supervisor's Fleet has a Money segment, the owner's does not (the owner has the tab), and the supervisor's copy
@@ -63,6 +65,8 @@ const M = require(path.join(NEXT, 'screens', 'money.js'));
 global.NextMoney = M;
 const F = require(path.join(NEXT, 'screens', 'fleet.js'));
 global.NextFleet = F;
+
+global.NextBreakdown = require(path.join(NEXT, 'sheets', 'breakdown.js'));      // the words of what failed (parity UI 11.4)
 
 const DAY = 86400000, HOUR = 3600000;
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();   // 7 December 2026, noon, the device's own day
@@ -153,6 +157,47 @@ test('the Inbox is v2 Attention.index: the same ids in the same order, for every
     want.rows.forEach((r) => { kinds[r.kind || r.id.split(':')[0]] = true; });
   });
   assert.ok(Object.keys(kinds).length >= 4, 'the fixture must raise at least four kinds of row, or this proves nothing: ' + Object.keys(kinds));
+});
+
+/* C18. v2 takes the average over the buses that broke down, so the only bus of the fleet that did is never above it. Next
+   takes it over every live bus. Every other kind is still v2's, row for row, with breakdowns among the records. */
+test('breakdowns are the one kind that differs from v2: a bus alone in breaking down three times has its row, in words', () => {
+  const at = (d) => NOW - d * DAY;
+  const cache = Object.assign(fixture(), { breakdowns: [
+    { id: 'x1', busId: 'b3', system: 'engine', at: at(2) }, { id: 'x2', busId: 'b3', system: 'brakes', at: at(5) },
+    { id: 'x3', busId: 'b3', system: 'brakes', at: at(9) }, { id: 'x4', busId: 'b3', system: 'ac', at: at(31) },
+    { id: 'x5', busId: 'b3', system: 'tyre', at: at(1), _deleted: true }
+  ] });
+  const other = (rows) => Array.from(rows).filter((r) => (r.kind || r.id.split(':')[0]) !== 'breakdown').map((r) => r.id);
+  const mine = (rows) => Array.from(rows).filter((r) => (r.kind || r.id.split(':')[0]) === 'breakdown');
+  let held = 0;
+  ROLES.forEach((role) => {
+    const want = Attention.index(cache, { id: 'u-sup', role }, NOW, []), got = I.index(cache, role, NOW, 'u-sup', []);
+    assert.deepStrictEqual(other(got.rows), other(want.rows), role + ' every other kind');
+    assert.deepStrictEqual(other(got.unranked), other(want.unranked), role + ' every other kind, unranked');
+    assert.strictEqual(mine(want.rows).length, 0, role + ': v2 now has the row too; hold the two equal again');
+    const r = mine(got.rows);
+    assert.strictEqual(r.length, Caps.can(role, 'logIncident') ? 1 : 0, role + ' the breakdown row');
+    if (!r.length) return;
+    held++;
+    /* three over four live buses is 0.75, said as 0.8; the most frequent first; the 31-day-old and the deleted are out */
+    assert.strictEqual(r[0].why, '3 breakdowns in 30 days: brakes, engine. The fleet average is 0.8.');
+    assert.strictEqual(r[0].facts.filter((f) => f.label === 'n4FWhat')[0].value, 'brakes, engine');
+    assert.strictEqual(r[0].links[0].sheet, 'bus');
+  });
+  assert.strictEqual(held, 2, 'the owner and the supervisor');
+  W.setLang('hi');
+  try {
+    assert.strictEqual(mine(I.index(cache, 'supervisor', NOW, 'u-sup', []).rows)[0].why, '30 दिन में 3 ब्रेकडाउन: ब्रेक, इंजन। बेड़े का औसत 0.8 है।');
+  } finally { W.setLang('en'); }
+  /* the breakdowns of a bus that has left the fleet are in neither figure */
+  const sold = Object.assign(fixture(), { breakdowns: cache.breakdowns.concat([1, 2, 3, 4].map((d) => ({ id: 's' + d, busId: 'b-sold', system: 'fuel', at: at(d) }))) });
+  assert.deepStrictEqual(mine(I.index(sold, 'owner', NOW, 'u-sup', []).rows).map((r) => [r.id, r.why]), [['breakdown:b3', '3 breakdowns in 30 days: brakes, engine. The fleet average is 0.8.']]);
+  /* on the average, or under three, is no row; an odd record throws nothing */
+  const two = Object.assign(fixture(), { breakdowns: [{ id: 'y1', busId: 'b1', at: at(1) }, { id: 'y2', busId: 'b1', at: at(2) }, { id: 'y3', at: at(2) }, null, { id: 'y4', busId: 'b1', at: 'x' }] });
+  assert.strictEqual(mine(I.index(two, 'owner', NOW, 'u-sup', []).rows).length, 0, 'two is not three');
+  const even = Object.assign(fixture(), { breakdowns: ['b1', 'b2', 'b3', 'b4'].reduce((o, b) => o.concat([1, 2, 3].map((d) => ({ id: b + d, busId: b, system: 'zzz', at: at(d) }))), []) });
+  assert.strictEqual(mine(I.index(even, 'owner', NOW, 'u-sup', []).rows).length, 0, 'every bus on the average');
 });
 
 test('a login that holds no cap for a kind is never read for it (an unheld kind reads no store)', () => {
