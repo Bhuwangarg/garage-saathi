@@ -26,6 +26,12 @@
  *    the build before, and under the server's stale-while-revalidate the browser answers with them. The deploy's own
  *    worker, installing meanwhile, keeps the build, and takes the page over; until it has, an open with no signal runs
  *    the build kept before, whole.
+ *  - A NEW BUILD THERE IS NO ROOM FOR (the disk is full): run from the server the same way, page and files, and the
+ *    build before stays for an open with no signal. It is tried again at each open.
+ *  - A KEPT FILE THE DISK LOST OR DAMAGED (a power cut soon after it was written; the build is marked whole all the
+ *    same): it comes from the server and is put back into the build, that file alone.
+ *  - CACHE STORAGE ITSELF FAILING (a disk that cannot be read): the page and its files from the server, as if this
+ *    worker were not here.
  *  - NO SIGNAL (no answer within PROBE_MS, or a server error): the newest build kept whole. An answer that comes
  *    after PROBE_MS still counts: a new build it names is taken behind that open, for the next one. Without that, a
  *    line always slower than PROBE_MS would keep a device on the build it has for good.
@@ -34,9 +40,10 @@
  *    cache of their own (NET_CACHE): every file from the network first, its copy kept, the copy when the network
  *    fails. Such a server never gets the fast open; for that it would have to name the build of next/'s files too.
  *  - EVERYTHING ELSE goes straight to the network and is never kept: /pull, /push, uploads, /v2/data/..., v1 and
- *    v2's own pages. Only exact shell paths, and the page itself, are answered here. "/" is the server's to give: it
- *    is asked for beside the build, and it is this app's page only when it says so (its <base> is /next/); when it
- *    is not, it is answered as the server sent it and nothing that page asks for is answered from here.
+ *    v2's own pages. Only exact shell paths, and the page itself, are answered here. "/" is the server's to give,
+ *    and it says beside its build when "/" is this app's (X-GS-Root: next); a server that does not is asked for "/", and
+ *    what it sends is this app's page only when its <base> is /next/. When it is not, it is answered as the server sent
+ *    it and nothing that page asks for is answered from here.
  *
  * Why no device is left without its code by any of this: a build is written whole or never used; the build before
  * goes only once the next one is whole; an install that cannot take a build whole fails, and the worker before it
@@ -133,7 +140,7 @@ const SHELL = [
 /* Kept too, because the page needs them offline, but not in index.html's script and link list. A deploy that changes
  * this list and not SHELL is not seen by the worker in charge, which keeps the deploy with the list it has: if it keeps
  * it first, the deploy's own worker finds the build whole and adds nothing to it, so with no signal the page does
- * without the new file (a font falls back) until the next build is kept. */
+ * without the new file (a font falls back) until a page has asked for it with signal (mend). */
 const ALSO = [
   'manifest.webmanifest',
   'fonts/inter-400.woff2',
@@ -173,6 +180,10 @@ const PASS = 'pass';        // what a page this worker leaves alone is remembere
  * kept copy or the browser's own. */
 const FRESH = 'fresh';
 const NAMED = /^[0-9A-Za-z._-]{1,40}$/;
+/* What Cache Storage says when it takes nothing more: over its quota; the disk full, or not to be written; and there, a
+ * file over the one a stopped download left, which cannot be deleted either (a disk filled for real, 22 Dec). A file whose
+ * download broke off while it was written is a NetworkError, and not one of them. */
+const NO_ROOM = new Set(['QuotaExceededError', 'UnknownError', 'InvalidAccessError']);
 /* What a page of this app names, as test_next_frame.js reads index.html: SHELL without the page itself. */
 const NAMES = new Set(SHELL.filter((u) => u !== './' && u !== 'index.html').map((u) => new URL(u, HERE).pathname));
 
@@ -186,10 +197,12 @@ const served = new Map();
 let leaving = null;
 
 /* What the server says it is, whenever it answers: a build's name, NET, or OFFLINE (no answer, or a server error: the
- * build kept opens rather than a page of errors). no-store: the browser's own cache never answers it. */
-function ask() {
+ * build kept opens rather than a page of errors). no-store: the browser's own cache never answers it. said.root: it said
+ * beside it that "/" is this app's. */
+function ask(said) {
   return fetch(new Request(PROBE, { cache: 'no-store' })).then((r) => {
     const b = r.ok ? r.headers.get('X-GS-Build') : null;
+    if (said) said.root = r.headers.get('X-GS-Root') === 'next';
     return r.status >= 500 ? OFFLINE : b && NAMED.test(b) && b.indexOf('dev-') !== 0 ? b : NET;
   }, () => OFFLINE);
 }
@@ -254,17 +267,54 @@ function keepable(r) {
   h.set('Cache-Control', 'no-cache');
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
 }
+/* `r` again with what has been read of it: what this worker does with an answer it had to read. Never the answer itself
+ * beside a clone that was read first: given to a page, one of those came empty now and then (22 Dec, on a machine slowed
+ * to an old PC's pace: 5 opens of 172 were without kit.js, a blank page; of 674 without such a clone, none). */
+function again(r, body) {
+  return new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers });
+}
+
+/* A kept file; null when the disk has lost it, or left it cut short or empty (a power cut soon after it was written:
+ * Chrome finds that as it opens the copy, and answers nothing). */
+async function kept(name, key) {
+  return (await caches.match(key, { cacheName: name }).catch(() => null)) || null;
+}
+/* A kept page, read to its end before it is given; null when it cannot be. A copy damaged in its middle shows it only
+ * at the last byte, and the open of such a page never ended (22 Dec, a page changed on the disk of a real Chrome). The
+ * page alone: reading every file first took 130 ms of the 820 of a warm open on a machine slowed to an old PC's pace,
+ * and Chrome drops a script it finds damaged while a page reads it, so the next open gets that one from the server. */
+async function keptDoc(name) {
+  const r = await kept(name, INDEX);
+  try { return r && again(r, await r.arrayBuffer()); } catch (e) { return null; }
+}
+
+/* A file a whole build should hold and cannot give: the server's, for the page that asks, and put back into the build
+ * behind it, so that the next open has it with no signal. The rest of the build is as good as it was. */
+async function mend(event, name, key) {
+  const r = await fetch(new Request(key, { cache: 'no-store' }));
+  if (!r.ok || r.redirected) return r;
+  const body = await r.arrayBuffer();
+  event.waitUntil(putBack(name, key, again(r, body)).catch(() => {}));
+  return keepable(again(r, body));
+}
+/* ...if it is of that build, which only the server can say of a file of next/: asked once the file is in, as take()
+ * asks once all of them are. */
+async function putBack(name, key, r) {
+  if (BUILD_PREFIX + (await probe(GIVE_UP_MS)) !== name || !(await caches.match(WHOLE, { cacheName: name }))) return;
+  await (await caches.open(name)).put(key, keepable(r));
+}
 
 /* Every file of `build`, downloaded once, into the cache named for it. t.done resolves with the cache's name once the
  * build is whole (written whole here, or by the other worker meanwhile), and rejects -- deleting what it wrote, unless
  * the other worker has made it whole -- if any file fails, any file of v2 says another build, the server says another
- * build once they are all in, or no file comes for GIVE_UP_MS. t.quiet: no file for STALL_MS. t.other: the build's
- * page names other files than this worker keeps, and nothing was written (see the top). */
+ * build once they are all in, or no file comes for GIVE_UP_MS. t.quiet: no file for STALL_MS. t.cannot: the build is
+ * good and this worker cannot keep it -- its page names other files than SHELL (and nothing was written), or there is
+ * no room for it -- so the open runs it from the server, starting with t.page(), its page as it came. */
 function take(build) {
   const name = BUILD_PREFIX + build;
   if (taking.has(name)) return taking.get(name);
   const stop = new AbortController();
-  const t = { name, quiet: false, waiters: new Set(), done: null, other: false, opened: false };
+  const t = { name, quiet: false, waiters: new Set(), done: null, cannot: false, page: null, opened: false };
   let quietTimer = null;
   let giveUpTimer = null;
   let giveUp = null;
@@ -285,34 +335,36 @@ function take(build) {
     if (said !== build) throw new Error('shell file ' + u + ' is build ' + said + ', not ' + build);
     return r;
   };
+  const write = (p) => p.catch((e) => { if (e && NO_ROOM.has(e.name)) t.cannot = true; throw e; });
   t.done = (async () => {
     moved();
     // the page before any cache is opened: what it names decides whether this worker can keep the build at all
-    const doc = await Promise.race([gaveUp, one(INDEX)]);
-    if (!namesSame(await doc.clone().text())) {
-      t.other = true;
+    const [doc, html] = await Promise.race([gaveUp, one(INDEX).then(async (r) => [r, await r.text()])]);
+    t.page = () => again(doc, html);
+    if (!namesSame(html)) {
+      t.cannot = true;
       throw new Error('the page of build ' + build + ' names other files than this worker keeps');
     }
-    const c = await caches.open(name);
+    const c = await write(caches.open(name));
     t.opened = true;
     /* Two workers can take one build at once, into its one cache: the one in charge, for an open, and the deploy's
        own, installing (a deploy that changed this file). Once the other has it whole, nothing more is written into it
        from here -- a file that came after a later deploy landed would mix two builds in a whole cache -- and it is
        kept as the other wrote it. */
-    const kept = new Error('build ' + build + ' was kept whole by the other worker');
+    const already = new Error('build ' + build + ' was kept whole by the other worker');
     const put = async (u, r) => {
-      if (await caches.match(WHOLE, { cacheName: name })) throw kept;
-      await c.put(u, keepable(r));
+      if (await caches.match(WHOLE, { cacheName: name })) throw already;
+      await write(c.put(u, keepable(r)));
       moved();
     };
     try {
-      await put(INDEX, doc);
+      await put(INDEX, t.page());
       await Promise.race([gaveUp, Promise.all(TAKE.filter((u) => u !== INDEX).map(async (u) => put(u, await one(u))))]);
       const now = await probe(GIVE_UP_MS);
       if (now !== build) throw new Error('the server said ' + now + ' once the files of build ' + build + ' were in');
-      await c.put(WHOLE, new Response(build));
+      await write(c.put(WHOLE, new Response(build)));
     } catch (e) {
-      if (e !== kept) throw e;
+      if (e !== already) throw e;
       stop.abort();                                        // what is still coming is kept already
     }
     // deleted while it was written (by the other worker): the marker went nowhere, and the build is not kept
@@ -372,55 +424,67 @@ function remember(id, how) {
   if (served.size > 64) served.delete(served.keys().next().value);
 }
 
-/* Whether a page the server sent for "/" is this app's: it is exactly when its base is /next/. */
-async function ours(r) {
-  try { return r.ok && /<base href="\/next\/">/.test(await r.clone().text()); } catch (e) { return false; }
+/* What the server sends for "/", and whether it is this app's page: it is exactly when its base is /next/. Null when
+ * nothing comes, or a server error, which is no page to show in place of what is kept. */
+async function askRoot(event) {
+  try {
+    const r = await fetch(event.request);
+    if (r.status >= 500) return null;
+    if (!r.ok) return { r, ours: false };
+    const html = await r.text();
+    return { r: again(r, html), ours: /<base href="\/next\/">/.test(html) };
+  } catch (e) { return null; }
 }
 
 /* The page from what is kept: the newest whole build, else the copies kept by the rules from before, else whatever
  * the network gives. */
 async function keptPage(event, id) {
   const name = await newestWhole();
-  const doc = name ? await caches.match(INDEX, { cacheName: name }) : await (await caches.open(NET_CACHE)).match(INDEX);
+  const doc = name ? await keptDoc(name) : await (await caches.open(NET_CACHE)).match(INDEX);
   if (doc) { remember(id, name || NET_CACHE); return doc; }
   remember(id, NET);
   return fetch(event.request);
 }
 
-/* A build this worker cannot keep: its page from the server, and its files after it (FRESH), none of it kept. Asked
- * again, not "/" as fetched beside the build: that was the browser's to answer. With no answer, what is kept. */
-async function fromServer(event, id) {
-  let doc;
-  try { doc = await fetch(new Request(event.request, { cache: 'no-cache' })); } catch (e) { return keptPage(event, id); }
-  remember(id, FRESH);
-  return doc;
+/* A build the server named too late for the open that asked: taken behind that open, for the next one. One kept whole
+ * already may be why that open waited for the network all the same: its page damaged. */
+async function behind(b) {
+  if (b === OFFLINE || b === NET) return;
+  const name = BUILD_PREFIX + b;
+  if (!(await caches.match(WHOLE, { cacheName: name }))) return take(b).done.then(keepOnly, () => {});
+  if (await keptDoc(name)) return;
+  const r = await fetch(new Request(INDEX, { cache: 'no-store' }));
+  if (r.ok && !r.redirected) await putBack(name, INDEX, r);
 }
 
-/* A build the server named too late for the open that asked: taken behind that open, for the next one. */
-async function behind(b) {
-  const name = BUILD_PREFIX + b;
-  if (b === OFFLINE || b === NET || (await caches.match(WHOLE, { cacheName: name }))) return;
-  await take(b).done.then(keepOnly, () => {});
+/* The page of a build kept whole; null when neither the build nor the server gives it. */
+async function pageOf(event, name) {
+  const doc = await keptDoc(name);
+  if (doc) return doc;
+  const r = await mend(event, name, INDEX).catch(() => null);
+  return r && r.ok ? r : null;
 }
 
 async function page(event, atRoot) {
   const id = event.resultingClientId || '';
-  const there = atRoot ? fetch(event.request).catch(() => null) : null;
-  const asked = ask();
+  const said = {};
+  const asked = ask(said);
   const b = await within(asked, PROBE_MS);
   if (b === OFFLINE) {
     event.waitUntil(asked.then(behind));
     return keptPage(event, id);
   }
-  const r = atRoot ? await there : null;
-  if (r && !(await ours(r))) { remember(id, PASS); return r; }
+  /* "/" is the server's to give. It is asked for only when the answer to the question does not say whose it is, or names
+     no build to open: that answer comes at once, "/" can take the half minute a function needs to start, and the open
+     waited for both. */
+  const root = atRoot && (b === NET || !said.root) ? await askRoot(event) : null;
+  if (root && !root.ours) { remember(id, PASS); return root.r; }
 
   if (b === NET) {
-    let doc = r;
+    let doc;
     try {
-      if (!atRoot) doc = await fetch(event.request);
-      else if (!doc) throw new Error('"/" did not answer');
-    } catch (e) {
+      doc = atRoot ? root.r : await fetch(event.request);
+    } catch (e) {                                              // nothing came (at "/", root is null)
       return keptPage(event, id);
     }
     /* A page fetched at "/" is never written down as OUR page: if NEXT_AT_ROOT has been switched off since, "/" is
@@ -431,16 +495,16 @@ async function page(event, atRoot) {
     return doc;
   }
 
+  // asked of Cache Storage and not of memory: the other worker, or the browser making room, may have deleted it since
   const name = BUILD_PREFIX + b;
-  let got = (await isWhole(name)) ? name : null;
-  let doc = got ? await caches.match(INDEX, { cacheName: got }) : null;
-  if (!doc) {
+  let got = (await caches.match(WHOLE, { cacheName: name })) ? name : null;
+  if (!got) {
     whole.delete(name);
     const t = take(b);
     got = await waitFor(t);
-    doc = got ? await caches.match(INDEX, { cacheName: got }) : null;
-    if (!doc && t.other) return fromServer(event, id);
+    if (!got && t.cannot) { remember(id, FRESH); return t.page(); }
   }
+  const doc = got ? await pageOf(event, got) : null;
   if (doc) {
     remember(id, got);
     event.waitUntil(keepOnly(got));
@@ -460,28 +524,40 @@ async function netFirst(req, key, keep) {
     return r;
   } catch (e) {
     const name = await newestWhole();
-    const kept = (name && (await caches.match(key, { cacheName: name }))) || (await (await caches.open(NET_CACHE)).match(key));
-    if (kept) return kept;
+    const copy = (name && (await kept(name, key))) || (await (await caches.open(NET_CACHE)).match(key));
+    if (copy) return copy;
     throw e;
   }
 }
 
-async function file(req, url, how) {
+/* A file of a build run from the server (FRESH). Asked for once more when it does not come: nothing kept can take its
+ * place, and the page would be left without it. */
+async function fresh(req) {
+  const get = () => fetch(new Request(req, { cache: 'no-cache' }));
+  const r = await get().catch(() => null);
+  return keepable(r && r.status < 500 ? r : await get());
+}
+
+async function file(event, req, url, how) {
   const key = url.origin + url.pathname;
-  if (how && how !== NET) {
-    const r = await caches.match(key, { cacheName: how });
-    if (r) return r;
-  }
   if (how === NET) return netFirst(req, key, true);
+  if (how) {
+    const r = await kept(how, key);
+    if (r) return r;
+    if (await caches.match(WHOLE, { cacheName: how })) return mend(event, how, key);
+  }
   /* A page this worker does not know, or whose cache has gone. A file of next/ is one only this app asks for: from the
      newest whole build. One of v2's may be asked for by v2's own page at "/": from the network first, as before. */
   const name = await newestWhole();
   if (!name) return netFirst(req, key, true);
-  if (url.pathname.indexOf('/v2/') !== 0) {
-    const r = await caches.match(key, { cacheName: name });
-    if (r) return r;
-  }
+  if (url.pathname.indexOf('/v2/') !== 0) return (await kept(name, key)) || mend(event, name, key);
   return netFirst(req, key, false);
+}
+
+/* Whatever goes wrong in here, with signal the app opens: the page from the server, and its files after it. */
+function plain(event) {
+  remember(event.resultingClientId || '', FRESH);
+  return fetch(event.request);
 }
 
 self.addEventListener('install', (event) => {
@@ -515,12 +591,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    if (DOC_PATHS.has(url.pathname)) event.respondWith(page(event, url.pathname === '/'));
+    if (DOC_PATHS.has(url.pathname)) event.respondWith(page(event, url.pathname === '/').catch(() => plain(event)));
     return;                                                  // not this app's page: the network's
   }
   if (!KEPT.has(url.pathname)) return;                       // not ours: the network answers, nothing is kept
   const how = served.get(event.clientId || '');
   if (how === PASS) return;                                  // "/" that is not this app's
-  if (how === FRESH) { event.respondWith(fetch(new Request(req, { cache: 'no-cache' })).then(keepable)); return; }
-  event.respondWith(file(req, url, how));
+  if (how === FRESH) { event.respondWith(fresh(req)); return; }
+  event.respondWith(file(event, req, url, how).catch(() => fetch(req)));
 });

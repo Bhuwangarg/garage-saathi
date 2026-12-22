@@ -26,6 +26,9 @@
  * whole" was red (19 Dec: no build on the device held the new file) while its open with no signal still ran the new
  * file -- no cache of the worker held it, so the browser's own copy, left by the open before, is what answered. So
  * that part reads Cache Storage itself.
+ * Checks 6, 7 and 8 against the worker before they were written (22 Dec): 6 red in every line -- the page changed on the
+ * disk, the open never ended (30 s and no load), every open after it downloaded the shell again, and none opened with no
+ * signal; 7 red, both opens ran the build before the deploy; 8 red, neither open of "/" ended while "/" did not answer.
  *
  * No PIN is typed or written: nobody signs in. If no Chrome can be started the checks are reported NOT MEASURED and
  * the suite exits 0 saying so, the stance test_v2_signin_browser.js takes. A server that will not start is a FAILURE. */
@@ -71,6 +74,23 @@ function addShellFile(name) {
 
 /* One open of the app: which build kit.js says it is, and the file a deploy added. */
 const open = (ctx, at) => K.open(ctx, at, () => ({ build: self.__nextSwBuild || null, added: self.__nextSwAdded || null }));
+/* Chrome's copy of a file the worker keeps: `how` 'gone' takes it off the disk, 'changed' writes over some of its middle.
+ * One file an entry (the simple cache, <hash>_0), its address written after a head of 24 bytes whose fourth number is the
+ * address's length. False when no file there has that address: another Chrome may lay its cache out otherwise. */
+function damage(dir, address, how) {
+  const all = [];
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => { if (e.isDirectory()) walk(path.join(d, e.name)); else if (/_0$/.test(e.name)) all.push(path.join(d, e.name)); });
+  try { walk(path.join(dir, 'Default', 'Service Worker', 'CacheStorage')); } catch (e) { return false; }
+  const hit = all.filter((f) => { const b = fs.readFileSync(f); return b.length > 24 && b.subarray(24, 24 + b.readUInt32LE(12)).toString('latin1') === address; });
+  hit.forEach((f) => {
+    if (how === 'gone') { fs.unlinkSync(f); return; }
+    const b = fs.readFileSync(f), at = Math.floor(b.length * 0.4);
+    for (let i = at; i < at + 64; i++) b[i] ^= 0x15;
+    fs.writeFileSync(f, b);
+  });
+  return hit.length > 0;
+}
+
 const shellIn = (log) => log.filter(isShellFile);
 const twice = (log) => shellIn(log).filter((p, i, a) => a.indexOf(p) !== i);
 
@@ -178,6 +198,86 @@ const twice = (log) => shellIn(log).filter((p, i, a) => a.indexOf(p) !== i);
     check('5. ...and with no signal the app opens with the new file', s3.build === 'C' && s3.added === 'C' && s3.drawn && s3.app,
       JSON.stringify({ build: s3.build, added: s3.added, drawn: s3.drawn, app: s3.app, errors: s3.log.errors }));
     await shelf.close();
+
+    /* 6. An office PC after a power cut: a file the worker keeps is gone from the disk, and its page is changed in the
+       middle, which Chrome finds only at the page's last byte. The profile is one on the disk (a private window's Cache
+       Storage is in memory), shut and opened again. */
+    ship('A');
+    await startServer(A);
+    const pc = path.join(DATA, 'pc');
+    const before = await launch({ dir: pc });
+    let there = false;
+    try {
+      const p1 = await open(await device(before, { profile: true }), '/next/');
+      await inCharge(p1.page);
+    } finally { await before.close(); }
+    there = damage(pc, ORIGIN + '/next/app.js', 'gone') && damage(pc, ORIGIN + '/next/index.html', 'changed');
+    if (!there) console.log('NOT MEASURED  6. a kept file damaged on the disk: this Chrome keeps its copies another way than the check reads');
+    else {
+      const after = await launch({ dir: pc });
+      try {
+        const desk = await device(after, { profile: true });
+        await served();
+        const p2 = await open(desk, '/next/');
+        const p2Log = shellIn(await served());
+        check('6. with a file of the app gone from the disk and its page damaged there, the app opens',
+          p2.build === 'A' && p2.app && p2.drawn, JSON.stringify({ build: p2.build, app: p2.app, drawn: p2.drawn, errors: p2.log.errors }));
+        check('6. ...downloading those two and nothing else of the shell', JSON.stringify(p2Log.filter((p) => p !== '/next/').sort()) === JSON.stringify(['/next/app.js', '/next/index.html']),
+          'shell files downloaded: ' + JSON.stringify(p2Log));
+        const p3 = await open(desk, '/next/');
+        const p3Log = shellIn(await served());
+        check('6. ...and the open after that is warm again', p3.build === 'A' && p3.drawn && p3Log.length === 0,
+          'ran ' + p3.build + ', drawn ' + p3.drawn + '; shell files downloaded: ' + JSON.stringify(p3Log));
+        await stopServer();
+        const p4 = await open(desk, '/next/?nosignal6');
+        check('6. ...and with no signal the app opens', p4.build === 'A' && p4.app && p4.drawn,
+          JSON.stringify({ build: p4.build, app: p4.app, drawn: p4.drawn, errors: p4.log.errors }));
+      } finally { await after.close(); await stopServer(); }
+    }
+
+    /* 7. A computer whose disk is full: a deploy there is no room to keep. */
+    ship('A');
+    await startServer(A);
+    const full = await device(browser);
+    const f1 = await open(full, '/next/');
+    await inCharge(f1.page);
+    await f1.page.room(ORIGIN, 1);
+    ship('B');
+    await order('build ' + B);
+    for (const n of ['the very next open', 'the open after it']) {
+      const f2 = await open(full, '/next/');
+      check('7. a deploy there is no room to keep: ' + n + ' runs it', f2.build === 'B' && f2.app && f2.drawn,
+        JSON.stringify({ build: f2.build, app: f2.app, drawn: f2.drawn, errors: f2.log.errors }));
+    }
+    await f1.page.room(ORIGIN);
+    const f3 = await open(full, '/next/');
+    await served();
+    const f4 = await open(full, '/next/');
+    const f4Log = shellIn(await served());
+    check('7. ...and once there is room it is kept, and opens warm', f3.build === 'B' && f4.build === 'B' && f4.drawn && f4Log.length === 0,
+      'ran ' + f3.build + ' and ' + f4.build + '; shell files downloaded by the second: ' + JSON.stringify(f4Log.slice(0, 6)));
+    await full.close();
+    await stopServer();
+
+    /* 8. "/" is a page the server makes, and one that is starting takes half a minute; which build it is, Vercel's edge
+       answers at once. */
+    ship('A');
+    await startServer(A, { NEXT_AT_ROOT: '1' });
+    await order('edge');                                   // or the browser's own copy of "/" would answer, however old
+    const slow = await device(browser);
+    const w1 = await open(slow, '/');
+    await inCharge(w1.page);
+    await order('hold /');
+    const w2 = await open(slow, '/');
+    check('8. "/" does not answer: the build kept opens all the same', w2.build === 'A' && w2.drawn,
+      JSON.stringify({ build: w2.build, drawn: w2.drawn, errors: w2.log.errors }));
+    ship('B');
+    await order('build ' + B);
+    const w3 = await open(slow, '/');
+    check('8. ...and a deploy, at the very next open', w3.build === 'B' && w3.drawn,
+      JSON.stringify({ build: w3.build, drawn: w3.drawn, errors: w3.log.errors }));
+    await order('free');
+    await slow.close();
   } catch (e) {
     K.bad('the run', (e && e.stack) || e);
   } finally {
