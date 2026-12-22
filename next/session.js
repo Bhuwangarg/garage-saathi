@@ -12,8 +12,8 @@
  * Each function below names the v2/boot.js function it reproduces, and says what it leaves out and why. Left out on
  * purpose, each one a v2 feature with its own audit history that Saathi Next has not asked for: the density
  * switch (the frame decides desk by width), the route history (v2/history.js: sheets own the Back button here), and
- * "moving to a new build" (v2/boot.js watchBuild: next/sw.js is network-first, so a deploy arrives on the next
- * open rather than being negotiated between open tabs).
+ * "moving to a new build" (v2/boot.js watchBuild: next/sw.js asks the server which build it is at every open, so a
+ * deploy arrives on the next open rather than being negotiated between open tabs).
  *
  * `S` is a plain global on purpose. v2/cache.js reads it at call time ("cache.js needs boot.js (S)") and throws
  * when it is missing, so this file loads before anything calls Cache, and `Cache.scopeTo` runs before any read
