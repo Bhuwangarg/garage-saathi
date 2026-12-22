@@ -53,6 +53,7 @@ global.App = {
   defineSheet(n, fn, c) { reg.sheets[n] = fn; if (c) reg.controls[n] = c; }
 };
 global.Profile = require(path.join(NEXT, 'screens', 'profile.js'));
+global.NextBillRead = require(path.join(NEXT, 'sheets', 'billread.js'));
 const C = require(path.join(NEXT, 'screens', 'counter.js'));
 const M = require(path.join(NEXT, 'screens', 'me.js'));
 
@@ -273,7 +274,7 @@ test('receive writes what v2 writes: the bill, each part up with a weighted pric
   const draft = { supplier: 'Balaji Spares', billNo: '2299', total: 2 * 5000 + 3 * 200, gstin: '', model: '', paid: 'pending',
     lines: [{ partId: 'p1', qty: '2', rate: '5000', unit: 'pc' }, { partId: 'p2', qty: '3', rate: '200', unit: 'L' }] };
   const want = V2Store.receiveWrites(draft, parts, vendors, who, NOW);
-  const got = C.receiveWrites({ supplier: 'Balaji Spares', billNo: '2299', date: '', items: [
+  const got = C.receiveWrites({ supplier: 'Balaji Spares', billNo: '2299', date: '', total: 10600, items: [
     { partId: 'p1', qty: 2, rate: 5000 }, { partId: 'p2', qty: 3, rate: 200 }] }, parts, vendors, who, NOW);
   const strip = (w) => ({ vendor: w.vendor, made: w.made, parts: w.parts, items: w.items,
     purchase: Object.assign({}, w.purchase, { id: 'X' }), ledger: w.ledger.map((l) => Object.assign({}, l, { id: 'X' })) });
@@ -296,18 +297,29 @@ test('a bill dated earlier is filed on that date; dated today it is stamped now'
   assert.strictEqual(new Date(old.purchase.at).getDate(), 1);
   assert.strictEqual(old.ledger[0].at, NOW, 'the stock moved today whatever the bill says');
 });
-test('stock arrived: Save is disabled until there is a photo, a supplier and an item, with the one hint', () => {
-  const st = { photo: '', supplier: '', newSupplier: '', items: [] };
-  assert.strictEqual(C.receiveReady(st).ok, false);
-  assert.strictEqual(C.receiveReady(st).hint, 'Photograph the bill, choose the supplier and add an item.');
+test('stock arrived: Save is disabled until there is a photo, a supplier, an item and a total, and the hint names the first one missing', () => {
+  const st = C.newDraft(NOW);
+  const hint = () => { const r = C.receiveReady(st); return r.ok ? 'ok' : r.hint; };
+  assert.strictEqual(hint(), 'Take the photo of the bill.');
   st.photo = 'data:image/jpeg;base64,xx';
-  assert.strictEqual(C.receiveReady(st).ok, false);
+  assert.strictEqual(hint(), 'Choose the supplier.');
   st.supplier = 'Balaji Spares';
-  assert.strictEqual(C.receiveReady(st).ok, false);
-  st.items = [{ partId: 'p1', qty: 1, rate: 10 }];
-  assert.strictEqual(C.receiveReady(st).ok, true);
-  st.supplier = ''; st.newSupplier = 'Someone New';
-  assert.strictEqual(C.receiveReady(st).ok, true, 'a typed new supplier counts');
+  assert.strictEqual(hint(), 'Add an item with its part and how many.');
+  st.lines = [{ key: 'l1', text: 'Freight', qty: 1, rate: 600 }];
+  assert.strictEqual(hint(), 'Add an item with its part and how many.', 'a line of no part is not an item');
+  st.lines = []; st.items = [{ key: 'k1', partId: 'p1', qty: 1, rate: 0 }];
+  assert.strictEqual(hint(), 'Type the bill total.');
+  st.items[0].rate = 10;
+  assert.strictEqual(hint(), 'ok', 'the total follows the items until one is typed');
+  st.totalBy = 'own'; st.total = '';
+  assert.strictEqual(hint(), 'Type the bill total.');
+  ['0', '-5', 'ten', '1.2.3'].forEach((v) => { st.total = v; assert.strictEqual(hint(), 'Type the bill total.', v); });
+  st.total = '1,250.50';
+  assert.strictEqual(hint(), 'ok');
+  st.items[0].qty = 0;
+  assert.strictEqual(hint(), 'Add an item with its part and how many.', 'a line the reader could not count');
+  st.items[0].qty = 1; st.supplier = ''; st.newSupplier = 'Someone New';
+  assert.strictEqual(hint(), 'ok', 'a typed new supplier counts');
   const spec = reg.sheets.stockIn(undefined, ctxFor('store'));
   assert.ok(has(spec.body, 'Photograph the bill') && has(spec.body, 'Add an item'));
   assert.ok(has(spec.actions.join(''), 'data-control="stockin-save"') && has(spec.actions.join(''), 'aria-disabled="true"'));

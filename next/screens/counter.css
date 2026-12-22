@@ -11,6 +11,7 @@
 .ct-meta { font-size: var(--fs-12); line-height: 16px; font-weight: 500; color: var(--text-2); }
 .ct-gap { height: 14px; }
 .ct-more { margin-top: 10px; }
+[data-ct-part] .k-field + .k-row { border-top: 1px solid var(--hairline); }
 .ct-red { color: var(--red); }
 .ct-tint { font-weight: 600; color: var(--ink); }
 .ct-val { display: block; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-13); line-height: 17px; font-weight: 500; color: var(--ink); }
@@ -20,8 +21,6 @@
 .ct-amt { font-size: var(--fs-15); font-weight: 600; color: var(--ink); }
 .ct-wrap { display: block; white-space: normal; }
 .k-photo-l:empty { display: none; }
-.ct-back { margin-bottom: 12px; }
-.ct-back .k-btn { height: 44px; width: auto; padding: 0 22px; }
 
 /* ---------------------------------------------------------------- Counter (floor.html, Store) */
 .ct-counter .k-section { margin: 24px 2px 10px; }

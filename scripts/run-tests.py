@@ -192,6 +192,8 @@ PORT_VARS = {
     "test_next_lookups_browser.js": "NEXTLOOKUPS_PORT",
     # A part's level and its count, a closed trip and expenses from a phone that has not heard of the close.
     "test_level_and_close.js": "LEVELCLOSE_PORT",
+    # A supplier's bill photographed, read, checked and saved, and a part's level set, in a real browser.
+    "test_next_arrivals_browser.js": "NEXTARRIVE_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

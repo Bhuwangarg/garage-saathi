@@ -6,7 +6,7 @@
  * now opens it to be changed, with Remove inside it.
  *
  *   S1  the store, phone 360x640, from the Counter: an item added and tapped opens with its part, its quantity and its
- *       price, under "Edit this item"; the quantity changed and Done, the bill shows the change and still one line for
+ *       price, under "Item"; the quantity changed and Done, the bill shows the change and still one line for
  *       it; a second item added, tapped and removed; the bill saved, and the server holds the lines as they were left
  *       (the changed quantity, not the first one, and nothing of the removed item, in the bill or on the shelf).
  *   S2  the supervisor, office PC 1366x768, Fleet's Stock > Stock arrived, in the desk's detail pane: the same tap, a
@@ -88,7 +88,7 @@ function desk(p) {
   };
 }
 
-/* The bill's lines for a part, as the person sees them: each row's sub (the quantity) and its figure on the right. */
+/* The bill's lines for a part, as the person sees them: each row's sub (the quantity and the price) and its figure on the right. */
 function linesOf(p, scope, name) {
   return p.evaluate((a) => Array.from(document.querySelectorAll(a.s + ' .k-row')).filter((r) => {
     const t = r.querySelector('.k-row-title'); return !!t && t.textContent === a.n;
@@ -114,7 +114,7 @@ function itemForm(p, scope) {
     const val = (q) => { const e = x.querySelector(q); return e ? e.value : null; };
     const txt = (q) => { const e = x.querySelector(q); return e ? e.textContent : null; };
     return { title: txt('.k-sheet-title'), part: txt('[data-act="ctPickPart"] .ct-val'), qty: val('#ct-item-qty'), rate: val('#ct-item-rate'),
-      remove: !!x.querySelector('[data-act="ctItemDel"]') };
+      remove: !!x.querySelector('[data-act="ctItemRemove"]') };
   }, scope);
 }
 /* "Add an item" on the bill, a part found by name, how many and the price, then Add. */
@@ -152,26 +152,26 @@ check('S1, store, phone 360x640: a line tapped opens to be changed; the change i
   await p.click('#screen [data-act="ctStockIn"]');
   await v.top('stockIn');
   await addItem(p, v, PAD, 4, 450);
-  must(json(await linesOf(p, v.at('stockIn'), PAD.name)) === json([{ sub: '× 4', right: '₹1,800' }]), 'the line as added: ' + json(await linesOf(p, v.at('stockIn'), PAD.name)));
+  must(json(await linesOf(p, v.at('stockIn'), PAD.name)) === json([{ sub: '× 4 · ₹450 each', right: '₹1,800' }]), 'the line as added: ' + json(await linesOf(p, v.at('stockIn'), PAD.name)));
 
   /* the tap opens the line, as it is */
   let s = await openLine(p, v, PAD);
   const shown = await itemForm(p, s);
-  must(json(shown) === json({ title: 'Edit this item', part: PAD.name, qty: '4', rate: '450', remove: true }), 'the line opened as ' + json(shown));
+  must(json(shown) === json({ title: 'Item', part: PAD.name, qty: '4', rate: '450', remove: true }), 'the line opened as ' + json(shown));
   await p.clear(s + ' #ct-item-qty');
   await p.type(s + ' #ct-item-qty', '6');
   await doneFrom(p, s);
   await v.top('stockIn');
   const changed = await linesOf(p, v.at('stockIn'), PAD.name);
-  must(json(changed) === json([{ sub: '× 6', right: '₹2,700' }]), 'after the change the bill shows ' + json(changed) + ' (one line, 6 at 450)');
+  must(json(changed) === json([{ sub: '× 6 · ₹450 each', right: '₹2,700' }]), 'after the change the bill shows ' + json(changed) + ' (one line, 6 at 450)');
 
   /* a second line, tapped and removed */
   await addItem(p, v, OIL, 2, 1800);
   s = await openLine(p, v, OIL);
-  await p.click(s + ' [data-act="ctItemDel"]');
+  await p.click(s + ' [data-act="ctItemRemove"]');
   await v.top('stockIn');
   must(json(await linesOf(p, v.at('stockIn'), OIL.name)) === '[]', 'Remove left the line: ' + json(await linesOf(p, v.at('stockIn'), OIL.name)));
-  must(json(await linesOf(p, v.at('stockIn'), PAD.name)) === json([{ sub: '× 6', right: '₹2,700' }]), 'Remove took the wrong line: ' + json(await linesOf(p, v.at('stockIn'), PAD.name)));
+  must(json(await linesOf(p, v.at('stockIn'), PAD.name)) === json([{ sub: '× 6 · ₹450 each', right: '₹2,700' }]), 'Remove took the wrong line: ' + json(await linesOf(p, v.at('stockIn'), PAD.name)));
 
   /* the bill's photograph, as the file box hands one over (a picture drawn here; the camera is not what is checked),
      a new supplier, and Save */
@@ -208,16 +208,16 @@ check('S2, supervisor, desk 1366x768: in the detail pane a line tapped opens to 
   await addItem(p, v, PAD, 4, 450);
   let s = await openLine(p, v, PAD);
   const shown = await itemForm(p, s);
-  must(json(shown) === json({ title: 'Edit this item', part: PAD.name, qty: '4', rate: '450', remove: true }), 'the line opened as ' + json(shown));
+  must(json(shown) === json({ title: 'Item', part: PAD.name, qty: '4', rate: '450', remove: true }), 'the line opened as ' + json(shown));
   await p.clear(s + ' #ct-item-rate');
   await p.type(s + ' #ct-item-rate', '500');
   await doneFrom(p, s);
   await v.top('stockIn');
   const changed = await linesOf(p, v.at('stockIn'), PAD.name);
-  must(json(changed) === json([{ sub: '× 4', right: '₹2,000' }]), 'after the change the bill shows ' + json(changed) + ' (one line, 4 at 500)');
+  must(json(changed) === json([{ sub: '× 4 · ₹500 each', right: '₹2,000' }]), 'after the change the bill shows ' + json(changed) + ' (one line, 4 at 500)');
   s = await openLine(p, v, PAD);
   must((await itemForm(p, s)).rate === '500', 'the line opened again without its new price: ' + json(await itemForm(p, s)));
-  await p.click(s + ' [data-act="ctItemDel"]');
+  await p.click(s + ' [data-act="ctItemRemove"]');
   await v.top('stockIn');
   must(json(await linesOf(p, v.at('stockIn'), PAD.name)) === '[]', 'Remove left the line: ' + json(await linesOf(p, v.at('stockIn'), PAD.name)));
   must(await p.evaluate((sc) => !!document.querySelector(sc + ' [data-act="ctAddItem"]'), v.at('stockIn')), '"Add an item" is gone from the bill');
