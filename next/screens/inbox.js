@@ -63,7 +63,7 @@ var NextInbox = (function (root) {
     n4IPaperGone: { en: '{0} expired {1} ago.', hi: '{0} {1} पहले खत्म हो गया।' },
     n4ISecond: { en: '{0}. Closed {1} ago by {2}. Needs a second signature.', hi: '{0}। {1} पहले {2} ने बंद किया। दूसरे दस्तख़त चाहिए।' },
     n4IBreakN: { en: '{0} breakdowns', hi: '{0} ब्रेकडाउन' },
-    n4IBreakWhy: { en: '{0} in 30 days, all {1}. The fleet average is {2}.', hi: '30 दिन में {0}, सब {1}। बेड़े का औसत {2} है।' },
+    n4IBreakWhy: { en: '{0} breakdowns in 30 days: {1}. The fleet average is {2}.', hi: '30 दिन में {0} ब्रेकडाउन: {1}। बेड़े का औसत {2} है।' },
     n4INoDriver: { en: 'No driver tonight', hi: 'आज रात ड्राइवर नहीं' },
     n4INoConductor: { en: 'No conductor tonight', hi: 'आज रात कंडक्टर नहीं' },
     n4INoCrew: { en: 'No crew tonight', hi: 'आज रात क्रू नहीं' },
@@ -434,29 +434,31 @@ var NextInbox = (function (root) {
     return { rows: out, unranked: [] };
   }
 
+  /* The average is over EVERY bus in the fleet, to one decimal. v2's attention.js still takes it over the buses that broke
+     down alone, so a bus that broke down three times while no other did was "on the average" and never said (parity UI
+     11.4, D6). A breakdown of a bus that has left the fleet counts in neither figure. What failed is said in words
+     (next/sheets/breakdown.js, which loads after this file and is there by the time anything is drawn). */
   function breakdownRows(read, me, now) {
-    var buses = indexById(read('buses')), list = live(read('breakdowns')), since = now - BREAK_DAYS * DAY;
-    var per = Object.create(null), total = 0, fleet = 0, i;
+    var buses = indexById(live(read('buses'))), list = live(read('breakdowns')), since = now - BREAK_DAYS * DAY;
+    var per = Object.create(null), total = 0, fleet = Object.keys(buses).length, B = root.NextBreakdown, i;
     for (i = 0; i < list.length; i++) {
-      var b = list[i];
-      if (num(b.at) === null || b.at < since) continue;
-      var k = String(b.busId == null ? '' : b.busId);
-      if (!has(per, k)) { per[k] = { n: 0, last: 0, systems: {} }; fleet++; }
-      per[k].n++;
+      var b = list[i], k = String(b.busId == null ? '' : b.busId);
+      if (num(b.at) === null || b.at < since || !buses[k]) continue;
+      if (!per[k]) per[k] = { last: 0, all: [] };
       if (b.at > per[k].last) per[k].last = b.at;
-      per[k].systems[String(b.system || '')] = true;
+      per[k].all.push(b);
       total++;
     }
-    if (!fleet) return { rows: [], unranked: [] };
-    var avg = total / fleet, keys = Object.keys(per), out = [], bad = [];
+    if (!total) return { rows: [], unranked: [] };
+    var avg = total / fleet, F = root.fmt, keys = Object.keys(per), out = [], bad = [];
     for (i = 0; i < keys.length; i++) {
-      var key = keys[i], e = per[key];
-      if (e.n < BREAK_MIN || e.n <= avg) continue;
-      var systems = Object.keys(e.systems), hours = (now - e.last) / HOUR, reg = busName(buses, key);
+      var key = keys[i], e = per[key], n = e.all.length;
+      if (n < BREAK_MIN || n <= avg) continue;
+      var what = B && B.systemsText ? B.systemsText(e.all) : '', hours = (now - e.last) / HOUR, reg = busName(buses, key);
       var made = row(KINDS[8], {
-        id: key, basis: hours, title: reg, why: W.t('n4IBreakWhy', [String(e.n), systems.join(', '), String(Math.round(avg))]),
-        act: { text: String(e.n) }, busId: key,
-        facts: [fact('n4FBus', reg), fact('n4FCount', W.t('n4IBreakN', [e.n])), fact('n4FWhat', systems.join(', '))],
+        id: key, basis: hours, title: reg, why: W.t('n4IBreakWhy', [String(n), what, F && F.oneDecimal ? F.oneDecimal(avg) : avg.toFixed(1)]),
+        act: { text: String(n) }, busId: key,
+        facts: [fact('n4FBus', reg), fact('n4FCount', W.t('n4IBreakN', [n])), fact('n4FWhat', what)],
         links: [{ word: 'n4LBus', sheet: 'bus', args: { id: key } }]
       });
       (made.rank === null ? bad : out).push(made);

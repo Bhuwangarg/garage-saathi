@@ -190,6 +190,8 @@ PORT_VARS = {
     # Every job card, the reviews by their words, who was on a bus that day: found on the phone and at the desk, and again
     # with no signal.
     "test_next_lookups_browser.js": "NEXTLOOKUPS_PORT",
+    # A road breakdown and its job card, and the suppliers and what each is owed (22 Dec): walked, saved, read back.
+    "test_next_supply_browser.js": "NEXTSUPPLY_PORT",
     # A part's level and its count, a closed trip and expenses from a phone that has not heard of the close.
     "test_level_and_close.js": "LEVELCLOSE_PORT",
     # A supplier's bill photographed, read, checked and saved, and a part's level set, in a real browser.
