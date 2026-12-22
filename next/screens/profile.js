@@ -37,6 +37,7 @@ var Profile = (function (root) {
     pfCheckedOutToast: { en: 'Checked out at {0}', hi: '{0} बजे ड्यूटी खत्म हुई' },
     pfFace: { en: 'Your face', hi: 'आपका चेहरा' },
     pfFaceNeeded: { en: 'Take a photo of your face first.', hi: 'पहले अपने चेहरे की फ़ोटो लीजिए।' },
+    pfPhotoBad: { en: 'This picture could not be opened. Take it again.', hi: 'यह फ़ोटो खुल नहीं सकी। फिर से लीजिए।' },
     pfNoLocationTitle: { en: 'No location', hi: 'लोकेशन नहीं मिली' },
     pfNoLocationMsg: { en: 'Location is off, so this will be marked. Save without it?', hi: 'लोकेशन बंद है, इसलिए यह निशान के साथ दर्ज होगा। बिना लोकेशन के दर्ज करें?' },
     pfSaveWithout: { en: 'Save without it', hi: 'बिना लोकेशन दर्ज करें' },
@@ -222,7 +223,7 @@ var Profile = (function (root) {
     var label = W.t(kind === 'out' ? 'pfCheckOut' : 'checkIn');
     return {
       name: 'pfCheck', title: label, detent: 'large',
-      body: K.photo({ id: 'pf-face', label: W.t('pfFace') }),
+      body: K.photo({ id: 'pf-face', label: W.t('pfFace') }) + '<p class="sh-err" id="pf-bad" role="alert" hidden></p>',
       actions: [K.button({ label: label, kind: 'primary', act: 'pfSave', disabled: true, control: 'profile-check-save', hint: W.t('pfFaceNeeded') })],
       onClose: function () { var r = f.resolve; flow = null; r({ ok: !!f.saved, kind: kind, at: f.saved }); },
       onOpen: function (h) { wireCheck(h, f); }
@@ -241,7 +242,13 @@ var Profile = (function (root) {
       var file = input.files && input.files[0];
       if (!file) return;
       shrink(file, 900).then(function (data) {
-        if (!data) return;
+        var bad = el.querySelector('#pf-bad');
+        if (!data) {                        // said, and the box emptied so the same picture can be chosen again
+          input.value = '';
+          if (bad) { bad.textContent = W.t('pfPhotoBad'); bad.hidden = false; }
+          return;
+        }
+        if (bad) bad.hidden = true;
         f.photo = data;
         save.removeAttribute('aria-disabled');
         if (hint) hint.hidden = true;

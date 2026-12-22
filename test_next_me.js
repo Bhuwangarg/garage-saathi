@@ -189,4 +189,66 @@ test('the word for going off duty is ड्यूटी खत्म everywhere,
   } finally { W.setLang('en'); CACHE.attendance = []; }
 });
 
+/* ------------------------------------------------------------------ a picture that cannot be opened */
+
+/* A picture box as the browser gives it: the file chosen is a picture or it is not, and the sheet's parts are found by
+   the same questions the sheet asks. */
+function node(more) {
+  return Object.assign({
+    hidden: false, textContent: '', value: 'C:\\fakepath\\x', style: {}, attrs: {}, heard: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute(a, v) { this.attrs[a] = v; }, removeAttribute(a) { delete this.attrs[a]; }, getAttribute(a) { return this.attrs[a] === undefined ? null : this.attrs[a]; },
+    addEventListener(t, f) { this.heard[t] = f; }, querySelector() { return node(); }, contains: () => true
+  }, more);
+}
+/* the sheet opened in a stand-in; choose(kind) picks a file that is a picture ('good') or is not ('bad') */
+function opened(name, photoId, badId, act) {
+  URL.createObjectURL = (f) => f.kind;
+  URL.revokeObjectURL = () => {};
+  global.Image = function () {
+    const img = this;
+    Object.defineProperty(img, 'src', { set(url) { setImmediate(() => { if (url === 'good') { img.width = 10; img.height = 10; img.onload(); } else img.onerror(); }); } });
+  };
+  const writes = [];
+  delete global.document;                    // W.setLang writes on a real page's root: the stand-in has none
+  const ctx = screen('driver').ctx;
+  global.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,SEEN' }) };
+  ctx.write = (store, obj) => { writes.push({ store, obj }); return Promise.resolve(obj); };
+  const spec = sheets[name]({ kind: 'in' }, ctx);
+  const input = node({ id: photoId }), bad = node({ hidden: true }), button = node({ querySelector: () => node() }), slot = node(), words = node();
+  button.attrs['data-act'] = act; button.attrs['aria-disabled'] = 'true'; button.closest = () => button;
+  const parts = { ['#' + photoId]: input, ['#' + badId]: bad, ['[data-act="' + act + '"]']: button, '.k-photo-slot': slot, '#me-what': words, '.k-hint': node() };
+  const el = node({ querySelector: (q) => parts[q] || null });
+  spec.onOpen({ el, close() {}, update() {} });
+  const choose = async (kind) => {
+    input.files = [{ kind }];
+    input.value = 'C:\\fakepath\\' + kind;
+    if (input.heard.change) input.heard.change({ target: input });
+    else el.heard.change({ target: input });
+    await settle();
+  };
+  const send = async () => { el.heard.click({ target: button }); await settle(); await settle(); };
+  return { spec, el, input, bad, slot, button, writes, choose, send };
+}
+
+test('a file that is no picture: it is said under the photo, the box is emptied, and an earlier picture stays', async () => {
+  fresh();
+  for (const [name, photoId, badId, act, field] of [['reportProblem', 'me-photo', 'me-bad', 'meSend', 'photo'], ['pfCheck', 'pf-face', 'pf-bad', 'pfSave', 'selfie']]) {
+    const s = opened(name, photoId, badId, act);
+    assert.ok(new RegExp('<p class="sh-err" id="' + badId + '" role="alert" hidden></p>').test(s.spec.body), name + ': no line under the photo');
+    await s.choose('bad');
+    assert.deepStrictEqual([s.bad.hidden, s.bad.textContent, s.input.value], [false, 'This picture could not be opened. Take it again.', ''], name);
+    assert.strictEqual(s.button.getAttribute('aria-disabled'), 'true', name + ': a picture that did not open is no picture');
+    assert.strictEqual(s.writes.length, 0, name);
+    await s.choose('good');
+    assert.strictEqual(s.bad.hidden, true, name + ': the next good picture takes the line away');
+    await s.choose('bad');
+    assert.deepStrictEqual([s.bad.hidden, s.input.value], [false, ''], name);
+    assert.strictEqual(s.button.getAttribute('aria-disabled'), null, name + ': the button still goes with the earlier one');
+    await s.send();
+    assert.strictEqual(s.writes.length, 1, name);
+    assert.strictEqual(s.writes[0].obj[field], 'data:image/jpeg;base64,SEEN', name + ': the earlier picture');
+  }
+  delete global.document;
+});
+
 runAll();

@@ -64,6 +64,7 @@ var NextMe = (function (root) {
     meWrong: { en: 'What is wrong?', hi: 'क्या खराबी है?' },
     meWrongPh: { en: 'For example: brakes pull to the left', hi: 'जैसे: ब्रेक बाईं ओर खिंचते हैं' },
     mePhoto: { en: 'Photo', hi: 'फ़ोटो' },
+    mePhotoBad: { en: 'This picture could not be opened. Take it again.', hi: 'यह फ़ोटो खुल नहीं सकी। फिर से लीजिए।' },
     meBus: { en: 'Bus', hi: 'बस' },
     meChooseBus: { en: 'Choose a bus', hi: 'बस चुनिए' },
     meSending: { en: 'Sending', hi: 'भेज रहे हैं' },
@@ -385,7 +386,8 @@ var NextMe = (function (root) {
       K.chips({ id: 'meArea', on: st.area, items: AREAS.map(function (a) { return { id: a.key, label: W.t(a.word) }; }) });
     out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('meWrong')) + '</h2></div>' +
       '<div class="k-group"><textarea class="me-text" id="me-what" rows="4" placeholder="' + esc(W.t('meWrongPh')) + '">' + esc(st.text) + '</textarea></div>';
-    out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('mePhoto')) + '</h2></div>' + K.photo({ id: 'me-photo', label: '' });
+    out += '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('mePhoto')) + '</h2></div>' + K.photo({ id: 'me-photo', label: '' }) +
+      '<p class="sh-err" id="me-bad" role="alert" hidden></p>';
     return out;
   }
 
@@ -423,8 +425,15 @@ var NextMe = (function (root) {
           if (!ev.target || ev.target.id !== 'me-photo') return;
           var file = ev.target.files && ev.target.files[0];
           if (!file) return;
+          var box = ev.target;
           shrink(file, 900).then(function (data) {
-            if (!data) return;
+            var bad = el.querySelector('#me-bad');
+            if (!data) {                    // said, and the box emptied so the same picture can be chosen again
+              box.value = '';
+              if (bad) { bad.textContent = W.t('mePhotoBad'); bad.hidden = false; }
+              return;
+            }
+            if (bad) bad.hidden = true;
             st.photo = data;
             var slot = el.querySelector('.k-photo-slot');
             if (slot) { slot.style.backgroundImage = 'url(' + data + ')'; slot.classList.add('me-has'); }
