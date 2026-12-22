@@ -549,6 +549,28 @@ test('offline, owner or supervisor: this phone\'s copy from gpsevents, state Las
   } finally { f.restore(); setNavigator(true); }
 });
 
+test('offline: GPS events taken out of memory after this map read them (People counts them and lets them go) are asked for again', async () => {
+  const f = fakeTimers(); setNavigator(false); setVisible('visible');
+  try {
+    stubSync(() => { throw new Error('offline must not read'); });
+    const p = at(38, 45);
+    const events = [{ id: 1, reg: 'RJ14PB811', at: NOW - 3 * HOUR, lat: p.lat, lng: p.lng }];
+    const e = env('owner', { buses: fixtureBuses.slice(0, 2), gpsevents: events });
+    const asked = [];
+    e.ctx.load = async (names) => { asked.push(names.join()); if (names.indexOf('gpsevents') >= 0) global.S.cache.gpsevents = events; };
+    const o = openMap(e);
+    await settle();
+    assert(/This phone's copy · 1 with a position/.test(o.h.el.nodes['.bm-when'].textContent), o.h.el.nodes['.bm-when'].textContent);
+    delete global.S.cache.gpsevents;                     // fleet.js gpsRead, done with them
+    o.el.__kitActs.bmRefresh({});
+    await settle();
+    const html = o.h.el.nodes['.bm-list'].innerHTML;
+    assert(/Last event/.test(html) && !/not kept on this phone/.test(html), 'the copy this phone keeps is called not kept: ' + html.slice(0, 300));
+    assert.strictEqual(asked.filter((a) => /gpsevents/.test(a)).length, 2, 'asked for the GPS events ' + JSON.stringify(asked));
+    o.spec.onClose();
+  } finally { f.restore(); setNavigator(true); }
+});
+
 test('offline, crew manager: one "Needs a connection" row, no groups, no picture, Refresh stays; online again reads', async () => {
   const f = fakeTimers(); setNavigator(false); setVisible('visible');
   try {

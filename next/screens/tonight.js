@@ -657,7 +657,12 @@ var NextTonight = (function (root) {
 
   function gateSpec(args, ctx) {
     var K1 = K(), busId = String(args.busId), me = ctx.user || {};
-    var st = { driverId: null, selfie: '', upFail: false, uploading: false, itemFail: '', problem: {}, busy: '', pickElse: false, decide: null, reasonErr: false };
+    var st = { driverId: null, selfie: '', upFail: false, uploading: false, itemFail: '', problem: {}, busy: '', pickElse: false, decide: null, reason: '', reasonErr: false, sentAgain: false };
+    /* The check this sheet last drew for somebody who decides it, and which sending of it: { id, sent }. A go or a hold is
+       about that one. It is kept here and not in onOpen because the desk opens the sheet again from this same spec. */
+    var drawn = null;
+    /* The writes of this check, one after another (write() below); here for the same reason. */
+    var writes = Promise.resolve();
     var holdTimer = null;
     var bus = byId(ctx.rows('buses'), busId) || { id: busId, regNo: busId };
 
@@ -665,6 +670,9 @@ var NextTonight = (function (root) {
     /* The check this phone made has no `userId` until the server stamps it from the token; until then it is ours (only
        this device can hold an unsynced record, and the server re-checks the owner on every write). */
     function isMine(c) { return !!c && (!c.userId || String(c.userId) === String(me.id)); }
+    function mayDecide(c) { return gateState(c) === 'awaiting' && !isMine(c) && ctx.can('gateDecide'); }
+    /* inbox.js sendingOf(): the server's stamp of this sending; a check with none is the same only as another with none */
+    function sendingOf(c) { return c.sentAt === undefined ? null : c.sentAt; }
     function nameOf(id) {
       var u = byId(ctx.rows('users'), id) || byId(ctx.rows('drivers'), id);
       return (u && u.name) || '';
@@ -737,12 +745,14 @@ var NextTonight = (function (root) {
 
       var o = outcome(c.items);
       var fillable = mine && (s === 'open' || s === 'held') && ctx.can('gateCheck');
-      var mayDecide = s === 'awaiting' && !mine && ctx.can('gateDecide');
+      var decides = mayDecide(c);
+      if (decides && st.sentAgain) body += '<div class="fl-callout fl-callout-warn" role="alert">' + esc(tt('gateSentAgain')) + '</div>';
       if (s === 'awaiting') body += '<div class="fl-callout fl-callout-warn">' + esc(tt('flGSentAt', [clock(c.updatedAt || c.startedAt)])) + '</div>' +
         (mine ? '<p class="k-foot">' + esc(tt('flGYouRanIt')) + '</p>' : '');
       if (s === 'released') body += '<div class="fl-callout fl-callout-ok">' + esc(tt('flGOutReleased', [clock(c.updatedAt || c.startedAt)])) + '</div>';
       if (s === 'approved') body += '<div class="fl-callout fl-callout-ok">' + esc(tt('flGOutApproved', [clock(c.updatedAt)])) + '</div>' + reasonLine(c);
-      if (s === 'held') body += '<div class="fl-callout fl-callout-bad">' + esc(tt('flGOutHeld', [clock(c.updatedAt)])) + '</div>' + reasonLine(c);
+      /* Said while it is gone over again too (open, with a decision on it): what the office wrote is what is being put right. */
+      if (s === 'held' || (s === 'open' && c.decision)) body += '<div class="fl-callout fl-callout-bad">' + esc(tt('flGOutHeld', [clock((c.decision && c.decision.at) || c.updatedAt)])) + '</div>' + reasonLine(c);
       if (!mine && (s === 'open' || s === 'held')) body += '<p class="k-foot">' + esc(tt('flGStartedBy', [nameOf(c.userId) || '—', clock(c.startedAt)])) + '</p>';
       body += '<div class="k-section"><h2 class="k-section-t">' + esc(tt('flGItems')) + '</h2><span class="k-foot fl-count">' + esc(tt('flGAnswered', [o.answered])) + '</span></div>';
       body += GATE_ITEMS.map(function (spec) { return itemHtml(spec, c, fillable); }).join('');
@@ -756,16 +766,16 @@ var NextTonight = (function (root) {
           var left = 10 - o.answered;
           foot = K1.button({ label: tt('flGHold'), act: 'gNone', control: 'gate-start', disabled: true, hint: left === 1 ? tt('flGLeftOne') : tt('flGLeft', [left]) });
         }
-      } else if (mayDecide) {
+      } else if (decides) {
         if (st.decide) {
           foot = K1.button({ label: tt(st.decide === 'go' ? 'flGAllow' : 'flGHoldIt'), act: 'gDecideSave', control: 'gate-decide' });
-          body += '<section class="fl-block"><label class="fl-lab"><span>' + esc(tt('flGReason')) + '</span><textarea class="fl-text" id="fl-g-reason" rows="3"></textarea></label>' +
+          body += '<section class="fl-block"><label class="fl-lab"><span>' + esc(tt('flGReason')) + '</span><textarea class="fl-text" id="fl-g-reason" rows="3">' + esc(st.reason) + '</textarea></label>' +
             (st.reasonErr ? '<p class="fl-err">' + esc(tt('flGReasonNeeded')) + '</p>' : '') + '</section>';
         } else {
           foot = K1.button({ label: tt('flGAllow'), act: 'gDecide', args: 'go', control: 'gate-decide' }) + K1.button({ label: tt('flGHoldIt'), kind: 'secondary', act: 'gDecide', args: 'hold', control: 'gate-decide' });
         }
       }
-      return { head: head, body: body, foot: foot, two: mayDecide && !st.decide };
+      return { head: head, body: body, foot: foot, two: decides && !st.decide };
     }
     function reasonLine(c) {
       var r = c.decision && c.decision.reason;
@@ -786,13 +796,30 @@ var NextTonight = (function (root) {
       name: 'gate', title: tt('flGTitle'), detent: 'large', body: '',
       onOpen: function (h) {
         var NJx = NJ();
+        /* what a save or an upload that landed draws: not under a press, and not over the list of drivers (jobcard.js) */
+        var later = NJx.drawLater(h, paint);
         function paint() {
           var scroller = h.el.querySelector('.k-sheet-body');
           var top = scroller ? scroller.scrollTop : 0;
+          var typed = h.el.querySelector('#fl-g-reason');
+          if (typed) st.reason = typed.value;                  // the box is drawn again with what they typed
+          /* What is wrong with an item, half typed when a photo lands: its box is drawn again too, and they type on in it. */
+          var at = root.document && root.document.activeElement, note = at && h.el.contains(at) ? at.getAttribute('data-gnote') : null;
+          var line = note ? { v: at.value, a: at.selectionStart, z: at.selectionEnd } : null;
+          /* SENT TO THE OFFICE AGAIN since this sheet last drew it: somebody else held it, and the one who ran it went over
+             the bus again. It waits as before, and what is drawn now is not what the person was deciding on, so the sheet
+             says so, from its top, and the decision starts again from the two buttons. */
+          var c = check();
+          if (mayDecide(c)) {
+            if (drawn && (drawn.id !== c.id || drawn.sent !== sendingOf(c))) { st.sentAgain = true; st.decide = null; top = 0; }
+            drawn = { id: c.id, sent: sendingOf(c) };
+          }
           var m = model();
           h.update('<div class="fl-gtop">' + sheetTitle() + '</div>' + m.body);
           NJx.setFooter(h, m.foot, m.two ? 2 : 1);
           if (scroller) scroller.scrollTop = top;
+          var again = note && h.el.querySelector('[data-gnote="' + note + '"]:not([readonly])');
+          if (again) { again.value = line.v; again.focus({ preventScroll: true }); again.setSelectionRange(line.a, line.z); }
           wireHold();
         }
         function wireHold() {
@@ -816,41 +843,51 @@ var NextTonight = (function (root) {
           ['pointerup', 'pointercancel', 'pointerleave', 'keyup', 'blur'].forEach(function (t) { b.addEventListener(t, stop); });
         }
 
-        /* One answer, written onto the record the server will accept it on (gate.js writeItem: `items` may change after
-           creation, only by whoever started the check, only while it is open or held). */
+        /* THE WRITES OF A CHECK GO ONE AFTER ANOTHER (22 Dec 2026). Leaving a note's box by pressing the next item makes two
+           in one moment, the note and the answer. Each used to start from the copy in hand, which had neither yet, so the
+           one that came second wrote the other out of the check again: the note was gone, or the answer (measured with a
+           finger: of ten items in a row that were not right, one was kept with its note). So they stand in a line, and each
+           starts from the check as it is stored when its turn comes. The release and the sending stand in the same line,
+           behind the last answer and the last note, and go only if the check is still what the button said of it. One that
+           fails says so, and the next one still goes. `change` sets its fields on the stored check, or returns false to
+           leave it; resolves whether it was written, and rejects when it could not be. */
+        function write(change) {
+          var c = check(), id = c && c.id;
+          var mine = writes.then(function () { return id ? root.DB.get('gatechecks', id) : null; }).then(function (rec) {
+            /* what the server takes: only from whoever started the check, and only while it is open or held */
+            if (!rec || !isMine(rec) || (rec.status !== 'open' && rec.status !== 'held') || change(rec) === false) return false;
+            return ctx.write('gatechecks', rec).then(function () { return true; });
+          });
+          writes = mine.then(null, function () {});
+          return mine;
+        }
+        /* One answer (gate.js writeItem) */
         function writeItem(key, patch) {
-          var c = check();
-          if (!c || !isMine(c) || (c.status !== 'open' && c.status !== 'held')) return Promise.resolve();
-          var items = {};
-          Object.keys(c.items || {}).forEach(function (k) { items[k] = c.items[k]; });
-          var was = items[key] || {};
-          var next = { ok: was.ok, photo: was.photo || '', note: was.note || '' };
-          ['ok', 'photo', 'note'].forEach(function (f) { if (f in patch) next[f] = patch[f]; });
-          items[key] = next;
-          var rec = {};
-          Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
-          rec.items = items;
-          return ctx.write('gatechecks', rec).then(function () { paint(); }, function () { K1.toast(tt('flGNotSaved')); });
+          return write(function (rec) {
+            var items = rec.items = rec.items || {}, was = items[key] || {};
+            var next = items[key] = { ok: was.ok, photo: was.photo || '', note: was.note || '' };
+            ['ok', 'photo', 'note'].forEach(function (f) { if (f in patch) next[f] = patch[f]; });
+            if (rec.status === 'held') rec.status = 'open';    // gone over again: the server refuses an answer on a check still "held"
+          }).then(later, function () { K1.toast(tt('flGNotSaved')); });
         }
-        function setStatus(status) {
-          var c = check();
-          if (!c) return Promise.resolve(false);
-          var rec = {};
-          Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
-          rec.status = status;
-          return ctx.write('gatechecks', rec).then(function () { return true; }, function () { return false; });
+        function setStatus(status, verdict) {
+          return write(function (rec) {
+            if (outcome(rec.items).verdict !== verdict) return false;
+            rec.status = status;
+          });
         }
+        function notSaved() { st.busy = ''; K1.toast(tt('flGNotSaved')); later(); }
         function release() {
           var c = check();
           if (!c || outcome(c.items).verdict !== 'pass') return;
           st.busy = 'release'; paint();
-          setStatus('released').then(function (ok) {
+          setStatus('released', 'pass').then(function (ok) {
             st.busy = '';
-            if (!ok) { K1.toast(tt('flGNotSaved')); paint(); return; }
+            if (!ok) { later(); return; }                      // an answer before it in the line changed it: the sheet shows what it is now
             h.close();
             K1.toast(tt('flGReleased', [bus.regNo || busId]));
             kick();
-          });
+          }, notSaved);
         }
         function kick() { var s = root.Sync; if (s && typeof s.kick === 'function') { try { s.kick(); } catch (e) { /* the queue has it */ } } }
 
@@ -863,8 +900,8 @@ var NextTonight = (function (root) {
           var file = t.files[0];
           if (nm === 'selfie') { st.uploading = true; st.upFail = false; paint(); }
           NJx.shrink(file, 900).then(upload).then(function (url) {
-            if (nm === 'selfie') { st.uploading = false; st.selfie = url; st.upFail = url === ''; paint(); return; }
-            if (url === '') { st.itemFail = nm; paint(); return; }
+            if (nm === 'selfie') { st.uploading = false; st.selfie = url; st.upFail = url === ''; later(); return; }
+            if (url === '') { st.itemFail = nm; later(); return; }
             st.itemFail = '';
             writeItem(nm, { photo: url });
           });
@@ -887,7 +924,7 @@ var NextTonight = (function (root) {
           var rec = payload(bus, crew, st.selfie, { at: now, onDutyBoard: crewOfBus(ctx.rows('drivers'), busId).some(function (d) { return String(d.id) === String(st.driverId); }) });
           if (!rec) { st.upFail = true; paint(); return; }
           st.busy = 'start'; paint();
-          ctx.write('gatechecks', rec).then(function () { st.busy = ''; st.selfie = ''; paint(); }, function () { st.busy = ''; st.upFail = true; paint(); });
+          ctx.write('gatechecks', rec).then(function () { st.busy = ''; st.selfie = ''; later(); }, function () { st.busy = ''; st.upFail = true; later(); });
         });
         K1.on(h.el, 'gItem', function (b) {
           if (b.getAttribute('aria-disabled') === 'true') return;
@@ -900,27 +937,38 @@ var NextTonight = (function (root) {
           var c = check();
           if (!c || outcome(c.items).verdict !== 'fail') return;
           st.busy = 'send'; paint();
-          setStatus('awaiting').then(function (ok) {
+          setStatus('awaiting', 'fail').then(function (ok) {
             st.busy = '';
-            if (!ok) { K1.toast(tt('flGNotSaved')); paint(); return; }
-            K1.toast(tt('flGSent')); kick(); paint();
-          });
+            if (ok) { K1.toast(tt('flGSent')); kick(); }
+            later();
+          }, notSaved);
         });
-        K1.on(h.el, 'gDecide', function (b) { st.decide = String(b.args); st.reasonErr = false; paint(); });
-        K1.on(h.el, 'gDecideSave', function (b) {
-          if (b.getAttribute('aria-disabled') === 'true') return;
+        K1.on(h.el, 'gDecide', function (b) {
+          st.decide = String(b.args); st.reasonErr = false; paint();
+          /* A reason typed for the sending before is in the box, and the box is under the ten items: seen before it is saved. */
+          var box = st.reason ? h.el.querySelector('#fl-g-reason') : null;
+          if (box) box.scrollIntoView({ block: 'nearest' });
+        });
+        K1.on(h.el, 'gDecideSave', function () {
+          if (st.busy) return;                                 // the second tap of a double tap
           var box = h.el.querySelector('#fl-g-reason');
           var reason = String(box && box.value || '').replace(/^\s+|\s+$/g, '');
           if (!reason) { st.reasonErr = true; paint(); return; }
-          var D = root.DB, c = check();
-          /* read again: still waiting, not ours, and ours to decide (the server's three rules) */
-          Promise.resolve(c && D.get('gatechecks', c.id)).then(function (fresh) {
-            if (!fresh || fresh.status !== 'awaiting' || isMine(fresh) || !ctx.can('gateDecide')) { h.close(); return null; }
+          var D = root.DB, was = drawn;
+          st.busy = 'decide';
+          /* read again: still waiting, not ours, and ours to decide (the server's three rules), and the sending on this sheet */
+          Promise.resolve(was && D.get('gatechecks', was.id)).then(function (fresh) {
+            if (!fresh || !mayDecide(fresh)) { h.close(); K1.toast(tt('n4Gone')); return null; }
+            if (sendingOf(fresh) !== was.sent) {
+              st.busy = '';
+              if (D.markDirty) D.markDirty('gatechecks');      // a copy another tab wrote marks nothing in this one (v2/db.js)
+              return ctx.load(['gatechecks']).then(function () { if (h.el.isConnected) paint(); else K1.toast(tt('gateSentAgain')); });
+            }
             var v = st.decide;
             return ctx.write('gatechecks', decisionOf(fresh, v, reason)).then(function () {
               h.close(); K1.toast(tt(v === 'go' ? 'flGDecidedGo' : 'flGDecidedHold', [bus.regNo || busId])); kick();
-            }, function () { K1.toast(tt('flGNotSaved')); });
-          });
+            });
+          }).then(null, function () { st.busy = ''; K1.toast(tt('flGNotSaved')); });
         });
         paint();
       }

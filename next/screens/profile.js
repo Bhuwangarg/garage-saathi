@@ -13,8 +13,8 @@
  *   - Whether the person is in: v2/screens/me.js checkedIn() -- the newest of THEIR records dated today says in.
  *   - The photo is made small first, as v2/ui/photos.js shrinkPhoto() does (900 px, JPEG), then uploaded; the data
  *     URL stands if the upload cannot be made, so a capture is never thrown away for want of signal.
- *   - Refused changes, one per record: v2/screens/me.js refusals(), refusalDrop(); the sync calls are Sync.refused,
- *     Sync.retry, Sync.discard.
+ *   - Refused changes, one per record: v2/screens/me.js refusals(), refusalDrop(), recordTitle(); the sync calls are
+ *     Sync.refused, Sync.retry, Sync.discard. Said when it happens: v2/shell.js refusedNow(), forgetSaid().
  *   - The sign-out question: v2/screens/me.js signOut and v2/cache.js REMOVE_ON_SIGN_OUT (the three answers, in the
  *     order ui.md 7.2 gives them).
  *
@@ -53,6 +53,39 @@ var Profile = (function (root) {
     pfSentAgain: { en: 'Sent again', hi: 'फिर भेज दिया' },
     pfDiscardTitle: { en: 'Discard this change?', hi: 'यह बदलाव हटा दें?' },
     pfDiscardMsg: { en: 'It is taken off this phone and is not sent.', hi: 'यह इस फ़ोन से हट जाएगा और भेजा नहीं जाएगा।' },
+    /* said when it happens: v2's sentence (v2/shell.js shRefusedNow), in the lines the note has */
+    pfRefusedNow: { en: 'The server did not take a change', hi: 'सर्वर ने एक बदलाव नहीं लिया' },
+    pfRefusedNowN: { en: 'The server did not take {0} changes', hi: 'सर्वर ने {0} बदलाव नहीं लिए' },
+    pfRefusedMore: { en: '{0}, and {1} more', hi: '{0} और {1} अन्य' },
+    pfRefusedWhere: { en: 'It is in Profile, under Not sent.', hi: 'यह प्रोफ़ाइल में "भेजा नहीं गया" के नीचे है।' },
+    pfRefusedWhereN: { en: 'They are in Profile, under Not sent.', hi: 'ये प्रोफ़ाइल में "भेजा नहीं गया" के नीचे हैं।' },
+    pfClash: { en: 'Two people changed the same thing', hi: 'दो लोगों ने एक ही चीज़ बदली' },
+    pfClashKept: { en: 'What you saved was kept and is on its way.', hi: 'आपका बदलाव रखा गया है और भेजा जा रहा है।' },
+    pfWhyStale: { en: 'Someone else changed this record first, and your change could not be put on top. Open it, look, and save again.', hi: 'किसी और ने यही रिकॉर्ड पहले बदल दिया और आपका बदलाव उस पर नहीं लग सका। उसे खोलकर देखें और फिर से सेव करें।' },
+    pfWhyDecidedOld: { en: 'This check changed after you decided. Look at it again, then decide.', hi: 'आपके फ़ैसले के बाद यह जाँच बदल गई है। इसे दोबारा देखें, फिर फ़ैसला करें।' },
+    /* a record's kind: v2's words where it had one (v2/screens/me.js meRec...), then the words the screens use */
+    pfRecJob: { en: 'Job card', hi: 'जॉब कार्ड' },
+    pfRecBus: { en: 'Bus', hi: 'बस' },
+    pfRecCrew: { en: 'Crew', hi: 'स्टाफ़' },
+    pfRecPart: { en: 'Part', hi: 'पार्ट' },
+    pfRecFuel: { en: 'Fuel fill', hi: 'डीज़ल भराई' },
+    pfRecDuty: { en: 'Duty board', hi: 'ड्यूटी बोर्ड' },
+    pfRecOther: { en: 'Record', hi: 'रिकॉर्ड' },
+    pfStaffLogin: { en: 'Staff login', hi: 'स्टाफ़ का लॉगिन' },
+    pfRecGate: { en: 'Gate check', hi: 'गेट चेक' },
+    pfRecPass: { en: 'Gate pass', hi: 'गेट पास' },
+    pfRecBill: { en: 'Bill', hi: 'बिल' },
+    pfRecSupplier: { en: 'Supplier', hi: 'सप्लायर' },
+    pfRecStock: { en: 'Stock', hi: 'स्टॉक' },
+    pfRecCount: { en: 'Stock count', hi: 'स्टॉक की गिनती' },
+    pfRecReport: { en: 'Report', hi: 'रिपोर्ट' },
+    pfRecIncident: { en: 'Incident', hi: 'घटना' },
+    pfRecNote: { en: 'Note', hi: 'नोट' },
+    pfRecPiece: { en: 'Tyres and batteries', hi: 'टायर और बैटरी' },
+    pfRecBreakdown: { en: 'Breakdown', hi: 'ब्रेकडाउन' },
+    pfRecClaim: { en: 'Insurance claim', hi: 'बीमा क्लेम' },
+    pfRecRoute: { en: 'Route', hi: 'रूट' },
+    pfRecAlias: { en: 'redBus name', hi: 'redBus नाम' },
     pfSignOutTitle: { en: 'Sign out?', hi: 'लॉगआउट करें?' },
     pfSignOutWaiting: { en: '{0} entries are waiting to be sent. They go when you next sign in with signal.', hi: '{0} एंट्री भेजने के इंतज़ार में हैं। अगली बार सिग्नल के साथ लॉगिन करने पर चली जाएँगी।' },
     pfSignOutRemoved: { en: 'Your records are taken off this phone. Your next sign-in downloads them again.', hi: 'आपके रिकॉर्ड इस फ़ोन से हट जाएँगे। अगली बार लॉगिन करने पर फिर डाउनलोड होंगे।' },
@@ -79,6 +112,10 @@ var Profile = (function (root) {
     if (mine.length && dayKey(mine[0].at) === today) return { checkedIn: mine[0].type === 'in', at: mine[0].at, type: mine[0].type };
     return { checkedIn: false, at: null, type: null };
   }
+
+  /* What this phone still has to send: the records on its list, and those that have gone without a picture that is still
+     on its way (v2/sync.js info().owed; `pending` alone from a build before it). */
+  function owed(info) { return Number(info.owed) || Number(info.pending) || 0; }
 
   /* The sign-out dialog's sentence, in the order ui.md 7.2 gives: work waiting, else a role whose records are
      taken off the phone at sign-out (Cache.REMOVE_ON_SIGN_OUT; empty today), else the plain one. */
@@ -285,10 +322,9 @@ var Profile = (function (root) {
     out += K.group({ head: W.t('language'), rows: [lang] });
     if (extra.length) out += K.group({ rows: extra });
 
-    var s = root.Sync, info = {}, refused = [];
+    var s = root.Sync, info = {}, refused = refusedList();
     try { info = (s && s.info) ? s.info() : {}; } catch (e) { info = {}; }
-    try { refused = (s && s.refused) ? s.refused() : []; } catch (e) { refused = []; }
-    var pending = Number(info.pending) || 0;
+    var pending = owed(info);
     if (pending > 0 || refused.length) {
       if (pending > 0) rows.push(K.row({ title: { html: '<span class="k-muted">' + K.esc(W.t('pfWaiting', [pending])) + '</span>' } }));
       if (refused.length) rows.push(K.row({ act: 'pfRefusedOpen', title: W.t('pfRefused', [refused.length]), chevron: true, icon: { name: 'warning', tone: 'red' } }));
@@ -328,7 +364,7 @@ var Profile = (function (root) {
           var s = root.Sync, info = {};
           try { info = (s && s.info) ? s.info() : {}; } catch (e) { info = {}; }
           var C = root.Cache;
-          var m = signOutMessage({ pending: Number(info.pending) || 0, role: ctx.role, removeRoles: (C && C.REMOVE_ON_SIGN_OUT) || [] });
+          var m = signOutMessage({ pending: owed(info), role: ctx.role, removeRoles: (C && C.REMOVE_ON_SIGN_OUT) || [] });
           K.dialog({ title: W.t('pfSignOutTitle'), body: W.t(m.id, m.args), ok: W.t('signOut'), danger: true }).then(function (yes) {
             if (yes) { h.close(); A().signOut(); }
           });
@@ -337,34 +373,150 @@ var Profile = (function (root) {
     };
   }
 
-  /* The refused records one by one, each with the server's own reason (v2/screens/me.js refusals). Fix sends the
-     record again (Sync.retry: off the refused list, back on the to-send list); Discard throws the change away,
-     asking first (Sync.discard). v2 has a third way, "open it to fix it", which needs each record's own sheet; this
-     one stays with the two ui.md 7.2 names. */
-  function refusedBody() {
-    var K = Ki(), s = root.Sync, list = [];
-    try { list = (s && s.refused) ? s.refused() : []; } catch (e) { list = []; }
+  /* ===== A change the server did not accept: named, and said when it happens =============================== */
+
+  function refusedList() {
+    var s = root.Sync;
+    try { return (s && s.refused && s.refused()) || []; } catch (e) { return []; }
+  }
+
+  /* What a refused record is called: its kind, then what names it where it is shown (v2/screens/me.js recordTitle, which
+     looked in the cache alone and named by one field). A name here is worked out below, or is the record's own field. */
+  var KINDS = {
+    jobcards: ['pfRecJob', 'bus', 'problem'], buses: ['pfRecBus', 'regNo'], drivers: ['pfRecCrew', 'name'], users: ['pfStaffLogin', 'name'],
+    parts: ['pfRecPart', 'name'], ledger: ['pfRecStock', 'part', 'day'], audits: ['pfRecCount', 'day'],
+    purchases: ['pfRecBill', 'supplier', 'billNo'], vendors: ['pfRecSupplier', 'name'],
+    fuel: ['pfRecFuel', 'bus', 'day'], def: ['pfRecFuel', 'bus', 'day'],
+    dutylog: ['pfRecDuty', 'crew', 'bus'], nightlist: ['pfRecDuty', 'day'],
+    gatechecks: ['pfRecGate', 'bus'], gatepasses: ['pfRecPass', 'no', 'bus'], components: ['pfRecPiece', 'label', 'serial'],
+    driverreports: ['pfRecReport', 'bus', 'problem'], breakdowns: ['pfRecBreakdown', 'bus', 'day'], claims: ['pfRecClaim', 'bus'],
+    incidents: ['pfRecIncident', 'crew', 'day'], crewnotes: ['pfRecNote', 'crew', 'day'], attendance: ['pfAttendance', 'day'],
+    routes: ['pfRecRoute', 'name'], rbalias: ['pfRecAlias', 'name'], meta: ['pfSetup']
+  };
+  var NAMES = {
+    bus: function (r) { return other('buses', r.busId, 'regNo', r.regNo); },
+    crew: function (r) { return other('drivers', r.crewId || r.driverId, 'name', r.crewName); },
+    part: function (r) { return other('parts', r.partId, 'name'); },
+    supplier: function (r) { return r.supplier || other('vendors', r.vendorId, 'name'); },
+    day: function (r) {
+      var d = /^(\d{4})-(\d\d)-(\d\d)$/.exec(String(r.date || ''));
+      return Ki().day(d ? new Date(Number(d[1]), d[2] - 1, Number(d[3])).getTime() : r.at || r.loggedAt);
+    }
+  };
+
+  /* Read by its id from the device's own copy: Profile does not load every store, and a record its refused change deletes
+     is still there, marked. One that cannot be read is not known, and the names go on without it. */
+  function row(store, id) {
+    return Promise.resolve().then(function () { return id ? root.DB._rawGet(store, id) : null; }).then(null, function () { return null; });
+  }
+  function other(store, id, field, known) { return row(store, id).then(function (r) { return (r && r[field]) || known; }); }
+
+  function nameOf(r) {
+    var k = KINDS[r.store] || ['pfRecOther', 'name', 'bus'], kind = W.t(k[0]);
+    if (k.length === 1) return Promise.resolve(kind);
+    return row(r.store, r.id).then(function (rec) {
+      return Promise.all(k.slice(1).map(function (f) { return !rec ? '' : NAMES[f] ? NAMES[f](rec) : rec[f]; }));
+    }).then(function (parts) {
+      parts = parts.map(function (v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+      return kind + ': ' + (parts.join(' \u00b7 ') || r.id);
+    });
+  }
+
+  /* The server's sentence is shown as it comes, as v2 does. These the app knows (v2/sync.js, v2/pullapply.js, and the gate
+     rule of sync_server.py), so it says them in the person's language: only for exactly these, because a sentence that
+     merely looks like one of them says something else. */
+  var WHY = {
+    'stale-unresolved': 'pfWhyStale',
+    'this check changed after you decided: look at it again, then decide': 'pfWhyDecidedOld',
+    'this check was sent again after you opened it: look at it again, then decide': 'gateSentAgain'
+  };
+  function whyText(reason) { return WHY.hasOwnProperty(reason) ? W.t(WHY[reason]) : reason; }
+  /* Not a refusal, though it arrives with them (v2/sync.js noteConflict): two people changed the same field, this person's
+     value stands and is sent again. It is not on the refused list, so nothing may say that it is. */
+  function isClash(reason) { return /^stale-conflict( \([^()]*\))?$/.test(String(reason)); }
+
+  var said = {};          // each refusal told so far: its key, and when the server refused it
+  var told = [];          // the refusals the note is about, newest first
+  var clash = false;      // and whether it is also, or only, about two people changing one thing
+  var note = null;        // the note that is up (Kit.note), or null
+  var turn = 0;           // moves on with what is to be said: a name still being read for the one before is dropped
+  var drawList = null;    // the open Not sent list, drawn again
+
+  /* A change the server did not take, said the moment its answer arrives (session.js onRefused; v2/shell.js refusedNow,
+     audit D17): the person has read "saved", and has gone on to something else. Once for each: the `n` newest on the list
+     that have not been told. One that comes while the note is up is added to it. */
+  function refusedNow(n, reasons) {
+    var clashes = (reasons || []).filter(isClash).length, left = n - clashes;
+    var fresh = refusedList().filter(function (r) { return said[r.key] !== r.at && left-- > 0; });
+    if (!fresh.length && !clashes) return;
+    fresh.forEach(function (r) { said[r.key] = r.at; });
+    told = fresh.concat(told.filter(function (o) { return !fresh.some(function (r) { return r.key === o.key; }); }));
+    if (clashes) clash = true;
+    if (drawList) Ki().afterPress(drawList);      // the server's answer, whatever is being pressed in the list
+    var mine = ++turn, r = told[0], many = told.length - 1;
+    (r ? nameOf(r) : Promise.resolve()).then(function (name) {
+      if (mine !== turn) return;
+      var title = W.t('pfClash'), lines = [W.t('pfClashKept')];
+      if (r) {
+        if (clash) lines = [title + '. ' + lines[0]];
+        else lines = [];
+        title = many ? W.t('pfRefusedNowN', [many + 1]) : W.t('pfRefusedNow');
+        lines = [many ? W.t('pfRefusedMore', [name, many]) : name, whyText(r.reason), W.t(many ? 'pfRefusedWhereN' : 'pfRefusedWhere')].concat(lines);
+      }
+      note = Ki().note({
+        title: title, lines: lines,
+        /* The list's onOpen takes the note down. When a form in the desk's pane is asked about first and the person keeps
+           it, no list opens and the note stays. */
+        onTap: function (el) { if (!r || drawList) note.close(); else A().sheet('pfRefused', undefined, el); },
+        onGone: function () { note = null; if (mine === turn) { told = []; clash = false; } }
+      });
+    });
+  }
+
+  /* Signed out, or the session ended (session.js): what was said to the person who was here is not left up for the next
+     one (v2/shell.js forgetSaid), nor put up late, by a name that was still being read. */
+  function forgetSaid() {
+    turn++; told = []; clash = false;
+    if (note) note.close();
+  }
+
+  /* The refused records one by one, each named and with its reason (v2/screens/me.js refusals). Fix sends the record
+     again (Sync.retry: off the refused list, back on the to-send list); Discard throws the change away, asking first
+     (Sync.discard). v2 has a third way, "open it to fix it", which needs each record's own sheet; this one stays with
+     the two ui.md 7.2 names. `names` by the record's key: until one is read, the row says its kind. */
+  function refusedBody(names) {
+    var K = Ki(), list = refusedList();
     if (!list.length) return K.empty({ icon: 'check-circle', title: W.t('pfNotSent') });
-    return K.group({ rows: list.map(function (r) {
+    return '<div class="pf-refs">' + K.group({ rows: list.map(function (r) {
       return K.row({
-        title: r.store + ' ' + r.id, sub: r.reason,
+        title: names[r.key] || W.t((KINDS[r.store] || ['pfRecOther'])[0]), sub: whyText(r.reason),
         right: { html: '<span class="pf-pills"><button type="button" class="pf-pill" data-act="pfFix" data-args="' + K.esc(r.key) + '">' + K.esc(W.t('pfFix')) +
           '</button><button type="button" class="pf-pill pf-pill-red" data-act="pfDrop" data-args="' + K.esc(r.key) + '">' + K.esc(W.t('pfDiscard')) + '</button></span>' }
       });
-    }) });
+    }) }) + '</div>';
   }
 
   function refusedSpec() {
-    var K = Ki();
+    var K = Ki(), names = {}, draw = null;
     return {
-      name: 'pfRefused', title: W.t('pfNotSent'), detent: 'large', body: refusedBody(),
+      name: 'pfRefused', title: W.t('pfNotSent'), detent: 'large', body: refusedBody(names),
+      onClose: function () { if (drawList === draw) drawList = null; },
       onOpen: function (h) {
         var s = root.Sync;
-        K.on(h.el, 'pfFix', function (b) { if (s.retry(String(b.args))) K.toast(W.t('pfSentAgain')); h.update(refusedBody()); });
+        draw = function () {
+          h.update(refusedBody(names));
+          Promise.all(refusedList().map(function (r) {
+            return names[r.key] ? false : nameOf(r).then(function (name) { names[r.key] = name; return true; });
+          })).then(function (read) { if (read.some(Boolean)) K.afterPress(function () { h.update(refusedBody(names)); }); });
+        };
+        draw();
+        drawList = draw;
+        if (told.length) forgetSaid();      // the list shows them
+        K.on(h.el, 'pfFix', function (b) { if (s.retry(String(b.args))) K.toast(W.t('pfSentAgain')); draw(); });
         K.on(h.el, 'pfDrop', function (b) {
           K.dialog({ title: W.t('pfDiscardTitle'), body: W.t('pfDiscardMsg'), ok: W.t('pfDiscard'), danger: true }).then(function (yes) {
             if (!yes) return;
-            Promise.resolve(s.discard(String(b.args))).then(function () { h.update(refusedBody()); });
+            Promise.resolve(s.discard(String(b.args))).then(draw);
           });
         });
       }
@@ -383,7 +535,7 @@ var Profile = (function (root) {
     App.defineSheet('pfRefused', refusedSpec);
   }
 
-  var api = { checkIn: checkIn, checkOut: checkOut, state: state, signOutMessage: signOutMessage, record: record, isLate: isLate, metres: metres };
+  var api = { checkIn: checkIn, checkOut: checkOut, state: state, signOutMessage: signOutMessage, record: record, isLate: isLate, metres: metres, refusedNow: refusedNow, forgetSaid: forgetSaid };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

@@ -131,7 +131,9 @@ def verify_signature(raw_body, signature_header, secret):
     if not signature_header:
         return False
     expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature_header)
+    # As bytes: compare_digest raises on two str with anything outside ASCII in them, and a header holds
+    # whatever its sender put there, so such a signature was answered 500 rather than refused.
+    return hmac.compare_digest(expected.encode(), signature_header.encode("utf-8", "surrogatepass"))
 
 
 def extract_entries(payload):

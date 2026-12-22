@@ -260,7 +260,7 @@ var NextCompany = (function (root) {
     var d = new Date(ms);
     return d.getDate() + ' ' + MON[d.getMonth()] + (withYear ? ' ' + d.getFullYear() : '');
   }
-  function dayText(day, withYear) {   /* 'YYYY-MM-DD' */
+  function dayText(day, withYear) {   /* 'YYYY-MM-DD', in the bill's English; on the screen a day is screenDay()'s */
     var p = day.split('-');
     return pad2(Number(p[2])) + ' ' + MON[Number(p[1]) - 1] + (withYear ? ' ' + p[0] : '');
   }
@@ -336,8 +336,8 @@ var NextCompany = (function (root) {
   function periodName(period, win) {
     if (period === 'm3') return W.t('coLast3');
     if (period === 'year') return W.t('coYear');
-    var d = new Date(win.from);
-    return W.t('coMonth', [W.t('kitMon' + d.getMonth()), d.getFullYear()]);
+    var mon = Kt().month(win.from);
+    return mon ? W.t('coMonth', [mon, new Date(win.from).getFullYear()]) : '';
   }
 
   /* ===== sheets ============================================================================================= */
@@ -401,6 +401,13 @@ var NextCompany = (function (root) {
 
   function shareText(p) { return p === -1 ? W.t('coShareLt1') : p + '%'; }
 
+  /* 'YYYY-MM-DD' as every other screen writes a day, in the language of the app: "3 दिस॰ 2026". This sheet drew the days of
+     the bill's English text, so in Hindi it said "03 Dec 2026" (review, 22 Dec 2026). */
+  function screenDay(day) {
+    var p = day.split('-');
+    return Kt().day(new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])), true);
+  }
+
   function companyBillSpec(args, ctx) {
     var K = Kt();
     if (!ctx.can('viewCompanyBilling')) return lockedSpec('companyBill', W.t('coBy'));
@@ -420,7 +427,7 @@ var NextCompany = (function (root) {
           var bits = [];
           [['parts', 'coParts'], ['labour', 'coLabour'], ['outside', 'coOutside']].forEach(function (p) { if (isNum(c[p[0]]) && c[p[0]] !== 0) bits.push(W.t(p[1], [rup(c[p[0]])])); });
           return K.row({
-            act: 'coCard', args: String(c.id), title: c.problem, sub: wrapSub(W.t('coJobSub', [dayText(c.day, true), bits.join(' · ')])),
+            act: 'coCard', args: String(c.id), title: c.problem, sub: wrapSub(W.t('coJobSub', [screenDay(c.day), bits.join(' · ')])),
             right: c.total === null ? { text: W.t('coWithheld'), tone: 'grey' } : { text: rup(c.total) }, chevron: true
           });
         });

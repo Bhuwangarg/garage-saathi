@@ -100,6 +100,42 @@ class Day(unittest.TestCase):
         self.assertEqual(J.day_report(c, D0, B.ist_ms(D1, "08:00"))["headline"]["dep"], {"ok": 0, "n": 0})
 
 
+    def test_a_trip_long_over_and_never_heard_at_its_last_stop_is_not_still_running(self):
+        # Its bus was heard at A and lost on the way to B. "silent" is right while the trip may still be on the road; kept
+        # for good, the Day list said "Not arrived yet", "Running" of a trip of last week.
+        dep = B.ist_ms(D0, "18:00")
+        B.set_assignment(self.c, D0, "S3", "RJ14PA1003", "office")
+        B.add_pings(self.c, "RJ14PA1003", [(dep + k * MIN, 26.0 if k < 4 else 26.0 + k / 360, 75.0, 0 if k < 4 else 40) for k in range(-20, 60, 2)])
+        J.tick(self.c, B.ist_ms(D1, "08:00"), rows(), mailer=None)
+        night = self.trip(J.day_report(self.c, D0, B.ist_ms(D1, "08:00")), "S3")
+        self.assertEqual((night["state"], night["stopsMeasured"], night["arr"]), ("silent", 1, None))
+        later = J.day_report(self.c, D0, B.ist_ms(D1, "12:30"))        # last due 00:00, over 12 h after it
+        t = self.trip(later, "S3")
+        self.assertEqual((t["state"], t["stopsMeasured"], t["arr"]), ("measured", 1, None))
+        self.assertEqual(self.trip(later, "S1")["state"], "done")
+        self.assertEqual(self.trip(later, "S2")["state"], "nogps")
+        self.assertTrue(later["final"])
+        self.assertEqual(later["headline"]["noGps"], 1)
+
+    def test_with_no_gps_counts_the_trips_that_say_so(self):
+        # 18:20: S1's bus stands at A with its GPS on, 20 min after its time. Nothing is measured yet, and it is not a bus
+        # with no GPS: the count was 2 over a list of 1.
+        now = B.ist_ms(D1, "18:20")
+        for sid, reg in (("S1", "RJ14PA1004"), ("S2", "RJ14PA1002")):
+            B.set_assignment(self.c, D1, sid, reg, "office")
+        B.add_pings(self.c, "RJ14PA1004", [(now - k * MIN, 26.0, 75.0, 0) for k in range(0, 40, 2)])
+        J.tick(self.c, now, rows(), mailer=None)
+        rep = J.day_report(self.c, D1, now)
+        self.assertEqual([self.trip(rep, s)["state"] for s in ("S1", "S2", "S3")], ["late", "nogps", "nobus"])
+        self.assertEqual((rep["headline"]["ran"], rep["headline"]["noBus"], rep["headline"]["noGps"]), (3, 1, 1))
+
+    def test_no_time_is_expected_of_a_bus_never_heard(self):
+        now = B.ist_ms(D1, "18:30")
+        B.set_assignment(self.c, D1, "S2", "RJ14PA1002", "office")
+        J.tick(self.c, now, rows(), mailer=None)
+        t = self.trip(J.day_report(self.c, D1, now), "S2")
+        self.assertEqual((t["state"], t["lastPing"], t["next"]), ("nogps", None, None))
+
 class Now(unittest.TestCase):
     def test_running_late_bus_with_next_stop(self):
         c = fresh()
@@ -209,6 +245,78 @@ class Mail(unittest.TestCase):
         self.assertEqual((m.sender, m.to), ("office@example.com", ["m@example.com", "p@example.com"]))
         self.assertEqual(J.Mailer({"SMTP_HOST": "h", "CLAIM_MAIL_FROM": "a@x", "BUS_REPORT_FROM": "b@x",
                                    "BUS_REPORT_TO": "m@x"}).sender, "b@x")
+
+
+class Counting:
+    """A connection that counts the statements asked of it. Each is a network round trip in production."""
+
+    def __init__(self, c):
+        self.c, self.n = c, 0
+
+    def execute(self, sql, params=()):
+        self.n += 1
+        return self.c.execute(sql, params)
+
+    def commit(self):
+        self.n += 1
+        return self.c.commit()
+
+
+def fleet(n):
+    """n services of 15 stops leaving through the day, each with its own bus reporting every 10 minutes."""
+    c = fresh()
+    c.execute("DELETE FROM bt_services")
+    c.execute("DELETE FROM bt_stops")
+    rows_ = []
+    for i in range(n):
+        dep = (i * 1440 // n) // 5 * 5
+        for k in range(15):
+            m = dep + k * 40
+            rows_.append({"service_id": "F%03d" % i, "route": "R%d" % i, "seq": k, "stop": "F%d.%d" % (i, k),
+                          "lat": 20.0 + i * 0.1 + k * 0.05, "lng": 75.0, "time": "%02d:%02d" % (m // 60 % 24, m % 60),
+                          "day": m // 1440, "kind": "boarding"})
+    B.import_schedule(c, rows_)
+    for d in (D0, D1):
+        for i in range(n):
+            reg = "RJ14PA%04d" % (2000 + i)
+            B.set_assignment(c, d, "F%03d" % i, reg, "office")
+            dep = B.ist_ms(d, rows_[i * 15]["time"])
+            B.add_pings(c, reg, [(dep + k * 10 * MIN, 20.0 + i * 0.1 + k * 0.0125, 75.0, 30) for k in range(57)])
+    return c
+
+
+class RoundTrips(unittest.TestCase):
+    """A screen's read asks the database the same number of times for 5 services as for 40. Asked per service
+    it was 265 statements for the 48 services of this fleet and 1,067 for 200 (measured on fc2a0e4), which is
+    a second or more of waiting on a database 3 ms away."""
+
+    NOW = B.ist_ms(D1, "12:00")
+
+    def counts(self, n):
+        c = fleet(n)
+        t = Counting(c)
+        J.tick(t, self.NOW, rows(), mailer=None)
+        tick, out = t.n, {}
+        for name, fn in (("now", lambda k: J.now_board(k, self.NOW)), ("day", lambda k: J.day_report(k, D1, self.NOW)),
+                         ("fix", lambda k: J.fix_report(k, D1, self.NOW)),
+                         # With every service gone for the day the list is empty and says when the next bus leaves.
+                         ("now, nothing due", lambda k: J.now_board(k, self.NOW + 5 * 86400000))):
+            k = Counting(c)
+            fn(k)
+            out[name] = k.n
+        trips = c.execute("SELECT COUNT(*) FROM bt_trip_state").fetchone()[0]
+        return tick, trips, out
+
+    def test_a_read_costs_the_same_for_five_services_and_forty(self):
+        (_, few_trips, few), (_, many_trips, many) = self.counts(5), self.counts(40)
+        self.assertGreater(many_trips, few_trips)
+        self.assertEqual(few, many)
+        self.assertLess(max(many.values()), 30)
+
+    def test_a_tick_writes_a_trip_in_a_few_statements_not_one_a_stop(self):
+        (few, few_trips, _), (many, many_trips, _) = self.counts(5), self.counts(40)
+        per_trip = (many - few) / (many_trips - few_trips)
+        self.assertLessEqual(per_trip, 6)
 
 
 class Prune(unittest.TestCase):

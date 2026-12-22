@@ -322,6 +322,13 @@ var App = (function (root) {
   function role() { var u = state().user; return u && u.role ? String(u.role) : ''; }
   function doc() { return root.document; }
   function reduced() { return typeof root.matchMedia === 'function' && root.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  /* resolves when no press is on (kit.js afterPress): at once, or just after the one that is */
+  function noPress() {
+    return new Promise(function (go) {
+      var K = kit();
+      if (K && K.afterPress) K.afterPress(function () { go(); }); else go();
+    });
+  }
 
   /* ===== ctx: what a screen or a sheet is handed ============================================================= */
 
@@ -340,9 +347,11 @@ var App = (function (root) {
         try { return (s && s.now) ? s.now() : Date.now(); } catch (e) { return Date.now(); }
       },
       rows: function (store) { var a = state().cache && state().cache[store]; return a || []; },
+      /* Read, and handed over when nobody is pressing: a sheet that asked for its stores draws itself again with them,
+         and that draw would take the button from under the finger. */
       load: function (names) {
         var Ca = root.Cache;
-        return Promise.resolve(Ca ? Ca.load(names) : null).then(function () { return undefined; });
+        return Promise.resolve(Ca ? Ca.load(names) : null).then(noPress, function (e) { return noPress().then(function () { throw e; }); });
       },
       write: function (store, obj) {
         var D = root.DB;

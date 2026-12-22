@@ -19,12 +19,16 @@ DIR="$(git rev-parse --show-toplevel)"
 # CSS Chrome 109 cannot parse -- or a v2 worker that could seize the live app --
 # is not worth spending a browser suite on.
 #
-# The floor check only inspects v2/, so it is a no-op on a v1-only push. v1's
-# own source is excluded on purpose: its comments discuss several banned CSS
-# features by name, and a grep cannot tell a property from prose about it.
+# The floor check only inspects v2/ and next/, so it is a no-op on a v1-only
+# push. next/ is Saathi Next, whose desk layout is what the office PCs open, so
+# it is held to the same floor; before it was named here, the only floor run
+# over next/ was one test inside test_next_kit.js, in the suite run below.
+# check-floor.py skips a path that is not there. v1's own source is excluded
+# on purpose: its comments discuss several banned CSS features by name, and a
+# grep cannot tell a property from prose about it.
 FLOOR="$DIR/scripts/check-css-floor.sh"
 if [ -x "$FLOOR" ] && [ -d "$DIR/v2" ]; then
-  "$FLOOR" "$DIR/v2" || { echo "❌ pre-push: blocked by the Chrome 109 floor."; exit 1; }
+  "$FLOOR" "$DIR/v2" "$DIR/next" || { echo "❌ pre-push: blocked by the Chrome 109 floor."; exit 1; }
 fi
 
 ISO="$DIR/scripts/check-v2-isolation.sh"

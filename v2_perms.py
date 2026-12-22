@@ -313,16 +313,53 @@ def job_crew_ids(rec):
 
     The fallback is ordered, not combined: a card WITH assignees is described by
     them alone, so a stale `assignedTo` on a reassigned card grants nothing.
+
+    `assignees` that is not a list names nobody. No app writes one, push() refuses
+    it (_guard_write), and a row that has it all the same must not fail every
+    request that reads it.
     """
     rec = rec or {}
     ids = []
-    for a in rec.get("assignees") or []:
+    crew = rec.get("assignees")
+    for a in crew if isinstance(crew, list) else []:
         uid = a.get("userId") if isinstance(a, dict) else None
         if uid and str(uid) not in ids:
             ids.append(str(uid))
     if not ids and rec.get("assignedTo"):
         ids.append(str(rec["assignedTo"]))
     return ids
+
+
+def former_crew_ids(rec):
+    """User ids that were on a job card and are not now: `prevAssignees`, which only the server writes.
+
+    A pull is judged on the card as it stands, so the write that took a mechanic off a card no longer
+    matched their filter: it was never sent to them, their phone went on showing the card as theirs, and
+    their next save to it was refused "you are not on this job" (server-bugs report, W3). The read rule
+    below matches this list as well as the crew, so the change reaches them, and their phone, reading the
+    crew, drops the card."""
+    ids = (rec or {}).get("prevAssignees")
+    if not isinstance(ids, list):
+        return []
+    out = []
+    for uid in ids:
+        if isinstance(uid, str) and uid and uid not in out:
+            out.append(uid)
+    return out
+
+
+def former_crew_after(old, new):
+    """`prevAssignees` for a card going from `old` to `new`: everyone ever on it who is not on it now.
+
+    Everyone, not just the last change's: a phone that was off while the card changed hands twice would
+    otherwise be sent only a copy that no longer names it, which is the same miss one change later. A
+    mechanic put back on the card is crew again and leaves the list."""
+    now = set(job_crew_ids(new))
+    out = []
+    for uid in former_crew_ids(old) + job_crew_ids(old):
+        if uid not in now and uid not in out:
+            out.append(uid)
+    return out
 
 
 def member_row_ok(store, actor, data):
@@ -342,7 +379,7 @@ def member_row_ok(store, actor, data):
     me = str(actor.get("id") or "")
     if not me:
         return False               # no identity: deny, never widen
-    return me in job_crew_ids(data)
+    return me in job_crew_ids(data) or me in former_crew_ids(data)
 
 
 def member_rows_predicate(store, actor, dialect="sqlite"):
@@ -355,6 +392,7 @@ def member_rows_predicate(store, actor, dialect="sqlite"):
     behind — and on that card this sends the row and `member_row_ok` drops it.
     Loose here costs a row read; tight here would cost a row that is never sent
     and never asked for again, which is the failure in `c5dff43`'s own comment.
+    A card that names the actor in `prevAssignees` matches too, as it does there.
     """
     roles = OWN_ROWS_MEMBER.get(store)
     if not roles or not actor or actor.get("role") not in roles:
@@ -365,10 +403,12 @@ def member_rows_predicate(store, actor, dialect="sqlite"):
     if dialect == "postgres":
         return ("((data::jsonb->'assignees') @> jsonb_build_array("
                 "jsonb_build_object('userId', ?::text))"
-                " OR (data::jsonb->>'assignedTo') = ?)", [me, me])
+                " OR (data::jsonb->>'assignedTo') = ?"
+                " OR (data::jsonb->'prevAssignees') @> jsonb_build_array(?::text))", [me, me, me])
     return ("(EXISTS (SELECT 1 FROM json_each(data, '$.assignees')"
             " WHERE json_extract(value, '$.userId') = ?)"
-            " OR json_extract(data, '$.assignedTo') = ?)", [me, me])
+            " OR json_extract(data, '$.assignedTo') = ?"
+            " OR EXISTS (SELECT 1 FROM json_each(data, '$.prevAssignees') WHERE value = ?))", [me, me, me])
 
 
 OWN_ROWS_SUBJECT = {

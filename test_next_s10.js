@@ -694,6 +694,17 @@ test('6c. the index is built once per usage signature; a changed list builds aga
   assert.strictEqual(ADO._memo.builds, b0 + 2);
 });
 
+/* a usage row dated with no such month ("2026-00-15") reached W.t('kitMon-1'), an unregistered word: the adoption
+   sheet threw (client sweep, L1) */
+test('6d0. a usage row whose date has no such month: the body draws, its foot shows the date as written (L1)', () => {
+  global.S.cache = { usage: USAGE.concat([Object.assign(usageRow('ivy', 'owner', 0, { 'n:today': 1 }), { date: '2026-00-15' })]), users: USERS };
+  try {
+    let html;
+    assert.doesNotThrow(() => { html = ADO.bodyHtml({ now: () => NOW }, { win: 7, limit: 200 }); });
+    assert.ok(/ad-tiles/.test(html) && html.indexOf('2026-00-15') >= 0 && !/NaN|undefined/.test(html));
+  } finally { global.S.cache = {}; }
+});
+
 test('6d. the body: three tiles with no "out of", the window segment, never-signed-in, people, the places row, the foot with the first date', () => {
   global.S.cache = { usage: USAGE, users: USERS };
   const ctx = { now: () => NOW };

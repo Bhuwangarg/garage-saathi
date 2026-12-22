@@ -50,11 +50,8 @@ var NextBusAdmin = (function (root) {
     baRemoveOk: { en: 'Remove', hi: 'हटाएँ' },
     baPaperSaved: { en: 'Paper saved', hi: 'कागज़ सहेजा गया' },
     baPaperRemoved: { en: 'Paper removed', hi: 'कागज़ हटा दिया गया' },
-    baPaperIns: { en: 'Insurance', hi: 'बीमा' },
-    baPaperFit: { en: 'Fitness', hi: 'फ़िटनेस' },
-    baPaperPuc: { en: 'PUC', hi: 'PUC' },
-    baPaperPermit: { en: 'Permit', hi: 'परमिट' },
-    baPaperTax: { en: 'Road tax', hi: 'रोड टैक्स' },
+    /* the five papers' names (baPaperIns, baPaperFit, baPaperPuc, baPaperPermit, baPaperTax) are in words.js: the bus
+       sheet, the bus list and the Inbox name them too */
     baPhotoSending: { en: 'Sending the photo', hi: 'फ़ोटो भेज रहे हैं' },
     baPhotoFail: { en: 'The photo did not go. Take it again, or save without it.', hi: 'फ़ोटो नहीं गई। फिर से लें, या बिना फ़ोटो सहेजें।' },
     baNotRecorded: { en: 'Not recorded', hi: 'दर्ज नहीं' },
@@ -129,6 +126,9 @@ var NextBusAdmin = (function (root) {
   function live(r) { return !!r && !r._deleted; }
   function text(v) { var s = v == null ? '' : String(v).replace(/^\s+|\s+$/g, ''); return s === '' ? null : s; }
   function spaced(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').replace(/^ | $/g, ''); }
+  /* the first n characters of typed text, counted as characters: a cut by UTF-16 unit left half of an emoji at the end,
+     a lone surrogate that no screen can draw (client sweep, C1) */
+  function clip(v, n) { return Array.from(String(v == null ? '' : v)).slice(0, n).join(''); }
   function wholeNum(v) { var s = String(v == null ? '' : v).replace(/^\s+|\s+$/g, ''); if (s === '') return null; var n = Number(s); return isFinite(n) ? n : null; }
   function reading(v) { return isNum(v) && v > 0 ? v : null; }
   function pad(s, n) { s = String(s); while (s.length < n) s = '0' + s; return s; }
@@ -504,6 +504,7 @@ var NextBusAdmin = (function (root) {
         }
         function photoErr() { var p = el.querySelector('#ba-pp-err'); if (p) { p.textContent = st.state === 'failed' ? W.t('baPhotoFail') : ''; p.hidden = st.state !== 'failed'; } }
         function drawPhoto() { var b = el.querySelector('#ba-pp-ph'); if (b) b.innerHTML = slotHtml(!!st.shown, st.shown, W.t('baPaperPhoto'), 'paper'); photoErr(); paint(el, need(), busy); }
+        function photoLater() { K.afterPress(drawPhoto); }      // made small, then sent: neither lands under a press
         el.addEventListener('input', function () { paint(el, need(), busy); });
         el.addEventListener('change', function (ev) {
           var t = ev.target;
@@ -511,12 +512,12 @@ var NextBusAdmin = (function (root) {
           /* made small as the old app makes a document (1400 px), sent at once, its link kept (v2 takePaperPhoto) */
           shrink(t.files[0], 1400).then(function (data) {
             if (!data) return null;
-            st.shown = data; st.state = 'sending'; drawPhoto();
+            st.shown = data; st.state = 'sending'; photoLater();
             return Promise.resolve(root.Sync && typeof root.Sync.uploadPhoto === 'function' ? root.Sync.uploadPhoto(data) : '').then(function (url) { return url; }, function () { return ''; });
           }).then(function (url) {
             if (url === null || url === undefined) return;
             if (url && /^https?:|^\/uploads\//.test(String(url))) { st.url = String(url); st.state = ''; } else st.state = 'failed';
-            drawPhoto();
+            photoLater();
           });
         });
         K.on(el, 'baSave', function (b) {
@@ -752,7 +753,7 @@ var NextBusAdmin = (function (root) {
         el.addEventListener('change', function (ev) {
           var t = ev.target, key = t && t.getAttribute ? t.getAttribute('data-ba-photo') : null;
           if (!key || !t.files || !t.files[0]) return;
-          shrink(t.files[0], 900).then(function (data) { if (data) { st[key] = data; drawPhotos(); paint(el, need(), busy); } });
+          shrink(t.files[0], 900).then(function (data) { if (data) { st[key] = data; K.afterPress(function () { drawPhotos(); paint(el, need(), busy); }); } });
         });
         K.on(el, 'baSave', function (b) {
           if (busy) return;
@@ -810,11 +811,12 @@ var NextBusAdmin = (function (root) {
   /* What a fill form adds to a diesel fill (UI 4.7). The fill gets what v2's writeFill gives it: `pump` and `place` as text
      (place at most 500 characters), and `lat` / `lng` only when a place could be read from the text. The spec's "point"
      is v2's lat/lng pair: a record field v2 does not know is erased by v2's next write of that fill. When the text is
-     emptied on a correction, all three go. */
+     emptied on a correction, all three are written empty ('' and null), not deleted: the server puts back every field
+     an edit leaves out (sync_server.py _merge_stale_fields), so a deleted pump came back on the next sync. */
   function applyFill(rec, x, editing) {
-    var pump = spaced(x && x.pump), place = String(x && x.place == null ? '' : x.place).replace(/^\s+|\s+$/g, '').slice(0, 500);
-    if (pump) rec.pump = pump; else if (editing) delete rec.pump;
-    if (place) rec.place = place; else if (editing) { delete rec.place; delete rec.lat; delete rec.lng; }
+    var pump = spaced(x && x.pump), place = clip(String(x && x.place == null ? '' : x.place).replace(/^\s+|\s+$/g, ''), 500);
+    if (pump) rec.pump = pump; else if (editing) rec.pump = '';
+    if (place) rec.place = place; else if (editing) { rec.place = ''; rec.lat = null; rec.lng = null; }
     var p = place ? parsePlace(place) : null;
     if (p) { rec.lat = p.lat; rec.lng = p.lng; }
     return rec;
@@ -862,14 +864,14 @@ var NextBusAdmin = (function (root) {
       },
       wire: function (el, onChange) {
         function changed() { if (typeof onChange === 'function') onChange(); }
-        /* the place is read when the box is left, not on every key: "26.9" is not an error while it is being typed */
+        /* the place is read when the box is left, not on every key: "26.9" is not an error while it is being typed. The
+           line it adds pushes "Filled to full" down, so it is drawn once the press that left the box is over (kit.js
+           afterPress). */
         el.addEventListener('change', function (ev) {
           if (!ev.target || ev.target.id !== 'ba-place') return;
           api.read(el);
-          var t = spaced(st.place);
-          if (!t) { setNote(el, null); return; }
-          var p = parsePlace(t);
-          setNote(el, p ? { text: W.t('baPlace', [fmtPlace(p)]) } : { err: true, text: W.t('baNoPlace') });
+          var t = spaced(st.place), p = parsePlace(t);
+          K.afterPress(function () { setNote(el, !t ? null : p ? { text: W.t('baPlace', [fmtPlace(p)]) } : { err: true, text: W.t('baNoPlace') }); });
         });
         K.on(el, 'baLocate', function (b) {
           if (st.busy) return;
@@ -947,10 +949,13 @@ var NextBusAdmin = (function (root) {
       rec.cost = r.cost;
       /* a bus marked broken since this fill was made: the field was not offered, so it was not blank; keep what it holds */
       if (!broken) rec.odometer = r.odo === null ? 0 : r.odo;
-      /* no full/part any more (owner, 7 Dec): a corrected fill is a whole trip, so an old part-fill mark is dropped */
-      if (isNum(r.belowLast)) rec.odoBelowLast = r.belowLast; else delete rec.odoBelowLast;
-      /* the original app's "Filled to full" is back (owner, 14 Dec), so a fill saved as a part fill by mistake can be put right */
-      if (kind === 'fuel') { if (o.vals.full === false) rec.full = false; else delete rec.full; if (v.noKm) rec.noKm = true; else delete rec.noKm; applyFill(rec, o.extra || {}, true); }
+      /* What a correction takes away is written as false, '' or null, never deleted: the server puts back every field an
+         edit leaves out (sync_server.py _merge_stale_fields), so a tick taken off came back on the next sync, and the
+         next correction of a fill whose "Odometer not working" came back saved its reading as 0. */
+      rec.odoBelowLast = isNum(r.belowLast) ? r.belowLast : null;
+      /* the original app's "Filled to full" is back (owner, 14 Dec), so a fill saved as a part fill by mistake can be put
+         right; written true or false as a new fill writes it (fleet.js entrySpec), which v2 reads too (`full === true`) */
+      if (kind === 'fuel') { rec.full = o.vals.full !== false; rec.noKm = v.noKm; applyFill(rec, o.extra || {}, true); }
       return ctx.write(kind, rec).then(function () { return { ok: true, rec: rec }; });
     });
   }
@@ -964,7 +969,10 @@ var NextBusAdmin = (function (root) {
     if (!r) return goneSpec(W.t('baEditFill'));
     var bus = busById(ctx, r.busId), reg = bus ? String(bus.regNo || bus.id) : String(r.busId || '');
     var broken = kind === 'def' && !!(bus && root.Odo && root.Odo.mayAsk && !root.Odo.mayAsk(bus));
-    var form = { busy: false, noKm: kind === 'fuel' && r.noKm === true, full: r.full !== false };
+    /* A fill that holds a reading opens with it, even marked "Odometer not working": that mark was put back over readings
+       typed in corrections before 18 Dec (see doEditFill), and v2 keeps it when it saves a reading into such a fill. Drawn
+       ticked, the form hid the reading and its next Save wrote 0 over it. Every other screen reads the reading. */
+    var form = { busy: false, noKm: kind === 'fuel' && r.noKm === true && reading(r.odometer) === null, full: r.full !== false };
     var fx = kind === 'fuel' ? fillExtra({ pumps: knownPumps(rowsOf(ctx, 'fuel')), pump: r.pump, place: r.place || (isNum(r.lat) && isNum(r.lng) ? r.lat + ', ' + r.lng : '') }) : null;
     var NF = root.NextFleet;
     function num(v) { return isNum(v) ? String(Math.round(v * 100) / 100) : ''; }

@@ -240,7 +240,7 @@ var NextSetup = (function (root) {
         function () { g = false; draw(); });
     }
 
-    var onOnline = function () { if (mode === 'offline') read(); else draw(); };
+    var onOnline = function () { if (mode === 'offline') read(); else K.afterPress(draw); };      // the form, whatever is pressed in it (kit.js)
     var onOffline = function () { if (mode !== 'form') draw(); };
     if (root.addEventListener) { root.addEventListener('online', onOnline); root.addEventListener('offline', onOffline); }
     cleanup = function () {

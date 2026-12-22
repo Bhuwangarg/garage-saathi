@@ -53,6 +53,7 @@ SCHEMA = (
 
 EVENT_COLS = ("date", "service_id", "seq", "name", "reg", "sched_ms", "arrived_ms", "departed_ms",
               "delay_min", "status", "left_early", "projected_delay_min", "updated")
+STOP_KEYS = ("seq", "name", "lat", "lng", "sched", "day", "kind", "point_id")
 
 _norm = lambda s: (s or "").upper().replace(" ", "").replace("-", "")   # noqa: E731 -- replaced by set_norm
 
@@ -133,13 +134,27 @@ def stop_rows(c, service_id):
     """The stops of a service as written (no date): seq, name, lat, lng, sched, day, kind, point_id."""
     rows = c.execute("SELECT seq, name, lat, lng, sched, day, kind, point_id FROM bt_stops WHERE service_id=? "
                      "ORDER BY seq", (service_id,)).fetchall()
-    keys = ("seq", "name", "lat", "lng", "sched", "day", "kind", "point_id")
-    return [dict(zip(keys, r)) for r in rows]
+    return [dict(zip(STOP_KEYS, r)) for r in rows]
+
+
+def timetable(c):
+    """{service_id: its stop rows, as stop_rows gives them}: every service in ONE statement. On a remote
+    database a statement is a network round trip, so whatever walks every service asks once, not per service."""
+    out = {}
+    for r in c.execute("SELECT service_id, seq, name, lat, lng, sched, day, kind, point_id FROM bt_stops "
+                       "ORDER BY service_id, seq").fetchall():
+        out.setdefault(r[0], []).append(dict(zip(STOP_KEYS, r[1:])))
+    return out
+
+
+def stops_on(rows, date):
+    """A service's stop rows as the engine's stops, for the trip that departs on `date`."""
+    return [Stop(r["seq"], r["name"], r["lat"], r["lng"], ist_ms(date, r["sched"], r["day"]),
+                 boarding=r["kind"] != "dropping") for r in rows]
 
 
 def service_stops(c, service_id, date):
-    return [Stop(r["seq"], r["name"], r["lat"], r["lng"], ist_ms(date, r["sched"], r["day"]),
-                 boarding=r["kind"] != "dropping") for r in stop_rows(c, service_id)]
+    return stops_on(stop_rows(c, service_id), date)
 
 
 # ---------------------------------------------------------------- assignments
@@ -210,15 +225,15 @@ def prune_pings(c, older_than_ms):
 # ---------------------------------------------------------------- results
 
 def save_trip(c, date, service_id, reg, result, now):
-    for r in result.stops:
-        c.execute("""INSERT INTO bt_stop_events(date, service_id, seq, name, reg, sched_ms, arrived_ms, departed_ms,
-                     delay_min, status, left_early, projected_delay_min, updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-                     ON CONFLICT(date, service_id, seq) DO UPDATE SET name=excluded.name, reg=excluded.reg,
-                     sched_ms=excluded.sched_ms, arrived_ms=excluded.arrived_ms, departed_ms=excluded.departed_ms,
-                     delay_min=excluded.delay_min, status=excluded.status, left_early=excluded.left_early,
-                     projected_delay_min=excluded.projected_delay_min, updated=excluded.updated""",
-                  (date, service_id, r.seq, r.name, reg, r.sched_ms, r.arrived_ms, r.departed_ms, r.delay_min,
-                   r.status, int(r.left_early), r.projected_delay_min, now))
+    vals = [(date, service_id, r.seq, r.name, reg, r.sched_ms, r.arrived_ms, r.departed_ms, r.delay_min,
+             r.status, int(r.left_early), r.projected_delay_min, now) for r in result.stops]
+    # The trip's stops go in one statement (75 rows is 975 parameters, under sqlite's 999), not one each.
+    for i in range(0, len(vals), 75):
+        part = vals[i:i + 75]
+        c.execute("INSERT INTO bt_stop_events(" + ", ".join(EVENT_COLS) + ") VALUES "
+                  + ",".join(["(?,?,?,?,?,?,?,?,?,?,?,?,?)"] * len(part))
+                  + " ON CONFLICT(date, service_id, seq) DO UPDATE SET "
+                  + ", ".join("%s=excluded.%s" % (k, k) for k in EVENT_COLS[3:]), [x for row in part for x in row])
     # A stop removed from the timetable since the last run must not linger in the results.
     c.execute("DELETE FROM bt_stop_events WHERE date=? AND service_id=? AND updated<>?", (date, service_id, now))
     lp = result.last_ping
@@ -234,6 +249,12 @@ def save_trip(c, date, service_id, reg, result, now):
 def trip_state(c, date, service_id):
     r = c.execute("SELECT data FROM bt_trip_state WHERE date=? AND service_id=?", (date, service_id)).fetchone()
     return json.loads(r[0]) if r else None
+
+
+def trip_states(c, date):
+    """{service_id: state} for every trip of one departure date, in one statement."""
+    rows = c.execute("SELECT service_id, data FROM bt_trip_state WHERE date=?", (date,)).fetchall()
+    return {r[0]: json.loads(r[1]) for r in rows}
 
 
 def stop_events(c, date_from, date_to, service_id=None):

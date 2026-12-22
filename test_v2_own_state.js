@@ -144,7 +144,7 @@ function load(store, o) {
         const only = /[?&]store=([^&]+)/.exec(u), defer = /[?&]defer=([^&]+)/.exec(u);
         const inStores = only ? decodeURIComponent(only[1]).split(',') : null;
         const outStores = defer ? decodeURIComponent(defer[1]).split(',') : [];
-        server.pulls.push({ since, who: who(opts), only: !!only });
+        server.pulls.push({ since, who: who(opts), only: !!only, defer: decodeURIComponent((/[?&]defer=([^&]*)/.exec(u) || [])[1] || '') });
         const all = server.rows.filter((r) => r.rev > since && (!inStores || inStores.indexOf(r.store) >= 0)
           && outStores.indexOf(r.store) < 0).sort((a, b) => a.rev - b.rev);
         const page = all.slice(0, server.page);
@@ -265,6 +265,7 @@ function oldAppState() {
       photoQueue: JSON.stringify({ 'jobcards|j-mine|billPhotos': 'data:image/png;base64,TUlORQ' }),
       lastRev: '50', lastRevDeferred: '50', tableMax: '50', pullScope: 'full:v2', clockOffset: '0',
       syncHeal_pullPaging_v1: '1', syncBackfill_compdefvendtrip_v1: '1',
+      v2ReadAgain: '1',                        // what every copy reads again once is case 8's; here, the hand-over's own rule
     };
     const before = sharedOf(s);
     const h = load(s, { databases: async () => [{ name: 'garage-saathi-v2', version: 29 }],
@@ -448,6 +449,34 @@ function oldAppState() {
     check('...and so does a sign-in that widens what this device may read', !!r2.user && had2 && !s2.v2Reread && !h2.Sync.info().reread,
       'set up ' + had2 + ', after the sign-in ' + s2.v2Reread);
     h2.stopTimers();
+  }
+
+  /* 8. ONCE FOR EACH PERSON'S COPY, what an earlier build left wrong on it is read again: a record its server's pull had
+   * passed over, and one this device kept its own copy of because its clock ran ahead. */
+  {
+    const s = { v2OwnState: '{"settled":true}', v2ReplicaFor: 'u-owner', v2Token: tok('u-owner'), v2SyncActor: 'u-owner', v2Outbox: '[]',
+      v2LastRev: '30', v2LastRevDeferred: '30', v2TableMax: '30', v2PullScope: 'full:v2', v2ClockOffset: '0',
+      v2SyncHeal_pullPaging_v1: '1', v2SyncBackfill_compdefvendtrip_v1: '1' };
+    const rows = [
+      { store: 'vendors', id: 'v5', rev: 5, data: vendor('v5', T0 + 5, 'Passed over') },
+      { store: 'vendors', id: 'v20', rev: 20, data: vendor('v20', T0 + 20, 'Renamed by the office') },
+    ];
+    const days = [];
+    for (const day of ['the first opening', 'the next']) {
+      const h = load(s, { rows, page: 1 });
+      if (!days.length) await h.DB.putRaw('vendors', vendor('v20', T0 + 600000, 'Old name, stamped ten minutes ahead'));
+      h.Sync.start({});
+      let fell = false;
+      for (let i = 0; i < 5; i++) { await h.Sync.tick(); await settle(20); fell = fell || !h.Sync.info().complete; }
+      const v20 = await h.DB._rawGet('vendors', 'v20');
+      days.push({ again: h.server.pulls.filter((p) => p.since < 30), v5: !!(await h.DB._rawGet('vendors', 'v5')), v20: v20 && v20.name, fell, lastRev: h.Sync.info().lastRev, left: s.v2Reread });
+      h.stopTimers();
+    }
+    const [one, two] = days;
+    check('8. a copy an earlier build left wrong: both records are right at the first opening of this one', one.v5 && one.v20 === 'Renamed by the office', JSON.stringify(one));
+    check('...a page a tick, without the GPS events, and nothing on the screen went back to "loading"',
+      JSON.stringify(one.again.map((p) => [p.since, p.defer])) === '[[0,"gpsevents"],[5,"gpsevents"]]' && !one.fell && one.lastRev === 30 && !one.left, JSON.stringify(one));
+    check('...and never again', two.again.length === 0, JSON.stringify(two.again));
   }
 
   console.log(fails ? '\n' + fails + ' FAILED' : '\nall passed');

@@ -133,7 +133,7 @@ def build(seed=11):
         rows.append(("gatepasses", gp["id"], json.dumps(gp, separators=(",", ":")), now, rev))
     with S._lock:
         c = _prev_db()
-        c.executemany("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)", rows)
+        c.executemany("INSERT OR REPLACE INTO records(store,id,data,updatedAt,rev) VALUES(?,?,?,?,?)", rows)
         c.commit()
         c.close()
     info["passes"] = PASSES

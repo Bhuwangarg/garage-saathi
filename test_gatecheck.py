@@ -92,6 +92,22 @@ check("a driver cannot start a check for a bus that is not theirs",
 check("a check must start open", push(DRV, "gatechecks", dict(base, id="gc-y", status="released"))["rejected"] == 1)
 check("the driver starts their own check", push(DRV, "gatechecks", base)["applied"] == 1)
 check("userId is stamped from the token", stored("gc-1")["userId"] == "u-drvA")
+# What the server writes on a check, a phone cannot start one with: v1 shows the past decisions as the check's history.
+for who, actor in (("the driver", DRV), ("a supervisor", SUPER)):
+    made_up = dict(base, id="gc-made-up-" + actor["id"], sentAt=5, releasedAt=6,
+                   pastDecisions=[{"by": "u-owner", "verdict": "go", "reason": "AC is fine", "at": 5}])
+    check("%s starts a check with an owner's go on it that nobody gave, sent and released: none of it is stored" % who,
+          push(actor, "gatechecks", made_up)["applied"] == 1
+          and not {"sentAt", "releasedAt", "pastDecisions"} & set(stored(made_up["id"])))
+# Both apps leave userId to the server, so until the phone has pulled its start back the next save has none.
+early = dict(base, id="gc-early")
+push(DRV, "gatechecks", early)
+check("the driver passes an item before the phone has pulled the start back",
+      push(DRV, "gatechecks", dict(early, items={"water": {"ok": True}}))["applied"] == 1
+      and stored("gc-early")["userId"] == "u-drvA" and stored("gc-early")["items"] == {"water": {"ok": True}})
+check("...but cannot make it somebody else's check",
+      push(DRV, "gatechecks", dict(stored("gc-early"), userId="u-drvB"))["rejected"] == 1)
+check("...nor nobody's", push(DRV, "gatechecks", dict(stored("gc-early"), userId=None))["rejected"] == 1)
 
 # Filling and releasing.
 cur = dict(stored("gc-1"))
@@ -137,6 +153,8 @@ check("…and the earlier failure stays on record", o.get("failedBefore") == ["a
 check("fixed and all passed → released", push(DRV, "gatechecks", dict(o, items=all_pass(), status="released"))["applied"] == 1)
 r = stored("gc-1")
 check("released is stamped by the server", isinstance(r.get("releasedAt"), int) and r.get("failedBefore") == ["ac"])
+push(DRV, "gatechecks", dict(r, releasedAt=1))
+check("...and the driver cannot write another time over it", stored("gc-1")["releasedAt"] == r["releasedAt"])
 check("a released check is locked", push(DRV, "gatechecks", dict(r, items=fail, status="open"))["rejected"] == 1)
 check("…even for the owner", push(OWNER, "gatechecks", dict(r, status="held", decision={"reason": "x"}))["rejected"] == 1)
 
@@ -160,7 +178,28 @@ check("a re-sent check can be decided again",
 g = stored("gc-4")
 check("…and the earlier hold is kept as history",
       [d["verdict"] for d in g.get("pastDecisions", [])] == ["hold"] and g["decision"]["verdict"] == "go")
+# An answer changed on a held check, in one write: the check opened again with it, as both apps on the phone save it
+# (next/screens/tonight.js and v2/screens/gate.js writeItem). The hold stays on it until the office decides again.
+g5 = dict(base, id="gc-5")
+push(DRV, "gatechecks", g5)
+push(DRV, "gatechecks", dict(stored("gc-5"), items=fail, status="awaiting"))
+push(SUPER, "gatechecks", dict(stored("gc-5"), status="held", decision={"reason": "fix AC"}))
+h5, worn = stored("gc-5"), dict(fail, tyres={"ok": False, "note": "worn"})
+check("an answer changed on a held check that still says held is refused",
+      push(DRV, "gatechecks", dict(h5, items=worn))["refused"][0]["reason"] == "invalid gate check status" and stored("gc-5") == h5)
+check("…and with the check opened again in the same write it is taken, the hold still on it",
+      push(DRV, "gatechecks", dict(h5, items=worn, status="open"))["applied"] == 1
+      and stored("gc-5")["status"] == "open" and stored("gc-5")["items"]["tyres"]["ok"] is False
+      and stored("gc-5")["decision"] == h5["decision"])
+check("…then the next sending goes to the office, and is decided on its own",
+      push(DRV, "gatechecks", dict(stored("gc-5"), status="awaiting"))["applied"] == 1
+      and stored("gc-5")["sentAt"] >= h5["sentAt"] and stored("gc-5")["failedBefore"] == ["ac", "tyres"]
+      and push(OWNER, "gatechecks", dict(stored("gc-5"), status="approved", decision={"reason": "tyre changed"}))["applied"] == 1
+      and [d["reason"] for d in stored("gc-5")["pastDecisions"]] == ["fix AC"])
 check("history cannot be forged by the office", push(OWNER, "gatechecks", dict(g, status="held", pastDecisions=[], decision={"reason": "x"}))["rejected"] == 1)
+push(DRV, "gatechecks", dict(g, pastDecisions=[], sentAt=1))
+check("...nor by the driver, nor when it went to the office",
+      [stored("gc-4").get(k) for k in ("pastDecisions", "sentAt")] == [g["pastDecisions"], g["sentAt"]])
 
 # The office alert fires once, when a check first goes to the office.
 sent = []
@@ -171,6 +210,34 @@ push(DRV, "gatechecks", dict(stored("gc-3"), items=fail, status="awaiting"))
 check("office is alerted when a bus waits at the gate", len(sent) == 1 and "RJ09PA6141" in sent[0][0] and "ac" in sent[0][1])
 push(DRV, "gatechecks", stored("gc-3"))
 check("…and not again on a re-push", len(sent) == 1)
+
+# A check run with no signal, the push of its start lost as well: the server sees it for the first time as sent to the
+# office, or as passed (contract 4.4). Refused, "a gate check starts open", so was every Retry of it, and all ten
+# answers had to be given again. It is its start and that step, one after the other, and every rule of both holds.
+for who, actor in (("the driver", DRV), ("a supervisor", SUPER)):
+    def first(rid, **over):
+        return push(actor, "gatechecks", dict(base, id="gc-late-" + rid + actor["id"], **over))["applied"] == 1
+    t0 = S.now_ms()
+    del sent[:]
+    check("%s's check that comes for the first time as sent is taken, its time and its sender the server's" % who,
+          first("sent", items=fail, status="awaiting", sentAt=5, userId="u-forged"))
+    g = stored("gc-late-sent" + actor["id"]) or {}
+    check("...and the office is told of it", g.get("status") == "awaiting" and g.get("userId") == actor["id"]
+          and g.get("sentAt", 0) >= t0 and "releasedAt" not in g and len(sent) == 1)
+    check("...and decides on it", bool(g) and push(OWNER, "gatechecks", dict(g, status="held", decision={"reason": "AC first"}))["applied"] == 1)
+    check("one that comes as passed is taken too", first("passed", items=all_pass(), status="released")
+          and (stored("gc-late-passed" + actor["id"]) or {}).get("releasedAt", 0) >= t0)
+    check("...not one with an item failed, or not answered, or without its photo",
+          not first("no1", items=fail, status="released") and not first("no2", items=dict(half["items"]), status="released")
+          and not first("no3", items=noPhoto, status="released"))
+    check("...nor one with nothing for the office to decide", not first("no4", items=all_pass(), status="awaiting"))
+    check("...nor one that says the office has decided",
+          not first("no5", items=fail, status="approved") and not first("no6", items=fail, status="held")
+          and not first("no7", items=fail, status="awaiting", decision={"reason": "go"}))
+    check("...nor one of another bus, or from tomorrow, or with a service that is markup",
+          not first("no8", items=fail, status="awaiting", busId="bus-2")
+          and not first("no9", items=fail, status="awaiting", startedAt=S.now_ms() + 86400000)
+          and not first("no10", items=fail, status="awaiting", serviceId='"><x'))
 
 print("\n%d failed" % len(fails) if fails else "\nall passed")
 raise SystemExit(1 if fails else 0)

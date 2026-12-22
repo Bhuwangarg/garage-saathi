@@ -83,7 +83,7 @@ def seed(M, rows):
     with M._lock:
         c = M.db()
         c.execute("DELETE FROM records")
-        c.executemany("INSERT INTO records VALUES(?,?,?,?,?)", rows)
+        c.executemany("INSERT INTO records(store,id,data,updatedAt,rev) VALUES(?,?,?,?,?)", rows)
         c.commit()
         c.close()
 

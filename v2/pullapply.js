@@ -19,16 +19,109 @@
   /* How far ahead of us a local timestamp may be before we stop believing it.
    * A device with a wrong clock -- or a forged write pulled before the server
    * started clamping timestamps -- would otherwise outrank every later correction
-   * for as long as that clock says so. */
-  const FUTURE_MS = 86400000;   // 24h
+   * for as long as that clock says so.
+   *
+   * The server's own allowance (sync_server.py, MAX_FUTURE_SKEW_MS), measured
+   * against the server's clock: sync.js hands in its corrected `now`. It was a
+   * day (server bug D3, 17 Dec 2026), so a PC three hours fast kept its own
+   * stamp, which the server had already clamped, and read every later edit by
+   * somebody else as older than its copy. A stamp the server would not have
+   * stored is read as no stamp at all -- the server's copy lands, and
+   * keepPending puts this device's unsent fields back on top. Capping it at
+   * now + 5 minutes instead would still outrank every edit the server holds,
+   * for as long as the clock stayed fast: the same bug. */
+  const FUTURE_MS = 5 * 60 * 1000;
 
   const sameVal = function (a, b) {
     return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
   };
 
+  /* WHAT OF A GATE CHECK MAY GO BACK ON TOP OF A NEWER COPY OF IT (contract 4.7, the amendment of 22 Dec 2026). One
+   * helper for the two places that put a pending change back, the pull (decidePage) and the re-apply after a stale
+   * refusal (v2/sync.js reapplyStale), so the two cannot drift.
+   *
+   * Any other field a device changes says the same on a newer copy. A gate check's `status` and `decision` are steps,
+   * and a step answers the check as it stood when it was taken. What identifies that check is its sending: `sentAt`, which
+   * the server stamps each time the person at the bus sends it, its items unable to change between one and the next. So
+   * a step goes back only on a copy still where this device's change started, at the same status and the same sentAt.
+   * Put back on one sent again since, an approval given when only the AC had failed landed on a worn tyre nobody in
+   * the office had seen, and the server could not tell, the base having moved with it. Put back on one the office had
+   * answered, it told the person at the bus "waiting" for a bus that could go.
+   *
+   * `moved`: a copy that is not there any more is written whatever the two stamps say. The office decides at 10:01 on
+   * the copy from before the 10:00 sending, so its own stamp is the later one; skipped for that, the new sending never
+   * came again, the cursor being past it, and the phone said "approved" for good for a check the server held as
+   * waiting. A pull carries the server's row as it stands, so this never brings back an older one.
+   *
+   * A GO OR A HOLD LEFT OUT is told to its author (`refused`, the reason, which the screens match word for word) unless
+   * it stands (`landed`). It stands when the arriving copy carries that decision by that person, given on the sending
+   * they saw or a later one: it reached the server and the answer was lost, or they gave it from another device too.
+   * It may be a past one by now, the check sent again or decided by somebody else after it. Nobody may read "not
+   * accepted" about it. Somebody else's answer in its place is the other case: theirs did not count, and they are
+   * told, whether or not anything is left for them to decide. `at` keeps a hold the same person gave an earlier sending
+   * in the same words from passing for this one. Neither, where the row here holds a decision as the server stamped it:
+   * that is the server's copy, written by a page cut off before it could move the base, and nothing of this device's
+   * is left on it to speak of.
+   *
+   * `done`: with the steps left out, the copy holds this device's value of everything it changed, so there is nothing
+   * more to send, and the key leaves the list with the write. Sent all the same, it would name nothing, and once the
+   * check had moved on again the gate check's rules would refuse it ("only a check waiting for the office can be
+   * approved or held"): a decision that stands, told as not accepted after all.
+   *
+   * `base` is what the change started from (DB.touchedMany). With no status in it and none among the changed names, it
+   * is an earlier build's snapshot, which holds the items alone, and nothing here applies. With the status among them
+   * it is a check made on this device: that starts open, here and on the server.
+   *
+   * Returns { names: the fields to put back, left: the ones not, moved, refused, landed, done }. */
+  const GATE_STEPS = ['status', 'decision'];
+  const GATE_MOVED = 'this check changed after you decided: look at it again, then decide';
+  function gateSteps(store, copy, local, names, base, who) {
+    const all = Array.isArray(names) ? names : [];
+    const out = { names: all, left: [], moved: false, refused: '', landed: false, done: false };
+    if (store !== 'gatechecks' || !copy || !local || !base) return out;
+    if (base.status === undefined && all.indexOf('status') < 0) return out;
+    const from = base.status === undefined ? 'open' : base.status;
+    if (sameVal(copy.status, from) && sameVal(copy.sentAt, base.sentAt)) return out;
+    out.moved = true;
+    out.names = all.filter(function (f) { return GATE_STEPS.indexOf(f) < 0; });
+    out.left = GATE_STEPS;
+    const verdict = local.status === 'approved' ? 'go' : local.status === 'held' ? 'hold' : '';
+    const mine = local.decision || {};
+    const made = [copy.decision].concat(copy.pastDecisions).filter(Boolean);
+    // A go or a hold among what was left out, and not one the server stamped.
+    if (verdict && out.names.length < all.length && !made.some(function (d) { return sameVal(d, mine); })) {
+      out.landed = made.some(function (d) {
+        return d.by === who && d.verdict === verdict && d.reason === mine.reason && (d.at || 0) >= (base.sentAt || 0);
+      });
+      if (!out.landed) out.refused = GATE_MOVED;
+    }
+    out.done = !out.refused && out.names.every(function (f) { return sameVal(local[f], copy[f]); });
+    return out;
+  }
+
+  /* WHAT OF A PENDING CHANGE IS STILL OURS ON AN ARRIVING COPY (contract 4.7, "Sent again", 22 Dec 2026). A push whose
+   * answer was lost may have been taken, and the copy that comes says so: `heard`, { page: number }, the last sending of
+   * each page of this person's that it holds (null when the server cannot say; then every name stays). A field whose
+   * value here was in one of them has reached the server: what the copy holds there came after it, and is taken. A
+   * field back at the value its change started from is ours only if the server took another value from us in between.
+   * `names` is every field changed or once sent, `base._sent` what is known of the sendings (v2/db.js touchedMany). */
+  function sentOf(base, f) {
+    const sent = base && base._sent;
+    return sent && Object.prototype.hasOwnProperty.call(sent, f) ? sent[f] : null;
+  }
+  function took(heard, sending) { return !!heard && !!sending && (heard[sending[0]] || 0) >= sending[1]; }
+  function stillOurs(names, base, heard) {
+    if (!heard || !Array.isArray(names)) return names;
+    return names.filter(function (f) {
+      const s = sentOf(base, f);
+      return !s || (!took(heard, s.w) && (!s.back || took(heard, s.a)));
+    });
+  }
+
   /* records: the page, already validated (store known, data an object, key matching).
    * locals:  { "store|id": row|null } for exactly those records, read in bulk.
    * opts.now:       the clock, injected so this is testable.
+   * opts.again:     the page is one of the table read again: see where it is used.
    * opts.inOutbox:  (key) => boolean, whether we still owe the server that record.
    * opts.touched:   { "store|id": [field names] } for the keys we still owe, read in
    *                 bulk from DB.touched() before this runs. A map rather than a
@@ -38,9 +131,22 @@
    * opts.bases:     { "store|id": { field: value } }, the value each of those fields had
    *                 when this device started its change (DB.touchedMany's base), read
    *                 in the same bulk read. Without it a field collides whenever the
-   *                 server's copy is not ours, as before.
+   *                 server's copy is not ours, as before. An `updatedAt` in it is the
+   *                 stamp of the copy a REFUSED change started from: sync.js hands it
+   *                 in for those alone, and it decides what is news (below).
+   * opts.sameBase:  (base, value) => boolean, whether a value is still the one in
+   *                 opts.bases (DB.sameBase). The snapshot keeps a field too big to
+   *                 hold as its hash and length, and only db.js can compare that.
+   *                 Without it, the values' JSON, as before.
+   * opts.rFields:   { store: [field names] }, the fields that may collide (DB.rFields,
+   *                 contract §4.4's R fields): see keepPending. Without it every
+   *                 field named may collide, as before.
+   * opts.by:        (key) => the id of the person whose change that is. With it, what
+   *                 of a gate check may be put back is gateSteps' to say. Without it
+   *                 every named field is, as before: a sync.js that hands none in
+   *                 would tell nobody of the decision left out.
    *
-   * Returns { winners, merges, conflicts }:
+   * Returns { winners, merges, conflicts, refused, landed, done, left }:
    *   winners   - records to write, in page order. A record whose key is still in
    *               the outbox is written with this device's own pending fields put
    *               back on top, so the server's copy lands without the local edit
@@ -53,6 +159,15 @@
    *               holding, and no domain rule decides between them. Named with a
    *               reason so it can be surfaced with a Retry -- never as a number in
    *               a toast, and never as a dialog.
+   *   refused   - [{ key, store, id, reason }] for a go or a hold on a gate check
+   *               that has moved on since: not put back, and its author is to be
+   *               told. landed: the keys of those that stand. done: the keys with
+   *               nothing left to send once their copy is written. gateSteps says
+   *               which is which. All of them are winners, and in merges too; what
+   *               becomes of the key instead is v2/sync.js noteSteps'.
+   *   left      - { key: [field names] }, a gate check's steps that were not put
+   *               back: this device's word on them is given up, so a later push
+   *               names them only if they are changed again (DB.rebase).
    *
    * Why this file no longer discards a pending edit. v1 removed the key from the
    * outbox and counted a conflict, so the local change was gone and the user was
@@ -74,10 +189,17 @@
     const inOutbox = typeof o.inOutbox === 'function' ? o.inOutbox : function () { return false; };
     const touched = o.touched || {};
     const bases = o.bases || {};
+    const sameBase = typeof o.sameBase === 'function' ? o.sameBase : sameVal;
+    const rFields = o.rFields && typeof o.rFields === 'object' ? o.rFields : null;
+    const by = typeof o.by === 'function' ? o.by : null;
     const ls = locals || {};
     const winners = [];
     const merges = [];
     const conflicts = [];
+    const refused = [];
+    const landed = [];
+    const done = [];
+    const left = {};
 
     for (let i = 0; i < records.length; i++) {
       const r = records[i];
@@ -90,15 +212,31 @@
        * stripped copy of every review it had already stored. */
       const unredact = !!(local && local._redacted && !(r.data && r.data._redacted));
 
-      const localTs = local ? (local.updatedAt || 0) : 0;
+      /* Under a change the server REFUSED, news is a copy newer than the one the change started from, not one newer than
+       * the change: no push of it will bring the server's copy back, and the cursor does not come this way twice. A
+       * mechanic taken off a card at 14:00 who wrote a note on it at 14:10 with no signal had the note refused ("you are
+       * not on this job") and the copy that takes the card off him skipped as older than his note: the card stayed in
+       * his My work until he let the note go (test_seam_data.js, 5b). His change stays on top of it, refused and told.
+       * A change still on its way keeps the rule it had: its push is where the two copies meet. */
+      const from = local && bases[key] ? bases[key].updatedAt : undefined;
+      const localTs = Number.isInteger(from) ? from : local ? (local.updatedAt || 0) : 0;
       const localAt = localTs > now + FUTURE_MS ? 0 : localTs;
       const remoteTs = (r.data && r.data.updatedAt) || 0;
+      const owed = inOutbox(key);
+      const step = owed && by ? gateSteps(r.store, r.data, local, touched[key], bases[key], by(key)) : null;
 
-      if (!local || unredact || remoteTs > localAt) {
-        winners.push(inOutbox(key) ? keepPending(r, local, unredact, touched[key], merges, conflicts, bases[key]) : r);
+      /* A page of the re-read (opts.again; v2/sync.js readAgainOnce): with nothing of ours on its way the server's copy is
+       * right whichever is stamped later. The copy to be put right is one stamped by a clock that ran ahead. */
+      if (!local || unredact || remoteTs > localAt || (o.again && !owed && remoteTs !== localTs) || (step && step.moved)) {
+        if (step && step.refused) refused.push({ key: key, store: r.store, id: r.id, reason: step.refused });
+        if (step && step.landed) landed.push(key);
+        if (step && step.done) done.push(key);
+        if (step && step.moved) left[key] = step.left;
+        winners.push(owed ? keepPending(r, local, unredact, stillOurs(step ? step.names : touched[key], bases[key], r.heard),
+                                        merges, conflicts, bases[key], sameBase, rFields ? (rFields[r.store] || []) : null) : r);
       }
     }
-    return { winners: winners, merges: merges, conflicts: conflicts };
+    return { winners: winners, merges: merges, conflicts: conflicts, refused: refused, landed: landed, done: done, left: left };
   }
 
   /* The remote record to write for a key we still owe the server, and which bucket
@@ -106,30 +244,39 @@
    * into `conflicts`. Never mutates what it is handed -- sync.js writes these same
    * objects and also computes the cursor from them.
    *
-   * `fields` is what DB.touched() named: the top-level fields this device altered,
-   * measured against the base recorded when the edit was made. Only contract §4.4's
-   * **R** fields are ever recorded, because every F store is merged on the server
-   * and never reaches a collision at all.
+   * `fields` is what DB.touchedMany() named: every top-level field this device
+   * altered, measured against the whole copy its change started from (v2/db.js),
+   * less a gate check's steps where the check has moved on (gateSteps).
+   * Every one is put back on top of the server's copy, whatever kind of field it
+   * is, because the key kept here pushes the row as it then stands, naming those
+   * same fields: one left at the server's value would go back to the server as
+   * this device's change, and its own change would be gone. That is how labour
+   * hours saved offline were lost when only R fields were named (D2, third
+   * revision, 19 Dec 2026): the pull wrote the server's hours over them and the
+   * push sent the server's hours home.
+   *
+   * Only `rFields` (opts.rFields: contract §4.4's R fields) may collide. Every
+   * other field has a domain rule the server applies to the push -- the larger of
+   * two labour hours, the union of two lists of part requests -- so two authors of
+   * one is not a thing to tell a person. The price of putting it back is that this
+   * device shows its own value of it, not the other author's, until its push lands
+   * and the merged copy comes back: one push, or as long as a push is held (a close
+   * waiting for its photos, v2/sync.js).
    */
-  function keepPending(r, local, unredact, fields, merges, conflicts, base) {
-    /* Nothing of ours to name: either the store has no R fields at all -- the
-     * ordinary case -- or the base was never recorded or was too large to hold.
-     * Both are the same answer here, and it is the same answer sync.js gives on a
-     * stale refusal: do not guess which field was whose. Keep the key, write the
-     * server's copy, and let the next push have the second look. If the server
+  function keepPending(r, local, unredact, fields, merges, conflicts, base, sameBase, rOnly) {
+    /* Nothing of ours to name: either the store keeps no snapshot at all -- the
+     * ordinary case -- or none was recorded, or an earlier build's was too large to
+     * hold. All are the same answer here, and it is the same answer sync.js gives
+     * on a stale refusal: do not guess which field was whose. Keep the key, write
+     * the server's copy, and let the next push have the second look. If the server
      * refuses that push as stale and there is still nothing to name, sync.js
      * surfaces it with a reason and a Retry, which is where an unnameable
      * collision belongs.
      *
-     * Say what this does NOT fix, because it looks fixed. DB.touched() records a
-     * base only for contract §4.4's R stores -- correct for the push path it was
-     * built for, where every F store is merged on the server and never refused.
-     * Pull-apply is a different path and an F store does reach it: a pending
-     * `routes` or `meta` edit that has not been pushed yet is overwritten by the
-     * arriving copy, and the key kept here then pushes the server's own data back.
-     * The key is no longer dropped, which is this slice; the payload behind it is
-     * only as good as the base DB.touched() has. Widening that base to the F
-     * stores is a change to v2/db.js and belongs to whoever owns it. */
+     * v2/db.js keeps a snapshot only for the five stores that hold contract §4.4's
+     * R fields. A pending `parts` or `meta` edit written over here pushed the
+     * server's own data back, so v2/sync.js hands this no copy of such a record while
+     * a change of it waits: the two meet at the push (meetsAtPush there). */
     const names = Array.isArray(fields) ? fields : [];
     /* An unredaction is not an edit of ours and the local copy is strictly less
      * information, so putting its fields back would write a stripped value over a
@@ -145,7 +292,7 @@
     const known = !!base && typeof base === 'object';
     for (let i = 0; i < names.length; i++) {
       const f = names[i];
-      /* A field we changed collides only when the server's copy of it is neither our
+      /* An R field we changed collides only when the server's copy of it is neither our
        * value nor the value we started from: then the other device set it to something
        * else, there is one field and two authors, and §4.4 gives no domain rule that
        * decides an R field -- the residual the contract says must be surfaced rather
@@ -154,8 +301,12 @@
        * the server yet, which is what a close held while its photos wait looks like
        * (round 3, returned a fourth time: "stale-conflict (status)" was said for a card
        * whose close had not been sent, when the owner asked for a part on it). Our value
-       * is put back on top either way. Without a base, as before: not ours collides. */
-      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);
+       * is put back on top either way. Without a base, as before: not ours collides. Nor when the server has had a
+       * value of ours for it since (stillOurs): what it holds is that one, high where we now say normal again, and
+       * nobody else's -- or somebody's who saw it. */
+      const s = sentOf(base, f);
+      const mayCollide = (!rOnly || rOnly.indexOf(f) >= 0) && !(s && took(r.heard, s.a));
+      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);
       if (local[f] === undefined) delete data[f];
       else data[f] = local[f];
     }
@@ -206,11 +357,15 @@
      * up. That is why the app could be "loaded" and still show empty figures for
      * a minute: the screens were waiting on records that had no reason to be last.
      *
-     * 'first' asks for those stores alone, on their own cursor. It is one or two
-     * pages, so the home fills almost immediately, and the full drain behind it
-     * re-sends those same records -- which costs a little bandwidth and nothing
-     * else, because decidePage() sees they are not newer and skips them. Paying
-     * that twice on one sync is worth a home screen that is right in a second.
+     * 'first' asks for those stores alone, on their own cursor. It is a few pages
+     * (the owner's 7 at fleet size, a mechanic's 2), so the home fills long before
+     * the drain does, and the full drain behind it re-sends those same records --
+     * bandwidth and a second read of each, not a second write, because
+     * decidePage() sees they are not newer and skips them. Paying that twice on
+     * one sync is worth a home screen that is right early: without this pass the
+     * owner's first-screen stores were complete at 24.3 s, with it at 12.7 s (the
+     * sweep's speed audit, 17 Dec 2026), and less since FIRST_STORES lost its two
+     * history stores (below).
      */
     if (!main) return ['first', 'defer', 'only'];
     // An interrupted first sync. Finish the deferred stores on their own cursor
@@ -310,13 +465,40 @@
    * GATECHECKS_HISTORY_DAYS send window would be strictly better; that is
    * retention policy and therefore the owner's call, so it sits in contract §9(g)
    * rather than here. v1 has the identical gap and v1's copy of this file is not
-   * changed -- that too goes to the owner. */
+   * changed -- that too goes to the owner.
+   *
+   * TWO NAMES WERE TAKEN OUT for the sweep's speed audit (cause #3, 17 Dec 2026).
+   * On the owner's first sync at fleet size this pass was 11 pages and 20,193
+   * records, every one of them sent again by the full drain behind it, and 7,000
+   * were two history stores no first screen draws:
+   *
+   *   rbreviews   OUT (4,000). Nothing in Saathi Next reads it -- its Reviews tab
+   *               asks the server -- and v2's Reviews and Today read it when they
+   *               mount, from whatever the drain has brought.
+   *   stockmoves  OUT (3,000). It only ever explains a shortfall in the newest
+   *               count in `audits`, which this pass has never carried, so the
+   *               stock rows of the Inbox (and v2's Attention) were never drawn
+   *               from it. Behind the pass the two arrive in rev order, a count
+   *               before the move that explains it, so on a first sync that
+   *               shortfall can show for the pages in between: the window every
+   *               store outside this list already has.
+   *   attendance  KEPT, though for the owner and the supervisor it is the biggest
+   *               store here (6,000) and neither home draws it. Everyone else is
+   *               sent only their own rows, and My work and Me draw from them
+   *               whether the person has checked in; without it Me offers Check
+   *               in for the whole drain. A pass that differs by role is what
+   *               would spare the two managers, and it is a bigger change.
+   *
+   * Measured on the audit's fixture, two runs each: the owner's pass 7 pages and
+   * 13,193 records, done 7.9-8.0 s after the PIN instead of 12.3-13.4 s, and the
+   * whole first sync 4-8 s sooner; the storekeeper's 4 pages, done 4.5-4.7 s
+   * instead of 6.0-6.1 s. */
   const FIRST_STORES = ['meta', 'users', 'buses', 'parts', 'jobcards', 'drivers',
-                        'challans', 'fuel', 'rbreviews', 'incidents', 'routes',
-                        'vendors', 'components', 'attendance', 'stockmoves', 'breakdowns',
+                        'challans', 'fuel', 'incidents', 'routes',
+                        'vendors', 'components', 'attendance', 'breakdowns',
                         'gatechecks', 'driverreports', 'crewnotes', 'nightlist'];
 
-  const api = { decidePage: decidePage, byStore: byStore, drainPlan: drainPlan,
+  const api = { decidePage: decidePage, gateSteps: gateSteps, byStore: byStore, drainPlan: drainPlan,
                 FIRST_STORES: FIRST_STORES,
                 replicaState: replicaState, FUTURE_MS: FUTURE_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

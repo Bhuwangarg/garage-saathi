@@ -54,6 +54,27 @@ check("missing header fails when a secret is set", W.verify_signature(BODY, None
 check("no secret configured -> no check", W.verify_signature(BODY, None, "") is True)
 check("tampered body fails", W.verify_signature(b'{"entry":[1]}', good, SECRET) is False)
 
+
+def answer(sig):
+    """verify_signature's answer, or the exception it raised. A header reaches it as whatever its sender
+    put there, read as latin-1, so a character outside ASCII is a str compare_digest refuses to take."""
+    try:
+        return W.verify_signature(BODY, sig, SECRET)
+    except Exception as e:
+        return e
+
+
+check("a signature with a character outside ASCII in it fails, and does not raise (it was a 500)",
+      answer("sha256=\xe9" + good[8:]) is False)
+check("one of half an emoji's bytes, as latin-1, fails, and does not raise", answer(good[:-3] + "\xed\xa0\xbd") is False)
+_seen, _real = [], W.hmac.compare_digest
+W.hmac.compare_digest = lambda a, b: _seen.append((a, b)) or _real(a, b)
+try:
+    W.verify_signature(BODY, good[:-1] + ("0" if good[-1] != "0" else "1"), SECRET)
+finally:
+    W.hmac.compare_digest = _real
+check("compared by hmac.compare_digest, which takes as long wherever two differ", len(_seen) == 1)
+
 print("\n--- webhook parsing ---")
 PAYLOAD = {"entry": [{"changes": [{"field": "messages", "value": {
     "metadata": {"phone_number_id": "123"},

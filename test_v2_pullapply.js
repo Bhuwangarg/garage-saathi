@@ -4,7 +4,7 @@
  * At the repo root, not in v2/, because scripts/run-tests.py discovers test_*.js
  * at the root only and does not recurse. A test nobody runs is not a test.
  *
- * Two things are under test here and they are unrelated except by file:
+ * Three things are under test here, the first unrelated to the other two except by file:
  *
  *   1. A pulled record that wins over a local row whose key is STILL IN THE OUTBOX
  *      no longer throws that local edit away. v1 deleted the key and counted a
@@ -15,6 +15,9 @@
  *   2. FIRST_STORES was missing the two safety stores, so a re-synced device drew
  *      an empty Attention screen while the records that belong at the top of it
  *      were somewhere behind the full drain.
+ *   3. ...and it carried two history stores no first screen draws, rbreviews and
+ *      stockmoves: 7,000 of the owner's 20,193 first-pass records at fleet size,
+ *      every one sent again by the drain behind it (the sweep's speed audit).
  *
  * The win rules themselves are NOT supposed to have changed, and the last block
  * below checks that against a transcription of the condition, the way
@@ -198,14 +201,17 @@ check('…and a pending edit in the page does not split the transaction', a.txs 
 // combination of timestamp and redaction flag. This is the block that must go red
 // if the pending-edit work changed WHICH copy wins, because that was never the
 // question — the server copy still wins, it just no longer costs the local edit.
+// CHANGED ON PURPOSE (server bug D3, 17 Dec 2026): a local stamp is believed up to
+// five minutes ahead, the server's own allowance, where it was a day; the stamps
+// below straddle both edges, so the old window and the new one each show here.
 function oldRule(r, local, now) {
   const unredact = local && local._redacted && !r.data._redacted;
   const localTs = local ? (local.updatedAt || 0) : 0;
-  const localAt = localTs > now + 86400000 ? 0 : localTs;
+  const localAt = localTs > now + 300000 ? 0 : localTs;
   return !local || unredact || (r.data.updatedAt || 0) > localAt;
 }
 let mismatches = 0, cases = 0;
-const stamps = [0, 1, 50, 100, NOW, NOW + 1000, NOW + 86400000, NOW + 86400001];
+const stamps = [0, 1, 50, 100, NOW, NOW + 1000, NOW + 300000, NOW + 300001, NOW + 86400000, NOW + 86400001];
 for (const rt of stamps) {
   for (const lt of stamps.concat([undefined])) {
     for (const rRed of [false, true]) {
@@ -232,6 +238,36 @@ d = decide([rec('jobcards', 'j1', 100)], { 'jobcards|j1': { id: 'j1', updatedAt:
 check('equal timestamps still lose', d.winners.length === 0);
 d = decide([rec('rbreviews', 'r1', 100)], { 'rbreviews|r1': { id: 'r1', updatedAt: 100, _redacted: true } });
 check('un-redaction still wins at an equal timestamp', d.winners.length === 1);
+
+/* ---- a PC whose clock runs fast (server bug D3, 17 Dec 2026) ---------------
+ * A local stamp was believed up to a DAY ahead. A PC three hours fast -- a Windows 7
+ * machine with a flat CMOS battery -- stamped its own save three hours ahead; the
+ * server clamped the stamp it stored, the PC kept its own, and every later edit by
+ * somebody else read as older than the PC's copy and was never applied there, until
+ * its next save put the old values back. A local stamp more than the server's own
+ * five minutes ahead is now read as no stamp at all, so the server's copy lands.
+ * `now` is the server's clock as the device last measured it (v2/sync.js). */
+const MIN = 60000;
+d = decide([rec('jobcards', 'j1', NOW - MIN, { remark: 'pads replaced - verify' })],
+           { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 180 * MIN, remark: 'check pads' } });
+check('D3 an edit the server holds lands on a PC whose own copy is stamped three hours fast', d.winners.length === 1);
+d = decide([rec('jobcards', 'j1', NOW - MIN)], { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 5 * MIN + 1 } });
+check('D3 …and on one stamped just past the server\'s five minutes', d.winners.length === 1);
+d = decide([rec('jobcards', 'j1', NOW - MIN)], { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 5 * MIN } });
+check('D3 five minutes ahead is still believed, as the server believes it (> not >=)', d.winners.length === 0);
+d = decide([rec('jobcards', 'j1', NOW - MIN)], { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 4 * MIN } });
+check('D3 a copy a few minutes ahead still outranks an older edit', d.winners.length === 0);
+// A change still owed keeps its own fields on top of the copy that lands (keepPending), so believing the
+// server here costs the pending edit nothing.
+d = decide([rec('jobcards', 'j1', NOW - MIN, { remark: 'theirs', priority: 'normal' })],
+           { 'jobcards|j1': { id: 'j1', updatedAt: NOW + 180 * MIN, remark: 'theirs', priority: 'high' } },
+           Object.assign(owed('jobcards|j1', { 'jobcards|j1': ['priority'] }), { bases: { 'jobcards|j1': { priority: 'normal' } } }));
+check('D3 a pending field on a fast-stamped copy is kept on top of the copy that lands',
+      d.winners.length === 1 && d.winners[0].data.priority === 'high' && d.conflicts.length === 0);
+// The server's own allowance, read from the server: the two numbers are one rule, and one of them moving alone
+// is the bug coming back from the other side.
+const SKEW = (/^MAX_FUTURE_SKEW_MS = ([\d *]+)$/m.exec(require('fs').readFileSync(require('path').join(__dirname, 'sync_server.py'), 'utf8')) || [])[1];
+check('D3 the window is the server\'s MAX_FUTURE_SKEW_MS', !!SKEW && P.FUTURE_MS === SKEW.split('*').reduce((a, b) => a * Number(b), 1));
 
 /* ---- no dialog, anywhere in this module -------------------------------- */
 
@@ -302,6 +338,41 @@ check('…while the full drain has not reached them yet',
 check('…and the first pass is far smaller than the drain it got ahead of',
       firstPass.records.length < fullFirstPage.length);
 
+/* ---- job 3: the pass carries what a first screen draws, not history (the sweep's speed audit, cause #3) --------
+ * The pass was written as "one or two pages". On the owner's first sync at fleet size it was 11 pages and 20,193
+ * records, every one of which the full drain behind it sends again, and 7,000 of them were two history stores that no
+ * first screen draws: `rbreviews` (4,000) and `stockmoves` (3,000). Who reads each store is read here out of the
+ * screens themselves, not restated, so a screen that starts drawing one of them on arrival turns a check red. */
+const FS = require('fs'), PATH = require('path');
+const codeOf = (f) => FS.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+function scriptsIn(dir) {
+  const out = [];
+  for (const e of FS.readdirSync(dir, { withFileTypes: true })) {
+    const f = PATH.join(dir, e.name);
+    if (e.isDirectory()) { if (e.name !== 'vendor') out.push(...scriptsIn(f)); } else if (/\.js$/.test(e.name)) out.push(f);
+  }
+  return out;
+}
+const readersOf = (store, dirs) => [].concat(...dirs.map((d) => scriptsIn(PATH.join(__dirname, d))))
+  .filter((f) => new RegExp('[\'"]' + store + '[\'"]|\\.' + store + '\\b').test(codeOf(f)))
+  .map((f) => PATH.relative(__dirname, f).split(PATH.sep).join('/')).sort();
+global.W = global.W || { register: function () {}, t: function (k) { return k; } };   // the Inbox's word table, unused here
+const stockKinds = require('./next/screens/inbox.js').KINDS.concat(require('./v2/screens/attention.js').KINDS)
+  .filter((k) => k.stores.indexOf('stockmoves') >= 0);
+
+check('rbreviews is NOT in the first pass (4,000 rows at fleet size)', P.FIRST_STORES.indexOf('rbreviews') < 0);
+check('…because nothing in Saathi Next reads it (its Reviews tab asks the server); v2\'s Reviews and Today read it when they mount',
+      readersOf('rbreviews', ['next']).length === 0);
+check('stockmoves is NOT in the first pass (3,000 rows at fleet size)', P.FIRST_STORES.indexOf('stockmoves') < 0);
+check('…because its only readers, the Inbox\'s and Attention\'s stock rows, also need the counts in audits, which the pass does not carry',
+      JSON.stringify(readersOf('stockmoves', ['next', 'v2/screens'])) === '["next/screens/inbox.js","v2/screens/attention.js"]'
+      && stockKinds.length === 2 && stockKinds.every((k) => k.stores.indexOf('audits') >= 0) && P.FIRST_STORES.indexOf('audits') < 0);
+// Kept, though it is the biggest of the three for the owner and the supervisor (6,000 rows their homes do not draw):
+// everyone else is sent only their own rows, and a pass that differed by role is a bigger change than this one.
+check('attendance stays in the first pass: My work and Me draw whether this person has checked in, and Me offers Check in until it is read',
+      P.FIRST_STORES.indexOf('attendance') >= 0
+      && ['next/screens/me.js', 'next/screens/mywork.js'].every((f) => readersOf('attendance', ['next/screens']).indexOf(f) >= 0));
+
 /* ---- round 3, returned a fourth time: a field carried forward is not a collision -------------------------------
  * A close held on this phone while its photos wait is not pushed, so the next pull meets a card this phone still owes.
  * The other phone only asked for a part: the server's `status` is still the value this phone started from. That is
@@ -340,11 +411,157 @@ function checkBases(P2, say) {
 checkBases(P, true);
 // Each half of the rule broken once (a check that cannot fail is decoration).
 const SRC_PA = require('fs').readFileSync(require('path').join(__dirname, 'v2', 'pullapply.js'), 'utf8');
-const RULE = '      if (!sameVal(local[f], r.data[f]) && !(known && sameVal(base[f], r.data[f]))) collided.push(f);';
+// CHANGED ON PURPOSE (D2, third revision): the rule now asks first whether the field may collide at all (rFields
+// below) and compares the base through opts.sameBase; each half is broken as before.
+const RULE = '      if (mayCollide && !sameVal(local[f], r.data[f]) && !(known && sameBase(base[f], r.data[f]))) collided.push(f);';
 function paFrom(src) { const box = { module: { exports: {} } }; require('vm').runInNewContext(src, box); return box.module.exports; }
-for (const [what, to] of [['a field carried forward collides again (the base ignored)', '      if (!sameVal(local[f], r.data[f])) collided.push(f);'],
+for (const [what, to] of [['a field carried forward collides again (the base ignored)', '      if (mayCollide && !sameVal(local[f], r.data[f])) collided.push(f);'],
                           ['a field set to something else by the other phone is let go', '      if (false) collided.push(f);']]) {
   check('R4 MUTANT must fail: ' + what, SRC_PA.indexOf(RULE) >= 0 && checkBases(paFrom(SRC_PA.replace(RULE, to)), false) > 0);
+}
+
+/* ---- D2, third revision (19 Dec 2026): every field a change named is put back; only an R field is told -----------
+ * DB.touchedMany now names every top-level field a pending change altered, not the R fields alone: the key kept here
+ * pushes the row as it stands, so a field the pull left at the server's value goes home as this device's change and
+ * the change is gone (labour hours saved offline, lost under a pull this way). Each is put back. Only the R fields
+ * (opts.rFields) may collide: every other has a domain rule the server applies -- the larger labour hours -- and two
+ * authors of one is nothing to tell a person. And a field the snapshot holds as a hash (too big to hold, v2/db.js) is
+ * compared through opts.sameBase, which is the only thing that can read one. */
+const R_OF = { jobcards: ['problem', 'priority', 'remark', 'notes', 'status'], gatechecks: ['items'] };
+// A stand-in for DB.sameBase: a base held as { h, n } matches a value whose JSON has that length and "hash".
+const HASHED = (v) => ({ h: JSON.stringify(v).split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 1000003, 7), n: JSON.stringify(v).length });
+const sameBaseStub = (b, v) => (b && typeof b === 'object' && typeof b.h === 'number' && typeof b.n === 'number' && Object.keys(b).length === 2
+  ? v !== undefined && HASHED(v).h === b.h && HASHED(v).n === b.n : JSON.stringify(b === undefined ? null : b) === JSON.stringify(v === undefined ? null : v));
+function checkWhole(P2, say) {
+  const ok = [];
+  const key = 'jobcards|j1';
+  const run = (P3, serverExtra, local, touched, base, opts) => P3.decidePage([rec('jobcards', 'j1', NOW - 10, serverExtra)], { [key]: local },
+    Object.assign({ now: NOW }, owed(key, { [key]: touched }), { bases: { [key]: base } }, opts || {}));
+  // This phone set labour hours 4 and a note offline from a copy at 1; the other asked for a part and put the hours at 2.
+  const mine = { id: 'j1', labourHours: 4, notes: 'pads done', partRequests: [], updatedAt: NOW - 1000 };
+  const d1 = run(P2, { labourHours: 2, notes: '', partRequests: [{ id: 'pr1' }] }, mine, ['labourHours', 'notes'],
+                 { labourHours: 1, notes: '', partRequests: [] }, { rFields: R_OF, sameBase: sameBaseStub });
+  const w1 = (d1.winners[0] || {}).data || {};
+  ok.push(['W1 a pending field outside R is put back on top of the copy that lands (labour hours 4, not the server\'s 2), the note too, and the server\'s part request lands beside them',
+    w1.labourHours === 4 && w1.notes === 'pads done' && (w1.partRequests || []).length === 1]);
+  ok.push(['W2 …and two authors of a field outside R are not told to anyone: no conflict, the key kept for the server to merge',
+    d1.conflicts.length === 0 && d1.merges.indexOf(key) >= 0]);
+  const d2 = run(P2, { labourHours: 2, notes: 'their note' }, mine, ['labourHours', 'notes'], { labourHours: 1, notes: '' }, { rFields: R_OF, sameBase: sameBaseStub });
+  ok.push(['W3 an R field both phones set is still told, and only it is named', d2.conflicts.length === 1 && JSON.stringify(cf(d2, 0).fields) === '["notes"]']);
+  const d3 = run(P2, { labourHours: 2 }, mine, ['labourHours'], { labourHours: 1 }, { sameBase: sameBaseStub });
+  ok.push(['W4 without opts.rFields, as before: any field named may collide', d3.conflicts.length === 1]);
+  // A gate check whose items are over the snapshot's limit: the base is a hash. The other phone did not touch them.
+  const gk = 'gatechecks|g1';
+  const big = [{ key: 'tyres', ok: false, photos: ['data:image/jpeg;base64,AAAA'] }];
+  const theirs = [{ key: 'tyres', ok: true, photos: ['data:image/jpeg;base64,AAAA'] }];
+  const g = (server, base) => P2.decidePage([rec('gatechecks', 'g1', NOW - 10, { items: server, status: 'awaiting' })],
+    { [gk]: { id: 'g1', items: [{ key: 'tyres', ok: false, photos: [] }], updatedAt: NOW - 1000 } },
+    Object.assign({ now: NOW }, owed(gk, { [gk]: ['items'] }), { bases: { [gk]: { items: base } } }, { rFields: R_OF, sameBase: sameBaseStub }));
+  const g1 = g(big, HASHED(big));
+  ok.push(['W5 a field held as a hash, carried forward untouched by the other phone, is no collision: compared by its hash',
+    g1.conflicts.length === 0 && ((g1.winners[0] || {}).data || {}).items[0].photos.length === 0]);
+  const g2 = g(theirs, HASHED(big));
+  ok.push(['W6 …and one the other phone changed is one, named', g2.conflicts.length === 1 && JSON.stringify(cf(g2, 0).fields) === '["items"]']);
+  // A field this phone took off goes off the copy that lands too.
+  const d4 = run(P2, { labourHours: 2, startAt: 5 }, { id: 'j1', labourHours: 2, updatedAt: NOW - 1000 }, ['startAt'], { labourHours: 2, startAt: 5 },
+                 { rFields: R_OF, sameBase: sameBaseStub });
+  ok.push(['W7 a field this phone took off stays off the copy that lands', !('startAt' in ((d4.winners[0] || {}).data || { startAt: 1 }))]);
+  if (say) ok.forEach(([n, c]) => check(n, c));
+  return ok.filter(([, c]) => !c).length;
+}
+checkWhole(P, true);
+for (const [what, from, to] of [
+  ['every field named may collide again (opts.rFields ignored)', 'const mayCollide = (!rOnly || rOnly.indexOf(f) >= 0) && ', 'const mayCollide = '],
+  ['a base held as a hash is compared as JSON (opts.sameBase ignored)', "    const sameBase = typeof o.sameBase === 'function' ? o.sameBase : sameVal;", '    const sameBase = sameVal;'],
+  ['only R fields are put back', '      if (local[f] === undefined) delete data[f];', '      if (rOnly && rOnly.indexOf(f) < 0) continue;\n      if (local[f] === undefined) delete data[f];']]) {
+  let broken;
+  try { broken = checkWhole(paFrom(SRC_PA.replace(from, to)), false) > 0; } catch (e) { broken = true; }   // a throw is red too
+  check('W MUTANT must fail: ' + what, SRC_PA.indexOf(from) >= 0 && broken);
+}
+
+/* ---- a gate check's go or hold is about the check that was looked at (contract 4.7, the amendment of 22 Dec) ----
+ * What the module decides on its own; the stories, each on the real db.js and sync.js, are in test_v2_gate_steps.js.
+ * `status` and `decision` go back on an arriving copy only where it is still at the status and the sentAt the change
+ * started from. Where it is not, the copy is written whatever the stamps say, and a go or a hold left out is refused
+ * unless the copy carries it. */
+function checkSteps(P2, say) {
+  const ok = [];
+  const key = 'gatechecks|g1', T = NOW - 60 * MIN;                       // T: the sending the office looked at
+  const BASE = { id: 'g1', status: 'awaiting', sentAt: T, items: { ac: 0 }, notes: '' };
+  const GO = Object.assign({}, BASE, { status: 'approved', decision: { reason: 'one trip' }, updatedAt: NOW - MIN });
+  const pull = (server, local, touched, opts) => P2.decidePage([rec('gatechecks', 'g1', NOW - 10 * MIN, server)], { [key]: local },
+    Object.assign({ now: NOW, by: () => 'u-sup' }, owed(key, { [key]: touched }), { bases: { [key]: BASE } }, { rFields: R_OF }, opts || {}));
+  const steps = (server, local, base) => P2.gateSteps('gatechecks', Object.assign({}, BASE, server), local || GO, ['decision', 'status'], base || BASE, 'u-sup');
+  const mine = (d) => ({ decision: Object.assign({ by: 'u-sup', byRole: 'supervisor', at: T + MIN, verdict: 'go', reason: 'one trip' }, d || {}) });
+
+  const put = P2.decidePage([rec('gatechecks', 'g1', NOW, Object.assign({}, BASE, { notes: 'theirs' }))], { [key]: GO },
+    Object.assign({ now: NOW, by: () => 'u-sup' }, owed(key, { [key]: ['decision', 'status'] }), { bases: { [key]: BASE } }, { rFields: R_OF }));
+  ok.push(['G1 a copy still at the status and sentAt the decision was made on takes it, on top of what else changed', put.winners.length === 1
+    && put.winners[0].data.status === 'approved' && put.winners[0].data.notes === 'theirs' && !put.refused.length && !put.landed.length]);
+  const skipped = pull(Object.assign({}, BASE, { notes: 'theirs' }), GO, ['decision', 'status']);
+  ok.push(['G2 ...and with the earlier stamp it is not written at all, as any pending record', !skipped.winners.length && !skipped.refused.length]);
+  const moved = pull(Object.assign({}, BASE, { sentAt: T + 5 * MIN, items: { tyres: 0 } }), GO, ['decision', 'status']);
+  ok.push(['G3 one sent again since is written though its stamp is the earlier, without the decision, which is refused word for word', moved.winners.length === 1
+    && moved.winners[0].data.status === 'awaiting' && !('decision' in moved.winners[0].data)
+    && JSON.stringify(moved.refused) === JSON.stringify([{ key, store: 'gatechecks', id: 'g1', reason: 'this check changed after you decided: look at it again, then decide' }])]);
+  ok.push(['G4 ...its key kept, as any merge\'s, and nobody told of a collision', moved.merges.indexOf(key) >= 0 && !moved.conflicts.length]);
+  const old = pull(Object.assign({}, BASE, { sentAt: T + 5 * MIN }), GO, ['decision', 'status'], { by: undefined });
+  ok.push(['G5 a sync.js that hands in no opts.by is served as before: it could tell nobody of the refusal', !old.winners.length && !old.refused.length && !old.landed.length]);
+  const none = pull(Object.assign({}, BASE, { status: 'held' }), Object.assign({}, BASE, { updatedAt: NOW - MIN }), []);
+  ok.push(['G6 a check with nothing of this phone\'s on it takes a copy that has moved on whatever the stamps, and nothing is refused: not a hold it only shows either', none.winners.length === 1
+    && none.winners[0].data.status === 'held' && !none.refused.length
+    && !P2.gateSteps('gatechecks', Object.assign({}, BASE, { sentAt: T + 5 * MIN }), Object.assign({}, BASE, { status: 'held', decision: { by: 'u-own', reason: 'no' } }), [], BASE, 'u-sup').refused]);
+  const free = P2.decidePage([rec('gatechecks', 'g1', NOW - 10 * MIN, Object.assign({}, BASE, { status: 'held' }))], { [key]: GO },
+    { now: NOW, by: () => 'u-sup', touched: { [key]: ['status'] }, bases: { [key]: BASE } });
+  ok.push(['G7 one this phone owes nothing on is judged by its stamp alone', !free.winners.length]);
+
+  const S0 = Object.assign({}, BASE); delete S0.sentAt;
+  ok.push(['G8 no sentAt is the same as no sentAt, and as null, and as no time at all', !P2.gateSteps('gatechecks', S0, GO, ['status'], S0, '').moved
+    && !P2.gateSteps('gatechecks', Object.assign({}, S0, { sentAt: null }), GO, ['status'], S0, '').moved
+    && P2.gateSteps('gatechecks', BASE, GO, ['status'], S0, '').moved && P2.gateSteps('gatechecks', S0, GO, ['status'], BASE, '').moved]);
+  const card = P2.gateSteps('jobcards', { status: 'verified' }, { status: 'approved', decision: { reason: 'x' } }, ['status', 'decision'], { status: 'done' }, 'u-sup');
+  ok.push(['G9 a status anywhere else is a field like any other', !card.moved && !card.refused && card.names.length === 2]);
+  const filler = P2.gateSteps('gatechecks', Object.assign({}, BASE, { status: 'approved' }, mine()), Object.assign({}, BASE, { items: { ac: 1 } }), ['items', 'status'],
+    Object.assign({}, BASE, { status: 'open', sentAt: undefined }), 'd-ram');
+  ok.push(['G10 the sending or the release of the person at the bus is left out the same way and is no refusal; their answers stay named', filler.moved
+    && !filler.refused && !filler.landed && filler.names.join() === 'items']);
+
+  const landed = (r) => r.landed && !r.refused, refused = (r) => !r.landed && !!r.refused;
+  ok.push(['G11 the same decision by the same person on the arriving copy stands, now or among its past ones', landed(steps(Object.assign({ status: 'approved' }, mine())))
+    && landed(steps({ sentAt: T + 5 * MIN, status: 'held', decision: { by: 'u-own', at: T + 6 * MIN, verdict: 'hold', reason: 'no' }, pastDecisions: [mine().decision] }))]);
+  ok.push(['G12 the other verdict in the same words is not it', refused(steps(Object.assign({ status: 'held' }, mine({ verdict: 'hold' }))))]);
+  ok.push(['G13 nor the same verdict in other words: what this person wrote here is not on the record', refused(steps(Object.assign({ status: 'approved' }, mine({ reason: 'two trips' }))))]);
+  ok.push(['G14 nor one given before the sending they looked at', refused(steps(Object.assign({ status: 'approved' }, mine({ at: T - 1 }))))]);
+  ok.push(['G15 nor somebody else\'s', refused(steps(Object.assign({ status: 'approved' }, mine({ by: 'u-own' }))))]);
+  const note = (server) => P2.gateSteps('gatechecks', Object.assign({}, BASE, { status: 'approved' }, server), Object.assign({}, BASE, { notes: 'spare short' }),
+    ['notes', 'status'], Object.assign({}, BASE, { status: 'open' }), 'd-ram').done;
+  ok.push(['G16 a step left out, with the copy holding every other thing this device changed, leaves nothing to send; a refused one, or a note the copy lacks, does',
+    steps(Object.assign({ status: 'approved' }, mine())).done && !steps({ sentAt: T + 5 * MIN }).done && note({ notes: 'spare short' }) && !note({})
+    && JSON.stringify(pull(Object.assign({}, BASE, { status: 'approved' }, mine()), GO, ['decision', 'status']).done) === JSON.stringify([key])]);
+  const cut = Object.assign({}, BASE, { status: 'approved' }, mine({ by: 'u-own' }));
+  const again = P2.gateSteps('gatechecks', cut, cut, ['decision', 'status'], BASE, 'u-sup');
+  ok.push(['G17 a row that is the server\'s copy already, its base not moved yet, is neither refused nor a decision that stands', again.moved && !again.refused && !again.landed]);
+  if (say) ok.forEach(([n, c]) => check(n, c));
+  return ok.filter(([, c]) => !c).length;
+}
+if (typeof P.gateSteps === 'function') checkSteps(P, true); else check('G v2/pullapply.js says what of a gate check may be put back (gateSteps)', false);
+for (const [what, from, to] of [
+  ['the verdict is not compared', ' && d.verdict === verdict', ''],
+  ['the words are not compared', ' && d.reason === mine.reason', ''],
+  ['when it was given is not compared', ' && (d.at || 0) >= (base.sentAt || 0)', ''],
+  ['who gave it is not compared', 'd.by === who && ', ''],
+  ['every store\'s status is a step', "if (store !== 'gatechecks' || !copy || !local || !base) return out;", 'if (!copy || !local || !base) return out;'],
+  ['a step left out is always a go or a hold', '    if (verdict && out.names.length < all.length', '    if (out.names.length < all.length'],
+  ['a check with nothing named on it is still somebody\'s decision', '    if (verdict && out.names.length < all.length && ', '    if (verdict && '],
+  ['the row here being the server\'s own copy is not seen', ' && !made.some(function (d) { return sameVal(d, mine); })', ''],
+  ['a refused decision has nothing left to send', '    out.done = !out.refused && ', '    out.done = '],
+  ['a field the copy does not hold is taken for sent', 'out.names.every(function (f) { return sameVal(local[f], copy[f]); })', 'true'],
+  ['a missing sentAt is not the same as null', 'sameVal(copy.sentAt, base.sentAt)', 'copy.sentAt === base.sentAt'],
+  ['a decision left out with no opts.by, so with nobody told', 'const step = owed && by ? ', 'const step = owed ? '],
+  ['a check nobody owes is written against its stamp', 'const step = owed && by ? ', 'const step = by ? ']]) {
+  let broken;
+  try { broken = checkSteps(paFrom(SRC_PA.replace(from, to)), false) > 0; } catch (e) { broken = true; }
+  check('G MUTANT must fail: ' + what, SRC_PA.split(from).length === 2 && broken);
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');

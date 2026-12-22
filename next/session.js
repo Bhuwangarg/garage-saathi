@@ -12,8 +12,8 @@
  * Each function below names the v2/boot.js function it reproduces, and says what it leaves out and why. Left out on
  * purpose, each one a v2 feature with its own audit history that Saathi Next has not asked for: the density
  * switch (the frame decides desk by width), the route history (v2/history.js: sheets own the Back button here), and
- * "moving to a new build" (v2/boot.js watchBuild: next/sw.js is network-first, so a deploy arrives on the next
- * open rather than being negotiated between open tabs).
+ * "moving to a new build" (v2/boot.js watchBuild: next/sw.js asks the server which build it is at every open, so a
+ * deploy arrives on the next open rather than being negotiated between open tabs).
  *
  * `S` is a plain global on purpose. v2/cache.js reads it at call time ("cache.js needs boot.js (S)") and throws
  * when it is missing, so this file loads before anything calls Cache, and `Cache.scopeTo` runs before any read
@@ -85,21 +85,30 @@ var Session = (function (root) {
 
   var redrawTimer = null, routeChanged = false;
   /* opts.route: the person moved (sign-in, sign-out, a tab). Anything else is a BACKGROUND redraw, and a background
-     redraw never lands under a field that has the cursor. */
+     redraw never lands under a field that has the cursor, nor under a finger: a colleague's change that arrives while a
+     row is being pressed is drawn once that press has had its click (kit.js afterPress). */
   function redraw(opts) {
     if (opts && opts.route) routeChanged = true;
     if (redrawTimer) return;
     redrawTimer = setTimeout(function () {
       redrawTimer = null;
-      var moved = routeChanged;
+      var moved = routeChanged, K = pick('Kit');
       routeChanged = false;
-      if (!moved && S.user && editing()) { redrawOnBlur(); return; }
-      /* A screen that throws must not stop the next redraw: the timer is already cleared. The console line is the
-         half that matters (v2/boot.js, the same sentence). */
-      try { hooks.draw({ route: moved }); } catch (e) {
-        if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e);
-      }
+      if (moved || !K || !K.afterPress) draw(moved);
+      else K.afterPress(drawBehind);
     }, REDRAW_MS);
+  }
+  function drawBehind() {
+    if (redrawTimer) return;       // asked for again while it waited, or the press moved the person: that one draws this too
+    draw(false);
+  }
+  function draw(moved) {
+    if (!moved && S.user && editing()) { redrawOnBlur(); return; }
+    /* A screen that throws must not stop the next redraw: the timer is already cleared. The console line is the
+       half that matters (v2/boot.js, the same sentence). */
+    try { hooks.draw({ route: moved }); } catch (e) {
+      if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e);
+    }
   }
 
   /* ===== Reading the stores (v2/boot.js refresh) ============================================================= */
@@ -117,6 +126,37 @@ var Session = (function (root) {
       for (var j = 0; !moved && j < names.length; j++) moved = now[names[j]] !== before[names[j]];
       if (moved) redraw();
     });
+  }
+
+  /* Pages that arrive while a pull is still draining. The first sync, and any pull of more than one page, used to call
+     refresh() after EVERY page: each page re-read every store the screens hold that the page had touched, and redrew
+     the whole screen. In the owner's first sync on a slow office PC that was 56 re-reads (5.8-7.6 s of Cache.load) and
+     34 redraws (3.0-3.4 s) for 53 pages (speed audit #2a). The first page of a pull is still read at once: a poll, or
+     the server answering a save made on this device, is one page, and is on screen as soon as it lands. The pages after
+     it are read at most once every DRAIN_MS, and whatever is still owed is read the moment the pull ends (the status
+     leaves 'syncing'), so the screen is never left behind the device for longer than that. A save made here does not
+     come this way at all: ctx.write reads its own store and redraws (next/app.js). */
+  var DRAIN_MS = 3000;
+  var pages = 0, owed = false, readAt = 0, drainTimer = null;
+  function readNow() {
+    owed = false;
+    readAt = Date.now();
+    refresh().catch(function () {});
+  }
+  function pageApplied() {
+    pages++;
+    if (pages === 1) { readNow(); return; }
+    owed = true;
+    if (drainTimer) return;
+    drainTimer = setTimeout(function () {
+      drainTimer = null;
+      if (owed) readNow();
+    }, Math.max(0, readAt + DRAIN_MS - Date.now()));
+  }
+  function pullEnded() {
+    pages = 0;
+    if (drainTimer) { clearTimeout(drainTimer); drainTimer = null; }
+    if (owed) readNow();
   }
 
   /* ===== The session (v2/boot.js restoreSession, actorHere) ================================================== */
@@ -159,17 +199,29 @@ var Session = (function (root) {
 
   /* ===== Sync (v2/boot.js wireSync, statusChanged, reconnect) ================================================ */
 
+  /* What Profile says of refused changes, and what it takes back when nobody is signed in any more. This file writes no
+     markup; and what Profile could not say is still on its list. */
+  function profile(name, a, b) {
+    var P = pick('Profile');
+    try { if (P && typeof P[name] === 'function') P[name](a, b); } catch (e) { /* the list still has it */ }
+  }
+
   /* Five callbacks and the absence of a sixth (the one for discarded local edits: Sync.js B3 keeps the key in the
      outbox, so it can no longer fire, and a callback that cannot fire reads as handled conflicts). What replaces it
-     is onRefused, which reaches the person through Sync.info() and the Profile sheet's "not accepted" row, so its
-     whole job here is to redraw. */
+     is onRefused: a change the server did not take, said at once with its reason, because the person has read "saved"
+     (v2/boot.js, the same callback, audit D17), and drawn, for Profile's "not accepted" row. */
   function wireSync() {
     var s = sync();
     if (!s || typeof s.start !== 'function') return false;
     s.start({
-      onStatus: function () { statusChanged(); },
-      onApplied: function () { refresh().catch(function () {}); },
-      onRefused: function () { redraw(); },
+      /* v2/sync.js says 'syncing' as each tick's push or first page starts and something else when the tick ends, and
+         every page of a drain arrives inside one tick. */
+      onStatus: function (st) {
+        if (st !== 'syncing') pullEnded();
+        statusChanged();
+      },
+      onApplied: function () { pageApplied(); },
+      onRefused: function (n, reasons) { if (S.user) profile('refusedNow', n, reasons); redraw(); },
       onStoreFail: function () { redraw(); },
       /* 'sent': the card in this device's database holds the photo's link now, and a screen draws from S.cache,
          which still holds the bytes, so a redraw alone would say "Sending" again: read first. 'refused' the same,
@@ -243,6 +295,7 @@ var Session = (function (root) {
     if (!S.user) return false;
     var who = S.user;
     actorHere(sync());              // nobody signs local edits until the PIN
+    profile('forgetSaid');
     S.user = null;
     S.cache = {};
     S.route = null;
@@ -267,6 +320,7 @@ var Session = (function (root) {
     leaving = true;
     var s = sync();
     try { if (s && typeof s.leave === 'function') s.leave(); } catch (e) { /* the reload ends it anyway */ }
+    profile('forgetSaid');
     S.user = null; S.cache = {}; S.route = null;
     try { root.location.reload(); return; } catch (e) { /* drawn here instead */ }
     leaving = false;
@@ -385,6 +439,7 @@ var Session = (function (root) {
     var role = S.user && S.user.role ? String(S.user.role) : '';
     if (s && typeof s.logout === 'function') s.logout();
     if (s && typeof s.setActor === 'function') s.setActor('');      // the next person's work must not go out under this name
+    profile('forgetSaid');
     S.user = null; S.cache = {}; S.route = null;
     if (was) { try { forgetPin(was); } catch (e) { /* the old app's rule: tried at the next sign-out */ } }
     var c = cache();

@@ -455,7 +455,10 @@ check("…and the driver's own bus's arrival is not",
 print("\n`store=` cannot widen what a login receives")
 page = S.pull(0, actor=CON, only=["purchases", "ledger", "gpsevents"])
 check("a conductor asking for the money stores by name gets nothing", page["records"] == [])
-check("…and its cursor does not move", page["maxRev"] == 0)
+# The cursor such a pull returns is the deferred pass's own (lastRevDeferred in both clients), and none
+# of these stores can reach a conductor, so it holds all of them up to the table's end. "Does not move"
+# was the stuck cursor of the speed report's #7; see test_pulldefer.py.
+check("…and its cursor moves to the end of the table, since none of it can reach them", page["maxRev"] == rev)
 page = S.pull(0, actor={"id": "u-drv", "role": "driver"}, only=["attendance"])
 check("a driver asking for attendance by name still gets only its own",
       all(r["data"].get("userId") == "u-drv" for r in page["records"]))

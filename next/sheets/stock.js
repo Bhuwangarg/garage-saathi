@@ -135,8 +135,7 @@ var NextStock = (function (root) {
   }
 
   function dateWords(ms, now, withYear) {
-    var d = new Date(ms), y = withYear || d.getFullYear() !== new Date(now).getFullYear();
-    return d.getDate() + ' ' + W.t('kitMon' + d.getMonth()) + (y ? ' ' + d.getFullYear() : '');
+    return root.Kit.day(ms, withYear || new Date(ms).getFullYear() !== new Date(now).getFullYear());
   }
 
   function pieceOpens() { var a = root.App; return !!(a && a.registry && a.registry().sheets.gpPiece); }

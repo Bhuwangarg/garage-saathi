@@ -1898,6 +1898,79 @@ test('16.7c ROUND 8 item 5: a fill writes lat and lng only with a position, and 
   assert(b.ok && !('lat' in b.rec) && !('lng' in b.rec), 'a fill without a position carries lat or lng: ' + JSON.stringify(b.rec));
 });
 
+/* 16.7d (18 Dec): a correction here writes what it takes away, as Next's does since 0a40846 and ebabb3a. The server puts
+ * back every field a write leaves out (sync_server.py _merge_stale_fields, fuel among its stores), so a pump or a place
+ * emptied by deleting the key came back on the next sync. And a reading written into a fill Next marked "Odometer not
+ * working" (noKm, which this screen does not show) kept the mark: Next then opened the fill with no km box, and its next
+ * correction there wrote 0 over the reading. The stored copy is merged under the write as the server merges it. */
+const HELD = () => ({ id: 'f-held', busId: 'b1', litres: 40, cost: 3680, odometer: 0, full: true, at: T - DAY, by: 'u-crew',
+  pump: 'Test Pump', place: 'Test Place', noKm: true });
+async function rule167d(l) {
+  const v = l.Fuel.validateFill({ kind: 'fuel', busId: 'b1', litres: '40', cost: '3680', odometer: '41200', full: 'full' }, { lastKm: 41000, edit: true });
+  assert(v.ok, JSON.stringify(v));
+  const res = await l.Fuel.writeFill({ kind: 'fuel', edit: l.db.row('fuel', 'f-held'), vals: v, busId: 'b1', pump: ' ', place: '', me: { id: 'u-sup', role: 'supervisor' } });
+  assert(res.ok, JSON.stringify(res));
+  const sent = l.db.row('fuel', 'f-held'), kept = Object.assign({}, HELD());
+  Object.keys(sent).forEach((k) => { kept[k] = sent[k]; });            // the server's merge: what the write leaves out stays
+  assert.deepStrictEqual(plain({ pump: kept.pump, place: kept.place, odometer: kept.odometer, noKm: kept.noKm }),
+    { pump: '', place: '', odometer: 41200, noKm: false }, 'after the server\'s merge the fill holds ' + JSON.stringify(sent));
+}
+test('16.7d a correction writes an emptied pump and place empty, and a reading written ends Next\'s "Odometer not working" mark', () => rule167d(load({ db: { buses: r8db().buses, fuel: [HELD()] } })));
+mustRedAsync('16.7e MUTANT: an emptied pump deleted turns 16.7d red',
+  { db: { buses: r8db().buses, fuel: [HELD()] }, src: mutant("if (pump) rec.pump = pump; else if (o.edit) rec.pump = '';", 'if (pump) rec.pump = pump; else if (o.edit) delete rec.pump;') }, rule167d);
+mustRedAsync('16.7f MUTANT: an emptied place deleted turns 16.7d red',
+  { db: { buses: r8db().buses, fuel: [HELD()] }, src: mutant("if (place) rec.place = place; else if (o.edit) rec.place = '';", 'if (place) rec.place = place; else if (o.edit) delete rec.place;') }, rule167d);
+mustRedAsync('16.7g MUTANT: the mark kept under a reading turns 16.7d red',
+  { db: { buses: r8db().buses, fuel: [HELD()] }, src: mutant('if (o.edit && odoValue !== null) rec.noKm = false;', '') }, rule167d);
+test('16.7h a correction with no reading leaves Next\'s mark as it was, and a new fill writes no empty pump, place or mark', async () => {
+  const l = load({ db: { buses: r8db().buses, fuel: [HELD()] } });
+  const v = l.Fuel.validateFill({ kind: 'fuel', busId: 'b1', litres: '41', cost: '3700', odometer: '', full: 'full' }, { lastKm: 41000, edit: true, broken: true });
+  assert(v.ok, JSON.stringify(v));
+  await l.Fuel.writeFill({ kind: 'fuel', edit: l.db.row('fuel', 'f-held'), vals: v, busId: 'b1', pump: 'Test Pump', place: 'Test Place', me: { id: 'u-sup', role: 'supervisor' } });
+  const after = l.db.row('fuel', 'f-held');
+  assert(after.noKm === true && after.odometer === 0 && after.litres === 41, 'a correction with no reading moved the mark: ' + JSON.stringify(after));
+  const n = await l.Fuel.writeFill({ kind: 'fuel', busId: 'b1', vals: { litres: 40, cost: 3680, odo: 41500, full: true }, me: { id: 'u-sup', role: 'supervisor' }, pump: '', place: '' });
+  assert(n.ok && !('pump' in n.rec) && !('place' in n.rec) && !('noKm' in n.rec), 'a new fill carries keys it never had: ' + JSON.stringify(n.rec));
+});
+
+/* 16.7i (22 Dec, the second review of the screens lane): and the position goes with the place. Next's form fills Where from
+ * lat and lng when the place is empty (next/sheets/busadmin.js editSpec), so a fill whose Where was emptied here, its
+ * position left, got the place back from the next correction in Next, whatever that was for. Written null, not deleted,
+ * as Next's applyFill writes them: the server puts back what a write leaves out. Two positions could stay: the one the
+ * fill holds, and one taken with "Use my location" on this very sheet and then rubbed out of the box. */
+const PLACED = () => Object.assign(HELD(), { odometer: 41200, noKm: false, place: '26.91240, 75.78730', lat: 26.9124, lng: 75.7873 });
+async function rule167i(l, point) {
+  const v = l.Fuel.validateFill({ kind: 'fuel', busId: 'b1', litres: '40', cost: '3680', odometer: '41200', full: 'full' }, { lastKm: 41000, edit: true });
+  assert(v.ok, JSON.stringify(v));
+  const res = await l.Fuel.writeFill({ kind: 'fuel', edit: l.db.row('fuel', 'f-held'), vals: v, busId: 'b1', pump: 'Test Pump', place: ' ', point: point || null, me: { id: 'u-sup', role: 'supervisor' } });
+  assert(res.ok, JSON.stringify(res));
+  const sent = l.db.row('fuel', 'f-held'), kept = Object.assign({}, PLACED(), sent);     // the server's merge, as in 16.7d
+  assert.deepStrictEqual(plain({ place: kept.place, lat: kept.lat, lng: kept.lng }), { place: '', lat: null, lng: null },
+    'after the server\'s merge the fill holds ' + JSON.stringify(sent));
+}
+const placedDb = () => ({ buses: r8db().buses, fuel: [PLACED()] });
+test('16.7i a correction that empties Where writes the position empty too', () => rule167i(load({ db: placedDb() })));
+test('16.7j a position taken with "Use my location" and rubbed out of the box is not written by a correction', () =>
+  rule167i(load({ db: placedDb() }), { lat: 26.85, lng: 75.8 }));
+mustRedAsync('16.7k MUTANT: the position left as it was turns 16.7i red',
+  { db: placedDb(), src: mutant('if (o.edit && !place) { rec.lat = null; rec.lng = null; }', 'if (false) {}') }, (l) => rule167i(l));
+mustRedAsync('16.7l MUTANT: the position deleted, not written null, turns 16.7i red',
+  { db: placedDb(), src: mutant('{ rec.lat = null; rec.lng = null; }', '{ delete rec.lat; delete rec.lng; }') }, (l) => rule167i(l));
+mustRedAsync('16.7m MUTANT: the rubbed-out position written turns 16.7j red',
+  { db: placedDb(), src: mutant('else if (o.point && isNum(o.point.lat)', 'if (o.point && isNum(o.point.lat)') }, (l) => rule167i(l, { lat: 26.85, lng: 75.8 }));
+test('16.7n a correction that leaves Where alone keeps the position, one that types another writes that one, and a new fill writes none it was not given', async () => {
+  const v = { litres: 41, cost: 3700, odo: 41200, full: true }, me = { id: 'u-sup', role: 'supervisor' };
+  let l = load({ db: placedDb() });
+  await l.Fuel.writeFill({ kind: 'fuel', edit: l.db.row('fuel', 'f-held'), vals: v, busId: 'b1', pump: 'Test Pump', place: '26.91240, 75.78730', point: { lat: 26.9124, lng: 75.7873 }, me: me });
+  let r = l.db.row('fuel', 'f-held');
+  assert(r.litres === 41 && r.place === '26.91240, 75.78730' && r.lat === 26.9124 && r.lng === 75.7873, 'a litres-only correction moved the place: ' + JSON.stringify(r));
+  await l.Fuel.writeFill({ kind: 'fuel', edit: r, vals: v, busId: 'b1', pump: 'Test Pump', place: '26.80000, 75.80000', point: { lat: 26.8, lng: 75.8 }, me: me });
+  r = l.db.row('fuel', 'f-held');
+  assert(r.place === '26.80000, 75.80000' && r.lat === 26.8 && r.lng === 75.8, 'another place typed: ' + JSON.stringify(r));
+  const n = await l.Fuel.writeFill({ kind: 'fuel', busId: 'b1', vals: Object.assign({}, v, { odo: 41500 }), me: me, pump: '', place: '' });
+  assert(n.ok && !('place' in n.rec) && !('lat' in n.rec) && !('lng' in n.rec), 'a new fill carries a place or a position it was not given: ' + JSON.stringify(n.rec));
+});
+
 // 16.8 item 9: every pass in one list -- counts, a search over every pass, at a vendor longest out first, then back.
 const R8_PASSES = () => [
   { id: 'g1', no: 'OJ-1', status: 'out', issuedAt: T - 20 * DAY, vendorName: 'Vendor A', unitName: 'Alternator', unitSerial: 'ALT-1', busId: 'b1', componentId: 's1' },

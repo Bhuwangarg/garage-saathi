@@ -56,6 +56,7 @@
 .dk-list .fl-card.dk-sel { border-color: var(--ink); }
 .dk-list .k-row.dk-sel { background-color: var(--surface); border-color: var(--border); box-shadow: var(--sh-card); }
 .dk-list .k-row-title { -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis; }
+.dk-list .k-row-r { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* one line here too: a row's height is fixed */
 .dk-list .k-chev { display: none; }
 :lang(hi) .dk-list .k-row { height: 72px; min-height: 72px; }
 
@@ -93,5 +94,5 @@
 .dk-base > .n4 > .k-section { grid-column: 2; grid-row: 4; }
 .dk-base > .n4 > .n4-summary { grid-column: 2; grid-row: 5; }
 
-/* toasts sit over the detail pane, not the middle of the window */
-.dk-on .k-toast { left: 620px; }
+/* toasts, and the kit's note, sit over the detail pane, not the middle of the window */
+.dk-on .k-toast, .dk-on .k-note { left: 620px; }

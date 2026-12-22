@@ -274,7 +274,9 @@ async function device(tag) {
   const b = await browser();
   const name = tag + '-' + (++seq) + '-' + process.pid;
   const origin = 'http://' + name + '.localhost:' + PORT;
-  const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
+  // A window of its own (v2_browser_kit.js tabOn says why): in a tab behind the next device's, this device would be a
+  // page nobody can see, which asks the server about once a minute, and the checks run beside each other in pairs.
+  const { targetId } = await b.send('Target.createTarget', { url: 'about:blank', newWindow: true });
   const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
   const d = { origin, targetId, requests: [], responses: [], console: [] };
   d.send = (m, p) => b.send(m, p, sessionId);

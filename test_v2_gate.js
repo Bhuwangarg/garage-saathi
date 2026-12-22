@@ -1188,25 +1188,43 @@ function r9Press(l, attrs) {
   l.mine({ target: { closest: (sel) => (sel === 'input, select, textarea, label, .num' ? null : (sel === '[data-act]' ? node : null)) }, preventDefault() {} });
   return node;
 }
+// What a tag of the drawn markup carries, as the page's own node would answer getAttribute: the first tag holding `has`.
+function attrsOf(html, has) {
+  const out = {}, m = new RegExp('<[a-z]+ [^>]*' + has + '[^>]*>').exec(html || '');
+  if (m) m[0].replace(/([a-z-]+)="([^"]*)"/g, (x, k, v) => { out[k] = v; return x; });
+  return out;
+}
+// o.now: the check in this device's database by the time of the save, when it is not the one the panel drew; o.landed:
+// the screens' copy has it too before the press, and the panel has not been drawn again yet.
 async function r9Decide(o) {
   o = o || {};
   const c = check(Object.assign({ id: 'gc-9', userId: 'u-sup2', status: 'awaiting', sentAt: NOW, items: R9_FAILED }, o.check || {}));
   const viewer = o.user || { id: 'u-own', role: 'owner', name: 'Owner' };
   const l = mountGate(load({ cache: cacheOf([c]), user: viewer, gateSrc: o.src }));
-  l.win.DB.get = async (st, id) => (st === 'gatechecks' && id === c.id ? JSON.parse(JSON.stringify(c)) : null);
+  const held = o.now ? Object.assign({}, c, o.now) : c;
+  l.win.DB.get = async (st, id) => (st === 'gatechecks' && id === c.id ? JSON.parse(JSON.stringify(held)) : null);
+  l.closed = 0;
+  l.win.V2.closeSheet = () => { l.closed++; };
   const box = { value: o.reason == null ? 'brake light to be fixed first' : o.reason, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, focus() {} };
   const er = { attrs: { hidden: '' }, textContent: '', setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
-  const form = { getAttribute: (k) => (k === 'data-check' ? c.id : null),
+  // the sheet's form answers with what the sheet was drawn with
+  const form = { getAttribute: (k) => { const a = attrsOf(l.sheets.length ? l.sheets[l.sheets.length - 1].body : '', 'data-sheet="gatedecide"'); return k in a ? a[k] : null; },
                  querySelector: (sel) => (sel === '[data-gc-reason]' ? box : (sel === '[data-err="gcReason"]' ? er : null)) };
   l.win.document.querySelector = (sel) => (sel === '[data-sheet="gatedecide"]' ? form : null);
   r9Press(l, { 'data-act': 'open', 'data-bus': 'b1' });
   await r9Ticks();
   const v = o.v || 'hold';
-  r9Press(l, { 'data-act': v });
+  // the press lands on the button as the panel drew it (one it did not draw is pressed all the same: the rules hold)
+  const drawn = l.Gate.render(model({ cache: cacheOf([c]), role: viewer.role, user: viewer }));
+  if (o.landed) l.win.S.cache = cacheOf([JSON.parse(JSON.stringify(held))]);
+  r9Press(l, Object.assign({ 'data-act': v }, attrsOf(drawn, 'data-act="' + v + '"')));
   const sheet = l.sheets[l.sheets.length - 1];
+  // what the pull did to the database shows on the screen once the store is read again
+  l.win.Cache.load = async () => { l.win.S.cache = cacheOf([JSON.parse(JSON.stringify(held))]); return l.win.S.cache; };
   r9Press(l, { 'data-act': 'decideSave', 'data-v': v });
   await r9Ticks();
-  return { l: l, c: c, sheet: sheet, box: box, er: er };
+  return { l: l, c: c, sheet: sheet, box: box, er: er, drawn: drawn,
+           after: l.Gate.render(model({ cache: l.win.S.cache, role: viewer.role, user: viewer })) };
 }
 async function r9DecideRule(src) {
   const r = await r9Decide({ src: src });
@@ -1231,6 +1249,36 @@ test('R9.10b an empty reason is refused under its box and nothing is written; th
   assert.strictEqual(e.box.attrs['aria-invalid'], 'true', 'the box is not marked');
   const own = await r9Decide({ user: { id: 'u-sup2', role: 'supervisor', name: 'Kailash' } });
   assert.strictEqual(own.l.puts.length, 0, 'the person who ran the check decided it');
+});
+/* A GO OR A HOLD IS ABOUT THE CHECK THE PERSON LOOKED AT (the amendment of 22 Dec). The save read the check again and
+ * asked only whether it still waits. Held by somebody else, checked again and sent again while the reason was being
+ * typed it does, with other items failing, and the decision on the first sending went onto the second. Which sending a
+ * check is, is its `sentAt`: the server stamps one each time it is sent to the office. */
+const R9_AGAIN = { sentAt: NOW + 300000, updatedAt: NOW + 300000, items: Object.assign({}, ALL_PASS, { charging: { ok: false, note: 'No socket works', photo: '' } }) };
+async function r9SentAgainRule(src) {
+  for (const [v, landed] of [['go', false], ['hold', false], ['go', true], ['hold', true]]) {
+    const r = await r9Decide({ v: v, now: R9_AGAIN, landed: landed, src: src });
+    assert(/Bald/.test(r.drawn) && !/No socket works/.test(r.drawn), 'the panel did not draw the first sending');
+    assert.deepEqual(r.l.puts.map((p) => p.obj.status), [], v + ' was written over a sending nobody here has read');
+    assert.deepEqual(r.l.toasts.map((t) => [t.text, t.opts && t.opts.kind]),
+                     [['This check was sent again after you opened it. Look at it again, then decide.', 'warn']], v + ': not said');
+    assert.strictEqual(r.l.closed, 1, v + ': the sheet, which shows only the reason, still covers the check');
+    assert(/No socket works/.test(r.after) && !/Bald/.test(r.after) && /data-act="go"/.test(r.after), v + ': the panel is not the check as it now stands, to decide on');
+    const next = attrsOf(r.after, 'data-act="' + v + '"');
+    assert(next['data-sent'] === String(R9_AGAIN.sentAt), v + ': the panel\'s buttons are still for the first sending: ' + JSON.stringify(next));
+  }
+}
+test('a go or a hold is about the sending the panel drew: sent again since, nothing is written, it is said, and the panel shows the check as it now stands', () => r9SentAgainRule(null));
+test('a sending with no time equals only another with none', async () => {
+  const NONE = [undefined, null];
+  for (const a of NONE) for (const b of NONE) {
+    const r = await r9Decide({ check: { sentAt: a }, now: { sentAt: b } });
+    assert.strictEqual(r.l.puts.length, 1, 'two copies with no sentAt (' + a + ', ' + b + ') are the same sending');
+  }
+  for (const [a, b] of [[null, NOW], [undefined, NOW], [NOW, null], [NOW, undefined], [0, null]]) {
+    const r = await r9Decide({ check: { sentAt: a }, now: { sentAt: b } });
+    assert.strictEqual(r.l.puts.length, 0, 'sentAt ' + a + ' and ' + b + ' were taken for the same sending');
+  }
 });
 function r9RouteLoad(src) {
   const old = check({ id: 'gc-old', userId: 'u-sup2', status: 'awaiting', sentAt: NOW - 2 * 86400000, startedAt: NOW - 2 * 86400000 - 3600000,
@@ -1279,6 +1327,16 @@ test('MUTANT must fail: the decision changes the check (round 9, item 10)', asyn
   catch (x) { e = x; }
   assert(e, 'a decision that changed the check went unnoticed');
 });
+async function r9SentMutant(from, to, why) {
+  assert(GATE_JS.indexOf(from) >= 0, 'the mutant target is gone');
+  let e = null;
+  try { await r9SentAgainRule(GATE_JS.replace(from, to)); } catch (x) { e = x; }
+  assert(e, why);
+}
+test('MUTANT must fail: a decision saved whichever sending of the check it was made on', () =>
+  r9SentMutant("if (sendingOf(c) !== form.getAttribute('data-sent')) {", 'if (false) {', 'a decision on the sending before went unnoticed'));
+test('MUTANT must fail: the sending taken from the newest copy at the press, and not from the panel the person read', () =>
+  r9SentMutant("decideSheet(act, el.getAttribute('data-sent') || '')", 'decideSheet(act, sendingOf(checkFor()))', 'a check nobody had read was decided unnoticed'));
 test('MUTANT must fail: the route taken again at every draw, so a closed panel comes back (round 9, item 10)', () => {
   const from = '    if (key === appliedRoute) return;\n';
   assert(GATE_JS.indexOf(from) >= 0, 'the mutant target is gone');
@@ -1286,6 +1344,47 @@ test('MUTANT must fail: the route taken again at every draw, so a closed panel c
   r9Press(l, { 'data-act': 'close' });
   l.Gate.mount();
   assert(/data-act="hold"/.test(l.Gate.render(m)), 'the mutant kept it closed: this check cannot fail');
+});
+
+/* =====================================================================================================
+ * A HELD CHECK, GONE OVER AGAIN BY WHO RAN IT. The office holds the bus, the fault is put right, and the answers are
+ * changed on the same check. The server takes that only on the check OPENED AGAIN (sync_server.py _guard_gatecheck;
+ * contract 4.4): written as still "held" it was refused, "invalid gate check status", and the answer was set aside.
+ * The first app opens it first (app.js gateRecheck). Nothing else opens it: looked at, it stays held.
+ * ===================================================================================================== */
+const OFFICE_HOLD = { verdict: 'hold', reason: 'brake warning light', at: NOW - 600000, by: 'u-sup2', byRole: 'supervisor' };
+const heldMine = () => check({ status: 'held', items: R9_FAILED, sentAt: NOW - 1200000, decision: OFFICE_HOLD, updatedAt: NOW - 600000 });
+async function goneOverRule(src) {
+  const ways = {
+    Pass: (l) => r9Press(l, { 'data-act': 'pass', 'data-item': 'tyres' }),
+    'a note': (l) => l.changes.forEach((f) => f({ target: { value: 'Rear left still worn', files: null, getAttribute: (k) => (k === 'data-note' ? 'tyres' : null) } })),
+    'a photo': (l) => { l.win.V2.shrinkPhoto = async () => 'data:image/jpeg;base64,' + 'A'.repeat(64); l.changes.forEach((f) => f({ target: { files: [{ name: 'a.jpg' }], getAttribute: (k) => (k === 'name' ? 'photo-ac' : null) } })); },
+  };
+  for (const way of Object.keys(ways)) {
+    const c = heldMine();
+    const l = mountGate(load({ cache: cacheOf([c]), gateSrc: src }));
+    r9Press(l, { 'data-act': 'open', 'data-bus': 'b1' });
+    await r9Ticks();
+    assert.strictEqual(l.puts.length, 0, 'a held check only looked at was written');
+    ways[way](l);
+    await r9Ticks();
+    assert.strictEqual(l.puts.length, 1, way + ': wrote ' + l.puts.length + ' records');
+    const w = l.puts[0].obj;
+    assert.strictEqual(w.status, 'open', way + ' on a held check was written as "' + w.status + '", which the server refuses');
+    for (const k of Object.keys(c)) if (['status', 'items', 'updatedAt'].indexOf(k) < 0) assert.deepEqual(w[k], c[k], way + ' changed the check\'s ' + k);
+    // being gone over again, it still says what the office held it for, and it can be sent
+    const html = l.Gate.render(model({ cache: cacheOf([w]) }), { busId: 'b1', running: ['b1'] });
+    assert(/brake warning light/.test(html), way + ': the reason the office gave went from the screen with the first answer');
+    if (way === 'a note') assert(/data-act="send"/.test(html), way + ': there is no way to send it to the office again');
+  }
+}
+test('an answer, a note or a photo changed on a held check opens it again, the decision and the rest as they were; one only looked at stays held', () => goneOverRule(null));
+test('MUTANT must fail: a held check saved with its answers and still "held"', async () => {
+  const from = "status: c.status === 'held' ? 'open' : c.status";
+  assert(GATE_JS.indexOf(from) >= 0, 'the mutant target is gone');
+  let e = null;
+  try { await goneOverRule(GATE_JS.replace(from, 'status: c.status')); } catch (x) { e = x; }
+  assert(e && /which the server refuses/.test(e.message), 'a held check saved as held went unnoticed: ' + (e && e.message));
 });
 
 run();

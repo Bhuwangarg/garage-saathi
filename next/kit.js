@@ -8,8 +8,10 @@
  * data-act. The element a handler gets is the one that carries data-act, with `el.args` already set to the
  * `args` the component was drawn with (a string stays a string; anything else went through JSON). Text options
  * (title, sub, right, label) are plain text and are escaped here; pass { html: '...' } where markup is meant.
+ * What is drawn again for a reason of its own (a save, a photo, the signal), and not in answer to the press it is
+ * wired to, is drawn through Kit.afterPress(fn): it would take the button from under a finger (see there).
  *
- * The overlays (sheet, dialog, toast, picker) draw themselves into document.body and hand back a handle.
+ * The overlays (sheet, dialog, toast, note, picker) draw themselves into document.body and hand back a handle.
  *
  * W and Icon are looked up when something is drawn, never at load, so the script order in index.html does not
  * matter and a node test can require this file alone. */
@@ -92,6 +94,57 @@ var Kit = (function () {
     m[act] = fn;
   }
 
+  /* A PRESS IS NOT LOST BECAUSE THE PAGE DREW THE BUTTON AGAIN UNDER IT (22 Dec 2026). Everything here is drawn with
+     innerHTML, so drawing a screen or a sheet again replaces the very button somebody is pressing. Between the finger
+     coming down and the click that takes the button's click away: with a mouse no click comes at all, with a finger it
+     goes to whatever is under it by then, the next row or nothing. The tap was not taken, and nobody was told (measured
+     with a mouse: a note written on the gate check and the next item pressed, nine presses of nine). So what draws for a
+     reason other than the press itself asks here first: a save that landed, a photo that came back, a field that was
+     left, a change a colleague made. What the press itself asked for is drawn at once, as before.
+
+     No press on: fn runs now, before afterPress returns. A press on: fn runs just after the click it ends in, after that
+     click's own handlers, once however often it was asked for, and in the order asked. A press is on from pointerdown
+     until its click comes. What the click's handlers ask for themselves is not held: the desk draws the sheet under a
+     closed one as it first was and, in the same moment, again as it is now, and with the second held back a bill stood
+     there without its lines. The click comes after the lift: for a mouse at once, for a finger about 1 ms later (125 ms
+     on a page kept busy, the most measured), and a finger's click brings the `change` and the blur of the field it
+     leaves with it. So the lift is followed for CLICK_MS, which is also how long a press that ends in no click is waited
+     for. One the browser took for a scroll says so (pointercancel), and what waited runs then. Nothing waits longer than
+     PRESS_MS, whatever became of the press; that is longer than the gate's hold to release (screens/tonight.js HOLD_MS),
+     which a redraw in the middle throws away. */
+  var CLICK_MS = 400, PRESS_MS = 2000;
+  var press = null, afterIt = [], afterTimer = null;      // press: { id: the pointer's, ends: the timer that ends it, clicked }
+  function afterPress(fn) {
+    if (!press || press.clicked) { fn(); return; }
+    if (afterIt.indexOf(fn) < 0) afterIt.push(fn);
+    if (afterTimer === null) afterTimer = setTimeout(pressOver, PRESS_MS);
+  }
+  function pressOver() {
+    var fns = afterIt;
+    if (press) clearTimeout(press.ends);
+    clearTimeout(afterTimer);
+    press = null; afterIt = []; afterTimer = null;
+    fns.forEach(function (fn) { try { fn(); } catch (x) { setTimeout(function () { throw x; }, 0); } });
+  }
+  /* A page that sends no presses (the node suites draw on a stand-in) has none on, ever. */
+  if (hasDom() && document.addEventListener) {
+    document.addEventListener('pointerdown', function (ev) {
+      if (ev.button || ev.isPrimary === false) return;      // another button of the mouse, a second finger: neither clicks
+      if (press) clearTimeout(press.ends);                  // a new press before the last one's click: what waits, waits for this one
+      press = { id: ev.pointerId, ends: null, clicked: false };
+    }, true);
+    document.addEventListener('pointerup', function (ev) {
+      if (press && ev.pointerId === press.id) press.ends = setTimeout(pressOver, CLICK_MS);
+    }, true);
+    document.addEventListener('pointercancel', function (ev) {
+      if (press && ev.pointerId === press.id) pressOver();
+    }, true);
+    /* seen on its way down, before any handler has it: the timer runs when they are through, whatever they do with it */
+    document.addEventListener('click', function () {
+      if (press) { press.clicked = true; clearTimeout(press.ends); press.ends = setTimeout(pressOver, 0); }
+    }, true);
+  }
+
   /* ------------------------------------------------------------------ avatar */
   /* section 4.16. Latin: first letter of the first word and of the last word. Devanagari: one initial, the
      first consonant plus its nukta, one vowel sign and one candrabindu/anusvara; a virama ends it, so a
@@ -115,9 +168,14 @@ var Kit = (function () {
       if (c === 0x0901 || c === 0x0902) { out += first.charAt(i); }
       return out;
     }
-    var a = first.charAt(0).toUpperCase();
-    if (words2.length >= 2) a += words2[words2.length - 1].charAt(0).toUpperCase();
+    var a = firstChar(first).toUpperCase();
+    if (words2.length >= 2) a += firstChar(words2[words2.length - 1]).toUpperCase();
     return a;
+  }
+  /* a word's first character, whole: charAt(0) of a name that starts with an emoji is half of it (client sweep, C1) */
+  function firstChar(w) {
+    var c = w.charCodeAt(0), d = w.charCodeAt(1);
+    return c >= 0xD800 && c <= 0xDBFF && d >= 0xDC00 && d <= 0xDFFF ? w.slice(0, 2) : w.charAt(0);
   }
 
   /* djb2 over the UTF-16 units of the lower-cased, trimmed English name; index = hash mod 8 */
@@ -149,6 +207,34 @@ var Kit = (function () {
       var el = e.target;
       if (el && el.tagName === 'IMG' && el.className === 'k-av-img' && el.parentNode) el.parentNode.removeChild(el);
     }, true);
+    document.addEventListener('click', watchCamera, true);
+  }
+
+  /* A PICTURE THAT COMES BACK TO A BOX NO LONGER ON THE PAGE (22 Dec 2026). The camera covers the page for as long as
+     somebody takes over a photo, and the sheet under it can be drawn again meanwhile, by the photo before it landing. The
+     browser hands the picture to the very box the camera was opened from: taken off the page by then, its `change` reached
+     nobody, and the photo was gone without a word (measured on a slow line: the gate check's second photo of two taken one
+     after the other, and the job card's). So a box that has opened the camera is listened to itself. A picture that finds
+     it taken off its sheet is handed to that sheet, in a copy of the box, as if it had been chosen there. `cameraBox` is
+     what keeps it: the browser holds a box that is off the page only loosely, and could clear it away with its picture. */
+  var cameraBox = null;
+  function watchCamera(ev) {
+    var box = ev.target, host;
+    if (!box || box.tagName !== 'INPUT' || box.type !== 'file' || !box.closest) return;
+    cameraBox = box;
+    host = box.__kSheet ? null : box.closest('[data-sheet]');
+    if (!host) return;
+    box.__kSheet = host;
+    box.addEventListener('change', function () {
+      var copy;
+      if (host.contains(box) || !box.files || !box.files.length) return;
+      copy = box.cloneNode(false);
+      copy.files = box.files;
+      host.appendChild(copy);
+      copy.dispatchEvent(new Event('input', { bubbles: true }));
+      copy.dispatchEvent(new Event('change', { bubbles: true }));
+      if (copy.parentNode) copy.parentNode.removeChild(copy);
+    });
   }
 
   /* ------------------------------------------------------------------ plain components */
@@ -283,8 +369,10 @@ var Kit = (function () {
     return '<div class="k-group">' + row({ act: o.act, args: o.args, title: o.title, sub: t('kitTapRetry'), icon: { name: 'warning', tone: 'red' } }) + '</div>';
   }
 
-  /* section 4.19 "Time". ts and now are epoch milliseconds. */
+  /* section 4.19 "Time". ts and now are epoch milliseconds. A ts that is no date at all (NaN, a missing field) draws
+     nothing: it would reach t('kitMon' + NaN), an unregistered word, and the throw takes the whole screen with it. */
   function ago(ts, now) {
+    if (!isFinite(new Date(ts).getTime())) return '';
     var diff = now - ts;
     if (diff < 60000) return t('justNow');
     var min = Math.floor(diff / 60000);
@@ -299,6 +387,19 @@ var Kit = (function () {
     var mon = t('kitMon' + d.getMonth());
     if (diff > 365 * 86400000) return t('kitDateYear', [d.getDate(), mon, d.getFullYear()]);
     return t('kitDateAt', [d.getDate(), mon, hm]);
+  }
+
+  /* A day as the screens write it, "3 Dec", or "3 Dec 2025" with the year; month() is the month alone. The screens'
+     day helpers draw through these rather than look the month word up themselves, so one guard holds for them all:
+     a ts that is no date draws nothing, as in ago(), for the same reason. */
+  function month(ts) {
+    var d = new Date(ts);
+    return isFinite(d.getTime()) ? t('kitMon' + d.getMonth()) : '';
+  }
+  function day(ts, withYear) {
+    var d = new Date(ts), mon = month(d);
+    if (!mon) return '';
+    return withYear ? t('kitDateYear', [d.getDate(), mon, d.getFullYear()]) : d.getDate() + ' ' + mon;
   }
 
   /* Optional extras, all backwards compatible (a call with only id, label, type, value, inputmode draws as it
@@ -361,6 +462,7 @@ var Kit = (function () {
 
   var stack = [];          /* open sheets, innermost last */
   var sheetHost = null;    /* desk: fn(spec) renders into the detail pane */
+  var asking = [];         /* each question up (dialog), as the call that answers it, newest last */
   var inerted = [];
   var ignorePops = 0;
   var wired = false;
@@ -407,13 +509,18 @@ var Kit = (function () {
     return off > 0 ? 'translateY(' + off + 'px)' : '';
   }
 
+  /* What a sheet with typing asks before it goes, closed or replaced by a third. A sheet that opened with
+     confirmClose says its own words (a show-once PIN is not "Discard this?"). Resolves true on Discard. */
+  function askDiscard(e) {
+    var cc = e.confirmClose || {};
+    return dialog({ title: has(cc.title) ? cc.title : t('kitDiscardTitle'), body: has(cc.body) ? cc.body : t('kitDiscardMsg'),
+      ok: has(cc.ok) ? cc.ok : t('kitDiscard'), cancel: has(cc.cancel) ? cc.cancel : t('kitKeepEditing'), danger: true });
+  }
+
   function requestClose(e) {
     /* every way a person closes a sheet, except Save, asks first when they typed something */
     if (e.dirty) {
-      /* a sheet that opened with confirmClose says its own words (a show-once PIN is not "Discard this?") */
-      var cc = e.confirmClose || {};
-      dialog({ title: has(cc.title) ? cc.title : t('kitDiscardTitle'), body: has(cc.body) ? cc.body : t('kitDiscardMsg'),
-        ok: has(cc.ok) ? cc.ok : t('kitDiscard'), cancel: has(cc.cancel) ? cc.cancel : t('kitKeepEditing'), danger: true }).then(function (ok) {
+      askDiscard(e).then(function (ok) {
         if (ok) closeEntry(e, false);
         else snapBack(e);
       });
@@ -425,8 +532,32 @@ var Kit = (function () {
   function snapBack(e) {
     e.el.style.transition = '';
     e.el.style.transform = e.rest;
-    e.scrim.style.opacity = '';
-    if (e.popped) { history.pushState({ kitSheet: e.id }, ''); e.popped = false; }
+    /* as the sheet opened it: the stylesheet's own opacity for a scrim is 0, so '' took the scrim away from a sheet still
+       open (after Keep editing, and after a drag let go short) */
+    e.scrim.style.opacity = '1';
+    if (e.popped) { e.popped = false; e.pushed = false; pushEntry(e); }
+  }
+
+  /* Every sheet pushes one history entry, so the phone's Back closes it, and closing it goes Back once (closeEntry).
+     That Back lands later, as a popstate, and an entry pushed before it lands is the one it takes away (client sweep,
+     17 Dec, F5): a picker's close and the next sheet's open come in one tick (the seat picker after the bus, the note
+     for the person picked), the new sheet was left with no entry of its own, and closing or saving it went Back past
+     the app's first page, out of the app. So while a Back of the kit's own is on its way, a push waits, and the
+     popstate that ends the wait makes it (flushPushes). */
+  function pushEntry(e) {
+    if (ignorePops > 0) { e.pushLater = true; return; }
+    try { history.pushState({ kitSheet: e.id }, ''); e.pushed = true; } catch (err) { e.pushed = false; }
+  }
+  function flushPushes() {
+    for (var i = 0; i < stack.length; i++) {
+      if (stack[i].pushLater) { stack[i].pushLater = false; pushEntry(stack[i]); }
+    }
+  }
+  /* an entry of the kit's whose sheet is no longer open: one a Back of the kit's own is still on its way past */
+  function deadEntry(st) {
+    if (!st || typeof st.kitSheet !== 'string') return false;
+    for (var i = 0; i < stack.length; i++) if (stack[i].id === st.kitSheet && stack[i].pushed && !stack[i].popped) return false;
+    return true;
   }
 
   function closeEntry(e, viaPop) {
@@ -472,8 +603,29 @@ var Kit = (function () {
         else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
       }
     });
-    window.addEventListener('popstate', function () {
-      if (ignorePops > 0) { ignorePops--; return; }
+    window.addEventListener('popstate', function (ev) {
+      if (ignorePops > 0) {
+        ignorePops--;
+        /* Two closes in one tick (app.js closeSheets, crew.js closeAll) go Back twice. Chrome lands each Back as a
+           popstate of its own (measured on the tests' Chromium; the office's Chrome 109 is not measured), so the first
+           lands on the closed sheet's own entry. Landing anywhere else means the Backs were taken as one and no more
+           are coming: waiting for them would hold every push from then on. */
+        if (ignorePops > 0 && !deadEntry(ev.state)) ignorePops = 0;
+        if (ignorePops === 0) flushPushes();
+        return;
+      }
+      if (stack.length && asking.length) {
+        /* Back while a question is up answers it as Escape does, with its safe answer. It used to reach the sheet under
+           the question, which asked again: a second "Discard this?" over the first (review, 19 Dec). The Back took the
+           newest entry of the kit's still on the history: the top sheet's, or the one under it when the question came
+           from a Back already. It is put back, so every sheet open still has its own; the top sheet's comes back when
+           its question is answered (snapBack). */
+        for (var i = stack.length - 1; i >= 0; i--) {
+          if (stack[i].pushed && !stack[i].popped) { stack[i].pushed = false; pushEntry(stack[i]); break; }
+        }
+        asking[asking.length - 1](false);
+        return;
+      }
       if (stack.length) {
         var e = stack[stack.length - 1];
         e.popped = true;
@@ -482,18 +634,36 @@ var Kit = (function () {
     });
   }
 
+  /* The grab and the head drag the sheet. A press on one listens to the whole page until it is let go, so a drag that
+     leaves the handle goes on. The pointer used to be taken onto the sheet's element at the press (setPointerCapture),
+     and every move went there, where nothing listens: no sheet ever moved, so none closed by a drag (review, 19 Dec).
+     Nothing takes the pointer now, because a taken pointer takes its click with it: Chrome sends that click to the
+     element holding the pointer (measured on the tests' Chrome; the office's Chrome 109 is not measured), so a mouse's
+     click on the job card's Edit, in the head, never reached the button. A press that moves less than a few pixels is
+     a tap, and leaves the sheet as it was. */
   function wireDrag(e) {
-    var y0 = null, t0 = 0, last = 0, lastT = 0, v = 0;
+    var y0 = null, id = null, moved = false, last = 0, lastT = 0, v = 0;
+    function listen(on) {
+      var f = on ? 'addEventListener' : 'removeEventListener';
+      document[f]('pointermove', move);
+      document[f]('pointerup', up);
+      document[f]('pointercancel', up);
+    }
     function down(ev) {
       if (ev.button !== undefined && ev.button !== 0) return;
       if (ev.target.closest && ev.target.closest('.k-close')) return;
-      y0 = ev.clientY; t0 = Date.now(); last = y0; lastT = t0; v = 0;
-      e.el.style.transition = 'none';
-      e.el.setPointerCapture && e.el.setPointerCapture(ev.pointerId);
+      if (y0 !== null) return;                                   // a second finger
+      y0 = ev.clientY; id = ev.pointerId; moved = false; last = y0; lastT = Date.now(); v = 0;
+      listen(true);
     }
     function move(ev) {
-      if (y0 === null) return;
+      if (ev.pointerId !== id) return;
       var dy = ev.clientY - y0;
+      if (!moved) {
+        if (Math.abs(dy) < 4) return;
+        moved = true;
+        e.el.style.transition = 'none';
+      }
       var base = e.rest ? parseFloat(e.rest.replace(/[^\d.]/g, '')) || 0 : 0;
       /* upward past the resting place moves at 0.15x, capped at 24px */
       var shown = dy < 0 ? Math.max(-24, dy * 0.15) : dy;
@@ -505,41 +675,24 @@ var Kit = (function () {
       e.scrim.style.opacity = String(Math.max(0, 1 - Math.max(0, dy) / h));
     }
     function up(ev) {
-      if (y0 === null) return;
+      if (ev.pointerId !== id) return;
+      listen(false);
       var dy = ev.clientY - y0;
-      y0 = null;
+      y0 = null; id = null;
+      if (!moved) return;
       e.el.style.transition = '';
       var h = e.el.offsetHeight || 1;
       if (dy > h * 0.25 || v > 0.4) requestClose(e);
       else snapBack(e);
     }
-    var handles = [e.el.querySelector('.k-grab'), e.el.querySelector('.k-sheet-head')];
-    handles.forEach(function (hnd) {
-      hnd.addEventListener('pointerdown', down);
-      hnd.addEventListener('pointermove', move);
-      hnd.addEventListener('pointerup', up);
-      hnd.addEventListener('pointercancel', up);
-    });
+    [e.el.querySelector('.k-grab'), e.el.querySelector('.k-sheet-head')].forEach(function (hnd) { hnd.addEventListener('pointerdown', down); });
   }
 
-  function openSheet(spec) {
-    if (sheetHost) return sheetHost(spec);
-    wireGlobal();
-
-    /* at most two sheets: a third replaces the second's content */
-    if (stack.length >= 2) {
-      var top = stack[stack.length - 1];
-      var h2 = handleOf(top);
-      h2.update(spec.body || '');
-      if (spec.title !== undefined) top.el.querySelector('.k-sheet-title').innerHTML = txt(spec.title);
-      return h2;
-    }
-
-    var id = 'k-sheet-' + (++uid);
-    var scrim = layer('k-scrim');
-    scrim.style.zIndex = stack.length ? 'var(--z-sheet-2)' : '';
-    var el = layer('k-sheet k-sheet-' + (spec.detent === 'medium' ? 'medium' : 'large'));
-    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + 1)';
+  /* A sheet's element, drawn whole from its spec: grab, head (title, sub-line, X), body and buttons. `id` names its
+     title (aria-labelledby, and the sheet's history entry). Not on the page yet. */
+  function sheetEl(spec, id, detent) {
+    var el = document.createElement('div');
+    el.className = 'k-layer k-sheet k-sheet-' + detent;
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-labelledby', id);
@@ -550,20 +703,113 @@ var Kit = (function () {
       (has(spec.sub) ? '<p class="k-sheet-sub">' + txt(spec.sub) + '</p>' : '') + '</div>' +
       '<button type="button" class="k-close" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button></div>' +
       '<div class="k-sheet-body">' + (spec.body || '') + '</div>' + actionsHtml(spec.actions);
+    return el;
+  }
 
-    var e = { id: id, el: el, scrim: scrim, detent: spec.detent === 'medium' ? 'medium' : 'large', origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, popped: false, rest: '', onClose: spec.onClose };
-    stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
-    stack.push(e);
-    setInert(true);
+  /* Whether an `input` is typing that closing a sheet would lose: any but a search box's (search() above). A search only
+     narrows a list, and counting it as typing (review of the third sheet's question, 19 Dec) made a sheet searched in
+     ask "Discard this?" before every row tapped in it and on its X: Tonight's buses, the bills, the tyres of a part.
+     The desk's pane counts typing by this rule too (desk.js paintEntry). */
+  function typed(ev) {
+    var t = ev && ev.target;
+    return !(t && t.classList && t.classList.contains('k-search-in'));
+  }
 
-    el.addEventListener('input', function () { e.dirty = true; });
+  /* What the kit hears on a sheet's element: typing marks it changed, its X asks to close, a text field lifts a medium
+     sheet, the grab and the head drag it. Wired on each element an entry is given. */
+  function wireSheet(e) {
+    var el = e.el;
+    el.addEventListener('input', function (ev) { if (typed(ev)) e.dirty = true; });
     el.querySelector('.k-close').addEventListener('click', function () { requestClose(e); });
-    scrim.addEventListener('click', function () { requestClose(e); });
     el.addEventListener('focusin', function (ev) {
       /* a text field gaining focus lifts a medium sheet to large, out from under the keyboard */
       if (e.detent === 'medium' && /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) { e.detent = 'large'; e.rest = ''; el.style.transform = ''; }
     });
     wireDrag(e);
+  }
+
+  /* At most two sheets: a third takes the second's place (section 4, "replaces the second sheet's content"), and takes
+     it whole. Only the body and the title were swapped before (client sweep, 17 Dec, F2 and F3): the buttons, the
+     sub-line, the name, the question before closing and the onClose stayed the replaced sheet's, so "Away for repair"
+     over a job card opened from a bus showed the card's "Close the job" and no Save, a note over a person opened from a
+     bus had no Save at all, and a picker opened third never resolved. The entry keeps its place in the stack, its
+     history entry, its scrim and where it came from; the rest is drawn from the new spec onto a new element, so nothing
+     wired on the old one (the old sheet's listeners, a late redraw through its handle) reaches what took its place. */
+  function replaceTop(spec) {
+    var e = stack[stack.length - 1];
+    /* what was typed in it is let go here (openSheet asked first), so a hook below that opens a sheet is not asked about it */
+    e.dirty = false;
+    /* The replaced content is gone for good, so its onClose runs now, before the new content is drawn: a picker's
+       promise is never left hanging, a sheet's listeners come off, and the hook can never fire later against the new
+       content. A hook that opens a sheet itself (routes.js: closing routeStop reopens its route) lands in this entry
+       and is replaced in its turn by the sheet asked for here. One that throws is reported (app.js oops), and the
+       sheet the person tapped still opens. */
+    for (var n = 0; n < 3 && e.onClose && stack[stack.length - 1] === e; n++) {
+      var gone = e.onClose;
+      e.onClose = null;
+      try { gone(); } catch (x) { setTimeout(function () { throw x; }, 0); }
+    }
+    if (stack.length < 2 || stack[stack.length - 1] !== e) return openSheet(spec);   // a hook closed it
+
+    var old = e.el;
+    var detent = spec.detent === 'medium' ? 'medium' : 'large';
+    var el = sheetEl(spec, e.id, detent);
+    el.style.zIndex = old.style.zIndex;
+    /* from where the old content rested to where the new one rests: a medium sheet grows to keep all of it in reach */
+    el.style.transition = 'none';
+    el.style.transform = old.style.transform;
+    if (old.parentNode) old.parentNode.replaceChild(el, old);
+    else document.body.appendChild(el);
+    e.el = el;
+    e.detent = detent;
+    e.dirty = !!spec.confirmClose;
+    e.confirmClose = spec.confirmClose || null;
+    e.onClose = spec.onClose;
+    wireSheet(e);
+    e.rest = restingTransform(e);
+    void el.offsetWidth;
+    el.style.transition = '';
+    el.style.transform = e.rest;
+    var title = el.querySelector('.k-sheet-title');
+    if (title && title.focus) title.focus({ preventScroll: true });
+    return handleOf(e);
+  }
+
+  function openSheet(spec) {
+    if (sheetHost) return sheetHost(spec);
+    wireGlobal();
+    if (stack.length >= 2) {
+      var second = stack[stack.length - 1];
+      if (!second.dirty) return replaceTop(spec);
+      /* The third takes the second's place and what was typed there with it, which it did without a word (18 Dec)
+         while closing the same sheet asks. So it asks what closing asks, and nothing opens until the answer: the
+         caller gets no handle (App.sheet takes null as nothing opened, as on the desk, desk.js host) and the kit hands
+         the spec's onOpen its handle when it draws it. Keep editing leaves the second as it was and tells the sheet
+         that never opened through its onClose, so a picker's promise does not hang. If the second went while the
+         question was up, the open is decided again against what is there now. */
+      askDiscard(second).then(function (ok) {
+        if (!ok) { if (spec.onClose) spec.onClose(); return; }
+        var h = stack[stack.length - 1] === second ? replaceTop(spec) : openSheet(spec);
+        if (h && typeof spec.onOpen === 'function') spec.onOpen(h);
+      });
+      return null;
+    }
+
+    var id = 'k-sheet-' + (++uid);
+    var scrim = layer('k-scrim');
+    scrim.style.zIndex = stack.length ? 'var(--z-sheet-2)' : '';
+    var detent = spec.detent === 'medium' ? 'medium' : 'large';
+    var el = sheetEl(spec, id, detent);
+    if (stack.length) el.style.zIndex = 'calc(var(--z-sheet-2) + 1)';
+    document.body.appendChild(el);
+
+    var e = { id: id, el: el, scrim: scrim, detent: detent, origin: spec.origin || null, dirty: !!spec.confirmClose, confirmClose: spec.confirmClose || null, pushed: false, pushLater: false, popped: false, rest: '', onClose: spec.onClose };
+    stack.length && stack[stack.length - 1].el.setAttribute('inert', '');
+    stack.push(e);
+    setInert(true);
+
+    scrim.addEventListener('click', function () { requestClose(e); });
+    wireSheet(e);
 
     /* start state, then one frame later the resting state: a transition, so a close tapped mid-open reverses
        from where the sheet is */
@@ -585,25 +831,30 @@ var Kit = (function () {
     el.style.opacity = '';
     scrim.style.opacity = '1';
 
-    try { history.pushState({ kitSheet: id }, ''); e.pushed = true; } catch (err) { e.pushed = false; }
+    pushEntry(e);
     var title = el.querySelector('.k-sheet-title');
     if (title && title.focus) title.focus({ preventScroll: true });
 
     return handleOf(e);
   }
 
+  /* A handle belongs to the content it was opened with. Once a third sheet has taken that content's place
+     (replaceTop), a late redraw or close through it (a save that lands, a load that finishes) would draw over, or
+     close, a sheet it never knew: it does nothing. */
   function handleOf(e) {
+    var el = e.el;
     return {
-      el: e.el,
+      el: el,
       update: function (html) {
-        var b = e.el.querySelector('.k-sheet-body');
+        if (e.el !== el) return;
+        var b = el.querySelector('.k-sheet-body');
         var s = b.scrollTop;
         b.innerHTML = html;
         b.scrollTop = s;
         /* new content can be taller: a medium sheet grows to keep all of it in reach */
-        if (e.detent === 'medium') { e.rest = restingTransform(e); e.el.style.transform = e.rest; }
+        if (e.detent === 'medium') { e.rest = restingTransform(e); el.style.transform = e.rest; }
       },
-      close: function () { closeEntry(e, false); }
+      close: function () { if (e.el === el) closeEntry(e, false); }
     };
   }
 
@@ -629,6 +880,8 @@ var Kit = (function () {
       function finish(v) {
         if (finished) return;
         finished = true;
+        var at = asking.indexOf(finish);
+        if (at >= 0) asking.splice(at, 1);
         document.removeEventListener('keydown', key, true);
         d.style.opacity = '0'; scrim.style.opacity = '0';
         setTimeout(function () { d.remove(); scrim.remove(); }, 160);
@@ -636,6 +889,7 @@ var Kit = (function () {
       }
       function key(ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); } }
       document.addEventListener('keydown', key, true);
+      asking.push(finish);
       d.addEventListener('click', function (ev) {
         var b = ev.target.closest && ev.target.closest('[data-v]');
         if (b) finish(b.getAttribute('data-v') === '1');
@@ -663,6 +917,72 @@ var Kit = (function () {
     toastTimer = setTimeout(function () { el.classList.remove('in'); setTimeout(function () { el.remove(); }, 170); }, 3000);
   }
 
+  /* A note: a toast with more to say, for something nobody may miss and that can come while they are in the middle of
+     something else (a change the server did not accept, screens/profile.js). A toast is one line for 3 s. This one stays
+     15 s, enough for its few lines at an unhurried pace, not counting the time the page is hidden; a tap runs onTap (a
+     chevron says that it opens something), and its X takes it down. It belongs to no sheet: nothing is closed, drawn
+     again or made inert for it, and it never takes the cursor.
+       o: { title, lines: [text], onTap(el), onGone() }  ->  { el, close() }
+     One at a time: the next one takes its place, on the same element. onGone runs when it leaves for good. */
+  var NOTE_MS = 15000, NOTE_TICK_MS = 250;
+  var noteUp = null;
+  function note(o) {
+    if (!hasDom()) return null;
+    /* what a toast said a moment ago ("Saved") is what this may take back */
+    if (toastEl && toastEl.parentNode) { clearTimeout(toastTimer); toastEl.parentNode.removeChild(toastEl); }
+    var n = noteUp;
+    if (!n) {
+      n = noteUp = { el: layer('k-note') };
+      n.el.setAttribute('role', 'status');
+      n.el.setAttribute('aria-live', 'polite');
+      /* a press on it would take the cursor out of the field being typed in */
+      n.el.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      n.el.addEventListener('click', function (ev) {
+        if (n.o.onTap && ev.target.closest('.k-note-b')) n.o.onTap(n.el);
+        else closeNote(n);
+      });
+      n.timer = setInterval(function () {
+        placeNote();
+        if (!document.hidden) n.left -= NOTE_TICK_MS;
+        if (n.left <= 0) closeNote(n);
+      }, NOTE_TICK_MS);
+    }
+    n.o = o;
+    n.left = NOTE_MS;
+    n.el.innerHTML = '<button type="button" class="k-note-b">' + ic('warning', 20) + '<span class="k-note-t"><b>' + txt(o.title) + '</b>' +
+      o.lines.map(function (l) { return '<span>' + txt(l) + '</span>'; }).join('') + '</span>' + (o.onTap ? ic('chevron', 14) : '') + '</button>' +
+      '<button type="button" class="k-note-x" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button>';
+    placeNote();
+    void n.el.offsetWidth;
+    n.el.classList.add('in');
+    return { el: n.el, close: function () { if (n.o === o) closeNote(n); } };
+  }
+  function closeNote(n) {
+    if (noteUp !== n) return;
+    noteUp = null;
+    clearInterval(n.timer);
+    n.el.classList.remove('in');
+    setTimeout(function () { n.el.remove(); }, 170);
+    if (n.o.onGone) n.o.onGone();
+  }
+
+  /* Where the note sits: just above whatever has the foot of the window (the buttons of the sheet on top or of the desk's
+     pane, the tab bar, a toast; the phone's keyboard, where visualViewport ends), and just above the field being typed in
+     when it would cover that. Measured, and again on every tick, because all of these come and go under it. */
+  function placeNote() {
+    var el = noteUp.el, h = el.offsetHeight, vv = window.visualViewport;
+    var top = stack.length ? stack[stack.length - 1].el : document.querySelector('.dk-d');
+    var sky = vv ? vv.offsetTop : 0, foot = vv ? sky + vv.height : window.innerHeight, gap = 24;
+    [top && top.querySelector('.k-sheet-act'), document.querySelector('.k-tabbar-in'), toastEl].forEach(function (x) {
+      var r = x && x.isConnected ? x.getBoundingClientRect() : null;
+      if (r && r.height && r.top < foot) { foot = r.top; gap = 8; }
+    });
+    var y = foot - gap - h, a = document.activeElement;
+    var f = a && /^(INPUT|TEXTAREA)$/.test(a.tagName) ? a.getBoundingClientRect() : null;
+    if (f && f.bottom > y - 8 && f.top < y + h + 8 && f.top - 8 - h >= sky) y = f.top - 8 - h;
+    el.style.top = Math.max(sky, Math.round(y)) + 'px';
+  }
+
   /* the bus / mechanic / part picker: a medium sheet with a search field and a list; resolves the chosen item,
      or null if the person closes it. Matching ignores case and spaces ("rj14pb81" finds "RJ14 PB 8117"). */
   function picker(o) {
@@ -676,20 +996,25 @@ var Kit = (function () {
         if (!hits.length) return '<div class="k-group">' + row({ title: { html: '<span class="k-muted">' + esc(t('kitNoResults', [q])) + '</span>' } }) + '</div>';
         return '<div class="k-group">' + hits.map(function (it) { return row({ act: 'pick', args: String(it.id), title: it.title, sub: it.sub }); }).join('') + '</div>';
       }
+      function wire(h) {
+        var el = h.el;
+        on(el, 'pick', function (b) {
+          var it = o.items.filter(function (x) { return String(x.id) === b.args; })[0];
+          done = true;
+          resolve(it || null);
+          h.close();
+        });
+        var q = el.querySelector('#k-picker-q');
+        if (q) q.addEventListener('input', function () { el.querySelector('.k-picker-list').innerHTML = listHtml(q.value); });
+      }
+      /* over a second sheet with typing it opens after the question, or never (openSheet): wired when it does */
       var h = openSheet({
         name: 'picker', title: o.title, detent: 'medium',
         body: (o.search ? search({ id: 'k-picker-q', placeholder: o.title }) : '') + '<div class="k-picker-list">' + listHtml('') + '</div>',
+        onOpen: wire,
         onClose: function () { if (!done) { done = true; resolve(null); } }
       });
-      var el = h.el;
-      on(el, 'pick', function (b) {
-        var it = o.items.filter(function (x) { return String(x.id) === b.args; })[0];
-        done = true;
-        resolve(it || null);
-        h.close();
-      });
-      var q = el.querySelector('#k-picker-q');
-      if (q) q.addEventListener('input', function () { el.querySelector('.k-picker-list').innerHTML = listHtml(q.value); });
+      if (h) wire(h);
     });
   }
 
@@ -718,11 +1043,11 @@ var Kit = (function () {
   }
 
   return {
-    esc: esc, on: on, header: header, search: search, group: group, row: row, badge: badge,
+    esc: esc, on: on, afterPress: afterPress, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials,
-    empty: empty, skeleton: skeleton, error: error, ago: ago, field: field, photo: photo,
-    dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast
+    empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, field: field, photo: photo,
+    dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, note: note, typed: typed
   };
 }());
 

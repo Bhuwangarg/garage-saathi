@@ -226,6 +226,20 @@ test('warranty: in warranty, ended, and none recorded is never "ended"', () => {
   assert.strictEqual(P.warrantyOf({ warrantyMonths: 12 }, NOW), null);
 });
 
+/* A bought-on date out of the calendar's range (a typing slip into milliseconds) or a history date that is text gave an
+   Invalid Date, whose month reached t('kitMon' + NaN), an unregistered word: the piece sheet threw (client sweep, L1).
+   A return stamp out of range is a number, so the register's row drew it, and threw the same way. */
+test('piece sheet: a bought-on date out of range or a history date that is text draws no month and never throws (L1)', () => {
+  const ctx = ctxFor('supervisor', { buses, components: comps(), gatepasses: [] });
+  const odd = Object.assign({}, comps()[0], { boughtAt: 1e16, warrantyMonths: 12, history: [{ type: 'install', at: 'last week' }] });
+  let html;
+  assert.doesNotThrow(() => { html = P.pieceBody(odd, ctx); });
+  assert(/Remove from RJ14 PB 8117/.test(html) && !/NaN|undefined|Invalid/.test(html), (html.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+  const rows = [pass('a'), pass('z', { status: 'returned', returnedAt: 1e16 })];
+  assert.doesNotThrow(() => { html = P.passesBody({ view: 'all', q: '', shown: 200 }, ctxFor('owner'), { gatepasses: rows, buses, components: [], jobcards: [], users: [], meta: [] }); }, 'the register');
+  assert(/Pass OJ-z/.test(html) && !/NaN|undefined|Invalid/.test(html), (html.match(/.{30}(NaN|undefined|Invalid).{10}/) || [''])[0]);
+});
+
 test('piece sheet: actions by state (remove and send out / fit and send out / back from the vendor)', () => {
   const ctx = ctxFor('supervisor', { buses, components: comps(), gatepasses: [] });
   const body = (c) => P.pieceBody(c, ctx);
@@ -490,14 +504,23 @@ test('sheets: the pass sheet offers Print always and "Received back" only for an
 const SRC = fs.readFileSync(path.join(NEXT, 'sheets', 'passes.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(NEXT, 'sheets', 'passes.css'), 'utf8');
 
-test('words: every id the file asks for is registered, every gp word has English, and Hindi except the two print words', () => {
+test('words: every id the file asks for is registered, every gp word has English and Hindi', () => {
   const ids = {}; let m; const re = /\bt\('([A-Za-z0-9]+)'/g;
   while ((m = re.exec(SRC))) if (m[1] !== 'kitMon') ids[m[1]] = 1;   // kitMon0..11 is built, not named
   Object.keys(ids).forEach((id) => { assert.doesNotThrow(() => W.t(id, ['x', 'x', 'x']), id + ' is not registered'); });
   Object.keys(P.WORDS).forEach((id) => {
     assert(/^gp[A-Z]/.test(id), id + ' lacks the gp prefix');
     assert(P.WORDS[id].en, id + ' English');
-    if (id !== 'gpOffice' && id !== 'gpVendorCopy') assert(P.WORDS[id].hi, id + ' Hindi is empty');
+    assert(P.WORDS[id].hi, id + ' Hindi is empty');
+  });
+});
+
+/* A word whose Hindi slot holds its English (letters, not a format or a name the two languages share) is drawn in
+   English on a Hindi screen (gaps sweep, A12). The print's labels are English by D10 and live in the print table. */
+test('words: no gp word carries its English in the Hindi slot (A12)', () => {
+  Object.keys(P.WORDS).forEach((id) => {
+    const w = P.WORDS[id];
+    assert(!(w.hi === w.en && /[A-Za-z]/.test(w.en.replace(/\{\d\}/g, ''))), id + ' has its English in the Hindi slot: ' + w.hi);
   });
 });
 

@@ -57,6 +57,9 @@
  * part 2, 2.5), said as classes rather than inline styles; a value the record lacks in --ink-dim; the sent record's
  * attachment names one to a line (UI 2.7). */
 [data-v2] .pe-claim-parts { margin: 0; padding: 0; border: 0; min-width: 0; }
+/* A stopper's row holds a button: at a desk the row is as tall as the button, and in Hindi (line height 1.7) two
+ * stoppers' buttons came 2.5 px apart, under the 4 px two stacked controls keep (test_v2_layout_*_hi, 12 Dec). */
+[data-v2] .v2row.pe-claim-stop { padding-top: var(--s1); padding-bottom: var(--s1); }
 [data-v2] .pe-claim-warn { color: var(--warn); }
 [data-v2] .pe-claim-bad { color: var(--bad); }
 [data-v2] .pe-claim-dim { color: var(--ink-dim); }

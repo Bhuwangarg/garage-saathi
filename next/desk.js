@@ -183,6 +183,9 @@ var Desk = (function (root) {
     up.detail.innerHTML = entryHtml(e.spec, backLabelFor(i));
     var el = up.detail.firstChild;
     e.h.el = el;
+    /* typing marks the entry, as the kit marks a sheet and by its rule (kit.js typed: a search box is not typing), on
+       each element it is drawn onto */
+    el.addEventListener('input', function (ev) { if (K().typed(ev)) e.dirty = true; });
     return el;
   }
 
@@ -237,6 +240,26 @@ var Desk = (function (root) {
     old.forEach(function (e) { if (e.spec.onClose) { try { e.spec.onClose(); } catch (x) { /* see closeEntry */ } } });
   }
 
+  /* The entry nearest the top that was typed in, or that opened with confirmClose (the kit counts that as typed from
+     the start), or null. */
+  function unsaved() {
+    for (var i = up.stack.length - 1; i >= 0; i--) if (up.stack[i].dirty) return up.stack[i];
+    return null;
+  }
+
+  /* Client sweep, 17 Dec, F6: the list and the sidebar stay live beside the pane, and a click there took a half-typed
+     form away without a word. Before the pane lets typing go it asks what the phone's sheet asks when it is closed
+     (kit.js requestClose), in the sheet's own words if it opened with some. `go` runs on Discard; on "Keep editing"
+     nothing changes and `stay` runs, as it does if the desk was taken down (signed out, locked) while it asked. */
+  function askFirst(e, go, stay) {
+    var me = up, cc = e.spec.confirmClose || {};
+    K().dialog({ title: has(cc.title) ? cc.title : t('kitDiscardTitle'), body: has(cc.body) ? cc.body : t('kitDiscardMsg'),
+      ok: has(cc.ok) ? cc.ok : t('kitDiscard'), cancel: has(cc.cancel) ? cc.cancel : t('kitKeepEditing'), danger: true }).then(function (ok) {
+      if (ok && up === me) go();
+      else if (stay) stay();
+    });
+  }
+
   /* Kit.sheet.open lands here while the desk is mounted. */
   function host(spec) {
     if (!up) return null;
@@ -250,16 +273,33 @@ var Desk = (function (root) {
     var origin = spec.origin;
     var inDetail = origin && origin.closest && origin.closest('.dk-d');
     var push = origin ? !!inDetail : up.stack.length > 0;
+    var typed = push ? null : unsaved();
+    if (typed) {
+      /* A row or a button in the list, with typing in the pane: nothing opens until the person says Discard. So the
+         caller gets no handle -- App.sheet, which every open from the list goes through, takes null as nothing opened
+         -- and the desk runs the spec's onOpen itself when it draws it, as showTop does. A sheet that never opens is
+         told so through its onClose. */
+      var key = up.pending || null;
+      askFirst(typed, function () {
+        var h = openEntry(spec, false, key);
+        if (typeof spec.onOpen === 'function') spec.onOpen(h);
+      }, function () { if (spec.onClose) { try { spec.onClose(); } catch (x) { /* see closeEntry */ } } });
+      return null;
+    }
+    /* App.sheet calls spec.onOpen(handle) itself, right after this returns */
+    return openEntry(spec, push, up.pending || null);
+  }
+
+  function openEntry(spec, push, key) {
     if (!push) {
       clearStack();
-      up.selKey = up.pending || null;
+      up.selKey = key;
     }
-    var entry = { spec: spec, h: null };
+    var entry = { spec: spec, h: null, dirty: !!spec.confirmClose };
     entry.h = handleFor(entry);
     up.stack.push(entry);
     paintEntry(up.stack.length - 1);
     if (!push) mark();
-    /* App.sheet calls spec.onOpen(handle) itself, right after this returns */
     return entry.h;
   }
 
@@ -356,6 +396,11 @@ var Desk = (function (root) {
   function select(id, followed) {
     var p = placeById(id);
     if (!p) return;
+    /* the person's own choice of place, with typing in the pane, asks first (F6); on Discard the pane is let go before
+       the move, so the move does not ask again. A followed move is a screen's own: Today's tiles, drawn only while the
+       pane holds no sheet, so nothing typed can be in it. */
+    var typed = followed ? null : unsaved();
+    if (typed) { askFirst(typed, function () { clearStack(); select(id); }); return; }
     var s = sessionState();
     clearStack();
     up.placeId = p.id;
@@ -411,6 +456,19 @@ var Desk = (function (root) {
     if (rows[next].scrollIntoView) rows[next].scrollIntoView({ block: 'nearest' });
   }
 
+  /* ===== leaving the page ================================================================================== */
+
+  /* Back, a reload or closing the tab, with typing in the pane (F6): the desk keeps no history of its own (a sheet here
+     is the pane, not a page), so Back leaves the app, and the browser is asked to ask first. It asks in its own words.
+     A tab whose person left the device (session.js leaveDevice) has nobody signed in by the time it reloads, and goes
+     without a question: that reload is the app's, not the person's. */
+  function onLeave(ev) {
+    var s = sessionState();
+    if (!up || !s || !s.user || !unsaved()) return;
+    ev.preventDefault();
+    ev.returnValue = t('kitDiscardMsg');   // Chrome before 119 (the office's 109) asks only when this is set; it shows its own words
+  }
+
   /* ===== mount, redraw, unmount ============================================================================ */
 
   function mount(el, ctx) {
@@ -431,11 +489,14 @@ var Desk = (function (root) {
     K().on(up.root.querySelector('.dk-side'), 'dkGo', function (b) { if (b.args !== up.placeId) select(String(b.args)); });
     K().on(up.detail, 'dkBack', function () {
       var e = up.stack[up.stack.length - 1];
-      if (e) closeEntry(e);
+      /* the pane's own Back closes the sheet as the phone's X does, and like it asks first when it was typed in */
+      if (e && e.dirty) askFirst(e, function () { closeEntry(e); });
+      else if (e) closeEntry(e);
     });
     up.root.querySelector('.dk-foot').innerHTML = footHtml();
     doc().body.classList.add('dk-on');
     doc().addEventListener('keydown', onKey);
+    root.addEventListener('beforeunload', onLeave);
     K().sheet.setHost(host);
 
     if (!list.length) {
@@ -486,6 +547,7 @@ var Desk = (function (root) {
     up = null;
     K().sheet.setHost(null);
     doc().removeEventListener('keydown', u.onKey);
+    root.removeEventListener('beforeunload', onLeave);
     doc().body.classList.remove('dk-on');
     u.stack.forEach(function (e) { if (e.spec.onClose) { try { e.spec.onClose(); } catch (x) { /* unmounting */ } } });
     if (u.el) u.el.innerHTML = '';

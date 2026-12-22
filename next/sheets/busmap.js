@@ -647,9 +647,12 @@ var NextBusMap = (function (root) {
     st.read = true;
   }
 
-  /* the stores a read needs, asked of the cache once per open (a refresh every minute must not re-read IndexedDB) */
+  /* the stores a read needs, asked of the cache once per open (a refresh every minute must not re-read IndexedDB), and
+     again if one has left the cache since: People takes the GPS events it read out again once it has counted them
+     (fleet.js gpsRead), which takes this map's too when its read landed while People's was out, and an offline read
+     would then say the positions are not kept on this phone */
   function ensure(st, names) {
-    var need = names.filter(function (n) { return !st.loaded[n]; });
+    var need = names.filter(function (n) { return !st.loaded[n] || cacheNow()[n] === undefined; });
     if (!need.length) return Promise.resolve();
     return Promise.resolve(st.ctx.load(need)).then(function () { need.forEach(function (n) { st.loaded[n] = true; }); });
   }
@@ -659,13 +662,16 @@ var NextBusMap = (function (root) {
     var ctx = st.ctx;
     st.reading = true;
     st.mode = st.mode === 'needs' ? 'ok' : st.mode;
-    paint(st);
+    /* a read every minute draws, whoever is pressing what: never under a press (kit.js afterPress) */
+    function draw() { paint(st); }
+    function later() { Kt().afterPress(draw); }
+    later();
     function settled(fn) {
       return function (v) {
         if (!st.open) return;                   /* closed while the read was out: draw nothing, arm nothing */
         st.reading = false;
         fn(v);
-        paint(st);
+        later();
         arm(st);
       };
     }

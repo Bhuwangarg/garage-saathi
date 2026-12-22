@@ -7,13 +7,18 @@
  *
  *   const { launch } = require('./next_cdp.js');
  *   const browser = await launch();                      // browser.newContext(o), browser.newPage(o), browser.close()
+ *   launch({ dir }) runs it on a folder of the caller's and leaves that there, so a computer can be shut and opened again;
+ *   newContext({ profile: true }) is that folder's own profile (a window without it is private: kept in memory, gone with it)
  *   ctx = await browser.newContext({ viewport, deviceScaleFactor }); ctx.addInitScript(fn, arg); ctx.newPage(); ctx.close()
- *   page: goto, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, waitForSelector,
- *         waitForFunction, waitForTimeout, screenshot, on('console'|'pageerror'|'requestfailed'|'response'), context()
+ *   page: goto, goBack, setContent, addStyleTag, addScriptTag, evaluate, $, $$, $$eval, click, type, clear, waitForSelector,
+ *         waitForFunction, waitForTimeout, setOffline, slowUpload, room, camera, screenshot, on('console'|'pageerror'|'requestfailed'|'response'|'dialog'), context(),
+ *         mouse.move/down/up, touch.start/move/end
  *
- * Only what the two suites call is here. click() waits for the element to be drawn, scrolls
+ * Only what the suites call is here. click() waits for the element to be drawn, scrolls
  * it into view, waits for it to hold still, and presses at its middle with real mouse events, as those libraries do, so a control covered by
- * something else is a failed click rather than a silent pass. Chrome is found the way the other kits find it
+ * something else is a failed click rather than a silent pass. type() is that click, then the text as the keyboard puts it in
+ * (Input.insertText: an `input` event, which is what a form and the kit's "you typed something" both listen for).
+ * Chrome is found the way the other kits find it
  * (CHROME_BIN first) and is ended with this process by v2_proc_guard.js however the process ends. */
 'use strict';
 const { spawn } = require('child_process');
@@ -32,11 +37,11 @@ function chromePath() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const lit = (v) => (v === undefined ? 'undefined' : JSON.stringify(v));
 
-async function launch() {
+async function launch(own) {
   const exe = chromePath();
   if (!exe) throw new Error('no Chrome found (set CHROME_BIN)');
   if (typeof WebSocket !== 'function') throw new Error('this node has no built-in WebSocket (needs node 22+)');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'next-chrome-'));
+  const dir = (own && own.dir) || fs.mkdtempSync(path.join(os.tmpdir(), 'next-chrome-'));
   /* the --blink-settings give headless Linux Chrome the mouse an office PC has (it reports no pointer at all otherwise) */
   const proc = spawn(exe, ['--headless=new', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
     '--remote-debugging-port=0', '--user-data-dir=' + dir, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
@@ -64,7 +69,7 @@ async function launch() {
   const browser = {
     async newContext(o) {
       o = o || {};
-      const { browserContextId } = await send('Target.createBrowserContext');
+      const { browserContextId } = o.profile ? {} : await send('Target.createBrowserContext');
       const ctx = { initScripts: [], pages: [] };
       ctx.addInitScript = async (fn, arg) => { ctx.initScripts.push('(' + fn + ')(' + lit(arg) + ');'); };
       ctx.newPage = async () => {
@@ -75,7 +80,7 @@ async function launch() {
         await page._init(o, ctx.initScripts);
         return page;
       };
-      ctx.close = async () => { await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {}); };
+      ctx.close = async () => { if (browserContextId) await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {}); };
       return ctx;
     },
     async newPage(o) { const ctx = await browser.newContext(o); return ctx.newPage(); },
@@ -85,7 +90,7 @@ async function launch() {
       proc.kill();
       const t = setTimeout(() => proc.kill('SIGKILL'), 3000);
       await gone; clearTimeout(t);
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ }
+      if (!(own && own.dir)) try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* Chrome may still hold a lock file */ }
     }
   };
   return browser;
@@ -93,10 +98,11 @@ async function launch() {
 
 function makePage(send, b, sessionId, ctx) {
   const S = (method, params) => send(method, params, sessionId);
-  const handlers = { console: [], pageerror: [], requestfailed: [], response: [] };
+  const handlers = { console: [], pageerror: [], requestfailed: [], response: [], dialog: [] };
   const emit = (ev, v) => handlers[ev].forEach((h) => h(v));
   const reqs = new Map();
   const waiters = new Set();
+  const cameras = [];
   b.listeners.add((m) => {
     if (m.sessionId !== sessionId) return;
     const p = m.params;
@@ -115,6 +121,12 @@ function makePage(send, b, sessionId, ctx) {
       emit('requestfailed', { url: () => u, failure: () => ({ errorText: p.errorText }) });
     } else if (m.method === 'Network.responseReceived') {
       emit('response', { url: () => p.response.url, status: () => p.response.status });
+    } else if (m.method === 'Page.javascriptDialogOpening') {
+      /* the page is stopped until it is answered: nothing evaluates there meanwhile, so a check that may meet one listens */
+      emit('dialog', { type: () => p.type, message: () => p.message,
+        accept: () => S('Page.handleJavaScriptDialog', { accept: true }), dismiss: () => S('Page.handleJavaScriptDialog', { accept: false }) });
+    } else if (m.method === 'Page.fileChooserOpened') {
+      if (cameras.length) cameras.shift()({ take: (file) => S('DOM.setFileInputFiles', { files: [file], backendNodeId: p.backendNodeId }) });
     } else if (m.method === 'Page.loadEventFired') {
       waiters.forEach((w) => w());
     }
@@ -138,6 +150,7 @@ function makePage(send, b, sessionId, ctx) {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, sel);
   const frames = () => evaluate('new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(function () { r(true); }); }); })');
+  const pointer = { x: 0, y: 0, held: false };
 
   const page = {
     context: () => ctx,
@@ -151,14 +164,38 @@ function makePage(send, b, sessionId, ctx) {
     },
     async goto(u) {
       const loaded = new Promise((res) => waiters.add(res));
-      const r = await S('Page.navigate', { url: u });
-      if (r.errorText) throw new Error('navigation to ' + u + ' failed: ' + r.errorText);
-      await Promise.race([loaded, sleep(30000).then(() => { throw new Error('no load event for ' + u); })]);
+      // Page.navigate itself says nothing until the page has its first answer: one that never answers ends here too
+      const went = S('Page.navigate', { url: u }).then((r) => { if (r.errorText) throw new Error('navigation to ' + u + ' failed: ' + r.errorText); return loaded; });
+      await Promise.race([went, sleep(30000).then(() => { throw new Error('no load event for ' + u); })]);
+    },
+    /* The browser's Back, as its button or Alt+Left makes it: a move the browser makes, so a page leaving its document
+       is asked first (beforeunload, a 'dialog' here; dismissing it keeps the page). Returns once the move is asked for,
+       not when a page has come: one that asks first may never be left. */
+    async goBack() {
+      const h = await S('Page.getNavigationHistory');
+      const e = h.entries[h.currentIndex - 1];
+      if (!e) throw new Error('nothing to go back to');
+      S('Page.navigateToHistoryEntry', { entryId: e.id }).catch(() => { /* the page went, or asked: the check reads which */ });
     },
     async setContent(html) { await evaluate('document.open(); document.write(' + JSON.stringify(html) + '); document.close(); true'); },
     async addStyleTag(o) { await evaluate((c) => { const s = document.createElement('style'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
     async addScriptTag(o) { await evaluate((c) => { const s = document.createElement('script'); s.textContent = c; document.head.appendChild(s); return true; }, o.content); },
     async waitForTimeout(ms) { await sleep(ms); },
+    /* The computer's disk has room for so many bytes of this origin's, or without a number for all of them. */
+    async room(origin, bytes) { await S('Storage.overrideQuotaForOrigin', bytes === undefined ? { origin } : { origin, quotaSize: bytes }); },
+    /* The signal gone, or back: navigator.onLine, the page's own offline and online events, and no request of this page
+       gets out. Its worker is another program to the browser and is not cut off by this. */
+    async setOffline(off) { await S('Network.emulateNetworkConditions', { offline: !!off, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); },
+    /* What this page sends goes at so many bytes a second, or at full speed again without a number: a phone's weak line. */
+    async slowUpload(perSecond) { await S('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: perSecond || -1 }); },
+    /* A control that opens the camera or the file list, pressed: the browser's own, held open where a person would be
+       looking through it. take(file) is the picture coming back to the very box it was opened from, drawn over or not. */
+    async camera(sel) {
+      await S('Page.setInterceptFileChooserDialog', { enabled: true });
+      const open = new Promise((res) => cameras.push(res));
+      await page.click(sel);
+      return Promise.race([open, sleep(10000).then(() => { throw new Error('no camera opened for ' + sel); })]);
+    },
     async waitForSelector(sel, o) {
       const end = Date.now() + ((o && o.timeout) || 30000);
       for (;;) {
@@ -208,6 +245,34 @@ function makePage(send, b, sessionId, ctx) {
         if (Date.now() > end) throw new Error('timeout clicking ' + sel + ' (not drawn, or covered)');
         await sleep(50);
       }
+    },
+    async type(sel, text, o) {
+      await page.click(sel, o);
+      await S('Input.insertText', { text: String(text) });
+    },
+    /* a box emptied as a person empties it: a click, its text selected, then Backspace as the keyboard sends it */
+    async clear(sel, o) {
+      await page.click(sel, o);
+      await evaluate((s) => { const e = document.querySelector(s); e.focus(); e.select(); return true; }, sel);
+      const key = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 };
+      await S('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, key));
+      await S('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, key));
+    },
+    /* The mouse and a finger, moved step by step by the check itself (a sheet dragged by its head): mouse.move, down and
+       up as those libraries have them, and touch.start, move and end, one finger on a touch screen
+       (Input.dispatchTouchEvent). None of them waits for anything: the check reads what each step did. */
+    mouse: {
+      async move(x, y) {
+        pointer.x = x; pointer.y = y;
+        await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: pointer.held ? 'left' : 'none', buttons: pointer.held ? 1 : 0 });
+      },
+      async down() { pointer.held = true; await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: pointer.x, y: pointer.y, button: 'left', buttons: 1, clickCount: 1 }); },
+      async up() { pointer.held = false; await S('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pointer.x, y: pointer.y, button: 'left', buttons: 0, clickCount: 1 }); }
+    },
+    touch: {
+      start: (x, y) => S('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }),
+      move: (x, y) => S('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] }),
+      end: () => S('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     },
     async screenshot(o) {
       const r = await S('Page.captureScreenshot', { format: 'png' });

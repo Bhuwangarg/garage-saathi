@@ -91,6 +91,14 @@ if rec:
 
 owner_rec = next((r["data"] for r in S.pull(0, actor=OWNER).get("records", []) if r["id"] == "d-9"), None)
 check("the owner still sees the whole record", bool(owner_rec and owner_rec.get("license")))
+# A paper saved before its photo was up left the photo's link beside `docs`, in a field named by its way there (Saathi
+# Next until 22 Dec 2026). The server carries a field it holds, so the records keep it; it is as private as the paper.
+S.push([{"store": "drivers", "id": "d-9", "data": {"id": "d-9", "docs.aadhaar.photo": "/uploads/" + "0" * 32 + ".jpg"}}], OWNER)
+old_link = {who["id"]: next((r["data"] for r in S.pull(0, actor=who).get("records", []) if r["id"] == "d-9"), None) or {}
+            for who in (OFFICE, OWNER)}
+check("a paper's photo link that an older app wrote beside the papers is stripped out too",
+      old_link["u-off"].get("name") == "Ramesh" and not any(k.startswith("docs") for k in old_link["u-off"]))
+check("  and the owner has it still (the check runs what it names)", "docs.aadhaar.photo" in old_link["u-own"])
 
 print("\nThe reviews reach it, which are the whole point of the screen")
 # Written straight into the store: these arrive from the redPro ingest and the ITS

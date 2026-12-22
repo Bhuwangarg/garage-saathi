@@ -307,6 +307,13 @@ var NextJob = (function (root) {
     return c.status === 'verified' ? can('moveJobBus') : (can('addJob') || can('moveJobBus'));
   }
 
+  /* Who adds a photo to a card: whoever may close it, since the photos are what the close waits for. That is the owner and
+     the supervisor, and the server takes a job card from both. A mechanic and the storekeeper look at the photos and are
+     given no camera (docs/v2/plan/screens-work.md 3.10; v2/screens/jobcard.js mayCapture). A crew manager opens a bus's
+     cards too and may write none: the camera he was given kept his photo on his phone, refused by the server (review of
+     22 Dec). */
+  function mayPhoto(ctx) { return ctx.can('closeJob'); }
+
   /* What the card's footer is, by state (ui.md 7.5.2's table). Pure: `can` is ctx.can, `passes` the gate passes. */
   function footer(c, me, can, passes) {
     if (!c || !me) return { kind: 'none' };
@@ -357,6 +364,9 @@ var NextJob = (function (root) {
   }
 
   function ptext(v) { return String(v == null ? '' : v).replace(/^\s+|\s+$/g, ''); }
+  /* Free text kept to `n` characters, cut between code points: slice() counts UTF-16 units and can keep the first half
+     of an emoji, which Postgres's jsonb cannot read -- one such card stopped every mechanic's sync (sweep of 17 Dec, C1). */
+  function clip(v, n) { return Array.from(String(v == null ? '' : v)).slice(0, n).join(''); }
 
   /* The record v2/screens/jobs.js create() writes, field for field, plus the before photos the new-card form takes. */
   function newRecord(f, who, now) {
@@ -377,6 +387,7 @@ var NextJob = (function (root) {
       createdAt: now, updatedAt: now
     };
     if (rec.odometer != null && !isFinite(rec.odometer)) rec.odometer = null;
+    if (f.reportId) rec.reportIds = [String(f.reportId)];      // made from a driver's report: v2's jobFromReport, the old app's saveJob
     return rec;
   }
   /* v2/screens/jobcard.js requestRecord(): the old app's shape; the `id` matters (the server unions partRequests BY ID). */
@@ -440,6 +451,21 @@ var NextJob = (function (root) {
       if (fn(c) === false) return null;
       c.updatedAt = Date.now();
       return ctx.write('jobcards', c).then(function () { return c; });
+    }).then(null, function () { return null; });
+  }
+
+  /* v2/screens/buses.js addressReport(): the driver's report a card was made from is answered by it, so the Inbox stops
+     offering it (inbox.js unsafeRows) and the driver sees it taken (me.js). Only a report still waiting: one another
+     card answered first keeps that card. It never fails the save: the card is made, and a report it could not answer
+     goes on waiting. */
+  function answerReport(ctx, reportId, jobId) {
+    var D = root.DB;
+    if (!reportId || !D) return Promise.resolve(null);
+    return Promise.resolve(D.get('driverreports', reportId)).then(function (r) {
+      if (!r || r._deleted || r.status !== 'open' || r.jobId) return null;
+      var now = Date.now();
+      r.status = 'addressed'; r.jobId = jobId; r.resolvedAt = now; r.updatedAt = now;
+      return ctx.write('driverreports', r);
     }).then(null, function () { return null; });
   }
 
@@ -558,9 +584,9 @@ var NextJob = (function (root) {
 
   function jobBodyHtml(ctx, c) {
     var users = ctx.rows('users'), buses = ctx.rows('buses'), parts = ctx.rows('parts'), now = ctx.now();
-    var me = ctx.user, isMech = ctx.role === 'mechanic', isStore = ctx.role === 'store';
+    var me = ctx.user, isMech = ctx.role === 'mechanic';
     var mayAsk = isMech || ctx.can('requestPart');
-    var photoCap = !isMech && !isStore && !closed(c);
+    var photoCap = mayPhoto(ctx) && !closed(c);
     var out = badgesFor(c, ctx) + personLine(c, users, now);
     out += timeline(c, now, ctx.can);
     out += crewBlock(c, users, ctx.can);
@@ -656,25 +682,31 @@ var NextJob = (function (root) {
         head.insertBefore(b, head.querySelector('.k-close'));
       }
     }
-    function reread() { return ensure(ctx, ['jobcards', 'buses', 'users', 'parts']).then(paint); }
+    var later = drawLater(h, paint);
+    function reread() { return ensure(ctx, ['jobcards', 'buses', 'users', 'parts']).then(later); }
     paint();
     /* the gate passes of an away card (for Outside.gateMet) are not in the first copy of the device */
-    ensure(ctx, ['gatepasses']).then(paint);
+    ensure(ctx, ['gatepasses']).then(later);
 
     if (typeof App !== 'undefined' && App.slotOpen) KT.on(el, 'slot', App.slotOpen(ctx));
     KT.on(el, 'jEdit', function (b) { A().sheet('newJob', { id: id }, b); });
-    KT.on(el, 'jCrew', function (b) {
+    KT.on(el, 'jCrew', function () {
       var c = current();
       if (!c) return;
-      A().sheet('mechPicker', { selected: crew(c).map(function (x) { return x.userId; }), onDone: function (ids) {
-        edit(ctx, id, function (card) {
+      crewInto(h, ctx, { selected: crew(c).map(function (x) { return x.userId; }), back: paint, done: function (ids, b) {
+        setBusy(b, tt('flJSaving'));
+        return edit(ctx, id, function (card) {
           var tasks = {};
           crew(card).forEach(function (x) { tasks[x.userId] = x.task; });
           var list = ids.map(function (u) { return { userId: String(u), task: tasks[u] || '' }; });
           card.assignees = list;
           card.assignedTo = list.length ? list[0].userId : null;
-        }).then(function (r) { if (r) { KT.toast(tt('flJCrewSaved')); paint(); } else KT.toast(tt('flJNotDone')); });
-      } }, b);
+        }).then(function (r) {
+          KT.toast(tt(r ? 'flJCrewSaved' : 'flJNotDone'));
+          /* this one draws over the list, which is done with; the card is put back where it was once it is drawn (crewInto) */
+          return new Promise(function (drawn) { KT.afterPress(function () { paint(); drawn(); }); });
+        });
+      } });
     });
     KT.on(el, 'jPart', function (b) { A().sheet('needPart', { id: id }, b); });
     KT.on(el, 'jTime', function (b) { A().sheet('jobTime', { id: id }, b); });
@@ -683,7 +715,7 @@ var NextJob = (function (root) {
     KT.on(el, 'jBack', function () {
       KT.dialog({ title: tt('flJBackTitle'), body: tt('flJBackBody'), ok: tt('flJBackYes') }).then(function (yes) {
         if (!yes) return;
-        edit(ctx, id, function (c) { c.outside = false; c.outAt = Date.now(); }).then(function (r) { if (r) { KT.toast(tt('flJBackDone')); paint(); } });
+        edit(ctx, id, function (c) { c.outside = false; c.outAt = Date.now(); }).then(function (r) { if (r) { KT.toast(tt('flJBackDone')); later(); } });
       });
     });
     KT.on(el, 'jDelete', function () {
@@ -699,7 +731,7 @@ var NextJob = (function (root) {
       b.setAttribute('aria-disabled', 'true');
       edit(ctx, id, function (c) { if (c.status !== 'verified' || num(c.outAt) !== null) return false; c.outAt = Date.now(); }).then(function (r) {
         if (r) KT.toast(tt('flJOutToast'));
-        b.removeAttribute('aria-disabled'); paint();
+        b.removeAttribute('aria-disabled'); later();
       });
     });
     KT.on(el, 'jVerify', function (b) {
@@ -709,7 +741,7 @@ var NextJob = (function (root) {
       edit(ctx, id, function (c) {
         if (!mayVerify(c, ctx.user, ctx.can)) return false;
         c.status = 'verified'; c.verifiedBy = ctx.user.id; c.verifiedAt = Date.now();
-      }).then(function (r) { if (r) KT.toast(tt('flJSignedToast')); else KT.toast(tt('flJNotDone')); paint(); });
+      }).then(function (r) { if (r) KT.toast(tt('flJSignedToast')); else KT.toast(tt('flJNotDone')); later(); });
     });
     KT.on(el, 'jClose', function (b) {
       var c = current();
@@ -726,7 +758,7 @@ var NextJob = (function (root) {
          the garage asks for the labour hours first; an away card with its bill closes at once (its labour is in the bill) */
       if (isOutside(c) && !gateReady(c, passes)) { A().sheet('jobNoBill', { id: id, onClosed: function () { paint(); } }, b); return; }
       if (!isOutside(c)) { A().sheet('jobHours', { id: id, onClosed: function () { paint(); } }, b); return; }
-      closeNow(ctx, id, {}).then(function (r) { if (r) KT.toast(tt('flJClosed')); paint(); });
+      closeNow(ctx, id, {}).then(function (r) { if (r) KT.toast(tt('flJClosed')); later(); });
     });
     el.addEventListener('change', function (ev) {
       var t = ev.target;
@@ -740,10 +772,17 @@ var NextJob = (function (root) {
         return addPhoto(id, field, data, function (row) {
           if (closed(row)) return false;
           if (field === 'billPhotos') return ctx.can('outsideJob') && photoN(row.billPhotos) < BILL_MAX;
-          return role !== 'mechanic' && role !== 'store';
+          return mayPhoto(ctx);
         }).then(function () { return reread(); });
       });
     });
+    /* A photo is saved the moment it is chosen (above), so choosing one is not typing. Its `input` stops here, short of
+       what marks a sheet typed (kit.js wireSheet, desk.js paintEntry): closing the card after a photo asked "Discard
+       this?" about nothing, and a sheet opened over a card opened from a bus asked it too. */
+    el.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (t && t.getAttribute && t.getAttribute('data-photo')) ev.stopPropagation();
+    }, true);
     h.reread = reread;
   }
 
@@ -755,7 +794,7 @@ var NextJob = (function (root) {
       if (!gateReady(c, ctx.rows('gatepasses'))) {
         var reason = ptext(opts && opts.reason);
         if (!isOutside(c) || !reason) return false;
-        c.closeNoBillReason = reason.slice(0, 500);
+        c.closeNoBillReason = clip(reason, 500);
       }
       var hrs = opts && typeof opts.hours === 'number' ? opts.hours : NaN;
       if (isFinite(hrs) && hrs >= HOURS_MIN) c.labourHours = hrs;
@@ -801,6 +840,9 @@ var NextJob = (function (root) {
           var nr = {};
           for (var k in w[1]) if (Object.prototype.hasOwnProperty.call(w[1], k)) nr[k] = w[1][k];
           nr.jobId = null; nr.updatedAt = now;
+          /* a report the card answered is `addressed` (v2's addressReport, answerReport above): with only the card's id
+             taken off it stayed answered, out of the Inbox for good, under a sheet that says it goes back to waiting */
+          if (w[0] === 'driverreports' && nr.status === 'addressed') { nr.status = 'open'; nr.resolvedAt = null; }
           return D.put(w[0], nr);
         });
       });
@@ -826,6 +868,15 @@ var NextJob = (function (root) {
     }
     return rows;
   }
+  /* What draws a sheet again for a reason of its own: a photo that came back, a save or a load that landed. It never lands
+     under a press (kit.js afterPress), and it leaves alone a list that is open in the sheet (the two below; their Back row
+     says so): a photo that came back to the job card while "Who is on it?" was open took the list off the page and its
+     ticks with it (22 Dec 2026). Nothing is lost by it: Back and the choice draw the sheet again, with what came
+     meanwhile on it. */
+  function drawLater(h, draw) {
+    function now() { if (!h.el.querySelector('.fl-backrow')) draw(); }
+    return function () { K().afterPress(now); };
+  }
   /* Draws the pick view into the sheet and wires it; `back()` restores the form, `pick(item)` is the choice. */
   function pickInto(h, o) {
     var KT = K();
@@ -838,6 +889,37 @@ var NextJob = (function (root) {
       var it = o.items.filter(function (x) { return String(x.id) === b.args; })[0];
       if (it) o.pick(it);
     });
+  }
+  /* "Who is on it?" the same way, with Done in the footer: as a sheet of its own it was the third whenever the card was
+     already the second (from a bus, the Inbox, a mechanic's cards), took the card's place, and Done had no card to go
+     back to (client sweep, 17 Dec, F1). The ticks are the list's own until Done; Back leaves the crew as it was.
+     `o.back()` draws the card again, `o.done(ids, button)` takes the choice and draws it (a promise when it saves).
+     The list opens at its top and the card comes back where it was: the job card's ON IT is below the fold on a phone,
+     and the list kept the card's scroll (measured at 360x640, 13 mechanics, the card scrolled to its ON IT: the list
+     opened 202 px down, Back and the search out of sight). Counted as the place it was. */
+  function crewInto(h, ctx, o) {
+    var KT = K(), selected = (o.selected || []).map(String);
+    var sb = h.el.querySelector('.k-sheet-body'), was = sb ? sb.scrollTop : 0;
+    try { if (typeof App !== 'undefined' && typeof App.opened === 'function') App.opened('mechPicker'); } catch (e) { /* counting never blocks a draw */ }
+    h.update('<button type="button" class="fl-backrow" data-act="mpBack">' + ic('back', 14) + '<span>' + esc(tt('flJBack')) + '</span></button>' +
+      '<p class="fl-lab-t">' + esc(tt('flJMechTitle')) + '</p>' + KT.search({ id: 'fl-mp-q', placeholder: tt('flJMechSearch') }) +
+      '<div class="k-group fl-mplist">' + mechRows(ctx, selected, '') + '</div>');
+    if (sb) sb.scrollTop = 0;
+    setFooter(h, KT.button({ label: tt('flJDone'), kind: 'primary', act: 'mpDone', control: 'job-mech-done' }), 1);
+    var q = h.el.querySelector('#fl-mp-q'), list = h.el.querySelector('.fl-mplist');
+    function paint() { list.innerHTML = mechRows(ctx, selected, q.value); }
+    function returned() { var b = h.el.querySelector('.k-sheet-body'); if (b) b.scrollTop = was; }
+    /* a name looked for is not typing to lose: heard by the kit, the job card (no other typing in it) asked "Discard
+       this?" when it was closed after the crew was saved */
+    q.addEventListener('input', function (ev) { ev.stopPropagation(); paint(); });
+    KT.on(h.el, 'mpBack', function () { o.back(); returned(); });
+    KT.on(h.el, 'mpToggle', function (b) {
+      var i = selected.indexOf(b.args);
+      if (i >= 0) selected.splice(i, 1); else selected.push(b.args);
+      paint();
+    });
+    KT.on(h.el, 'mpNone', function () { selected = []; paint(); });
+    KT.on(h.el, 'mpDone', function (b) { Promise.resolve(o.done(selected.slice(), b)).then(returned); });
   }
 
   /* ===== The small sheets of a card ========================================================================= */
@@ -945,7 +1027,7 @@ var NextJob = (function (root) {
         });
         KT.on(h.el, 'mvSave', function (b) {
           if (!chosen) return;
-          var why = h.el.querySelector('#fl-mv-why'), reason = why ? ptext(why.value).slice(0, 200) : '';
+          var why = h.el.querySelector('#fl-mv-why'), reason = why ? clip(ptext(why.value), 200) : '';
           setBusy(b, tt('flJSaving'));
           edit(ctx, id, function (card) {
             if (!mayMove(card, ctx.can) || String(chosen.id) === String(card.busId)) return false;
@@ -1044,6 +1126,8 @@ var NextJob = (function (root) {
     }).join('');
     return rows;
   }
+  /* The list as a sheet of its own. The cards no longer open it (they draw the list inside themselves, crewInto); it
+     stays registered for a caller whose sheet is the first, and as the place "Who opened what" counts the list under. */
   function mechSpec(args, ctx) {
     var KT = K();
     var selected = ((args && args.selected) || []).map(String);
@@ -1083,10 +1167,17 @@ var NextJob = (function (root) {
   function newJobSpec(args, ctx) {
     var KT = K(), editing = args && args.id ? byId(ctx.rows('jobcards'), args.id) : null;
     if (args && args.id && !editing) return null;
+    /* A new card comes with what the place it was opened from knows: a bus's sheet its bus (fleet.js n4NewJob), a
+       driver's report its bus, its words and itself (inbox.js n4MakeJob). It opened blank, and the card made never
+       answered the report, which stayed in the Inbox for the next person to make a second card (client sweep, 17 Dec,
+       F4). The bus's own mark sets the tick, as when the bus is chosen (njBus): left off, Save would take the mark off. */
+    var from = !editing && args ? args : {};
+    var given = from.busId || from.bus ? byId(live(ctx.rows('buses')), from.busId || from.bus) : null;
+    var reportId = from.reportId ? String(from.reportId) : null;
     var st = {
-      bus: editing ? byId(ctx.rows('buses'), editing.busId) : null,
-      problem: editing ? editing.problem || '' : '', priority: editing ? editing.priority || 'medium' : 'medium',
-      crew: [], odo: '', odoBroken: false, photos: [], notes: editing && typeof editing.notes === 'string' ? editing.notes : ''
+      bus: editing ? byId(ctx.rows('buses'), editing.busId) : given,
+      problem: editing ? editing.problem || '' : String(from.problem || from.fault || ''), priority: editing ? editing.priority || 'medium' : 'medium',
+      crew: [], odo: '', odoBroken: !!(given && given.odoBroken === true), photos: [], notes: editing && typeof editing.notes === 'string' ? editing.notes : ''
     };
     var mayMark = ctx.can('writeBusOdometer');
 
@@ -1141,8 +1232,12 @@ var NextJob = (function (root) {
           var b = el.querySelector('#fl-nj-broken'); if (b) st.odoBroken = b.checked;
         }
         function draw() { h.update(body()); drawFoot(); }
+        var later = drawLater(h, function () { grab(); draw(); });
+        /* The footer is looked up where the sheet is now, not where it first opened: the desk draws a sheet again onto
+           a new element when the one above it closes (desk.js showTop), and this form, written into the first one,
+           left Save grey under a form that had the bus and the fault (client sweep, 17 Dec, F7). */
         function drawFoot() {
-          var act = el.querySelector('.k-sheet-act');
+          var act = h.el.querySelector('.k-sheet-act');
           if (act) act.innerHTML = actions();
         }
         el.addEventListener('input', function (ev) {
@@ -1153,7 +1248,7 @@ var NextJob = (function (root) {
           var t = ev.target;
           if (t && t.id === 'fl-nj-broken') { grab(); draw(); return; }
           if (t && t.getAttribute && t.getAttribute('data-photo') && t.files && t.files[0]) {
-            shrink(t.files[0], 900).then(function (data) { if (data) { grab(); st.photos.push(data); draw(); } });
+            shrink(t.files[0], 900).then(function (data) { if (data) { st.photos.push(data); later(); } });
           }
         });
         KT.on(el, 'njPrio', function (b) { grab(); st.priority = String(b.args); draw(); });
@@ -1173,9 +1268,9 @@ var NextJob = (function (root) {
           h.close();
           setTimeout(function () { A().sheet('job', { id: id }); }, 0);
         });
-        KT.on(el, 'njCrew', function (b) {
+        KT.on(el, 'njCrew', function () {
           grab();
-          A().sheet('mechPicker', { selected: st.crew.slice(), onDone: function (ids) { st.crew = ids; draw(); } }, b);
+          crewInto(h, ctx, { selected: st.crew, back: draw, done: function (ids) { st.crew = ids; draw(); } });
         });
         KT.on(el, 'njSave', function (b) {
           grab();
@@ -1200,13 +1295,15 @@ var NextJob = (function (root) {
           var D = root.DB;
           var n = st.odoBroken || st.odo === '' ? null : Number(st.odo);
           var go = function () {
-            var rec = newRecord({ busId: st.bus.id, problem: st.problem, priority: st.priority, crew: st.crew, odometer: st.odo, odoBroken: st.odoBroken, photos: st.photos }, ctx.user, Date.now());
+            var rec = newRecord({ busId: st.bus.id, problem: st.problem, priority: st.priority, crew: st.crew, odometer: st.odo, odoBroken: st.odoBroken, photos: st.photos, reportId: reportId }, ctx.user, Date.now());
             if (!rec) return;
             var SM = root.Sync;
             st.photos.forEach(function (p) { if (SM && typeof SM.markTaken === 'function') SM.markTaken(rec, 'beforePhotos', p); });
             setBusy(b, tt('flJSaving'));
             ctx.write('jobcards', rec).then(function () {
               st.photos.forEach(function (p) { if (SM && typeof SM.queuePhoto === 'function') { try { SM.queuePhoto('jobcards', rec.id, 'beforePhotos', p); } catch (e) { /* still on the card */ } } });
+              return answerReport(ctx, reportId, rec.id);      // after the card: a report never names a card that is not there
+            }).then(function () {
               /* the tick onto the bus (v2/screens/jobs.js saveNew), only when it changes the mark and only for a login that writes a bus */
               if (mayMark && typeof st.odoBroken === 'boolean') {
                 return Promise.resolve(D.get('buses', rec.busId)).then(function (bus) {
@@ -1218,6 +1315,8 @@ var NextJob = (function (root) {
               }
             }).then(function () {
               h.close(); KT.toast(tt('flJNewSaved', [st.bus.regNo || st.bus.id]));
+              /* the place the form was opened from, told the card is made (inbox.js: the report it answered) */
+              if (typeof from.onSaved === 'function') from.onSaved(rec);
             }, function () { unbusy(b, tt('flJNewSave')); KT.toast(tt('flJNewFailed')); });
           };
           /* v2/screens/jobs.js readingOk(): below the last reading is refused, far above it is asked about once */
@@ -1268,7 +1367,7 @@ var NextJob = (function (root) {
           var q = el.querySelector('#fl-np-qty'); if (q) st.qty = q.value;
           var n = el.querySelector('#fl-np-note'); if (n) st.note = n.value;
         }
-        function drawFoot() { var act = el.querySelector('.k-sheet-act'); if (act) act.innerHTML = actions(); }
+        function drawFoot() { var act = h.el.querySelector('.k-sheet-act'); if (act) act.innerHTML = actions(); }   // where the sheet is now, as the New job card's
         function draw() { h.update(body()); drawFoot(); }
         el.addEventListener('input', function () { grab(); drawFoot(); });
         KT.on(el, 'npPart', function () {
@@ -1316,6 +1415,11 @@ var NextJob = (function (root) {
       body: body(), actions: [KT.button({ label: tt('flJMarkDone'), kind: 'primary', act: 'dnSave', control: 'done-save' })],
       onOpen: function (h) {
         var el = h.el, note = '';
+        var later = drawLater(h, function () {
+          var n = el.querySelector('#fl-dn-note'); if (n) note = n.value;
+          h.update(body());
+          var n2 = el.querySelector('#fl-dn-note'); if (n2) n2.value = note;
+        });
         el.addEventListener('input', function (ev) { if (ev.target && ev.target.id === 'fl-dn-note') note = ev.target.value; });
         el.addEventListener('change', function (ev) {
           var t = ev.target;
@@ -1323,9 +1427,7 @@ var NextJob = (function (root) {
             shrink(t.files[0], 900).then(function (data) {
               if (!data) return;
               photos.push(data);
-              var n = el.querySelector('#fl-dn-note'); if (n) note = n.value;
-              h.update(body());
-              var n2 = el.querySelector('#fl-dn-note'); if (n2) n2.value = note;
+              later();
             });
           }
         });
@@ -1393,7 +1495,7 @@ var NextJob = (function (root) {
     mayVerify: mayVerify, mayMove: mayMove, footer: footer, closeHint: closeHint, missingPhotos: missingPhotos,
     ageText: ageText, ageTone: ageTone, newRecord: newRecord, requestRecord: requestRecord, clock: clock, istDay: istDay,
     byId: byId, live: live, nameOf: nameOf, regOf: regOf, shrink: shrink, ensure: ensure, durWords: durWords, edit: edit,
-    pickView: pickView, pickInto: pickInto, setBusy: setBusy, unbusy: unbusy, areaField: areaField, inputField: inputField, block: block,
+    pickView: pickView, pickInto: pickInto, drawLater: drawLater, setBusy: setBusy, unbusy: unbusy, areaField: areaField, inputField: inputField, block: block,
     setFooter: setFooter, tint: tint, photoTile: photoTile,
     PHOTOS_NEEDED: PHOTOS_NEEDED
   };

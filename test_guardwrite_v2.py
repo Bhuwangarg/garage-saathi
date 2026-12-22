@@ -396,6 +396,15 @@ check("  …and from a conductor  ->  allowed",
 check("  …the reporter may cancel it while it is open and unlinked  ->  allowed",
       verdict(DRIVER, "driverreports", {"id": "dr-1", "busId": "bus-1", "problem": "shaking",
                                         "status": "cancelled", "at": now}) == "allowed")
+# The card made from a report answers it: `addressed`, the card's id, when (v2/screens/buses.js addressReport, and
+# next/screens/jobcard.js since the client sweep of 17 Dec, F4). Making a card is `addJob`, the owner's and the
+# supervisor's alone (v2/caps.js), and both are managers to the report's rules.
+ANSWERED = {"id": "dr-2", "busId": "bus-1", "problem": "door", "status": "addressed", "jobId": "j-1",
+            "resolvedAt": now, "at": now}
+check("  …a card made from it answers it, from a supervisor  ->  allowed",
+      verdict(SUP, "driverreports", ANSWERED) == "allowed")
+check("  …and from the owner  ->  allowed",
+      verdict(OWNER, "driverreports", dict(ANSWERED, resolvedAt=now + 1)) == "allowed")
 check("garage settings  ->  allowed",
       verdict(SUP, "meta", {"key": "garage", "name": "Garage", "labourRate": 400}) == "allowed")
 check("  …and only the `garage` row syncs  ->  refused",

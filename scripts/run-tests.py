@@ -81,6 +81,10 @@ PORT_VARS = {
     "test_thief.py": "THIEF_PORT",
     "test_pin_rotation.py": "TEST_PORT",
     "test_agent_endpoints.py": "AGENT_ENDPOINTS_PORT",
+    # A new login asked for again after a lost answer (22 Dec 2026).
+    "test_login_repeat.py": "LOGINREPEAT_PORT",
+    # A push given up on is sent again in smaller ones (22 Dec 2026): what the real server makes of its records.
+    "test_sync_line_server.js": "SYNCLINE_PORT",
     # Audit A2 (22 Nov 2026): /pull renews a session that is close to its end.
     "test_session_renew.py": "RENEW_PORT",
     # The owner's sign-in sentences in a real browser against the real server (audit
@@ -101,6 +105,9 @@ PORT_VARS = {
     "test_v2_find_browser.js": "V2FIND_PORT",
     "test_v2_save_browser.js": "V2SAVE_PORT",
     "test_v2_back_browser.js": "V2BACK_PORT",
+    # v2_real_records.js (18 Dec): every job card the records describe reaches the server, the two signed-off ones
+    # included, read back from the server's database.
+    "test_v2_real_records_fixture.js": "V2RRFIX_PORT",
     # The desk split (the Saathi design): list and detail side by side from 1280, Back and reload kept. The sixteenth,
     # which fills a block of sixteen exactly.
     "test_v2_split_browser.js": "V2SPLIT_PORT",
@@ -108,6 +115,65 @@ PORT_VARS = {
     "test_next_browser.js": "NEXT_PORT",
     # A medium sheet's last row inside a short window (16 Dec: "Edit this fill" below the Windows 7 desk's window).
     "test_next_sheet_reach.js": "NEXT_PORT",
+    # Saathi Next's worker against the real server (17 Dec speed audit, #5a): a warm open downloads no file of the
+    # shell, the very next open after a deploy runs it, and an open with no signal runs the build kept.
+    "test_next_sw_browser.js": "NEXTSW_PORT",
+    # ...and that worker's first deploy over the one before it, the deploy taken back, and put forward again (22 Dec).
+    "test_next_sw_upgrade_browser.js": "NEXTSWUP_PORT",
+    # The kit's two sheets (client sweep, 17 Dec): a third takes the second's place whole, and a sheet opened as
+    # another closes keeps its own history entry, so closing it never leaves the app.
+    "test_next_sheet_stack.js": "NEXTSTACK_PORT",
+    # The job card pressed as a person presses it, phone and desk (client sweep, 17 Dec): what a save leaves on the
+    # server is read back.
+    "test_next_jobcard.js": "NEXTJOB_PORT",
+    # "Edit this fill" by each login that may correct a fill (18 Dec): what was taken off a fill stays off on the
+    # server and on the phone, read back after the phone has pulled the server's copy.
+    "test_next_fuel.js": "NEXTFUEL_PORT",
+    # The desk's pane asks before a click in the list or the sidebar, its own Back or the browser's Back throws away
+    # what was typed in it (client sweep, 17 Dec, F6).
+    "test_next_desk_browser.js": "NEXTDESK_PORT",
+    # Stock arrived: a line on the bill tapped opens to be changed, not taken off (gaps sweep, A9), phone and desk,
+    # and the bill the server keeps is read back.
+    "test_next_stockin.js": "NEXTSTOCKIN_PORT",
+    # A bus's job history (gaps sweep, A3): "See all" on the bus sheet, the phone's two sheets and the desk's pane, and
+    # a search that is not something typed into a form.
+    "test_next_jobhistory_browser.js": "NEXTJH_PORT",
+    # The two halves together (22 Dec, the sweep's seams): the real pages of Saathi Next, a device a person and no
+    # browser, against the real server (v2_seam_kit.js). This one: two people on one record, one with no signal.
+    "test_seam_data.js": "SEAMDATA_PORT",
+    # The same devices on a bad line: the server keeps a change, its answer never arrives and the phone sends it again;
+    # and bus positions posted beside five people at work.
+    "test_seam_data_line.js": "SEAMLINE_PORT",
+    # A device the build before left with changes still to send, opened on this build, and the other way round when this
+    # build is taken back: both builds' own pages and servers, on one database.
+    "test_seam_data_upgrade.js": "SEAMUP_PORT",
+    # The sync engine alone, on a clock the checks move (sync_days_kit.js): what a phone sends again after an answer that
+    # never came counts once, a value put back counts, and what somebody else has changed since stays.
+    "test_sync_sendings.js": "SYNCSEND_PORT",
+    # The same engine in two tabs of one person, and a save that lands while a pull is being written.
+    "test_sync_tabs.js": "SYNCTABS_PORT",
+    "test_sync_days.js": "SYNCDAYS_PORT",
+    # Go or hold on a gate check (22 Dec): a check held, gone over again and sent again while its sheet was open is
+    # shown as it now stands, and nothing is decided on the one before, on the phone and in the desk's pane.
+    "test_next_gate.js": "NEXTGATE_PORT",
+    # A change the server does not accept is said when it happens (22 Dec), over whatever is open, and named in words on
+    # Not sent, on the phone and at the desk, in both languages.
+    "test_next_refused.js": "NEXTREF_PORT",
+    # Logins on a bad line (22 Dec): a server that hangs or loses its answer, and the same button pressed again.
+    "test_next_login_line_browser.js": "NEXTLOGIN_PORT",
+    # A row's label beside a long value (22 Dec), measured at 360 px and on the desk, in both languages: the label is read
+    # whole and the value gives way.
+    "test_next_labels_browser.js": "NEXTLABELS_PORT",
+    # On time against the real server (the seams, 22 Dec): the timetable, the positions and the recompute of one half as
+    # the other half draws them, for the owner's phone and the supervisor's desk, and refused to everybody else.
+    "test_next_ontime_browser.js": "NEXTBUS_PORT",
+    # A press the page drew the button away from under (22 Dec): the mouse and a finger on the gate check, the job card,
+    # the Yard and every other sheet that draws itself, on the phone and at the desk.
+    "test_next_press_browser.js": "NEXTPRESS_PORT",
+    # Photos on a line that hangs: seven phones on a real server of its own.
+    "test_next_photo_line_browser.js": "NEXTPHOTO_PORT",
+    # A photo taken while the sheet under the camera is drawn again: the gate check, the job card, the new card's form.
+    "test_next_camera_browser.js": "NEXTCAM_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is
@@ -117,9 +183,11 @@ PORT_VARS = {
 # PORT_VARS must fail to bind.
 # Sixteen to a block (round 5): fifteen suites take a port now (round 3's return added two, round 5 three), and with
 # eight to a block two runs a few pids apart shared ports. 9200 + 149 * 16 + 15 is still under 11,600.
-# Thirty-two to a block (16 Dec): the seventeenth suite would have overrun a block of sixteen into the next pid's.
-# 9200 + 149 * 32 + 31 is 14,199.
-PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * 32))
+# Sixty-four to a block (22 Dec): thirty-two suites take a port now, which fills a block of thirty-two exactly, so the
+# next one would have run on the port of the next pid's first. 9200 + 149 * 64 + 63 is 18,799, and no suite here has a
+# fixed port between 14,200 (where the blocks of thirty-two ended) and there. main() stops when a block overflows.
+BLOCK = 64
+PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * BLOCK))
 
 
 def port_env(name):
@@ -224,6 +292,10 @@ def main(argv):
         for name, var in stale:
             print(f"  BROKEN   {name} no longer reads {var} — it would fall back to 8839")
         print("\n❌ PORT_VARS in run-tests.py is out of date; fix it before trusting a parallel run")
+        return 1
+    # The other way two runs meet on one port: more suites than a block holds, the last of them in the next pid's block.
+    if len(PORT_VARS) > BLOCK:
+        print(f"\n❌ PORT_VARS in run-tests.py names {len(PORT_VARS)} suites and a block holds {BLOCK}: widen BLOCK")
         return 1
 
     skipped = []

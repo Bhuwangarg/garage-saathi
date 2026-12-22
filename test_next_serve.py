@@ -7,7 +7,10 @@ The server change of slice N2 is three lines and each can be undone by accident,
 2. "/" is v2's page by default. With NEXT_AT_ROOT unset, or set to anything but 1, a request for "/" is not Saathi
    Next's: the live office app does not change because this feature exists.
 3. With NEXT_AT_ROOT=1, "/" is next/index.html -- and /v2/ is still v2's page, the way back.
-4. next/sw.js is served no-cache. It has no Service-Worker-Allowed header by default (the browser caps it at
+4. The files that say which build the server is (v2's) also say whose "/" is, X-GS-Root: next, on the day it is Saathi
+   Next's and on no other: next/sw.js opens "/" from what it keeps on that word, so said wrongly it would put Saathi
+   Next in place of v2.
+5. next/sw.js is served no-cache. It has no Service-Worker-Allowed header by default (the browser caps it at
    /next/); with NEXT_AT_ROOT=1 it has it, for that one file and no other.
 
     /usr/bin/python3 test_next_serve.py
@@ -95,6 +98,13 @@ try:
     st, h, b = get("/")
     check("only the value 1 turns it on: 'true' leaves / as v2", is_v2(b) and not is_next(b))
 
+    os.environ.pop("NEXT_AT_ROOT")
+    st, h, b = get("/v2/seats.js?build")
+    check("...and the file that says the build does not say / is next's", h.get("x-gs-build") and "x-gs-root" not in h, h)
+    os.environ["NEXT_AT_ROOT"] = "0"
+    st, h, b = get("/v2/seats.js?build")
+    check("...nor with NEXT_AT_ROOT=0", h.get("x-gs-build") and "x-gs-root" not in h, h)
+
     # ---- switched on: "/" is next, v2 is still at /v2/ ----
     os.environ["NEXT_AT_ROOT"] = "1"
     st, h, b = get("/")
@@ -107,6 +117,8 @@ try:
     check("...next/sw.js may now control /", h.get("service-worker-allowed") == "/" and h.get("cache-control") == "no-cache", h)
     st, h, b = get("/next/kit.js")
     check("...and no other file of next gets that header", "service-worker-allowed" not in h, h)
+    st, h, b = get("/v2/seats.js?build")
+    check("...and the file that says the build says whose / is", h.get("x-gs-build") and h.get("x-gs-root") == "next", h)
     st, h, b = get("/v2/sw.js")
     check("...v2's own worker keeps its header", h.get("service-worker-allowed") == "/", h)
     # A phone that ran v2 at "/" still has v2's worker answering "/" from its cache. Under NEXT_AT_ROOT=1 the

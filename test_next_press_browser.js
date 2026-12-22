@@ -1,0 +1,563 @@
+/* A press is never lost because the page drew the button again under it: a real Chrome against the real server, pressed
+ * with the mouse and with a finger.
+ *
+ * Everything in the app is drawn with innerHTML. A redraw that landed between the finger coming down and the click took
+ * the button away, and the click went to nothing (mouse) or to whatever was under the finger by then (22 Dec 2026).
+ * What draws for a reason of its own (a save, a photo, a colleague's change) now waits for the press (next/kit.js
+ * afterPress), and the writes of a gate check stand in a line.
+ *   P1  gate check: what is wrong with one item is typed and the next item pressed at once, all ten, and Send pressed
+ *       from inside the last note: every note, every answer and the sending are on the server. A note typed and the
+ *       sheet left by its X, by Back or by the page above it is saved.
+ *   P2  gate check: nine answers as fast as they can be tapped are all kept, and one that could not be saved holds up none
+ *   P3  gate check: the tenth, and hold to release at once, while a better photo is still being saved: released, with ten
+ *       answers and that photo. One of ten put to "not right" and the hold at once: not released
+ *   P4  a list drawn inside a sheet (who is on the card, which bus, another driver) stays, ticks and all, when a photo
+ *       lands behind it, and the photo is there when the list is left
+ *   P5  a colleague's change that arrives while a row of the Yard is held down is drawn after the click, and the row
+ *       that was pressed is the card that opens; the same for one that waited for the search box
+ *   P6  Kit.afterPress itself, on a page of its own
+ *   P7  each other place that draws by itself: held down on one of its buttons, its draw is made to land. The button
+ *       stands until its click, and the draw comes then.
+ *
+ * The people work side by side, each on a device of their own, so the run is as long as the longest of them.
+ *
+ * Run: node test_next_press_browser.js        (exits non-zero on any failure)
+ * Env: NEXTPRESS_PORT  port for the server (default 8793; scripts/run-tests.py hands each browser suite one of its own)
+ *      NEXTPRESS_ROOT  the tree under test, by default this one. On one from before afterPress every P is red: what stays
+ *                      green there is what was right before (a note typed and the sheet left, a save that failed)
+ *      NEXTPRESS_ONLY  a pattern: only the people whose name it finds (notes, phone, desk, kit, places)
+ *
+ * No PIN and no token is written or printed (next_seam_kit.js). No Chrome: NOT MEASURED, and the suite exits 0. */
+'use strict';
+const { launch } = require('./next_cdp.js');
+const K = require('./next_seam_kit.js');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(process.env.NEXTPRESS_ROOT || __dirname);
+const PORT = Number(process.env.NEXTPRESS_PORT || 8793);
+const ONLY = new RegExp(process.env.NEXTPRESS_ONLY || '.');
+const ORIGIN = 'http://127.0.0.1:' + PORT;
+const { sleep, until } = K;
+/* the ten things of a gate check, in the order they are drawn; the first three need a photo before they pass */
+const ITEMS = ['ac', 'blankets', 'cabin', 'charging', 'water', 'tyres', 'fuel', 'papers', 'safety', 'uniform'];
+
+const SEED = `
+c = S.db(); rev = S._base_rev(c); now = S.now_ms(); DAY = 86400000
+def put(store, id, rec):
+    global rev
+    rev = S._upsert_record(c, store, id, dict(rec, id=id), now, rev)
+day = time.strftime("%Y-%m-%d", time.gmtime((now + 19800000) / 1000))
+for n, b in enumerate(("mouse", "finger", "x", "back", "above", "phone", "desk", "own", "list", "yard", "phone-2", "desk-2")):
+    put("buses", b, {"regNo": "XX00 PR %04d" % n, "model": "Test", "status": "active", "odometer": 100000})
+    for i in (1, 2, 3):
+        put("drivers", "%s-%d" % (b, i), {"name": "Driver %s %d" % (b, i), "crewRole": "driver", "status": "active", "busId": b, "driverSlot": i if i < 3 else None, "docs": {}})
+    if b not in ("list", "yard"):
+        put("gatechecks", "g-" + b, {"busId": b, "regNo": "XX00 PR %04d" % n, "driverId": b + "-1", "driverName": "Driver %s 1" % b, "startedAt": now - 600000, "date": day, "selfie": "/uploads/old.png",
+            "faceVerified": False, "lat": None, "lng": None, "onDutyBoard": True, "status": "open", "userId": "u-owner" if b == "own" else "u-sup",
+            "items": {k: {"ok": b != "own" or k != "uniform", "photo": "/uploads/old.png", "note": "torn"} for k in ${JSON.stringify(ITEMS)}} if b in ("own", "phone-2", "desk-2") else {k: {"photo": "/uploads/old.png"} for k in ("ac", "blankets", "cabin")}})
+def card(id, age, problem, more={}):
+    put("jobcards", id, dict({"busId": "yard", "problem": problem, "priority": "medium", "type": "general", "status": "open", "assignedTo": "", "assignees": [], "beforePhotos": [], "afterPhotos": [],
+        "partsUsed": [], "partRequests": [], "coreReturns": [], "createdAt": now - age * DAY, "createdBy": "u-sup"}, **more))
+for i, w in enumerate(("phone", "desk")):
+    for n in (1, 2, 3, 4, 5): card("%s-%d" % (w, n), 60 - 10 * i - n, "Card %s %d" % (w, n))
+    card("crew-" + w, 2, "Brake noise " + w)
+shut = {"status": "done", "closedAt": now - DAY, "closedBy": "u-sup", "beforePhotos": ["/uploads/old.png"] * 2, "afterPhotos": ["/uploads/old.png"] * 2, "labourHours": 1}
+card("j-done", 3, "Horn", shut)
+card("j-out", 3, "Door", dict(shut, status="verified", verifiedBy="u-owner", verifiedAt=now - DAY))
+card("j-away", 3, "Gearbox", {"outside": True, "outsideCity": "Test town"})
+card("j-bill", 3, "Radiator", {"outside": True, "outsideCity": "Test town", "billPhotos": ["/uploads/old.png"]})
+for n in (1, 2): put("components", "c-%d" % n, {"label": "Tyre %d" % n, "serial": "PR%d" % n, "kind": "tyre", "state": "in-service", "busId": "yard", "position": "FL", "history": []})
+put("components", "c-out", {"label": "Tyre out", "serial": "PR9", "kind": "tyre", "state": "sent-out", "busId": None, "history": [{"type": "send-out", "at": now - DAY, "busId": "yard"}]})
+put("gatepasses", "gp-1", {"no": "GP-1", "busId": "yard", "regNo": "XX00 PR 0009", "vendorName": "Test Works", "unitName": "Tyre", "unitSerial": "PR9", "componentId": "c-out", "status": "issued", "issuedAt": now - DAY, "issuedBy": "u-sup"})
+put("routes", "r-1", {"busId": "yard", "stops": [{"id": "s%d" % n, "name": "Stop %d" % n, "lat": 26.9 + n / 10.0, "lng": 75.8, "radiusM": 150, "schedTime": ""} for n in (1, 2, 3, 4)]})
+put("fuel", "f-1", {"busId": "yard", "litres": 100, "cost": 9000, "odometer": 100100, "at": now - DAY, "full": True, "by": "u-sup"})
+put("rbassign", "rb-1", {"obs": [{"vehicleNo": "XX00PR0009", "driver1": "Name %s" % x} for x in "abcd"]})
+c.commit(); c.close()
+def done(id):
+    c = S.db(); rec = json.loads(c.execute("SELECT data FROM records WHERE store='jobcards' AND id=?", (id,)).fetchone()[0])
+    S._upsert_record(c, "jobcards", id, dict(rec, status="done", closedAt=S.now_ms(), closedBy="u-owner"), S.now_ms(), S._base_rev(c)); c.commit(); c.close()
+S.done = done`;
+
+/* In the page. __hold(o, name, answer): a call of o[name] is kept waiting (__asked: how many), and __photo(): a picture
+   chosen is not opened, until __land() lets them all go, in the order they came; with an `answer` that is what they get. So
+   a save, a photo or an answer comes when the check says so, however fast the machine is. __full: the next save fails.
+   __watch(sel): the button about to be pressed; its click is counted and goes no further, and what is drawn in its sheet
+   (or on the page) is counted. __open: the sheets opened, on the phone and in the desk's pane. */
+const TOOLS = `(() => {
+  let kept = [], pictures = false;
+  window.__hold = (o, name, answer) => { const real = o[name]; window.__asked = 0; kept.push(() => { o[name] = real; });
+    o[name] = function () { window.__asked++; return new Promise((go) => kept.push(() => go(answer === undefined ? real.apply(this, arguments) : answer))); }; return true; };
+  window.__photo = () => { pictures = true; return true; };
+  window.__land = () => { const all = kept; kept = []; pictures = false; all.forEach((go) => go()); return true; };
+  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  Object.defineProperty(HTMLImageElement.prototype, 'src', { configurable: true, get: src.get, set(v) {
+    if (pictures && String(v).indexOf('blob:') === 0) kept.push(() => src.set.call(this, v)); else src.set.call(this, v); } });
+  const put = DB.put, open = Kit.sheet.open;
+  window.__open = [];
+  Kit.sheet.open = function () { const h = open.apply(this, arguments); window.__open.push(h); return h; };
+  DB.put = function () { if (window.__full) { window.__full = false; return Promise.reject(new Error('told to')); } return put.apply(DB, arguments); };
+  window.__watch = (sel) => {
+    const e = document.querySelector(sel), w = window.__seen = { clicks: 0, drawn: 0, before: null };
+    e.addEventListener('click', (ev) => { w.clicks++; w.before = w.drawn; ev.stopPropagation(); ev.preventDefault(); });
+    w.here = () => e.isConnected;
+    new MutationObserver((l) => { w.drawn += l.filter((m) => m.type === 'childList').length; }).observe(e.closest('[data-sheet]') || document.getElementById('screen'), { childList: true, subtree: true });
+    return true; };
+  return true; })()`;
+
+/* The mouse, and one finger on the screen. */
+const HAND = {
+  mouse: { down: async (p, q) => { await p.mouse.move(q.x, q.y); await p.mouse.down(); }, up: (p) => p.mouse.up() },
+  finger: { down: (p, q) => p.touch.start(q.x, q.y), up: (p) => p.touch.end() }
+};
+/* Where somebody would press: the middle of the first match (or just inside its upper edge), scrolled to and lying still. */
+const spot = (p, sel, edge) => p.evaluate((a) => new Promise((go, no) => {
+  const end = performance.now() + 8000;
+  let was = '', still = 0;
+  (function look() {
+    const e = document.querySelector(a.sel), r = e && e.getBoundingClientRect(), is = r && r.width ? [r.left, r.top, r.width, r.height].join() : '';
+    if (is && is === was) still++; else { still = 0; if (e) e.scrollIntoView({ block: 'nearest' }); }
+    was = is;
+    if (still > 2) {
+      const q = { x: r.left + r.width / 2, y: a.edge ? r.top + 5 : r.top + r.height / 2 }, on = document.elementFromPoint(q.x, q.y);
+      if (on && (e === on || e.contains(on))) { go(q); return; }
+      e.scrollIntoView({ block: 'center' });               // under the phone's row of tabs, or a toast
+    }
+    if (performance.now() > end) { no(new Error('nothing to press at ' + a.sel)); return; }
+    requestAnimationFrame(look);
+  })();
+}), { sel, edge: !!edge });
+const press = async (p, how, sel, ms) => { const q = await spot(p, sel); await HAND[how].down(p, q); await sleep(ms || 60); await HAND[how].up(p); };
+const sheet = (p, name, args) => p.evaluate((a) => { App.sheet(a.name, a.args); return true; }, { name, args: args || {} });
+const land = (p) => p.evaluate(() => window.__land());
+/* a photo taken for the box of `sel`, and not opened by the page until land() */
+const snap = async (p, sel, file) => { await p.evaluate(() => window.__photo()); await (await p.camera(sel)).take(file); };
+const online = (p) => p.evaluate(() => { window.dispatchEvent(new Event('online')); return true; });
+const shut = async (p) => {
+  await p.evaluate(() => { window.__open.splice(0).reverse().forEach((h) => h.close()); return true; });
+  await until(() => p.evaluate(() => !document.querySelector('[data-sheet]')), 3000);
+  await p.evaluate(() => { const x = document.querySelector('.k-note-x'); if (x) x.click(); return true; });      // a change refused, in a run that is red: its note lies over the next sheet
+};
+
+const item = (k, v) => '[data-act="gItem"][data-args="' + k + ':' + v + '"]';
+const note = (k) => '[data-gnote="' + k + '"]';
+const box = (attr, v) => 'label:has(> [' + attr + '="' + v + '"])';
+
+/* ---- P1: the notes of a gate check, on a phone */
+async function notes(say, { person, s }) {
+  const p = await person('u-sup', K.PHONE);
+  for (const how of ['mouse', 'finger']) {
+    const want = {}, last = ITEMS[ITEMS.length - 1];
+    let taken = 0;
+    await sheet(p, 'gate', { busId: how });
+    await press(p, how, item(ITEMS[0], 'fail'));
+    for (let i = 0; i < ITEMS.length; i++) {
+      const next = ITEMS[i + 1];
+      want[ITEMS[i]] = ITEMS[i] + ' is wrong, ' + how;
+      await p.waitForSelector(note(ITEMS[i]), { timeout: 8000 });
+      await p.type(note(ITEMS[i]), want[ITEMS[i]]);
+      if (!next) break;
+      await press(p, how, item(next, 'fail'));
+      if (await until(() => p.$(note(next)), 1500)) taken++; else await press(p, how, item(next, 'fail'));
+    }
+    await press(p, how, '.fl-gbus');                       // out of the last box, onto nothing
+    const kept = async () => { const it = (await s.rec('gatechecks', 'g-' + how)).items || {}; return ITEMS.filter((k) => (it[k] || {}).ok === false && it[k].note === want[k]).length; };
+    await until(async () => await kept() === 10, 4000);
+    const n = await kept(), send = '[data-act="gSend"]:not([aria-disabled="true"])';
+    say('P1 ' + how + ': the next item pressed from inside a note is taken, nine times of nine', taken === 9, taken + ' of 9 taken');
+    say('P1 ' + how + ': all ten answers and what was typed under them are on the server', n === 10, n + ' of 10 kept');
+    let went = false;
+    if (await p.$(send)) {
+      await p.type(note(last), ', badly');
+      want[last] = await p.evaluate((sel) => document.querySelector(sel).value, note(last));
+      await press(p, how, send);
+      went = await until(async () => (await s.rec('gatechecks', 'g-' + how)).status === 'awaiting', 4000);
+    }
+    say('P1 ' + how + ': Send pressed from inside a note sends the check, with that note as it was left', went && await kept() === 10, { went, kept: await kept() });
+    await shut(p);
+  }
+  for (const [bus, leave] of [['x', () => press(p, 'finger', '[data-sheet="gate"] .k-close')], ['back', () => p.goBack()], ['above', async () => { const q = { x: 180, y: 12 }; await p.touch.start(q.x, q.y); await sleep(60); await p.touch.end(); }]]) {
+    await sheet(p, 'gate', { busId: bus });
+    await press(p, 'finger', item('tyres', 'fail'));
+    await p.waitForSelector(note('tyres'), { timeout: 8000 });
+    await p.type(note('tyres'), 'worn, ' + bus);
+    await leave();
+    const asked = await until(() => p.$('.k-dialog [data-v="1"]'), 3000);
+    if (asked) await p.click('.k-dialog [data-v="1"]');
+    const gone = await until(() => p.evaluate(() => !document.querySelector('[data-sheet="gate"]')), 3000);
+    const saved = await until(async () => (((await s.rec('gatechecks', 'g-' + bus)).items || {}).tyres || {}).note === 'worn, ' + bus, 6000);
+    say('P1 a note typed and the sheet left by ' + { x: 'its X', back: 'Back', above: 'the page above it' }[bus] + ' is saved', asked && gone && saved, { asked: !!asked, gone, saved });
+    if (!gone) await shut(p);
+  }
+  return p;
+}
+
+/* ---- P2 to P5: the supervisor's work, on the phone with a finger and at the desk with the mouse */
+async function work(where, how, say, { person, s, pics }) {
+  const p = await person('u-sup', where === 'desk' ? K.DESK : K.PHONE);
+  const said = (name) => name + ', ' + where + ': ';
+
+  /* P2. Not one of the nine is saved before the last has been tapped. */
+  const gate = 'g-' + where, hold = '[data-hold]:not([aria-disabled="true"])';
+  const kept = (id) => p.evaluate((x) => DB.get('gatechecks', x).then((r) => ({ status: r.status, ok: Object.keys(r.items).filter((k) => r.items[k].ok === true), no: Object.keys(r.items).filter((k) => r.items[k].ok === false), ac: r.items.ac.photo })), id);
+  const saves = () => p.evaluate(() => window.__hold(DB, 'put'));
+  await sheet(p, 'gate', { busId: where });
+  await p.evaluate(() => { window.__full = true; return true; });
+  await press(p, how, item('ac', 'pass'), 30); await press(p, how, item('water', 'pass'), 30);
+  await until(async () => (await kept(gate)).ok.length, 5000);
+  const past = (await kept(gate)).ok.join();
+  say(said('P2') + 'an answer that could not be saved does not stop the next one', past === 'water', past);
+  await saves();
+  for (const k of ITEMS.slice(0, 9)) await press(p, how, item(k, 'pass'), 30);
+  await land(p);
+  await until(async () => (await kept(gate)).ok.length === 9, 5000);
+  const nine = (await kept(gate)).ok.length;
+  say(said('P2') + 'nine answers, each tapped while the ones before it are still being saved, are all kept', nine === 9, nine + ' of 9 kept');
+  for (const k of ITEMS.slice(0, 9)) if (!(await p.$(item(k, 'pass') + '.fl-ib-pass'))) { await press(p, how, item(k, 'pass')); await p.waitForSelector(item(k, 'pass') + '.fl-ib-pass', { timeout: 5000 }); }
+
+  /* P3. A better photo of an item that has passed is being saved as the hold begins. On the phone it is saved early in the
+     hold, at the desk not before the hold is over and the button says "Releasing". */
+  await snap(p, box('data-gphoto', 'ac'), pics[0]);
+  await press(p, how, item(ITEMS[9], 'pass'), 30);
+  await p.waitForSelector(hold, { timeout: 8000 });
+  await p.evaluate(() => { window.__land(); return window.__hold(DB, 'put'); });
+  await until(() => p.evaluate(() => window.__asked > 0), 8000);
+  const over = (ms) => until(() => p.evaluate((sel) => !document.querySelector(sel), hold), ms);
+  await HAND[how].down(p, await spot(p, hold));
+  if (where === 'desk') await over(3000); else await sleep(200);
+  await land(p);
+  await over(3000);
+  await HAND[how].up(p);
+  const out = await until(async () => { const r = await s.rec('gatechecks', gate); return r.status === 'released' ? r : null; }, 5000) || await s.rec('gatechecks', gate);
+  const ok = ITEMS.filter((k) => ((out.items || {})[k] || {}).ok === true).length, shot = ((out.items || {}).ac || {}).photo;
+  say(said('P3') + 'the tenth and the hold at once, a photo being saved as it begins: released, with ten answers and that photo', out.status === 'released' && ok === 10 && shot && shot !== '/uploads/old.png', { status: out.status, ok, photo: shot });
+  await shut(p);
+  await sheet(p, 'gate', { busId: where + '-2' });
+  const at = await spot(p, hold);
+  await saves();
+  await press(p, how, item(ITEMS[9], 'fail'), 30);
+  await HAND[how].down(p, at);                             // the button still says that all ten are right
+  await over(3000);                                        // now it says "Releasing"
+  await land(p);
+  await sleep(250);                                        // it is not released: "Send" is what comes there, and not under the finger
+  await HAND[how].up(p);
+  await until(() => p.evaluate(() => !document.querySelector('[data-hold]')), 5000);
+  await sleep(300);
+  const not = await kept(gate + '-2');
+  say(said('P3') + 'one that is not right after all, and the hold at once: not released, and it is on the check', not.status === 'open' && not.no.join() === ITEMS[9], not);
+  await shut(p);
+
+  /* P4: the job card */
+  const id = 'crew-' + where, tick = '[data-act="mpToggle"][data-args="u-m1"]';
+  const cached = () => p.evaluate((x) => { const c = S.cache.jobcards.filter((r) => r.id === x)[0] || {}; return (c.beforePhotos || []).length; }, id);
+  await p.evaluate(() => window.__hold(Cache, 'load'));    // the gate passes the card asks for as it opens: they come behind the list as well
+  await sheet(p, 'job', { id });
+  await p.waitForSelector(box('data-photo', 'beforePhotos'), { timeout: 8000 });
+  await snap(p, box('data-photo', 'beforePhotos'), pics[1]);
+  await press(p, how, '[data-act="jCrew"]');
+  await press(p, how, tick);
+  await p.waitForSelector(tick + ' .fl-check', { timeout: 5000 });
+  await land(p);
+  const back = await until(async () => await cached() === 1, 5000);
+  await sleep(250);
+  const list = await p.evaluate((sel) => ({ open: !!document.querySelector('#fl-mp-q'), ticked: !!document.querySelector(sel) }), tick + ' .fl-check');
+  if (list.open) await press(p, how, '[data-act="mpDone"]');
+  const both = await until(async () => { const r = await s.rec('jobcards', id); return (r.assignees || []).length === 1 && (r.beforePhotos || []).length === 1; }, 6000);
+  const drawn = await until(() => p.evaluate(() => { const b = document.querySelector('[data-sheet="job"]'); return !!b && !b.querySelector('.fl-backrow') && !!b.querySelector('img'); }), 3000);
+  say(said('P4') + 'a photo that comes back while the crew is being picked leaves the list and its tick', back && list.open && list.ticked, { back, list });
+  say(said('P4') + 'the crew and the photo are both on the card, on the server and as it is drawn', both && drawn, { both, drawn });
+  await shut(p);
+
+  for (const [what, name, args, camera, act] of [['bus', 'newJob', {}, box('data-photo', 'before'), 'njBus'], ['driver', 'gate', { busId: 'list' }, box('data-gphoto', 'selfie'), 'gElse']]) {
+    await sheet(p, name, args);
+    await snap(p, camera, pics[0]);
+    await press(p, how, '[data-act="' + act + '"]');
+    await p.type('#fl-ip-q', 'r');
+    await land(p);
+    await sleep(500);
+    const stays = await p.evaluate(() => { const q = document.querySelector('#fl-ip-q'); return !!q && q.value === 'r'; });
+    if (stays) await press(p, how, '[data-act="ipBack"]');
+    const there = await until(() => p.$('[data-sheet] img.fl-thumb'), 3000);
+    say(said('P4') + 'the list of ' + what + (what === 'bus' ? 'es of a new card' : 's of a gate check') + ' stays, and the photo is there when it is left', stays && there, { stays, there: !!there });
+    await shut(p);
+  }
+
+  /* P5 */
+  const row = (n) => '.fl-card[data-act="flOpen"][data-args="' + where + '-' + n + '"]', opened = (n) => until(() => p.evaluate((t) => Array.from(document.querySelectorAll('[data-sheet="job"]')).some((e) => e.innerText.indexOf(t) >= 0), 'Card ' + where + ' ' + n), 2500);
+  const colleague = async (n) => {
+    await s.py('S.done("' + where + '-' + n + '")');
+    await p.evaluate(() => { Sync.tick(); return true; });
+    return until(() => p.evaluate((x) => (S.cache.jobcards.filter((r) => r.id === x)[0] || {}).status === 'done', where + '-' + n), 5000);
+  };
+  await HAND[how].down(p, await spot(p, row(2)));
+  const came = await colleague(1);
+  await sleep(300);
+  const stood = !!(await p.$(row(1)));
+  await HAND[how].up(p);
+  const right = await opened(2), after = await until(async () => !(await p.$(row(1))), 3000);
+  say(said('P5') + 'a colleague\'s change that arrives while a row is held down is drawn after its click, and that row\'s card opens', came && stood && right && after, { came, stood, right, after });
+  await shut(p);
+  if (how !== 'mouse') return p;                            // a finger leaves the box as it lifts, and its click is there before the draw
+  await p.type('#fl-yard-q', 'card ' + where);
+  const later = await colleague(3);
+  await sleep(300);
+  const waited = !!(await p.$(row(3)));
+  await press(p, how, row(4), 350);
+  const right2 = await opened(4), after2 = await until(async () => !(await p.$(row(3))), 3000);
+  say(said('P5') + 'one that waited for the search box waits for the press that leaves it', later && waited && right2 && after2, { later, waited, right2, after2 });
+  return p;
+}
+
+/* ---- P6: afterPress on a page with nothing else on it. `did` keeps what happened on the page, in order. */
+async function kit(say, { browser }) {
+  const p = await K.pageOn(await browser.newContext(K.PHONE));
+  await p.setContent('<!DOCTYPE html><body style="margin:0"><textarea id="t" style="position:absolute;top:10px;left:10px;width:200px;height:60px"></textarea>' +
+    '<div id="b" style="position:absolute;top:100px;left:10px"><button id="go" style="width:200px;height:60px">Next</button></div><div style="height:3000px"></div></body>');
+  await p.addScriptTag({ content: fs.readFileSync(path.join(ROOT, 'next/kit.js'), 'utf8') });
+  if (!(await p.evaluate(() => typeof Kit.afterPress === 'function'))) { say('P6 Kit.afterPress is there', false, 'no such function'); return p; }
+  await p.evaluate(() => {
+    const b = document.getElementById('b'), full = b.innerHTML, one = (n) => () => { did.push(n); at[n] = performance.now(); };
+    window.did = []; window.at = {}; window.a = one('a'); window.b = one('b'); window.onUp = window.onClick = null;
+    window.draw = (none) => { b.innerHTML = none ? '' : full; if (!none) b.firstChild.addEventListener('click', () => { did.push('click'); if (onClick) onClick(); onClick = null; }); };
+    draw();
+    const again = () => { did.push('drawn'); draw(); };
+    document.getElementById('t').addEventListener('change', () => { did.push('change'); Kit.afterPress(again); });
+    document.addEventListener('pointerup', () => { at.up = performance.now(); if (onUp) onUp(); onUp = null; }, true);
+    document.addEventListener('pointercancel', () => { did.push('cancel'); }, true);
+    return true;
+  });
+  /* what has happened since it was asked last, once there are n of them */
+  const did = async (n) => { if (n) await until(() => p.evaluate((k) => did.length >= k, n), 4000); return p.evaluate(() => did.splice(0).join(' ')); };
+  const button = { x: 100, y: 130 }, beside = { x: 100, y: 300 };
+
+  await p.evaluate(() => {
+    const down = (o) => document.body.dispatchEvent(new PointerEvent('pointerdown', Object.assign({ bubbles: true, isPrimary: true, pointerId: 7 }, o)));
+    Kit.afterPress(a); did.push('back');
+    down({ button: 2 }); down({ isPrimary: false });
+    Kit.afterPress(b); did.push('back');
+    return true;
+  });
+  const none = await did();
+  say('P6 no press on: what asks runs before afterPress returns; the mouse\'s other button and a second finger are none', none === 'a back b back', none);
+
+  for (const how of ['mouse', 'finger']) {
+    await p.type('#t', 'x');
+    await did();
+    await HAND[how].down(p, button);
+    await p.evaluate(() => { Kit.afterPress(a); Kit.afterPress(b); Kit.afterPress(a); return true; });
+    await sleep(150);
+    const held = await did();
+    await HAND[how].up(p);
+    const then = await did(how === 'mouse' ? 4 : 5);
+    say('P6 ' + how + ': what asks during a press runs once it has had its click, once each and in order, and the field that was left is drawn then too',
+      how === 'mouse' ? held === 'change' && then === 'click drawn a b' : held === '' && then === 'change click a b drawn', { held, then });
+  }
+
+  await HAND.mouse.down(p, button);
+  await p.evaluate(() => { Kit.afterPress(a); onClick = () => Kit.afterPress(b); return true; });
+  await HAND.mouse.up(p);
+  const own = await did(3);
+  say('P6 what the click itself asks for is not held: it runs before what waited', own === 'click b a', own);
+
+  await HAND.finger.down(p, button);
+  await p.evaluate(() => { Kit.afterPress(a); return true; });
+  for (let y = 120; y > 0; y -= 20) { await p.touch.move(100, y); await sleep(16); }
+  const scrolled = await did(2);
+  await sleep(200);                                        // still before it lifts, so that the page does not run on
+  await HAND.finger.up(p);
+  say('P6 a press the browser took for a scroll is over at once, the finger still down', scrolled === 'a cancel', scrolled);
+  await p.evaluate(() => { window.scrollTo(0, 0); return true; });
+  await until(() => p.evaluate((q) => document.elementFromPoint(q.x, q.y).id === 'go', button), 3000);
+
+  await HAND.mouse.down(p, button);
+  await p.evaluate(() => { draw('none'); onUp = () => { Kit.afterPress(a); Kit.afterPress(() => { throw new Error('told to'); }); Kit.afterPress(b); }; return true; });
+  await HAND.mouse.up(p);
+  const lost = { did: await did(2), ms: await p.evaluate(() => Math.round(at.a - at.up)), threw: await until(() => p.wrong.splice(0).join().indexOf('told to') >= 0, 2000) };
+  say('P6 a press that ends in no click is waited for 0.4 s after the lift; one that throws does not stop the next', lost.did === 'a b' && lost.ms > 250 && lost.ms < 1500 && lost.threw, lost);
+
+  await p.evaluate(() => { draw(); return true; });
+  await HAND.mouse.down(p, button);
+  await p.evaluate(() => { draw('none'); return true; });
+  await HAND.mouse.up(p);                                  // no click again, and its 0.4 s are running
+  await p.evaluate(() => { draw(); return true; });
+  await HAND.mouse.down(p, button);
+  await p.evaluate(() => { Kit.afterPress(a); return true; });
+  await sleep(500);
+  const second = await did();
+  await HAND.mouse.up(p);
+  const its = await did(2);
+  say('P6 a press that begins before the last one is over is waited for itself', second === '' && its === 'click a', { second, its });
+
+  await HAND.finger.down(p, beside);
+  await p.evaluate(() => { at.asked = performance.now(); Kit.afterPress(a); return true; });
+  const end = { did: await did(1), ms: await p.evaluate(() => Math.round(at.a - at.asked)) };
+  await HAND.finger.up(p);
+  say('P6 nothing waits longer than 2 s, and no less than the gate\'s hold (1.5 s)', end.did === 'a' && end.ms > 1900 && end.ms < 3500, end);
+  return p;
+}
+
+/* ---- P7: [what draws, how it is opened (answers the button to press), what makes it draw (null: the press itself, leaving
+   a field), and { edge: pressed just inside its upper edge, how: 'finger' }]. The mouse, unless it says otherwise: a finger
+   loses a press only where things move, a mouse wherever they are drawn. */
+const job = (id, act, yes) => async (p) => {                 // a job card, one of its own buttons pressed and the save still under way
+  await sheet(p, 'job', { id });
+  await p.waitForSelector('[data-act="' + act + '"]', { timeout: 5000 });
+  await p.evaluate(() => window.__hold(DB, 'put'));
+  await press(p, 'mouse', '[data-act="' + act + '"]');
+  if (yes) { await p.waitForSelector('.k-dialog [data-v="1"]', { timeout: 5000 }); await p.click('.k-dialog [data-v="1"]'); await until(() => p.evaluate(() => !document.querySelector('.k-dialog')), 3000); }
+  return '[data-sheet="job"] [data-act="jMove"]';
+};
+/* two trips of today and two matches to look at, as the office's answer has them */
+const trips = (p) => p.evaluate(() => {
+  const at = Date.now(), trip = (n) => ({ serviceId: 's' + n, date: '2026-01-0' + n, route: 'Route ' + n, dep: null, depSched: at - 36e5, state: 'late', delayMin: 30 + n, reg: 'XX00PR0009', regText: 'XX00 PR 0009', source: 'office', lastPing: at, stops: [] });
+  Sync.busRead = (which) => Promise.resolve({ ok: true, body: which === 'fix' ? { daysMeasured: 9, matches: [1, 2].map((n) => ({ rbId: 'r' + n, itsId: 'i' + n, rbName: 'One ' + n, itsName: 'Two ' + n })) } : { services: 2, trips: [trip(1), trip(2)], computedAt: at } });
+  return true;
+});
+/* another bus chosen for the first trip on the list, and what the office answers kept back */
+const another = async (p, answer) => {
+  await press(p, 'mouse', '.bt-c [data-act="btTrip"]'); await press(p, 'mouse', '[data-act="btChange"]'); await p.waitForSelector('.bt-pick', { timeout: 5000 });
+  await p.evaluate((a) => window.__hold(Sync, 'busSave', a), answer); await press(p, 'mouse', '.bt-pick .k-row:nth-of-type(3)');
+};
+/* a login asked for in a person's sheet, and the server's answer to it kept back */
+const login = async (p, id, fails) => {
+  await sheet(p, 'person', { id }); await p.waitForSelector('[data-control="person-makepin"]', { timeout: 5000 });
+  await p.evaluate((no) => window.__hold(Sync, 'registerRoster', no ? { then: (yes, not) => not(new Error('told to')) } : { pins: {} }), !!fails);
+  await press(p, 'mouse', '[data-control="person-makepin"]');
+  await until(() => p.evaluate(() => window.__asked > 0), 5000);
+  return '[data-control="person-docs"] [data-act="slot"]';
+};
+const SAVED = { ok: true, body: { reg: 'XX00PR0001', regText: 'XX00 PR 0001', source: 'office' } };
+const PLACES = (pics) => ({
+  phone: [
+    ['the passes, their stores read again', async (p) => {
+      await p.evaluate(() => App.context().load(['gatepasses', 'components', 'buses', 'jobcards', 'users', 'meta']).then(() => window.__hold(Cache, 'load')));
+      await sheet(p, 'passes'); return '[data-act="gpView"][data-args="all"]';
+    }, land],
+    ['on time, read again after its two minutes', async (p) => { await trips(p); await sheet(p, 'ontime', { seg: 'now' }); return '.bt-c [data-act="btTrip"]'; },
+      (p) => p.evaluate(() => { NextOnTime._view().nowAt = 0; window.dispatchEvent(new Event('online')); return true; })],
+    ['on time, a match confirmed', async (p) => {
+      await sheet(p, 'ontime', { seg: 'fix' }); await press(p, 'mouse', '[data-act="btMatchYes"]'); await p.waitForSelector('.k-dialog [data-v="1"]', { timeout: 5000 });
+      await p.evaluate(() => window.__hold(Sync, 'busSave', { ok: true, body: {} })); await p.click('.k-dialog [data-v="1"]');
+      await until(() => p.evaluate(() => !document.querySelector('.k-dialog')), 3000); return '.bt-match:last-child [data-act="btMatchNo"]';
+    }, land],
+    ['one trip, its bus saved', async (p) => { await sheet(p, 'ontime', { seg: 'now' }); await another(p, SAVED); return '[data-act="btBack"]'; }, land],
+    ['one trip, its bus not saved', async (p) => { await sheet(p, 'ontime', { seg: 'now' }); await another(p, { ok: false, kind: 'server' }); return '[data-act="btBack"]'; }, land],
+    ['the bus map, read again after its minute', async (p) => {
+      await p.evaluate(() => { Sync.fleet = () => Promise.resolve([1, 2, 3].map((n) => ({ reg: 'XX00 PR 000' + n, lat: 26.9 + n / 100, lng: 75.8, lastPing: Date.now() - 60000, speedKph: 0, ignition: false }))); return true; });
+      await sheet(p, 'busMap'); return '.bm-list .bm-go';
+    }, (p) => p.evaluate(() => { NextBusMap._state().readAt = 0; window.dispatchEvent(new Event('online')); return true; })],
+    ['a person, a login that was asked for and not made', (p) => login(p, 'yard-2', true), land],
+    ['the staff logins, a new name saved after its sheet was left', async (p) => {
+      await sheet(p, 'staffLogins'); await sheet(p, 'lgRename', { id: 'u-m1' }); await p.type('#lg-name', 'x'); await p.evaluate(() => window.__hold(Sync, 'renameStaff', {}));
+      await press(p, 'mouse', '[data-act="lgSaveGo"]'); await press(p, 'mouse', '[data-sheet="lgRename"] .k-close'); await p.waitForSelector('.k-dialog [data-v="1"]', { timeout: 5000 }); await p.click('.k-dialog [data-v="1"]');
+      await until(() => p.evaluate(() => !document.querySelector('.k-dialog, [data-sheet="lgRename"]')), 3000); return '[data-act="lgStaffOpen"]';
+    }, land],
+    ['stock arrived, its stores that could not be read', async (p) => { await p.evaluate(() => window.__hold(Cache, 'load', { then: (yes, no) => no(new Error('told to')) })); await sheet(p, 'stockIn'); return '[data-act="ctAddItem"]'; }, land],
+    ['the pieces, one taken off its bus', async (p) => { await sheet(p, 'pieces'); return '[data-act="gpState"][data-args="removed"]'; }, (p) => p.evaluate(() => { NextPasses.removeFlow(App.context(), 'c-1'); return true; })],
+    ['a unit received back, the photo of its bill', async (p) => { await sheet(p, 'passBack', { passId: 'gp-1' }); await snap(p, 'label:has(> #gp-bill-photo)', pics[0]); return '[data-act="gpWhere"][data-args="shelf"]'; }, land],
+    ['the refused changes, their names read', async (p) => {
+      await p.evaluate(() => { window.__refused = [{ key: 'jobcards|crew-phone', store: 'jobcards', id: 'crew-phone', reason: 'no', at: 1 }]; Sync.refused = () => window.__refused.slice(); return window.__hold(DB, '_rawGet'); });
+      await sheet(p, 'pfRefused'); return '[data-act="pfFix"]';
+    }, land],
+    ['the refused changes, one more', async (p) => { await sheet(p, 'pfRefused'); await sleep(150); return '[data-act="pfFix"]'; },
+      (p) => p.evaluate(() => { window.__refused.unshift({ key: 'jobcards|crew-desk', store: 'jobcards', id: 'crew-desk', reason: 'no', at: 2 }); Profile.refusedNow(1, []); return true; })]
+  ],
+  desk: [
+    ['a paper of a bus, its photo', async (p) => { await sheet(p, 'busPaper', { busId: 'yard', kind: 'insurance' }); await snap(p, box('data-ba-photo', 'paper'), pics[0]); return box('data-ba-photo', 'paper'); }, land],
+    ['a service, the photo before', async (p) => { await sheet(p, 'busService', { busId: 'yard' }); await snap(p, box('data-ba-photo', 'before'), pics[0]); return box('data-ba-photo', 'after'); }, land],
+    ['a fill put right, a place that is none, left by the press', async (p) => { await sheet(p, 'fuelEdit', { id: 'f-1', kind: 'fuel' }); await p.type('#ba-place', 'the pump'); return 'label:has(> #n4-full)'; }, null, { edge: true }],
+    ['the names on the passenger lists, the signal back', async (p) => {
+      await p.evaluate(() => App.context().load(['rbassign', 'rbalias', 'rbaliasai']).then(() => true)); await sheet(p, 'rvNames'); return '[data-act="crNot"]';
+    }, online],
+    ['the names on the passenger lists, one answered and its card gone', async (p) => {
+      await sheet(p, 'rvNames'); await p.waitForSelector('[data-act="crNot"]', { timeout: 5000 }); await p.evaluate(() => window.__hold(DB, 'put')); await press(p, 'finger', '[data-act="crNot"]');
+      return '.fl-icard:not(:has([aria-disabled="true"])) [data-act="crNot"]';
+    }, land, { how: 'finger' }],
+    ['a paper of a person, the signal gone', async (p) => { await sheet(p, 'crewDoc', { crewId: 'yard-1', kind: 'license' }); return 'label:has(> #cr-docphoto)'; }, (p) => p.setOffline(true)],
+    ['the import from Excel, the signal back', async (p) => { await sheet(p, 'importExcel'); return '.ix-pick'; }, online],
+    ['a person, the answer about a login asked for', (p) => login(p, 'yard-1'), land],
+    ['the staff logins, the signal back', async (p) => { await sheet(p, 'staffLogins'); return '[data-act="lgStaffOpen"]'; }, online],
+    ['stock arrived, the photo of its bill', async (p) => { await sheet(p, 'stockIn'); await snap(p, 'label:has(> #ct-bill-photo)', pics[0]); return '[data-act="ctAddItem"]'; }, land],
+    ['a stop of a route, moved', async (p) => { await sheet(p, 'routeStop', { busId: 'yard', stopId: 's3' }); await p.waitForSelector('[data-act="rtMove"]'); await p.evaluate(() => window.__hold(DB, 'put')); await press(p, 'mouse', '[data-act="rtMove"]'); return '[data-act="rtMove"]'; }, land],
+    ['the garage setup, the signal back', async (p) => { await sheet(p, 'garageSetup'); return '[data-act="gsHere"]'; }, online],
+    ['a new job card, its photo', async (p) => { await sheet(p, 'newJob', { busId: 'yard' }); await snap(p, box('data-photo', 'before'), pics[0]); return '[data-act="njPrio"][data-args="low"]'; }, land],
+    ['the job done, its photo', async (p) => { await sheet(p, 'done', { id: 'crew-desk' }); await snap(p, box('data-photo', 'after'), pics[0]); return box('data-photo', 'after'); }, land],
+    ['a job card, signed off', job('j-done', 'jVerify'), land],
+    ['a job card, its bus gone out', job('j-out', 'jOut'), land],
+    ['a job card, closed on the bill of the garage it is at', job('j-bill', 'jClose'), land],
+    ['a job card, who is on it saved', async (p) => {
+      await sheet(p, 'job', { id: 'j-away' }); await press(p, 'mouse', '[data-act="jCrew"]'); await press(p, 'mouse', '[data-act="mpToggle"][data-args="u-m1"]');
+      await p.evaluate(() => window.__hold(DB, 'put')); await press(p, 'mouse', '[data-act="mpDone"]'); return '.fl-editbtn';
+    }, land],
+    ['a job card, its bus back in the yard', job('j-away', 'jBack', true), land],
+    ['a gate check, the driver\'s photo', async (p) => { await sheet(p, 'gate', { busId: 'yard' }); await snap(p, box('data-gphoto', 'selfie'), pics[0]); return '[data-act="gDriver"]'; }, land],
+    ['a gate check, started', async (p) => {
+      await sheet(p, 'gate', { busId: 'yard' }); await snap(p, box('data-gphoto', 'selfie'), pics[0]); await land(p); await p.waitForSelector('[data-act="gStart"]:not([aria-disabled="true"])', { timeout: 5000 });
+      await p.evaluate(() => window.__hold(DB, 'put')); await press(p, 'mouse', '[data-act="gStart"]'); return '[data-act="gDriver"]';
+    }, land],
+    ['a gate check, a photo that did not go', async (p) => { await sheet(p, 'gate', { busId: 'own' }); await snap(p, box('data-gphoto', 'ac'), pics[0]); return item('cabin', 'fail'); }, async (p) => { await p.setOffline(true); await land(p); }],
+    ['a gate check, its sending not saved', async (p) => {
+      await sheet(p, 'gate', { busId: 'own' }); await p.waitForSelector('[data-act="gSend"]', { timeout: 5000 });
+      await p.evaluate(() => window.__hold(DB, 'put', { then: (yes, no) => no(new Error('told to')) })); await press(p, 'mouse', '[data-act="gSend"]'); return item('cabin', 'fail');
+    }, land],
+    ['the on-time page, the bus of the trip open beside it saved', async (p) => { await trips(p); await press(p, 'mouse', '.dk-side [data-act="dkGo"][data-args="ontime"]'); await another(p, SAVED); return '#screen .bt-c [data-act="btTrip"]'; }, land]
+  ]
+});
+async function places(where, say, o) {
+  const { person, pics } = o;
+  const p = await person('u-owner', where === 'desk' ? K.DESK : K.PHONE);
+  for (const [name, open, draws, more] of PLACES(pics)[where]) {
+    const hand = HAND[(more && more.how) || 'mouse'];
+    let got = null, held = null;
+    try {
+      const sel = await open(p), q = await spot(p, sel, more && more.edge);
+      await p.evaluate((x) => window.__watch(x), sel);
+      await hand.down(p, q);
+      if (draws) await draws(p);
+      await sleep(220);
+      held = await p.evaluate(() => ({ drawn: window.__seen.drawn, here: window.__seen.here() }));
+      await hand.up(p);
+      await until(() => p.evaluate(() => window.__seen.clicks && window.__seen.drawn), 2500);
+      got = await p.evaluate(() => ({ clicks: window.__seen.clicks, before: window.__seen.before, drawn: window.__seen.drawn }));
+    } catch (e) { got = { error: e.message }; await hand.up(p).catch(() => {}); }
+    say('P7 ' + name + ': the press is taken, and then it is drawn', !!held && held.here && held.drawn === 0 && got.clicks === 1 && got.before === 0 && got.drawn > 0, { held, got });
+    await p.setOffline(false);
+    await land(p);
+    await shut(p);
+  }
+  return p;
+}
+
+K.run(launch, async ({ browser, dir, check, server }) => {
+  const s = await server({ tree: ROOT, port: PORT, dir }).start();
+  await s.py(SEED);
+  const maker = await browser.newPage(), pics = [];
+  for (const colour of ['#c33', '#3c3']) {
+    const b64 = await maker.evaluate((c) => { const cv = document.createElement('canvas'); cv.width = 400; cv.height = 300; const g = cv.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 400, 300); return cv.toDataURL('image/png').split(',')[1]; }, colour);
+    pics.push(path.join(dir, 'p' + pics.length + '.png'));
+    fs.writeFileSync(pics[pics.length - 1], Buffer.from(b64, 'base64'));
+  }
+  const person = async (id, size) => {
+    const p = await K.pageOn(await K.device(browser, ORIGIN, size));
+    await p.goto(ORIGIN + '/next/'); await K.signIn(p, id); await K.synced(p); await p.evaluate(TOOLS);
+    return p;
+  };
+  const all = { browser, person, s, pics };
+  const people = [
+    ['notes', (say) => notes(say, all)],
+    ['phone', (say) => work('phone', 'finger', say, all)],
+    ['desk', (say) => work('desk', 'mouse', say, all)],
+    ['kit', (say) => kit(say, all)],
+    ['places, phone', (say) => places('phone', say, all)],
+    ['places, desk', (say) => places('desk', say, all)]
+  ].filter((x) => ONLY.test(x[0]));
+  const found = await Promise.all(people.map(async ([name, work1]) => {
+    const said = [], say = (n, ok, why) => { said.push([n, !!ok, why]); };
+    let p = null;
+    try { p = await work1(say); } catch (e) { say(name + ': the run', false, (e && e.stack) || String(e)); }
+    const wrong = p ? K.threw(p) : [];
+    say(name + ': nothing went wrong on the page', !wrong.length, wrong);
+    return said;
+  }));
+  found.forEach((said) => said.forEach((x) => check(x[0], x[1], x[2])));
+});

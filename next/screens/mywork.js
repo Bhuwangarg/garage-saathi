@@ -12,8 +12,9 @@
  *   - a card that is away for repair is not in the yard and is not on the mechanic's list (jobs.js matches()).
  *   - "Done today": closed cards (closed or signed off) of the garage's day, plus the cards this mechanic has marked done
  *     that the supervisor has not closed yet ("waiting for sign-off").
- * "Need a part" is drawn only with `requestPart`: the server refuses a mechanic's part request today (ui.md 7.6.2,
- * "Blocking"), so a button that can only fail is not drawn. */
+ * "Need a part" is drawn to a mechanic by role, as v2 does (jobcard.js: isMech || can('requestPart')), and to any other
+ * login only with `requestPart`. The request is kept on the job card (partRequests), and the server takes a mechanic's
+ * write to a card they are on (sync_server.py, "A mechanic works on the cards they are on"). */
 var NextMyWork = (function (root) {
   'use strict';
 

@@ -658,7 +658,7 @@
       } else if (st.code === 'no_address') {
         fix = pcBtn('pcOpenInsurer', say('pcFixInsurer', { insurer: st.insurer }), '', { ins: st.id });
       }
-      out += '<div class="v2row"><span class="lead pe-claim-warn">' + draw('warn', MARK) + '</span>'
+      out += '<div class="v2row pe-claim-stop"><span class="lead pe-claim-warn">' + draw('warn', MARK) + '</span>'
         + '<div class="txt"><div class="t">' + esc(stopWords(st)) + '</div>' + (sub ? '<div class="sub">' + esc(sub) + '</div>' : '') + '</div>'
         + (fix ? '<div class="act">' + fix + '</div>' : '') + '</div>';
       if (st.code === 'no_bus' && ctx.fixBus && root.Picker && typeof root.Picker.html === 'function') {
