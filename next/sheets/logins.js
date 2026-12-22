@@ -253,6 +253,13 @@ var Logins = (function (root) {
 
   var busy = false;
 
+  /* The end of a call that `busy` stood for: `undo` puts its row back. False when whoever asked is not the one signed in
+     here any more. The answer can come seconds later, and a PIN is not for who has the phone by then. */
+  function over(ctx, undo) {
+    busy = false; undo();
+    return selfId(A().context(false)) === selfId(ctx);
+  }
+
   /* A slot row opens a sheet function, which is handed no element: the tapped row is the focused one, until a dialog
      takes the focus. Sheets in this file pass their own element. */
   function tapped() {
@@ -317,10 +324,9 @@ var Logins = (function (root) {
     busy = true;
     var undo = working(row);
     setPinFor(ctx, who.id).then(function (pin) {
-      busy = false; undo();
-      openPin({ one: { id: who.id, name: who.name, role: who.role, pin: pin } });
+      if (over(ctx, undo)) openPin({ one: { id: who.id, name: who.name, role: who.role, pin: pin } });
     }, function (e) {
-      busy = false; undo();
+      if (!over(ctx, undo)) return;
       var crew = who.role === 'driver' || who.role === 'conductor';
       if (crew && /setPin 404/.test(String(e && e.message)) && root.Sync && typeof root.Sync.registerRoster === 'function') {
         host = null;
@@ -388,12 +394,12 @@ var Logins = (function (root) {
     var undo = working(row);
     writeLogins(ctx, make).then(function () { return root.Sync.registerRoster(roster); }).then(function (r) {
       return letGo(ctx, r).then(function (gone) {
-        busy = false; undo();
+        if (!over(ctx, undo)) return;
         refreshHost(ctx);
         showMade(ctx, people, (r && r.pins) || {}, gone, title);
       });
     }, function (e) {
-      busy = false; undo();
+      if (!over(ctx, undo)) return;
       var el = refreshHost(ctx), unsure = !!(e && e.unsure);
       if (people.length > 1) K().note(unsure ? { title: w('lgNoAnswer'), lines: [w('lgBusMaybe'), w('lgEach')] } : { title: w('lgFailed'), lines: [w('lgEach')] });
       else if (unsure) noAnswer(ctx, roster[0], el ? el.querySelector('[data-control="person-signin"]') : row);

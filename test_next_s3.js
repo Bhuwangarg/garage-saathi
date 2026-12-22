@@ -95,8 +95,10 @@ const DRIVERS = [
 ];
 const BUSES = [{ id: 'b1', regNo: 'RJ14 PB 0001' }];
 
+/* a ctx, and its person signed in on this device (App.context reads S) */
 function ctxFor(role, id) {
   const cache = { users: USERS.slice(), drivers: DRIVERS.slice(), buses: BUSES };
+  global.S = { user: { id: id || ('u-' + role), role }, cache };
   return {
     write: async (store, obj) => {
       writes.push({ store, obj: JSON.parse(JSON.stringify(obj)) });
@@ -301,6 +303,28 @@ const no = (call, status) => Object.assign(new Error(call + ' ' + status), { sta
     pinSheets()[3].close();
     assert.strictEqual(Logins.isHeld(), false);
     ['2718', '3141', '4821', '5926', '6071', '7283', '8305', '9417'].forEach(assertNowhere);
+  });
+  await test('a PIN whose answer comes after whoever asked has signed out is not shown, and nothing is said over the sign-in', async () => {
+    const yes = { setPin: async () => true, registerRoster: async () => ({ pins: { 'u-d2': '6071', 'u-c1': '7283' } }) };
+    const none = { setPin: async () => { throw lost('setPin'); }, registerRoster: async () => { throw lost('registerRoster'); } };
+    for (const [answer, sync] of [['answered', yes], ['no answer', none]]) {
+      for (const [now, user] of [['nobody', null], ['another owner', { id: 'u-own2', role: 'owner' }]]) {
+        for (const [name, args, asks] of [['lgNewPin', { id: 'u-st' }, 1], ['lgMakeOne', { id: 'd2' }, 0], ['lgBusPins', { busId: 'b1' }, 1]]) {
+          reset(); drawing([2718]); dialogAnswer = [true].slice(0, asks);
+          const leaving = (call) => (...a) => { S.user = user; return sync[call](...a); };
+          global.Sync = { tick: async () => {}, setPin: leaving('setPin'), registerRoster: leaving('registerRoster') };
+          sheets[name](args, ctxFor('owner'));
+          await settle();
+          assert.deepStrictEqual([pinSheets().length, dialogs.length, toasts, notes], [0, asks, [], []], name + ', ' + answer + ', signed in now: ' + now);
+          assert.strictEqual(Logins.isHeld(), false);
+        }
+      }
+    }
+    reset(); drawing([4821]); global.Sync = yes;
+    sheets.lgNewPin({ id: 'u-me' }, ctxFor('owner'));
+    await settle();
+    assert.strictEqual(pinSheets().length, 1, 'and it is over: the next one works');
+    pinSheets()[0].close();
   });
   await test('New PIN: cancelling the dialog sends nothing', async () => {
     let n = 0; global.Sync = { setPin: async () => { n++; } };

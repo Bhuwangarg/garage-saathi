@@ -12,7 +12,7 @@
  *   L3  a login added: however often it is pressed, in the same form or in one opened again, there is one login, and the
  *       PIN typed last is its PIN
  *   L4  a new PIN: the one that is shown is the one that works, also when the first request arrives after all; without an
- *       answer it is said that it may be working
+ *       answer it is said that it may be working; when whoever asked has signed out, it is not shown to who has the phone
  *   L5  the first PIN of somebody with no login: the answer that had it is lost, and Try again gives one that works
  *   L6  the same for a bus's crew, at the desk: what to do is said, and the pane has the rows to do it with
  *
@@ -294,6 +294,18 @@ K.run(launch, async ({ browser, dir, check, server }) => {
       if (w2) await yes(p); else { await press(p, go); await asks(p, 'Give '); await yes(p); }
       const y = await shown(p);
       check('L4 Try again shows the PIN that has been working since', await matches(k3, y) && await isPin(his, y));
+      await press(p, sheet('pinOnce') + ' [data-act="lgPinDone"]'); await until(async () => !(await p.$(sheet('pinOnce'))), 3000);
+
+      await line(me, set, 'slow 2');
+      await p.evaluate(() => { const real = Sync.setPin; window.__answered = 0; Sync.setPin = (id, pin) => real(id, pin).then((v) => { window.__answered++; return v; }); return true; });
+      await press(p, go); await asks(p, 'Give '); await yes(p);
+      await until(() => dead(p, go), 2000);
+      await p.evaluate(() => { App.signOut(); return true; });
+      await p.waitForSelector('.si-pad', { timeout: 8000 });
+      const early = await p.evaluate(() => window.__answered);
+      await until(() => p.evaluate(() => window.__answered), 8000); await sleep(400);
+      check('L4 signed out while a new PIN is on its way: it is not drawn over the sign-in screen', early === 0 && (await p.evaluate(() => window.__answered)) === 1 && !(await p.$('.k-sheet')) && !(await p.$('.k-dialog')),
+        { early, sheets: await p.evaluate(() => Array.from(document.querySelectorAll('.k-sheet, .k-dialog')).map((e) => e.getAttribute('data-sheet') || e.className)) });
       check('L4 nothing went wrong on the page', !quiet(p), quiet(p));
     }),
 

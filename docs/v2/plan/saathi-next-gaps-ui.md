@@ -591,6 +591,8 @@ new one.", cancel "Keep it open", ok "Close", danger. Applies to the close butto
 - The PIN lives in one closure variable in `logins.js`; `onClose` sets it to `null`. The kit removes the sheet's DOM.
   Before it is shown, a PIN that was sent and has no answer is kept in a second one, for whoever asked and nobody else,
   until the server has said yes or refused it.
+- When whoever asked has signed out by the time the answer comes, it is not shown and nothing is said: somebody else may
+  have the phone. They ask for a new one when they are back.
 - It is never in: a word id or `W` string, a toast, the sheet title or sub, an `aria-live` region, a `data-*`
   attribute, `spec.args`, `history.state`, `localStorage`, `sessionStorage`, IndexedDB, `usage`, `console.*`, an error
   message, the URL. No Copy and no Share button (D4).
