@@ -3,7 +3,7 @@
  * docs/v2/plan/saathi-next-parity-ui.md section 13. Rules, words and markup: test_next_tripcash.js.
  *   L1  Money's own row opens the list; C20: a trip open since before the period is on it; the search
  *   G1  an allowance: the bus from its finder with the keyboard, the driver, whole rupees only; what the server keeps
- *   E1  expenses: the mode follows the kind until it is tapped; Save pressed twice adds the lines once
+ *   E1  expenses: the mode follows the kind until it is tapped; Save pressed twice is one save
  *   C1  after that save the X closes and asks nothing; typing that is not saved: Back asks, and so does the X
  *   J1  two people add to one trip at once, one of them with no signal: every line is kept, and both see them all
  *   C15 a phone with no signal adds to a trip closed meanwhile: the server keeps it closed, by whom it was, and has the line,
@@ -122,12 +122,13 @@ K.run(() => launch({ dir: profile }), async ({ browser, dir, check, server }) =>
   await press(phone, 'tcMode', k1 + '|cash'); await press(phone, 'tcKind', k1 + '|fastag');
   const m2 = await phone.evaluate((k) => document.querySelector('[data-tc-row="' + k + '"] .k-seg-b.on').innerText, k1);
   await press(phone, 'tcAnother'); await expense(phone, 'food', '300');
-  await phone.evaluate(() => { const b = document.querySelector('[data-act="tcSaveExp"]'); b.click(); b.click(); return true; });
+  await phone.evaluate(() => { const put = DB.put; window.__puts = 0; DB.put = function (n) { if (n === 'trips') window.__puts++; return put.apply(DB, arguments); }; const b = document.querySelector('[data-act="tcSaveExp"]'); b.click(); b.click(); return true; });
   const shown = await says(phone, /Expenses FASTag Cash · .* ₹1,200 Food Cash · .* ₹300 Spent in cash ₹1,500 .*Left of the allowance .* ₹1,500 Close this trip/);
   await K.sent(phone);
   let t = await rec(made.id);
-  check('E1 the mode follows the kind until it is tapped by hand; Save tapped twice adds each line once', m1 === 'Card' && m2 === 'Cash' && shown && t.expenses.length === 2 &&
-    JSON.stringify(t.expenses.map((e) => [e.cat, e.mode, e.amount, e.by])) === '[["fastag","cash",1200,"u-owner"],["food","cash",300,"u-owner"]]' && t.expenses[0].id !== t.expenses[1].id, [m1, m2, shown, t]);
+  const puts = await phone.evaluate(() => window.__puts);
+  check('E1 the mode follows the kind until it is tapped by hand; Save tapped twice is one save', puts === 1 && m1 === 'Card' && m2 === 'Cash' && shown && t.expenses.length === 2 &&
+    JSON.stringify(t.expenses.map((e) => [e.cat, e.mode, e.amount, e.by])) === '[["fastag","cash",1200,"u-owner"],["food","cash",300,"u-owner"]]' && t.expenses[0].id !== t.expenses[1].id, [puts, m1, m2, shown, t]);
   await phone.click('[data-top] .k-close');
   v = await until(async () => (await dialog(phone)) || (await phone.evaluate(() => document.querySelectorAll('.k-sheet').length === 1)), 3000);
   check('C1 after the save the X closes, and asks nothing', v === true, v);
@@ -202,7 +203,7 @@ K.run(() => launch({ dir: profile }), async ({ browser, dir, check, server }) =>
   await press(phone, 'tcSaveExp');
   const told = await says(phone, /This trip was closed today at \d\d:\d\d\. Nothing was added\./);
   await K.sent(phone); t = await rec('tr-tc-know');
-  await press(phone, 'stepBack'); await until(() => dialog(phone), 1500); if (await dialog(phone)) await answer(phone, 1);
+  if (told) await press(phone, 'stepBack'); await until(() => dialog(phone), 1500); if (await dialog(phone)) await answer(phone, 1);
   check('D18 a phone that knows by the time it saves adds nothing and says when it closed; what was typed stood till then, and Back shows it closed', typing === '444' && told && t.expenses.length === 1 && await says(phone, /Closed trips cannot be changed here/), [typing, told, t.expenses]);
   await shut(phone); await shut(desk);
 
