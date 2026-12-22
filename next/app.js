@@ -337,7 +337,11 @@ var App = (function (root) {
 
   /* Every field is read live (rows from S.cache at the moment of the call), so a ctx kept by a sheet across a sync
      still sees the new rows. `write` is DB.put and then a re-read of that one store, so the person's own save
-     is on screen before the server has heard of it (the local-first rule v2 states). */
+     is on screen before the server has heard of it (the local-first rule v2 states).
+     Its third argument is DB.put's `own`, or { own, early }. early(record) runs as soon as the record is on the device,
+     before the re-read, which is the slow part of a save: for a form that goes back at once (the diesel calendar, UI 2.3).
+     From then on the save has happened, so nothing that fails after it, early itself included, is handed back as a failed
+     save: it would be saved a second time. It is logged. */
   function clockNow() {
     var s = root.Sync;
     try { return (s && s.now) ? s.now() : Date.now(); } catch (e) { return Date.now(); }
@@ -357,15 +361,20 @@ var App = (function (root) {
         var Ca = root.Cache;
         return Promise.resolve(Ca ? Ca.load(names) : null).then(noPress, function (e) { return noPress().then(function () { throw e; }); });
       },
-      write: function (store, obj, own) {                 // `own`: see DB.put
+      write: function (store, obj, opts) {
         var D = root.DB;
         if (!D) return Promise.reject(new Error('no database'));
+        var own = typeof opts === 'string' ? opts : opts && opts.own;
+        var early = opts && typeof opts.early === 'function' ? opts.early : null;
+        function late(e) { if (typeof console !== 'undefined' && console.error) console.error('[next] after a save', e); }
         return Promise.resolve(D.put(store, obj, own)).then(function (saved) {
-          var Ca = root.Cache;
-          return Promise.resolve(Ca ? Ca.load([store]) : null).then(function () {
+          var rec = saved || obj;
+          if (early) { try { early(rec); } catch (e) { late(e); } }
+          var shown = new Promise(function (go) { go(root.Cache ? root.Cache.load([store]) : null); }).then(function () {
             if (sess()) sess().redraw();
-            return saved || obj;
+            return rec;
           });
+          return early ? shown.then(null, function (e) { late(e); return rec; }) : shown;
         });
       },
       open: function (name, args, originEl) { return sheet(name, args, originEl); },

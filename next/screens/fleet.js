@@ -36,6 +36,14 @@ var NextFleet = (function (root) {
     shSigningIn: { en: 'Signing in', hi: 'लॉगिन' }
   });
 
+  /* validateFill's sentences for the diesel calendar's forms (saathi-next-diesel-calendar-ui.md 13.1, prefix dc): here,
+     because this file says them. */
+  W.register({
+    dcDateMin: { en: 'Pick a date from {0} on.', hi: '{0} या उसके बाद की तारीख चुनें।' },
+    dcOdoLowerOn: { en: 'This is lower than the {1} fill\'s reading, {0} km. If this fill came before {1}, put that date above.', hi: 'यह {1} की फ़िल की रीडिंग {0} किमी से कम है। अगर यह फ़िल {1} से पहले की है, तो ऊपर वह तारीख डालें।' },
+    dcAgainLower: { en: 'Reading is lower than the {1} fill\'s ({0} km) — tap Save again to record it', hi: 'रीडिंग {1} की फ़िल ({0} किमी) से कम है — दर्ज करने के लिए फिर से सहेजें दबाइए' }
+  });
+
   W.register({
     n4FlBuses: { en: '{0} buses', hi: '{0} बसें' },
     n4FlBusesRoad: { en: '{0} buses · {1} on the road now', hi: '{0} बसें · {1} अभी सड़क पर' },
@@ -709,7 +717,8 @@ var NextFleet = (function (root) {
      less the last reading before it, litres are this fill's plus any fill in between with no reading (or an old record
      marked part fill), which ride into it. km/l only inside Odo's band (Odo rule 1: a denominator is never defaulted).
      fills: the fuel store. -> {byFill: {fillId: trip}, byBus: {busId: [trip, oldest first]}}
-     trip: {id, busId, at, km, litres, kmpl, why}; why '' when there is a figure, else first|noodo|part|back|same|odd. */
+     trip: {id, busId, at, km, litres, kmpl, why, prevId}; why '' when there is a figure, else first|noodo|part|back|same|odd.
+     prevId: the fill whose reading this one is weighed from (the last reading before it), null when there is none. */
   function trips(fills) {
     var band = root.Odo && root.Odo.BAND ? root.Odo.BAND : { min: 1.5, max: 12 };
     var groups = {}, byFill = {}, byBus = {}, i;
@@ -719,20 +728,20 @@ var NextFleet = (function (root) {
       (groups[f.busId] || (groups[f.busId] = [])).push(f);
     }
     Object.keys(groups).forEach(function (k) {
-      var seq = groups[k].sort(function (a, b) { return a.at - b.at; }), prev = null, pend = 0, out = [];
+      var seq = groups[k].sort(function (a, b) { return a.at - b.at; }), prev = null, prevId = null, pend = 0, out = [];
       seq.forEach(function (f) {
         var l = isNum(f.litres) && f.litres > 0 ? f.litres : 0, odo = isNum(f.odometer) && f.odometer > 0 ? f.odometer : null;
-        var t = { id: f.id, busId: f.busId, at: f.at, km: null, litres: null, kmpl: null, why: '' };
+        var t = { id: f.id, busId: f.busId, at: f.at, km: null, litres: null, kmpl: null, why: '', prevId: prevId };
         if (odo === null) { pend += l; t.why = 'noodo'; }
         else if (f.full === false) { pend += l; t.why = 'part'; }
-        else if (prev === null) { t.why = 'first'; prev = odo; pend = 0; }
-        else if (odo < prev) { t.why = 'back'; prev = odo; pend = 0; }
+        else if (prev === null) { t.why = 'first'; prev = odo; prevId = f.id; pend = 0; }
+        else if (odo < prev) { t.why = 'back'; prev = odo; prevId = f.id; pend = 0; }
         else if (odo === prev) { t.why = 'same'; pend += l; }
         else {
           t.km = odo - prev; t.litres = pend + l;
           var q = t.litres > 0 ? t.km / t.litres : null;
           if (q !== null && q >= band.min && q <= band.max) t.kmpl = q; else t.why = 'odd';
-          prev = odo; pend = 0;
+          prev = odo; prevId = f.id; pend = 0;
         }
         byFill[f.id] = t; out.push(t);
       });
@@ -758,7 +767,8 @@ var NextFleet = (function (root) {
 
   function monthStart(now) { var d = new Date(now); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }
 
-  /* The Fuel page's figures. -> {monthL, monthRs, fleet, buses: [{busId, reg, last, kmpl30}], check: [{busId, reg, why}]} */
+  /* The Fuel page's figures. -> {monthL, monthRs, fleet, buses: [{busId, reg, last, kmpl30}], check: [{busId, reg, why, at}]};
+     at: of the fill that closes the trip `why` is about. */
   function fuelStats(cache, now) {
     var fuel = list(cache.fuel) || [], tr = trips(fuel), ms = monthStart(now), since30 = now - 30 * DAY;
     var regOf = {};
@@ -779,7 +789,7 @@ var NextFleet = (function (root) {
       for (i = ts.length - 1; i >= 0; i--) if (ts[i].kmpl !== null) { lastOk = ts[i]; break; }
       var busId = recent[0].busId, reg = regOf[busId] || String(busId);
       if (agg) buses.push({ busId: busId, reg: reg, last: lastOk, kmpl30: agg.kmpl });
-      else check.push({ busId: busId, reg: reg, why: tripWhy(lastAny) });
+      else check.push({ busId: busId, reg: reg, why: tripWhy(lastAny), at: lastAny.at });
     });
     buses.sort(function (a, b) { return a.kmpl30 - b.kmpl30 || a.reg.localeCompare(b.reg); });
     check.sort(function (a, b) { return a.reg.localeCompare(b.reg); });
@@ -808,11 +818,14 @@ var NextFleet = (function (root) {
       return K.row({ act: 'n4Bus', args: String(c.busId), title: c.reg, sub: c.why, chevron: true });
     }) }) : '';
     var all = fuelRows(cache), last = coming ? null : lastLogged(cache);
-    var lastH = last ? K.group({ rows: [K.row({
+    var lastRows = last ? [K.row({
       act: 'n4Fill', args: last.kind + ':' + last.r.id, icon: { name: 'clock', tone: 'grey' }, title: W.t('n4FlLastLogged'),
       sub: W.t('n4FlLastLoggedSub', [regOf[last.r.busId] || String(last.r.busId || ''), whoName(cache, last.r.by != null ? last.r.by : last.r._createdBy)]),
       right: { text: K.ago(loggedAt(last.r), now) }, chevron: true
-    })] }) : '';
+    })] : [];
+    /* the slot fuelTop (diesel calendar, UI 2.5): rows from other files under the last fill, a group of their own without one */
+    if (typeof App !== 'undefined' && App.slotRows) lastRows = lastRows.concat(App.slotRows('fuelTop', ctx));
+    var lastH = lastRows.length ? K.group({ rows: lastRows }) : '';
     var rows = all.slice(0, state.fuelHist).map(function (e) {
       var r = e.r, t = e.kind === 'fuel' ? st.trips.byFill[r.id] : null;
       var trip = t && t.km !== null ? ' · ' + W.t('n4FlTripKm', [u.group(t.km)]) + (t.kmpl !== null ? ' · ' + kmplText(t.kmpl) : '') : '';
@@ -831,7 +844,10 @@ var NextFleet = (function (root) {
   }
 
   /* fuel.js validateFill, for this form: strings as typed -> {ok, reason, litres, cost, odo, full}. `last` is the
-     highest reading held for the bus (or null); `broken` a bus whose odometer is marked broken. */
+     highest reading held for the bus (or null); `broken` a bus whose odometer is marked broken.
+     For the diesel calendar, each off unless given (UI 2.4): `anyPast` lifts the 31 days; `minDay` ('yyyy-mm-dd' or ms)
+     is the first day that may be picked, weighed with the day's other checks, which need `now`; `lastAt` is the day of the
+     fill `last` was read on: the refusal names it, and `again` is what the first Save says. */
   function validateFill(v, c) {
     c = c || {};
     var out = { ok: false, reason: '', litres: null, cost: null, odo: null, full: null };
@@ -847,10 +863,11 @@ var NextFleet = (function (root) {
     if (!v.busId) { out.reason = W.t('n4FlNeedBus'); return out; }
     /* the day of the fill (yyyy-mm-dd), when the form has one: not after today, not more than 31 days back */
     if (v.day != null && v.day !== '' && isNum(c.now)) {
-      var dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v.day));
-      var dms = dm ? new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3])).getTime() : NaN;
-      if (!isNum(dms) || dms > dayStart(c.now)) { out.reason = W.t('n4FlDateFuture'); return out; }
-      if (dms < dayStart(c.now) - 31 * DAY) { out.reason = W.t('n4FlDateOld'); return out; }
+      var dms = midnight(v.day);
+      if (dms === null || dms > dayStart(c.now)) { out.reason = W.t('n4FlDateFuture'); return out; }
+      var min = isNum(c.minDay) ? dayStart(c.minDay) : midnight(c.minDay);
+      if (min !== null && dms < min) { out.reason = W.t('dcDateMin', [dayYear(min)]); return out; }
+      if (!c.anyPast && dms < dayStart(c.now) - 31 * DAY) { out.reason = W.t('n4FlDateOld'); return out; }
     }
     if (lit === null || !(lit > 0)) { out.reason = W.t('n4FlNeedLitres'); return out; }
     /* the amount may be left empty and is then 0, as in the original app (owner, 14 Dec); text that is not a number is refused */
@@ -865,7 +882,13 @@ var NextFleet = (function (root) {
         /* lower than the last: refused, unless the person says the last reading is the wrong one (owner, 11 Dec: a wrong
            reading on the bus, from a photo or a typo, had stopped every fill for it) */
         if (isNum(c.last) && c.last > 0 && O && O.check(c.last, n, 0)) {
-          if (!c.allowLower) { out.reason = W.t('n4FlOdoLower', [T().group(c.last)]); out.lower = c.last; return out; }
+          if (!c.allowLower) {
+            out.lower = c.last;
+            if (!isNum(c.lastAt)) { out.reason = W.t('n4FlOdoLower', [T().group(c.last)]); return out; }
+            out.reason = W.t('dcOdoLowerOn', [T().group(c.last), dayShort(c.lastAt)]);
+            out.again = W.t('dcAgainLower', [T().group(c.last), dayShort(c.lastAt)]);
+            return out;
+          }
           out.belowLast = c.last;
         }
         /* higher than a later fill (a fill dated back): refused, unless the person says the later reading is the wrong one
@@ -970,12 +993,16 @@ var NextFleet = (function (root) {
       (usual !== null ? '<p class="n4-fp-usual">' + esc(W.t('n4FlPnUsual', [root.fmt && root.fmt.oneDecimal ? root.fmt.oneDecimal(usual) : String(Math.round(usual * 10) / 10)])) + '</p>' : ''));
   }
 
+  /* a day written yyyy-mm-dd -> its local midnight, or null for what is not one */
+  function midnight(day) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null;
+  }
   /* the moment a fill dated `day` (yyyy-mm-dd) is put at: now for today, else that day at the same time of day, so
      two fills typed for one day keep the order they were typed in. null for a day that is not a date. */
   function fillAt(day, now) {
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
-    if (!m) return null;
-    var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+    var d = midnight(day);
+    if (d === null) return null;
     return d === dayStart(now) ? now : d + (now - dayStart(now));
   }
   /* where a fill dated back goes. fillAt puts it at the time of day it is typed; when that day already has a fill for the
@@ -1531,7 +1558,7 @@ var NextFleet = (function (root) {
             if (form.higherFor !== r.higher) { form.higherFor = r.higher; form.allowHigher = false; }
             if (form.allowHigher) { c.allowHigher = true; r = validateFill(vals(), c); }
           } else if (!isNum(r.aboveNext)) { form.higherFor = null; form.allowHigher = false; }
-          if (!r.ok && isNum(r.lower)) r.again = W.t('n4FlAgainLower');
+          if (!r.ok && isNum(r.lower)) r.again = r.again || W.t('n4FlAgainLower');     // with c.lastAt it names the day
           else if (!r.ok && isNum(r.higher)) r.again = W.t('n4FlAgainHigher', [T().group(r.higher), isNum(c.nextAt) ? dayShort(c.nextAt) : '—']);
           return r;
         }
@@ -1656,6 +1683,7 @@ var NextFleet = (function (root) {
 
   var api = {
     segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows, faceOf: faceOf, docsExpiring: docsExpiring,
+    dayShort: dayShort, loggedAt: loggedAt, loggedText: loggedText, whoName: whoName, tripWhy: tripWhy, kmplText: kmplText, tripsKmpl: tripsKmpl, monthStart: monthStart, live: live,
     validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, rvCard: rvCard, reviewDay: reviewDay, reviewIndex: reviewIndex, reviewsOf: reviewsOf, perFrame: perFrame, RV_CAP: RV_CAP, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

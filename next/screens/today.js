@@ -469,7 +469,7 @@ var NextToday = (function (root) {
     util: {
       isNum: isNum, live: live, list: list, lakh: lakh, rupees: rupees, group: group, dayKey: dayKey, weekKey: weekKey,
       sigOf: sigOf, unread: unread, bucketByBus: bucketByBus, rowsFor: rowsFor, fleetOver: fleetOver, standing: standing,
-      dues: dues, billAmount: billAmount, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, updatedLine: updatedLine, arriving: arriving,
+      dues: dues, billAmount: billAmount, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, updatedLine: updatedLine, arriving: arriving, dateLine: dateLine,
       COST_STORES: COST_STORES, DAY: DAY, PART_IDS: PART_IDS
     }
   };

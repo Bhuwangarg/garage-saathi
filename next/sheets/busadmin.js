@@ -1071,6 +1071,7 @@ var NextBusAdmin = (function (root) {
     doSaveGps: doSaveGps,
     serviceCard: serviceCard, serviceNeed: serviceNeed, checkReading: checkReading, doSaveService: doSaveService,
     knownPumps: knownPumps, parsePlace: parsePlace, applyFill: applyFill, fillExtra: fillExtra, floorFor: floorFor, doEditFill: doEditFill,
+    lockedSpec: lockedSpec, goneSpec: goneSpec, pendingBadge: pendingBadge,
     sheets: { busAdd: addSpec, busPaper: paperSpec, busGps: gpsSpec, busService: serviceSpec, fuelEdit: editSpec }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

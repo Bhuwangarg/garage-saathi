@@ -1063,7 +1063,8 @@ test('every sheet stub index.html loads is on disk, and every slot name the host
   });
   assert.ok(idx.indexOf('href="sheets/sheets.css"') >= 0);
   const LISTED = ['busTop', 'busesTop', 'moneyMore', 'moneyOwed', 'yardDone', 'busCrew', 'busesTool', 'peopleTool', 'peopleTop', 'personSignin', 'personNotes', 'personActions', 'fillActions', 'fuelFoot',
-    'counterMore', 'partActions', 'yardAway', 'yardMech', 'tonightFoot', 'myworkFoot', 'jobActions', 'reviewActions'];
+    'counterMore', 'partActions', 'yardAway', 'yardMech', 'tonightFoot', 'myworkFoot', 'jobActions', 'reviewActions',
+    'fuelTop'];     // saathi-next-diesel-calendar-ui.md 2.5
   const used = {};
   fs.readdirSync(path.join(NEXT, 'screens')).filter((f) => /\.js$/.test(f)).forEach((f) => {
     const src = read(path.join(NEXT, 'screens', f));
