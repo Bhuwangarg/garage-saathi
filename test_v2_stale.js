@@ -552,6 +552,9 @@ async function fastClockStampCase() {
   check('D3 …and an import (DB.bulkPut)', nearServer((await h.DB._rawGet('parts', 'p9')).updatedAt));
   await h.DB.softDel('jobcards', 'j1');
   check('D3 …and a delete (DB.softDel)', nearServer((await h.DB._rawGet('jobcards', 'j1')).updatedAt));
+  await h.DB.putRaw('jobcards', { id: 'j3', problem: 'Horn', status: 'open', updatedAt: Date.now() });
+  const c = await h.DB.patch('jobcards', 'j3', (x) => { x.problem = 'Horn dead'; });
+  check('D3 …and a change of a copy its own fast clock had stamped', nearServer(c && c.updatedAt));
   h.stopTimers();
 }
 

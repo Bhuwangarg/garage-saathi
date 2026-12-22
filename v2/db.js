@@ -543,10 +543,17 @@ const KEEP_RECENT_MS = 60000;
  * took every later edit by somebody else for older than its copy, and its next save put the old values back
  * (measured at 3 h fast: the owner's remark reverted). v2/sync.js knows how far this clock is from the server's
  * (clockOffset, read off every pull's serverTime) and hands its corrected clock to this file as DB.clock, the way it
- * hands it DB.onChange: this file loads first and reaches into sync.js for nothing. With no Sync, the device's own. */
-function stampNow() {
-  const t = typeof DB.clock === 'function' ? Number(DB.clock()) : NaN;
-  return isFinite(t) && t > 0 ? t : Date.now();
+ * hands it DB.onChange: this file loads first and reaches into sync.js for nothing. With no Sync, the device's own.
+ *
+ * And while that clock is known to be BEHIND, earlier than the server's own time at the last pull (DB.behind) -- the
+ * phone's was put back since, or a PC with a flat battery started with a wrong one -- a save is stamped just after
+ * `over`, the record it is made on. Every store but the five that say what they changed is judged by the stamp alone: a
+ * part's new minimum, stamped hours before the copy it was typed on, was refused as older than a record nobody else had
+ * touched, and so was every Retry (22 Dec). */
+const behind = () => typeof DB.behind === 'function' && !!DB.behind();
+function stampNow(over) {
+  const c = typeof DB.clock === 'function' ? Number(DB.clock()) : NaN, t = isFinite(c) && c > 0 ? c : Date.now();
+  return over && over.updatedAt >= t && behind() ? over.updatedAt + 1 : t;
 }
 
 const DB = {
@@ -618,6 +625,7 @@ const DB = {
     if (snaps) _savingAdd(baseKey(store, id), 1);
     _begin(into);
     try {
+      if (behind()) obj.updatedAt = stampNow(await this._rawGet(store, id));
       if (snaps) await this._saveSnapped(store, id, obj, owed, gen);
       else await this._write(store, obj, false, undefined, gen);
       if (typeof DB.onChange === 'function') DB.onChange(store, id, into);
@@ -663,6 +671,7 @@ const DB = {
       if (gen !== _dbGen) throw copyMoved();
       const now = stampNow();
       list.forEach((e) => { e.obj.updatedAt = now; });
+      if (behind()) for (let i = 0; i < list.length; i++) list[i].obj.updatedAt = stampNow(await this._rawGet(list[i].store, ids[i]));
       await new Promise((res, rej) => {
         const t = db.transaction(needsBase ? names.concat(BASE_STORE) : names, 'readwrite');
         t.oncomplete = () => res();
@@ -736,7 +745,7 @@ const DB = {
           const base = withBase ? _snapFor(store, id, owed, b ? b.result : null, row) : null;
           const before = base ? JSON.parse(JSON.stringify(base)) : null;
           if (fn(row) === false) return;
-          row.updatedAt = stampNow();
+          row.updatedAt = stampNow(row);
           if (before) t.objectStore(BASE_STORE).put(before);
           t.objectStore(store).put(row);
           wrote = row;
@@ -771,11 +780,12 @@ const DB = {
     try {
       await this._rebaseMany(store, ids, owed, gen);
       _markDirty(store);
-      const now = stampNow();
+      const now = stampNow(), key = STORES[store] || 'id';
+      const over = stamp && behind() ? await this.bulkRawGet(store, arr.map((o) => o[key])) : null;
       const os = await tx(store, 'readwrite', gen);
       await new Promise((res, rej) => {
         let i = 0;
-        const next = () => { if (i >= arr.length) return; const o = arr[i]; o.updatedAt = stamp ? now : (o.updatedAt || 1); const r = os.put(o); r.onsuccess = () => { i++; next(); }; r.onerror = () => rej(r.error); };
+        const next = () => { if (i >= arr.length) return; const o = arr[i]; o.updatedAt = over ? stampNow(over[o[key]]) : stamp ? now : (o.updatedAt || 1); const r = os.put(o); r.onsuccess = () => { i++; next(); }; r.onerror = () => rej(r.error); };
         os.transaction.oncomplete = () => { _markDirty(store); res(); };   // landed: see _dirtyGen
         os.transaction.onerror = () => rej(os.transaction.error);
         next();
@@ -1189,7 +1199,7 @@ const DB = {
     _begin(into);
     try {
       const cur = await this._rawGet(store, id);
-      const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: stampNow() });
+      const obj = Object.assign({}, cur || { id }, { id, _deleted: true, updatedAt: stampNow(cur) });
       if (snaps) await this._saveSnapped(store, id, obj, owed, gen);
       else await this._write(store, obj, false, undefined, gen);
       if (typeof DB.onChange === 'function') DB.onChange(store, id, into);

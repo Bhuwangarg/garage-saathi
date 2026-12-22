@@ -25,6 +25,8 @@
  *   7  changed and changed back before anything went: the phone has the server's record after it, and takes what
  *      somebody else had written before that and sent later; so when the records had to go one by one, and what is saved
  *      while it is out is no change of a copy nobody had
+ *   8  saved after the device's clock was put back: what nobody else has changed goes through, however it was saved, and
+ *      so does the next save of it after an answer was lost
  *
  * The devices are the sync engine's own files against the real server on a clock the checks move (sync_days_kit.js).
  *
@@ -444,6 +446,46 @@ CASES.push(['7b and what is saved while that one is out is not taken for a chang
   await w.settle();
   await holds(w, 'the higher reading, which the supervisor had not seen, stands', 'buses', 'b1', { odometer: 1500, model: 'Test Coach' });
   await agreed(w, 'both', [sup, own], 'buses', 'b1');
+  await w.close();
+}]);
+
+/* A clock put back since the last pull, or a PC with a flat battery that started with a wrong one: until the next pull a
+ * save is stamped with it. The stores that say what they changed are not judged by the stamp; the others are. */
+const CLOCK_BACK = -3 * 3600e3;
+CASES.push(['8  saved after the device\'s clock was put back, what nobody else has changed goes through', async () => {
+  const [w, sup, own] = await garage('u-sup', 'u-own');
+  const part = FIXTURE[4][2], ids = ['w1', 'w2', 'w3', 'w4', 'w5'];
+  for (const id of ids) await own.make('parts', id, part);
+  await w.run(9000);
+  sup.online = false;
+  sup.skew = CLOCK_BACK;
+  await w.run(1000);
+  const as = async (id, change) => Object.assign(await sup.DB.get('parts', id), change);
+  await sup.DB.put('parts', await as('w1', { minQty: 7 }));
+  await sup.DB.patch('parts', 'w2', (p) => { p.minQty = 7; });
+  await sup.DB.putMany([{ store: 'parts', obj: await as('w3', { minQty: 7 }) }]);
+  await sup.DB.bulkPut('parts', [await as('w4', { minQty: 7 })]);
+  await sup.DB.softDel('parts', 'w5');
+  await sup.save('jobcards', 'j1', { priority: 'high' });
+  sup.online = true; sup.fire('online');
+  await w.settle();
+  for (const [id, how] of [['w1', 'saved'], ['w2', 'changed where it lies'], ['w3', 'saved with others'], ['w4', 'imported']]) await holds(w, 'a part ' + how, 'parts', id, { minQty: 7 });
+  await holds(w, 'one deleted', 'parts', 'w5', { _deleted: true });
+  await holds(w, 'a job card', 'jobcards', 'j1', { priority: 'high' });
+  for (const id of ids) await agreed(w, id, [sup, own], 'parts', id);
+  await w.close();
+}]);
+
+for (const opened of [false, true]) CASES.push(['8' + (opened ? 'b and with the app closed and opened in between' : 'a nor is the next save refused when the first was taken and its answer lost'), async () => {
+  let [w, sup, own] = await garage('u-sup', 'u-own');
+  sup.skew = CLOCK_BACK;
+  await saveLost(w, sup, 'parts', 'p1', { minQty: 7 });
+  if (opened) sup = await sup.again();
+  await sup.save('parts', 'p1', { minQty: 8 });
+  await w.run(1000);
+  await w.settle();
+  await holds(w, 'the second minimum is there', 'parts', 'p1', { minQty: 8 });
+  await agreed(w, 'then', [sup, own], 'parts', 'p1');
   await w.close();
 }]);
 

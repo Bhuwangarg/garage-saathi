@@ -804,6 +804,15 @@ and the list of what waits to be sent, and each remembers what it saved itself.
   stays on the list, as when it was saved in this one; and the copy the change is measured
   from does not go back to the one that went when a newer has been pulled since.
 
+**A phone whose clock was put back (22 Dec).** A save is stamped with the phone's clock put
+right by the last pull (§4.0). Put back after it, or wrong from the start on a PC with a
+flat battery, that reads earlier than the server's own time at that pull, and the phone
+knows it. Until the next pull puts it right, a save is stamped just after the copy it is
+made on. With its own stamp, hours before that copy's, a record of a store that sends no
+pair was `"stale"` though nobody else had touched it, on every Retry. One somebody did
+change since is told, as before. (A clock put back by less than the time since the last
+pull cannot be told; its stamps are still later than any copy the pull brought.)
+
 Without `sending`, or with one not of this shape, a record is judged by `base` and
 `touched` alone, and so it is by a server that keeps none (`hears` false or missing: one
 from before this, or one whose database would not take the column). The phone still names
@@ -1314,4 +1323,5 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§4.7, one change sent more than once** — a push says which sending it is (`sending`), the server keeps the last one it took of each page of the app beside the record (`records.heard`, a column it adds at its start), and a pull says which of the asker's own it has (`heard`, `hears`). A value put back after an answer was lost is kept; one put back where nothing had arrived undoes nobody's change; a change somebody has changed since is not brought back by sending it again; a request that lands behind a newer one changes nothing. Without `sending`, as before. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§2.2, `same`** — a push that is the stored record under a later stamp of its own is answered with the stamp the record keeps, and the phone's row takes it. Without it the phone never took a change made before that stamp and sent after it. An older phone does not read it, and stays as it was. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, one list, however many tabs** — a tab keeps what another has put on the list, sends what a closed one left there, and its pull writes over neither a change waiting in another tab nor a save that landed since the page was read; on a store that sends no pair a waiting change is not written over at all. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
+| 2026-12-22 | **§4.7, a phone whose clock was put back** — while it reads earlier than the server did at the last pull, a save is stamped just after the copy it is made on, so a store judged by the stamp takes it. No server change. | The sweep's lead (the review of the joined tree, 22 Dec) |
 | 2026-12-22 | **§4.7, a sign-off stands** against the close it signed off, when that close is sent again because its answer was lost. Told apart by `closedAt`; on an old copy only, so a sign-off can still be taken back by somebody who has seen it. | The sweep's lead (the seams' check, `test_seam_data_line.js` 10h) |

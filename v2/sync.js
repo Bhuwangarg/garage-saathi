@@ -1280,7 +1280,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * running hours fast stamped its saves hours ahead, the server clamped what it stored, and the PC's copy then
    * outranked every later edit. Handed over here, when this file loads, and not in start(): the offset is already
    * read back from the last session, and a save made before start() is stamped like any other. */
-  if (typeof DB !== 'undefined' && DB) DB.clock = now;
+  if (typeof DB !== 'undefined' && DB) { DB.clock = now; DB.behind = () => now() < serverAt; }
 
   /* Wake the backend before it is needed.
    *
