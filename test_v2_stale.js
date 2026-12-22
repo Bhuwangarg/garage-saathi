@@ -594,7 +594,7 @@ async function fastClockPullCase(road) {
  * holds from one made on a copy somebody has changed since. The auditor's t_lost_update.py: a mechanic's phone
  * holds job card jc-7, goes offline, adds a note; the supervisor closes the card meanwhile; the phone comes back,
  * its copy is newer than the close, and its push puts the card back open -- the close gone, closedBy left over.
- * Now a pushed record of the five R stores whose snapshot can say carries `base`, the server's updatedAt of the copy
+ * Now a pushed record of the stores of R_FIELDS whose snapshot can say carries `base`, the server's updatedAt of the copy
  * its pending change started from, and beside it, always, `touched`: the R fields it has changed since that copy (the
  * contract as revised on 18 Dec). A server holding a newer copy than `base` puts back every R field `touched` does not
  * name, keeps the ones it does, merges the rest by its domain rules and stamps the result above both copies; nothing
@@ -1315,6 +1315,9 @@ async function pullSnapshotsCase(road) {
     at('drivers', 'd1', 3, { name: 'Ramlal', busId: 'b1', status: 'active' }),
     at('components', 'c1', 4, { kind: 'tyre', state: 'fitted' }),
     at('gatechecks', 'g1', 5, { busId: 'b1', status: 'awaiting', items: [] }),
+    at('breakdowns', 'bd1', 5, { busId: 'b1', system: 'ac', jobId: null }),
+    at('vendors', 'v1', 5, { name: 'Test Spares', phone: '1' }),
+    at('purchases', 'pu1', 5, { supplier: 'Test Spares', amount: 500, paymentStatus: 'pending' }),
     at('jobcards', 'j9', 6, { problem: 'Horn', priority: 'high', status: 'open' }),   // the owed one, newer on the server
   ];
   h.server.reply = () => { throw new Error('offline'); };
@@ -1323,7 +1326,7 @@ async function pullSnapshotsCase(road) {
   h.stopTimers();
   const bases = h.idb.stores.outboxbase.rows;
   const landed = h.server.pullRecords.every((r) => h.idb.stores[r.store].rows.has(r.id));
-  check('D2 a pull writes no snapshot beside a record nobody owes a change to, in any of the five stores' + on,
+  check('D2 a pull writes no snapshot beside a record nobody owes a change to, in any of the stores that keep one' + on,
         landed && [...bases.keys()].join(',') === 'jobcards|j9');
   const s9 = bases.get('jobcards|j9'), row = h.idb.stores.jobcards.rows.get('j9');
   check('…and re-bases the one still owed on the server\'s copy it landed on, its change put back on top' + on,

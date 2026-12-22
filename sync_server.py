@@ -5499,7 +5499,8 @@ def _merge_stale_fields(store, data, old):
 # The stores whose records may carry `base` and `touched` (contract 4.7): the ones v2's sync engine sends them
 # for (v2/db.js R_FIELDS). A pair on any other record is not read, as on bc79b27: no client measures `touched`
 # for it, and an empty list from one would put every field of the record back.
-_PAIRED_STORES = frozenset({"jobcards", "buses", "drivers", "components", "gatechecks"})
+_PAIRED_STORES = frozenset({"jobcards", "buses", "drivers", "components", "gatechecks",
+                            "breakdowns", "vendors", "purchases"})
 # What the paired path never puts back: the server's own stamps, the redaction mark and the delete flag, which
 # keep their own handling, and the record's own key, which push() has already matched to the id it authorised.
 # _SERVER_ONLY's fields are left out beside these: their guard works them out again on every write.

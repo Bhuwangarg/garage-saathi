@@ -191,7 +191,7 @@ GET /pull?since=<int>&deviceId=<id>[&store=a,b][&defer=c,d]
   entitlement therefore requires rewinding **both** client cursors (`lastRev` and
   `lastRevDeferred`), which is what `pullScope`/`SCOPE_V` exists for. §3.5.
 - `flags` is the `FEATURE_FLAGS` env list; a flag is off unless named.
-- `hears`, and `heard` on a record of the five stores of §4.7, say which of the asker's
+- `hears`, and `heard` on a record of the paired stores (§4.7), say which of the asker's
   own sendings the server has taken (§4.7, "One change, sent more than once").
 
 ### 2.2 `POST /push`
@@ -577,7 +577,7 @@ else:
 | `ledger`, `crewnotes`, `dutylog`, `stockmoves` | **A** | No conflict possible. A replay is now success (§2.2) rather than a refusal. A second `dl-base-<crewId>` is already a server no-op. |
 | `audits`, `fuel`, `def` | **A** for non-managers (already enforced), **F** for managers | Independent scalar fields; `lines` union by `partId`. |
 | `attendance` | **A** for non-managers (already enforced), **F** for managers | `userId`, `receivedAt`, `atUnverified` are server-truth. **Use `atUnverified`** — it is already the server's verdict on a suspicious clock; do not re-derive one. |
-| `purchases` | **F**, narrowed | A non-manager may only ever change `paymentStatus, paidAt, paidBy`, so that is the entire merge surface and it cannot collide with a manager editing amounts. `lines` union by `partId`. |
+| `purchases` | **F**, narrowed | A non-manager may only ever change `paymentStatus, paidAt, paidBy`, so that is the entire merge surface and it cannot collide with a manager editing amounts. `lines` union by `partId`. With `base` and `touched` (§4.7) this holds for a copy from before the manager's correction too: judged whole, such a "paid" was a change of the amount, and refused. |
 | `buses` | **F** | The high-traffic store: odometer arrives from a fuel fill, a job card, the WhatsApp capture and document edits. `odometer`, `odometerAt`, `lastServiceOdo` merge as **max** — *a lower reading is never the newer truth*, which is a domain rule and needs no clock. `docs` union by `(type, number)`. `photos` union by URL. **R** for `regNo`, `company`, `model`, `chassis`, `engine`. |
 | `drivers` | **F** + R | `docs` merge by document key; scalar profile fields independent. **R** for `busId`/`driverSlot` — a seat change is single-owner and a real collision; with `base` and `touched` (§4.7) every field the edit did not change keeps the stored value, these included. A `_redacted` copy is never pushed, so a non-PII device can never merge away a field it cannot see. **A departure stands against a copy from before it** (review of 18 Dec, R2-1): a write that says active for a record stored left or archived, with no new `rejoinedAt` (every way back stamps one), keeps the stored `status`, `leftAt`, `leftReasonKey`, `leftNote`, `leftReason`, `rehire` and `archivedAt` on an old copy sent with `base` and `touched`, even when `touched` names `status` (§4.7), and without them is refused `"stale"` when stamped older than the stored row, rather than made a correction by what the merge carried in. |
 | `meta` (`garage`) | **F** | One row, rewritten whole from each editor's cache today. Every setting is an independent field, so field merge is the entire value here: two people changing the labour rate and the late cutoff stop overwriting each other. |
@@ -587,7 +587,7 @@ else:
 | `components` | **F** | `history` union by element — append-only in effect. `state` is **R**. |
 | `gatechecks` | **F** + R | `items` merge **per item key**, with the `_merge_parts_used` domain rule applied: *an item absent from the incoming write is a stale device, not an un-tick*, so it is restored from the stored copy. An item present in both with different content is **R** — rare by construction, since the gate round is one person with one phone (`DECISIONS.md §12`). `GATE_FIXED`, `releasedAt`, `sentAt`, `decision.*`, `failedBefore`, `pastDecisions` stay server-accumulated, whatever the phone of the one who ran the check sends. A go or a hold counts for one sending of the check, named by its `sentAt` (§4.7). A held check is gone over again as `open`: the app writes that status with the first answer changed, the decision left on it, and an answer on a check that still says `held` is refused. |
 | `driverreports` | **F**, narrowed | A reporter may only move `status` to `cancelled` while open and unlinked; that is the whole surface. |
-| `incidents`, `breakdowns`, `vendors`, `gatepasses` | **F** | Independent fields; `gatepasses` return fields are single-owner. |
+| `incidents`, `breakdowns`, `vendors`, `gatepasses` | **F** | Independent fields; `gatepasses` return fields are single-owner. `breakdowns` and `vendors` travel with `base` and `touched` (§4.7), the other two judged whole (§4.3). |
 | `routes` | **F** | `stops` union by stop `id`. |
 | `usage` | **F**, additive | `screens`, `acts`, `taps` **add**; `slow` merges per key keeping the worse `worstMs`; `firstAt` min, `lastAt` max. Addition is a domain rule — no ordering, no clock. This also fixes the known two-devices-one-day clobber (`03 §5.5`) now that a role receives its own row (§3.3). |
 | `nightlist` | **S** | Per-bus entries, ordered by **server time**: `_guard_write` stamps each changed entry's `at` from the server and its `by` from the token, exactly as `attendance.receivedAt`, `dutylog.by` and `gatechecks.decision.at` are stamped today. So per-bus last-write-wins is **server-ordered, not clock-ordered**, and a phone with a wrong clock cannot win or lose a tick. The store is new, so there is no v1 copy to keep compatible — it is immune by construction, which is the advantage of adding a store rather than a field. §5. |
@@ -674,10 +674,11 @@ naming the supervisor as its closer. Where a guard or the merge had changed the
 payload, §4.2's re-stamp applied the phone's old values even when its stamp lost.
 
 **The wire.** A record of `jobcards`, `buses`, `drivers`, `components` or
-`gatechecks` may carry, beside `data`, a top-level `base` — a non-negative integer,
-the server `updatedAt` of the copy the change started from — and `touched`, the list
-of **top-level fields** where the record differs from that copy, possibly empty. The
-two always travel together, and neither is ever stored. The server's stamps
+`gatechecks`, and since 22 Dec 2026 of `breakdowns`, `vendors` or `purchases` (the
+**paired stores**), may carry, beside `data`, a top-level `base` — a non-negative
+integer, the server `updatedAt` of the copy the change started from — and `touched`,
+the list of **top-level fields** where the record differs from that copy, possibly
+empty. The two always travel together, and neither is ever stored. The server's stamps
 (`updatedAt`, `_by`, `_byRole`, `_org`, `_createdBy`, `_createdRole`) are ignored if
 listed. A field over 16 KB may be held on the phone as a hash and listed whenever it
 may have changed. A phone with an older snapshot sends neither, and none sends a
@@ -805,7 +806,7 @@ What the server wrote is set aside only for the person whose write is the stored
 only while the stored row is newer than the copy sent, so that their next pull brings it.
 Any other difference, or somebody else's write since, is judged as before: a tick or a
 name on redBus sent again after somebody else changed it still lands over theirs (a
-record of the five stores does not: below). One exception: the sending of a
+record of the paired stores does not: below). One exception: the sending of a
 check the office has decided on since, known by the `sentAt` it came with, is `applied`
 too, the decision stands, and the next pull brings it. An edit with the pair on an old
 copy that comes to what is stored already has landed as well; without the pair, one the
@@ -832,7 +833,7 @@ which it was, so every sending has a name and the server keeps which ones it too
   into the phone's snapshot of that copy before its request goes out, so the next try says
   the same from another tab or after the app was closed. A record made on the phone names
   every field in its first sending and has them out of the list from then on (above).
-- **The server** keeps, for each record of the five stores, the last sending it took from
+- **The server** keeps, for each record of the paired stores, the last sending it took from
   each page: whose, its number, the stamp it left and whether it was stored as sent. The
   latest sixteen pages; in a column of its own, `records.heard`, which the server adds at
   its start, because the build before it would take a list in the record for a field the
@@ -953,8 +954,8 @@ Every other store still goes by whole record and stamp (§4.3). And a change mad
 phone before it took the build that sends the pair travels without it, as before.
 
 **The tests.** `test_push_base.py` (SQLite, and the auditor's case through `/push`
-and `/pull`), `test_push_base_fields.py` (every field of a record of each of the five
-stores, named and left out, by every role that writes it, on the latest copy and an
+and `/pull`), `test_push_base_fields.py` (every field of a record of each of the
+paired stores, named and left out, by every role that writes it, on the latest copy and an
 old one), the departure checks of `test_crew_login_link.py`, and the D2, W2 and sent
 again sections of `test_pg_live.py` (Postgres). `test_gatecheck.py` and
 `test_gateround.py` hold what the one who ran a check cannot write, and
@@ -1472,3 +1473,4 @@ Nothing yet. Any change here is told to the frontend lead in the same breath, pe
 | 2026-12-22 | **§3.3a, `drivers`: a field whose name begins `docs.` is taken off with `docs`.** Until today a paper's photo link could land in one (the row above), and a record keeps it for good. The stamp that makes a phone read everything again is left as it was: an office PC that holds such a link loses it when that person's record next changes, not before. | The sweep's lead (`test_office.py`) |
 | 2026-12-22 | **§4.4, what goes in one push** — no server change. Every push had 15 seconds, whatever was in it, and was sent again whole, so what a slow line could not carry in that time never went: sixty saves of 1.5 KB at 6 KB a second, none on the server after 100 s. A push holds what the line has shown it carries now, and a record too big for that has longer. A part and its stock lines stay in one push. | The sweep's lead (`test_sync_line.js`, `test_sync_line_server.js`) |
 | 2026-12-22 | **§4.4, an answer is waited for to its last byte** — no server change. The limit on a push came off when the headers came, and `/roster` had none: an answer that stopped after its first bytes held the sync, or the names of the sign-in screen, for as long as the phone kept the line open. A page had 25 seconds for the whole of it, so on a line of 6 KB a second one of 650 KB never came in. What is limited is silence now. | The sweep's lead (`test_sync_line.js` L9–L11) |
+| 2026-12-22 | **§4.7, `breakdowns`, `vendors` and `purchases` take the pair** — §4.4 has called their fields independent all along, and they were judged whole: of twenty random days with three people at the same breakdown, supplier and bill, eighteen ended with a change lost or two copies apart, and none of 220 since. A job card linked to a breakdown on one phone was lost under the hours typed at the desk, and a storekeeper's "paid" on a copy from before the office corrected the bill was refused as a change of its amount. An older phone sends no pair and is judged as before; an older server ignores it. | The sweep's lead (`test_sync_days.js`, `test_push_base.py`, `test_push_base_fields.py`) |

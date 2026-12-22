@@ -270,7 +270,8 @@ const _dirtyStores = new Set();
 const _dirtyGen = new Map();
 const _markDirty = (store) => { _dirtyStores.add(store); _dirtyGen.set(store, (_dirtyGen.get(store) || 0) + 1); };
 
-/* What a pending change is measured against: on five stores, the WHOLE record as it stood before the change.
+/* What a pending change is measured against: on the stores of R_FIELDS below, the WHOLE record as it
+ * stood before the change.
  *
  * This device has to say which fields it changed -- to the server beside every push (`touched`, server bug D2), to
  * the pull that overtakes a change still owed, and to a re-apply after a stale refusal -- and it cannot work that out
@@ -299,6 +300,11 @@ const R_FIELDS = {
   drivers:    ['busId', 'driverSlot'],
   components: ['state'],
   gatechecks: ['items'],
+  /* Nothing a person is told about: two people correct different things of these (22 Dec 2026). Judged whole, a job card
+   * linked to a breakdown on one phone was lost under the hours typed at the desk, and a second card would be made. */
+  breakdowns: [],
+  vendors:    [],
+  purchases:  [],
 };
 /* A field whose JSON is longer than this is not something one person typed --
  * gatechecks.items carries an item's photos, a card can carry an upload that
@@ -497,7 +503,7 @@ function _sendAs(snap, rec, id) {
 
 /* WHICH SNAPSHOT A SAVE KEEPS: the copy a change still owed started from, and no other (D2, third revision).
  *
- * The pull wrote one beside every record of the five stores it brought -- about 2,500 on a fleet-sized first sync, a
+ * The pull wrote one beside every record of the stores it brought -- about 2,500 on a fleet-sized first sync, a
  * whole copy each now -- and none was needed: a save takes its snapshot from the record as it stands, and a record
  * still owed is re-based on the server's copy once the pull has put its change back (v2/sync.js). So the pull writes
  * none for a record nobody owes (bulkPutRaw, _rebase). Then a snapshot an earlier build left is a left-over the moment
@@ -547,7 +553,7 @@ const KEEP_RECENT_MS = 60000;
  *
  * And while that clock is known to be BEHIND, earlier than the server's own time at the last pull (DB.behind) -- the
  * phone's was put back since, or a PC with a flat battery started with a wrong one -- a save is stamped just after
- * `over`, the record it is made on. Every store but the five that say what they changed is judged by the stamp alone: a
+ * `over`, the record it is made on. Every store but those that say what they changed (R_FIELDS) is judged by the stamp alone: a
  * part's new minimum, stamped hours before the copy it was typed on, was refused as older than a record nobody else had
  * touched, and so was every Retry (22 Dec). */
 const behind = () => typeof DB.behind === 'function' && !!DB.behind();
@@ -848,7 +854,7 @@ const DB = {
   // And no snapshots. A record this device owes a change to is re-based by
   // v2/sync.js after the page lands (DB.rebase, to the server's own copy); every
   // other one keeps none (_owed). This wrote one beside every row of the five
-  // stores: 2,511 after the owner's first sync of the fleet fixture (measured 19
+  // stores there were then: 2,511 after the owner's first sync of the fleet fixture (measured 19
   // Dec 2026), not one of them needed, and each the wrong base for its record's
   // next edit once the record had moved on.
   //

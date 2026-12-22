@@ -3042,7 +3042,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * wasteful -- it is the only way to learn WHICH row failed, and a record written
    * by another tab between the batch and this retry should win on its own merits
    * rather than be overwritten by a decision taken before it existed. */
-  /* A PENDING CHANGE ON A STORE JUDGED WHOLE (every one but the five) is not written over by the copy that comes: no
+  /* A PENDING CHANGE ON A STORE JUDGED WHOLE (every one but DB.rFields') is not written over by the copy that comes: no
    * snapshot says which of its fields are ours, so nothing could be put back on top, and the push then carried the
    * server's own copy home as this device's change. Left as it is, its push is where the two meet: the later save
    * stands, and the person whose change does not is told. A tick pushes first, so it is one saved while the pull was on

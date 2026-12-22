@@ -12,7 +12,7 @@ nested places too, and sends it in each way a record reaches the rules:
 
   new        nothing is stored under that id
   whole      over a good record, judged by its stamp (the old build, and every store not merged)
-  change     over a good record, as a change with its base (contract 4.4: the five paired stores)
+  change     over a good record, as a change with its base (contract 4.7: the paired stores)
   put right  the wrong value is what is STORED, and a good record is sent over it
   read       the wrong value is stored, and every role asks for it
 

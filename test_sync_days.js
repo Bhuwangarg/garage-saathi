@@ -13,7 +13,7 @@
  *   NOBODY GUESSES a change that did not go through is told to the one who made it, and nobody is told of one that did
  *
  * What a day is made of is its kind (KINDS): fields only one person changes, fields two change, cards made on the phone,
- * a gate check with its sendings and decisions, a change the server refuses, two tabs of one person.
+ * a gate check with its sendings and decisions, a change the server refuses, two tabs of one person, the office's papers.
  *
  * The devices are the sync engine's own files against the real server on a clock the days move (sync_days_kit.js).
  *
@@ -36,6 +36,9 @@ const FIXTURE = [
   ['jobcards', 'j1', CARD],
   ['jobcards', 'j2', Object.assign({}, CARD, { problem: 'Brakes' })],
   ['parts', 'p1', { name: 'Clutch plate', partNo: 'SY-1', unit: 'pc', qty: 10, minQty: 2, unitCost: 500, rack: 'A1' }],
+  ['breakdowns', 'bd1', { busId: 'b1', problem: 'Fan belt', place: 'On the road', odometer: null, downtimeHours: null, towed: false, jobId: '' }],
+  ['vendors', 'v1', { name: 'Test Spares', phone: '1', city: '', gstin: '', notes: '' }],
+  ['purchases', 'pb1', { supplier: 'Test Spares', vendorId: 'v1', billNo: 'T-1', amount: 1000, paymentStatus: 'pending', billPhoto: '' }],
 ];
 const CREWS = [[{ userId: 'u-m1' }], [{ userId: 'u-m2' }], [{ userId: 'u-m1' }, { userId: 'u-m2' }]];
 const ITEMS = ['ac', 'blankets', 'cabin', 'charging', 'water', 'tyres', 'fuel', 'papers', 'safety', 'uniform'];
@@ -52,6 +55,13 @@ const CARDS = {
   'u-m1': [['jobcards', 'j1', 'mechNote', ['', 'm1', 'm2']], ['jobcards', 'j2', 'mechNote', ['', 'm1', 'm2']], ['jobcards', 'j1', 'status', ['in-progress', 'done']], ['jobcards', 'j2', 'status', ['in-progress', 'done']]],
   'u-sup': [['jobcards', 'j1', 'assignees', CREWS], ['jobcards', 'j2', 'assignees', CREWS], ['jobcards', 'j1', 'priority', ['normal', 'high', 'urgent']]],
   'u-own': [['jobcards', 'j1', 'remark', ['', 'see me', 'before Friday']], ['jobcards', 'j2', 'remark', ['', 'r1']], ['jobcards', 'j2', 'priority', ['normal', 'high']]],
+};
+/* The office's papers: a breakdown one of them makes the job card for while another writes the hours off the road, a
+ * supplier's phone and GST number, a bill marked paid while its photo goes up. */
+const PAPERS = {
+  'u-sup': [['breakdowns', 'bd1', 'jobId', ['', 'j1', 'j2']], ['vendors', 'v1', 'phone', ['1', '2', '3']], ['purchases', 'pb1', 'billPhoto', ['', '/uploads/p1.jpg', '/uploads/p2.jpg']]],
+  'u-own': [['breakdowns', 'bd1', 'downtimeHours', [null, 2, 5]], ['vendors', 'v1', 'gstin', ['', '08AAAAA0000A1Z5']], ['purchases', 'pb1', 'paymentStatus', ['pending', 'paid']]],
+  'u-sup2': [['breakdowns', 'bd1', 'place', ['On the road', 'Beawar', 'Kishangarh']], ['vendors', 'v1', 'notes', ['', 'closed on Sunday']], ['purchases', 'pb1', 'billNo', ['T-1', 'T-01']]],
 };
 /* Fields any of them changes. Every value typed is a new one, so that whose it was can be read off the record. */
 const BOTH = [['jobcards', 'j1', 'problem'], ['jobcards', 'j2', 'notes'], ['jobcards', 'j2', 'problem'], ['drivers', 'c1', 'alias'], ['buses', 'b1', 'model'], ['jobcards', 'j1', 'towNote']];
@@ -179,7 +189,7 @@ async function day(kind, seed) {
   const shared = BOTH.slice();
   const act = {
     async own(p) {
-      const mine = (kind === 'refused' ? CARDS : OWN)[p] || [];
+      const mine = (kind === 'refused' ? CARDS : kind === 'papers' ? PAPERS : OWN)[p] || [];
       const [store, id, f, vals] = pick(mine.filter((o) => kind !== 'gate' || o[2] !== 'busId')) || [];      // a gate check is for the driver's own bus
       if (store) await save(p, store, id, f, pick(vals));
     },
@@ -320,6 +330,7 @@ const KINDS = {
   gate: ['gate', 'gate', 'gate', 'gate', 'own'],
   refused: ['refused'],
   tabs: ['own', 'same'],
+  papers: ['own'],
 };
 const PEOPLE = { gate: (seed) => ['u-sup', 'u-own', seed % 2 ? 'u-sup2' : 'd-one'], refused: () => ['u-sup', 'u-own', 'u-m1'] };
 const GATE = /^(this check changed after you decided|this check was sent again after you opened it|only a check waiting for the office can be approved or held)/;
