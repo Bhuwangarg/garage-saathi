@@ -749,7 +749,8 @@ var NextTonight = (function (root) {
         (mine ? '<p class="k-foot">' + esc(tt('flGYouRanIt')) + '</p>' : '');
       if (s === 'released') body += '<div class="fl-callout fl-callout-ok">' + esc(tt('flGOutReleased', [clock(c.updatedAt || c.startedAt)])) + '</div>';
       if (s === 'approved') body += '<div class="fl-callout fl-callout-ok">' + esc(tt('flGOutApproved', [clock(c.updatedAt)])) + '</div>' + reasonLine(c);
-      if (s === 'held') body += '<div class="fl-callout fl-callout-bad">' + esc(tt('flGOutHeld', [clock(c.updatedAt)])) + '</div>' + reasonLine(c);
+      /* Said while it is gone over again too (open, with a decision on it): what the office wrote is what is being put right. */
+      if (s === 'held' || (s === 'open' && c.decision)) body += '<div class="fl-callout fl-callout-bad">' + esc(tt('flGOutHeld', [clock((c.decision && c.decision.at) || c.updatedAt)])) + '</div>' + reasonLine(c);
       if (!mine && (s === 'open' || s === 'held')) body += '<p class="k-foot">' + esc(tt('flGStartedBy', [nameOf(c.userId) || '—', clock(c.startedAt)])) + '</p>';
       body += '<div class="k-section"><h2 class="k-section-t">' + esc(tt('flGItems')) + '</h2><span class="k-foot fl-count">' + esc(tt('flGAnswered', [o.answered])) + '</span></div>';
       body += GATE_ITEMS.map(function (spec) { return itemHtml(spec, c, fillable); }).join('');
@@ -847,6 +848,7 @@ var NextTonight = (function (root) {
           var rec = {};
           Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
           rec.items = items;
+          if (rec.status === 'held') rec.status = 'open';      // gone over again: the server refuses an answer on a check still "held"
           return ctx.write('gatechecks', rec).then(function () { paint(); }, function () { K1.toast(tt('flGNotSaved')); });
         }
         function setStatus(status) {

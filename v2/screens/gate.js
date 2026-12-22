@@ -885,7 +885,8 @@
    * somebody else decides go or hold" -- and gets the sentence instead, because a control that is absent with no
    * explanation reads as a screen that is broken. */
   function outcomeRow(p) {
-    const s = p.status;
+    // Gone over again after a hold (open, with a decision on it), it still says what the office held it for.
+    const s = p.status === 'open' && p.check && p.check.decision ? 'held' : p.status;
     if (s === 'awaiting') {
       return '<div class="v2row v2row-why"><span class="lead" data-gate="warn">' + draw('gate') + '</span>'
         + '<div class="txt"><div class="t">' + esc(say('gateWaiting')) + '</div>'
@@ -1123,7 +1124,8 @@
   /* One item key, written onto the record the server will accept it on. `items`
    * is not in GATE_FIXED, so this is the one part of a check that may change
    * after creation — and only by the person who started it, and only while it is
-   * open or held. */
+   * open or held. An answer on a held check opens it again: that is how the server
+   * takes it, and still "held" it is refused (contract 4.4). */
   async function writeItem(key, patch) {
     const c = currentFor(ui.busId);
     const d = db();
@@ -1139,7 +1141,7 @@
     if ('photo' in patch) next.photo = patch.photo;
     if ('note' in patch) next.note = patch.note;
     items[key] = next;
-    const rec = Object.assign({}, c, { items: items });
+    const rec = Object.assign({}, c, { items: items, status: c.status === 'held' ? 'open' : c.status });
     try { await d.put(STORE, rec); } catch (e) { toast(say('gateNotSaved'), 'bad'); return; }
     await reload();
   }
