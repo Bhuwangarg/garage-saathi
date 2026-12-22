@@ -714,6 +714,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const key = storeName + '|' + id;
     return waits()(key) || !!quarantine[key];
   };
+  /* ...and whether what the server refused of it is still in this device's row, whose stamp is `stamp`: a pull writes the
+   * server's copy over a refused change of a record that says nothing of what was changed (v2/pullapply.js), and the next
+   * save of it is then made on that copy. The refusal keeps the stamp its change was sent under (`of`). */
+  const replaced = (storeName, id, stamp) => {
+    const q = quarantine[storeName + '|' + id];
+    return !!q && q.of > 0 && q.of !== stamp;
+  };
   /* The snapshots an earlier build wrote for every record it pulled, dropped once at start and at each switch of copy
    * (v2/db.js keepBases): left alone, the store keeps one for every job card, bus, crew member, component and gate
    * check ever pulled, and nothing reads them. Off the tap path, and a failure leaves them for the next start: a
@@ -2276,6 +2283,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     const readAt = new Map();                  // key -> its write count when it was read for this push (writeSeq)
     const settled = (key) => (writeSeq.get(key) || 0) === readAt.get(key), began = look();
     const sentAs = new Map();                  // key -> the record as it went, for onServer below
+    const refusedOf = (key) => { const rec = sentAs.get(key); return (rec && rec.updatedAt) || 0; };     // see replaced()
     /* A RECORD THE SERVER TOOK WHILE IT WAS SAVED AGAIN HERE stays on the list (writeSeq), and the change still owed
      * now sits on the copy that went, not on the one it was first made on (server bug D2). Its base is moved to that
      * copy: left where it was, the next push would tell the server this device had never seen its own write, and a
@@ -2434,7 +2442,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
           // is the one case a person is told about — with a reason and a Retry
           // (clearQuarantine), never with a question about a clock.
           readRefused();
-          quarantine[key] = { at: Date.now(), status: 409, reason: 'stale-unresolved' };
+          quarantine[key] = { at: Date.now(), status: 409, reason: 'stale-unresolved', of: refusedOf(key) };
           saveQuarantine();
           if (staleRounds[key] !== undefined) { delete staleRounds[key]; saveStaleRounds(); }
           refusals.push('stale-unresolved');
@@ -2443,7 +2451,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // Saved again while this push was out (writeSeq): that newer version is the one tried next tick, and judged.
         readRefused();
         if (!settled(key)) continue;
-        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '' };
+        quarantine[key] = { at: Date.now(), status: 403, reason: r.reason || '', of: refusedOf(key) };
         saveQuarantine();
         refusals.push(r.reason || 'refused');
       }
@@ -3042,7 +3050,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * wasteful -- it is the only way to learn WHICH row failed, and a record written
    * by another tab between the batch and this retry should win on its own merits
    * rather than be overwritten by a decision taken before it existed. */
-  /* A PENDING CHANGE ON A STORE JUDGED WHOLE (every one but the five) is not written over by the copy that comes: no
+  /* A PENDING CHANGE ON A STORE JUDGED WHOLE (every one but DB.rFields') is not written over by the copy that comes: no
    * snapshot says which of its fields are ours, so nothing could be put back on top, and the push then carried the
    * server's own copy home as this device's change. Left as it is, its push is where the two meet: the later save
    * stands, and the person whose change does not is told. A tick pushes first, so it is one saved while the pull was on
@@ -3499,6 +3507,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
      * base (v2/db.js, _owed). Here and not when this file loads, with onChange: until a save is listed it is owed by
      * nobody, and a second save would take the first one's change for the copy it started from. */
     DB.owes = owes;
+    DB.replaced = replaced;
     dropLeftoverBases();
     window.addEventListener('online', onOnline);
     // Seen again or focused: ask now, not at the next beat (THE POLL, above tick).

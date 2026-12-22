@@ -191,8 +191,12 @@ var NextToday = (function (root) {
     return { onRoad: on < 0 ? null : on, inShop: nShop, away: nAway, total: total, shop: shop, awayBus: awayBus };
   }
 
+  /* What a bill comes to, or null when what is stored cannot be read as a sum: one reading for Money, the suppliers and
+     the bill itself (sheets/billread.js num). */
+  function billAmount(p) { var B = root.NextBillRead; return B ? B.num(p.amount) : isNum(p.amount) ? p.amount : null; }
+
   /* v2/screens/money.js duesOf(): every bill not marked paid; null while purchases are not read; a bill whose amount
-     is not a number makes the whole figure unknown rather than smaller. */
+     cannot be read makes the whole figure unknown rather than smaller. */
   function dues(cache, now) {
     var rows = list(cache.purchases);
     if (!rows) return null;
@@ -201,7 +205,8 @@ var NextToday = (function (root) {
       var p = rows[i];
       if (!live(p) || p.paymentStatus === 'paid') continue;
       count++;
-      if (amount !== null) amount = isNum(p.amount) ? amount + p.amount : null;
+      var a = billAmount(p);
+      amount = amount === null || a === null ? null : amount + a;
       if (isNum(p.at) && Math.floor((now - p.at) / DAY) > 30) old++;
     }
     return { amount: amount, count: count, old: old };
@@ -316,6 +321,15 @@ var NextToday = (function (root) {
     var s = root.Sync;
     try { var i = s && s.info ? s.info() : null; return i && isNum(i.lastSyncAt) && i.lastSyncAt > 0 ? i.lastSyncAt : null; } catch (e) { return null; }
   }
+  /* The last line of a sheet that reads this device's copy: "Updated 5 min ago". On a new phone nothing is said until the
+     first whole sync has ended: "Not updated from the server yet" stood under rows that had just come, and stayed (a
+     review, 22 Dec 2026). `again` draws the sheet once it has ended; the GPS events are the last of it. */
+  function updatedLine(ctx, again) {
+    var at = api.util.lastSyncAt();
+    if (at) return W.t('shUpdated', [Kt().ago(at, ctx.now())]);
+    if (ctx.arriving) ctx.arriving(again, 'gpsevents');
+    return '';
+  }
 
   /* The four weekly bars (Juice .weekly-bars): the biggest week is 44px, the rest in proportion, 4px at least; the
      newest is black, the others the track tone. */
@@ -357,8 +371,13 @@ var NextToday = (function (root) {
     return t.length ? '<div class="k-tiles">' + t.join('') + '</div>' : '';
   }
 
-  function waitingHtml(rows) {
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here and in a
+     node test of one file. The owner's screens ask here. */
+  function arriving(ctx, redraw) { return ctx && ctx.arriving ? ctx.arriving(redraw) : ''; }
+
+  function waitingHtml(rows, coming) {
     var K = Kt(), N = root.NextInbox;
+    if (!rows.length && coming) return '<div class="k-section"><h2 class="k-section-t">' + esc(W.t('n4Waiting')) + '</h2></div>' + K.skeleton(1);
     if (!rows.length) {
       return K.group({ head: { title: W.t('n4Waiting') }, rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('n4NothingWaiting')) + '</span>' } })] });
     }
@@ -384,6 +403,12 @@ var NextToday = (function (root) {
       (s.state === 'unread' ? body : '<div class="n4-card n4-summary" data-control="today-summary">' + body + '</div>' + foot);
   }
 
+  /* the Monday summary, here and as Inbox draws it for a reader whose home is not Today (the supervisor) */
+  function summaryBlock(cache, now, coming) {
+    var s = summaryOf(cache, now);
+    return summaryHtml(coming && s.state === 'none' ? { state: 'unread' } : s, now);
+  }
+
   var asked = {};
   function ensureLoaded(ctx, names) {
     var key = ctx.role + '|' + names.join(',');
@@ -401,14 +426,16 @@ var NextToday = (function (root) {
     ensureLoaded(ctx, want);
     var cache = cacheNow(), now = ctx.now();
     var u = ctx.user || {};
-    var f = figures(cache, now);
-    var rows = N ? N.rows(cache, ctx.role, now, u.id) : [];
+    /* no figure while the first copy is arriving: over half the records it is a smaller number drawn as the whole one */
+    var coming = arriving(ctx), f = coming ? null : figures(cache, now);
+    var rows = N ? N.rows(cache, ctx.role, now, u.id, coming) : [];
 
     var html = '<div class="n4 n4-today">' +
       K.header({ title: W.t('today'), sub: dateLine(now), avatar: { id: u.id, name: avatarName(u) } });
-    if (f.missing.length) html += K.skeleton(3);
+    if (coming) html += K.skeleton(3) + '<p class="k-foot">' + esc(coming) + '</p>';
+    else if (f.missing.length) html += K.skeleton(3);
     else html += (ctx.can('money') ? heroHtml(f, ctx) : '') + tilesHtml(f, ctx);
-    html += waitingHtml(rows) + (ctx.can('dashboard') ? summaryHtml(summaryOf(cache, now), now) : '') + '</div>';
+    html += waitingHtml(rows, coming) + (ctx.can('dashboard') ? summaryBlock(cache, now, coming) : '') + '</div>';
     el.innerHTML = html;
 
     K.on(el, 'n4Money', function () { var M = root.NextMoney; if (M) M.show({ period: 'this' }); ctx.go('money'); });
@@ -438,13 +465,11 @@ var NextToday = (function (root) {
   }
 
   var api = {
-    figures: figures, summaryOf: summaryOf, STORES: STORES, dateLine: dateLine,
-    /* the Monday summary as Inbox draws it for a reader whose home is not Today (the supervisor) */
-    summaryBlock: function (cache, now) { return summaryHtml(summaryOf(cache, now), now); },
+    figures: figures, summaryOf: summaryOf, STORES: STORES, dateLine: dateLine, summaryBlock: summaryBlock,
     util: {
       isNum: isNum, live: live, list: list, lakh: lakh, rupees: rupees, group: group, dayKey: dayKey, weekKey: weekKey,
       sigOf: sigOf, unread: unread, bucketByBus: bucketByBus, rowsFor: rowsFor, fleetOver: fleetOver, standing: standing,
-      dues: dues, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt,
+      dues: dues, billAmount: billAmount, garageOf: garageOf, avatarName: avatarName, ensureLoaded: ensureLoaded, cacheNow: cacheNow, lastSyncAt: lastSyncAt, updatedLine: updatedLine, arriving: arriving,
       COST_STORES: COST_STORES, DAY: DAY, PART_IDS: PART_IDS
     }
   };

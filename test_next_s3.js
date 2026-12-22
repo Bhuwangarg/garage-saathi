@@ -19,10 +19,13 @@
  *   7. a new PIN whose answer is lost may be working: that is said, the next press sends the same PIN, and it is shown
  *      once the server has said yes; meanwhile it is kept for whoever asked and is nowhere else (claim 2)
  *   8. the two forms, drawn again when the signal comes back, hold what was typed in them, which is what they send
+ *   9. while the first copy of the records is arriving nobody is said to have no login, and none is offered to be made:
+ *      the login may only not have come
  * Each claim was broken once, alone, and watched go red; the mutation is in the build report. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const first = require('./next_first_copy.js');
 
 const NEXT = path.join(__dirname, 'next');
 const SRC = fs.readFileSync(path.join(NEXT, 'sheets', 'logins.js'), 'utf8');
@@ -619,6 +622,16 @@ const no = (call, status) => Object.assign(new Error(call + ' ' + status), { sta
     const all = USERS.concat([{ id: 'd2', name: 'x', role: 'driver' }, { id: 'c1', name: 'y', role: 'conductor' }]);
     ctx.rows = (s) => ({ users: all, drivers: DRIVERS, buses: BUSES })[s] || [];
     assert.strictEqual(rowsOf('busCrew', ctx, BUSES[0]), '');
+  });
+  await test('while the first copy is arriving nobody is said to have no login, and none is offered to be made', () => {
+    const rows = (name, rec) => (over) => rowsOf(name, Object.assign(ctxFor('owner'), over), rec);
+    first.bothWays(rows('personSignin', DRIVERS[1]), { whole: () => [W.t('lgNone'), W.t('lgMakeOne', ['Driver Needs'])] });
+    first.bothWays(rows('personSignin', DRIVERS[0]), { drawn: () => [W.t('lgSignsAs', ['Driver Has']), W.t('lgRename')], quiet: true });
+    first.bothWays(rows('busCrew', BUSES[0]), { whole: () => [W.t('lgBusRow', [2])], quiet: true });
+    /* the register: nobody in it yet, and the ones that have come, not counted */
+    const register = (none) => (over) => { const c = Object.assign(ctxFor('owner', 'u-own'), none ? { rows: () => [] } : {}, over), s = sheets.staffLogins(undefined, c); return s.sub + ' ' + s.body; };
+    first.bothWays(register(true), { whole: () => [W.t('lgCount', [0]), W.t('lgNoStaff')] });
+    first.bothWays(register(false), { whole: () => [/^\S+ \S+/.exec(sheets.staffLogins(undefined, ctxFor('owner', 'u-own')).sub)[0]], drawn: () => ['Store One'] });
   });
 
   /* ------------------------------------------------------------------ the staff register */

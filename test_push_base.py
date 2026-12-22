@@ -8,7 +8,7 @@ open again (t_lost_update.py: status 'open', closedBy 'u-sup'). No clock is need
 edit is newer than the close, and its copy of the card is not.
 
 The contract as revised a third time on 19 Dec (v2-contract.md 4.7). A pushed record of jobcards, buses,
-drivers, components or gatechecks may carry, beside store, id, data and updatedAt, `base` -- the server
+drivers, components or gatechecks, and since 22 Dec of breakdowns, vendors or purchases, may carry, beside store, id, data and updatedAt, `base` -- the server
 stamp of the copy its change started from -- and `touched` -- every top-level field where the record sent
 differs from that copy. On that pair, and onto a stored row that is not deleted, every field it does not
 name is set to the stored row's, or removed where the stored row has none, BEFORE the guards; the guards
@@ -42,6 +42,10 @@ What must hold:
     as any other change, when it is; without the pair, as on bc79b27;
   - two devices editing different fields from one base both land; the same field from both: the later
     push wins, whatever its stamp; a gate check's items are one field;
+  - a breakdown, a supplier and a bill the same (22 Dec): the job card linked on one phone stays under the hours
+    typed at the desk on a copy from before it; a storekeeper's "paid" on a copy from before the office corrected
+    the bill lands beside the correction, where it was refused as a change of the bill, and naming the amount
+    still is;
   - a write on the latest copy, its own stamp older than the stored row: applied, stamped just above it;
     a field it changed and did not name is the stored row's;
   - a record with no base, with base but no valid touched, a delete, a write onto a deleted record, and a
@@ -410,6 +414,40 @@ for newer in (True, False):
     check("  ...stamped above the phone's own stamp, as every edit on an old copy is",
           at > sent_at and got.get("updatedAt") == at, "stored at %s, sent at %s" % (at, sent_at))
 
+print("\nThe office's papers: a breakdown, a supplier, a bill (22 Dec)")
+WORK = {
+    "breakdowns": ({"busId": "b1", "system": "engine", "description": "Fan belt", "jobId": None, "downtimeHours": None},
+                   (SUP, {"jobId": "jc-77"}), (OWNER, {"downtimeHours": 5}),
+                   "the job card linked on one phone, the hours off the road typed on another"),
+    "vendors": ({"name": "Sharma Auto Spares", "phone": "9829012345", "gstin": "", "notes": ""},
+                (SUP, {"phone": "9829054321"}), (STORE, {"gstin": "08ABCDE1234F1Z5"}),
+                "the supplier's phone corrected on one, its GSTIN on another"),
+    "purchases": ({"supplier": "Sharma Auto Spares", "billNo": "SA-7", "amount": 4800, "billPhoto": "/uploads/a.jpg",
+                   "paymentStatus": "pending", "paidAt": None, "paidBy": None},
+                  (OWNER, {"amount": 4700}), (STORE, {"paymentStatus": "paid", "paidAt": 1, "paidBy": STORE["id"]}),
+                  "the amount corrected by the office, the bill marked paid by the storekeeper on the copy from before"),
+}
+for store, (first, one, two, what) in WORK.items():
+    for newer in (True, False):
+        rid = "%s-%s" % (store, "new" if newer else "old")
+        assert landed(push(OWNER, store, dict(first, id=rid), stamp())), store
+        copy, base = row(store, rid)
+        made = None if newer else stamp()
+        r1 = push(one[0], store, dict(copy, **one[1]), stamp(), base=base, touched=sorted(one[1]))
+        r2 = push(two[0], store, dict(copy, **two[1]), made or stamp(), base=base, touched=sorted(two[1]))
+        got, _ = row(store, rid)
+        want = dict(one[1], **two[1])
+        check("%s, stamped %s than the first: both land" % (what, "later" if newer else "earlier"),
+              landed(r1) and landed(r2) and {k: got.get(k) for k in want} == want, "%s %s %s" % (r1, r2, got))
+copy, base = row("purchases", "purchases-new")
+r = push(STORE, "purchases", dict(copy, amount=1), stamp(), base=base, touched=["amount"])
+check("the storekeeper naming the amount is refused, on the latest copy as before",
+      reasons(r) == ["a bill cannot be changed after it is entered, only marked paid"]
+      and row("purchases", "purchases-new")[0]["amount"] == 4700, str(r))
+r = push(STORE, "purchases", dict(copy, amount=1), stamp(), base=base - 1, touched=["amount", "paymentStatus"])
+check("  ...and on an old one", reasons(r) == ["a bill cannot be changed after it is entered, only marked paid"]
+      and row("purchases", "purchases-new")[0]["amount"] == 4700, str(r))
+
 print("\nEvery field of every store is put back unless named")
 S.push([{"store": "drivers", "id": "d-1", "updatedAt": stamp(),
          "data": {"id": "d-1", "name": "Ramlal", "busId": "b1", "driverSlot": 1, "status": "active"}}], OWNER)
@@ -417,9 +455,13 @@ STORES = {"buses": {"id": "b-r", "regNo": "RJ14 PA 1", "company": "Volvo", "mode
                     "chassis": "CH-1", "engine": "EN-1", "extra": "first"},
           "drivers": {"id": "d-r", "name": "Shyam", "busId": "b1", "driverSlot": 2, "extra": "first"},
           "components": {"id": "c-r", "name": "Alternator", "state": "fitted", "extra": "first"},
-          "jobcards": card("jc-r", priority="high", remark="r", notes="n", extra="first")}
+          "jobcards": card("jc-r", priority="high", remark="r", notes="n", extra="first"),
+          "breakdowns": {"id": "bd-r", "busId": "b1", "system": "ac", "description": "d", "extra": "first"},
+          "vendors": {"id": "v-r", "name": "Sharma", "phone": "1", "extra": "first"},
+          "purchases": {"id": "pu-r", "supplier": "Sharma", "amount": 10, "extra": "first"}}
 for store, first in STORES.items():
-    fields = list(S._MERGE_REFUSE[store]) + ["extra"]      # the R fields, and one outside them
+    # the R fields, and one outside them; where the contract names none, what the record holds
+    fields = list(S._MERGE_REFUSE.get(store) or sorted(set(first) - {"id", "extra"})) + ["extra"]
     assert landed(push(OWNER, store, first, stamp())), store
     copy, base = row(store, first["id"])
     theirs = dict(copy, **{f: "theirs-" + f for f in fields})

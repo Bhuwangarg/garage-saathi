@@ -56,6 +56,9 @@ var NextWorkshop = (function (root) {
   function live(l) { return (l || []).filter(function (x) { return x && !x._deleted; }); }
   function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here. The two
+     scoreboards are figures and nothing else, so over half the cards there is nothing of theirs to draw. */
+  function arriving(ctx, redraw) { return ctx.arriving ? ctx.arriving(redraw) : ''; }
 
   /* ===== Pure rules (tested in node) ======================================================================= */
 
@@ -162,7 +165,7 @@ var NextWorkshop = (function (root) {
   function mechBoardSpec(args, ctx) {
     var K1 = K(), shown = CAP;
     var ok = ctx.can('viewScoreboard') && ctx.role !== 'mechanic';
-    function html() { var c = cacheNow(); return loaded(c) ? boardHtml(c, ctx.now(), shown) : K1.skeleton(3); }
+    function html() { var c = cacheNow(), coming = arriving(ctx); return loaded(c) && !coming ? boardHtml(c, ctx.now(), shown) : K1.skeleton(3); }
     return {
       name: 'mechBoard', title: tt('wsMechs'), sub: tt('ws90'), detent: 'large', body: ok ? html() : denied(),
       onOpen: function (h) {
@@ -181,21 +184,25 @@ var NextWorkshop = (function (root) {
 
   /* workshop: Yard's body, drawn into the sheet's own body element with a view of its own. */
   function workshopSpec(args, ctx) {
-    var K1 = K(), view = { seg: 'yard', filter: null, q: '' };
+    var K1 = K(), view = { seg: 'yard', filter: null, q: '' }, open = null;
     var Y = root.NextYard;
     function openN() {
       var c = cacheNow();
-      return Array.isArray(c.jobcards) ? tt('wsOpenN', [Y.counts(c, ctx.now(), ctx.user).cards]) : '';
+      return arriving(ctx, paint) || (Array.isArray(c.jobcards) ? tt('wsOpenN', [Y.counts(c, ctx.now(), ctx.user).cards]) : '');
     }
-    function paint(el) {
+    function paint() {
+      if (!open) return;
       var head = ctx.can('addJob') ? '<div class="fl-cta">' + K1.button({ label: tt('wsNewJob'), icon: 'plus', act: 'wsNew', control: 'workshop-new' }) + '</div>' : '';
-      Y.body(el, ctx, { view: view, head: head, redraw: function () { paint(el); } });
+      Y.body(open.querySelector('.k-sheet-body'), ctx, { view: view, head: head, redraw: paint, renew: true });
+      var sub = open.querySelector('.k-sheet-sub');
+      if (sub) sub.textContent = openN();
     }
     return {
-      name: 'workshop', title: tt('wsShop'), sub: openN(), detent: 'large', body: '',
+      name: 'workshop', title: tt('wsShop'), sub: openN(), detent: 'large', body: '', fresh: paint,
       onOpen: function (h) {
         var el = h.el.querySelector('.k-sheet-body');
-        paint(el);
+        open = h.el;
+        paint();
         K1.on(el, 'wsNew', function (b) { ctx.open('newJob', {}, b); });
       }
     };
@@ -205,8 +212,8 @@ var NextWorkshop = (function (root) {
   function myScoreSpec(args, ctx) {
     var K1 = K(), me = ctx.user || {};
     function html() {
-      var c = cacheNow();
-      if (!loaded(c)) return K1.skeleton(3);
+      var c = cacheNow(), coming = arriving(ctx);
+      if (!loaded(c) || coming) return K1.skeleton(3);
       var f = myFigures(c, me, ctx.now());
       var fig = function (v) { return { html: '<span class="ws-fig">' + esc(v) + '</span>' }; };
       var at = lastSync();

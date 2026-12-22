@@ -3,7 +3,7 @@
 
 A phone whose push got no answer sends again what its person has made of the record since, and only the server knows
 what it took (contract 4.7, "Sent again"; test_sync_sendings.js has the whole road, with the phones). For that a
-record of the five paired stores keeps the last sending of each page of the app that wrote it, in the column
+record of the paired stores (4.7) keeps the last sending of each page of the app that wrote it, in the column
 `records.heard`. What must hold here:
 
   - a table from before the column gets it at the server's next start, its rows as they were; a table that has it is

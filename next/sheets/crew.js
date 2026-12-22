@@ -326,21 +326,25 @@ var NextCrew = (function (root) {
       (src ? '<img class="ct-slot-img" alt="" src="' + esc(src) + '">' : root.Icon('camera', 28) + '<span class="ct-slot-t">' + esc(label) + '</span>') +
       '<input class="k-vh" id="' + esc(id) + '" type="file" accept="image/*" capture="environment"></label></div>';
   }
+  /* A second photo can be chosen while the first is still being opened. The box it was chosen in is taken off the page when
+     the first is shown, so it is the slot that listens, which stays. The photo chosen last is the one that is shown, kept
+     and sent, whichever of them opens first; the upload of one that is not shown any more changes nothing. */
   function wirePhoto(el, id, label, max, store) {
-    var inp = el.querySelector('#' + id);
-    if (!inp) return;
-    inp.addEventListener('change', function () {
-      if (!inp.files || !inp.files[0]) return;
-      shrink(inp.files[0], max).then(function (data) {
-        if (!data) return;
+    var inp = el.querySelector('#' + id), slot = inp && inp.parentNode, asked = 0, shown = 0;
+    if (!slot) return;
+    slot.addEventListener('change', function (ev) {
+      var file = ev.target.files && ev.target.files[0], mine;
+      if (!file) return;
+      mine = ++asked;
+      shrink(file, max).then(function (data) {
+        if (!data || mine < shown) return;
+        shown = mine;
         store.photo = data;
-        var slot = inp.parentNode;
         slot.className = 'ct-slot ct-slot-has';
         slot.innerHTML = '<img class="ct-slot-img" alt="" src="' + esc(data) + '"><input class="k-vh" id="' + id + '" type="file" accept="image/*" capture="environment">';
-        wirePhoto(el, id, label, max, store);
         el.dispatchEvent(new root.Event('input', { bubbles: true }));
         var s = root.Sync;
-        if (s && typeof s.uploadPhoto === 'function') Promise.resolve(s.uploadPhoto(data)).then(function (url) { if (url) store.photo = url; }, function () { /* the data URL stands */ });
+        if (s && typeof s.uploadPhoto === 'function') Promise.resolve(s.uploadPhoto(data)).then(function (url) { if (url && store.photo === data) store.photo = url; }, function () { /* the data URL stands */ });
       });
     });
   }
@@ -391,21 +395,6 @@ var NextCrew = (function (root) {
     });
     check();
     return { check: check, reset: reset };
-  }
-
-  /* After a write the person sheet underneath is drawn again, from the host's own spec, so it shows the change. */
-  function refreshPerson(ctx, id) {
-    try {
-      var top = K().sheet.top();
-      if (!top || !top.el || top.el.getAttribute('data-sheet') !== 'person') return;
-      var fn = root.App && root.App.registry().sheets.person;
-      var sp = fn ? fn({ id: String(id) }, ctx) : null;
-      if (sp && sp.body) {
-        top.update(sp.body);
-        var ti = top.el.querySelector('.k-sheet-title');
-        if (ti && sp.title) ti.textContent = sp.title;
-      }
-    } catch (e) { /* the screen behind is drawn again by the write; the sheet stays as it was */ }
   }
 
   /* ===== pure halves of the writes (exported for the node test) ============================================= */
@@ -815,7 +804,6 @@ var NextCrew = (function (root) {
           return fresh('drivers', d).then(function (cur) { return ctx.write('drivers', editPatch(cur, v, ctx.now())); }).then(function () {
             savedToast('crSaved');
             h.close();
-            refreshPerson(ctx, d.id);
           });
         }
         function save() {
@@ -836,12 +824,14 @@ var NextCrew = (function (root) {
     DOCS.forEach(function (x) { if (x.key === kind) def = x; });
     if (!d || !def) return noPerson('crewDoc', t('crDocLicence'));
     if (!canDocs(ctx, d)) return noOpen();
-    var prev = (d.docs && d.docs[kind]) || null, form = { photo: '' };
+    /* `num` and `exp`: what stood in the boxes when the signal went. The boxes go with it, and come back with that in them. */
+    var prev = (d.docs && d.docs[kind]) || null;
+    var form = { photo: '', num: prev && prev.number, exp: prev && prev.expiry ? utcDay(prev.expiry) : '' };
     function onlineBody() {
       var rws = [];
-      if (def.num) rws.push(Kt.field({ id: 'cr-num', label: t('crNumber'), stack: true, autocap: 'characters', value: prev && prev.number }));
-      if (def.exp) rws.push(Kt.field({ id: 'cr-exp', label: t('crExpiry'), type: 'date', value: prev && prev.expiry ? utcDay(prev.expiry) : '' }));
-      return slotHtml('cr-docphoto', t('crDocPhotoSlot'), prev && prev.photo) + (rws.length ? '<div class="sh-gap"></div>' + Kt.group({ rows: rws }) : '');
+      if (def.num) rws.push(Kt.field({ id: 'cr-num', label: t('crNumber'), stack: true, autocap: 'characters', value: form.num }));
+      if (def.exp) rws.push(Kt.field({ id: 'cr-exp', label: t('crExpiry'), type: 'date', value: form.exp }));
+      return slotHtml('cr-docphoto', t('crDocPhotoSlot'), form.photo || (prev && prev.photo)) + (rws.length ? '<div class="sh-gap"></div>' + Kt.group({ rows: rws }) : '');
     }
     var on = online(), off = null;
     return {
@@ -853,8 +843,10 @@ var NextCrew = (function (root) {
           var now = online();
           if (act) act.hidden = !now;
           var b = el.querySelector('.k-sheet-body');
-          if (!now) { if (b) b.innerHTML = offlineGroup(); return; }
-          if (b && !b.querySelector('.ct-slot')) { b.innerHTML = onlineBody(); wirePhoto(el, 'cr-docphoto', t('crDocPhotoSlot'), 1400, form); }
+          if (!b || now === !!b.querySelector('.ct-slot')) return;
+          if (!now) { form.num = val(el, 'cr-num'); form.exp = val(el, 'cr-exp'); b.innerHTML = offlineGroup(); return; }
+          b.innerHTML = onlineBody();
+          wirePhoto(el, 'cr-docphoto', t('crDocPhotoSlot'), 1400, form);
         }
         if (act) act.hidden = !on;
         wirePhoto(el, 'cr-docphoto', t('crDocPhotoSlot'), 1400, form);
@@ -872,7 +864,6 @@ var NextCrew = (function (root) {
             if (/^data:/i.test(form.photo) && root.Sync && typeof root.Sync.queuePhoto === 'function') root.Sync.queuePhoto('drivers', d.id, 'docs.' + kind + '.photo', form.photo);
             K().toast(t('crDocSaved'));
             h.close();
-            refreshPerson(ctx, d.id);
           });
         }
       },
@@ -969,7 +960,6 @@ var NextCrew = (function (root) {
           }).then(function () {
             savedToast('crLeftDone', [d.name || d.id]);
             h.close();
-            refreshPerson(ctx, d.id);
           });
         }
       }
@@ -991,7 +981,7 @@ var NextCrew = (function (root) {
           /* the seat is empty from now: one duty row, as the old app writes when a person's bus changes */
           if (held && cur.busId) return ctx.write('dutylog', dutyRow(cur, null, '', 'archived'));
         });
-      }).then(function () { savedToast('crArchived', [d.name || d.id]); refreshPerson(ctx, d.id); }, function () { K().toast(t('shNotSaved')); });
+      }).then(function () { savedToast('crArchived', [d.name || d.id]); }, function () { K().toast(t('shNotSaved')); });
     });
   }
 
@@ -1003,7 +993,7 @@ var NextCrew = (function (root) {
         var key = busId ? (roleOf(cur) === 'conductor' ? 'con' : (cur.driverSlot === 2 ? 'd2' : 'd1')) : null;
         var keep = !!busId && !holderOf(ctx, busId, key, cur.id);
         return ctx.write('drivers', backPatch(cur, ctx.now(), keep)).then(function () { if (keep) return seatPerson(ctx, busId, key, cur.id); });
-      }).then(function () { savedToast('crIsBack', [d.name || d.id]); refreshPerson(ctx, d.id); }, function () { K().toast(t('shNotSaved')); });
+      }).then(function () { savedToast('crIsBack', [d.name || d.id]); }, function () { K().toast(t('shNotSaved')); });
     });
   }
 
@@ -1055,7 +1045,6 @@ var NextCrew = (function (root) {
             K().toast(decision === 'approve' ? t('crSentTo', [d.name || d.id]) : t('crSkipped'));
             h.close();
             ctx.redraw();
-            refreshPerson(ctx, d.id);
           }, function () {
             busy = false;
             for (i = 0; i < btns.length; i++) btns[i].setAttribute('aria-disabled', 'false');
@@ -1120,7 +1109,7 @@ var NextCrew = (function (root) {
         function save() {
           if (!canLog(ctx, d)) return false;
           var rec = noteRecord(d.id, kind, val(el, 'cr-text'), ctx.user && ctx.user.id, scoreOf(ctx, d.id), args.reviewId, ctx.now());
-          return ctx.write('crewnotes', rec).then(function () { savedToast('crNoteSaved'); h.close(); refreshPerson(ctx, d.id); });
+          return ctx.write('crewnotes', rec).then(function () { savedToast('crNoteSaved'); h.close(); });
         }
       }
     };
@@ -1145,7 +1134,7 @@ var NextCrew = (function (root) {
         function save() {
           if (!ctx.can('logIncident')) return false;
           var rec = incidentRecord(d.id, type, val(el, 'cr-cost'), val(el, 'cr-inote'), ctx.user && ctx.user.id, ctx.now());
-          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); h.close(); refreshPerson(ctx, d.id); });
+          return ctx.write('incidents', rec).then(function () { savedToast('crIncLogged'); h.close(); });
         }
       }
     };
@@ -1156,6 +1145,7 @@ var NextCrew = (function (root) {
   function queueOf(ctx) {
     return nameQueue(ctx.rows('rbassign'), ctx.rows('rbalias'), ctx.rows('rbaliasai'), rows(ctx, 'drivers'));
   }
+  function arriving(ctx) { return ctx.arriving ? ctx.arriving() : ''; }
   /* untraced reviews on this bus: what a confirmed name would put a person on */
   function reviewsOn(reg) {
     var CR = root.CrewRv, body = CR && CR.state ? CR.state().body : null, n = 0, key = normReg(reg);
@@ -1176,8 +1166,12 @@ var NextCrew = (function (root) {
         '<button type="button" class="fl-ib" data-act="crElse" data-args="' + esc(q.id) + '">' + esc(t('crElse')) + '</button>' +
         '<button type="button" class="fl-ib" data-act="crNot" data-args="' + esc(q.id) + '">' + esc(t('crNotPerson')) + '</button></div></div>';
     }
+    /* While the first copy of the data is arriving (app.js ctx.arriving) a name already answered may read as one that is
+       not, and an empty list as all done: neither is drawn, and App makes the sheet again when the copy is here. */
     function bodyHtml() {
+      var coming = arriving(ctx);
       if (!online()) return offlineGroup();
+      if (coming) return Kt.skeleton(3);
       var q = queueOf(ctx), out = '', last = null;
       if (!q.length) return Kt.empty({ icon: 'check-circle', title: t('crAllDone') });
       q.slice(0, CAP).forEach(function (x) {
@@ -1186,7 +1180,7 @@ var NextCrew = (function (root) {
       });
       return out;
     }
-    function subText() { return online() ? t('crLeftN', [queueOf(ctx).length]) : undefined; }
+    function subText() { return online() ? arriving(ctx) || t('crLeftN', [queueOf(ctx).length]) : undefined; }
     return {
       name: 'rvNames', title: t('crNames'), sub: subText(), detent: 'large', body: bodyHtml(),
       onOpen: function (h) {
@@ -1271,7 +1265,7 @@ var NextCrew = (function (root) {
       title: function (ctx) {
         ensure(ctx, ['drivers', 'rbassign', 'rbalias', 'rbaliasai']);
         if (!online() || unread(ctx, 'rbassign') || unread(ctx, 'rbalias')) return null;
-        return queueOf(ctx).length ? t('crNames') : null;
+        return queueOf(ctx).length && !arriving(ctx) ? t('crNames') : null;
       },
       right: function (ctx) { return String(queueOf(ctx).length); } });
     A.slot('personNotes', { cap: 'crewNote', sheet: 'crewNote', icon: 'plus', order: 10,

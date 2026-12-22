@@ -479,7 +479,6 @@ const PLACES = (pics) => ({
     ['the staff logins, the signal back', async (p) => { await sheet(p, 'staffLogins'); return '[data-act="lgStaffOpen"]'; }, online],
     ['stock arrived, the photo of its bill', async (p) => { await sheet(p, 'stockIn'); await snap(p, 'label:has(> #ct-bill-photo)', pics[0]); return '[data-act="ctAddItem"]'; }, land],
     ['a stop of a route, moved', async (p) => { await sheet(p, 'routeStop', { busId: 'yard', stopId: 's3' }); await p.waitForSelector('[data-act="rtMove"]'); await p.evaluate(() => window.__hold(DB, 'put')); await press(p, 'mouse', '[data-act="rtMove"]'); return '[data-act="rtMove"]'; }, land],
-    ['the garage setup, the signal back', async (p) => { await sheet(p, 'garageSetup'); return '[data-act="gsHere"]'; }, online],
     ['a new job card, its photo', async (p) => { await sheet(p, 'newJob', { busId: 'yard' }); await snap(p, box('data-photo', 'before'), pics[0]); return '[data-act="njPrio"][data-args="low"]'; }, land],
     ['the job done, its photo', async (p) => { await sheet(p, 'done', { id: 'crew-desk' }); await snap(p, box('data-photo', 'after'), pics[0]); return box('data-photo', 'after'); }, land],
     ['a job card, signed off', job('j-done', 'jVerify'), land],

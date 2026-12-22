@@ -1,6 +1,6 @@
-/* What the suites of the joined app share: test_next_camera_browser.js, test_next_labels_browser.js,
- * test_next_login_line_browser.js, test_next_ontime_browser.js and test_next_photo_line_browser.js. Not a check (no
- * `test_` prefix).
+/* What the suites of the joined app share: test_next_camera_browser.js, test_next_first_copy_browser.js,
+ * test_next_labels_browser.js, test_next_login_line_browser.js, test_next_ontime_browser.js and
+ * test_next_photo_line_browser.js. Not a check (no `test_` prefix).
  *
  * THE SERVER is a tree's own sync_server.py on a throwaway SQLite file, answering on one port, told on stdin what to be:
  *   server.build(sha)              the commit it is built from (what Vercel sets; read per request)
@@ -271,4 +271,41 @@ async function run(launch, work) {
   process.exit(c.fails() ? 1 : 0);
 }
 
-module.exports = { Server, PHONE, DESK, PINS, sha, sleep, device, pageOn, threw, signIn, inside, synced, sent, text, row, toasts, until, run };
+/* A TIME THAT HOLDS ON A BUSY MACHINE. The plan's budgets (250 ms from the tap to the list) are for the office's PC, taken
+ * as six times slower than the machine they were set on. Read off the clock they hold only on a machine with nothing else
+ * to do: with eight suites at once GitHub's took 300 to 1,000 ms for what takes 60 to 200 alone (22 Dec 2026). So this
+ * reads what the page's own thread worked (Chrome's ThreadTime), to which waiting for a turn adds nothing, and sets it
+ * against one loop run on the same page in the same minute, for a processor that is slower or shared.
+ *   line      the browser's own address (lineTo(profile folder))
+ *   works     { name: function }: what is measured, each run in every round
+ *   most      the budget: five rounds, and ten more while one of them is over it
+ *   between   run before each round and not measured
+ * Answers { ms: { name: on the office's PC }, slower: this processor against that one, all: what was read, outs } */
+const LOOP_MS = 13;             // the loop on the machine the budgets were set on, quiet (12 to 14.5)
+const lineTo = (dir) => { const at = fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n'); return 'ws://127.0.0.1:' + at[0] + at[1]; };
+async function costs(line, page, works, most, between) {
+  const mark = 'measured ' + Math.random().toString(36).slice(2), was = await page.evaluate((n) => { const t = document.title; document.title = n; return t; }, mark);
+  const ws = new WebSocket(line), waits = new Map(), names = Object.keys(works), all = { loop: [] }, outs = {};
+  await new Promise((go, no) => { ws.onopen = go; ws.onerror = () => no(new Error('no second line to the browser')); });
+  ws.onmessage = (e) => { const m = JSON.parse(e.data), w = waits.get(m.id); if (w) { waits.delete(m.id); if (m.error) w[1](new Error(m.error.message)); else w[0](m.result); } };
+  let n = 0;
+  const send = (method, params, sessionId) => new Promise((go, no) => { waits.set(++n, [go, no]); ws.send(JSON.stringify({ id: n, method, params: params || {}, sessionId })); });
+  names.forEach((k) => { all[k] = []; outs[k] = []; });
+  const slower = () => Math.max(1, Math.min(...all.loop) / LOOP_MS), ms = (k) => Math.round(Math.min(...all[k]) * 6 / slower());
+  try {
+    const t = await until(async () => (await send('Target.getTargets')).targetInfos.filter((x) => x.type === 'page' && x.title === mark)[0], 5000);
+    const { sessionId } = await send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+    await send('Performance.enable', {}, sessionId);
+    const spent = async () => (await send('Performance.getMetrics', {}, sessionId)).metrics.filter((m) => m.name === 'ThreadTime')[0].value * 1000;
+    const take = async (k, fn) => { const a = await spent(), out = await fn(); all[k].push(Math.round((await spent() - a) * 10) / 10); if (outs[k]) outs[k].push(out); };
+    for (let i = 0; i < 15 && (i < 5 || names.some((k) => ms(k) > most)); i++) {
+      if (between) await between(i);
+      await take('loop', () => page.evaluate(() => { let x = 0; for (let j = 0; j < 1e7; j++) x += j % 7; return x; }));
+      for (const k of names) await take(k, works[k]);
+    }
+  } finally { ws.close(); await page.evaluate((x) => { document.title = x; return true; }, was); }
+  const at = {}; names.forEach((k) => { at[k] = ms(k); });
+  return { ms: at, slower: Math.round(slower() * 100) / 100, all, outs };
+}
+
+module.exports = { Server, PHONE, DESK, PINS, sha, sleep, device, pageOn, threw, signIn, inside, synced, sent, text, row, toasts, until, lineTo, costs, run };

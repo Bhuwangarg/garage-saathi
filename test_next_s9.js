@@ -18,6 +18,8 @@
  *   - the days on the bill's screen are in the language of the app, in the text that goes out they stay English
  * and of Money's own sheets, here because test_next_owner.js is red for another reason and a red suite cannot go red:
  *   - what is listed under Trip cash says what each expense was for, as every app writes it (`cat`), in both languages
+ *   - while the first copy of the records is arriving, Today, Inbox, Money and Money's lists give no figure, no count and no
+ *     "nothing": what has come is drawn, and none of it that the rest could still contradict
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
 const assert = require('assert');
@@ -48,8 +50,11 @@ global.S = { user: null, cache: {} };
 global.App = require(path.join(NEXT, 'app.js'));
 global.NextToday = require(path.join(NEXT, 'screens', 'today.js'));
 global.NextMoney = require(path.join(NEXT, 'screens', 'money.js'));
+global.NextTripCash = require(path.join(NEXT, 'sheets', 'tripcash.js'));   // the sheet Money's Trip cash row opens
 global.NextFleet = require(path.join(NEXT, 'screens', 'fleet.js'));
+global.NextInbox = require(path.join(NEXT, 'screens', 'inbox.js'));
 const CO = require(path.join(NEXT, 'sheets', 'company.js'));
+const first = require('./next_first_copy.js');
 
 const DAY = 86400000;
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();
@@ -476,9 +481,13 @@ test('Trip cash: each expense says what it was for, for every kind the apps writ
   const v2 = [...src('v2/screens/money.js').match(/var CATS = \[([\s\S]*?)\];/)[1].matchAll(/\['(\w+)', 'mo/g)].map((m) => m[1]);
   assert(v1.length >= 8 && /\bcat, mode: catMeta/.test(src('app.js')) && /\bcat: vals\.cat/.test(src('v2/screens/money.js')), 'both forms write the kind as cat: ' + v1);
   assert.deepStrictEqual(v2, v1, 'and offer the same ones');
+  /* Saathi Next's own form (tripcash.js) offers the same kinds, and a kind has one word: the one on the button that wrote it
+     is the one Money reads back ("Other" was अन्य on the button and और कुछ in the list, 22 Dec 2026) */
+  const form = [...src('next/sheets/tripcash.js').match(/var KINDS = \[([\s\S]*?)\n {2}\];/)[1].matchAll(/id: '(\w+)', word: '(\w+)'/g)];
+  assert.deepStrictEqual(form.map((m) => m[1]), v1, 'and so does the form of Saathi Next');
   const WORDS = {
     en: ['Diesel on the road', 'FASTag', 'Food', 'Breakdown', 'Police', 'RTO', 'Toll in cash', 'Other'],
-    hi: ['रास्ते में डीज़ल', 'FASTag', 'खाना', 'ब्रेकडाउन', 'पुलिस', 'RTO', 'नकद टोल', 'और कुछ']
+    hi: ['रास्ते में डीज़ल', 'FASTag', 'खाना', 'ब्रेकडाउन', 'पुलिस', 'RTO', 'नकद टोल', 'अन्य']
   };
   const f = fixture();
   f.trips = [{ id: 't1', busId: 'b1', startedAt: at(2026, 11, 3), status: 'closed', closedAt: at(2026, 11, 4), allowance: 5000,
@@ -488,12 +497,76 @@ test('Trip cash: each expense says what it was for, for every kind the apps writ
   Object.keys(WORDS).forEach((lang) => {
     W.setLang(lang);
     try {
+      assert.deepStrictEqual(form.map((m) => W.t(m[2])), WORDS[lang], lang + ': the words on the buttons of the form');
       const html = App.registry().sheets.moneyCategory({ id: 'trip', period: 'this' }, e.ctx).body;
       const rows = [...html.matchAll(/k-row-title">([^<]*)<[\s\S]*?k-row-r[^>]*>₹(\d+)</g)].sort((a, b) => a[2] - b[2]).map((m) => m[1]);
       assert.deepStrictEqual(rows, WORDS[lang].concat([WORDS[lang][2], 'parking', W.t('n4MTripExp')]),
         lang + ': the eight kinds, one written under the other name, one there is no word for, one that says nothing');
     } finally { W.setLang('en'); }
   });
+});
+
+/* ------------------------------------------------------------------ the first copy of the records is still arriving */
+
+/* a garage whose stores have been read and hold nothing, and one of the owner's screens drawn over a cache */
+function none(over) {
+  const c = {};
+  NextToday.STORES.concat(NextMoney.STORES || [], NextInbox.stores('owner'), NextInbox.stores('supervisor'), Object.keys(fixture()), ['digest', 'drivers', 'dutylog']).forEach((s) => { c[s] = []; });
+  return Object.assign(c, over);
+}
+const screen = (id, role, cache) => (over) => {
+  const box = { value: '', addEventListener() {} }, el = { innerHTML: '', addEventListener() {}, contains: () => true, querySelector: (s) => (s.charAt(0) === '#' ? box : null) };
+  App.registry().screens[id].render(el, Object.assign(env(role, cache).ctx, over));
+  return el.innerHTML;
+};
+const sheet = (name, args, role, cache) => (over) => { const s = App.registry().sheets[name](args, Object.assign(env(role, cache).ctx, over)); return s.title + ' ' + (s.sub || '') + ' ' + s.body; };
+/* a report that needs the owner whatever else is still to come, and a bus that runs tonight with nobody on it: true only
+   when every crew record is here */
+const waiting = () => none({
+  buses: clone(fixture().buses), drivers: [{ id: 'd1', name: 'Test Driver', crewRole: 'driver', status: 'active' }],
+  driverreports: [{ id: 'dr1', driverId: 'd1', busId: 'b1', category: 'Engine', problem: 'Overheating', at: NOW - 2 * DAY, status: 'open', jobId: null }],
+  nightlist: [{ id: 'nl-2026-12-07', date: '2026-12-07', buses: { b3: { running: true } }, updatedAt: NOW - 3 * 3600000 }]
+});
+
+test('Today while the first copy is arriving: no figure, not "Nothing is waiting for you", not "No summary"; what does wait is listed', () => {
+  first.bothWays(screen('today', 'owner', none()), { whole: () => [W.t('n4NothingWaiting'), W.t('n4NoSummary'), W.t('n4Eyebrow'), W.t('n4TileRoad'), W.t('n4TileOwed'), '₹0'] });
+  first.bothWays(screen('today', 'owner', waiting()), { drawn: () => ['RJ14 PB 8117'], whole: () => ['RJ14 PB 7001', W.t('n4TileRoad'), W.t('n4TileOf', [6])] });
+});
+test('Inbox while the first copy is arriving: no "Nothing needs you", no count, and no row that only the whole of its records can bear out', () => {
+  first.bothWays(screen('inbox', 'owner', none()), { whole: () => [W.t('n4IEmpty'), W.t('n4IWaitingN', [0]), W.t('n4CAll') + ' 0'] });
+  first.bothWays(screen('inbox', 'supervisor', none()), { whole: () => [W.t('n4IEmpty'), W.t('n4NoSummary')] });
+  first.bothWays(screen('inbox', 'owner', waiting()), { drawn: () => ['RJ14 PB 8117'], whole: () => ['RJ14 PB 7001', W.t('n4IWaitingN', [2])] });
+  /* the kinds that are worked out over all of their records, and no other; the tab's badge and Today ask the same way */
+  env('supervisor', waiting());
+  const left = (coming) => NextInbox.index(S.cache, 'supervisor', NOW, 'u-sup', undefined, coming).skipped;
+  assert.deepStrictEqual([left('Loading'), left('')], [['breakdown', 'pilferage', 'seat', 'stock'], []]);
+  /* the number beside Inbox in the desk's list of places */
+  const beside = (coming) => App.registry().screens.inbox.count(Object.assign(env('owner', waiting()).ctx, { arriving: () => coming }));
+  assert.deepStrictEqual([beside('Loading'), beside('')], [1, 2]);
+  global.Cache = require(path.join(V2, 'cache.js'));             // the list is kept from one call to the next by its signatures
+  try {
+    const n = (coming) => NextInbox.rows(S.cache, 'owner', NOW, 'u-owner', coming).length;
+    assert.deepStrictEqual([n('Loading'), n(''), n('Loading')], [1, 2, 1], 'what was made while it was coming is not handed out when it is here');
+  } finally { delete global.Cache; }
+});
+test('Money while the first copy is arriving: no total, no rank, no "No spending recorded"; and none of its lists is called empty', () => {
+  NextMoney._state.period = 'this';
+  const december = () => new Date(NOW).toLocaleDateString(W.lang() === 'hi' ? 'hi-IN' : 'en-IN', { month: 'long' });
+  const nothing = () => [W.t('n4MUnpaid') + ' ₹0', W.t('n4MOver30') + ' 0'], lists = () => [W.t('n4MChallans'), W.t('n4MTrips')];
+  first.bothWays(screen('money', 'owner', none()), { whole: () => [W.t('n4MCannotAdd')].concat(nothing()), drawn: lists });
+  first.bothWays(screen('money', 'owner', none({ buses: clone(fixture().buses) })), { whole: () => [W.t('n4MNoSpend', [december()])].concat(nothing()), drawn: lists });
+  NextMoney._state.period = 'last';
+  try {
+    const spent = Object.assign(none(), fixture());
+    spent.jobcards = spent.jobcards.filter((j) => j.id !== 'j6');                 // the part with no price
+    first.bothWays(screen('money', 'owner', spent), { whole: () => [W.t('n4MCostliest'), W.t('n4MPart_parts'), W.t('n4MOwed')], drawn: () => [W.t('n4MTrips')] });
+    first.bothWays(sheet('byCompany', { period: 'last' }, 'owner', spent), { whole: () => ['Rathore Travels', 'Sharma'], silent: true });
+  } finally { NextMoney._state.period = 'this'; }
+  first.bothWays(sheet('byCompany', { period: 'this' }, 'owner', none()), { whole: () => [W.t('coEmpty')], silent: true });
+  first.bothWays(sheet('n4Challans', undefined, 'owner', none()), { whole: () => [W.t('n4MNoChallans')] });
+  first.bothWays(sheet('n4Trips', undefined, 'owner', none()), { whole: () => [W.t('n4MNoTrips')] });
+  const one = none({ buses: clone(fixture().buses), challans: [{ id: 'c1', rc: 'RJ14 PB 8117', pendingCount: 2, pendingFine: 3000 }] });
+  first.bothWays(sheet('n4Challans', undefined, 'owner', one), { drawn: () => ['RJ14 PB 8117', '₹3,000'] });
 });
 
 /* A tap on the By company row inside the supervisor's Money segment: fleet.js wires a 'slot' handler on the element and

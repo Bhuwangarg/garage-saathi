@@ -62,3 +62,9 @@
 .n4-fp-r .n4-fp-red { color: var(--red); }
 .n4-fp-usual { margin: 2px 0 0; font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
 .n4-fp-one { margin: 0; font-size: var(--fs-13); line-height: 18px; color: var(--text-2); }
+
+/* The two long lists that are searched: a row or a card that is not on the screen is not laid out until it is scrolled to.
+   Two hundred rows are laid out again at every letter, and that was most of what a letter cost (at a sixth of this
+   machine's speed about 160 ms of 330, now 25). The height is what one stands for until it has been seen. */
+#jh-list .k-row { content-visibility: auto; contain-intrinsic-size: auto 58px; }
+.n4-rvs > .n4-rv { content-visibility: auto; contain-intrinsic-size: auto 150px; }

@@ -8,7 +8,8 @@
  *   3. "New job card" is in the workshop's DOM only for addJob holders; the Yard body is the same one the Yard draws
  *   4. the scoreboard is not a mechanic's, whatever the cap says; the three slot entries have their caps and orders
  *   5. lists stop at 200 with "Show n more"; every word has English and Hindi; the css has no hex, rgba or long motion
- *   6. the sheets declare the caps they use, so test_next_caps.js can see them */
+ *   6. the sheets declare the caps they use, so test_next_caps.js can see them
+ *   7. while the first copy of the records is arriving nothing is called empty, counted or scored */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -55,6 +56,7 @@ global.S = { cache: {}, user: null };
 global.NextJob = require(path.join(NEXT, 'screens', 'jobcard.js'));
 global.NextYard = require(path.join(NEXT, 'screens', 'yard.js'));
 const WS = require(path.join(NEXT, 'sheets', 'workshop.js'));
+const first = require('./next_first_copy.js');
 
 const NOW = Date.UTC(2026, 11, 7, 15, 0);
 const HR = 3600000, DAY = 86400000;
@@ -182,6 +184,15 @@ test('the slot entries: caps, orders, See all is the head link and is dropped fo
   assert.strictEqual(one('counterMore').title(), 'Job cards');
   assert.strictEqual(one('yardMech').title({ role: 'supervisor' }), 'See all');
   assert.strictEqual(one('yardMech').title({ role: 'mechanic' }), null);
+});
+test('while the first copy is arriving: no "0 open", no scoreboard and no score of one\'s own out of half the cards; the cards that have come are drawn', () => {
+  const none = { jobcards: [], buses: [], users: [] };
+  const sheet = (name, role, uid, cache) => (over) => { const o = open(name, Object.assign(ctxFor(role, uid, cache), over), cache); return o.spec.title + ' ' + (o.spec.sub || '') + ' ' + o.html; };
+  first.bothWays(sheet('workshop', 'supervisor', 'u-sup', none), { whole: () => [W.t('wsOpenN', [0]), W.t('flYEmptyYard')] });
+  first.bothWays(sheet('workshop', 'supervisor', 'u-sup', CACHE), { drawn: () => ['RJ14 PA 4161', 'fault o1'], whole: () => [W.t('wsOpenN', [2])] });
+  first.bothWays(sheet('mechBoard', 'supervisor', 'u-sup', none), { whole: () => [W.t('wsNoMech')], silent: true });
+  first.bothWays(sheet('mechBoard', 'supervisor', 'u-sup', CACHE), { whole: () => [W.t('wsSub', [2, 1, 3])], silent: true });
+  first.bothWays(sheet('myScore', 'mechanic', 'u-a', CACHE), { whole: () => [W.t('wsColOpen')], silent: true });
 });
 test('the sheets declare the caps they use (so the caps check can see them)', () => {
   assert.strictEqual(reg.controls.workshop.viewJobs.where, 'sheet:workshop');

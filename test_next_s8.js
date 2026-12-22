@@ -13,6 +13,8 @@
  *     out, the offline copy, the crew manager's one row, and Link GPS from a plate (picker, then busGps with the plate).
  *   - the two shared edits (fleet.js busesTop, busadmin.js args.regNo) and who sees which slot row.
  *   - drawing the picture and the list for 90 buses is timed and printed (node, not a browser; see the report).
+ *   - while the first copy of the records is arriving nothing is made of the positions: no plate is without its bus and the
+ *     garage's place is not "not set" only because the register has not come.
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
 const assert = require('assert');
@@ -588,6 +590,60 @@ test('offline, crew manager: one "Needs a connection" row, no groups, no picture
     await settle();
     assert.strictEqual(fleetCalls, 1, 'one tap asks again');
     o.spec.onClose();
+  } finally { f.restore(); setNavigator(true); }
+});
+
+/* The positions come straight from the server; the register and the garage's place come with the first copy. Of half a
+   copy every bus stood under "Plates with no bus", each with a Link GPS button. */
+test('while the first copy is arriving nothing is made of the positions; the sheet goes on reading, and is drawn when the copy is here', async () => {
+  const f = fakeTimers(); setNavigator(true); setVisible('visible');
+  try {
+    stubSync(fixtureFleet);
+    BM._setView('list');
+    let coming = true;
+    const asked = [], untrue = /Plates with no bus|Link GPS|Garage location not set|with a position|No position/;
+    const e = env('owner', { buses: [], meta: [] });
+    e.ctx.arriving = (redraw) => { if (coming && asked.indexOf(redraw) < 0) asked.push(redraw); return coming ? 'Loading' : ''; };
+    const o = openMap(e), seen = () => o.h.el.nodes['.bm-when'].textContent + ' ' + screen(o);
+    await settle();
+    assert(!untrue.test(seen()) && /aria-busy="true"/.test(seen()) && /^Reading /.test(seen()), seen());
+    f.advance(60000);
+    await settle();
+    assert.strictEqual(fleetCalls, 2, 'it goes on reading every minute');
+    assert(!untrue.test(seen()), seen());
+    assert(asked.length === 1 && typeof asked[0] === 'function', 'one redraw of its own, the same at every read: ' + asked.length);
+    coming = false;
+    global.S.cache = { buses: fixtureBuses, meta: [GARAGE] };
+    asked[0]();
+    await settle();
+    assert(/^Read at 12:00 · 5 with a position/.test(seen()) && /RJ14 PB 0811/.test(seen()) && !/Garage location not set/.test(seen()), seen().slice(0, 400));
+    o.spec.onClose();
+    asked[0]();
+    await settle();
+    assert.strictEqual(fleetCalls, 3, 'read again after it was closed');
+  } finally { f.restore(); }
+});
+
+/* Without a connection the map is made of the GPS events, and those are the last of the first copy to come. */
+test('offline while the first copy, or the GPS events that end it, are arriving: the positions could not be read, never "0 with a position"', async () => {
+  const f = fakeTimers(); setNavigator(false); setVisible('visible');
+  try {
+    stubSync(() => { throw new Error('offline must not read'); });
+    const at1 = at(38, 45), half = [{ id: 1, reg: 'RJ14PB811', at: NOW - 3 * HOUR, lat: at1.lat, lng: at1.lng }];
+    for (const what of ['the records', 'the GPS events']) {
+      const e = env('owner', { buses: what === 'the records' ? [] : fixtureBuses, meta: what === 'the records' ? [] : [GARAGE], gpsevents: what === 'the records' ? half : [] });
+      let coming = true, told = null;
+      e.ctx.arriving = (redraw, store) => { if (!coming || (what === 'the GPS events' && store !== 'gpsevents')) return ''; told = redraw; return 'Needs a connection'; };
+      const o = openMap(e), seen = () => o.h.el.nodes['.bm-when'].textContent + ' ' + screen(o);
+      await settle();
+      assert(/^Could not load/.test(seen()) && !/Plates with no bus|Garage location not set|with a position|No position|Never heard from/.test(seen()), what + ': ' + seen().slice(0, 400));
+      coming = false;
+      global.S.cache = { buses: fixtureBuses, meta: [GARAGE], gpsevents: half };
+      told();
+      await settle();
+      assert(/ · 1 with a position/.test(seen()), what + ', once they are here: ' + seen().slice(0, 400));
+      o.spec.onClose();
+    }
   } finally { f.restore(); setNavigator(true); }
 });
 

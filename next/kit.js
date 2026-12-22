@@ -145,6 +145,41 @@ var Kit = (function () {
     }, true);
   }
 
+  /* ------------------------------------------------------------------ drawn again */
+  /* renew(el, html): `html` where an earlier drawing of the same view stands, for what draws by itself: a change that
+     somebody else made, a load that landed. It answers whether it drew.
+     Nothing is drawn when it says what it said: a row that the keyboard has reached keeps its focus.
+     A search box that has the cursor stays the element it is, and what is around it is drawn. A new box in its place ends
+     the word that a phone's keyboard is still making, and at the desk everything around the box would have to wait until
+     it is left (session.js editing): a list of what is owed went on saying the old sums meanwhile.
+     `el.__said` is what was put there last. A drawing inside an element changes what the outer ones hold, so theirs goes. */
+  function said(el, html) {
+    if (!el) return;
+    el.__said = html;
+    for (var p = el.parentNode; p; p = p.parentNode) if (p.__said !== undefined) p.__said = null;
+  }
+  function renew(el, html) {
+    if (!el || el.__said === html) return false;
+    said(el, html);
+    var box = hasDom() ? document.activeElement : null, made = null, twin = null;
+    if (box && box.id && box.classList && box.classList.contains('k-search-in') && el.contains(box)) {
+      made = document.createElement('div');
+      made.innerHTML = html;
+      twin = made.querySelector('[id="' + box.id + '"]');
+    }
+    /* up from the box to `el`, at each step what stands beside it is taken from the new drawing */
+    while (twin && box !== el && twin !== made) {
+      var p = box.parentNode, q = twin.parentNode;
+      while (p.firstChild !== box) p.removeChild(p.firstChild);
+      while (p.lastChild !== box) p.removeChild(p.lastChild);
+      while (q.firstChild !== twin) p.insertBefore(q.firstChild, box);
+      while (twin.nextSibling) p.appendChild(twin.nextSibling);
+      box = p; twin = q;
+    }
+    if (!twin || box !== el || twin !== made) el.innerHTML = html;      // no box, or it stands somewhere else now
+    return true;
+  }
+
   /* ------------------------------------------------------------------ avatar */
   /* section 4.16. Latin: first letter of the first word and of the last word. Devanagari: one initial, the
      first consonant plus its nukta, one vowel sign and one candrabindu/anusvara; a virama ends it, so a
@@ -385,7 +420,8 @@ var Kit = (function () {
     var dayBefore = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
     if (d.getFullYear() === dayBefore.getFullYear() && d.getMonth() === dayBefore.getMonth() && d.getDate() === dayBefore.getDate()) return t('kitYesterdayAt', [hm]);
     var mon = t('kitMon' + d.getMonth());
-    if (diff > 365 * 86400000) return t('kitDateYear', [d.getDate(), mon, d.getFullYear()]);
+    /* "3 Jan at 14:05" is this year's: one of last January, not a year old yet, says its year */
+    if (diff > 365 * 86400000 || (diff > 180 * 86400000 && d.getFullYear() !== n.getFullYear())) return t('kitDateYear', [d.getDate(), mon, d.getFullYear()]);
     return t('kitDateAt', [d.getDate(), mon, hm]);
   }
 
@@ -396,10 +432,17 @@ var Kit = (function () {
     var d = new Date(ts);
     return isFinite(d.getTime()) ? t('kitMon' + d.getMonth()) : '';
   }
+  /* The app's clock, handed over once at its start (app.js): what "this year" is told by. Without one, as in the node
+     suites, which fix a time of their own, today is not known and no year is added. */
+  var clock = null;
+  function setClock(fn) { clock = typeof fn === 'function' ? fn : null; }
+  function otherYear(ts) { return !!clock && new Date(ts).getFullYear() !== new Date(clock()).getFullYear(); }
+  /* `withYear` left out: with the year when it is not this one's, so a bill of last December is not taken for one of the
+     next. True or false is the caller's own choice. */
   function day(ts, withYear) {
     var d = new Date(ts), mon = month(d);
     if (!mon) return '';
-    return withYear ? t('kitDateYear', [d.getDate(), mon, d.getFullYear()]) : d.getDate() + ' ' + mon;
+    return (withYear === undefined ? otherYear(ts) : withYear) ? t('kitDateYear', [d.getDate(), mon, d.getFullYear()]) : d.getDate() + ' ' + mon;
   }
 
   /* Optional extras, all backwards compatible (a call with only id, label, type, value, inputmode draws as it
@@ -703,6 +746,7 @@ var Kit = (function () {
       (has(spec.sub) ? '<p class="k-sheet-sub">' + txt(spec.sub) + '</p>' : '') + '</div>' +
       '<button type="button" class="k-close" aria-label="' + esc(t('kitClose')) + '">' + ic('close', 16) + '</button></div>' +
       '<div class="k-sheet-body">' + (spec.body || '') + '</div>' + actionsHtml(spec.actions);
+    said(el.querySelector('.k-sheet-body'), spec.body || '');
     return el;
   }
 
@@ -843,17 +887,23 @@ var Kit = (function () {
      close, a sheet it never knew: it does nothing. */
   function handleOf(e) {
     var el = e.el;
+    function draw(html, over) {
+      if (e.el !== el) return;
+      var b = el.querySelector('.k-sheet-body');
+      var s = b.scrollTop;
+      if (over) { said(b, html); b.innerHTML = html; } else if (!renew(b, html)) return;
+      b.scrollTop = s;
+      /* new content can be taller: a medium sheet grows to keep all of it in reach */
+      if (e.detent === 'medium') { e.rest = restingTransform(e); el.style.transform = e.rest; }
+    }
     return {
       el: el,
-      update: function (html) {
-        if (e.el !== el) return;
-        var b = el.querySelector('.k-sheet-body');
-        var s = b.scrollTop;
-        b.innerHTML = html;
-        b.scrollTop = s;
-        /* new content can be taller: a medium sheet grows to keep all of it in reach */
-        if (e.detent === 'medium') { e.rest = restingTransform(e); el.style.transform = e.rest; }
-      },
+      update: function (html) { draw(html, true); },
+      renew: function (html) { draw(html, false); },          // the same view by itself, as things are now (renew, above)
+      /* Whether the X asks "Discard this?" (parity UI 2.1, K6). dirty(false): what was typed here is saved, though the
+         sheet stays open. dirty(true): it holds work no `input` told of: a photo, a bill read, a chip, an item taken
+         off. With nothing passed, how it stands. Typing marks it by itself, as ever. */
+      dirty: function (on) { if (on !== undefined && e.el === el) e.dirty = !!on; return e.el === el && e.dirty; },
       close: function () { if (e.el === el) closeEntry(e, false); }
     };
   }
@@ -1043,10 +1093,10 @@ var Kit = (function () {
   }
 
   return {
-    esc: esc, on: on, afterPress: afterPress, header: header, search: search, group: group, row: row, badge: badge,
+    esc: esc, on: on, afterPress: afterPress, renew: renew, said: said, header: header, search: search, group: group, row: row, badge: badge,
     segmented: segmented, chips: chips, hero: hero, tile: tile, button: button, tabbar: tabbar,
     avatar: avatar, avatarColour: avatarColour, initials: initials,
-    empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, field: field, photo: photo,
+    empty: empty, skeleton: skeleton, error: error, ago: ago, day: day, month: month, setClock: setClock, otherYear: otherYear, field: field, photo: photo,
     dots: dots, keypad: keypad, shake: shake, picker: picker, sheet: sheet, dialog: dialog, toast: toast, note: note, typed: typed
   };
 }());

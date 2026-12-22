@@ -62,6 +62,13 @@ var NextAdoption = (function (root) {
     adPl_bus: { en: 'Bus', hi: 'बस' },
     adPl_jobHistory: { en: 'Job history', hi: 'जॉब का इतिहास' },
     adPl_person: { en: 'Person', hi: 'व्यक्ति' },
+    adPl_personReviews: { en: 'A person\'s reviews', hi: 'एक व्यक्ति के रिव्यू' },
+    adPl_whoWas: { en: 'Who was on a bus', hi: 'बस पर कौन था' },
+    adPl_breakdown: { en: 'Breakdown', hi: 'ब्रेकडाउन' },
+    adPl_suppliers: { en: 'Suppliers', hi: 'सप्लायर' },
+    adPl_supplier: { en: 'One supplier', hi: 'एक सप्लायर' },
+    adPl_trip: { en: 'One trip', hi: 'एक ट्रिप' },
+    adPl_tripGive: { en: 'Give allowance', hi: 'भत्ता दीजिए' },
     adPl_fuelEntry: { en: 'Log a fill', hi: 'फ़िल दर्ज करें' },
     adPl_fuelFill: { en: 'Fill', hi: 'फ़िल' },
     adPl_yardMech: { en: 'A mechanic\'s open cards', hi: 'मैकेनिक के खुले कार्ड' },
@@ -326,15 +333,18 @@ var NextAdoption = (function (root) {
   function adoptionSpec(args, ctx) {
     if (!ctx.can('viewAdoption')) return lockedSpec('adoption');
     var K = root.Kit, ui = { win: 7, limit: ROW_CAP }, ready = Array.isArray(cacheNow().usage), closed = false;
-    function sub() { var n = arr(cacheNow().users).filter(function (u) { return u && !u._deleted; }).length; return n ? W.t('adLogins', [n]) : undefined; }
+    /* While the first copy of the data is arriving (app.js ctx.arriving) a login whose days have not come reads as one that
+       never signed in, so none of it is drawn: App makes the sheet again when the copy is here. */
+    function arriving() { return ctx.arriving ? ctx.arriving() : ''; }
+    function sub() { var n = arr(cacheNow().users).filter(function (u) { return u && !u._deleted; }).length; return arriving() || (n ? W.t('adLogins', [n]) : undefined); }
     return {
       name: 'adoption', title: W.t('adTitle'), sub: sub(), detent: 'large',
-      body: ready ? bodyHtml(ctx, ui) : K.skeleton(4),
+      body: ready && !arriving() ? bodyHtml(ctx, ui) : K.skeleton(4),
       onClose: function () { closed = true; },     // a load that lands after the sheet is gone draws nothing
       onOpen: function (h) {
         function draw() {
           if (closed) return;
-          h.update(bodyHtml(ctx, ui));
+          h.update(arriving() ? K.skeleton(4) : bodyHtml(ctx, ui));
           var s = h.el.querySelector('.k-sheet-sub'), t = sub();
           if (s && t) s.textContent = t;
         }

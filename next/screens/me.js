@@ -85,6 +85,9 @@ var NextMe = (function (root) {
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function clock(ms) { var d = new Date(Number(ms)); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
   function dayKey(ms) { var d = new Date(Number(ms)); return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); }
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here. The bus and
+     the week's check-ins may only not have come. Check in stays as it is: nobody at a gate waits for a sync (see html()). */
+  function arriving(ctx) { return ctx.arriving ? ctx.arriving() : ''; }
   function byId(list, id) {
     var l = arr(list), i;
     for (i = 0; i < l.length; i++) if (l[i] && String(l[i].id) === String(id)) return l[i];
@@ -210,8 +213,9 @@ var NextMe = (function (root) {
       '<p class="me-note' + '">' + esc(note) + '</p></div>';
   }
 
-  function busHtml(b) {
+  function busHtml(b, coming) {
     var K = root.Kit;
+    if (!b && coming) return sectionHead(W.t('meBusTonight'), coming) + K.skeleton(1);
     if (!b) return sectionHead(W.t('meBusTonight'), '') + K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(W.t('meNoBus')) + '</span>' } })] });
     var sub = [b.model, b.seat ? W.t(b.seat) : ''].filter(function (x) { return !!x; }).join(' · ');
     return sectionHead(W.t('meBusTonight'), '') + '<section class="me-card me-bus"><div class="me-bus-reg">' + esc(b.reg) + '</div>' +
@@ -227,7 +231,8 @@ var NextMe = (function (root) {
     return '<div class="me-actions' + (fuel ? '' : ' me-actions-one') + '">' + out + '</div>';
   }
 
-  function weekHtml(rows, userId, now) {
+  function weekHtml(rows, userId, now, coming) {
+    if (coming) return sectionHead(W.t('meAttendance'), coming) + root.Kit.skeleton(1);
     var w = week(rows, userId, now);
     var cells = w.days.map(function (d) {
       var label, cls, title;
@@ -260,15 +265,15 @@ var NextMe = (function (root) {
     var K = root.Kit, now = ctx.now(), cache = cacheOf(ctx), u = ctx.user || {};
     var failed = o.failed === undefined ? ui.failed : o.failed;
     var st = profileState(cache.attendance, u.id, now);
-    var b = bus(cache, u), crew = crewOf(cache, u.id);
+    var b = bus(cache, u), crew = crewOf(cache, u.id), coming = arriving(ctx);
     var role = u.role === 'conductor' ? W.t('roleConductor') : W.t('roleDriver');
     var sub = [fmtDate(now, { weekday: 'long' }), fmtDate(now, { day: 'numeric', month: 'long' })].filter(function (x) { return !!x; }).join(', ');
     var out = K.header({ title: String(u.name || ''), sub: (sub ? sub + ' · ' : '') + role, avatar: { id: u.id, name: u.name } });
     out += heroHtml(st, ctx, cache);
     if (failed) return '<div class="ct-screen me-screen">' + out + K.error({ title: W.t('meFailed'), act: 'meRetry' }) + '</div>';
-    out += busHtml(b);
+    out += busHtml(b, coming);
     out += actionsHtml(ctx);
-    out += weekHtml(cache.attendance, u.id, now);
+    out += weekHtml(cache.attendance, u.id, now, coming);
     out += reportsHtml(cache, u, crew, now);
     return '<div class="ct-screen me-screen">' + out + '</div>';
   }

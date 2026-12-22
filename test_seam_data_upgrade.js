@@ -185,7 +185,10 @@ async function before() {
   const at = async (d, uid) => { await d.open({ root: OLD }); await d.signIn(uid); return d; };
   await K.seed([bus('b-gc-early', 30), driver('c-gc-early', 30, { busId: 'b-gc-early', driverSlot: 'driver1' })]);
   await K.seed([{ store: 'gatechecks', id: 'gc-su-early', at: T, data: { busId: 'b-gc-early', regNo: 'XX00 SU 0030', driverId: 'c-gc-early', driverName: 'Test Driver 30', startedAt: T, date: 'early', selfie: PH(8), faceVerified: false,
-    lat: null, lng: null, onDutyBoard: true, status: 'open', items: { ac: { ok: true, photo: '', note: '' } } } }], 'u-sup');
+    lat: null, lng: null, onDutyBoard: true, status: 'open', items: { ac: { ok: true, photo: '', note: '' } } } },
+    { store: 'breakdowns', id: 'bd-su-early', at: T, data: { busId: 'b-su-1', system: 'ac', description: 'Not cooling', at: T, place: '', odometer: null, downtimeHours: null, towed: false, jobId: null, createdAt: T } },
+    { store: 'vendors', id: 'v-su-early', at: T, data: { name: 'Test Spares', phone: '9000000077', gstin: '', city: '', notes: '', createdAt: T } },
+    { store: 'purchases', id: 'pu-su-early', at: T, data: { supplier: 'Test Spares', vendorId: 'v-su-early', billNo: 'T-1', amount: 900, items: 'Belt x1', lines: [], billPhoto: '', paymentStatus: 'pending', paidAt: null, paidBy: null, at: T } }], 'u-sup');
   desk = await at(K.device('somebody else'), dk);
   for (const s of Object.keys(set)) for (const p of Object.keys(PEOPLE)) set[s][p] = await at(K.device(p + ' ' + s), PEOPLE[p]);
   pc = await at(K.device('the shared PC'), 'u-store');
@@ -346,7 +349,7 @@ K.run([
       { status: n.status, closedBy: n.closedBy, notes: n.notes, held: from, base: t.base, touched: t.touched });
   }],
 
-  ['4. and from then on every change says what it started from, on each of the five stores', async () => {
+  ['4. and from then on every change says what it started from, on each store that says it', async () => {
     // records the build before had pulled, with a snapshot of its own beside each, and somebody has changed since; and
     // the card whose last change it made
     const say = [
@@ -356,6 +359,9 @@ K.run([
       ['components', 'cmp-su-live', 'supervisor', (d, id) => flow(d.NextPasses.fitFlow(d.ctx(), { busId: 'b-su-2', pieceId: id, takenId: null, position: 'Battery 1', day: '' }))],
       ['gatechecks', 'gc-su-early', 'supervisor', async (d, id) => { const g = await d.DB.get('gatechecks', id); g.items.cabin = { ok: true, photo: '', note: '' }; await d.ctx().write('gatechecks', g); }],
       ['jobcards', 'j-note-up', 'mechanic', (d, id) => d.edit(id, (c) => { c.notes = 'release bearing too'; })],
+      ['breakdowns', 'bd-su-early', 'supervisor', async (d, id) => d.ctx().write('breakdowns', Object.assign(await d.DB.get('breakdowns', id), { downtimeHours: 4 }))],
+      ['vendors', 'v-su-early', 'storekeeper', async (d, id) => d.ctx().write('vendors', Object.assign(await d.DB.get('vendors', id), { phone: '9000000088' }))],
+      ['purchases', 'pu-su-early', 'storekeeper', async (d, id) => d.ctx().write('purchases', Object.assign(await d.DB.get('purchases', id), { paymentStatus: 'paid', paidAt: Date.now(), paidBy: d.uid }))],
     ];
     for (const [st, id, p, make] of say) {
       const d = set.B[p], a = await d.row(st, id);

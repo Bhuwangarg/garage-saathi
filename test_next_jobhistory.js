@@ -12,14 +12,15 @@
  *      "m of n match", the query kept per bus for the session, and typing in it is not typing in a form (the X and the
  *      desk ask "Discard this?" about a sheet typed in; a search is never that)
  *   4. the states: loading, could not load and Tap to try again, no jobs, nothing matches, one card, 200 rows then
- *      Show more, and the lock sheet without viewJobs
+ *      Show more, and the lock sheet without viewJobs; and while the first copy of the records is arriving a card that is
+ *      not here is not called none, nor those that are here all of them
  *   5. every jh word has English and Hindi, and the sheet is loaded by index.html and kept by sw.js
  * Each claim was broken once, alone, and watched go red; the commit that brought it says how. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = __dirname;
+const ROOT = process.env.NEXT_ROOT || __dirname;         // NEXT_ROOT=<folder> runs it against another copy of the app
 const NEXT = path.join(ROOT, 'next');
 const V2 = path.join(ROOT, 'v2');
 
@@ -44,6 +45,7 @@ global.W.register = function (o) { Object.keys(o).forEach((k) => { REGISTERED[k]
 /* the sh words are app.js's; the frame is not loaded here, so they are registered as it registers them */
 realRegister.call(global.W, {
   shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
+  shUpdated: { en: 'Updated {0}', hi: '{0} अपडेट हुआ' },
   shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
   shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
   shNoOpen: { en: 'You cannot open this', hi: 'आप इसे नहीं खोल सकते' },
@@ -60,11 +62,11 @@ global.Seats = require(path.join(V2, 'seats.js'));
 global.Caps = require(path.join(V2, 'caps.js'));
 global.S = { user: null, cache: {} };
 
-const reg = { screens: {}, sheets: {}, controls: {} };
+const reg = { screens: {}, sheets: {}, controls: {}, slots: [] };
 global.App = {
   screen(id, def) { reg.screens[id] = def; },
   defineSheet(n, fn, c) { reg.sheets[n] = fn; if (c) reg.controls[n] = c; },
-  slot() {}
+  slot(host, def) { reg.slots.push({ host, def }); }
 };
 global.NextToday = require(path.join(NEXT, 'screens', 'today.js'));
 global.NextInbox = require(path.join(NEXT, 'screens', 'inbox.js'));
@@ -75,6 +77,7 @@ global.NextJob = require(path.join(NEXT, 'screens', 'jobcard.js'));
 let JH = null, JH_ERR = null;
 try { JH = require(path.join(NEXT, 'sheets', 'jobhistory.js')); global.NextJobHistory = JH; } catch (e) { JH_ERR = e; }
 
+const first = require('./next_first_copy.js');
 const DAY = 86400000, MIN = 60000;
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();   // 7 December 2026, noon, the device's own day
 
@@ -188,15 +191,15 @@ test('the bus sheet: five rows as before, then "See all {n}" to the sheet, for a
   assert.strictEqual(all[2], 'See all 10', 'every live card of the bus, the deleted one and other buses\' not counted');
   assert.ok(h.lastIndexOf('data-control="bus-jobs-all"') > h.lastIndexOf('data-act="n4Job"'), 'See all is the last row');
 });
-test('the bus sheet: no "See all" with five cards or fewer, nor for a login without job cards (who sees History is unchanged)', () => {
+test('the bus sheet: no "See all" with five cards or fewer; no History at all for a login without job cards (the owner\'s yes to Q6, 22 Dec)', () => {
   const cache = fixture();
   const five = history(reg.sheets.bus({ id: 'b2' }, ctxOf('owner', cache)).body);
   assert.strictEqual((five.match(/data-act="n4Job"/g) || []).length, 5);
   assert.ok(five.indexOf('bus-jobs-all') < 0, 'a bus with exactly five cards has nothing more to see');
   assert.ok(!Caps.can('crewmanager', 'viewJobs'), 'the fixture assumes the crew manager holds no job cards (v2/caps.js)');
-  const cm = history(reg.sheets.bus({ id: 'b1' }, ctxOf('crewmanager', cache)).body);
-  assert.strictEqual((cm.match(/data-act="n4Job"/g) || []).length, 5, 'the crew manager\'s five rows are as they were (Q6 is the owner\'s)');
-  assert.ok(cm.indexOf('bus-jobs-all') < 0, 'no way to every card for a login that does not hold job cards');
+  const cm = reg.sheets.bus({ id: 'b1' }, ctxOf('crewmanager', cache)).body;
+  assert.ok(cm.indexOf('data-act="n4Job"') < 0 && cm.indexOf('bus-jobs-all') < 0, 'no job card and no way to one for a login that does not hold job cards');
+  assert.throws(() => history(cm), /no History group/, 'and no empty group in their place');
 });
 
 /* ------------------------------------------------------------------ 2. the sheet */
@@ -267,6 +270,15 @@ test('the search: the Yard\'s haystack and the card number, every word typed, an
   assert.strictEqual(count(s.shown()), '0 of 10 match');
   assert.ok(s.shown().indexOf('<p class="k-foot">Nothing matches clutch horn</p>') >= 0, s.shown());
   assert.ok(s.shown().indexOf('id="jh-list"') < 0, 'nothing matches stands in place of the list');
+  s.type('');
+});
+test('the search: a Hindi letter with its dot is one letter, typed as one sign or as two', () => {
+  needSheet();
+  const cache = fixture();
+  cache.jobcards = [card('h1', 'b1', { problem: 'गा\u0921\u093C\u0940 बंद' }), card('h2', 'b1', { problem: 'गा\u095C\u0940 गरम' })];
+  const s = openSheet('jobHistory', { busId: 'b1' }, ctxOf('owner', cache));
+  ['गा\u095C\u0940', 'गा\u0921\u093C\u0940'].forEach((q) => { s.type(q); assert.deepStrictEqual(ids(s.shown()).sort(), ['h1', 'h2'], q); });
+  s.type('');
 });
 test('the search uses the Yard\'s own haystack (yard.js exports it), so the two searches cannot drift', () => {
   needSheet();
@@ -357,7 +369,39 @@ test('no jobs, one card, and the foot that says when the phone last heard from t
   try {
     const f = openSheet('jobHistory', { busId: 'b5' }, ctxOf('owner', cache)).shown();
     assert.ok(f.indexOf('<p class="k-foot">Updated 5 min ago</p>') >= 0, f);
+    /* a new phone, its cards here and the last of the first sync still coming: no line, and it is drawn when that ends */
+    NextToday.util.lastSyncAt = () => null;
+    let ended = null;
+    const s = openSheet('jobHistory', { busId: 'b5' }, Object.assign(ctxOf('owner', cache), { arriving: (fn, store) => { if (store !== 'gpsevents') return ''; ended = fn; return 'Loading'; } }));
+    assert.deepStrictEqual([ids(s.shown()), count(s.shown()), s.shown().indexOf('k-foot')], [['one'], '1 job card', -1], s.shown());
+    NextToday.util.lastSyncAt = () => NOW;
+    ended();
+    assert.ok(/<p class="k-foot">Updated [^<]+<\/p>$/.test(s.shown()), s.shown());
   } finally { NextToday.util.lastSyncAt = real; }
+});
+test('while the first copy is arriving: not "No jobs yet", no count, not "Nothing matches"; the cards that have come are drawn', () => {
+  needSheet();
+  const cache = fixture();
+  const sheet = (busId, typed) => (over) => {
+    const s = openSheet('jobHistory', { busId }, Object.assign(ctxOf('owner', cache), over));
+    if (typed !== undefined) s.type(typed);
+    return s.shown();
+  };
+  first.bothWays(sheet('b4'), { whole: () => [W.t('n4FlNoHistory')], silent: true });
+  first.bothWays(sheet('b5'), { whole: () => [W.t('jhCountOne')], drawn: () => ['Wiper'] });
+  first.bothWays(sheet('b1'), { whole: () => [W.t('jhCount', [10])], drawn: () => ['Horn weak', 'Mirror cracked'] });
+  first.bothWays(sheet('b5', 'horn'), { whole: () => [W.t('jhCountOf', [0, 1]), W.t('shNothing', ['horn'])] });
+  sheet('b5', '')({});                                    /* the search is kept for the session: put it back */
+  /* what draws it again when the copy is here is the sheet's own: the search box is not touched */
+  let coming = true, again = null;
+  const ctx = Object.assign(ctxOf('owner', Object.assign(fixture(), { jobcards: [] })), { arriving: (redraw) => { if (!coming) return ''; again = redraw; return 'Loading'; } });
+  const s = openSheet('jobHistory', { busId: 'b5' }, ctx);
+  s.type('wip');
+  assert.ok(/aria-busy="true"/.test(s.shown()) && typeof again === 'function', s.shown());
+  coming = false; global.S.cache.jobcards = cards();
+  again();
+  assert.deepStrictEqual(ids(s.shown()), ['one']);
+  s.type('');
 });
 test('without viewJobs the sheet is the lock sheet, whatever path reached it', () => {
   needSheet();
@@ -366,7 +410,94 @@ test('without viewJobs the sheet is the lock sheet, whatever path reached it', (
   assert.ok(!/jh-q|Horn weak|data-act="jhOpen"/.test(s.shown()), 'nothing of the cards is drawn');
 });
 
-/* ------------------------------------------------------------------ 5. words and wiring */
+/* ------------------------------------------------------------------ 5. every bus */
+
+const allCards = (cache, uid, role) => openSheet('jobHistory', {}, ctxOf(role || 'owner', cache, uid));
+/* the order C12 asks for, worked out here from the fixture alone: newest createdAt (else enterAt) first, ties by id, no time last */
+function orderOf(list) {
+  const at = (c) => (typeof c.createdAt === 'number' ? c.createdAt : typeof c.enterAt === 'number' ? c.enterAt : -Infinity);
+  return list.filter((c) => !c._deleted).sort((a, b) => (at(b) - at(a)) || (a.id < b.id ? -1 : 1)).map((c) => c.id);
+}
+test('C12: every job card lists the cards of every bus, newest first by when each was opened, whenever it was last touched; each row says its bus', () => {
+  needSheet();
+  const cache = fixture();
+  /* the oldest cards were touched last: an order by updatedAt would put them on top */
+  cache.jobcards = cache.jobcards.filter((c) => c.busId !== 'b3').map((c, i) => Object.assign(c, { updatedAt: NOW + i }));
+  const s = allCards(cache), html = s.shown();
+  assert.strictEqual(s.spec.title, 'Every job card');
+  assert.ok(/placeholder="Bus, fault or mechanic"/.test(s.spec.body) || s.spec.body.indexOf('placeholder="' + Kit.esc(W.t('flYSearch')) + '"') > 0, s.spec.body.slice(0, 300));
+  assert.deepStrictEqual(ids(html), orderOf(cache.jobcards));
+  assert.strictEqual(count(html), '16 job cards');
+  assert.strictEqual(row(html, 'c5').sub, 'RJ14 PA 8117 · 29 Nov · Mukesh · signed off 1 Dec');
+  assert.strictEqual(row(html, 'x1').sub, 'RJ14 PB 1386 · 6 Dec · Nobody yet');
+});
+test('every bus: a search finds a card by its bus, 200 rows then more, the search is apart from any bus\'s, and Hindi has its title', () => {
+  needSheet();
+  const cache = fixture(), s = allCards(cache);
+  assert.strictEqual(count(s.shown()), '466 job cards');
+  assert.strictEqual(ids(s.shown()).length, 200);
+  s.tap('jhMore');
+  assert.strictEqual(ids(s.shown()).length, 400);
+  s.type('pb1386');
+  assert.deepStrictEqual(ids(s.shown()), ['x1', 'x2', 'x3', 'x4', 'x5']);
+  assert.strictEqual(count(s.shown()), '5 of 466 match');
+  assert.strictEqual(openSheet('jobHistory', { busId: 'b1' }, ctxOf('owner', cache)).input.value, '', 'one bus does not get every bus\'s search');
+  assert.strictEqual(allCards(cache).input.value, 'pb1386', 'opened again, it is still there');
+  s.type('');
+  ['', null, undefined].forEach((v) => assert.strictEqual(openSheet('jobHistory', { busId: v }, ctxOf('owner', cache)).spec.title, 'Every job card', String(v)));
+  W.setLang('hi');
+  try { assert.strictEqual(allCards(cache).spec.title, 'सारे जॉब कार्ड'); } finally { W.setLang('en'); }
+});
+test('every bus: a mechanic sees only their own, a login without job cards gets the lock sheet and no row in the Yard', () => {
+  needSheet();
+  const cache = fixture();
+  assert.deepStrictEqual(ids(allCards(cache, 'u-m1', 'mechanic').shown()), ['c1', 'c3']);
+  assert.ok(/You cannot open this/.test(allCards(cache, 'u-c', 'crewmanager').spec.body));
+});
+test('the Yard\'s row: "Every job card" with how many the sheet will list, opening it with no bus; no number while the first copy arrives', () => {
+  needSheet();
+  const slot = reg.slots.filter((x) => x.host === 'yardDone')[0];
+  assert.ok(slot, 'nothing registered for yardDone');
+  const d = slot.def, cache = fixture(), ctx = ctxOf('owner', cache);
+  assert.deepStrictEqual([d.cap, d.sheet, d.icon, d.order, d.control, d.args(ctx)], ['viewJobs', 'jobHistory', 'list', 10, 'yard-everyjob', {}]);
+  assert.strictEqual(d.title(ctx), 'Every job card');
+  assert.strictEqual(d.right(ctx), '466');
+  cache.jobcards = Array.from({ length: 1234 }, (_, i) => card('k' + i, 'b1', { createdAt: NOW - i }));
+  assert.strictEqual(d.right(ctxOf('owner', cache)), '1,234');
+  assert.strictEqual(d.right(ctxOf('mechanic', fixture(), 'u-m1')), '2', 'a mechanic\'s own');
+  assert.ok(!d.right(Object.assign(ctxOf('owner', cache), { arriving: () => 'Loading' })), 'no number of a copy that has not all come');
+});
+test('odd records: a day that is no date, a bus that is gone, a fault that is no text, a crew that is no list: drawn, and nothing drawn wrong', () => {
+  needSheet();
+  const cache = fixture();
+  cache.jobcards = [
+    card('o1', 'gone-bus', { problem: { en: 'x' }, createdAt: 'last week', assignees: 'nobody' }),
+    card('o2', undefined, { problem: 42, createdAt: NaN, enterAt: null, externalVendor: { name: 'x' } }),
+    card('o3', 'b1', { createdAt: 9e99, status: 'verified', verifiedAt: 'soon', assignees: [null, { userId: 'left' }] }),
+    card('o4', 'b1', { createdAt: NOW - DAY, assignedTo: { id: 'u-m1' } }), null];
+  const s = allCards(cache);
+  assert.deepStrictEqual(ids(s.shown()).sort(), ['o1', 'o2', 'o3', 'o4']);
+  s.type('42');
+  s.type('');
+  assert.ok(!/NaN|undefined|Invalid|\[object|>null/.test(s.shown()), s.shown());
+});
+test('three thousand cards: put in order once per open, and each card\'s text made once however many letters are typed', () => {
+  needSheet();
+  const cache = fixture();
+  cache.jobcards = Array.from({ length: 3000 }, (_, i) => card('k' + i, 'b' + (1 + i % 5), { createdAt: NOW - i, assignees: crew('u-m1') }));
+  const realHay = NextYard.haystack, realGuard = NextJob.guard; let hay = 0, guard = 0;
+  NextYard.haystack = function () { hay++; return realHay.apply(this, arguments); };
+  NextJob.guard = function () { guard++; return realGuard.apply(this, arguments); };
+  try {
+    const s = allCards(cache);
+    'salim'.split('').forEach((_, i) => s.type('salim'.slice(0, i + 1)));
+    assert.strictEqual(hay, 3000);
+    assert.strictEqual(guard, 3000);
+    s.type('');
+  } finally { NextYard.haystack = realHay; NextJob.guard = realGuard; }
+});
+
+/* ------------------------------------------------------------------ 6. words and wiring */
 
 test('in Hindi: the title, the count, the badges and the signed-off day are Hindi', () => {
   needSheet();

@@ -21,7 +21,9 @@
  *     over the fills, the job cards and the bus's own odometer: readingsOf, pitOf), so one bus's rupees never divide by
  *     another's km;
  *   - the costliest buses are ranked on a COMPLETE total only (pitOf);
- *   - what is owed is every bill not marked paid; "over 30 days" is oldBills() (duesOf). */
+ *   - what is owed is every bill not marked paid; "over 30 days" is oldBills() (duesOf).
+ *
+ * The Trip cash row opens `n4Trips`, which is next/sheets/tripcash.js: the trips, an allowance, the expenses, closing. */
 var NextMoney = (function (root) {
   'use strict';
 
@@ -77,7 +79,7 @@ var NextMoney = (function (root) {
     n4MExp_police: { en: 'Police', hi: 'पुलिस' },
     n4MExp_rto: { en: 'RTO', hi: 'RTO' },
     n4MExp_toll: { en: 'Toll in cash', hi: 'नकद टोल' },
-    n4MExp_other: { en: 'Other', hi: 'और कुछ' },
+    n4MExp_other: { en: 'Other', hi: 'अन्य' },
     n4MIncident: { en: 'Damage not on a job card', hi: 'बिना जॉब कार्ड का नुकसान' },
     n4MMore: { en: '{0} shown. {1} more.', hi: '{0} दिख रहे हैं। {1} और हैं।' }
   });
@@ -227,7 +229,7 @@ var NextMoney = (function (root) {
     } else if (partId === 'trip') {
       (list(cache.trips) || []).forEach(function (t) {
         if (!live(t) || !inWin(t.startedAt)) return;
-        (t.expenses || []).forEach(function (e) { if (e && isNum(e.amount)) add(t.startedAt, expenseName(e), t.busId, e.amount); });
+        (list(t.expenses) || []).forEach(function (e) { if (e && isNum(e.amount)) add(t.startedAt, expenseName(e), t.busId, e.amount); });
       });
     } else if (partId === 'misc') {
       (list(cache.incidents) || []).forEach(function (r) {
@@ -260,9 +262,10 @@ var NextMoney = (function (root) {
   }
   function perKmText(v) { return isNum(v) && root.fmt ? '₹' + root.fmt.oneDecimal(v) : '—'; }
 
-  function totalCard(m, now) {
+  function totalCard(m, now, coming) {
     var u = T();
     var name = periodName(m.period, now);
+    if (coming) return Kt().skeleton(2) + '<p class="k-foot">' + esc(coming) + '</p>';
     if (m.missing.length) return Kt().skeleton(2);
     var anySpend = m.parts.some(function (p) { return isNum(p.value) && p.value > 0; });
     if (m.total === 0 || (m.total !== null && !anySpend)) {
@@ -310,16 +313,17 @@ var NextMoney = (function (root) {
     return K.group({ head: { title: W.t('n4MCostliest'), link: { label: W.t('n4MAllN', [m.pit.length]), act: 'n4AllBuses' } }, rows: rows });
   }
 
-  function owedGroup(m, ctx, cache, now) {
+  function owedGroup(m, ctx, cache, now, coming) {
     var K = Kt(), u = T();
     if (!ctx.can('bills') && !ctx.can('viewSpendTotals')) return '';
-    var d = u.dues(cache, now);
+    var d = coming ? null : u.dues(cache, now);
     if (!d) return K.skeleton(1);
     var rows = [
       K.row({ title: W.t('n4MUnpaid'), right: { text: u.lakh(d.amount, 2) } }),
       K.row({ title: W.t('n4MOver30'), right: d.old > 0 ? { text: String(d.old), tone: 'red' } : { text: String(d.old) } })
     ];
     if (ctx.can('bills')) rows.push(K.row({ act: 'n4Bills', title: W.t('n4MOpenBills'), chevron: true, control: 'money-bills' }));
+    if (typeof App !== 'undefined' && App.slotRows) rows = rows.concat(App.slotRows('moneyOwed', ctx));      // "By supplier" (suppliers.js)
     return '<div id="n4-owed">' + K.group({ head: W.t('n4MOwed'), rows: rows, foot: ctx.can('bills') ? undefined : W.t('n4MNoNames') }) + '</div>';
   }
 
@@ -345,12 +349,13 @@ var NextMoney = (function (root) {
     var K = Kt(), u = T();
     var names = STORES.slice();
     u.ensureLoaded(ctx, names);
-    var cache = u.cacheNow(), now = ctx.now();
-    var m = totals(cache, state.period, now);
+    var cache = u.cacheNow(), now = ctx.now(), coming = u.arriving(ctx);
+    var m = totals(cache, state.period, now), total = totalCard(m, now, coming);
     var html = '<div class="n4-seg-wrap" data-control="money-period">' + periodBar() + '</div>' +
       /* viewSpendTotals is what this card is (UX F14); the wrapper names the control through loading and no-spend states */
-      (ctx.can('viewSpendTotals') ? '<div data-control="money-total">' + totalCard(m, now) + '</div>' : totalCard(m, now));
-    if (!m.missing.length) {
+      (ctx.can('viewSpendTotals') ? '<div data-control="money-total">' + total + '</div>' : total);
+    /* no sum, no rank and no "nothing spent" over the part of the records that has come (app.js ctx.arriving) */
+    if (!coming && !m.missing.length) {
       var anySpend = m.parts.some(function (p) { return isNum(p.value) && p.value > 0; });
       if (anySpend || m.total === null) {
         html += categoryRows(m);
@@ -360,7 +365,7 @@ var NextMoney = (function (root) {
       }
       html += pitGroup(m, ctx);
     }
-    html += owedGroup(m, ctx, cache, now) + moreGroup(ctx);
+    html += owedGroup(m, ctx, cache, now, coming) + moreGroup(ctx);
     return html;
   }
 
@@ -440,11 +445,11 @@ var NextMoney = (function (root) {
     var bills = (list(cache.purchases) || []).filter(function (p) { return live(p) && p.paymentStatus !== 'paid'; })
       .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
     var rows = bills.slice(0, ENTRY_CAP).map(function (p) {
-      var age = isNum(p.at) ? Math.floor((now - p.at) / DAY) : null;
+      var age = isNum(p.at) ? Math.max(0, Math.floor((now - p.at) / DAY)) : null, amount = u.billAmount(p);      // a bill dated tomorrow is no days old
       return K.row({
-        title: ctx.can('bills') ? String(p.supplier || W.t('n4IBillNoName')) : W.t('n4IBillNoName'),
+        title: ctx.can('bills') && p.supplier && typeof p.supplier !== 'object' ? String(p.supplier) : W.t('n4IBillNoName'),
         sub: age === null ? '' : (age > 30 ? W.t('n4IDays', [age]) : W.t(age === 1 ? 'n4IDay' : 'n4IDays', [age])),
-        right: isNum(p.amount) ? { text: u.rupees(p.amount), tone: age !== null && age > 30 ? 'red' : undefined } : { text: '—' }
+        right: amount !== null ? { text: u.rupees(amount), tone: age !== null && age > 30 ? 'red' : undefined } : { text: '—' }
       });
     });
     return {
@@ -467,38 +472,11 @@ var NextMoney = (function (root) {
           right: isNum(c.pendingFine) ? { text: u.rupees(c.pendingFine), tone: 'red' } : undefined, chevron: !!b
         });
       });
+    var coming = u.arriving(ctx);
     return {
-      name: 'n4Challans', title: W.t('n4MChallansTitle'), detent: 'large',
-      body: rows.length ? K.group({ rows: rows }) : K.empty({ icon: 'check-circle', title: W.t('n4MNoChallans') }),
+      name: 'n4Challans', title: W.t('n4MChallansTitle'), sub: coming || undefined, detent: 'large',
+      body: rows.length ? K.group({ rows: rows }) : coming ? K.skeleton(3) : K.empty({ icon: 'check-circle', title: W.t('n4MNoChallans') }),
       onOpen: function (h) { K.on(h.el, 'n4Bus', function (b) { ctx.open('bus', { id: String(b.args) }, b); }); }
-    };
-  }
-
-  /* money.js tripsOf(): the trips of the period, open ones first, then the most recently closed. Read-only here:
-     allowance and expenses are written on the v2 screen's rules, which this slice does not carry (said in its report). */
-  function tripsSpec(args, ctx) {
-    var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
-    var win = windowOf(args && args.period || state.period, now);
-    var buses = {};
-    (list(cache.buses) || []).forEach(function (b) { if (live(b)) buses[b.id] = b; });
-    var trips = (list(cache.trips) || []).filter(function (t) { return live(t) && isNum(t.startedAt) && t.startedAt >= win.from && t.startedAt <= win.to; });
-    trips.sort(function (a, b) {
-      var ao = a.status !== 'closed', bo = b.status !== 'closed';
-      if (ao !== bo) return ao ? -1 : 1;
-      return (b.closedAt || b.startedAt) - (a.closedAt || a.startedAt);
-    });
-    var rows = trips.slice(0, ENTRY_CAP).map(function (t) {
-      var spent = 0, ok = true;
-      (t.expenses || []).forEach(function (e) { if (isNum(e && e.amount)) spent += e.amount; else ok = false; });
-      var b = buses[t.busId];
-      return K.row({
-        title: b ? String(b.regNo || b.id) : String(t.busId || ''), sub: K.ago(t.startedAt, now),
-        right: { text: t.status === 'closed' ? (ok ? W.t('n4MTripSpent', [u.rupees(spent)]) : W.t('n4MTripShut')) : W.t('n4MTripOpen') }
-      });
-    });
-    return {
-      name: 'n4Trips', title: W.t('n4MTripsTitle'), detent: 'large',
-      body: rows.length ? K.group({ rows: rows }) : K.empty({ icon: 'money', title: W.t('n4MNoTrips') })
     };
   }
 
@@ -518,11 +496,10 @@ var NextMoney = (function (root) {
     App.defineSheet('n4Costliest', costliestSpec);
     App.defineSheet('n4Bills', billsSpec);
     App.defineSheet('n4Challans', challansSpec);
-    App.defineSheet('n4Trips', tripsSpec);
   }
 
   var api = {
-    totals: totals, entries: entries, windowOf: windowOf, PERIODS: PERIODS, STORES: STORES,
+    totals: totals, entries: entries, windowOf: windowOf, periodName: periodName, PERIODS: PERIODS, STORES: STORES,
     body: body, wire: wire, show: show, settle: settle, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

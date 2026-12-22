@@ -187,9 +187,12 @@ var SignIn = (function () {
     if (!c || typeof c.load !== 'function') { if (then) then(); return; }
     if (reading) return;
     reading = true;
-    c.load(['users', 'meta']).then(function () { reading = false; if (then) then(); refresh(); },
+    c.load(['users', 'meta']).then(function () { reading = false; if (then) then(); later(); },
                                    function () { reading = false; if (then) then(); });
   }
+  /* The names came, or did not: nobody asked for this redraw, so it waits for the name or the digit that is being pressed
+     (kit.js afterPress). It took the first tap on a page that had just opened. */
+  function later() { Kit.afterPress(refresh); }
 
   /* v2/login.js askRoster()/keepRoster(): a device that holds nobody asks the server, because otherwise it is stuck for
    * good (the roster comes with a pull, a pull needs a token, a token needs a login, and the login is built from the
@@ -203,7 +206,7 @@ var SignIn = (function () {
     var s = sync(), d = db();
     if (!s || typeof s.roster !== 'function' || !d || typeof d.bulkPut !== 'function') { rosterAsk = 'failed'; return; }
     rosterAsk = 'asking';
-    var fail = function () { rosterAsk = 'failed'; refresh(); };
+    var fail = function () { rosterAsk = 'failed'; later(); };
     try {
       s.roster().then(function (list) { keepRoster(list).then(function (ok) { if (ok) { rosterAsk = 'done'; readRoster(); } else fail(); }); }, fail);
     } catch (e) { fail(); }
@@ -712,7 +715,7 @@ var SignIn = (function () {
     if (st.step === 'who') st.autofocusSearch = !!(root.matchMedia && root.matchMedia('(hover: hover) and (pointer: fine)').matches);
     paint();
     if (st.step === 'pass') warm();
-    readRoster(function () { refresh(); });
+    readRoster(later);
     if (users() !== null) refresh();
   }
 

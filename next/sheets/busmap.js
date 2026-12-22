@@ -636,10 +636,19 @@ var NextBusMap = (function (root) {
     }, delay === undefined ? REFRESH_MS : delay);
   }
 
+  /* While the first copy of the data is arriving (app.js ctx.arriving) nothing is made of the positions: the register and
+     the garage's place are part of it, so every bus would stand under "Plates with no bus" with a Link GPS button, and the
+     place would be called not set. The sheet goes on reading until they are here; without a connection it could not, and
+     then it is made of the GPS events, which come last. */
   function ingest(st, rows, fromPhone, now) {
     var ctx = st.ctx;
     st.fromPhone = fromPhone;
     st.none = !fromPhone && rows.length === 0;
+    if (ctx.arriving && (ctx.arriving(st.again) || (fromPhone && ctx.arriving(st.again, 'gpsevents')))) {
+      st.model = null;
+      st.read = st.failed = fromPhone;
+      return;
+    }
     var idx = eventsIndex(cacheNow().gpsevents);
     st.model = buildModel({ buses: rowsOf(ctx, 'buses').filter(live), rows: rows, idx: idx, garage: garageOf(rowsOf(ctx, 'meta')), now: now, selReg: st.args.reg || '' });
     st.failed = false;
@@ -734,6 +743,7 @@ var NextBusMap = (function (root) {
       name: 'busMap', title: W.t('bmTitle'), detent: 'large', body: body,
       onOpen: function (h) {
         st.h = h; st.open = true; current = st;
+        st.again = function () { if (st.open) read(st); };
         /* a desk pane under 660px keeps the phone layout; read once per open (UI 4.5) */
         st.wide = !!ctx.desk && !!h.el && isNum(h.el.clientWidth) && h.el.clientWidth >= 660;
         listen(st);

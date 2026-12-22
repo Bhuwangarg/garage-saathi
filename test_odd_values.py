@@ -12,7 +12,7 @@ nested places too, and sends it in each way a record reaches the rules:
 
   new        nothing is stored under that id
   whole      over a good record, judged by its stamp (the old build, and every store not merged)
-  change     over a good record, as a change with its base (contract 4.4: the five paired stores)
+  change     over a good record, as a change with its base (contract 4.7: the paired stores)
   put right  the wrong value is what is STORED, and a good record is sent over it
   read       the wrong value is stored, and every role asks for it
 
@@ -91,7 +91,7 @@ REAL = {
                        status="held", photo=PHOTO, items=dict(ac=dict(ok=True, photo=PHOTO, note="n"), horn=dict(ok=False)),
                        decision=dict(verdict="hold", by="u-sup", byRole="supervisor", at=T, reason="r"),
                        pastDecisions=[dict(verdict="hold", by="u-sup", at=T)], failedBefore=["horn"]),
-    "parts": dict(name="Pad", partNo="N1", category="Brakes", unit="pc", qty=5, reorderLevel=2, unitCost=10, photo=PHOTO),
+    "parts": dict(name="Pad", partNo="N1", category="Brakes", unit="pc", qty=5, reorderLevel=2, levelAt=T, unitCost=10, photo=PHOTO),
     "ledger": dict(partId="p1", type="out", qty=1, jobId="j1", by="u-store", at=T, reason="issue"),
     "purchases": dict(supplier="V", amount=100, at=T, billPhoto=PHOTO, items=[dict(partId="p1", qty=1, rate=10)],
                       paymentStatus="due", paidAt=T, paidBy="u-owner"),

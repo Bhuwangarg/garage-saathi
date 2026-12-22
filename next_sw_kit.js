@@ -80,6 +80,8 @@ module.exports = function (port) {
   function copyApp(tree, name) {
     const app = path.join(DATA, name);
     ['next', 'v2', 'icons'].forEach((d) => fs.cpSync(path.join(tree, d), path.join(app, d), { recursive: true }));
+    // and the files at the root that the shell names (/duty.js): a build with one of them missing is never kept
+    (fs.readFileSync(path.join(tree, 'next', 'sw.js'), 'utf8').match(/'\/[\w-]+\.js'/g) || []).forEach((f) => fs.copyFileSync(path.join(tree, f.slice(2, -1)), path.join(app, f.slice(2, -1))));
     return app;
   }
 

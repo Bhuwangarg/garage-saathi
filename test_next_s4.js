@@ -5,7 +5,8 @@
  * What is checked: the register rules (counts, order, the 14 and 30 day lines, the 200 cap), the writes (issue, return,
  * fit, remove) as pure functions and then through the real flows against a fake database (one putMany, re-read before
  * the put, a second save of one pass is one row), the vendor money rule (D12), the print copy (two copies, English
- * whatever the app language, D10), the slot rows and who is drawn them, the words, and the stylesheet's floor. The
+ * whatever the app language, D10), the slot rows and who is drawn them, the words, and the stylesheet's floor. And that
+ * neither register is said to be empty, or counted, while the first copy of the records is still arriving. The
  * sheets' taps need a browser and are test_next_browser.js's. */
 const assert = require('assert');
 const fs = require('fs');
@@ -21,6 +22,7 @@ global.Cost = require(path.join(V2, 'cost.js'));
 global.Caps = require(path.join(V2, 'caps.js'));
 global.App = require(path.join(NEXT, 'app.js'));
 const P = require(path.join(NEXT, 'sheets', 'passes.js'));
+const first = require('./next_first_copy.js');
 
 let fails = 0;
 const queue = [];
@@ -216,6 +218,33 @@ test('pieces register: icons by kind, row text, cap of 200, empty line', () => {
   assert.strictEqual((html.match(/data-act="gpOpenPiece"/g) || []).length, 200);
   assert(/Show 30 more/.test(html)); assert(/k-t-grey/.test(html)); assert(/Piece · S1</.test(html)); assert(/RJ14 PB 8117 · FL/.test(html));
   assert(/No tyres or batteries recorded/.test(P.piecesBody({ state: 'in-service', q: '', shown: 200, partId: '' }, ctx, { components: [], buses, gatepasses: [], jobcards: [], users: [], meta: [] })));
+});
+
+/* A register of half a copy: a pass or a piece that is not in it may only not have come. */
+test('both registers, while the first copy is arriving: nothing is said to be none and nothing is counted, and what has come is drawn', () => {
+  const reg = App.registry().sheets;
+  const books = (o) => Object.assign({ gatepasses: [], components: [], buses, jobcards: [], users: [], meta: [] }, o);
+  const passes = (rows, st) => (over) => {
+    const cache = books({ gatepasses: rows }), ctx = ctxFor('supervisor', cache, over);
+    return '<p>' + reg.passes({}, ctx).sub + '</p>' + P.passesBody(Object.assign({ view: 'vendor', q: '', shown: 200 }, st), ctx, cache);
+  };
+  first.bothWays(passes([]), { whole: () => [W.t('gpAtVendorN', [0]), W.t('gpNone')] });
+  first.bothWays(passes([pass('a')]), { whole: () => [W.t('gpAtVendorN', [1]), W.t('gpOld') + ' 0', W.t('gpAll') + ' 1'], drawn: () => ['Alternator · RJ14 PB 8117'] });
+  first.bothWays(passes([pass('a')], { view: 'old' }), { whole: () => [W.t('gpNoneOld')] });
+  first.bothWays(passes([pass('a')], { view: 'back' }), { whole: () => [W.t('gpNoneBack')] });
+  first.bothWays(passes([pass('a', { status: 'returned', returnedAt: ago(3) })]), { whole: () => [W.t('gpNoneVendor')] });
+  first.bothWays(passes([pass('a')], { q: 'zzz' }), { whole: () => [W.t('shNothing', ['zzz'])] });
+  const pieces = (rows, st) => (over) => {
+    const cache = books({ components: rows }), ctx = ctxFor('store', cache, over);
+    return '<p>' + reg.pieces({}, ctx).sub + '</p>' + P.piecesBody(Object.assign({ state: 'in-service', q: '', shown: 200, partId: '' }, st), ctx, cache);
+  };
+  first.bothWays(pieces([]), { whole: () => [W.t('gpPiecesN', [0]), W.t('gpNoPieces')] });
+  first.bothWays(pieces(comps().slice(0, 1)), { whole: () => [W.t('gpPiecesOne'), W.t('gpStInService') + ' 1', W.t('gpStRemoved') + ' 0'], drawn: () => ['Tyre FL · T-1'] });
+  first.bothWays(pieces(comps(), { state: 'sent-out' }), { whole: () => [W.t('gpPiecesN', [4]), W.t('gpStScrapped') + ' 1'] });
+  first.bothWays(pieces(comps(), { q: 'zzz' }), { whole: () => [W.t('shNothing', ['zzz'])] });
+  const row = (over) => App.slotRows('yardAway', ctxFor('supervisor', books({ gatepasses: [pass('a')] }), over)).join('');
+  assert(!/>1</.test(row({ arriving: () => 'Loading' })), 'the row counts the passes that have come so far');
+  assert(/k-row-r">1</.test(row({ arriving: () => '' })));
 });
 
 test('warranty: in warranty, ended, and none recorded is never "ended"', () => {

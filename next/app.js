@@ -47,6 +47,7 @@ var App = (function (root) {
       shOffline: { en: 'Needs a connection', hi: 'इंटरनेट चाहिए' },
       shNotSent: { en: 'Not sent yet', hi: 'अभी भेजा नहीं गया' },
       shMore: { en: 'Show {0} more', hi: '{0} और दिखाएँ' },
+      shUpdated: { en: 'Updated {0}', hi: '{0} अपडेट हुआ' },
       shNothing: { en: 'Nothing matches {0}', hi: '{0} से कुछ नहीं मिला' },
       shCouldNot: { en: 'Could not load {0}', hi: '{0} लोड नहीं हुआ' },
       shRefresh: { en: 'Could not refresh · {0}', hi: 'ताज़ा नहीं हुआ · {0}' },
@@ -145,9 +146,10 @@ var App = (function (root) {
     return out;
   }
 
-  function slotRows(name, ctx, rec) {
+  /* `range` [from, below]: only the entries whose order is in it, for a host with rows of its own in between. */
+  function slotRows(name, ctx, rec, range) {
     var K = kit();
-    return slotEntries(name, ctx, rec).filter(function (x) { return !x.e.link; }).map(function (x) {
+    return slotEntries(name, ctx, rec).filter(function (x) { return !x.e.link && (!range || (x.ord >= range[0] && x.ord < range[1])); }).map(function (x) {
       var e = x.e, o = { title: x.title, act: undefined };
       var sub = val(e.sub, ctx, rec), right = val(e.right, ctx, rec);
       if (sub !== null && sub !== undefined && sub !== '') o.sub = sub;
@@ -210,7 +212,8 @@ var App = (function (root) {
        3. WRITES ARE LOW-RATE: counts collect in memory, and go out every 20 s while there is anything new, and when
           the page is hidden. The row is read again before the put and the counts are added to what is there (the
           server merges with max, so one person on two phones on one day is under-counted; the sheet says so). */
-  var USAGE_ACTS = ['importExcel:add', 'companyBill:copy', 'seg:money', 'seg:stock', 'seg:people', 'seg:fuel', 'seg:reviews', 'seg:buses'];       // the named acts that are not a slot tap or a save
+  var USAGE_ACTS = ['importExcel:add', 'companyBill:copy', 'seg:money', 'seg:stock', 'seg:people', 'seg:fuel', 'seg:reviews', 'seg:buses',
+    'bill:read', 'part:level', 'supplier:details', 'trip:expenses', 'trip:close'];       // the named acts that are not a slot tap or a save
   var USAGE_MS = 20000;
   var usageQ = {};                                          // row id -> counts not yet written
   var usageTimer = null, usageWired = false;
@@ -335,6 +338,10 @@ var App = (function (root) {
   /* Every field is read live (rows from S.cache at the moment of the call), so a ctx kept by a sheet across a sync
      still sees the new rows. `write` is DB.put and then a re-read of that one store, so the person's own save
      is on screen before the server has heard of it (the local-first rule v2 states). */
+  function clockNow() {
+    var s = root.Sync;
+    try { return (s && s.now) ? s.now() : Date.now(); } catch (e) { return Date.now(); }
+  }
   function context(desk) {
     var r = role();
     var st = state();
@@ -342,10 +349,7 @@ var App = (function (root) {
       user: st.user,
       role: r,
       can: function (cap) { var C = caps(); return !!(C && C.can(r, cap)); },
-      now: function () {
-        var s = root.Sync;
-        try { return (s && s.now) ? s.now() : Date.now(); } catch (e) { return Date.now(); }
-      },
+      now: clockNow,
       rows: function (store) { var a = state().cache && state().cache[store]; return a || []; },
       /* Read, and handed over when nobody is pressing: a sheet that asked for its stores draws itself again with them,
          and that draw would take the button from under the finger. */
@@ -353,10 +357,10 @@ var App = (function (root) {
         var Ca = root.Cache;
         return Promise.resolve(Ca ? Ca.load(names) : null).then(noPress, function (e) { return noPress().then(function () { throw e; }); });
       },
-      write: function (store, obj) {
+      write: function (store, obj, own) {                 // `own`: see DB.put
         var D = root.DB;
         if (!D) return Promise.reject(new Error('no database'));
-        return Promise.resolve(D.put(store, obj)).then(function (saved) {
+        return Promise.resolve(D.put(store, obj, own)).then(function (saved) {
           var Ca = root.Cache;
           return Promise.resolve(Ca ? Ca.load([store]) : null).then(function () {
             if (sess()) sess().redraw();
@@ -367,10 +371,116 @@ var App = (function (root) {
       open: function (name, args, originEl) { return sheet(name, args, originEl); },
       go: function (id) { return go(id); },
       redraw: function () { if (sess()) sess().redraw(); },
+      arriving: arriving,
       desk: !!desk
     };
     return c;
   }
+
+  /* ===== The first copy ====================================================================================== */
+
+  /* On a first sign-in the stores fill page by page, in seconds on a good line and in minutes on a bad one, and a list
+     that is empty meanwhile is empty because its rows are not here yet. A mechanic with seven jobs read "No job for you
+     right now", and a supervisor "0 buses in the workshop" (review, 22 Dec 2026). So until the first copy is whole a
+     screen calls nothing empty and gives no figure of the whole: it draws the kit's skeleton, as it does over a store
+     it has not read, and says "Loading" where its count stands. The rows that have come are drawn as they come. The
+     live app's Today does the same (v2/screens/today.js, audit A5).
+
+     Session.replica().filling asks this of every poll. Here it is asked of the first copy alone:
+       - once one whole sync is done (Sync's lastSyncAt, which each person's copy has of its own) it is never asked
+         again, so a morning's catching up takes no list away;
+       - it ends at the top of the server's table as it stood when the copy began. What is saved meanwhile puts that top
+         up again and `filling` with it, and a tracker saves an event every few seconds;
+       - it ends when the stores have been read again, not when the last page is on the device: in between, a screen
+         would still say it of the rows it read before.
+     A store that cannot be read has no part in it, so no screen waits for one.
+     The GPS events come after everything else (PullApply's last pass) and can take as long again. Nothing waits for them
+     but what is made of them alone. */
+  var LOOK_MS = 300;
+  var copies = { most: copyOf(null), gps: copyOf(null) };
+  var plain = 0;               // how often the answer was given to somebody with no redraw of its own (see sheet())
+
+  function copyOf(id) { return { who: id, top: 0, due: false, again: [] }; }
+  function syncInfo() {
+    var s = root.Sync;
+    try { return s && s.info ? s.info() : null; } catch (e) { return null; }
+  }
+  function here(k, i) {
+    var c = copies[k];
+    if (!c.top) c.top = Number(i.tableMax) || 0;
+    return !!i.lastSyncAt || (c.top > 0 && (k === 'gps' ? i.lastRevDeferred : i.lastRev) >= c.top);
+  }
+
+  /* ctx.arriving(redraw): '' when the first copy is on the device, else what to say of it: "Loading", or that it needs a
+     connection. `redraw` is an open sheet's own, called once when the copy is here: Session draws the screen again and
+     never a sheet. ctx.arriving(redraw, 'gpsevents') asks it of the GPS events. */
+  function arriving(redraw, store) {
+    var k = store === 'gpsevents' ? 'gps' : 'most', u = state().user, i = syncInfo();
+    if (!u || !i) return '';
+    if (copies[k].who !== u.id) copies[k] = copyOf(u.id);
+    var c = copies[k];
+    if (!c.due) {
+      if (here(k, i)) return '';
+      c.due = true;
+      look(k);
+    }
+    if (typeof redraw !== 'function') plain++;
+    else if (c.again.indexOf(redraw) < 0) c.again.push(redraw);
+    return t(i.status === 'offline' || i.status === 'nosession' ? 'shOffline' : 'kitLoading');
+  }
+  function look(k) {
+    var c = copies[k];
+    setTimeout(function () {
+      var u = state().user, i = syncInfo();
+      if (c !== copies[k]) return;
+      if (!u || u.id !== c.who || !i) { copies[k] = copyOf(null); return; }     // signed out, and the open sheets with it
+      if (!here(k, i)) { look(k); return; }
+      var ctx = context(false), done = function () {
+        if (c !== copies[k]) return;
+        var again = c.again;
+        c.due = false;
+        c.again = [];
+        underTyping(function (onScreen) {
+          again.forEach(function (fn) {
+            try { fn(); } catch (e) { if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e); }
+          });
+          /* Session leaves a screen alone while somebody types in a search box on it, and until they left the box it
+             would say "Loading" over the rows that have come. So it is drawn now, and they type on. */
+          if (onScreen) draw(); else ctx.redraw();
+        });
+      };
+      ctx.load(Object.keys(state().cache || {})).then(done, done);
+    }, LOOK_MS);
+  }
+
+  /* ===== Pages =============================================================================================== */
+
+  /* The sheets that are read and not filled in. Such a sheet is drawn from its spec when it opens, and it went on saying
+     what it said then. At the desk a person whose note had just been saved still had "No notes yet", a bus whose company
+     had been saved "Not recorded", and a renamed person the old name; on the phone too a job card made from a bus was not
+     among the bus's cards (real saves, 22 Dec 2026). What people do next is enter it again. So the open ones are drawn
+     again with every redraw of the screen, which a save brings and a change made elsewhere too, and when the sheet over one
+     closes: only if they say something else by then (kit.js renew), and scrolled to where they were.
+     There are two kinds. The ones named here have nothing of their own: each is made again from its spec. One that keeps
+     something, what is searched for or which list is on show, or that has more to draw than its body, says in its spec how it
+     draws itself: `fresh(handle)`. The lists of bills, suppliers, passes, tyres and parts running low, every job card and
+     the job card itself had no such thing, and a storekeeper's list said "Unpaid" of a bill the owner had paid while it was
+     open (a review, the same day).
+     A step or a list that stands in a sheet in place of its view (step.js; jobcard.js pickInto) is never drawn over: when
+     it ends it draws the view itself, from the records as they are by then. (A step that is only read says how it is
+     drawn again, step.js `fresh`.) A form is no page and has no `fresh`: what stands in its boxes would go.
+     test_next_pages_browser.js. */
+  var PAGES = ['bus', 'person', 'profile', 'yardMech', 'mechBoard', 'myScore', 'gpPiece', 'ctBill', 'moneyCategory', 'n4Costliest',
+    'n4Bills', 'n4Challans', 'byCompany', 'companyBill', 'crewDocView'];
+  var pages = [];              // the open ones, each as what draws it again; the one in front is last
+  function drawPages() {
+    if (!state().user) return;
+    pages.slice().forEach(function (again) {
+      try { again(); } catch (e) { if (typeof console !== 'undefined' && console.error) console.error('[next] draw failed', e); }
+    });
+  }
+  /* a title, a sub-line or a body as it is put on the sheet: text, or { html } */
+  function said(v) { return !v ? '' : v.html !== undefined ? String(v.html) : kit().esc(v); }
 
   /* ===== Sheets ============================================================================================== */
 
@@ -386,23 +496,68 @@ var App = (function (root) {
     }
     var K = kit();
     usageCount('screens', name);
+    var was = plain;
     var spec = fn(args, context(isDesk()));
+    var waits = plain !== was;                 // it says of something that it is still arriving, and is drawn once
     if (!spec) return null;
     /* A sheet function may return the spec (the contract), or a handle it opened itself (it has .el and
        .close): both work. A spec may carry `onOpen(handle)`, called here right after the kit opens it, which is
        where a sheet wires Kit.on(handle.el, ...) -- the spec is all the sheet function has handed over, so
-       without this nothing could be tapped. The kit ignores keys it does not know. */
+       without this nothing could be tapped. It may carry `fresh(handle)` too (Pages, above). The kit ignores keys it does
+       not know. */
     if (spec.el && typeof spec.close === 'function') return spec;
     var open = function (s) {
-      var o = {};
+      var o = {}, h = null, run = s.onOpen;
       for (var k in s) o[k] = s[k];
       if (!o.name) o.name = name;
       if (originEl && !o.origin) o.origin = originEl;
-      var wire = usageWatch(o.name, o);
-      var h = K.sheet.open(o);
-      if (h) wire(h.el);
-      if (h && typeof s.onOpen === 'function') s.onOpen(h);
-      return h;
+      var wire = usageWatch(o.name, o), closed = o.onClose, page = PAGES.indexOf(name) >= 0, own = s.fresh;
+      /* As it is now: by its own `fresh`, else made again and drawn if it says something else. `o` too: the desk draws a
+         sheet again from it. A sheet whose own record had not come had nothing to wire until now, unless it has been closed
+         or is under another. When the record went, the same name can give another sheet (a paper that was taken off its
+         person: the form for a new one), and that one is not drawn in this one's place.
+         (One that hands over a promise of its spec is not made again. None does.) */
+      var again = function () {
+        if (!h) return;
+        if (h.el.__step && h.el.__step.fresh) h.el.__step.fresh();
+        if (h.el.querySelector('.fl-backrow')) return;
+        if (typeof own === 'function') { own(h); return; }
+        var n = fn(args, context(isDesk()));
+        if (!n || n.body === undefined || (n.name || name) !== o.name) return;
+        ['title', 'sub'].forEach(function (k) {
+          var line = h.el.querySelector('.k-sheet-' + k), was = said(o[k]);
+          o[k] = n[k];
+          if (line && said(n[k]) !== was) line.innerHTML = said(n[k]);
+        });
+        o.body = n.body;
+        h.renew(n.body);
+        if (typeof run !== 'function' && typeof n.onOpen === 'function') {
+          run = n.onOpen;
+          own = n.fresh;
+          enlist();
+          if (h.el.isConnected) run(h);
+        }
+      };
+      var enlist = function () { if ((page || typeof own === 'function') && pages.indexOf(again) < 0) pages.push(again); };
+      /* The kit and the desk run it themselves where a sheet opens after a question ("Discard this?"), and the desk each
+         time it draws the sheet: that is where its handle is known in every case. */
+      o.onOpen = function (x) {
+        h = x;
+        enlist();
+        if (typeof run === 'function') run(x);
+        if (waits) { waits = false; arriving(again); }              // ...so it is made again when the copy is here
+      };
+      o.onClose = function () {
+        var i = pages.indexOf(again);
+        if (i >= 0) pages.splice(i, 1);
+        closed();
+        /* the one under it is in front again: on the phone it stands there and may be pressed by now, at the desk it is
+           drawn next, from its spec */
+        if (K.afterPress) K.afterPress(drawPages); else drawPages();
+      };
+      var up = K.sheet.open(o);
+      if (up) { wire(up.el); o.onOpen(up); }
+      return up;
     };
     if (typeof spec.then === 'function') return spec.then(function (s) { return s ? open(s) : null; });
     return open(spec);
@@ -541,7 +696,22 @@ var App = (function (root) {
       drawScreen(id, ctx);
       els.tabs.innerHTML = h.tabs ? K.tabbar({ items: tabItems(h), on: id }) : '';
     }
+    drawPages();
     if (opts && opts.entered) unlock();
+  }
+
+  /* fn draws screens or sheets again, and somebody may be typing in a search box of one. A screen and a sheet keep what is
+     searched for and put it in the new box; here the cursor is put back where it was. fn is told whether that box is on
+     the screen (on the desk a sheet is too). */
+  function underTyping(fn) {
+    var box = doc() && doc().activeElement;
+    if (!box || !box.classList || !box.classList.contains('k-search-in')) { fn(false); return; }
+    var from = box.selectionStart, to = box.selectionEnd, within = box.closest('[data-sheet]') || doc();
+    fn(!!box.closest('#screen'));
+    var now = within.querySelector('#' + box.id);
+    if (!now) return;
+    now.focus({ preventScroll: true });
+    now.setSelectionRange(from, to);
   }
 
   /* A tab. Instant, nothing animates (4.12). Tapping the one already open goes to its top and clears its search. */
@@ -588,8 +758,10 @@ var App = (function (root) {
   /* Session.hooks.askPin: nobody is signed in. user is the person to open the PIN pad on (a chosen sign-out, or a
      session that ended -- note 'ended' says why), or null for a device that has no one yet: the last person
      who signed in here if there is one (UX Sign-in B), else the welcome (A). */
+  var asked = 0;               // how often the gate has been put up: unlock() below
   function askPin(user, note) {
     if (!build()) return;
+    asked++;
     var K = kit();
     if (note === 'ended' && user) { lastUser = user.id; lastRoute = state().route || shown; } else if (!note) { lastUser = null; lastRoute = null; }
     closeSheets();
@@ -624,18 +796,22 @@ var App = (function (root) {
   }
 
   /* Row M11. The frame has been drawn under the gate (draw(opts.entered)), so the gate goes out and the frame
-     comes in together, starting only after the frame has painted once: two animation frames. */
+     comes in together, starting only after the frame has painted once: two animation frames. Somebody who signs out
+     before it is over, or a session that ends then, has the gate up again: that one stays. It was emptied and hidden
+     with the frame hidden too, and the page was blank until it was loaded again. */
   function unlock() {
-    var f = els.frame, g = els.gate;
+    var f = els.frame, g = els.gate, was = asked;
     if (!g || g.hidden || !g.firstChild) { if (g) g.hidden = true; return; }
     f.classList.add('fr-unlock-pre');
     var raf = root.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
     raf(function () { raf(function () {
       f.classList.remove('fr-unlock-pre');
+      if (was !== asked) return;
       f.classList.add('fr-unlock-in');
       g.classList.add('fr-unlock-out');
       setTimeout(function () {
         f.classList.remove('fr-unlock-in');
+        if (was !== asked) return;
         g.className = 'fr-gate';
         g.innerHTML = '';
         g.hidden = true;
@@ -682,9 +858,10 @@ var App = (function (root) {
     if (started) return;
     started = true;
     watchErrors();
+    root.Kit.setClock(clockNow);
     if (!build()) { started = false; return; }
-    /* The two hooks are the whole of the frame's side of Session. */
-    sess().start({ draw: draw, askPin: askPin });
+    /* The three hooks are the whole of the frame's side of Session. */
+    sess().start({ draw: draw, askPin: askPin, sheets: drawPages });
   }
 
   var api = {

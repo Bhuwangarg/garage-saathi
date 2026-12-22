@@ -183,6 +183,7 @@ var Desk = (function (root) {
     up.detail.innerHTML = entryHtml(e.spec, backLabelFor(i));
     var el = up.detail.firstChild;
     e.h.el = el;
+    K().said(bodyOf(e), e.spec.body || '');
     /* typing marks the entry, as the kit marks a sheet and by its rule (kit.js typed: a search box is not typing), on
        each element it is drawn onto */
     el.addEventListener('input', function (ev) { if (K().typed(ev)) e.dirty = true; });
@@ -190,16 +191,18 @@ var Desk = (function (root) {
   }
 
   function handleFor(entry) {
+    function draw(html, over) {
+      var b = entry.h.el && bodyOf(entry);
+      if (!b) return;
+      var s = b.scrollTop;
+      if (over) { K().said(b, html); b.innerHTML = html; } else if (!K().renew(b, html)) return;
+      b.scrollTop = s;
+    }
     return {
       el: null,
-      update: function (html) {
-        if (!entry.h.el) return;
-        var b = entry.h.el.querySelector('.k-sheet-body');
-        if (!b) return;
-        var s = b.scrollTop;
-        b.innerHTML = html;
-        b.scrollTop = s;
-      },
+      update: function (html) { draw(html, true); },
+      renew: function (html) { draw(html, false); },
+      dirty: function (on) { if (on !== undefined) entry.dirty = !!on; return entry.dirty; },      // kit.js handleOf
       close: function () { closeEntry(entry); }
     };
   }
@@ -216,12 +219,31 @@ var Desk = (function (root) {
     showTop();
   }
 
+  /* A sheet that something is filled in on. What stands in its boxes stands nowhere else. (A search does: its list keeps it.) */
+  function isForm(el) { return !!el.querySelector('input:not([type="file"]):not(.k-search-in), textarea, select'); }
+  function bodyOf(e) { return e.h.el.querySelector('.k-sheet-body'); }
+
+  /* The one beneath is in front again, scrolled to where it was left. A form comes back on the element it was filled in
+     on, as it does on the phone. Drawn from its spec it came back empty: the office typed a new driver's lines, was asked
+     "Already in the crew bank?", went back to correct the number and found nothing there (22 Dec 2026). One that also
+     shows a record that others change is told that it is back (`onReturn` of its spec) and says so itself, around what was
+     typed: a gate check sent to the office again (inbox.js, tonight.js). Every other sheet is drawn again, and says what
+     is true by now (app.js, Pages). */
   function showTop() {
     var n = up.stack.length;
     if (!n) { restoreBase(); return; }
     var e = up.stack[n - 1];
-    paintEntry(n - 1);
-    if (typeof e.spec.onOpen === 'function') e.spec.onOpen(e.h);
+    function placed() { if (up && up.stack[n - 1] === e && bodyOf(e)) bodyOf(e).scrollTop = e.at || 0; }
+    if (isForm(e.h.el)) {
+      up.detail.innerHTML = '';
+      up.detail.appendChild(e.h.el);
+      placed();
+      if (typeof e.spec.onReturn === 'function') e.spec.onReturn(e.h);     // what it has to say may stand at its top
+    } else {
+      paintEntry(n - 1);
+      if (typeof e.spec.onOpen === 'function') e.spec.onOpen(e.h);
+      placed();
+    }
   }
 
   /* The pane when no sheet is in it: Today's screen on the one place that has no list, else "Nothing selected" and
@@ -295,7 +317,9 @@ var Desk = (function (root) {
       clearStack();
       up.selKey = key;
     }
-    var entry = { spec: spec, h: null, dirty: !!spec.confirmClose };
+    var under = up.stack[up.stack.length - 1];
+    if (under && bodyOf(under)) under.at = bodyOf(under).scrollTop;
+    var entry = { spec: spec, h: null, at: 0, dirty: !!spec.confirmClose };
     entry.h = handleFor(entry);
     up.stack.push(entry);
     paintEntry(up.stack.length - 1);

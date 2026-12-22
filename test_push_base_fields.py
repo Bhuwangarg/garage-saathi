@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Each field of a record base and touched apply to, by each role that writes it, old copy or latest: as 4.7 says.
 
-Contract 4.7 as revised on 19 Dec. A write of jobcards, buses, drivers, components or gatechecks sent with `base`
-and `touched` keeps the stored value of every top-level field `touched` does not name, put back before the guards;
+Contract 4.7 as revised on 19 Dec. A write of jobcards, buses, drivers, components or gatechecks, and since 22 Dec
+of breakdowns, vendors or purchases, sent with `base` and `touched` keeps the stored value of every top-level field `touched` does not name, put back before the guards;
 a field it names and leaves out stays out, unless a rule of 4.4 keeps it (a reading, a list, a map, a card's
 parts, a piece's history) or the sender's role never receives it. push() holds such a field as None through the
 guards (_keep_untouched), so that a guard reading a missing field as "keep" refuses its removal as it refuses its
@@ -12,7 +12,8 @@ what the guards decide, on the fields people are known to change. This checks th
 realistic record of each store -- the shapes v2_layout_fleet.py's fleet and Next write: a job card open, sent
 outside, closed, signed off; a bus; a crew record seated and one marked left; a tyre; a gate round open, with the
 office (the office deciding), held (the one who ran it re-checking) and a driver's own with the office (the office
-deciding, on a copy older in another field) -- each field named and left out in turn, by each role that may write
+deciding, on a copy older in another field); a breakdown with its job card and hours; a supplier; a bill to pay and
+one paid -- each field named and left out in turn, by each role that may write
 the store, on the latest copy and on a copy from before somebody else's change.
 
 What must hold, for each push:
@@ -29,7 +30,7 @@ named: every field as stored, or refused with the row as it was (no field the pu
 
 What it does not judge is whether a push should have been refused: test_push_base.py does, case by case.
 
-Drives push() against a throwaway SQLite file; 1,732 pushes, under ten seconds.
+Drives push() against a throwaway SQLite file; 2,042 pushes, about ten seconds.
 
     /usr/bin/python3 test_push_base_fields.py
 """
@@ -211,13 +212,47 @@ def gate(rid, state):
         "ok": True, "photo": "/uploads/blankets-2.jpg"})})], {}
 
 
+def trouble(rid, state):
+    t0 = stamp()
+    must(push(SUP, "breakdowns", {"id": rid, "busId": "b1", "system": "brakes", "description": "Pedal soft near Shahpura",
+                                  "at": t0 - 3600000, "place": "Shahpura", "odometer": 412000, "downtimeHours": None,
+                                  "towed": False, "jobId": None, "reportedBy": SUP["id"], "createdAt": t0}, t0),
+         "logging " + rid)
+    # Since: the job card made for it on one phone, while the hours off the road are typed at the desk.
+    return "breakdowns", rid, [(SUP2, {"jobId": "jc-1", "towed": True})], {}
+
+
+def supplier(rid, state):
+    t0 = stamp()
+    must(push(STORE, "vendors", {"id": rid, "name": "Sharma Auto Spares", "category": "Filters", "isRepairVendor": False,
+                                 "phone": "9829012345", "email": "", "gstin": "", "city": "Jaipur", "notes": "",
+                                 "createdAt": t0}, t0), "making " + rid)
+    return "vendors", rid, [(SUP, {"phone": "9829054321", "gstin": "08ABCDE1234F1Z5"})], {}
+
+
+def bill(rid, state):
+    t0 = stamp()
+    must(push(STORE, "purchases", {"id": rid, "supplier": "Sharma Auto Spares", "vendorId": "vend-1", "billNo": "SA-77",
+                                   "billPhoto": "/uploads/bill.jpg", "amount": 4800, "items": "Clutch plate x2",
+                                   "lines": [{"partId": "p-1", "qty": 2, "cost": 2400}], "paymentStatus": "pending",
+                                   "paidAt": None, "paidBy": None, "at": t0, "by": STORE["id"], "gstin": "",
+                                   "readByAi": {"at": t0, "total": 4800}}, t0), "entering " + rid)
+    if state == "paid":
+        latest(STORE, "purchases", rid, paymentStatus="paid", paidAt=stamp(), paidBy=STORE["id"])
+    # Since: the office corrects the bill. The storekeeper, who may only mark one paid, marks the bill they see.
+    pay = {"paymentStatus": "paid", "paidAt": stamp(), "paidBy": STORE["id"]}
+    return "purchases", rid, [(OWNER, {"amount": 4700, "billNo": "SA-78"})], {} if state == "paid" else {STORE["id"]: pay}
+
+
 SCENES = [(card, "open", (OWNER, SUP, STORE, MECH)), (card, "outside", (OWNER, SUP, STORE, MECH)),
           (card, "done", (OWNER, SUP, STORE, MECH)), (card, "verified", (OWNER, SUP, STORE, MECH)),
           (bus, "", (OWNER, SUP)),
           (crew, "seated", (OWNER, SUP, CM)), (crew, "left", (OWNER, SUP, CM)),
           (piece, "", (OWNER, SUP, STORE, CM)),
           (gate, "open", (SUP, SUP2, OWNER)), (gate, "awaiting", (SUP, SUP2, OWNER)),
-          (gate, "held", (SUP, SUP2, OWNER)), (gate, "driver", (DRV, SUP, OWNER))]
+          (gate, "held", (SUP, SUP2, OWNER)), (gate, "driver", (DRV, SUP, OWNER)),
+          (trouble, "", (OWNER, SUP)), (supplier, "", (OWNER, SUP, STORE)),
+          (bill, "pending", (OWNER, SUP, STORE)), (bill, "paid", (OWNER, SUP, STORE))]
 
 # What the server works out itself on a write it lets through, whatever the body held: a piece's refurbishment
 # count from its history (contract 4.3; the fleet's pieces carry a count their history does not bear out), and a
@@ -374,7 +409,9 @@ for make, state, writers in SCENES:
                     problems.append("%s: %s" % (where, "; ".join(wrong)))
 print("%d pushes, %d answered, %d raised, %d with a field wrong" % (pushes, answered, raised, len(problems)))
 print("  " + ", ".join("%s %d applied, %d refused" % (st, tally.get((st, "applied"), 0), tally.get((st, "refused"), 0))
-                       for st in ("jobcards", "buses", "drivers", "components", "gatechecks")))
+                       for st in sorted(S._PAIRED_STORES)))
+check("every store that takes base and touched has a record here",
+      {st for st, _ in tally} == set(S._PAIRED_STORES), str(sorted(set(S._PAIRED_STORES) - {st for st, _ in tally})))
 for p in problems[:40]:
     print("   " + p)
 check("every push is answered, applied or refused, and none raises", raised == 0 and answered == pushes,

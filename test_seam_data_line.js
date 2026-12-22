@@ -79,9 +79,9 @@ const checkIn = (d, id, at) => d.ctx().write('attendance', d.Profile.record({ id
 async function lost(d, change, meanwhile) {
   await sync(d);
   await change();
-  d.net.cut = 1;
+  d.net.cut = 1; d.net.dead = true;       // and nothing gets through until its signal is back: on a slow machine it had sent again by the next line
   await d.Sync.tick(); await d.quiet();
-  const first = d.pushes().pop(), recs = JSON.parse(first.body).records.map((r) => [r.store, r.id]), was = {};
+  const first = d.pushes().filter((e) => e.cut).pop(), recs = JSON.parse(first.body).records.map((r) => [r.store, r.id]), was = {};
   for (const [st, id] of recs) was[id] = await K.row(st, id);
   check('the server has it, and the phone knows only that the line failed: ' + recs.length + ' waiting', first.cut && first.status === 200 && first.reply.applied === recs.length && same(d.owes(), { waiting: recs.length, aside: [], told: 0 }),
     { answer: first.reply && { applied: first.reply.applied, refused: first.reply.refused }, owes: d.owes() });
@@ -90,9 +90,11 @@ async function lost(d, change, meanwhile) {
   await d.sync({ tries: 12 });
   return { recs, was };
 }
-/* Every record of it went twice, the same both times. */
+/* Every record of it went twice, the same both times. A bill made here, whose store says what it changed, names all of
+ * it the first time and, with nothing changed since, nothing the second (contract 4.7, "A record made on the phone"). */
 function twice(d, recs) {
-  check('...it went twice, the same both times', recs.every(([st, id]) => { const s = d.sent(st, id).slice(-2); return s.length === 2 && ['data', 'updatedAt', 'base', 'touched'].every((k) => same(s[0][k], s[1][k])); }),
+  const named = (a, b) => same(a.touched, b.touched) || (a.base === 0 && same(b.touched, []));
+  check('...it went twice, the same both times', recs.every(([st, id]) => { const s = d.sent(st, id).slice(-2); return s.length === 2 && ['data', 'updatedAt', 'base'].every((k) => same(s[0][k], s[1][k])) && named(s[0], s[1]); }),
     recs.map(([st, id]) => [id, d.sent(st, id).map((x) => ({ at: x.updatedAt, base: x.base, touched: x.touched }))]));
 }
 /* Applied once: each row is still the one the first sending left, its stamp and its place in the table included. A close

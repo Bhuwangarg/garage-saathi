@@ -13,6 +13,7 @@
  *   - an unknown stock figure is never "none left" (v2's three zeroes), and Order is drawn only for a real zero
  *   - a control is drawn only to a role that holds its cap, and every control a cap names is in the markup
  *   - what the part sheet offers a role is what the server takes from it, for all eight (next_server_roles.js)
+ *   - while the first copy of the records is arriving, nothing here is called empty and no figure is worked out of half of it
  *   - every word the two files register has English and Hindi
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
@@ -42,6 +43,7 @@ global.fmt = require(path.join(ROOT, 'v2', 'fmt.js'));
 global.Seats = require(path.join(ROOT, 'v2', 'seats.js'));
 const Caps = require(path.join(ROOT, 'v2', 'caps.js'));
 global.Caps = Caps;
+const first = require('./next_first_copy.js');
 const V2Store = require(path.join(ROOT, 'v2', 'screens', 'store.js'));
 
 /* A stub App records what the two files register. profile.js is loaded for real: Me calls Profile.state / checkIn. */
@@ -51,6 +53,7 @@ global.App = {
   defineSheet(n, fn, c) { reg.sheets[n] = fn; if (c) reg.controls[n] = c; }
 };
 global.Profile = require(path.join(NEXT, 'screens', 'profile.js'));
+global.NextBillRead = require(path.join(NEXT, 'sheets', 'billread.js'));
 const C = require(path.join(NEXT, 'screens', 'counter.js'));
 const M = require(path.join(NEXT, 'screens', 'me.js'));
 
@@ -271,7 +274,7 @@ test('receive writes what v2 writes: the bill, each part up with a weighted pric
   const draft = { supplier: 'Balaji Spares', billNo: '2299', total: 2 * 5000 + 3 * 200, gstin: '', model: '', paid: 'pending',
     lines: [{ partId: 'p1', qty: '2', rate: '5000', unit: 'pc' }, { partId: 'p2', qty: '3', rate: '200', unit: 'L' }] };
   const want = V2Store.receiveWrites(draft, parts, vendors, who, NOW);
-  const got = C.receiveWrites({ supplier: 'Balaji Spares', billNo: '2299', date: '', items: [
+  const got = C.receiveWrites({ supplier: 'Balaji Spares', billNo: '2299', date: '', total: 10600, items: [
     { partId: 'p1', qty: 2, rate: 5000 }, { partId: 'p2', qty: 3, rate: 200 }] }, parts, vendors, who, NOW);
   const strip = (w) => ({ vendor: w.vendor, made: w.made, parts: w.parts, items: w.items,
     purchase: Object.assign({}, w.purchase, { id: 'X' }), ledger: w.ledger.map((l) => Object.assign({}, l, { id: 'X' })) });
@@ -294,18 +297,29 @@ test('a bill dated earlier is filed on that date; dated today it is stamped now'
   assert.strictEqual(new Date(old.purchase.at).getDate(), 1);
   assert.strictEqual(old.ledger[0].at, NOW, 'the stock moved today whatever the bill says');
 });
-test('stock arrived: Save is disabled until there is a photo, a supplier and an item, with the one hint', () => {
-  const st = { photo: '', supplier: '', newSupplier: '', items: [] };
-  assert.strictEqual(C.receiveReady(st).ok, false);
-  assert.strictEqual(C.receiveReady(st).hint, 'Photograph the bill, choose the supplier and add an item.');
+test('stock arrived: Save is disabled until there is a photo, a supplier, an item and a total, and the hint names the first one missing', () => {
+  const st = C.newDraft(NOW);
+  const hint = () => { const r = C.receiveReady(st); return r.ok ? 'ok' : r.hint; };
+  assert.strictEqual(hint(), 'Take the photo of the bill.');
   st.photo = 'data:image/jpeg;base64,xx';
-  assert.strictEqual(C.receiveReady(st).ok, false);
+  assert.strictEqual(hint(), 'Choose the supplier.');
   st.supplier = 'Balaji Spares';
-  assert.strictEqual(C.receiveReady(st).ok, false);
-  st.items = [{ partId: 'p1', qty: 1, rate: 10 }];
-  assert.strictEqual(C.receiveReady(st).ok, true);
-  st.supplier = ''; st.newSupplier = 'Someone New';
-  assert.strictEqual(C.receiveReady(st).ok, true, 'a typed new supplier counts');
+  assert.strictEqual(hint(), 'Add an item with its part and how many.');
+  st.lines = [{ key: 'l1', text: 'Freight', qty: 1, rate: 600 }];
+  assert.strictEqual(hint(), 'Add an item with its part and how many.', 'a line of no part is not an item');
+  st.lines = []; st.items = [{ key: 'k1', partId: 'p1', qty: 1, rate: 0 }];
+  assert.strictEqual(hint(), 'Type the bill total.');
+  st.items[0].rate = 10;
+  assert.strictEqual(hint(), 'ok', 'the total follows the items until one is typed');
+  st.totalBy = 'own'; st.total = '';
+  assert.strictEqual(hint(), 'Type the bill total.');
+  ['0', '-5', 'ten', '1.2.3'].forEach((v) => { st.total = v; assert.strictEqual(hint(), 'Type the bill total.', v); });
+  st.total = '1,250.50';
+  assert.strictEqual(hint(), 'ok');
+  st.items[0].qty = 0;
+  assert.strictEqual(hint(), 'Add an item with its part and how many.', 'a line the reader could not count');
+  st.items[0].qty = 1; st.supplier = ''; st.newSupplier = 'Someone New';
+  assert.strictEqual(hint(), 'ok', 'a typed new supplier counts');
   const spec = reg.sheets.stockIn(undefined, ctxFor('store'));
   assert.ok(has(spec.body, 'Photograph the bill') && has(spec.body, 'Add an item'));
   assert.ok(has(spec.actions.join(''), 'data-control="stockin-save"') && has(spec.actions.join(''), 'aria-disabled="true"'));
@@ -481,6 +495,49 @@ test('my reports: mine only, newest first, with what became of each', () => {
 
 /* ------------------------------------------------------------------ 5. words, controls, floor */
 
+/* ------------------------------------------------------------------ the first copy of the records is still arriving */
+
+const NONE = {};
+Object.keys(CACHE).forEach((s) => { NONE[s] = []; });
+
+test('the Counter while the first copy is arriving: not "Nobody is waiting", not "No shelf has been counted yet", no match worked out of half the counts', () => {
+  C._reset();
+  const draws = (cache, o) => (over) => C.html(ctxFor('store', over, cache), Object.assign({ ready: true }, o));
+  first.bothWays(draws(NONE), { whole: () => [W.t('ctNobody'), W.t('ctNoCountYet')] });
+  first.bothWays(draws(CACHE), {
+    drawn: () => ['Clutch Plate × 1', 'Coolant 5 L × 5', 'Brake Pad Set'],
+    whole: () => [W.t('ctLeft', [3]), W.t('ctMatch', [50])]
+  });
+  /* more than fit: the way to all of them is there, and how many there are is not said of half */
+  const lots = Object.assign({}, CACHE, {
+    parts: [1, 2, 3, 4, 5, 6].map((n) => ({ id: 'low' + n, name: 'Low part ' + n, qty: 1, reorderLevel: 5 })),
+    jobcards: Array.from({ length: 21 }, (x, n) => ({ id: 'w' + n, busId: 'b1', status: 'in-progress', partRequests: [{ id: 'w' + n + 'r', partId: 'low1', qty: 1, status: 'requested', requestedAt: NOW - 60000 }] }))
+  });
+  first.bothWays(draws(lots), { drawn: () => ['Low part 5'], whole: () => [W.t('seeAll') + ' 21', W.t('seeAll') + ' 6'] });
+  ['ctMoreWaiting', 'ctLow'].forEach((act) => assert.ok(has(draws(lots)({ arriving: () => 'Loading' }), 'data-act="' + act + '"'), act));
+  /* the search field says how many parts there are to find: the whole number, or none */
+  const box = (over) => /placeholder="([^"]*)"/.exec(draws(CACHE)(over))[1];
+  assert.deepStrictEqual([box({ arriving: () => 'Loading' }), box({})], [W.t('ctSearchAny'), W.t('ctSearchN', [4])]);
+  first.bothWays(draws(CACHE, { query: 'gearbox' }), { whole: () => [W.t('ctNoResults', ['gearbox'])], silent: true });
+  first.bothWays(draws(CACHE, { query: 'clutch' }), { drawn: () => ['Clutch Plate'], quiet: true });
+});
+test('the part sheet and the bills while the first copy is arriving: no "Nothing has moved yet", no figure of a month half here, no "No supplier bills yet"', () => {
+  const sheet = (name, args, cache) => (over) => { const s = reg.sheets[name](args, ctxFor('store', over, cache)); return s.title + ' ' + (s.sub || '') + ' ' + s.body; };
+  first.bothWays(sheet('part', { id: 'p1' }, Object.assign({}, NONE, { parts })), { whole: () => [W.t('ctNoHistory'), W.t('ctIssuedMonth') + ' 0'], drawn: () => ['Clutch Plate'] });
+  first.bothWays(sheet('part', { id: 'p1' }, CACHE), { whole: () => [W.t('ctIssuedMonth') + ' 1'], drawn: () => [W.t('ctHistory')], quiet: true });
+  first.bothWays(sheet('bills', undefined, NONE), { whole: () => [W.t('ctNoBills')], silent: true });
+  first.bothWays(sheet('bills', undefined, CACHE), { drawn: () => ['Balaji Spares', 'Sharma Auto Electricals'], quiet: true });
+});
+test('Me while the first copy is arriving: a driver is not told that he has no bus tonight, nor that he missed the week; he can check in', () => {
+  const draws = (cache) => (over) => M.html(dctx(over, cache), { ready: true });
+  first.bothWays(draws(NONE), { whole: () => [W.t('meNoBus'), W.t('meDaysOf', [0])] });
+  const week = [{ id: 'a1', userId: 'u-d1', type: 'in', at: at(8, 0, -1) }];
+  first.bothWays(draws(Object.assign({}, MECACHE, { attendance: week })), { drawn: () => ['RJ14 PB 8117', 'Volvo 9600 Sleeper'], whole: () => [W.t('meDaysOf', [1])] });
+  const early = draws(NONE)({ arriving: () => 'Loading' });
+  assert.ok(has(early, 'data-act="meCheck"'), 'nobody at a gate waits for a sync');
+  [W.t('meBusTonight'), W.t('meAttendance')].forEach((head) => assert.ok(first.words(early).indexOf(head + ' Loading') >= 0, 'beside ' + head + ': ' + first.words(early)));
+});
+
 test('every word the two files register has English and Hindi', () => {
   const all = global.W.all();
   const mine = Object.keys(all).filter((id) => /^(ct|me)[A-Z]/.test(id));
@@ -519,6 +576,32 @@ test('the part sheet draws pieces only to manageComponents, and only the ones th
   const without = reg.sheets.part({ id: 'p9' }, ctxFor('mechanic', {}, cache));
   assert.ok(!has(without.body, 'JK-1'));
   assert.ok(!has(reg.sheets.part({ id: 'p1' }, ctxFor('store', {}, cache)).body, 'JK-1'), 'a clutch plate is not a tyre');
+});
+test('a bill marked paid is the bill as it stands after the answer, not as its page was drawn', async () => {
+  const drawn = Object.assign({}, purchases[0]), was = { dialog: Kit.dialog, toast: Kit.toast, DB: global.DB };
+  let stored, asked = '', said = '';
+  const ctx = ctxFor('store', {});
+  Kit.toast = (t) => { said = t; };
+  /* the answer takes a while: what `meanwhile` does to the record is done before it comes */
+  const pay = async (meanwhile, c) => {
+    stored = Object.assign({}, purchases[0]); said = '';
+    global.DB = { get: async (st, id) => (st === 'purchases' && stored && stored.id === id ? Object.assign({}, stored) : null) };
+    Kit.dialog = async (o) => { asked = o.body; meanwhile(); return true; };
+    (c || ctx).writes.length = 0;
+    return C.markPaid(drawn, c || ctx);
+  };
+  try {
+    let r = await pay(() => { stored.billPhoto = '/uploads/late.jpg'; stored.amount = 4400; });
+    assert.ok(/Balaji Spares/.test(asked) && /4,450/.test(asked), asked);
+    const o = ctx.writes[0].obj;
+    assert.deepStrictEqual([r, ctx.writes.length, o.billPhoto, o.amount, o.paymentStatus, o.paidBy, o.paidAt, o.billNo], [{ ok: true }, 1, '/uploads/late.jpg', 4400, 'paid', 'u-store', NOW, '2231'], 'the photo and the amount that came while it was asked');
+    r = await pay(() => { stored.paymentStatus = 'paid'; stored.paidBy = 'u-own'; });
+    assert.deepStrictEqual([r.ok, ctx.writes.length], [true, 0], 'paid by somebody else meanwhile: their name stays');
+    r = await pay(() => { stored._deleted = true; });
+    assert.deepStrictEqual([r.ok, ctx.writes.length], [true, 0], 'deleted meanwhile: not brought back');
+    r = await pay(() => {}, ctxFor('store', { write: () => Promise.reject(new Error('full')) }));
+    assert.ok(!r.ok && said === W.t('ctPaidFailed'), JSON.stringify([r, said]));
+  } finally { Kit.dialog = was.dialog; Kit.toast = was.toast; global.DB = was.DB; }
 });
 test('the stylesheet reads tokens only, and neither file uses an emoji or a fixed hue', () => {
   const css = fs.readFileSync(path.join(NEXT, 'screens', 'counter.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');

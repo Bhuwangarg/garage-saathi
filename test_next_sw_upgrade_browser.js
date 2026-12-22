@@ -58,13 +58,13 @@ const { check } = K;
  * that does not change the worker does not bring one. */
 function build(tree, name) {
   const app = K.copyApp(tree, name);
-  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => {
+  const walk = (d, here) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => {
     const p = path.join(d, e.name), rel = path.relative(app, p);
-    if (e.isDirectory()) walk(p);
+    if (e.isDirectory()) { if (!here) walk(p); }
     else if (/\.js$/.test(p) && e.name !== 'sw.js') fs.appendFileSync(p, '\n;(self.__b = self.__b || {})[' + JSON.stringify(rel) + '] = ' + JSON.stringify(name) + ';\n');
     else if (/\.css$/.test(p)) fs.appendFileSync(p, '\n:root { --b-' + rel.replace(/[^a-z0-9]/gi, '-') + ': ' + name + '; }\n');
   });
-  walk(path.join(app, 'next')); walk(path.join(app, 'v2'));
+  walk(path.join(app, 'next')); walk(path.join(app, 'v2')); walk(app, true);      // and the root's own files (/duty.js)
   const page = path.join(app, 'next', 'index.html'), html = fs.readFileSync(page, 'utf8');
   if (html.split('<head>').length !== 2) throw new Error('index.html is not as this check expects');
   fs.writeFileSync(page, html.replace('<head>', '<head>\n<meta name="x-build" content="' + name + '">'));

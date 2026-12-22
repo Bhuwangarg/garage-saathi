@@ -69,7 +69,7 @@ No prefix above is used by any word registered in `next/` today (checked by grep
 | File | Change |
 |---|---|
 | `next/kit.js`, `next/desk.js` | K6 (§2.1) |
-| `next/app.js` | Words `shUpdated` and `shNotUpdated` (§16.1). `USAGE_ACTS` gains `trip:expenses`, `trip:close`, `part:level`, `supplier:details`, `bill:read` (§2.6) |
+| `next/app.js` | Word `shUpdated` (§16.1). `USAGE_ACTS` gains `trip:expenses`, `trip:close`, `part:level`, `supplier:details`, `bill:read` (§2.6) |
 | `next/index.html` | `<script src="/duty.js">` after `/v2/seats.js`; the eight new scripts after `sheets/importxl.js` and before `desk.js`, in the order of the table above; `sheets/parity.css` after `sheets/adoption.css` |
 | `next/sw.js` | The same nine files and `/duty.js` in the precache list. `CACHE` goes from `garage-saathi-next-4` to `garage-saathi-next-5`, or the office keeps the old files |
 | `duty.js` (root) | Two pure additions for the lookup's budget (§17): `index(log)` and `seatHoldersIn(ix, busId, role, from, to)`. `seatHoldersDuring` and everything v1 calls stay as they are |
@@ -335,7 +335,7 @@ paths above are the same for both.
 |---|---|
 | Loading | `Kit.skeleton(n)`, static, after 150ms (`saathi-next-ui.md` §4.19). `n` is given per screen |
 | Could not load | `Kit.error({ title: shCouldNot [what], act })`: "Could not load {what}", then "Tap to try again". A tap loads again |
-| Offline, data on the phone | The screen works on what is on the phone. A foot line says when the phone last heard from the server: "Updated {ago}" (`shUpdated`), or "Not updated from the server yet" (`shNotUpdated`) when it never has |
+| Offline, data on the phone | The screen works on what is on the phone. A foot line says when the phone last heard from the server: "Updated {ago}" (`shUpdated`, drawn by `NextToday.util.updatedLine`). Until the first whole sync of a new phone has ended there is no line; it is drawn when that ends. (Until 22 Dec it said "Not updated from the server yet", under rows that had just come) |
 | Offline, needs the server | Reading a bill (§5.3) and reviews (§9): `Kit.empty({ icon: 'cloud-off' })` or one line, as given |
 | Saved without signal | Toast `shSavedPhone`: "Saved on this phone. It will send when there is a signal." The record's row shows "Not sent yet" (`shNotSent`) while `Sync.pendingIds(store)` holds its id |
 | Too much data | Lists stop at 200 rows. A `k-btn k-btn-plain n4-more` button follows: "Show {n} more" (`shMore`). Search covers every record on the phone |
@@ -360,6 +360,15 @@ paths above are the same for both.
   - every word typed must be found;
   - in bus numbers, spaces are ignored on both sides, so "8117", "PA8117" and "pa 8117" all find "RJ14 PA 8117".
 - **No match:** "Nothing matches {q}" (`shNothing`) as a `k-foot` line in place of the list.
+- **An open sheet follows the records** (added after the review of 22 Dec: a bill the owner had paid stayed "Unpaid" on the
+  storekeeper's open list, over "Updated just now"). Every sheet that is read and not filled in is drawn again when a
+  record it reads has changed, here or on another phone, and when the sheet over it closes. What was searched for, the
+  chip, how many rows are shown and the place it was scrolled to stay, and nothing is redrawn that would say the same.
+  - A sheet with nothing of its own is made again from its spec: it is named in `PAGES` (`next/app.js`). One that keeps a
+    search or a choice gives its spec `fresh(handle)`, which draws it from its own state.
+  - A form is never drawn again, and a step stands in the way of its sheet's redraw until it ends: what was typed stays. A
+    step that is only read (a supplier's bill) gives `NextStep.open` a `fresh` of its own.
+  - It does not wait for the cursor to leave a search box: only what is under the box is drawn.
 
 ### 4.5 Hindi at 360px
 - Facts joined with " · " sit in a `.k-row-sub` wrapped in `<span class="sh-wrap">`, so they wrap and are never cut.
@@ -384,12 +393,14 @@ Everything not marked new is today's `stockBody` (`counter.js:1080`), unchanged.
 2. **New: the reading block**, `<div id="br-read">`. It is drawn only when there is a photo, the reader holds
    `receiveStock`, and `Sync.aiBill` exists. A `.ct-gap` follows it. Its states are in §5.2.
 3. **Supplier group** (head "Supplier"). The picker row "Supplier" (value, or "Choose" in `.ct-tint`), then the field
-   "Or a new supplier".
+   "Or a new supplier": its label above, the field below it at the full width (`Kit.field`, `stack: true`), so that a
+   name a reading filled in can be read to its end.
    - **New:** when the supplier will be new at Save (typed, or read and matching nobody), an `.sh-fact` line under
      the group: "New supplier. It is added to the list when you save."
    - **New:** when a GSTIN was read, a row in the group: title "GSTIN", right the 15 characters, e.g.
      "08AAACS1234K1Z5". No act.
-4. **Bill group** (head "Bill"). Bill number, Date (`type="date"`), as today.
+4. **Bill group** (head "Bill"). Bill number, at the full width under its label as well; Date (`type="date"`, `max` is
+   today).
 5. **Items group** (head "Items"). One `Kit.row` per item, then "Add an item" (as today):
    - title: the part's name, e.g. "Clutch plate — Tata 1512". A part made on this bill also carries `Kit.badge('New
      part', 'blue')` beside its name;
@@ -414,6 +425,8 @@ Everything not marked new is today's `stockBody` (`counter.js:1080`), unchanged.
      - **Duplicate bill.** "This supplier's bill {no} was already entered on {date}." (`ctDupBill`). It shows when a
        live purchase has the same supplier (same `vendorId`, or the same name, case and spaces ignored) and the same
        bill number (trimmed, case ignored). It is a warning only (v2 `store.js:1792-1798`).
+     - **A day ahead.** "This date has not come yet." (`ctDateAhead`), before the duplicate line, while the date in the
+       field is after today. It is a warning only.
      - **The reading's checks**, one sentence each (§5.3).
 8. **Footer:** "Save the bill" (`ctSaveBill`), primary, `control: 'stockin-save'`. Its hint names the first thing
    missing (§5.5).
@@ -448,6 +461,11 @@ It writes nothing. It changes the sheet's draft, then draws the sheet again and 
 **Never replaced.** A field the storekeeper typed in before the answer came back keeps what he typed. That covers
 Supplier, Or a new supplier, Bill number, Date and Bill total.
 
+**Emptied when this photo does not say it.** The form says what this photo says and what he typed, and no more. A wrong
+bill photographed first, then the right one with no number or GSTIN of its own to read, was saved with those of the
+first (22 Dec 2026). So a second reading empties the supplier, the new supplier, the GSTIN and the bill number that it did
+not read, unless he typed them, and puts the date back to today.
+
 **The supplier:**
 - the read name matches a supplier (`vendorOf`: name, case and outer spaces ignored), **or** the read GSTIN equals a
   supplier's GSTIN: that supplier is chosen;
@@ -455,7 +473,8 @@ Supplier, Or a new supplier, Bill number, Date and Bill total.
 
 **The bill:**
 - bill number: the read `billNo`;
-- date: the read `date` (`YYYY-MM-DD`), into the date field;
+- date: the read `date` (`YYYY-MM-DD`), into the date field. A day that has not come yet was misread: the field says
+  today;
 - total: the read `total`, unless the storekeeper typed one. Nothing is filled when no total was read.
 
 **Each read line** (`bill.lines`, in the bill's order):
@@ -488,6 +507,9 @@ bill's order. Amounts are `fmt` rupees.
   still in the DOM and that the draft is the one it asked for.
 - An answer that arrives while Item is open on top updates the draft beneath. The open item keeps its own copy, and
   "Done" writes it back by its key.
+  - Finished after the reading, his item counts once: an item the reading had put on the bill for that same part goes, and
+    so does the unmatched line with the name of the part he made (`NextBillRead.settle`). It is what the rule above does
+    when he finishes first.
 
 ### 5.4 The bill total field
 - **Typed by hand from the start:** the field shows the sum of the items, live, as its value (not as a placeholder).
@@ -590,7 +612,8 @@ This is today's `finder(h, o, done)`, with two additions.
   - the quantity is a number above 0;
   - the price is a number above 0.
 - **The hint** is "Choose a part, then type how many and the price." (`ctItemHint`, today). For a new part with no
-  name: "Type the part's name." (`ctNeedName`).
+  name: "Type the part's name." (`ctNeedName`). For a quantity that comes to no whole piece ("0.4"), whatever else is
+  there: "Type how many as a whole number, 1 or more." (`ctNeedWhole`).
 - **After a tap,** an `.sh-err` line under Reorder at when it is not a whole number 0 or more: "Type a whole number, 0
   or more." (`ctLevelBad`).
 
@@ -719,6 +742,11 @@ the supervisor's Fleet segment.
   - the passenger's words;
   - the review's day as it is shown ("3 Dec"), and also in the other language ("3 दिस॰") and with the English month in
     full ("3 december"). A date typed either way finds it.
+- **A number beside a month is that day** (changed after the review of 22 Dec: "8063 8 dec" gave every December review of
+  the bus, because the 8 was found in its number). A number of one or two digits before or after a month's name, three
+  letters of it or more in English and two in Hindi, with or without a space or a dot, is one day: "8 dec" is not the 18th
+  and not the 28th. It is found in the review's own day and in the passenger's words. Four digits after the month are its
+  year, or the number of a bus. Anywhere else a number is a word like any other, so "2026" finds a bus and not a year.
 - **The chips** (All, Low ratings, Not traced) narrow the matches. Their counts are counts of the matches.
 - **30 cards,** then "Show {n} more", as today.
 - **Nothing matches:** "Nothing matches {q}" in place of the cards. The chips stay, at 0.
@@ -942,7 +970,8 @@ In `busSpec`, the order becomes: head, tiles, `busTop`, Crew (now with On anothe
 
 ### 11.4 The Inbox breakdown row (`inbox.js` `breakdownRows`)
 - **Its sentence, in the reader's language:** "{n} breakdowns in 30 days: {systems}. The fleet average is {avg}."
-  (`n4IBreakWhy`, changed). E.g. "4 breakdowns in 30 days: brakes, engine. The fleet average is 0.3."
+  (`n4IBreakWhy`, changed). E.g. "4 breakdowns in 30 days: brakes, engine. The fleet average is 0.3." Where the average
+  would read 0.0 the second sentence is left out (`n4IBreakWhyN`): one bus of 110 with three, in the first weeks.
   - `{systems}` are the system words (`NextBreakdown.systemWord`), lower-cased in English, most frequent first, then
     in the chip order, joined with ", ".
   - The `n4FWhat` fact uses the same words. A stored code is never shown.
@@ -990,7 +1019,9 @@ In `busSpec`, the order becomes: head, tiles, `busTop`, Crew (now with On anothe
 | One supplier | One row. "1 bill unpaid" |
 | No permission | Not drawn without `bills` |
 
-### 12.2 Supplier, phone (`args: { id }` or `{ name }`)
+### 12.2 Supplier, phone (`args: { id }`, `{ name }` or both)
+With both, the supplier of that id, and when they are off the list the one of that name, as By supplier counts the bill.
+Names are told apart as at the counter: their case and the number of spaces in them say nothing.
 - **Title.** The supplier's name. No sub.
 1. **Details group** (no head):
    - **Phone.** With a number: icon `phone`, title the number as stored, e.g. "98290 51234". On a phone or tablet,
@@ -1032,7 +1063,7 @@ In `busSpec`, the order becomes: head, tiles, `busTop`, Crew (now with On anothe
 **Correct the details (a step).**
 1. One `Kit.group`:
    - "Phone": `type="tel"`, `maxlength="20"`;
-   - "GSTIN": `autocapitalize="characters"`, `maxlength="15"`;
+   - "GSTIN": `autocapitalize="characters"`, `maxlength="24"`, so that one pasted with its spaces is not cut short;
    - "City": `maxlength="40"`.
 2. A `.fl-lab-t` "Notes", then `<div class="k-group"><textarea class="me-text" id="sp-notes" rows="3"
    maxlength="300">`.
@@ -1050,13 +1081,13 @@ In `busSpec`, the order becomes: head, tiles, `busTop`, Crew (now with On anothe
    - counted as `supplier:details`.
 
 **The bill sheet** (`ctBill`, changed). Its Supplier row gets an act for `bills` holders: `act: 'ctSupplier'`,
-chevron. It opens `supplier` with the bill's `vendorId`, else with its `supplier` name.
+chevron. It opens `supplier` with the `supplier` name on the bill, and its `vendorId` when it has one.
 
 | State | Supplier |
 |---|---|
 | Loading | `Kit.skeleton(4)` |
 | Could not load | `Kit.error`: "Could not load the supplier" (`shCouldNot` + `spWhatOne`) |
-| Gone (an id no longer there) | `Kit.empty({ icon: 'people', title: 'This supplier is no longer on the list.' })` (`spGone`) |
+| Gone (an id no longer there, and no name to go by) | `Kit.empty({ icon: 'people', title: 'This supplier is no longer on the list.' })` (`spGone`) |
 | No bills | Unpaid: "Nothing owed". Bills group: a muted row "No bills yet" (`spNoBills`) |
 | Offline | Works. Saving details keeps them on the phone |
 | No permission | Not drawn without `bills`. No "Correct the details" without `addPurchase` |
@@ -1078,8 +1109,9 @@ chevron. It opens `supplier` with the bill's `vendorId`, else with its `supplier
        - the driver's name only when one is named;
      - right: "₹5,000 given" (`tcGiven`);
      - `act: 'tcOpen'`, chevron.
-   - **Closed group** (head "Closed", `n4MTripShut`). The period's closed trips, most recently closed first (Money's
-     period, as today):
+   - **Closed group** (head "Closed · December": `n4MTripShut` and the name of Money's period). The closed trips that
+     started in the period, as Money's figures count them, or were closed in it, most recently closed first. By the start
+     alone a trip that left in November and was closed today was gone from the list with the press that closed it:
      - sub "{driver} · Closed {when}" (`tcClosedOn`), or "Closed, nothing spent" (`tcClosedZero`);
      - right "₹3,240 spent" (`n4MTripSpent`); none when nothing was spent.
    - **{when}**, here and in every trip sheet: "today at 14:10" (`tcTodayAt`); "yesterday at 14:10"
@@ -1094,7 +1126,7 @@ are not filtered by period at all now.
 |---|---|
 | Loading | `Kit.skeleton(4)` while `trips`, `buses` and `drivers` load |
 | Could not load | `Kit.error`: "Could not load the trips" (`shCouldNot` + `tcWhat`) |
-| Empty | No open trips and none closed in the period: `Kit.empty({ icon: 'money', title: 'No trips in this period' })` (`n4MNoTrips`). Give allowance stays |
+| Empty | No open trips, and none that started or closed in the period: `Kit.empty({ icon: 'money', title: 'No trips in this period' })` (`n4MNoTrips`). Give allowance stays |
 | Nothing matches | "Nothing matches {q}" |
 | Too much data | 200 rows across both groups, open first, then Show more |
 | One trip | One row. "1 expense back so far" |
@@ -1119,8 +1151,9 @@ are not filtered by period at all now.
    - "Spent in cash" (`tcSpentCash`), and "Spent on card" (`tcSpentCard`);
    - **when the allowance less the cash lines is 0 or more:** "Left of the allowance" (`tcLeft`), sub "From the cash
      expenses written down" (`tcLeftSub`), right the figure;
-   - **when it is below 0:** "Spent beyond the allowance" (`tcOver`), the same sub, right the figure without a minus,
-     `tone: 'red'`.
+   - **when it is below 0 by a rupee or more:** "Spent beyond the allowance" (`tcOver`), the same sub, right the figure
+     without a minus, `tone: 'red'`. Sums are kept to the paisa: 258.73 + 398.93 + 104.36 + 99.98 is a hair above 862 to
+     a computer, and an allowance spent to the last rupee was called overspent.
 4. **Open trip:** `.ct-more` holding a secondary button, "Close this trip" (`tcClose`), `control: 'trip-close'`.
    - **Footer:** "Add expenses" (`tcAdd`), primary, `control: 'trip-add'`.
    - "Close" is in the body and not beside Add expenses, so that the one-way action is not under the thumb.
@@ -1335,7 +1368,6 @@ Hindi conventions:
 | Id | English | Hindi | Source |
 |---|---|---|---|
 | shUpdated | Updated {0} | {0} अपडेट हुआ | `workshop.js` `wsUpdated` |
-| shNotUpdated | Not updated from the server yet | सर्वर से अभी अपडेट नहीं हुआ | draft |
 
 ### 16.2 `counter.js` (`ct`, new)
 | Id | English | Hindi | Source |
@@ -1343,6 +1375,7 @@ Hindi conventions:
 | ctBillTotal | Bill total, ₹ | बिल का कुल, ₹ | draft |
 | ctSumOff | The items add up to {0}. The bill total is {1}. | सामान का जोड़ {0} है। बिल का कुल {1} है। | v2 `stLinesSum`, reworded |
 | ctSumOffSub | The items add up to {0}. The bill's subtotal is {1}. | सामान का जोड़ {0} है। बिल का उप-जोड़ {1} है। | draft |
+| ctDateAhead | This date has not come yet. | यह तारीख़ अभी आई नहीं है। | draft |
 | ctDupBill | This supplier's bill {0} was already entered on {1}. | इस सप्लायर का बिल {0}, {1} को पहले ही भरा जा चुका है। | v2 `stDupBill`, with the number |
 | ctNeedPhoto | Take the photo of the bill. | बिल की फ़ोटो लीजिए। | draft |
 | ctNeedSupplier | Choose the supplier. | सप्लायर चुनिए। | v2, reworded |
@@ -1358,6 +1391,7 @@ Hindi conventions:
 | ctUnit | Unit | इकाई | v2 `stNewPartUnit` |
 | ctPartNoRead | Part number {0}, from the bill | पार्ट नंबर {0}, बिल से | draft |
 | ctNeedName | Type the part's name. | पुर्ज़े का नाम लिखिए। | draft |
+| ctNeedWhole | Type how many as a whole number, 1 or more. | कितने हैं, पूरी संख्या में लिखिए, 1 या ज़्यादा। | draft |
 | ctLevelSet | Set | तय कीजिए | draft |
 | ctLevelChange | Change | बदलिए | draft |
 | ctLevelZero | 0 means not set. | 0 का मतलब है तय नहीं। | draft |
@@ -1477,6 +1511,7 @@ Hindi conventions:
 | bdHoursOff | {0} h off the road | {0} घंटे बंद | v1 `bdHrs`, joined |
 | bdTowedShort | towed | टो हुई | draft |
 | n4IBreakWhy (changed) | {0} breakdowns in 30 days: {1}. The fleet average is {2}. | 30 दिन में {0} ब्रेकडाउन: {1}। बेड़े का औसत {2} है। | Next's, without "all" |
+| n4IBreakWhyN | {0} breakdowns in 30 days: {1}. | 30 दिन में {0} ब्रेकडाउन: {1}। | the first half of the row above |
 
 ### 16.8 `suppliers.js` (`sp`)
 | Id | English | Hindi | Source |

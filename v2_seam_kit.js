@@ -320,7 +320,7 @@ module.exports = function seamKit(o) {
   function device(name, opts) {
     const d = { name, uid: null, page: null, skew: (opts && opts.skew) || 0,
       disk: { ls: {}, dbs: {} },
-      net: { offline: false, cut: 0, log: [], seq: 0 },
+      net: { offline: false, cut: 0, dead: false, log: [], seq: 0 },
       told: [], toasts: [], errors: [] };
     devices.push(d);
 
@@ -425,7 +425,7 @@ module.exports = function seamKit(o) {
       e.status = r.status;
       try { e.reply = JSON.parse(r.text); } catch (x) { e.reply = null; }
       /* The answer lost on the way back: the server has written, and the phone is told the connection failed. */
-      if (d.net.cut > 0 && u.pathname === '/push') { d.net.cut--; e.cut = true; throw new TypeError('Failed to fetch'); }
+      if (d.net.cut > 0 && u.pathname === '/push') { d.net.cut--; e.cut = true; if (d.net.dead) { d.net.dead = false; d.net.offline = true; } throw new TypeError('Failed to fetch'); }
       if (/\/pull$/.test(u.pathname) && r.status === 200 && e.reply && !e.reply.more) d.net.pulled = e.seq;
       const answer = () => ({ ok: r.status >= 200 && r.status < 300, status: r.status, url,
         json: async () => JSON.parse(r.text), text: async () => r.text, clone: answer,
@@ -498,10 +498,11 @@ module.exports = function seamKit(o) {
   }
 
   /* ---------- the comparison ---------- */
-  /* The server's own marks on a record: whose write it is, and who was on a job card before (kept for the pull that
-   * takes it out of their My work, and read by no device). Putting one on is no correction, so a device that wrote last
-   * holds its copy as it sent it, the marks of the copy before included, until somebody writes the record again. */
-  const STAMPS = ['_by', '_byRole', '_org', '_createdBy', '_createdRole', 'prevAssignees'];
+  /* The server's own marks on a record: whose write it is, who was on a job card before (kept for the pull that takes it
+   * out of their My work) and when a part was last sent whole; no device reads the two. Putting one on is no correction,
+   * so a device that wrote last holds its copy as it sent it, the marks of the copy before included, until somebody
+   * writes the record again. */
+  const STAMPS = ['_by', '_byRole', '_org', '_createdBy', '_createdRole', 'prevAssignees', 'wholeAt'];
   /* The server's copy of a record as this person is sent it: their own pull, their session. */
   async function sentTo(d, store, id) {
     const r = await row(store, id);

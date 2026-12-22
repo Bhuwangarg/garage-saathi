@@ -224,7 +224,7 @@ var NextJob = (function (root) {
     var seen = {}, out = [];
     for (var i = 0; i < raw.length; i++) {
       var a = raw[i];
-      if (!a || !a.userId || seen[a.userId]) continue;
+      if (!a || !a.userId || typeof a.userId === 'object' || seen[a.userId]) continue;      // an odd record's object is nobody's id
       seen[a.userId] = true;
       out.push({ userId: String(a.userId), task: a.task || '' });
     }
@@ -647,14 +647,17 @@ var NextJob = (function (root) {
     var id = args && args.id;
     var c = byId(ctx.rows('jobcards'), id);
     if (!c || !guard(c, ctx.user)) {
-      return { name: 'job', title: tt('flJNotFound'), detent: 'large', body: K().empty({ icon: 'warning', title: tt('flJNotFound') }) };
+      /* while the first copy of the data is arriving (app.js ctx.arriving) it may only not have come */
+      var coming = ctx.arriving ? ctx.arriving() : '';
+      return { name: 'job', title: coming || tt('flJNotFound'), detent: 'large', body: coming ? K().skeleton(4) : K().empty({ icon: 'warning', title: tt('flJNotFound') }) };
     }
     var KT = K();
     var spec = {
       name: 'job', detent: 'large',
       title: regOf(ctx.rows('buses'), c.busId), sub: c.problem || '',
       body: jobBodyHtml(ctx, c),
-      onOpen: function (h) { wireJob(h, ctx, id); }
+      onOpen: function (h) { wireJob(h, ctx, id); },
+      fresh: function (h) { if (h.fresh) h.fresh(); }
     };
     return spec;
   }
@@ -663,19 +666,25 @@ var NextJob = (function (root) {
     var KT = K(), el = h.el;
     var D = root.DB;
     function current() { return byId(ctx.rows('jobcards'), id); }
-    function paint() {
+    /* `quiet`: for a change that nobody made here. A card that says what it said is not drawn: "Signing off" stands on its
+       button until that save is through, whatever else came in meanwhile. */
+    var shown = null;
+    function paint(quiet) {
       var c = current();
       if (!c) return;
-      h.update(jobBodyHtml(ctx, c));
+      var f = footerHtml(ctx, c), mayEdit = ctx.can('addJob') && !closed(c);
+      var now = { title: regOf(ctx.rows('buses'), c.busId), sub: c.problem || '', body: jobBodyHtml(ctx, c), foot: f ? f.html : '', n: f ? f.n : 1, edit: mayEdit };
+      if (quiet === true && shown && Object.keys(now).every(function (k) { return now[k] === shown[k]; })) return;
+      shown = now;
+      h.update(now.body);
       var t = el.querySelector('.k-sheet-title'), s = el.querySelector('.k-sheet-sub');
-      if (t) t.textContent = regOf(ctx.rows('buses'), c.busId);
-      if (s) s.textContent = c.problem || '';
-      var f = footerHtml(ctx, c);
-      setFooter(h, f ? f.html : '', f ? f.n : 1);
+      if (t) t.textContent = now.title;
+      if (s) s.textContent = now.sub;
+      setFooter(h, now.foot, now.n);
       /* "Edit" lives in the head, at the right of the title block, next to the close button */
       var head = el.querySelector('.k-sheet-head'), old = el.querySelector('.fl-editbtn');
       if (old && old.parentNode) old.parentNode.removeChild(old);
-      if (head && ctx.can('addJob') && !closed(c)) {
+      if (head && mayEdit) {
         var b = root.document.createElement('button');
         b.type = 'button'; b.className = 'fl-editbtn'; b.setAttribute('data-act', 'jEdit'); b.setAttribute('data-control', 'job-edit');
         b.textContent = tt('flJEdit');
@@ -784,6 +793,7 @@ var NextJob = (function (root) {
       if (t && t.getAttribute && t.getAttribute('data-photo')) ev.stopPropagation();
     }, true);
     h.reread = reread;
+    h.fresh = function () { paint(true); };
   }
 
   /* v2/screens/jobcard.js close(): refused when the role does not hold the close or the gate is short. `closedBy` is the
@@ -1176,10 +1186,14 @@ var NextJob = (function (root) {
     var reportId = from.reportId ? String(from.reportId) : null;
     var st = {
       bus: editing ? byId(ctx.rows('buses'), editing.busId) : given,
-      problem: editing ? editing.problem || '' : String(from.problem || from.fault || ''), priority: editing ? editing.priority || 'medium' : 'medium',
+      problem: editing ? editing.problem || '' : String(from.problem || from.fault || ''),
+      priority: editing ? editing.priority || 'medium' : (['high', 'medium', 'low'].indexOf(from.priority) >= 0 ? from.priority : 'medium'),
       crew: [], odo: '', odoBroken: !!(given && given.odoBroken === true), photos: [], notes: editing && typeof editing.notes === 'string' ? editing.notes : ''
     };
     var mayMark = ctx.can('writeBusOdometer');
+    /* onDone(cardId): the card this form came to, made here or the open one it offered; never called when it is closed
+       without either (parity UI 2.3: a breakdown keeps the number of its card). */
+    function tell(cardId) { if (typeof from.onDone === 'function') from.onDone(String(cardId)); }
 
     function openFor(bus) {
       return live(ctx.rows('jobcards')).filter(function (c) { return String(c.busId) === String(bus.id) && !closed(c) && (!editing || c.id !== editing.id); })[0] || null;
@@ -1266,6 +1280,7 @@ var NextJob = (function (root) {
         KT.on(el, 'njOpen', function (b) {
           var id = b.args;
           h.close();
+          tell(id);
           setTimeout(function () { A().sheet('job', { id: id }); }, 0);
         });
         KT.on(el, 'njCrew', function () {
@@ -1317,6 +1332,7 @@ var NextJob = (function (root) {
               h.close(); KT.toast(tt('flJNewSaved', [st.bus.regNo || st.bus.id]));
               /* the place the form was opened from, told the card is made (inbox.js: the report it answered) */
               if (typeof from.onSaved === 'function') from.onSaved(rec);
+              tell(rec.id);
             }, function () { unbusy(b, tt('flJNewSave')); KT.toast(tt('flJNewFailed')); });
           };
           /* v2/screens/jobs.js readingOk(): below the last reading is refused, far above it is asked about once */

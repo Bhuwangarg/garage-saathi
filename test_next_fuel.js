@@ -87,7 +87,11 @@ async function fresh(uid, vp) {
   await p.waitForSelector('.si-pad');
   for (const d of K.pinOf(uid)) await p.click('.si-pad [data-act="key"][data-args="' + d + '"]');
   await p.waitForSelector('#frame:not([hidden])', { timeout: 60000 });
-  await p.waitForFunction(() => { try { const r = Session.replica(); return !!r && !r.filling; } catch (e) { return false; } }, null, { timeout: 90000 });
+  /* The first copy whole, and the screens drawn from it. For up to half a second after its last page the Fuel list still
+     says "Loading" and leaves its groups of buses out (app.js, "The first copy"); they come in above the fills, and a press
+     aimed at a fill met a bus (E4, once in seven, on a machine with other work). */
+  await p.waitForFunction(() => { try { const r = Session.replica(); return !!r && !r.filling && !!Sync.info().lastSyncAt; } catch (e) { return false; } }, null, { timeout: 90000 });
+  await p.waitForTimeout(700);
   return { ctx, p, errors };
 }
 async function waitFor(p, fn, arg, ms, why) {

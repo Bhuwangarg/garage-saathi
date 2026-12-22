@@ -59,6 +59,9 @@ var NextMyWork = (function (root) {
   function tt(id, a) { return W.t(id, a); }
   function ic(n, s) { return root.Icon(n, s); }
   function live(l) { return (l || []).filter(function (x) { return x && !x._deleted; }); }
+  /* While the first copy of the data is arriving (app.js ctx.arriving): what to say of it, '' once it is here. A mechanic
+     with no job yet, and one who has not checked in, may only be one whose cards have not come. */
+  function arriving(ctx) { return ctx.arriving ? ctx.arriving() : ''; }
   function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
 
   /* ===== Pure rules (tested in node) ======================================================================= */
@@ -160,8 +163,9 @@ var NextMyWork = (function (root) {
     return h;
   }
 
-  function heroHtml(st, ctx, users, buses, now) {
+  function heroHtml(st, ctx, users, buses, now, coming) {
     var K1 = K();
+    if (st.kind === 'none' && coming) return K1.skeleton(3);
     if (st.kind === 'none') return '<div class="fl-none">' + K1.empty({ icon: 'check-circle', title: tt('flMNoneTitle'), sub: tt('flMNoneSub') }) + '</div>';
     view.hasNext = st.hasNext;
     return K1.hero({ kind: 'action', body: heroBody(st.hero, st.kind, ctx, users, buses, now) });
@@ -176,19 +180,21 @@ var NextMyWork = (function (root) {
       (right ? '<span class="fl-mrow-r">' + right + '</span>' : '') + '<span class="k-chev">' + ic('chevron', 14) + '</span></button>';
   }
 
-  function nextHtml(st, users, buses, now) {
+  function nextHtml(st, users, buses, now, coming) {
     var K1 = K(), list = st.next, shown = view.all ? list : list.slice(0, CAP);
     var body;
+    if (!list.length && coming) return '';
     if (!list.length) body = K1.group({ rows: [K1.row({ icon: { name: 'check-circle', tone: 'green' }, title: tt('flMNothingElse') })] });
     else {
       body = '<div class="fl-mlist">' + shown.map(function (c) { return rowHtml(c, users, buses, now); }).join('') + '</div>' +
-        (list.length > shown.length ? '<button type="button" class="k-link fl-seeall" data-act="flSeeAll">' + esc(tt('flMSeeAll', [list.length])) + '</button>' : '');
+        (list.length > shown.length ? '<button type="button" class="k-link fl-seeall" data-act="flSeeAll">' + esc(coming ? tt('seeAll') : tt('flMSeeAll', [list.length])) + '</button>' : '');
     }
-    return '<section class="fl-msec"><p class="fl-section">' + esc(tt('flMNext', [list.length])) + '</p>' + body + '</section>';
+    return '<section class="fl-msec"><p class="fl-section">' + esc(tt('flMNext', [coming ? '…' : list.length])) + '</p>' + body + '</section>';
   }
 
-  function doneHtml(st, users, buses, now) {
+  function doneHtml(st, users, buses, now, coming) {
     var K1 = K(), j = J();
+    if (!st.done.length && coming) return '';
     var body = st.done.length ? '<div class="fl-mlist">' + st.done.map(function (d) {
       var badge = d.signed ? K1.badge(tt('flJSigned'), 'green') : K1.badge(tt('flJWaiting'), 'blue');
       var c = d.card;
@@ -196,7 +202,7 @@ var NextMyWork = (function (root) {
         '<span class="fl-mrow-fault">' + esc(c.problem || tt('flMNoFault')) + '</span>' +
         '<span class="fl-mrow-fault">' + esc(tt('flMDoneAt', [j.clock(d.at)])) + '</span></span>' + badge + '</div>';
     }).join('') + '</div>' : '<p class="k-foot fl-empty fl-left">' + esc(tt('flMNothingDone')) + '</p>';
-    return '<section class="fl-msec"><p class="fl-section">' + esc(tt('flMDoneToday', [st.done.length])) + '</p>' + body + '</section>';
+    return '<section class="fl-msec"><p class="fl-section">' + esc(tt('flMDoneToday', [coming ? '…' : st.done.length])) + '</p>' + body + '</section>';
   }
 
   var asked = {};
@@ -208,14 +214,14 @@ var NextMyWork = (function (root) {
   }
   function cacheNow() { return (typeof S !== 'undefined' && S && S.cache) || {}; }
 
-  function searchHtml(q, st, users, buses, now) {
+  function searchHtml(q, st, users, buses, now, coming) {
     var j = J(), n = String(q).toLowerCase().replace(/\s+/g, '');
     var pool = st.next.concat(st.hero ? [st.hero] : []).concat(st.done.map(function (d) { return d.card; }));
     var hits = pool.filter(function (c) { return (regOf(buses, c.busId) + ' ' + (c.problem || '')).toLowerCase().replace(/\s+/g, '').indexOf(n) >= 0; });
     /* A mechanic with viewStore also finds parts (S5, stock.js): loaded on the first query, not when My work opens. The
        cards' heading shows only when both groups have something to say. */
     var parts = root.NextStock && typeof App !== 'undefined' && App.context ? root.NextStock.partsGroup(App.context(), q) : '';
-    if (!hits.length && !parts) return '<p class="k-foot fl-empty">' + esc(tt('flMNoMatch')) + '</p>';
+    if (!hits.length && !parts) return coming ? K().skeleton(2) : '<p class="k-foot fl-empty">' + esc(tt('flMNoMatch')) + '</p>';
     var cards = hits.length ? '<div class="fl-mlist">' + hits.map(function (c) { return rowHtml(c, users, buses, now, j.stage(c).closed ? '' : undefined); }).join('') + '</div>' : '';
     if (parts && hits.length) cards = '<div class="k-section"><h2 class="k-section-t">' + esc(tt('skYourCards')) + '</h2></div>' + cards;
     return cards + parts;
@@ -227,14 +233,15 @@ var NextMyWork = (function (root) {
     var loaded = STORES.every(function (n) { return Array.isArray(cache[n]); });
     var P = root.Profile, at = null;
     if (P && typeof P.state === 'function') { var ps = P.state(cache.attendance || [], u.id, now); at = ps.checkedIn ? ps.at : null; }
-    var sub = at !== null ? tt('flMEyeIn', [u.name || '', j.clock(at)]) : tt('flMEyeOut', [u.name || '']);
+    var coming = arriving(ctx);
+    var sub = at !== null ? tt('flMEyeIn', [u.name || '', j.clock(at)]) : coming ? (u.name ? u.name + ' · ' : '') + coming : tt('flMEyeOut', [u.name || '']);
     var html = '<div class="fl fl-mywork" data-control="mywork-list">' + K1.header({ title: tt('myWork'), sub: sub, avatar: { id: u.id, name: u.name } }) +
       K1.search({ id: 'fl-mw-q', placeholder: tt('flMSearch') });
     function mainHtml() {
       var st2 = state(cacheNow(), u.id, { now: ctx.now(), finished: view.finished }), n2 = ctx.now();
-      var us = live(cacheNow().users), bs = live(cacheNow().buses);
-      return view.q ? searchHtml(view.q, st2, us, bs, n2)
-        : '<div class="fl-herow">' + heroHtml(st2, ctx, us, bs, n2) + '</div>' + nextHtml(st2, us, bs, n2) + doneHtml(st2, us, bs, n2);
+      var us = live(cacheNow().users), bs = live(cacheNow().buses), wait = arriving(ctx);
+      return view.q ? searchHtml(view.q, st2, us, bs, n2, wait)
+        : '<div class="fl-herow">' + heroHtml(st2, ctx, us, bs, n2, wait) + '</div>' + nextHtml(st2, us, bs, n2, wait) + doneHtml(st2, us, bs, n2, wait);
     }
     if (!loaded) html += K1.skeleton(3);
     else html += '<div id="fl-mw-main">' + mainHtml() + '</div>';

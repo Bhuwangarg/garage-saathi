@@ -138,6 +138,9 @@ PORT_VARS = {
     # A bus's job history (gaps sweep, A3): "See all" on the bus sheet, the phone's two sheets and the desk's pane, and
     # a search that is not something typed into a form.
     "test_next_jobhistory_browser.js": "NEXTJH_PORT",
+    # Trip cash (parity P7): an allowance, the expenses of two people at once, a trip closed while a phone has no signal,
+    # each read back from the server.
+    "test_next_tripcash_browser.js": "NEXTTRIPCASH_PORT",
     # The two halves together (22 Dec, the sweep's seams): the real pages of Saathi Next, a device a person and no
     # browser, against the real server (v2_seam_kit.js). This one: two people on one record, one with no signal.
     "test_seam_data.js": "SEAMDATA_PORT",
@@ -164,16 +167,35 @@ PORT_VARS = {
     # A row's label beside a long value (22 Dec), measured at 360 px and on the desk, in both languages: the label is read
     # whole and the value gives way.
     "test_next_labels_browser.js": "NEXTLABELS_PORT",
+    # The first copy on its way (22 Dec): what every place and sheet says before the records are here, with the server's
+    # pages held back one by one, for all eight roles.
+    "test_next_first_copy_browser.js": "NEXTFIRST_PORT",
     # On time against the real server (the seams, 22 Dec): the timetable, the positions and the recompute of one half as
     # the other half draws them, for the owner's phone and the supervisor's desk, and refused to everybody else.
     "test_next_ontime_browser.js": "NEXTBUS_PORT",
     # A press the page drew the button away from under (22 Dec): the mouse and a finger on the gate check, the job card,
     # the Yard and every other sheet that draws itself, on the phone and at the desk.
     "test_next_press_browser.js": "NEXTPRESS_PORT",
+    # What was typed, chosen or changed is still there when the page draws itself again (22 Dec): the papers of a person,
+    # the garage setup, staff logins at the desk, the first press at the sign-in.
+    "test_next_kept_browser.js": "NEXTKEPT_PORT",
+    # A bus's or a person's page says what was saved from it, and a form at the desk stands under another sheet (22 Dec).
+    "test_next_pages_browser.js": "NEXTPAGES_PORT",
     # Photos on a line that hangs: seven phones on a real server of its own.
     "test_next_photo_line_browser.js": "NEXTPHOTO_PORT",
     # A photo taken while the sheet under the camera is drawn again: the gate check, the job card, the new card's form.
     "test_next_camera_browser.js": "NEXTCAM_PORT",
+    # A step inside a sheet, unsaved work, a new job card told what to start with, the rows from other files.
+    "test_next_step_browser.js": "NEXTSTEP_PORT",
+    # Every job card, the reviews by their words, who was on a bus that day: found on the phone and at the desk, and again
+    # with no signal.
+    "test_next_lookups_browser.js": "NEXTLOOKUPS_PORT",
+    # A road breakdown and its job card, and the suppliers and what each is owed (22 Dec): walked, saved, read back.
+    "test_next_supply_browser.js": "NEXTSUPPLY_PORT",
+    # A part's level and its count, a closed trip and expenses from a phone that has not heard of the close.
+    "test_level_and_close.js": "LEVELCLOSE_PORT",
+    # A supplier's bill photographed, read, checked and saved, and a part's level set, in a real browser.
+    "test_next_arrivals_browser.js": "NEXTARRIVE_PORT",
 }
 
 # 9200 up, in a block of its own per process. NOT 8800-8919: that is

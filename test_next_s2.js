@@ -12,6 +12,7 @@
  *   5. the names queue is v2's: a person's answer leaves it, Claude's stays, only a sure suggestion pre-fills "Yes"
  *   6. offline: the three server-only sheets draw "Needs a connection" and nothing to tap
  *   7. every word has English and Hindi, and no emoji or symbol character is drawn
+ *   8. while the first copy of the records is arriving no name is asked about, and none is said to be left or confirmed
  * Where v2 is the oracle (aliasId, duplicates, editPatch) the real v2 module is loaded and compared. */
 const assert = require('assert');
 const fs = require('fs');
@@ -41,6 +42,7 @@ global.Caps = require(path.join(V2, 'caps.js'));
 global.S = { user: null, cache: {} };
 global.App = require(path.join(NEXT, 'app.js'));
 const C = require(path.join(NEXT, 'sheets', 'crew.js'));
+const first = require('./next_first_copy.js');
 const NOW = Date.parse('2026-12-07T10:00:00');
 
 /* a ctx as App.context hands one to a sheet, with the writes kept for the test to read */
@@ -479,6 +481,19 @@ test('rvNames: a card per name, Yes first and full width, none without a suggest
 });
 
 /* ======================================================================================================== offline */
+
+/* The names come with the assignments, the answers in a table of their own: of a half copy, a name that was answered long
+   ago reads as one that waits, and no name reads as "All names are confirmed". */
+test('names to confirm, while the first copy is arriving: none is said to be left, none asked about, and the row on People waits', () => {
+  const none = BASE(), two = BASE();
+  two.rbassign = [{ id: 'a1', obs: [{ vehicleNo: 'RJ14PB8117', driver1: 'Ramesh ji', driver2: '', cro: 'Geeta' }] }];
+  const sheet = (cache) => (over) => { const s = C.specs.rvNames({}, Object.assign(ctxFor('crewmanager', null, cache), over)); return '<p>' + s.sub + '</p>' + s.body; };
+  first.bothWays(sheet(none), { whole: () => [W.t('crLeftN', [0]), W.t('crAllDone')] });
+  first.bothWays(sheet(two), { whole: () => [W.t('crLeftN', [2]), 'Ramesh ji', 'Geeta', W.t('crNotPerson')] });
+  const row = (over) => App.slotRows('peopleTop', Object.assign(ctxFor('crewmanager', null, two), over)).join('');
+  assert.strictEqual(row({ arriving: () => 'Loading' }), '');
+  assert(/rvNames/.test(row({ arriving: () => '' })));
+});
 
 test('offline: coaching note, documents and names draw "Needs a connection" and nothing to tap; the rest keep working', () => {
   const cache = BASE();

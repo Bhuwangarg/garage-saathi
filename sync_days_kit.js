@@ -423,7 +423,7 @@ module.exports = function daysKit(o) {
   }
 
   /* What the server keeps for itself on a record, and whose write it is: no difference between a device's copy and it. */
-  const STAMPS = ['_by', '_byRole', '_org', '_createdBy', '_createdRole', 'prevAssignees', 'updatedAt'];
+  const STAMPS = ['_by', '_byRole', '_org', '_createdBy', '_createdRole', 'prevAssignees', 'wholeAt', 'updatedAt'];
   async function differs(d, store, id) {
     const a = (await d.row(store, id)) || {}, b = (await d.w.data(store, id)) || {};
     return Object.keys(Object.assign({}, a, b)).sort().filter((f) => STAMPS.indexOf(f) < 0 && !same(a[f], b[f]))

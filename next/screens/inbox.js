@@ -11,9 +11,11 @@
  * A kind whose stores are not all read is not built at all: a count drawn off a gap is the lie that file is about.
  *
  *   NextInbox.index(cache, role, now, meId)  -> { rows, unranked, counts, skipped }   (v2 Attention.index)
- *   NextInbox.rows(cache, role, now, meId)   -> the rows in the order the list draws them: ranked, then unranked
+ *   NextInbox.rows(cache, role, now, meId, coming)  -> the rows in the order the list draws them: ranked, then unranked
  *   NextInbox.stores(role)                   -> the stores a role's held kinds read (v2 Attention.stores)
- * `meId` defaults to the signed-in user (S.user), because the frame's tab badge calls rows(cache, role, now).
+ * `meId` defaults to the signed-in user (S.user), because the frame's tab badge calls rows(cache, role, now). `coming`
+ * is true while the first copy of the records is arriving (app.js ctx.arriving): the kinds marked `whole` are not built
+ * then.
  *
  * WHAT IS DIFFERENT FROM ATTENTION, ON PURPOSE. The list is flat, as Juice draws it and ux.md says ("one list, worst
  * first"), with the four chips; ui.md's per-kind group headers would put the bands in a different order from the
@@ -61,7 +63,8 @@ var NextInbox = (function (root) {
     n4IPaperGone: { en: '{0} expired {1} ago.', hi: '{0} {1} पहले खत्म हो गया।' },
     n4ISecond: { en: '{0}. Closed {1} ago by {2}. Needs a second signature.', hi: '{0}। {1} पहले {2} ने बंद किया। दूसरे दस्तख़त चाहिए।' },
     n4IBreakN: { en: '{0} breakdowns', hi: '{0} ब्रेकडाउन' },
-    n4IBreakWhy: { en: '{0} in 30 days, all {1}. The fleet average is {2}.', hi: '30 दिन में {0}, सब {1}। बेड़े का औसत {2} है।' },
+    n4IBreakWhy: { en: '{0} breakdowns in 30 days: {1}. The fleet average is {2}.', hi: '30 दिन में {0} ब्रेकडाउन: {1}। बेड़े का औसत {2} है।' },
+    n4IBreakWhyN: { en: '{0} breakdowns in 30 days: {1}.', hi: '30 दिन में {0} ब्रेकडाउन: {1}।' },
     n4INoDriver: { en: 'No driver tonight', hi: 'आज रात ड्राइवर नहीं' },
     n4INoConductor: { en: 'No conductor tonight', hi: 'आज रात कंडक्टर नहीं' },
     n4INoCrew: { en: 'No crew tonight', hi: 'आज रात क्रू नहीं' },
@@ -122,7 +125,7 @@ var NextInbox = (function (root) {
      words are the same byte for byte: toLocaleDateString makes the same formatter from the same language and options,
      and throws it away. Only a date that is no date is still handed to the browser's own call: format() throws on it,
      where every toLocale call writes "Invalid Date", as this did before. */
-  var PATTERN = { day: { day: 'numeric', month: 'long' }, weekday: { weekday: 'long' }, time: { hour: '2-digit', minute: '2-digit' } };
+  var PATTERN = { day: { day: 'numeric', month: 'long' }, dayYear: { day: 'numeric', month: 'long', year: 'numeric' }, weekday: { weekday: 'long' }, time: { hour: '2-digit', minute: '2-digit' } };
   var formats = {};
   function dateText(ms, name) {
     var d = new Date(ms), l = locale(), k = l + '|' + name;
@@ -131,7 +134,8 @@ var NextInbox = (function (root) {
   }
   function dateName(ms) {
     if (ms === null || ms === undefined) return '';
-    try { return dateText(ms, 'day'); } catch (e) { return String(ms); }
+    var K = root.Kit;
+    try { return dateText(ms, K && K.otherYear && K.otherYear(ms) ? 'dayYear' : 'day'); } catch (e) { return String(ms); }
   }
   function dayName(ms) {
     if (ms === null || ms === undefined) return '';
@@ -306,7 +310,7 @@ var NextInbox = (function (root) {
       if (p.paymentStatus === 'paid') continue;
       var age = num(p.at) !== null ? Math.floor((now - p.at) / DAY) : null;
       if (age === null || age <= 30) continue;          // v2/screens/money.js oldBills(): more than 30 days
-      var amt = num(p.amount), who = String(p.supplier || W.t('n4IBillNoName'));
+      var u = T(), amt = u ? u.billAmount(p) : num(p.amount), who = p.supplier && typeof p.supplier !== 'object' ? String(p.supplier) : W.t('n4IBillNoName');
       var made = row(KINDS[11], {
         id: String(p.id), basis: amt, title: who, why: W.t('n4IOldBill', [dateName(p.at), age]),
         act: actMoney(amt), ref: { billId: p.id },
@@ -432,29 +436,33 @@ var NextInbox = (function (root) {
     return { rows: out, unranked: [] };
   }
 
+  /* The average is over EVERY bus in the fleet, to one decimal. v2's attention.js still takes it over the buses that broke
+     down alone, so a bus that broke down three times while no other did was "on the average" and never said (parity UI
+     11.4, D6). A breakdown of a bus that has left the fleet counts in neither figure. What failed is said in words
+     (next/sheets/breakdown.js, which loads after this file and is there by the time anything is drawn). An average that
+     would read 0.0 is not said: three breakdowns of one bus of a hundred and ten, in the first weeks of writing them down. */
   function breakdownRows(read, me, now) {
-    var buses = indexById(read('buses')), list = live(read('breakdowns')), since = now - BREAK_DAYS * DAY;
-    var per = Object.create(null), total = 0, fleet = 0, i;
+    var buses = indexById(live(read('buses'))), list = live(read('breakdowns')), since = now - BREAK_DAYS * DAY;
+    var per = Object.create(null), total = 0, fleet = Object.keys(buses).length, B = root.NextBreakdown, i;
     for (i = 0; i < list.length; i++) {
-      var b = list[i];
-      if (num(b.at) === null || b.at < since) continue;
-      var k = String(b.busId == null ? '' : b.busId);
-      if (!has(per, k)) { per[k] = { n: 0, last: 0, systems: {} }; fleet++; }
-      per[k].n++;
+      var b = list[i], k = String(b.busId == null ? '' : b.busId);
+      if (num(b.at) === null || b.at < since || !buses[k]) continue;
+      if (!per[k]) per[k] = { last: 0, all: [] };
       if (b.at > per[k].last) per[k].last = b.at;
-      per[k].systems[String(b.system || '')] = true;
+      per[k].all.push(b);
       total++;
     }
-    if (!fleet) return { rows: [], unranked: [] };
-    var avg = total / fleet, keys = Object.keys(per), out = [], bad = [];
+    if (!total) return { rows: [], unranked: [] };
+    var avg = total / fleet, F = root.fmt, keys = Object.keys(per), out = [], bad = [];
     for (i = 0; i < keys.length; i++) {
-      var key = keys[i], e = per[key];
-      if (e.n < BREAK_MIN || e.n <= avg) continue;
-      var systems = Object.keys(e.systems), hours = (now - e.last) / HOUR, reg = busName(buses, key);
+      var key = keys[i], e = per[key], n = e.all.length;
+      if (n < BREAK_MIN || n <= avg) continue;
+      var what = B && B.systemsText ? B.systemsText(e.all) : '', hours = (now - e.last) / HOUR, reg = busName(buses, key);
       var made = row(KINDS[8], {
-        id: key, basis: hours, title: reg, why: W.t('n4IBreakWhy', [String(e.n), systems.join(', '), String(Math.round(avg))]),
-        act: { text: String(e.n) }, busId: key,
-        facts: [fact('n4FBus', reg), fact('n4FCount', W.t('n4IBreakN', [e.n])), fact('n4FWhat', systems.join(', '))],
+        id: key, basis: hours, title: reg,
+        why: Math.round(avg * 10) ? W.t('n4IBreakWhy', [String(n), what, F && F.oneDecimal ? F.oneDecimal(avg) : avg.toFixed(1)]) : W.t('n4IBreakWhyN', [String(n), what]),
+        act: { text: String(n) }, busId: key,
+        facts: [fact('n4FBus', reg), fact('n4FCount', W.t('n4IBreakN', [n])), fact('n4FWhat', what)],
         links: [{ word: 'n4LBus', sheet: 'bus', args: { id: key } }]
       });
       (made.rank === null ? bad : out).push(made);
@@ -491,18 +499,20 @@ var NextInbox = (function (root) {
   }
 
   /* The twelve kinds, in attention.js's order (the builders above index into it). `cap` is the narrowest capability
-     that already guards the thing the row is about; `stores` is the declaration the reader enforces. */
+     that already guards the thing the row is about; `stores` is the declaration the reader enforces. `whole`: the row is
+     worked out over every record of its stores (a shortage nobody has explained since, a person or a bus against all the
+     others, a seat nobody holds), so while the first copy of them is arriving it would be about what has not come. */
   var KINDS = [
     { key: 'gateDecide', cap: 'gateDecide', band: 1, chip: 'safety', tone: 'crit', stores: ['gatechecks', 'buses'], build: gateRows },
     { key: 'unsafe', cap: 'fleet', band: 1, chip: 'safety', tone: 'crit', stores: ['driverreports', 'buses'], build: unsafeRows },
-    { key: 'stock', cap: 'issuePart', band: 2, chip: 'money', tone: 'crit', stores: ['audits', 'parts', 'stockmoves'], build: stockRows },
-    { key: 'pilferage', cap: 'insights', band: 2, chip: 'money', tone: 'crit', stores: ['ledger', 'users'], build: pilferRows },
+    { key: 'stock', cap: 'issuePart', band: 2, chip: 'money', tone: 'crit', stores: ['audits', 'parts', 'stockmoves'], whole: true, build: stockRows },
+    { key: 'pilferage', cap: 'insights', band: 2, chip: 'money', tone: 'crit', stores: ['ledger', 'users'], whole: true, build: pilferRows },
     { key: 'challan', cap: 'challans', band: 2, chip: 'money', tone: 'crit', stores: ['challans', 'buses'], build: challanRows },
     { key: 'busPaper', cap: 'fleet', band: 4, chip: 'papers', tone: 'warn', stores: ['buses'], build: busPaperRows },
     { key: 'crewPaper', cap: 'manageDrivers', band: 4, chip: 'papers', tone: 'warn', stores: ['drivers'], build: crewPaperRows },
     { key: 'verifyJob', cap: 'verifyJob', band: 3, chip: 'waiting', tone: 'ok', stores: ['jobcards', 'buses', 'users'], build: verifyRows },
-    { key: 'breakdown', cap: 'logIncident', band: 3, chip: 'waiting', tone: 'warn', stores: ['breakdowns', 'buses'], build: breakdownRows },
-    { key: 'seat', cap: 'assignDriver', band: 3, chip: 'waiting', tone: 'warn', stores: ['nightlist', 'drivers', 'dutylog', 'buses'], build: seatRows },
+    { key: 'breakdown', cap: 'logIncident', band: 3, chip: 'waiting', tone: 'warn', stores: ['breakdowns', 'buses'], whole: true, build: breakdownRows },
+    { key: 'seat', cap: 'assignDriver', band: 3, chip: 'waiting', tone: 'warn', stores: ['nightlist', 'drivers', 'dutylog', 'buses'], whole: true, build: seatRows },
     { key: 'outsideUnit', cap: 'outsideJob', band: 4, chip: 'papers', tone: 'warn', stores: ['gatepasses', 'buses'], build: outsideUnitRows },
     { key: 'oldBill', cap: 'money', band: 2, chip: 'money', tone: 'warn', stores: ['purchases'], build: oldBillRows }
   ];
@@ -539,7 +549,7 @@ var NextInbox = (function (root) {
 
   function currentUserId() { return (typeof S !== 'undefined' && S && S.user) ? S.user.id : null; }
 
-  function index(cache, role, now, meId, unread) {
+  function index(cache, role, now, meId, unread, coming) {
     var id = meId === undefined ? currentUserId() : meId;
     var me = { id: id, role: role };
     var un = {}, i;
@@ -549,7 +559,7 @@ var NextInbox = (function (root) {
     for (i = 0; i < KINDS.length; i++) {
       var k = KINDS[i];
       if (!holds(k, role)) continue;                    // BEFORE the query: an unheld kind reads nothing
-      var miss = false;
+      var miss = !!(coming && k.whole);
       for (var j = 0; j < k.stores.length; j++) if (!cache || cache[k.stores[j]] === undefined || un[k.stores[j]]) miss = true;
       if (miss) { skipped.push(k.key); continue; }      // a kind that cannot see its own rows is not built
       var got = k.build(reader(k, cache), me, now);
@@ -566,16 +576,16 @@ var NextInbox = (function (root) {
   /* The index is rebuilt only when a store it reads has a new signature, or the minute turns (attention.js
      cachedIndex: never from a draw function). The Inbox tab's badge and the Today list ask for it on every redraw. */
   var memo = { key: null, out: null };
-  function rows(cache, role, now, meId) {
+  function rows(cache, role, now, meId, coming) {
     var t = T(), names = stores(role);
     var sig = t ? t.sigOf(names) : null;
-    var key = sig === null ? null : role + '|' + (meId === undefined ? currentUserId() : meId) + '|' + sig + '|' + Math.floor(now / 60000) + '|' + W.lang() + '|' + (cache ? 1 : 0) + '|' + unreadNames().join(',');
+    var key = sig === null ? null : role + '|' + (meId === undefined ? currentUserId() : meId) + '|' + sig + '|' + Math.floor(now / 60000) + '|' + W.lang() + '|' + (cache ? 1 : 0) + '|' + unreadNames().join(',') + '|' + (coming ? 1 : 0);
     var ix;
     if (key !== null && memo.key === key) ix = memo.out;
-    else { ix = index(cache, role, now, meId); if (key !== null) memo = { key: key, out: ix }; }
+    else { ix = index(cache, role, now, meId, undefined, coming); if (key !== null) memo = { key: key, out: ix }; }
     return ix.rows.concat(ix.unranked);
   }
-  function indexMemo(cache, role, now, meId) { rows(cache, role, now, meId); return memo.out || index(cache, role, now, meId); }
+  function indexMemo(cache, role, now, meId, coming) { rows(cache, role, now, meId, coming); return memo.out || index(cache, role, now, meId, undefined, coming); }
 
   /* ===== the screen ======================================================================================== */
 
@@ -605,7 +615,9 @@ var NextInbox = (function (root) {
     return (String(r.title) + ' ' + String(r.why)).toLowerCase().indexOf(q) >= 0;
   }
 
-  function listHtml(ix, ctx) {
+  /* `coming`: the first copy of the records is still arriving (app.js ctx.arriving), so what is not here may only not
+     have come yet. */
+  function listHtml(ix, ctx, coming) {
     var K = Kt();
     var q = state.q.replace(/^\s+|\s+$/g, '').toLowerCase();
     var all = ix.rows.concat(ix.unranked), shown = [], i;
@@ -622,6 +634,7 @@ var NextInbox = (function (root) {
         sub: offline() ? W.t('n4AskOffline') : W.t('n4AskSub'), chevron: true
       })] });
     }
+    if (!shown.length && coming) return out + K.skeleton(out ? 2 : 4);
     if (!shown.length) {
       if (!q && state.chip === 'all') return out + K.empty({ icon: 'check-circle', title: W.t('n4IEmpty'), sub: W.t('n4IChecked', [W.t('justNow')]) });
       return out + K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(state.chip === 'all' ? W.t('kitNoResults', [state.q]) : W.t('n4INothingUnder', [chipWord(state.chip)])) + '</span>' } })] });
@@ -646,26 +659,27 @@ var NextInbox = (function (root) {
     if (root.NextToday) root.NextToday.util.ensureLoaded(ctx, names);
     var cache = root.NextToday ? root.NextToday.util.cacheNow() : {};
     var now = ctx.now();
-    var ix = indexMemo(cache, ctx.role, now, u.id);
+    var coming = root.NextToday ? root.NextToday.util.arriving(ctx) : '';
+    var ix = indexMemo(cache, ctx.role, now, u.id, coming);
     var at = root.NextToday ? root.NextToday.util.lastSyncAt() : null;
-    var sub = at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]);
+    var sub = coming || (at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]));
     /* The supervisor's "This week, in a sentence" (UX F14): a reader with dashboard whose home is not Today has no other
        place to see it. The owner's home is Today, which already draws it. */
     var summary = '';
     if (ctx.can('dashboard') && root.NextToday && root.NextToday.summaryBlock && root.App && typeof root.App.homes === 'function' && root.App.homes(ctx.role) && root.App.homes(ctx.role).home !== 'today') {
       root.NextToday.util.ensureLoaded(ctx, ['digest']);
-      summary = root.NextToday.summaryBlock(cache, now);
+      summary = root.NextToday.summaryBlock(cache, now, coming);
     }
     var loading = names.length && ix.skipped.length === holdsCount(ctx.role) && ix.skipped.length > 0;
 
     var html = '<div class="n4 n4-inbox">' + K.header({ title: W.t('inbox'), sub: sub, avatar: { id: u.id, name: T().avatarName(u) } }) +
       '<div class="n4-chipbar">' + K.chips({
         id: 'n4Chip', on: state.chip,
-        items: CHIPS.map(function (c) { return { id: c, label: chipWord(c), count: ix.counts[c] }; })
+        items: CHIPS.map(function (c) { return { id: c, label: chipWord(c), count: coming ? undefined : ix.counts[c] }; })
       }) + '</div>' +
       '<div' + (ctx.can('insights') ? ' data-control="inbox-ask"' : '') + '>' + K.search({ id: 'n4-inbox-q', placeholder: ctx.can('insights') ? W.t('n4ISearchAsk') : W.t('n4ISearch') }) + '</div>' +
       wrapControl(ctx.can('logIncident'), 'inbox-breakdown',
-        '<div class="n4-list" data-n4-list data-control="inbox-list">' + (loading ? K.skeleton(4) : listHtml(ix, ctx)) + '</div>') +
+        '<div class="n4-list" data-n4-list data-control="inbox-list">' + (loading ? K.skeleton(4) : listHtml(ix, ctx, coming)) + '</div>') +
       wrapControl(ctx.can('dashboard'), 'inbox-summary', summary) + '</div>';
     el.innerHTML = html;
 
@@ -674,7 +688,7 @@ var NextInbox = (function (root) {
     box.value = state.q;
     var paint = function () {
       var host = el.querySelector('[data-n4-list]');
-      if (host) host.innerHTML = listHtml(ix, ctx);
+      if (host) host.innerHTML = listHtml(ix, ctx, coming);
     };
     box.addEventListener('input', function () { state.q = box.value; paint(); });
     box.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ctx.can('insights') && box.value.replace(/\s+/g, '')) ask(ctx); });
@@ -835,7 +849,9 @@ var NextInbox = (function (root) {
     return {
       name: 'inboxItem', title: itemTitle(r), detent: 'large',
       body: itemBody(r, ctx), actions: acts || undefined,
-      onOpen: function (h) { if (!showGone(h, r.id, ctx) && !showSentAgain(h, r, ctx, me)) wireItem(h, r, ctx, me); }
+      onOpen: function (h) { if (!showGone(h, r.id, ctx) && !showSentAgain(h, r, ctx, me)) wireItem(h, r, ctx, me); },
+      /* with a box for the reason it comes back at the desk as it was left (desk.js showTop) */
+      onReturn: function (h) { if (!showGone(h, r.id, ctx)) showSentAgain(h, r, ctx, me); }
     };
   }
 
@@ -970,7 +986,7 @@ var NextInbox = (function (root) {
       word: 'inbox', icon: 'inbox', render: render,
       count: function (ctx) {
         var cache = root.NextToday ? root.NextToday.util.cacheNow() : {};
-        return rows(cache, ctx.role, ctx.now(), ctx.user && ctx.user.id).length;
+        return rows(cache, ctx.role, ctx.now(), ctx.user && ctx.user.id, root.NextToday ? root.NextToday.util.arriving(ctx) : '').length;
       },
       controls: {
         viewAttention: { id: 'inbox-list', where: 'screen' },

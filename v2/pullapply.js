@@ -273,8 +273,8 @@
      * surfaces it with a reason and a Retry, which is where an unnameable
      * collision belongs.
      *
-     * v2/db.js keeps a snapshot only for the five stores that hold contract §4.4's
-     * R fields. A pending `parts` or `meta` edit written over here pushed the
+     * v2/db.js keeps a snapshot only for the stores that say what they changed
+     * (contract §4.7). A pending `parts` or `meta` edit written over here pushed the
      * server's own data back, so v2/sync.js hands this no copy of such a record while
      * a change of it waits: the two meet at the push (meetsAtPush there). */
     const names = Array.isArray(fields) ? fields : [];

@@ -8,7 +8,8 @@
  *       bus's company
  *   L2  every kind of row the kit draws, one of each: the label has its own words or 96 px of them, nothing leaves the
  *       row, a value that fits is on one line and no wider than it is, and a long one is there to its last word
- *   L3  the desk's list, whose rows are all one height: the value is one line there, and cut
+ *   L3  the desk's list, whose rows are all one height: the value is one line there, and cut; what fits is not, to the
+ *       last sign, also one that hangs over the end of its word
  *
  * Run: node test_next_labels_browser.js        (exits non-zero on any failure)
  * Env: NEXTLABELS_PORT  port for the server (default 8793; scripts/run-tests.py hands each browser suite one of its own)
@@ -44,7 +45,7 @@ const MEASURE = (sel) => Array.from(document.querySelectorAll(sel)).map((row) =>
   const lv = words(v), vb = v.getBoundingClientRect(), tb = t.getBoundingClientRect(), n = (x) => Math.round(x * 10) / 10, in0 = r.left + parseFloat(cs.paddingLeft), in1 = r.right - parseFloat(cs.paddingRight);
   const inner = v.children.length === 1 ? v.firstElementChild : v, cut = [v, inner].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX === 'hidden');
   return { label: t.textContent, value: v.textContent, own: n(own(t)), room: n(tb.width), cutLabel: t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1, vOwn: n(own(v)), vWide: n(vb.width), vLines: lv.lines, vCut: cut,
-    leaves: vb.left < tb.right - 0.5 || vb.right > in1 + 0.5 || tb.left < in0 - 0.5 || (!cut && (lv.left < vb.left - 1 || lv.right > vb.right + 1)) || lv.top < r.top - 0.5 || lv.bottom > r.bottom + 0.5, high: n(r.height), wide: n(r.width) };
+    leaves: vb.left < tb.right - 0.5 || vb.right - parseFloat(getComputedStyle(v).paddingRight) > in1 + 0.5 || tb.left < in0 - 0.5 || (!cut && (lv.left < vb.left - 1 || lv.right > vb.right + 1)) || lv.top < r.top - 0.5 || lv.bottom > r.bottom + 0.5, high: n(r.height), wide: n(r.width) };
 });
 /* What is wrong with a row a person filled in: '' when its label is whole and nothing leaves it. */
 const wrong = (m) => (!m ? 'the row is not there' : m.cutLabel || m.room < Math.min(m.own, 96) - 0.6 ? '"' + m.label + '" is ' + m.own + ' px of words in ' + m.room + ' px' : m.leaves ? 'something leaves the row' : '');
@@ -110,6 +111,17 @@ K.run(launch, async ({ browser, dir, check, server }) => {
     await drawn(desk, '.dk-list-body');
     const ms = await desk.evaluate(MEASURE, '#t-rows .k-row'), bad = ms.filter((m) => m.leaves || m.vLines !== 1 || m.room < Math.min(m.own, 96) - 0.6 || m.high !== (lang === 'hi' ? 72 : 62));
     check('L3 ' + lang + ': in the list of the desk the value is one line, cut where it must be, and the label has its room', ms.length === 45 && ms.some((m) => m.vCut) && !bad.length, bad.slice(0, 3));
+    /* the same row twice, as it is and with nothing cut off, is the same picture. It stands over the page, where no redraw reaches it. */
+    const at = await desk.evaluate(() => {
+      const old = document.getElementById('t-twice'); if (old) old.remove();
+      const host = document.createElement('div'), row = Kit.row({ title: 'V', right: '0 pc \u092c\u091a\u0947, 20 \u092a\u0930 \u092e\u0901\u0917\u093e\u090f\u0901' });
+      host.id = 't-twice'; host.className = 'dk-list'; host.style.cssText = 'position:fixed;left:0;top:0;width:420px;height:200px;z-index:9999;background:#fff'; host.innerHTML = row + row;
+      document.body.appendChild(host);
+      host.querySelectorAll('.k-row-r')[1].style.overflow = 'visible';
+      return Array.from(host.querySelectorAll('.k-row')).map((r) => { r.style.border = '0'; const q = r.getBoundingClientRect(); return { x: q.left, y: q.top, width: q.width, height: q.height }; });
+    });
+    const asIs = await desk.screenshot({ clip: at[0] }), whole = await desk.screenshot({ clip: at[1] });
+    check('L3 ' + lang + ': a value that fits is there to its last sign', at[0].width > 300 && at[1].y > at[0].y && asIs.length > 500 && asIs.equals(whole), { at, bytes: [asIs.length, whole.length] });
   }
 
   const threw = pages.reduce((a, p) => a.concat(K.threw(p)), []);

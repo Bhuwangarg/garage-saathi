@@ -205,6 +205,7 @@ check('G2, owner, desk 1366x768: the Inbox\'s sheet drawn again when the bus ope
   await p.click('.dk-list [data-act="n4Item"][data-args="gateDecide:' + id + '"]');
   const pane = '.dk-detail .dk-d[data-sheet="inboxItem"]';
   await p.waitForSelector(pane);
+  await p.type(pane + ' #n4-reason', 'Test: ');                         // the reason begun before the bus is looked at stays
   await p.click(btn(pane, 'n4Link'));
   await p.waitForSelector('.dk-detail .dk-d[data-sheet="bus"]');
   const again = await holdAndSendAgain(id, K.idOf('sup2'));
@@ -213,7 +214,7 @@ check('G2, owner, desk 1366x768: the Inbox\'s sheet drawn again when the bus ope
   await saysSentAgain(p, pane, id);
   await shot(p, 'inbox-desk');
   must(/tyres/i.test(await textOf(p, pane + ' .k-sheet-body')), 'the pane is back on the first sending: ' + json(await textOf(p, pane)));
-  await p.type(pane + ' #n4-reason', 'Test: tyre to be changed at the stop');
+  await p.type(pane + ' #n4-reason', 'tyre to be changed at the stop');
   await live(p, btn(pane, 'n4HoldIt'));
   await p.click(btn(pane, 'n4HoldIt'));
   await p.click('.k-dialog [data-v="1"]');

@@ -14,6 +14,8 @@
  *   - the timer rule (UI 3.1): after a Now read settles exactly one timeout is pending; after close none is, and a read
  *     that settles after close arms nothing; no setInterval in the file;
  *   - the read goes through Sync.busRead under /v2/data/ (the old app's worker never keeps it), saves are POSTs;
+ *   - picking a bus while the first copy of the records is arriving: no bus is "No buses in the app yet" only because the
+ *     register has not come, and the list is drawn again under what is typed when it has;
  *   - index.html and next/sw.js load ontime.js / ontime.css, the desk lists the place behind busTiming.
  */
 'use strict';
@@ -439,6 +441,32 @@ test('a bus correction: POST /bus/assign, the trip takes the answer, Back to the
   assert.deepStrictEqual(save, ['save', '/bus/assign', { date: TODAY, serviceId: 'S1', reg: 'RJ14 PB 1386' }]);
   assert.strictEqual(view.now.trips[0].source, 'office');
   assert.ok(th.body.indexOf(W.t('btFromOffice')) >= 0, 'back on the stops view, set by the office');
+  spec.onClose(); tspec.onClose();
+});
+
+test('picking a bus while the first copy is arriving: none is said to be there, the ones that have come are, and the list is drawn again when it is here', async () => {
+  fakeSync({ now: { ok: true, status: 200, body: JSON.parse(JSON.stringify(NOWJSON)) } });
+  let coming = true, again = null;
+  const buses = [], owner = ctxFor('owner', { rows: { buses } });
+  owner.arriving = (redraw) => { if (!coming) return ''; again = redraw; return 'Loading'; };
+  const spec = App.registry().sheets.ontime({ seg: 'now' }, owner);
+  spec.onOpen(handle()); await flush();
+  const tspec = App.registry().sheets.btTrip({ serviceId: 'S1', date: TODAY, from: 'now', view: OT._view().id }, owner);
+  const th = handle(), box = { innerHTML: '' };
+  th.el.querySelector = (q) => (q === '.bt-pick' ? box : null);
+  tspec.onOpen(th);
+  await OT._trip().showPick();
+  assert.ok(th.body.indexOf(W.t('btNoBuses')) < 0 && /aria-busy="true"/.test(th.body), 'the register has not come and there are said to be no buses');
+  assert.ok(th.body.indexOf(W.t('btClearBus')) >= 0, 'No bus can be chosen all the same');
+  buses.push({ id: 'b1', regNo: 'RJ14 PA 1023' }, { id: 'b2', regNo: 'RJ14 PB 1386' });
+  await OT._trip().showPick();
+  assert.ok(th.body.indexOf('RJ14 PB 1386') >= 0 && !/aria-busy="true"/.test(th.body), 'the buses that have come are not drawn');
+  coming = false; buses.push({ id: 'b3', regNo: 'RJ14 PC 2000' });
+  again();
+  assert.ok(box.innerHTML.indexOf('RJ14 PC 2000') >= 0, 'the list is not drawn again when the copy is here: ' + box.innerHTML.slice(0, 200));
+  buses.length = 0;
+  again();
+  assert.ok(box.innerHTML.indexOf(W.t('btNoBuses')) >= 0, 'a register with no buses in it is not said to have none');
   spec.onClose(); tspec.onClose();
 });
 
