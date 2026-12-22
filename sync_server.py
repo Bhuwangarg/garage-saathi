@@ -5386,7 +5386,8 @@ _MERGE_REFUSE = {
 }
 # Server stamps, the redaction marker and the delete flag. Carrying `_deleted`
 # over from the stored copy would make un-deleting a record impossible.
-_MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted"}
+# And `sameAs`, which says of a deleted supplier that it was folded (_same_supplier): one brought back is no fold.
+_MERGE_NEVER_CARRY = frozenset(_META) | {"_redacted", "_deleted", "sameAs"}
 # The stores a merge rule applies to at all. Deliberately absent: `parts` (see
 # above); `ledger`, `crewnotes`, `dutylog`, `stockmoves`, `triplog`, which are
 # append-only and so have no conflict to resolve; `nightlist`, which is ordered
@@ -5843,6 +5844,50 @@ def _sent_again(store, data, stored, seen, actor):
                 and all(isinstance(e, dict) and b in stands and e.get("running") is stands[b].get("running")
                         for b, e in said.items()))
     return store in _FILLED_IN and _same_except(stored, data, _FILLED_IN[store])
+
+
+# THE SAME NEW SUPPLIER TYPED ON TWO PHONES (contract 4.4, `vendors`). Neither had heard of the other's, so each made a
+# record, and the bills of one shop stood under two. The second to arrive is folded: stored as deleted, `sameAs` the
+# first, and what only it says of the shop goes to the first. Its bills keep its id; the app finds the shop by the name.
+_FOLD_FILLS = ("phone", "gstin", "city", "notes")
+
+
+def _supplier_name(d):
+    """A supplier's name as the app compares two (sameName in next/screens/counter.js)."""
+    name = d.get("name") if isinstance(d, dict) else None
+    return " ".join(name.split()).lower() if isinstance(name, str) else ""
+
+
+def _same_supplier(c, rid, data, existing):
+    """(id, record, stamp) of the live supplier this new one is, or None. New: not here, or here as folded. Suppliers
+    that are both here already stay as they are, and so does one from the supplier list, which has an id of its own."""
+    name = _supplier_name(data)
+    if (not name or data.get("_deleted") or data.get("extId")
+            or existing is not None and not (existing.get("_deleted") and existing.get("sameAs"))):
+        return None
+    found = []
+    for vid, text, at in c.execute("SELECT id,data,updatedAt FROM records WHERE store='vendors'").fetchall():
+        try:
+            v = json.loads(text)
+        except Exception:
+            continue
+        if vid != rid and isinstance(v, dict) and not v.get("_deleted") and _supplier_name(v) == name:
+            made = v.get("createdAt")
+            found.append((made if _whole(made) else 0, vid, v, at))
+    return min(found, key=lambda f: f[:2])[1:] if found else None      # the oldest, where there were two before this
+
+
+def _fill_supplier(c, first, data, actor, rev, lines):
+    """What the first of two same suppliers lacks, from the second. The rev handed out last."""
+    vid, was, at = first
+    blank = lambda v: v is None or isinstance(v, str) and not v.strip()
+    more = {f: data[f] for f in _FOLD_FILLS if blank(was.get(f)) and not blank(data.get(f))}
+    if not more:
+        return rev
+    now = dict(was, _by=actor["id"], _byRole=actor["role"], **more)
+    _log_change(lines, "vendors", vid, was, now, actor)
+    upd = max(now_ms(), (at or 0) + 1)
+    return _upsert_record(c, "vendors", vid, dict(now, updatedAt=upd), upd, rev)
 
 
 def _log_stock_moves(c, moves, ledger_rows, actor, rev):
@@ -6601,6 +6646,23 @@ def push(records, actor=None):
                 if login and data.get("role") != login[0]:
                     data["role"] = login[0]
                     recast = True
+            # A supplier two phones typed is one (_same_supplier). Folded again when it comes again: nothing to fill in,
+            # and stored only for a phone whose stamp is above the fold, which would never take it otherwise.
+            if store == "vendors" and actor is not None:
+                data.pop("sameAs", None)            # the server's word
+                first = _same_supplier(c, rid, data, existing) if row is None or isinstance(existing, dict) else None
+                if first:
+                    rev = _fill_supplier(c, first, data, actor, rev, lines)
+                    if row is None or upd > (row[0] or 0):
+                        upd = max(upd + 1, now_ms())
+                        fold = dict({k: data[k] for k in _META if k in data}, id=rid, name=data["name"], _deleted=True,
+                                    sameAs=first[0], updatedAt=upd)
+                        rev = _upsert_record(c, store, rid, fold, upd, rev,
+                                             _hear(heard, actor["id"], said, upd, False) if said else None)
+                    elif said and not _took(heard, actor["id"], said["id"]):
+                        _note_heard(c, store, rid, _hear(heard, actor["id"], said, row[0], False))
+                    applied += 1
+                    continue
             # Idempotent replay, checked before every rule below.
             #
             # A phone that pushed successfully and lost the RESPONSE retries the

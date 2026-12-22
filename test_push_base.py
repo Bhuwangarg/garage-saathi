@@ -430,7 +430,8 @@ WORK = {
 for store, (first, one, two, what) in WORK.items():
     for newer in (True, False):
         rid = "%s-%s" % (store, "new" if newer else "old")
-        assert landed(push(OWNER, store, dict(first, id=rid), stamp())), store
+        # A name of its own: two new suppliers of one name are one (test_small_rules.py, R6b).
+        assert landed(push(OWNER, store, dict(first, id=rid, **({"name": rid} if store == "vendors" else {})), stamp())), store
         copy, base = row(store, rid)
         made = None if newer else stamp()
         r1 = push(one[0], store, dict(copy, **one[1]), stamp(), base=base, touched=sorted(one[1]))

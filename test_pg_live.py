@@ -59,6 +59,8 @@ What must hold, and the finding each section is about:
   The change log (22 Dec). Its lines are written in the transaction of the changes they are about, and what cannot be
       written leaves those standing: on Postgres a statement that fails ends the whole transaction. test_changelog.py has
       the rest on SQLite.
+  Own PIN  One person's PIN changed at two containers at once: one is done, and the PIN is that one's.
+  One supplier  The same new supplier sent to two containers at once is one supplier.
   R2-3 A sign-in is answered without waiting out another container's write (review of 18 Dec). The time
       it puts on the roster record needs the lock D4 hands revs out under, and a sign-in waited for a
       1,000-row push to commit, alone or behind a push of its own container waiting for it; it now waits
@@ -1094,6 +1096,35 @@ try:
                   "answers %s, sign-ins %s" % ([got[i][0] for i in sorted(got)], lets_in))
             check("  ...and its token opens /pull", len(won) == 1 and srvs[1].req(
                 "GET", "/pull?since=999999999", token=got[won[0]][1].get("token"))[0] == 200)
+    finally:
+        for sv in srvs:
+            sv.stop()
+
+    print("\nOne supplier. The same new supplier sent to two containers at once")
+    name, url = scratch_db("supplier")
+    srvs = [Server(url) for _ in range(2)]
+    try:
+        toks = [srvs[0].login("u-store"), srvs[1].login("u-sup")]
+        for n in range(3):
+            go, got, what = threading.Barrier(2), {}, "Test Spares %d" % n
+
+            def type_it(i, n=n, go=go, got=got, what=what):
+                one = {"name": (what, " " + what.upper() + " ")[i], "phone": ("", "9000000001")[i], "gstin": "", "city": ("Jaipur", "")[i]}
+                go.wait()
+                got[i] = srvs[i].push(toks[i], [rec("vendors", "v-%d-%d" % (n, i), one, int(time.time() * 1000))])
+            ths = [threading.Thread(target=type_it, args=(i,)) for i in range(2)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            with psycopg.connect(url) as c:
+                both = [json.loads(r[0]) for r in c.execute(
+                    "SELECT data FROM records WHERE store='vendors' AND id LIKE %s", ("v-%d-%%" % n,)).fetchall()]
+            one, fold = [v for v in both if not v.get("_deleted")], [v for v in both if v.get("_deleted")]
+            check("%d. both are taken, there is one supplier with what either knew, and the other says which it is" % (n + 1),
+                  all(got[i][0] == 200 and got[i][1]["applied"] == 1 for i in got) and len(one) == len(fold) == 1
+                  and (one[0]["phone"], one[0]["city"]) == ("9000000001", "Jaipur") and fold[0]["sameAs"] == one[0]["id"],
+                  "%s %s" % (got, both))
     finally:
         for sv in srvs:
             sv.stop()

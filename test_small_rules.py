@@ -4,6 +4,7 @@
 R1   a supplier's bill is marked paid by the owner and the supervisors; the storekeeper enters it, unpaid.
 R2   a person changes their own PIN with the one they use now; a wrong one counts as a wrong sign-in.
 R4   a bus's own reading is put down by the owner alone, who says which number was wrong.
+R6b  the same new supplier typed on two phones is one supplier.
 
 Drives push() against a throwaway SQLite file and, where a sign-in is part of it, a real server on loopback on a
 port the OS picks. PINs are made up for the run and never printed.
@@ -235,6 +236,84 @@ line = [json.loads(x[0]) for x in c.execute("SELECT fields FROM changelog WHERE 
 c.close()
 check("the change log has both numbers of the correction", len(line) == 1 and line[0]["odometer"] == [WRONG, 125000]
       and line[0]["lastServiceOdo"] == [SVC, 124000] and "odoFix" not in line[0], line)
+
+print("\nR6b. The same new supplier typed on two phones")
+
+
+def shop(rid, name, **more):
+    return dict({"id": rid, "name": name, "category": "", "isRepairVendor": False, "phone": "", "email": "", "gstin": "",
+                 "city": "", "notes": "", "createdAt": stamp()}, **more)
+
+
+def live(name):
+    c = S.db()
+    got = [json.loads(x[0]) for x in c.execute("SELECT data FROM records WHERE store='vendors'").fetchall()]
+    c.close()
+    return sorted(v["id"] for v in got if not v.get("_deleted") and " ".join(v["name"].split()).lower() == name)
+
+
+def sent(d, n, page="pagec", at=None, was=()):
+    """A supplier as Next sends it the first time: every field named, and which sending it is."""
+    return rec("vendors", d, at, base=0, touched=sorted(set(d) - {"id"}),
+               sending={"id": [page, n], "was": {f: [page, 1] for f in was}, "back": {}, "over": []})
+
+
+a = shop("v-a", "Test Tyre House", phone="9000000011", city="Jaipur")
+b = shop("v-b", "  test  TYRE house ", phone="9000000022", gstin="08TEST0000T1Z5", notes="closed on Sunday")
+first_b = sent(b, 1)
+r1, r2 = push(STORE, sent(a, 1, "paged")), push(STORE2, first_b)
+got, at, _ = row("vendors", "v-b")
+check("two phones each make one, capitals and spaces apart: both taken, one live supplier, the first",
+      landed(r1) and landed(r2) and live("test tyre house") == ["v-a"], [r1, r2, live("test tyre house")])
+check("  ...the second is stored as deleted, and says which one it is",
+      {k: v for k, v in got.items() if k[0] != "_" and k != "updatedAt"} == {"id": "v-b", "name": b["name"], "sameAs": "v-a"}
+      and got["_deleted"] is True, got)
+check("  ...above the stamp it came with, so its phone takes it", at > first_b["updatedAt"] and got["updatedAt"] == at, [at, first_b["updatedAt"]])
+v, v_at, v_rev = row("vendors", "v-a")
+check("  ...and what only it knew is on the first, which keeps what it had",
+      (v["phone"], v["gstin"], v["city"], v["notes"]) == ("9000000011", b["gstin"], "Jaipur", b["notes"]), v)
+check("  ...with a new stamp and a new place in the pull, so every phone hears it", v["updatedAt"] == v_at > a["createdAt"]
+      and v_rev > 0 and any(x["id"] == "v-a" and x["data"]["gstin"] == b["gstin"] for x in S.pull(v_rev - 1, actor=STORE)["records"]))
+c = S.db()
+lines = [(x[0], json.loads(x[1])) for x in c.execute(
+    "SELECT action, fields FROM changelog WHERE store='vendors' AND recid IN ('v-a','v-b') ORDER BY at, id").fetchall()]
+c.close()
+check("  ...and the change log has the one made, and what was filled in", sorted(x[0] for x in lines) == ["add", "edit"]
+      and sorted(next(x[1] for x in lines if x[0] == "edit")) == ["gstin", "notes"], lines)
+was = row("vendors", "v-a"), row("vendors", "v-b")
+for how, again in (("the same request", first_b), ("a second sending of it", sent(b, 2, at=first_b["updatedAt"], was=first_b["touched"])),
+                   ("whole, as an older phone does", rec("vendors", b, first_b["updatedAt"]))):
+    r = push(STORE2, again)
+    check("sent again after a lost answer, %s: taken, and nothing is stored" % how,
+          landed(r) and (row("vendors", "v-a"), row("vendors", "v-b")) == was, r)
+r = push(STORE2, rec("vendors", dict(b, phone="9000000033")))
+check("changed again on that phone before it heard: folded again, above the later stamp", landed(r)
+      and row("vendors", "v-b")[1] > was[1][1] and live("test tyre house") == ["v-a"] and row("vendors", "v-a")[0]["phone"] == "9000000011", r)
+r = push(STORE2, rec("vendors", dict(b, name="Test Rim House")))
+got = row("vendors", "v-b")[0]
+check("given another name there: a supplier of its own, and no longer said to be the other",
+      landed(r) and live("test rim house") == ["v-b"] and "sameAs" not in got, [r, got])
+r = push(STORE, sent(shop("v-c", "Test Tyre Home"), 1, "pagee"))
+check("another name is another supplier", landed(r) and live("test tyre home") == ["v-c"] and live("test tyre house") == ["v-a"], r)
+r = push(STORE, rec("vendors", shop("v-d", "", phone="1")), rec("vendors", shop("v-e", " ", phone="2")))
+check("two without a name stay two", landed(r) and live("") == ["v-d", "v-e"], r)
+r = push(OWNER, rec("vendors", shop("vend-77", "Test Tyre House", extId="77")))
+check("one from the supplier list, with that list's id, is left alone", landed(r) and live("test tyre house") == ["v-a", "vend-77"], r)
+r = push(SUP, rec("vendors", dict(row("vendors", "vend-77")[0], phone="9000000044")))
+r2 = edit(STORE, "vendors", "v-c", {"name": "test tyre house"})
+check("two that are here already stay two: one edited, one given the other's name", landed(r) and landed(r2)
+      and live("test tyre house") == ["v-a", "v-c", "vend-77"], [r, r2])
+r = push(STORE, sent(shop("v-f", "Test Tyre House"), 1, "pagef"))
+check("a new one beside such doubles is folded into the oldest", landed(r) and row("vendors", "v-f")[0].get("sameAs") == "v-a", r)
+push(OWNER, rec("vendors", shop("v-g", "Test Oil Depot")))
+push(OWNER, rec("vendors", dict(row("vendors", "v-g")[0], _deleted=True)))
+r = push(STORE, sent(shop("v-h", "Test Oil Depot"), 1, "pageg"))
+check("a deleted supplier's name can be used again", landed(r) and live("test oil depot") == ["v-h"], r)
+r = push(STORE, rec("vendors", shop("v-i", "Test Belts")), rec("vendors", shop("v-j", "TEST BELTS", phone="9000000055")))
+check("both in one push: one supplier, with the phone number", landed(r) and live("test belts") == ["v-i"]
+      and row("vendors", "v-i")[0]["phone"] == "9000000055", r)
+r = push(OWNER, rec("vendors", dict(row("vendors", "v-j")[0], sameAs="v-zz", name="Test Hoses", _deleted=False)))
+check("a phone does not say what a supplier was folded into", landed(r) and "sameAs" not in row("vendors", "v-j")[0], r)
 
 print("\nR2. A person changes their own PIN with the one they use now")
 from http.server import ThreadingHTTPServer  # noqa: E402
