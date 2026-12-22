@@ -180,6 +180,50 @@ there = c.execute("SELECT COUNT(*) FROM records WHERE store='fuel' AND id='f-9'"
 c.execute("ALTER TABLE changelog_away RENAME TO changelog"); c.commit(); c.close()
 check("and the save is there", there == 1)
 
+print("What an odd record cannot do to it")
+# What moved in a list was looked for entry against entry, under the lock every save of the fleet waits for: a list of
+# 7,000 texts replaced by 7,000 others held them all for a minute (review of 22 Dec).
+LONG = 1500
+push(OWNER, "vendors", {"id": "v-long", "name": "Test Tyres", "tags": ["was %d" % i for i in range(LONG)]})
+time.sleep(0.01)
+t0 = time.time()
+push(OWNER, "vendors", {"id": "v-long", "name": "Test Tyres", "tags": ["now %d" % i for i in range(LONG)]})
+took = time.time() - t0
+check("a long list replaced by another holds nobody up (%.2f s)" % took, took < 1.5)
+check("and what moved in it is still said", log(store="vendors", rid="v-long")[0]["fields"].get("tags") ==
+      [["was %d" % i for i in range(6)] + [LONG - 6], ["now %d" % i for i in range(6)] + [LONG - 6]])
+time.sleep(0.01)
+push(OWNER, "vendors", {"id": "v-two", "name": "Test Two", "tags": ["a", "a", "b", "a"]})
+time.sleep(0.01)
+push(OWNER, "vendors", {"id": "v-two", "name": "Test Two", "tags": ["b", "a", "c"]})
+check("of an entry that stood there three times and stands there once, two are gone",
+      log(store="vendors", rid="v-two")[0]["fields"].get("tags") == [["a", "a"], ["c"]])
+# A card stored before texts were cleaned can hold half an emoji, which no database takes: its line failed, and every
+# other line of that request with it.
+c = S.db()
+S._upsert_record(c, "jobcards", "jc-half", {"id": "jc-half", "busId": "bus-9", "status": "open", "problem": "Test noise \ud83d",
+                                            "assignees": []}, S.now_ms() - 5000, S._base_rev(c))
+c.commit(); c.close()
+r = S.push([{"store": "jobcards", "id": "jc-half", "updatedAt": S.now_ms(), "data": {"id": "jc-half", "busId": "bus-9", "status": "open",
+             "problem": "Test noise", "priority": "high", "assignees": []}},
+            {"store": "fuel", "id": "f-half", "updatedAt": S.now_ms(), "data": fill(id="f-half")}], OWNER)
+check("half an emoji in an old card costs neither its own line nor the others of that request", r["applied"] == 2
+      and len(log(store="jobcards", rid="jc-half")) == 1 and len(log(store="fuel", rid="f-half")) == 1)
+push(OWNER, "vendors", {"id": "v-never", "name": "Test Never", "_deleted": True})
+check("a record that was deleted before it was ever sent leaves no line", not log(store="vendors", rid="v-never"))
+wide = {"id": "v-wide", "name": "Test Wide", "k" * 300000: 1}
+wide.update(("f%03d" % i, i) for i in range(400))
+push(OWNER, "vendors", dict(wide))
+time.sleep(0.01)
+push(OWNER, "vendors", dict(wide, **dict([("f%03d" % i, i + 1) for i in range(400)] + [("k" * 300000, 2)])))
+rows = log(store="vendors", rid="v-wide")
+check("a record with hundreds of fields and a name without end stays small in it", len(rows) == 2
+      and all(len(json.dumps(x)) < 20000 for x in rows) and len(rows[0]["fields"]) == 200)
+real, S.changelog_entry = S.changelog_entry, lambda *a: 1 / 0
+r = push(OWNER, "fuel", fill(id="f-err"))
+S.changelog_entry = real
+check("an error while a line is made costs nobody their save either", r["applied"] == 1)
+
 print("Reading")
 check("filter by person", all(x["by"] == "u-owner" for x in log(by="u-owner")) and log(by="u-owner"))
 kinds = lambda **kw: set(x["store"] for x in log(limit=500, **kw))
@@ -290,10 +334,25 @@ check("a login made, renamed, given a new PIN and removed is four lines, each wi
 check("and says whose login it was", [x["about"] for x in body["rows"]] == [{"name": "New Mann"}] * 3 + [{"name": "New Man"}])
 rows = log(store="users", rid="u-drv-new")
 check("a login made from the crew list is there too", len(rows) == 1 and rows[0]["action"] == "add" and rows[0]["byRole"] == "supervisor")
+# The apps send the login's record too, before the login is made or after it is changed: one thing done, one line.
+push(SUPER, "users", {"id": "u-drv-two", "name": "Crew Two", "role": "driver"})
+time.sleep(0.01)
+post("/auth/register-roster", {"crew": [{"id": "u-drv-two", "name": "Crew Two", "role": "driver"}]}, tok["supervisor"])
+rows = log(store="users", rid="u-drv-two")
+check("a crew login whose record was sent first is one line, not two", len(rows) == 1 and rows[0]["action"] == "add")
+time.sleep(0.01)
+push(OWNER, "users", {"id": made["id"], "name": "New Mann", "role": "mechanic", "_deleted": True})
+check("and one removed by an app that then sends its record as deleted stays at four", len(log(store="users", rid=made["id"])) == 4)
+p3 = pin()
+time.sleep(0.01)
+push(OWNER, "users", {"id": "u-drv-two", "name": "Crew Second", "role": "driver", "pin": p3, "salt": "salt-" + p3, "pin_hash": "hash-" + p3,
+                      "token": "token-" + p3})
+rows = log(store="users", rid="u-drv-two")
+check("a PIN somebody writes into a login's record by hand does not get into its line", rows[0]["fields"] == {"name": ["Crew Two", "Crew Second"]})
 c = S.db()
 kept = " ".join(str(r[0]) for r in c.execute("SELECT fields FROM changelog WHERE store='users'").fetchall())
 c.close()
-check("no PIN is in the log", kept and not any(x in kept for x in (p1, p2, given["pins"]["u-drv-new"])))
+check("no PIN is in the log", kept and not any(x in kept for x in (p1, p2, p3, given["pins"]["u-drv-new"])))
 st, body, _ = get(base, "/pull?since=0", tok["owner"])
 check("/pull never carries the change log",
       st == 200 and not any((r.get("store") == "changelog") for r in (body.get("records") or [])))

@@ -21,7 +21,11 @@ Written by `sync_server.py push()`, on the same connection and in the same commi
 passes every rule and wins the timestamp comparison adds its line to a list, and the list is written once, just before
 the commit, many lines in one statement (a phone back from a dead spot sends 400 records). Only when the push has an
 `actor` (a signed-in person) and the store is not in `CHANGELOG_SKIP` (`usage` and everything in `SERVER_INGEST_ONLY`).
-On Postgres it stands behind a savepoint: if the log cannot be written, the save stands and the server prints it.
+On Postgres it stands behind a savepoint: if the log cannot be written, the save stands and the server prints it. A
+line that cannot be made (a record of a shape nobody thought of) is printed and left out, and the save stands too.
+On Postgres the table has row level security on with no policy, so that the database's own web address (Supabase's
+REST API, open to whoever holds the project's public key) reads nothing of it. The server owns the table and is not
+held by it.
 One row per accepted change, id `cl-<16 hex digits>`:
 
 ```
@@ -83,7 +87,12 @@ stores with commas between; `not` leaves the named ones out.
   365) is not returned and is swept on read, at most 5,000 at a time.
 - An `add` of `attendance`, `dutylog`, `nightlist`, `gatechecks`, `ledger` or `triplog` writes no row
   (`CHANGELOG_NO_ADD`): the record says who and when. A gate check writes none while its stored status is still empty or
-  "open": its driver is filling it in.
+  "open": its driver is filling it in. An `add` of `users` writes none either: the login's own line stands there from
+  `/auth/users`.
+- A deletion of something the server never held writes no row (a phone can make a record and remove it again before it
+  has a signal).
+- A row names at most 200 fields, each name cut at 80 characters. No key called `pin`, `salt`, `pin_hash` or `token` is
+  ever written, whatever record it stands in.
 - The fields only the server writes (`_SERVER_ONLY`: `prevAssignees`, `wholeAt`) are skipped with the stamps.
 
 ## 2. App: who opens it
@@ -98,12 +107,14 @@ with the same holder would only be one more thing to keep in step with the serve
 - Title: "Change log" (hi "बदलाव का रिकॉर्ड"). With a record: "Changes to this fill" style title from the store's
   name: "Changes to this record".
 - Top: chips (`K.chips`) for kind when no record is given (6.1).
-  Then a person row "Person: Everyone", chevron. Its picker: the people in the lines shown first, then everybody else
-  with a login, by name.
+  Then a person row "Person: Everyone", chevron. Its list: the people in the lines shown first, then everybody else
+  with a login, by name, with a box to search in when there are more than eight. It is a step inside the same sheet
+  (`NextStep`, with its Back row): opened from Me the log is the second sheet already, and a third would take its place.
 - List: one `K.group` per day (head "16 Dec"), rows newest first.
   - Row title: "{who} changed {kind} {label}" / "added" / "deleted" / "restored". Kind and label: 6.1.
   - Row sub: up to 3 "Field: was → now" pairs, joined by " · "; more as "+2 more". Words of fields and values: 6.2.
   - Right: time "14:38".
+  - A line is a sentence: its title and its fields wrap, and nothing of them is cut at the end of a line.
   - Tapping a row opens it expanded in place: every changed field, one line each.
 - Empty: K.empty "No changes yet" / with a filter: "No changes match".
 - Shows 200 rows, then "Show older changes" (6.3).

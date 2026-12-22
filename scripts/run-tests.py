@@ -194,6 +194,8 @@ PORT_VARS = {
     "test_next_lookups_browser.js": "NEXTLOOKUPS_PORT",
     # A road breakdown and its job card, and the suppliers and what each is owed (22 Dec): walked, saved, read back.
     "test_next_supply_browser.js": "NEXTSUPPLY_PORT",
+    # The owner's change log (22 Dec): the lines that real changes by other people write, filters, older pages, one fill, no signal.
+    "test_next_changelog_browser.js": "NEXTCHANGELOG_PORT",
     # A part's level and its count, a closed trip and expenses from a phone that has not heard of the close.
     "test_level_and_close.js": "LEVELCLOSE_PORT",
     # A supplier's bill photographed, read, checked and saved, and a part's level set, in a real browser.

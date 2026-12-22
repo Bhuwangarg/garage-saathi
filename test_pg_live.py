@@ -1136,7 +1136,7 @@ try:
         def watch():                       # from the admin database, so this connection is not counted
             with psycopg.connect(ADMIN, autocommit=True) as c:
                 while not done.is_set():
-                    n = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
+                    n = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s AND backend_type='client backend'", (name,)).fetchone()[0]
                     peak[0] = max(peak[0], n)
         watcher = threading.Thread(target=watch)
         watcher.start()
@@ -1152,7 +1152,7 @@ try:
             done.set()
             watcher.join()
         with psycopg.connect(ADMIN, autocommit=True) as c:
-            after = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s", (name,)).fetchone()[0]
+            after = c.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=%s AND backend_type='client backend'", (name,)).fetchone()[0]
         check("all 72 polls of three bursts of 24 were answered", answers.count(200) == 72,
               "answers %s" % collections.Counter(answers))
         check("no more than PG_MAX_CONNS (3), and one for the request that is writing, were open at once (at most %d seen)"
@@ -1224,6 +1224,25 @@ try:
         made = c.execute("SELECT count(*) FROM pg_indexes WHERE tablename='changelog'").fetchone()[0]
     check("three containers that start at once on a database without the log's table all serve, and it is made",
           len(three) == 3 and made == 3 and all(x.req("GET", "/health")[0] == 200 for x in three), "%d indexes" % made)
+    # On Supabase every table is served to whoever holds the project's public key, unless it has row level security: the
+    # role below stands for that key's.
+    with psycopg.connect(url, autocommit=True) as c:
+        web = "gs_web_%d" % os.getpid()
+        c.execute("CREATE ROLE %s" % web)
+        try:
+            c.execute("INSERT INTO changelog(id, at, store) VALUES ('cl-seen', 1, 'fuel')")
+            c.execute("GRANT SELECT ON changelog TO %s" % web)
+            c.execute("SET ROLE %s" % web)
+            seen = c.execute("SELECT count(*) FROM changelog").fetchone()[0]
+            c.execute("RESET ROLE")
+            there = c.execute("SELECT count(*) FROM changelog").fetchone()[0]
+        finally:
+            c.execute("RESET ROLE")
+            c.execute("DROP OWNED BY %s" % web)
+            c.execute("DROP ROLE %s" % web)
+            c.execute("DELETE FROM changelog WHERE id = 'cl-seen'")
+    check("a database login that is not the server's own reads no line of it, even where it may read the table",
+          (seen, there) == (0, 1), "%s of %s" % (seen, there))
     for x in three[1:]:
         x.stop()
     srv = three[0]

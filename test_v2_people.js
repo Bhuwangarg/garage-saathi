@@ -1846,8 +1846,12 @@ test('MUTANT must fail: people.css sizing the desk panel with a px literal', () 
 /* The server's answer for d-ravi (sync_server.crew_perf_answer's shape): 12 reviews in 90 days, 11 that count, average
  * 2.0, score 25. CHANGED ON PURPOSE, round 6b returned (point 1; the audit's ORDER-CORRECTION.md): every login is sent
  * the day, the office as the owner, so there is no `dates: false` answer and no `dates` field. */
+/* Each answer at a time of its own, as the page gets them: the score is kept by it, and two made in one millisecond read
+   as one answer (the check on fewer than ten reviews failed so once on GitHub, 22 Dec). */
+let rvAt = 0;
 function rvAnswer(o) {
   o = o || {};
+  rvAt = Math.max(rvAt + 1, Date.now());
   const n = o.n == null ? 12 : o.n, reviews = [], ids = [];
   for (let i = 0; i < n; i++) {
     const id = 'rv-p-' + i;
@@ -1857,7 +1861,7 @@ function rvAnswer(o) {
       crew: [{ crewId: 'd-ravi', role: 'driver', vias: ['gate', 'duty'] }], date: '2026-11-' + String(20 - (i % 15)).padStart(2, '0') }));
   }
   const counted = o.counted == null ? 11 : o.counted;
-  return { state: 'ready', at: Date.now(), body: { asOf: Date.now(), days: 90, rule: { minReviews: 10, below: 60 },
+  return { state: 'ready', at: rvAt, body: { asOf: Date.now(), days: 90, rule: { minReviews: 10, below: 60 },
     fleet: { n7: 3, n30: 9, avg30: 2.4, low30: 5 }, reviews: reviews,
     crew: { 'd-ravi': { n7: 3, n30: 9, n90: n, low30: 5, counted: counted, avg: 2, score: counted >= 10 ? 25 : null,
                         needsTalk: counted >= 10, ids: ids } } } };
@@ -1943,7 +1947,7 @@ r6bP('R6B the score\'s reviews part is the answer\'s: its figure, how many count
 r6bP('R6B a new answer is a new score: the score memo keys on the answer, not only the stores', (src) => {
   const l = load({ role: 'owner', cache: fullCache(), src: src });
   const a = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer({ counted: 6 }) }));
-  const b = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: Object.assign(rvAnswer(), { at: Date.now() + 1 }) }));
+  const b = l.People.render(mdl(l, { params: { id: 'd-ravi' }, crewRv: rvAnswer() }));
   assert(/Worked out from 3 of 4 parts/.test(a) && /Worked out from 4 of 4 parts/.test(b), 'the second answer was drawn with the first one\'s score');
 });
 
