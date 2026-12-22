@@ -506,6 +506,38 @@ test('a corrected fill reads as a new fill does: the Diesel page and its trips, 
 
 /* ------------------------------------------------------------------ the sheets draw */
 
+/* Hindi put को after every one of them, "1 घंटे पहले को" and "कल 14:05 बजे को" (review, 22 Dec 2026): it belongs to a date on its
+   own and to nothing else. The English is held beside it, because the two lines are filled by one call. */
+test('when a fill was logged, on the fill and in the list, reads as a sentence in both languages, however long ago it was', () => {
+  const at = (y, m, d, h, min) => new Date(y, m, d, h, min).getTime();
+  const LINES = [
+    [NOW - 20000, 'Logged just now by Ravi', 'अभी Ravi ने दर्ज किया'],
+    [NOW - 5 * 60000, 'Logged 5 min ago by Ravi', '5 मिनट पहले Ravi ने दर्ज किया'],
+    [NOW - 3600000, 'Logged 1 h ago by Ravi', '1 घंटे पहले Ravi ने दर्ज किया'],
+    [at(2026, 11, 6, 9, 5), 'Logged yesterday at 09:05 by Ravi', 'कल 09:05 बजे Ravi ने दर्ज किया'],
+    [at(2026, 11, 2, 9, 5), 'Logged 2 Dec at 09:05 by Ravi', '2 दिस॰, 09:05 बजे Ravi ने दर्ज किया'],
+    [at(2025, 10, 5, 9, 5), 'Logged 5 Nov 2025 by Ravi', '5 नव॰ 2025 को Ravi ने दर्ज किया'],
+    [at(2026, 11, 7, 11, 0), 'Logged 1 h ago by Ravi, 3 d after the fill', '1 घंटे पहले Ravi ने दर्ज किया, फ़िल के 3 दिन बाद', at(2026, 11, 4, 11, 0)],
+    [at(2025, 10, 5, 9, 5), 'Logged 5 Nov 2025 by Ravi, 2 d after the fill', '5 नव॰ 2025 को Ravi ने दर्ज किया, फ़िल के 2 दिन बाद', at(2025, 10, 3, 9, 5)]
+  ];
+  const seg = NextFleet._state.seg;
+  LINES.forEach(([logged, en, hi, filled]) => {
+    const e = env('owner', { buses: [bus()], users: [{ id: 'u-r', name: 'Ravi', role: 'supervisor' }], drivers: [], def: [],
+      fuel: [{ id: 'f1', busId: 'b1', at: filled || logged, loggedAt: logged, by: 'u-r', litres: 100, cost: 9200, odometer: 100000, full: true }] });
+    [['en', en], ['hi', hi]].forEach(([lang, want]) => {
+      W.setLang(lang);
+      NextFleet._state.seg = 'fuel';
+      try {
+        const sheet = App.registry().sheets.fuelFill({ key: 'fuel:f1' }, e.ctx).body, list = { innerHTML: '' };
+        App.registry().screens.fleet.render({ innerHTML: '', addEventListener() {}, contains: () => true, querySelector: (q) => (q === '[data-n4-body]' ? list : null) }, e.ctx);
+        const said = (html) => (html.match(lang === 'en' ? /Logged [^<]* by [^<]*/ : /[^<>]* ने दर्ज किया[^<]*/) || [html.length + ' characters without it'])[0];
+        assert.strictEqual(said(sheet), want, lang + ', the fill');
+        assert.strictEqual(said(list.innerHTML), want, lang + ', the list');
+      } finally { W.setLang('en'); NextFleet._state.seg = seg; }
+    });
+  });
+});
+
 test('busAdd draws Registration, then Details with Service every = 10000 km, one primary button with its hint', () => {
   const e = env('owner', { buses: [bus({ company: 'Mahalaxmi' }), bus({ id: 'b2', regNo: 'X', company: 'mahalaxmi' })] });
   const s = BA.sheets.busAdd({}, e.ctx);

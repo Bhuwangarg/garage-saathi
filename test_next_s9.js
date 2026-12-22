@@ -15,6 +15,7 @@
  *   - the moneyMore row shows to the owner and the supervisor only, carries Money's period, and a tap in the supervisor's
  *     Money segment (Money.wire + a handler of the host's own on the same element) opens the sheet ONCE
  *   - every co word has English and Hindi, every sheet has its adPl_ label, no emoji / hex / inset in the files
+ *   - the days on the bill's screen are in the language of the app, in the text that goes out they stay English
  *
  * Each claim was broken once, alone, and watched go red; the build report names which. */
 const assert = require('assert');
@@ -307,6 +308,23 @@ test('companyBill sheet: Copy bill only for a company with every bus totalled; n
   assert(/RJ14 PB 7001/.test(spec('sharma').body) && /1 bus had no costs/.test(spec('sharma').body));
   const locked = CO.sheets.companyBill({ key: 'sharma', period: 'last' }, env('mechanic').ctx);
   assert(/cannot open/.test(locked.body) && !locked.actions, 'a login without the cap gets the lock');
+});
+
+/* The sheet drew the days of the text it copies, "03 Nov 2026" with the app in Hindi (review, 22 Dec 2026). */
+test('companyBill sheet: the days are the app\'s own, in its language, and the text that goes out keeps its English', () => {
+  const e = env('owner');
+  const DAYS = { en: ['3 Nov 2026', '10 Nov 2026', '18 Nov 2026'], hi: ['3 नव॰ 2026', '10 नव॰ 2026', '18 नव॰ 2026'] };
+  Object.keys(DAYS).forEach((lang) => {
+    W.setLang(lang);
+    try {
+      const html = CO.sheets.companyBill({ key: 'rathore travels', period: 'last' }, e.ctx).body;
+      const drawn = [...html.matchAll(/<span class="sh-wrap">([^·<]*) · /g)].map((m) => m[1]);
+      assert.deepStrictEqual(drawn.sort((a, b) => parseInt(a, 10) - parseInt(b, 10)), DAYS[lang], lang);
+      const x = CO.bill(global.S.cache, 'last', NOW, 'rathore travels', NextMoney);
+      const text = CO.billText({ biz: 'B', company: x.group.label, period: 'last', win: x.win, buses: x.buses });
+      assert(/\n- 03 Nov Clutch plate replaced: /.test(text) && !/नव॰/.test(text), lang + ': ' + text);
+    } finally { W.setLang('en'); }
+  });
 });
 
 test('byCompany sheet: the ranked rows, the foot that names the basis, the untotalled-buses group, the lock', () => {
