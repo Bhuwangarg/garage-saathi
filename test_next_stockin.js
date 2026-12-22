@@ -11,6 +11,8 @@
  *       (the changed quantity, not the first one, and nothing of the removed item, in the bill or on the shelf).
  *   S2  the supervisor, office PC 1366x768, Fleet's Stock > Stock arrived, in the desk's detail pane: the same tap, a
  *       changed price, and Remove.
+ *   S3  the store, phone: a file that is no picture is said under the photo (small rules R6f), the file box is emptied,
+ *       an earlier picture and what was typed stay, and the next good picture takes the line away.
  *
  * Run: node test_next_stockin.js
  * Env: NEXTSTOCKIN_PORT  the server's port (8978 unless said; scripts/run-tests.py hands it one of its own; never 8766
@@ -194,6 +196,48 @@ check('S1, store, phone 360x640: a line tapped opens to be changed; the change i
   must(shelf.qty === PAD.qty + 6, PAD.name + ' on the shelf: ' + shelf.qty + ', not ' + (PAD.qty + 6));
   must(K.srvRec('parts', OIL.id).qty === OIL.qty, 'the removed line still reached the shelf: ' + OIL.name + ' at ' + K.srvRec('parts', OIL.id).qty);
   must(!K.srvRows('ledger').some((l) => l.partId === OIL.id && l.type === 'in' && /Test Supplier A9/.test(String(l.reason))), 'the removed line is in the book');
+  noErrors(t);
+});
+
+/* ================================================================= S3: a file that is no picture */
+
+/* A file handed to the bill's box as the camera or the gallery hands one over: a picture drawn here, or bytes that are none. */
+function chooseFile(p, sel, good) {
+  return p.evaluate((a) => new Promise((res) => {
+    const give = (file) => {
+      const dt = new DataTransfer(); dt.items.add(file);
+      const box = document.querySelector(a.sel); box.files = dt.files; box.dispatchEvent(new Event('change', { bubbles: true })); res(true);
+    };
+    if (!a.good) { give(new File(['this is no picture'], 'bill.jpg', { type: 'image/jpeg' })); return; }
+    const c = document.createElement('canvas'); c.width = 40; c.height = 30;
+    c.getContext('2d').fillRect(0, 0, 20, 20);
+    c.toBlob((b) => give(new File([b], 'bill.png', { type: 'image/png' })), 'image/png');
+  }), { sel, good });
+}
+
+check('S3, store, phone 360x640: a file that is no picture is said under the photo and can be chosen again; what was typed and the picture before it stay', 'u-store', PHONE, async (t) => {
+  const p = t.p, v = phone(p), at = v.at('stockIn'), box = at + ' #ct-bill-photo';
+  const said = () => p.evaluate((s) => { const e = document.querySelector(s + ' .sh-err[role="alert"]'); return e ? e.textContent : ''; }, at);
+  const state = () => p.evaluate((s) => ({ photo: (document.querySelector(s + ' .ct-slot-img') || {}).src || '', files: document.querySelector(s + ' #ct-bill-photo').files.length,
+    typed: document.querySelector(s + ' #ct-new-supplier').value }), at);
+  const WORDS = 'This picture could not be opened. Take it again.';
+  await p.click('#screen [data-act="ctStockIn"]');
+  await v.top('stockIn');
+  await p.type(at + ' #ct-new-supplier', 'Test Supplier R6f');
+  await chooseFile(p, box, false);
+  await waitFor(p, (s) => !!document.querySelector(s + ' .sh-err[role="alert"]'), at, 4000, 'a file that is no picture: nothing is said');
+  let now = await state();
+  must(await said() === WORDS && now.photo === '' && now.files === 0 && now.typed === 'Test Supplier R6f', 'after a bad file: ' + json(now) + ' and ' + json(await said()));
+
+  await chooseFile(p, box, true);
+  await p.waitForSelector(at + ' .ct-slot-img', { timeout: 8000 });
+  must(await said() === '', 'a good picture left the line: ' + await said());
+  const good = (await state()).photo;
+
+  await chooseFile(p, box, false);
+  await waitFor(p, (s) => !!document.querySelector(s + ' .sh-err[role="alert"]'), at, 4000, 'the second bad file: nothing is said');
+  now = await state();
+  must(now.photo === good && now.files === 0 && now.typed === 'Test Supplier R6f', 'a bad file after a good one: the picture before it or the typing went: ' + json({ kept: now.photo === good, files: now.files, typed: now.typed }));
   noErrors(t);
 });
 

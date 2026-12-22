@@ -113,6 +113,7 @@ var NextCounter = (function (root) {
     ctShelfName: { en: '{0} · {1}', hi: '{0} · {1}' },
 
     ctBillPhoto: { en: 'Bill photo', hi: 'बिल की फ़ोटो' },
+    ctPhotoBad: { en: 'This picture could not be opened. Take it again.', hi: 'यह फ़ोटो खुल नहीं सकी। फिर से लीजिए।' },
     ctTakeAgain: { en: 'Take it again', hi: 'फिर से लीजिए' },
     ctSupplier: { en: 'Supplier', hi: 'सप्लायर' },
     ctNewSupplier: { en: 'Or a new supplier', hi: 'या नया सप्लायर' },
@@ -1343,7 +1344,8 @@ var NextCounter = (function (root) {
     if (st.gstin) supplier.push(K.row({ title: W.t('brGstin'), right: { text: st.gstin } }));
     /* each group in its own box, for the fade of what a reading filled in */
     var part = function (name, html) { return '<div class="ct-gap"></div><div data-ct-part="' + name + '">' + html + '</div>'; };
-    return '<div class="ct-slot-wrap">' + slot + '</div>' + (st.photo ? '<div class="k-group ct-again">' + again + '</div>' : '') +
+    return '<div class="ct-slot-wrap">' + slot + '</div>' + (st.photoBad ? '<p class="sh-err" role="alert">' + esc(W.t('ctPhotoBad')) + '</p>' : '') +
+      (st.photo ? '<div class="k-group ct-again">' + again + '</div>' : '') +
       '<div id="br-read">' + (o.failed ? '' : B.blockHtml(st, Date.now(), o.coming)) + '</div>' +
       (o.failed ? '<p class="sh-err">' + esc(W.t('shCouldNot', [W.t('ctWhatStock')])) + '</p><div class="ct-more">' + K.button({ label: W.t('kitTapRetry'), kind: 'secondary', act: 'ctStockRetry' }) + '</div>' : '') +
       part('supplier', K.group({ head: W.t('ctSupplier'), rows: supplier }) + '<div id="ct-new-sup">' + newSupplierNote(st, cache, o) + '</div>') +
@@ -1673,13 +1675,19 @@ var NextCounter = (function (root) {
           el.querySelector('.k-sheet-body').scrollTop = top;
         }
         el.addEventListener('change', function (ev) {
-          var file, mine;
-          if (!ev.target || ev.target.id !== 'ct-bill-photo') return;
-          file = ev.target.files && ev.target.files[0];
+          var file, mine, input = ev.target;
+          if (!input || input.id !== 'ct-bill-photo') return;
+          file = input.files && input.files[0];
           if (!file) return;
           mine = ++shots;
           shrink(file, 900).then(function (data) {
-            if (!data || gone || mine !== shots) return;
+            if (gone || mine !== shots) return;
+            st.photoBad = !data;
+            if (!data) {               // said, and the box emptied so that the same file can be chosen again
+              input.value = '';
+              K.afterPress(redraw);
+              return;
+            }
             st.photo = data;
             asked++;                   // an answer on its way is about the photo before this one
             if (st.rd.state !== 'limit') st.rd = { state: 'idle', since: 0 };
