@@ -320,7 +320,7 @@ module.exports = function seamKit(o) {
   function device(name, opts) {
     const d = { name, uid: null, page: null, skew: (opts && opts.skew) || 0,
       disk: { ls: {}, dbs: {} },
-      net: { offline: false, cut: 0, log: [], seq: 0 },
+      net: { offline: false, cut: 0, dead: false, log: [], seq: 0 },
       told: [], toasts: [], errors: [] };
     devices.push(d);
 
@@ -425,7 +425,7 @@ module.exports = function seamKit(o) {
       e.status = r.status;
       try { e.reply = JSON.parse(r.text); } catch (x) { e.reply = null; }
       /* The answer lost on the way back: the server has written, and the phone is told the connection failed. */
-      if (d.net.cut > 0 && u.pathname === '/push') { d.net.cut--; e.cut = true; throw new TypeError('Failed to fetch'); }
+      if (d.net.cut > 0 && u.pathname === '/push') { d.net.cut--; e.cut = true; if (d.net.dead) { d.net.dead = false; d.net.offline = true; } throw new TypeError('Failed to fetch'); }
       if (/\/pull$/.test(u.pathname) && r.status === 200 && e.reply && !e.reply.more) d.net.pulled = e.seq;
       const answer = () => ({ ok: r.status >= 200 && r.status < 300, status: r.status, url,
         json: async () => JSON.parse(r.text), text: async () => r.text, clone: answer,

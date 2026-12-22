@@ -79,9 +79,9 @@ const checkIn = (d, id, at) => d.ctx().write('attendance', d.Profile.record({ id
 async function lost(d, change, meanwhile) {
   await sync(d);
   await change();
-  d.net.cut = 1;
+  d.net.cut = 1; d.net.dead = true;       // and nothing gets through until its signal is back: on a slow machine it had sent again by the next line
   await d.Sync.tick(); await d.quiet();
-  const first = d.pushes().pop(), recs = JSON.parse(first.body).records.map((r) => [r.store, r.id]), was = {};
+  const first = d.pushes().filter((e) => e.cut).pop(), recs = JSON.parse(first.body).records.map((r) => [r.store, r.id]), was = {};
   for (const [st, id] of recs) was[id] = await K.row(st, id);
   check('the server has it, and the phone knows only that the line failed: ' + recs.length + ' waiting', first.cut && first.status === 200 && first.reply.applied === recs.length && same(d.owes(), { waiting: recs.length, aside: [], told: 0 }),
     { answer: first.reply && { applied: first.reply.applied, refused: first.reply.refused }, owes: d.owes() });
