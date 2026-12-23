@@ -8707,7 +8707,7 @@ def bus_assign(body):
         return 400, {"ok": False, "error": "date must be YYYY-MM-DD"}
     oldest = (datetime.strptime(bustime_store.today_ist(), "%Y-%m-%d") - _BUS_TWO_DAYS).strftime("%Y-%m-%d")
     if date < oldest:
-        # Only today and the two days before are measured again (bustime_jobs.trip_dates), and positions are
+        # Of the past only today and the two days before are measured again (bustime_jobs.trip_dates), and positions are
         # kept 3 days: a change further back would show the new bus against the old bus's figures.
         return 400, {"ok": False, "error": "only the last 3 days can be changed: older positions are gone"}
     if reg is not None and not isinstance(reg, str):
