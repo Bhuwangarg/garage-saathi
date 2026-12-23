@@ -974,7 +974,8 @@ def _connect():
 
 
 # A photo kept as text inside a record. Photos went there until they had a store of their own, and still do when that
-# store cannot be reached. They are nearly all the weight of the job cards and the crew bank, and no list needs them.
+# store cannot be reached. They are nearly all the weight of the job cards and the crew bank, and most of what reads those
+# lists never looks at one.
 _PHOTO = '"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]*"'
 
 
@@ -4260,9 +4261,9 @@ _DEPLOYMENT = os.environ.get("VERCEL_DEPLOYMENT_ID") or _secrets.token_hex(8)   
 
 
 def _idle_key(c, stores, *more):
-    """What a job's answer hangs on, as text: how many records each of `stores` holds and the rev of the last change to
-    it (every write takes a new one), `more`, and this deployment. Ask before reading the lists: a change that lands
-    while they are read then makes the next run look, and is not missed."""
+    """What a job's answer hangs on, as text: how many records each of `stores` holds and the highest rev among them (a
+    record that changes takes a new one, higher than all), `more`, and this deployment. Ask before reading the lists: a
+    change that lands while they are read then makes the next run look, and is not missed."""
     now = c.execute("SELECT store, COUNT(*), MAX(rev) FROM records WHERE store IN (%s) GROUP BY store"
                     % ",".join("?" * len(stores)), stores).fetchall()
     return json.dumps([_DEPLOYMENT, more, sorted(list(r) for r in now)])
@@ -4271,8 +4272,11 @@ def _idle_key(c, stores, *more):
 def _idle_answer(c, job, key):
     """What `job` answered when it last found nothing to do, if `key` is still what it was then; else None."""
     row = c.execute("SELECT v FROM sys WHERE k=?", ("idle:" + job,)).fetchone()
-    note = json.loads(row[0]) if row else {}
-    return note["answer"] if note.get("key") == key and 0 <= now_ms() - note["at"] < _IDLE_MS else None
+    try:
+        note = json.loads(row[0])
+        return note["answer"] if note["key"] == key and 0 <= now_ms() - note["at"] < _IDLE_MS else None
+    except Exception:                   # no note, or one that cannot be read: the job looks for itself
+        return None
 
 
 def _idle_keep(job, key, answer):
@@ -4896,13 +4900,12 @@ COACH_DECIDERS = ("owner", "supervisor", "crewmanager")
 def _gps_between(c, frm, to):
     """SQL, and its arguments, for the GPS events of [frm, to), out of the hundreds of thousands there are.
 
-    Whoever reads them compares `at` again: that is the rule, and the SQL only leaves out what cannot meet it. `at` stands
-    in the text of a record as 13 digits, and those compare as text as they do as numbers; a record that spells it any
-    other way is read. ingest_gps stamps an event as it comes in, after it happened, so one stamped before `frm` is older
-    than `frm`. Two days are left for a tracker whose clock runs ahead; one further ahead is what this cannot find."""
+    Whoever reads them compares `at` again: that is the rule, and the SQL only leaves out what cannot meet it. It looks at
+    the first `at` in the text of a record, and ingest_gps, the only one who writes these, puts one there: a whole number,
+    of 13 digits from 2001 to 2286, and those compare as text as they do as numbers. A record without one in the server's
+    own spelling is read. `updatedAt` is no help: it is the server's clock, and `at` is the tracker's."""
     at = '{0}(data, \'"at": \')'.format(_find(c))
-    return ("updatedAt>=? AND ({0}=0 OR substr(data, {0}+6, 13){1} BETWEEN ? AND ?)"
-            .format(at, ' COLLATE "C"' if isinstance(c, _PgConn) else ""), (frm - 2 * 86400000, str(frm), str(to - 1)))
+    return "({0}=0 OR substr(data, {0}+6, 13) BETWEEN ? AND ?)".format(at), (str(frm), str(to - 1))
 
 
 def coach_ai_tick(call=None):
