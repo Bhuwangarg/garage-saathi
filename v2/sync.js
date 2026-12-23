@@ -515,6 +515,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * minutes, with a little jitter so ninety phones do not come back in step.
    * A single success clears it. */
   let failStreak = 0;
+  let lineUps = 0;                           // how often this page has seen the signal come back (lineIsUp)
   const BACKOFF_MAX_MS = 5 * 60 * 1000;
   function backoffMs() {
     if (failStreak < 1) return 0;
@@ -2050,6 +2051,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       return;
     }
     busy = true;
+    const begun = lineUps;
     try {
       await unsentReady;                       // the waiting list rebuilt from the records first (requeueUnsent)
       // A fresh device seeds ~2,900 records from the bundled GS_SEED, and every
@@ -2097,9 +2099,12 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         // trouble; no answer at all is the network's, and only that one is
         // "No signal".
         failKind = (e && e.httpStatus) ? 'error' : 'offline';
-        failStreak += 1;
-        const wait = backoffMs();
-        if (wait > 4000) { pauseUntil = Date.now() + wait; ls.setItem('syncPauseUntil', String(pauseUntil)); }
+        if (failKind === 'offline' && begun !== lineUps) pullAfter = true;    // asked before the signal came back: again, at once
+        else {
+          failStreak += 1;
+          const wait = backoffMs();
+          if (wait > 4000) { pauseUntil = Date.now() + wait; ls.setItem('syncPauseUntil', String(pauseUntil)); }
+        }
       }
       ls.setItem('lastSyncError', lastError);
       ls.setItem('lastSyncErrorAt', String(lastErrorAt));
@@ -2128,7 +2133,15 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     photoNotes.forEach((n) => { n.after = 0; });
     tick();
   }
-  function lineIsUp() { if (failKind !== 'throttled') { pauseUntil = 0; ls.removeItem('syncPauseUntil'); } }
+  /* With the wait goes what it had grown to: the first request on a line that is just back often fails, and that was the
+   * eighth failure in a row and five minutes more. And a request still out from before says nothing about the line now:
+   * it was counted when it gave up, a minute after the signal was there (six minutes to the server, measured,
+   * test_sync_line.js L12). `lineUps` is how a tick knows that it began before. */
+  function lineIsUp() {
+    lineUps++;
+    if (failKind !== 'throttled') { pauseUntil = 0; ls.removeItem('syncPauseUntil'); }
+    if (failKind === 'offline') failStreak = 0;
+  }
 
   // Build the wire record for an outbox key. Reads tombstones too (so deletes
   // sync) via the raw getter. Returns null if the row truly vanished.

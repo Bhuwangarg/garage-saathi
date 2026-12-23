@@ -226,6 +226,8 @@ function load(net) {
       (on.online || []).forEach((fn) => fn({ type: 'online' }));
       await settle();
     },
+    // The phone has a signal again, and says so to the page.
+    async signal() { h.t0 = clock.now(); (on.online || []).forEach((fn) => fn({ type: 'online' })); await settle(); },
     // Until nothing waits any more, or `ms` have gone by. Answers the seconds it took, or null.
     async gone(ms) { return (await clock.advance(ms, () => !h.owed())) ? (clock.now() - h.t0) / 1000 : null; },
   };
@@ -430,6 +432,24 @@ test('L11 a page that keeps coming is let finish, however long it takes, and arr
   say('a page of ' + Math.round(Buffer.byteLength(JSON.stringify(rows)) / 1000) + ' KB at 6 KB/s: ' + s.toFixed(0) + ' s');
 });
 
+test('L12 the signal is back after an hour without it: what was saved goes in seconds, also when a request of before is still out, and when the first one fails', async () => {
+  for (const [what, most] of [['nothing is out', 2], ['a request of before is still out', 66], ['the first one fails', 8]]) {
+    const h = load({ how: () => 'hang' });
+    await h.backlog(saves(1, 500));
+    await h.clock.advance(3600000);
+    const out = () => h.server.asked.some((a) => a.held === null);
+    if (!(await h.clock.advance(900000, () => out() === (what === 'a request of before is still out')))) throw new Error(what + ': the case did not start');
+    h.line.how = () => '';
+    h.line.off = what === 'the first one fails';
+    await h.signal();
+    if (h.line.off) { await h.clock.advance(1000); h.line.off = false; }
+    const s = await h.gone(1200000);
+    h.clock.stop();
+    if (s === null || s > most) throw new Error(what + ': ' + (s === null ? 'still waiting after twenty minutes' : 'it went after ' + s.toFixed(0) + ' s'));
+    say('the signal is back, and ' + what + ': ' + s.toFixed(1) + ' s');
+  }
+});
+
 const MUTANTS = [
   ['a push given up on is sent again whole',
    "      if (bound.signal && bound.signal.aborted) pushRoom = Math.min(pushRoom, size) / 4;\n", '', /^L[12]/],
@@ -464,6 +484,10 @@ const MUTANTS = [
    "Math.min(at - asked, 600000)", "Math.min(at - asked, PULL_TIMEOUT_MS)", /^L11/],
   ['a letter that comes in two pieces is read as two',
    "letters.decode(p.value, { stream: true })", "letters.decode(p.value)", /^L11/],
+  ['a request of before counts as a failure of the line that is back',
+   "if (failKind === 'offline' && begun !== lineUps) pullAfter = true;", "if (false) pullAfter = true;", /^L12/],
+  ['the wait begins again where it had grown to',
+   "    if (failKind === 'offline') failStreak = 0;\n", "", /^L12/],
 ];
 
 async function run(filter) {

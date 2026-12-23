@@ -199,7 +199,7 @@ CASES.push(['3  put back when the first sending never arrived: nobody changed an
 CASES.push(['3b nor when one had arrived, the next did not, and it was put back to the one that had', async () => {
   const [w, sup, own] = await garage('u-sup', 'u-own');
   await saveLost(w, sup, 'jobcards', 'j1', { priority: 'high' });
-  sup.neverArrives = 1; sup.online = true;
+  sup.neverArrives = 2; sup.online = true;             // it is still out when the signal is said to be back, so it goes again at once
   await sup.save('jobcards', 'j1', { priority: 'urgent' });
   sup.fire('online');
   await w.run(1500);
@@ -270,7 +270,7 @@ CASES.push(['4d nor by the next sending, once it was answered while something el
     sup.down = 100;
     check('the priority was answered, and the remark waits', !sup.online && sup.waiting().length === 1 && (await w.data('jobcards', 'j1')).priority === 'high');
     if (between) {                                     // another one, which never arrived, and back to the one that was answered
-      sup.neverArrives = 1; sup.online = true;
+      sup.neverArrives = 2; sup.online = true;         // out when the signal is said to be back: it goes again at once
       await sup.save('jobcards', 'j1', { priority: 'urgent' });
       sup.fire('online');
       await w.run(1500);
