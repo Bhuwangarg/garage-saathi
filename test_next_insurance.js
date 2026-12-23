@@ -235,7 +235,7 @@ check(N_ASKS, async (page) => {
     out.first = count(H.ctx()); count(H.ctx());
     await H.sleep(120);
     out.then = count(H.ctx()); count(H.ctx());
-    out.asked = asked;
+    out.asked = asked.slice();
     S.cache = { buses: S.cache.buses };                                          /* somebody else signs in: a new copy in memory */
     count(H.ctx()); await H.sleep(120);
     out.again = asked.length;
