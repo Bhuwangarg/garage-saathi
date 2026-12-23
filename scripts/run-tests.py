@@ -214,6 +214,10 @@ PORT_VARS = {
 # fixed port between 14,200 (where the blocks of thirty-two ended) and there. main() stops when a block overflows.
 BLOCK = 64
 PORT_BASE = int(os.environ.get("GS_TEST_PORT_BASE", 9200 + (os.getpid() % 150) * BLOCK))
+# A browser opens nothing on some ports, whoever answers there (Chrome's own list, ERR_UNSAFE_PORT). One of them is among
+# ours: one run in 150 handed it to test_v2_one_build_browser.js, whose page then never drew (a run of 23 Dec). The suite
+# that would get it takes the last port of the block instead, which main() keeps free.
+BROWSER_REFUSES = {10080}
 
 
 def port_env(name):
@@ -221,8 +225,9 @@ def port_env(name):
     var = PORT_VARS.get(name)
     if not var:
         return None
+    port = PORT_BASE + sorted(PORT_VARS).index(name)
     env = dict(os.environ)
-    env[var] = str(PORT_BASE + sorted(PORT_VARS).index(name))
+    env[var] = str(PORT_BASE + BLOCK - 1 if port in BROWSER_REFUSES else port)
     return env
 
 
@@ -320,8 +325,9 @@ def main(argv):
         print("\n❌ PORT_VARS in run-tests.py is out of date; fix it before trusting a parallel run")
         return 1
     # The other way two runs meet on one port: more suites than a block holds, the last of them in the next pid's block.
-    if len(PORT_VARS) > BLOCK:
-        print(f"\n❌ PORT_VARS in run-tests.py names {len(PORT_VARS)} suites and a block holds {BLOCK}: widen BLOCK")
+    # Its last port is the spare for one a browser refuses (BROWSER_REFUSES).
+    if len(PORT_VARS) > BLOCK - 1:
+        print(f"\n❌ PORT_VARS in run-tests.py names {len(PORT_VARS)} suites and a block holds {BLOCK - 1}: widen BLOCK")
         return 1
 
     skipped = []
