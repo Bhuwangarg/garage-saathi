@@ -3293,7 +3293,9 @@ def _guard_policy(rid, data, actor, old, read, c):
 
 def _drop_unsent_claim(c, incident_id, rev):
     """The incident went, so its unsent claim goes with it (UI §13.5). A sent or told
-    claim stays: it is the record of what the company told a third party. Returns rev."""
+    claim stays: it is the record of what the company told a third party. So does one
+    marked not claimed: only the owner takes that mark off, and a supervisor may delete
+    an accident. Returns rev."""
     cid = "cl-" + str(incident_id)
     row = c.execute("SELECT updatedAt,data FROM records WHERE store='claims' AND id=?", (cid,)).fetchone()
     if row is None:
@@ -3302,7 +3304,8 @@ def _drop_unsent_claim(c, incident_id, rev):
         old = json.loads(row[1])
     except Exception:
         return rev
-    if not isinstance(old, dict) or old.get("_deleted") or old.get("sentAt") or old.get("toldOtherWayAt"):
+    if (not isinstance(old, dict) or old.get("_deleted") or old.get("sentAt") or old.get("toldOtherWayAt")
+            or insurance_rules.is_not_claimed(old.get("closed"))):
         return rev
     upd = max(now_ms(), (row[0] or 0) + 1)
     return _upsert_record(c, "claims", cid, {"id": cid, "incidentId": str(incident_id), "_deleted": True,
@@ -5730,7 +5733,7 @@ def _merge_stale_fields(store, data, old):
 # for (v2/db.js R_FIELDS). A pair on any other record is not read, as on bc79b27: no client measures `touched`
 # for it, and an empty list from one would put every field of the record back.
 _PAIRED_STORES = frozenset({"jobcards", "buses", "drivers", "components", "gatechecks",
-                            "breakdowns", "vendors", "purchases"})
+                            "breakdowns", "vendors", "purchases", "policies", "claims", "meta"})
 # What the paired path never puts back: the server's own stamps, the redaction mark and the delete flag, which
 # keep their own handling, and the record's own key, which push() has already matched to the id it authorised.
 # _SERVER_ONLY's fields are left out beside these: their guard works them out again on every write.
@@ -5815,10 +5818,26 @@ def _hear(heard, who, said, stamp, as_sent):
     return heard[-_HEARD_KEEP:]
 
 
-def _as_it_sent(heard, who, said, stamp):
-    """Whether the record still stands as this phone itself last sent it: its last word there, answered or not."""
+def _as_it_sent(heard, who, said, stamp, exact=True):
+    """Whether the record still stands as this phone itself last sent it: its last word there, answered or not. Not
+    `exact`: as it left it, whatever a guard put right in what it sent."""
     pages = [who + "/" + page for page, _ in said["over"] + [said["id"]]]
-    return any(h[0] in pages and h[2] == stamp and h[3] for h in heard)
+    return any(h[0] in pages and h[2] == stamp and (h[3] or not exact) for h in heard)
+
+
+def _retired_unseen(stored, base, upd, row, said, heard, actor):
+    """Whether this is an edit of a policy term from a copy of before somebody corrected its last day away.
+
+    A term's id holds its last day, so a correction of the day is a new term and a tombstone of this one, which names it.
+    Written over the tombstone, the edit put the wrong term back beside the right one, and what was typed on it, a
+    premium, was nowhere to be seen on the policy. Nobody is asked which is right: it is refused as stale, and the phone
+    says that somebody changed the policy first. A correction taken back, the day it had after all, is written by
+    somebody who has the tombstone, their own or pulled."""
+    if not isinstance(stored, dict) or not stored.get("_deleted") or not stored.get("correctedTo"):
+        return False
+    if said and _as_it_sent(heard, actor["id"], said, row[0], exact=False):
+        return False
+    return base < (row[0] or 0) if isinstance(base, int) and not isinstance(base, bool) else upd <= (row[0] or 0)
 
 
 def _note_heard(c, store, rid, heard):
@@ -6748,6 +6767,11 @@ def push(records, actor=None):
             # And where it says none and has no pair, only its stamp: one from before the stamp this person last found the
             # record as it stands under (kept below) is a request given up on the way, landing behind the next.
             late = bool(actor and not said and not paired and _took(heard, actor["id"], ["", upd]))
+            if (actor and store == "policies" and isinstance(data, dict) and not data.get("_deleted")
+                    and _retired_unseen(existing, base, upd, row, said, heard, actor)):
+                rejected += 1
+                refused.append(_stale_refusal(store, rid, row, actor))
+                continue
             if paired and said:
                 touched = _still_new(touched, said, heard, actor["id"], base)
             old_copy = (paired and base < (row[0] or 0)
@@ -8481,7 +8505,8 @@ def _insurance_active(now):
         finally:
             c.close()
     gps = [{"reg": v.get("reg") or k, "lastPing": v.get("lastPing")} for k, v in list(LIVE_GPS.items())]
-    active = insurance_jobs.active_buses(rows["buses"], rows["fuel"], rows["rbassign"], gps, now)
+    off = {p.get("busId") for p in rows["policies"] if p.get("kind") == "off" and p.get("on") is True}
+    active = insurance_jobs.active_buses(rows["buses"], rows["fuel"], rows["rbassign"], gps, now, off=off)
     return active, rows["buses"], rows["policies"]
 
 

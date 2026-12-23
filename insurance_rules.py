@@ -218,6 +218,15 @@ def guard_policy(rid, data, actor, old, read, now_ms):
     base = _live(old)
     if base is None and data.get("correctedFrom"):
         base = _live(read("policies", data["correctedFrom"]))
+        # A correction that moved the last day is a record of its own, made from the phone's copy of the old term: what
+        # somebody else has typed on that one since would go with it. Nothing here says it was taken off.
+        for f in ("premium", "idv", "cover"):
+            if base and data.get(f) is None and base.get(f) is not None:
+                data[f] = base[f]
+    # The document that is here stays until another is: no page takes one off, and a phone sends a new one's record
+    # before the file, so the old one was gone meanwhile, and for good where the new file was refused.
+    if base and base.get("pdf") and not data.get("pdf"):
+        data["pdf"] = base["pdf"]
     if base and base.get("enteredBy"):
         _carry(data, base, ("enteredBy", "enteredAt"))
     else:
@@ -344,11 +353,13 @@ def _papers_from(sent, seen, stored, newer, actor, now_ms):
             continue
         k = key(d)
         same = [m for m in mine if key(m) == k]
-        live = next((m for m in same if not m.get("removedAt")), None)
+        # Several share a number where none has one, as papers from before numbers were kept: the one of this day is meant.
+        here = [m for m in same if not m.get("removedAt")]
+        live = next((m for m in here if m.get("expiry") == d.get("expiry")), here[0] if here else None)
         if d.get("removedAt"):
             if seen is not None and k not in seen:
                 continue                 # removed in the copy already
-            if live is not None and live.get("expiry") == (d.get("expiry") if seen is None else seen[k]):
+            if live is not None and live.get("expiry") == (d.get("expiry") if seen is None or len(here) > 1 else seen[k]):
                 removed.append(live)
             elif seen is not None:
                 moved_on = True          # the paper this number corrects was itself changed since

@@ -131,7 +131,8 @@ const Sync = (function () {
    * `:<their id>` after it for everybody else (`ns`, set by useCopy() below). The session, the server's clock, the
    * flags, the back-off and the one-time jobs stay the device's: one person signed in at a time, one device. */
   const PER_COPY = ['outbox', 'outboxBy', 'quarantine', 'photoQueue', 'lastRev', 'lastRevDeferred', 'tableMax',
-                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch', 'v2PhotoRefused', 'v2Settled', 'v2Looks', 'v2ReadAgain'];
+                    'pullScope', 'pullSkips', 'readScope', 'staleRounds', 'lastSyncAt', 'v2Refetch', 'v2PhotoRefused', 'v2Settled', 'v2Looks', 'v2ReadAgain',
+                    'v2Stores'];
   let ns = '';
   const own = (k) => {
     const base = Object.prototype.hasOwnProperty.call(OWN, k) ? OWN[k] : k;
@@ -795,6 +796,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     refetch = (parseJson(ls.getItem('v2Refetch'), []) || []).filter((j) => j && typeof j.store === 'string' && typeof j.rev === 'number');
     scratchRev = 0;
     readAgainOnce();
+    readNewStores();
   }
 
   /* ---------- the copies on this device: one per person (audit A3, round 2) ----------------------------------------
@@ -2270,6 +2272,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     // Another person's copy was opened while this was read: what is said from here on would go on their refused list.
     if (dg !== null && DB.gen() !== dg) throw staleCopy();
     if (!local) return false;                              // the row went away under us
+    if (retired(store, srv.data, local)) return false;     // history now: no place for our change, and its author is told
     // Nothing we can name as ours. Not "nothing changed" -- it also means no
     // snapshot was recorded, or an earlier build's was too large to hold, and they
     // are the same answer: do not guess which field was whose. Surface it instead.
@@ -2671,7 +2674,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       const list = Array.isArray(cur) ? cur : [];
       if (list.indexOf(p) >= 0) continue;
       if (!out) out = Object.assign({}, data);
-      out[f] = list.concat([p]);
+      out[f] = store === 'policies' ? [p] : list.concat([p]);     // a policy has one document, and the waiting one takes its place
     }
     return out || data;
   }
@@ -2698,6 +2701,8 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         const fps = Array.isArray(ref[f]) ? ref[f] : [];
         const cur = Array.isArray(data[f]) ? data[f] : null;
         if (!cur || !Array.isArray(local[f])) continue;
+        // A policy has one document: once another has come than this copy had, the one refused here is done with.
+        if (r.store === 'policies' && local[f].some((p) => !isBytes(p)) && cur.some((p) => local[f].indexOf(p) < 0)) { delete data._refusedHere; continue; }
         const add = local[f].filter((p) => isBytes(p) && fps.indexOf(printOf(p)) >= 0 && cur.indexOf(p) < 0);
         if (add.length) data[f] = cur.concat(add);
       }
@@ -3138,10 +3143,13 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
    * stands, and the person whose change does not is told. A tick pushes first, so it is one saved while the pull was on
    * its way, or in another tab. Not under a refusal: that change has been told, and the copy may land. Nor the office's
    * insurance links on the garage row: that change says itself what it is, and it goes on top of the copy that comes, as
-   * its papers do on a bus (PullApply.insuranceSave). */
-  const meetsAtPush = (key, owed, local) => {
+   * its papers do on a bus (PullApply.insuranceSave).
+   *   So does a change of a policy whose last day somebody has corrected since: the copy that comes says that this one is
+   * history, and a premium put back on top of that went home as part of it, with nobody told. The server refuses it. */
+  const retired = (store, theirs, ours) => store === 'policies' && !!(theirs && theirs._deleted) && !ours._deleted;
+  const meetsAtPush = (key, owed, local, theirs) => {
     const i = key.indexOf('|'), store = key.slice(0, i);
-    return !(DB.rFields || {})[store] && owed(key) && !quarantine[key] && !PullApply.insuranceSave(store, key.slice(i + 1), local);
+    return (!(DB.rFields || {})[store] || retired(store, theirs, local)) && owed(key) && !quarantine[key] && !PullApply.insuranceSave(store, key.slice(i + 1), local);
   };
 
   async function applyEachInTurn(rows, touched, bases, onStored, onFailed, onMerge, onConflict, onSteps, onLeftOut, dg, again) {
@@ -3155,7 +3163,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
       } catch (e) { onFailed(r, e); continue; }
       const one = {}; one[key] = local;
       const owed = waits();
-      if (local && meetsAtPush(key, owed, local)) { onLeftOut(r, local, owed); continue; }
+      if (local && meetsAtPush(key, owed, local, r.data)) { onLeftOut(r, local, owed); continue; }
       const d = PullApply.decidePage([r], one,
         { now: now(), again: again, inOutbox: owed, refused: putAside, sameBase: DB.sameBase, rFields: DB.rFields, by: madeBy,
           touched: touched || {}, bases: bases || {} });
@@ -3401,7 +3409,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
         locals = null;
       }
       const owed = waits(), page = rows;
-      if (locals) rows = rows.filter((r) => { const k = r.store + '|' + r.id; return !(locals[k] && meetsAtPush(k, owed, locals[k])); });
+      if (locals) rows = rows.filter((r) => { const k = r.store + '|' + r.id; return !(locals[k] && meetsAtPush(k, owed, locals[k], r.data)); });
       if (!locals) { await applyEachInTurn(rows, touched, bases, noteStored, noteFailure, noteMerge, noteConflict, noteSteps, noteLeftOut, dg, readAgain); continue; }
 
       // DB.sameBase and DB.rFields: how a field held as a hash is compared, and which fields may collide (keepPending).
@@ -3550,6 +3558,21 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     } catch (e) { /* storage full: at the next start */ }
   }
 
+  /* THE STORES THIS COPY HAS BEEN KEPT WITH. A pull goes past a record of a store its build does not know (pullPage), and
+   * the cursor does not come that way twice. So on the day a store is new, what others save in it while this device still
+   * has yesterday's page open never reached it: no premium, no document, no mark, until the next sign-in, and a policy
+   * corrected there lost what it could not see for everybody. Each copy keeps the names it has been filled with, and the
+   * first start of a build with more reads the new ones from their beginning, behind the cursor. A copy with no names was
+   * filled before there was a list, by a build that knew all but the two of the insurance tracker. */
+  function readNewStores() {
+    try {
+      const had = parseJson(ls.getItem('v2Stores'), null) || STORES.filter((s) => s !== 'policies' && s !== 'claimnotes');
+      const fresh = STORES.filter((s) => had.indexOf(s) < 0);
+      if (lastRev > 0) fresh.forEach(addRefetch);
+      if (fresh.length || !ls.getItem('v2Stores')) ls.setItem('v2Stores', JSON.stringify(STORES));
+    } catch (e) { /* storage full: at the next start */ }
+  }
+
   /* One page of the first store waiting to be read again (refetch, above), after the tick's own work. A rewind of the
    * whole cursor fetches it anyway, and the job ends with the store's last page. One for a record whose change waits
    * stays while it does, and goes when the change went through; refused, it has its turn: decidePage then takes the copy,
@@ -3607,6 +3630,7 @@ const PUSH_MAX_BYTES = 1500000;   // ~1.5 MB, well under the 4.5 MB body limit
     tick();
     healOnce();                              // once per device: re-read the table
     readAgainOnce();                         // once per copy, behind the cursor
+    readNewStores();
   }
 
   /* The sync destination decides where every later PIN and session goes, so only

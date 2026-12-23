@@ -725,7 +725,8 @@
   function docFactHtml(c) {
     var st = c.st, a = c.attach, out;
     if (a && (a.state === 'reading' || a.state === 'sending')) out = esc(say('poDocSending'));
-    else if (st.docState === 'sent') out = openDocHtml(st.doc, 'poDocOpen', docWhat(st.paper && st.paper.number, st.record && st.record.start, st.paper && st.paper.expiry));
+    else if (st.docState === 'sent') out = openDocHtml(st.doc, 'poDocOpen', docWhat(st.paper && st.paper.number, st.record && st.record.start, st.paper && st.paper.expiry))
+      + (st.docRefused ? ' <span class="pe-claim-bad">' + esc(say('poDocNotSent')) + '</span> ' + attachHtml('poDocAgain', 'poAttach') : '');
     else if (st.docState === 'sending') out = esc(say('poDocSending'));
     else if (st.docState === 'failed' || st.docState === 'big' || (a && a.state === 'failed')) out = '<span class="pe-claim-bad">' + esc(say('poDocNotSent')) + '</span> ' + attachHtml('poDocAgain', 'poAttach');
     else out = esc(say('poDocNone')) + ' ' + (canAttach(st) ? attachHtml('poDocAttach', 'poAttach') : '<span class="pe-claim-src">' + esc(say('poDocNeedsNumber')) + '</span>');

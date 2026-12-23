@@ -194,7 +194,7 @@
       else if (r.kind === 'policy' && String(r.id).indexOf('po-') === 0) terms.push(r);
     }
     var st = { state: 'none', days: null, urgent: false, paper: null, record: null, insurer: null, inHand: null, offroad: null,
-               detailsMissing: false, missing: [], oldAppDates: false, docState: 'none', doc: null, notSeen: false };
+               detailsMissing: false, missing: [], oldAppDates: false, docState: 'none', doc: null, docRefused: false, notSeen: false };
     if (hand && hand.on === true) st.inHand = { by: hand.by || null, at: stampAt(hand), note: text(hand.note) };
     var paper = bus ? C.paperInForce(bus) : null, pday = null;
     if (paper) {
@@ -213,6 +213,8 @@
       st.insurer = ins ? { id: ins.id, name: text(ins.name) } : null;
       st.doc = docOf(st.record, paper);
       st.docState = docStateOf(st.doc, st.record);
+      // A new document the server would not take, on this device beside the one the policy has: said, and asked for again.
+      st.docRefused = st.docState === 'sent' && refusedHere(st.record);
     }
     if (off && off.on === true) {
       st.state = 'offroad';
@@ -625,7 +627,9 @@
     return -1;
   }
   function paperDocsSaved(list, o) {
-    var docs = (list || []).slice(), at = o.had ? paperIndex(docs, o.oldNumber, false) : -1, next;
+    var docs = (list || []).slice(), at = -1, next;
+    // The paper corrected is `o.paper` itself: papers from before numbers were kept have none, and by the number the first of two went.
+    if (o.had) at = o.paper && docs.indexOf(o.paper) >= 0 ? docs.indexOf(o.paper) : paperIndex(docs, o.oldNumber, false);
     if (at >= 0 && samePaperNumber(o.number, o.oldNumber)) {
       next = copy(docs[at]);
       next.number = o.number; next.expiry = o.expiry; next.photo = o.photo;
@@ -667,10 +671,23 @@
    * nothing else of either, and it is sent both with fields taken out (`_redacted`). Such a copy is never pushed, but for
    * one marked so: a policy save's, which the server cuts down to that part (insurance_rules.part_write). `_redacted`
    * stays on it: by that the server refuses it from a login that may write the whole record. The mark is set here, kept
-   * by a pull that comes before the save has gone (PullApply.insuranceOnTop), and is gone with the server's copy after. */
+   * by a pull that comes before the save has gone (PullApply.insuranceOnTop), and is gone with the server's copy after.
+   * `_insuranceSeen` is what the copy said of the policies as it was sent, and the server puts it on every one; a copy
+   * from before it did gets it here, from the row as it stands before this change. Without it the server goes by the
+   * stamps, and an office phone with no signal put back an end date the supervisor had corrected. */
   function partOf(row) {
     if (row._redacted === true) row._insurancePart = true;
+    if (!row._insuranceSeen && (me() || {}).role === 'office') row._insuranceSeen = seenOf(row);
     return row;
+  }
+  function seenOf(row) {                                  // as insurance_rules.part_seen
+    var docs = insuranceDocs(row), out = {}, i, k;
+    if (row.key === 'garage') return copy(row.policyInsurer && typeof row.policyInsurer === 'object' ? row.policyInsurer : {});
+    for (i = 0; i < docs.length; i++) {
+      k = claim().policyKey(docs[i].number);
+      if (!docs[i].removedAt && !has(out, k)) out[k] = docs[i].expiry;
+    }
+    return out;
   }
 
   /* THE ONE SAVE (contract 5.2): the walk's Save and next, Add, Renew and Correct. ONE DB.putMany: the bus with its
@@ -702,7 +719,7 @@
         kept = same ? text(same.photo) : '';
       }
       // Renew, the walk and Add write a NEW paper (or move the same number's forward): the old paper is never removed.
-      var docs = paperDocsSaved(bus.docs, { oldNumber: correcting ? text(st.paper.number) : '',
+      var docs = paperDocsSaved(bus.docs, { oldNumber: correcting ? text(st.paper.number) : '', paper: st.paper,
                                             had: correcting, number: number, expiry: msOf(expiry), photo: kept, who: who, now: t });
       var nextBus = partOf(copy(bus));
       nextBus.docs = docs;

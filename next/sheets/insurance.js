@@ -587,16 +587,17 @@ var NextInsuranceSheets = (function (root) {
   /* the document row of the policy, and whether the policy has a document to open */
   function docRow(st, d) {
     var K = Kt(), rec = st.record;
+    var again = st.docState === 'failed' || st.docState === 'big' || st.docRefused, open = '';
     if (st.docState === 'sent') {
-      return K.row({ icon: { name: 'doc', tone: 'grey' }, title: W.t('poDocOpen'), chevron: true, act: 'inDocOpen', args: { policyId: rec ? rec.id : 'paper' } });
+      open = K.row({ icon: { name: 'doc', tone: 'grey' }, title: W.t('poDocOpen'), chevron: true, act: 'inDocOpen', args: { policyId: rec ? rec.id : 'paper' } });
+      if (!again) return open;                                            /* else the new one did not go, and the one before it is still the policy's */
     }
     if (st.docState === 'sending') return K.row({ icon: { name: 'doc', tone: 'grey' }, title: W.t('poDocSending') });
-    var again = st.docState === 'failed' || st.docState === 'big';
     if (!R().canAttach(st)) {
       return '<div class="k-row" aria-disabled="true"><span class="k-tile-ic k-t-grey">' + icon('doc', 17) + '</span><span class="k-row-main"><span class="k-row-title">' + esc(W.t('poDocAttach')) +
         '</span><span class="k-row-sub"><span class="sh-wrap">' + esc(W.t('poDocNeedsNumber')) + '</span></span></span></div>';
     }
-    return '<label class="k-row in-file"><span class="k-tile-ic ' + (again ? 'k-t-red' : 'k-t-grey') + '">' + icon(again ? 'warning' : 'doc', 17) + '</span><span class="k-row-main"><span class="k-row-title' + (again ? ' k-tone-red' : '') + '">' +
+    return open + '<label class="k-row in-file"><span class="k-tile-ic ' + (again ? 'k-t-red' : 'k-t-grey') + '">' + icon(again ? 'warning' : 'doc', 17) + '</span><span class="k-row-main"><span class="k-row-title' + (again ? ' k-tone-red' : '') + '">' +
       esc(again ? W.t('poDocNotSent') : W.t('poDocAttach')) + '</span><span class="k-row-sub">' + esc(again ? W.t('poDocAgain') : W.t('poDocNone')) + '</span></span>' +
       '<input class="k-vh" id="in-pfile" type="file" data-k-saved accept="' + DOC_ACCEPT + '"></label>' +
       (coarse() ? '<label class="k-row in-file"><span class="k-tile-ic k-t-grey">' + icon('camera', 17) + '</span><span class="k-row-main"><span class="k-row-title">' + esc(W.t('poDocPhoto')) + '</span></span>' +

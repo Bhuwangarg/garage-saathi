@@ -59,11 +59,12 @@ def _day_no(ms):
     return int((ms + _IST_MS) // DAY_MS)
 
 
-def active_buses(buses, fuel, rbassign, gps, now_ms, days=ACTIVE_DAYS):
+def active_buses(buses, fuel, rbassign, gps, now_ms, days=ACTIVE_DAYS, off=()):
     """The buses seen in the last `days` days, one row per registration, sorted by it:
     {busId, reg, sources, lastSeen}. busId is None for a bus that is running and has no live record.
 
-    `buses`, `fuel` and `rbassign` are records; `gps` is {reg, lastPing}."""
+    `buses`, `fuel` and `rbassign` are records; `gps` is {reg, lastPing}; `off` is the ids of the records marked as no
+    bus on the road ("Duplicate record", "Sold")."""
     seen = {}                                   # reg -> {source: the latest ms it was seen there}
 
     def saw(reg, source, at):
@@ -106,9 +107,12 @@ def active_buses(buses, fuel, rbassign, gps, now_ms, days=ACTIVE_DAYS):
 
     out = []
     for reg in sorted(seen):
-        # Two live records for one bus (RJ14PF0207 and RJ14PF207): the one being fuelled is the one in use, then the
-        # one written as the plate is, then the lowest id, so every answer names the same one.
-        same = sorted(records.get(reg, ()), key=lambda b: (b["id"] not in fuelled, b.get("regNo") != reg, b["id"]))
+        # Two live records for one bus (RJ14PF0207 and RJ14PF207): one marked as the duplicate is not it, though it may be
+        # the one people fuel: named here, it kept the bus out of the reminders and the Inbox when its policy ran out.
+        # Then the one being fuelled is the one in use, then the one written as the plate is, then the lowest id, so
+        # every answer names the same one.
+        same = sorted(records.get(reg, ()),
+                      key=lambda b: (b["id"] in off, b["id"] not in fuelled, b.get("regNo") != reg, b["id"]))
         out.append({"busId": same[0]["id"] if same else None, "reg": reg,
                     "sources": [s for s in SOURCES if s in seen[reg]], "lastSeen": max(seen[reg].values())})
     return out

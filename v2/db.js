@@ -323,6 +323,12 @@ const R_FIELDS = {
   breakdowns: [],
   vendors:    [],
   purchases:  [],
+  /* Nor of these (23 Dec 2026). The server's own stamps on a policy or a claim read as a correction, so judged whole an
+   * OLDER save won: a premium typed with no signal took the owner's later one and the document off a policy, an estimate
+   * went back from 1,20,000 to 95,000, and a policy linked to its insurer put the garage's day rate back. */
+  policies:   [],
+  claims:     [],
+  meta:       [],
 };
 /* A field whose JSON is longer than this is not something one person typed --
  * gatechecks.items carries an item's photos, a card can carry an upload that
@@ -423,11 +429,16 @@ function _baseRow(store, id, row) {
 function _namesOf(snap, row) {
   const base = snap.base || {}, hashed = snap.hashed || {};
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  /* A record made here that has not gone yet: a field with nothing in it was typed by nobody. The same record may be on
+   * the server already, made on another phone -- a policy's id is its bus and its last day -- and a document put on it
+   * before that copy had come took its premium off for everybody. */
+  const made = snap.baseAt === 0 && !Object.keys(base).length && !Object.keys(hashed).length;
   const seen = new Set(), names = [];
   const look = (k) => {
     if (seen.has(k) || _NEVER_NAMED.has(k)) return;
     seen.add(k);
     const v = own(row, k) ? row[k] : undefined;
+    if (made && _nothing(v)) return;
     if (own(hashed, k)) { if (!_sameHashed(hashed[k], v)) names.push(k); return; }
     const was = own(base, k);
     if (was !== (v !== undefined) || (was && _canon(base[k]) !== _canon(v))) names.push(k);
@@ -437,6 +448,7 @@ function _namesOf(snap, row) {
   Object.keys(hashed).forEach(look);
   return names.sort();
 }
+const _nothing = (v) => v === undefined || v === null || v === '' || (typeof v === 'object' && !Object.keys(v).length);
 // What touched() names against a snapshot of either kind, or [] for one that cannot say (none, or an earlier build's
 // `unbounded`): every field that differs from it, and every field a sending with no answer yet has named (below).
 function _namesFrom(store, snap, row) {
