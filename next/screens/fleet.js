@@ -272,22 +272,47 @@ var NextFleet = (function (root) {
       return { kind: k, label: W.t(PAPER_WORD[k]), days: Math.ceil((best[k].expiry - now) / DAY) };
     });
   }
-  function urgentPaper(bus, now) {
+  /* Insurance is judged by Insure.stateOf, never by a date sum here (spec 4.14). `ins` is insuranceStates(): undefined when this page has no
+     Insure (a node test of this file alone: the paper's own expiry, as it was), null when the policies are not read, are still arriving
+     (the renewal may be among what has not come), or the login holds no `insurance` (no badge from it), else a map of bus id to state. */
+  function insuranceWord() { return W.all().insurance ? W.t('insurance') : 'Insurance'; }
+  function insuranceDue(st) {
+    if (!st || st.offroad || st.notSeen) return null;
+    if (st.state === 'expired') return { kind: 'insurance', label: insuranceWord(), days: st.days === null ? -1 : -st.days };
+    if (st.state === 'soon') return { kind: 'insurance', label: insuranceWord(), days: st.days };
+    return null;
+  }
+  function insuranceStates(ctx, cache) {
+    if (!root.Insure || !root.InsureWords) return undefined;
+    if (!ctx || !ctx.can('insurance') || arriving(ctx)) return null;
+    var Ca = root.Cache, un = [], i, map = {}, l;
+    try { un = Ca && typeof Ca.unread === 'function' ? Ca.unread() || [] : []; } catch (e) { un = []; }
+    for (i = 0; i < un.length; i++) if (un[i] === 'buses' || un[i] === 'policies' || un[i] === 'meta') return null;
+    if (!list(cache.buses) || !list(cache.policies) || !list(cache.meta)) return null;
+    l = root.Insure.listOf(function (n) { return cache[n]; }, ctx.now());
+    l.sections.forEach(function (sec) { sec.rows.forEach(function (r) { map[String(r.bus.id)] = r.st; }); });
+    return map;
+  }
+  function urgentPaper(bus, now, ins) {
     var p = papersOf(bus, now), out = null;
-    for (var i = 0; i < p.length; i++) if (p[i].days <= SOON && (!out || p[i].days < out.days)) out = p[i];
+    for (var i = 0; i < p.length; i++) {
+      if (ins !== undefined && p[i].kind === 'insurance') continue;
+      if (p[i].days <= SOON && (!out || p[i].days < out.days)) out = p[i];
+    }
+    if (ins) { var d = insuranceDue(ins[String(bus.id)]); if (d && (!out || d.days < out.days)) out = d; }
     return out;
   }
 
   /* Every bus with where it is, for the list. Sorted as the spec says: the workshop first, then away, then papers due
      soonest, then by registration. */
-  function busRows(cache, now, coming) {
+  function busRows(cache, now, coming, ins) {
     var u = T(), buses = list(cache.buses) || [], st = u.standing(cache), known = st.onRoad !== null && !coming, out = [], i;
     for (i = 0; i < buses.length; i++) {
       var b = buses[i];
       if (!live(b)) continue;
       var id = String(b.id);
       var where = !known ? null : (st.shop[id] ? 'shop' : (st.awayBus[id] ? 'away' : 'road'));
-      var due = urgentPaper(b, now);
+      var due = urgentPaper(b, now, ins);
       out.push({ id: b.id, reg: String(b.regNo || b.id), model: String(b.model || ''), where: where, due: due });
     }
     var rank = { shop: 0, away: 1, road: 2 };
@@ -346,7 +371,8 @@ var NextFleet = (function (root) {
   function busesBody(ctx) {
     var K = Kt(), u = T(), cache = u.cacheNow(), now = ctx.now();
     u.ensureLoaded(ctx, BUS_STORES);
-    var coming = arriving(ctx), m = busRows(cache, now, coming);
+    if (ctx.can('insurance')) u.ensureLoaded(ctx, ['policies']);    /* apart from the rest: the list never waits for a policy */
+    var coming = arriving(ctx), m = busRows(cache, now, coming, insuranceStates(ctx, cache));
     var count = coming || (m.known && m.onRoad !== null ? W.t('n4FlBusesRoad', [u.group(m.total), u.group(m.onRoad)]) : W.t('n4FlBuses', [u.group(m.rows.length)]));
     var legend = '<div class="n4-legend">' + ['road', 'shop', 'away'].map(function (w) {
       return '<button type="button" class="n4-lg' + (state.chip === w ? ' on' : '') + '" data-act="n4Chip" data-args="' + w + '" aria-pressed="' + (state.chip === w) + '">' +
@@ -1154,7 +1180,7 @@ var NextFleet = (function (root) {
       var host = el.querySelector('[data-n4-list]');
       if (!host) { repaintAll(); return; }
       var cache = u.cacheNow(), now = ctx.now(), coming = arriving(ctx);
-      host.innerHTML = seg === 'people' ? peopleListHtml(crewRows(cache, now, ctx.can, coming), ctx.can, coming) : busListHtml(busRows(cache, now, coming), coming);
+      host.innerHTML = seg === 'people' ? peopleListHtml(crewRows(cache, now, ctx.can, coming), ctx.can, coming) : busListHtml(busRows(cache, now, coming, insuranceStates(ctx, cache)), coming);
     }
     var box = el.querySelector('#n4-fq');
     if (box) {
@@ -1271,7 +1297,15 @@ var NextFleet = (function (root) {
     var have = {};
     papersOf(bus, now).forEach(function (p) { have[p.kind] = p; });
     var canPaper = ctx.can('addBus');
+    var insSt = insuranceStates(ctx, cache), canIns = !!(root.Insure && root.InsureWords && ctx.can('insurance'));
     var papers = PAPER_KINDS.map(function (k) {
+      /* spec 4.14: the Insurance row says what the policy says (InsureWords.state), opens the policy for who holds `insurance`, else is not pressable */
+      if (k === 'insurance' && insSt !== undefined) {
+        var io = { title: insuranceWord() }, sti = insSt && insSt[id] ? root.InsureWords.state(insSt[id]) : null;
+        if (sti) { io.sub = sti.line; io.dot = sti.tone; }
+        if (canIns) { io.act = 'slot'; io.args = { sheet: 'policy', args: { busId: id } }; io.chevron = true; }
+        return K.row(io);
+      }
       var p = have[k], o = { title: W.t(PAPER_WORD[k]) };
       if (p) o.right = { text: p.days < 0 ? W.t('n4FlExpired') : (p.days === 0 ? W.t('n4FlToday') : W.t('n4FlInDays', [p.days])), tone: p.days < 0 ? 'red' : (p.days <= SOON ? 'amber' : undefined) };
       else o.right = { html: '<span class="k-muted">' + esc(W.t('shNotRecorded')) + '</span>' };
@@ -1655,7 +1689,7 @@ var NextFleet = (function (root) {
   }
 
   var api = {
-    segments: segments, busRows: busRows, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows, faceOf: faceOf, docsExpiring: docsExpiring,
+    segments: segments, busRows: busRows, busListHtml: busListHtml, insuranceStates: insuranceStates, papersOf: papersOf, scores: scores, crewRows: crewRows, viewRows: viewRows, faceOf: faceOf, docsExpiring: docsExpiring,
     validateFill: validateFill, noKmBox: noKmBox, fullBox: fullBox, panelHtml: panelHtml, lastInfo: lastInfo, lastKmText: lastKmText, lowerBox: lowerBox, higherBox: higherBox, fillAt: fillAt, placeAt: placeAt, lastReading: lastReading, nextReading: nextReading, nextInfo: nextInfo, daysLate: daysLate, trips: trips, fuelStats: fuelStats, show: show, rvCard: rvCard, reviewDay: reviewDay, reviewIndex: reviewIndex, reviewsOf: reviewsOf, perFrame: perFrame, RV_CAP: RV_CAP, STORES: BUS_STORES, _state: state
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

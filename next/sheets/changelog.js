@@ -25,7 +25,9 @@ var NextChangelog = (function (root) {
     ['paymentStatus', 'Payment', 'भुगतान'], ['paidAt', 'Paid on', 'भुगतान की तारीख़'], ['paidBy', 'Paid by', 'किसने चुकाया'],
     ['allowance', 'Cash given', 'दिया गया कैश'], ['expenses', 'Expenses', 'खर्च'], ['full', 'Full tank', 'फ़ुल टैंक'],
     ['noKm', 'No km reading', 'किमी रीडिंग नहीं'], ['pump', 'Pump', 'पंप'], ['place', 'Place', 'जगह'],
-    ['number', 'Number', 'नंबर'], ['expiry', 'Valid until', 'कब तक मान्य'], ['ok', 'In order', 'ठीक है'], ['running', 'Runs that night', 'उस रात चलेगी'],
+    ['number', 'Number', 'नंबर'], ['start', 'Starts on', 'कब से शुरू'], ['expiry', 'Valid until', 'कब तक मान्य'], ['premium', 'Premium', 'प्रीमियम'],
+    ['idv', 'IDV', 'IDV'], ['cover', 'Cover', 'कवर'], ['pdf', 'Policy copy', 'पॉलिसी की कॉपी'], ['policyInsurer', 'Insurer of a policy', 'पॉलिसी की बीमा कंपनी'],
+    ['insurers', 'Insurers', 'बीमा कंपनियाँ'], ['lookAgain', 'Look again on', 'फिर कब देखें'], ['on', 'Marked', 'निशान लगा'], ['ok', 'In order', 'ठीक है'], ['running', 'Runs that night', 'उस रात चलेगी'],
     ['unitCost', 'Rate', 'भाव'], ['reorderLevel', 'Reorder at', 'कब मँगाएँ'], ['category', 'Group', 'समूह'], ['supplier', 'Supplier', 'सप्लायर'],
     ['vendorId', 'Supplier', 'सप्लायर'], ['billNo', 'Bill number', 'बिल नंबर'], ['billDate', 'Bill date', 'बिल की तारीख़'], ['lines', 'Items', 'सामान'],
     ['externalVendor', 'Outside workshop', 'बाहर की वर्कशॉप'], ['externalCost', 'Its bill', 'उसका बिल'],
@@ -55,7 +57,8 @@ var NextChangelog = (function (root) {
     jobcards: ['a job card', 'जॉब कार्ड'], parts: ['a part', 'पुर्ज़ा'], breakdowns: ['a breakdown', 'ब्रेकडाउन'], vendors: ['supplier', 'सप्लायर'],
     purchases: ['a supplier\'s bill', 'सप्लायर का बिल'], trips: ['trip cash', 'ट्रिप का कैश'], gatechecks: ['a gate check', 'गेट चेक'],
     driverreports: ['a driver\'s report', 'ड्राइवर की रिपोर्ट'], gatepasses: ['a gate pass', 'गेट पास'], components: ['a fitted part', 'लगा हुआ पुर्ज़ा'],
-    incidents: ['an incident', 'घटना'], claims: ['an insurance claim', 'बीमा क्लेम'], crewnotes: ['a note about a person', 'व्यक्ति पर नोट'],
+    incidents: ['an incident', 'घटना'], claims: ['an insurance claim', 'बीमा क्लेम'], claimnotes: ['a note on a claim', 'क्लेम पर नोट'],
+    policies: ['the insurance of a bus', 'बस का बीमा'], crewnotes: ['a note about a person', 'व्यक्ति पर नोट'],
     attendance: ['attendance', 'हाज़िरी'], dutylog: ['a seat on the duty board', 'ड्यूटी बोर्ड की सीट'], nightlist: ['the list of a night', 'एक रात की सूची'],
     ledger: ['a stock entry', 'स्टॉक एंट्री'], audits: ['a stock count', 'स्टॉक की गिनती'], routes: ['a route', 'रूट'],
     meta: ['the garage\'s settings', 'गैराज की सेटिंग'], users: ['a login', 'लॉगिन'], rbalias: ['a name on redBus', 'redBus पर नाम'],
@@ -69,13 +72,14 @@ var NextChangelog = (function (root) {
     paid: ['paid', 'चुकाया'], pending: ['unpaid', 'बाकी'], high: ['high', 'ज़रूरी'], medium: ['medium', 'सामान्य'], low: ['low', 'कम'],
     addressed: ['taken up', 'काम में लिया'], cancelled: ['taken back', 'वापस लिया'], requested: ['asked for', 'माँगा'], fulfilled: ['given', 'दिया'],
     out: ['out', 'बाहर'], returned: ['back', 'वापस आया'], 'in-service': ['fitted', 'लगा हुआ'], removed: ['taken off', 'उतारा हुआ'], 'sent-out': ['sent out', 'बाहर भेजा'],
+    comp: ['comprehensive', 'कॉम्प्रिहेंसिव'], tp: ['third party only', 'सिर्फ़ थर्ड पार्टी'],
     refurbished: ['repaired', 'ठीक किया हुआ'], scrapped: ['scrapped', 'कबाड़'], cash: ['cash', 'कैश'], card: ['card', 'कार्ड'],
     driver: ['driver', 'ड्राइवर'], conductor: ['conductor', 'कंडक्टर'], mechanic: ['mechanic', 'मैकेनिक'], store: ['store', 'स्टोर'], supervisor: ['supervisor', 'सुपरवाइज़र'],
     crewmanager: ['crew manager', 'क्रू मैनेजर'], office: ['office', 'ऑफ़िस'], owner: ['owner', 'मालिक']
   };
 
   var WORDS = {
-    clTitle: { en: 'Change log', hi: 'बदलाव का रिकॉर्ड' },
+    clLogTitle: { en: 'Change log', hi: 'बदलाव का रिकॉर्ड' },
     clTitleOne: { en: 'Changes to this record', hi: 'इस रिकॉर्ड में बदलाव' },
     clShow: { en: 'Show changes', hi: 'बदलाव देखें' },
     clAll: { en: 'All', hi: 'सब' },
@@ -144,9 +148,9 @@ var NextChangelog = (function (root) {
   FIELDS.forEach(function (f, i) { RANK[f[0]] = i; });
   function flags(names) { var o = Object.create(null); names.split(' ').forEach(function (n) { o[n] = true; }); return o; }
   var MONEY = flags('cost amount price total rate unitCost labourCost partsCost labourRate allowance externalCost salaryMonthly latePenalty latePenaltyCap ' +
-    'dailyRevenue shrinkValue foundValue value subtotal');
-  var DATES = flags('at expiry dob date day billDate jobDate lastServiceDate');
-  var CODES = flags('status state priority crewRole role paymentStatus mode kind type cat system category crew');
+    'dailyRevenue shrinkValue foundValue value subtotal premium idv');
+  var DATES = flags('at expiry dob date day billDate jobDate lastServiceDate lookAgain');
+  var CODES = flags('status state priority crewRole role paymentStatus mode kind type cat system category crew cover');
   /* a key whose value is the id of something this device may know by name */
   var CREW = flags('driverId crewId conductorId'), PEOPLE = flags('by assignedTo userId conductorUserId');
   var DOC_WORD = { license: 'crDocLicence', aadhaar: 'crDocAadhaar', photo: 'crDocPhoto', pan: 'crDocPan', police: 'crDocPolice', medical: 'crDocMedical',
@@ -195,6 +199,7 @@ var NextChangelog = (function (root) {
   /* the name behind an id, or '' */
   function nameOfId(k, v, c) {
     if (k === 'busId' || k === 'from' || k === 'to') return regOf(v, c);
+    if (k === 'incidentId') return regOf(((c.incidents || []).filter(function (i) { return i && i.id === v; })[0] || {}).busId, c);   // by its bus
     if (k === 'partId') return nameIn(c.parts, v);
     if (k === 'vendorId') return nameIn(c.vendors, v);
     if (CREW[k]) return nameIn(c.drivers, v);
@@ -404,13 +409,13 @@ var NextChangelog = (function (root) {
   function changesSpec(args, ctx) {
     var K1 = K();
     if (!ctx.can('viewAdoption')) {
-      return { name: 'changes', title: W.t('clTitle'), detent: 'large', body: K1.empty({ icon: 'lock', title: W.t('shNoOpen'), sub: W.t('shAsk') }) };
+      return { name: 'changes', title: W.t('clLogTitle'), detent: 'large', body: K1.empty({ icon: 'lock', title: W.t('shNoOpen'), sub: W.t('shAsk') }) };
     }
     var st = { state: 'loading', older: '', rows: [], more: false, since: null, why: '', code: 0, seq: 0, closed: false,
       one: args && args.store && args.recId ? { store: String(args.store), recId: String(args.recId) } : null,
       ui: { kind: 'all', by: '', byName: '', open: null } };
     return {
-      name: 'changes', title: W.t(st.one ? 'clTitleOne' : 'clTitle'), detent: 'large', body: bodyHtml(st),
+      name: 'changes', title: W.t(st.one ? 'clTitleOne' : 'clLogTitle'), detent: 'large', body: bodyHtml(st),
       onClose: function () { st.closed = true; },
       onOpen: function (h) {
         st.closed = false;                        // the desk opens it again from this same spec
@@ -460,7 +465,7 @@ var NextChangelog = (function (root) {
         });
         /* names, for lines about what this device has not read yet; the list is drawn again with them, and not under a finger */
         function named() { if (st.state === 'ready') draw(); }
-        if (ctx.load) Promise.resolve(ctx.load(['users', 'buses', 'drivers', 'parts', 'vendors'])).then(function () { if (K1.afterPress) K1.afterPress(named); else named(); }, function () {});
+        if (ctx.load) Promise.resolve(ctx.load(['users', 'buses', 'drivers', 'parts', 'vendors', 'incidents'])).then(function () { if (K1.afterPress) K1.afterPress(named); else named(); }, function () {});
         ask();
       }
     };

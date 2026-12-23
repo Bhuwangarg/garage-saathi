@@ -57,6 +57,9 @@
     more: 'M4.5 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0 M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0 M17.5 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
     camera: 'M3 8a2 2 0 0 1 2-2h2l1.5-2h5L15 6h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M12 9.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
     doc: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5 M9 13h6 M9 17h6',
+    // The 35th mark, added for Policies and Attention's insurance rows (insurance-tracker-ui.md section 0):
+    // two `doc` marks side by side on the rail is the tyre/battery problem recorded above.
+    shield: 'M12 2.6 4.2 5.6v6c0 4.7 3.3 8.5 7.8 9.8 4.5-1.3 7.8-5.1 7.8-9.8v-6z M8.6 12l2.4 2.4 4.4-4.6',
     offline: 'M2 9a15 15 0 0 1 20 0 M5.5 12.5a10 10 0 0 1 13 0 M9 16a5 5 0 0 1 6 0 M12 19.5h.01 M4 4l16 16',
     // Added for the v2 Attention list, which puts nine row kinds in one list and so
     // needs nine different marks. `seat` is a place on a bus (side view: back,

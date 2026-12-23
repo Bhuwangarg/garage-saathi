@@ -97,6 +97,13 @@
    * and it is what makes this count able to reach zero. */
   const EXPIRY_DAYS = 30;
 
+  /* The paper type `busPaper` leaves to the `insurance` kind, matched case-blind as round 9 matches types
+   * (insurance-tracker-ui.md section 5). Its window, its bands and its words are Policy's rule, not this one. */
+  const INSURANCE_PAPER = 'insurance';
+
+  // A look-again row carries the follow-up's own words, cut to this many characters (insurance-tracker-ui.md 5.2).
+  const NOTE_CUT = 80;
+
   /* Kind 6's window and threshold. The spec gives the SENTENCE ("11 issues with
    * no card in 30 days, against a team average of 2") and no threshold, so
    * these three are mine and are named in this slice's report.
@@ -133,6 +140,8 @@
   function state() { return (typeof S !== 'undefined' && S) || (root && root.S) || null; }
   function money() { return (typeof fmt !== 'undefined' && fmt) || (root && root.fmt) || null; }
   function outside() { return (typeof Outside !== 'undefined' && Outside) || (root && root.Outside) || null; }
+  function policy() { return (typeof Policy !== 'undefined' && Policy) || (root && root.Policy) || null; }
+  function claimApi() { return (typeof Claim !== 'undefined' && Claim) || (root && root.Claim) || null; }
   function doc() { return (root && root.document) || null; }
 
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -257,6 +266,30 @@
     attClaimLate: { en: '{0}. {1} gives {2} hours.', hi: '{0}। {1} {2} घंटे देती है।' },  // NEW (draft)
     attClaimTheInsurer: { en: 'the insurer', hi: 'बीमा कंपनी' },  // NEW (draft)
     attClaimNoIns: { en: 'No insurer chosen yet: 48 hours assumed.', hi: 'अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए।' },  // NEW (draft)
+    /* insurance-tracker-ui.md section 5.1: the insurance rows. Hindi drafts for the owner ([HI DRAFT] in the spec). Named
+     * slots, filled after translation by put(). The unit is the noun beside the figure's number, so it carries no {n}
+     * of its own: the spec's "{n} buses" is the figure and its unit read together. The in-hand line is joined to the
+     * reason with a space, as every second sentence on this screen is. */
+    attInsSoon: { en: { one: 'Insurance runs out in {n} day.', other: 'Insurance runs out in {n} days.' }, hi: 'बीमा {n} दिन में खत्म होगा।' },  // NEW (draft)
+    attInsToday: { en: 'Insurance runs out today.', hi: 'बीमा आज खत्म होगा।' },  // NEW (draft)
+    attInsExpired: { en: { one: 'Insurance expired {n} day ago. No newer policy is recorded.', other: 'Insurance expired {n} days ago. No newer policy is recorded.' }, hi: 'बीमा {n} दिन पहले खत्म हुआ। कोई नई पॉलिसी दर्ज नहीं है।' },  // NEW (draft)
+    attUnitBus: { en: { one: 'bus', other: 'buses' }, hi: { one: 'बस', other: 'बसें' } },  // NEW (draft)
+    attInsHand: { en: 'In hand: {name}, since {date}.', hi: 'काम चालू: {name}, {date} से।' },  // NEW (draft)
+    attInsNoneT: { en: { one: '{n} bus has no current insurance recorded', other: '{n} buses have no current insurance recorded' }, hi: '{n} बसों का कोई चालू बीमा दर्ज नहीं' },  // NEW (draft)
+    attInsNoneWhy: { en: '{a} with none at all, {b} lapsed more than 60 days ago. Fill them in, or mark the ones not on the road.', hi: '{a} का कोई बीमा नहीं, {b} का 60 दिन से ज़्यादा पहले खत्म। भरिए, या जो बसें सड़क पर नहीं हैं उन्हें दर्ज कीजिए।' },  // NEW (draft)
+    attInsNoneA: { en: '{a} with none at all.', hi: '{a} का कोई बीमा नहीं।' },  // NEW (draft)
+    attInsNoneB: { en: '{b} lapsed more than 60 days ago.', hi: '{b} का 60 दिन से ज़्यादा पहले खत्म।' },  // NEW (draft)
+    /* insurance-tracker-ui.md section 5.2: a claim gone quiet. With no bus, {reg} carries the driver's name. */
+    attClaimQuiet: { en: 'Claim {claimNo}, {reg}: nothing for {n} days', hi: 'क्लेम {claimNo}, {reg}: {n} दिन से कुछ नहीं' },  // NEW (draft)
+    attClaimQuietNoNo: { en: 'Claim on {reg}: nothing for {n} days', hi: '{reg} का क्लेम: {n} दिन से कुछ नहीं' },  // NEW (draft)
+    attClaimLook: { en: 'Claim {claimNo}, {reg}: look again today', hi: 'क्लेम {claimNo}, {reg}: आज फिर देखिए' },  // NEW (draft)
+    attClaimLookNoNo: { en: 'Claim on {reg}: look again today', hi: '{reg} का क्लेम: आज फिर देखिए' },  // NEW (draft)
+    attClaimQuietWhy: { en: '{stage}. Last written {date} by {name}.', hi: '{stage}। आख़िरी बार {date} को {name} ने लिखा।' },  // NEW (draft)
+    attClaimLookNote: { en: 'Note: {text}', hi: 'नोट: {text}' },  // NEW (draft)
+    /* insurance-tracker-owner-answers.md section 6: a supervisor suggests not claiming, and the owner decides. With no
+     * bus, {reg} carries the driver's name, as above. The reason is last, so its own full stop ends the line. */
+    attClaimSuggest: { en: 'Claim on {reg}: {name} suggests not claiming', hi: '{reg} का क्लेम: {name} का सुझाव, क्लेम न करें' },  // NEW (draft)
+    attClaimSuggestWhy: { en: 'Suggested {date}. Reason: {why}', hi: '{date} को सुझाव दिया। कारण: {why}' },  // NEW (draft)
     /* The Saathi design (Inbox artboard): one line under the title, and the rule the footer states. */
     attLede: { en: 'Only what needs your decision, worst first.', hi: 'सिर्फ़ वही जो आपके फ़ैसले का इंतज़ार कर रहा है, सबसे ज़रूरी पहले।' },
     attOwnNote: { en: 'A card you closed yourself never appears here. Someone else always signs it off.',
@@ -306,6 +339,14 @@
   }
 
   function join(a, b) { return fill('attJoin', [a, b]); }
+
+  /* Named slots ("{reg}", "{date}"), filled after translation as fill()'s numbered ones are. A function replacement,
+   * so a claim number or a note holding "$&" goes in as it was typed. A slot not in `vals` is left as it is. */
+  function put(s, vals) {
+    return String(s).replace(/\{([A-Za-z]+)\}/g, function (m, k) {
+      return has(vals, k) ? String(vals[k] == null ? '' : vals[k]) : m;
+    });
+  }
 
   /* ---------- the ten capability paths ----------------------------------- *
    * Nine row kinds, TEN paths: kind 3 is one mark over two capabilities and two
@@ -373,7 +414,31 @@
      * KINDS[n] indexes hold. */
     { key: 'claim', cap: 'sendClaim', band: 3, mark: 'doc', tone: 'warn',
       stores: ['incidents', 'claims', 'buses', 'drivers', 'meta'], build: claimRows },
+    /* insurance-tracker-ui.md section 5.1 (UX 3 D, with its 60-day amendment): a bus whose insurance needs somebody.
+     * Which buses is Policy's one rule; this kind words, bands and ranks them (insuranceRows). Band set PER ROW, as the
+     * claim kind's: a recent lapse is band 1. On `insurance`, Policies' own capability. Its policy store is
+     * Policy.STORE, read when the list is asked for and never spelled here (frontend slices 2.5). Appended last, with
+     * the next one, so the builders' KINDS[n] indexes hold. */
+    { key: 'insurance', cap: 'insurance', band: 4, mark: 'shield', tone: 'warn',
+      get stores() { return withStore(['buses', 'meta', 'users'], policyStore()); }, build: insuranceRows },
+    /* insurance-tracker-ui.md section 5.2 (UX 3 G): a told claim on which nothing has been written. On `logIncident`,
+     * the claim sheet's own capability. `drivers` because Claim.quietItems names a claim with no bus by its driver (a
+     * store both holders of logIncident already read for the claim kind); the note store is Claim.NOTE_STORE. */
+    { key: 'quietClaim', cap: 'logIncident', band: 3, mark: 'doc', tone: 'warn',
+      get stores() { return withStore(['claims', 'incidents', 'buses', 'drivers', 'users'], noteStore()); }, build: quietClaimRows },
+    /* insurance-tracker-owner-answers.md section 6: a suggestion not to claim, waiting for the one person who may
+     * decide it. On `notClaim`, which is the owner's alone, so the supervisor who made it is not told of it here.
+     * Appended last, so the builders' KINDS[n] indexes hold. */
+    { key: 'notClaim', cap: 'notClaim', band: 3, mark: 'doc', tone: 'warn',
+      stores: ['claims', 'incidents', 'buses', 'drivers', 'users'], build: suggestRows },
   ];
+
+  /* A kind's store list with one store another file names: Policy.STORE, Claim.NOTE_STORE, each "the one place the
+   * name is spelled". Read when the list is asked for, never captured at load, as every neighbour here is. Without
+   * that file on the page the store is not asked for, and the kind's builder finds nothing to call either. */
+  function withStore(list, name) { return name ? list.concat([name]) : list; }
+  function policyStore() { const P = policy(); return P && typeof P.STORE === 'string' ? P.STORE : null; }
+  function noteStore() { const C = claimApi(); return C && typeof C.NOTE_STORE === 'string' ? C.NOTE_STORE : null; }
 
   // The four bands, in the bands' own order, with the tab that selects each. Round 8: work waiting on a person (3)
   // before the papers (4).
@@ -753,7 +818,7 @@
     for (let j = 0; j < docs.length; j++) {
       const d = docs[j];
       if (!d || d.removedAt) continue;
-      const k = String(d.type == null ? '' : d.type).replace(/^\s+|\s+$/g, '').toLowerCase();
+      const k = paperKind(d.type);
       const cur = by[k];
       if (!cur) { by[k] = d; order.push(k); continue; }
       const a = whenMs(d.expiry), b = whenMs(cur.expiry);
@@ -761,6 +826,9 @@
     }
     return order.map((k) => by[k]);
   }
+
+  // A paper's type as round 9 compares types: trimmed, case-blind.
+  function paperKind(t) { return String(t == null ? '' : t).replace(/^\s+|\s+$/g, '').toLowerCase(); }
 
   function busPaperRows(read, me, now) {
     const buses = live(read('buses'));
@@ -771,7 +839,10 @@
       if (!docs.length) continue;
       for (let j = 0; j < docs.length; j++) {
         const d = docs[j];
-        if (!d) continue;
+        /* The Insurance paper is the `insurance` kind's (insurance-tracker-ui.md section 5): 45 days, a recent lapse
+         * in Safety, a bus with none counted. Drawn here as well it would be two rows for one paper, on two windows.
+         * The other four papers keep this kind, its 30 days and its words. */
+        if (!d || paperKind(d.type) === INSURANCE_PAPER) continue;
         const made = paperRow(KINDS[5], b.regNo, String(d.type || ''), d.expiry, now,
                               b.id + '/' + (d.type || j), 'buses',
                               { busId: b.id, tab: 'papers', docType: d.type });
@@ -981,6 +1052,141 @@
       (made.rank === null ? bad : out).push(made);
     }
     return { rows: out, unranked: bad };
+  }
+
+  /* ---------- the insurance kind: a bus whose insurance needs somebody ------ *
+   * insurance-tracker-ui.md section 5.1. The items are Policy.attentionItems's, over Policy.stateOf, so this list, the
+   * register's tiles and the bus page cannot disagree about whether a bus is insured, and a bus marked not on the road
+   * is in none of them. Here they are worded, banded and ranked:
+   *   soon     45 to 16 days left   band 4, warn   basis the days left (band 4 reads nearest first)
+   *   urgent   15 to 0 days left    band 4, crit   the same
+   *   expired  1 to 60 days past    band 1, crit   basis the HOURS since it ran out (whole days x 24). The spec says
+   *                                                "days past"; band 1's one basis is hours (the gate, the unsafe
+   *                                                report, the late claim). Ranked in days, a bus ten days uninsured
+   *                                                (10) would sit under a check held for eleven hours (11)
+   *   none     ONE row for every bus with no paper or a lapse older than that: band 4, warn, basis 0, so it heads
+   *            Papers. A row each was 273 rows on day one, the count that teaches people to scroll past red (rule 4).
+   * In hand is said in the reason and changes nothing else: only a renewal clears the row (UX 3 D). */
+  function insuranceRows(read, me, now) {
+    const P = policy();
+    if (!P || typeof P.attentionItems !== 'function') return { rows: [], unranked: [] };
+    const items = P.attentionItems(read, now) || EMPTY;
+    const out = [], bad = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === 'none') {
+        out.push(row(KINDS[13], {
+          id: 'none',                                     // fixed, so it is one row whatever the count (UI 5.1)
+          basis: 0,
+          t: say('attInsNoneT', it.count),
+          sub: noneWhy(it.a, it.b),
+          act: fig(it.count, { unit: say('attUnitBus', it.count) }),
+          to: 'policies',
+          params: { walk: 1 },
+        }));
+        continue;
+      }
+      const lapsed = it.kind === 'expired';
+      const days = num(it.days);
+      // A lapsed paper whose run-out day cannot be read (Policy counts it lapsed) says so, and cannot be ranked.
+      let sub = lapsed
+        ? (days === null ? P.say('poSubNoExpiry') : say('attInsExpired', days))
+        : (days === 0 ? say('attInsToday') : say('attInsSoon', days));
+      if (it.inHand) sub += ' ' + put(say('attInsHand'), { name: it.inHand.name, date: dateName(num(it.inHand.at)) });
+      const made = row(KINDS[13], {
+        id: it.busId,
+        band: lapsed ? 1 : 4,
+        tone: lapsed || it.kind === 'urgent' ? 'crit' : 'warn',
+        basis: days === null ? null : (lapsed ? days * DAY / HOUR : days),
+        // Round 9's own word for the Insurance paper, so the row reads as the paper rows beside it do.
+        t: join(String(it.reg == null ? '' : it.reg), say('bsPaperIns')),
+        sub: sub,
+        act: figureOf(days, 'attUnitD'),
+        to: 'policies',
+        params: { bus: it.busId, sheet: 'renew' },
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  // The counted row's reason: both halves, or the one that is not 0 alone (UI 5.1).
+  function noneWhy(a, b) {
+    if (a > 0 && b > 0) return put(say('attInsNoneWhy'), { a: a, b: b });
+    return a > 0 ? put(say('attInsNoneA'), { a: a }) : put(say('attInsNoneB'), { b: b });
+  }
+
+  /* ---------- the quiet claim: told, and nothing written since ------------- *
+   * insurance-tracker-ui.md section 5.2. Which claims is Claim.quietItems's rule: open, and nothing written for
+   * Claim.QUIET_DAYS, or a follow-up's "look again on" day come with nothing written since -- the same "last written"
+   * Claims counts its days from. Band 3, warn; basis the HOURS since anything was written (band 3's one basis, as for
+   * the sign-off and the untold accident), so the claim standing still longest comes first. A look-again long past is
+   * still band 3: it is not escalated. The stage is the claim's own words for it (Claim.stageWords, carried on the
+   * item), so Attention and Claims say the same stage. */
+  function quietClaimRows(read, me, now) {
+    const C = claimApi();
+    if (!C || typeof C.quietItems !== 'function') return { rows: [], unranked: [] };
+    const items = C.quietItems(read, now) || EMPTY;
+    const users = indexById(read('users'));
+    const out = [], bad = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const on = it.reg || it.driver || '';            // no bus: the driver's name in its place
+      const word = it.look ? (it.claimNo ? 'attClaimLook' : 'attClaimLookNoNo')
+                           : (it.claimNo ? 'attClaimQuiet' : 'attClaimQuietNoNo');
+      /* A write the server has not stamped yet has no `by` (Claim.lastWritten): it was made on this device, so the
+       * name is the reader's own rather than a sentence that ends "by ." */
+      const by = it.lastBy || (me ? personName(users, me.id) : '');
+      let sub = put(say('attClaimQuietWhy'), { stage: it.stageText || '', date: dateName(num(it.lastAt)), name: by });
+      if (it.look && it.note) sub += ' ' + put(say('attClaimLookNote'), { text: cut(it.note, NOTE_CUT) });
+      const at = num(it.lastAt);
+      const made = row(KINDS[14], {
+        id: it.incidentId,
+        basis: at === null ? null : (now - at) / HOUR,
+        t: put(say(word, it.days), { claimNo: it.claimNo || '', reg: on }),
+        sub: sub,
+        act: figureOf(num(it.days), 'attUnitD'),
+        to: 'claims',
+        params: { claim: it.incidentId },
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* ---------- the suggestion: a supervisor would not claim, the owner decides -- *
+   * insurance-tracker-owner-answers.md section 6. Which claims is Claim.suggestItems's rule, the one the top of Claims
+   * draws: a draft with a suggestion on it, gone from here once the owner marks it, clears it, or the claim is sent.
+   * Band 3, warn; basis the HOURS since it was suggested. The accident's own row (the claim kind) stays beside it: the
+   * insurer's hours run whatever is decided, and only a decision stops them. The reason is drawn whole. */
+  function suggestRows(read, me, now) {
+    const C = claimApi();
+    if (!C || typeof C.suggestItems !== 'function') return { rows: [], unranked: [] };
+    const items = C.suggestItems(read, now) || EMPTY;
+    const out = [], bad = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const at = num(it.at);
+      const hours = at === null ? null : (now - at) / HOUR;
+      const made = row(KINDS[15], {
+        id: it.incidentId,
+        basis: hours,
+        t: put(say('attClaimSuggest'), { reg: it.reg || it.driver || '', name: it.by }),
+        sub: put(say('attClaimSuggestWhy'), { date: dateName(at), why: it.why }),
+        act: figureOf(hours, 'attUnitH'),
+        to: 'claims',
+        params: { claim: it.incidentId },
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* Cut, and never with an ellipsis: this screen does not truncate a reason (it wraps, components.css), and the note
+   * is read whole on the claim the row opens. */
+  function cut(s, n) {
+    const v = String(s == null ? '' : s);
+    return v.length > n ? v.slice(0, n).replace(/\s+$/, '') : v;
   }
 
   /* ---------- kind 9: a bus tonight with no driver ----------------------- *
@@ -1558,6 +1764,10 @@
       rt.onChange(onRoute);
     }
     load(me());
+    /* Which buses are in service decides the insurance rows (insurance-tracker-owner-answers.md 1), so opening this list
+     * asks. Policy holds the rule: holders of `insurance` only, once in ten minutes, a redraw only on another answer. */
+    const p = policy();
+    if (p && typeof p.refreshActive === 'function') p.refreshActive();
     return true;
   }
 

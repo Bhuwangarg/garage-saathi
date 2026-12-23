@@ -17,6 +17,12 @@
  * is true while the first copy of the records is arriving (app.js ctx.arriving): the kinds marked `whole` are not built
  * then.
  *
+ * THE FOUR INSURANCE KINDS (spec insurance-tracker-next-ui.md 4.13, 11.5): claim, insurance, quietClaim, notClaim. WHICH items there are is
+ * Insure.attentionItems, ClaimRules.attentionItems / quietItems / suggestItems, the very rules v2's Attention calls through
+ * Policy and Claim; nothing of them is restated here (no window, no day count). This file words, bands and ranks them as v2
+ * does. `band` is a function of the item where v2's is: a late claim is band 1, a lapsed policy band 1.
+ *   NextInbox.openItem(ctx, item, el)   what a press on a row opens; the Inbox and Today's three rows both call it
+ *
  * WHAT IS DIFFERENT FROM ATTENTION, ON PURPOSE. The list is flat, as Juice draws it and ux.md says ("one list, worst
  * first"), with the four chips; ui.md's per-kind group headers would put the bands in a different order from the
  * ranking and so contradict "worst first". Dismiss is not built (juice.md decision 18: it needs a server rule). */
@@ -79,6 +85,38 @@ var NextInbox = (function (root) {
     n4IMedical: { en: 'Medical', hi: 'मेडिकल' }
   });
 
+  /* spec 8.6: the words of the four insurance kinds. Registered here, whole; a word another file registers too (poSubNoExpiry in
+     insurewords.js, attClaimNoIns in sheets/claims.js, insurance in screens/insurance.js) is the same text, which W.register accepts. */
+  W.register({
+    insurance: { en: 'Insurance', hi: 'बीमा' },
+    attInsSoon: { en: 'Insurance runs out in {n} days.', hi: 'बीमा {n} दिन में खत्म होगा।' },
+    attInsSoonOne: { en: 'Insurance runs out in {n} day.', hi: 'बीमा {n} दिन में खत्म होगा।' },
+    attInsToday: { en: 'Insurance runs out today.', hi: 'बीमा आज खत्म होगा।' },
+    attInsExpired: { en: 'Insurance expired {n} days ago. No newer policy is recorded.', hi: 'बीमा {n} दिन पहले खत्म हुआ। कोई नई पॉलिसी दर्ज नहीं है।' },
+    attInsExpiredOne: { en: 'Insurance expired {n} day ago. No newer policy is recorded.', hi: 'बीमा {n} दिन पहले खत्म हुआ। कोई नई पॉलिसी दर्ज नहीं है।' },
+    attInsHand: { en: 'In hand: {name}, since {date}.', hi: 'काम चालू: {name}, {date} से।' },
+    attInsNoneT: { en: '{n} buses have no current insurance recorded', hi: '{n} बसों का कोई चालू बीमा दर्ज नहीं' },
+    attInsNoneTOne: { en: '{n} bus has no current insurance recorded', hi: '{n} बसों का कोई चालू बीमा दर्ज नहीं' },
+    attInsNoneWhy: { en: '{a} with none at all, {b} lapsed more than 60 days ago. Fill them in, or mark the ones not on the road.', hi: '{a} का कोई बीमा नहीं, {b} का 60 दिन से ज़्यादा पहले खत्म। भरिए, या जो बसें सड़क पर नहीं हैं उन्हें दर्ज कीजिए।' },
+    attInsNoneA: { en: '{a} with none at all.', hi: '{a} का कोई बीमा नहीं।' },
+    attInsNoneB: { en: '{b} lapsed more than 60 days ago.', hi: '{b} का 60 दिन से ज़्यादा पहले खत्म।' },
+    poSubNoExpiry: { en: 'Run-out date not recorded', hi: 'खत्म होने की तारीख़ दर्ज नहीं' },
+    attClaimT: { en: 'Accident, {0}, {1}: insurer not told', hi: 'दुर्घटना, {0}, {1}: बीमा कंपनी को नहीं बताया' },
+    attClaimTNoBus: { en: 'Accident, {0}: insurer not told', hi: 'दुर्घटना, {0}: बीमा कंपनी को नहीं बताया' },
+    attClaimLeft: { en: '{0} to tell {1}. Accident {2}, {3}.', hi: '{1} को बताने के लिए {0}। दुर्घटना {2}, {3}।' },
+    attClaimLate: { en: '{0}. {1} gives {2} hours.', hi: '{0}। {1} {2} घंटे देती है।' },
+    attClaimTheInsurer: { en: 'the insurer', hi: 'बीमा कंपनी' },
+    attClaimNoIns: { en: 'No insurer chosen yet: 48 hours assumed.', hi: 'अभी बीमा कंपनी नहीं चुनी: 48 घंटे माने गए।' },
+    attClaimQuiet: { en: 'Claim {claimNo}, {reg}: nothing for {n} days', hi: 'क्लेम {claimNo}, {reg}: {n} दिन से कुछ नहीं' },
+    attClaimQuietNoNo: { en: 'Claim on {reg}: nothing for {n} days', hi: '{reg} का क्लेम: {n} दिन से कुछ नहीं' },
+    attClaimLook: { en: 'Claim {claimNo}, {reg}: look again today', hi: 'क्लेम {claimNo}, {reg}: आज फिर देखिए' },
+    attClaimLookNoNo: { en: 'Claim on {reg}: look again today', hi: '{reg} का क्लेम: आज फिर देखिए' },
+    attClaimQuietWhy: { en: '{stage}. Last written {date} by {name}.', hi: '{stage}। आख़िरी बार {date} को {name} ने लिखा।' },
+    attClaimLookNote: { en: 'Note: {text}', hi: 'नोट: {text}' },
+    attClaimSuggest: { en: 'Claim on {reg}: {name} suggests not claiming', hi: '{reg} का क्लेम: {name} का सुझाव, क्लेम न करें' },
+    attClaimSuggestWhy: { en: 'Suggested {date}. Reason: {why}', hi: '{date} को सुझाव दिया। कारण: {why}' }
+  });
+
   var HOUR = 3600000, DAY = 86400000;
   var CAP = 200;
   var EXPIRY_DAYS = 30, PILFER_DAYS = 30, PILFER_MIN = 2, PILFER_OVER = 3, BREAK_DAYS = 30, BREAK_MIN = 3;
@@ -94,6 +132,7 @@ var NextInbox = (function (root) {
     { filter: 'papers', band: 4, word: 'n4CPapers' }
   ];
   var CHIPS = ['all', 'safety', 'money', 'papers', 'waiting'];
+  function chipOfBand(band) { for (var i = 0; i < BANDS.length; i++) if (BANDS[i].band === band) return BANDS[i].filter; return 'waiting'; }
 
   function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -151,12 +190,12 @@ var NextInbox = (function (root) {
      bands 1 and 3 read longest-standing first, band 2 biggest money first, band 4 nearest to today first on either
      side of it. `act` is the figure on the right: { text, tone }. */
   function row(kind, o) {
-    var basis = num(o.basis);
+    var basis = num(o.basis), band = o.band || kind.band;
     return {
-      id: kind.key + ':' + o.id, kind: kind.key, band: kind.band, chip: kind.chip, tone: o.tone || kind.tone,
+      id: kind.key + ':' + o.id, kind: kind.key, band: band, chip: o.band ? chipOfBand(band) : kind.chip, tone: o.tone || kind.tone,
       title: o.title, why: o.why, act: o.act || null, facts: o.facts || [], links: o.links || [], busId: o.busId || null,
       ref: o.ref || null, basis: basis,
-      rank: basis === null ? null : (kind.band === 4 ? Math.abs(basis) : -basis)
+      rank: basis === null ? null : (band === 4 ? Math.abs(basis) : -basis)
     };
   }
 
@@ -353,13 +392,18 @@ var NextInbox = (function (root) {
       links: o.links
     });
   }
+  /* the paper type the `insurance` kind owns, as a paper's own text compares (trimmed, case-blind): a stored value, not a word */
+  var INSURANCE_PAPER = 'insurance';
+  function paperKind(t) { return String(t == null ? '' : t).replace(/^\s+|\s+$/g, '').toLowerCase(); }
   function busPaperRows(read, me, now) {
     var buses = live(read('buses')), out = [], bad = [];
     for (var i = 0; i < buses.length; i++) {
       var b = buses[i], docs = papersInForce(b.docs || EMPTY);
       for (var j = 0; j < docs.length; j++) {
         var d = docs[j];
-        if (!d) continue;
+        /* The Insurance paper is the `insurance` kind's: a bus is never in the Inbox twice, and the other four papers keep this kind
+           (spec 4.13; v2/screens/attention.js busPaperRows). */
+        if (!d || paperKind(d.type) === INSURANCE_PAPER) continue;
         var made = paperRow(KINDS[5], b.regNo, paperLabel(d.type), d.expiry, now, b.id + '/' + (d.type || j),
           { busId: b.id, whoLabel: 'n4FBus', ref: { busId: b.id }, links: [{ word: 'n4LBus', sheet: 'bus', args: { id: b.id } }] });
         if (made) (made.rank === null ? bad : out).push(made);
@@ -498,10 +542,123 @@ var NextInbox = (function (root) {
     return { rows: out, unranked: bad };
   }
 
-  /* The twelve kinds, in attention.js's order (the builders above index into it). `cap` is the narrowest capability
+  /* ===== the four insurance kinds: which items is the rule modules' answer; here they are worded, banded and ranked ====== */
+
+  function IW() { return root.InsureWords; }
+  // a follow-up's own words in a row are cut to this many characters (spec UI 5.2, as v2/screens/attention.js NOTE_CUT): no ellipsis, the claim holds the whole note
+  var NOTE_CUT = 80;
+  function cut(s, n) { var v = String(s == null ? '' : s); return v.length > n ? v.slice(0, n).replace(/\s+$/g, '') : v; }
+  function fill(id, vals, n) { return IW().say(id, vals, n); }
+
+  /* v2 claimRows over ClaimRules.attentionItems: an accident whose insurer has not been told. In the insurer's window it is
+     band 3, longest standing first; past it, band 1 and the hours late. No time to read is "Could not be ranked". */
+  function claimRows(read, me, now) {
+    var C = root.ClaimRules;
+    if (!C || typeof C.attentionItems !== 'function') return { rows: [], unranked: [] };
+    var items = C.attentionItems(read, now) || EMPTY, out = [], bad = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i], who = it.driver || '', h = it.h, late = !!(h && h.late);
+      var title = it.reg ? W.t('attClaimT', [it.reg, who]) : W.t('attClaimTNoBus', [who]);
+      var ins = it.insurer || W.t('attClaimTheInsurer'), sub = '';
+      if (late) sub = W.t('attClaimLate', [IW().hours(h), ins, String(it.window)]);
+      else if (h) sub = W.t('attClaimLeft', [IW().hours(h), ins, dateName(it.from), clock(it.from)]);
+      if (!it.insurer) sub = (sub ? sub + ' ' : '') + W.t('attClaimNoIns');
+      var made = row(KINDS[12], {
+        id: it.incidentId, band: late ? 1 : 3, tone: late ? 'crit' : 'warn',
+        basis: h ? (late ? h.n : (now - it.from) / HOUR) : null,
+        title: title, why: sub, act: h ? actHours(h.n) : null, ref: { incidentId: it.incidentId }
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* v2 insuranceRows over Insure.attentionItems: one row for a bus running out (band 4, nearest first) or lapsed (band 1, in
+     HOURS, the band's one basis), and ONE counted row for every bus with none at all or lapsed longer ago. */
+  function insuranceRows(read, me, now) {
+    var P = root.Insure;
+    if (!P || typeof P.attentionItems !== 'function') return { rows: [], unranked: [] };
+    var items = P.attentionItems(read, now) || EMPTY, out = [], bad = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.kind === 'none') {
+        out.push(row(KINDS[13], {
+          id: 'none', basis: 0, title: fill('attInsNoneT', { n: it.count }, it.count), why: noneWhy(it.a, it.b),
+          act: { text: String(it.count) }, ref: { walk: true }
+        }));
+        continue;
+      }
+      var lapsed = it.kind === 'expired', days = num(it.days);
+      var sub = lapsed
+        ? (days === null ? W.t('poSubNoExpiry') : fill('attInsExpired', { n: days }, days))
+        : (days === 0 ? W.t('attInsToday') : fill('attInsSoon', { n: days }, days));
+      if (it.inHand) sub += ' ' + W.t('attInsHand', { name: it.inHand.name, date: dateName(num(it.inHand.at)) });
+      var reg = String(it.reg == null ? '' : it.reg);
+      var made = row(KINDS[13], {
+        id: it.busId, band: lapsed ? 1 : 4, tone: lapsed || it.kind === 'urgent' ? 'crit' : 'warn',
+        basis: days === null ? null : (lapsed ? days * DAY / HOUR : days),
+        title: reg + ' \u00b7 ' + W.t('insurance'), why: sub, act: actDays(days), busId: it.busId, ref: { busId: it.busId }
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+  // the counted row's reason: both halves, or the one that is not 0 alone
+  function noneWhy(a, b) {
+    if (a > 0 && b > 0) return W.t('attInsNoneWhy', { a: a, b: b });
+    return a > 0 ? W.t('attInsNoneA', { a: a }) : W.t('attInsNoneB', { b: b });
+  }
+
+  /* v2 quietClaimRows over ClaimRules.quietItems: told, and nothing written since. Band 3; basis the hours since anything was written. */
+  function quietClaimRows(read, me, now) {
+    var C = root.ClaimRules;
+    if (!C || typeof C.quietItems !== 'function') return { rows: [], unranked: [] };
+    var items = C.quietItems(read, now) || EMPTY, users = indexById(read('users')), out = [], bad = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i], on = it.reg || it.driver || '';
+      var word = it.look ? (it.claimNo ? 'attClaimLook' : 'attClaimLookNoNo') : (it.claimNo ? 'attClaimQuiet' : 'attClaimQuietNoNo');
+      /* a write the server has not stamped has no `by`: it was made on this device, so the name is the reader's own, not "by ." */
+      var by = it.lastBy || (me ? personName(users, me.id) : '');
+      var sub = W.t('attClaimQuietWhy', { stage: IW().stage(it.stage).text, date: dateName(num(it.lastAt)), name: by });
+      if (it.look && it.note) sub += ' ' + W.t('attClaimLookNote', { text: cut(it.note, NOTE_CUT) });
+      var at = num(it.lastAt);
+      var made = row(KINDS[14], {
+        id: it.incidentId, basis: at === null ? null : (now - at) / HOUR,
+        title: W.t(word, { claimNo: it.claimNo || '', reg: on, n: it.days }), why: sub, act: actDays(num(it.days)), ref: { incidentId: it.incidentId }
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* v2 suggestRows over ClaimRules.suggestItems: a supervisor would not claim, the owner decides. Band 3; basis the hours since. */
+  function suggestRows(read, me, now) {
+    var C = root.ClaimRules;
+    if (!C || typeof C.suggestItems !== 'function') return { rows: [], unranked: [] };
+    var items = C.suggestItems(read, now) || EMPTY, out = [], bad = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i], at = num(it.at), hours = at === null ? null : (now - at) / HOUR;
+      var made = row(KINDS[15], {
+        id: it.incidentId, basis: hours,
+        title: W.t('attClaimSuggest', { reg: it.reg || it.driver || '', name: it.by }),
+        why: W.t('attClaimSuggestWhy', { date: dateName(at), why: it.why }), act: actHours(hours), ref: { incidentId: it.incidentId }
+      });
+      (made.rank === null ? bad : out).push(made);
+    }
+    return { rows: out, unranked: bad };
+  }
+
+  /* A kind's store list with the one store another file names (Insure.STORE, ClaimRules.NOTE_STORE): read when asked, never captured at
+     load, and without that module on the page the store is not asked for and the kind's builder finds nothing to call. */
+  function withStore(list, name) { return name ? list.concat([name]) : list; }
+  function policyStore() { var P = root.Insure; return P && typeof P.STORE === 'string' ? P.STORE : null; }
+  function noteStore() { var C = root.ClaimRules; return C && typeof C.NOTE_STORE === 'string' ? C.NOTE_STORE : null; }
+
+  /* The sixteen kinds, in attention.js's order (the builders above index into it). `cap` is the narrowest capability
      that already guards the thing the row is about; `stores` is the declaration the reader enforces. `whole`: the row is
      worked out over every record of its stores (a shortage nobody has explained since, a person or a bus against all the
-     others, a seat nobody holds), so while the first copy of them is arriving it would be about what has not come. */
+     others, a seat nobody holds, a bus with no policy, an accident with no claim), so while the first copy of them is
+     arriving it would be about what has not come. */
   var KINDS = [
     { key: 'gateDecide', cap: 'gateDecide', band: 1, chip: 'safety', tone: 'crit', stores: ['gatechecks', 'buses'], build: gateRows },
     { key: 'unsafe', cap: 'fleet', band: 1, chip: 'safety', tone: 'crit', stores: ['driverreports', 'buses'], build: unsafeRows },
@@ -514,7 +671,12 @@ var NextInbox = (function (root) {
     { key: 'breakdown', cap: 'logIncident', band: 3, chip: 'waiting', tone: 'warn', stores: ['breakdowns', 'buses'], whole: true, build: breakdownRows },
     { key: 'seat', cap: 'assignDriver', band: 3, chip: 'waiting', tone: 'warn', stores: ['nightlist', 'drivers', 'dutylog', 'buses'], whole: true, build: seatRows },
     { key: 'outsideUnit', cap: 'outsideJob', band: 4, chip: 'papers', tone: 'warn', stores: ['gatepasses', 'buses'], build: outsideUnitRows },
-    { key: 'oldBill', cap: 'money', band: 2, chip: 'money', tone: 'warn', stores: ['purchases'], build: oldBillRows }
+    { key: 'oldBill', cap: 'money', band: 2, chip: 'money', tone: 'warn', stores: ['purchases'], build: oldBillRows },
+    /* the four insurance kinds. `band` is the one a row has unless it names its own (a late claim and a lapsed policy are band 1) */
+    { key: 'claim', cap: 'sendClaim', band: 3, chip: 'waiting', tone: 'warn', stores: ['incidents', 'claims', 'buses', 'drivers', 'meta'], whole: true, build: claimRows },
+    { key: 'insurance', cap: 'insurance', band: 4, chip: 'papers', tone: 'warn', get stores() { return withStore(['buses', 'meta', 'users'], policyStore()); }, whole: true, build: insuranceRows },
+    { key: 'quietClaim', cap: 'logIncident', band: 3, chip: 'waiting', tone: 'warn', get stores() { return withStore(['claims', 'incidents', 'buses', 'drivers', 'users'], noteStore()); }, whole: true, build: quietClaimRows },
+    { key: 'notClaim', cap: 'notClaim', band: 3, chip: 'waiting', tone: 'warn', stores: ['claims', 'incidents', 'buses', 'drivers', 'users'], build: suggestRows }
   ];
 
   function holds(kind, role) { var C = caps(); return !!(C && role && C.can(role, kind.cap)); }
@@ -585,6 +747,8 @@ var NextInbox = (function (root) {
     else { ix = index(cache, role, now, meId, undefined, coming); if (key !== null) memo = { key: key, out: ix }; }
     return ix.rows.concat(ix.unranked);
   }
+  /* true when every kind this role holds has been read: a list that is not whole may not say "nothing" (spec 2.4) */
+  function whole(cache, role, now, meId, coming) { return indexMemo(cache, role, now, meId, coming).skipped.length === 0; }
   function indexMemo(cache, role, now, meId, coming) { rows(cache, role, now, meId, coming); return memo.out || index(cache, role, now, meId, undefined, coming); }
 
   /* ===== the screen ======================================================================================== */
@@ -615,9 +779,9 @@ var NextInbox = (function (root) {
     return (String(r.title) + ' ' + String(r.why)).toLowerCase().indexOf(q) >= 0;
   }
 
-  /* `coming`: the first copy of the records is still arriving (app.js ctx.arriving), so what is not here may only not
-     have come yet. */
-  function listHtml(ix, ctx, coming) {
+  /* `waiting`: the first copy of the records is still arriving (app.js ctx.arriving), or a kind has not been read yet
+     (insurance spec 2.4): what is not here may only not have come yet. */
+  function listHtml(ix, ctx, waiting) {
     var K = Kt();
     var q = state.q.replace(/^\s+|\s+$/g, '').toLowerCase();
     var all = ix.rows.concat(ix.unranked), shown = [], i;
@@ -634,7 +798,7 @@ var NextInbox = (function (root) {
         sub: offline() ? W.t('n4AskOffline') : W.t('n4AskSub'), chevron: true
       })] });
     }
-    if (!shown.length && coming) return out + K.skeleton(out ? 2 : 4);
+    if (!shown.length && waiting) return out + K.skeleton(out ? 2 : 4);
     if (!shown.length) {
       if (!q && state.chip === 'all') return out + K.empty({ icon: 'check-circle', title: W.t('n4IEmpty'), sub: W.t('n4IChecked', [W.t('justNow')]) });
       return out + K.group({ rows: [K.row({ title: { html: '<span class="k-muted">' + esc(state.chip === 'all' ? W.t('kitNoResults', [state.q]) : W.t('n4INothingUnder', [chipWord(state.chip)])) + '</span>' } })] });
@@ -653,16 +817,62 @@ var NextInbox = (function (root) {
      the wrapper names the control while the list is loading or empty, as Fleet's segments do. Absent without the cap. */
   function wrapControl(held, id, html) { return held ? '<div data-control="' + id + '">' + html + '</div>' : html; }
 
+  /* what a press on a row opens (spec 4.13). The kind is looked at first and each of the four opens its own sheet, by a literal name;
+     every other kind opens `inboxItem` as before. The Inbox and Today's three rows both come here. */
+  function openItem(ctx, item, el) {
+    var r = item || {}, ref = r.ref || {};
+    if (r.kind === 'claim' || r.kind === 'quietClaim' || r.kind === 'notClaim') return ctx.open('claim', { incidentId: ref.incidentId }, el);
+    if (r.kind === 'insurance') {
+      if (ref.walk) return ctx.open('insWalk', {}, el);
+      return ctx.open('insForm', { busId: ref.busId, mode: 'renew' }, el);
+    }
+    return ctx.open('inboxItem', { id: String(r.id) }, el);
+  }
+
+  /* The screen is drawn in regions (spec 2.3): the first draw writes the whole, and a draw on the same element after that builds
+     each region as a string, compares it with the last, and touches the page only where it differs. So a sync landing never
+     replaces the search box, what is typed in it, or the scroll. */
+  function region(el, name) { return el.querySelector('[data-r="' + name + '"]'); }
+  function put(el, s, name, html) {
+    if (s.r[name] === html) return;
+    var node = region(el, name);
+    if (!node) return;
+    node.innerHTML = html;
+    s.r[name] = html;
+  }
+
+  /* 'fail': a store the device could not read (Cache.unread) or a load that was refused; it wins over loading. */
+  function readFailed(ctx, names, ix, loadState) {
+    if (!names.length) return false;
+    if (loadState === 'fail') return ix.skipped.length > 0;     // refused, and something is still not read
+    var un = unreadNames(), held = Object.create(null), i, j;
+    for (i = 0; i < KINDS.length; i++) {
+      if (!holds(KINDS[i], ctx.role)) continue;
+      for (j = 0; j < KINDS[i].stores.length; j++) held[KINDS[i].stores[j]] = true;
+    }
+    for (i = 0; i < un.length; i++) if (held[un[i]]) return true;
+    return false;
+  }
+
+  /* the list region: the error (wins over loading), the skeleton, or the rows */
+  function listPart(s) {
+    var K = Kt();
+    if (s.failed) return K.error({ title: W.t('n4ILoadFail'), act: 'inRetry' }) + (s.ix.counts.all ? listHtml(s.ix, s.ctx) : '');
+    return s.loading ? K.skeleton(4) : listHtml(s.ix, s.ctx, !!s.coming || s.ix.skipped.length > 0);
+  }
+
   function render(el, ctx) {
-    var K = Kt(), u = ctx.user || {};
+    var K = Kt(), u = ctx.user || {}, U = root.NextToday ? root.NextToday.util : null;
     var names = stores(ctx.role);
-    if (root.NextToday) root.NextToday.util.ensureLoaded(ctx, names);
-    var cache = root.NextToday ? root.NextToday.util.cacheNow() : {};
+    var loadState = U ? U.loadTracked(ctx, names) : 'ok';
+    var cache = U ? U.cacheNow() : {};
     var now = ctx.now();
-    var coming = root.NextToday ? root.NextToday.util.arriving(ctx) : '';
+    var coming = U ? U.arriving(ctx) : '';
     var ix = indexMemo(cache, ctx.role, now, u.id, coming);
-    var at = root.NextToday ? root.NextToday.util.lastSyncAt() : null;
-    var sub = coming || (at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]));
+    var at = U ? U.lastSyncAt() : null;
+    /* A count is drawn only when every kind this role holds has been read: a kind left out is not a 0 (spec 2.4). */
+    var complete = !coming && !ix.skipped.length;
+    var sub = coming || (!complete ? '' : at ? W.t('n4IUpdated', [ix.counts.all, K.ago(at, now)]) : W.t('n4IWaitingN', [ix.counts.all]));
     /* The supervisor's "This week, in a sentence" (UX F14): a reader with dashboard whose home is not Today has no other
        place to see it. The owner's home is Today, which already draws it. */
     var summary = '';
@@ -670,32 +880,61 @@ var NextInbox = (function (root) {
       root.NextToday.util.ensureLoaded(ctx, ['digest']);
       summary = root.NextToday.summaryBlock(cache, now, coming);
     }
-    var loading = names.length && ix.skipped.length === holdsCount(ctx.role) && ix.skipped.length > 0;
+    var loading = !!(names.length && ix.skipped.length === holdsCount(ctx.role) && ix.skipped.length > 0);
+    var caps = [ctx.can('insights'), ctx.can('logIncident'), ctx.can('dashboard')].join();
 
-    var html = '<div class="n4 n4-inbox">' + K.header({ title: W.t('inbox'), sub: sub, avatar: { id: u.id, name: T().avatarName(u) } }) +
-      '<div class="n4-chipbar">' + K.chips({
+    var s = el.__n4i, mount = s ? el.querySelector('[data-n4-root]') : null;
+    var again = !!(s && mount && s.role === ctx.role && s.caps === caps);
+    if (!again) s = el.__n4i = { r: {}, role: ctx.role, caps: caps };
+    s.ctx = ctx; s.ix = ix; s.failed = readFailed(ctx, names, ix, loadState); s.loading = loading; s.names = names; s.coming = coming;
+
+    var parts = {
+      head: K.header({ title: W.t('inbox'), sub: sub, avatar: { id: u.id, name: T().avatarName(u) } }),
+      chips: K.chips({
         id: 'n4Chip', on: state.chip,
-        items: CHIPS.map(function (c) { return { id: c, label: chipWord(c), count: coming ? undefined : ix.counts[c] }; })
-      }) + '</div>' +
-      '<div' + (ctx.can('insights') ? ' data-control="inbox-ask"' : '') + '>' + K.search({ id: 'n4-inbox-q', placeholder: ctx.can('insights') ? W.t('n4ISearchAsk') : W.t('n4ISearch') }) + '</div>' +
-      wrapControl(ctx.can('logIncident'), 'inbox-breakdown',
-        '<div class="n4-list" data-n4-list data-control="inbox-list">' + (loading ? K.skeleton(4) : listHtml(ix, ctx, coming)) + '</div>') +
-      wrapControl(ctx.can('dashboard'), 'inbox-summary', summary) + '</div>';
-    el.innerHTML = html;
-
-    var box = el.querySelector('#n4-inbox-q');
-    if (!box) return;
-    box.value = state.q;
-    var paint = function () {
-      var host = el.querySelector('[data-n4-list]');
-      if (host) host.innerHTML = listHtml(ix, ctx, coming);
+        items: CHIPS.map(function (c) { return { id: c, label: chipWord(c), count: complete ? ix.counts[c] : undefined }; })
+      }),
+      list: listPart(s),
+      sum: summary
     };
-    box.addEventListener('input', function () { state.q = box.value; paint(); });
-    box.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ctx.can('insights') && box.value.replace(/\s+/g, '')) ask(ctx); });
+    if (again) {
+      put(el, s, 'head', parts.head); put(el, s, 'chips', parts.chips); put(el, s, 'list', parts.list); put(el, s, 'sum', parts.sum);
+    } else {
+      el.innerHTML = '<div class="n4 n4-inbox" data-n4-root="1"><div data-r="head">' + parts.head + '</div>' +
+        '<div class="n4-chipbar" data-r="chips">' + parts.chips + '</div>' +
+        '<div' + (ctx.can('insights') ? ' data-control="inbox-ask"' : '') + '>' + K.search({ id: 'n4-inbox-q', placeholder: ctx.can('insights') ? W.t('n4ISearchAsk') : W.t('n4ISearch') }) + '</div>' +
+        wrapControl(ctx.can('logIncident'), 'inbox-breakdown',
+          '<div class="n4-list" data-n4-list data-r="list" data-control="inbox-list">' + parts.list + '</div>') +
+        wrapControl(ctx.can('dashboard'), 'inbox-summary', '<div data-r="sum">' + parts.sum + '</div>') + '</div>';
+      s.r = { head: parts.head, chips: parts.chips, list: parts.list, sum: parts.sum };
+      var box0 = el.querySelector('#n4-inbox-q');
+      if (box0) box0.value = state.q;
+    }
+
+    /* the search box: one listener per element; only the results below it are replaced */
+    if (!el.__n4iWired) {
+      el.__n4iWired = true;
+      el.addEventListener('input', function (ev) {
+        var t = ev.target, cur = el.__n4i;
+        if (!t || t.id !== 'n4-inbox-q' || !cur) return;
+        state.q = t.value;
+        put(el, cur, 'list', listPart(cur));
+      });
+      el.addEventListener('keydown', function (ev) {
+        var t = ev.target, cur = el.__n4i;
+        if (!t || t.id !== 'n4-inbox-q' || !cur) return;
+        if (ev.key === 'Enter' && cur.ctx.can('insights') && t.value.replace(/\s+/g, '')) ask(cur.ctx);
+      });
+    }
 
     K.on(el, 'n4Chip', function (b) { state.chip = String(b.args); render(el, ctx); });
-    K.on(el, 'n4Item', function (b) { ctx.open('inboxItem', { id: String(b.args) }, b); });
+    K.on(el, 'n4Item', function (b) {
+      var all = s.ix.rows.concat(s.ix.unranked), id = String(b.args), r = null;
+      for (var i = 0; i < all.length; i++) if (all[i].id === id) { r = all[i]; break; }
+      if (r) openItem(ctx, r, b); else ctx.open('inboxItem', { id: id }, b);
+    });
     K.on(el, 'n4Ask', function () { ask(ctx); });
+    K.on(el, 'inRetry', function () { if (U) U.retry(ctx, names); });
   }
   function holdsCount(role) { var n = 0; for (var i = 0; i < KINDS.length; i++) if (holds(KINDS[i], role)) n++; return n; }
 
@@ -1004,7 +1243,7 @@ var NextInbox = (function (root) {
     App.defineSheet('n4Answer', answerSpec);
   }
 
-  var api = { dateName: dateName, dayName: dayName, clock: clock, index: index, rows: rows, stores: stores, compare: compare, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
+  var api = { dateName: dateName, dayName: dayName, clock: clock, index: index, rows: rows, stores: stores, compare: compare, openItem: openItem, whole: whole, KINDS: KINDS, BANDS: BANDS, CHIPS: CHIPS, CAP: CAP, TONE: TONE, ICON: ICON, _state: state };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

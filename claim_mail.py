@@ -234,6 +234,30 @@ def insurers_of(garage):
     return [i for i in lst if isinstance(i, dict) and i.get("id")] if isinstance(lst, list) else []
 
 
+def policy_document(paper, policies):
+    """The document of the policy in force: a picture or a PDF, at this server's own upload address, or None.
+
+    Since the owner's answer 3 of 15 Dec 2026 it is kept on the policy record (`pdf`, a list of one) and no longer on the
+    bus's Insurance paper, which every login is sent. Found as Insure.stateOf finds it (v2/insure.js): the same number,
+    the record that runs out on the paper's own day first, else the one that runs out last. `policies` is this bus's
+    records. With none held there, an old photo still on the paper."""
+    key, day = norm_policy((paper or {}).get("number")), _paper_day((paper or {}).get("expiry"))
+    best = None
+    for r in policies or []:
+        if not isinstance(r, dict) or r.get("kind") != "policy" or not key:
+            continue
+        if (_text(r.get("numberKey")) or norm_policy(r.get("number"))) != key:
+            continue
+        if day and r.get("expiry") == day:
+            best = r
+            break
+        if best is None or _text(r.get("expiry")) > _text(best.get("expiry")):
+            best = r
+    held = (best or {}).get("pdf")
+    src = held[0] if isinstance(held, list) and held else None
+    return src if isinstance(src, str) and src.strip() else (paper or {}).get("photo")
+
+
 def insurer_for(garage, policy_number):
     """The insurer this policy is linked to, or None. A link to an insurer no longer in the list is no link."""
     if not _text(policy_number):
@@ -363,10 +387,10 @@ def resolve(incident, claim, draft):
     }
 
 
-def attachment_list(incident, fields, paper, licence):
+def attachment_list(incident, fields, document, licence):
     """Every item the claim could carry, held or not, in the mail's order, with its tick.
 
-    Damage photos and the paper are ticked unless the person unticked them; the licence is ticked only
+    Damage photos and the policy's `document` are ticked unless the person unticked them; the licence is ticked only
     if the person ticked it (the owner's answer 7). An item the app does not hold is listed, unticked,
     so the sheet can say "Not kept in the app" rather than hide it."""
     ticks = fields.get("attach") or {}
@@ -385,7 +409,7 @@ def attachment_list(incident, fields, paper, licence):
     for i, src in enumerate(fields.get("photos") or []):
         n += 1
         add("cl:%d" % i, "Damage photo %d" % n, "damage", src, True)
-    add("paper", "Insurance paper", "paper", (paper or {}).get("photo"), True)
+    add("paper", "Insurance paper", "paper", document, True)
     add("licFront", "Driving licence, front", "licFront", (licence or {}).get("photo"), False)
     add("licBack", "Driving licence, back", "licBack", (licence or {}).get("photoBack"), False)
     return out
@@ -444,7 +468,7 @@ def digest(subject, body, to, cc, names):
     return hashlib.sha256(raw.encode("ascii")).hexdigest()[:16]
 
 
-def build(incident, claim, draft, bus, driver, garage, sender, now_ms, company_cc=None):
+def build(incident, claim, draft, bus, driver, garage, sender, now_ms, company_cc=None, policies=None):
     """Everything the preview shows and the send sends, from the records alone. No I/O.
 
     Returns (preview, internal): `preview` is the §2.1 body minus the request's own fields; `internal`
@@ -455,7 +479,7 @@ def build(incident, claim, draft, bus, driver, garage, sender, now_ms, company_c
     policy_no = _text((paper or {}).get("number"))
     insurer = insurer_for(garage, policy_no)
     licence = licence_of(driver)
-    items = attachment_list(incident, fields, paper, licence)
+    items = attachment_list(incident, fields, policy_document(paper, policies), licence)
     names = [i["name"] for i in items if i["ticked"]]
     lic_exp = licence.get("expiry")
     values = {

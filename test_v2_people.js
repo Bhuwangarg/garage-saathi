@@ -307,7 +307,7 @@ function load(o) {
    * assert about that file rather than about this one. */
   let base = 0;
   // `o.claims` loads v2/ui/claims.js before the screen, as index.html does (insurance-claim-mail).
-  const list = o.claims ? SRC.slice(0, -1).concat(['ui/claims.js', 'screens/people.js']) : SRC;
+  const list = o.claims ? SRC.slice(0, -1).concat(['claimrules.js', 'ui/claims.js', 'screens/people.js']) : SRC;
   for (const f of list) {
     if (f === 'screens/people.js') base = clicks.length;
     const src = (o.src && f === 'screens/people.js') ? o.src : read(V2(f));
@@ -2610,6 +2610,28 @@ test('CLAIM 1 MUTANT must fail: the row never carries the claim', () => {
   let red = false;
   try { peClaimRow(PE_JS.replace(from, 'return null;')); } catch (e) { red = true; }
   assert(red, 'the check stayed green with the claim row gone');
+});
+
+/* insurance-tracker-ui.md 6.6 (frontend slice IN1): an accident closed as not claimed has no hours left on it. Its
+ * row says "Not claimed" in a plain badge, and never the hours. */
+const peClaimNot = (src) => {
+  const c = claimPeopleCache();
+  c.claims = [{ id: 'cl-i-acc', incidentId: 'i-acc', closed: { how: 'notclaimed', date: null, why: 'a scratch' } }];
+  const l = load({ role: 'owner', cache: c, claims: true, src: src });
+  const html = l.People.render(mdl(l, { params: { id: 'd-ravi' } }));
+  const row = (/<button type="button" class="v2row" data-act="peIncClaim" data-incident="i-acc">[\s\S]*?<\/button>/.exec(html) || [''])[0];
+  assert(row, 'the not-claimed Accident\'s row still opens its claim');
+  assert(/Not claimed/.test(row), 'the row says "Not claimed": ' + row);
+  assert(!/hours? left|left to tell|Late/.test(row), 'and not the hours left to tell the insurer: ' + row);
+  assert(/<span class="badge">Not claimed<\/span>/.test(row), 'in a plain badge, no colour and no mark: ' + row);
+};
+test('CLAIM 1b a not-claimed Accident\'s row says "Not claimed", not hours (insurance tracker IN1)', () => peClaimNot());
+test('CLAIM 1b MUTANT must fail: the not-claimed branch gone, the row falls through to the hours', () => {
+  const from = "    if (st.state === 'notclaimed') {\n";
+  assert.strictEqual(PE_JS.split(from).length, 2, 'the mutation target moved');
+  let red = false;
+  try { peClaimNot(PE_JS.replace(from, "    if (false) {\n")); } catch (e) { red = true; }
+  assert(red, 'the check stayed green with the not-claimed branch gone');
 });
 
 const peIncSheet = (src) => {
