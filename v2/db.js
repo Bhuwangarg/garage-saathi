@@ -182,30 +182,42 @@ function openDB() {
 
 /* A connection to the database of this name, created at this app's version and with every store if it is new. The
  * open copy's connection is openDB()'s; this is also how a copy that is NOT open is reached (another person's, for
- * the move to per-person copies and the clean-up of a copy at sign-out), on a connection of its own, closed after. */
+ * the move to per-person copies and the clean-up of a copy at sign-out), on a connection of its own, closed after.
+ *
+ * A VERSION THAT IS TAKEN BACK. A later build that adds a store gives the database a higher number, and a browser
+ * refuses to open a database at a lower one than it has (VersionError). Put this build back after such a one and every
+ * device that had run it would come up with no copy at all: nothing to read, nowhere to save. An upgrade here only ever
+ * ADDS stores, so what the later build left holds everything this one asks for, and it is opened as it stands, at the
+ * number it has: the later build finds its own store and number again when it returns. */
 function openNamed(name) {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(name, DB_VERSION);
     let done = false;
-    req.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      for (const [store, keyPath] of Object.entries(STORES)) {
-        if (!db.objectStoreNames.contains(store)) {
-          db.createObjectStore(store, { keyPath });
+    const open = (version) => {
+      const req = version ? indexedDB.open(name, version) : indexedDB.open(name);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        for (const [store, keyPath] of Object.entries(STORES)) {
+          if (!db.objectStoreNames.contains(store)) {
+            db.createObjectStore(store, { keyPath });
+          }
         }
-      }
+      };
+      // Another connection is holding the old version open. Say so and fail the
+      // promise rather than hanging: a caller that sees an error can retry or
+      // degrade, but one that is never called back can do nothing at all.
+      req.onblocked = () => {
+        console.warn('IndexedDB upgrade blocked — another tab has Garage Saathi open. Close it.');
+        setTimeout(() => {
+          if (!done) reject(new Error('database upgrade blocked by another tab'));
+        }, 3000);
+      };
+      req.onsuccess = () => { done = true; resolve(req.result); };
+      req.onerror = () => {
+        if (version && req.error && req.error.name === 'VersionError') { open(0); return; }
+        done = true; reject(req.error);
+      };
     };
-    // Another connection is holding the old version open. Say so and fail the
-    // promise rather than hanging: a caller that sees an error can retry or
-    // degrade, but one that is never called back can do nothing at all.
-    req.onblocked = () => {
-      console.warn('IndexedDB upgrade blocked — another tab has Garage Saathi open. Close it.');
-      setTimeout(() => {
-        if (!done) reject(new Error('database upgrade blocked by another tab'));
-      }, 3000);
-    };
-    req.onsuccess = () => { done = true; resolve(req.result); };
-    req.onerror = () => { done = true; reject(req.error); };
+    open(DB_VERSION);
   });
 }
 
